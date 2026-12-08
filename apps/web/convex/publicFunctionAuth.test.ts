@@ -3252,6 +3252,7 @@ describe("NEO-749: MySlabs connection surface", () => {
     await expect(t.mutation(api.myslabsConnect.setMinimum, { cents: 2000 })).rejects.toThrow(/Not authenticated/);
     await expect(t.mutation(api.myslabsConnect.setOffers, { on: false })).rejects.toThrow(/Not authenticated/);
     await expect(t.mutation(api.myslabsConnect.setShipping, { cents: 100 })).rejects.toThrow(/Not authenticated/);
+    await expect(t.mutation(api.myslabsConnect.setMinimumOffer, { percent: 70 })).rejects.toThrow(/Not authenticated/);
     await expect(t.action(api.myslabsConnect.saveKey, { key: "x" })).rejects.toThrow(/Not authenticated/);
     await expect(t.action(api.myslabsConnect.disconnect, {})).rejects.toThrow(/Not authenticated/);
     expect(await t.run(async (ctx) => ctx.db.query("myslabsSellerSettings").collect())).toEqual([]);
@@ -3265,7 +3266,7 @@ describe("NEO-749: MySlabs connection surface", () => {
     expect(body).toContain("await requireSignedIn(ctx)");
   });
 
-  test.each(["connectionState", "setMinimum", "setOffers", "setShipping"])(
+  test.each(["connectionState", "setMinimum", "setOffers", "setShipping", "setMinimumOffer"])(
     "myslabsConnect :: %s is a public function that starts with requireSignedIn",
     (fn) => {
       const src = readFileSync(join(__dirname, "myslabsConnect.ts"), "utf8");
@@ -3311,7 +3312,15 @@ describe("NEO-749: MySlabs connection surface", () => {
     expect(src.match(/webhookToken/g)?.length).toBeGreaterThan(0);
     // No other public function in the module returns the token.
     const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
-    expect(publicFns.sort()).toEqual(["connectionState", "disconnect", "saveKey", "setMinimum", "setOffers", "setShipping"]);
+    expect(publicFns.sort()).toEqual([
+      "connectionState",
+      "disconnect",
+      "saveKey",
+      "setMinimum",
+      "setMinimumOffer",
+      "setOffers",
+      "setShipping",
+    ]);
     const urlUses = [...src.matchAll(/myslabsWebhookUrl\(/g)].length;
     expect(urlUses).toBe(1);
   });

@@ -369,6 +369,7 @@ describe("MySlabs drain: the first list", () => {
       price: "25.00",
       shipping_cost: "0.00",
       allow_offer: true,
+      minimum_offer: "17.50",
       year: 2021,
       category: "BASEBALL",
       publish_type: "RAW_CARD_SINGLE",
@@ -376,12 +377,11 @@ describe("MySlabs drain: the first list", () => {
       external_id: skuOf(card, "R-A"),
       slab_image_1: `https://example.convex.site/copy-photo/${copy.token}/image`,
     });
-    expect(posts[0].json).not.toHaveProperty("minimum_offer");
 
     const link = await linkFor(s, card, "R-A");
     expect(link).toMatchObject({ status: "live", sku: skuOf(card, "R-A"), target: { kind: "raw", condition: "A" } });
     expect(link?.slabId).toBe(String(myslabs.bySku(skuOf(card, "R-A"))?.id));
-    expect(link?.pushed).toMatchObject({ priceCents: 2500, shippingCents: 0, allowOffer: true });
+    expect(link?.pushed).toMatchObject({ priceCents: 2500, shippingCents: 0, allowOffer: true, minimumOfferCents: 1750 });
     expect(await outbox(s)).toEqual([]);
     expect(await record(s, v.variantId)).toMatchObject({ status: "idle", counts: { listed: 1, pushed: 1, zeroed: 0 } });
   });
@@ -506,7 +506,18 @@ describe("MySlabs drain: the first list", () => {
     const s = await setup({ settings: { allowOffers: false, shippingCents: 450 } });
     const { card } = await oneCard(s);
     await drain(s);
-    expect(myslabs.bySku(skuOf(card, "R-A"))?.body).toMatchObject({ allow_offer: false, shipping_cost: "4.50" });
+    const body = myslabs.bySku(skuOf(card, "R-A"))?.body;
+    expect(body).toMatchObject({ allow_offer: false, shipping_cost: "4.50" });
+    expect(body).not.toHaveProperty("minimum_offer");
+    expect((await linkFor(s, card, "R-A"))?.pushed).not.toHaveProperty("minimumOfferCents");
+  });
+
+  test("the owner's minimum offer percent sets minimum_offer on the POST", async () => {
+    const s = await setup({ settings: { minimumOfferPercent: 85 } });
+    const { card } = await oneCard(s);
+    await drain(s);
+    expect(myslabs.bySku(skuOf(card, "R-A"))?.body).toMatchObject({ allow_offer: true, minimum_offer: "21.25" });
+    expect((await linkFor(s, card, "R-A"))?.pushed?.minimumOfferCents).toBe(2125);
   });
 
   test("a sport MySlabs has no category for is OTHER", async () => {
@@ -577,6 +588,44 @@ describe("MySlabs drain: only what changed is sent", () => {
     await drain(s);
     expect(myslabs.callsTo("PUT")).toHaveLength(1);
     expect(myslabs.bySku(skuOf(card, "R-A"))?.body.shipping_cost).toBe("3.00");
+  });
+
+  test("a changed minimum offer percent reaches the live slab by one PUT, then an unchanged run sends nothing", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s);
+    await drain(s);
+    expect(myslabs.bySku(skuOf(card, "R-A"))?.body.minimum_offer).toBe("17.50");
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("myslabsSellerSettings", { ownerId: OWNER, minimumOfferPercent: 50, lastUpdated: NOW } as never);
+    });
+    myslabs.calls = [];
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    const puts = myslabs.callsTo("PUT");
+    expect(puts).toHaveLength(1);
+    expect(puts[0].json).toMatchObject({ minimum_offer: "12.50", allow_offer: true });
+    expect(myslabs.callsTo("POST")).toEqual([]);
+    expect((await linkFor(s, card, "R-A"))?.pushed?.minimumOfferCents).toBe(1250);
+    myslabs.calls = [];
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
+  });
+
+  test("a live slab pushed before the minimum offer existed (no minimumOfferCents on the link) is PUT once with offers on", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s);
+    await drain(s);
+    await s.t.run(async (ctx) => {
+      const link = await ctx.db.query("myslabsListingLinks").first();
+      const { minimumOfferCents: _dropped, ...rest } = link!.pushed!;
+      await ctx.db.patch(link!._id, { pushed: rest });
+    });
+    myslabs.calls = [];
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.callsTo("PUT")).toHaveLength(1);
+    expect((await linkFor(s, card, "R-A"))?.pushed?.minimumOfferCents).toBe(1750);
   });
 
   test("a graded PUT carries card_type", async () => {

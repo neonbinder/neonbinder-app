@@ -64,6 +64,7 @@ import {
 import {
   MYSLABS_IMAGE_URL_MAX,
   buildMyslabsSlabBody,
+  myslabsMinimumOfferCents,
   copyPhotoTokenOfKey,
   foldMyslabsTargets,
   myslabsSkuOwnerPart,
@@ -114,7 +115,12 @@ export const myslabsVariantInput = internalQuery({
     v.object({
       kind: v.literal("ok"),
       setId: v.union(v.id("selectorOptions"), v.null()),
-      settings: v.object({ minimumCents: v.number(), allowOffers: v.boolean(), shippingCents: v.number() }),
+      settings: v.object({
+        minimumCents: v.number(),
+        allowOffers: v.boolean(),
+        shippingCents: v.number(),
+        minimumOfferPercent: v.number(),
+      }),
       accountKey: v.union(v.string(), v.null()),
     }),
   ),
@@ -151,6 +157,7 @@ const pushedValidator = v.object({
   priceCents: v.number(),
   shippingCents: v.number(),
   allowOffer: v.boolean(),
+  minimumOfferCents: v.optional(v.number()),
   contentHash: v.string(),
 });
 
@@ -502,6 +509,15 @@ export async function drainMyslabsOwnerImpl(
 }
 
 /** One planned listing write: a full PUT onto a slab NB holds, or a POST of a new one. */
+/** What a live slab carries, as NB last sent it; `minimumOfferCents` only with offers on. */
+interface PushedValues {
+  priceCents: number;
+  shippingCents: number;
+  allowOffer: boolean;
+  minimumOfferCents?: number;
+  contentHash: string;
+}
+
 interface Plan {
   target: MyslabsTarget;
   link: LinkOut | null;
@@ -513,7 +529,7 @@ interface Plan {
   slabId: string | null;
   /** A `posting` intent is already on the row: look for the SKU on MySlabs before posting again. */
   adoptFirst: boolean;
-  pushed: { priceCents: number; shippingCents: number; allowOffer: boolean; contentHash: string };
+  pushed: PushedValues;
   /** The slab body: the same for a POST and a PUT but for the raw PUT's `card_type` (`lib/myslabsListing`). */
   bodyFor: (method: "POST" | "PUT") => Record<string, unknown>;
 }
@@ -797,7 +813,15 @@ async function syncMyslabsVariant(
       photoTokens: tokens,
     };
     const contentHash = myslabsContentHash(content);
-    const pushed = { priceCents, shippingCents: settings.shippingCents, allowOffer: settings.allowOffers, contentHash };
+    const pushed: PushedValues = {
+      priceCents,
+      shippingCents: settings.shippingCents,
+      allowOffer: settings.allowOffers,
+      ...(settings.allowOffers
+        ? { minimumOfferCents: myslabsMinimumOfferCents(priceCents, settings.minimumOfferPercent) }
+        : {}),
+      contentHash,
+    };
     const live = link?.status === "live" && link.slabId !== null;
     if (live && link.pushed !== null && sameValues(link.pushed, pushed)) continue; // nothing changed
     const bodyInput = {
@@ -806,6 +830,7 @@ async function syncMyslabsVariant(
       priceCents,
       shippingCents: settings.shippingCents,
       allowOffer: settings.allowOffers,
+      minimumOfferPercent: settings.minimumOfferPercent,
       imageUrls: urls,
     };
     plans.push({
@@ -904,6 +929,7 @@ async function syncMyslabsVariant(
         platform: "myslabs",
         operation: step,
         ...(failure.httpStatus !== undefined ? { httpStatus: failure.httpStatus } : {}),
+        ...(failure.detail ? { detail: failure.detail } : {}),
       }),
     );
     problems.push({ cardId, reason: "rejected", detail: MYSLABS_CARD_REJECTED[step].slice(0, MAX_DETAIL) });
@@ -1121,14 +1147,12 @@ async function readFacts(ctx: DrainCtx, cardIds: ReadonlyArray<Id<"cardChecklist
   return await ctx.runQuery(internal.listingDrainEbay.ebayCardFacts, { cardIds: [...cardIds] });
 }
 
-function sameValues(
-  a: { priceCents: number; shippingCents: number; allowOffer: boolean; contentHash: string },
-  b: { priceCents: number; shippingCents: number; allowOffer: boolean; contentHash: string },
-): boolean {
+function sameValues(a: PushedValues, b: PushedValues): boolean {
   return (
     a.priceCents === b.priceCents &&
     a.shippingCents === b.shippingCents &&
     a.allowOffer === b.allowOffer &&
+    a.minimumOfferCents === b.minimumOfferCents &&
     a.contentHash === b.contentHash
   );
 }

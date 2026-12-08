@@ -14,6 +14,7 @@ import { DUPLICATE, endpointName, REFUSED, sampleAnswers, SOLD } from "./sample"
 export const MYSLABS_CAPTURE_ENDPOINTS: readonly string[] = Object.freeze([
   endpointName("token"),
   endpointName("createSlab"),
+  endpointName("createSlab", REFUSED),
   endpointName("getSlab"),
   endpointName("updateSlab"),
   endpointName("updateSlab", REFUSED),

@@ -16,7 +16,7 @@
  * contract as unconfirmed until the capture answers it.
  */
 import { centsToNumber, centsToValue, MAX_SLABS, type FakePayment, type MyslabsAccountState, type Slab, type SlabEvent } from "./state";
-import { badParamBody, fieldInvalidBody, fieldRequiredBody, NOT_A_SELLER_BODY, NOT_FOUND_BODY } from "./errors";
+import { badParamBody, fieldInvalidBody, fieldRequiredBody, MINIMUM_OFFER_REQUIRED_BODY, NOT_A_SELLER_BODY, NOT_FOUND_BODY } from "./errors";
 import type { MyslabsAnswer } from "./oauth";
 import type { MyslabsOp } from "./paths";
 
@@ -207,6 +207,10 @@ export function readSlabBody(body: unknown, mode: "create" | "update", existing?
     else if (typeof body.description !== "string" || body.description.length > DESCRIPTION_MAX) return bad("description");
     else patch.description = body.description;
   }
+  // The real rule (the 2026-12-08 probe): the slab as it will stand allows offers with no minimum.
+  const allowOffer = patch.allowOffer ?? existing?.allowOffer ?? false;
+  const minimumOffer = patch.minimumOffer !== undefined ? patch.minimumOffer : (existing?.minimumOffer ?? null);
+  if (allowOffer && minimumOffer === null) return { ok: false, body: MINIMUM_OFFER_REQUIRED_BODY };
   return { ok: true, patch };
 }
 

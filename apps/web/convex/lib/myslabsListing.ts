@@ -478,13 +478,27 @@ export interface MyslabsSlabBodyInput extends MyslabsSlabContent {
   priceCents: number;
   shippingCents: number;
   allowOffer: boolean;
+  /** The owner's minimum offer, a whole percent of the price (1-100); read only when offers are on. */
+  minimumOfferPercent: number;
   /** MySlabs-fetchable URLs, front first (at most two). */
   imageUrls: readonly string[];
 }
 
 /**
- * The create / full-update body. `minimum_offer` is never sent (Jason).
- * Raw: `RAW_CARD_SINGLE` with `condition` `MYSLABS_<letter>`; graded:
+ * The `minimum_offer` NB sends with offers on, in whole cents: the owner's
+ * percent of the price, rounded to the cent. MySlabs refuses every create with
+ * `allow_offer` and no `minimum_offer` (400, 2026-12-08), so offers on always
+ * send one (Jason, 2026-12-08: "since its required lets set as a percent.
+ * Default it to 70%").
+ */
+export function myslabsMinimumOfferCents(priceCents: number, percent: number): number {
+  return Math.round((priceCents * percent) / 100);
+}
+
+/**
+ * The create / full-update body. With offers on, `minimum_offer` is the owner's
+ * percent of the price (`myslabsMinimumOfferCents`); with offers off none is
+ * sent. Raw: `RAW_CARD_SINGLE` with `condition` `MYSLABS_<letter>`; graded:
  * `SLABBED_CARD` with `card_type` and a numeric `grade`.
  */
 export function buildMyslabsSlabBody(input: MyslabsSlabBodyInput, method: "POST" | "PUT"): Record<string, unknown> {
@@ -500,6 +514,9 @@ export function buildMyslabsSlabBody(input: MyslabsSlabBodyInput, method: "POST"
     allow_offer: input.allowOffer,
     external_id: input.sku,
   };
+  if (input.allowOffer) {
+    body.minimum_offer = centsToMyslabsValue(myslabsMinimumOfferCents(input.priceCents, input.minimumOfferPercent));
+  }
   if (target.kind === "graded") {
     body.publish_type = "SLABBED_CARD";
     body.card_type = myslabsGraderWire(target.grader);

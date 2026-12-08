@@ -13,6 +13,7 @@ import {
   MYSLABS_SKU_MAX,
   buildMyslabsSku,
   buildMyslabsSlabBody,
+  myslabsMinimumOfferCents,
   centsToMyslabsValue,
   copyPhotoTokenOfKey,
   foldMyslabsTargets,
@@ -344,10 +345,11 @@ describe("the slab body", () => {
     priceCents: 2550,
     shippingCents: 0,
     allowOffer: true,
+    minimumOfferPercent: 70,
     imageUrls: ["https://x.test/copy-photo/a/image", "https://x.test/copy-photo/b/image"],
   });
 
-  test("a raw POST: RAW_CARD_SINGLE with MYSLABS_<letter>, the owner's amounts, no card_type and no minimum_offer", () => {
+  test("a raw POST: RAW_CARD_SINGLE with MYSLABS_<letter>, the owner's amounts and a minimum_offer, no card_type", () => {
     expect(buildMyslabsSlabBody(input(RAW), "POST")).toEqual({
       title: "2021 Topps #1",
       description: "desc",
@@ -357,13 +359,38 @@ describe("the slab body", () => {
       category: "BASEBALL",
       for_sale: true,
       allow_offer: true,
+      minimum_offer: "17.85",
       external_id: "NB3-card1abc-X",
       publish_type: "RAW_CARD_SINGLE",
       condition: "MYSLABS_B",
       slab_image_1: "https://x.test/copy-photo/a/image",
       slab_image_2: "https://x.test/copy-photo/b/image",
     });
-    expect(buildMyslabsSlabBody(input(RAW), "POST")).not.toHaveProperty("minimum_offer");
+  });
+
+  // MySlabs refuses allow_offer without minimum_offer (400, 2026-12-08).
+  test("offers on send minimum_offer as the owner's percent of the price, on a POST and a PUT, raw and graded", () => {
+    for (const method of ["POST", "PUT"] as const) {
+      expect(buildMyslabsSlabBody(input(RAW), method).minimum_offer).toBe("17.85");
+      expect(buildMyslabsSlabBody(input(GRADED), method).minimum_offer).toBe("17.85");
+      expect(buildMyslabsSlabBody({ ...input(RAW), minimumOfferPercent: 100 }, method).minimum_offer).toBe("25.50");
+      expect(buildMyslabsSlabBody({ ...input(RAW), minimumOfferPercent: 1 }, method).minimum_offer).toBe("0.26");
+    }
+  });
+
+  test("offers off send no minimum_offer", () => {
+    for (const method of ["POST", "PUT"] as const) {
+      expect(buildMyslabsSlabBody({ ...input(RAW), allowOffer: false }, method)).not.toHaveProperty("minimum_offer");
+      expect(buildMyslabsSlabBody({ ...input(GRADED), allowOffer: false }, method)).not.toHaveProperty("minimum_offer");
+    }
+  });
+
+  test("the minimum offer rounds to the whole cent (half rounds up)", () => {
+    expect(myslabsMinimumOfferCents(1000, 70)).toBe(700);
+    expect(myslabsMinimumOfferCents(1005, 70)).toBe(704); // 703.5
+    expect(myslabsMinimumOfferCents(1001, 70)).toBe(701); // 700.7
+    expect(myslabsMinimumOfferCents(1002, 70)).toBe(701); // 701.4
+    expect(myslabsMinimumOfferCents(2550, 1)).toBe(26); // 25.5
   });
 
   test("a graded body: SLABBED_CARD with the wire grader (BGS is BECKETT) and a numeric grade, on POST and PUT", () => {

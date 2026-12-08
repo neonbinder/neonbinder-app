@@ -15,7 +15,7 @@ const SAMPLE_NOW = Date.parse("2026-01-02T03:04:05.000Z");
 
 /** The variant of the create capture the second POST with a reused `external_id` is filed under. */
 export const DUPLICATE = "duplicate";
-/** The variant of the update capture a refused PUT (a 4xx other than 401 or 429) is filed under. */
+/** The variant of the update (and of the create) capture a refused write (a 4xx other than 401 or 429) is filed under. */
 export const REFUSED = "refused";
 /** The variant of the `my/slabs` capture that lists sold slabs. */
 export const SOLD = "sold";
@@ -38,7 +38,8 @@ export function sampleCreateBody(over: Record<string, unknown> = {}): Record<str
     category: "BASEBALL",
     condition: "MYSLABS_A",
     for_sale: true,
-    allow_offer: false,
+    allow_offer: true,
+    minimum_offer: "8.75",
     slab_image_1: "https://www.neonbinder.io/placeholder-fixtures/01-vorkle-front.jpg",
     external_id: "NB3-samplecard-R-A",
     ...over,
@@ -70,6 +71,9 @@ export function sampleAnswers(): Record<string, MyslabsAnswer> {
   // The fake's own refusal of a PUT: a required field missing. What real MySlabs refuses, and how, comes from a capture.
   const { title: _omitted, ...withoutTitle } = sampleCreateBody({ price: "11.00", card_type: null });
   out[endpointName("updateSlab", REFUSED)] = call("updateSlab", { params: { slabId: id }, body: withoutTitle });
+  // The refused create: offers on and no minimum_offer (real MySlabs: HTTP 400, 2026-12-08 probe).
+  const { minimum_offer: _noMinimum, ...withoutMinimum } = sampleCreateBody({ external_id: "NB3-samplecard-R-NOMIN" });
+  out[endpointName("createSlab", REFUSED)] = call("createSlab", { body: withoutMinimum });
   out[endpointName("mySlabs")] = call("mySlabs", { query: "status=for-sale&page=1&page_count=1" });
   out[endpointName("createSlab", DUPLICATE)] = call("createSlab", { body: sampleCreateBody() });
 

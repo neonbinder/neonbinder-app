@@ -18,9 +18,12 @@
  * MySlabs is never contacted.
  *
  * Every answer is narrowed here before anything else reads it. Failures carry
- * an NB-written sentence plus the HTTP status, never MySlabs' own text (which
- * can echo the request). Logs carry platform, operation, status and timing,
- * never a token or a body. A 429 names when to come back
+ * an NB-written sentence plus the HTTP status; the sentence is never MySlabs'
+ * own text (which can echo the request). A refusal (a 4xx or 5xx other than
+ * 401 and 429) also carries `detail`, a short sanitised line from MySlabs'
+ * error body (`myslabsErrorDetail`), for the log and the operator's eyes in the
+ * log only: nothing user-facing reads it. Logs carry platform, operation,
+ * status, timing and that detail, never a token, a request body or buyer data. A 429 names when to come back
  * (`retryAfterMs`, parsed by `lib/myslabsListing.myslabsThrottleWaitMs`); the
  * adapter does not retry it, the drain parks the owner until then.
  *
@@ -75,6 +78,8 @@ export interface MyslabsFailure {
   retryAfterMs?: number;
   /** NB-written; safe for logs and the sync record. */
   message: string;
+  /** MySlabs' own reason for a refusal, one sanitised line (`myslabsErrorDetail`). Log-only: never shown to a user or stored. */
+  detail?: string;
 }
 
 export type MyslabsResult<T> = { ok: true; value: T } | { ok: false; failure: MyslabsFailure };
@@ -125,11 +130,12 @@ export function sayMyslabsFailure(failure: MyslabsFailure, refused: string, busy
 function failure(
   kind: MyslabsFailureKind,
   message: string,
-  extra: { httpStatus?: number; retryAfterMs?: number } = {},
+  extra: { httpStatus?: number; retryAfterMs?: number; detail?: string | null } = {},
 ): MyslabsFailure {
   return {
     kind,
     message,
+    ...(extra.detail ? { detail: extra.detail } : {}),
     ...(extra.httpStatus !== undefined ? { httpStatus: extra.httpStatus } : {}),
     ...(extra.retryAfterMs !== undefined ? { retryAfterMs: extra.retryAfterMs } : {}),
   };
@@ -148,8 +154,52 @@ function logCall(operation: string, startedAt: number, outcome: string, httpStat
   );
 }
 
-function logFailure(operation: string, httpStatus: number, extra: { reason?: string; retryAfterMs?: number } = {}): void {
+function logFailure(operation: string, httpStatus: number, extra: { reason?: string; retryAfterMs?: number; detail?: string } = {}): void {
   console.log(JSON.stringify({ msg: "myslabs_seller_error", platform: "myslabs", operation, httpStatus, ...extra }));
+}
+
+const DETAIL_MAX = 200;
+const DETAIL_MAX_FIELDS = 5;
+const DETAIL_MAX_MESSAGES = 3;
+
+/** Every URL cut to its origin and path: a field error can echo an image URL, and a query can hold a signature. */
+function trimUrls(v: string): string {
+  return v.replace(/https?:\/\/[^\s"'<>)\]]+/gi, (m) => {
+    try {
+      const u = new URL(m);
+      return `${u.origin}${u.pathname}`;
+    } catch {
+      return m.split(/[?#]/)[0].replace(/\/\/[^/@]*@/, "//");
+    }
+  });
+}
+
+/**
+ * One short line from a MySlabs error body, for the log: `{detail: "..."}`,
+ * `{error: "..."}`, or Django REST framework's field errors
+ * (`{allow_offer: ["minimum_offer is required ..."]}` reads
+ * `allow_offer: minimum_offer is required ...`). URLs are cut to origin and
+ * path, anything outside printable ASCII becomes `?`, and the line is at most
+ * 200 characters. Null for any other body.
+ */
+export function myslabsErrorDetail(body: unknown): string | null {
+  if (!isRecord(body)) return null;
+  let line: string | null = null;
+  if (typeof body.detail === "string") line = body.detail;
+  else if (typeof body.error === "string") line = body.error;
+  else {
+    const parts: string[] = [];
+    for (const [field, value] of Object.entries(body)) {
+      if (parts.length >= DETAIL_MAX_FIELDS) break;
+      if (!Array.isArray(value)) continue;
+      const messages = value.filter((m): m is string => typeof m === "string").slice(0, DETAIL_MAX_MESSAGES);
+      if (messages.length > 0) parts.push(`${field}: ${messages.join(" ")}`);
+    }
+    if (parts.length > 0) line = parts.join("; ");
+  }
+  if (line === null) return null;
+  const clean = trimUrls(line).replace(/[^\x20-\x7e]/g, "?").slice(0, DETAIL_MAX).trim();
+  return clean === "" ? null : clean;
 }
 
 function isAbort(err: unknown): boolean {
@@ -336,9 +386,10 @@ async function send(ctx: SessionCtx, session: MyslabsSellerSession, opts: SendOp
     return { ok: false, failure: failure("throttled", MYSLABS_SAYS.throttled, { httpStatus: 429, retryAfterMs }) };
   }
   if (!res.ok) {
-    logFailure(opts.operation, res.status);
+    const detail = myslabsErrorDetail(body);
+    logFailure(opts.operation, res.status, detail ? { detail } : {});
     const refused = res.status >= 500 ? MYSLABS_SAYS.busy : MYSLABS_SAYS.refused;
-    return { ok: false, failure: failure("http", refused, { httpStatus: res.status }) };
+    return { ok: false, failure: failure("http", refused, { httpStatus: res.status, detail }) };
   }
   if (text === null) {
     logFailure(opts.operation, res.status, { reason: "body_too_large" });

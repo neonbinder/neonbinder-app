@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { centsToField, dollarsWords, parseDollars } from "./myslabs-money";
+import { centsToField, dollarsWords, parseDollars, parsePercent } from "./myslabs-money";
 
 describe("parseDollars", () => {
   it.each([
@@ -30,4 +30,18 @@ describe("saying cents", () => {
     expect(dollarsWords(1000)).toBe("$10");
     expect(dollarsWords(1250)).toBe("$12.50");
   });
+});
+
+describe("parsePercent", () => {
+  it.each([
+    ["70", 70],
+    ["70%", 70],
+    [" 70 % ", 70],
+    ["1", 1],
+    ["100", 100],
+  ])("%j is %i", (text, percent) => expect(parsePercent(text)).toBe(percent));
+
+  it.each(["", " ", "%", "0", "101", "1000", "70.5", "-5", "abc", "7 0"])("%j is not a minimum offer", (text) =>
+    expect(parsePercent(text)).toBeNull(),
+  );
 });

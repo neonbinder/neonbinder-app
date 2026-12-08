@@ -1,7 +1,8 @@
 /**
  * NEO-749 — the dollar amounts the MySlabs settings take and say: the minimum
  * price and the one shipping amount. The server keeps whole cents (a safe
- * integer, zero or more); the collector types and reads dollars.
+ * integer, zero or more); the collector types and reads dollars. The minimum
+ * offer is a whole percent of the price, 1 to 100.
  */
 
 /** "10", "$10", "12.5", "12.50", "0.99", ".5" become whole cents; anything else (negative, a letter, three decimals, empty) becomes null. */
@@ -21,4 +22,12 @@ export function centsToField(cents: number): string {
 /** Cents as a sentence says them: "$10", "$12.50". */
 export function dollarsWords(cents: number): string {
   return `$${centsToField(cents)}`;
+}
+
+/** "70", "70%" become 70; anything outside a whole number from 1 to 100 (a decimal, zero, 101, a letter, empty) becomes null. */
+export function parsePercent(text: string): number | null {
+  const match = /^(\d{1,3})$/.exec(text.trim().replace(/%$/, "").trim());
+  if (!match) return null;
+  const percent = Number(match[1]);
+  return percent >= 1 && percent <= 100 ? percent : null;
 }

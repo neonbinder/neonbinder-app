@@ -20,7 +20,7 @@ type Connection = {
   connected: boolean;
   needsReauth: boolean;
   sellerConflict: boolean;
-  settings: { minimumCents: number; allowOffers: boolean; shippingCents: number };
+  settings: { minimumCents: number; allowOffers: boolean; shippingCents: number; minimumOfferPercent: number };
   testMode: boolean;
   webhookUrl: string | null;
 };
@@ -66,7 +66,7 @@ function state(over: Partial<Connection> = {}): Connection {
     connected: false,
     needsReauth: false,
     sellerConflict: false,
-    settings: { minimumCents: 1000, allowOffers: true, shippingCents: 0 },
+    settings: { minimumCents: 1000, allowOffers: true, shippingCents: 0, minimumOfferPercent: 70 },
     testMode: false,
     webhookUrl: null,
     ...over,
@@ -97,6 +97,7 @@ beforeEach(() => {
   fn("myslabsConnect:setMinimum").mockResolvedValue(null);
   fn("myslabsConnect:setShipping").mockResolvedValue(null);
   fn("myslabsConnect:setOffers").mockResolvedValue(null);
+  fn("myslabsConnect:setMinimumOffer").mockResolvedValue(null);
 });
 afterEach(cleanup);
 
@@ -478,19 +479,21 @@ describe("Profile → Credentials → MySlabs, listing settings", () => {
     expect(screen.queryByLabelText("MySlabs key")).toBeNull();
   });
 
-  it("the defaults: $10 minimum, offers on, $0 shipping", () => {
+  it("the defaults: $10 minimum, offers on, $0 shipping, 70% minimum offer", () => {
     renderPanel();
     expect(screen.getByRole("heading", { level: 3, name: "Listing settings" })).toBeTruthy();
     expect((screen.getByLabelText("Minimum price ($)") as HTMLInputElement).value).toBe("10");
     expect((screen.getByLabelText("Shipping ($)") as HTMLInputElement).value).toBe("0");
+    expect((screen.getByLabelText("Minimum offer (%)") as HTMLInputElement).value).toBe("70");
     expect((screen.getByRole("checkbox", { name: "Take offers" }) as HTMLInputElement).checked).toBe(true);
   });
 
   it("shows the seller's own settings, cents and all", () => {
-    connection = state({ connected: true, settings: { minimumCents: 1250, allowOffers: false, shippingCents: 399 } });
+    connection = state({ connected: true, settings: { minimumCents: 1250, allowOffers: false, shippingCents: 399, minimumOfferPercent: 55 } });
     renderPanel();
     expect((screen.getByLabelText("Minimum price ($)") as HTMLInputElement).value).toBe("12.50");
     expect((screen.getByLabelText("Shipping ($)") as HTMLInputElement).value).toBe("3.99");
+    expect((screen.getByLabelText("Minimum offer (%)") as HTMLInputElement).value).toBe("55");
     expect((screen.getByRole("checkbox", { name: "Take offers" }) as HTMLInputElement).checked).toBe(false);
   });
 
@@ -505,8 +508,40 @@ describe("Profile → Credentials → MySlabs, listing settings", () => {
     expect((screen.getByLabelText("Minimum price ($)") as HTMLInputElement).value).toBe("12.50");
   });
 
+  it("the minimum offer saves as a whole percent, and nothing else is sent", async () => {
+    renderPanel();
+    fireEvent.change(screen.getByLabelText("Minimum offer (%)"), { target: { value: "85%" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(screen.getByText("Saved. These apply to every slab NeonBinder makes.")).toBeTruthy());
+    expect(fns["myslabsConnect:setMinimumOffer"]).toHaveBeenCalledWith({ percent: 85 });
+    expect(fns["myslabsConnect:setMinimum"]).not.toHaveBeenCalled();
+    expect(fns["myslabsConnect:setShipping"]).not.toHaveBeenCalled();
+    expect((screen.getByLabelText("Minimum offer (%)") as HTMLInputElement).value).toBe("85");
+  });
+
+  it("an unchanged minimum offer sends nothing", async () => {
+    renderPanel();
+    fireEvent.change(screen.getByLabelText("Shipping ($)"), { target: { value: "2" } });
+    fireEvent.submit(screen.getByLabelText("Minimum offer (%)").closest("form")!);
+    await waitFor(() => expect(fns["myslabsConnect:setShipping"]).toHaveBeenCalledWith({ cents: 200 }));
+    expect(fns["myslabsConnect:setMinimumOffer"]).not.toHaveBeenCalled();
+  });
+
+  it.each(["0", "101", "70.5", "lots", ""])("a minimum offer of %j is marked on its field, focused, and nothing is sent", (text) => {
+    renderPanel();
+    fireEvent.change(screen.getByLabelText("Minimum offer (%)"), { target: { value: text } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    const field = screen.getByLabelText("Minimum offer (%)");
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText("Enter a whole number from 1 to 100.")).toBeTruthy();
+    expect(document.activeElement).toBe(field);
+    expect(fns["myslabsConnect:setMinimumOffer"]).not.toHaveBeenCalled();
+    expect(fns["myslabsConnect:setMinimum"]).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Minimum price ($)").getAttribute("aria-invalid")).toBeNull();
+  });
+
   it("shipping saves on Enter, and $0 is a real amount", async () => {
-    connection = state({ connected: true, settings: { minimumCents: 1000, allowOffers: true, shippingCents: 500 } });
+    connection = state({ connected: true, settings: { minimumCents: 1000, allowOffers: true, shippingCents: 500, minimumOfferPercent: 70 } });
     renderPanel();
     fireEvent.change(screen.getByLabelText("Shipping ($)"), { target: { value: "0" } });
     fireEvent.submit(screen.getByLabelText("Shipping ($)").closest("form")!);

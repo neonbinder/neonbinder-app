@@ -27,6 +27,13 @@ export function fieldInvalidBody(field: string): { error: string } {
   return { error: `The field '${field}' is invalid` };
 }
 
+/**
+ * The one DRF field-error body (`{field: [messages]}`) the fake answers, from
+ * the 2026-12-08 probe of a create with `allow_offer` true and no
+ * `minimum_offer`. Its other 400s are `{"error": ...}`.
+ */
+export const MINIMUM_OFFER_REQUIRED_BODY = { allow_offer: ["minimum_offer is required if allow_offer is set to True"] };
+
 export function badParamBody(param: string): { detail: string } {
   return { detail: `Invalid ${param} param` };
 }

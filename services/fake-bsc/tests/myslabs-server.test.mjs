@@ -226,6 +226,65 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
     assert.ok(!("minimum_offer" in off.body));
   });
 
+  // The 2026-12-08 probe: offers on with no minimum_offer is refused in DRF's field-error shape, not the fake's `{error}` shape.
+  const NO_MINIMUM = { allow_offer: ["minimum_offer is required if allow_offer is set to True"] };
+
+  it("a create with allow_offer true and no minimum_offer is the real 400, and makes no slab", async () => {
+    const before = (await ms(fake, "GET", `${V2}/my/slabs?status=for-sale&page=1&page_count=100`, { token: tok })).body.length;
+    for (const over of [{ allow_offer: true }, { allow_offer: true, minimum_offer: null }]) {
+      const r = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-nomin", ...over }) });
+      assert.equal(r.status, 400, JSON.stringify(over));
+      assert.deepEqual(r.body, NO_MINIMUM);
+    }
+    const after = (await ms(fake, "GET", `${V2}/my/slabs?status=for-sale&page=1&page_count=100`, { token: tok })).body.length;
+    assert.equal(after, before);
+  });
+
+  it("a create with allow_offer true and a minimum_offer is accepted, and the answer carries the minimum as a number", async () => {
+    const r = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ allow_offer: true, minimum_offer: "699.99", external_id: "NB3-min" }) });
+    assert.equal(r.status, 201);
+    assert.equal(r.body.allow_offer, true);
+    assert.equal(r.body.minimum_offer, 699.99);
+    const got = await ms(fake, "GET", `${V2}/slabs/${r.body.id}`, { token: tok });
+    assert.equal(got.body.minimum_offer, 699.99);
+    // allow_offer false with no minimum_offer stays accepted.
+    const off = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ allow_offer: false, external_id: "NB3-nooffers" }) });
+    assert.equal(off.status, 201);
+    assert.ok(!("minimum_offer" in off.body));
+  });
+
+  it("the rule applies to the slab a PUT leaves: offers switched on without a minimum are refused, a kept minimum satisfies it", async () => {
+    const created = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-put-offers" }) });
+    const id = created.body.id;
+    const put = (over) => ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: raw({ card_type: null, external_id: "NB3-put-offers", ...over }) });
+    const refused = await put({ allow_offer: true });
+    assert.equal(refused.status, 400);
+    assert.deepEqual(refused.body, NO_MINIMUM);
+    assert.equal((await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body.allow_offer, false, "a refused PUT changes nothing");
+    const nulled = await put({ allow_offer: true, minimum_offer: null });
+    assert.deepEqual(nulled.body, NO_MINIMUM);
+    const ok = await put({ allow_offer: true, minimum_offer: 5 });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.minimum_offer, 5);
+    // The minimum is kept when a later PUT leaves it out: the slab as it stands still has one.
+    const kept = await put({ allow_offer: true, price: "13.00" });
+    assert.equal(kept.status, 200);
+    assert.equal(kept.body.minimum_offer, 5);
+    // Offers off with no minimum is fine, and the minimum is not shown.
+    const off = await put({ allow_offer: false, minimum_offer: null });
+    assert.equal(off.status, 200);
+    assert.ok(!("minimum_offer" in off.body));
+    // Switched on again with the minimum cleared: refused.
+    assert.deepEqual((await put({ allow_offer: true })).body, NO_MINIMUM);
+  });
+
+  it("a missing required field or an invalid value is answered before the offers rule", async () => {
+    const missing = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ allow_offer: true, title: undefined }) });
+    assert.deepEqual(missing.body, { error: "The field 'title' is required" });
+    const invalid = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ allow_offer: true, year: 1800 }) });
+    assert.deepEqual(invalid.body, { error: "The field 'year' is invalid" });
+  });
+
   it("answers the spec's `The field '<name>' is required` for each missing required field", async () => {
     for (const f of ["title", "price", "year", "publish_type", "category"]) {
       const body = raw();

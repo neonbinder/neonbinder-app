@@ -1429,6 +1429,20 @@ lists `GET /slabs` (everyone's for-sale, here the namespace's) and `GET
   one). The webhook's slab object always has the key, `null` until paid.
   **`minimum_offer`** is a number, present only when the slab allows offers and
   one is set.
+- **Offers need a minimum (confirmed by the 2026-12-08 probe of the real API).**
+  A `POST` or `PUT` whose resulting slab has `allow_offer: true` and no
+  `minimum_offer` is `400` with exactly
+  `{"allow_offer":["minimum_offer is required if allow_offer is set to True"]}`,
+  Django REST framework's field-error shape (`{field: [messages]}`), unlike the
+  fake's other `{"error": ...}` answers. With a `minimum_offer` (the probe sent
+  the decimal string `"699.99"`) the create is `201` and the answer carries
+  `minimum_offer` as a JSON number. `allow_offer: false` needs none. On a `PUT`
+  the rule is checked on the slab as it will stand: an omitted `minimum_offer`
+  keeps the stored one, `null` clears it. A missing required field or an
+  invalid value is answered first. Before this probe the fake accepted offers on
+  with no minimum, and the only capture had been made with `allow_offer: false`,
+  so nothing had exercised it; the recorder now captures an offers-on slab and
+  one refused offers-on create (below).
 - The enums (publish type, category, grader, condition, lot type) are the
   spec's; a bad value is `400 {"error":"The field '<name>' is invalid"}` and a
   missing required one is `400 {"error":"The field '<name>' is required"}`.
@@ -1476,10 +1490,13 @@ non-seller body. A rule on the wrong marketplace's prefix is refused when set.
 
 Capture names are `<METHOD> <template>` (plus ` #sold`, ` #duplicate` or
 ` #refused`): token, create, get, update, delete, `my/slabs` for-sale and sold,
-the duplicate-create answer, and a refused update (`PUT .../slabs/:slabId
+the duplicate-create answer, a refused update (`PUT .../slabs/:slabId
 #refused`, the first PUT the real API answered with a 4xx other than 401 or
 429; the fake's own answer to compare is its `400 The field 'title' is
-required`). The fake synthesises the same nine and checks an
+required`), and a refused create (`POST .../slabs #refused`: offers on and no
+`minimum_offer`; the fake's answer to compare is the `400` field-error body
+above, so a real answer of another status or shape shows as `shape_drift`). The
+fake synthesises the same ten and checks an
 uploaded one against its own shape (`ok`, `shape_drift`, `unknown_endpoint`);
 fields real MySlabs may omit (`grade`, `condition`, `minimum_offer` on list
 items, and `payment` on the sold list) are optional. **MySlabs captures are not
@@ -1513,8 +1530,14 @@ runs; acceptable for a one-shot local run.
   seconds it names are printed), 5xx, timeout or network error.
 - **`myslabs-capture`** is a dry run without `--yes`: the exact requests, with the
   secret shown as `<redacted>`. With `--yes` it creates ONE slab titled `NB
-  CAPTURE ...`, `for_sale: false`, priced 999.99, using `--image-url` (an https
-  picture MySlabs can fetch, at most 200 characters), then reads it, PUTs the
+  CAPTURE ...`, `for_sale: false`, priced 999.99 with offers on
+  (`allow_offer: true`, `minimum_offer: "699.99"`, so the captured answers carry
+  `minimum_offer`), using `--image-url` (an https
+  picture MySlabs can fetch, at most 200 characters), then reads it, sends one
+  more create, offers on and **no** `minimum_offer` under its own `external_id`
+  (a counted write; expected `400`, kept as the `POST .../slabs #refused`
+  capture; if MySlabs accepts it, that slab is reported and deleted with the
+  others), PUTs the
   full body with the price changed (tried with `card_type` omitted, then `""`,
   then `null`, each a counted write on the same not-for-sale slab, stopping at
   the first 2xx; the dry run lists all three), reads the for-sale list, the same list with

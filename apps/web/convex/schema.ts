@@ -6084,7 +6084,8 @@ export default defineSchema({
    * The API key itself is never here: it lives only in Secret Manager, behind
    * the browser service. Every setting is optional and its absence is its
    * default, applied by `lib/myslabsListing`: `minimumCents` absent = $10
-   * (1000), `allowOffers` absent = ON, `shippingCents` absent = 0.
+   * (1000), `allowOffers` absent = ON, `shippingCents` absent = 0,
+   * `minimumOfferPercent` (whole percent of the price, 1-100) absent = 70.
    *
    * `webhookToken` is the 43-character base64url secret in the owner's
    * MySlabs webhook URL (`/webhooks/myslabs/<token>`): owner-only, plain like
@@ -6096,6 +6097,7 @@ export default defineSchema({
     minimumCents: v.optional(v.number()),
     allowOffers: v.optional(v.boolean()),
     shippingCents: v.optional(v.number()),
+    minimumOfferPercent: v.optional(v.number()),
     webhookToken: v.optional(v.string()),
     connectedAt: v.optional(v.number()),
     lastUpdated: v.number(),
@@ -6153,6 +6155,8 @@ export default defineSchema({
         priceCents: v.number(),
         shippingCents: v.number(),
         allowOffer: v.boolean(),
+        // Whole cents of the `minimum_offer` NB sent; absent when offers were off (and on rows pushed before NEO-761).
+        minimumOfferCents: v.optional(v.number()),
         contentHash: v.string(),
       }),
     ),
