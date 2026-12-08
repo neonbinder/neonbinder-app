@@ -38,7 +38,6 @@ import type { PhotoSource } from "@/components/modules/CardPhotoViewer/types";
 import { PHOTO_OPENER_ATTR, photoOpenerProps, usePhotoViewer } from "@/components/modules/CardPhotoViewer/usePhotoViewer";
 import { asPendingPhotoEdit } from "@/lib/photo-edit/geometry";
 import Overlay from "../../prototypes/p1/Overlay";
-import type { RowActions as ChecklistRowActions } from "../CardRows";
 import Cascade from "../catalog/Cascade";
 import { EMPTY_DRILL, type Drill } from "../catalog/drill";
 import { useDrillState } from "../catalog/useDrillState";
@@ -336,18 +335,16 @@ const KEY_HELP: { keys: string; does: string }[] = [
 ];
 
 export interface RealAddCardsTabProps {
-  /** The page's row actions, for the picked set's checklist (NEO-750). */
-  actions: ChecklistRowActions;
   /** The card whose drawer is open, ringed in the checklist's rows. */
   selectedCardId: string | null;
 }
 
-export default function RealAddCardsTab({ actions, selectedCardId }: RealAddCardsTabProps) {
+export default function RealAddCardsTab({ selectedCardId }: RealAddCardsTabProps) {
   const side = useSide();
   const { userId } = useAuth();
   const heldKey = heldIntakeKey(userId, side);
   // Keyed: the setup below is seeded once from the photos held for this key.
-  return <AddCardsScreen key={heldKey} heldKey={heldKey} actions={actions} selectedCardId={selectedCardId} />;
+  return <AddCardsScreen key={heldKey} heldKey={heldKey} selectedCardId={selectedCardId} />;
 }
 
 /** What `createIntakeRun` was sent, to compare with the setup once the run has loaded. */
@@ -360,7 +357,6 @@ interface Handover {
 
 function AddCardsScreen({
   heldKey,
-  actions,
   selectedCardId,
 }: { heldKey: string } & RealAddCardsTabProps) {
   useWarmPreprocess();
@@ -1186,15 +1182,6 @@ function AddCardsScreen({
           {lock.locked && gateNews && <span className="sr-only"> {gateNews}</span>}
         </p>
       </div>
-      {/* NEO-750 — the picked set's checklist, the Checklists tab's own, for review and corrections. */}
-      {targetVariantId && (
-        <AddCardsChecklist
-          variantId={targetVariantId}
-          title={targetTitle}
-          actions={actions}
-          selectedCardId={selectedCardId}
-        />
-      )}
       {run ? (
         !notice?.hideWorkspace && (
           <LocalPhotos.Provider value={localPhotos}>
@@ -1212,6 +1199,15 @@ function AddCardsScreen({
         )
       ) : (
         !runParam && <RecentRuns runs={(recent ?? []).filter((r) => r.homeKind === kind)} onOpen={openRun} />
+      )}
+      {/* NEO-750 — the picked set's checklist, the Checklists tab's own, below the lanes; it works on the run's home. */}
+      {targetVariantId && (
+        <AddCardsChecklist
+          variantId={targetVariantId}
+          title={targetTitle}
+          homeId={homeKind === kind ? targetHome : null}
+          selectedCardId={selectedCardId}
+        />
       )}
     </div>
   );

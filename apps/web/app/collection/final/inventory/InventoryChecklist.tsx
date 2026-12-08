@@ -70,7 +70,7 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
 ) {
   const api = usePageApi();
   const writes = useCollectionActions();
-  const { box } = useQuickEntry();
+  const { box, boxFixed } = useQuickEntry();
   const cards = useVariantCards(variantId);
   const copies = useCopiesInVariant(variantId, "inventory");
   const completion = useVariantCompletion(variantId, "inventory");
@@ -392,7 +392,7 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
         <ul
           data-qty-list=""
           aria-label={`Quantities in ${boxName}`}
-          aria-describedby={QUICK_ENTRY_HINT_ID}
+          aria-describedby={boxFixed ? undefined : QUICK_ENTRY_HINT_ID}
           className="space-y-1.5"
         >
           {visible.map((card) => (

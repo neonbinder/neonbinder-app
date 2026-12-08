@@ -13,7 +13,6 @@ import { useLocation, useNavigationType } from "react-router";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import NoticeLine, { NoticeSpokenContext } from "../prototypes/p1/notice";
 import { isOpen, OpenCardDrawer, useCardDrawer } from "./drawerControl";
-import type { RowActions } from "./CardRows";
 import { drillToCard, EMPTY_DRILL, type Drill } from "./catalog/drill";
 import { useDrillState } from "./catalog/useDrillState";
 import {
@@ -38,32 +37,24 @@ import { SkeletonBars } from "./catalog/Skeleton";
 const AddCardsTab = lazy(() => import("./intake/AddCardsTab"));
 const RealAddCardsTab = lazy(() => import("./intake/RealAddCardsTab"));
 import { DemoCollectionProvider, PUBLIC_STORAGE_KEY } from "./data/demoStore";
-import { setLabel, shortCardName } from "./data/labels";
+import { setLabel } from "./data/labels";
 import {
   CollectionStoreContext,
   SideProvider,
   useCard,
-  useCollectionActions,
   useCollectionStore,
   useContainers,
-  useReadOnlyAll,
-  useScope,
   useSetPath,
-  useWants,
-  wantToggle,
 } from "./data/store";
 import type {
   Capabilities,
   Card,
   CardId,
   CollectionTab,
-  Container,
   Scope,
   Side,
   Suggestion,
-  Want,
 } from "./data/types";
-import { useHomeName, useScopedName } from "./catalog/home";
 import { viewOf } from "./drawerParams";
 import InventoryListTab from "./inventory/InventoryListTab";
 // The Sales and Sync status tabs (NEO-370) load only when opened.
@@ -86,9 +77,9 @@ const ConvexPickListTab = lazy(() =>
 // like the scope, and dropped on a tab change (the Inventory list's rail
 // uses `box=` too, and neither may become the other's).
 import { TARGET_BOX_PARAM } from "./inventory/targetBox";
-import { lineSummary } from "./lineItems";
 import MyBindersTab from "./MyBindersTab";
 import MyCardsTab from "./MyCardsTab";
+import { ScopedRows } from "./ScopedRows";
 import {
   CollectionModeProvider,
   ParamLink,
@@ -708,7 +699,7 @@ function CollectionPage({ side, onExit, shell }: { side: Side; onExit?: () => vo
                   {!redirect && tab === "add" && capabilities.intake && (
                     <Suspense fallback={<SkeletonBars rows={4} />}>
                       {storeKind === "convex" ? (
-                        <RealAddCardsTab actions={actions} selectedCardId={drawer?.cardId ?? null} />
+                        <RealAddCardsTab selectedCardId={drawer?.cardId ?? null} />
                       ) : (
                         <AddCardsTab />
                       )}
@@ -778,73 +769,3 @@ function CollectionPage({ side, onExit, shell }: { side: Side; onExit?: () => vo
   );
 }
 
-/**
- * What a row's controls do, built inside the page's scope so a Have files
- * into the scoped binder or box (`useCollectionActions` reads the scope) and
- * a Want is for it.
- */
-function ScopedRows({
-  containers,
-  openCard,
-  run,
-  children,
-}: {
-  containers: Container[] | undefined;
-  openCard: PageApi["openCard"];
-  run: PageApi["run"];
-  children: (actions: RowActions) => ReactNode;
-}) {
-  const writes = useCollectionActions();
-  const into = useHomeName();
-  const scopedName = useScopedName();
-  const scope = useScope();
-  const readOnly = useReadOnlyAll();
-  const wants = useWants();
-  const actions: RowActions = {
-    have: (card, homeId) => {
-      // NEO-374 — All is a view: the row's Have is locked, this is the
-      // backstop. A caller that names its home (a card request's "I have
-      // it") still adds.
-      if (readOnly && !homeId) return;
-      const home = homeId ? (containers?.find((c) => c.id === homeId)?.name ?? into) : into;
-      void run(
-        () => (homeId ? writes.addHave(card, homeId) : writes.addHave(card)),
-        () => `Added ${shortCardName(card)} to ${home}`,
-      );
-    },
-    removeLine: (card, copy) => {
-      void run(
-        () => writes.removeCopy(copy),
-        (r) =>
-          `Removed ${shortCardName(card)}, ${lineSummary(r.removed, containers)}`,
-      );
-    },
-    addAnother: (card) => openCard(card.id, { mode: "add", seed: card }),
-    toggleWant: (card) => {
-      const t = wantToggle(wants ?? NO_WANTS, card.id, scope);
-      const name = shortCardName(card);
-      const forScope = t.binderId && scopedName ? ` for ${scopedName}` : "";
-      void run(
-        () => writes.setWant(t.cardId, t.binderId, t.on),
-        () =>
-          t.on
-            ? `${name} is on your Want List${forScope}`
-            : `${name} is off your Want List`,
-      );
-    },
-    toggleTrade: (card, copy) => {
-      const on = !copy.upForTrade;
-      const name = shortCardName(card);
-      void run(
-        () => writes.setTrade(copy, on),
-        () =>
-          on ? `${name} is up for trade` : `${name} is off the trade pile`,
-      );
-    },
-    open: (card, copyId, list, edit) =>
-      openCard(card.id, { copyId, list: list?.map((c) => c.id), seed: card, edit }),
-  };
-  return <>{children(actions)}</>;
-}
-
-const NO_WANTS: readonly Want[] = [];
