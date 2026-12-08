@@ -18,8 +18,15 @@
 // The cards the second run added go at this spec's next first run, which
 // rebuilds the parallel from Base.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { expectAfterMarketplace } from "../../support/marketplace-wait";
-import { columnOption, columnSearch, drillToSet, pick, setBuilderReady } from "../../support/set-builder";
+import {
+  columnOption,
+  columnSearch,
+  drillToSet,
+  followParallelBuild,
+  parallelBuildEndHeading,
+  pick,
+  setBuilderReady,
+} from "../../support/set-builder";
 import {
   TOPPS_CHROME_2024,
   confirmRemoved,
@@ -68,13 +75,13 @@ test(
     await page.getByRole("button", { name: "Replace and build" }).click();
 
     await page.getByRole("button", { name: "Stop after this one" }).click();
+    // The press is said at once, before the parallel in flight returns (R5: 7 s).
+    await expect(page.getByRole("button", { name: "Stopping after this one…" })).toBeVisible();
     // Building a parallel fetches its checklist from BSC (the fake, NEO-552) before writing
-    // it, and the build shows "Waiting on BuySportsCards" while that call is out: 7 s of our
-    // own time plus the seconds the line is up (measured 3.4 s on the #487 merge-group run (GUIDE)).
-    await expectAfterMarketplace(page, page.getByRole("heading", { name: `Base parallels — stopped after 1 of ${parallels}` }), {
-      platform: "BuySportsCards",
-      what: "the parallel build stopping after one",
-    });
+    // it, under the "Waiting on BuySportsCards" line. NEO-577 (Jason, 2026-12-08): the run is
+    // followed tick by tick, each its own 7 s plus BSC's seconds (GUIDE R5), to its end.
+    await followParallelBuild(page, "Base", { what: "the parallel build stopping after one" });
+    await expect(page.getByRole("heading", { name: `Base parallels — stopped after 1 of ${parallels}` })).toBeVisible();
 
     await expectAccessible(page, { label: "Base parallels build stopped after one" });
 
@@ -177,17 +184,19 @@ test(
         ),
       ).toBeVisible();
       await page.getByRole("button", { name: "Replace and build" }).click();
+      // The first run's "stopped after 1" heading must be gone before this run is followed, or
+      // followParallelBuild would take it for this run's end.
+      await expect(parallelBuildEndHeading(page, "Base")).toBeHidden();
 
       // The collected parallel is first in the run's order (the first run built
       // it first), so stopping after the one in flight stops after it.
       await page.getByRole("button", { name: "Stop after this one" }).click();
+      await expect(page.getByRole("button", { name: "Stopping after this one…" })).toBeVisible();
       // The same BSC round trip as the first run (the fake, NEO-552): the
-      // parallel's checklist is fetched before anything is added, with the wait
-      // line up meanwhile.
-      await expectAfterMarketplace(page, page.getByRole("heading", { name: `Base parallels — stopped after 1 of ${parallels}` }), {
-        platform: "BuySportsCards",
-        what: "the add-only run stopping after the collected parallel",
-      });
+      // parallel's checklist is fetched before anything is added, followed tick
+      // by tick, each its own 7 s plus BSC's seconds (GUIDE R5, NEO-722).
+      await followParallelBuild(page, "Base", { what: "the add-only run stopping after the collected parallel" });
+      await expect(page.getByRole("heading", { name: `Base parallels — stopped after 1 of ${parallels}` })).toBeVisible();
 
       // THE FEATURE: the run asked the marketplaces and added only the cards
       // the parallel lacked: the ones the first run named as on BSC but not in

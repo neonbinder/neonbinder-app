@@ -3468,6 +3468,51 @@ describe("CardChecklist — NEO-102 attention count and walker (NEO-335: one 'N 
       fireEvent.click(screen.getByRole("button", { name: "Close the walk" }));
       expect(mockSettleLeaf).toHaveBeenCalledTimes(2);
     });
+
+    it("NEO-626: never asks while the commit is in flight, and asks once when it lands", async () => {
+      mockSettleLeaf.mockClear();
+      state.cards = [settledCard()];
+      state.liveCandidates = { ready: 0, total: 0, cards: [] };
+      mockResolveEntities.mockResolvedValue({ unknownPlayers: [], unknownTeams: [], batchId: undefined });
+      mockDiscardCandidates.mockResolvedValue(undefined);
+      let finishCommit!: (value: unknown) => void;
+      mockCommitChecklist.mockImplementation(() => new Promise((resolve) => (finishCommit = resolve)));
+      let resolveFetch!: (value: unknown) => void;
+      mockFetchChecklist.mockImplementation(() => new Promise((resolve) => (resolveFetch = resolve)));
+
+      const { rerender } = renderChecklist();
+      fireEvent.click(screen.getByRole("button", { name: SYNC_BUTTON }));
+      await act(async () => {
+        resolveFetch({
+          success: true,
+          message: NOTHING_TO_FETCH_MESSAGE,
+          candidateCount: 0,
+          attachedSides: ["bsc", "sportlots"],
+        });
+      });
+      await waitFor(() => expect(mockCommitChecklist).toHaveBeenCalledTimes(1));
+
+      // The commit's own writes land a waiting name mid-commit: no settle yet.
+      state.cards = [waiting()];
+      await act(async () => {
+        rerender(
+          <MemoryRouter>
+            <CardChecklist
+              variantId={VARIANT_ID}
+              sourceChips={{}}
+              sourceLabelMaps={{ bsc: {}, sportlots: {} }}
+            />
+          </MemoryRouter>,
+        );
+      });
+      expect(mockSettleLeaf).not.toHaveBeenCalled();
+
+      await act(async () => {
+        finishCommit({ count: 2, unreviewedNameCount: 0 });
+      });
+      await waitFor(() => expect(mockSettleLeaf).toHaveBeenCalledTimes(1));
+      expect(mockSettleLeaf).toHaveBeenCalledWith({ leafId: VARIANT_ID });
+    });
   });
 
   it("closing the walk puts the pill back, and the walk is gone", () => {

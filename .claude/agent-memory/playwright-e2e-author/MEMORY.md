@@ -245,3 +245,4 @@
 - [MySlabs fake specs](patterns_myslabs_fake_specs.md) — NEO-749 hop helpers; pending shows on Sales; pulled paid order ships; Pick List order is text
 - [Switch and card-name locators](switch-and-card-name-locators.md) — sr-only Switch: click label text; form-minted cards have no player, a11y name is "#N" only; hasText string not \b
 - [Chip token in a fixture name](patterns_fixture_names_ending_in_a_chip_token.md) — NEO-743 strips CO/LL/TC… from names; header and Player group show the stripped name
+- [Parallel build per tick](patterns_parallel_build_followed_per_tick.md) — followParallelBuild: each k-of-N tick own 7 s + BSC; Stopping… first; end is plain 7 s

@@ -33,6 +33,8 @@ import {
   drillToBaseVariant,
   drillToSet,
   escapeRe,
+  followParallelBuild,
+  parallelBuildEndHeading,
   pick,
   setBuilderReady,
   syncChecklistButton,
@@ -268,16 +270,19 @@ test(
     // now" closes it and keeps the titles as they are (nothing was edited, so no confirm).
     await pick(page, "Variant Types", "Parallel", { search: false });
     await buildAll.click();
+    // STEP 2's run ended "stopped after 0": its end heading must be gone before the new run is
+    // followed, or followParallelBuild would take it for this run's end.
+    await expect(parallelBuildEndHeading(page, "Base")).toBeHidden();
     // STEP 4 wrote nothing, so every parallel is still empty: the run starts at once.
     await expect(stop).toBeVisible();
     await stop.click();
+    // The press is said at once, before the parallel in flight returns (R5: 7 s).
+    await expect(page.getByRole("button", { name: "Stopping after this one…" })).toBeVisible();
     // The build fetches each parallel's checklist from BSC before writing it, and the screen shows
-    // "Waiting on BuySportsCards…" meanwhile: BSC's time plus 7 s of our own (GUIDE hard rule 3).
-    await expectAfterMarketplace(
-      page,
-      page.getByRole("heading", { name: /^Base parallels — stopped after [1-9][0-9]* of [0-9]+/ }),
-      { platform: "BuySportsCards", what: "the parallels build stopping" },
-    );
+    // "Waiting on BuySportsCards…" meanwhile. NEO-577 (Jason, 2026-12-08): the run is followed
+    // tick by tick, each its own 7 s plus BSC's seconds (GUIDE R5), to its end.
+    await followParallelBuild(page, "Base", { what: "the parallels build stopping" });
+    await expect(page.getByRole("heading", { name: /^Base parallels — stopped after [1-9][0-9]* of [0-9]+/ })).toBeVisible();
     await expect(ledgerLine(`${FIRST_PARALLEL} — Built ${BASE_CARDS.length} card`)).toBeVisible();
     const titles = page.getByRole("dialog", { name: "Card titles" });
     await expect(titles).toBeVisible();

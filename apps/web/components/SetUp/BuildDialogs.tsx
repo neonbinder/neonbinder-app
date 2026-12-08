@@ -75,7 +75,7 @@ export function LeafAttentionProbe({
 
   // NEO-681: the leaf's waiting names are settled once when the row is first read, and once more each
   // time its Tidy Up walk closes; never while the walk is open (see `useSettleLeafOnRead`).
-  useSettleLeafOnRead(leafId, cards, paused);
+  useSettleLeafOnRead(leafId, cards, paused, false);
   return null;
 }
 
