@@ -69,6 +69,7 @@
 - [Adopting specs reseed](pattern_adopting_specs_need_reseed_for_planted_break.md) — failed reseed = silent green
 - [Vite from HEAD snapshot](patterns_probe_vite_from_a_head_snapshot.md) — builders' edits HMR-crash a worktree Vite
 - [Publisher vs BSC facets](reference_compare_a_publisher_checklist_with_bsc_facets.md) — one aggregation call
+- [NEO-752 add-only parallel](patterns_neo752_collected_parallel_add_only_specs.md) — Check for new cards, Added N, Cards (N) heading, born BCV- numbers
 - [Checklist = Match Cards source](patterns_checklist_is_a_match_cards_source.md) — NEO-496 paused open, name fallback
 - [Blocked parallel](patterns_blocked_parallel_via_a_collector_copy.md) — NEO-496 Have one built-parallel card
 - [Split list vs page scroll](patterns_split_list_scroll_from_page_scroll_in_a_viewport_red.md) — read which scroll failed

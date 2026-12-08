@@ -5,6 +5,11 @@ metadata:
   type: pattern
 ---
 
+**SUPERSEDED by NEO-752 (2026-12-08):** a collector's copy no longer blocks a
+parallel; it makes the run add only new cards. See
+[[patterns-neo752-collected-parallel-add-only-specs]]. The fixture route (Have via
+/collection, cleanup in `finally`) below still holds; the blocked strings do not.
+
 The seed's 2024 Topps Chrome parallels are all buildable (paused or not), so a
 blocked parallel has to be made. The honest route is the collector guard
 (NEO-358): mark ONE card of a parallel that has cards Have through the real
