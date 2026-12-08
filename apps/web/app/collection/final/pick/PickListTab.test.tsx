@@ -792,9 +792,12 @@ describe("NEO-522: Spacious or Condensed rows", () => {
     fireEvent.click(option("Condensed"));
     const slab = [...document.querySelectorAll("tr")].find((tr) => /Cert /.test(tr.textContent ?? ""))!;
     const grade = [...slab.querySelectorAll("span")].find((el) => /^Cert /.test(el.textContent ?? ""))!;
-    // Inline beside the grade on a wide screen, stacked under it on a phone, never apart.
-    expect(grade.className).toContain("md:ml-1.5");
-    expect(grade.parentElement?.className).toContain("md:whitespace-nowrap");
+    // Inline beside the grade on a wide screen, stacked under it on a phone. NEO-753: each piece stays
+    // whole, and a real space between them is the one place short of 62rem of room they may part.
+    expect(grade.className).toContain("md:whitespace-nowrap");
+    expect(grade.previousSibling?.textContent).toBe(" ");
+    expect((grade.previousElementSibling as HTMLElement).className).toContain("md:whitespace-nowrap");
+    expect(grade.parentElement?.className).toContain("@min-[62rem]:whitespace-nowrap");
     expect(grade.parentElement?.className).toContain("max-md:flex-col");
     // Two orders (Skenes: BSC and eBay) read "BSC 88213, eBay 12-3456" on one nowrap line.
     const skenes = await rowOf(/^Pulled #150 Paul Skenes/);

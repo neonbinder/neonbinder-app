@@ -1228,12 +1228,12 @@ function PickTable({
             )}
             {showQty && sortHead("qty", condensed ? "w-14 md:w-1" : "w-14")}
             {/* The walk already runs Base, then each insert and parallel by name: the variant does not sort apart. */}
-            <th scope="col" className={`${headCell} max-md:hidden ${condensed ? "w-1 @min-[62rem]:w-32 @min-[90rem]:w-auto" : ""}`}>
+            <th scope="col" className={`${headCell} max-md:hidden ${condensed ? "w-1 @max-[62rem]:min-w-28 @min-[62rem]:w-32 @min-[90rem]:w-auto" : ""}`}>
               Variant
             </th>
             {sortHead("number", condensed ? "md:w-1" : "w-16")}
             {sortHead("player", condensed ? "" : "@min-[62rem]:w-[30%]")}
-            {sortHead("set", condensed ? "@max-[90rem]:w-1" : setInCells ? "@min-[62rem]:min-w-36" : "", "detail")}
+            {sortHead("set", condensed ? (setInCells ? "@max-[90rem]:w-1 @max-[62rem]:min-w-36" : "@max-[90rem]:w-1") : setInCells ? "@min-[62rem]:min-w-36" : "", "detail")}
             {sortHead("condition", condensed ? "md:w-1" : "")}
             {sortHead("order", condensed ? "md:w-1" : "w-28")}
             <th scope="col" className={`${headCell} md:hidden`}>
@@ -1830,7 +1830,7 @@ function NotInNbChip({ salesLink }: { salesLink: boolean }) {
   return (
     <span
       title={why}
-      className="nb-pick-chip rounded border border-dashed border-notice-warn-rule bg-notice-warn-bg px-1.5 text-xs font-semibold leading-5 text-notice-warn-ink"
+      className="nb-pick-chip whitespace-nowrap rounded border border-dashed border-notice-warn-rule bg-notice-warn-bg px-1.5 text-xs font-semibold leading-5 text-notice-warn-ink"
     >
       <span>{NOT_IN_NB}</span>
       <span className="sr-only">. {why}</span>
@@ -1989,15 +1989,16 @@ function CondensedRow({
   );
 
   // Condition, or a slab's grade and cert.
-  // Stacked on a phone; inline on a wide screen, where the grade leads and the cert follows it, never apart.
+  // Stacked on a phone; inline on a wide screen, where the grade leads and the cert follows it. NEO-753:
+  // short of 62rem of room the cert may drop under the grade (each stays whole); wider, they never part.
   const condition = (
-    <span className="max-md:flex max-md:flex-col md:block md:whitespace-nowrap">
+    <span className="max-md:flex max-md:flex-col md:block @min-[62rem]:whitespace-nowrap">
       {row.grade ? (
         <>
-          <span className="font-semibold text-ink">
+          <span className="font-semibold text-ink md:mr-0.5 md:whitespace-nowrap">
             {row.grade.grader} {row.grade.grade}
-          </span>
-          <span className="text-xs text-ink-3 tabular-nums md:ml-1.5">Cert {row.grade.cert}</span>
+          </span>{" "}
+          <span className="text-xs text-ink-3 tabular-nums md:whitespace-nowrap">Cert {row.grade.cert}</span>
         </>
       ) : (
         <span className="text-ink-2">{row.condition}</span>

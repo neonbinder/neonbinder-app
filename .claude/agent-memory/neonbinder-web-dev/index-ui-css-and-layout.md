@@ -47,3 +47,4 @@ Radix, Tailwind, theming, sticky/scroll layout, wrapping, Clerk appearance and d
 - [Sticky footer gap is its own padding](reference_sticky_footer_gap_is_its_own_padding.md) — slot bottom-0 + pb-N + -mb-N + bg-surface; bottom-N doubles the gap (sticky pins the border box)
 - [Nav count badge stays out of the link name](reference_nav_count_badge_inside_link_stays_out_of_the_name.md) — aria-hidden pill + aria-describedby; amber rule fails black ink, use pick-amber-ink + surface; 7 tabs fit 1024x600
 - [Table column steering in auto layout](reference_table_column_steering_in_auto_layout.md) — th width hints (min-width ignored), container-query gating, zsh ${=var} in probes
+- [wbr breaks inside nowrap](reference_wbr_breaks_inside_nowrap_use_a_real_space.md) — wrap-only-below-a-width: real space + container nowrap at the breakpoint; nowrap chip fixes its column's min-content
