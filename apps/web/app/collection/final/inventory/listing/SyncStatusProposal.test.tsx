@@ -2,10 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
 import SyncStatusProposal, { reportKey, type SyncStatusProposalProps } from "./SyncStatusProposal";
-import { groupBySet, isErrorProblem } from "./syncBySet";
-import { DEMO_LISTED_TOTALS, demoSyncStatus } from "./syncProposalFixture";
+import { groupBySet, isErrorProblem, type QueuedSet } from "./syncBySet";
+import { DEMO_LISTED_TOTALS, demoQueuedSets, demoSyncStatus } from "./syncProposalFixture";
 import { expectAccessibleInBothModes } from "@/lib/testing/axe";
-import type { PlatformSyncStatus, SyncSetResult, SyncStatus } from "../../data/types";
+import type { PlatformSyncStatus, QueuedSyncCard, SyncSetResult, SyncStatus } from "../../data/types";
 
 /**
  * NEO-759 — the proposed Sync status screen: active and queued syncs on top,
@@ -20,6 +20,9 @@ afterEach(cleanup);
 
 const NOW = new Date(2026, 11, 8, 14, 14).getTime();
 
+const demo = demoSyncStatus(NOW);
+const demoQueued = demoQueuedSets(NOW);
+
 function draw(status: SyncStatus, over: Partial<SyncStatusProposalProps> = {}) {
   const onOpenCard = vi.fn();
   const onReport = vi.fn();
@@ -27,6 +30,7 @@ function draw(status: SyncStatus, over: Partial<SyncStatusProposalProps> = {}) {
     <Theme>
       <SyncStatusProposal
         status={status}
+        queuedSets={[]}
         listedTotals={DEMO_LISTED_TOTALS}
         onOpenCard={onOpenCard}
         onReport={onReport}
@@ -35,6 +39,11 @@ function draw(status: SyncStatus, over: Partial<SyncStatusProposalProps> = {}) {
     </Theme>,
   );
   return { ...view, onOpenCard, onReport };
+}
+
+/** The demo's own status and queue, as the demo tab draws them. */
+function drawDemo(over: Partial<SyncStatusProposalProps> = {}) {
+  return draw(demo, { queuedSets: demoQueued, ...over });
 }
 
 function platform(over: Partial<PlatformSyncStatus> = {}): PlatformSyncStatus {
@@ -68,13 +77,13 @@ function set(over: Partial<SyncSetResult> = {}): SyncSetResult {
 
 describe("order and outline", () => {
   it("puts syncing now and the queue before everything else, then listed now, then the sets", () => {
-    draw(demoSyncStatus(NOW));
+    drawDemo();
     const h2s = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(h2s).toEqual(["Syncing now", "Queued for the next sync (2)", "Listed now", "Recent syncs"]);
+    expect(h2s).toEqual(["Syncing now", "Queued for the next sync (302)", "Listed now", "Recent syncs"]);
   });
 
   it("names a set as a heading and lists each platform under it", () => {
-    draw(demoSyncStatus(NOW));
+    drawDemo();
     const heading = screen.getByRole("heading", { level: 3, name: "1993 Topps Finest Base" });
     const section = heading.closest("section") as HTMLElement;
     expect(within(section).getByText("BuySportsCards")).toBeTruthy();
@@ -84,7 +93,7 @@ describe("order and outline", () => {
   });
 
   it("shows how many cards are listed on each platform", () => {
-    draw(demoSyncStatus(NOW));
+    drawDemo();
     const listed = within(screen.getByRole("heading", { level: 2, name: "Listed now" }).closest("section") as HTMLElement);
     expect(listed.getByText("1,284")).toBeTruthy();
     expect(listed.getByText("342")).toBeTruthy();
@@ -99,9 +108,67 @@ describe("order and outline", () => {
   });
 });
 
+function cards(n: number): QueuedSyncCard[] {
+  return Array.from({ length: n }, (_, i) => ({
+    cardId: `c${i}`,
+    cardNo: `${i + 1}`,
+    cardLabel: `Player ${i + 1}`,
+    variantId: "v1",
+    setLabel: "2024 Topps Chrome Base",
+    changedAt: NOW - (i + 1) * 60_000,
+  }));
+}
+
+function queuedSet(n: number, over: Partial<QueuedSet> = {}): QueuedSet {
+  return { variantId: "v1", setLabel: "2024 Topps Chrome Base", platform: "bsc", count: n, oldestAt: NOW - n * 60_000, cards: cards(n), ...over };
+}
+
+describe("the queue", () => {
+  const queue = () => within(screen.getByRole("heading", { level: 2, name: /Queued for the next sync/ }).closest("section") as HTMLElement);
+
+  it("shows every card on its own line while fewer than 5 wait in a set on a platform", () => {
+    draw({ platforms: [platform({ platform: "bsc" })] }, { queuedSets: [queuedSet(4)] });
+    expect(screen.getByRole("heading", { level: 2, name: "Queued for the next sync (4)" })).toBeTruthy();
+    expect(queue().getAllByRole("listitem")).toHaveLength(4);
+    expect(queue().getByText("#1 Player 1")).toBeTruthy();
+    expect(queue().getByText("#4 Player 4")).toBeTruthy();
+    expect(queue().queryByText(/cards$/)).toBeNull();
+  });
+
+  it("folds 5 or more into one line for the set, with the oldest card's time", () => {
+    draw({ platforms: [platform({ platform: "bsc" })] }, { queuedSets: [queuedSet(5)] });
+    expect(screen.getByRole("heading", { level: 2, name: "Queued for the next sync (5)" })).toBeTruthy();
+    const items = queue().getAllByRole("listitem");
+    expect(items).toHaveLength(1);
+    expect(within(items[0]).getByText("2024 Topps Chrome Base")).toBeTruthy();
+    expect(within(items[0]).getByText("5 cards")).toBeTruthy();
+    expect(items[0].textContent).toMatch(/on BuySportsCards/);
+    expect(items[0].textContent).toMatch(/oldest queued/);
+    expect(queue().queryByText(/#1 Player 1/)).toBeNull();
+  });
+
+  it("counts the same set separately on each platform", () => {
+    draw(
+      { platforms: [platform({ platform: "bsc" }), platform({ platform: "ebay" })] },
+      { queuedSets: [queuedSet(2), queuedSet(2, { platform: "ebay" })] },
+    );
+    expect(queue().getAllByRole("listitem")).toHaveLength(4);
+  });
+
+  it("shows the server's count for a big set, not the length of a list", () => {
+    drawDemo();
+    expect(screen.getByRole("heading", { level: 2, name: "Queued for the next sync (302)" })).toBeTruthy();
+    const items = queue().getAllByRole("listitem");
+    // Two single cards, then the set.
+    expect(items).toHaveLength(3);
+    expect(within(queue().getByText("1993 Topps Finest Base").closest("li") as HTMLElement).getByText("300 cards")).toBeTruthy();
+    expect(queue().getAllByText(/^#\d+ /)).toHaveLength(2);
+  });
+});
+
 describe("steps", () => {
   it("shows the step chips on a sync going now, each named with its state", () => {
-    draw(demoSyncStatus(NOW));
+    drawDemo();
     const steps = screen.getByRole("list", { name: "Sync steps for 2024 Topps Chrome Refractor on eBay" });
     expect(within(steps).getByRole("listitem", { name: "Gathering data, done" })).toBeTruthy();
     expect(within(steps).getByRole("listitem", { name: "Upload photos, done" })).toBeTruthy();
@@ -126,7 +193,7 @@ describe("steps", () => {
   });
 
   it("draws the set going now once, under syncing now, and not again in the recent list", () => {
-    draw(demoSyncStatus(NOW));
+    drawDemo();
     expect(screen.getAllByRole("listitem", { name: "Gathering data, done" })).toHaveLength(1);
     const recent = within(screen.getByRole("heading", { level: 2, name: "Recent syncs" }).closest("section") as HTMLElement);
     // Its other platforms still report under the set; the one running does not.
@@ -175,7 +242,7 @@ describe("what never shows", () => {
   });
 
   it("keeps the unpriced card out of the fixture's rejected set", () => {
-    const status = demoSyncStatus(NOW);
+    const status = demo;
     const goldZone = status.platforms[1].sets.find((s) => s.setLabel === "2024 Score Gold Zone");
     // The fixture hands in an unpriced card beside the rejection ...
     expect(goldZone?.problems.map((p) => p.reason)).toEqual(["rejected", "noPrice"]);
@@ -189,7 +256,7 @@ describe("what never shows", () => {
 
 describe("errors", () => {
   it("shows each error in words with a Report to our crew button named for its set and platform", () => {
-    const { onReport } = draw(demoSyncStatus(NOW));
+    const { onReport } = drawDemo();
     for (const name of [
       "Report to our crew about 1996 Playoff Contenders Base on BuySportsCards",
       "Report to our crew about 2024 Score Gold Zone on eBay",
@@ -208,13 +275,13 @@ describe("errors", () => {
   });
 
   it("says a report went out, in place of its button", () => {
-    draw(demoSyncStatus(NOW), { reported: new Set([reportKey("2024-score-football:gold-zone", "ebay")]) });
+    drawDemo({ reported: new Set([reportKey("2024-score-football:gold-zone", "ebay")]) });
     expect(screen.queryByRole("button", { name: /Report to our crew about 2024 Score Gold Zone on eBay/ })).toBeNull();
     expect(screen.getByText(/Reported to our crew/)).toBeTruthy();
   });
 
   it("opens a card from its link as a button, without leaving the screen", () => {
-    const { onOpenCard } = draw(demoSyncStatus(NOW));
+    const { onOpenCard } = drawDemo();
     const link = screen.getByRole("button", { name: "#301 Caleb Williams" });
     expect(link.getAttribute("aria-haspopup")).toBe("dialog");
     fireEvent.click(link);
@@ -239,7 +306,7 @@ describe("groupBySet", () => {
 
 describe("accessibility", () => {
   it("passes axe in both modes with every state on screen", async () => {
-    const { container } = draw(demoSyncStatus(NOW));
+    const { container } = drawDemo();
     await expectAccessibleInBothModes(container, { label: "sync status proposal, every state" });
   });
 });

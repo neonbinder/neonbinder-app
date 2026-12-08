@@ -14,7 +14,16 @@ import {
   type LedgerLine,
 } from "./SyncStatusView";
 import { PLATFORM_NAME, problemCardName, problemSentence, runStepsName, stepName, STEP_STATE_WORD, whenSynced } from "./copy";
-import { groupBySet, hasError, type ActiveSync, type PlatformOutcome, type QueuedRow, type SetGroup } from "./syncBySet";
+import {
+  groupBySet,
+  hasError,
+  queuedCardCount,
+  queueLines,
+  type ActiveSync,
+  type PlatformOutcome,
+  type QueuedSet,
+  type SetGroup,
+} from "./syncBySet";
 
 /**
  * NEO-759 — the proposed Inventory → Sync status screen. Presentational:
@@ -43,6 +52,12 @@ import { groupBySet, hasError, type ActiveSync, type PlatformOutcome, type Queue
 export interface SyncStatusProposalProps {
   status: SyncStatus;
   /**
+   * What waits for the next sync, by set and platform, each with the server's
+   * own count (the queue list is capped, so a count can't come from `status`).
+   * A set with fewer than 5 cards queued lists them; 5 or more is one line.
+   */
+  queuedSets: ReadonlyArray<QueuedSet>;
+  /**
    * Cards listed now on each platform. Its own number: a set list is capped,
    * so it can't be added up from the sets below.
    */
@@ -65,12 +80,13 @@ const SHEET = "rounded-lg border border-rule-strong bg-raised shadow-offset";
 
 export default function SyncStatusProposal({
   status,
+  queuedSets,
   listedTotals,
   onOpenCard,
   onReport,
   reported,
 }: SyncStatusProposalProps) {
-  const { active, queued, queuedMore, sets } = groupBySet(status);
+  const { active, sets } = groupBySet(status);
   const platforms = status.platforms.map((p) => p.platform);
   if (platforms.length === 0) {
     return <p className="rounded-md border border-dashed border-rule-strong px-3 py-2 text-sm text-ink-3">Nothing has synced yet. Press Sync on a checklist and it shows up here.</p>;
@@ -92,7 +108,7 @@ export default function SyncStatusProposal({
         </section>
       )}
 
-      {queued.length > 0 && <Queue rows={queued} more={queuedMore} />}
+      {queuedCardCount(queuedSets) > 0 && <Queue queuedSets={queuedSets} />}
 
       <section aria-labelledby="listed-now" className="space-y-3">
         <h2 id="listed-now" className={H2}>
@@ -182,28 +198,41 @@ function StepChips({ lines, name }: { lines: ReadonlyArray<LedgerLine>; name: st
   );
 }
 
-function Queue({ rows, more }: { rows: ReadonlyArray<QueuedRow>; more: boolean }) {
-  const n = rows.length;
+function Queue({ queuedSets }: { queuedSets: ReadonlyArray<QueuedSet> }) {
+  const lines = queueLines(queuedSets);
   return (
     <section aria-labelledby="queued" className="space-y-3">
       <h2 id="queued" className={H2}>
-        Queued for the next sync ({more ? `${n}+` : n})
+        Queued for the next sync ({queuedCardCount(queuedSets).toLocaleString()})
       </h2>
       <ul aria-labelledby="queued" className={`divide-y divide-rule-strong text-sm ${SHEET}`}>
-        {rows.map(({ platform, card }) => (
-          <li key={`${platform}-${card.cardId}-${card.changedAt}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2.5">
-            <span className="min-w-0 flex-1">
-              <span className="font-semibold tabular-nums text-ink">
-                {card.cardNo || card.cardLabel?.trim() ? problemCardName(card) : GONE_CARD}
+        {lines.map((line) =>
+          line.kind === "card" ? (
+            <li key={`${line.platform}-${line.card.cardId}-${line.card.changedAt}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2.5">
+              <span className="min-w-0 flex-1">
+                <span className="font-semibold tabular-nums text-ink">
+                  {line.card.cardNo || line.card.cardLabel?.trim() ? problemCardName(line.card) : GONE_CARD}
+                </span>
+                <span className="text-ink-2">
+                  {" "}
+                  in {line.card.setLabel} on {PLATFORM_NAME[line.platform]}
+                </span>
               </span>
-              <span className="text-ink-2">
-                {" "}
-                in {card.setLabel} on {PLATFORM_NAME[platform]}
+              <span className="tabular-nums text-ink-3">queued {whenSynced(line.card.changedAt)}</span>
+            </li>
+          ) : (
+            <li key={`${line.platform}-${line.set.variantId}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2.5">
+              <span className="min-w-0 flex-1">
+                <span className="font-semibold text-ink">{line.set.setLabel}</span>
+                <span className="text-ink-2">
+                  {" "}
+                  on {PLATFORM_NAME[line.platform]} · <span className="tabular-nums">{line.set.count.toLocaleString()} cards</span>
+                </span>
               </span>
-            </span>
-            <span className="tabular-nums text-ink-3">queued {whenSynced(card.changedAt)}</span>
-          </li>
-        ))}
+              <span className="tabular-nums text-ink-3">oldest queued {whenSynced(line.set.oldestAt)}</span>
+            </li>
+          ),
+        )}
       </ul>
     </section>
   );

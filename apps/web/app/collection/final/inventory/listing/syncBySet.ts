@@ -48,10 +48,50 @@ export interface ActiveSync {
   steps: SyncStep[];
 }
 
-/** A card waiting for the next sync, with the platform it waits on. */
-export interface QueuedRow {
+/**
+ * What waits for the next sync in one set on one platform. `count` is the
+ * server's own number for it: the queue list is capped (100 cards a platform,
+ * 30 named), so it can't be added up from `cards`.
+ */
+export interface QueuedSet {
+  variantId: VariantId;
+  setLabel: string;
   platform: ListingPlatform;
-  card: QueuedSyncCard;
+  count: number;
+  /** When the oldest queued card changed (ms). */
+  oldestAt: number;
+  /** The cards themselves; only a small queue is listed card by card, so a big one may leave them out. */
+  cards?: QueuedSyncCard[];
+}
+
+/** A queue this size or bigger is one line for its set; smaller, every card gets its own line. */
+export const QUEUE_SET_LINE_FROM = 5;
+
+/** One line of the queue: a single card, or a whole set on one platform. */
+export type QueueLine =
+  | { kind: "card"; platform: ListingPlatform; card: QueuedSyncCard }
+  | { kind: "set"; platform: ListingPlatform; set: QueuedSet };
+
+/**
+ * The queue's lines, oldest first (Jason, 2026-12-08: "show all the cards if
+ * the count is less than 5, otherwise just show the Set info").
+ */
+export function queueLines(queuedSets: ReadonlyArray<QueuedSet>): QueueLine[] {
+  const lines: Array<{ at: number; line: QueueLine }> = [];
+  for (const set of queuedSets) {
+    if (set.count <= 0) continue;
+    if (set.count < QUEUE_SET_LINE_FROM && set.cards !== undefined) {
+      for (const card of set.cards) lines.push({ at: card.changedAt, line: { kind: "card", platform: set.platform, card } });
+    } else {
+      lines.push({ at: set.oldestAt, line: { kind: "set", platform: set.platform, set } });
+    }
+  }
+  return lines.sort((a, b) => a.at - b.at).map((l) => l.line);
+}
+
+/** Cards waiting in all, for the queue's heading. */
+export function queuedCardCount(queuedSets: ReadonlyArray<QueuedSet>): number {
+  return queuedSets.reduce((n, set) => n + Math.max(0, set.count), 0);
 }
 
 /** One platform's last result for one set. */
@@ -79,9 +119,6 @@ export interface SetGroup {
 
 export interface SyncBySet {
   active: ActiveSync[];
-  queued: QueuedRow[];
-  /** More cards are waiting than the queue names. */
-  queuedMore: boolean;
   sets: SetGroup[];
 }
 
@@ -92,8 +129,6 @@ export function hasError(outcome: PlatformOutcome): boolean {
 
 export function groupBySet(status: SyncStatus): SyncBySet {
   const active: ActiveSync[] = [];
-  const queued: QueuedRow[] = [];
-  let queuedMore = false;
   const bySet = new Map<VariantId, SetGroup>();
 
   for (const p of status.platforms) {
@@ -106,8 +141,6 @@ export function groupBySet(status: SyncStatus): SyncBySet {
         steps: p.running.steps ?? [],
       });
     }
-    for (const card of p.queued.cards) queued.push({ platform: p.platform, card });
-    if (p.queued.more) queuedMore = true;
 
     for (const set of p.sets) {
       // The set syncing now is drawn under "Syncing now"; nothing says it twice.
@@ -133,7 +166,6 @@ export function groupBySet(status: SyncStatus): SyncBySet {
     }
   }
 
-  queued.sort((a, b) => a.card.changedAt - b.card.changedAt);
   const sets = [...bySet.values()].sort((a, b) => b.lastAt - a.lastAt);
-  return { active, queued, queuedMore, sets };
+  return { active, sets };
 }
