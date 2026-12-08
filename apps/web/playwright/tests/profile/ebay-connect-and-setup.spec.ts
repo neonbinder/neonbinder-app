@@ -18,9 +18,11 @@
 //      "Fresh-only" below). Home again, the page says who is connected and
 //      where to start; the consent screen is not in Back's path. Connected IS
 //      listing, but nothing goes up until the setup is done: "5 to go".
-//   4. Sync status agrees ("Setup unfinished") and links back to the page;
-//      Back returns. Sales, next door, has none yet and names eBay (the
-//      connection put it in play) with its orders page one link away; Back.
+//   4. Sync status agrees: the eBay "Listed now" tile (NEO-759) says the setup
+//      isn't finished, in pink, and not that eBay isn't connected; its "Finish
+//      your eBay setup" link goes back to the page; Back returns. Sales, next
+//      door, has none yet and names eBay (the connection put it in play) with
+//      its orders page one link away; Back.
 //   5. Offers and Packing: "Take Best Offers" starts on; they turn it off. The
 //      weight of a single card, 1 oz to 3 oz by Enter, says "Saved." (one
 //      client's writes land in order, so that line also says the switch's
@@ -52,6 +54,10 @@
 //      (`connectEbayAndFinishSetup`, `seller: "alt"`, `setMeUp: "not offered"`).
 //      Disconnect again. The afterEach disconnects on a failure.
 //
+// Pink. The setup line's pink IS the claim (a blocker in the tile, NEO-759), so
+// it is read as painted: `notice-danger-ink` is `neon-pink-text` (app/theme.css),
+// #ff40a3 in the dark mode the suite runs in (`expectAccessible` ends dark).
+//
 // Fresh-only (GUIDE "fresh-only specs"): the `alt` seller is new only once per
 // seed. The fake keeps a seller's policies, payment and returns, location and
 // opt-in for the namespace until the pass's scripted reset, so a second run on
@@ -68,7 +74,7 @@
 // with it), and every box set to in-person, which is left that way. On that
 // account's fake `alt` seller it leaves two shipping policies, NB's standard
 // payment and returns policies and a location, until the pass's reset.
-import { inventoryTabs, putOtherBoxesInPerson } from "../../support/collection";
+import { inventoryTabs, putOtherBoxesInPerson, syncStatusTab } from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection } from "../../support/credentials";
 import { EBAY_POLICY } from "../../support/ebayFake";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -77,7 +83,12 @@ const EBAY = "eBay";
 const CREDENTIALS = /\/profile\/credentials\?platform=ebay$/;
 const CONSENT_HEADING = "Heads up: connecting starts listing";
 const PAUSED_LINE = "eBay is on a break. Your changes wait here and go up when it's back.";
+/** EBAY_SETUP_LINE (lib/marketplace/listing-copy.ts): the eBay tile's pink blocker while the setup is unfinished. */
 const SETUP_NOTE = "Your eBay setup isn't finished, so nothing goes up there yet.";
+/** notConnectedLine("ebay") (SyncStatusView.tsx): the tile's plain line when eBay isn't connected. */
+const NOT_CONNECTED_NOTE = "eBay isn't connected, so nothing lists there.";
+/** `neon-pink-text` in dark mode (app/theme.css): the ink of a blocker in a "Listed now" tile. */
+const BLOCKER_PINK = "rgb(255, 64, 163)";
 const STILL_NO_SHIPPING = "Still no shipping policies on eBay. Make one there, then check again.";
 const SHIPPING_IN = "Your shipping policies are in. Pick away.";
 const PICK_TWO = "Pick two of your own eBay shipping policies: one for cards under $20, one for $20 and up.";
@@ -179,18 +190,23 @@ test(
     // --- 4. Sync status agrees, and links back to the page ---------------------------------------------
     await page.goto("/inventory?tab=sync");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
-    const unfinished = page.getByRole("region", { name: EBAY, exact: true });
-    await expect(unfinished.getByText("Setup unfinished", { exact: true })).toBeVisible();
-    await expect(unfinished.getByText(SETUP_NOTE)).toBeVisible();
-    await expect(unfinished.getByText("Not connected", { exact: true })).toBeHidden();
+    // NEO-759: no eBay region and no "Setup unfinished" word; the eBay "Listed now"
+    // tile ("eBay" then "<N> listed") carries the blocker in pink, with production's
+    // link (StateNote's "Finish your eBay setup"), and not the not-connected line.
+    const tile = syncStatusTab(page).listedTile(EBAY);
+    const setupNote = tile.getByText(SETUP_NOTE);
+    await expect(tile).toBeVisible();
+    await expect(setupNote).toBeVisible();
+    await expect(setupNote).toHaveCSS("color", BLOCKER_PINK);
+    await expect(tile.getByText(NOT_CONNECTED_NOTE)).toHaveCount(0);
     await expectAccessible(page, { label: "Inventory Sync status, eBay setup unfinished" });
-    const finishSetup = unfinished.getByRole("link", { name: "Finish your eBay setup", exact: true });
+    const finishSetup = tile.getByRole("link", { name: "Finish your eBay setup", exact: true });
     await finishSetup.click();
     await expect(page).toHaveURL(CREDENTIALS);
     await expect(connectedLine).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(/[?&]tab=sync/);
-    await expect(unfinished.getByText("Setup unfinished", { exact: true })).toBeVisible();
+    await expect(setupNote).toBeVisible();
     // Sales: none yet on this account, and eBay is named (connected, so in play),
     // with its orders page one link away. Back returns to Sync status.
     await inventoryTabs(page).getByRole("link", { name: "Sales", exact: true }).click();
@@ -205,7 +221,7 @@ test(
     await expectAccessible(page, { label: "Inventory Sales, none yet, eBay named" });
     await page.goBack();
     await expect(page).toHaveURL(/[?&]tab=sync/);
-    await expect(unfinished.getByText("Setup unfinished", { exact: true })).toBeVisible();
+    await expect(setupNote).toBeVisible();
     await finishSetup.click();
     await expect(page).toHaveURL(CREDENTIALS);
 
