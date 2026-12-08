@@ -4235,7 +4235,10 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
 
     describe("quick prices (NEO-760)", () => {
       type Scope = Pick<typeof screen, "queryByRole">;
-      const quick = (price: string, scope: Scope = screen) => scope.queryByRole("button", { name: `Price $${price} for ${CARD}` });
+      const LABEL: Record<string, string> = { "0.99": "$1", "1.99": "$2", "4.99": "$5", "9.99": "$10" };
+      // Exact names: "$1" is a prefix of "$10".
+      const quick = (price: string, scope: Scope = screen) =>
+        scope.queryByRole("button", { name: `${LABEL[price]} quick price, fills ${price}, for ${CARD}`, exact: true });
       const shown = (scope: Scope = screen) => ["0.99", "1.99", "4.99", "9.99"].filter((p) => quick(p, scope));
 
       it("offers every shortcut when the run has no price", () => {
@@ -4305,6 +4308,63 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         await waitFor(() => expect(setPrice()).toHaveBeenCalledWith({ runId, pairId: "pair1", priceCents: 499 }));
         expect(within(dialog).getByRole("textbox", { name: `Price, ${CARD}` })).toBe(document.activeElement);
         expect(save()).not.toHaveBeenCalled();
+      });
+
+      it("with no card to price they are disabled and write nothing, on the tile and in the drawer", () => {
+        boxWithMin(undefined, { cardId: undefined });
+        const tile = quick("0.99")!;
+        expect((tile as HTMLButtonElement).disabled).toBe(true);
+        fireEvent.click(tile);
+        fireEvent.click(screen.getByRole("button", { name: `Review ${CARD}` }));
+        const dialog = screen.getByRole("dialog");
+        const inDrawer = quick("1.99", within(dialog))!;
+        expect((inDrawer as HTMLButtonElement).disabled).toBe(true);
+        fireEvent.click(inDrawer);
+        expect(setPrice()).not.toHaveBeenCalled();
+      });
+
+      it("a press clears the alert and invalid mark of a mistyped price, and fills it", async () => {
+        const { runId } = boxWithMin(undefined);
+        const field = priceField()!;
+        fireEvent.change(field, { target: { value: "4.2.5" } });
+        fireEvent.keyDown(field, { key: "Enter" });
+        expect(screen.getByRole("alert")).toBeTruthy();
+        expect(field.getAttribute("aria-invalid")).toBe("true");
+        fireEvent.click(quick("4.99")!);
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(field.getAttribute("aria-invalid")).toBeNull();
+        expect(field.value).toBe("4.99");
+        await waitFor(() => expect(setPrice()).toHaveBeenCalledWith({ runId, pairId: "pair1", priceCents: 499 }));
+      });
+
+      it("a press replaces a half-typed price", async () => {
+        const { runId } = boxWithMin(undefined);
+        const field = priceField()!;
+        field.focus();
+        fireEvent.change(field, { target: { value: "7." } });
+        fireEvent.click(quick("1.99")!);
+        expect(field.value).toBe("1.99");
+        await waitFor(() => expect(setPrice()).toHaveBeenCalledWith({ runId, pairId: "pair1", priceCents: 199 }));
+      });
+
+      it("a press lifts the card's wait for a price and lets it be saved", () => {
+        boxWithMin(undefined);
+        const yes = () => screen.getByRole("button", { name: `Save ${CARD}` });
+        expect(screen.getByText(INTAKE_NEEDS_PRICE_LINE)).toBeTruthy();
+        expect(yes().getAttribute("aria-disabled")).toBe("true");
+        fireEvent.click(quick("0.99")!);
+        expect(screen.queryByText(INTAKE_NEEDS_PRICE_LINE)).toBeNull();
+        expect(yes().getAttribute("aria-disabled")).toBe("false");
+      });
+
+      it("a press selects the filled text, so typing replaces it", () => {
+        boxWithMin(undefined);
+        fireEvent.click(quick("0.99")!);
+        const field = priceField()!;
+        expect(document.activeElement).toBe(field);
+        expect(field.value).toBe("0.99");
+        expect(field.selectionStart).toBe(0);
+        expect(field.selectionEnd).toBe(field.value.length);
       });
     });
 

@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
 import CardFace from "../../prototypes/_shared/CardFace";
@@ -373,6 +373,8 @@ export function PriceInput({
 }) {
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
+  /** Shortcut presses so far: each focuses and selects the field once its new text is in. */
+  const [fills, setFills] = useState(0);
   const [draft, setDraft] = useState<string | null>(null);
   /** What's wrong with the price typed, shown under the field until a price is typed. */
   const [problem, setProblem] = useState<string | null>(null);
@@ -393,8 +395,14 @@ export function PriceInput({
     setProblem(null);
     setDraft(text);
     onCommit(text);
-    field.current?.focus();
+    setFills((n) => n + 1);
   };
+  // After the new text is committed, so selecting it means typing replaces it.
+  useLayoutEffect(() => {
+    if (fills === 0) return;
+    field.current?.focus();
+    field.current?.select();
+  }, [fills]);
   return (
     <div className="flex flex-col gap-0.5 text-sm">
       <div className="flex flex-wrap items-center gap-1">
@@ -453,8 +461,8 @@ export function PriceInput({
                   variant="secondary"
                   outline
                   disabled={disabled}
-                  aria-label={`Price $${(s.cents / 100).toFixed(2)} for ${cardLabel}`}
-                  className="max-sm:min-h-11"
+                  aria-label={`${s.label} quick price, fills ${(s.cents / 100).toFixed(2)}, for ${cardLabel}`}
+                  className="max-sm:min-h-11 sm:min-h-8"
                   onClick={() => fill(s.cents)}
                 >
                   {s.label}
