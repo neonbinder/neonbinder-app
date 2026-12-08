@@ -7,10 +7,10 @@
 // and no player, which is born a team card (TC); #2 with neither, which is
 // not. The collector marks both Have in Main, makes the binder, and Find cards
 // (it opens on its own) offers #1 alone; #1 is added and lands in the binder.
-// The "Which" picker lists every card feature (24, Rookie cards first, "1st
+// The "Which" picker lists every card feature (26, Rookie cards first, "1st
 // cards (first card)" last) in two groups, "What's on it" (13) then "Card
-// type" (11). Before that, #1's Collection card detail says "Card type: Team
-// Card" and #2's has no "Card type" row (R2). The line turned around ("Leave these out": "this set, and not
+// type" (13, "Instant replays" and "Pro Bowl cards" after "Draft picks").
+// Before that, #1's Collection card detail says "Card type: Team Card" and #2's has no "Card type" row (R2). The line turned around ("Leave these out": "this set, and not
 // Team cards") makes Find cards offer #2 alone, once the first binder is gone
 // and #1 is back in Main.
 //
@@ -168,13 +168,19 @@ test(
       await expect(confirm.getByText("Its 1 card goes back to Main. You can't undo this.")).toBeVisible();
       await confirm.getByRole("button", { name: "Yes, delete it" }).click();
       await expect(confirm).toBeHidden();
+      // The confirm and the binder leave with the optimistic removal; the notice
+      // is the server's answer. Wait for it before the next press: a New binder
+      // dialog opened before the answer is shut by it.
+      await expect(
+        page.getByRole("status").filter({ hasText: `${name} is off the shelf. Its card went back to Main.` }),
+      ).toBeVisible();
       await expect(shelf.getByRole("button", { name: new RegExp(`^${escapeRe(name)},`) })).toHaveCount(0);
     };
 
     const which = await startFeatureBinder(binder, false);
     // Every card feature is offered, in the picker's order.
     const features = which.getByRole("option");
-    await expect(features).toHaveCount(24);
+    await expect(features).toHaveCount(26);
     await expect(features.first()).toHaveText("Rookie cards");
     await expect(features.last()).toHaveText("1st cards (first card)");
     // Two groups: what's on the card, then its card type. In a closed select
@@ -186,8 +192,12 @@ test(
     await expect(groups.first()).toHaveAttribute("label", "What's on it");
     await expect(groups.first().getByRole("option")).toHaveCount(13);
     await expect(groups.last()).toHaveAttribute("label", "Card type");
-    await expect(groups.last().getByRole("option")).toHaveCount(11);
+    await expect(groups.last().getByRole("option")).toHaveCount(13);
     await expect(groups.last().getByRole("option").first()).toHaveText("Team cards");
+    // IR and PB (NEO-743) follow Draft picks, before the 1st label.
+    await expect(groups.last().getByRole("option").nth(9)).toHaveText("Draft picks");
+    await expect(groups.last().getByRole("option").nth(10)).toHaveText("Instant replays");
+    await expect(groups.last().getByRole("option").nth(11)).toHaveText("Pro Bowl cards");
     await expectAccessible(page, { within: newDialog, label: "New smart binder, a Team cards line" });
     await newDialog.getByRole("button", { name: "Put it on the shelf" }).click();
     await expect(newDialog).toBeHidden();
