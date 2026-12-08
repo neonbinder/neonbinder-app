@@ -37,7 +37,7 @@
  * step and the queue. Only `statusForSet` is public (admin).
  */
 
-import { getConvexSize, v } from "convex/values";
+import { ConvexError, getConvexSize, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
@@ -320,6 +320,119 @@ export const declareLine = internalMutation({
       generation: 0,
       createdByUserId: args.createdByUserId,
     });
+  },
+});
+
+/** Most lines one `declareLines` call takes (`fetchOptions` sends batches of this size). */
+export const MAX_DECLARE_LINES_PER_CALL = 100;
+
+/**
+ * NEO-754 — `declareLine` for a batch. The same rows and fields N serial
+ * `declareLine` calls write, in the given order, but the set's headers are read
+ * ONCE (serial calls each read the whole set to check the cap, so 300 lines
+ * were O(n²) and held write locks that the Base check's `begin` then lost to).
+ *
+ *  - Existing header: keeps its status and answer; a display field that differs
+ *    is refreshed, and the patch is skipped when nothing differs.
+ *  - New header: a `waiting` header, unless the set already holds
+ *    `MAX_HEADERS_PER_SET` (counting this batch's own inserts, as serial calls
+ *    would): that line, and every later new one, answers `null`, while lines
+ *    whose header exists are still refreshed.
+ *  - A line repeated in the batch meets the header its first copy made.
+ *
+ * Answers one entry per line, in order: the header's id or `null`. Every entry
+ * is `null` without a live run.
+ */
+export const declareLines = internalMutation({
+  args: {
+    setId: v.id("selectorOptions"),
+    lines: v.array(
+      v.object({
+        side: fetchCacheSideValidator,
+        kind: fetchCacheKindValidator,
+        requestKey: v.string(),
+        domain: v.string(),
+        label: v.optional(v.string()),
+        platformValue: v.optional(v.string()),
+        variantTypeId: v.optional(v.id("selectorOptions")),
+      }),
+    ),
+    createdByUserId: v.string(),
+  },
+  returns: v.array(v.union(v.id("marketplaceFetchCache"), v.null())),
+  handler: async (ctx, args) => {
+    if (args.lines.length > MAX_DECLARE_LINES_PER_CALL) {
+      throw new ConvexError(`declareLines takes at most ${MAX_DECLARE_LINES_PER_CALL} lines.`);
+    }
+    const run = await liveRun(ctx, args.setId);
+    if (!run) return args.lines.map(() => null);
+    await touchRunActivity(ctx, run, Date.now());
+
+    type Held = {
+      _id: Id<"marketplaceFetchCache">;
+      label?: string;
+      platformValue?: string;
+      variantTypeId?: Id<"selectorOptions">;
+    };
+    const held = await ctx.db
+      .query("marketplaceFetchCache")
+      .withIndex("by_set_side_key", (q) => q.eq("setId", args.setId))
+      .take(MAX_HEADERS_PER_SET);
+    const byKey = new Map<string, Held>();
+    for (const header of held) byKey.set(`${header.side}\u0000${header.requestKey}`, header);
+    let count = held.length;
+    let warned = false;
+
+    const ids: Array<Id<"marketplaceFetchCache"> | null> = [];
+    for (const line of args.lines) {
+      const display: Pick<Held, "label" | "platformValue" | "variantTypeId"> = {
+        ...(line.label !== undefined ? { label: cut(line.label) } : {}),
+        ...(line.platformValue !== undefined ? { platformValue: cut(line.platformValue) } : {}),
+        ...(line.variantTypeId !== undefined ? { variantTypeId: line.variantTypeId } : {}),
+      };
+      const key = `${line.side}\u0000${line.requestKey}`;
+      const existing = byKey.get(key);
+      if (existing) {
+        const changed =
+          (display.label !== undefined && display.label !== existing.label) ||
+          (display.platformValue !== undefined &&
+            display.platformValue !== existing.platformValue) ||
+          (display.variantTypeId !== undefined &&
+            display.variantTypeId !== existing.variantTypeId);
+        if (changed) {
+          await ctx.db.patch(existing._id, display);
+          Object.assign(existing, display);
+        }
+        ids.push(existing._id);
+        continue;
+      }
+      if (count >= MAX_HEADERS_PER_SET) {
+        if (!warned) {
+          warned = true;
+          console.warn(
+            `[marketplaceFetchCache] declareLines: set holds ${MAX_HEADERS_PER_SET} headers, ` +
+              `the most it keeps; fetching live, writing nothing`,
+          );
+        }
+        ids.push(null);
+        continue;
+      }
+      const id = await ctx.db.insert("marketplaceFetchCache", {
+        setId: args.setId,
+        side: line.side,
+        kind: line.kind,
+        requestKey: line.requestKey,
+        domain: line.domain,
+        ...display,
+        status: "waiting",
+        generation: 0,
+        createdByUserId: args.createdByUserId,
+      });
+      count += 1;
+      byKey.set(key, { _id: id, ...display });
+      ids.push(id);
+    }
+    return ids;
   },
 });
 

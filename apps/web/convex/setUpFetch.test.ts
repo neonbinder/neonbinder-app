@@ -16,6 +16,7 @@ import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
+import * as cacheModule from "./marketplaceFetchCache";
 
 const modules = (
   import.meta as unknown as {
@@ -94,6 +95,8 @@ const wire = {
   options: [] as Filters[],
   /** Status each next checklist request answers (consumed in order). */
   checklistStatus: [] as number[],
+  /** How many insert/parallel options the lists call answers (Anime and Chrome first). */
+  optionCount: 2,
 };
 
 const BASE_CARDS = [
@@ -106,6 +109,7 @@ beforeEach(() => {
   wire.checklist = [];
   wire.options = [];
   wire.checklistStatus = [];
+  wire.optionCount = 2;
   st.token = "test-bsc-token";
   st.addStepFails = null;
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -140,10 +144,17 @@ beforeEach(() => {
       wire.options.push(body.filters ?? {});
       return ok({
         aggregations: {
-          variantName: [
-            { label: "Anime", slug: "anime", count: 4 },
-            { label: "Chrome", slug: "chrome", count: 2 },
-          ],
+          variantName:
+            wire.optionCount === 2
+              ? [
+                  { label: "Anime", slug: "anime", count: 4 },
+                  { label: "Chrome", slug: "chrome", count: 2 },
+                ]
+              : Array.from({ length: wire.optionCount }, (_, i) => ({
+                  label: `Option ${i}`,
+                  slug: `option-${i}`,
+                  count: 3,
+                })),
         },
       });
     }
@@ -258,6 +269,35 @@ describe("fetchOptions", () => {
     expect(wire.checklist).toHaveLength(0);
   });
 
+  test("declares the lines in batches of 100 (300 lines = 3 calls), in the order collected", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedSet(t);
+    wire.optionCount = 150; // x Insert and Parallel = 300 lines
+    const batch = vi.spyOn(
+      cacheModule.declareLines as unknown as { _handler: (...a: unknown[]) => unknown },
+      "_handler",
+    );
+    const single = vi.spyOn(
+      cacheModule.declareLine as unknown as { _handler: (...a: unknown[]) => unknown },
+      "_handler",
+    );
+
+    await fetchOptions(t, set);
+
+    expect(batch).toHaveBeenCalledTimes(3);
+    expect(single).not.toHaveBeenCalled();
+    const { lines } = await status(t, set);
+    expect(lines).toHaveLength(300);
+    // Insert's 150 first, then Parallel's: the order they were collected.
+    const created = (await headers(t)).sort((a, b) => a._creationTime - b._creationTime);
+    expect(created.slice(0, 150).every((h) => h.requestKey.includes("insert"))).toBe(true);
+    expect(created.slice(150).every((h) => h.requestKey.includes("parallel"))).toBe(true);
+
+    // A rerun (the wizard asks again) declares nothing new.
+    await fetchOptions(t, set);
+    expect(await headers(t)).toHaveLength(300);
+  });
+
   test("starts the set's run, and a second call asks nothing new and adds no line", async () => {
     const t = convexTest(schema, modules);
     const { set } = await seedSet(t);
@@ -350,6 +390,58 @@ describe("fetchLine", () => {
     // The line the step declared IS the header the seam filled: no twin.
     expect((await headers(t)).filter((h) => h.status === "ok")).toHaveLength(1);
     expect(await headers(t)).toHaveLength(4);
+  });
+
+  test("two lines of one set fetched at once both settle, each its own header (no twin, no cross-write)", async () => {
+    const { t, set, lines } = await declared();
+    const [first, second] = lines.filter((l) => l.status === "waiting");
+
+    const out = await Promise.all([
+      fetchLine(t, set, first.cacheId),
+      fetchLine(t, set, second.cacheId),
+    ]);
+
+    expect(out).toEqual([{ status: "ok" }, { status: "ok" }]);
+    expect(wire.checklist).toHaveLength(2);
+    const after = await headers(t);
+    expect(after).toHaveLength(4);
+    expect(after.filter((h) => h.status === "ok").map((h) => h._id).sort()).toEqual(
+      [first.cacheId, second.cacheId].sort(),
+    );
+    for (const h of after.filter((x) => x.status === "ok")) expect(h.rowCount).toBe(2);
+    expect(after.filter((h) => h.status === "waiting")).toHaveLength(2);
+  });
+
+  test("the same line asked twice at once is still one request", async () => {
+    const { t, set, anime } = await declared();
+
+    const out = await Promise.all([
+      fetchLine(t, set, anime.cacheId),
+      fetchLine(t, set, anime.cacheId),
+    ]);
+
+    expect(out).toEqual([{ status: "ok" }, { status: "ok" }]);
+    expect(wire.checklist).toHaveLength(1);
+    expect(await headers(t)).toHaveLength(4);
+  });
+
+  test("two lines that never reached the cache are each marked failed, and the rest of the set is untouched", async () => {
+    const { t, set, lines } = await declared();
+    st.token = null;
+    const [first, second, third] = lines;
+
+    const out = await Promise.all([
+      fetchLine(t, set, first.cacheId),
+      fetchLine(t, set, second.cacheId),
+    ]);
+
+    expect(out).toEqual([{ status: "failed" }, { status: "failed" }]);
+    const after = await status(t, set);
+    const byId = new Map(after.lines.map((l) => [l.cacheId, l]));
+    expect(byId.get(first.cacheId)).toMatchObject({ status: "failed", failureKind: "no_sign_in" });
+    expect(byId.get(second.cacheId)).toMatchObject({ status: "failed", failureKind: "no_sign_in" });
+    expect(byId.get(third.cacheId)).toMatchObject({ status: "waiting" });
+    expect(wire.checklist).toHaveLength(0);
   });
 
   test("the build's request is then a cache hit (one request in all)", async () => {

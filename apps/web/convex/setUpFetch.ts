@@ -53,6 +53,7 @@ import { fetchFailureKindValidator, type FetchFailureKind } from "./lib/marketpl
 import { ensureRun } from "./setUp";
 import { addChecklistVariantTypes } from "./selectorOptions";
 import { fetchCacheStatusValidator } from "./schema";
+import { MAX_DECLARE_LINES_PER_CALL } from "./marketplaceFetchCache";
 import type { Doc } from "./_generated/dataModel";
 
 type FetchCacheStatus = Doc<"marketplaceFetchCache">["status"];
@@ -302,16 +303,20 @@ export const fetchOptions = action({
       }
     }
 
-    for (const spec of specs) {
-      await ctx.runMutation(internal.marketplaceFetchCache.declareLine, {
+    // NEO-754: declared in batches (one header read per batch, not per line),
+    // in the order the lines were collected.
+    for (let from = 0; from < specs.length; from += MAX_DECLARE_LINES_PER_CALL) {
+      await ctx.runMutation(internal.marketplaceFetchCache.declareLines, {
         setId: args.setId,
-        side: spec.side,
-        kind: "checklist",
-        requestKey: spec.requestKey,
-        domain: spec.domain,
-        label: spec.label,
-        ...(spec.platformValue !== undefined ? { platformValue: spec.platformValue } : {}),
-        variantTypeId: spec.variantTypeId,
+        lines: specs.slice(from, from + MAX_DECLARE_LINES_PER_CALL).map((spec) => ({
+          side: spec.side,
+          kind: "checklist" as const,
+          requestKey: spec.requestKey,
+          domain: spec.domain,
+          label: spec.label,
+          ...(spec.platformValue !== undefined ? { platformValue: spec.platformValue } : {}),
+          variantTypeId: spec.variantTypeId,
+        })),
         createdByUserId: userId,
       });
     }
