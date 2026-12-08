@@ -11,6 +11,8 @@
 // NEO-760: a card leaving the lane (Save, y, Enter, d, the drawer) takes focus
 // to the FIRST card left, on its Count; the last one to the "Needs you"
 // heading; and a card arriving on the emptied lane takes focus to its Count.
+// A binder card has no Price, so none of the box run's quick prices either
+// ($1/$2/$5/$10, add-cards-box-run-per-card-price).
 //
 // The scans are eight real 2014 Score football photos (McFadden #160, Bowe
 // #315, Bell #174 and a re-scan of the Bowe card, front then back;
@@ -162,6 +164,8 @@ test(
     // absence means something (R2).
     await expect(firstBowe.getByRole("textbox", { name: COUNT })).toBeVisible();
     await expect(firstBowe.getByRole("textbox", { name: /price/i })).toHaveCount(0);
+    // Nor its quick prices (NEO-760: $1/$2/$5/$10 sit beside a box card's price only).
+    await expect(waiting.getByRole("button", { name: /quick price/ })).toHaveCount(0);
     // A card scanned twice in one run asks first, and until it is answered it cannot be saved.
     await expect(rescan).toHaveCount(1);
     await expect(rescan.getByRole("button", { name: "Save #315 Dwayne Bowe", exact: true })).toBeDisabled();
