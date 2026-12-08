@@ -5,8 +5,10 @@
 //     it (a radio group: one Tab stop, the choice in aria-checked);
 //   - Condensed is the old screen's content, dense (NEO-598), with Spacious's
 //     columns in Spacious's order (NEO-753): on a wide screen a plain "Variant"
-//     column (no sort) leads the number, holding the kind chip ("Insert",
-//     "Parallel") and the variant's name; the Not in Neon Binder chip of a sale
+//     column (no sort) leads the number, holding the variant's name and no kind
+//     chip: the colour of the rule is the indicator, and the kind ("Insert",
+//     "Parallel", "Base") is a word for screen readers only (Jason, NEO-753:
+//     "lets just rid of the chips all together"); the Not in Neon Binder chip of a sale
 //     filed with its set (Nabers) sits in the Set column, with no note
 //     repeating it; where the variant changes inside a set's run, the run's last
 //     row carries a 3px rule in the next variant's colour from the Variant
@@ -17,7 +19,8 @@
 //     at 1920, Nabers with its chip; at 1280 all but the long listing titles and notes), wrapping
 //     where a line cannot fit and never clipping anything (at 1024 too, the
 //     config width); the marker chips stay inside their cell. A phone's one
-//     cell leads with the variant, then the number, as Spacious's does;
+//     cell leads with the variant (the kind, read only, then its name), then the
+//     number, as Spacious's does;
 //   - it uses the same wide page as Spacious at the same width, so more text
 //     fits each line;
 //   - it passes axe in light and dark;
@@ -29,6 +32,7 @@
 // The demo is hard-coded data in the browser (demoPickStore.tsx), never
 // Convex, so nothing here writes anywhere (R7). Public: signed out (R4).
 import { test, expect, expectAccessible } from "../../support/fixtures";
+import { escapeRe } from "../../support/cards";
 import { expectNothingClipped, expectWithinCell, nameCell, pickList, pickRow, pictureButton, pulledToggle, rowLines, seen, variantTag } from "../../support/pick-list";
 
 // The rows the spec reads, by how each row's name begins (demoPickStore.tsx).
@@ -114,20 +118,35 @@ test(
     /** A row's cells on screen: the wide columns (WIDE_COLUMNS' order), or tick, picture and a phone's one cell. */
     const cellsOf = (row: string) => seen(pickRow(table, row).getByRole("cell"));
     /**
-     * NEO-753: the variant leads the number, as on Spacious. Wide: the Variant cell reads
-     * `variant`, the next cell `number`. Phone: the one cell's first line puts the variant left of the number.
+     * NEO-753: the variant leads the number, as on Spacious, with no kind chip (Jason: "the color of
+     * the line above can be our indicator", and screen readers still hear the kind). Wide: the
+     * Variant cell reads the kind then the variant's `name`, the next cell `number`. Phone: the one
+     * cell reads the kind, the name, then the number, the name drawn left of the number on its line.
+     * Either way the kind is an sr-only word: toBeVisible passes on its 1x1 box, so it is measured.
      */
-    const expectVariantBeforeNumber = async (row: string, variant: RegExp, number: string, chip: string) => {
+    const expectVariantBeforeNumber = async (row: string, kind: string, name: string | null, number: string) => {
+      const reads = name ? `${kind}\\s*${escapeRe(name)}` : kind;
+      // The cell holding the variant: the Variant column, or a phone's one cell (whose
+      // picture's drawn face carries a number too, so nothing is read row-wide).
+      const holder = isMobile ? cellsOf(row).last() : cellsOf(row).nth(VARIANT_COLUMN);
       if (!isMobile) {
-        await expect(cellsOf(row).nth(VARIANT_COLUMN)).toHaveText(variant);
+        // The kind's word ends in a space (it keeps the kind apart from the name); a regex is not trimmed.
+        await expect(holder).toHaveText(new RegExp(`^${reads}\\s*$`));
         await expect(cellsOf(row).nth(VARIANT_COLUMN + 1)).toHaveText(number);
       } else {
-        // The one cell (the picture's drawn face carries a number too).
-        const phone = cellsOf(row).last();
-        const lead = (await phone.getByText(chip, { exact: true }).boundingBox())!;
-        const no = (await phone.getByText(number, { exact: true }).boundingBox())!;
-        expect(lead.x + lead.width).toBeLessThanOrEqual(no.x);
-        expect(Math.abs(lead.y + lead.height / 2 - (no.y + no.height / 2))).toBeLessThan(no.height);
+        await expect(holder).toHaveText(new RegExp(`^${reads}\\s*${escapeRe(number)}`));
+      }
+      const word = holder.getByText(kind, { exact: true });
+      await expect(word).toHaveCount(1);
+      expect((await word.boundingBox())?.width ?? 0, `${row}: no "${kind}" chip is drawn`).toBeLessThanOrEqual(1);
+      if (name) {
+        const shown = (await holder.getByText(name, { exact: true }).boundingBox())!;
+        expect(shown.width, `${row}: "${name}" is drawn`).toBeGreaterThan(1);
+        if (isMobile) {
+          const no = (await holder.getByText(number, { exact: true }).boundingBox())!;
+          expect(shown.x + shown.width).toBeLessThanOrEqual(no.x);
+          expect(Math.abs(shown.y + shown.height / 2 - (no.y + no.height / 2))).toBeLessThan(no.height);
+        }
       }
     };
     /**
@@ -158,29 +177,26 @@ test(
         await expect(variantHead).toBeVisible();
         await expect(variantHead.getByRole("button")).toHaveCount(0);
       }
-      // The kind chip and the variant's own name in the Variant column (a phone's one cell), before the number.
-      await expect(seen(pickRow(table, OHTANI_INSERT).getByText("Insert", { exact: true }))).toBeVisible();
-      await expect(seen(pickRow(table, OHTANI_INSERT).getByText("8 Bit Ballers", { exact: true }))).toBeVisible();
-      await expect(seen(pickRow(table, SCHLITTLER).getByText("Parallel", { exact: true }))).toBeVisible();
-      await expectVariantBeforeNumber(OHTANI_INSERT, /^Insert\s*8 Bit Ballers$/, "#8B-7", "Insert");
-      await expectVariantBeforeNumber(SCHLITTLER, /^Parallel\s*Gold Foil$/, "#111", "Parallel");
-      await expectVariantBeforeNumber(TROUT, /^Base$/, "#27", "Base");
+      // The variant's own name in the Variant column (a phone's one cell), before the number; the
+      // kind read for screen readers only, no chip drawn (an insert parallel reads "Insert parallel").
+      await expectVariantBeforeNumber(OHTANI_INSERT, "Insert", "8 Bit Ballers", "#8B-7");
+      await expectVariantBeforeNumber(SCHLITTLER, "Parallel", "Gold Foil", "#111");
+      await expectVariantBeforeNumber(JUDGE, "Insert parallel", "8 Bit Ballers Red", "#8B-12");
+      await expectVariantBeforeNumber(TROUT, "Base", null, "#27");
       // A sale filed with its set wears the Not in Neon Binder chip in the Set column (a phone's
-      // set stack, under the variant's line); its variant chip has its own cell before the number,
-      // and no note repeats it.
+      // set stack, under the number's line); its variant has its own cell before the number, and
+      // no note repeats it.
       await expect(pickRow(table, NABERS).getByText(NOTE)).toHaveCount(0);
       const nabersRow = pickRow(table, NABERS);
-      const variant = seen(nabersRow.getByText("Base", { exact: true }));
       const notInNb = seen(nabersRow.getByText("Not in Neon Binder", { exact: true }));
-      await expect(variant).toBeVisible();
       await expect(notInNb).toBeVisible();
-      await expectVariantBeforeNumber(NABERS, /^Base$/, "#302", "Base");
+      await expectVariantBeforeNumber(NABERS, "Base", null, "#302");
       if (!isMobile) {
         await expect(cellsOf(NABERS).nth(SET_COLUMN).getByText("Not in Neon Binder", { exact: true })).toBeVisible();
         await expect(cellsOf(NABERS).nth(VARIANT_COLUMN)).not.toContainText("Not in Neon Binder");
       } else {
-        const variantBox = (await variant.boundingBox())!;
-        expect((await notInNb.boundingBox())!.y).toBeGreaterThanOrEqual(variantBox.y + variantBox.height - 1);
+        const numberBox = (await cellsOf(NABERS).last().getByText("#302", { exact: true }).boundingBox())!;
+        expect((await notInNb.boundingBox())!.y).toBeGreaterThanOrEqual(numberBox.y + numberBox.height - 1);
       }
       await expectWithinCell(notInNb);
       // On a wide screen the Player cell does not carry it.
@@ -243,8 +259,8 @@ test(
       await page.setViewportSize({ width: 1920, height: viewport.height });
       await expect.poll(regionWidth).toBe(spaciousWide);
       await expectOneLine(ALL_ROWS);
-      // NEO-753: Nabers is one line too, now its chip has the Set cell to itself (the variant chip
-      // has its own cell): 1.55 with the chip's height, and a second line (2.5 or more) fails.
+      // NEO-753: Nabers is one line too, now its chip has the Set cell to itself (the variant has
+      // its own cell): 1.55 with the chip's height, and a second line (2.5 or more) fails.
       await expect.poll(() => rowLines(pickRow(table, NABERS)), { message: NABERS }).toBeLessThan(2);
       await expectCondensed();
       await expectAccessible(page, { label: "Pick List demo, Condensed rows at 1920" });

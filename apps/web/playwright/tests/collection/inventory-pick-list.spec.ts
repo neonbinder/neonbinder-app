@@ -31,7 +31,8 @@
 //     a pull back (the described line's too);
 //   - NEO-522: Row size opens Spacious; Condensed brings back the old rows, dense,
 //     with Spacious's columns in Spacious's order (NEO-753: a plain "Variant"
-//     column before No. holding the kind chip and the variant's name, the
+//     column before No. holding the variant's name and no kind chip, the kind
+//     a word for screen readers only, the colour of the rule its indicator; the
 //     described line's Not in NB chip in the Set column with no "couldn't match"
 //     note, and the insert's 3px rule in its colour under #211 from the Variant
 //     column on), never clipping at the config width and, at 1920, the same wide
@@ -387,23 +388,38 @@ test(
       /** A row's cells on screen: the wide columns (WIDE_COLUMNS' order), or tick, picture and a phone's one cell. */
       const cellsOf = (row: Locator) => seen(row.getByRole("cell"));
       /**
-       * NEO-753: the variant leads the number, as on Spacious. Wide: the Variant cell reads
-       * `variant`, the next cell `number`. Phone: the one cell's first line puts the kind chip left of the number.
+       * NEO-753: the variant leads the number, as on Spacious, with no kind chip (Jason: "the color of
+       * the line above can be our indicator", and screen readers still hear the kind). Wide: the
+       * Variant cell reads the kind then the variant's `name`, the next cell `number`. Phone: the one
+       * cell reads the kind, the name, then the number, the name drawn left of the number on its line.
+       * Either way the kind is an sr-only word: toBeVisible passes on its 1x1 box, so it is measured.
        */
-      const expectVariantBeforeNumber = async (row: Locator, variant: RegExp, number: string, chip: string) => {
+      const expectVariantBeforeNumber = async (row: Locator, kind: string, name: string | null, number: string) => {
+        const reads = name ? `${kind}\\s*${escapeRe(name)}` : kind;
+        // The cell holding the variant: the Variant column, or a phone's one cell (whose
+        // picture's drawn face carries a number too, so nothing is read row-wide).
+        const holder = isMobile ? cellsOf(row).last() : cellsOf(row).nth(VARIANT_COLUMN);
         if (!isMobile) {
-          await expect(cellsOf(row).nth(VARIANT_COLUMN)).toHaveText(variant);
+          // The kind's word ends in a space (it keeps the kind apart from the name); a regex is not trimmed.
+          await expect(holder).toHaveText(new RegExp(`^${reads}\\s*$`));
           await expect(cellsOf(row).nth(VARIANT_COLUMN + 1)).toHaveText(number);
         } else {
-          // The one cell (the picture's drawn face carries a number too).
-          const phone = cellsOf(row).last();
-          const lead = (await phone.getByText(chip, { exact: true }).boundingBox())!;
-          const no = (await phone.getByText(number, { exact: true }).boundingBox())!;
-          expect(lead.x + lead.width).toBeLessThanOrEqual(no.x);
-          expect(Math.abs(lead.y + lead.height / 2 - (no.y + no.height / 2))).toBeLessThan(no.height);
+          await expect(holder).toHaveText(new RegExp(`^${reads}\\s*${escapeRe(number)}`));
+        }
+        const word = holder.getByText(kind, { exact: true });
+        await expect(word).toHaveCount(1);
+        expect((await word.boundingBox())?.width ?? 0, `${number}: no "${kind}" chip is drawn`).toBeLessThanOrEqual(1);
+        if (name) {
+          const shown = (await holder.getByText(name, { exact: true }).boundingBox())!;
+          expect(shown.width, `${number}: "${name}" is drawn`).toBeGreaterThan(1);
+          if (isMobile) {
+            const no = (await holder.getByText(number, { exact: true }).boundingBox())!;
+            expect(shown.x + shown.width).toBeLessThanOrEqual(no.x);
+            expect(Math.abs(shown.y + shown.height / 2 - (no.y + no.height / 2))).toBeLessThan(no.height);
+          }
         }
       };
-      /** Condensed: Spacious's columns and variant rule, the dense rows, the described line's chip in the Set cell. */
+      /** Condensed: Spacious's columns and variant rule, the dense rows, no kind chip, the described line's chip in the Set cell. */
       const expectCondensed = async () => {
         if (!isMobile) {
           await expect(seen(table.getByRole("columnheader"))).toHaveText(WIDE_COLUMNS);
@@ -411,25 +427,21 @@ test(
           await expect(variantHead).toBeVisible();
           await expect(variantHead.getByRole("button")).toHaveCount(0);
         }
-        await expect(seen(pickRow(table, CARD_I.short).getByText("Insert", { exact: true }))).toBeVisible();
-        await expect(seen(pickRow(table, CARD_I.short).getByText("Future Stars", { exact: true }))).toBeVisible();
-        await expect(seen(rowA.getByText("Base", { exact: true }))).toBeVisible();
-        await expectVariantBeforeNumber(rowI, /^Insert\s*Future Stars$/, `#${CARD_I.no}`, "Insert");
-        await expectVariantBeforeNumber(rowA, /^Base$/, `#${CARD_A.no}`, "Base");
-        // The described line: its variant chip in its own cell before the number, the Not in NB
-        // chip in the Set cell (a phone's set stack, under the variant's line), and no note repeats it (NEO-590).
+        await expectVariantBeforeNumber(rowI, "Insert", "Future Stars", `#${CARD_I.no}`);
+        await expectVariantBeforeNumber(rowA, "Base", null, `#${CARD_A.no}`);
+        // The described line: its variant in its own cell before the number, the Not in NB chip in
+        // the Set cell (a phone's set stack, under the number's line), and no note repeats it (NEO-590).
         const listedRow = pickRow(table, listedTitle);
-        const listedVariant = seen(listedRow.getByText("Base", { exact: true }));
         const listedChip = seen(listedRow.getByText("Not in Neon Binder", { exact: true }));
         await expect(listedChip).toBeVisible();
         await expect(listedRow.getByText("Neon Binder couldn't match this line. Check the sales platform.")).toHaveCount(0);
-        await expectVariantBeforeNumber(listedRow, /^Base$/, `#${LISTED_NO}`, "Base");
+        await expectVariantBeforeNumber(listedRow, "Base", null, `#${LISTED_NO}`);
         if (!isMobile) {
           await expect(cellsOf(listedRow).nth(SET_COLUMN).getByText("Not in Neon Binder", { exact: true })).toBeVisible();
           await expect(cellsOf(listedRow).nth(VARIANT_COLUMN)).not.toContainText("Not in Neon Binder");
         } else {
-          const variantBox = (await listedVariant.boundingBox())!;
-          expect((await listedChip.boundingBox())!.y).toBeGreaterThanOrEqual(variantBox.y + variantBox.height - 1);
+          const numberBox = (await cellsOf(listedRow).last().getByText(`#${LISTED_NO}`, { exact: true }).boundingBox())!;
+          expect((await listedChip.boundingBox())!.y).toBeGreaterThanOrEqual(numberBox.y + numberBox.height - 1);
         }
         // NEO-753: the run turns from Base to the insert under #211 as on Spacious: a 3px rule in
         // the insert's colour from the Variant column on (a phone's one cell); the tick and picture

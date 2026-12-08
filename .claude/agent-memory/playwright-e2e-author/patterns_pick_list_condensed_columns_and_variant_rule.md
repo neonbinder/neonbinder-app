@@ -34,4 +34,11 @@ width and throws `PROBE <json>` at the end (`--expect PROBE`); read the JSON fro
 Then a second plant that skips only the red checks with `--expect zzz-unmatchable`: STAYED GREEN
 proves the rest of the spec. NEO-753's first cut overflowed at 1024 (table 871 in an 806 region).
 
-Related: [[pick-list-title-bands-and-probing-a-query]].
+**No kind chip (NEO-753, later):** Condensed draws no Base/Insert/Parallel chip; the kind is an
+sr-only word with a trailing space ("Insert ") before the plain name span. Assert the holder cell
+(Variant column, or the phone's last cell) by `toHaveText(/^Insert\s*Future Stars\s*$/)` (a RegExp
+is NOT whitespace-trimmed: `/^Base$/` fails on "Base "), and prove "no chip" by
+`holder.getByText(kind, { exact: true }).boundingBox().width <= 1`, the name drawn at > 1. A plant
+that drew the word again went red at 51 px; one that dropped the word went red on toHaveText.
+
+Related: [[pick-list-title-bands-and-probing-a-query]], [[patterns-sr-only-counts-as-visible-and-caret-proof]].
