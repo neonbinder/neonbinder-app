@@ -7,18 +7,22 @@ metadata:
 
 **Signature:** the page shows the alert "we couldn't sign in to BSC, so nothing
 changed — try again in a bit"; Convex logs show `marketplace_limiter` with
-`limiter: browser_service_rate_limit`, `outcome: rejected_429`, `limit: 60` on
-`/credentials/:key/token` (readCachedToken) and on `/login` (authenticateBsc),
-then `getBscToken` `error_class: no_credentials` and `checklist_side_failed`
-`kind: no_sign_in`. Not the fake BSC and not the per-user BSC call gate.
+`limiter: browser_service_rate_limit`, `outcome: rejected_429` on
+`/credentials/:key/token` (readCachedToken) and/or `/login`
+(authenticateBsc), then `getBscToken` `error_class: no_credentials` and
+`checklist_side_failed` `kind: no_sign_in`. Not the fake BSC and not the
+per-user BSC call gate.
 
-**Mechanism:** the browser service limits 60 requests per minute per
-credential key (one user + site, `services/browser/src/index.ts`). Every
-`fetchBscChecklist` and `probeBscChecklistBatch` reads the token through it,
-so anything that runs BSC lines in parallel for one user (NEO-754's 3-wide
-Set Up Fetch) can push one test user past 60/min by itself. Seen 2026-12-08:
-one-at-a-time Fetch peaked at 42-47 token reads per 60 s in CI logs; 3-wide
-peaked at 65 and the spec's next BSC fetch went red.
+**Mechanism:** the browser service limits requests per credential key (one
+user + site, `services/browser/src/index.ts`). Since NEO-754,
+`GET /credentials/:key/token` reads have their own 600/min per-credential-key
+bucket, while `/login`, metadata and writes keep 60/min. A 429 on a token
+read no longer mints a new sign-in; the line fails `no_sign_in`. Every
+`fetchBscChecklist` and `probeBscChecklistBatch` reads the token through the
+token bucket, so parallel BSC lines for one user (the 3-wide Set Up Fetch)
+spend that bucket, not the login one. Before NEO-754 the shared 60/min limit
+was crossed by 3-wide Fetch alone (one-at-a-time peaked at 42-47 token reads
+per 60 s, 3-wide at 65).
 
 **How to measure:** count `adapter_sync_call` lines with
 `operation: getBscToken` in the convex-logs jsonl, sliding 60 s window, peak

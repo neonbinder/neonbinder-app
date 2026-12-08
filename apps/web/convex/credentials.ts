@@ -1283,6 +1283,13 @@ async function readCachedToken(
       Date.now() - readStartedAt,
       { site, operation: "readCachedToken" },
     );
+    // Drain the body so the connection is released; a cancel error must
+    // never replace the throw below.
+    try {
+      await response.body?.cancel();
+    } catch {
+      // ignore
+    }
     throw new TokenReadRateLimited();
   } else if (!response.ok && response.status !== 404) {
     console.warn(
