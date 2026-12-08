@@ -21,6 +21,10 @@ import { notificationKey, type NotificationKey } from "./ebay/notificationKey";
 import { BULK_OPS, ebayTemplatesFor, matchEbayRoute } from "./ebay/paths";
 import { ebayBodyParser, ebayPathOf, ebayRouter, ebayScope, ebayUserOf } from "./ebay/router";
 import { createEbayTokens, type EbayTokens } from "./ebay/tokens";
+import { NOT_A_SELLER_BODY, NOT_AUTHENTICATED_BODY, throttledBody } from "./myslabs/errors";
+import { myslabsTemplatesFor } from "./myslabs/paths";
+import { myslabsBodyParser, myslabsPathOf, myslabsRouter, myslabsScope } from "./myslabs/router";
+import { createMyslabsTokens, type MyslabsTokens } from "./myslabs/tokens";
 
 /** What the server needs from `src/identity/` (CONTRACT.md, "Identity"). */
 export interface IdentityModule {
@@ -63,6 +67,8 @@ export interface AppDeps {
   ebayTokens?: EbayTokens;
   /** The fake eBay's notification key (default: derived from FAKE_BSC_ADMIN_KEY). */
   ebayPublicKey?: NotificationKey;
+  /** The fake MySlabs' token sealer (default: keyed from FAKE_BSC_ADMIN_KEY). */
+  myslabsTokens?: MyslabsTokens;
 }
 
 /** A held request waits at most this long for the recordings (Convex's timeout is 30 s). */
@@ -88,6 +94,7 @@ export function createApp(deps: AppDeps): express.Express {
   const { config, state, identity } = deps;
   const ebayTokens = deps.ebayTokens ?? createEbayTokens({ secret: config.adminKey, now });
   const ebayPublicKey = deps.ebayPublicKey ?? notificationKey(config.adminKey);
+  const myslabsTokens = deps.myslabsTokens ?? createMyslabsTokens({ secret: config.adminKey, now });
   const app = express();
   app.disable("x-powered-by");
   app.set("etag", false);
@@ -99,13 +106,13 @@ export function createApp(deps: AppDeps): express.Express {
     // Read now: mounted routers rewrite req.path while they run.
     const full = req.originalUrl.split("?")[0];
     res.on("finish", () => {
-      const area = full.startsWith("/api/") ? "api" : full.startsWith("/identity/") ? "identity" : full.startsWith("/__fake/") ? "control" : full.startsWith("/ebay/") ? "ebay" : "other";
-      const p = area === "api" || area === "ebay" ? normalisePath(full) : full.replace(/^\/+/, "");
+      const area = full.startsWith("/api/") ? "api" : full.startsWith("/identity/") ? "identity" : full.startsWith("/__fake/") ? "control" : full.startsWith("/ebay/") ? "ebay" : full.startsWith("/myslabs/") ? "myslabs" : "other";
+      const p = area === "api" || area === "ebay" || area === "myslabs" ? normalisePath(full) : full.replace(/^\/+/, "");
       log("request", {
         method: req.method,
         area,
-        // eBay: the route template, never the literal path (it can hold a SKU).
-        template: (area === "ebay" ? ebayTemplatesFor(p)[0] : templatesFor(p)[0]).slice(0, 120),
+        // eBay and MySlabs: the route template, never the literal path (it can hold a SKU or a slab id).
+        template: (area === "ebay" ? ebayTemplatesFor(p)[0] : area === "myslabs" ? myslabsTemplatesFor(p)[0] : templatesFor(p)[0]).slice(0, 120),
         status: res.statusCode,
         ms: Date.now() - started,
       });
@@ -212,6 +219,7 @@ export function createApp(deps: AppDeps): express.Express {
       afterMissesRestore: holdForMisses,
       resetIdentity: identity.resetIdentity ? (sel) => identity.resetIdentity!(sel) : undefined,
       ebayTokens,
+      myslabsTokens,
     }),
   );
 
@@ -240,11 +248,11 @@ export function createApp(deps: AppDeps): express.Express {
     };
   };
 
-  const faults = (area: "api" | "identity" | "ebay") => async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    const path = area === "ebay" ? ebayPathOf(req) : normalisePath(req.path);
+  const faults = (area: "api" | "identity" | "ebay" | "myslabs") => async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const path = area === "ebay" ? ebayPathOf(req) : area === "myslabs" ? myslabsPathOf(req) : normalisePath(req.path);
     const target: FaultTarget = {
       method: req.method.toUpperCase(),
-      templates: area === "api" ? templatesFor(path) : area === "ebay" ? ebayTemplatesFor(path) : [`identity/${path}`],
+      templates: area === "api" ? templatesFor(path) : area === "ebay" ? ebayTemplatesFor(path) : area === "myslabs" ? myslabsTemplatesFor(path) : [`identity/${path}`],
       cardId: area === "api" ? cardIdOf(path) : null,
     };
     // A BSC token names one namespace; without one, `x-nb-fake-ns` names a
@@ -252,8 +260,9 @@ export function createApp(deps: AppDeps): express.Express {
     // neither, a card id meets every namespace's card-scoped rules. On eBay
     // paths the fake eBay user token names the namespace.
     const ebayNs = area === "ebay" ? (ebayUserOf(req, ebayTokens)?.ns ?? null) : null;
-    const ns = area === "ebay" ? ebayNs : tokenNs(req);
-    const scope = area === "ebay" ? ebayScope(req, ebayTokens) : ns !== null ? { ns } : headerScope(req);
+    const myslabsScoped = area === "myslabs" ? myslabsScope(req, myslabsTokens) : null;
+    const ns = area === "ebay" ? ebayNs : area === "myslabs" ? (myslabsScoped !== null && "ns" in myslabsScoped ? myslabsScoped.ns : null) : tokenNs(req);
+    const scope = area === "ebay" ? ebayScope(req, ebayTokens) : area === "myslabs" ? myslabsScoped : ns !== null ? { ns } : headerScope(req);
     const rules: FaultRule[] =
       scope !== null && "ns" in scope
         ? state.faultsFor(scope.ns)
@@ -271,7 +280,8 @@ export function createApp(deps: AppDeps): express.Express {
     switch (rule.kind) {
       case "429":
         if (rule.retryAfterS !== undefined) res.set("retry-after", String(rule.retryAfterS));
-        res.status(429).json({ message: "Too Many Requests" });
+        // MySlabs answers Django REST framework's throttle body, with the seconds it names.
+        res.status(429).json(area === "myslabs" ? throttledBody(rule.retryAfterS ?? 30) : { message: "Too Many Requests" });
         return;
       case "503":
         if (rule.retryAfterS !== undefined) res.set("retry-after", String(rule.retryAfterS));
@@ -309,8 +319,12 @@ export function createApp(deps: AppDeps): express.Express {
         answerUnavailable(res);
         return;
       case "unauthorized":
-        // eBay paths only (readFaultRules): NB refreshes its token and retries.
-        res.status(401).json(UNAUTHORIZED_BODY);
+        // eBay and MySlabs paths only (readFaultRules): NB refreshes its token and retries.
+        res.status(401).json(area === "myslabs" ? NOT_AUTHENTICATED_BODY : UNAUTHORIZED_BODY);
+        return;
+      case "forbidden":
+        // MySlabs paths only (readFaultRules): an account that is not an approved seller.
+        res.status(403).json(NOT_A_SELLER_BODY);
         return;
       case "ebayError": {
         const status = rule.status ?? 500;
@@ -343,6 +357,9 @@ export function createApp(deps: AppDeps): express.Express {
     faults("ebay"),
     ebayRouter({ catalogue: deps.catalogue, state, tokens: ebayTokens, publicKey: ebayPublicKey, now }),
   );
+
+  // The fake MySlabs (CONTRACT.md, "Fake MySlabs"): the same order as eBay's.
+  app.use("/myslabs", caller, holdWhileLoading, myslabsBodyParser(), faults("myslabs"), myslabsRouter({ state, tokens: myslabsTokens, now }));
 
   app.use((_req, res) => {
     res.status(404).json({ error: "not found" });

@@ -14,6 +14,7 @@ import { matchesSelector, type NamespaceSelector } from "./namespace";
 import { replayRefusal } from "./replayAllowlist";
 import type { EbaySellerState } from "./ebay/state";
 import type { EbaySeller } from "./ebay/tokens";
+import type { MyslabsAccountState } from "./myslabs/state";
 
 export interface Listing {
   cardId: string;
@@ -59,6 +60,8 @@ export interface NamespaceState {
   lastSeen: number;
   /** The fake eBay's sellers for this namespace (NEO-555, `src/ebay/state.ts`); cleared with the rest by a reset. */
   ebay?: Partial<Record<EbaySeller, EbaySellerState>>;
+  /** The fake MySlabs seller account for this namespace (NEO-749, `src/myslabs/state.ts`); cleared with the rest by a reset. */
+  myslabs?: MyslabsAccountState;
 }
 
 export const MAX_NAMESPACES = 2000;

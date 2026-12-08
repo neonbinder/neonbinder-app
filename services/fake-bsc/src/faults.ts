@@ -5,10 +5,16 @@
  * NEONBINDER_TEST_BSC_STALL_CARD_IDS. Default TTL 10 minutes.
  */
 
-export type FaultKind = "429" | "503" | "delay" | "hang" | "reset" | "ebayError" | "unauthorized";
-const KINDS: readonly FaultKind[] = ["429", "503", "delay", "hang", "reset", "ebayError", "unauthorized"];
+export type FaultKind = "429" | "503" | "delay" | "hang" | "reset" | "ebayError" | "unauthorized" | "forbidden";
+const KINDS: readonly FaultKind[] = ["429", "503", "delay", "hang", "reset", "ebayError", "unauthorized", "forbidden"];
 /** Kinds that answer in eBay's own bodies, so only an eBay template may carry them (CONTRACT.md, "Faults on eBay paths"). */
-const EBAY_ONLY_KINDS: ReadonlySet<FaultKind> = new Set<FaultKind>(["ebayError", "unauthorized"]);
+const EBAY_ONLY_KINDS: ReadonlySet<FaultKind> = new Set<FaultKind>(["ebayError"]);
+/**
+ * Kinds that answer a marketplace's own 401 or 403 body (CONTRACT.md, "Faults
+ * on eBay paths", "Faults on MySlabs paths"): `unauthorized` on an `ebay/` or
+ * a `myslabs/` template, `forbidden` on a `myslabs/` template only.
+ */
+const MARKETPLACE_AUTH_PREFIXES: Readonly<Record<string, readonly string[]>> = { unauthorized: ["ebay/", "myslabs/"], forbidden: ["myslabs/"] };
 export const MAX_EBAY_ERROR_IDS = 10;
 
 export interface FaultRule {
@@ -86,6 +92,8 @@ export function readFaultRules(input: unknown, now: number = Date.now()): FaultR
     }
     if (kind === "delay" && delayMs === undefined) return bad("delay needs delayMs");
     if (EBAY_ONLY_KINDS.has(kind) && !pathTemplate.startsWith("ebay/")) return bad(`${kind} needs an ebay/ template`);
+    const authPrefixes = Object.hasOwn(MARKETPLACE_AUTH_PREFIXES, kind) ? MARKETPLACE_AUTH_PREFIXES[kind] : undefined;
+    if (authPrefixes && !authPrefixes.some((p) => pathTemplate.startsWith(p))) return bad(`${kind} needs a ${authPrefixes.join(" or ")} template`);
     let status: number | undefined;
     let errorIds: number[] | undefined;
     if (kind === "ebayError") {
