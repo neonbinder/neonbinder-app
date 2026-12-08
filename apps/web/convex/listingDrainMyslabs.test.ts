@@ -970,6 +970,21 @@ describe("MySlabs drain: the lease and the claim", () => {
     expect(myslabs.calls).toEqual([]);
   });
 
+  test("a credential flagged needsReauth (a discard that failed) is never worked: no claim, no token, no call, the queue stays", async () => {
+    const s = await setup();
+    await oneCard(s);
+    await s.t.run(async (ctx) => {
+      const p = await ctx.db.query("userProfiles").withIndex("by_user", (q) => q.eq("userId", OWNER)).unique();
+      await ctx.db.patch(p!._id, { siteCredentials: [{ site: "myslabs", hasCredentials: true, needsReauth: true, needsReauthSince: 5 }] } as never);
+    });
+    const report = await drain(s);
+    expect(report).toMatchObject({ claimed: false, stoppedFor: "needsReauth" });
+    expect(myslabs.calls).toEqual([]);
+    expect(creds.refreshCalls).toBe(0);
+    expect((await outbox(s)).length).toBe(1);
+    expect((await state(s))?.drainLeaseToken).toBeUndefined();
+  });
+
   test("the lease is released even when a run ends in an error", async () => {
     const s = await setup();
     await oneCard(s);

@@ -3089,10 +3089,16 @@ function myslabsCallFailure(err: unknown): MyslabsConnectError {
 /**
  * Best effort: a session the service stored but NB refused (`DELETE
  * /credentials/<key>`; already under the lock), and the saved sign-in with it,
- * so no flag claims a session that is gone. Logged; never throws.
+ * so no flag claims a session that is gone. Logged; never throws. When the
+ * DELETE fails the session is still at rest and the sign-in stays saved, so the
+ * credential is flagged `needsReauth`: the seller is asked to connect again
+ * (which replaces the stored session) and the drain, which refuses a
+ * `needsReauth` credential, does not work on it. The drain hold stays with the
+ * caller either way.
  */
 async function discardMyslabsSession(ctx: Pick<ActionCtx, "runMutation">, userId: string, reason: string): Promise<void> {
   const startedAt = Date.now();
+  let discarded = false;
   try {
     const response = await browserFetch(`/credentials/${credKey("myslabs", userId)}`, {
       method: "DELETE",
@@ -3100,12 +3106,24 @@ async function discardMyslabsSession(ctx: Pick<ActionCtx, "runMutation">, userId
     });
     await response.body?.cancel().catch(() => undefined);
     logMyslabsCredentialCall(`discard_${reason}`, startedAt, response.ok ? "ok" : "http_error", response.status);
-    if (!response.ok && response.status !== 404) return;
+    discarded = response.ok || response.status === 404;
   } catch {
     logMyslabsCredentialCall(`discard_${reason}`, startedAt, "network");
+  }
+  if (discarded) {
+    await ctx.runMutation(internal.userProfile.removeSiteCredentialStatus, { userId, site: "myslabs" });
     return;
   }
-  await ctx.runMutation(internal.userProfile.removeSiteCredentialStatus, { userId, site: "myslabs" });
+  try {
+    await ctx.runMutation(internal.userProfile.setSiteReauthState, {
+      userId,
+      site: "myslabs",
+      needsReauth: true,
+      markStored: true,
+    });
+  } catch {
+    logMyslabsCredentialCall(`discard_${reason}`, startedAt, "reauth_flag_failed");
+  }
 }
 
 /**
@@ -3243,7 +3261,11 @@ export const connectMyslabs = internalAction({
               // reporting them (`staleLinks`), so the next connect carries on.
               // Listing stays held (the drain must not work them against this
               // account's key) and is not started: the seller connects again.
+              // The session the service stored is discarded: no key at rest
+              // while the screen says not connected. The profile keeps the
+              // account key, so the next connect still finds the stale rows.
               logMyslabsCredentialCall("connect_stale_links", startedAt, "partial");
+              await discardMyslabsSession(ctx, args.userId, "stale_links_partial");
               return { ok: false, error: "internal" };
             }
             logMyslabsCredentialCall("connect_stale_links", startedAt, "cleared");

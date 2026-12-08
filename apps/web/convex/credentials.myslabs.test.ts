@@ -443,6 +443,46 @@ describe("connectMyslabs: replacing the key on another MySlabs account", () => {
     await drainScheduled(t);
   });
 
+  describe("a discard the service refuses leaves the seller a prompt, not a silent off", () => {
+    const failing = (how: "http" | "network") => (path: string, init?: RequestInit) => {
+      if (init?.method !== "DELETE") return path === "/myslabs/connect" ? connectOk() : res({}, 404);
+      if (how === "network") throw new TypeError("fetch failed");
+      return res({ error_class: "internal" }, 500);
+    };
+
+    test.each([
+      ["no usable account key, DELETE 500", (p: string, i?: RequestInit) =>
+        i?.method === "DELETE" ? res({ error_class: "internal" }, 500) : res({ accountKey: "nope", expiresAt: 1 }), "unavailable"],
+      ["no usable account key, DELETE unreachable", (p: string, i?: RequestInit) => {
+        if (i?.method === "DELETE") throw new TypeError("fetch failed");
+        return res({ accountKey: "nope", expiresAt: 1 });
+      }, "unavailable"],
+      ["the service lets another account through, DELETE 500", failing("http"), "accountSwitch"],
+      ["the service lets another account through, DELETE unreachable", failing("network"), "accountSwitch"],
+    ])("%s: needsReauth is flagged, the hold stays and listing is not restarted", async (_label, handler, error) => {
+      const t = convexTest(schema, modules);
+      await seller(t, { account: OLD_ACCOUNT, statuses: ["live"] });
+      await bindState(t, OLD_ACCOUNT);
+      const calls = stub(handler);
+      expect(await connect(t)).toEqual({ ok: false, error });
+      expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
+      expect(await entry(t)).toMatchObject({ hasCredentials: true, needsReauth: true });
+      expect((await entry(t))?.needsReauthSince).toBeTypeOf("number");
+      // The hold is kept (no stamp) and nothing was started.
+      expect(await stampOf(t)).toBeNull();
+      expect(await links(t)).toEqual(["R-A:live"]);
+      await drainScheduled(t);
+      expect(await stampOf(t)).toBeNull();
+    });
+
+    test("a discard that works removes the sign-in instead (no prompt)", async () => {
+      const t = convexTest(schema, modules);
+      stub((p, i) => (i?.method === "DELETE" ? new Response(null, { status: 204 }) : res({ accountKey: "nope", expiresAt: 1 })));
+      expect(await connect(t)).toEqual({ ok: false, error: "unavailable" });
+      expect(await entry(t)).toBeNull();
+    });
+  });
+
   describe("the drain is held while the key is replaced", () => {
     const claim = (t: ReturnType<typeof convexTest>) =>
       t.mutation(internal.listingDrain.claimDrain, { ownerId: USER, platform: "myslabs", leaseToken: "late-run" });
@@ -568,7 +608,11 @@ describe("connectMyslabs: replacing the key on another MySlabs account", () => {
       // The key is recorded, but listing did not start on the new account over old rows.
       expect(await profileKey(t)).toBe(ACCOUNT_KEY);
       expect(await stampOf(t)).toBeNull();
-      expect((await entry(t))?.hasCredentials).toBe(false);
+      // The session the service stored is discarded with its saved sign-in: no key at rest, not connected.
+      expect(calls.filter((c) => c.method === "DELETE").map((c) => new URL(c.url).pathname)).toEqual([
+        `/credentials/myslabs-credentials-${USER}`,
+      ]);
+      expect((await entry(t))?.hasCredentials).not.toBe(true);
       const state = await t.run(async (ctx) => ctx.db.query("marketplaceListingStates").first());
       expect(state?.platformAccountId).toBe(OLD_ACCOUNT);
 
@@ -578,6 +622,20 @@ describe("connectMyslabs: replacing the key on another MySlabs account", () => {
       expect(calls.filter((c) => c.method === "POST")).toHaveLength(2);
       expect((await entry(t))?.hasCredentials).toBe(true);
       await drainScheduled(t);
+    }, 60_000);
+
+    test("a cut-short purge whose discard fails prompts a new key and keeps the hold", async () => {
+      const t = convexTest(schema, modules);
+      await seller(t, { account: null, statuses: ["live"] });
+      await seedMany(t);
+      const calls = stub((path, init) =>
+        init?.method === "DELETE" ? res({ error_class: "internal" }, 500) : serviceChecking(ACCOUNT_KEY)(path, init),
+      );
+      expect(await connect(t)).toEqual({ ok: false, error: "internal" });
+      expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
+      expect(await entry(t)).toMatchObject({ hasCredentials: true, needsReauth: true });
+      expect(await stampOf(t)).toBeNull();
+      expect(await profileKey(t)).toBe(ACCOUNT_KEY);
     }, 60_000);
 
     test("rows of the account the profile names are never stale (the same account again keeps them)", async () => {

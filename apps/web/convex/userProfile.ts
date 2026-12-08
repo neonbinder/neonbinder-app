@@ -477,6 +477,13 @@ export const setSiteReauthState = internalMutation({
     userId: v.string(),
     site: v.string(),
     needsReauth: v.boolean(),
+    /**
+     * NEO-749: a stored session NB could not discard is at rest, so the entry
+     * must say a credential exists (it may read `false` from a connect that
+     * never finished) or the screen cannot show the re-auth prompt. Never
+     * given by the other callers.
+     */
+    markStored: v.optional(v.literal(true)),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -495,6 +502,7 @@ export const setSiteReauthState = internalMutation({
     if (idx >= 0) {
       updated[idx] = {
         ...updated[idx],
+        ...(args.markStored ? { hasCredentials: true } : {}),
         ...reauthPatch(args.needsReauth, updated[idx].needsReauthSince),
       };
     } else {

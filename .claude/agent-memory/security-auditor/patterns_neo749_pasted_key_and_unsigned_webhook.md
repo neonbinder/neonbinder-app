@@ -63,3 +63,22 @@ Delta-round shape that held (fix commit for the traps above):
   the fix for "wholesale profile object leaks every new account field".
 - Owner part in a SKU (short hash of owner id) is a routing separator, not a
   secret; check every parse call site takes the owner part.
+
+Second delta (drain hold during connect; resumable purge):
+
+- Hold = clear `listingStartedAt` (returns the stamp), release = restore it
+  only while no stamp and not dormant. Check every exit: pre-store exits
+  release in a `finally` keyed on a `serviceStored` flag; post-store exits
+  leave it held on purpose. A post-store exit whose discard FAILS (DELETE
+  non-404 / network) leaves hasCredentials true + no stamp + not dormant:
+  connected in the UI, listing silently off until the next good connect.
+- Clearing the stamp also drops the row out of `pushesCounts`, so
+  `sellerAccountHolder` stops counting it: the one-owner-per-account hold is
+  released for the whole connect window (up to the 60 s stand-down wait plus
+  the service round trip). Same shape as Disconnect; a note, not a hole
+  (the racer needs the account's own key).
+- A "resumable" purge that returns a failure after the service stored the
+  session should discard it, or the key sits at rest while the UI says not
+  connected. Widening `staleLinks` to `known === accountKey` is safe only
+  because the drain binds `platformAccountId` before its first link write
+  (`run.boundAccount` starts null each run): verify that ordering on any port.
