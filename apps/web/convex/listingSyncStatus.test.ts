@@ -109,8 +109,10 @@ describe("syncStatus", () => {
       needsReauth: false,
       paused: false,
       sellerConflict: false,
+      listedTotal: 0,
       running: null,
       queued: { cards: [], more: false },
+      queuedSets: [],
       sets: [],
     });
   });
@@ -156,6 +158,35 @@ describe("syncStatus", () => {
       ],
       more: false,
     });
+    // NEO-759: the same window by set, oldest set first; each under 5 cards names them.
+    expect(p.queuedSets).toEqual([
+      {
+        variantId: s.fx.goldId,
+        setLabel: GOLD_LABEL,
+        count: 1,
+        oldestAt: 100,
+        cards: [
+          { cardId: s.fx.gold1, cardNo: "1", cardLabel: "Dwight Gooden", variantId: s.fx.goldId, setLabel: GOLD_LABEL, changedAt: 100 },
+        ],
+      },
+      {
+        variantId: s.fx.baseId,
+        setLabel: BASE_LABEL,
+        count: 1,
+        oldestAt: 200,
+        cards: [
+          {
+            cardId: s.fx.strawberry2,
+            cardNo: "2",
+            cardLabel: "Darryl Strawberry",
+            variantId: s.fx.baseId,
+            setLabel: BASE_LABEL,
+            changedAt: 200,
+          },
+        ],
+      },
+    ]);
+    expect(p.listedTotal).toBe(3);
     expect(p.sets).toEqual([
       {
         variantId: s.fx.baseId,
@@ -170,6 +201,12 @@ describe("syncStatus", () => {
           { cardId: s.fx.gooden1, cardNo: "1", cardLabel: "Dwight Gooden", reason: "rejected", detail: "Price too low" },
           { reason: "notOnSheet" },
         ],
+        // NEO-759: both are reportable, so both are errors.
+        errors: [
+          { cardId: s.fx.gooden1, cardNo: "1", cardLabel: "Dwight Gooden", reason: "rejected", detail: "Price too low" },
+          { reason: "notOnSheet" },
+        ],
+        errorsTotal: 2,
         steps: [],
       },
     ]);
@@ -362,6 +399,154 @@ describe("syncStatus", () => {
     // Card names are read for the first `problemCards` problems; the rest carry the reason alone.
     const named = p.sets.flatMap((x) => x.problems).filter((x) => x.cardNo !== undefined);
     expect(named).toHaveLength(STATUS_CAPS.problemCards);
+  });
+});
+
+describe("queuedSets (NEO-759)", () => {
+  const rows = (s: S, n: number, variantId: Id<"selectorOptions">, from: number, cardId?: Id<"cardChecklist">) =>
+    s.t.run(async (ctx) => {
+      for (let i = 0; i < n; i += 1) {
+        await ctx.db.insert("listingOutbox", {
+          ownerId: ME.subject,
+          platform: "bsc",
+          cardId: cardId ?? s.fx.gooden1,
+          variantId,
+          seq: 1,
+          changedAt: from + i,
+        });
+      }
+    });
+
+  test("under 5 cards a set names each one; from 5 it is one line; sets read oldest first", async () => {
+    const s = await setup();
+    await listOn(s);
+    // Base: 5 cards, oldest at 100. Gold: 4 cards, oldest at 50 (so it reads first).
+    await rows(s, 5, s.fx.baseId, 100);
+    await rows(s, 4, s.fx.goldId, 50, s.fx.gold1);
+    const p = await bsc(s);
+    expect(p.queuedSets.map((x) => [x.variantId, x.setLabel, x.count, x.oldestAt])).toEqual([
+      [s.fx.goldId, GOLD_LABEL, 4, 50],
+      [s.fx.baseId, BASE_LABEL, 5, 100],
+    ]);
+    expect(p.queuedSets[0].cards).toHaveLength(4);
+    expect(p.queuedSets[0].cards![0]).toEqual({
+      cardId: s.fx.gold1,
+      cardNo: "1",
+      cardLabel: "Dwight Gooden",
+      variantId: s.fx.goldId,
+      setLabel: GOLD_LABEL,
+      changedAt: 50,
+    });
+    expect(p.queuedSets[1].cards).toBeUndefined();
+    // The flat list the admin reads stays.
+    expect(p.queued.cards).toHaveLength(9);
+  });
+
+  test("a window cut at STATUS_CAPS.queued counts the window and says more", async () => {
+    const s = await setup();
+    await listOn(s);
+    await rows(s, STATUS_CAPS.queued + 5, s.fx.baseId, 1);
+    const p = await bsc(s);
+    expect(p.queued.more).toBe(true);
+    expect(p.queuedSets).toEqual([
+      { variantId: s.fx.baseId, setLabel: BASE_LABEL, count: STATUS_CAPS.queued, oldestAt: 1 },
+    ]);
+  });
+
+  test("another collector's queue is not grouped in", async () => {
+    const s = await setup();
+    await listOn(s);
+    await queue(s, s.fx.gooden1, s.fx.baseId, 5, THEM.subject);
+    expect((await bsc(s)).queuedSets).toEqual([]);
+  });
+});
+
+describe("errors (NEO-759)", () => {
+  test("only the reportable held-back cards, labelled, capped at errorsPerSet, with every one counted", async () => {
+    const s = await setup();
+    const problems = [
+      { cardId: s.fx.gooden1, reason: "noPrice" as const },
+      ...Array.from({ length: STATUS_CAPS.errorsPerSet + 2 }, (_, i) => ({
+        cardId: s.fx.strawberry2,
+        reason: "rejected" as const,
+        detail: `refused ${i}`,
+      })),
+      { cardId: s.fx.gooden1, reason: "graded" as const },
+      { reason: "notOnSheet" as const },
+    ];
+    await record(s, s.fx.baseId, { lastRunAt: 5, problems, problemsTotal: problems.length });
+    const [set] = (await bsc(s)).sets;
+    expect(set.errors).toHaveLength(STATUS_CAPS.errorsPerSet);
+    expect(set.errorsTotal).toBe(STATUS_CAPS.errorsPerSet + 3);
+    expect(set.errors[0]).toEqual({
+      cardId: s.fx.strawberry2,
+      cardNo: "2",
+      cardLabel: "Darryl Strawberry",
+      reason: "rejected",
+      detail: "refused 0",
+    });
+    expect(set.errors.every((e) => e.reason === "rejected")).toBe(true);
+    // The held-back list itself is unchanged.
+    expect(set.problemsTotal).toBe(problems.length);
+  });
+
+  test("a set with no reportable card has none", async () => {
+    const s = await setup();
+    await record(s, s.fx.baseId, { lastRunAt: 5, problems: [{ cardId: s.fx.gooden1, reason: "noPhoto" }] });
+    const [set] = (await bsc(s)).sets;
+    expect(set.errors).toEqual([]);
+    expect(set.errorsTotal).toBe(0);
+  });
+
+  test("errors are labelled before the shared budget goes to other holds, in every set", async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < 15; i += 1) {
+        await ctx.db.insert("marketplaceListingSyncs", {
+          ownerId: ME.subject,
+          variantId: s.fx.baseId,
+          platform: "bsc",
+          status: "idle",
+          lastRunAt: 100 - i,
+          problems: [
+            ...Array.from({ length: 5 }, () => ({ cardId: s.fx.gooden1, reason: "noPrice" as const })),
+            { cardId: s.fx.strawberry2, reason: "rejected" as const },
+          ],
+          conditionsPushed: [],
+          lastUpdated: 1,
+        });
+      }
+    });
+    const p = await bsc(s);
+    expect(p.sets.flatMap((x) => x.errors).every((e) => e.cardNo !== undefined)).toBe(true);
+    const named = p.sets.flatMap((x) => x.problems).filter((x) => x.cardNo !== undefined);
+    expect(named).toHaveLength(STATUS_CAPS.problemCards - 15);
+  });
+
+  test("the admin view across collectors names ADMIN_ALL_CAPS.errorsPerSet at most", async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("marketplaceListingStates", {
+        ownerId: "collector_e1",
+        platform: "bsc",
+        listingStartedAt: 1,
+        lastUpdated: 0,
+      });
+      await ctx.db.insert("marketplaceListingSyncs", {
+        ownerId: "collector_e1",
+        variantId: s.fx.baseId,
+        platform: "bsc",
+        status: "idle",
+        lastRunAt: 1,
+        problems: Array.from({ length: 5 }, () => ({ cardId: s.fx.gooden1, reason: "rejected" as const })),
+        conditionsPushed: [],
+        lastUpdated: 1,
+      });
+    });
+    const got = await s.admin.query(api.listingSync.adminSyncStatus, {});
+    const set = got.owners.find((o) => o.ownerId === "collector_e1")!.status.platforms[0].sets[0];
+    expect(set.errors).toHaveLength(ADMIN_ALL_CAPS.errorsPerSet);
+    expect(set.errorsTotal).toBe(5);
   });
 });
 

@@ -69,3 +69,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Set-shape conversion is create-then-delete](reference_set_shape_conversion_is_create_then_delete.md) — Make insert/parallel of… never re-parents; links/facets must be carried by hand, row-id-keyed sweeps are lost
 - [Import cycle check with esbuild metafile](reference_import_cycle_check_with_esbuild_metafile.md) — prove a convex import cycle is gone with no deployment: DFS the metafile back to the entry; tsc/vite/vitest never see it
 - [New request kind wiring](pattern_new_request_kind_wiring.md) — Extract not Exclude on requests; hand-listed kind loops in collectionRequests/crewDesk/requests.ts; reopen rule in postMessage; keepClosed for a background note
+- [New listing table touches four sweep lists](reference_new_listing_table_touches_four_sweep_lists.md) — wipe pin, cli.mjs + DEPENDANTS, reset batch, test reset counts; running totals need a recount

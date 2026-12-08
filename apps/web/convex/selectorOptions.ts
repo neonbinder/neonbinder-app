@@ -12280,7 +12280,8 @@ export const resetVariantCommonPricesBatch = internalMutation({
 /**
  * Internal: drain the NEO-370 listing tables, looped by `runSetBuilderReset`
  * BEFORE the selector rows and cards they name: `listingOutbox`, then
- * `marketplaceListingSyncs`, `marketplaceListingStates`, the NEO-415 eBay
+ * `marketplaceListingSyncs`, `marketplaceListingStates`, the NEO-759
+ * stored listed totals (`marketplaceListedTotals`), the NEO-415 eBay
  * link rows (`marketplaceListingLinks`), the NEO-749 MySlabs link rows
  * (`myslabsListingLinks`) and `marketplaceSales`,
  * filling one batch across them (the
@@ -12303,6 +12304,8 @@ export const resetMarketplaceListingBatch = internalMutation({
       "listingOutbox",
       "marketplaceListingSyncs",
       "marketplaceListingStates",
+      // NEO-759 — the stored listed totals.
+      "marketplaceListedTotals",
       // NEO-415 — NB's eBay link rows name a card.
       "marketplaceListingLinks",
       // NEO-749 — so do NB's MySlabs slab links.

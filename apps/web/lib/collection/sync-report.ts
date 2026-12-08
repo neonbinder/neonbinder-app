@@ -41,6 +41,23 @@ export function isReportableSyncReason(reason: string): reason is ReportableSync
   return REPORTABLE.has(reason);
 }
 
+/**
+ * NEO-759 — reasons that tell the seller nothing to act on: the card is just
+ * not one this marketplace lists (a graded copy, a grader it does not take).
+ * Sync status and the dashboard leave them out (Jason: "Those should stay in
+ * the sync dashboard. The ones that are purely informational should go
+ * away."). The seller-fix reasons (noPrice, noCondition, noPhoto,
+ * priceTooHigh, setupIncomplete) are not in this list.
+ */
+export const INFORMATIONAL_SYNC_REASONS = ["graded", "graderNotTaken"] as const;
+
+const INFORMATIONAL: ReadonlySet<string> = new Set(INFORMATIONAL_SYNC_REASONS);
+
+/** True for a held-back reason that is information only, never something to fix or report. */
+export function isInformationalSyncReason(reason: string): boolean {
+  return INFORMATIONAL.has(reason);
+}
+
 /** Does any of these held-back cards carry a reason worth reporting? */
 export function hasReportableCard(cards: ReadonlyArray<{ reason: string }>): boolean {
   return cards.some((c) => isReportableSyncReason(c.reason));

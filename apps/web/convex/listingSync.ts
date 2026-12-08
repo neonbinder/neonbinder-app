@@ -35,6 +35,7 @@ import { requireAdmin, requireSignedIn } from "./auth";
 import { HomeSides, MAX_CONTAINERS, MAX_SYSTEM_CONTAINERS } from "./collection";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import { ListingLabels } from "./lib/listingLabels";
+import { QUEUE_SET_LINE_FROM, isReportableSyncReason } from "../lib/collection/sync-report";
 import { myslabsSettingsOf } from "./lib/myslabsSettings";
 import { isPlatformPaused } from "./marketplacePause";
 import { DRAIN_LEASE_MS, MAX_STORED_PROBLEMS, storedBscSellerId } from "./listingDrain";
@@ -1142,6 +1143,17 @@ async function platformStatus(
     .withIndex("by_owner_platform_run", (q) => q.eq("ownerId", ownerId).eq("platform", platform))
     .order("desc")
     .take(caps.sets);
+  // NEO-759: the stored running total (one point read). Until the first recount
+  // lands, the sum of the sets read here; a floor when those were cut.
+  const totalRow = await ctx.db
+    .query("marketplaceListedTotals")
+    .withIndex("by_owner_platform", (q) => q.eq("ownerId", ownerId).eq("platform", platform))
+    .unique();
+  const listedTotal =
+    totalRow?.listed !== undefined
+      ? Math.max(0, totalRow.listed)
+      : records.reduce((sum, r) => sum + (r.counts?.listed ?? 0), 0);
+  const listedTotalAtLeast = totalRow?.listed === undefined && records.length >= caps.sets;
   const live = (r: Doc<"marketplaceListingSyncs">) => r.status === "running" && (r.leaseExpiresAt ?? 0) > now;
 
   // Running: the owner's drain lease, and the set its run holds now (a
@@ -1170,8 +1182,9 @@ async function platformStatus(
     .query("listingOutbox")
     .withIndex("by_owner_platform_changed", (q) => q.eq("ownerId", ownerId).eq("platform", platform))
     .take(caps.queued + 1);
+  const window = rows.slice(0, caps.queued);
   const cards: PlatformStatus["queued"]["cards"] = [];
-  for (const [i, row] of rows.slice(0, caps.queued).entries()) {
+  for (const [i, row] of window.entries()) {
     // Past the first `queuedLabelled`, no card (or player) is read: the row's
     // own variant and a cached set label only.
     const card = i < caps.queuedLabelled ? await labels.card(row.cardId) : null;
@@ -1186,11 +1199,65 @@ async function platformStatus(
     });
   }
 
+  // NEO-759: the same window by set. The rows come oldest first, so a set's
+  // first row is its oldest and first-seen order is oldest-set-first. A set
+  // under `QUEUE_SET_LINE_FROM` cards names each (labelled); from that many it
+  // is one line, so no card is read for it.
+  const bySet = new Map<Id<"selectorOptions">, Doc<"listingOutbox">[]>();
+  for (const row of window) {
+    const group = bySet.get(row.variantId);
+    if (group) group.push(row);
+    else bySet.set(row.variantId, [row]);
+  }
+  const queuedSets: PlatformStatus["queuedSets"] = [];
+  for (const [variantId, group] of bySet) {
+    const setLabel = await labels.setLabel(variantId);
+    const entry: PlatformStatus["queuedSets"][number] = {
+      variantId,
+      setLabel,
+      count: group.length,
+      oldestAt: group[0].changedAt,
+    };
+    if (group.length < QUEUE_SET_LINE_FROM) {
+      entry.cards = [];
+      for (const row of group) {
+        const card = await labels.card(row.cardId);
+        entry.cards.push({
+          cardId: row.cardId,
+          ...(card ? { cardNo: card.cardNo } : {}),
+          ...(card?.cardLabel !== undefined ? { cardLabel: card.cardLabel } : {}),
+          variantId,
+          setLabel,
+          changedAt: row.changedAt,
+        });
+      }
+    }
+    queuedSets.push(entry);
+  }
+
   const budget = { left: caps.problemCards };
+  // NEO-759: errors are named first, so a long list of fixable holds in an
+  // earlier set never leaves a later set's error unlabelled. A problem named
+  // here is reused below, never read twice.
+  const named = new Map<Doc<"marketplaceListingSyncs">["problems"][number], SyncProblem>();
+  const errorsOf = new Map<Id<"marketplaceListingSyncs">, { errors: SyncProblem[]; total: number }>();
+  for (const r of records) {
+    const reportable = r.problems.filter((p) => isReportableSyncReason(p.reason));
+    const errors: SyncProblem[] = [];
+    for (const p of reportable.slice(0, caps.errorsPerSet)) {
+      const shown = await publicProblem(labels, p, budget);
+      named.set(p, shown);
+      errors.push(shown);
+    }
+    errorsOf.set(r._id, { errors, total: reportable.length });
+  }
   const sets: PlatformStatus["sets"] = [];
   for (const r of records) {
     const problems: SyncProblem[] = [];
-    for (const p of r.problems.slice(0, caps.problemsPerSet)) problems.push(await publicProblem(labels, p, budget));
+    for (const p of r.problems.slice(0, caps.problemsPerSet)) {
+      problems.push(named.get(p) ?? (await publicProblem(labels, p, budget)));
+    }
+    const { errors, total: errorsTotal } = errorsOf.get(r._id) ?? { errors: [], total: 0 };
     sets.push({
       variantId: r.variantId,
       setLabel: await labels.setLabel(r.variantId),
@@ -1203,8 +1270,8 @@ async function platformStatus(
       ...(r.counts !== undefined ? { counts: r.counts } : {}),
       problemsTotal: r.problemsTotal ?? r.problems.length,
       problems,
-      errors: [],
-      errorsTotal: 0,
+      errors,
+      errorsTotal,
       steps: stepsOf(r, r.status === "running" && !live(r)),
     });
   }
@@ -1239,9 +1306,10 @@ async function platformStatus(
     ...(state?.drainScheduledAt !== undefined ? { scheduledAt: state.drainScheduledAt } : {}),
     ...(state?.lastDrainAt !== undefined ? { lastDrainAt: state.lastDrainAt } : {}),
     ...wait,
-    listedTotal: records.reduce((sum, r) => sum + (r.counts?.listed ?? 0), 0),
+    listedTotal,
+    ...(listedTotalAtLeast ? { listedTotalAtLeast: true as const } : {}),
     queued: { cards, more: rows.length > caps.queued },
-    queuedSets: [],
+    queuedSets,
     sets,
   };
 }

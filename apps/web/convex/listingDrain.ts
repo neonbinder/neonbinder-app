@@ -104,6 +104,7 @@ import {
 } from "./lib/bscSheetPlan";
 import { ensureBscSellerIdFetch } from "./bscSellerId";
 import { storedProblems } from "../lib/collection/sync-report";
+import { applyListedDelta } from "./listedTotals";
 import { settleAwaitingRequests } from "./requests";
 import {
   closeBscSellerSession,
@@ -871,6 +872,8 @@ export const finishVariant = internalMutation({
             },
           };
     if (o.kind === "ok") {
+      // NEO-759: the listed total moves by this finish's change in `counts.listed`.
+      const listedBefore = record.counts?.listed ?? 0;
       await ctx.db.patch(record._id, {
         ...progress,
         status: "idle",
@@ -884,6 +887,13 @@ export const finishVariant = internalMutation({
         problemsTotal: o.problemsTotal,
         conditionsPushed: [...pushed],
         lastUpdated: now,
+      });
+      await applyListedDelta(ctx, {
+        ownerId: args.ownerId,
+        platform: args.platform,
+        variantId: args.variantId,
+        before: listedBefore,
+        after: o.counts.listed,
       });
       // NEO-720: a Mark-fixed request on this set lands when this clean finish holds none of its cards (never throws).
       await settleAwaitingRequests(ctx, { ownerId: args.ownerId, variantId: args.variantId, platform: args.platform });
