@@ -66,3 +66,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [vitest related misses source pin tests](reference_vitest_related_misses_source_pin_tests.md) — readFileSync pins have no import edge; grep the file name; probe titles with npx tsx
 - [Set Up demo fake client answers every query](reference_set_up_demo_fake_client_must_answer_new_queries.md) — a new useQuery in a set-builder/Tidy component crashes the admin Set Up demo until demo-answers.ts answers it
 - [Classify every read with a pin test](pattern_classify_every_read_of_a_field_with_a_pin_test.md) — general technique: one pure filter at rule reads + text-scan allowlist pin; NEO-678 example, reversed by NEO-738
+- [Credential lock leaves a false entry](reference_credential_lock_leaves_a_false_entry.md) — a refused connect still leaves `{site, hasCredentials:false}`; assert not-true, never a null entry

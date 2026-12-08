@@ -1,0 +1,453 @@
+/**
+ * NEO-749 — a collector's MySlabs seller connection and the three settings
+ * NeonBinder lists with there. The counterpart of `ebayConnect.ts`.
+ *
+ * MySlabs signs in by API key, never by password or consent page: the seller
+ * copies ONE key from https://www.myslabs.com/api/v2/keys (NB never fetches it
+ * itself) and pastes it into `saveKey`, which hands it straight to the browser
+ * service (`credentials.connectMyslabs`). The browser service proves it with
+ * MySlabs and keeps it in Secret Manager. Convex holds no key, secret or
+ * bearer: only the has-credentials flag, the account key (sha256 of the client
+ * id; the one-owner-per-account key), the three settings and the owner's
+ * webhook token. Nothing here returns or logs the pasted key.
+ *
+ * Connected = listing (NEO-370 Revision 5). Settings, each optional with its
+ * default applied here (`lib/myslabsSettings`): a $10 minimum price, offers on,
+ * one shipping amount of $0. A settings save re-queues the owner's listed boxes
+ * so every live slab picks the change up.
+ *
+ * The owner's webhook URL (`<convex site url>/webhooks/myslabs/<token>`) is
+ * what the seller pastes into MySlabs. The token is minted on the first
+ * connect, kept by a replace of the key, cleared by Disconnect, and shown to
+ * the owner only (`connectionState`). The route itself is `http.ts`.
+ */
+import { ConvexError, v } from "convex/values";
+import type { Doc } from "./_generated/dataModel";
+import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
+import { action, internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { internal } from "./_generated/api";
+import { requireSignedIn } from "./auth";
+import { isPlatformPaused } from "./marketplacePause";
+import { kickListingDrain, listingStateOf, pushesCounts, stopListingForSite } from "./listingOutbox";
+import { platformSettings } from "./listingSync";
+import { myslabsConfig, myslabsConfigured } from "./lib/myslabsEnv";
+import {
+  isValidMyslabsCents,
+  myslabsSettingsOf,
+  myslabsWebhookUrl,
+  newMyslabsWebhookToken,
+} from "./lib/myslabsSettings";
+import type { MyslabsConnectError } from "./credentials";
+
+// ── Copy (NB voice; the web shows these sentences as they are) ─────────────
+
+const NOT_CONFIGURED = "MySlabs isn't hooked up on this NeonBinder yet.";
+const PAUSED = "MySlabs is on pause for now. Check back soon.";
+const CONNECT_ERRORS: Record<MyslabsConnectError, string> = {
+  busy: "NeonBinder is already working on your MySlabs hookup. Give it a sec and try again.",
+  notConfigured: NOT_CONFIGURED,
+  keyNotAccepted: "MySlabs didn't accept that key. Copy it again from your MySlabs API keys page and paste it here.",
+  notSeller: "That key works, but MySlabs says the account isn't an approved seller yet.",
+  unavailable: "MySlabs isn't answering right now. Try again in a bit.",
+  serviceNotReady: "NeonBinder's MySlabs hookup is still warming up. Try again in a few minutes.",
+  badRequest: "That doesn't look like a MySlabs key. Copy the whole key from MySlabs and paste it again.",
+  internal: "Something hiccuped on our side. Try again in a bit.",
+};
+/** `setMinimum` refused an amount that is not whole cents, zero or more. */
+export const MYSLABS_MINIMUM_REFUSED = "Enter a minimum price of $0 or more.";
+/** `setShipping` refused an amount that is not whole cents, zero or more. */
+export const MYSLABS_SHIPPING_REFUSED = "Enter a shipping amount of $0 or more.";
+
+/** Link rows one page of Disconnect's walks reads. */
+const PURGE_PAGE = 200;
+/** The longest pasted key the browser service reads; refused here first so a paste is never echoed back by a bigger error. */
+const MAX_PASTED_KEY_LENGTH = 1024;
+/** `accountKey` as the browser service sends it: sha256, lower-case hex. */
+const ACCOUNT_KEY_RE = /^[0-9a-f]{64}$/;
+
+const errorResult = v.object({ ok: v.literal(false), error: v.string() });
+type Fail = { ok: false; error: string };
+
+async function settingsOf(
+  ctx: Pick<QueryCtx, "db">,
+  ownerId: string,
+): Promise<Doc<"myslabsSellerSettings"> | null> {
+  return await ctx.db
+    .query("myslabsSellerSettings")
+    .withIndex("by_owner", (q) => q.eq("ownerId", ownerId))
+    .unique();
+}
+
+/** Get-or-create the owner's settings row, then patch it. */
+async function patchSettings(
+  ctx: MutationCtx,
+  ownerId: string,
+  patch: Partial<Omit<Doc<"myslabsSellerSettings">, "_id" | "_creationTime" | "ownerId">>,
+): Promise<void> {
+  const now = Date.now();
+  const row = await settingsOf(ctx, ownerId);
+  if (row) await ctx.db.patch(row._id, { ...patch, lastUpdated: now });
+  else await ctx.db.insert("myslabsSellerSettings", { ownerId, ...patch, lastUpdated: now });
+}
+
+/**
+ * The settings changed: every card the owner has in listed boxes is queued
+ * again for MySlabs (the walk a saved sign-in starts, whose last page kicks the
+ * drain), so live slabs pick up the new minimum, offers or shipping. Not
+ * listing: nothing to do.
+ */
+async function settingsChanged(ctx: MutationCtx, ownerId: string): Promise<void> {
+  const state = await listingStateOf(ctx, ownerId, "myslabs");
+  if (!state || !pushesCounts(state)) return;
+  if (state.listingStartedAt !== undefined) {
+    await ctx.scheduler.runAfter(0, internal.listingSync.startListingWalk, {
+      ownerId,
+      platform: "myslabs",
+      startedAt: state.listingStartedAt,
+    });
+  } else {
+    await kickListingDrain(ctx, ownerId, "myslabs");
+  }
+}
+
+// ── Connection state ───────────────────────────────────────────────────────
+
+/**
+ * Where the signed-in collector stands with MySlabs. Small and subscribable
+ * (one profile, one state, one settings row). `webhookUrl` is the owner's own,
+ * with their secret token in it: it is built only here, for the caller's own
+ * row, and no other function returns it.
+ */
+export const connectionState = query({
+  args: {},
+  returns: v.object({
+    configured: v.boolean(),
+    paused: v.boolean(),
+    connected: v.boolean(),
+    needsReauth: v.boolean(),
+    /** Another NeonBinder account already lists from this MySlabs seller account (one owner per account). */
+    sellerConflict: v.boolean(),
+    settings: v.object({
+      /** Whole cents; default 1000 ($10). */
+      minimumCents: v.number(),
+      /** Default true. */
+      allowOffers: v.boolean(),
+      /** Whole cents, one amount on every slab; default 0. */
+      shippingCents: v.number(),
+    }),
+    /** True on a test deployment wired to the fake MySlabs. */
+    testMode: v.boolean(),
+    webhookUrl: v.union(v.string(), v.null()),
+  }),
+  handler: async (ctx) => {
+    const ownerId = await requireSignedIn(ctx);
+    const config = myslabsConfig();
+    const row = await settingsOf(ctx, ownerId);
+    const platform = await platformSettings(ctx, ownerId, "myslabs");
+    return {
+      configured: config !== null,
+      paused: platform.paused,
+      connected: platform.connected,
+      needsReauth: platform.needsReauth,
+      sellerConflict: platform.sellerConflict,
+      settings: myslabsSettingsOf(row),
+      testMode: config?.environment === "fake",
+      webhookUrl: row?.webhookToken ? myslabsWebhookUrl(process.env.CONVEX_SITE_URL, row.webhookToken) : null,
+    };
+  },
+});
+
+// ── Settings ───────────────────────────────────────────────────────────────
+
+/**
+ * The lowest price NeonBinder lists a card at on MySlabs, whole cents (default
+ * $10). A card priced below it is not listed (one summary line on Sync status).
+ * Re-queues. Unchanged: nothing written, nothing queued.
+ */
+export const setMinimum = mutation({
+  args: { cents: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    if (!isValidMyslabsCents(args.cents)) throw new ConvexError(MYSLABS_MINIMUM_REFUSED);
+    const row = await settingsOf(ctx, ownerId);
+    if (myslabsSettingsOf(row).minimumCents === args.cents) return null;
+    await patchSettings(ctx, ownerId, { minimumCents: args.cents });
+    await settingsChanged(ctx, ownerId);
+    return null;
+  },
+});
+
+/** Turns offers on or off for every MySlabs slab NB makes for the collector (default on). Re-queues; unchanged: nothing. */
+export const setOffers = mutation({
+  args: { on: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    const row = await settingsOf(ctx, ownerId);
+    if (myslabsSettingsOf(row).allowOffers === args.on) return null;
+    await patchSettings(ctx, ownerId, { allowOffers: args.on });
+    await settingsChanged(ctx, ownerId);
+    return null;
+  },
+});
+
+/** The one shipping amount NB puts on every MySlabs slab, whole cents (default $0). Re-queues; unchanged: nothing. */
+export const setShipping = mutation({
+  args: { cents: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    if (!isValidMyslabsCents(args.cents)) throw new ConvexError(MYSLABS_SHIPPING_REFUSED);
+    const row = await settingsOf(ctx, ownerId);
+    if (myslabsSettingsOf(row).shippingCents === args.cents) return null;
+    await patchSettings(ctx, ownerId, { shippingCents: args.cents });
+    await settingsChanged(ctx, ownerId);
+    return null;
+  },
+});
+
+// ── Connect ────────────────────────────────────────────────────────────────
+
+/**
+ * `credentials.connectMyslabs`, after the service stored a session: puts the
+ * seller's account key on the profile (`marketplaceAccountIds.myslabsAccountKey`,
+ * the one-owner-per-account key the listing setup checks next) and the
+ * connection's bookkeeping on the settings row. The webhook token is minted
+ * here the first time and kept by every later connect (a replaced key keeps
+ * the URL the seller already pasted into MySlabs). Settings stay as they were.
+ */
+export const recordMyslabsConnection = internalMutation({
+  args: { ownerId: v.string(), accountKey: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    if (!ACCOUNT_KEY_RE.test(args.accountKey)) throw new Error("MySlabs account key has an unexpected shape");
+    const profile = await ctx.db
+      .query("userProfiles")
+      .withIndex("by_user", (q) => q.eq("userId", args.ownerId))
+      .first();
+    const accounts = { ...(profile?.marketplaceAccountIds ?? {}), myslabsAccountKey: args.accountKey };
+    if (profile) await ctx.db.patch(profile._id, { marketplaceAccountIds: accounts });
+    else await ctx.db.insert("userProfiles", { userId: args.ownerId, marketplaceAccountIds: accounts });
+    const row = await settingsOf(ctx, args.ownerId);
+    await patchSettings(ctx, args.ownerId, {
+      connectedAt: Date.now(),
+      webhookToken: row?.webhookToken ?? newMyslabsWebhookToken(),
+    });
+    return null;
+  },
+});
+
+/** Runs the owner's MySlabs drain now (a reconnect after a refused key leaves a queue that waited). */
+export const kickMyslabsDrain = internalMutation({
+  args: { ownerId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await kickListingDrain(ctx, args.ownerId, "myslabs");
+    return null;
+  },
+});
+
+/**
+ * The seller pasted their MySlabs key: has the browser service prove and store
+ * it, records the connection and starts listing. Pressing it again with a new
+ * key replaces the old one (Replace key) and keeps the webhook URL. The pasted
+ * key goes to the browser service and nowhere else.
+ */
+export const saveKey = action({
+  args: { key: v.string() },
+  returns: v.union(v.object({ ok: v.literal(true) }), errorResult),
+  handler: async (ctx, args): Promise<{ ok: true } | Fail> => {
+    const ownerId = await requireSignedIn(ctx);
+    if (!myslabsConfigured()) return { ok: false, error: NOT_CONFIGURED };
+    if (isPlatformPaused("myslabs")) return { ok: false, error: PAUSED };
+    const pasted = args.key.trim();
+    if (pasted.length === 0 || pasted.length > MAX_PASTED_KEY_LENGTH) {
+      return { ok: false, error: CONNECT_ERRORS.badRequest };
+    }
+    const result = await ctx.runAction(internal.credentials.connectMyslabs, {
+      userId: ownerId,
+      key: pasted,
+      listing: "save",
+    });
+    if (!result.ok) return { ok: false, error: CONNECT_ERRORS[result.error] };
+    await ctx.runMutation(internal.myslabsConnect.kickMyslabsDrain, { ownerId });
+    return { ok: true };
+  },
+});
+
+// ── Disconnect ─────────────────────────────────────────────────────────────
+
+/** One page of the owner's LIVE MySlabs slabs (link id and slab id), for Disconnect to take down. */
+export const liveMyslabsLinksPage = internalQuery({
+  args: { ownerId: v.string(), cursor: v.union(v.string(), v.null()) },
+  returns: v.object({
+    slabs: v.array(v.object({ linkId: v.id("myslabsListingLinks"), slabId: v.string() })),
+    cursor: v.string(),
+    isDone: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const page = await ctx.db
+      .query("myslabsListingLinks")
+      .withIndex("by_owner_card_key", (q) => q.eq("ownerId", args.ownerId))
+      .paginate({ numItems: PURGE_PAGE, cursor: args.cursor });
+    const slabs: Array<{ linkId: (typeof page.page)[number]["_id"]; slabId: string }> = [];
+    for (const row of page.page) {
+      if (row.status === "live" && row.slabId) slabs.push({ linkId: row._id, slabId: row.slabId });
+    }
+    return { slabs, cursor: page.continueCursor, isDone: page.isDone };
+  },
+});
+
+/** Disconnect's first step: listing on MySlabs stops (the queue cleared, a running drain stands down at its next write). */
+export const stopMyslabsListing = internalMutation({
+  args: { ownerId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await stopListingForSite(ctx, args.ownerId, "myslabs");
+    return null;
+  },
+});
+
+/** Whether a drain run still holds the owner's MySlabs lease (Disconnect waits for it to stand down). */
+export const myslabsDrainRunning = internalQuery({
+  args: { ownerId: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const state = await listingStateOf(ctx, args.ownerId, "myslabs");
+    return state?.drainLeaseToken !== undefined && (state.drainLeaseExpiresAt ?? 0) > Date.now();
+  },
+});
+
+/**
+ * Marks link rows ended after Disconnect took their slabs down on MySlabs (the
+ * drain's own delete writes the same status). Only the owner's own rows, and
+ * only ones still `live`.
+ */
+export const markMyslabsLinksEnded = internalMutation({
+  args: { ownerId: v.string(), linkIds: v.array(v.id("myslabsListingLinks")) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    for (const linkId of args.linkIds.slice(0, PURGE_PAGE)) {
+      const row = await ctx.db.get(linkId);
+      if (!row || row.ownerId !== args.ownerId || row.status !== "live") continue;
+      await ctx.db.patch(row._id, { status: "ended", lastUpdated: now });
+    }
+    return null;
+  },
+});
+
+/**
+ * One page of the owner's MySlabs link rows, deleted (Disconnect, after the
+ * stored session is gone). A row still `live` (a slab MySlabs would not end) or
+ * `pending` (a payment is in progress on it) is kept, so a reconnect to the
+ * same account can manage it again; `keptLive` counts the live ones.
+ */
+export const purgeMyslabsLinksPage = internalMutation({
+  args: { ownerId: v.string(), cursor: v.union(v.string(), v.null()) },
+  returns: v.object({ cursor: v.string(), isDone: v.boolean(), keptLive: v.number() }),
+  handler: async (ctx, args) => {
+    const page = await ctx.db
+      .query("myslabsListingLinks")
+      .withIndex("by_owner_card_key", (q) => q.eq("ownerId", args.ownerId))
+      .paginate({ numItems: PURGE_PAGE, cursor: args.cursor });
+    let keptLive = 0;
+    for (const row of page.page) {
+      if (row.status === "live") keptLive += 1;
+      else if (row.status !== "pending") await ctx.db.delete(row._id);
+    }
+    return { cursor: page.continueCursor, isDone: page.isDone, keptLive };
+  },
+});
+
+/**
+ * Disconnect's bookkeeping, under the credential lock once the session is
+ * gone: the account key leaves the profile and the webhook token and
+ * connection stamp leave the settings row, so the old URL stops working. The
+ * three settings stay: a reconnect finds the seller's choices as they left
+ * them. The listing state keeps the account it last bound.
+ */
+export const forgetMyslabsConnection = internalMutation({
+  args: { ownerId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const row = await settingsOf(ctx, args.ownerId);
+    if (row) {
+      await ctx.db.patch(row._id, { webhookToken: undefined, connectedAt: undefined, lastUpdated: Date.now() });
+    }
+    const profile = await ctx.db
+      .query("userProfiles")
+      .withIndex("by_user", (q) => q.eq("userId", args.ownerId))
+      .first();
+    if (profile?.marketplaceAccountIds?.myslabsAccountKey !== undefined) {
+      const { myslabsAccountKey: _gone, ...rest } = profile.marketplaceAccountIds;
+      await ctx.db.patch(profile._id, { marketplaceAccountIds: rest });
+    }
+    return null;
+  },
+});
+
+/** The owner's live MySlabs slabs NB knows of (what a refused Disconnect reports as not ended). */
+async function countLiveMyslabsLinks(ctx: Pick<ActionCtx, "runQuery">, ownerId: string): Promise<number> {
+  let live = 0;
+  for (let cursor: string | null = null; ; ) {
+    const page: { slabs: Array<{ slabId: string }>; cursor: string; isDone: boolean } = await ctx.runQuery(
+      internal.myslabsConnect.liveMyslabsLinksPage,
+      { ownerId, cursor },
+    );
+    live += page.slabs.length;
+    if (page.isDone) return live;
+    cursor = page.cursor;
+  }
+}
+
+/** How long Disconnect waits for a running drain to stand down; past it, Disconnect refuses and deletes nothing. */
+const DRAIN_STAND_DOWN_WAIT_MS = 60_000;
+const DRAIN_STAND_DOWN_POLL_MS = 2_000;
+
+/**
+ * Disconnects MySlabs. Listing stops first (the queue cleared; a running drain
+ * stands down at its next write, and Disconnect waits for it, up to a minute).
+ * Then, under the credential lock so no drain or token refresh runs beside it
+ * (`credentials.disconnectMyslabsAndWithdraw`): every live NB slab is taken
+ * down on MySlabs and its link marked ended (best effort; otherwise MySlabs
+ * keeps selling slabs NB no longer updates), THEN the stored key goes, the link
+ * rows go except any still live, and the account key and webhook token go. The
+ * settings stay. Sales history stays. `notEnded`: slabs NB could not take
+ * down; the collector ends those on MySlabs.
+ */
+export const disconnect = action({
+  args: {},
+  returns: v.object({ ok: v.boolean(), notEnded: v.number() }),
+  handler: async (ctx): Promise<{ ok: boolean; notEnded: number }> => {
+    const ownerId = await requireSignedIn(ctx);
+    const startedAt = Date.now();
+    await ctx.runMutation(internal.myslabsConnect.stopMyslabsListing, { ownerId });
+    let drainStoodDown = true;
+    for (const waitStarted = Date.now(); await ctx.runQuery(internal.myslabsConnect.myslabsDrainRunning, { ownerId }); ) {
+      if (Date.now() - waitStarted >= DRAIN_STAND_DOWN_WAIT_MS) {
+        drainStoodDown = false;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, DRAIN_STAND_DOWN_POLL_MS));
+    }
+    // A drain still running could post a slab after the withdraw read the
+    // links: touch nothing and let the collector press Disconnect again.
+    const result = drainStoodDown
+      ? await ctx.runAction(internal.credentials.disconnectMyslabsAndWithdraw, { userId: ownerId })
+      : { ok: false, notEnded: await countLiveMyslabsLinks(ctx, ownerId) };
+    console.log(
+      JSON.stringify({
+        msg: "myslabs_disconnect",
+        platform: "myslabs",
+        operation: "disconnect",
+        ok: result.ok,
+        drainStoodDown,
+        notEnded: result.notEnded,
+        durationMs: Date.now() - startedAt,
+      }),
+    );
+    return result;
+  },
+});

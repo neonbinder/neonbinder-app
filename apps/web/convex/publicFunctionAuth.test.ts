@@ -3246,6 +3246,77 @@ describe("NEO-415: eBay connection surface", () => {
   });
 });
 
+describe("NEO-749: MySlabs connection surface", () => {
+  test("the connection query, the settings mutations and both actions refuse an anonymous caller", async () => {
+    const t = convexTest(schema, modules);
+    await expect(t.query(api.myslabsConnect.connectionState, {})).rejects.toThrow(/Not authenticated/);
+    await expect(t.mutation(api.myslabsConnect.setMinimum, { cents: 2000 })).rejects.toThrow(/Not authenticated/);
+    await expect(t.mutation(api.myslabsConnect.setOffers, { on: false })).rejects.toThrow(/Not authenticated/);
+    await expect(t.mutation(api.myslabsConnect.setShipping, { cents: 100 })).rejects.toThrow(/Not authenticated/);
+    await expect(t.action(api.myslabsConnect.saveKey, { key: "x" })).rejects.toThrow(/Not authenticated/);
+    await expect(t.action(api.myslabsConnect.disconnect, {})).rejects.toThrow(/Not authenticated/);
+    expect(await t.run(async (ctx) => ctx.db.query("myslabsSellerSettings").collect())).toEqual([]);
+  });
+
+  test.each(["saveKey", "disconnect"])("myslabsConnect :: %s is a public action that starts with requireSignedIn", (fn) => {
+    const src = readFileSync(join(__dirname, "myslabsConnect.ts"), "utf8");
+    const start = src.indexOf(`export const ${fn} = action({`);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const body = src.slice(start, src.indexOf("\n});\n", start));
+    expect(body).toContain("await requireSignedIn(ctx)");
+  });
+
+  test.each(["connectionState", "setMinimum", "setOffers", "setShipping"])(
+    "myslabsConnect :: %s is a public function that starts with requireSignedIn",
+    (fn) => {
+      const src = readFileSync(join(__dirname, "myslabsConnect.ts"), "utf8");
+      const start = src.search(new RegExp(`export const ${fn} = (query|mutation)\\(\\{`));
+      expect(start).toBeGreaterThanOrEqual(0);
+      const body = src.slice(start, src.indexOf("\n});\n", start));
+      expect(body).toContain("await requireSignedIn(ctx)");
+    },
+  );
+
+  test.each([
+    ["myslabsConnect.ts", "recordMyslabsConnection", "internalMutation"],
+    ["myslabsConnect.ts", "kickMyslabsDrain", "internalMutation"],
+    ["myslabsConnect.ts", "liveMyslabsLinksPage", "internalQuery"],
+    ["myslabsConnect.ts", "stopMyslabsListing", "internalMutation"],
+    ["myslabsConnect.ts", "myslabsDrainRunning", "internalQuery"],
+    ["myslabsConnect.ts", "markMyslabsLinksEnded", "internalMutation"],
+    ["myslabsConnect.ts", "purgeMyslabsLinksPage", "internalMutation"],
+    ["myslabsConnect.ts", "forgetMyslabsConnection", "internalMutation"],
+    ["credentials.ts", "connectMyslabs", "internalAction"],
+    ["credentials.ts", "disconnectMyslabsAndWithdraw", "internalAction"],
+  ])("%s :: %s is declared %s", (file, fn, kind) => {
+    const src = readFileSync(join(__dirname, file), "utf8");
+    expect(src).toContain(`export const ${fn} = ${kind}({`);
+  });
+
+  test("Disconnect withdraws every slab before it deletes the stored session", () => {
+    const src = readFileSync(join(__dirname, "credentials.ts"), "utf8");
+    const start = src.indexOf("export const disconnectMyslabsAndWithdraw");
+    expect(start).toBeGreaterThanOrEqual(0);
+    const body = src.slice(start, src.indexOf("\n});\n", start));
+    const withdraw = body.indexOf("withdrawLiveMyslabsSlabs(");
+    const deleteSession = body.indexOf('method: "DELETE"');
+    const forget = body.indexOf("internal.myslabsConnect.forgetMyslabsConnection");
+    expect(withdraw).toBeGreaterThan(0);
+    expect(deleteSession).toBeGreaterThan(withdraw);
+    expect(forget).toBeGreaterThan(deleteSession);
+  });
+
+  test("the webhook URL is built in one place, the owner's own connectionState", () => {
+    const src = readFileSync(join(__dirname, "myslabsConnect.ts"), "utf8");
+    expect(src.match(/webhookToken/g)?.length).toBeGreaterThan(0);
+    // No other public function in the module returns the token.
+    const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
+    expect(publicFns.sort()).toEqual(["connectionState", "disconnect", "saveKey", "setMinimum", "setOffers", "setShipping"]);
+    const urlUses = [...src.matchAll(/myslabsWebhookUrl\(/g)].length;
+    expect(urlUses).toBe(1);
+  });
+});
+
 describe("NEO-475: the BSC call telemetry store is internal, never public", () => {
   /**
    * `record` is scheduled by the BSC adapters off the hot path and writes a
