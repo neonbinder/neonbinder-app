@@ -331,7 +331,7 @@ describe("GET /health bscTarget", () => {
   it("reports real by default, with the contract version", async () => {
     const { CONTRACT_VERSION } = require("../dist/contract-version");
     const body = await health({ ENVIRONMENT: "prod" });
-    // NEO-555 added ebayFake and ebayTarget (additive; no contract bump).
+    // NEO-555 added ebayFake and ebayTarget, NEO-749 myslabsFake (additive).
     assert.deepEqual(body, {
       status: "ok",
       environment: "prod",
@@ -339,6 +339,7 @@ describe("GET /health bscTarget", () => {
       bscTarget: "real",
       ebayFake: false,
       ebayTarget: null,
+      myslabsFake: false,
     });
   });
 

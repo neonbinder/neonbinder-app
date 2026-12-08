@@ -111,8 +111,8 @@ describe("sidesOfSites / SITE_TO_SIDE", () => {
 });
 
 describe("KNOWN_SITES", () => {
-  test("is exactly the three credential site keys, in a fixed order", () => {
-    expect(KNOWN_SITES).toEqual(["buysportscards", "sportlots", "ebay"]);
+  test("is exactly the four credential site keys, in a fixed order", () => {
+    expect(KNOWN_SITES).toEqual(["buysportscards", "sportlots", "ebay", "myslabs"]);
   });
 });
 
@@ -149,5 +149,11 @@ describe("CHECKLIST_SITES (NEO-415)", () => {
     expect([...CHECKLIST_SITES]).toEqual(["buysportscards", "sportlots"]);
     expect(CHECKLIST_SITES).not.toContain("ebay");
     expect(KNOWN_SITES).toContain("ebay");
+  });
+
+  test("NEO-749: MySlabs is a listing destination only, like eBay: pausable, no checklist side", () => {
+    expect(KNOWN_SITES).toContain("myslabs");
+    expect(CHECKLIST_SITES).not.toContain("myslabs");
+    expect(sidesOfSites(new Set(["myslabs", "sportlots"] as const))).toEqual(new Set(["sportlots"]));
   });
 });

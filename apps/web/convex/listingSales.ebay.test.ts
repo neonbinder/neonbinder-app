@@ -705,7 +705,7 @@ describe("the floor and the read version (NEO-520)", () => {
   });
 
   test("eBay's order read is version 2 and BuySportsCards' stays at 1", () => {
-    expect(ORDER_READ_VERSION).toEqual({ bsc: 1, ebay: 2 });
+    expect(ORDER_READ_VERSION).toEqual({ bsc: 1, ebay: 2, myslabs: 1 });
   });
 });
 

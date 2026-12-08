@@ -12,6 +12,7 @@ import {
   PLATFORM_NAME,
   dollars,
   ebayOrderUrl,
+  myslabsSlabUrl,
   orderDay,
   orderStatus,
   ordersUrl,
@@ -22,7 +23,7 @@ import {
 } from "./copy";
 
 /** The order the platforms read in, wherever more than one shows. */
-const PLATFORM_ORDER: ListingPlatform[] = ["bsc", "ebay"];
+const PLATFORM_ORDER: ListingPlatform[] = ["bsc", "ebay", "myslabs"];
 
 /** How many more pages a one-order link loads looking for its order. */
 const SEEK_PAGES = 10;
@@ -204,6 +205,26 @@ function Sales({ listing }: { listing: ListingExtension }) {
   );
 }
 
+/**
+ * NEO-520: an eBay line with no NB card may not be a card at all, so the count
+ * says items. NEO-749: MySlabs reads the same way (a sale NB didn't list is a
+ * slab we hold no card for). BuySportsCards lines are always cards. Same rule
+ * as the dashboard's Out the Door (`unitOf`).
+ */
+function unitOf(sale: Sale): "card" | "item" {
+  switch (sale.platform) {
+    case "bsc":
+      return "card";
+    case "ebay":
+    case "myslabs":
+      return sale.items.some((item) => item.cardId === undefined) ? "item" : "card";
+    default: {
+      const unreachable: never = sale.platform;
+      return unreachable;
+    }
+  }
+}
+
 function Order({
   sale,
   cards,
@@ -224,9 +245,7 @@ function Order({
   const name = PLATFORM_NAME[sale.platform];
   const total = sale.totals.totalCents ?? sale.totals.subtotalCents;
   const copies = sale.items.reduce((n, item) => n + item.quantity, 0);
-  // NEO-520: an eBay line with no NB card may not be a card at all, so the count says items.
-  // BuySportsCards lines are always cards. Same rule as the dashboard's Out the Door (`unitOf`).
-  const unit = sale.platform === "ebay" && sale.items.some((item) => item.cardId === undefined) ? "item" : "card";
+  const unit = unitOf(sale);
   return (
     <li>
       <article
@@ -255,6 +274,18 @@ function Order({
               <span className="text-ink-3">, you keep {dollars(sale.totals.netCents)}</span>
             )}
           </span>
+          {sale.platform === "myslabs" && (
+            <a
+              href={myslabsSlabUrl(sale.orderNo)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-6 basis-full items-center gap-1 rounded-sm py-0.5 text-sm font-medium text-neon-blue-text underline focus-outline max-sm:min-h-11"
+            >
+              Open slab {sale.orderNo} on {name}
+              <ArrowTopRightOnSquareIcon aria-hidden="true" className="h-4 w-4" />
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          )}
           {sale.platform === "ebay" && (
             <a
               href={ebayOrderUrl(sale.orderNo, sandbox)}

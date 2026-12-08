@@ -203,3 +203,50 @@ describe("listing copy, per platform (NEO-415)", () => {
     expect(ordersUrl("bsc")).not.toContain("ebay");
   });
 });
+
+describe("listing copy, MySlabs (NEO-749)", () => {
+  it("every problem reason has a sentence, in MySlabs' name, with no BSC limit and no eBay number", () => {
+    expect(Object.keys(problemCopy("myslabs")).sort()).toEqual(Object.keys(problemCopy("bsc")).sort());
+    for (const sentence of Object.values(problemCopy("myslabs"))) expect(sentence).not.toMatch(/BuySportsCards|eBay|\$999|80-character/);
+    expect(problemCopy("myslabs").priceTooHigh).toBe("Priced over the most MySlabs takes.");
+    expect(problemCopy("myslabs").noPhoto).toBe("MySlabs listings need a photo. Add one to a copy of this card and it goes up.");
+  });
+
+  it("a title over MySlabs' 150 is NB's hold, said with that number", () => {
+    expect(problemCopy("myslabs").titleTooLong).toBe(
+      "Its title is over the 150-character limit for listings, and we won't chop it. Once we shorten it on our end, it goes up on the next sync.",
+    );
+  });
+
+  it("a graded copy whose grader MySlabs doesn't take is NB's hold, said in MySlabs' name", () => {
+    expect(problemSentence({ reason: "graderNotTaken" }, false, "myslabs")).toBe(
+      "MySlabs doesn't take this grading company, so this graded copy is held back.",
+    );
+    expect(problemCopyReadOnly("myslabs").graderNotTaken).toBe(problemCopy("myslabs").graderNotTaken);
+  });
+
+  it("its connection words are its own: a key, not a sign-in or a connection", () => {
+    expect(reauthLineReadOnly("myslabs")).toBe(
+      "The MySlabs key stopped working, so nothing goes up until the collector adds it again.",
+    );
+    expect(reauthLineReadOnly("myslabs")).not.toMatch(/sign-in|connection/);
+  });
+
+  it("its orders-page link is not BSC's or eBay's, and an unknown order word reads as itself, tidied", () => {
+    expect(ordersUrl("myslabs")).not.toBe(ordersUrl("bsc"));
+    expect(ordersUrl("myslabs")).not.toBe(ordersUrl("ebay"));
+    expect(orderStatus("SOLD_PAYMENT_PENDING", "myslabs")).toBe("Sold payment pending");
+    expect(orderStatus("SHIPPED", "myslabs")).toBe("Shipped");
+    expect(orderStatus("PAID", "myslabs")).toBe("Paid");
+  });
+
+  it("a sold line it cannot tie to a card is not called a card; its condition is not eBay's bucket word", () => {
+    expect(unmatchedSale("myslabs")).toBe(unmatchedSale("ebay"));
+    expect(unmatchedSale("myslabs")).not.toBe(unmatchedSale("bsc"));
+    expect(saleItemProblem({ problem: "unmatched", quantity: 1 }, "myslabs")).toBe(
+      "NeonBinder didn't list this one. Boxes untouched. Pull it by hand.",
+    );
+    expect(saleCondition("NM", "myslabs")).toBe("Nm");
+    expect(saleCondition("NM", "ebay")).toBe("Near Mint or better");
+  });
+});

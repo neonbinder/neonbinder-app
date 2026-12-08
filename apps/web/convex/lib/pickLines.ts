@@ -21,6 +21,7 @@
 import type { Doc } from "../_generated/dataModel";
 import { bscOrderDisposition } from "./bscOrders";
 import { ebayStatusDisposition } from "./ebayListing";
+import { myslabsStatusDisposition } from "./myslabsSales";
 
 type Sale = Doc<"marketplaceSales">;
 type SaleItem = Sale["items"][number];
@@ -92,16 +93,46 @@ export function saleLineIndex(saleId: string, items: ReadonlyArray<KeyedItem>, l
   return saleLineKeys(saleId, items).indexOf(lineId);
 }
 
-/** Whether the platform has marked the order shipped (BSC SHIPPED either way; eBay FULFILLED). */
-export function orderShipped(platform: Sale["platform"], status: string): boolean {
-  if (platform === "ebay") return status === "FULFILLED";
-  return status === "SHIPPED" || status === "PARTIALLY_REFUNDED_SHIPPED";
+/**
+ * Whether the order has shipped: BSC SHIPPED either way, eBay FULFILLED (the
+ * platform's own word); MySlabs reports none NB reads, so there NB's own mark
+ * is the answer (NEO-749, Jason 2026-12-08: "Once every line of the MySlabs
+ * order is marked Pulled on the Pick List, it counts as shipped"): every line
+ * carries `pulledAt`. Reading the stored marks, un-pulling a line brings the
+ * order back. An order with no lines has none left to pull, so it reads
+ * shipped too.
+ */
+export function orderShipped(
+  platform: Sale["platform"],
+  status: string,
+  items: ReadonlyArray<Pick<SaleItem, "pulledAt">>,
+): boolean {
+  switch (platform) {
+    case "bsc":
+      return status === "SHIPPED" || status === "PARTIALLY_REFUNDED_SHIPPED";
+    case "ebay":
+      return status === "FULFILLED";
+    case "myslabs":
+      return items.every((item) => item.pulledAt !== undefined);
+  }
+}
+
+/** Whether a stored order lowers NB's copies, read in the platform's own status words. */
+function dispositionOf(platform: Sale["platform"], status: string): "sale" | "cancelled" | "unknown" {
+  switch (platform) {
+    case "bsc":
+      return bscOrderDisposition(status);
+    case "ebay":
+      return ebayStatusDisposition(status);
+    case "myslabs":
+      return myslabsStatusDisposition(status);
+  }
 }
 
 /** An order with lines to pull: a sale (not cancelled, status known) that has not shipped. */
-export function orderOnPickList(sale: Pick<Sale, "platform" | "status">): boolean {
-  const disposition = sale.platform === "ebay" ? ebayStatusDisposition(sale.status) : bscOrderDisposition(sale.status);
-  return disposition === "sale" && !orderShipped(sale.platform, sale.status);
+export function orderOnPickList(sale: Pick<Sale, "platform" | "status" | "items">): boolean {
+  const disposition = dispositionOf(sale.platform, sale.status);
+  return disposition === "sale" && !orderShipped(sale.platform, sale.status, sale.items);
 }
 
 /**

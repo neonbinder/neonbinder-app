@@ -3,12 +3,15 @@ import { v } from "convex/values";
 import { getCurrentUserId } from "./auth";
 import { binderOpenPreferenceValidator, collectionCopyConditionValidator, themePreferenceValidator } from "./schema";
 import { DEFAULT_CONDITION } from "./collection";
-import { listingPlatformForSite, stopListingForSite } from "./listingOutbox";
+import { listingPlatformForSite, listingStateOf, stopListingForSite } from "./listingOutbox";
 import { holdTestListingOff, setUpListing } from "./listingSync";
 import { landBscSellerId } from "./bscSellerId";
 
-// Mirrors schema.ts `userProfiles.marketplaceAccountIds`: a field missing here
-// fails getUserProfile's return validation for every profile that has it.
+// What getUserProfile hands the client of schema.ts `userProfiles.marketplaceAccountIds`:
+// a field the projection returns but this lacks fails the return validation for
+// every profile that has it. `myslabsAccountKey` (NEO-749, sha256 of the
+// connected API client id) is deliberately absent: it is the one-owner-per-
+// account key, read server-side only, never shipped to the browser.
 const marketplaceAccountIdsValidator = v.optional(v.object({
   bscSellerId: v.optional(v.string()),
   ebayUserId: v.optional(v.string()),
@@ -77,7 +80,12 @@ export const getUserProfile = query({
         needsReauth: c.needsReauth,
         needsReauthSince: c.needsReauthSince,
       })),
-      marketplaceAccountIds: profile.marketplaceAccountIds,
+      marketplaceAccountIds: profile.marketplaceAccountIds
+        ? {
+            bscSellerId: profile.marketplaceAccountIds.bscSellerId,
+            ebayUserId: profile.marketplaceAccountIds.ebayUserId,
+          }
+        : undefined,
       preferences: profile.preferences,
     };
   },
@@ -129,7 +137,7 @@ export const getThemePreference = query({
 export const setMarketplaceAccountIdInternal = internalMutation({
   args: {
     userId: v.string(),
-    site: v.union(v.literal("buysportscards"), v.literal("ebay")),
+    site: v.union(v.literal("buysportscards"), v.literal("ebay"), v.literal("myslabs")),
     accountId: v.string(),
   },
   returns: v.null(),
@@ -146,7 +154,8 @@ export const setMarketplaceAccountIdInternal = internalMutation({
       );
     }
     // NEO-415: eBay's immutable user id (Commerce Identity `userId`) may
-    // also carry dots; nothing else widens.
+    // also carry dots; nothing else widens. NEO-749: MySlabs' account key is
+    // a sha256 hex string, which the plain set already admits.
     const allowed = args.site === "ebay" ? /^[A-Za-z0-9._-]+$/ : /^[A-Za-z0-9_-]+$/;
     if (!allowed.test(args.accountId)) {
       throw new Error(
@@ -163,6 +172,7 @@ export const setMarketplaceAccountIdInternal = internalMutation({
       ...(profile?.marketplaceAccountIds ?? {}),
       ...(args.site === "buysportscards" ? { bscSellerId: args.accountId } : {}),
       ...(args.site === "ebay" ? { ebayUserId: args.accountId } : {}),
+      ...(args.site === "myslabs" ? { myslabsAccountKey: args.accountId } : {}),
     };
 
     if (profile) {
@@ -467,6 +477,21 @@ export const setSiteReauthState = internalMutation({
     userId: v.string(),
     site: v.string(),
     needsReauth: v.boolean(),
+    /**
+     * NEO-749: a stored session NB could not discard is at rest, so the entry
+     * must say a credential exists (it may read `false` from a connect that
+     * never finished) or the screen cannot show the re-auth prompt. Never
+     * given by the other callers.
+     */
+    markStored: v.optional(v.literal(true)),
+    /**
+     * NEO-749: given with `needsReauth: false` by a MySlabs token refresh. A
+     * working token does not answer the prompt a failed post-store discard
+     * raised, so the flag stays set while that platform's listing state is held
+     * (no stamp, not dormant, no test marker; the connect left it so). Never
+     * given by the other callers.
+     */
+    keepWhileHeld: v.optional(v.literal(true)),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -478,6 +503,14 @@ export const setSiteReauthState = internalMutation({
     const current = profile?.siteCredentials || [];
     const idx = current.findIndex((c) => c.site === args.site);
 
+    if (args.keepWhileHeld && !args.needsReauth && idx >= 0 && current[idx].needsReauth === true) {
+      const platform = listingPlatformForSite(args.site);
+      const state = platform ? await listingStateOf(ctx, args.userId, platform) : null;
+      if (state && state.listingStartedAt === undefined && state.dormant === undefined && state.testListingOff !== true) {
+        return null;
+      }
+    }
+
     // Nothing to clear on a site we know nothing about.
     if (idx < 0 && !args.needsReauth) return null;
 
@@ -485,6 +518,7 @@ export const setSiteReauthState = internalMutation({
     if (idx >= 0) {
       updated[idx] = {
         ...updated[idx],
+        ...(args.markStored ? { hasCredentials: true } : {}),
         ...reauthPatch(args.needsReauth, updated[idx].needsReauthSince),
       };
     } else {

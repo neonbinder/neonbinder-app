@@ -12281,7 +12281,8 @@ export const resetVariantCommonPricesBatch = internalMutation({
  * Internal: drain the NEO-370 listing tables, looped by `runSetBuilderReset`
  * BEFORE the selector rows and cards they name: `listingOutbox`, then
  * `marketplaceListingSyncs`, `marketplaceListingStates`, the NEO-415 eBay
- * link rows (`marketplaceListingLinks`) and `marketplaceSales`,
+ * link rows (`marketplaceListingLinks`), the NEO-749 MySlabs link rows
+ * (`myslabsListingLinks`) and `marketplaceSales`,
  * filling one batch across them (the
  * `resetIntakeRunsBatch` shape). Sales take a smaller share because a sale
  * carries its items array. Every collector's, across every account; armed
@@ -12304,6 +12305,8 @@ export const resetMarketplaceListingBatch = internalMutation({
       "marketplaceListingStates",
       // NEO-415 — NB's eBay link rows name a card.
       "marketplaceListingLinks",
+      // NEO-749 — so do NB's MySlabs slab links.
+      "myslabsListingLinks",
     ] as const) {
       if (room <= 0) break;
       const rows = await ctx.db.query(table).take(room);

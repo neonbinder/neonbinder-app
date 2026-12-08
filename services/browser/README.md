@@ -298,6 +298,39 @@ fault, never reported as a re-auth). Configuration: `EBAY_ENVIRONMENT`
 `ebay_oauth_call` line, kept apart from `browser_login_call` so the login
 alert metrics are unaffected.
 
+### MySlabs key routes (NEO-749)
+
+MySlabs is a listing destination reached through its REST API with an OAuth
+`client_credentials` token. The seller pastes ONE key exactly as MySlabs issues
+it, a base64 of `client_id:client_secret`; that same string follows `Basic ` on
+the token call (`POST https://myslabs.com/api/v2/oauth2/token`, form
+`grant_type=client_credentials&scope=read write`, a 24 h bearer). There is no
+refresh token, so the key stays in this service's Secret Manager secret and
+renewing means presenting it again; Convex sees only the bearer. Plain HTTP, no
+Chromium. Both routes refuse any key that is not a `myslabs-credentials-*`
+secret. Code: `src/routes/myslabs.ts`, `src/services/myslabs-token.ts`.
+
+| Route | What it does |
+|---|---|
+| `POST /myslabs/connect` `{key, myslabsKey, expectAccountKey?}` | `key` is the credential key (`myslabs-credentials-<userId>`, or `myslabs-credentials-fake-<slug>-<userId>`); `myslabsKey` is the pasted key, which must decode to `id:secret` with both halves non-empty printable ASCII (else `400 bad_request`, never echoed). One token call proves it, then `{username: <accountKey>, myslabsKey, token, expiresAt}` replaces the secret. Returns `{accountKey, expiresAt}`, `accountKey` being the sha256 hex of the client id. `expectAccountKey` (64 lower-case hex, else `400 bad_request`) is sent by Convex while NB has live, posting or pending slabs on the account it names: a key whose `accountKey` differs is refused `409 account_switch` AFTER MySlabs accepts it and BEFORE anything is stored |
+| `POST /myslabs/refresh` `{key}` | Present the stored key for a new bearer, store it, return `{token, expiresAt}` (`Cache-Control: no-store`) |
+
+Reads and disconnect use the existing `GET /credentials/:key/token`
+(`{token, expiresAt}` or 204) and `DELETE /credentials/:key`. Errors are
+`{error_class}` only: `400 bad_request`, `409 account_switch` (connect only: a different account than `expectAccountKey`; nothing stored), `401 invalid_client` (MySlabs refused
+the key, or on refresh nothing usable is stored: paste the key again), `403
+not_seller` (not an approved seller), `502 unavailable` (429, 5xx, no answer or
+a body we cannot use), `503 unavailable` (a fake key on a process that cannot
+serve it), `500 internal` (a Secret Manager fault, never reported as a
+re-auth). Each call logs one `myslabs_call` line (status and class only; never
+the key, an account key or a credential key), kept apart from
+`browser_login_call`.
+
+A fake key goes to `<NEONBINDER_FAKE_BSC_URL>/myslabs/api/v2` and may present
+only the fake's own public client pair, so a real seller's key is never posted
+to the fake. It is refused in prod. `GET /health` reports `myslabsFake` (the
+same condition as `ebayFake`).
+
 ## Docker
 
 Build and run with Docker:
@@ -595,6 +628,7 @@ half a credential pair is a 400 rather than a silent fallback.)
 |---|---|---|
 | 1 | NEO-143 | The version check itself; transient login credentials. |
 | 2 | NEO-483 | `/login/bsc` accepts `tokenRefused`. Refresh and silent re-authorize stop returning `storeName`/`sellerId`; a cached token whose profile read gives no verdict is served without them. Convex's `REQUIRED_CONTRACT_VERSION` stays 1 in this release. Not safe in every release order; see below. |
+| 3 | NEO-749 | `POST /myslabs/connect` (which also takes an optional `expectAccountKey` and may answer `409 account_switch`) and `POST /myslabs/refresh` are new; `/health` gains `myslabsFake`. Nothing existing changes shape. New Convex checks for 3 before calling them (an older service would 404). `REQUIRED_CONTRACT_VERSION` stays 1. |
 
 **Version 2 during a release.** Old service with new Convex is safe: the old
 service ignores `tokenRefused` and keeps its old cached-branch behaviour.

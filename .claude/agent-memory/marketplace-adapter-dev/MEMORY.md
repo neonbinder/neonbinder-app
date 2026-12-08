@@ -120,4 +120,8 @@
 - [convex data limit, export diff](reference_convex_data_limit_and_export_for_state_diff.md) — `--limit` max 8192, created-only; export + snapshot diff counts updated rows
 - [Set Up checklist-ready hook is fetchOptions](reference_set_up_fetch_options_is_the_checklist_ready_hook.md) — runs as admin on open, Fetch arrival, Map Base; a finish-scheduled job has no identity
 - [Env-only credential recorder](reference_env_only_credential_recorder_pattern.md) — read after --yes, blank by reference, one host, sanitise before shape; prove no secret/PII in any output
+- [Adding a listing platform: the sweep](reference_adding_a_listing_platform_sweep.md) — binary ternaries compile silently; tsc -p . non-test errors find client mirrors; pin seed loops
+- [Posting intent, then SKU scan](reference_posting_intent_then_sku_scan_drain.md) — no idempotency key: write `posting` first, scan the list before any re-POST; 429 = lease-checked throttle + schedule
+- [Drain test seed traps](reference_drain_test_seed_traps.md) — season is card.features.season; ok status is "idle", error is lastError; hasPhotos true/absent only
+- [Sale line key includes condition](reference_sale_line_key_includes_condition.md) — rewriting a stored condition at apply needs the re-record to reuse it, or a duplicate unapplied line appears; fake sold list sorts
 - [New MySlabs capture variant touch list](reference_new_myslabs_capture_variant_touch_list.md) — variant const + sample answer + endpoint list; text to findings, never a capture; API vs webhook wire forms
