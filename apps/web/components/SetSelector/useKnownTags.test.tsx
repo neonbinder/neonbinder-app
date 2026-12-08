@@ -36,6 +36,22 @@ describe("useKnownTags", () => {
     expect(result.current).toEqual([]);
   });
 
+  it("reads the vocabulary as the server does: a code token, a duplicate and a retired chip target read as no row", () => {
+    const named = (name: string) => ({ kind: "named" as const, name });
+    answer = [
+      { token: " bks ", meaning: named("Black Star"), lastUpdated: 1 },
+      { token: "BKS", meaning: named("Second"), lastUpdated: 2 },
+      { token: "TC", meaning: { kind: "dropped" as const }, lastUpdated: 3 },
+      { token: "ZZ", meaning: { kind: "chip" as const, chip: "AU" }, lastUpdated: 4 },
+      { token: "HC", meaning: { kind: "chip" as const, chip: "CO" }, lastUpdated: 5 },
+    ];
+    const { result } = renderHook(() => useKnownTags());
+    expect(result.current).toEqual([
+      { token: "BKS", meaning: named("Black Star") },
+      { token: "HC", meaning: { kind: "chip", chip: "CO" } },
+    ]);
+  });
+
   it("hands over token and meaning only, and keeps the same array while the answer is the same", () => {
     answer = [{ token: "BKS", meaning: { kind: "named", name: "Black Star" }, lastUpdated: 9 }];
     const { result, rerender } = renderHook(() => useKnownTags());

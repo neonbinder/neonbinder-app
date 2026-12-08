@@ -119,6 +119,21 @@ describe("UnknownTagTile", () => {
     expect(pill.className).not.toContain("orange");
   });
 
+  it("the count joins the Name field's description, and the error after it; the count is no live region", () => {
+    renderTile(withTokens("BKS"));
+    const input = screen.getByRole("textbox", { name: "Name for BKS" });
+    expect(input.getAttribute("aria-describedby")).toBeNull();
+    fireEvent.change(input, { target: { value: "x".repeat(NAME_COUNTER_FROM) } });
+    const counter = screen.getByText("30 of 40");
+    expect(counter.id).not.toBe("");
+    expect(counter.closest("[aria-live], [role=status], [role=alert]")).toBeNull();
+    expect(input.getAttribute("aria-describedby")).toBe(counter.id);
+    fireEvent.change(input, { target: { value: "x".repeat(44) } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    const alert = screen.getByRole("alert");
+    expect(input.getAttribute("aria-describedby")).toBe(`${counter.id} ${alert.id}`);
+  });
+
   it("counts the name from 30 characters and says nothing before", () => {
     renderTile(withTokens("BKS"));
     const input = screen.getByRole("textbox", { name: "Name for BKS" });
@@ -261,6 +276,13 @@ describe("UnknownTagTile focus between blocks (A4)", () => {
 
 describe("UnknownTagTile: match a chip (Jason, 2026-12-07: 'Yes, offer chips too')", () => {
   const picker = (token = "BKS") => screen.getByRole("combobox", { name: `Or match a chip for ${token}` });
+
+  it("the caption is a label tied to the picker, and the picker keeps its own name", () => {
+    renderTile(withTokens("BKS"));
+    const caption = screen.getByText("Or match a chip");
+    expect(caption.closest("label")?.contains(picker())).toBe(true);
+    expect(picker().getAttribute("aria-label")).toBe("Or match a chip for BKS");
+  });
 
   it("offers every chip the server allows, by long form, under a visible caption", () => {
     renderTile(withTokens("BKS"));

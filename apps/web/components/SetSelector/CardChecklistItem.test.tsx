@@ -972,6 +972,15 @@ describe("CardChecklistItem — card tags (NEO-743)", () => {
     expect(screen.getByText("ZZ").getAttribute("title")).toBe("No name yet. Name it in Tidy Up.");
   });
 
+  it("lets a long tag badge wrap inside the row", () => {
+    renderItem({ card: makeCard({ attributes: ["BKS", "SER2", "ZZ", "HC"] }), knownTags: tags });
+    for (const text of ["BKS · Black Star", "SER2", "ZZ", "CO"]) {
+      const cls = screen.getByText(text).className;
+      expect(cls).toContain("wrap-anywhere");
+      expect(cls).toContain("max-w-full");
+    }
+  });
+
   it("prints the badges as it did while the vocabulary is unread", () => {
     renderItem({ card: makeCard({ attributes: ["HC", "RC"] }) });
     expect(screen.getByText("HC").getAttribute("title")).toBeNull();

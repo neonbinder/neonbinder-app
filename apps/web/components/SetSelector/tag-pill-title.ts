@@ -54,7 +54,7 @@ export function readOnlyTagText(map: AttributeTagMap | undefined, token: string)
  * through, one nothing defines is the plain chip.
  */
 export function readOnlyTagClass(map: AttributeTagMap | undefined, token: string): string {
-  const base = "rounded border px-2 py-0.5 text-xs text-ink-2";
+  const base = "max-w-full rounded border px-2 py-0.5 text-xs text-ink-2 wrap-anywhere";
   return tagMeaningOf(map, token)?.kind === "dropped"
     ? `${base} border-dashed border-control bg-transparent line-through`
     : `${base} border-control bg-chip`;

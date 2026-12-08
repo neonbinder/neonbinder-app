@@ -543,7 +543,7 @@ export default function CardChecklistItem({
             <span
               key={key}
               title={title}
-              className={`text-xs px-1 py-0.5 rounded border ${cls}`}
+              className={`max-w-full text-xs px-1 py-0.5 rounded border wrap-anywhere ${cls}`}
             >
               {label}
               {spoken && <span className="sr-only">{spoken}</span>}

@@ -34,6 +34,11 @@ import {
   isCodeAttributeToken,
 } from "./cardAttributes";
 
+/** The longest chip argument `mapToChip` looks at (padding included). */
+export const CHIP_ARG_MAX = 16;
+
+const CHIP_TARGET_MESSAGE = "Pick one of NeonBinder's card-type chips or Rookie Card for that tag.";
+
 /** The most vocabulary rows there can be; the define mutation refuses past it. */
 export const MAX_ATTRIBUTE_TAGS = 500;
 
@@ -124,9 +129,10 @@ export function normalizeTagName(
  * `MAPPABLE_CHIP_TOKENS` spells it (upper case).
  */
 export function chipTargetProblem(chip: string): string | null {
-  return MAPPABLE_CHIP_TOKENS.includes(chip.trim().toUpperCase())
-    ? null
-    : "Pick one of NeonBinder's card-type chips or Rookie Card for that tag.";
+  // A chip is a handful of characters. An argument past the bound is refused
+  // before it is trimmed or upper-cased, so a huge string is never copied.
+  if (chip.length > CHIP_ARG_MAX) return CHIP_TARGET_MESSAGE;
+  return MAPPABLE_CHIP_TOKENS.includes(chip.trim().toUpperCase()) ? null : CHIP_TARGET_MESSAGE;
 }
 
 /**

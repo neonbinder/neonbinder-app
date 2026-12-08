@@ -172,6 +172,13 @@ describe("isCodeAttributeToken", () => {
 describe("a tag mapped to a chip (NEO-743)", () => {
   const chip = (c: string) => ({ kind: "chip" as const, chip: c });
 
+  test("chipTargetProblem refuses an argument past 16 characters before trimming it", () => {
+    const refusal = chipTargetProblem("zz");
+    expect(refusal).not.toBeNull();
+    expect(chipTargetProblem(" ".repeat(17) + "CO")).toBe(refusal);
+    expect(chipTargetProblem(" ".repeat(7) + "co" + " ".repeat(7))).toBeNull();
+  });
+
   test("chipTargetProblem offers exactly the card-type chips and RC (Jason, 2026-12-08)", () => {
     for (const ok of ["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1ST", " co ", "1st", "RC", " rc "]) {
       expect(chipTargetProblem(ok), ok).toBeNull();

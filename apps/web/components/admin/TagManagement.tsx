@@ -36,10 +36,14 @@ import { WRAP_LABEL_CLASS } from "@/components/SetSelector/tidy/TidyTile";
  * Coach (CO)", "Dropped from listings".
  *
  * ## Keyboard
- * Rename and Add name open the field with focus in it. Enter saves, Escape puts
- * it back. Every action returns focus to a control that still exists, because a
- * row changes shape under the operator's hands (Add name becomes Rename; a
- * forgotten row disappears).
+ * Rename and Add name open the name field with focus in it. Enter saves, Escape
+ * puts it back. Match chip and Change chip open the chip picker with focus in
+ * it: Escape on the picker or either of its buttons puts it back; Enter is not
+ * bound there (on a select it opens the list), so Save is the button. Every
+ * action returns focus to a control that still exists, because a row changes
+ * shape under the operator's hands (Add name becomes Rename; a forgotten row
+ * disappears). Saving a chip lands on Match chip / Change chip, the control
+ * that opened the picker.
  */
 
 /** What the table's `list` returns for one row. */
@@ -81,6 +85,7 @@ function TagRow({ entry, onDefine, onMapChip, onDrop, onAskForget }: TagRowProps
   const rowRef = useRef<HTMLLIElement | null>(null);
   const focusRef = useRef<FocusTarget | null>(null);
   const errorId = useId();
+  const counterId = useId();
 
   // Focus lands once the control it names exists. While a write is in flight
   // the buttons are aria-disabled, not disabled, so they still take focus.
@@ -129,7 +134,8 @@ function TagRow({ entry, onDefine, onMapChip, onDrop, onAskForget }: TagRowProps
       await onMapChip(token, chipDraft);
       setEditing(null);
       setChipDraft("");
-      focusRef.current = "primary";
+      // Back on Match chip / Change chip, the control that opened the picker.
+      focusRef.current = "chip";
     } catch (err) {
       setError(userFacingMessage(err, SAVE_FALLBACK));
       focusRef.current = "input";
@@ -181,6 +187,11 @@ function TagRow({ entry, onDefine, onMapChip, onDrop, onAskForget }: TagRowProps
   };
 
   const typed = draft.trim().length;
+  const counterShown = editing !== "chip" && typed >= NAME_COUNTER_FROM;
+  // The count joins the error in what the field is described by, so a screen
+  // reader reaching the field hears "34 of 40" without a live region chattering.
+  const nameDescribedBy =
+    [counterShown ? counterId : null, error ? errorId : null].filter(Boolean).join(" ") || undefined;
   // One slot for the row's refusal: under the field being edited, or, when
   // nothing is open (a Drop that failed), at the foot of the row.
   const alert = (
@@ -228,7 +239,19 @@ function TagRow({ entry, onDefine, onMapChip, onDrop, onAskForget }: TagRowProps
 
       {editing ? (
         <div className="min-w-0 flex-1 basis-80 space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="flex flex-wrap items-center gap-2"
+            onKeyDown={
+              editing === "chip"
+                ? (e) => {
+                    // Enter stays unbound: on the select it opens the list.
+                    if (e.key !== "Escape") return;
+                    e.preventDefault();
+                    stopEditing();
+                  }
+                : undefined
+            }
+          >
             {editing === "chip" ? (
               <TagChipSelect
                 value={chipDraft}
@@ -253,7 +276,7 @@ function TagRow({ entry, onDefine, onMapChip, onDrop, onAskForget }: TagRowProps
                 readOnly={busy !== null}
                 aria-label={`Name for tag ${token}`}
                 aria-invalid={error ? true : undefined}
-                aria-describedby={error ? errorId : undefined}
+                aria-describedby={nameDescribedBy}
                 data-tag-focus="input"
                 className="min-w-0 flex-1 basis-48 px-3 py-1.5 text-sm"
                 onChange={(e) => {
@@ -290,8 +313,9 @@ function TagRow({ entry, onDefine, onMapChip, onDrop, onAskForget }: TagRowProps
               Discard
             </NeonButton>
           </div>
-          {editing !== "chip" && typed >= NAME_COUNTER_FROM && (
+          {counterShown && (
             <p
+              id={counterId}
               className={`text-xs tabular-nums ${typed > ATTRIBUTE_TAG_NAME_MAX ? "text-neon-pink-text" : "text-ink-3"}`}
             >
               {`${typed} of ${ATTRIBUTE_TAG_NAME_MAX}`}
@@ -331,7 +355,7 @@ function TagRow({ entry, onDefine, onMapChip, onDrop, onAskForget }: TagRowProps
             variant="tertiary"
             outline
             data-tag-focus="chip"
-            aria-label={meaning.kind === "chip" ? `Change chip for tag ${token}` : `Match tag ${token} to a chip`}
+            aria-label={meaning.kind === "chip" ? `Change chip for tag ${token}` : `Match chip for tag ${token}`}
             aria-disabled={busy !== null || undefined}
             onClick={() => startEditing("chip")}
           >

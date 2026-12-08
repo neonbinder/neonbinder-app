@@ -135,8 +135,10 @@ function TagBlock({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const chipRef = useRef<HTMLSelectElement | null>(null);
   const alertId = useId();
+  const counterId = useId();
   const carrying = cardsCarryingTag(leafCards, token);
   const typed = draft.trim().length;
+  const counterShown = typed >= NAME_COUNTER_FROM;
 
   // Another tag still waits on this card: the walk keeps focus where the
   // operator is, and it moves to that tag's Name field. The last one hands
@@ -197,6 +199,9 @@ function TagBlock({
   };
 
   const error = refusal ?? write.error;
+  // The count joins the error in what the Name field is described by.
+  const nameDescribedBy =
+    [counterShown ? counterId : null, error ? alertId : null].filter(Boolean).join(" ") || undefined;
   return (
     <div className="grid min-w-0 gap-2 border-t border-rule-strong pt-2 first-of-type:border-t-0 first-of-type:pt-0">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -214,8 +219,9 @@ function TagBlock({
         <label className="grid min-w-0 flex-1 gap-1">
           <span className="flex items-baseline justify-between gap-2 text-xs text-ink-2">
             <span>Name</span>
-            {typed >= NAME_COUNTER_FROM && (
+            {counterShown && (
               <span
+                id={counterId}
                 className={`tabular-nums ${typed > ATTRIBUTE_TAG_NAME_MAX ? "text-neon-pink-text" : "text-ink-2"}`}
               >
                 {`${typed} of ${ATTRIBUTE_TAG_NAME_MAX}`}
@@ -240,7 +246,7 @@ function TagBlock({
             readOnly={write.busy}
             aria-busy={write.busy || undefined}
             aria-invalid={error ? true : undefined}
-            aria-describedby={error ? alertId : undefined}
+            aria-describedby={nameDescribedBy}
             aria-label={`Name for ${token}`}
             className="w-full min-w-0 p-1.5 text-sm"
           />
@@ -260,7 +266,7 @@ function TagBlock({
         </NeonButton>
       </div>
       <div className="flex flex-wrap items-end gap-2">
-        <div className="grid min-w-0 gap-1">
+        <label className="grid min-w-0 gap-1">
           <span className="text-xs text-ink-2">Or match a chip</span>
           <TagChipSelect
             selectRef={chipRef}
@@ -276,7 +282,7 @@ function TagBlock({
               write.clearError();
             }}
           />
-        </div>
+        </label>
         <NeonButton
           variant="primary"
           outline

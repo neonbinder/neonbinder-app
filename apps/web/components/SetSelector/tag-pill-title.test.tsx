@@ -48,6 +48,13 @@ describe("the pill's text, look and spoken suffix", () => {
     expect(readOnlyTagText(undefined, "HC")).toBe("HC");
   });
 
+  it("wraps a long token inside its box rather than widening the drawer", () => {
+    for (const token of ["BKS", "SIGNED", "ZZ"]) {
+      expect(readOnlyTagClass(map, token)).toContain("wrap-anywhere");
+      expect(readOnlyTagClass(map, token)).toContain("max-w-full");
+    }
+  });
+
   it("is dashed and struck only when dropped, and never orange", () => {
     expect(readOnlyTagClass(map, "SIGNED")).toContain("border-dashed");
     expect(readOnlyTagClass(map, "SIGNED")).toContain("line-through");

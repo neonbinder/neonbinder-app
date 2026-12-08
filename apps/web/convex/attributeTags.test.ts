@@ -432,6 +432,20 @@ describe("mapToChip: a tag that is one of NB's chips", () => {
     },
   );
 
+  test("refuses a chip argument past 16 characters before normalising it, with the same message", async () => {
+    const t = newT();
+    const s = await setup(t);
+    const huge = " ".repeat(40) + "co";
+    await expect(mapToChip(t, s, { chip: huge })).rejects.toThrow(
+      "Pick one of NeonBinder's card-type chips or Rookie Card for that tag.",
+    );
+    await expect(mapToChip(t, s, { chip: "C".repeat(5000) })).rejects.toThrow(/card-type chip/);
+    expect(await rows(t)).toHaveLength(0);
+    // Padding inside the bound is still trimmed.
+    await mapToChip(t, s, { chip: " ".repeat(7) + "co" + " ".repeat(7), cardId: null });
+    expect((await rows(t))[0].meaning).toEqual({ kind: "chip", chip: "CO" });
+  });
+
   test.each(["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1st", "RC", "rc"])(
     "accepts the chip %s",
     async (chip) => {

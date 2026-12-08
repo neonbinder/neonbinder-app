@@ -103,8 +103,8 @@ describe("TagManagement list", () => {
     expect(dropped.getByRole("button", { name: "Add name to tag SPX" })).toBeTruthy();
     expect(dropped.queryByRole("button", { name: /^Drop/ })).toBeNull();
     // Both can be matched to a chip.
-    expect(named.getByRole("button", { name: "Match tag CHROME to a chip" })).toBeTruthy();
-    expect(dropped.getByRole("button", { name: "Match tag SPX to a chip" })).toBeTruthy();
+    expect(named.getByRole("button", { name: "Match chip for tag CHROME" })).toBeTruthy();
+    expect(dropped.getByRole("button", { name: "Match chip for tag SPX" })).toBeTruthy();
     expect(dropped.queryByRole("button", { name: /^Rename/ })).toBeNull();
   });
 
@@ -453,6 +453,24 @@ describe("TagManagement wording and look (NEO-743)", () => {
     expect(screen.getByText("41 of 40").className).toContain("text-neon-pink-text");
   });
 
+  it("the count is part of what the name field is described by, with the error after it, and is no live region", () => {
+    render(<TagManagement />);
+    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
+    const input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
+    expect(input.getAttribute("aria-describedby")).toBeNull();
+    fireEvent.change(input, { target: { value: "x".repeat(33) } });
+    const counter = screen.getByText("33 of 40");
+    expect(counter.id).not.toBe("");
+    expect(counter.closest("[aria-live], [role=status], [role=alert]")).toBeNull();
+    expect(input.getAttribute("aria-describedby")).toBe(counter.id);
+    fireEvent.change(input, { target: { value: "x".repeat(41) } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    const alert = within(rowOf("CHROME")).getByRole("alert");
+    expect(input.getAttribute("aria-describedby")).toBe(`${screen.getByText("41 of 40").id} ${alert.id}`);
+    fireEvent.change(input, { target: { value: "short" } });
+    expect(input.getAttribute("aria-describedby")).toBeNull();
+  });
+
   it("a refusal sits directly under the field it is about, inside the edit container", () => {
     render(<TagManagement />);
     fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
@@ -486,7 +504,7 @@ describe("TagManagement chips (Jason, 2026-12-07: 'Yes, offer chips too')", () =
 
   it("Match chip opens the picker with focus in it, Save needs a chip and sends mapToChip with no card id", async () => {
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Match tag CHROME to a chip" }));
+    fireEvent.click(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
     const picker = screen.getByRole("combobox", { name: "Chip for tag CHROME" });
     expect(document.activeElement).toBe(picker);
     expect(within(picker).getAllByRole("option").map((o) => o.textContent)).toContain("Coach (CO)");
@@ -516,15 +534,15 @@ describe("TagManagement chips (Jason, 2026-12-07: 'Yes, offer chips too')", () =
 
   it("Discard puts the focus back on Match chip, the control that opened it", () => {
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Match tag CHROME to a chip" }));
+    fireEvent.click(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
     fireEvent.click(screen.getByRole("button", { name: "Discard changes to tag CHROME" }));
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Match tag CHROME to a chip" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
   });
 
   it("shows the server's refusal under the picker and keeps it open", async () => {
     mockMapToChip.mockRejectedValue(new ConvexError("Pick one of NeonBinder's card-type chips for that tag."));
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Match tag SPX to a chip" }));
+    fireEvent.click(screen.getByRole("button", { name: "Match chip for tag SPX" }));
     fireEvent.change(screen.getByRole("combobox", { name: "Chip for tag SPX" }), { target: { value: "LL" } });
     fireEvent.click(screen.getByRole("button", { name: "Save chip for tag SPX" }));
     await waitFor(() =>
@@ -533,6 +551,58 @@ describe("TagManagement chips (Jason, 2026-12-07: 'Yes, offer chips too')", () =
       ),
     );
     expect(screen.getByRole("combobox", { name: "Chip for tag SPX" })).toBeTruthy();
+  });
+
+  it("Escape on the picker, or on either of its buttons, puts it back; Enter on the picker does nothing", () => {
+    render(<TagManagement />);
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
+    open();
+    const picker = screen.getByRole("combobox", { name: "Chip for tag CHROME" });
+    fireEvent.change(picker, { target: { value: "CO" } });
+    fireEvent.keyDown(picker, { key: "Enter" });
+    expect(screen.getByRole("combobox", { name: "Chip for tag CHROME" })).toBeTruthy();
+    expect(mockMapToChip).not.toHaveBeenCalled();
+    fireEvent.keyDown(picker, { key: "Escape" });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(mockMapToChip).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
+
+    for (const name of ["Save chip for tag CHROME", "Discard changes to tag CHROME"]) {
+      open();
+      fireEvent.keyDown(screen.getByRole("button", { name }), { key: "Escape" });
+      expect(screen.queryByRole("combobox")).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
+    }
+  });
+
+  it("Escape does nothing while the chip is being saved", async () => {
+    let finish: (v: unknown) => void = () => {};
+    mockMapToChip.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    render(<TagManagement />);
+    fireEvent.click(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
+    const picker = screen.getByRole("combobox", { name: "Chip for tag CHROME" });
+    fireEvent.change(picker, { target: { value: "CO" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save chip for tag CHROME" }));
+    fireEvent.keyDown(picker, { key: "Escape" });
+    expect(screen.getByRole("combobox", { name: "Chip for tag CHROME" })).toBeTruthy();
+    await act(async () => finish({}));
+  });
+
+  it("after a saved chip, focus returns to Match chip, and to Change chip when it was already matched", async () => {
+    mockMapToChip.mockResolvedValue({});
+    tagRows = [CHROME, HC];
+    render(<TagManagement />);
+    fireEvent.click(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Chip for tag CHROME" }), { target: { value: "CO" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save chip for tag CHROME" }));
+    await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Change chip for tag HC" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Chip for tag HC" }), { target: { value: "LL" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save chip for tag HC" }));
+    await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change chip for tag HC" }));
   });
 
   it("every control keeps a distinct name and no DOM id with a chip row on the page", () => {
