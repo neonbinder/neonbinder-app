@@ -5372,6 +5372,23 @@ describe("CardChecklist — NEO-752 a check for new cards starts clean", () => {
     await waitFor(() => expect(screen.queryByText(/No new cards/)).toBeNull());
     expect(await screen.findByRole("button", { name: "Checking…" })).toBeTruthy();
   });
+
+  it("a plain Build keeps the last result on screen while it runs, as it always did", async () => {
+    // An empty parallel is built, not checked: the button is "Build from Anime".
+    state.cards = [];
+    state.buildMode = { addOnly: false };
+    mockBuildParallelChecklist.mockResolvedValueOnce(parallelBuiltResult());
+    renderParallelRow();
+
+    fireEvent.click(screen.getByRole("button", { name: "Build from Anime" }));
+    expect(await screen.findByText(/Anime Kanji — /)).toBeTruthy();
+
+    mockBuildParallelChecklist.mockImplementationOnce(() => new Promise(() => {}));
+    fireEvent.click(screen.getByRole("button", { name: "Build from Anime" }));
+    await waitFor(() => expect(mockBuildParallelChecklist).toHaveBeenCalledTimes(2));
+
+    expect(screen.getByText(/Anime Kanji — /)).toBeTruthy();
+  });
 });
 
 describe("CardChecklist — NEO-312 held controls (a11y 1)", () => {

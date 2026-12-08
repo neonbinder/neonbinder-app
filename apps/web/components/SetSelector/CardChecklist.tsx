@@ -1172,14 +1172,15 @@ export default function CardChecklist({
    */
   const [buildWaitKey, setBuildWaitKey] = useState<string | null>(null);
   /**
-   * NEO-752 — a build or check starting clears the notice the last one left:
-   * "Added 2 new cards" must not sit under a check that is running again.
-   * Only the START (a key) clears; the end hands over `null` after the result
-   * line has been set, which it must not wipe.
+   * NEO-752 — a check for new cards starting clears the notice the last one
+   * left: "Added 2 new cards" must not sit under a check that is running
+   * again. Only the START of a check (a key, in add-only mode) clears; a plain
+   * Build or Rebuild keeps the notice as it always did, and the end hands over
+   * `null` after the result line has been set, which it must not wipe.
    */
   const handleBuildWaitKey = useCallback(
-    (waitKey: string | null) => {
-      if (waitKey !== null) {
+    (waitKey: string | null, addOnly?: boolean) => {
+      if (waitKey !== null && addOnly === true) {
         setSyncNotice(null);
         setNoticeDetailOpen(false);
       }

@@ -1604,9 +1604,11 @@ export function ParallelBuildButton({
   /**
    * NEO-487 — told this build's `marketplaceWaits` key when it starts, and
    * `null` when it ends, so the host can show "Waiting on BuySportsCards…"
-   * while the build is held up by a BSC call.
+   * while the build is held up by a BSC call. NEO-752 — `addOnly` says the
+   * run is a check for new cards (never a build or rebuild); it is absent when
+   * the run ends.
    */
-  onWaitKey?: (waitKey: string | null) => void;
+  onWaitKey?: (waitKey: string | null, addOnly?: boolean) => void;
   parallelId: Id<"selectorOptions">;
   parallelValue: string;
   sourceValue: string;
@@ -1661,7 +1663,7 @@ export function ParallelBuildButton({
     if (busy) return;
     setBuilding(true);
     const waitKey = mintWaitKey();
-    onWaitKey?.(waitKey);
+    onWaitKey?.(waitKey, addOnly);
     try {
       // A check says so: the server then refuses to turn it into a replacement
       // if nothing is collected any more.

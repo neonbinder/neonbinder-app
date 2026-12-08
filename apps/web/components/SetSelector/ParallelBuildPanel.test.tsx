@@ -544,6 +544,36 @@ describe("ParallelBuildButton — a collected parallel checks for new cards (NEO
     });
   });
 
+  test("tells the host the mode of the run it starts: a check says add-only, a build does not", async () => {
+    mockActionFn.mockResolvedValue(addResult());
+    const onWaitKey = vi.fn();
+    const mount = (cardCount: number) =>
+      render(
+        <ParallelBuildButton
+          parallelId={A}
+          parallelValue="Chrome"
+          sourceValue="Base"
+          cardCount={cardCount}
+          onResult={vi.fn()}
+          onWaitKey={onWaitKey}
+        />,
+      );
+
+    buildMode = { addOnly: true };
+    const check = mount(198);
+    fireEvent.click(screen.getByRole("button", { name: CHECK_NEW_LABEL }));
+    await waitFor(() => expect(onWaitKey).toHaveBeenCalledWith(null));
+    expect(onWaitKey).toHaveBeenNthCalledWith(1, expect.stringMatching(/^[A-Za-z0-9_-]{1,64}$/), true);
+    check.unmount();
+
+    onWaitKey.mockClear();
+    buildMode = { addOnly: false };
+    mount(0);
+    fireEvent.click(screen.getByRole("button", { name: "Build from Base" }));
+    await waitFor(() => expect(onWaitKey).toHaveBeenCalledWith(null));
+    expect(onWaitKey).toHaveBeenNthCalledWith(1, expect.stringMatching(/^[A-Za-z0-9_-]{1,64}$/), false);
+  });
+
   test("busy reads 'Checking…' and is aria-busy until the call lands", async () => {
     buildMode = { addOnly: true };
     const pending = deferred<ParallelBuildResult>();

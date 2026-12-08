@@ -114,9 +114,15 @@ import {
   type ResolvableRow,
 } from "./marketplaceResolvability";
 import { pausedSides } from "./marketplacePause";
-import { slotIds, type PlatformSide } from "./platformSlots";
+import { idForSlot, slotIds, type PlatformSide } from "./platformSlots";
 import { platformSideValidator } from "./selectorSyncStore";
-import { boundPendingNames, resolveCardSlots } from "./selectorOptions";
+import {
+  boundPendingNames,
+  clipSourceNumber,
+  createCareerTeamFill,
+  printedNumbersDiffer,
+  resolveCardSlots,
+} from "./selectorOptions";
 import {
   bornCardPlayers,
   copyFeaturesForParallel,
@@ -147,7 +153,11 @@ import {
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS, parallelBuildHold } from "./features/cardAttention";
 import { preferCardNumber } from "../lib/cards/card-number";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
-import { narrowSameNamePlayersByCardYear, sameNamePlayers } from "./players";
+import {
+  createCardYearTeamCache,
+  narrowSameNamePlayersByCardYear,
+  sameNamePlayers,
+} from "./players";
 import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import { resolveVariationParents } from "../lib/cards/variations";
 import { listingNamesAPlayer } from "./lib/cardPlayerDefaults";
@@ -164,7 +174,18 @@ import type { ListingTeamSplit } from "./features/generateListing";
 // NEO-358 — the one card delete (with its collector guard) and the counts.
 import { cardIsCollected, collectedCardIds, removeCardRow } from "./cardRowDelete";
 import { createCardCountLedger, type CardCountLedger } from "./cardCounts";
-import { findSportForSelectorOption } from "./cardChecklist";
+import {
+  STORED_TEAM_EVIDENCE_PLAYERS_PER_CALL,
+  findSportForSelectorOption,
+  storedTeamEvidenceFor,
+} from "./cardChecklist";
+import { resolveCardTeamName } from "./lib/teamRow";
+import { effectiveSetLeagueIds } from "./lib/selectorLeagues";
+import { teamFullName } from "../lib/teams/team-name";
+import { titleSplitOfTeam } from "./lib/teamTitleSplit";
+import { planCardFill, type StoredTeamEvidence } from "./features/teamFillOnCommit";
+import { createSportNoTeamReader } from "./sportTeamless";
+import { sourceNumbersValidator } from "./schema";
 import { safeMarketplaceText } from "../lib/marketplace/safe-text";
 import { derivedVariantFlags, variantTypeKind } from "./variantRole";
 import {
@@ -1603,21 +1624,35 @@ export const loadParallelCardsForLink = internalQuery({
         bscRef: v.optional(v.string()),
         slRef: v.optional(v.string()),
         sku: v.optional(v.string()),
+        /**
+         * NEO-752 — the marketplace set the card's link came from (BSC's, else
+         * SportLots'), read off its stored `src` slot on the parallel. A born
+         * variation is matched to its parent within one marketplace set, as the
+         * checklist commit does.
+         */
+        setId: v.optional(v.string()),
       }),
     ),
     ...cardPageFields,
   }),
   handler: async (ctx, args) => {
     const { page, bytesRead } = await cardPage(ctx, args.parallelId, args.cursor);
+    const parallel = await ctx.db.get(args.parallelId);
     return {
       cards: page.page.map((row) => {
         const bscRef = row.platformData?.bsc?.ref;
         const slRef = row.platformData?.sportlots?.ref;
+        const bscSrc = row.platformData?.bsc?.src;
+        const slSrc = row.platformData?.sportlots?.src;
+        const setId =
+          (parallel && bscSrc ? idForSlot(parallel, "bsc", bscSrc) : undefined) ??
+          (parallel && slSrc ? idForSlot(parallel, "sportlots", slSrc) : undefined);
         return {
           ...linkableOf(row),
           ...(bscRef ? { bscRef } : {}),
           ...(slRef ? { slRef } : {}),
           ...(row.sku ? { sku: row.sku } : {}),
+          ...(setId ? { setId } : {}),
         };
       }),
       isDone: page.isDone,
@@ -2025,6 +2060,16 @@ async function openCopyPage(
     // NEO-752 — the set's year, read once per page and only for a born card
     // whose printed name several NB players answer to (the card-year narrowing).
     setYearCache: {} as { read?: true; year?: number },
+    // NEO-752 — what a card born on this page shares with the others, as the
+    // checklist commit shares it across a chunk: one card-year team cache (the
+    // transaction's read ceiling for the tie-break), one place search per name,
+    // the set's leagues for a printed place, the sport's no-team default and the
+    // career tier of the team fill.
+    cardYearTeamCache: createCardYearTeamCache(),
+    placeCache: new Map<string, Promise<Doc<"teams">[]>>(),
+    setLeagueIds: undefined as Promise<ReadonlySet<string>> | undefined,
+    sportNoTeam: createSportNoTeamReader(ctx),
+    careerFill: undefined as ReturnType<typeof createCareerTeamFill> | undefined,
     // NEO-358 — every card adds to the parallel's counts; flushed once, last.
     countLedger: createCardCountLedger(),
     // NEO-556 — cards born owing a BSC team lookup, queued once per page
@@ -2557,11 +2602,15 @@ const bornValidator = v.object({
   isVariation: v.optional(v.boolean()),
   cardVariation: v.optional(v.string()),
   /**
-   * The team names the listing prints (BSC's, then SportLots'). The marketplace
-   * names a team, so no automated rule writes a different one (product
-   * invariant 8): they stay pending names for the operator.
+   * The team names the listing prints (BSC's, else SportLots', as the commit's
+   * `bsc.teams ?? sl.teams`). The marketplace names a team, so no automated rule
+   * writes a different one (product invariant 8): each one that resolves as the
+   * commit resolves it is the card's team; the rest stay pending names for the
+   * operator.
    */
   teams: v.optional(v.array(v.string())),
+  /** NEO-591 — a card both sides printed, under different numbers: both, clipped. */
+  sourceNumbers: v.optional(sourceNumbersValidator),
   /** The action's own name for this card, so a later variation can name it as its parent. */
   key: v.optional(v.string()),
   /** A variation's parent: a card already on the parallel, or one copied this run. */
@@ -2598,6 +2647,19 @@ async function parallelHoldsRef(
   );
 }
 
+type BornOutcome =
+  | { kind: "deferred" }
+  | { kind: "born"; id: Id<"cardChecklist">; label: string; titleFails: boolean };
+
+/** The set's year, read once per page (`setYearCache`) and only when a rule asks. */
+async function bornSetYear(ctx: MutationCtx, env: CopyPageEnv): Promise<number | undefined> {
+  if (!env.setYearCache.read) {
+    env.setYearCache.read = true;
+    env.setYearCache.year = await findSetYearForSelectorOption(ctx, env.parallelId);
+  }
+  return env.setYearCache.year;
+}
+
 /**
  * One card born from a marketplace row (NEO-752, D4). Built as the checklist
  * commit builds a synced card (`commitChunk`'s insert branch), with the parts
@@ -2609,24 +2671,33 @@ async function parallelHoldsRef(
  *   - each printed name resolves to a player only when `sameNamePlayers` finds
  *     exactly one, or, for several, when `narrowSameNamePlayersByCardYear`
  *     leaves exactly one (the set's year, then the printed team); every other
- *     name stays a pending name for the operator (`boundPendingNames`);
+ *     name stays a pending name for the operator (`boundPendingNames`). The
+ *     narrowing shares one card-year cache per page, as the commit's prelude
+ *     does; when that cache's read ceiling is spent the card is NOT born and
+ *     the page ends before it (`deferred`), so the next page walks it from a
+ *     fresh cache and answers as it would have first;
  *   - a card whose listing printed a name never takes the "Player on every
  *     card" default (`listingNamedPlayer`, product invariant 8), the cameos
  *     still apply (`bornCardPlayers`);
- *   - a team the listing prints is a data claim (product invariant 8): its
- *     names are pending team names for the operator and hold the parallel's
- *     set-level team back (`defaultTeamOnCardIds`). With none printed the team
- *     is the parallel's set-level default, or its "No Team" stamp when
- *     `noTeamCardVerdict` says so, and a BSC-linked card with no team is queued
+ *   - each printed team resolves as the commit's prelude resolves one
+ *     (`resolveCardTeamName`, accepted only `via` the year or when the year
+ *     agrees); a team that resolves is the card's team, and only a name that
+ *     does not stays a pending team name for the operator (a data claim,
+ *     product invariant 8: it holds the set-level team back). With no team
+ *     printed the team is the parallel's set-level default, else the NEO-645
+ *     fill (the same player's other cards, then his career: `planCardFill`,
+ *     behind the commit's own gate; no batch tier, a page has no batch), else
+ *     the parallel's "No Team" stamp, or the sport's (NEO-426), when
+ *     `noTeamCardVerdict` says so; a BSC-linked card with no team is queued
  *     for its team lookup (`bscTeamLookupOwed`);
  *   - features come from the parallel's snapshot; the card is a card OF the
  *     parallel (`parallelName`);
  *   - `sortOrder` after the parallel's last card; a variation's parent is the
  *     one the action resolved (`resolveVariationParents`), else none.
  *
- * Not ported, because the commit's own version is closures over the commit's
- * state and not a function (no re-derivation here): the NEO-645 team fill from
- * the same player's other cards and his career.
+ * `canDefer` is false for the first card a page handles: a page that made no
+ * progress would be asked again forever, so that card takes its partial answer
+ * (the commit's own livelock guard).
  */
 async function insertOneBorn(
   ctx: MutationCtx,
@@ -2635,19 +2706,19 @@ async function insertOneBorn(
   sortOrder: number,
   ledger: CardCountLedger,
   parentOfBorn: Id<"cardChecklist"> | undefined,
-): Promise<{ id: Id<"cardChecklist">; label: string; titleFails: boolean }> {
+  canDefer: boolean,
+): Promise<BornOutcome> {
   const { parallelId, parallel, parallelSnapshot } = env;
   const sportId = requireCardSport(await env.parallelSport());
   const cardNumber = row.cardNumber.trim();
   const cardName = row.cardName;
 
   // The teams the listing prints, bounded and deduped as the commit's
-  // `pendingTeamNames` are.
-  const pendingTeamNames = boundPendingNames(
+  // `pendingTeamNames` are. The whole list is what the player narrowing reads.
+  const printedTeamNames = boundPendingNames(
     Array.from(new Set((row.teams ?? []).map((t) => t.trim()).filter(Boolean))),
     MAX_CARD_TEAMS,
   );
-  const listingNamesATeam = pendingTeamNames.length > 0;
 
   const printed = Array.from(new Set(row.players.map((p) => p.trim()).filter(Boolean)));
   const playerIds: Array<Id<"players">> = [];
@@ -2658,16 +2729,17 @@ async function insertOneBorn(
     let matches = await sameNamePlayers(ctx, normalizeEntityName(nameOnCard), sportId);
     if (matches.length > 1) {
       // The commit's own narrowing, after its exactly-one check (NEO-254).
-      if (!env.setYearCache.read) {
-        env.setYearCache.read = true;
-        env.setYearCache.year = await findSetYearForSelectorOption(ctx, parallelId);
-      }
-      const setYear = env.setYearCache.year;
+      const setYear = await bornSetYear(ctx, env);
       const narrowed = await narrowSameNamePlayersByCardYear(ctx, matches, {
         ...(setYear !== undefined ? { cardYear: setYear } : {}),
-        cardTeamNames: pendingTeamNames,
+        cardTeamNames: printedTeamNames,
+        teamCache: env.cardYearTeamCache,
         sportId,
       });
+      // NEO-296 (audit condition 2), as the commit's prelude: the page's team
+      // reads are spent, so this name has no final answer here. End the page
+      // before this card; the next one starts it from a fresh cache.
+      if (narrowed.transactionBudgetExhausted && canDefer) return { kind: "deferred" };
       if (narrowed.playerId) {
         matches = matches.filter((p) => p._id === narrowed.playerId);
       }
@@ -2683,6 +2755,41 @@ async function insertOneBorn(
   const pendingPlayerNames = boundPendingNames(unresolved, MAX_CARD_PLAYERS);
   const listingNamed = listingNamesAPlayer(row.players);
 
+  // Each printed team, as the commit's prelude resolves one (`resolveTeamSilently`):
+  // the card rule (the set's year, then the card's players' stints) and the
+  // place search; taken only when the year settled it or agrees with the
+  // players. The rest stay pending names.
+  const resolvedTeamIds: Array<Id<"teams">> = [];
+  const resolvedTeamNames: string[] = [];
+  const resolvedTeamSplits: ListingTeamSplit[] = [];
+  const pendingTeamNames: string[] = [];
+  for (const name of printedTeamNames) {
+    const setYear = await bornSetYear(ctx, env);
+    const pick = await resolveCardTeamName(ctx, sportId, name, setYear, {
+      // The players the commit hands over are every one the card names; a card
+      // with a name still pending has no complete evidence, so none is given.
+      ...(unresolved.length === 0 ? { cardPlayerIds: [playerIds] } : {}),
+      placeLeagueIds: () =>
+        (env.setLeagueIds ??= effectiveSetLeagueIds(ctx, parallelId).then(
+          (ids) => new Set<string>(ids),
+        )),
+      placeCache: env.placeCache,
+    });
+    const teamId =
+      pick.teamId && (pick.via === "year" || pick.agreesWithYear) ? pick.teamId : null;
+    const team = teamId ? await ctx.db.get(teamId) : null;
+    if (!team) {
+      pendingTeamNames.push(name);
+      continue;
+    }
+    if (resolvedTeamIds.includes(team._id)) continue;
+    resolvedTeamIds.push(team._id);
+    resolvedTeamNames.push(teamFullName(team));
+    const split = await titleSplitOfTeam(ctx, team, env.lookup.leagueCollege);
+    if (split) resolvedTeamSplits.push(split);
+  }
+  const listingNamesATeam = pendingTeamNames.length > 0;
+
   const ownPlayers =
     playerIds.length > 0
       ? { playerIds, playerLinks, pendingPlayerNames }
@@ -2696,15 +2803,82 @@ async function insertOneBorn(
   );
 
   const teamDefault = defaultTeamOnCardIds(
-    { teamOnCardIds: undefined, pendingTeamNames },
+    {
+      teamOnCardIds: resolvedTeamIds.length > 0 ? resolvedTeamIds : undefined,
+      pendingTeamNames,
+    },
     env.parallelTeamIds && !listingNamesATeam ? { teamIds: env.parallelTeamIds } : null,
   );
-  const teamOnCardIds = teamDefault.defaulted ? teamDefault.ids : undefined;
-  const teamNames = teamDefault.defaulted ? env.parallelTeamNames : [];
-  const teamSplits = teamDefault.defaulted ? env.parallelTeamSplits : [];
-  const noTeamStamp =
-    env.parallelNoTeam &&
-    noTeamCardVerdict({
+  let teamOnCardIds: Array<Id<"teams">> | undefined = teamDefault.defaulted
+    ? teamDefault.ids
+    : resolvedTeamIds.length > 0
+      ? resolvedTeamIds
+      : undefined;
+  let teamNames: string[] = teamDefault.defaulted ? env.parallelTeamNames : resolvedTeamNames;
+  let teamSplits: ListingTeamSplit[] = teamDefault.defaulted
+    ? env.parallelTeamSplits
+    : resolvedTeamSplits;
+
+  // NEO-645 (Q1 = A), the commit's own gate: a card still teamless after the
+  // set's own default takes the team strict evidence gives it, the player's
+  // other cards, else the one team his career gives for the set's year. Not
+  // when the listing names a team, a team or player is pending, or the set
+  // says "No Team". No batch tier: a page has no batch of cards to read.
+  if (
+    (teamOnCardIds ?? []).length === 0 &&
+    env.parallelNoTeam === undefined &&
+    !listingNamesATeam &&
+    pendingTeamNames.length === 0 &&
+    pendingPlayerNames.length === 0 &&
+    playerIds.length > 0
+  ) {
+    env.careerFill ??= createCareerTeamFill(ctx, {
+      selectorOptionId: parallelId,
+      cardSport: env.parallelSport,
+      setYearOf: () => bornSetYear(ctx, env),
+    });
+    const { fillTeamRow, careerTeamFor } = env.careerFill;
+    const stored: Array<StoredTeamEvidence<Id<"players">, Id<"teams">>> = [];
+    for (let at = 0; at < playerIds.length; at += STORED_TEAM_EVIDENCE_PLAYERS_PER_CALL) {
+      stored.push(
+        ...(await storedTeamEvidenceFor(
+          ctx,
+          parallelId,
+          playerIds.slice(at, at + STORED_TEAM_EVIDENCE_PLAYERS_PER_CALL),
+        )),
+      );
+    }
+    const filled = await planCardFill({
+      players: playerIds,
+      stored,
+      career: careerTeamFor,
+      maxTeams: MAX_CARD_TEAMS,
+    });
+    if (filled) {
+      const rows: Array<Doc<"teams">> = [];
+      for (const teamId of filled.teamIds) {
+        const teamRow = await fillTeamRow(teamId);
+        if (teamRow) rows.push(teamRow);
+      }
+      if (rows.length === filled.teamIds.length && rows.length > 0) {
+        teamOnCardIds = filled.teamIds;
+        teamNames = rows.map((teamRow) => teamFullName(teamRow));
+        const filledSplits: ListingTeamSplit[] = [];
+        for (const teamRow of rows) {
+          const split = await titleSplitOfTeam(ctx, teamRow, env.lookup.leagueCollege);
+          if (split) filledSplits.push(split);
+        }
+        teamSplits = filledSplits;
+      }
+    }
+  }
+
+  // NEO-556 / NEO-426 — "No Team": the parallel's, else the sport's default
+  // (every player's home sport flagged, none pending; the default player
+  // counts), for a card the above left with no team and no ruling, asked of
+  // the card as it will be born.
+  const noTeamStamp = await (async () => {
+    const verdict = noTeamCardVerdict({
       teamOnCardIds,
       pendingTeamNames,
       teamNoneConfirmedAt: undefined,
@@ -2712,9 +2886,15 @@ async function insertOneBorn(
       teamCheckDoneAt: undefined,
       teamCheckOutcome: undefined,
       platformData: row.bsc ? { bsc: { ref: row.bsc.ref } } : {},
-    }).verdict === "stamp"
-      ? stampNoTeam(env.parallelNoTeam.setByUserId, Date.now())
-      : undefined;
+    });
+    if (verdict.verdict !== "stamp") return undefined;
+    const bornPlayers = born.playerIds ?? [];
+    const pendingCount = pendingPlayerNames.length;
+    const vouchedBy =
+      env.parallelNoTeam ??
+      (await env.sportNoTeam.defaultFor({ playerIds: bornPlayers, pendingPlayerNameCount: pendingCount }));
+    return vouchedBy ? stampNoTeam(vouchedBy.setByUserId, Date.now()) : undefined;
+  })();
 
   const card: NewCardRow = {
     selectorOptionId: parallelId,
@@ -2739,6 +2919,9 @@ async function insertOneBorn(
     playerNames: born.playerNames,
     teamNames,
     ...(teamSplits.length > 0 ? { teamSplits } : {}),
+    // NEO-591 — both sources printed a number and they differ: both are kept,
+    // as the checklist sync keeps them, so Match Cards can say so.
+    ...(row.sourceNumbers ? { sourceNumbers: row.sourceNumbers } : {}),
     parallelName: parallel.value,
     ...(noTeamStamp || parentOfBorn
       ? {
@@ -2784,7 +2967,7 @@ async function insertOneBorn(
   ) {
     env.lookupOwed.push(id);
   }
-  return { id, label: cardLabel({ cardNumber, cardName }), titleFails };
+  return { kind: "born", id, label: cardLabel({ cardNumber, cardName }), titleFails };
 }
 
 /**
@@ -2938,10 +3121,19 @@ export const insertNewParallelCardsPage = internalMutation({
           ctx,
           env,
           born,
-          nextSort++,
+          nextSort,
           env.countLedger,
           parentRow?.selectorOptionId === args.parallelId ? parentId : undefined,
+          // The page's first card always answers (it would be asked again forever).
+          processed > 1,
         );
+        if (made.kind === "deferred") {
+          // The team reads this transaction may spend are spent: this card is
+          // the next page's, from a fresh cache. `processed` points AT it.
+          processed--;
+          break;
+        }
+        nextSort++;
         bornLabels.push(made.label);
         if (made.titleFails) titlesToFix++;
         if (born.key !== undefined) {
@@ -3714,19 +3906,30 @@ export const buildParallelChecklist = action({
       };
 
       const bornDrafts = planned.born.map((b, index) => {
-        const first = (b.bsc ?? b.sportlots)!;
+        // The commit's own name (`bsc.cardName || sl.cardName || \`Card #n\``).
+        const cardName = b.bsc
+          ? b.bsc.cardName || b.sportlots?.cardName || `Card #${b.bsc.cardNumber}`
+          : b.sportlots!.cardName || `Card #${b.sportlots!.cardNumber}`;
         const players = b.bsc?.players?.length ? b.bsc.players : (b.sportlots?.players ?? []);
         const unnumbered = b.bsc?.unnumberedPrintRun ?? b.sportlots?.unnumberedPrintRun;
         const variation = b.bsc?.cardVariation ?? b.sportlots?.cardVariation;
-        const teams = Array.from(
-          new Set([...(b.bsc?.teams ?? []), ...(b.sportlots?.teams ?? [])]),
-        );
+        // The commit's `bsc.teams ?? sl.teams`: BSC's, else SportLots'.
+        const teams = b.bsc?.teams ?? b.sportlots?.teams ?? [];
+        // NEO-591 — both sides printed a number and the text differs.
+        const sourceNumbers =
+          b.bsc && b.sportlots && printedNumbersDiffer(b.bsc.cardNumber, b.sportlots.cardNumber)
+            ? {
+                bsc: clipSourceNumber(b.bsc.cardNumber),
+                sportlots: clipSourceNumber(b.sportlots.cardNumber),
+              }
+            : undefined;
         return {
           key: `born-${index}`,
           cardNumber: b.cardNumber,
-          cardName: first.cardName,
+          cardName,
           players,
           ...(teams.length > 0 ? { teams } : {}),
+          ...(sourceNumbers ? { sourceNumbers } : {}),
           ...(b.bsc ? { bsc: linkOf(b.bsc) } : {}),
           ...(b.sportlots ? { sportlots: linkOf(b.sportlots) } : {}),
           ...(b.sportlots?.printRun !== undefined ? { printRun: b.sportlots.printRun } : {}),
@@ -3740,34 +3943,63 @@ export const buildParallelChecklist = action({
       // A born variation's parent: the checklist commit's own finalize
       // (`resolveVariationParents`, grouped by number stem, exactly one
       // non-variation card in the group) over the parallel's cards, the copies
-      // this run adds and the cards born. A stem with none or several is left
-      // without a parent. Parents are born before their variations.
+      // this run adds and the cards born. As the commit runs it PER
+      // MARKETPLACE SET (a stem is only sound within one marketplace set:
+      // across two, one set's #29 variation would link to another's #29), the
+      // rows are partitioned by the set each came from (`bsc.setId`, else
+      // `sportlots.setId`, else "unattributed"); indices stay global. A stem
+      // with none or several is left without a parent. Parents are born before
+      // their variations.
       const bornParent = new Map<
         string,
         { cardId?: Id<"cardChecklist">; copiedFrom?: Id<"cardChecklist">; bornKey?: string }
       >();
       if (bornDrafts.some((b) => b.isVariation === true)) {
+        const setKeyOf = (link?: { setId?: string }, other?: { setId?: string }): string =>
+          link?.setId ?? other?.setId ?? "unattributed";
+        // `bornDrafts` is `planned.born` in order, so the sets line up by index.
         const rows = [
           ...old.cards.map((c) => ({
             cardNumber: c.cardNumber,
             isVariation: !!c.isVariation,
             variationLabel: c.cardVariation,
+            setKey: c.setId ?? "unattributed",
           })),
           ...newCopies.map((c) => ({
             cardNumber: c.cardNumber ?? c.expect.cardNumber,
             isVariation: !!sourceCardById.get(c.sourceCardId)?.isVariation,
             variationLabel: sourceCardById.get(c.sourceCardId)?.cardVariation,
+            setKey: setKeyOf(c.bsc, c.sportlots),
           })),
-          ...bornDrafts.map((b) => ({
+          ...bornDrafts.map((b, j) => ({
             cardNumber: b.cardNumber,
             isVariation: b.isVariation === true,
             variationLabel: b.cardVariation,
+            setKey: setKeyOf(planned.born[j].bsc, planned.born[j].sportlots),
           })),
         ];
-        const resolved = resolveVariationParents(rows);
+        const partitions = new Map<string, number[]>();
+        rows.forEach((row, i) => {
+          const bucket = partitions.get(row.setKey);
+          if (bucket) bucket.push(i);
+          else partitions.set(row.setKey, [i]);
+        });
+        const parentByIndex = new Map<number, number>();
+        for (const indices of partitions.values()) {
+          const resolved = resolveVariationParents(
+            indices.map((i) => ({
+              cardNumber: rows[i].cardNumber,
+              isVariation: rows[i].isVariation,
+              variationLabel: rows[i].variationLabel,
+            })),
+          );
+          for (const [child, parent] of resolved.parentByIndex) {
+            parentByIndex.set(indices[child], indices[parent]);
+          }
+        }
         bornDrafts.forEach((b, j) => {
           if (b.isVariation !== true) return;
-          const parentIndex = resolved.parentByIndex.get(old.cards.length + newCopies.length + j);
+          const parentIndex = parentByIndex.get(old.cards.length + newCopies.length + j);
           if (parentIndex === undefined) return;
           if (parentIndex < old.cards.length) {
             bornParent.set(b.key, { cardId: old.cards[parentIndex]._id });

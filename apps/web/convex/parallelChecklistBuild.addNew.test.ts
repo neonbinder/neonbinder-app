@@ -126,7 +126,22 @@ vi.mock("./adapters/sportlots", async (importOriginal) => {
   };
 });
 
+// NEO-752 — a test may shrink the page's card-year team read ceiling (never
+// raise it), to end a born page on it as a busy set would.
+const yearBudget = vi.hoisted(() => ({ value: undefined as number | undefined }));
+vi.mock("./players", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./players")>();
+  return {
+    ...actual,
+    createCardYearTeamCache: (opts?: { budget?: number }) =>
+      actual.createCardYearTeamCache(
+        yearBudget.value !== undefined ? { ...opts, budget: yearBudget.value } : opts,
+      ),
+  };
+});
+
 beforeEach(() => {
+  yearBudget.value = undefined;
   bscState.success = true;
   bscState.cards = [];
   bscState.calls = [];
@@ -1018,6 +1033,7 @@ describe("a card born from a marketplace row is the checklist commit's card", ()
         isVariation: true,
         cardVariation: "Sliding",
         platformRef: "bsc-1b",
+        sourceBscSetSlug: "anime-kanji",
       },
     ];
     slState.bySlId["SL-PARALLEL-1"] = [slGriffey];
@@ -1026,6 +1042,68 @@ describe("a card born from a marketplace row is the checklist commit's card", ()
 
     const variation = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "1b")!;
     expect(variation.variationOfCardId).toBe(held);
+  });
+
+  test("a variation is parented only within its own marketplace set (the commit's partition)", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    bscState.cards = [
+      bscGriffey,
+      {
+        cardNumber: "1b",
+        cardName: "Ken Griffey Jr.",
+        players: ["Ken Griffey Jr."],
+        isVariation: true,
+        cardVariation: "Sliding",
+        platformRef: "bsc-1b",
+        // Another marketplace set: the held #1 is a different set's card.
+        sourceBscSetSlug: "some-other-set",
+      },
+    ];
+    slState.bySlId["SL-PARALLEL-1"] = [slGriffey];
+
+    await build(t, parallelId);
+
+    const variation = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "1b")!;
+    expect(variation.variationOfCardId).toBeUndefined();
+  });
+
+  test("the parallel's own cards report the marketplace set their stored link came from", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, held } = await collectedParallel(t);
+
+    const page = await t.query(internal.parallelChecklistBuild.loadParallelCardsForLink, {
+      parallelId,
+      cursor: null,
+    });
+
+    // BSC's slot b0 on the parallel is "anime-kanji".
+    expect(page.cards.find((c) => c._id === held)?.setId).toBe("anime-kanji");
+  });
+
+  test("a variation born beside its own parent in the same set is parented to it", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    bscState.cards = [
+      bscGriffey,
+      { cardNumber: "77", cardName: "Jay Born", players: [], platformRef: "bsc-77", sourceBscSetSlug: "anime-kanji" },
+      {
+        cardNumber: "77b",
+        cardName: "Jay Born",
+        players: [],
+        isVariation: true,
+        cardVariation: "Sliding",
+        platformRef: "bsc-77b",
+        sourceBscSetSlug: "anime-kanji",
+      },
+    ];
+    slState.bySlId["SL-PARALLEL-1"] = [slGriffey];
+
+    await build(t, parallelId);
+
+    const cards = await cardsOn(t, parallelId);
+    const parent = cards.find((c) => c.cardNumber === "77")!;
+    expect(cards.find((c) => c.cardNumber === "77b")!.variationOfCardId).toBe(parent._id);
   });
 });
 
@@ -1213,5 +1291,372 @@ describe("a variation born beside a parent born in the same run", () => {
     const variation = cards.find((c) => c.cardNumber === "40b")!;
     expect(variation.variationOfCardId).toBe(parent._id);
     expect(parent.variationOfCardId).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-752 — a born card takes the commit's team, fill and parent rules.
+// ---------------------------------------------------------------------------
+
+const insertTeam = (t: T, parallelId: Id<"selectorOptions">, location: string, name: string) =>
+  t.run(async (ctx) =>
+    ctx.db.insert("teams", {
+      ...teamRowFields({ location, name }),
+      sportId: await testCardSport(ctx, parallelId),
+      lastUpdated: SENTINEL,
+    }),
+  );
+
+describe("a born card's printed teams resolve as the commit resolves them", () => {
+  test("a team NB knows is the card's team; the parallel's set team is not stamped over it", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    const mariners = await insertTeam(t, parallelId, "Seattle", "Mariners");
+    const setTeam = await insertTeam(t, parallelId, "Detroit", "Tigers");
+    await t.run((ctx) => ctx.db.patch(parallelId, { teamIds: [setTeam] }));
+    bscState.cards = [
+      bscGriffey,
+      {
+        cardNumber: "142",
+        cardName: "Someone",
+        players: [],
+        teams: ["Seattle Mariners"],
+        platformRef: "bsc-142",
+        sourceBscSetSlug: "anime-kanji",
+      },
+    ];
+    slState.bySlId["SL-PARALLEL-1"] = [slGriffey];
+
+    await build(t, parallelId);
+
+    const born = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "142")!;
+    expect(born.teamOnCardIds).toEqual([mariners]);
+    expect(born.pendingTeamNames ?? []).toEqual([]);
+  });
+
+  test("only the name NB cannot place stays pending, and it holds the set team back", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    const mariners = await insertTeam(t, parallelId, "Seattle", "Mariners");
+    const setTeam = await insertTeam(t, parallelId, "Detroit", "Tigers");
+    await t.run((ctx) => ctx.db.patch(parallelId, { teamIds: [setTeam] }));
+    bscState.cards = [
+      bscGriffey,
+      {
+        cardNumber: "142",
+        cardName: "Someone",
+        players: [],
+        teams: ["Seattle Mariners", "Detroit Lions"],
+        platformRef: "bsc-142",
+        sourceBscSetSlug: "anime-kanji",
+      },
+    ];
+    slState.bySlId["SL-PARALLEL-1"] = [slGriffey];
+
+    await build(t, parallelId);
+
+    const born = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "142")!;
+    expect(born.teamOnCardIds).toEqual([mariners]);
+    expect(born.pendingTeamNames).toEqual(["Detroit Lions"]);
+  });
+
+  test("the printed teams are BSC's, else SportLots', never both", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    const mariners = await insertTeam(t, parallelId, "Seattle", "Mariners");
+    bscState.cards = [
+      bscGriffey,
+      // BSC prints a team NB lacks; SportLots prints one it has.
+      { cardNumber: "142", cardName: "Someone", players: [], teams: ["Detroit Lions"], platformRef: "bsc-142", sourceBscSetSlug: "anime-kanji" },
+      // BSC prints none; SportLots does.
+      { cardNumber: "143", cardName: "Other", players: [], platformRef: "bsc-143", sourceBscSetSlug: "anime-kanji" },
+    ];
+    slState.bySlId["SL-PARALLEL-1"] = [
+      slGriffey,
+      { cardNumber: "142", cardName: "Someone", players: [], teams: ["Seattle Mariners"], platformRef: "sl-142" },
+      { cardNumber: "143", cardName: "Other", players: [], teams: ["Seattle Mariners"], platformRef: "sl-143" },
+    ];
+
+    await build(t, parallelId);
+
+    const cards = await cardsOn(t, parallelId);
+    const first = cards.find((c) => c.cardNumber === "142")!;
+    expect(first.pendingTeamNames).toEqual(["Detroit Lions"]);
+    expect(first.teamOnCardIds ?? []).toEqual([]);
+    expect(cards.find((c) => c.cardNumber === "143")!.teamOnCardIds).toEqual([mariners]);
+  });
+});
+
+describe("a born card takes the commit's team fill", () => {
+  /** A stored card of the player on the insert (the node the parallel copies), with its link. */
+  async function storedOnInsert(
+    t: T,
+    insert: Id<"selectorOptions">,
+    playerId: Id<"players">,
+    teamId: Id<"teams">,
+  ) {
+    await t.run(async (ctx) => {
+      const cardId = await insertTestCard(ctx, {
+        selectorOptionId: insert,
+        cardNumber: "50",
+        cardName: "Stored",
+        platformData: {},
+        sortOrder: 9,
+        lastUpdated: SENTINEL,
+        playerIds: [playerId],
+        teamOnCardIds: [teamId],
+      });
+      await ctx.db.insert("cardPlayerLinks", {
+        cardChecklistId: cardId,
+        playerId,
+        sportId: (await testCardSport(ctx, insert))!,
+      });
+    });
+  }
+  const aidan = (cardNumber = "142"): StubCard => ({
+    cardNumber,
+    cardName: "Aidan Hutchinson",
+    players: ["Aidan Hutchinson"],
+    platformRef: `sl-${cardNumber}`,
+  });
+
+  test("the player's team on his other cards fills a teamless born card", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert, parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    const hutchinson = await insertPlayer(t, sport, "Aidan Hutchinson");
+    const lions = await insertTeam(t, parallelId, "Detroit", "Lions");
+    await storedOnInsert(t, insert, hutchinson, lions);
+    bscState.cards = [bscGriffey];
+    slState.bySlId["SL-PARALLEL-1"] = [slGriffey, aidan()];
+
+    await build(t, parallelId);
+
+    const born = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "142")!;
+    expect(born.teamOnCardIds).toEqual([lions]);
+  });
+
+  test("his career for the set's year fills it when no stored card answers", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    const lions = await insertTeam(t, parallelId, "Detroit", "Lions");
+    await t.run((ctx) =>
+      ctx.db.insert("players", {
+        name: "Aidan Hutchinson",
+        nameNormalized: normalizePlayerName("Aidan Hutchinson"),
+        sportId: sport,
+        teamYears: [{ teamId: lions, fromYear: 2022, toYear: 2026 }],
+        lastUpdated: SENTINEL,
+      }),
+    );
+    bscState.cards = [bscGriffey];
+    slState.bySlId["SL-PARALLEL-1"] = [slGriffey, aidan()];
+
+    await build(t, parallelId);
+
+    const born = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "142")!;
+    expect(born.teamOnCardIds).toEqual([lions]);
+  });
+
+  test("a team the listing names (even one NB cannot place) holds the fill back", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert, parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    const hutchinson = await insertPlayer(t, sport, "Aidan Hutchinson");
+    const lions = await insertTeam(t, parallelId, "Detroit", "Lions");
+    await storedOnInsert(t, insert, hutchinson, lions);
+    bscState.cards = [bscGriffey];
+    slState.bySlId["SL-PARALLEL-1"] = [slGriffey, { ...aidan(), teams: ["Nowhere Unknowns"] }];
+
+    await build(t, parallelId);
+
+    const born = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "142")!;
+    expect(born.teamOnCardIds ?? []).toEqual([]);
+    expect(born.pendingTeamNames).toEqual(["Nowhere Unknowns"]);
+  });
+
+  test("the parallel's No Team is not filled over, and stamps the card", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert, parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    const hutchinson = await insertPlayer(t, sport, "Aidan Hutchinson");
+    const lions = await insertTeam(t, parallelId, "Detroit", "Lions");
+    await storedOnInsert(t, insert, hutchinson, lions);
+    await t.run((ctx) =>
+      ctx.db.patch(parallelId, { noTeamDefault: { setAt: SENTINEL, setByUserId: "set-by" } }),
+    );
+    bscState.cards = [bscGriffey];
+    slState.bySlId["SL-PARALLEL-1"] = [slGriffey, aidan()];
+
+    await build(t, parallelId);
+
+    const born = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "142")!;
+    expect(born.teamOnCardIds ?? []).toEqual([]);
+    expect(born.teamNoneConfirmedAt).toBeDefined();
+    expect(born.teamNoneConfirmedByUserId).toBe("set-by");
+  });
+
+  test("a sport flagged as having no teams stamps a born card whose player is that sport's (NEO-426)", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    await insertPlayer(t, sport, "Aidan Hutchinson");
+    await t.run((ctx) =>
+      ctx.db.patch(sport, { teamlessSport: { setAt: SENTINEL, setByUserId: "sport-owner" } }),
+    );
+    bscState.cards = [bscGriffey];
+    slState.bySlId["SL-PARALLEL-1"] = [slGriffey, aidan()];
+
+    await build(t, parallelId);
+
+    const born = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "142")!;
+    expect(born.teamOnCardIds ?? []).toEqual([]);
+    expect(born.teamNoneConfirmedAt).toBeDefined();
+    expect(born.teamNoneConfirmedByUserId).toBe("sport-owner");
+  });
+
+  test("with no such sport a teamless born card is left for the operator, unstamped", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    await insertPlayer(t, sport, "Aidan Hutchinson");
+    bscState.cards = [bscGriffey];
+    slState.bySlId["SL-PARALLEL-1"] = [slGriffey, aidan()];
+
+    await build(t, parallelId);
+
+    const born = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "142")!;
+    expect(born.teamOnCardIds ?? []).toEqual([]);
+    expect(born.teamNoneConfirmedAt).toBeUndefined();
+  });
+});
+
+describe("a born card's numbers and name are the commit's", () => {
+  test("a pair both sides print under different numbers keeps both in sourceNumbers; the same number keeps none", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    await t.run((ctx) => ctx.db.patch(parallelId, { metadata: { cardNumberPrefix: "CH-" } }));
+    bscState.cards = [
+      bscGriffey,
+      { cardNumber: "CH-142", cardName: "Aidan Hutchinson", players: ["Aidan Hutchinson"], platformRef: "bsc-142", sourceBscSetSlug: "anime-kanji" },
+      { cardNumber: "CH-150", cardName: "Same Number", players: [], platformRef: "bsc-150", sourceBscSetSlug: "anime-kanji" },
+    ];
+    slState.bySlId["SL-PARALLEL-1"] = [
+      slGriffey,
+      { cardNumber: "142", cardName: "Aidan Hutchinson", players: ["Aidan Hutchinson"], platformRef: "sl-142" },
+      { cardNumber: "CH-150", cardName: "Same Number", players: [], platformRef: "sl-150" },
+    ];
+
+    await build(t, parallelId);
+
+    const cards = await cardsOn(t, parallelId);
+    const differ = cards.find((c) => c.cardNumber === "CH-142")!;
+    expect(differ.sourceNumbers).toEqual({ bsc: "CH-142", sportlots: "142" });
+    expect(cards.find((c) => c.cardNumber === "CH-150")!.sourceNumbers).toBeUndefined();
+  });
+
+  test("a row with no name is called by its number, whichever side printed it", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    bscState.cards = [
+      bscGriffey,
+      { cardNumber: "143", cardName: "", players: [], platformRef: "bsc-143", sourceBscSetSlug: "anime-kanji" },
+    ];
+    slState.bySlId["SL-PARALLEL-1"] = [
+      slGriffey,
+      { cardNumber: "144", cardName: "", players: [], platformRef: "sl-144" },
+    ];
+
+    await build(t, parallelId);
+
+    const cards = await cardsOn(t, parallelId);
+    expect(cards.find((c) => c.cardNumber === "143")!.cardName).toBe("Card #143");
+    expect(cards.find((c) => c.cardNumber === "144")!.cardName).toBe("Card #144");
+  });
+});
+
+describe("a born page shares one card-year team cache and resumes where it stopped", () => {
+  /** Two namesakes of each name, both active in 2024, both with a stint on one team. */
+  async function ambiguousPlayers(
+    t: T,
+    sport: Id<"selectorOptions">,
+    parallelId: Id<"selectorOptions">,
+    names: string[],
+  ) {
+    const team = await insertTeam(t, parallelId, "Detroit", "Lions");
+    for (const name of names) {
+      for (let i = 0; i < 2; i++) {
+        await t.run((ctx) =>
+          ctx.db.insert("players", {
+            name,
+            nameNormalized: normalizePlayerName(name),
+            sportId: sport,
+            teamYears: [{ teamId: team, fromYear: 2020, toYear: 2026 }],
+            lastUpdated: SENTINEL,
+          }),
+        );
+      }
+    }
+  }
+  const born = (name: string, n: string, team = "Detroit Lions") => ({
+    cardNumber: n,
+    cardName: name,
+    players: [name],
+    teams: [team],
+    platformRef: `bsc-${n}`,
+    sourceBscSetSlug: "anime-kanji",
+  });
+
+  test("when the page's team reads are spent the card is not born and `processed` points at it", async () => {
+    yearBudget.value = 1;
+    const t = convexTest(schema, modules);
+    const { sport, insert, parallelId } = await collectedParallel(t);
+    await ambiguousPlayers(t, sport, parallelId, ["Jay Smith", "Kay Jones", "Lee Brown"]);
+    const args = (names: Array<[string, string]>) => ({
+      parallelId,
+      sourceId: insert,
+      copies: [],
+      remap: [],
+      born: names.map(([name, n]) => ({
+        cardNumber: n,
+        cardName: name,
+        players: [name],
+        teams: ["Detroit Lions"],
+      })),
+    });
+
+    const first = await t.mutation(
+      internal.parallelChecklistBuild.insertNewParallelCardsPage,
+      args([["Jay Smith", "201"], ["Kay Jones", "202"], ["Lee Brown", "203"]]),
+    );
+
+    expect(first.changed).toBe(false);
+    expect(first.processed).toBe(1);
+    expect(first.bornLabels).toEqual(["#201 Jay Smith"]);
+    const numbers = (await cardsOn(t, parallelId)).map((c) => c.cardNumber).sort();
+    expect(numbers).toEqual(["1", "201"]);
+
+    // The next page begins at the deferred card, from a fresh cache.
+    const second = await t.mutation(
+      internal.parallelChecklistBuild.insertNewParallelCardsPage,
+      args([["Kay Jones", "202"], ["Lee Brown", "203"]]),
+    );
+    expect(second.processed).toBe(1);
+    expect(second.bornLabels).toEqual(["#202 Kay Jones"]);
+  });
+
+  test("the build resumes after each stopped page: every card is added, once", async () => {
+    yearBudget.value = 1;
+    const t = convexTest(schema, modules);
+    const { sport, parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    await ambiguousPlayers(t, sport, parallelId, ["Jay Smith", "Kay Jones", "Lee Brown"]);
+    bscState.cards = [
+      bscGriffey,
+      born("Jay Smith", "201"),
+      born("Kay Jones", "202"),
+      born("Lee Brown", "203"),
+    ];
+    slState.bySlId["SL-PARALLEL-1"] = [slGriffey];
+
+    const result = await build(t, parallelId);
+
+    expect(result.added?.count).toBe(3);
+    const numbers = (await cardsOn(t, parallelId)).map((c) => c.cardNumber).sort();
+    expect(numbers).toEqual(["1", "201", "202", "203"]);
   });
 });
