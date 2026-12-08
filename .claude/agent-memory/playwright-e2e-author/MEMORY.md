@@ -112,9 +112,10 @@
 - [Note under toggle](patterns_note_under_a_toggle_and_ebay_aspects.md) — accessible description; eBay aspects
 - [Second variant](patterns_second_variant_needs_a_redrill.md) — drillToCustom again
 - [Duplicate key owner](patterns_find_a_duplicate_key_owner_with_captureownerstack.md) — snapshot probe in main.tsx
-- [Axe cost](patterns_axe_cost_options_and_result_types.md) — options() replaces withTags
+- [Axe cost](patterns_axe_cost_options_and_result_types.md) — options() replaces withTags; long list + axe outlasts the 10 s Undo notice
 - [Axe red: read the nodes](patterns_axe_red_read_the_attachment_nodes.md) — decode the axe attachment in e2e.json; target-size 12px = layout squeeze
 - [List overflow](patterns_prove_a_list_overflows_its_scroller.md) — last row in view, first not
+- [Scroll box outside the region](patterns_inner_scroll_box_outside_the_named_region.md) — `within` misses a wrapping scroller; heading-passes-block proof; Tab reach
 - [Hold a read](patterns_hold_a_read_to_prove_a_wait_line.md) — slow read = no dialog yet
 - [e2e-run in practice](patterns_e2e_run_tool_in_practice.md) — 180 s auto-background, plant re-seeds
 - [Pre-fix snapshot](patterns_pre_fix_snapshot_is_the_planted_break.md) — serve pre-fix for the red
