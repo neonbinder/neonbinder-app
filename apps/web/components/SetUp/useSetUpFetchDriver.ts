@@ -18,13 +18,19 @@ import type { Id } from "@/convex/_generated/dataModel";
  *
  * This is the Fetch step's own driver, moved as it was (NEO-681): the
  * marketplaces' lists are asked for once (`fetchOptions`, which writes the
- * lines), then each checklist line is one request (`fetchLine`), one at a time
- * in the order the server wrote them. A request that threw (the server never
+ * lines), then each checklist line is one request (`fetchLine`). Up to
+ * `FETCH_LINES_IN_FLIGHT` requests are out at once (NEO-754, Jason 2026-12-08: the
+ * Fetch step fetches 2-3 lines at a time; lines may finish slightly out of list
+ * order). They are started in the order the server wrote them, and a line that
+ * finishes frees its place for the next one. A request that threw (the server never
  * answered it) is shown as not answered and is not asked again by itself;
  * Retry is the admin's call. The Fetch step only draws what this returns.
  */
 
 const NO_TRIES: ReadonlySet<FetchCacheId> = new Set();
+
+/** How many checklist lines the Fetch step asks the server for at once. */
+export const FETCH_LINES_IN_FLIGHT = 3;
 
 export interface SetUpFetchDriver {
   /** The marketplaces' lists: asked for on open, once; `failed` offers Try again. */
@@ -43,7 +49,7 @@ export interface SetUpFetchDriver {
   enter: () => void;
   /** One failed line again. */
   retry: (cacheId: FetchCacheId) => void;
-  /** Every failed line again, one request at a time like the first pass. */
+  /** Every failed line again, one request at a time. */
   retryAll: () => void;
   /** How a line reads: its server status, or not answered when its request threw. */
   shown: (line: FetchLine) => FetchLedgerStatus;
@@ -80,23 +86,23 @@ export function useSetUpFetchDriver({
     );
   };
 
-  // One request at a time, in the order the server wrote them. A request that
-  // threw (the server never answered it) is shown as not answered and is not
+  // Up to FETCH_LINES_IN_FLIGHT requests at a time, started in the order the server wrote them.
+  // A request that threw (the server never answered it) is shown as not answered and is not
   // asked again by itself; Retry is the admin's call.
   const asked = useRef<Set<FetchCacheId>>(new Set());
-  const inFlight = useRef(false);
+  const inFlight = useRef<Set<FetchCacheId>>(new Set());
   const [unanswered, setUnanswered] = useState<ReadonlySet<FetchCacheId>>(NO_TRIES);
   const [turn, setTurn] = useState(0);
   const runLine = useCallback(
     async (cacheId: FetchCacheId) => {
-      inFlight.current = true;
+      inFlight.current.add(cacheId);
       asked.current.add(cacheId);
       try {
         await fetchLine(cacheId);
       } catch {
         setUnanswered((prev) => new Set(prev).add(cacheId));
       } finally {
-        inFlight.current = false;
+        inFlight.current.delete(cacheId);
         setTurn((n) => n + 1);
       }
     },
@@ -106,14 +112,18 @@ export function useSetUpFetchDriver({
   const checklistLines = (status?.lines ?? []).filter((line) => line.kind === "checklist");
   useEffect(() => {
     // Once the lists call has settled, `done` or `failed`: the lines it declared before a side did not answer are fetched now.
-    if (listsState === "running" || inFlight.current) return;
-    const next = checklistLines.find((line) => line.status === "waiting" && !asked.current.has(line.cacheId));
-    if (next) void runLine(next.cacheId);
+    if (listsState === "running") return;
+    const room = FETCH_LINES_IN_FLIGHT - inFlight.current.size;
+    if (room <= 0) return;
+    const next = checklistLines
+      .filter((line) => line.status === "waiting" && !asked.current.has(line.cacheId) && !inFlight.current.has(line.cacheId))
+      .slice(0, room);
+    for (const line of next) void runLine(line.cacheId);
     // `turn` re-runs this after each request ends.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- checklistLines is a fresh array each render; `status` is the real input
   }, [listsState, status, turn, runLine]);
 
-  // Retry all: every failed line again, one request at a time like the first pass.
+  // Retry all: every failed line again, one request at a time.
   const [retryingAll, setRetryingAll] = useState(false);
 
   // NEO-718: an arrival while the lists call is out is remembered, and runs once when it settles.
