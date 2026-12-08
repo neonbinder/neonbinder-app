@@ -9,7 +9,7 @@
 // to the tour" link leaves for the home page. Light by design: the demo is
 // hard-coded marketing data; its depth is covered by unit tests, and the
 // signed-in inventory by collection/inventory-*.
-import { goViaShell } from "../../support/collection";
+import { goViaShell, syncStatusTab } from "../../support/collection";
 import { test, expect, expectAccessible } from "../../support/fixtures";
 import type { Locator, Page } from "@playwright/test";
 
@@ -109,10 +109,10 @@ test(
     await expect(about).not.toBeFocused();
     await expectShellOn(page, isMobile, "Inventory");
 
-    // The inventory's three tabs, plus the demo's Add cards (NEO-369) and Pick List (NEO-500).
+    // The inventory's three tabs, plus the demo's Add cards (NEO-369), Pick List (NEO-500) and Sync status (NEO-759).
     const invTabs = page.getByRole("navigation", { name: "Inventory sections" });
-    await expect(invTabs.getByRole("link")).toHaveCount(5);
-    for (const name of ["Inventory", "My Boxes", "Checklists", "Add cards", "Pick List"]) {
+    await expect(invTabs.getByRole("link")).toHaveCount(6);
+    for (const name of ["Inventory", "My Boxes", "Checklists", "Add cards", "Pick List", "Sync status"]) {
       await expect(invTabs.getByRole("link", { name, exact: true })).toBeVisible();
     }
     await expect(invTabs.getByRole("link", { name: "Inventory", exact: true })).toHaveAttribute("aria-current", "page");
@@ -311,5 +311,37 @@ test(
     await expect(page).toHaveURL(/[?&]tab=cards/);
     await expect(page).not.toHaveURL(/[?&]sale=/);
     await expect(page.getByRole("heading", { level: 2, name: "Everything for sale" })).toBeVisible();
+
+    // NEO-759: the demo's Sync status tab, on its own fake data (syncStatusDemoFixture). What is listed
+    // leads; an error's card opens the demo's card panel over the tab (the tab stays on the URL), and
+    // Escape closes it with the keyboard back on the card that opened it.
+    await invTabs.getByRole("link", { name: "Sync status", exact: true }).click();
+    await expect(page).toHaveURL(/\/demo\/[^?]*[?](.*&)?tab=sync(&|$)/);
+    const sync = syncStatusTab(page);
+    await expect(sync.drawn).toBeVisible();
+    await expect(sync.listedTile("eBay")).toBeVisible();
+    await expectAccessible(page, { label: "Collection demo, the Sync status tab" });
+    // The fake eBay sync of 2024 Score Gold Zone turned one card down: an error, with the card named.
+    const goldZoneOnEbay = sync
+      .setItem("2024 Score Gold Zone")
+      .getByRole("listitem")
+      .filter({ hasText: /^eBay(?:\d[\d,]* listed, )?1 error, 1 error to look at/ });
+    const errorCard = goldZoneOnEbay.getByRole("button", { name: /^#301\b/ });
+    await expect(errorCard).toBeVisible();
+    await errorCard.click();
+    const errorPanel = page.getByRole("dialog", { name: /#301\b/ });
+    await expect(errorPanel).toBeVisible();
+    await expect(page).toHaveURL(/[?&]tab=sync(&|$)/);
+    await expect(page).toHaveURL(/[?&]detail=[^&]+/);
+    await page.keyboard.press("Escape");
+    await expect(errorPanel).toBeHidden();
+    await expect(page).not.toHaveURL(/[?&]detail=/);
+    await expect(page).toHaveURL(/[?&]tab=sync(&|$)/);
+    await expect(errorCard).toBeFocused();
+    // Back steps off the tab to the Inventory list it was opened from.
+    await page.goBack();
+    await expect(page).toHaveURL(/[?&]tab=cards/);
+    await expect(page.getByRole("heading", { level: 2, name: "Everything for sale" })).toBeVisible();
+    await expect(sync.drawn).toHaveCount(0);
   },
 );
