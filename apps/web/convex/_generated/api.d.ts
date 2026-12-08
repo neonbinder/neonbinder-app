@@ -244,6 +244,7 @@ import type * as mlbSync from "../mlbSync.js";
 import type * as mlbSyncSuggestions from "../mlbSyncSuggestions.js";
 import type * as mlbSyncWrites from "../mlbSyncWrites.js";
 import type * as myslabsConnect from "../myslabsConnect.js";
+import type * as myslabsWebhook from "../myslabsWebhook.js";
 import type * as observability from "../observability.js";
 import type * as parallelChecklistBuild from "../parallelChecklistBuild.js";
 import type * as parallelCopyTitles from "../parallelCopyTitles.js";
@@ -567,6 +568,7 @@ declare const fullApi: ApiFromModules<{
   mlbSyncSuggestions: typeof mlbSyncSuggestions;
   mlbSyncWrites: typeof mlbSyncWrites;
   myslabsConnect: typeof myslabsConnect;
+  myslabsWebhook: typeof myslabsWebhook;
   observability: typeof observability;
   parallelChecklistBuild: typeof parallelChecklistBuild;
   parallelCopyTitles: typeof parallelCopyTitles;

@@ -1,6 +1,6 @@
 /**
  * NEO-370 — the order poll: what sold on a listing platform comes back to NB.
- * BuySportsCards only today.
+ * BuySportsCards, eBay and MySlabs.
  *
  * Every 15 minutes (`crons.ts`) `pollAll` lists the owners with a BSC
  * listing state that is not dormant (`marketplaceListingStates` on
@@ -59,6 +59,20 @@
  * completes or the catch-up runs out, so the eBay orders NEO-415 skipped are
  * read again. New rows are stamped with the current version at insert.
  *
+ * MySlabs (NEO-749) sells one slab at a time: a sale is a slab, its order id and
+ * order number the slab id, its status one of three NB words
+ * (`lib/myslabsSales`). The webhook (`myslabsWebhook.ts`) is only a hint that
+ * schedules a re-read of the slab; this poll is the backstop (`pollMyslabsSteps`:
+ * the sold list newest payment first to the cursor, then a few stored pending
+ * sales). Both run `recordMyslabsSlab` then `applyMyslabsLine`. A sale awaiting
+ * payment is stored and lowers nothing (its link goes `pending`, which the drain
+ * leaves alone); a paid slab lowers the ONE copy it stood for exactly once (the
+ * SKU names the card, the link row's slab id is the guard), the link goes `sold`
+ * with the old slab id remembered, and the card is queued so the next drain posts
+ * a new slab when copies remain. A non-payment lowers nothing and puts the link
+ * back to `live`. No buyer or payment field is ever read. A throttled owner
+ * (`throttledUntil`) is not polled until MySlabs' own time.
+ *
  * After each owner's poll `finishPoll` kicks the owner's listing drain when
  * changes are queued: that is the cron's half of the drain triggers.
  *
@@ -86,6 +100,7 @@ import {
   type CountChange,
 } from "./collection";
 import {
+  enqueueListingCards,
   kickListingDrain,
   LISTING_CREDENTIAL_SITE,
   LISTING_PLATFORMS,
@@ -105,6 +120,23 @@ import {
   type EbayProjectedOrder,
 } from "./lib/ebayListing";
 import { getOrdersPage, openEbaySellerSession, EBAY_ORDERS_PAGE } from "./adapters/ebaySeller";
+import {
+  getSlab,
+  listMySlabsPage,
+  openMyslabsSellerSession,
+  type MyslabsSlab,
+} from "./adapters/myslabsSeller";
+import {
+  isFinalMyslabsStatus,
+  myslabsGradedSaleCondition,
+  myslabsSaleConditionOf,
+  myslabsSlabState,
+  myslabsSoldDateMs,
+  myslabsStatusDisposition,
+  MYSLABS_SALE_STATUS,
+  parseMyslabsSku,
+} from "./lib/myslabsSales";
+import { MYSLABS_PAGE_COUNT, myslabsGradeNumber, nbConditionsOfMyslabsCode } from "./lib/myslabsListing";
 import { isPlatformPaused } from "./marketplacePause";
 import { savedSignInsPassDone } from "./listingSync";
 import { bscEraForYear, isBscRawCondition, nbConditionsFor, type BscEra } from "./lib/bscConditions";
@@ -219,8 +251,7 @@ export function isFinalOrderStatus(status: string, platform: Platform = "bsc"): 
     case "ebay":
       return isFinalEbayStatus(status);
     case "myslabs":
-      // NEO-749: no MySlabs order is stored yet, so none is ever final.
-      return false;
+      return isFinalMyslabsStatus(status);
   }
 }
 
@@ -232,8 +263,7 @@ export function saleDisposition(platform: Platform, status: string): "sale" | "c
     case "ebay":
       return ebayStatusDisposition(status);
     case "myslabs":
-      // NEO-749: MySlabs' sale words are not read yet; an unknown word lowers nothing.
-      return "unknown";
+      return myslabsStatusDisposition(status);
   }
 }
 
@@ -266,15 +296,17 @@ export function pollStaggerMs(count: number): number {
   return Math.min(POLL_STAGGER_MS, Math.floor(POLL_SPREAD_MS / count));
 }
 
-type PollGate = "poll" | "noCredentials" | "reauthWait";
+type PollGate = "poll" | "noCredentials" | "reauthWait" | "throttled";
 
 /** Whether an owner's poll may run now (see the module comment). */
 function pollGate(
   credential: { hasCredentials: boolean; needsReauth: boolean },
-  state: Pick<Doc<"marketplaceListingStates">, "reauthPollAt">,
+  state: Pick<Doc<"marketplaceListingStates">, "reauthPollAt" | "throttledUntil">,
   now: number,
 ): PollGate {
   if (!credential.hasCredentials) return "noCredentials";
+  // NEO-749: MySlabs named a wait (429): nothing is asked of it until then.
+  if (state.throttledUntil !== undefined && state.throttledUntil > now) return "throttled";
   if (credential.needsReauth && state.reauthPollAt !== undefined && now - state.reauthPollAt < REAUTH_POLL_INTERVAL_MS) {
     return "reauthWait";
   }
@@ -334,7 +366,7 @@ export const pollAll = internalMutation({
       if (gate === "noCredentials") {
         await ctx.db.patch(state._id, { dormant: "noCredentials", lastUpdated: now });
         skipped += 1;
-      } else if (gate === "reauthWait") {
+      } else if (gate === "reauthWait" || gate === "throttled") {
         await ctx.db.patch(state._id, { lastPolledAt: now, lastUpdated: now });
         skipped += 1;
       } else {
@@ -379,7 +411,7 @@ const pollInputValidator = v.union(
   }),
 );
 
-/** The platform's order floor (`ebayOrdersFloor`), or null for a platform with none (BSC, MySlabs). */
+/** The platform's order floor (`ebayOrdersFloor`; MySlabs: the row's own creation), or null for a platform with none (BSC). */
 function orderFloorOf(platform: Platform, stateCreationTime: number): number | null {
   switch (platform) {
     case "bsc":
@@ -387,7 +419,9 @@ function orderFloorOf(platform: Platform, stateCreationTime: number): number | n
     case "ebay":
       return ebayOrdersFloor(stateCreationTime);
     case "myslabs":
-      return null;
+      // NEO-749: like a post-NEO-520 eBay row, a sold slab NB did not list is
+      // stored only when completed on or after the row's own creation.
+      return stateCreationTime;
   }
 }
 
@@ -402,6 +436,8 @@ export const pollInput = internalQuery({
     // The gate again, at the moment the poll starts (credentials may have
     // been cleared, or the row put to sleep, since the tick).
     if (!state || !pollsSales(state)) return null;
+    // NEO-749: MySlabs asked NB to wait (429); the poll refuses until then.
+    if (state.throttledUntil !== undefined && state.throttledUntil > Date.now()) return null;
     const credential = await listingCredentialOf(ctx, args.ownerId, args.platform);
     if (!credential.hasCredentials) return null;
     const recent = await ctx.db
@@ -934,14 +970,16 @@ async function lowerCopies(
     }
     lowered += d.by;
     taken.set(row._id, (taken.get(row._id) ?? 0) + d.by);
-    // Every candidate carries a condition (the apply skips one without).
-    if (row.condition !== undefined) {
+    // A raw candidate carries a condition (the BSC and eBay applies skip one
+    // without); NEO-749: a graded one (a MySlabs slab sale) carries its grading.
+    if (row.condition !== undefined || row.grading !== undefined) {
       from.push({
         homeId: row.homeId,
         copyId: row._id,
         quantity: d.by,
         ...(row.slot !== undefined ? { slot: row.slot } : {}),
-        condition: row.condition,
+        ...(row.condition !== undefined ? { condition: row.condition } : {}),
+        ...(row.grading !== undefined ? { grading: row.grading } : {}),
         ...(row.serialNumber !== undefined ? { serialNumber: row.serialNumber } : {}),
       });
     }
@@ -1048,6 +1086,115 @@ async function applyEbayLine(
   };
 }
 
+/** Slab ids one MySlabs link remembers (`myslabsListingLinks.previousSlabIds`), newest first. */
+const MYSLABS_PREVIOUS_SLAB_IDS = 5;
+
+/**
+ * NEO-749 — one paid MySlabs slab. The SKU names the NB card and listing key;
+ * the exactly-one guard is NB's own link row for the SKU (`take(2)`), whose
+ * slab id must be this line's slab (the current one, or one a relist replaced:
+ * a late sale on the earlier slab). The sale lowers the ONE copy the slab
+ * stood for, oldest first, in a LISTED box:
+ *
+ * - raw: a raw copy of the card in the NB conditions that fold into the SKU's
+ *   MySlabs code;
+ * - graded: a copy of the card with the SKU's grader, grade and cert (the link
+ *   row's own target, never MySlabs' text).
+ *
+ * The link then goes `sold` (only when this slab is its current one) with the
+ * slab id moved to `previousSlabIds`, so the next drain posts a new slab if
+ * copies remain. A raw line's stored condition becomes the lowered copy's own
+ * (a code holds Mint and Near Mint). Null when the line was refused.
+ */
+async function applyMyslabsLine(
+  scope: ApplyScope,
+  item: SaleItem,
+  refuse: (problem: "unmatched" | "linkMismatch", cardId?: Id<"cardChecklist">) => void,
+  listedHome: (homeId: Id<"collectionContainers">) => Promise<boolean>,
+): Promise<{ item: SaleItem; lowered: number; cardId: Id<"cardChecklist"> } | null> {
+  const { ctx, ownerId, now } = scope;
+  const sku = parseMyslabsSku(item.sellerSku);
+  const cardId = sku ? ctx.db.normalizeId("cardChecklist", sku.cardId) : null;
+  const card = cardId ? await ctx.db.get(cardId) : null;
+  if (!sku || !cardId || !card) {
+    refuse("unmatched");
+    return null;
+  }
+  const matches = await ctx.db
+    .query("myslabsListingLinks")
+    .withIndex("by_owner_sku", (q) => q.eq("ownerId", ownerId).eq("sku", item.sellerSku as string))
+    .take(2);
+  const link = matches.length === 1 ? matches[0] : null;
+  const current = link !== null && link.slabId === item.platformCardId;
+  const ownSlab = link !== null && (current || (link.previousSlabIds ?? []).includes(item.platformCardId));
+  if (!link || link.cardId !== cardId || !ownSlab) {
+    refuse("linkMismatch", cardId);
+    return null;
+  }
+  const target = link.target;
+  const lines = await ctx.db
+    .query("collectionCopies")
+    .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
+    .take(MAX_LINES_PER_CARD + 1);
+  const rawConditions = target.kind === "raw" ? nbConditionsOfMyslabsCode(target.condition) : [];
+  const targetGrade = target.kind === "graded" ? myslabsGradeNumber(target.grade) : null;
+  const candidates: Doc<"collectionCopies">[] = [];
+  for (const row of lines) {
+    if (target.kind === "raw") {
+      if (row.grading !== undefined || row.condition === undefined) continue;
+      if (!rawConditions.includes(row.condition)) continue;
+    } else {
+      const g = row.grading;
+      if (g === undefined || g.grader !== target.grader) continue;
+      if (targetGrade === null || myslabsGradeNumber(g.grade) !== targetGrade) continue;
+      if ((g.cert ?? undefined) !== (target.cert ?? undefined)) continue;
+    }
+    if (!(await listedHome(row.homeId))) continue;
+    candidates.push(row);
+  }
+  const { decrements, shortfall } = chooseCopiesToLower(
+    candidates.map((row) => ({
+      copyId: row._id,
+      homeId: row.homeId,
+      ...(row.acquiredOn !== undefined ? { acquiredOn: row.acquiredOn } : {}),
+      creationTime: row._creationTime,
+      quantity: row.quantity,
+    })),
+    null,
+    item.quantity,
+  );
+  // Photos kept, as for BSC (see the module comment).
+  const taken = await lowerCopies(scope, lines, candidates, decrements);
+  if (current) {
+    const previous = [link.slabId as string, ...(link.previousSlabIds ?? []).filter((id) => id !== link.slabId)];
+    await ctx.db.patch(link._id, {
+      status: "sold",
+      slabId: undefined,
+      previousSlabIds: previous.slice(0, MYSLABS_PREVIOUS_SLAB_IDS),
+      lastUpdated: now,
+    });
+  }
+  const first = taken.from?.[0];
+  const condition =
+    target.kind === "graded"
+      ? myslabsGradedSaleCondition({ grader: target.grader, grade: target.grade })
+      : (first?.condition ?? item.condition);
+  return {
+    cardId,
+    item: {
+      ...item,
+      condition,
+      cardId,
+      applied: true,
+      appliedAt: now,
+      ...(shortfall > 0 ? { problem: "oversold" as const, shortBy: shortfall } : {}),
+      ...(taken.from ? { from: taken.from } : {}),
+      ...(taken.lastOnes ? { lastOnes: taken.lastOnes } : {}),
+    },
+    lowered: taken.lowered,
+  };
+}
+
 /**
  * Applies some of an order's lines (at most `SALE_ITEMS_PER_APPLY`), each
  * exactly once: the copies are lowered and the line flips `applied` in this
@@ -1063,9 +1210,6 @@ export async function applySaleLinesCore(
   const sale = await ctx.db.get(args.saleId);
   if (!sale || sale.ownerId !== args.ownerId) return { applied: 0, lowered: 0 };
   if (saleDisposition(sale.platform, sale.status) !== "sale") return { applied: 0, lowered: 0 };
-  // NEO-749: the lowering of a MySlabs slab sale is not built yet; it must
-  // never take the BSC line path below.
-  if (sale.platform === "myslabs") return { applied: 0, lowered: 0 };
   if (!opts.skipPollGate && !(await pollingOn(ctx, args.ownerId, sale.platform))) return { applied: 0, lowered: 0 };
   const now = Date.now();
   const items = [...sale.items];
@@ -1101,6 +1245,8 @@ export async function applySaleLinesCore(
   };
   let applied = 0;
   let lowered = 0;
+  // NEO-749: a sold slab's card is queued again, so the next drain posts a new slab if copies remain.
+  const requeue = new Set<Id<"cardChecklist">>();
 
   for (const index of args.indexes.slice(0, SALE_ITEMS_PER_APPLY)) {
     const item = items[index];
@@ -1108,6 +1254,16 @@ export async function applySaleLinesCore(
     const refuse = (problem: "unmatched" | "linkMismatch", cardId?: Id<"cardChecklist">) => {
       items[index] = { ...item, ...(cardId ? { cardId } : {}), problem };
     };
+
+    if (sale.platform === "myslabs") {
+      const slab = await applyMyslabsLine(scope, item, refuse, listedHome);
+      if (slab === null) continue;
+      items[index] = slab.item;
+      lowered += slab.lowered;
+      applied += 1;
+      requeue.add(slab.cardId);
+      continue;
+    }
 
     if (sale.platform === "ebay") {
       const ebay = await applyEbayLine(scope, item, refuse, listedHome);
@@ -1186,6 +1342,10 @@ export async function applySaleLinesCore(
   const pullOpen = pullOpenOf({ platform: sale.platform, status: sale.status, items });
   await ctx.db.patch(sale._id, { items, pullOpen, lastUpdated: now });
   if (changes.length > 0) await applyCopyChanges(ctx, args.ownerId, changes);
+  if (requeue.size > 0) {
+    await enqueueListingCards(ctx, { ownerId: args.ownerId, cardIds: [...requeue], platforms: ["myslabs"] });
+    await kickListingDrain(ctx, args.ownerId, "myslabs");
+  }
   return { applied, lowered };
 }
 
@@ -1338,9 +1498,7 @@ async function pollOwnerSteps(
     case "ebay":
       return await pollEbaySteps(ctx, args, input, report, finish, standDown);
     case "myslabs":
-      // NEO-749: the MySlabs order read is not built yet: a clean empty poll
-      // (stamps the poll, reads and stores nothing), never BSC's read.
-      return await finish(undefined, null);
+      return await pollMyslabsSteps(ctx, args, input, report, finish, standDown);
     case "bsc":
       break;
   }
@@ -1585,6 +1743,252 @@ async function pollEbaySteps(
     return await finish(undefined, note === null ? caughtUp : `${note} ${caughtUp}`, { catchUpExhausted: true });
   }
   return await finish(complete ? newest : undefined, note);
+}
+
+// ── NEO-749: MySlabs sales ─────────────────────────────────────────────────
+
+/**
+ * What the poll and the webhook check hand the record: a slab narrowed to the
+ * fields a sale needs. No buyer, no payment, no address: they are never read
+ * (`adapters/myslabsSeller.readMyslabsSlab`), so none can reach a row.
+ */
+const myslabsSlabInputValidator = v.object({
+  id: v.string(),
+  externalId: v.union(v.string(), v.null()),
+  title: v.union(v.string(), v.null()),
+  state: v.union(v.literal("paid"), v.literal("pending"), v.literal("forSale")),
+  priceCents: v.union(v.number(), v.null()),
+  shippingCents: v.union(v.number(), v.null()),
+  soldAtMs: v.union(v.number(), v.null()),
+});
+
+/** How a read slab was taken: not stored, the owner stopped listing under it, or stored with these lines to apply. */
+const myslabsRecordedValidator = v.object({
+  kind: v.union(v.literal("standDown"), v.literal("ignored"), v.literal("stored")),
+  saleId: v.union(v.id("marketplaceSales"), v.null()),
+  toApply: v.array(v.number()),
+});
+
+/**
+ * NEO-749 — one MySlabs slab read (from the sold list, a stored pending
+ * re-check, or the webhook check) becomes a sale, and the NB link for its SKU
+ * follows it. ALL of the routing is NB's own: the SKU (`external_id`) names
+ * NB's link row, and the slab id must be that link's (exactly-one guards in
+ * `applyMyslabsLine`); a slab with no NB SKU is never matched by name.
+ *
+ * - paid (`sold_date` set): stored `PAID`, its line to apply; a slab NB did
+ *   not list is stored only when completed on or after the row's creation
+ *   (`ebayOrdersFloor`'s port: the seller's older MySlabs history is not
+ *   imported). The link goes `sold` when the line is applied, not here.
+ * - pending (sold, no payment): stored `PAYMENT_PENDING` for NB's own slab,
+ *   NOT applied (it lowers nothing); the link goes `pending` so the drain
+ *   leaves the slab alone.
+ * - for sale again after a pending sale (non-payment): the stored sale becomes
+ *   `NON_PAYMENT` (lowers nothing), the link returns to `live` and its card is
+ *   queued so the drain brings the slab to NB's values.
+ *
+ * Idempotent: a repeat read changes nothing (an applied line is never applied
+ * again, `recordOrderCore`). A line's stored condition is kept across reads
+ * (it is part of the line's key; the apply replaces the provisional one).
+ */
+export const recordMyslabsSlab = internalMutation({
+  args: { ownerId: v.string(), slab: myslabsSlabInputValidator },
+  returns: myslabsRecordedValidator,
+  handler: async (ctx, args) => {
+    const { ownerId, slab } = args;
+    const none = (kind: "standDown" | "ignored") => ({ kind, saleId: null, toApply: [] as number[] });
+    const state = await ctx.db
+      .query("marketplaceListingStates")
+      .withIndex("by_owner_platform", (q) => q.eq("ownerId", ownerId).eq("platform", "myslabs"))
+      .unique();
+    if (!state || !pollsSales(state)) return none("standDown");
+    const floor = state._creationTime;
+    const sku = parseMyslabsSku(slab.externalId);
+    const matches =
+      sku !== null && slab.externalId !== null
+        ? await ctx.db
+            .query("myslabsListingLinks")
+            .withIndex("by_owner_sku", (q) => q.eq("ownerId", ownerId).eq("sku", slab.externalId as string))
+            .take(2)
+        : [];
+    const link = matches.length === 1 ? matches[0] : null;
+    const now = Date.now();
+
+    // The link follows the slab it holds (never another slab of the same SKU).
+    if (link !== null && link.slabId === slab.id) {
+      if (slab.state === "pending" && link.status === "live") {
+        await ctx.db.patch(link._id, { status: "pending", lastUpdated: now });
+      } else if (slab.state === "forSale" && link.status === "pending") {
+        await ctx.db.patch(link._id, { status: "live", lastUpdated: now });
+        await enqueueListingCards(ctx, { ownerId, cardIds: [link.cardId], platforms: ["myslabs"] });
+        await kickListingDrain(ctx, ownerId, "myslabs");
+      }
+    }
+
+    const existing = await ctx.db
+      .query("marketplaceSales")
+      .withIndex("by_owner_platform_order", (q) => q.eq("ownerId", ownerId).eq("platform", "myslabs").eq("orderId", slab.id))
+      .unique();
+    let status: string | null = null;
+    if (slab.state === "paid") status = MYSLABS_SALE_STATUS.paid;
+    else if (slab.state === "pending") status = MYSLABS_SALE_STATUS.pending;
+    else if (existing?.status === MYSLABS_SALE_STATUS.pending) status = MYSLABS_SALE_STATUS.nonPayment;
+    if (status === null) return none("ignored");
+    // A slab NB did not list: stored only once paid, and only from the row's own creation on.
+    if (sku === null && existing === null) {
+      if (slab.state !== "paid" || slab.soldAtMs === null || slab.soldAtMs < floor) return none("ignored");
+    }
+
+    const stored = existing?.items.find((i) => i.platformCardId === slab.id);
+    const priceCents = slab.priceCents ?? stored?.priceCents ?? 0;
+    const order: ProjectedOrder = {
+      orderId: slab.id,
+      orderNo: slab.id,
+      orderDate: slab.state === "paid" ? (slab.soldAtMs ?? existing?.orderDate ?? now) : (existing?.orderDate ?? now),
+      status,
+      totals: {
+        subtotalCents: priceCents,
+        ...(slab.shippingCents !== null ? { shippingCents: slab.shippingCents } : {}),
+      },
+      items: [
+        {
+          platformCardId: slab.id,
+          condition: stored?.condition ?? myslabsSaleConditionOf(sku),
+          quantity: 1,
+          priceCents,
+          ...(sku !== null && slab.externalId !== null ? { sellerSku: slab.externalId } : {}),
+          // NB's own slab is NB's line (the BSC "graded line is never NB's" refusal is BSC's).
+          graded: false,
+          ...(slab.title !== null ? { listed: { title: slab.title } } : {}),
+        },
+      ],
+    };
+    const recorded = await recordOrderCore(ctx, { ownerId, platform: "myslabs", order });
+    if (recorded.saleId === null) return none("standDown");
+    return { kind: "stored" as const, saleId: recorded.saleId, toApply: recorded.toApply };
+  },
+});
+
+/** A read slab → the record's input; null for a slab in no sale state (a draft, not for sale). */
+function myslabsSlabInput(slab: MyslabsSlab): typeof myslabsSlabInputValidator.type | null {
+  const state = myslabsSlabState(slab);
+  if (state === "other") return null;
+  return {
+    id: slab.id,
+    externalId: slab.externalId,
+    title: slab.title,
+    state,
+    priceCents: slab.priceCents,
+    shippingCents: slab.shippingCents,
+    soldAtMs: myslabsSoldDateMs(slab.soldDate),
+  };
+}
+
+/**
+ * Stores one read slab and applies its line(s) exactly once (the poll's and
+ * the webhook check's one path). `standDown`: the owner stopped listing under
+ * the read, write nothing more.
+ */
+export async function recordAndApplyMyslabsSlab(
+  ctx: PollCtx,
+  ownerId: string,
+  slab: MyslabsSlab,
+): Promise<{ kind: "standDown" | "ignored" | "stored"; applied: number }> {
+  const input = myslabsSlabInput(slab);
+  if (input === null) return { kind: "ignored", applied: 0 };
+  const recorded = await ctx.runMutation(internal.listingSales.recordMyslabsSlab, { ownerId, slab: input });
+  if (recorded.kind !== "stored" || recorded.saleId === null) return { kind: recorded.kind, applied: 0 };
+  let applied = 0;
+  for (let i = 0; i < recorded.toApply.length; i += SALE_ITEMS_PER_APPLY) {
+    const r = await ctx.runMutation(internal.listingSales.applySaleItems, {
+      ownerId,
+      saleId: recorded.saleId,
+      indexes: recorded.toApply.slice(i, i + SALE_ITEMS_PER_APPLY),
+    });
+    applied += r.applied;
+  }
+  return { kind: "stored", applied };
+}
+
+/** A failure that ends the whole poll: every later call would fail the same way. */
+const MYSLABS_POLL_STOPPING: ReadonlySet<string> = new Set(["signed_out", "paused", "no_token", "notConfigured", "notSeller", "throttled"]);
+
+/**
+ * NEO-749 — the MySlabs half of one owner's poll (the BACKSTOP: the webhook is
+ * only a hint and is never retried by MySlabs). Reads the sold list newest
+ * payment first (`completion_date_desc`) until it reaches a payment older than
+ * the cursor, records each slab and applies its line once, then re-reads a
+ * few STORED orders still awaiting payment (`MAX_OPEN_ORDER_REFRESH`: a
+ * pending sale the list did not show, or a non-payment). The cursor (the
+ * newest `sold_date` seen) moves only past a complete read with no failure.
+ * A throttled owner is refused before this runs (`pollGate`, `pollInput`).
+ */
+async function pollMyslabsSteps(
+  ctx: PollCtx,
+  args: { ownerId: string; platform: Platform },
+  input: PollInput,
+  report: PollReport,
+  finish: PollFinish,
+  standDown: () => void,
+): Promise<PollReport> {
+  const opened = await openMyslabsSellerSession(ctx, args.ownerId);
+  if (!opened.ok) return await finish(undefined, opened.failure);
+  const session = opened.value;
+  const seen = new Set<string>();
+  let newest = input.cursorAt;
+  let reachedCursor = false;
+  let failed: { message: string } | null = null;
+  const take = async (slab: MyslabsSlab): Promise<"standDown" | "ok"> => {
+    const r = await recordAndApplyMyslabsSlab(ctx, args.ownerId, slab);
+    if (r.kind === "standDown") return "standDown";
+    if (r.kind === "stored") report.ordersStored += 1;
+    report.linesApplied += r.applied;
+    return "ok";
+  };
+
+  for (let page = 1; page <= MAX_HISTORY_PAGES && !reachedCursor; page += 1) {
+    const read = await listMySlabsPage(ctx, session, { status: "sold", page, sort: "completion_date_desc" });
+    if (!read.ok) return await finish(undefined, read.failure);
+    for (const slab of read.value) {
+      report.ordersRead += 1;
+      const paidAt = myslabsSoldDateMs(slab.soldDate);
+      // Newest first: a payment older than the cursor ends the read. A sale
+      // still awaiting payment carries no date and never ends it.
+      if (paidAt !== null && paidAt < input.cursorAt) {
+        reachedCursor = true;
+        break;
+      }
+      if (paidAt !== null) newest = Math.max(newest, paidAt);
+      seen.add(slab.id);
+      if ((await take(slab)) === "standDown") {
+        standDown();
+        return report;
+      }
+    }
+    if (read.value.length < MYSLABS_PAGE_COUNT) reachedCursor = true;
+  }
+
+  let refreshed = 0;
+  for (const s of input.stored) {
+    if (refreshed >= MAX_OPEN_ORDER_REFRESH) break;
+    if (isFinalOrderStatus(s.status, "myslabs") || seen.has(s.orderId)) continue;
+    refreshed += 1;
+    const read = await getSlab(ctx, session, s.orderId);
+    report.ordersRead += 1;
+    if (!read.ok) {
+      failed = read.failure;
+      if (MYSLABS_POLL_STOPPING.has(read.failure.kind)) break;
+      continue;
+    }
+    // MySlabs has no such slab any more: nothing to read, and nothing NB changes by itself.
+    if (read.value === null) continue;
+    if ((await take(read.value)) === "standDown") {
+      standDown();
+      return report;
+    }
+  }
+
+  return await finish(reachedCursor && failed === null ? newest : undefined, failed);
 }
 
 /** How long a poll may hold its owner's lease before another may replace it (a poll that died). */

@@ -1,0 +1,656 @@
+/**
+ * NEO-749 — MySlabs sales (`listingSales.ts`: `recordMyslabsSlab`,
+ * `applyMyslabsLine`, `pollMyslabsSteps`; `myslabsWebhook.checkSlab`): a slab
+ * sale lowers the ONE copy the slab stood for, exactly once, routed only by NB's
+ * own SKU and the link row's slab id; a sale awaiting payment lowers nothing; a
+ * non-payment puts the slab back; no buyer data is ever stored.
+ *
+ * `fetch` is a small fake MySlabs seller (its sold list, `GET /slabs/{id}`),
+ * with a buyer payment on every paid slab so a stored row that carried it
+ * would show. Tokens come from a stubbed credentials module. No test reaches
+ * a live server.
+ */
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import schema from "./schema";
+import { MAX_OPEN_ORDER_REFRESH, pollOwnerImpl, type PollCtx } from "./listingSales";
+import { cancelScheduled } from "../lib/testing/drain-scheduled";
+
+const modules = (import.meta as unknown as {
+  glob: (pattern: string) => Record<string, () => Promise<unknown>>;
+}).glob("./**/*.*s");
+
+vi.mock("./credentials", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./credentials")>();
+  const { internalAction } = await import("./_generated/server");
+  const { v } = await import("convex/values");
+  return {
+    ...actual,
+    getSiteTokenForUser: internalAction({
+      args: { site: v.string(), userId: v.string() },
+      returns: v.any(),
+      handler: async () => ({ token: "tok-1" }),
+    }),
+    refreshSiteTokenForUser: internalAction({
+      args: { site: v.string(), userId: v.string() },
+      returns: v.any(),
+      handler: async () => ({ refreshed: false }),
+    }),
+  };
+});
+await import("./credentials");
+
+vi.mock("./lib/convexIdCodec", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/convexIdCodec")>();
+  return { ...actual, tableNumberOf: (id: string) => (/^\d+[A-Za-z]+$/.test(id) ? 1 : null) };
+});
+
+const OWNER = "collector_myslabs_sales_001";
+const ME = { subject: OWNER };
+const NOW = 1_700_000_000_000;
+const BUYER_NAME = "Jane Q. Buyer";
+const BUYER_EMAIL = "jane.buyer@example.com";
+
+type T = ReturnType<typeof convexTest>;
+
+// ── A fake MySlabs seller ────────────────────────────────────────────────────
+
+interface FakeSlab {
+  id: number;
+  title: string;
+  externalId: string | null;
+  forSale: boolean;
+  sold: boolean;
+  soldDate: string | null;
+  price: number;
+}
+
+class FakeMyslabs {
+  slabs = new Map<number, FakeSlab>();
+  calls: string[] = [];
+  failList: number | null = null;
+
+  add(slab: Partial<FakeSlab> & { id: number }): FakeSlab {
+    const full: FakeSlab = {
+      title: "2021 Topps #1",
+      externalId: null,
+      forSale: true,
+      sold: false,
+      soldDate: null,
+      price: 25,
+      ...slab,
+    };
+    this.slabs.set(full.id, full);
+    return full;
+  }
+  pending(id: number): void {
+    Object.assign(this.slabs.get(id) as FakeSlab, { sold: true, forSale: false, soldDate: null });
+  }
+  paid(id: number, at: number): void {
+    Object.assign(this.slabs.get(id) as FakeSlab, { sold: true, forSale: false, soldDate: new Date(at).toISOString() });
+  }
+  nonPayment(id: number): void {
+    Object.assign(this.slabs.get(id) as FakeSlab, { sold: false, forSale: true, soldDate: null });
+  }
+  callsTo = (re: RegExp): string[] => this.calls.filter((c) => re.test(c));
+
+  private view(s: FakeSlab): Record<string, unknown> {
+    return {
+      id: s.id,
+      title: s.title,
+      external_id: s.externalId,
+      for_sale: s.forSale,
+      sold: s.sold,
+      sold_date: s.soldDate,
+      status: s.soldDate ? "Sold BIN" : s.sold ? "Payment Pending" : "Buy It Now",
+      price: s.price,
+      shipping_cost: 0,
+      allow_offer: true,
+      // What a real paid slab carries: it must never reach a stored row.
+      payment: s.soldDate ? { buyer: BUYER_NAME, buyer_email: BUYER_EMAIL, buyer_shipping_address: { line1: "1 Main St" } } : null,
+    };
+  }
+  private respond(status: number, body: unknown): Response {
+    return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  }
+  fetch = (async (url: string | URL | Request): Promise<Response> => {
+    const u = new URL(String(url));
+    const path = u.pathname.replace(/^\/api\/v2/, "");
+    this.calls.push(`GET ${path}${u.search}`);
+    if (path === "/my/slabs") {
+      if (this.failList !== null) return this.respond(this.failList, { detail: "no" });
+      const page = Number(u.searchParams.get("page") ?? "1");
+      const count = Number(u.searchParams.get("page_count") ?? "50");
+      // Newest payment first; a sale still awaiting payment has no date and sorts last.
+      const rows = [...this.slabs.values()]
+        .filter((s) => (u.searchParams.get("status") === "sold" ? s.sold : s.forSale && !s.sold))
+        .sort((a, b) => (b.soldDate ? Date.parse(b.soldDate) : 0) - (a.soldDate ? Date.parse(a.soldDate) : 0));
+      return this.respond(200, rows.slice((page - 1) * count, page * count).map((s) => this.view(s)));
+    }
+    const m = /^\/slabs\/(\d+)$/.exec(path);
+    if (m) {
+      const slab = this.slabs.get(Number(m[1]));
+      return slab ? this.respond(200, this.view(slab)) : this.respond(404, { detail: "Not found" });
+    }
+    return this.respond(404, { detail: "unknown" });
+  }) as typeof fetch;
+}
+
+let myslabs: FakeMyslabs;
+
+// ── Seeding ──────────────────────────────────────────────────────────────────
+
+async function setup(opts: { stateCreatedAtOffset?: number } = {}) {
+  const t = convexTest(schema, modules);
+  const me = t.withIdentity(ME);
+  await me.mutation(api.collectionContainers.ensureSystem, {});
+  const box = (await me.mutation(api.collectionContainers.create, { kind: "box", name: "Box A" })).containerId;
+  const inPerson = (await me.mutation(api.collectionContainers.create, { kind: "box", name: "In person" })).containerId;
+  await me.mutation(api.collectionContainers.setContainerListed, { containerId: inPerson, listed: false });
+  const seeded = await t.run(async (ctx) => {
+    const row = (level: string, value: string, parentId?: Id<"selectorOptions">) =>
+      ctx.db.insert("selectorOptions", {
+        level,
+        value,
+        platformData: {},
+        isCustom: false,
+        children: [],
+        ...(parentId ? { parentId } : {}),
+        lastUpdated: NOW,
+      } as never);
+    const sport = await row("sport", "Baseball");
+    const year = await row("year", "2021", sport);
+    const set = await row("setName", "Topps", year);
+    const variant = await row("variantType", "Base", set);
+    const card = (n: string) =>
+      ctx.db.insert("cardChecklist", {
+        selectorOptionId: variant,
+        cardNumber: n,
+        cardName: `Player ${n}`,
+        listingTitle: `2021 Topps #${n}`,
+        features: { season: "2021" },
+        sportId: sport,
+        platformData: {},
+        isCustom: false,
+        sortOrder: 0,
+        lastUpdated: NOW,
+      } as never);
+    await ctx.db.insert("userProfiles", {
+      userId: OWNER,
+      marketplaceAccountIds: { myslabsAccountKey: "b".repeat(64) },
+      siteCredentials: [{ site: "myslabs", hasCredentials: true }],
+    } as never);
+    await ctx.db.insert("marketplaceListingStates", {
+      ownerId: OWNER,
+      platform: "myslabs",
+      listingStartedAt: NOW,
+      lastUpdated: NOW,
+    });
+    return { cardId: await card("1"), otherCardId: await card("2"), variantId: variant };
+  });
+  void opts;
+  return { t, me, box, inPerson, ...seeded };
+}
+type S = Awaited<ReturnType<typeof setup>>;
+
+const add = (s: S, cardId: Id<"cardChecklist">, details: Record<string, unknown>) =>
+  s.me.mutation(api.collection.addLineItem, { cardId, details: { quantity: 1, ...details } as never });
+
+/** A raw copy (price and condition, so the listing gate passes). */
+const addRaw = (s: S, cardId: Id<"cardChecklist">, condition: string, homeId = s.box, quantity = 1) =>
+  add(s, cardId, { homeId, condition, minPriceCents: 2500, quantity });
+
+const addGraded = (s: S, cardId: Id<"cardChecklist">, grading: { grader: string; grade: string; cert?: string }) =>
+  add(s, cardId, { homeId: s.box, grading, minPriceCents: 9900 });
+
+const copies = (s: S, cardId: Id<"cardChecklist">) =>
+  s.t.run(async (ctx) =>
+    (await ctx.db.query("collectionCopies").collect())
+      .filter((r) => r.cardId === cardId)
+      .map((r) => ({ id: r._id, quantity: r.quantity, condition: r.condition, grading: r.grading, homeId: r.homeId })),
+  );
+const totalQty = async (s: S, cardId: Id<"cardChecklist">) => (await copies(s, cardId)).reduce((n, c) => n + c.quantity, 0);
+
+type LinkInit = {
+  cardId: Id<"cardChecklist">;
+  key: string;
+  target:
+    | { kind: "raw"; condition: "A" | "B" | "C" | "D" | "E" }
+    | { kind: "graded"; grader: "PSA" | "BGS" | "SGC" | "CGC" | "TAG"; grade: string; cert?: string };
+  slabId?: string;
+  status?: "posting" | "live" | "pending" | "ended" | "sold";
+  previousSlabIds?: string[];
+};
+
+const skuOf = (cardId: string, key: string) => `NB3-${cardId}-${key}`;
+
+async function link(s: S, init: LinkInit): Promise<string> {
+  const sku = skuOf(init.cardId, init.key);
+  await s.t.run(async (ctx) => {
+    await ctx.db.insert("myslabsListingLinks", {
+      ownerId: OWNER,
+      cardId: init.cardId,
+      listingKey: init.key,
+      target: init.target,
+      sku,
+      ...(init.slabId !== undefined ? { slabId: init.slabId } : {}),
+      ...(init.previousSlabIds ? { previousSlabIds: init.previousSlabIds } : {}),
+      status: init.status ?? "live",
+      lastUpdated: NOW,
+    });
+  });
+  return sku;
+}
+
+const linkRow = (s: S, cardId: Id<"cardChecklist">, key: string) =>
+  s.t.run(async (ctx) => (await ctx.db.query("myslabsListingLinks").collect()).find((l) => l.cardId === cardId && l.listingKey === key) ?? null);
+const sales = (s: S) => s.t.run(async (ctx) => await ctx.db.query("marketplaceSales").collect());
+const outbox = (s: S) => s.t.run(async (ctx) => await ctx.db.query("listingOutbox").collect());
+const clearOutbox = (s: S) =>
+  s.t.run(async (ctx) => {
+    for (const r of await ctx.db.query("listingOutbox").collect()) await ctx.db.delete(r._id);
+  });
+const stateRow = (s: S) =>
+  s.t.run(async (ctx) =>
+    ctx.db
+      .query("marketplaceListingStates")
+      .withIndex("by_owner_platform", (q) => q.eq("ownerId", OWNER).eq("platform", "myslabs"))
+      .unique(),
+  );
+
+/** One raw NB listing: a Near Mint copy, a live link at `slabId`, the slab on the fake. */
+async function liveRaw(s: S, opts: { slabId?: number; cardId?: Id<"cardChecklist">; condition?: string; code?: "A" | "B" | "C" | "D" | "E" } = {}) {
+  const cardId = opts.cardId ?? s.cardId;
+  const slabId = opts.slabId ?? 5001;
+  const code = opts.code ?? "A";
+  await addRaw(s, cardId, opts.condition ?? "Near Mint");
+  const sku = await link(s, { cardId, key: `R-${code}`, target: { kind: "raw", condition: code }, slabId: String(slabId) });
+  myslabs.add({ id: slabId, externalId: sku });
+  await clearOutbox(s);
+  return { cardId, slabId, sku, key: `R-${code}` };
+}
+
+function stubCtx(t: T): PollCtx {
+  return {
+    runQuery: ((ref: never, args: never) => (t.query as (r: unknown, a: unknown) => Promise<unknown>)(ref, args)) as PollCtx["runQuery"],
+    runMutation: ((ref: never, args: never) => (t.mutation as (r: unknown, a: unknown) => Promise<unknown>)(ref, args)) as PollCtx["runMutation"],
+    runAction: ((ref: never, args: never) => (t.action as (r: unknown, a: unknown) => Promise<unknown>)(ref, args)) as PollCtx["runAction"],
+  };
+}
+const poll = (s: S) => pollOwnerImpl(stubCtx(s.t), { ownerId: OWNER, platform: "myslabs" });
+const check = (s: S, slabId: number) => s.t.action(internal.myslabsWebhook.checkSlab, { ownerId: OWNER, slabId: String(slabId) });
+
+let cleanup: T | null = null;
+
+beforeEach(() => {
+  myslabs = new FakeMyslabs();
+  cleanup = null;
+  vi.stubEnv("MYSLABS_ENVIRONMENT", "production");
+  vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "");
+  vi.stubEnv("CONVEX_SITE_URL", "https://example.convex.site");
+  vi.stubGlobal("fetch", myslabs.fetch);
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+  // Scheduled work (a drain kicked by a sale, the debounced check) is held, never run.
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+});
+afterEach(async () => {
+  if (cleanup) await cancelScheduled(cleanup);
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+const own = (s: S): S => {
+  cleanup = s.t;
+  return s;
+};
+
+// ── Tests ───────────────────────────────────────────────────────────────────
+
+describe("MySlabs sale: awaiting payment", () => {
+  test("a pending sale is stored as PAYMENT_PENDING, lowers nothing, and puts the link on `pending`", async () => {
+    const s = own(await setup());
+    const { cardId, slabId, sku } = await liveRaw(s);
+    myslabs.pending(slabId);
+    await check(s, slabId);
+
+    const [sale] = await sales(s);
+    expect(sale).toMatchObject({ platform: "myslabs", orderId: String(slabId), orderNo: String(slabId), status: "PAYMENT_PENDING" });
+    expect(sale.items).toHaveLength(1);
+    expect(sale.items[0]).toMatchObject({ platformCardId: String(slabId), sellerSku: sku, quantity: 1, priceCents: 2500, applied: false });
+    expect(sale.items[0].from).toBeUndefined();
+    expect(await totalQty(s, cardId)).toBe(1);
+    expect(await linkRow(s, cardId, "R-A")).toMatchObject({ status: "pending", slabId: String(slabId) });
+    // Awaiting payment is not on the Pick List.
+    expect(sale.pullOpen).toBeUndefined();
+  });
+
+  test("NON_PAYMENT: the stored sale becomes NON_PAYMENT, nothing was lowered, the link is live again and its card queued", async () => {
+    const s = own(await setup());
+    const { cardId, slabId } = await liveRaw(s);
+    myslabs.pending(slabId);
+    await check(s, slabId);
+    expect(await linkRow(s, cardId, "R-A")).toMatchObject({ status: "pending" });
+
+    myslabs.nonPayment(slabId);
+    await check(s, slabId);
+    const [sale] = await sales(s);
+    expect(sale.status).toBe("NON_PAYMENT");
+    expect(sale.items[0].applied).toBe(false);
+    expect(await totalQty(s, cardId)).toBe(1);
+    expect(await linkRow(s, cardId, "R-A")).toMatchObject({ status: "live", slabId: String(slabId) });
+    expect((await outbox(s)).map((r) => r.cardId)).toEqual([cardId]);
+  });
+
+  test("a slab that is for sale and was never pending stores nothing", async () => {
+    const s = own(await setup());
+    const { slabId } = await liveRaw(s);
+    await check(s, slabId);
+    expect(await sales(s)).toEqual([]);
+  });
+
+  test("a pending sale stays pending on a re-check, and the drain-held link is untouched by a repeat", async () => {
+    const s = own(await setup());
+    const { cardId, slabId } = await liveRaw(s);
+    myslabs.pending(slabId);
+    await check(s, slabId);
+    await check(s, slabId);
+    expect(await sales(s)).toHaveLength(1);
+    expect(await linkRow(s, cardId, "R-A")).toMatchObject({ status: "pending" });
+  });
+});
+
+describe("MySlabs sale: paid", () => {
+  test("paid is applied once: the copy is lowered, the link is `sold` with the old slab id remembered, the card queued", async () => {
+    const s = own(await setup());
+    const { cardId, slabId } = await liveRaw(s);
+    await addRaw(s, cardId, "Near Mint"); // a second copy: a new slab can go up
+    await clearOutbox(s);
+    expect(await totalQty(s, cardId)).toBe(2);
+    myslabs.paid(slabId, Date.now() + 1000);
+
+    await check(s, slabId);
+    expect(await totalQty(s, cardId)).toBe(1);
+    const [sale] = await sales(s);
+    expect(sale.status).toBe("PAID");
+    expect(sale.items[0]).toMatchObject({ applied: true, cardId, condition: "Near Mint" });
+    expect(sale.items[0].from).toHaveLength(1);
+    expect(sale.pullOpen).toBe(true);
+    const row = await linkRow(s, cardId, "R-A");
+    expect(row).toMatchObject({ status: "sold", previousSlabIds: [String(slabId)] });
+    expect(row?.slabId).toBeUndefined();
+    expect((await outbox(s)).map((r) => r.cardId)).toEqual([cardId]);
+  });
+
+  test("twice delivered (the check twice, then the poll): the copy is lowered exactly once", async () => {
+    const s = own(await setup());
+    const { cardId, slabId } = await liveRaw(s);
+    await addRaw(s, cardId, "Near Mint");
+    myslabs.paid(slabId, Date.now() + 1000);
+
+    await Promise.all([check(s, slabId), check(s, slabId)]);
+    await check(s, slabId);
+    const report = await poll(s);
+    expect(report.error).toBeNull();
+    expect(await totalQty(s, cardId)).toBe(1);
+    expect(await sales(s)).toHaveLength(1);
+    expect((await sales(s))[0].items).toHaveLength(1);
+  });
+
+  test("pending, then paid: applied when it is paid, not before", async () => {
+    const s = own(await setup());
+    const { cardId, slabId } = await liveRaw(s);
+    myslabs.pending(slabId);
+    await check(s, slabId);
+    expect(await totalQty(s, cardId)).toBe(1);
+    myslabs.paid(slabId, Date.now() + 1000);
+    await check(s, slabId);
+    expect(await totalQty(s, cardId)).toBe(0);
+    const sold = await sales(s);
+    expect(sold).toHaveLength(1);
+    expect(sold[0]).toMatchObject({ status: "PAID" });
+    expect(sold[0].items).toHaveLength(1);
+    expect(await linkRow(s, cardId, "R-A")).toMatchObject({ status: "sold" });
+  });
+
+  test("a raw sale lowers a copy in the SKU's condition code, in a listed box only, oldest first", async () => {
+    const s = own(await setup());
+    const { cardId, slabId } = await liveRaw(s, { condition: "Mint" });
+    await addRaw(s, cardId, "Excellent"); // another code: untouched
+    await addRaw(s, cardId, "Near Mint", s.inPerson); // an in-person box: untouched
+    myslabs.paid(slabId, Date.now() + 1000);
+    await check(s, slabId);
+    const left = await copies(s, cardId);
+    expect(left.map((c) => c.condition).sort()).toEqual(["Excellent", "Near Mint"]);
+    // The stored line says what was lowered (code A holds Mint and Near Mint).
+    expect((await sales(s))[0].items[0].condition).toBe("Mint");
+  });
+
+  test("a graded sale lowers the copy with that grader, grade and cert; its line reads 'PSA 10' and carries grading", async () => {
+    const s = own(await setup());
+    await addGraded(s, s.cardId, { grader: "PSA", grade: "10", cert: "C1" });
+    await addGraded(s, s.cardId, { grader: "PSA", grade: "10", cert: "C2" });
+    await addGraded(s, s.cardId, { grader: "PSA", grade: "9" });
+    await addRaw(s, s.cardId, "Near Mint");
+    const sku = await link(s, {
+      cardId: s.cardId,
+      key: "G-PSA-10-C1",
+      target: { kind: "graded", grader: "PSA", grade: "10", cert: "C1" },
+      slabId: "7001",
+    });
+    myslabs.add({ id: 7001, externalId: sku, price: 150 });
+    myslabs.paid(7001, Date.now() + 1000);
+    await check(s, 7001);
+
+    const left = await copies(s, s.cardId);
+    expect(left.map((c) => c.grading?.cert ?? c.condition).sort()).toEqual(["C2", "Near Mint", undefined].sort());
+    expect(left).toHaveLength(3);
+    const [sale] = await sales(s);
+    expect(sale.items[0]).toMatchObject({ condition: "PSA 10", applied: true, priceCents: 15000 });
+    expect(sale.items[0].from?.[0]).toMatchObject({ grading: { grader: "PSA", grade: "10", cert: "C1" } });
+    expect(sale.items[0].from?.[0].condition).toBeUndefined();
+    expect(await linkRow(s, s.cardId, "G-PSA-10-C1")).toMatchObject({ status: "sold", previousSlabIds: ["7001"] });
+  });
+
+  test("a sale with no copy left to lower is applied as oversold, never lowering another copy", async () => {
+    const s = own(await setup());
+    const { cardId, slabId } = await liveRaw(s);
+    await s.t.run(async (ctx) => {
+      for (const c of await ctx.db.query("collectionCopies").collect()) await ctx.db.delete(c._id);
+    });
+    myslabs.paid(slabId, Date.now() + 1000);
+    await check(s, slabId);
+    const [sale] = await sales(s);
+    expect(sale.items[0]).toMatchObject({ applied: true, problem: "oversold", shortBy: 1 });
+    expect(await linkRow(s, cardId, "R-A")).toMatchObject({ status: "sold" });
+  });
+
+  test("a late sale on a slab the link replaced still routes (previousSlabIds), lowers once, and leaves the newer slab's link alone", async () => {
+    const s = own(await setup());
+    const { cardId } = await liveRaw(s, { slabId: 5002 });
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("myslabsListingLinks").collect())[0];
+      await ctx.db.patch(row._id, { previousSlabIds: ["5001"] });
+    });
+    myslabs.add({ id: 5001, externalId: skuOf(cardId, "R-A") });
+    myslabs.paid(5001, Date.now() + 1000);
+    await check(s, 5001);
+    // The link is not the slab's (requestCheck is not asked), but the poll reads the sold list by SKU.
+    await poll(s);
+    expect(await totalQty(s, cardId)).toBe(0);
+    expect(await linkRow(s, cardId, "R-A")).toMatchObject({ status: "live", slabId: "5002", previousSlabIds: ["5001"] });
+  });
+
+  test("no buyer data is stored anywhere: not in the sale, the link, or the log", async () => {
+    const s = own(await setup());
+    const { slabId } = await liveRaw(s);
+    myslabs.paid(slabId, Date.now() + 1000);
+    await check(s, slabId);
+    const dump = JSON.stringify({ sales: await sales(s), links: await s.t.run(async (ctx) => await ctx.db.query("myslabsListingLinks").collect()) });
+    for (const secret of [BUYER_NAME, BUYER_EMAIL, "1 Main St", "buyer"]) expect(dump).not.toContain(secret);
+    const logged = JSON.stringify(vi.mocked(console.log).mock.calls);
+    for (const secret of [BUYER_NAME, BUYER_EMAIL, "1 Main St"]) expect(logged).not.toContain(secret);
+  });
+});
+
+describe("MySlabs sale: the guards", () => {
+  test("a slab with no NB SKU is never matched by name or title: stored as unmatched when paid after the row began, lowers nothing", async () => {
+    const s = own(await setup());
+    await addRaw(s, s.cardId, "Near Mint");
+    myslabs.add({ id: 9001, externalId: "my-own-sku", title: "2021 Topps #1" });
+    myslabs.paid(9001, Date.now() + 1000);
+    await check(s, 9001);
+    const [sale] = await sales(s);
+    expect(sale.items[0]).toMatchObject({ problem: "unmatched", applied: false, condition: "", listed: { title: "2021 Topps #1" } });
+    expect(sale.items[0].sellerSku).toBeUndefined();
+    expect(await totalQty(s, s.cardId)).toBe(1);
+  });
+
+  test("a slab nobody at NB listed that was paid before the state row began is not stored (the seller's older history is not imported)", async () => {
+    const s = own(await setup());
+    myslabs.add({ id: 9002, externalId: null });
+    myslabs.paid(9002, Date.now() - 24 * 60 * 60 * 1000);
+    await check(s, 9002);
+    expect(await sales(s)).toEqual([]);
+  });
+
+  test("NB's SKU on a slab whose id is not the link's: refused linkMismatch, nothing lowered", async () => {
+    const s = own(await setup());
+    const { cardId } = await liveRaw(s, { slabId: 5001 });
+    const sku = skuOf(cardId, "R-A");
+    myslabs.add({ id: 5999, externalId: sku });
+    myslabs.paid(5999, Date.now() + 1000);
+    await check(s, 5999);
+    const [sale] = await sales(s);
+    expect(sale.items[0]).toMatchObject({ problem: "linkMismatch", applied: false });
+    expect(await totalQty(s, cardId)).toBe(1);
+    expect(await linkRow(s, cardId, "R-A")).toMatchObject({ status: "live", slabId: "5001" });
+  });
+
+  test("an NB-shaped SKU with no link row at all: refused linkMismatch (the card exists, the listing is not NB's record)", async () => {
+    const s = own(await setup());
+    await addRaw(s, s.cardId, "Near Mint");
+    myslabs.add({ id: 5003, externalId: skuOf(s.cardId, "R-A") });
+    myslabs.paid(5003, Date.now() + 1000);
+    await check(s, 5003);
+    expect((await sales(s))[0].items[0]).toMatchObject({ problem: "linkMismatch", applied: false });
+    expect(await totalQty(s, s.cardId)).toBe(1);
+  });
+
+  test("two link rows for one SKU refuse the line instead of picking one", async () => {
+    const s = own(await setup());
+    const { cardId, slabId } = await liveRaw(s);
+    await link(s, { cardId, key: "R-A", target: { kind: "raw", condition: "A" }, slabId: String(slabId) });
+    myslabs.paid(slabId, Date.now() + 1000);
+    await check(s, slabId);
+    expect((await sales(s))[0].items[0]).toMatchObject({ problem: "linkMismatch", applied: false });
+    expect(await totalQty(s, cardId)).toBe(1);
+  });
+
+  test("another owner's link for the same SKU shape is never read", async () => {
+    const s = own(await setup());
+    const { cardId } = await liveRaw(s, { slabId: 5001 });
+    await s.t.run(async (ctx) => {
+      const mine = (await ctx.db.query("myslabsListingLinks").collect())[0];
+      await ctx.db.patch(mine._id, { ownerId: "someone_else" });
+    });
+    myslabs.paid(5001, Date.now() + 1000);
+    await check(s, 5001);
+    expect((await sales(s))[0].items[0]).toMatchObject({ problem: "linkMismatch", applied: false });
+    expect(await totalQty(s, cardId)).toBe(1);
+  });
+
+  test("an owner who stopped listing stands down: nothing is stored or lowered", async () => {
+    const s = own(await setup());
+    const { cardId, slabId } = await liveRaw(s);
+    await s.t.run(async (ctx) => {
+      const st = (await ctx.db.query("marketplaceListingStates").collect())[0];
+      await ctx.db.patch(st._id, { listingStartedAt: undefined, dormant: "noCredentials" });
+    });
+    myslabs.paid(slabId, Date.now() + 1000);
+    await check(s, slabId);
+    expect(await sales(s)).toEqual([]);
+    expect(await totalQty(s, cardId)).toBe(1);
+  });
+});
+
+describe("MySlabs sale: the poll backstop", () => {
+  test("reads the sold list newest payment first, applies a sale the webhook never delivered, and moves the cursor to its date", async () => {
+    const s = own(await setup());
+    const { cardId, slabId } = await liveRaw(s);
+    const paidAt = Date.now() + 5000;
+    myslabs.paid(slabId, paidAt);
+    const report = await poll(s);
+    expect(report).toMatchObject({ error: null, ordersStored: 1, linesApplied: 1 });
+    expect(await totalQty(s, cardId)).toBe(0);
+    expect(myslabs.callsTo(/my\/slabs/)[0]).toContain("status=sold");
+    expect(myslabs.callsTo(/my\/slabs/)[0]).toContain("sort=completion_date_desc");
+    expect((await stateRow(s))?.orderCursorAt).toBe(paidAt);
+  });
+
+  test("stops at the first payment older than the cursor (a settled sale is not read again)", async () => {
+    const s = own(await setup());
+    const { slabId } = await liveRaw(s);
+    const state = await stateRow(s);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch((state as NonNullable<typeof state>)._id, { orderCursorAt: Date.now() + 10_000 });
+    });
+    myslabs.paid(slabId, Date.now() + 1000); // older than the cursor
+    const report = await poll(s);
+    expect(report.ordersStored).toBe(0);
+    expect(await sales(s)).toEqual([]);
+  });
+
+  test("re-checks a stored pending sale (up to MAX_OPEN_ORDER_REFRESH) that the sold list did not show", async () => {
+    const s = own(await setup());
+    const { cardId, slabId } = await liveRaw(s);
+    myslabs.pending(slabId);
+    await check(s, slabId);
+    // The seller's list stops showing it (a non-payment), and the poll finds out by reading the slab.
+    myslabs.nonPayment(slabId);
+    const report = await poll(s);
+    expect(report.error).toBeNull();
+    expect(myslabs.callsTo(new RegExp(`/slabs/${slabId}$`)).length).toBeGreaterThan(0);
+    expect((await sales(s))[0].status).toBe("NON_PAYMENT");
+    expect(await linkRow(s, cardId, "R-A")).toMatchObject({ status: "live" });
+    expect(MAX_OPEN_ORDER_REFRESH).toBeGreaterThan(0);
+  });
+
+  test("a failed sold-list read keeps the cursor where it was and says so", async () => {
+    const s = own(await setup());
+    await liveRaw(s);
+    myslabs.failList = 500;
+    const report = await poll(s);
+    expect(report.error).toBeTruthy();
+    expect((await stateRow(s))?.orderCursorAt).toBeUndefined();
+  });
+
+  test("a throttled owner is refused: no call to MySlabs, and the tick skips them", async () => {
+    const s = own(await setup());
+    const { slabId } = await liveRaw(s);
+    myslabs.paid(slabId, Date.now() + 1000);
+    const st = await stateRow(s);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch((st as NonNullable<typeof st>)._id, { throttledUntil: Date.now() + 10 * 60 * 1000 });
+    });
+    const report = await poll(s);
+    expect(report).toMatchObject({ ordersRead: 0, error: null });
+    expect(myslabs.calls).toEqual([]);
+
+    expect(await s.t.mutation(internal.listingSales.pollAll, {})).toEqual({ scheduled: 0, skipped: 1 });
+    const scheduled = await s.t.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    expect(scheduled.filter((f) => f.name.includes("pollOwner"))).toEqual([]);
+
+    // Control: once the wait is over the same owner is polled.
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch((st as NonNullable<typeof st>)._id, { throttledUntil: Date.now() - 1000 });
+    });
+    expect(await s.t.mutation(internal.listingSales.pollAll, {})).toEqual({ scheduled: 1, skipped: 0 });
+    const after = await s.t.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    expect(after.filter((f) => f.name.includes("pollOwner"))).toHaveLength(1);
+    const report2 = await poll(s);
+    expect(report2.ordersRead).toBeGreaterThan(0);
+  });
+});

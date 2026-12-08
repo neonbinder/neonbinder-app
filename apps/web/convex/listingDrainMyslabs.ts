@@ -994,11 +994,34 @@ async function syncMyslabsVariant(
         keepQueued.add(plan.target.cardId);
         return await fail(found.failure);
       }
+      /** A slab found sold: linked `pending` (this drain never touches it) and the sale path asked to read it now. */
+      const handToSalePath = async (slabId: string): Promise<void> => {
+        await write([{ ...base, status: "pending", slabId }]);
+        await ctx.runMutation(internal.myslabsWebhook.requestCheck, { ownerId, slabId });
+      };
+      if (found.value === null) {
+        // A slab that sold in the crash window is no longer on the for-sale
+        // list: look at the sold list too, or the POST below would make a
+        // second slab for a card whose first one is already bought.
+        const soldFound = await findSlabByExternalId(ctx, session, plan.target.sku, "sold");
+        if (!soldFound.ok) {
+          if (STOPPING.has(soldFound.failure.kind)) return await fail(soldFound.failure);
+          keepQueued.add(plan.target.cardId);
+          return await fail(soldFound.failure);
+        }
+        if (soldFound.value !== null) {
+          // Paid or awaiting payment alike stays `pending` until the sale path
+          // has lowered the copy (`sold` would let the next run post a new slab
+          // for a copy that is not lowered yet).
+          await handToSalePath(soldFound.value.id);
+          continue;
+        }
+      }
       if (found.value !== null) {
         const slab = found.value;
         if (slab.sold && !slab.forSale) {
           // Sold already: the sale path owns it. Linked, left alone.
-          await write([{ ...base, status: "pending", slabId: slab.id }]);
+          await handToSalePath(slab.id);
           continue;
         }
         // Made before the crash: adopt it, and bring it to NB's values.

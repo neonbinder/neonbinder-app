@@ -21,6 +21,7 @@
 import type { Doc } from "../_generated/dataModel";
 import { bscOrderDisposition } from "./bscOrders";
 import { ebayStatusDisposition } from "./ebayListing";
+import { myslabsStatusDisposition } from "./myslabsSales";
 
 type Sale = Doc<"marketplaceSales">;
 type SaleItem = Sale["items"][number];
@@ -113,8 +114,7 @@ function dispositionOf(platform: Sale["platform"], status: string): "sale" | "ca
     case "ebay":
       return ebayStatusDisposition(status);
     case "myslabs":
-      // NEO-749: MySlabs' sale words are not read yet; an unknown word is no sale.
-      return "unknown";
+      return myslabsStatusDisposition(status);
   }
 }
 

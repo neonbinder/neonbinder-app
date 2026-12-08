@@ -190,7 +190,15 @@ describe("requests", () => {
     const r = await listMySlabsPage(noCredentialCalls, session(), { status: "sold", page: 2, pageCount: 25 });
     expect(r).toMatchObject({ ok: true, value: [{ id: "578" }, { id: "579" }] });
     expect(seen[0].url.pathname).toBe("/api/v2/my/slabs");
-    expect(Object.fromEntries(seen[0].url.searchParams)).toEqual({ status: "sold", sort: "created_date_asc", page: "2", page_count: "25" });
+    expect(Object.fromEntries(seen[0].url.searchParams)).toEqual({ status: "sold", sort: "completion_date_asc", page: "2", page_count: "25" });
+  });
+
+  test("the sold list takes the sort a caller names (newest payment first for the sales poll); the for-sale list defaults to oldest created", async () => {
+    answers.push(json([SLAB]), json([SLAB]));
+    await listMySlabsPage(noCredentialCalls, session(), { status: "sold", page: 1, sort: "completion_date_desc" });
+    await listMySlabsPage(noCredentialCalls, session(), { status: "for-sale", page: 1 });
+    expect(seen[0].url.searchParams.get("sort")).toBe("completion_date_desc");
+    expect(seen[1].url.searchParams.get("sort")).toBe("created_date_asc");
   });
 
   test("a list that is not a bare array is bad_response; a page past the end (404) is an empty page, page 1 is not", async () => {
@@ -327,6 +335,7 @@ describe("narrowing", () => {
     ).toEqual({
       id: "578",
       externalId: "NB3-abc-R-A",
+      title: "2021 Topps #1",
       forSale: true,
       sold: false,
       status: "Buy It Now",

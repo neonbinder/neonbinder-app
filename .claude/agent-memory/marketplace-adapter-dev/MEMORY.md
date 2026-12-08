@@ -123,3 +123,4 @@
 - [Adding a listing platform: the sweep](reference_adding_a_listing_platform_sweep.md) — binary ternaries compile silently; tsc -p . non-test errors find client mirrors; pin seed loops
 - [Posting intent, then SKU scan](reference_posting_intent_then_sku_scan_drain.md) — no idempotency key: write `posting` first, scan the list before any re-POST; 429 = lease-checked throttle + schedule
 - [Drain test seed traps](reference_drain_test_seed_traps.md) — season is card.features.season; ok status is "idle", error is lastError; hasPhotos true/absent only
+- [Sale line key includes condition](reference_sale_line_key_includes_condition.md) — rewriting a stored condition at apply needs the re-record to reuse it, or a duplicate unapplied line appears; fake sold list sorts

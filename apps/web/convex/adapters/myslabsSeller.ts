@@ -376,6 +376,8 @@ export interface MyslabsSlab {
   /** Decimal text. */
   id: string;
   externalId: string | null;
+  /** The slab's own title (a label for a sale NB did not list; never decides NB behaviour). */
+  title: string | null;
   forSale: boolean;
   sold: boolean;
   /** The human label ("Buy It Now", "Payment Pending", "Sold BIN"…). Never decides NB behaviour. */
@@ -401,6 +403,7 @@ export function readMyslabsSlab(raw: unknown): MyslabsSlab | null {
   return {
     id,
     externalId: typeof raw.external_id === "string" && raw.external_id.length > 0 ? raw.external_id.slice(0, 255) : null,
+    title: typeof raw.title === "string" && raw.title.trim().length > 0 ? raw.title.slice(0, 200) : null,
     forSale: raw.for_sale === true,
     sold: raw.sold === true,
     status: typeof raw.status === "string" ? raw.status.slice(0, 64) : null,
@@ -522,6 +525,8 @@ export interface MyslabsListQuery {
   page: number;
   pageCount?: number;
   query?: string;
+  /** One of the API's sort words; the for-sale list defaults to oldest first, and the sold list takes `completion_date_*` (or price). */
+  sort?: "created_date_asc" | "completion_date_asc" | "completion_date_desc";
 }
 
 /** `GET /my/slabs` one page (a bare array), oldest first so paging stays stable while slabs are added. */
@@ -537,7 +542,7 @@ export async function listMySlabsPage(
       path: "/my/slabs",
       query: {
         status: q.status,
-        sort: "created_date_asc",
+        sort: q.sort ?? (q.status === "sold" ? "completion_date_asc" : "created_date_asc"),
         page: String(q.page),
         page_count: String(q.pageCount ?? MYSLABS_PAGE_COUNT),
         ...(q.query !== undefined ? { query: q.query } : {}),
@@ -556,8 +561,10 @@ export async function listMySlabsPage(
 }
 
 /**
- * The crash-safe look before a re-POST: the owner's for-sale slab whose
- * `external_id` is `sku`, or null when the whole list was read and none has it.
+ * The crash-safe look before a re-POST: the owner's slab whose `external_id`
+ * is `sku` on one list (`for-sale`, or NEO-749 B3 `sold`: a slab that sold in
+ * the crash window is no longer on the for-sale list), or null when the whole
+ * list was read and none has it.
  * Asks MySlabs' own search for the SKU first (whether it searches
  * `external_id` is unconfirmed, so a miss proves nothing), then reads the list
  * page by page. A scan that cannot finish (a failure, or more than
@@ -567,13 +574,14 @@ export async function findSlabByExternalId(
   ctx: SessionCtx,
   session: MyslabsSellerSession,
   sku: string,
+  status: "for-sale" | "sold" = "for-sale",
 ): Promise<MyslabsResult<MyslabsSlab | null>> {
-  const hinted = await listMySlabsPage(ctx, session, { status: "for-sale", page: 1, query: sku });
+  const hinted = await listMySlabsPage(ctx, session, { status, page: 1, query: sku });
   if (!hinted.ok) return hinted;
   const hit = hinted.value.find((s) => s.externalId === sku);
   if (hit) return { ok: true, value: hit };
   for (let page = 1; page <= MYSLABS_MAX_SCAN_PAGES; page += 1) {
-    const r = await listMySlabsPage(ctx, session, { status: "for-sale", page });
+    const r = await listMySlabsPage(ctx, session, { status, page });
     if (!r.ok) return r;
     const found = r.value.find((s) => s.externalId === sku);
     if (found) return { ok: true, value: found };

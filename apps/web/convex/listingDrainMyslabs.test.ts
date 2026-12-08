@@ -14,6 +14,7 @@ import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { drainOwnerImpl, type DrainCtx, type DrainReport } from "./listingDrain";
 import { MYSLABS_CARD_REJECTED, MYSLABS_STEP_SAYS } from "./listingDrainMyslabs";
+import { cancelScheduled } from "../lib/testing/drain-scheduled";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -736,6 +737,67 @@ describe("MySlabs drain: a crash between create and record", () => {
     expect(myslabs.slabs.size).toBe(1);
     expect(myslabs.callsTo("POST")).toHaveLength(2);
     expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
+  });
+
+  test("a slab that sold in the crash window is on the SOLD list, not the for-sale one: linked pending, a re-read asked, never a second POST", async () => {
+    const s = await setup();
+    const { card } = await oneCard(s);
+    myslabs.loseNextCreateAnswer();
+    await drain(s);
+    const sku = skuOf(card, "R-A");
+    const slab = myslabs.bySku(sku) as FakeSlab;
+    // The collector's buyer committed before NB heard the POST's answer.
+    slab.sold = true;
+    slab.forSale = false;
+    myslabs.calls = [];
+    // The asked-for re-read is held (scheduled, never run).
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const report = await drain(s);
+      expect(report.variants[0].result).toBe("ok");
+      expect(myslabs.callsTo("POST")).toEqual([]);
+      expect(myslabs.slabs.size).toBe(1);
+      expect(myslabs.calls.some((c) => c.path === "/my/slabs" && c.query.get("status") === "sold")).toBe(true);
+      const link = await linkFor(s, card, "R-A");
+      expect(link).toMatchObject({ status: "pending", slabId: String(slab.id) });
+      expect(link?.checkRequestedAt).toBeTypeOf("number");
+      const scheduled = (await s.t.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect())).filter((f) =>
+        f.name.includes("checkSlab"),
+      );
+      expect(scheduled.map((f) => f.args[0])).toEqual([{ ownerId: OWNER, slabId: String(slab.id) }]);
+      expect(await outbox(s)).toEqual([]);
+      // A later run leaves the pending slab alone (no PUT, no DELETE, no POST).
+      myslabs.calls = [];
+      await queue(s, [{ cardId: card, variantId: (await s.t.run(async (ctx) => (await ctx.db.get(card))?.selectorOptionId)) as Id<"selectorOptions"> }]);
+      await drain(s);
+      expect(myslabs.callsTo("POST")).toEqual([]);
+      expect(myslabs.callsTo("PUT")).toEqual([]);
+      expect(myslabs.callsTo("DELETE")).toEqual([]);
+      expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "pending" });
+    } finally {
+      await cancelScheduled(s.t);
+      vi.useRealTimers();
+    }
+  });
+
+  test("the sold-list look failing leaves the card queued and posts nothing", async () => {
+    const s = await setup();
+    const { card } = await oneCard(s);
+    myslabs.loseNextCreateAnswer();
+    await drain(s);
+    // The slab is on neither list now: the for-sale look answers (nothing); the sold list is what fails.
+    myslabs.slabs.clear();
+    myslabs.calls = [];
+    const original = myslabs.fetch;
+    vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(url)).searchParams.get("status") === "sold") return new Response("{}", { status: 500 });
+      return original(url, init);
+    }) as typeof fetch);
+    const report = await drain(s);
+    expect(report.variants[0].result).toBe("error");
+    expect(myslabs.callsTo("POST")).toEqual([]);
+    expect(await outbox(s)).toHaveLength(1);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
   });
 
   test("a scan that cannot finish never posts: the SKU look failing leaves the card queued", async () => {

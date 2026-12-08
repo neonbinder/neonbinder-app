@@ -330,15 +330,20 @@ describe("the MySlabs drain entry", () => {
   });
 });
 
-describe("MySlabs sales words (nothing is read or stored yet)", () => {
-  test("a MySlabs order is never a sale, never final, never shipped, never on the pick list", () => {
-    for (const status of ["SHIPPED", "READY_TO_SHIP", "PAID", "FULFILLED", "SOLD", ""]) {
+describe("MySlabs sales words", () => {
+  test("only a PAID MySlabs order is a sale (NEO-749 B3); a payment pending, a non-payment and any other word lower nothing; none is ever shipped", () => {
+    expect(saleDisposition("myslabs", "PAID")).toBe("sale");
+    expect(saleDisposition("myslabs", "NON_PAYMENT")).toBe("cancelled");
+    for (const status of ["PAYMENT_PENDING", "SHIPPED", "READY_TO_SHIP", "FULFILLED", "SOLD", ""]) {
       expect(saleDisposition("myslabs", status)).toBe("unknown");
-      expect(isFinalOrderStatus(status, "myslabs")).toBe(false);
       expect(awaitingShipment("myslabs", status)).toBe(false);
-      expect(orderShipped("myslabs", status)).toBe(false);
       expect(orderOnPickList({ platform: "myslabs", status })).toBe(false);
     }
+    for (const status of ["PAID", "NON_PAYMENT", "PAYMENT_PENDING", ""]) expect(orderShipped("myslabs", status)).toBe(false);
+    expect(isFinalOrderStatus("PAID", "myslabs")).toBe(true);
+    expect(isFinalOrderStatus("PAYMENT_PENDING", "myslabs")).toBe(false);
+    expect(awaitingShipment("myslabs", "PAID")).toBe(true);
+    expect(orderOnPickList({ platform: "myslabs", status: "PAID" })).toBe(true);
   });
 
   test("BSC and eBay keep their own words", () => {
@@ -349,25 +354,29 @@ describe("MySlabs sales words (nothing is read or stored yet)", () => {
     expect(orderShipped("bsc", "FULFILLED")).toBe(false);
   });
 
-  test("its order read is version 1 with no floor", () => {
+  test("its order read is version 1", () => {
     expect(ORDER_READ_VERSION.myslabs).toBe(1);
   });
 
-  test("the poll for a MySlabs owner is a clean empty one: stamped, nothing read, no BSC session", async () => {
+  test("the poll for a MySlabs owner with no usable key ends with MySlabs' own sentence: stamped, nothing stored, no BSC session", async () => {
     const s = await setup();
     await startMyslabs(s);
-    const calls: string[] = [];
     const ctx: PollCtx = {
       runQuery: ((ref: never, args: never) => (s.t.query as (r: unknown, a: unknown) => Promise<unknown>)(ref, args)) as PollCtx["runQuery"],
       runMutation: ((ref: never, args: never) => (s.t.mutation as (r: unknown, a: unknown) => Promise<unknown>)(ref, args)) as PollCtx["runMutation"],
+      // Only the MySlabs token read is an action here; it fails, so the poll ends there.
       runAction: ((_ref: never) => {
-        calls.push("action");
-        throw new Error("a MySlabs poll must not call out");
+        throw new Error("no token");
       }) as PollCtx["runAction"],
     };
     const report = await pollOwnerImpl(ctx, { ownerId: ME.subject, platform: "myslabs" });
-    expect(report).toEqual({ ordersRead: 0, ordersStored: 0, linesApplied: 0, cursorAt: null, error: null });
-    expect(calls).toEqual([]);
+    expect(report).toEqual({
+      ordersRead: 0,
+      ordersStored: 0,
+      linesApplied: 0,
+      cursorAt: null,
+      error: "NeonBinder couldn't reach your MySlabs account. Add your MySlabs key again in Profile → Credentials → MySlabs.",
+    });
     expect((await stateOf(s))?.lastPolledAt).toBeGreaterThan(0);
     expect(await s.t.run(async (c) => await c.db.query("marketplaceSales").collect())).toEqual([]);
   });
