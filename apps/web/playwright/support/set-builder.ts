@@ -355,6 +355,53 @@ export function syncChecklistButton(page: Page): Locator {
 }
 
 /**
+ * NEO-722 / NEO-577 (Jason, 2026-12-08): follow a parallel build ONE PARALLEL AT A TIME.
+ * The run's panel heading (ParallelBuildPanel `panelHeading`) reads
+ * "Building parallels of <source> — k of N" while parallel k is built and
+ * "<source> parallels — …" ("3 built", "stopped after 1 of 5", …) once the run ends. The
+ * panel moves to the next index only after the previous parallel's server build returned,
+ * so each tick is a change the operator sees and gets its own budget: 7 s of our own time
+ * plus the seconds BuySportsCards is visibly held (`expectAfterMarketplace`, GUIDE R5's BSC
+ * rule 1), never one wait across the whole run.
+ *
+ * Contract: ENTRY the run has started (or ended). Waits 7 s for the first tick or the end
+ * heading, then for each tick waits for a later tick ("(k+1..N) of N") or the end, labelled
+ * `${what}: parallel k of N`. Fails when a tick does not advance. EXIT the end heading is on
+ * screen; returns its text, e.g. "Base parallels — stopped after 1 of 41".
+ */
+export async function followParallelBuild(page: Page, source: string, { what }: { what: string }): Promise<string> {
+  const src = escapeRe(source);
+  const tickRe = new RegExp(`^Building parallels of ${src} — ([0-9]+) of ([0-9]+)$`);
+  const endRe = new RegExp(`^${src} parallels — `);
+  const end = page.getByRole("heading", { name: endRe });
+  const either = page.getByRole("heading", { name: tickRe }).or(end);
+  await expect(either, `${what}: the run's heading`).toBeVisible();
+  const read = async (): Promise<string> => ((await either.textContent()) ?? "").trim();
+  let text = await read();
+  let previous = 0;
+  // Each pass moves k forward by at least one, so N passes reach the end.
+  for (let pass = 0; ; pass++) {
+    if (endRe.test(text)) return text;
+    const tick = tickRe.exec(text);
+    if (!tick) throw new Error(`${what}: the build's heading read "${text}", neither a tick nor its end`);
+    const k = Number(tick[1]);
+    const total = Number(tick[2]);
+    if (k <= previous) throw new Error(`${what}: the build did not advance past parallel ${previous} of ${total}`);
+    if (pass >= total) throw new Error(`${what}: still building after ${total} parallels ("${text}")`);
+    previous = k;
+    const later = Array.from({ length: total - k }, (_, i) => String(k + 1 + i)).join("|");
+    const next = page.getByRole("heading", {
+      name: new RegExp(`^Building parallels of ${src} — (${later || "(?!)"}) of ${total}$`),
+    });
+    await expectAfterMarketplace(page, next.or(end), {
+      platform: "BuySportsCards",
+      what: `${what}: parallel ${k} of ${total}`,
+    });
+    text = await read();
+  }
+}
+
+/**
  * util-drill-to-base-variant.yaml: drillToSet, open Base, and make sure the
  * base set is mapped (confirming the picker's first candidates when it is
  * not). Leaves the card checklist on screen.

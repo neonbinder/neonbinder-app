@@ -85,6 +85,7 @@ import {
   drillToSet,
   escapeRe,
   expectAfterBscSync,
+  followParallelBuild,
   openAttributesPanel,
   setBuilderReady,
   syncChecklistButton,
@@ -383,15 +384,14 @@ test(
     await expect(
       page.getByText(/Building parallels of Anime — [0-9]+ of [0-9]+|Anime parallels — [^.]+/).first(),
     ).toBeVisible();
+    // NEO-722 (Jason, 2026-12-08): the build reads BSC per parallel, so it is followed one
+    // parallel at a time, each "— k of N" tick its own 7 s plus BSC's seconds (GUIDE R5).
+    await followParallelBuild(page, "Anime", { what: "the Anime parallels build" });
     // The build holds Anime, so the drawer is closed while it runs (NEO-312) and comes back when it
-    // ends, still on the card, read from the stored card: No Team stuck. The build reads BSC per
-    // parallel, so this waits by the marketplace rule (GUIDE R5; measured on the fake: 3.9 s desktop,
-    // 4.1 s mobile, none of it BSC's).
+    // ends, still on the card, read from the stored card: No Team stuck. The run has ended, so the
+    // drawer's return is our own step: 7 s (R5).
     const drawer = page.getByRole("dialog", { name: `Card #${LOOKUP_CARD}`, exact: true });
-    await expectAfterMarketplace(page, drawer.getByRole("button", { name: "No Team for this card", pressed: true }), {
-      platform: "BuySportsCards",
-      what: `card #${LOOKUP_CARD}'s drawer, back after the Anime parallels build`,
-    });
+    await expect(drawer.getByRole("button", { name: "No Team for this card", pressed: true })).toBeVisible();
     await page.getByRole("button", { name: "Done editing card" }).click();
     await expect(drawerCardName).toBeHidden();
     await searchCards.clear();
