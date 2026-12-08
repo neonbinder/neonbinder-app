@@ -15,6 +15,8 @@ import { log } from "../log";
 import { mountEbayControls } from "../ebay/control";
 import { compareEbayDrift } from "../ebay/drift";
 import type { EbayTokens } from "../ebay/tokens";
+import { mountMyslabsControls } from "../myslabs/control";
+import type { MyslabsTokens } from "../myslabs/tokens";
 
 export interface ControlDeps {
   catalogue: Catalogue;
@@ -32,6 +34,8 @@ export interface ControlDeps {
   resetIdentity?: (sel: NamespaceSelector) => void;
   /** The fake eBay's tokens: its consent mints codes, `/__fake/reset-all` revokes them. Absent: no eBay controls. */
   ebayTokens?: EbayTokens;
+  /** The fake MySlabs' tokens: `/__fake/reset-all` revokes them. The MySlabs controls are always mounted. */
+  myslabsTokens?: MyslabsTokens;
 }
 
 export const MAX_RECORDINGS_PER_UPLOAD = 50;
@@ -115,6 +119,8 @@ export function controlRouter(deps: ControlDeps): Router {
 
   // The fake eBay's consent, seller seeding and orders (CONTRACT.md, "Fake eBay").
   if (deps.ebayTokens) mountEbayControls(router, { state, tokens: deps.ebayTokens, now, json: small });
+  // The fake MySlabs' client pair, sales and slab list (CONTRACT.md, "Fake MySlabs").
+  mountMyslabsControls(router, { state, now, json: small });
 
   // `?all=1` lists every owner's misses and is admin-only (CONTRACT.md,
   // "Durable misses"); `?ns=` / `?prefix=` need only caller auth.
@@ -170,6 +176,7 @@ export function controlRouter(deps: ControlDeps): Router {
     const cleared = state.resetAll();
     deps.resetIdentity?.({});
     deps.ebayTokens?.revokeAll();
+    deps.myslabsTokens?.revokeAll();
     // The kept misses go too; `missesRemoved: false` means some deletes were still running.
     const missesRemoved = await state.flushMisses(MISS_RESET_ALL_BUDGET_MS);
     res.json({ ok: true, cleared, missesRemoved });

@@ -5,6 +5,10 @@
  *   bw get item <id> | node dist/recorder/cli.js record --fake <url> (--prefix <p> | --all) [--watch] [--max N] [--include-anon] [--yes]
  *   bw get item <id> | node dist/recorder/cli.js capture-write --fake <url> --request put.json [--file img.jpg] --yes
  *   bw get item <id> | node dist/recorder/cli.js undo-write --request put.json --yes
+ *   MYSLABS_CLIENT_ID="$(bw get username <item>)" MYSLABS_CLIENT_SECRET="$(bw get password <item>)" node dist/recorder/cli.js myslabs-capture --image-url <https url> (--fake <url> | --out <dir>) [--yes]
+ *   MYSLABS_CLIENT_ID="$(bw get username <item>)" MYSLABS_CLIENT_SECRET="$(bw get password <item>)" node dist/recorder/cli.js myslabs-undo [--slab-id <n,n>] [--yes]
+ *   (never type the secret on the command line: it lands in shell history; the process's initial
+ *   environment is visible to the same OS user via ps eww while it runs, fine for a one-shot local run)
  *
  * BSC credentials come from stdin or a prompt only. The fake's caller and
  * admin keys come from FAKE_BSC_CALLER_KEY / FAKE_BSC_ADMIN_KEY in this
@@ -37,7 +41,22 @@ import {
   type Picture,
 } from "./ebay-capture";
 import { imageMetadataProblem } from "./capture-write";
-import { readFile, stat } from "node:fs/promises";
+import { MyslabsApi, MyslabsStop } from "./myslabs-api";
+import {
+  captureExternalId,
+  capturePlanLines,
+  checkImageUrl,
+  failureLines as myslabsFailureLines,
+  findingsLines,
+  runMyslabsCapture,
+  runMyslabsUndo,
+  undoPlanLines,
+  type CaptureOutcome,
+  type CaptureSink as MyslabsSink,
+} from "./myslabs-capture";
+import { credentialsPresent, MYSLABS_ID_VAR, MYSLABS_SECRET_VAR, readMyslabsCredentials } from "./myslabs-credentials";
+import { myslabsCaptureSlug } from "../src/myslabs/captures";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { extname, resolve } from "node:path";
 import type { Shape } from "../src/shape";
 
@@ -504,6 +523,133 @@ export async function ebayUndo(flags: Map<string, string | true>, deps: Pick<Eba
   }
 }
 
+// ── MySlabs (CONTRACT.md, "Recorder: MySlabs") ─────────────────────────────
+
+/** A credential is never a flag: they come from this process's environment only. */
+const MYSLABS_FORBIDDEN = new Set(["--client-id", "--client-secret", "--secret", "--token", "--key", "--api-key"]);
+
+function refuseMyslabsSecrets(flags: Map<string, string | true>): void {
+  for (const f of flags.keys()) if (MYSLABS_FORBIDDEN.has(f)) throw new Error(`${f} is not accepted: set ${MYSLABS_ID_VAR} and ${MYSLABS_SECRET_VAR} in this one process's environment`);
+}
+
+/**
+ * The MySlabs commands' seams (tests only; the CLI passes none). The default
+ * is the real thing: the credentials from the environment, the fake.
+ */
+export interface MyslabsCliDeps {
+  /** Reads the credentials and builds the client: the only step that reads a credential. */
+  myslabsApi?: () => MyslabsApi;
+  sink?: (flags: Map<string, string | true>) => MyslabsSink;
+  exit?: (code: number) => void;
+}
+
+function myslabsApi(): MyslabsApi {
+  return new MyslabsApi({ creds: readMyslabsCredentials() });
+}
+
+function myslabsStopLine(err: unknown): string {
+  return err instanceof MyslabsStop ? `stopped: ${err.message}` : `error: ${err instanceof Error ? err.message : "unknown"}`;
+}
+
+function sayCredentialState(): void {
+  const have = credentialsPresent();
+  say(`credentials: ${MYSLABS_ID_VAR} is ${have.clientId ? "set" : "NOT set"}, ${MYSLABS_SECRET_VAR} is ${have.clientSecret ? "set" : "NOT set"} in this process's environment (values are never printed)`);
+}
+
+/** Writes each capture's `{endpoint, status, shape}` and the findings (no value, no PII) to `dir`. */
+export async function writeCaptureFiles(dir: string, outcome: CaptureOutcome, now: number): Promise<string[]> {
+  const base = resolve(dir);
+  const st = await stat(base).catch(() => null);
+  if (st && !st.isDirectory()) throw new Error("--out is not a directory");
+  await mkdir(base, { recursive: true });
+  const written: string[] = [];
+  const stamp = new Date(now).toISOString();
+  for (const c of outcome.captures) {
+    const file = resolve(base, `${myslabsCaptureSlug(c.endpoint)}.json`);
+    await writeFile(file, `${JSON.stringify({ endpoint: c.endpoint, status: c.status, shape: c.shape, capturedAt: stamp }, null, 2)}\n`);
+    written.push(file);
+  }
+  const findings = resolve(base, "myslabs-findings.json");
+  await writeFile(findings, `${JSON.stringify({ capturedAt: stamp, ...outcome.findings }, null, 2)}\n`);
+  written.push(findings);
+  return written;
+}
+
+export async function myslabsCapture(flags: Map<string, string | true>, now: () => number = Date.now, deps: MyslabsCliDeps = {}): Promise<number> {
+  refuseMyslabsSecrets(flags);
+  const yes = flags.get("--yes") === true;
+  const given = str(flags, "--image-url");
+  // Checked first, so even a dry run says a picture MySlabs cannot fetch is wrong.
+  if (given !== undefined) checkImageUrl(given);
+  const externalId = captureExternalId(now());
+  say("would get one token and create ONE real slab (not for sale) on your MySlabs account, then delete it, sending exactly these requests:");
+  const plan = capturePlanLines(given ?? "<--image-url>", externalId);
+  plan.forEach((l, i) => say(`  ${i + 1}. ${l}`));
+  sayCredentialState();
+  if (!yes) {
+    say("dry run: nothing sent; add --yes to send it");
+    return 0;
+  }
+  if (given === undefined) throw new Error("--image-url <https url> is required: a public picture MySlabs can fetch (it is used on the one capture slab)");
+  const imageUrl = checkImageUrl(given);
+  const outDir = str(flags, "--out");
+  if (!str(flags, "--fake") && !outDir) throw new Error("--yes needs --fake <url> (upload the shapes) or --out <dir> (write them), or the run captures nothing");
+  const sink = str(flags, "--fake") ? (deps.sink ?? fakeClient)(flags) : null;
+  const api = (deps.myslabsApi ?? myslabsApi)();
+  try {
+    const out = await runMyslabsCapture({ api, sink, now: now(), imageUrl, report: say, ...(deps.exit ? { exit: deps.exit } : {}) });
+    // Shapes and findings only: written whatever the run's end, to a place the operator chose.
+    if (outDir && out.captures.length > 0) {
+      for (const file of await writeCaptureFiles(outDir, out, now())) say(`wrote ${file}`);
+    }
+    for (const line of findingsLines(out.findings)) say(line);
+    if (out.ok) {
+      say(`done: ${out.stored} capture(s) stored; the slab was deleted (verified)`);
+      return 0;
+    }
+    for (const line of myslabsFailureLines(out)) say(line);
+    return 2;
+  } catch (err) {
+    say(myslabsStopLine(err));
+    say("the run ended early. If the lines above did not say the slab was deleted (verified), check your listings on myslabs.com for a title starting \"NB CAPTURE\": the capture slab is not for sale, so myslabs-undo cannot see it without --slab-id <id>");
+    return 2;
+  } finally {
+    api.forget();
+  }
+}
+
+export function readSlabIds(raw: string | true | undefined): number[] {
+  if (raw === undefined) return [];
+  if (typeof raw !== "string") throw new Error("--slab-id needs a value: one slab id, or ids separated by commas");
+  const ids = raw.split(",").map((x) => x.trim());
+  if (ids.length > 20 || !ids.every((x) => /^[1-9][0-9]{0,14}$/.test(x))) throw new Error("--slab-id must be at most 20 positive whole numbers separated by commas");
+  return ids.map(Number);
+}
+
+export async function myslabsUndo(flags: Map<string, string | true>, deps: Pick<MyslabsCliDeps, "myslabsApi"> = {}): Promise<number> {
+  refuseMyslabsSecrets(flags);
+  const slabIds = readSlabIds(flags.get("--slab-id"));
+  say(`would delete every for-sale slab on your MySlabs account whose title starts with "NB CAPTURE", plus any --slab-id given, sending exactly these requests:`);
+  undoPlanLines(slabIds).forEach((l, i) => say(`  ${i + 1}. ${l}`));
+  sayCredentialState();
+  if (flags.get("--yes") !== true) {
+    say("dry run: nothing sent; add --yes to send it");
+    return 0;
+  }
+  const api = (deps.myslabsApi ?? myslabsApi)();
+  try {
+    const out = await runMyslabsUndo(api, slabIds);
+    for (const l of out.lines) say(l);
+    return out.ok ? 0 : 2;
+  } catch (err) {
+    say(myslabsStopLine(err));
+    say("delete it on myslabs.com if it is still there");
+    return 2;
+  } finally {
+    api.forget();
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const { command, flags } = parseArgs(argv);
   if (command === "record") return record(flags);
@@ -512,6 +658,8 @@ async function main(argv: string[]): Promise<number> {
   if (command === "ebay-record") return ebayRecord(flags);
   if (command === "ebay-capture") return ebayCapture(flags);
   if (command === "ebay-undo") return ebayUndo(flags);
+  if (command === "myslabs-capture") return myslabsCapture(flags);
+  if (command === "myslabs-undo") return myslabsUndo(flags);
   say(
     "usage: cli.js record --fake <url> (--prefix <p> | --all) [--watch] [--max N] [--include-anon] [--yes]\n" +
       "     | capture-write --fake <url> --request <file> [--file <img>] [--yes]\n" +
@@ -519,7 +667,9 @@ async function main(argv: string[]): Promise<number> {
       "     | ebay-record --fake <url> [--creds-file <path>] [--misses <prefix>] [--yes]\n" +
       "     | ebay-capture --fake <url> [--creds-file <path>] [--public-key-id <kid>] [--yes]\n" +
       "     | ebay-capture --prod --fake <url> --client-id <id> --cert-secret <name> --session-secret <name> --project <id> [--picture <file>] [--yes]\n" +
-      "     | ebay-undo (--sandbox [--creds-file <path>] | --prod --client-id ... --cert-secret ... --session-secret ... --project ...) --sku <NBCAPTURE-...> [--yes]",
+      "     | ebay-undo (--sandbox [--creds-file <path>] | --prod --client-id ... --cert-secret ... --session-secret ... --project ...) --sku <NBCAPTURE-...> [--yes]\n" +
+      "     | myslabs-capture --image-url <https url> (--fake <url> | --out <dir>) [--yes]      (MYSLABS_CLIENT_ID and MYSLABS_CLIENT_SECRET in the environment)\n" +
+      "     | myslabs-undo [--slab-id <n,n>] [--yes]                                              (same environment)",
   );
   return 1;
 }

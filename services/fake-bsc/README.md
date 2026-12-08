@@ -30,6 +30,7 @@ recorder (a person)      ──► <FAKE>/__fake/recordings     sanitised catalo
 | `src/faults.ts` | Fault rules (429, 503, delay, hang, reset). |
 | `src/captures.ts`, `src/shape.ts`, `src/drift.ts` | Write captures, shape signatures and the drift check. |
 | `src/ebay/` | The fake eBay: routes, sealed OAuth tokens, per-seller state and synthesis, error ids, notification key, eBay drift and capture names. |
+| `src/myslabs/` | The fake MySlabs (NEO-749): token, slabs, lists, sales controls, faults, capture names. Inert until Convex is wired to it. |
 | `src/identity/` | The B2C identity endpoints (separate owner; see CONTRACT.md "Identity"). |
 | `recorder/` | The local recorder: fills the catalogue from real BSC, and captures write shapes. `ebay-*.ts` are its eBay commands (below). |
 
@@ -392,3 +393,28 @@ the developer portal and never runs a consent. Credential values are never
 flags. Calls are paced at one a second, capped at 300 a run, never retried,
 and a run stops on the first 401, 429 or 5xx. CONTRACT.md "Recorder: eBay"
 and "Production capture" have the details and the guards.
+
+## MySlabs recorder (local only)
+
+One real slab on the account owner's MySlabs seller account is created, read,
+updated, listed against, deleted and then removed again, to capture what the
+published API spec cannot say. A dry run (no `--yes`) prints every request with
+the secret redacted and sends nothing.
+
+```bash
+# credentials: these two variables of this one process, never flags, never files
+MYSLABS_CLIENT_ID="$(bw get username <vault item>)" MYSLABS_CLIENT_SECRET="$(bw get password <vault item>)" \
+  node dist/recorder/cli.js myslabs-capture --image-url <https url> --out <dir> [--fake <url>] [--yes]
+
+# remove a capture slab a failed run left behind
+MYSLABS_CLIENT_ID="$(bw get username <vault item>)" MYSLABS_CLIENT_SECRET="$(bw get password <vault item>)" \
+  node dist/recorder/cli.js myslabs-undo [--slab-id <n,n>] --yes
+```
+
+Never type the value on the command line: it lands in shell history. While the
+process runs, its initial environment is visible to the same OS user (`ps eww`);
+that is acceptable for a one-shot local run.
+
+Only shapes are kept (never a value), buyer and address fields are dropped
+before anything leaves memory, and the run prints plain answers to the open
+questions. CONTRACT.md "Recorder: MySlabs" has the guards.
