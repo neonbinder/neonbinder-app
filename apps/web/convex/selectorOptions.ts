@@ -218,6 +218,7 @@ import {
 import {
   MAX_SYNC_ITEMS,
   UNLINK_NOTICE_LIMIT,
+  WALK_BYTES_RESERVE,
   annotateHasCards,
   checkReturnedIds,
   heldElsewhereEntry,
@@ -4405,6 +4406,9 @@ async function storeSelectorOptionsInTx(
   };
 }
 
+/** The fixed ops each bucket's store spends beyond its item writes (reads and the parent's own patch). */
+export const SET_BUCKET_FIXED_OPS = 12;
+
 /**
  * NEO-608 — store several set buckets in ONE transaction.
  *
@@ -4454,9 +4458,23 @@ export const storeSetBuckets = internalMutation({
       result: Infer<typeof storeSelectorOptionsResultValidator>;
     }> = [];
     let spent = 0;
-    for (let b = args.fromBucket ?? 0; b < args.buckets.length; b++) {
+    let handled = 0;
+    const start = args.fromBucket ?? 0;
+    for (let b = start; b < args.buckets.length; b++) {
       const remaining = SELECTOR_STORE_WRITE_BUDGET - spent;
       if (remaining <= 0) {
+        return { results, resume: { bucketIndex: b, offset: 0 } };
+      }
+      // The write budget does not see a bucket that matches everything (no
+      // writes), yet each item is still read. Past the first bucket, stop when
+      // this transaction's reads would pass the per-call item cap or the read
+      // bytes left are under the reserve the walks already keep.
+      if (
+        b > start &&
+        (handled + args.buckets[b].options.length > MAX_SYNC_ITEMS ||
+          (await ctx.meta.getTransactionMetrics()).bytesRead.remaining <
+            WALK_BYTES_RESERVE)
+      ) {
         return { results, resume: { bucketIndex: b, offset: 0 } };
       }
       const result = await storeSelectorOptionsInTx(
@@ -4469,7 +4487,8 @@ export const storeSetBuckets = internalMutation({
         remaining,
       );
       results.push({ bucketIndex: b, result });
-      spent += result.writeOps;
+      spent += result.writeOps + SET_BUCKET_FIXED_OPS;
+      handled += result.itemsProcessed;
       if (result.hasMore) {
         return {
           results,
@@ -4534,7 +4553,12 @@ export async function storeSetBucketsUntilDone(
           pages: page,
         }),
       );
-      break;
+      if (page >= maxPages) break;
+      // Only the stuck bucket is given up; the buckets after it still store.
+      fromBucket = out.resume.bucketIndex + 1;
+      lastOffset = -1;
+      if (fromBucket >= buckets.length) break;
+      continue;
     }
     lastOffset =
       out.resume.bucketIndex === fromBucket ? out.resume.offset : -1;

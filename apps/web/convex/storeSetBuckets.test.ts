@@ -12,8 +12,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
+import { MAX_SYNC_ITEMS } from "./selectorSyncStore";
 import {
   SELECTOR_STORE_WRITE_BUDGET,
+  SET_BUCKET_FIXED_OPS,
   storeSetBucketsUntilDone,
 } from "./selectorOptions";
 
@@ -188,9 +190,9 @@ describe("storeSetBuckets (NEO-608)", () => {
   });
 
   test("a budget cut mid-bucket returns where it stopped, and replaying from there finishes with the same rows", async () => {
-    // Bucket 0 takes all but 10 of the budget, bucket 1 is cut after 10 more
-    // writes, bucket 2 is not reached.
-    const sizes = [SELECTOR_STORE_WRITE_BUDGET - 10, 40, 5];
+    // Bucket 0 takes all but 40 of the budget, bucket 1 is cut after the rest
+    // (less each bucket's fixed ops), bucket 2 is not reached.
+    const sizes = [SELECTOR_STORE_WRITE_BUDGET - 40, 40, 5];
     const buckets = (brands: Id<"selectorOptions">[]) =>
       sizes.map((size, b) => ({ parentId: brands[b], options: options(b, size) }));
 
@@ -216,9 +218,12 @@ describe("storeSetBuckets (NEO-608)", () => {
     expect(page1.results.map((r) => r.bucketIndex)).toEqual([0, 1]);
     expect(page1.results[0].result.hasMore).toBe(false);
     expect(page1.results[1].result.hasMore).toBe(true);
-    // Bucket 0 spent the budget but for 10, so bucket 1 was given exactly 10.
+    // Bucket 0 spent the budget but for 10 and its fixed ops, so bucket 1 was
+    // given what was left of those 10 (the first bucket's fixed ops come out).
     expect(page1.results[1].result.itemsProcessed).toBe(
-      SELECTOR_STORE_WRITE_BUDGET - page1.results[0].result.writeOps,
+      SELECTOR_STORE_WRITE_BUDGET -
+        page1.results[0].result.writeOps -
+        SET_BUCKET_FIXED_OPS,
     );
     expect(page1.resume).toEqual({
       bucketIndex: 1,
@@ -253,6 +258,53 @@ describe("storeSetBuckets (NEO-608)", () => {
     expect(page1.resume?.bucketIndex).toBe(0);
     expect((await stored(t, brands))[1].sets).toEqual([]);
   });
+
+  test("a re-sync that matches every item (no writes) across buckets over MAX_SYNC_ITEMS splits into more than one call and ends where the serial result does", async () => {
+    const size = Math.floor(MAX_SYNC_ITEMS * 0.45);
+    const sizes = [size, size, size];
+    expect(sizes.reduce((a, b) => a + b, 0)).toBeGreaterThan(MAX_SYNC_ITEMS);
+    const buckets = (brands: Id<"selectorOptions">[]) =>
+      sizes.map((n, b) => ({ parentId: brands[b], options: options(b, n) }));
+
+    const serial = convexTest(schema, modules);
+    const serialBrands = await seed(serial);
+    for (const [b, n] of sizes.entries()) {
+      let hasMore = true;
+      while (hasMore) {
+        ({ hasMore } = await serial.withIdentity(ADMIN).mutation(
+          api.selectorOptions.storeSelectorOptions,
+          { level: "setName", parentId: serialBrands[b], options: options(b, n) },
+        ));
+      }
+    }
+
+    const t = convexTest(schema, modules);
+    const brands = await seed(t);
+    const first = {
+      runMutation: (ref: never, args: never) => t.mutation(ref, args),
+    } as unknown as Parameters<typeof storeSetBucketsUntilDone>[0];
+    await storeSetBucketsUntilDone(first, buckets(brands));
+
+    // The replay: every item matches, so no write ever spends the budget.
+    const replay = await t.mutation(internal.selectorOptions.storeSetBuckets, {
+      buckets: buckets(brands),
+    });
+    expect(replay.results.every((r) => r.result.writeOps === 0)).toBe(true);
+    expect(replay.resume).toEqual({ bucketIndex: 2, offset: 0 });
+
+    let calls = 0;
+    const ctx = {
+      runMutation: (ref: never, args: never) => {
+        calls++;
+        return t.mutation(ref, args);
+      },
+    } as unknown as Parameters<typeof storeSetBucketsUntilDone>[0];
+    const merged = await storeSetBucketsUntilDone(ctx, buckets(brands));
+
+    expect(calls).toBeGreaterThan(1);
+    expect(merged.map((m) => m.optionsCount)).toEqual(sizes);
+    expect(await stored(t, brands)).toEqual(await stored(serial, serialBrands));
+  }, 60_000);
 });
 
 describe("storeSetBucketsUntilDone (NEO-608)", () => {
@@ -291,6 +343,31 @@ describe("storeSetBucketsUntilDone (NEO-608)", () => {
     expect(calls).toBeGreaterThan(1);
     expect(calls).toBeLessThanOrEqual(4);
     expect(await stored(t, brands)).toEqual(await stored(serial, serialBrands));
+  });
+
+  test("a bucket that never converges is skipped, and the buckets after it still store", async () => {
+    const t = convexTest(schema, modules);
+    const brands = await seed(t);
+    const buckets = [
+      { parentId: brands[0], options: options(0, 5) },
+      { parentId: brands[1], options: options(1, 6) },
+      { parentId: brands[2], options: options(2, 7) },
+    ];
+    // Bucket 0 answers "resume here, 3 in" every time it is asked for.
+    const ctx = {
+      runMutation: (ref: never, args: { fromBucket?: number }) =>
+        (args.fromBucket ?? 0) === 0
+          ? Promise.resolve({ results: [], resume: { bucketIndex: 0, offset: 3 } })
+          : t.mutation(ref, args as never),
+    } as unknown as Parameters<typeof storeSetBucketsUntilDone>[0];
+
+    const merged = await storeSetBucketsUntilDone(ctx, buckets);
+
+    expect(merged.map((m) => m.optionsCount)).toEqual([0, 6, 7]);
+    const rows = await stored(t, brands);
+    expect(rows[1].sets).toHaveLength(6);
+    expect(rows[2].sets).toHaveLength(7);
+    expect(console.warn).toHaveBeenCalledTimes(1);
   });
 
   test("no buckets is no calls", async () => {

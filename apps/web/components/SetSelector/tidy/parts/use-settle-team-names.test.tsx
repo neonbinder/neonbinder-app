@@ -97,4 +97,18 @@ describe("useSettleLeafOnRead", () => {
     rerender({ held: false });
     expect(hoisted.calls).toHaveLength(1);
   });
+  it("NEO-626: a walk that opens and closes while held still re-arms, and the release runs exactly one settle", () => {
+    const { rerender } = renderHook(
+      ({ paused, held }: { paused: boolean; held: boolean }) => useSettleLeafOnRead(LEAF, [muncy], paused, held),
+      { initialProps: { paused: false, held: false } },
+    );
+    expect(hoisted.calls).toHaveLength(1);
+    rerender({ paused: true, held: true });
+    rerender({ paused: false, held: true });
+    expect(hoisted.calls).toHaveLength(1);
+    rerender({ paused: false, held: false });
+    expect(hoisted.calls).toHaveLength(2);
+    rerender({ paused: false, held: false });
+    expect(hoisted.calls).toHaveLength(2);
+  });
 });
