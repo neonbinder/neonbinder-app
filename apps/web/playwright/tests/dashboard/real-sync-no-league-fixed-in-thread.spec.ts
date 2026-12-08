@@ -442,9 +442,11 @@ test(
     await expect(syncTab.drawn).toBeVisible();
     const firstRun = syncRun(page, SET_LABEL, EBAY);
     await followRunToRest(page, firstRun, queueSettled(page, SET_LABEL, EBAY));
-    // NEO-759: a card only the crew can fix is an ERROR on the tab. The set's eBay line counts it in words ("1 error",
-    // and the sr-only ", 1 error to look at" a pink line carries), never "Synced, " (the no-error line's sr-only lead).
-    await expect(firstRun.line).toHaveText(new RegExp(`^${EBAY}0 listed, 1 error, 1 error to look at`));
+    // NEO-759: a card only the crew can fix is an ERROR on the tab. The set's eBay line counts it in words: "0 listed"
+    // in ink, then ", 1 error" in pink (`--neon-pink-text`, dark or light), never "Synced, " (the no-error line's
+    // sr-only lead).
+    await expect(firstRun.line).toHaveText(new RegExp(`^${EBAY}0 listed, 1 error(?!s)`));
+    await expect(firstRun.line.getByText(/^, 1 error$/)).toHaveCSS("color", /^rgb\((?:255, 64, 163|196, 0, 104)\)$/);
     await expect(firstRun.listed(0)).toHaveCount(0);
     // The error names the card (its button opens the card's panel) and the reason, with the Report under it.
     const heldHere = firstRun.line.getByRole("listitem").filter({ hasText: DASHBOARD_REASON });

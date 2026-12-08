@@ -237,7 +237,10 @@ test(
       .filter({ has: page.getByRole("heading", { level: 3 }) })
       .filter({ hasText: TEST_FAILURE });
     await expect(seededSet).toHaveCount(1);
-    const failedLine = seededSet.getByRole("listitem").filter({ hasText: /^eBaySync failed, 1 error to look at/ });
+    // The line reads "Sync failed" alone: the no-price hold is the seller's fix, not an error the line counts.
+    const failedLine = seededSet.getByRole("listitem").filter({ hasText: /^eBaySync failed/ });
+    await expect(failedLine.getByText("Sync failed", { exact: true })).toBeVisible();
+    await expect(failedLine.getByText(/^(?:, )?\d+ errors?$/)).toHaveCount(0);
     await expect(failedLine.getByRole("listitem").filter({ hasText: TEST_FAILURE })).toBeVisible();
     await expect(seededSet.getByRole("button", { name: new RegExp(escapeRegExp(card.player)) })).toHaveCount(0);
     await expect(seededSet.getByText(/no price|held back/i)).toHaveCount(0);
