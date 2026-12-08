@@ -63,3 +63,4 @@
 - [Pick-blue chip and green row contrast NEO-681](pick-blue-chip-and-green-suggested-row-contrast.md) — measured pairs, chipClass scope, status-before-focus-rAF race
 - [Modal viewer keys leak to host NEO-381](modal-viewer-keys-leak-to-host-neo381.md) — viewer under Tidy walk/CardDetailPanel: Enter saves walk, arrows move drawer; wrap with stopPropagation
 - [Inline confirm name echo NEO-381](inline-confirm-group-name-echo.md) — group label = describedby read twice; empty:hidden alert ok; plain animate-spin is house
+- [Settings section moves with state NEO-749](settings-section-moves-with-state-neo749.md) — remount on parent change: what survives; Switch is a native checkbox

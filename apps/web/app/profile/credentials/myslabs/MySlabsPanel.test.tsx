@@ -421,19 +421,48 @@ describe("Profile → Credentials → MySlabs, listing settings", () => {
     expect(document.activeElement).toBe(keyField());
   });
 
-  it("amounts typed but not saved survive the key being saved (the section moves under the connection)", async () => {
+  it("the settings are never rebuilt when a key is saved or removed: typed amounts, the Saved line and the same nodes all survive", async () => {
     connection = state();
     const view = renderPanel();
-    fireEvent.change(screen.getByLabelText("Minimum price ($)"), { target: { value: "25" } });
+    const minimum = screen.getByLabelText("Minimum price ($)") as HTMLInputElement;
+    const region = screen.getByRole("region", { name: "Listing settings" });
+    fireEvent.change(minimum, { target: { value: "25" } });
     fireEvent.change(screen.getByLabelText("Shipping ($)"), { target: { value: "3" } });
+    // A save that landed, so its line is up before the key goes in.
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(screen.getByText("Saved. These apply to every slab NeonBinder makes.")).toBeTruthy());
+    fireEvent.change(minimum, { target: { value: "30" } });
     typeKey(KEY);
     fireEvent.click(screen.getByRole("button", { name: "Save key" }));
     await waitFor(() => expect(fn("myslabsConnect:saveKey")).toHaveBeenCalled());
     connection = state({ connected: true });
     view.rerenderFresh();
     await waitFor(() => expect(screen.getByText("Rockin' on MySlabs.")).toBeTruthy());
-    expect((screen.getByLabelText("Minimum price ($)") as HTMLInputElement).value).toBe("25");
+    expect(screen.getByRole("region", { name: "Listing settings" })).toBe(region);
+    expect(screen.getByLabelText("Minimum price ($)")).toBe(minimum);
+    expect(minimum.value).toBe("30");
     expect((screen.getByLabelText("Shipping ($)") as HTMLInputElement).value).toBe("3");
+    expect(screen.getByText("Saved. These apply to every slab NeonBinder makes.")).toBeTruthy();
+    // And back the other way: disconnected, still the same section.
+    connection = state({ connected: false });
+    view.rerenderFresh();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save key" })).toBeTruthy());
+    expect(screen.getByRole("region", { name: "Listing settings" })).toBe(region);
+    expect(minimum.value).toBe("30");
+  });
+
+  it("not connected: the intro sits directly above where the key lives, and the whole key block follows the settings", () => {
+    connection = state();
+    renderPanel();
+    const intro = screen.getByText("Connect your MySlabs seller account with its API key.");
+    const link = screen.getByRole("link", { name: "Find your key on MySlabs (opens in a new tab)" });
+    const settings = screen.getByRole("region", { name: "Listing settings" });
+    const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(settings, intro)).toBe(true);
+    expect(follows(intro, link)).toBe(true);
+    expect(intro.nextElementSibling?.contains(link)).toBe(true);
+    // The settings are not inside the heading's section.
+    expect(screen.getByRole("heading", { level: 2, name: "MySlabs" }).closest("section")?.contains(settings)).toBe(false);
   });
 
   it("not hooked up on this NeonBinder: no settings", () => {

@@ -28,10 +28,13 @@ import { refusalSentence } from "../ebay/refusal";
  *
  * Beside the connection, in the same panel: the three things the seller sets
  * for every slab NB makes (the lowest price it lists at, whether offers are
- * on, the one shipping amount), shown connected or not (before the key is
- * saved they sit above the key field, because connecting starts listing), and,
- * once connected, the webhook URL to copy into their MySlabs profile so sales
- * reach NB right away.
+ * on, the one shipping amount), shown connected or not, and, once connected,
+ * the webhook URL to copy into their MySlabs profile so sales reach NB right
+ * away. The settings draw from one place in the page in every state, after the
+ * heading's section; before the key is saved the key block (intro, where to find
+ * it, consent, the field) follows them, because connecting starts listing. So
+ * reading order, tab order and the screen all agree, and nothing is rebuilt
+ * when a key is saved or removed.
  *
  * Connection states, in the order the server decides them: not hooked up on
  * this NeonBinder, paused for everyone, the seller account in use by another
@@ -100,10 +103,6 @@ export default function MySlabsPanel({
   const [confirming, setConfirming] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
-  // Settings typed but not saved yet. The settings section moves from above the
-  // key field to under the connection once the key is saved, so it is rebuilt
-  // there: this keeps what the seller typed from vanishing with it.
-  const [settingsDraft, setSettingsDraft] = useState<SettingsDraft | null>(null);
 
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -242,11 +241,9 @@ export default function MySlabsPanel({
     />
   );
 
-  const settingsSection = connection?.configured ? (
-    <SettingsSection settings={connection.settings} draft={settingsDraft} onDraft={setSettingsDraft} />
-  ) : null;
-  // Not connected with a key form drawn: the settings sit above it, inside the body.
-  const settingsAboveKey = connection?.configured === true && !connection.paused && !connection.connected;
+  // Not connected, with a key form to draw: that block comes after the settings
+  // (connecting starts listing, so they are set first), not inside the heading's body.
+  const keyBlockAfterSettings = connection?.configured === true && !connection.paused && !connection.connected;
 
   let body = null;
   if (connection === undefined) {
@@ -316,26 +313,18 @@ export default function MySlabsPanel({
         )}
       </div>
     );
-  } else {
-    body = (
-      <div className="space-y-4">
-        <p className="text-base text-ink">Connect your {MYSLABS_NAME} seller account with its API key.</p>
-        {/* Above the key: connecting starts listing, so the minimum, offers and shipping are set first. */}
-        {settingsSection}
-        <KeySource />
-        <p className={NOTICE}>
-          <strong className="block">{CONSENT_HEADING}</strong>
-          {MYSLABS_CONSENT_LINE}
-        </p>
-        {keyForm}
-      </div>
-    );
   }
 
   return (
     <div className="space-y-6">
-      {/* Inert while the confirm is up: only the dialog can be reached. */}
-      <div className="space-y-6" inert={confirming || undefined}>
+      {/*
+        Inert while the confirm is up: only the dialog can be reached. A flex
+        column, not space-y: the live line below is out of the flow while empty
+        and must leave no gap. Every child sits in one fixed slot in every state
+        (the settings, the key block, the live line), so none is rebuilt when the
+        connection changes and what the seller typed, said or focused survives.
+      */}
+      <div className="flex flex-col gap-6" inert={confirming || undefined}>
         <section aria-labelledby={headingId} className="flex flex-col gap-4">
           <h2
             ref={headingRef}
@@ -351,14 +340,25 @@ export default function MySlabsPanel({
             </p>
           )}
           {body}
-          {/* What just happened: always mounted, so it speaks when it fills. */}
-          <PhaseLine
-            phase={phase}
-            connected={connected && !connection?.needsReauth && !connection?.paused && !connection?.sellerConflict}
-          />
         </section>
 
-        {!settingsAboveKey && settingsSection}
+        {connection?.configured && <SettingsSection settings={connection.settings} />}
+        {keyBlockAfterSettings && (
+          <div className="space-y-4">
+            <p className="text-base text-ink">Connect your {MYSLABS_NAME} seller account with its API key.</p>
+            <KeySource />
+            <p className={NOTICE}>
+              <strong className="block">{CONSENT_HEADING}</strong>
+              {MYSLABS_CONSENT_LINE}
+            </p>
+            {keyForm}
+          </div>
+        )}
+        {/* What just happened: always mounted, so it speaks when it fills. */}
+        <PhaseLine
+          phase={phase}
+          connected={connected && !connection?.needsReauth && !connection?.paused && !connection?.sellerConflict}
+        />
         {connection?.webhookUrl != null && <WebhookSection url={connection.webhookUrl} />}
       </div>
 
@@ -508,9 +508,6 @@ function KeyForm({
   );
 }
 
-/** What the seller typed in the two amount fields and hasn't saved. */
-type SettingsDraft = { minimum: string; shipping: string };
-
 type FormLine = { kind: "saving" | "saved" | "error"; text: string } | null;
 
 /**
@@ -520,16 +517,7 @@ type FormLine = { kind: "saving" | "saved" | "error"; text: string } | null;
  * shipping amount (a form; Enter in either saves). Every change re-queues the
  * slabs on the server.
  */
-function SettingsSection({
-  settings,
-  draft,
-  onDraft,
-}: {
-  settings: Connection["settings"];
-  /** Unsaved amounts from a section that was rebuilt (see the panel); read once, on mount. */
-  draft: SettingsDraft | null;
-  onDraft: (draft: SettingsDraft | null) => void;
-}) {
+function SettingsSection({ settings }: { settings: Connection["settings"] }) {
   const headingId = useId();
   const switchId = useId();
   const setMinimum = useMutation(api.myslabsConnect.setMinimum);
@@ -553,9 +541,9 @@ function SettingsSection({
     }
   };
 
-  const [minimum, setMinimumText] = useState(draft?.minimum ?? centsToField(settings.minimumCents));
-  const [shipping, setShippingText] = useState(draft?.shipping ?? centsToField(settings.shippingCents));
-  const [dirty, setDirty] = useState(draft !== null);
+  const [minimum, setMinimumText] = useState(centsToField(settings.minimumCents));
+  const [shipping, setShippingText] = useState(centsToField(settings.shippingCents));
+  const [dirty, setDirty] = useState(false);
   const [seen, setSeen] = useState(`${settings.minimumCents}|${settings.shippingCents}`);
   const [errors, setErrors] = useState<{ minimum?: string; shipping?: string }>({});
   const [line, setLine] = useState<FormLine>(null);
@@ -583,10 +571,6 @@ function SettingsSection({
   const edit = (field: "minimum" | "shipping", set: (v: string) => void) => (e: ChangeEvent<HTMLInputElement>) => {
     set(e.target.value);
     setDirty(true);
-    onDraft({
-      minimum: field === "minimum" ? e.target.value : minimum,
-      shipping: field === "shipping" ? e.target.value : shipping,
-    });
     if (errors[field]) setErrors((prev) => ({ ...prev, [field]: undefined }));
   };
 
@@ -611,7 +595,6 @@ function SettingsSection({
       setMinimumText(centsToField(minimumCents));
       setShippingText(centsToField(shippingCents));
       setDirty(false);
-      onDraft(null);
       setLine({ kind: "saved", text: "Saved. These apply to every slab NeonBinder makes." });
     } catch (error) {
       setLine({ kind: "error", text: refusalSentence(error) ?? `That didn't save. Give it another try.` });
