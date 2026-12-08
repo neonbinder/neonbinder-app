@@ -1418,14 +1418,29 @@ Templates (what faults, misses and the log show, never an id) are
 lists `GET /slabs` (everyone's for-sale, here the namespace's) and `GET
 /my/slabs` (the seller's own), as in the published OpenAPI spec:
 
-- `price` and `shipping_cost` are decimal strings on the wire and in the
-  state (integer cents inside); `external_id` is stored and returned.
+- A request's `price` and `shipping_cost` may be decimal strings or numbers
+  (at most two places; integer cents inside). **Every API answer carries them
+  as JSON numbers** (`POST`, `GET`, `PUT`, `my/slabs`, the sold list), as the
+  one real capture shows; the webhook envelope's slab object keeps the spec's
+  decimal strings. `external_id` is stored and returned.
+- **`payment` is absent from an API answer until the buyer has paid** (the
+  captured `POST` and `GET` have no such key); once paid it is the payment
+  object (its `price` and `fee` stay the spec's strings: no capture has read
+  one). The webhook's slab object always has the key, `null` until paid.
+  **`minimum_offer`** is a number, present only when the slab allows offers and
+  one is set.
 - The enums (publish type, category, grader, condition, lot type) are the
   spec's; a bad value is `400 {"error":"The field '<name>' is invalid"}` and a
   missing required one is `400 {"error":"The field '<name>' is required"}`.
   Other errors are DRF `{detail}`.
 - **`PUT` needs the full body** (every required field), not a patch; an omitted
-  optional field keeps its value. `DELETE` honours `reject_pending_offers`
+  optional field keeps its value. The fake, following the spec's list, requires
+  the `card_type` key (`null` or `""` are fine on a raw card; omitted is `400
+  The field 'card_type' is required`). The real API refused a raw-card PUT with
+  `card_type: null` (`400`, body unread), and the spec both lists `card_type`
+  as required and needs none for a raw single; **which body the real API takes
+  is not known until the next capture answers U9**, so the fake's PUT
+  validation is unchanged until then. `DELETE` honours `reject_pending_offers`
   (pending offers block the delete with the spec's 403 text unless it is true);
   a sold or being-paid-for slab is `403 "Cannot delete a sold slab"` / `"Cannot
   delete a slab that is being paid for or has active offers"`. A deleted slab
@@ -1459,9 +1474,12 @@ non-seller body. A rule on the wrong marketplace's prefix is refused when set.
 
 ### Write and read captures
 
-Capture names are `<METHOD> <template>` (plus ` #sold` or ` #duplicate`):
-token, create, get, update, delete, `my/slabs` for-sale and sold, and the
-duplicate-create answer. The fake synthesises the same eight and checks an
+Capture names are `<METHOD> <template>` (plus ` #sold`, ` #duplicate` or
+` #refused`): token, create, get, update, delete, `my/slabs` for-sale and sold,
+the duplicate-create answer, and a refused update (`PUT .../slabs/:slabId
+#refused`, the first PUT the real API answered with a 4xx other than 401 or
+429; the fake's own answer to compare is its `400 The field 'title' is
+required`). The fake synthesises the same nine and checks an
 uploaded one against its own shape (`ok`, `shape_drift`, `unknown_endpoint`);
 fields real MySlabs may omit (`grade`, `condition`, `minimum_offer` on list
 items, and `payment` on the sold list) are optional. **MySlabs captures are not
@@ -1497,7 +1515,9 @@ runs; acceptable for a one-shot local run.
   secret shown as `<redacted>`. With `--yes` it creates ONE slab titled `NB
   CAPTURE ...`, `for_sale: false`, priced 999.99, using `--image-url` (an https
   picture MySlabs can fetch, at most 200 characters), then reads it, PUTs the
-  full body with the price changed, reads the for-sale list, the same list with
+  full body with the price changed (tried with `card_type` omitted, then `""`,
+  then `null`, each a counted write on the same not-for-sale slab, stopping at
+  the first 2xx; the dry run lists all three), reads the for-sale list, the same list with
   `query=NB CAPTURE`, and the sold list (page size 1, so at most one real sale
   is read), deletes it (`reject_pending_offers=true`), checks 404, PUTs the
   deleted slab, creates again with the same `external_id`, and deletes anything
@@ -1511,6 +1531,12 @@ runs; acceptable for a one-shot local run.
   and before any shape is taken, every key naming a buyer, a mail or phone, an
   address or a person (`buyer*`, `*mail*`, `*phone*`, `*address*`, names, street,
   zip, city, ...). A URL in the findings is cut to its origin and path.
+- **Refusals** (a 4xx other than 401 and 429 on anything the run sent) are
+  described in the findings (`refusals`) and in a `note:` line: the body's shape,
+  its top-level keys, and its string or string-array values cut to 200
+  printable-ASCII characters (nested objects are not read). Our own create,
+  update and delete messages carry no buyer data; the sold list's refusal is
+  never described. A 401, 429 or 5xx stops the run as before.
 - **`myslabs-undo`** deletes every slab on the account whose title starts with `NB
   CAPTURE` (found in the for-sale list), and each `--slab-id` given whose title
   starts with it (a not-for-sale slab may not be in the list); any other title is
@@ -1534,3 +1560,4 @@ adapter leans on it:
 | U6 | `GET /slabs/:id` carries `sold_date` | whether it does |
 | U7 | A non-seller's 403 text | the real text (only if the account is not a seller) |
 | U8 | A `for_sale: false` slab is not in the for-sale list | whether it is hidden |
+| U9 | The real PUT body for a raw card (`card_type` omitted, `""` or `null`) | each variant's status and error text, and the one that worked |

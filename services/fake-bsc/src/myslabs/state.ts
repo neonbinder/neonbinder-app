@@ -83,3 +83,8 @@ export function accountOf(space: NamespaceState): MyslabsAccountState {
 export function centsToValue(cents: number): string {
   return (cents / 100).toFixed(2);
 }
+
+/** The API's number form of an amount (`12.5`), as the real slab responses carry `price` and `shipping_cost`. */
+export function centsToNumber(cents: number): number {
+  return Number((cents / 100).toFixed(2));
+}

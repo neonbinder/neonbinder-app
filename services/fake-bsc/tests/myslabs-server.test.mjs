@@ -153,13 +153,14 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
   });
   after(() => fake.close());
 
-  it("creates a slab: 201, decimal strings, external_id kept, a link and the spec's fields", async () => {
+  it("creates a slab: 201, numeric price and shipping_cost, external_id kept, a link and the spec's fields", async () => {
     const r = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw() });
     assert.equal(r.status, 201);
     const s = r.body;
     assert.equal(typeof s.id, "number");
-    assert.equal(s.price, "12.50");
-    assert.equal(s.shipping_cost, "3.00");
+    // The real API answers numbers (captured), whatever the request carried.
+    assert.equal(s.price, 12.5);
+    assert.equal(s.shipping_cost, 3);
     assert.equal(s.external_id, "NB3-card1-R-A");
     assert.equal(s.publish_type, "RAW_CARD_SINGLE");
     assert.equal(s.condition, "MYSLABS_A");
@@ -173,13 +174,45 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
     assert.equal(s.slab_link, `https://myslabs.com/slab/view/${s.id}/`);
     assert.match(s.created_date, /^\d{4}-\d{2}-\d{2}$/);
     assert.match(s.updated_date, /^\d{4}-\d{2}-\d{2}T/);
-    assert.equal(s.payment, null);
+    assert.ok(!("payment" in s), "an unpaid slab has no payment key");
     assert.equal(s.lot_type, "");
     assert.ok(!("grade" in s));
     assert.ok(!("minimum_offer" in s));
     assert.equal(typeof s.slab_image_1, "string");
     assert.equal(typeof s.slab_image_1_thumbnail, "string");
     assert.equal(s.slab_image_2, null);
+  });
+
+  it("price and shipping_cost are JSON numbers on every API answer (POST, GET, PUT, my/slabs, sold), strings or numbers in the request", async () => {
+    const isNums = (x, price, ship, what) => {
+      assert.equal(typeof x.price, "number", `${what} price`);
+      assert.equal(typeof x.shipping_cost, "number", `${what} shipping_cost`);
+      assert.equal(x.price, price, `${what} price value`);
+      assert.equal(x.shipping_cost, ship, `${what} shipping value`);
+    };
+    for (const [price, ship, wantPrice, wantShip] of [
+      ["12.50", "3", 12.5, 3],
+      [12.5, 0, 12.5, 0],
+      ["0.10", "0.07", 0.1, 0.07],
+      ["1234567.89", null, 1234567.89, 0],
+    ]) {
+      const r = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ price, shipping_cost: ship, external_id: `NB3-num-${price}` }) });
+      assert.equal(r.status, 201);
+      isNums(r.body, wantPrice, wantShip, "POST");
+      const id = r.body.id;
+      isNums((await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body, wantPrice, wantShip, "GET");
+      const put = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: raw({ price: "20.25", shipping_cost: "1.5", card_type: null }) });
+      isNums(put.body, 20.25, 1.5, "PUT");
+      const mine = (await ms(fake, "GET", `${V2}/my/slabs?page_count=100`, { token: tok })).body.find((x) => x.id === id);
+      isNums(mine, 20.25, 1.5, "my/slabs");
+    }
+  });
+
+  it("a GET of a slab reads back numbers and never a payment key before the buyer pays", async () => {
+    const id = (await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-nopay" }) })).body.id;
+    const got = (await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body;
+    assert.ok(!("payment" in got));
+    assert.ok(!("minimum_offer" in got));
   });
 
   it("a graded slab carries grade and card_type, and minimum_offer only with allow_offer", async () => {
@@ -243,7 +276,7 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
     assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: graded({ grade: 10 }) })).status, 201);
     assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ publish_type: "RAW_CARD_LOT", lot_type: "PLAYER_LOT" }) })).status, 201);
     assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ publish_type: "RAW_COMIC_SINGLE", category: "DC", condition: "NEAR_MINT" }) })).status, 201);
-    assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ price: 12.5 }) })).body.price, "12.50");
+    assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ price: 12.5 }) })).body.price, 12.5);
   });
 
   it("a PUT carries the whole slab: each required field is named when missing, card_type may be null", async () => {
@@ -260,16 +293,16 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
     const ok = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: full });
     assert.equal(ok.status, 200);
     assert.equal(ok.body.id, id);
-    assert.equal(ok.body.price, "11.00");
+    assert.equal(ok.body.price, 11);
     assert.equal(ok.body.external_id, "NB3-put-R-A");
     // a field the PUT leaves out keeps its value
     const { external_id: _drop, ...noExternal } = full;
     const kept = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: { ...noExternal, price: "10.00" } });
     assert.equal(kept.body.external_id, "NB3-put-R-A");
-    assert.equal(kept.body.price, "10.00");
+    assert.equal(kept.body.price, 10);
     // null clears it
     assert.equal((await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: { ...full, external_id: null } })).body.external_id, null);
-    assert.equal((await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body.price, "11.00");
+    assert.equal((await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body.price, 11);
   });
 
   it("GET, PUT and DELETE of a slab that is not there are 404 `Not found`", async () => {
@@ -379,7 +412,9 @@ describe("fake MySlabs: the seller's lists", () => {
     assert.equal(r.body[0].status, "Payment Pending");
     assert.equal(r.body[0].sold, true);
     assert.equal(r.body[0].sold_date, null);
-    assert.equal(r.body[0].payment, null);
+    assert.ok(!("payment" in r.body[0]), "no payment key until the buyer has paid");
+    assert.equal(typeof r.body[0].price, "number");
+    assert.equal(typeof r.body[0].shipping_cost, "number");
   });
 
   it("pages with page and page_count (page_count defaults to 1), and filters on query words", async () => {
@@ -437,7 +472,7 @@ describe("fake MySlabs: sales (test controls)", () => {
     assert.equal(e.slab.external_id, "NB3-sale-1");
     const got = (await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body;
     assert.equal(got.sold_date, null);
-    assert.equal(got.payment, null);
+    assert.ok(!("payment" in got));
     assert.equal(got.publish_type, "SLABBED_CARD");
   });
 
@@ -457,10 +492,15 @@ describe("fake MySlabs: sales (test controls)", () => {
     assert.equal(typeof s.payment.fee, "string");
     assert.equal(s.payment.buyer_shipping_address.country, "US");
     assert.equal(s.payment.tracking_number, null);
+    // The webhook's slab object keeps the spec's decimal strings; the API's carries numbers.
+    assert.equal(s.price, "12.50");
+    assert.equal(s.shipping_cost, "3.00");
     // The API shows the payment now, and the sold list holds the slab.
     const got = (await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body;
     assert.equal(got.sold_date, s.sold_date);
     assert.equal(got.payment.id, s.payment.id);
+    assert.equal(got.price, 12.5);
+    assert.equal(got.shipping_cost, 3);
     const sold = await ms(fake, "GET", `${V2}/my/slabs?status=sold&page_count=50`, { token: tok });
     assert.ok(sold.body.some((x) => x.id === id));
     // A sold slab can be neither updated nor deleted.
@@ -492,7 +532,7 @@ describe("fake MySlabs: sales (test controls)", () => {
     assert.equal(s.payment.completion_date, null);
     assert.equal(s.payment.buyer_shipping_address, null);
     const got = (await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body;
-    assert.equal(got.payment, null);
+    assert.ok(!("payment" in got));
     assert.ok((await ms(fake, "GET", `${V2}/my/slabs?page_count=50`, { token: tok })).body.some((x) => x.id === id));
     // and it can be sold again, with a new payment
     const again = await mark(id, "SOLD_PAYMENT_PENDING");
@@ -710,7 +750,7 @@ describe("fake MySlabs: captures", () => {
   it("a capture whose shapes disagree is shape_drift; one that lacks a required path names it", async () => {
     const a = sampleAnswers()["POST myslabs/api/v2/slabs"];
     const shape = shapeOf(a.body);
-    const wrong = { ...shape, price: ["number"] };
+    const wrong = { ...shape, price: ["string"] };
     const r = await store("POST myslabs/api/v2/slabs", 201, wrong);
     assert.equal(r.body.verdict, "shape_drift");
     assert.ok(r.body.paths.includes("price"));
@@ -721,6 +761,25 @@ describe("fake MySlabs: captures", () => {
     // the refused duplicate (U3) is filed under its own name and reports the status difference
     const dup = await store("POST myslabs/api/v2/slabs #duplicate", 400, shapeOf({ error: "x" }));
     assert.ok(dup.body.paths.includes("$status"));
+  });
+
+  it("a refused PUT has its own capture name; the fake's own refusal is a 400 and a differing real one is shape_drift, never a guess", async () => {
+    const name = "PUT myslabs/api/v2/slabs/:slabId #refused";
+    assert.ok(MYSLABS_CAPTURE_ENDPOINTS.includes(name));
+    const mine = sampleAnswers()[name];
+    assert.equal(mine.status, 400);
+    assert.deepEqual(mine.body, { error: "The field 'title' is required" });
+    const ok = await store(name, 400, shapeOf(mine.body));
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.verdict, "ok");
+    // A real refusal in another shape is reported, and the PUT validation does not change on it.
+    const real = await store(name, 400, shapeOf({ detail: ["x"], card_type: ["x"] }));
+    assert.equal(real.body.verdict, "shape_drift");
+    assert.ok(real.body.paths.length > 0);
+    // No evidence ties a null card_type to the real 400: the fake still accepts it on a raw card.
+    const tok2 = await seller(fake, "put-null-ns");
+    const id = (await ms(fake, "POST", `${V2}/slabs`, { token: tok2, body: raw() })).body.id;
+    assert.equal((await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok2, body: raw({ card_type: null }) })).status, 200);
   });
 
   it("an unknown MySlabs name is refused", async () => {
@@ -743,8 +802,10 @@ describe("fake MySlabs: captures", () => {
 describe("fake MySlabs: sample answers match the spec's field names", () => {
   it("a created slab has every field of the webhook doc's slab object", () => {
     const a = sampleAnswers()["POST myslabs/api/v2/slabs"].body;
-    for (const f of ["id", "title", "description", "status", "sold", "for_sale", "sold_date", "created_date", "updated_date", "year", "card_type", "slab_link", "lot_type", "allow_offer", "price", "shipping_cost", "view_count", "slab_image_1", "slab_image_1_thumbnail", "slab_image_2", "slab_image_2_thumbnail", "external_id", "publish_type", "category", "payment"]) {
+    for (const f of ["id", "title", "description", "status", "sold", "for_sale", "sold_date", "created_date", "updated_date", "year", "card_type", "slab_link", "lot_type", "allow_offer", "price", "shipping_cost", "view_count", "slab_image_1", "slab_image_1_thumbnail", "slab_image_2", "slab_image_2_thumbnail", "external_id", "publish_type", "category"]) {
       assert.ok(f in a, f);
     }
+    // The API form has no payment key until the buyer pays; the webhook's slab object always has one.
+    assert.ok(!("payment" in a));
   });
 });

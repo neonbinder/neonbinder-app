@@ -8,7 +8,7 @@
  * E2E seed read, until it was run.
  */
 import { shapeOf, type Shape } from "../shape";
-import { DUPLICATE, endpointName, sampleAnswers, SOLD } from "./sample";
+import { DUPLICATE, endpointName, REFUSED, sampleAnswers, SOLD } from "./sample";
 
 /** Every MySlabs capture endpoint name, in the order the sample walks them. */
 export const MYSLABS_CAPTURE_ENDPOINTS: readonly string[] = Object.freeze([
@@ -16,6 +16,7 @@ export const MYSLABS_CAPTURE_ENDPOINTS: readonly string[] = Object.freeze([
   endpointName("createSlab"),
   endpointName("getSlab"),
   endpointName("updateSlab"),
+  endpointName("updateSlab", REFUSED),
   endpointName("mySlabs"),
   endpointName("mySlabs", SOLD),
   endpointName("createSlab", DUPLICATE),

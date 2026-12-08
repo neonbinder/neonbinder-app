@@ -15,9 +15,9 @@
  *     most three tries each, one token re-grant allowed on a 401) and checks
  *     it is gone. Nothing is uploaded unless that was verified.
  */
-import { DUPLICATE, endpointName, SOLD } from "../src/myslabs/sample";
+import { DUPLICATE, endpointName, REFUSED, SOLD } from "../src/myslabs/sample";
 import type { MyslabsOp } from "../src/myslabs/paths";
-import { shapeOf, type Shape } from "../src/shape";
+import { keySegment, shapeOf, type Shape } from "../src/shape";
 import { captureDate, GUARDED_SIGNALS, holdStdioErrors } from "./ebay-capture";
 import { errorTextOf, MyslabsStop, type MyslabsApi, type MyslabsCall, type MyslabsResponse } from "./myslabs-api";
 
@@ -78,9 +78,22 @@ export function createBody(imageUrl: string, externalId: string): Record<string,
   };
 }
 
-/** The full PUT body: every required field, the price changed. */
-export function updateBody(imageUrl: string, externalId: string): Record<string, unknown> {
-  return { ...createBody(imageUrl, externalId), price: CAPTURE_NEW_PRICE, card_type: null };
+/**
+ * How the PUT body carries `card_type` (NEO-749: the first capture's PUT, with
+ * `card_type: null`, was answered HTTP 400 and the spec is ambiguous: it lists
+ * `card_type` as required but needs none for a raw single). The update step
+ * tries these in order until one answers 2xx; `null` comes last because it is
+ * the one already known to be refused.
+ */
+export type PutVariant = "omitted" | "empty_string" | "null";
+export const PUT_VARIANTS: readonly PutVariant[] = ["omitted", "empty_string", "null"];
+const PUT_VARIANT_LABEL: Record<PutVariant, string> = { omitted: "card_type omitted", empty_string: 'card_type ""', null: "card_type null" };
+
+/** The full PUT body: every field of the create, the price changed, `card_type` as the variant says. */
+export function updateBody(imageUrl: string, externalId: string, variant: PutVariant = "null"): Record<string, unknown> {
+  const base = { ...createBody(imageUrl, externalId), price: CAPTURE_NEW_PRICE };
+  if (variant === "omitted") return base;
+  return { ...base, card_type: variant === "empty_string" ? "" : null };
 }
 
 const enc = encodeURIComponent;
@@ -104,13 +117,15 @@ export function capturePlanLines(imageUrl: string, externalId: string): string[]
     "POST https://myslabs.com/api/v2/oauth2/token   Authorization: Basic base64(<MYSLABS_CLIENT_ID>:<redacted>)   grant_type=client_credentials&scope=read write",
     `POST https://myslabs.com/api/v2/slabs   Authorization: Bearer <redacted>   ${body(createBody(imageUrl, externalId))}   (creates ONE slab, not for sale)`,
     "GET  https://myslabs.com/api/v2/slabs/<id>",
-    `PUT  https://myslabs.com/api/v2/slabs/<id>   ${body(updateBody(imageUrl, externalId))}   (the price changes)`,
+    `PUT  https://myslabs.com/api/v2/slabs/<id>   ${body(updateBody(imageUrl, externalId, "omitted"))}   (the price changes; card_type omitted)`,
+    `PUT  https://myslabs.com/api/v2/slabs/<id>   ${body(updateBody(imageUrl, externalId, "empty_string"))}   (only if the PUT above was refused with a 4xx other than 401 or 429)`,
+    `PUT  https://myslabs.com/api/v2/slabs/<id>   ${body(updateBody(imageUrl, externalId, "null"))}   (only if both PUTs above were refused; this body was refused in the first capture)`,
     "GET  https://myslabs.com/api/v2/my/slabs?status=for-sale&page=1&page_count=1",
     "GET  https://myslabs.com/api/v2/my/slabs?status=for-sale&query=NB CAPTURE&page=1&page_count=1   (is the not-for-sale slab hidden?)",
     "GET  https://myslabs.com/api/v2/my/slabs?status=sold&page=1&page_count=1   (one real sale may be read; its buyer fields are dropped in memory, never shown or kept)",
     "DELETE https://myslabs.com/api/v2/slabs/<id>?reject_pending_offers=true",
     "GET  https://myslabs.com/api/v2/slabs/<id>   (expect 404)",
-    "PUT  https://myslabs.com/api/v2/slabs/<id>   (the same body, on the deleted slab: can it be updated after a delete?)",
+    "PUT  https://myslabs.com/api/v2/slabs/<id>   (the PUT body that worked, or the card_type null one if none did, on the deleted slab: can it be updated after a delete?)",
     "GET  https://myslabs.com/api/v2/slabs/<id>   (still 404?)",
     `POST https://myslabs.com/api/v2/slabs   (the same body again: external_id ${externalId} reused after the delete)`,
     "DELETE https://myslabs.com/api/v2/slabs/<id>?reject_pending_offers=true   (only if that second POST created a slab)",
@@ -148,6 +163,57 @@ export function shapeOfBody(r: MyslabsResponse): Shape {
   return r.body === null || r.body === undefined ? {} : shapeOf(sanitiseBody(r.body));
 }
 
+// ── Describing a refusal ────────────────────────────────────────────────────
+
+const MAX_TEXT = 200;
+const MAX_ERROR_KEYS = 20;
+const MAX_ERROR_STRINGS = 10;
+
+/** A printable-ASCII copy of a string, at most 200 characters. */
+const plainText = (v: string): string => v.replace(/[^\x20-\x7e]/g, "?").slice(0, MAX_TEXT);
+
+export interface ErrorBodyDescription {
+  /** The shape of the sanitised body (key paths and types only). */
+  shape: Shape;
+  /** An object body's top-level key names (a key that is itself data shows as `*`), at most 20. */
+  keys: string[];
+  /** The top-level string and string-array values of an object body (or a bare string array's items, under `[]`), printable and cut to 200 characters. */
+  strings: Array<{ key: string; text: string | string[] }>;
+}
+
+/**
+ * What an error body says, without anything that could be buyer data: its
+ * shape, and for an object its top-level keys and string values. Only for our
+ * own writes' refusals (create, update, delete, a read of the slab we made);
+ * never used on the sold list, whose rows are real sales. The body goes
+ * through the PII sanitiser first.
+ */
+export function describeErrorBody(body: unknown): ErrorBodyDescription {
+  const clean = sanitiseBody(body);
+  const out: ErrorBodyDescription = { shape: clean === null || clean === undefined ? {} : shapeOf(clean), keys: [], strings: [] };
+  const strs = (v: unknown): string[] | null => (Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string") ? v.slice(0, MAX_ERROR_STRINGS).map((x) => plainText(x as string)) : null);
+  if (isObj(clean)) {
+    for (const [k, v] of Object.entries(clean).slice(0, MAX_ERROR_KEYS)) {
+      const key = keySegment(k);
+      out.keys.push(key);
+      if (typeof v === "string") out.strings.push({ key, text: plainText(v) });
+      else if (strs(v)) out.strings.push({ key, text: strs(v)! });
+    }
+  } else if (strs(clean)) out.strings.push({ key: "[]", text: strs(clean)! });
+  return out;
+}
+
+/** One line for a description: `object, keys [detail]; detail: "..."`. */
+export function describeLine(d: ErrorBodyDescription): string {
+  const top: string = d.shape[""]?.[0] ?? "empty";
+  const head = top === "object" ? `object, keys [${d.keys.join(", ")}]` : top === "empty" ? "no JSON body" : top;
+  const texts = d.strings.map(({ key, text }) => `${key}: ${Array.isArray(text) ? `[${text.map((t) => JSON.stringify(t)).join(", ")}]` : JSON.stringify(text)}`);
+  return [head, ...texts].join("; ");
+}
+
+/** Is this a refusal worth describing: a 4xx other than 401 and 429 (those stop the run)? */
+const isRefusal = (status: number): boolean => status >= 400 && status < 500 && status !== 401 && status !== 429;
+
 // ── What the run learned ────────────────────────────────────────────────────
 
 export interface ListFacts {
@@ -168,6 +234,10 @@ export interface Findings {
   u6: { soldDatePresent: boolean | null };
   u7: { status: number | null; text: string | null };
   u8: { hiddenFromForSale: boolean | null };
+  /** The PUT body variants tried, in order, each answer's status and error description (null for a 2xx), and the one that worked. */
+  u9: { tried: Array<{ variant: PutVariant; status: number; text: string | null }>; worked: PutVariant | null };
+  /** Every refusal (4xx other than 401 and 429) the run saw, with a PII-safe description of its body. The sold list is never described. */
+  refusals: Array<{ call: string; status: number; description: string | null }>;
   throttledSeconds: number | null;
 }
 
@@ -181,6 +251,8 @@ export function emptyFindings(imageUrl: string): Findings {
     u6: { soldDatePresent: null },
     u7: { status: null, text: null },
     u8: { hiddenFromForSale: null },
+    u9: { tried: [], worked: null },
+    refusals: [],
     throttledSeconds: null,
   };
 }
@@ -250,6 +322,15 @@ export function findingsLines(f: Findings): string[] {
       : `  U7 403 seen: HTTP ${f.u7.status}${f.u7.text ? ` "${f.u7.text}"` : ""}`,
   );
   lines.push(`  U8 a for_sale:false slab in the for-sale list: ${f.u8.hiddenFromForSale === null ? "not read" : f.u8.hiddenFromForSale ? "hidden (not listed)" : "VISIBLE (listed)"}`);
+  const label = (v: PutVariant) => PUT_VARIANT_LABEL[v];
+  const tried = f.u9.tried.map((t) => `${label(t.variant)} -> HTTP ${t.status}${t.text ? ` (${t.text})` : ""}`).join("; ");
+  lines.push(
+    f.u9.tried.length === 0
+      ? "  U9 PUT body: not tried"
+      : f.u9.worked !== null
+        ? `  U9 PUT body: ${label(f.u9.worked)} works; tried in order: ${tried}`
+        : `  U9 PUT body: NONE worked; tried in order: ${tried}`,
+  );
   return lines;
 }
 
@@ -377,9 +458,17 @@ async function runGuarded(deps: CaptureDeps, progress: Progress, report: (line: 
     for (const [name, value] of Object.entries(r.limitHeaders)) f.u2.headers.push({ call, name, value });
     if (r.status === 403) f.u7 = { status: 403, text: errorTextOf(r.body) };
   };
-  const refusal = (what: string, r: MyslabsResponse): void => {
-    const t = errorTextOf(r.body);
-    report(`note: ${what} answered HTTP ${r.status}${t ? ` "${t}"` : ""}`);
+  // Records a refusal's description (findings) and returns it. `describe: false` keeps the body unread: the sold list holds real sales.
+  const refused = (call: string, r: MyslabsResponse, describe = true): string | null => {
+    if (!isRefusal(r.status)) return null;
+    const description = describe ? describeLine(describeErrorBody(r.body)) : null;
+    f.refusals.push({ call, status: r.status, description });
+    return description;
+  };
+  const refusal = (what: string, r: MyslabsResponse, describe = true): void => {
+    const d = refused(what, r, describe);
+    const t = describe ? errorTextOf(r.body) : null;
+    report(`note: ${what} answered HTTP ${r.status}${d ? ` (${d})` : t ? ` "${t}"` : ""}`);
   };
   const created = new Set<number>();
   const gone = new Set<number>();
@@ -432,10 +521,26 @@ async function runGuarded(deps: CaptureDeps, progress: Progress, report: (line: 
       f.u6.soldDatePresent = isObj(got.body) ? "sold_date" in got.body : null;
     } else refusal("GET slabs/<id>", got);
 
-    // 3. Update: the whole body, the price changed.
-    const put = await write(C.put(id, updateBody(imageUrl, externalId)));
-    if (ok2xx(put.status)) keep("updateSlab", put);
-    else refusal("PUT slabs/<id>", put);
+    // 3. Update: the whole body, the price changed. The first capture's body (`card_type: null`)
+    // was refused with an unreadable 400, so card_type is tried omitted, "", then null, each a
+    // write, until one answers 2xx. Only the first refusal is kept as a capture (the others are
+    // in U9). A 401, 429 or 5xx stops the run, as everywhere.
+    let refusedKept = false;
+    for (const variant of PUT_VARIANTS) {
+      const put = await write(C.put(id, updateBody(imageUrl, externalId, variant)));
+      if (ok2xx(put.status)) {
+        keep("updateSlab", put);
+        f.u9.tried.push({ variant, status: put.status, text: null });
+        f.u9.worked = variant;
+        break;
+      }
+      refusal(`PUT slabs/<id> (${PUT_VARIANT_LABEL[variant]})`, put);
+      f.u9.tried.push({ variant, status: put.status, text: isRefusal(put.status) ? describeLine(describeErrorBody(put.body)) : errorTextOf(put.body) });
+      if (isRefusal(put.status) && !refusedKept) {
+        keep("updateSlab", put, REFUSED);
+        refusedKept = true;
+      }
+    }
 
     // 4. The seller's lists: one slab a page, so a real sale is read once at most.
     const forSale = await read(C.mine("for-sale"));
@@ -451,7 +556,7 @@ async function runGuarded(deps: CaptureDeps, progress: Progress, report: (line: 
     if (ok2xx(sold.status)) {
       keep("mySlabs", sold, SOLD);
       f.u5.sold = listFacts(sold);
-    } else refusal("GET my/slabs (sold)", sold);
+    } else refusal("GET my/slabs (sold)", sold, false);
 
     // 5. Delete it, and check it is gone.
     const del = await write(C.del(id));
@@ -466,7 +571,8 @@ async function runGuarded(deps: CaptureDeps, progress: Progress, report: (line: 
     if (after.status !== 404) report(`note: GET slabs/<id> after the delete answered HTTP ${after.status}, not 404`);
 
     // 6. U4: can a deleted slab be updated?
-    const lateWrite = await write(C.put(id, updateBody(imageUrl, externalId)));
+    const lateWrite = await write(C.put(id, updateBody(imageUrl, externalId, f.u9.worked ?? "null")));
+    refused("PUT slabs/<id> (deleted slab)", lateWrite);
     f.u4 = { status: lateWrite.status, text: errorTextOf(lateWrite.body), resurrected: null };
     const lateRead = await read(C.get(id));
     f.u4.resurrected = lateRead.status === 200;
@@ -477,6 +583,7 @@ async function runGuarded(deps: CaptureDeps, progress: Progress, report: (line: 
     progress.unknownCreate = true;
     const dup = await write(C.create(createBody(imageUrl, externalId)));
     keep("createSlab", dup, DUPLICATE);
+    refused("POST slabs (duplicate external_id)", dup);
     const dupId = ok2xx(dup.status) ? idOf(dup) : null;
     f.u3 = { status: dup.status, created: dupId !== null, text: errorTextOf(dup.body) };
     if (dupId !== null) {

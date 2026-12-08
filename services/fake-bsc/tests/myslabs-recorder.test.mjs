@@ -19,6 +19,8 @@ const {
   capturePlanLines,
   checkImageUrl,
   createBody,
+  describeErrorBody,
+  describeLine,
   failureLines,
   findingsLines,
   runMyslabsCapture,
@@ -212,6 +214,14 @@ describe("myslabs-capture: the plan", () => {
     const lines = capturePlanLines(IMAGE, EXTERNAL);
     const text = lines.join("\n");
     assert.ok(text.includes(JSON.stringify(createBody(IMAGE, EXTERNAL))));
+    // The three PUT bodies, in the order they are tried, each a line of the plan.
+    const puts = lines.filter((l) => l.startsWith("PUT  ") && l.includes('"title"'));
+    assert.deepEqual(
+      puts.map((l) => ["omitted", "empty_string", "null"].find((v) => l.includes(JSON.stringify(updateBody(IMAGE, EXTERNAL, v))))),
+      ["omitted", "empty_string", "null"],
+    );
+    assert.ok(!JSON.stringify(updateBody(IMAGE, EXTERNAL, "omitted")).includes("card_type"));
+    assert.equal(updateBody(IMAGE, EXTERNAL, "empty_string").card_type, "");
     assert.ok(text.includes(JSON.stringify(updateBody(IMAGE, EXTERNAL))));
     assert.ok(text.includes("<redacted>"));
     assert.ok(text.includes("reject_pending_offers=true"));
@@ -263,7 +273,11 @@ describe("myslabs-capture: the run", () => {
     assert.equal(stub.state.slabs.size, 0, "nothing left on the account");
     // Exactly the planned bodies.
     assert.deepEqual(JSON.parse(stub.calls[1].body), createBody(IMAGE, EXTERNAL));
-    assert.deepEqual(JSON.parse(stub.calls[3].body), updateBody(IMAGE, EXTERNAL));
+    // The first PUT variant (card_type omitted) answered 2xx, so it was the only one sent on the live slab.
+    assert.deepEqual(JSON.parse(stub.calls[3].body), updateBody(IMAGE, EXTERNAL, "omitted"));
+    assert.ok(!("card_type" in JSON.parse(stub.calls[3].body)));
+    assert.equal(out.findings.u9.worked, "omitted");
+    assert.equal(out.writes, 5);
     assert.equal(stub.calls[7].query.reject_pending_offers, "true");
     assert.deepEqual(stub.calls[5].query, { status: "for-sale", page: "1", page_count: "50", query: "NB CAPTURE" });
     assert.equal(stub.calls[6].query.status, "sold");
@@ -583,6 +597,140 @@ describe("myslabs-capture: the run", () => {
   });
 });
 
+describe("myslabs-capture: the PUT body variants (U9) and refusal text", () => {
+  const variantOf = (body) => {
+    const b = JSON.parse(body);
+    return !("card_type" in b) ? "omitted" : b.card_type === "" ? "empty_string" : b.card_type === null ? "null" : "other";
+  };
+  /** A PUT handler answering by variant; the slab exists, so only the body decides. `answers[variant]` is a refusal, or absent for 2xx. */
+  const putBy = (getStub, answers) => ({ path, body }) => {
+    const id = Number(path.split("/").pop());
+    const slabs = getStub().state.slabs;
+    if (!slabs.has(id)) return { status: 404, body: { detail: "Not found" } };
+    const refusal = answers[variantOf(body)];
+    if (refusal) return refusal;
+    slabs.set(id, { ...slabs.get(id), ...JSON.parse(body) });
+    return { status: 200, body: slabs.get(id) };
+  };
+  const live = (calls) => calls.filter((c) => c.method === "PUT");
+
+  it("tries card_type omitted, then \"\", then null, each a counted write, and stops at the first 2xx", async () => {
+    const refused = { status: 400, body: { detail: "card_type: not a valid choice" } };
+    const made = api({ "PUT /slabs/*": putBy(() => made.stub, { omitted: refused, empty_string: { status: 400, body: { error: "bad card_type" } } }) });
+    const s = sink();
+    const { out, lines } = await run(made.api, s);
+    assert.equal(out.ok, true, out.reason);
+    const puts = live(made.stub.calls);
+    // Three on the live slab (the null body worked), plus the one on the deleted slab.
+    assert.deepEqual(puts.map((c) => variantOf(c.body)), ["omitted", "empty_string", "null", "null"]);
+    assert.deepEqual(puts.slice(0, 3).map((c) => c.path), ["/slabs/5001", "/slabs/5001", "/slabs/5001"]);
+    assert.equal(out.writes, 7, "POST, three PUTs, DELETE, the late PUT, the duplicate POST");
+    assert.equal(out.findings.u9.worked, "null");
+    assert.deepEqual(out.findings.u9.tried.map((t) => [t.variant, t.status]), [["omitted", 400], ["empty_string", 400], ["null", 200]]);
+    assert.match(out.findings.u9.tried[0].text, /^object, keys \[detail\]; detail: "card_type: not a valid choice"$/);
+    assert.match(out.findings.u9.tried[1].text, /error: "bad card_type"/);
+    assert.equal(out.findings.u9.tried[2].text, null);
+    // The 2xx answer is the updateSlab capture; the refusal is its own capture, once (the first one).
+    const ups = s.uploads.filter((u) => u.endpoint === endpointName("updateSlab"));
+    assert.equal(ups.length, 1);
+    assert.equal(ups[0].status, 200);
+    const refusals = s.uploads.filter((u) => u.endpoint === endpointName("updateSlab", "refused"));
+    assert.equal(refusals.length, 1);
+    assert.equal(refusals[0].status, 400);
+    assert.deepEqual(Object.keys(refusals[0].shape).sort(), ["", "detail"]);
+    assert.ok(!JSON.stringify(refusals[0]).includes("not a valid choice"), "a capture holds a shape, never the text");
+    assert.equal(out.stored, 9, "the eight of a plain run, plus the refusal");
+    // The text is in the findings and the printed answers; one U9 line.
+    assert.ok(lines.some((l) => /PUT slabs\/<id> \(card_type omitted\) answered HTTP 400 \(object, keys \[detail\]; detail: "card_type: not a valid choice"\)/.test(l)));
+    const u9 = findingsLines(out.findings).filter((l) => l.includes("U9 PUT body:"));
+    assert.equal(u9.length, 1);
+    assert.match(u9[0], /card_type null works; tried in order: card_type omitted -> HTTP 400 \(object, keys \[detail\]; detail: "card_type: not a valid choice"\); card_type "" -> HTTP 400 .*; card_type null -> HTTP 200$/);
+    assert.ok(out.findings.refusals.some((r) => r.call.startsWith("PUT slabs/<id> (card_type omitted)") && r.status === 400 && /card_type: not a valid choice/.test(r.description)));
+    assert.equal(made.stub.state.slabs.size, 0);
+  });
+
+  it("stops at the first 2xx: a working second variant means no third PUT, and the late PUT reuses it", async () => {
+    const made = api({ "PUT /slabs/*": putBy(() => made.stub, { omitted: { status: 400, body: { detail: "no" } } }) });
+    const s = sink();
+    const { out } = await run(made.api, s);
+    assert.equal(out.ok, true, out.reason);
+    assert.deepEqual(live(made.stub.calls).map((c) => variantOf(c.body)), ["omitted", "empty_string", "empty_string"]);
+    assert.equal(out.writes, 6);
+    assert.equal(out.findings.u9.worked, "empty_string");
+    assert.match(findingsLines(out.findings).join("\n"), /U9 PUT body: card_type "" works/);
+    assert.equal(s.uploads.filter((u) => u.endpoint === endpointName("updateSlab")).length, 1);
+  });
+
+  it("when no variant works there is no updateSlab capture, U9 says NONE, every refusal is described, and the run still deletes and verifies", async () => {
+    const no = (n) => ({ status: 422, body: { detail: `refusal ${n}`, fields: ["a", "b"], nested: { x: "never described" } } });
+    const made = api({ "PUT /slabs/*": putBy(() => made.stub, { omitted: no(1), empty_string: no(2), null: no(3) }) });
+    const s = sink();
+    const { out, lines } = await run(made.api, s);
+    assert.equal(out.ok, true, out.reason);
+    assert.equal(out.findings.u9.worked, null);
+    assert.equal(s.uploads.filter((u) => u.endpoint === endpointName("updateSlab")).length, 0);
+    assert.equal(s.uploads.filter((u) => u.endpoint === endpointName("updateSlab", "refused")).length, 1);
+    assert.match(findingsLines(out.findings).join("\n"), /U9 PUT body: NONE worked; tried in order:/);
+    assert.ok(lines.some((l) => /card_type null\) answered HTTP 422 \(object, keys \[detail, fields, nested\]; detail: "refusal 3"; fields: \["a", "b"\]\)/.test(l)));
+    assert.ok(!JSON.stringify({ lines, f: out.findings }).includes("never described"));
+    // The late PUT on the deleted slab used the null body (the one already known to be refused).
+    assert.equal(variantOf(live(made.stub.calls).at(-1).body), "null");
+    assert.equal(made.stub.state.slabs.size, 0);
+    assert.equal(out.writes, 7);
+  });
+
+  it("a 5xx, 401 or 429 on a variant stops the run (no further variant); the slab is still deleted and verified", async () => {
+    for (const status of [500, 429, 401]) {
+      const made = api({ "PUT /slabs/*": () => ({ status, body: { detail: "x" } }) });
+      const { out } = await run(made.api, null);
+      assert.equal(out.ok, false, String(status));
+      assert.equal(out.stage, "write", String(status));
+      assert.equal(live(made.stub.calls).length, 1, `${status}: one PUT only`);
+      assert.equal(made.stub.state.slabs.size, 0, `${status}: cleaned up`);
+      assert.deepEqual(out.leftovers, []);
+    }
+  });
+
+  it("every other refusal carries a description too, but the sold list is never described", async () => {
+    const made = api({
+      "GET /slabs/*": ({ path }) => (path.endsWith("5001") ? { status: 403, body: { detail: "Cannot read this slab: Ünïcode".padEnd(300, "x") } } : { status: 404, body: { detail: "Not found" } }),
+      "GET /my/slabs": ({ query }) => (query.get("status") === "sold" ? { status: 403, body: { detail: `Sold list refused for ${PII[0]} ${PII[1]}`, buyer: PII[0], list: [PII[2]] } } : { status: 200, body: [] }),
+    });
+    const { out, lines } = await run(made.api, null);
+    const getRef = out.findings.refusals.find((r) => r.call === "GET slabs/<id>");
+    assert.ok(getRef && getRef.status === 403);
+    assert.ok(getRef.description.startsWith('object, keys [detail]; detail: "Cannot read this slab: ?n?code'));
+    assert.ok(getRef.description.length < 260, "text is cut to 200 characters");
+    const sold = out.findings.refusals.find((r) => r.call === "GET my/slabs (sold)");
+    assert.deepEqual(sold, { call: "GET my/slabs (sold)", status: 403, description: null });
+    const everything = JSON.stringify({ lines, f: out.findings, c: out.captures });
+    piiFree(everything, "refusal output");
+    assert.ok(!everything.includes("Sold list refused"));
+    assert.ok(lines.some((l) => l === "note: GET my/slabs (sold) answered HTTP 403"));
+  });
+
+  it("describeErrorBody: shape, keys and strings only; printable ASCII, 200 characters, PII keys dropped, nothing from nested objects", () => {
+    const d = describeErrorBody({ detail: "é".repeat(500), errors: ["one", "two"], mixed: ["one", 2], inner: { x: "hidden" }, count: 3, buyer_email: PII[1], name: PII[0], "9f8e7d6c5b4a39281716": "value-as-key" });
+    assert.deepEqual(d.keys, ["detail", "errors", "mixed", "inner", "count", "*"]);
+    assert.deepEqual(d.strings.map((x) => x.key), ["detail", "errors", "*"]);
+    assert.equal(d.strings[0].text, "?".repeat(200));
+    assert.deepEqual(d.strings[1].text, ["one", "two"]);
+    assert.deepEqual(Object.keys(d.shape).sort(), ["", "*", "count", "detail", "errors", "errors[]", "inner", "inner.x", "mixed", "mixed[]"].sort());
+    const line = describeLine(d);
+    assert.ok(!line.includes("hidden") && !line.includes(PII[1]) && !line.includes(PII[0]));
+    // other bodies
+    assert.deepEqual(describeErrorBody(null), { shape: {}, keys: [], strings: [] });
+    assert.equal(describeLine(describeErrorBody(null)), "no JSON body");
+    assert.equal(describeLine(describeErrorBody(["a", "b"])), 'array; []: ["a", "b"]');
+    assert.equal(describeLine(describeErrorBody([1, 2])), "array");
+    assert.equal(describeLine(describeErrorBody("text")), "string");
+    assert.equal(describeLine(describeErrorBody({ detail: "x" })), 'object, keys [detail]; detail: "x"');
+    const many = describeErrorBody(Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`k${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}`, "v"])));
+    assert.equal(many.keys.length, 20);
+    assert.equal(describeErrorBody({ a: Array.from({ length: 30 }, () => "s") }).strings[0].text.length, 10);
+  });
+});
+
 describe("myslabs-capture (the command)", () => {
   const withEnv = async (fn) => {
     process.env.MYSLABS_CLIENT_ID = CLIENT_ID;
@@ -651,7 +799,9 @@ describe("myslabs-capture (the command)", () => {
         assert.equal(process.env.MYSLABS_CLIENT_SECRET, undefined);
         const files = await readdir(dir);
         assert.ok(files.includes("myslabs-findings.json"));
-        for (const n of MYSLABS_CAPTURE_ENDPOINTS) assert.ok(files.includes(`${myslabsCaptureSlug(n)}.json`), n);
+        // Every capture name but the refused PUT's (this stub's PUT is not refused).
+        for (const n of MYSLABS_CAPTURE_ENDPOINTS.filter((x) => !x.endsWith("#refused"))) assert.ok(files.includes(`${myslabsCaptureSlug(n)}.json`), n);
+        assert.ok(!files.includes(`${myslabsCaptureSlug(endpointName("updateSlab", "refused"))}.json`));
         for (const f of files) {
           const body = await readFile(path.join(dir, f), "utf8");
           secretFree(body, f);
