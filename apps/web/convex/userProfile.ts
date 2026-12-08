@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import { getCurrentUserId } from "./auth";
 import { binderOpenPreferenceValidator, collectionCopyConditionValidator, themePreferenceValidator } from "./schema";
 import { DEFAULT_CONDITION } from "./collection";
-import { listingPlatformForSite, stopListingForSite } from "./listingOutbox";
+import { listingPlatformForSite, listingStateOf, stopListingForSite } from "./listingOutbox";
 import { holdTestListingOff, setUpListing } from "./listingSync";
 import { landBscSellerId } from "./bscSellerId";
 
@@ -484,6 +484,14 @@ export const setSiteReauthState = internalMutation({
      * given by the other callers.
      */
     markStored: v.optional(v.literal(true)),
+    /**
+     * NEO-749: given with `needsReauth: false` by a MySlabs token refresh. A
+     * working token does not answer the prompt a failed post-store discard
+     * raised, so the flag stays set while that platform's listing state is held
+     * (no stamp, not dormant, no test marker; the connect left it so). Never
+     * given by the other callers.
+     */
+    keepWhileHeld: v.optional(v.literal(true)),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -494,6 +502,14 @@ export const setSiteReauthState = internalMutation({
 
     const current = profile?.siteCredentials || [];
     const idx = current.findIndex((c) => c.site === args.site);
+
+    if (args.keepWhileHeld && !args.needsReauth && idx >= 0 && current[idx].needsReauth === true) {
+      const platform = listingPlatformForSite(args.site);
+      const state = platform ? await listingStateOf(ctx, args.userId, platform) : null;
+      if (state && state.listingStartedAt === undefined && state.dormant === undefined && state.testListingOff !== true) {
+        return null;
+      }
+    }
 
     // Nothing to clear on a site we know nothing about.
     if (idx < 0 && !args.needsReauth) return null;

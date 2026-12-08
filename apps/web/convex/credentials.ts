@@ -3091,7 +3091,8 @@ function myslabsCallFailure(err: unknown): MyslabsConnectError {
  * /credentials/<key>`; already under the lock), and the saved sign-in with it,
  * so no flag claims a session that is gone. Logged; never throws. When the
  * DELETE fails the session is still at rest and the sign-in stays saved, so the
- * credential is flagged `needsReauth`: the seller is asked to connect again
+ * credential is flagged `needsReauth` (so is a DELETE that worked but whose
+ * status removal threw, same path): the seller is asked to connect again
  * (which replaces the stored session) and the drain, which refuses a
  * `needsReauth` credential, does not work on it. The drain hold stays with the
  * caller either way.
@@ -3111,8 +3112,13 @@ async function discardMyslabsSession(ctx: Pick<ActionCtx, "runMutation">, userId
     logMyslabsCredentialCall(`discard_${reason}`, startedAt, "network");
   }
   if (discarded) {
-    await ctx.runMutation(internal.userProfile.removeSiteCredentialStatus, { userId, site: "myslabs" });
-    return;
+    try {
+      await ctx.runMutation(internal.userProfile.removeSiteCredentialStatus, { userId, site: "myslabs" });
+      return;
+    } catch {
+      // The session is gone but its saved sign-in stays: the flag path below.
+      logMyslabsCredentialCall(`discard_${reason}`, startedAt, "status_remove_failed");
+    }
   }
   try {
     await ctx.runMutation(internal.userProfile.setSiteReauthState, {
@@ -3444,7 +3450,13 @@ async function refreshMyslabsToken(ctx: Pick<ActionCtx, "runMutation">, userId: 
     // The body carries the new bearer: dropped unread; the caller re-reads the cached token.
     await response.body?.cancel().catch(() => undefined);
     logMyslabsCredentialCall("refresh", startedAt, "ok", response.status);
-    await ctx.runMutation(internal.userProfile.setSiteReauthState, { userId, site: "myslabs", needsReauth: false });
+    // A listing state a failed discard left held keeps its re-auth prompt.
+    await ctx.runMutation(internal.userProfile.setSiteReauthState, {
+      userId,
+      site: "myslabs",
+      needsReauth: false,
+      keepWhileHeld: true,
+    });
     return true;
   }
   const errorClass = await serviceErrorClass(response);

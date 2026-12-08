@@ -82,3 +82,15 @@ Second delta (drain hold during connect; resumable purge):
   connected. Widening `staleLinks` to `known === accountKey` is safe only
   because the drain binds `platformAccountId` before its first link write
   (`run.boundAccount` starts null each run): verify that ordering on any port.
+
+Third delta (failed discard -> needsReauth with `markStored`):
+
+- A re-auth flag used as a hold is only as durable as its clearers. Grep every
+  `setSiteReauthState(..., needsReauth: false)` for the site: a token refresh
+  that succeeds with the very key that should have been discarded clears it.
+  Here it held because every refresher (drain, order poll) is gated on the
+  listing stamp the connect hold cleared (`pushesCounts`), so only a
+  user-initiated Disconnect (stale bearer) can clear it. Re-check if a
+  non-stamp-gated token reader for the site is ever added.
+- A `v.literal(true)` opt-in arg on a shared internal mutation is fine when the
+  only caller hard-codes the site and passes the identity-derived owner.

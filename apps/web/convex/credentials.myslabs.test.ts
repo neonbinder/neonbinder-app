@@ -11,6 +11,7 @@ import { internal } from "./_generated/api";
 import schema from "./schema";
 import { __resetContractCache, credKey, fakeMyslabsCredentialKeyFor } from "./credentials";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
+import * as userProfileModule from "./userProfile";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -473,6 +474,81 @@ describe("connectMyslabs: replacing the key on another MySlabs account", () => {
       expect(await links(t)).toEqual(["R-A:live"]);
       await drainScheduled(t);
       expect(await stampOf(t)).toBeNull();
+    });
+
+    describe("the re-auth prompt outlives a working token while the hold stands", () => {
+      /** A failed discard: the prompt is up and the listing state is held (no stamp, not dormant). */
+      async function discardFailed(t: ReturnType<typeof convexTest>) {
+        await seller(t, { account: OLD_ACCOUNT, statuses: ["ended"] });
+        await bindState(t, OLD_ACCOUNT);
+        stub((p, i) =>
+          i?.method === "DELETE" ? res({ error_class: "internal" }, 500) : res({ accountKey: "nope", expiresAt: 1 }),
+        );
+        expect(await connect(t)).toEqual({ ok: false, error: "unavailable" });
+        expect(await entry(t)).toMatchObject({ hasCredentials: true, needsReauth: true });
+        expect(await stampOf(t)).toBeNull();
+      }
+      /**
+       * Disconnect's token step: a stale cached token is renewed through
+       * `refreshMyslabsToken` (no backoff; the lock is already held), and the
+       * service still refuses to delete the session.
+       */
+      async function disconnectRefreshing(t: ReturnType<typeof convexTest>) {
+        let reads = 0;
+        const calls = stub((path, init) => {
+          if (init?.method === "DELETE") return res({ error_class: "internal" }, 500);
+          if (path === "/myslabs/refresh") return res({ token: "ignored", expiresAt: 1 });
+          reads += 1;
+          return reads === 1
+            ? res({ token: "old", expiresAt: Date.now() - 1000 })
+            : res({ token: "new", expiresAt: Date.now() + 3_600_000 });
+        });
+        expect(await t.action(internal.credentials.disconnectMyslabsAndWithdraw, { userId: USER })).toEqual({
+          ok: false,
+          notEnded: 0,
+        });
+        expect(calls.map((c) => new URL(c.url).pathname)).toContain("/myslabs/refresh");
+      }
+
+      test("a later Disconnect's refresh leaves needsReauth set (and its since stamp)", async () => {
+        const t = convexTest(schema, modules);
+        await discardFailed(t);
+        const since = (await entry(t))?.needsReauthSince;
+        await disconnectRefreshing(t);
+        expect(await entry(t)).toMatchObject({ hasCredentials: true, needsReauth: true, needsReauthSince: since });
+      });
+
+      test.each([
+        ["listing started (a stamp)", { listingStartedAt: 7 }],
+        ["listing stopped (dormant)", { dormant: "noCredentials" }],
+        ["the E2E marker", { testListingOff: true }],
+      ])("a refresh still clears it when the state is not held: %s", async (_label, patch) => {
+        const t = convexTest(schema, modules);
+        await discardFailed(t);
+        await t.run(async (ctx) => {
+          const st = await ctx.db.query("marketplaceListingStates").first();
+          await ctx.db.patch(st!._id, patch as never);
+        });
+        await disconnectRefreshing(t);
+        expect((await entry(t))?.needsReauth).toBeFalsy();
+      });
+    });
+
+    test("a status removal that throws after a DELETE that worked still flags needsReauth and never throws", async () => {
+      const t = convexTest(schema, modules);
+      await seller(t, { account: OLD_ACCOUNT, statuses: ["live"] });
+      await bindState(t, OLD_ACCOUNT);
+      const remove = userProfileModule.removeSiteCredentialStatus as unknown as {
+        _handler: (...args: unknown[]) => Promise<unknown>;
+      };
+      const spy = vi.spyOn(remove, "_handler").mockRejectedValueOnce(new Error("write conflict"));
+      const calls = stub((p, i) => (i?.method === "DELETE" ? new Response(null, { status: 204 }) : res({ accountKey: "nope", expiresAt: 1 })));
+      expect(await connect(t)).toEqual({ ok: false, error: "unavailable" });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
+      expect(await entry(t)).toMatchObject({ hasCredentials: true, needsReauth: true });
+      expect(await stampOf(t)).toBeNull();
+      expect(logs.join("\n")).toContain("status_remove_failed");
     });
 
     test("a discard that works removes the sign-in instead (no prompt)", async () => {
