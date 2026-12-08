@@ -1377,3 +1377,156 @@ passes), plus the production client id. Refresh grant only.
 - Stores only `{endpoint, status, shape}` per write through
   `/__fake/write-captures` as the loader SA, after the cleanup. Re-run only
   when a PR changes publish, price-quantity, withdraw or media.
+
+## Fake MySlabs (NEO-749, PR A)
+
+The same service fakes MySlabs, built exactly like the fake eBay. **It never
+contacts MySlabs**, and nothing in `apps/web` calls it yet (PR A is inert). It
+lives in `src/myslabs/`, shares the fake's auth, faults, misses, request log,
+shapes and write captures, and holds its seller state in memory per namespace
+beside the BSC and eBay state (`NamespaceState.myslabs`, at most 5000 slabs).
+It answers only from its own state: nothing is recorded, and an unmodelled
+route is a `501` with `x-nb-fake: unrecorded` and a needs-model miss (method
+and template only).
+
+### Paths and tokens
+
+The real base is `https://myslabs.com/api/v2`; the fake's is
+`<FAKE>/myslabs/api/v2`. Every call needs rules 1 and 2 of "Who may call it".
+Templates (what faults, misses and the log show, never an id) are
+`myslabs/api/v2/oauth2/token`, `.../slabs`, `.../slabs/:slabId`,
+`.../my/slabs`; with the method in front they are the capture endpoint names.
+
+- **`POST oauth2/token`**: `Authorization: Basic` with a client pair,
+  `grant_type=client_credentials` (the default when absent), optional
+  `scope`. Answer `{access_token, expires_in: 86400, token_type: "Bearer",
+  scope}`. Errors are token-style `{error: code}`: `invalid_client` (401),
+  `unsupported_grant_type` (400), `invalid_scope` (400).
+- **The fixed fake client pair.** The secret is the constant
+  `fake-myslabs-client-secret`; the client id carries the namespace
+  (`fake-myslabs-s-<ns>` for a seller, `fake-myslabs-n-<ns>` for a non-seller),
+  as BSC's username does, so each test user has an account of its own.
+  `POST /__fake/myslabs/client {ns, seller?}` returns the pair.
+- **Bearer tokens** are sealed and stateless (`msl_` prefix), carry the
+  namespace and role, last 24 h, and die with `reset-all`. An unknown or
+  missing bearer is `401 {"detail":"Authentication credentials were not
+  provided."}`.
+
+### Slabs
+
+`POST /slabs`, `GET /slabs/:id`, `PUT /slabs/:id`, `DELETE /slabs/:id`, and the
+lists `GET /slabs` (everyone's for-sale, here the namespace's) and `GET
+/my/slabs` (the seller's own), as in the published OpenAPI spec:
+
+- `price` and `shipping_cost` are decimal strings on the wire and in the
+  state (integer cents inside); `external_id` is stored and returned.
+- The enums (publish type, category, grader, condition, lot type) are the
+  spec's; a bad value is `400 {"error":"The field '<name>' is invalid"}` and a
+  missing required one is `400 {"error":"The field '<name>' is required"}`.
+  Other errors are DRF `{detail}`.
+- **`PUT` needs the full body** (every required field), not a patch; an omitted
+  optional field keeps its value. `DELETE` honours `reject_pending_offers`
+  (pending offers block the delete with the spec's 403 text unless it is true);
+  a sold or being-paid-for slab is `403 "Cannot delete a sold slab"` / `"Cannot
+  delete a slab that is being paid for or has active offers"`. A deleted slab
+  is `404 {"detail":"Not found"}` for every read and write.
+- **Lists** take `status` (`for-sale` | `sold`), `query`, `sort`, `page`,
+  `page_count` (bad values `400`). A `for_sale: false` slab is not in the
+  for-sale list (**unconfirmed**, U8).
+- A non-seller client gets `403 {"detail":"..."}` on seller routes
+  (**the text is unconfirmed**, U7).
+
+### Sales controls (rules 1 and 2, on the control router)
+
+Controls never POST a webhook; a spec that wants one asks for the envelope and
+sends it itself.
+
+| Control | Effect |
+|---|---|
+| `POST /__fake/myslabs/mark {ns, slabId, event}` | `SOLD_PAYMENT_PENDING` (slab sold, no payment), `PAYMENT_COMPLETE` (adds `sold_date` and a payment with a synthetic buyer), `NON_PAYMENT` (back for sale). `409`/`404` when the transition does not apply. |
+| `POST /__fake/myslabs/webhook-envelope {ns, slabId, event}` | The exact envelope MySlabs posts, `{slab, event_type, event_timestamp}`, where `slab.publish_type` is the label ("Slabbed Card") and `payment` is null on `SOLD_PAYMENT_PENDING`. `409` if that event was never marked on the slab. |
+| `POST /__fake/myslabs/offers {ns, slabId, count}` | Sets the number of pending offers (0-100). |
+| `GET /__fake/myslabs/slabs?ns=&limit=` | The namespace's slabs (ids, titles, status), for assertions. |
+| `POST /__fake/myslabs/client {ns, seller?}` | The fixed client pair for the namespace. |
+
+### Faults on MySlabs paths
+
+The existing fault rules apply to a `myslabs/` template. `429` answers
+`{"detail":"Request was throttled. Expected available in N seconds."}` (`N` =
+`retryAfterS`, default 30). `unauthorized` (also valid on `ebay/`) answers the
+401 body above. A new kind **`forbidden`** (MySlabs only) answers the 403
+non-seller body. A rule on the wrong marketplace's prefix is refused when set.
+
+### Write and read captures
+
+Capture names are `<METHOD> <template>` (plus ` #sold` or ` #duplicate`):
+token, create, get, update, delete, `my/slabs` for-sale and sold, and the
+duplicate-create answer. The fake synthesises the same eight and checks an
+uploaded one against its own shape (`ok`, `shape_drift`, `unknown_endpoint`);
+fields real MySlabs may omit (`grade`, `condition`, `minimum_offer` on list
+items, and `payment` on the sold list) are optional. **MySlabs captures are not
+on the required list**, so `missing()` is unchanged: no Convex side or E2E
+seed sees a new missing list.
+
+### Recorder: MySlabs (local only, never CI)
+
+Two commands of `recorder/cli.js`; the client is `recorder/myslabs-api.ts`.
+
+```
+MYSLABS_CLIENT_ID=... MYSLABS_CLIENT_SECRET=... \
+  node dist/recorder/cli.js myslabs-capture --image-url <https url> (--fake <url> | --out <dir>) [--yes]
+MYSLABS_CLIENT_ID=... MYSLABS_CLIENT_SECRET=... \
+  node dist/recorder/cli.js myslabs-undo [--slab-id <n,n>] [--yes]
+```
+
+- **Credentials** come only from those two environment variables of that one
+  process. They are read after a confirmed `--yes` (a dry run reads none and
+  prints only whether each is set), removed from the environment as they are
+  read, never written to disk, never in a flag (`--client-id`, `--client-secret`,
+  `--secret`, `--token`, `--key`, `--api-key` are refused), never printed, and
+  blanked in memory at the end. Errors name a variable, never a value.
+- **One host**: `https://myslabs.com/api/v2` only (any other URL is refused
+  before it is sent; redirects are errors). Calls are paced at one a second, at
+  most 60 a run, never retried, and the run stops on the first 401, 429 (the
+  seconds it names are printed), 5xx, timeout or network error.
+- **`myslabs-capture`** is a dry run without `--yes`: the exact requests, with the
+  secret shown as `<redacted>`. With `--yes` it creates ONE slab titled `NB
+  CAPTURE ...`, `for_sale: false`, priced 999.99, using `--image-url` (an https
+  picture MySlabs can fetch, at most 200 characters), then reads it, PUTs the
+  full body with the price changed, reads the for-sale list, the same list with
+  `query=NB CAPTURE`, and the sold list (page size 1, so at most one real sale
+  is read), deletes it (`reject_pending_offers=true`), checks 404, PUTs the
+  deleted slab, creates again with the same `external_id`, and deletes anything
+  that made. A `finally` removes whatever the run created (three tries each, one
+  token re-grant on a 401) and verifies it is gone; stop signals are held while a
+  slab may exist (a second one prints what may be left and the undo command).
+  Nothing is uploaded unless the cleanup was verified.
+- **Output** is shapes only (`{endpoint, status, shape}`: key paths and types,
+  never a value), uploaded to `--fake` and/or written to `--out` (one JSON file
+  per capture plus `myslabs-findings.json`). The sanitiser drops, at every depth
+  and before any shape is taken, every key naming a buyer, a mail or phone, an
+  address or a person (`buyer*`, `*mail*`, `*phone*`, `*address*`, names, street,
+  zip, city, ...). A URL in the findings is cut to its origin and path.
+- **`myslabs-undo`** deletes every slab on the account whose title starts with `NB
+  CAPTURE` (found in the for-sale list), and each `--slab-id` given whose title
+  starts with it (a not-for-sale slab may not be in the list); any other title is
+  left alone. It verifies each is gone.
+
+The run prints plain answers to the unknowns below.
+
+### Unconfirmed assumptions (until the capture runs)
+
+The fake is built from the OpenAPI spec alone. These are guesses, each settled
+by one line of the capture's output, and each is documented here so no spec or
+adapter leans on it:
+
+| | Assumption | Capture answers |
+|---|---|---|
+| U1 | An external image URL is accepted in `slab_image_1`, and returned unchanged | whether it is accepted and what URL comes back |
+| U2 | The fake sends no rate-limit headers | which rate-limit headers MySlabs sends |
+| U3 | A reused `external_id` is accepted | whether a duplicate after a delete is refused, and its text |
+| U4 | A `PUT` on a deleted slab is `404` | its status and text |
+| U5 | The lists answer a bare array | the real top-level shape of `my/slabs` |
+| U6 | `GET /slabs/:id` carries `sold_date` | whether it does |
+| U7 | A non-seller's 403 text | the real text (only if the account is not a seller) |
+| U8 | A `for_sale: false` slab is not in the for-sale list | whether it is hidden |
