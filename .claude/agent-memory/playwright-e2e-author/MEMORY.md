@@ -90,6 +90,7 @@
 - [Same-name eras](patterns_same_name_team_eras_unprovable_on_a_card.md) — alias holder makes the drawer the proof
 - [Stuck lookup validators](patterns_stuck_looking_up_check_returns_validators.md) — read Convex logs first
 - [Pick List bands](patterns_pick_list_title_bands_and_probing_a_query.md) — NEO-590 band rowheaders
+- [Pick List Condensed columns](patterns_pick_list_condensed_columns_and_variant_rule.md) — NEO-753 header array, Variant cell by index, rule colour via toHaveCSS; no chip: sr-only kind measured, regex keeps trailing space
 - [Seed review state](patterns_seeding_a_review_state_for_screenshots.md) — scratchpad script over /testing hops
 - [Out the Door](patterns_dashboard_out_the_door_handles.md) — region "eBay order #<no>"
 - [Over-cap look](patterns_over_cap_field_look_and_team_city_fixtures.md) — aria-invalid titles, city-cut fixtures; NEO-712 tile tail highlight
