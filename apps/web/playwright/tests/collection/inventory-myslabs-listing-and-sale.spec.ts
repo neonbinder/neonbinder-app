@@ -287,9 +287,12 @@ test(
     await expect(said(`Common price for ${TITLE} is $${COMMON_PRICE}.00`)).toBeVisible();
     await expect(commonPrice).toBeHidden();
 
-    // Each card's short name, as its quantity field names it ("Quantity of <card> in <box>").
+    // Each card's short name, as its quantity field names it ("Quantity of <card> in <box>"). The minted
+    // name is the card's own name, not a linked player, so the row shows it ("#1 Msla...") while the
+    // field's name carries the number alone (`shortCardName`, NEO-528): find the field through its row.
     const shortOf = async (player: string): Promise<string> => {
-      const field = boxList.getByRole("textbox", { name: new RegExp(`^Quantity of .*\\b${escapeRe(player)}\\b.* in ${escapeRe(boxName)}$`) });
+      const row = boxList.getByRole("listitem").filter({ hasText: new RegExp(`\\b${escapeRe(player)}\\b`) });
+      const field = row.getByRole("textbox", { name: new RegExp(`^Quantity of .+ in ${escapeRe(boxName)}$`) });
       const named = new RegExp(`^Quantity of (.+) in ${escapeRe(boxName)}$`).exec(await nameOf(field));
       expect(named, `a quantity field for ${player}`).not.toBeNull();
       return named![1];
@@ -402,11 +405,15 @@ test(
     // The row draws its parts twice (wide columns and a phone's one cell): only the shown copy counts.
     const orderLink = seen(pick.table.getByRole("link", { name: `MySlabs ${slabA.id} on your Sales tab`, exact: true }));
     await expect(orderLink).toBeVisible();
-    const pickRowA = pickRow(pick.table, short.a);
-    await expect(pickRowA.getByRole("link", { name: `MySlabs ${slabA.id} on your Sales tab`, exact: true }).first()).toBeAttached();
+    // Card A's short name is its number alone ("#1"), which another set's row on this account may share
+    // (the Pulled name is a prefix match): the row is the one holding this order's link.
+    const pickRowA = pickRow(pick.table, short.a).filter({
+      has: page.getByRole("link", { name: `MySlabs ${slabA.id} on your Sales tab`, exact: true }),
+    });
+    await expect(pickRowA).toHaveCount(1);
     await expectAccessible(page, { label: "Pick List, a MySlabs sale to pull" });
     // Pulled: MySlabs reports no shipped state, so the last line pulled ships the order (NEO-749).
-    const pulled = pulledToggle(pick.table, short.a);
+    const pulled = pulledToggle(pickRowA, short.a);
     await expect(pulled).toHaveAttribute("aria-pressed", "false");
     await pulled.click();
     await expect(pulled).toHaveAttribute("aria-pressed", "true");

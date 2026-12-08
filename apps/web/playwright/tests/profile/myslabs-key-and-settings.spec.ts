@@ -101,7 +101,10 @@ function panelOf(page: Page) {
 /** Sets the three listing settings and saves them; the switch first, so "Saved." also says its write landed. */
 async function saveSettings(page: Page, to: { offers: boolean; minimum: string; shipping: string }): Promise<void> {
   const p = panelOf(page);
-  if ((await p.offers.isChecked()) !== to.offers) await p.offers.click();
+  // The pointer: a click on the switch's label, "Take offers" (the whole row is the label). The input
+  // itself is visually hidden under the switch's drawn track, so a click aimed at it lands on the
+  // track, as a mouse user's does (the eBay "Take Best Offers" switch is driven the same way).
+  if ((await p.offers.isChecked()) !== to.offers) await p.settings.getByText("Take offers", { exact: true }).click();
   await expect(p.offers).toBeChecked({ checked: to.offers });
   await p.minimum.fill(to.minimum);
   await p.shipping.fill(to.shipping);
