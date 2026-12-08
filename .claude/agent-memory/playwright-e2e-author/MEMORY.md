@@ -69,6 +69,7 @@
 - [Adopting specs reseed](pattern_adopting_specs_need_reseed_for_planted_break.md) — failed reseed = silent green
 - [Vite from HEAD snapshot](patterns_probe_vite_from_a_head_snapshot.md) — builders' edits HMR-crash a worktree Vite
 - [Publisher vs BSC facets](reference_compare_a_publisher_checklist_with_bsc_facets.md) — one aggregation call
+- [NEO-752 add-only parallel](patterns_neo752_collected_parallel_add_only_specs.md) — Check for new cards, Added N, Cards (N) heading, born BCV- numbers
 - [Checklist = Match Cards source](patterns_checklist_is_a_match_cards_source.md) — NEO-496 paused open, name fallback
 - [Blocked parallel](patterns_blocked_parallel_via_a_collector_copy.md) — NEO-496 Have one built-parallel card
 - [Split list vs page scroll](patterns_split_list_scroll_from_page_scroll_in_a_viewport_red.md) — read which scroll failed
@@ -89,6 +90,7 @@
 - [Same-name eras](patterns_same_name_team_eras_unprovable_on_a_card.md) — alias holder makes the drawer the proof
 - [Stuck lookup validators](patterns_stuck_looking_up_check_returns_validators.md) — read Convex logs first
 - [Pick List bands](patterns_pick_list_title_bands_and_probing_a_query.md) — NEO-590 band rowheaders
+- [Pick List Condensed columns](patterns_pick_list_condensed_columns_and_variant_rule.md) — NEO-753 header array, Variant cell by index, rule colour via toHaveCSS; no chip: sr-only kind measured, regex keeps trailing space
 - [Seed review state](patterns_seeding_a_review_state_for_screenshots.md) — scratchpad script over /testing hops
 - [Out the Door](patterns_dashboard_out_the_door_handles.md) — region "eBay order #<no>"
 - [Over-cap look](patterns_over_cap_field_look_and_team_city_fixtures.md) — aria-invalid titles, city-cut fixtures; NEO-712 tile tail highlight
@@ -239,6 +241,7 @@
 - [card= rings, detail= drawer](patterns_collection_card_param_rings_detail_opens_drawer.md) — binder link no drawer; admin Back goes bare, lands Sync
 - [Set Builder Tidy Up All](patterns_set_builder_tidy_up_all_after_a_finished_run.md) — NEO-739 leave via "Back to the Set Builder"; clear run by hand (no end screen); plants
 - [Unknown card tag sources](reference_neo743_unknown_card_tag_fixture_sources.md) — NEO-743: BSC-only tokens; chip map/drop handles; Tags hub link after signIn; bare SN unowned
+- [User time vs storage wait](patterns_user_exec_time_splits_code_from_storage_wait.md) — same reads + user time as main, bigger exec = environment; heavy subscription stalls new ones
 - [MySlabs fake specs](patterns_myslabs_fake_specs.md) — NEO-749 hop helpers; pending shows on Sales; pulled paid order ships; Pick List order is text
 - [Switch and card-name locators](switch-and-card-name-locators.md) — sr-only Switch: click label text; form-minted cards have no player, a11y name is "#N" only; hasText string not \b
 - [Chip token in a fixture name](patterns_fixture_names_ending_in_a_chip_token.md) — NEO-743 strips CO/LL/TC… from names; header and Player group show the stripped name

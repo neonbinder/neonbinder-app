@@ -451,6 +451,21 @@ describe("NEO-522: a row read from across the room", () => {
     expect(thick(await screen.findByRole("table", { name: "Sales Neon Binder couldn't place" }))).toHaveLength(0);
   });
 
+  it("hides a phone row's variant span when it holds nothing, so no stray gap sits before the number", async () => {
+    window.localStorage.setItem(PICK_DENSITY_KEY, "condensed");
+    resetPickDensityForTests();
+    renderPick();
+    const trout = await rowOf(/^Pulled #27 Mike Trout/);
+    const phone =[...trout.querySelectorAll("td")].find((td) => td.classList.contains("md:hidden"))!;
+    // The flex row's first-level spans: quantity, variant, number, player. The variant's is the one with the chip gap.
+    const variant = [...phone.querySelectorAll("span")].filter((el) => el.className.includes("gap-1.5") && el.parentElement?.className.includes("items-baseline"));
+    expect(variant).toHaveLength(1);
+    expect(variant[0].className).toContain("empty:hidden");
+    // The wide Variant cell stays a cell of its own, so the columns line up.
+    // (NEO-753: it holds the kind as screen-reader text now, no chip.)
+    expect([...trout.querySelectorAll("td")].some((td) => td.className.includes("max-md:hidden") && td.querySelector(".sr-only")?.textContent === "Base ")).toBe(true);
+  });
+
   it("names the card's team on its picture, where the row no longer prints it", async () => {
     renderPick();
     expect(await screen.findByRole("button", { name: /^Bigger picture of #27 Mike Trout, Angels, / })).toBeTruthy();
@@ -503,7 +518,7 @@ describe("NEO-522: Spacious or Condensed rows", () => {
       .map((td) => td.textContent)
       .join(" ");
 
-  it("opens Spacious; Condensed brings back the old rows: the team line, the kind chip and variant name in the Set column, the Not in Neon Binder chip under the variant", async () => {
+  it("opens Spacious; Condensed brings back the old rows: the team line, the variant name (the kind as screen-reader text) in the Variant column, the Not in Neon Binder chip in the Set column", async () => {
     renderPick();
     const table = await screen.findByRole("table", { name: "Cards to pull" });
     expect(option("Spacious").getAttribute("aria-checked")).toBe("true");
@@ -515,22 +530,26 @@ describe("NEO-522: Spacious or Condensed rows", () => {
     expect(option("Spacious").getAttribute("aria-checked")).toBe("false");
     expect(window.localStorage.getItem(PICK_DENSITY_KEY)).toBe("condensed");
     expect(table.className).not.toContain("nb-pick-spacious");
-    // No Variant column: the variant rides in the Set column, as before NEO-522.
-    expect(within(table).queryByRole("columnheader", { name: "Variant" })).toBeNull();
+    // A Variant column leads the number, as Spacious's does (the variant is the order a picker reads).
+    expect(within(table).getByRole("columnheader", { name: "Variant" })).toBeTruthy();
     expect(within(table).getByRole("button", { name: "Serial" })).toBeTruthy();
 
     // The team line under the name.
     const trout = await rowOf(/^Pulled #27 Mike Trout/);
     expect(rowWords(trout)).toContain("Angels");
     expect(within(trout).getAllByText("Angels").some((el) => el.className.includes("text-xs"))).toBe(true);
-    // The kind chip, then the variant's name beside it.
+    // NEO-753: no kind chip on a Condensed row (the coloured rule and the left stripe carry the kind);
+    // a screen reader still hears the word, then the variant's name as plain text beside it.
     const ohtani = await rowOf(/^Pulled #8B-7 Shohei Ohtani/);
+    expect(ohtani.querySelectorAll("td .nb-pick-band.nb-pick-chip")).toHaveLength(0);
     const kind = within(ohtani).getAllByText("Insert", { exact: true })[0];
-    expect(kind.className).toContain("bg-variant-insert");
-    expect(kind.className).toContain("text-xs");
-    expect(within(ohtani).getAllByText("8 Bit Ballers", { exact: true }).length).toBeGreaterThan(0);
+    expect(kind.className).toBe("sr-only");
+    const name = within(ohtani).getAllByText("8 Bit Ballers", { exact: true })[0];
+    expect(name.className).toContain("text-ink-2");
+    expect(name.className).not.toContain("border");
+    expect(kind.nextElementSibling).toBe(name);
     const schlittler = await rowOf(/^Pulled #111 Cam Schlittler/);
-    expect(within(schlittler).getAllByText("Parallel", { exact: true }).length).toBeGreaterThan(0);
+    expect(within(schlittler).getAllByText("Parallel", { exact: true }).every((el) => el.className === "sr-only")).toBe(true);
     // A sale filed with its set wears the chip under its variant, and no note repeats it.
     const nabers = await rowOf(/^Pulled 2024 Score #302, Malik Nabers/);
     expect(within(nabers).getAllByText("Not in Neon Binder", { exact: true }).length).toBeGreaterThan(0);
@@ -541,8 +560,6 @@ describe("NEO-522: Spacious or Condensed rows", () => {
     expect(tick.className).not.toMatch(/size-(8|11)/);
     expect(tick.className).toContain("after:absolute");
     expect(tick.className).toContain("border-2");
-    // The old thin dividers: no heavier variant rule inside a set.
-    expect(table.querySelector("td[class*='border-b-[3px]']")).toBeNull();
   });
 
   it("is remembered on this device and read back on the next visit", async () => {
@@ -622,7 +639,115 @@ describe("NEO-522: Spacious or Condensed rows", () => {
     expect(heads.map((th) => th.textContent?.replace(/\s+/g, " ").trim()).sort()).toEqual(expect.arrayContaining(["Condition", "No.", "Order"]));
   });
 
-  it("puts the Not in Neon Binder chip under the variant chip in the Set cell on a Condensed row, not in the Player cell, with no note (NEO-590)", async () => {
+  it("rules the same heavier variant line on Condensed rows, from the Variant column on, a thin one elsewhere", async () => {
+    renderPick();
+    await screen.findByRole("table", { name: "Cards to pull" });
+    fireEvent.click(option("Condensed"));
+    const cellsOf = async (name: RegExp) => [...(await rowOf(name)).querySelectorAll("td")];
+    const ruleOf = async (name: RegExp) => (await cellsOf(name)).at(-1)!.className;
+    // Same walk as Spacious: Base (#27, #150), Gold Foil, 8 Bit Ballers, 8 Bit Ballers Red.
+    expect(await ruleOf(/^Pulled #27 Mike Trout/)).toContain("border-rule");
+    expect(await ruleOf(/^Pulled #27 Mike Trout/)).not.toContain("border-b-[3px]");
+    const skenes = await ruleOf(/^Pulled #150 Paul Skenes/);
+    expect(skenes).toContain("border-b-[3px]");
+    expect(skenes).toContain("border-b-variant-parallel-rule");
+    expect(await ruleOf(/^Pulled #111 Cam Schlittler/)).toContain("border-b-variant-insert-rule");
+    expect(await ruleOf(/^Pulled #8B-7 Shohei Ohtani/)).toContain("border-b-variant-insert-parallel-rule");
+    // The set's last row: the next divider's own rule takes over.
+    expect(await ruleOf(/^Pulled #8B-12 Aaron Judge/)).not.toContain("border-b-[3px]");
+    // Starts at the Variant column, which leads the No.: the tick and picture (and slot, qty) keep the thin line.
+    const cells = await cellsOf(/^Pulled #150 Paul Skenes/);
+    const from = cells.findIndex((td) => td.textContent === "#150") - 1;
+    expect(from).toBeGreaterThan(1);
+    expect(cells[from].textContent).toContain("Base");
+    for (const td of cells.slice(0, from)) {
+      expect(td.className).toContain("border-rule");
+      expect(td.className).not.toContain("border-b-[3px]");
+    }
+    expect(cells.slice(from).every((td) => td.className.includes("border-b-variant-parallel-rule"))).toBe(true);
+    // Dense padding unchanged.
+    expect(cells[from].className).toContain("md:py-0.5");
+  });
+
+  it("draws no variant chip on a Condensed row: the kind is screen-reader text in the Variant cell and the phone's lead, then the name as plain text (NEO-753)", async () => {
+    renderPick();
+    await screen.findByRole("table", { name: "Cards to pull" });
+    fireEvent.click(option("Condensed"));
+    const ROLE_ROWS: [RegExp, string, string | null][] = [
+      [/^Pulled #27 Mike Trout/, "Base", null],
+      [/^Pulled #111 Cam Schlittler/, "Parallel", "Gold Foil"],
+      [/^Pulled #8B-7 Shohei Ohtani/, "Insert", "8 Bit Ballers"],
+      [/^Pulled #8B-12 Aaron Judge/, "Insert parallel", "8 Bit Ballers Red"],
+    ];
+    for (const [match, kind, name] of ROLE_ROWS) {
+      const row = await rowOf(match);
+      // No chip in the Variant cells: the kind chip's border and fill are gone from every cell's variant span.
+      expect(row.querySelectorAll(".nb-pick-band.nb-pick-chip")).toHaveLength(0);
+      const wide = [...row.querySelectorAll("td")].find((td) => td.nextElementSibling?.textContent?.startsWith("#") && td.className.includes("max-md:hidden"))!;
+      const phone = [...row.querySelectorAll("td")].find((td) => td.className.includes("md:hidden") && !td.className.includes("max-md:hidden"))!;
+      for (const cell of [wide, phone]) {
+        const words = [...cell.querySelectorAll(".sr-only")].filter((el) => el.textContent === `${kind} `);
+        expect(words, `${kind} in ${cell.className}`).toHaveLength(1);
+        if (name) expect(words[0].nextElementSibling?.textContent).toBe(name);
+      }
+      // Wide: the cell reads "Parallel Gold Foil" once the screen-reader word and the name are joined.
+      expect(wide.textContent?.trim()).toBe(name ? `${kind} ${name}` : kind);
+    }
+  });
+
+  it("keeps a listing's own variant word, plain beside the name, with no chip and no kind (NEO-753)", async () => {
+    const { DemoPickListProvider, DEMO_PICK_DATA } = await import("./demoPickStore");
+    const { default: PickListTab } = await import("./PickListTab");
+    const { CollectionModeProvider } = await import("../mode");
+    const base = DEMO_PICK_DATA.lines.find((l) => l.listed)!;
+    const word: import("./types").SaleLine = {
+      ...base,
+      id: "word-line",
+      listingTitle: "2024 Score Variation #302 Malik Nabers",
+      listed: { ...base.listed!, role: undefined, variantWord: "Variation", variantName: "Image" },
+    };
+    window.localStorage.setItem(PICK_DENSITY_KEY, "condensed");
+    resetPickDensityForTests();
+    render(
+      <Theme>
+        <MemoryRouter initialEntries={["/inventory?tab=pick"]}>
+          <CollectionModeProvider mode="app" surface="inventory">
+            <DemoPickListProvider data={{ ...DEMO_PICK_DATA, lines: [word] }}>
+              <PickListTab />
+            </DemoPickListProvider>
+          </CollectionModeProvider>
+        </MemoryRouter>
+      </Theme>,
+    );
+    const row = (await screen.findByRole("button", { name: /^Pulled / })).closest("tr")!;
+    const wide = [...row.querySelectorAll("td")].find((td) => td.nextElementSibling?.textContent?.startsWith("#302"))!;
+    // Two plain words in the name's style: no chip border, no kind (NB files it by neither), nothing for a screen reader to add.
+    const spans = [...wide.querySelectorAll("span span")];
+    expect(spans.map((el) => el.textContent)).toEqual(["Variation", "Image"]);
+    for (const el of spans) {
+      expect(el.className).toBe("text-ink-2");
+    }
+    expect(wide.querySelector(".nb-pick-chip, .sr-only")).toBeNull();
+    expect(wide.textContent).toBe("VariationImage");
+  });
+
+  it("leads a Condensed row with its own Variant column, before No., and keeps the set title and serial in the Set cell", async () => {
+    renderPick();
+    const table = await screen.findByRole("table", { name: "Cards to pull" });
+    fireEvent.click(option("Condensed"));
+    const heads = [...table.querySelectorAll("thead th")].map((th) => th.textContent?.replace(/\s+/g, " ").trim());
+    expect(heads.indexOf("Variant")).toBe(heads.indexOf("No.") - 1);
+    const cells = [...(await rowOf(/^Pulled #150 Paul Skenes/)).querySelectorAll("td")];
+    const no = cells.findIndex((td) => td.textContent === "#150");
+    expect(cells[no - 1].textContent).toContain("Base");
+    const schlittler = [...(await rowOf(/^Pulled #111 Cam Schlittler/)).querySelectorAll("td")];
+    const at = schlittler.findIndex((td) => td.textContent === "#111");
+    expect(schlittler[at - 1].textContent).toContain("Gold Foil");
+    expect(schlittler[at - 1].textContent).not.toContain("1187/2026");
+    expect(schlittler.slice(at + 1).some((td) => td.textContent?.includes("1187/2026"))).toBe(true);
+  });
+
+  it("puts the Not in Neon Binder chip in the Set cell on a Condensed row, not in the Player or Variant cell, with no note (NEO-590)", async () => {
     renderPick();
     await screen.findByRole("table", { name: "Cards to pull" });
     fireEvent.click(option("Condensed"));
@@ -631,15 +756,19 @@ describe("NEO-522: Spacious or Condensed rows", () => {
     // One in the wide Set cell and one in the phone's single cell (the other is hidden by CSS).
     expect(chips).toHaveLength(2);
     const [wide, phone] = chips;
-    // Wide: the Set cell, which also holds the variant chip; the Player cell does not.
+    // Wide: the Set cell; the variant chip has its own cell before the number, and the Player cell holds neither.
     const setCell = wide.closest("td")!;
-    expect(within(setCell).getByText("Base", { exact: true })).toBeTruthy();
+    expect(within(setCell).queryByText("Base", { exact: true })).toBeNull();
+    const variantCell = [...nabers.querySelectorAll("td")].find((td) => td.nextElementSibling?.textContent?.startsWith("#302"))!;
+    expect(within(variantCell).getByText("Base", { exact: true })).toBeTruthy();
+    expect(variantCell).not.toBe(setCell);
     const playerCell = within(nabers).getAllByText("Malik Nabers")[0].closest("td")!;
     expect(playerCell).not.toBe(setCell);
     expect(playerCell.textContent).not.toContain("Not in Neon Binder");
-    // The chip follows the variant chip's line (it sits under it), and the variant chip stays first.
-    expect(wide.previousElementSibling?.textContent).toContain("Base");
-    expect(phone.previousElementSibling?.textContent).toContain("Base");
+    // The phone's one cell leads with the variant, then the number, as Spacious's does; the chip sits in its Set stack.
+    const phoneCell = phone.closest("td")!;
+    const lead = phoneCell.querySelector("span.flex-wrap")!;
+    expect(lead.textContent).toMatch(/^Base.*#302/);
     // The phone's stack keeps the chip its own width (items-start), as the wide cell does.
     expect(phone.parentElement?.className).toContain("items-start");
     expect(wide.parentElement?.className).toContain("items-start");
@@ -663,15 +792,19 @@ describe("NEO-522: Spacious or Condensed rows", () => {
     fireEvent.click(option("Condensed"));
     const slab = [...document.querySelectorAll("tr")].find((tr) => /Cert /.test(tr.textContent ?? ""))!;
     const grade = [...slab.querySelectorAll("span")].find((el) => /^Cert /.test(el.textContent ?? ""))!;
-    // Inline beside the grade on a wide screen, stacked under it on a phone, never apart.
-    expect(grade.className).toContain("md:ml-1.5");
-    expect(grade.parentElement?.className).toContain("md:whitespace-nowrap");
+    // Inline beside the grade on a wide screen, stacked under it on a phone. NEO-753: each piece stays
+    // whole, and a real space between them is the one place short of 62rem of room they may part.
+    expect(grade.className).toContain("md:whitespace-nowrap");
+    expect(grade.previousSibling?.textContent).toBe(" ");
+    expect((grade.previousElementSibling as HTMLElement).className).toContain("md:whitespace-nowrap");
+    expect(grade.parentElement?.className).toContain("@min-[62rem]:whitespace-nowrap");
     expect(grade.parentElement?.className).toContain("max-md:flex-col");
     // Two orders (Skenes: BSC and eBay) read "BSC 88213, eBay 12-3456" on one nowrap line.
     const skenes = await rowOf(/^Pulled #150 Paul Skenes/);
     const orderCell = [...skenes.querySelectorAll("td")].find((td) => td.textContent?.includes("eBay 12-3456") && !td.className.split(/\s+/).includes("md:hidden"))!;
     expect(orderCell.textContent).toMatch(/BSC 88213,\s*eBay 12-3456/);
-    expect(orderCell.firstElementChild?.className).toContain("md:whitespace-nowrap");
+    // (NEO-753: short of 62rem of room the two may wrap between orders, so the nowrap starts there.)
+    expect(orderCell.firstElementChild?.className).toContain("@min-[62rem]:whitespace-nowrap");
   });
 
   it("is one Tab stop: the checked option; the arrow keys, Home and End move and pick", async () => {
@@ -1321,7 +1454,7 @@ describe("NEO-598: Condensed headings span the wide screen's columns", () => {
     { qty: true, slot: true, url: "/inventory?tab=pick&pv=box", shape: two },
   ];
 
-  it.each(cases)("Qty $qty, Slot $slot: a row draws 7 + Qty + Slot columns, and a group heading spans as many", async ({ qty, slot, url, shape }) => {
+  it.each(cases)("Qty $qty, Slot $slot: a row draws 8 + Qty + Slot columns, and a group heading spans as many", async ({ qty, slot, url, shape }) => {
     const tables = await tablesFor(shape, url);
     let met = 0;
     let headings = 0;
@@ -1330,9 +1463,9 @@ describe("NEO-598: Condensed headings span the wide screen's columns", () => {
       const hasQty = headers.some((th) => th.textContent?.includes("Qty"));
       const hasSlot = headers.some((th) => th.textContent?.trim() === "Slot");
       if (hasQty !== qty || hasSlot !== slot) continue;
-      const expected = 7 + (qty ? 1 : 0) + (slot ? 1 : 0);
+      const expected = 8 + (qty ? 1 : 0) + (slot ? 1 : 0);
       expect(headers).toHaveLength(expected);
-      // Every data row draws as many wide columns (a listing with no number spans two of them).
+      // Every data row draws as many wide columns (a listing with no number spans three of them).
       for (const row of table.querySelectorAll("tr.nb-pick-row")) {
         const drawn = [...row.querySelectorAll<HTMLTableCellElement>("td")].filter(wide).reduce((n, td) => n + td.colSpan, 0);
         expect(drawn).toBe(expected);

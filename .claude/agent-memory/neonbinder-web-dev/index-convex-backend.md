@@ -70,3 +70,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Vocabulary map crosses the wire as a list](vocabulary-map-crosses-the-wire-as-a-list.md) — global table into listing inputs: array of entries, shared validator, lazy leaf-module read via the stored-card cache; api.d.ts by hand
 - [Import cycle check with esbuild metafile](reference_import_cycle_check_with_esbuild_metafile.md) — prove a convex import cycle is gone with no deployment: DFS the metafile back to the entry; tsc/vite/vitest never see it
 - [New request kind wiring](pattern_new_request_kind_wiring.md) — Extract not Exclude on requests; hand-listed kind loops in collectionRequests/crewDesk/requests.ts; reopen rule in postMessage; keepClosed for a background note
+- [Moving a card insert trips source-grep pins](pattern_moving_a_card_insert_trips_source_grep_pins.md) — cardCounts.pin / playerLinksPin red only in the full run; helper takes `ledger: CardCountLedger`

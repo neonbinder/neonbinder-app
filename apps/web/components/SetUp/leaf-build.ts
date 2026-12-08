@@ -379,6 +379,11 @@ export const HELD_REFUSALS: readonly string[] = [
  * A refusal for a pink or still-looking-up source is `held` (back to queued);
  * any other refusal is `failed` with production's own `blockedText`, a throw
  * with `failedText` (the sentences the ledger line and the notice carry).
+ *
+ * NEO-752: a parallel holding collected cards is no longer refused. The build
+ * only adds the marketplace's new cards (`mode: "addNew"`) and answers
+ * `status: "built"`, so it is `built` here like any other; the ledger reads
+ * the same whether it added 2 cards or none.
  */
 export async function buildParallelLeaf(
   deps: ParallelBuildDeps,

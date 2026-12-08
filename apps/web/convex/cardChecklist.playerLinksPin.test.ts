@@ -77,10 +77,17 @@ describe("NEO-254: no writer sets playerIds without playerLinks", () => {
     expect(commitAt).toBeGreaterThan(-1);
     expect(commitLines[commitAt + 1]).toBe("playerLinks: born.playerLinks,");
     const parallel = readFileSync(join(CONVEX_DIR, "parallelChecklistBuild.ts"), "utf8").split("\n").map((l) => l.trim());
-    const parallelAt = parallel.indexOf("playerIds: born.playerIds,");
-    expect(parallelAt).toBeGreaterThan(-1);
-    expect(parallel[parallelAt + 1]).toBe("playerLinks: born.playerLinks,");
-    expect(playerIdWriteLines(parallel.join("\n"))).toHaveLength(1);
+    // The parallel build writes it twice (NEO-752): a copy of a source card
+    // (`insertOneCopy`) and a card born from a marketplace row
+    // (`insertOneBorn`). Each hands the helper's pair on together.
+    const parallelWrites = parallel.flatMap((line, at) =>
+      line === "playerIds: born.playerIds," ? [at] : [],
+    );
+    expect(parallelWrites).toHaveLength(2);
+    for (const at of parallelWrites) {
+      expect(parallel[at + 1]).toBe("playerLinks: born.playerLinks,");
+    }
+    expect(playerIdWriteLines(parallel.join("\n"))).toHaveLength(2);
     // `addCustomCard` asks for the default by id and writes it through the
     // shared helper, which derives the pair in one loop.
     const add = SRC.slice(SRC.indexOf("export const addCustomCard"), SRC.indexOf("export const updateCard"));

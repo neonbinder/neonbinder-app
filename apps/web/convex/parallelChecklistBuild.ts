@@ -22,6 +22,13 @@
  *       that one parallel.
  *   R2  A rebuilt card that is clearly the old one keeps the old SKU. With
  *       no side fetched (an unlinked copy) "clearly" is the card key alone.
+ *   N1  NEO-752 — a parallel a collector owns a card of is never rebuilt
+ *       (Jason, 2026-12-07). The build asks every marketplace and adds only
+ *       the cards the parallel lacks (`planNewParallelCards`): a copy of a
+ *       source card, or a card born from a marketplace row. It deletes,
+ *       re-links and renames nothing, and `result.mode` says `addNew`. Live
+ *       review, the side plan, the 5,000-card cap and a source that is not
+ *       tidy still refuse it.
  *
  * ## What a build does, in order (M2)
  *
@@ -76,7 +83,7 @@
  * see there.
  */
 
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import {
   action,
   internalMutation,
@@ -107,13 +114,21 @@ import {
   type ResolvableRow,
 } from "./marketplaceResolvability";
 import { pausedSides } from "./marketplacePause";
-import { slotIds, type PlatformSide } from "./platformSlots";
+import { idForSlot, slotIds, type PlatformSide } from "./platformSlots";
 import { platformSideValidator } from "./selectorSyncStore";
-import { resolveCardSlots } from "./selectorOptions";
+import {
+  boundPendingNames,
+  clipSourceNumber,
+  createCareerTeamFill,
+  MAX_CARD_NUMBER_LENGTH,
+  printedNumbersDiffer,
+  resolveCardSlots,
+} from "./selectorOptions";
 import {
   bornCardPlayers,
   copyFeaturesForParallel,
   insertCardRow,
+  requireCardSport,
   type CardRowSetContext,
   type NewCardRow,
 } from "./cardRowCreate";
@@ -138,6 +153,16 @@ import {
 } from "./lib/selectorTeams";
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS, parallelBuildHold } from "./features/cardAttention";
 import { preferCardNumber } from "../lib/cards/card-number";
+import { normalizeEntityName } from "../lib/entities/normalize-name";
+import {
+  createCardYearTeamCache,
+  narrowSameNamePlayersByCardYear,
+  sameNamePlayers,
+} from "./players";
+import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
+import { resolveVariationParents } from "../lib/cards/variations";
+import { listingNamesAPlayer } from "./lib/cardPlayerDefaults";
+import { planNewParallelCards } from "./lib/parallelNewCards";
 import { checklistRowFactsForCards, type ChecklistRowFacts } from "./lib/variantPrintRun";
 import {
   cardKey,
@@ -148,15 +173,20 @@ import {
 } from "./lib/parallelCardLink";
 import type { ListingTeamSplit } from "./features/generateListing";
 // NEO-358 — the one card delete (with its collector guard) and the counts.
+import { cardIsCollected, collectedCardIds, removeCardRow } from "./cardRowDelete";
+import { createCardCountLedger, type CardCountLedger } from "./cardCounts";
 import {
-  cardIsCollected,
-  collectedCardIds,
-  countCollectors,
-  removeCardRow,
-} from "./cardRowDelete";
-import { blockedCollectedReason } from "../lib/collection/collectors";
-import { createCardCountLedger } from "./cardCounts";
-import { findSportForSelectorOption } from "./cardChecklist";
+  STORED_TEAM_EVIDENCE_PLAYERS_PER_CALL,
+  findSportForSelectorOption,
+  storedTeamEvidenceFor,
+} from "./cardChecklist";
+import { resolveCardTeamName } from "./lib/teamRow";
+import { effectiveSetLeagueIds } from "./lib/selectorLeagues";
+import { teamFullName } from "../lib/teams/team-name";
+import { titleSplitOfTeam } from "./lib/teamTitleSplit";
+import { planCardFill, type StoredTeamEvidence } from "./features/teamFillOnCommit";
+import { createSportNoTeamReader } from "./sportTeamless";
+import { sourceNumbersValidator } from "./schema";
 import { safeMarketplaceText } from "../lib/marketplace/safe-text";
 import { derivedVariantFlags, variantTypeKind } from "./variantRole";
 import {
@@ -300,6 +330,43 @@ const BLOCK_CHECK_PAGE_BYTES = 4 * 1024 * 1024;
 async function roomToRead(ctx: { meta: QueryCtx["meta"] }): Promise<boolean> {
   return (await ctx.meta.getTransactionMetrics()).bytesRead.remaining >= READ_BYTES_RESERVE;
 }
+/**
+ * NEO-752 — the index ranges one card born on an add-new page may read, asked
+ * of Convex before each card but the page's first
+ * (`ctx.meta.getTransactionMetrics().databaseQueries`). A transaction is capped
+ * at 4,096 of them (every `db.get` and every query is one), and NEO-751 crashed
+ * production on exactly that. A born card reads for the commit's own rules:
+ * each printed name's same-name players and card-year narrowing, each printed
+ * team's resolution, then (teamless, no team printed) the stored-card evidence
+ * of every player (`storedTeamEvidenceFor`: the tier nodes, up to
+ * `TEAM_SUGGESTION_LINKS_PER_PLAYER` cards per player), his career, the No Team
+ * reader. Only bytes (`roomToRead`) and the card-year cache were guarded.
+ *
+ * The number is a measured calibration, as `CARDS_PER_COMMIT_CHUNK` is. The
+ * dearest card (`MAX_CARD_PLAYERS` names, each with namesakes and a full window
+ * of `TEAM_SUGGESTION_LINKS_PER_PLAYER` stored cards) measured, as a whole page
+ * with that one card (setup and closing writes included): 608 ranges when the
+ * stored cards answer; 674 when they are no evidence (on a node outside the
+ * parallel, its insert and the base) and every player's career is read
+ * (a dated stint over the set year plus an undated one); and 1,114 at the
+ * career's own read cap (a 24-team career per player, the answers written). The
+ * rest of the shapes tried (eight printed teams over 20 ambiguous names) stay
+ * under 140, and the tier nodes' set scan adds at most 2 x 64 more; a typical
+ * card is ~35. The reserve is 886 above that worst card, and a card is only
+ * started with the reserve left, so a page has used at most 4,096 - 2,000 =
+ * 2,096 before it. A page that finds less than this left
+ * ends before the card (`processed` points at it, as for the card-year cache)
+ * and the next page starts from a fresh transaction. The page's first card
+ * never defers, so every page advances, and that card alone costs a fraction of
+ * the limit (`parallelChecklistBuild.addNew.test.ts` pins all three).
+ */
+export const BORN_CARD_QUERY_RESERVE = 2000;
+/** Room left in this transaction's index-range budget for one more born card? */
+async function roomToReadBornCard(ctx: { meta: QueryCtx["meta"] }): Promise<boolean> {
+  return (
+    (await ctx.meta.getTransactionMetrics()).databaseQueries.remaining >= BORN_CARD_QUERY_RESERVE
+  );
+}
 /** Bytes per delete page (`deleteParallelCardsPage`). */
 const DELETE_PAGE_BYTES = 4 * 1024 * 1024;
 /**
@@ -322,23 +389,6 @@ export const BLOCKED_SCANS =
   "some of its cards have scans, and a rebuild would lose them";
 export const BLOCKED_CROSS_LISTED =
   "some of its cards also show under another set — take them off there first";
-/**
- * NEO-358 — a rebuild deletes the parallel's cards, and a card a collector
- * owns a copy of is never deleted (Jason: blocked, not re-pointed). The
- * reason says how many collectors are in the way: counted over the collected
- * cards the check actually read (`countCollectors`, bounded by `budget`
- * lines), and a floor ("4+") whenever cards it did not read may add more.
- */
-export async function blockedCollected(
-  ctx: { db: QueryCtx["db"] },
-  cardIds: ReadonlyArray<Id<"cardChecklist">>,
-  { sawEveryCard, budget }: { sawEveryCard: boolean; budget?: number },
-): Promise<string> {
-  const count = await countCollectors(ctx, cardIds, budget);
-  return blockedCollectedReason({ ...count, atLeast: count.atLeast || !sawEveryCard });
-}
-/** Copy lines the list view's block preview reads per blocked parallel. */
-const LIST_BLOCK_COLLECTOR_LINES = 20;
 /**
  * Only for a review someone is working in RIGHT NOW (activity within
  * `REVIEW_ACTIVE_WINDOW_MS`). A parallel has no way to start or reach a review
@@ -1100,6 +1150,12 @@ export const getParallelsForBuild = query({
         sides: v.object({ bsc: v.boolean(), sportlots: v.boolean() }),
         hasCards: v.boolean(),
         blocked: v.optional(v.string()),
+        /**
+         * NEO-752 — a collector owns a copy of one of its cards, so a build
+         * never replaces them: it adds only the cards the marketplaces list
+         * that the parallel lacks. Sent in place of `blocked`.
+         */
+        addOnly: v.optional(v.boolean()),
       }),
     ),
     truncated: v.boolean(),
@@ -1209,7 +1265,13 @@ export const getParallelsForBuild = query({
 
       // The build's order: side plan, live review, scans, cross-listing and
       // collectors, then the old cards' links.
+      //
+      // NEO-752 — a collected card does not block: the build then only adds
+      // the cards the parallel is missing (`addOnly`), so a scan or a
+      // cross-listing beside it does not block either. Live review and the
+      // side plan still do.
       let blocked: string | undefined = planBlock;
+      let addOnly = false;
       if (blocked) {
         // Refused on the plan alone, as the build refuses it.
       } else if (
@@ -1227,32 +1289,29 @@ export const getParallelsForBuild = query({
           lookupBudget -= photos.looked;
           scanned = photos.found;
         }
-        if (scanned) {
-          blocked = BLOCKED_SCANS;
-        } else {
-          for (const card of cards) {
-            if (lookupBudget <= 0 || !room) break;
-            lookupBudget--;
-            if (await isCrossListingHome(ctx, card._id)) {
-              blocked = BLOCKED_CROSS_LISTED;
-              break;
-            }
-            // NEO-358 — same budget: one more indexed read per card looked at.
-            if (await cardIsCollected(ctx, card._id)) {
-              // One card read for its collectors; the rest were not checked.
-              blocked = await blockedCollected(ctx, [card._id], {
-                sawEveryCard: false,
-                budget: LIST_BLOCK_COLLECTOR_LINES,
-              });
-              break;
-            }
+        let crossListed = false;
+        for (const card of cards) {
+          if (lookupBudget <= 0 || !room) break;
+          lookupBudget--;
+          if (!crossListed && (await isCrossListingHome(ctx, card._id))) crossListed = true;
+          // NEO-358 — same budget: one more indexed read per card looked at.
+          if (await cardIsCollected(ctx, card._id)) {
+            addOnly = true;
+            break;
           }
+        }
+        if (!addOnly) {
+          if (scanned) blocked = BLOCKED_SCANS;
+          else if (crossListed) blocked = BLOCKED_CROSS_LISTED;
         }
       }
       // NEO-496 — an unlinked copy over linked cards, and a side the build
       // can't ask while old cards hold links there (Security 1). Read off the
-      // cards already sampled: no extra read.
-      if (!blocked) blocked = oldLinksBlockReason(plan, linkedSidesOf(cards));
+      // cards already sampled: no extra read. A build that only adds new cards
+      // drops no link, so it asks neither (NEO-752).
+      if (!blocked && !addOnly) {
+        blocked = oldLinksBlockReason(plan, linkedSidesOf(cards));
+      }
 
       out.push({
         _id: parallel._id,
@@ -1261,6 +1320,7 @@ export const getParallelsForBuild = query({
         sides: { bsc: plan.fetch.bsc, sportlots: plan.fetch.sportlots },
         hasCards: cards.length > 0,
         ...(blocked ? { blocked } : {}),
+        ...(addOnly ? { addOnly: true } : {}),
       });
     }
     return {
@@ -1280,6 +1340,41 @@ export const getParallelsForBuild = query({
       parallels: out,
       truncated,
     };
+  },
+});
+
+/** Cards `getParallelBuildMode` looks at (and so the most by-card reads it makes). */
+export const PARALLEL_MODE_CARDS = 200;
+
+/**
+ * NEO-752 — does a build of this parallel only look for new cards? True when a
+ * collector owns a copy of one of its cards (production's own collected block,
+ * `cardIsCollected`), which is what the build decides on and what
+ * `getParallelsForBuild` reports as `addOnly`. A live subscription for one open
+ * row's button, so it reads a bounded sample only: at most `PARALLEL_MODE_CARDS`
+ * cards and one indexed read for each. The build re-checks every card, so the
+ * server decides, whatever the button said.
+ */
+export const getParallelBuildMode = query({
+  args: { parallelId: v.id("selectorOptions") },
+  returns: v.object({ addOnly: v.boolean() }),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    // Bounded by bytes as well as rows, as the card loaders are.
+    const { page: cards } = await ctx.db
+      .query("cardChecklist")
+      .withIndex("by_selector_option", (q) =>
+        q.eq("selectorOptionId", args.parallelId),
+      )
+      .paginate({
+        numItems: PARALLEL_MODE_CARDS,
+        cursor: null,
+        maximumBytesRead: BLOCK_CHECK_PAGE_BYTES,
+      });
+    for (const card of cards) {
+      if (await cardIsCollected(ctx, card._id)) return { addOnly: true };
+    }
+    return { addOnly: false };
   },
 });
 
@@ -1398,6 +1493,11 @@ export const loadParallelBuildContext = internalQuery({
  * One page of the block check over the parallel's current cards, plus how
  * many of them carry a link on each side. The staged-review check runs on the
  * first page only.
+ *
+ * NEO-752 — `collected` says a collector owns a copy of one of the page's
+ * cards. It is not a block: the build then only adds new cards (nothing is
+ * deleted), and a scan or a cross-listing beside it does not stop that. So a
+ * page that finds scans or a cross-listing keeps looking for a collected card.
  */
 export const checkParallelBuildBlocksPage = internalQuery({
   args: {
@@ -1406,6 +1506,7 @@ export const checkParallelBuildBlocksPage = internalQuery({
   },
   returns: v.object({
     blockedReason: v.optional(v.string()),
+    collected: v.boolean(),
     cards: v.number(),
     linked: sideCountsValidator,
     isDone: v.boolean(),
@@ -1415,6 +1516,7 @@ export const checkParallelBuildBlocksPage = internalQuery({
     if (args.cursor === null && (await reviewStagedOn(ctx, args.parallelId))) {
       return {
         blockedReason: BLOCKED_REVIEW_OPEN,
+        collected: false,
         cards: 0,
         linked: { bsc: 0, sportlots: 0 },
         isDone: true,
@@ -1434,26 +1536,24 @@ export const checkParallelBuildBlocksPage = internalQuery({
       });
     const linked = { bsc: 0, sportlots: 0 };
     let blockedReason: string | undefined;
-    let collectedCard: Id<"cardChecklist"> | undefined;
+    let collected = false;
     for (const card of page.page) {
       if (card.platformData?.bsc?.ref) linked.bsc++;
       if (card.platformData?.sportlots?.ref) linked.sportlots++;
-      if (blockedReason) continue;
-      if (await hasScans(ctx, card)) blockedReason = BLOCKED_SCANS;
-      else if (await isCrossListingHome(ctx, card._id)) {
-        blockedReason = BLOCKED_CROSS_LISTED;
-      } else if (await cardIsCollected(ctx, card._id)) {
-        // NEO-358 — beside the scans: a collector's card is never deleted.
-        // Its collectors are counted below, once the page's links are.
-        collectedCard = card._id;
-        blockedReason = "collected";
+      if (collected) continue;
+      if (!blockedReason) {
+        if (await hasScans(ctx, card)) blockedReason = BLOCKED_SCANS;
+        else if (await isCrossListingHome(ctx, card._id)) {
+          blockedReason = BLOCKED_CROSS_LISTED;
+        }
       }
-    }
-    if (collectedCard) {
-      blockedReason = await blockedCollected(ctx, [collectedCard], { sawEveryCard: false });
+      // NEO-358 — a collector's card is never deleted, so a build never
+      // replaces this parallel's cards (NEO-752: it adds the new ones).
+      if (await cardIsCollected(ctx, card._id)) collected = true;
     }
     return {
       ...(blockedReason ? { blockedReason } : {}),
+      collected,
       cards: page.page.length,
       linked,
       isDone: page.isDone,
@@ -1566,21 +1666,35 @@ export const loadParallelCardsForLink = internalQuery({
         bscRef: v.optional(v.string()),
         slRef: v.optional(v.string()),
         sku: v.optional(v.string()),
+        /**
+         * NEO-752 — the marketplace set the card's link came from (BSC's, else
+         * SportLots'), read off its stored `src` slot on the parallel. A born
+         * variation is matched to its parent within one marketplace set, as the
+         * checklist commit does.
+         */
+        setId: v.optional(v.string()),
       }),
     ),
     ...cardPageFields,
   }),
   handler: async (ctx, args) => {
     const { page, bytesRead } = await cardPage(ctx, args.parallelId, args.cursor);
+    const parallel = await ctx.db.get(args.parallelId);
     return {
       cards: page.page.map((row) => {
         const bscRef = row.platformData?.bsc?.ref;
         const slRef = row.platformData?.sportlots?.ref;
+        const bscSrc = row.platformData?.bsc?.src;
+        const slSrc = row.platformData?.sportlots?.src;
+        const setId =
+          (parallel && bscSrc ? idForSlot(parallel, "bsc", bscSrc) : undefined) ??
+          (parallel && slSrc ? idForSlot(parallel, "sportlots", slSrc) : undefined);
         return {
           ...linkableOf(row),
           ...(bscRef ? { bscRef } : {}),
           ...(slRef ? { slRef } : {}),
           ...(row.sku ? { sku: row.sku } : {}),
+          ...(setId ? { setId } : {}),
         };
       }),
       isDone: page.isDone,
@@ -1745,7 +1859,9 @@ export const deleteParallelCardsPage = internalMutation({
         return {
           deleted: 0,
           done: true,
-          blockedReason: await blockedCollected(ctx, [...collected], { sawEveryCard: read.isDone }),
+          // A collector appeared since the action checked: nothing is removed.
+          // The next build sees it and adds new cards only (NEO-752).
+          blockedReason: BLOCKED_CHANGED_NOTHING_CLEARED,
           refs: empty,
         };
       }
@@ -1821,6 +1937,541 @@ function sameStrings(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /**
+ * One copy a page inserts, as the action linked it (NEO-312). Shared by the
+ * rebuild's page (`insertParallelCardsPage`) and the new-cards page
+ * (`insertNewParallelCardsPage`, NEO-752).
+ */
+const copyValidator = v.object({
+  sourceCardId: v.id("cardChecklist"),
+  /** What the action linked; the source must still say exactly this. */
+  expect: v.object({
+    cardNumber: v.string(),
+    cardName: v.string(),
+    namesOnCard: v.array(v.string()),
+  }),
+  bsc: v.optional(copyLinkValidator),
+  sportlots: v.optional(copyLinkValidator),
+  printRun: v.optional(v.number()),
+  /** NEO-714 — the copy's own print run that is not serial numbered. */
+  unnumberedPrintRun: v.optional(v.number()),
+  /**
+   * NEO-616 — the parallel's own number, for a card whose marketplace or
+   * checklist number differs from its source's only in the prefix. Absent:
+   * the copy takes its source's number.
+   */
+  cardNumber: v.optional(v.string()),
+  keepSku: v.optional(v.string()),
+});
+type CopyArg = Infer<typeof copyValidator>;
+
+/**
+ * What one insert page reads once and every card on it shares: the set
+ * context, the player and team name caches, the parallel's defaults, the count
+ * ledger and the lookups owed. `writes` is the page's running write count (see
+ * `INSERT_PAGE_WRITE_BUDGET`).
+ */
+type CopyPageEnv = Awaited<ReturnType<typeof openCopyPage>>;
+
+async function openCopyPage(
+  ctx: MutationCtx,
+  {
+    parallelId,
+    parallel,
+    sourceId,
+    sourceRow,
+    parallelSnapshot,
+    remap,
+    itemCount,
+  }: {
+    parallelId: Id<"selectorOptions">;
+    parallel: Doc<"selectorOptions">;
+    sourceId: Id<"selectorOptions">;
+    sourceRow: Doc<"selectorOptions">;
+    parallelSnapshot: Record<string, string> | undefined;
+    remap: ReadonlyArray<{ from: Id<"cardChecklist">; to: Id<"cardChecklist"> }>;
+    itemCount: number;
+  },
+) {
+
+  // ── set-level values, once per page ─────────────────────────────────────
+  const set = await parallelSetContext(ctx, parallel);
+  const toStored = await resolveCardSlots(ctx, parallelId);
+  // NEO-313 — the copies' player index is keyed by the PARALLEL's sport
+  // (the card's own chain), walked once per page; `insertCardRow` writes the
+  // rows, and (NEO-358) stamps the sport on every copy as `sportId`.
+  let pageSport: { id: Id<"selectorOptions"> | undefined } | undefined;
+  // NEO-569 — team and set league reads for the copies, once per page.
+  const leagueCache = newCardLeagueCache();
+  // NEO-743 — the card-tag vocabulary, read once per page if a copy needs it.
+  const tagCache = newAttributeTagReadCache();
+  const parallelSport = async (): Promise<Id<"selectorOptions"> | undefined> => {
+    pageSport ??= {
+      id: await findSportForSelectorOption(ctx, parallelId),
+    };
+    return pageSport.id;
+  };
+
+  const newIdOf = new Map<string, Id<"cardChecklist">>();
+  for (const { from, to } of remap) newIdOf.set(from, to);
+
+  // NEO-535 — one lookup cache for the page: the copies' names below, and
+  // the source cards' stored inputs when a copy's title needs the source's
+  // hand edit (`listingInputsForStoredCard` reads the same maps the same
+  // way, so a name is read once per page whichever asks first).
+  const lookup = newStoredCardReadCache();
+  const playerName = lookup.players;
+  const teamName = lookup.teams;
+  const namesOf = async <T extends "players" | "teams">(
+    ids: Array<Id<T>> | undefined,
+    cache: Map<string, string | null>,
+    read: (id: Id<T>) => Promise<string | null>,
+  ): Promise<string[]> => {
+    const out: string[] = [];
+    for (const id of ids ?? []) {
+      if (!cache.has(id)) cache.set(id, await read(id));
+      const name = cache.get(id);
+      if (name) out.push(name);
+    }
+    return out;
+  };
+
+  const readPlayerName = async (id: Id<"players">) => (await ctx.db.get(id))?.name ?? null;
+  // NEO-606 — through the shared reader, so a team's split lands in the
+  // cache beside its name (`splitsOf` below reads it from there).
+  const readTeamName = (id: Id<"teams">) => teamNameFor(ctx, id, lookup);
+  const splitsOf = (ids: Array<Id<"teams">> | undefined): ListingTeamSplit[] => {
+    const out: ListingTeamSplit[] = [];
+    for (const id of ids ?? []) {
+      const split = lookup.teamSplits.get(id as string);
+      if (split) out.push(split);
+    }
+    return out;
+  };
+
+  // NEO-528 round 3 — "Player on every card": the player and cameos a card
+  // born on THIS parallel gets (the nearest row up the parallel's own chain
+  // that stores each), read once per page, before the first copy. Applied
+  // to each copy after what it copies, through the same per-card rule every
+  // new card follows (`bornCardPlayers`).
+  const defaultsSport = itemCount > 0 ? await parallelSport() : undefined;
+  const parallelDefaults =
+    itemCount > 0
+      ? await effectiveCardPlayerDefaults(ctx, parallelId, {
+          ...(defaultsSport ? { sportId: defaultsSport } : {}),
+          cache: newSelectorRowCache(),
+        })
+      : null;
+  // NEO-528 round 3 — the Set Team gap: the parallel's own set-level team
+  // (`teamIds`, copied down at its creation) goes on a copy that arrives
+  // with no team of its own, as it does on a card the commit inserts. Read
+  // and named once per page.
+  //
+  // NEO-556 — or the parallel's "No Team" (`noTeamDefault`, copied down the
+  // same way): a copy that would be born with no team and no ruling is
+  // stamped "carries no team" when `noTeamCardVerdict` says so, credited to
+  // whoever set the No Team (a background path acting on that answer).
+  const parallelDefault = teamDefaultOf(parallel);
+  const parallelTeamIds =
+    parallelDefault.kind === "teams" ? parallelDefault.teamIds : undefined;
+  const parallelNoTeam =
+    parallelDefault.kind === "noTeam" ? parallelDefault.noTeamDefault : undefined;
+  const parallelTeamNames = await namesOf(parallelTeamIds, teamName, readTeamName);
+  const parallelTeamSplits = splitsOf(parallelTeamIds);
+
+  return {
+    parallelId,
+    parallel,
+    sourceId,
+    sourceRow,
+    parallelSnapshot,
+    set,
+    toStored,
+    parallelSport,
+    leagueCache,
+    tagCache,
+    newIdOf,
+    lookup,
+    playerName,
+    teamName,
+    namesOf,
+    readPlayerName,
+    readTeamName,
+    splitsOf,
+    parallelDefaults,
+    parallelTeamIds,
+    parallelNoTeam,
+    parallelTeamNames,
+    parallelTeamSplits,
+    // NEO-752 — the set's year, read once per page and only for a born card
+    // whose printed name several NB players answer to (the card-year narrowing).
+    setYearCache: {} as { read?: true; year?: number },
+    // NEO-752 — what a card born on this page shares with the others, as the
+    // checklist commit shares it across a chunk: one card-year team cache (the
+    // transaction's read ceiling for the tie-break), one place search per name,
+    // the set's leagues for a printed place, the sport's no-team default and the
+    // career tier of the team fill.
+    cardYearTeamCache: createCardYearTeamCache(),
+    placeCache: new Map<string, Promise<Doc<"teams">[]>>(),
+    setLeagueIds: undefined as Promise<ReadonlySet<string>> | undefined,
+    sportNoTeam: createSportNoTeamReader(ctx),
+    careerFill: undefined as ReturnType<typeof createCareerTeamFill> | undefined,
+    // NEO-358 — every card adds to the parallel's counts; flushed once, last.
+    countLedger: createCardCountLedger(),
+    // NEO-556 — cards born owing a BSC team lookup, queued once per page
+    // after the loop (see `bscTeamLookupOwed`).
+    lookupOwed: [] as Array<Id<"cardChecklist">>,
+    // NEO-528 round 3 — writes so far; see `INSERT_PAGE_WRITE_BUDGET`.
+    writes: 0,
+  };
+}
+
+/**
+ * Past the page's write budget, or short of read room: the rest of the page's
+ * cards go on the next call. NEO-528 — room for the most one more card can
+ * write, plus the page's one lookup schedule (NEO-556).
+ */
+async function copyPageIsFull(ctx: MutationCtx, env: CopyPageEnv): Promise<boolean> {
+  if (env.writes + MAX_COPY_WRITES + LOOKUP_SCHEDULE_WRITES > INSERT_PAGE_WRITE_BUDGET) {
+    return true;
+  }
+  return !(await roomToRead(ctx));
+}
+
+/**
+ * NEO-556 — the page's cards' own BSC team lookups, onto the one-slot
+ * `bscTeamPool` lane, as the checklist commit queues a synced card's. One
+ * schedule per page (the enqueue chunks itself), so the page stays a fixed
+ * size and runnable where the workpool component is not mounted.
+ */
+async function closeCopyPage(
+  ctx: MutationCtx,
+  env: CopyPageEnv,
+  queuedBy: string | undefined,
+): Promise<void> {
+  await env.countLedger.flush(ctx);
+  if (env.lookupOwed.length > 0) {
+    await ctx.scheduler.runAfter(0, internal.bscTeamPool.enqueueBscTeamChecks, {
+      cardChecklistIds: env.lookupOwed,
+      ...(queuedBy !== undefined ? { queuedBy } : {}),
+    });
+  }
+}
+
+type CopyOutcome =
+  | { kind: "missing" }
+  | { kind: "changed" }
+  | {
+      kind: "created";
+      from: Id<"cardChecklist">;
+      to: Id<"cardChecklist">;
+      /** The copy's title still fails (NEO-535): the Card titles dialog's count. */
+      titleFails: boolean;
+    };
+
+/**
+ * One copy: re-read its source here, inside the transaction, and write the
+ * card (see `insertParallelCardsPage`). Moved out of that mutation's loop
+ * unchanged so the new-cards page copies a card exactly as the rebuild does.
+ */
+async function insertOneCopy(
+  ctx: MutationCtx,
+  env: CopyPageEnv,
+  copy: CopyArg,
+  ledger: CardCountLedger,
+): Promise<CopyOutcome> {
+  const {
+    parallelId,
+    parallel,
+    sourceId,
+    sourceRow,
+    parallelSnapshot,
+    set,
+    toStored,
+    parallelSport,
+    leagueCache,
+    tagCache,
+    newIdOf,
+    lookup,
+    playerName,
+    teamName,
+    namesOf,
+    readPlayerName,
+    readTeamName,
+    splitsOf,
+    parallelDefaults,
+    parallelTeamIds,
+    parallelNoTeam,
+    parallelTeamNames,
+    parallelTeamSplits,
+  } = env;
+  let titleFails = false;
+
+  const source = await ctx.db.get(copy.sourceCardId);
+  if (!source || source.selectorOptionId !== sourceId) {
+    return { kind: "missing" };
+  }
+  if (
+    source.cardNumber !== copy.expect.cardNumber ||
+    source.cardName !== copy.expect.cardName ||
+    !sameStrings(namesOnCardOf(source), copy.expect.namesOnCard)
+  ) {
+    // The insert card was edited after it was linked: its link may no
+    // longer be its own. Left off rather than copied on a stale match.
+    return { kind: "changed" };
+  }
+
+  // The variation pair travels together or not at all.
+  let variation: {
+    variationOfCardId?: Id<"cardChecklist">;
+    variationParentManual?: boolean;
+  } = {};
+  if (source.variationOfCardId) {
+    const parentCopy = newIdOf.get(source.variationOfCardId);
+    const parentRow = parentCopy ? await ctx.db.get(parentCopy) : null;
+    if (parentCopy && parentRow?.selectorOptionId === parallelId) {
+      variation = {
+        variationOfCardId: parentCopy,
+        ...(source.variationParentManual !== undefined
+          ? { variationParentManual: source.variationParentManual }
+          : {}),
+      };
+    }
+  } else if (source.variationParentManual !== undefined) {
+    variation = { variationParentManual: source.variationParentManual };
+  }
+
+  const playerNames = await namesOf(source.playerIds, playerName, readPlayerName);
+  const sourceTeamNames = await namesOf(source.teamOnCardIds, teamName, readTeamName);
+  const sourceTeamSplits = splitsOf(source.teamOnCardIds);
+  // NEO-528 — the copy pictures the same people as the card it copies:
+  // its cameos travel with it (one no longer in NB is left off), then the
+  // parallel's defaults: its player on a copy that names nobody and holds
+  // no pending name (a copied cameo who is that player moves up), and its
+  // cameos added. A player the card names is never replaced. Nor is a
+  // card whose listing named someone (`listingNamedPlayer`, even a name
+  // ruled "not a person"): it stays blank, exactly as the commit left the
+  // card it copies (Jason, 2026-11-15). Its cameos still go on.
+  await namesOf(source.secondaryPlayerIds, playerName, readPlayerName);
+  const born = bornCardPlayers(
+    source,
+    { playerNames, cameoName: (id) => playerName.get(id as string) ?? null },
+    source.listingNamedPlayer === true && parallelDefaults
+      ? { ...parallelDefaults, playerId: null, player: null }
+      : parallelDefaults,
+  );
+  // NEO-661: a source card still waiting on its team lookup, or pink, holds
+  // the whole build back before this point, so the Set Team / No Team
+  // defaults below now reach a copy only through a lookup that answers
+  // mid-build (`bscTeamLookupOwed`, `applyBscTeamResolution`), not from a
+  // source that was waiting when the build started.
+  // The Set Team gap, fill-empty only: never over a card's own team or a
+  // team name waiting for review (`defaultTeamOnCardIds`), never on a
+  // card an operator ruled teamless, and never where a listing named a
+  // team NB could not match (product invariant 8: that card is the
+  // operator's to settle).
+  const teamDefault =
+    source.teamNoneConfirmedAt === undefined && source.bscTeamName === undefined
+      ? defaultTeamOnCardIds(
+          { teamOnCardIds: source.teamOnCardIds, pendingTeamNames: source.pendingTeamNames },
+          parallelTeamIds ? { teamIds: parallelTeamIds } : null,
+        )
+      : { ids: undefined, defaulted: false };
+  const teamOnCardIds = teamDefault.defaulted ? teamDefault.ids : source.teamOnCardIds;
+  const teamNames = teamDefault.defaulted ? parallelTeamNames : sourceTeamNames;
+  const teamSplits = teamDefault.defaulted ? parallelTeamSplits : sourceTeamSplits;
+  // NEO-556 — under the parallel's No Team, asked of the copy as it will
+  // be born: its teams and pending names, the lookup bookkeeping it
+  // carries from its source, and ITS OWN BSC link. A listing that names a
+  // team, or a BSC lookup still to run on the copy, holds the stamp back
+  // (product invariant 8); `applyBscTeamResolution` stamps it once BSC
+  // answers with no team. That lookup is queued below, after the page
+  // (`bscTeamLookupOwed`). A source the operator ruled teamless already
+  // carries its own stamp (below), so it reads `alreadyNoTeam`.
+  const copyNoTeamStamp =
+    parallelNoTeam &&
+    noTeamCardVerdict({
+      teamOnCardIds,
+      pendingTeamNames: source.pendingTeamNames,
+      teamNoneConfirmedAt: source.teamNoneConfirmedAt,
+      bscTeamName: source.bscTeamName,
+      teamCheckDoneAt: source.teamCheckDoneAt,
+      teamCheckOutcome: source.teamCheckOutcome,
+      platformData: copy.bsc ? { bsc: { ref: copy.bsc.ref } } : {},
+    }).verdict === "stamp"
+      ? stampNoTeam(parallelNoTeam.setByUserId, Date.now())
+      : undefined;
+
+  // NEO-645 — the review state (`sourceDisagreements`, `sourceNumbers`)
+  // does NOT travel: it is the source card's own.
+  const card: NewCardRow = {
+    selectorOptionId: parallelId,
+    cardNumber: copy.cardNumber ?? source.cardNumber,
+    cardName: source.cardName,
+    // NEO-254 — the pair, together (the source's, or the parallel's
+    // default player on a copy that had none).
+    playerIds: born.playerIds,
+    playerLinks: born.playerLinks,
+    cameos: born.cameos,
+    teamOnCardIds,
+    // NEO-569 — the copy carries its source's league while it carries
+    // the source's teams; a copy given the parallel's Set Team derives
+    // its own from that team.
+    ...(!teamDefault.defaulted && source.leagueId ? { leagueId: source.leagueId } : {}),
+    // NEO-693 — the source card's chips, plus the trait defaults the
+    // PARALLEL node itself carries (production's `copyFeaturesForParallel`
+    // started from `parallelSnapshot`, so a parallel's own Short Print or
+    // Reprint reached its copies). A chip is the card's only record of a
+    // trait, so the copy's title and stored chips agree.
+    //
+    // Production's `parallelOwns` test (`copyFeaturesForParallel`): a
+    // trait whose value the parallel sets differently from the insert's
+    // is the parallel's, so the source's chip for it is dropped and the
+    // parallel's own comes back through its snapshot.
+    attributes: bornCardAttributes({
+      attributes: withoutParallelOwnedTraitChips(
+        bornCardAttributes({
+          attributes: source.attributes,
+          copy: true,
+        }),
+        sourceRow.features,
+        parallelSnapshot,
+      ),
+      inheritedFeatures: parallelSnapshot,
+      // NEO-743 — a copy born with a team and no player is a team card,
+      // read off the copy's own row (its default player and Set Team
+      // included), not off its source.
+      teamCard: isTeamCardShape({
+        players: [...(born.playerIds ?? []), ...(source.pendingPlayerNames ?? [])],
+        teams: [...(teamOnCardIds ?? []), ...(source.pendingTeamNames ?? [])],
+      }),
+    }),
+    printRun: copy.printRun,
+    // NEO-714 — the copy's own marketplace row's value, never the source's.
+    unnumberedPrintRun: copy.unnumberedPrintRun,
+    cardVariation: source.cardVariation,
+    // NEO-693 — carried wherever `cardVariation` is (an ERR / UER detail).
+    ...(source.cardError !== undefined ? { cardError: source.cardError } : {}),
+    // A legacy row may still carry it; observed only, never stored.
+    autographType: source.autographType,
+    platformData: toStored({
+      ...(copy.bsc ? { bsc: copy.bsc } : {}),
+      ...(copy.sportlots ? { sportlots: copy.sportlots } : {}),
+    }),
+    pendingPlayerNames: source.pendingPlayerNames ?? [],
+    // NEO-528 round 3 — the copy comes from the same listing, so it
+    // carries the claim forward (a parallel of this parallel holds the
+    // default back too).
+    ...(source.listingNamedPlayer === true ? { listingNamedPlayer: true as const } : {}),
+    pendingTeamNames: source.pendingTeamNames ?? [],
+    sortOrder: source.sortOrder,
+    playerNames: born.playerNames,
+    teamNames,
+    ...(teamSplits.length > 0 ? { teamSplits } : {}),
+    // Hobby A4 — the insert card's own facts (an autograph, Signed By,
+    // a short print) survive; the parallel's snapshot wins on what the
+    // parallel IS.
+    baseFeatures: copyFeaturesForParallel({
+      insertSnapshot: sourceRow.features,
+      parallelSnapshot,
+      insertCardFeatures: source.features,
+    }),
+    // NEO-321 — the copy is a card OF this parallel: its parallelName
+    // (and so its listing title) is the parallel row's own NB name.
+    parallelName: parallel.value,
+    ...(copy.keepSku ? { keepSku: copy.keepSku } : {}),
+    carried: {
+      teamCheckDoneAt: source.teamCheckDoneAt,
+      // NEO-345 — the stamp's reason travels with the stamp.
+      teamCheckOutcome: source.teamCheckOutcome,
+      bscTeamName: source.bscTeamName,
+      teamNoneConfirmedAt:
+        copyNoTeamStamp?.teamNoneConfirmedAt ?? source.teamNoneConfirmedAt,
+      teamNoneConfirmedByUserId:
+        copyNoTeamStamp?.teamNoneConfirmedByUserId ?? source.teamNoneConfirmedByUserId,
+      ...variation,
+    },
+  };
+
+  // NEO-535 — the copy's title, in Jason's order (features/carriedTitle):
+  // the builder's own for the parallel card; else the source's hand edit,
+  // re-headed; else the builder's flagged result, counted for the Card
+  // titles dialog. The assessment is the one `insertCardRow` makes from
+  // the same card and set, so "fits" here is "fits" there. The source's
+  // stored inputs are read only for a copy that fails.
+  // NEO-528 — the names the copy is born with (its default player and
+  // its cameos included), the ones `insertCardRow` titles it from.
+  // NEO-743 — the card-tag vocabulary, so this assessment reads the chips
+  // as `insertCardRow` will (it reads it through the same page cache).
+  const cardTags = await tagMapForAttributes(ctx, card.attributes, tagCache);
+  const { inputs, assessment } = assessNewCardListing(
+    card,
+    cardTags ? { ...set, attributeTags: cardTags } : set,
+    {
+      playerNames: card.playerNames,
+      teamNames: card.teamNames,
+      teamSplits: card.teamSplits,
+      cameoNames: born.cameos.map((c) => c.name),
+      // NEO-645 — the name `insertCardRow` titles the copy with.
+      cardName: card.cardName,
+      printedPlayerNames: (card.playerLinks ?? []).map((l) => l.nameOnCard),
+    },
+  );
+  let outcome: ParallelCopyTitle | undefined =
+    assessment.fits && !assessment.tidyUp
+      ? { ...assessment, failing: false }
+      : undefined;
+  if (outcome === undefined) {
+    const { inputs: sourceInputs } = await listingInputsForStoredCard(ctx, source, lookup);
+    outcome = assessParallelCopyTitle(
+      inputs,
+      carriedTitleRest({
+        sourceTitle: source.listingTitle,
+        sourceFlagged: storedTitleFails(source),
+        sourceInputs,
+      }),
+      sourceInputs.unnumberedPrintRun,
+    );
+  }
+  if (outcome.failing) {
+    titleFails = true;
+  } else if (outcome.carried) {
+    // The operator's own words, so never flagged (NEO-335's rule).
+    card.listingTitle = outcome.title;
+  } else if (!outcome.coreFits) {
+    // Built from the box and fits with full names: the box was the
+    // answer, so the copy is not flagged cut short.
+    card.listingTitleKept = outcome.title;
+  }
+
+  const newId = await insertCardRow(
+    ctx,
+    card,
+    set,
+    { sport: parallelSport, leagueCache, tagCache },
+    ledger,
+  );
+  env.writes +=
+    (copy.keepSku ? 1 : 2) +
+    (born.playerIds?.length ?? 0) +
+    (teamOnCardIds?.length ?? 0) +
+    born.cameos.length;
+  newIdOf.set(source._id, newId);
+  if (
+    bscTeamLookupOwed({
+      hasBscRef: copy.bsc !== undefined,
+      teamOnCardIds,
+      teamCheckDoneAt: source.teamCheckDoneAt,
+      teamNoneConfirmedAt:
+        copyNoTeamStamp?.teamNoneConfirmedAt ?? source.teamNoneConfirmedAt,
+    })
+  ) {
+    env.lookupOwed.push(newId);
+  }
+  return { kind: "created", from: source._id, to: newId, titleFails };
+}
+
+
+/**
  * Insert one page of copies onto the parallel.
  *
  * Each copy re-reads its source card HERE, inside the transaction, and skips
@@ -1864,29 +2515,7 @@ export const insertParallelCardsPage = internalMutation({
     /** @deprecated NEO-321 — the NEO-312 name of `sourceId`. */
     insertId: v.optional(v.id("selectorOptions")),
     firstCreatedId: v.optional(v.id("cardChecklist")),
-    copies: v.array(
-      v.object({
-        sourceCardId: v.id("cardChecklist"),
-        /** What the action linked; the source must still say exactly this. */
-        expect: v.object({
-          cardNumber: v.string(),
-          cardName: v.string(),
-          namesOnCard: v.array(v.string()),
-        }),
-        bsc: v.optional(copyLinkValidator),
-        sportlots: v.optional(copyLinkValidator),
-        printRun: v.optional(v.number()),
-        /** NEO-714 — the copy's own print run that is not serial numbered. */
-        unnumberedPrintRun: v.optional(v.number()),
-        /**
-         * NEO-616 — the parallel's own number, for a card whose marketplace or
-         * checklist number differs from its source's only in the prefix. Absent:
-         * the copy takes its source's number.
-         */
-        cardNumber: v.optional(v.string()),
-        keepSku: v.optional(v.string()),
-      }),
-    ),
+    copies: v.array(copyValidator),
     remap: v.array(
       v.object({ from: v.id("cardChecklist"), to: v.id("cardChecklist") }),
     ),
@@ -1968,393 +2597,622 @@ export const insertParallelCardsPage = internalMutation({
       }
     }
 
-    const set = await parallelSetContext(ctx, parallel);
-    const toStored = await resolveCardSlots(ctx, args.parallelId);
-    // NEO-313 — the copies' player index is keyed by the PARALLEL's sport
-    // (the card's own chain), walked once per page; `insertCardRow` writes the
-    // rows, and (NEO-358) stamps the sport on every copy as `sportId`.
-    let pageSport: { id: Id<"selectorOptions"> | undefined } | undefined;
-    // NEO-569 — team and set league reads for the copies, once per page.
-    const leagueCache = newCardLeagueCache();
-    // NEO-743 — the card-tag vocabulary, read once per page if a copy needs it.
-    const tagCache = newAttributeTagReadCache();
-    const parallelSport = async (): Promise<Id<"selectorOptions"> | undefined> => {
-      pageSport ??= {
-        id: await findSportForSelectorOption(ctx, args.parallelId),
-      };
-      return pageSport.id;
-    };
-
-    const newIdOf = new Map<string, Id<"cardChecklist">>();
-    for (const { from, to } of args.remap) newIdOf.set(from, to);
-
-    // NEO-535 — one lookup cache for the page: the copies' names below, and
-    // the source cards' stored inputs when a copy's title needs the source's
-    // hand edit (`listingInputsForStoredCard` reads the same maps the same
-    // way, so a name is read once per page whichever asks first).
-    const lookup = newStoredCardReadCache();
-    const playerName = lookup.players;
-    const teamName = lookup.teams;
-    const namesOf = async <T extends "players" | "teams">(
-      ids: Array<Id<T>> | undefined,
-      cache: Map<string, string | null>,
-      read: (id: Id<T>) => Promise<string | null>,
-    ): Promise<string[]> => {
-      const out: string[] = [];
-      for (const id of ids ?? []) {
-        if (!cache.has(id)) cache.set(id, await read(id));
-        const name = cache.get(id);
-        if (name) out.push(name);
-      }
-      return out;
-    };
-
-    const readPlayerName = async (id: Id<"players">) => (await ctx.db.get(id))?.name ?? null;
-    // NEO-606 — through the shared reader, so a team's split lands in the
-    // cache beside its name (`splitsOf` below reads it from there).
-    const readTeamName = (id: Id<"teams">) => teamNameFor(ctx, id, lookup);
-    const splitsOf = (ids: Array<Id<"teams">> | undefined): ListingTeamSplit[] => {
-      const out: ListingTeamSplit[] = [];
-      for (const id of ids ?? []) {
-        const split = lookup.teamSplits.get(id as string);
-        if (split) out.push(split);
-      }
-      return out;
-    };
-
-    // NEO-528 round 3 — "Player on every card": the player and cameos a card
-    // born on THIS parallel gets (the nearest row up the parallel's own chain
-    // that stores each), read once per page, before the first copy. Applied
-    // to each copy after what it copies, through the same per-card rule every
-    // new card follows (`bornCardPlayers`).
-    const defaultsSport = args.copies.length > 0 ? await parallelSport() : undefined;
-    const parallelDefaults =
-      args.copies.length > 0
-        ? await effectiveCardPlayerDefaults(ctx, args.parallelId, {
-            ...(defaultsSport ? { sportId: defaultsSport } : {}),
-            cache: newSelectorRowCache(),
-          })
-        : null;
-    // NEO-528 round 3 — the Set Team gap: the parallel's own set-level team
-    // (`teamIds`, copied down at its creation) goes on a copy that arrives
-    // with no team of its own, as it does on a card the commit inserts. Read
-    // and named once per page.
-    //
-    // NEO-556 — or the parallel's "No Team" (`noTeamDefault`, copied down the
-    // same way): a copy that would be born with no team and no ruling is
-    // stamped "carries no team" when `noTeamCardVerdict` says so, credited to
-    // whoever set the No Team (a background path acting on that answer).
-    const parallelDefault = teamDefaultOf(parallel);
-    const parallelTeamIds =
-      parallelDefault.kind === "teams" ? parallelDefault.teamIds : undefined;
-    const parallelNoTeam =
-      parallelDefault.kind === "noTeam" ? parallelDefault.noTeamDefault : undefined;
-    const parallelTeamNames = await namesOf(parallelTeamIds, teamName, readTeamName);
-    const parallelTeamSplits = splitsOf(parallelTeamIds);
-
+    const env = await openCopyPage(ctx, {
+      parallelId: args.parallelId,
+      parallel,
+      sourceId,
+      sourceRow,
+      parallelSnapshot,
+      remap: args.remap,
+      itemCount: args.copies.length,
+    });
     const created: Array<{ from: Id<"cardChecklist">; to: Id<"cardChecklist"> }> = [];
     let missing = 0;
     let skippedChangedSource = 0;
     let processed = 0;
     let titlesToFix = 0;
-    // NEO-528 round 3 — writes so far; see `INSERT_PAGE_WRITE_BUDGET`.
-    let writes = 0;
-    // NEO-358 — every copy adds to the parallel's counts; flushed once below.
-    const countLedger = createCardCountLedger();
-    // NEO-556 — copies born owing a BSC team lookup, queued once per page
-    // after the loop (see `bscTeamLookupOwed`).
-    const lookupOwed: Array<Id<"cardChecklist">> = [];
     for (const copy of args.copies) {
       // NEO-321 (audit N1) — a source card's size is unknown until it is
       // read, so ask for room first; the rest of the page goes next call.
-      // NEO-528 — and room for the most one more copy can write, plus the
-      // page's one lookup schedule (NEO-556).
-      if (
-        processed > 0 &&
-        writes + MAX_COPY_WRITES + LOOKUP_SCHEDULE_WRITES > INSERT_PAGE_WRITE_BUDGET
-      ) {
-        break;
-      }
-      if (processed > 0 && !(await roomToRead(ctx))) break;
+      if (processed > 0 && (await copyPageIsFull(ctx, env))) break;
       processed++;
-      const source = await ctx.db.get(copy.sourceCardId);
-      if (!source || source.selectorOptionId !== sourceId) {
+      const done = await insertOneCopy(ctx, env, copy, env.countLedger);
+      if (done.kind === "missing") {
         missing++;
         continue;
       }
-      if (
-        source.cardNumber !== copy.expect.cardNumber ||
-        source.cardName !== copy.expect.cardName ||
-        !sameStrings(namesOnCardOf(source), copy.expect.namesOnCard)
-      ) {
-        // The insert card was edited after it was linked: its link may no
-        // longer be its own. Left off rather than copied on a stale match.
+      if (done.kind === "changed") {
         skippedChangedSource++;
         continue;
       }
-
-      // The variation pair travels together or not at all.
-      let variation: {
-        variationOfCardId?: Id<"cardChecklist">;
-        variationParentManual?: boolean;
-      } = {};
-      if (source.variationOfCardId) {
-        const parentCopy = newIdOf.get(source.variationOfCardId);
-        const parentRow = parentCopy ? await ctx.db.get(parentCopy) : null;
-        if (parentCopy && parentRow?.selectorOptionId === args.parallelId) {
-          variation = {
-            variationOfCardId: parentCopy,
-            ...(source.variationParentManual !== undefined
-              ? { variationParentManual: source.variationParentManual }
-              : {}),
-          };
-        }
-      } else if (source.variationParentManual !== undefined) {
-        variation = { variationParentManual: source.variationParentManual };
-      }
-
-      const playerNames = await namesOf(source.playerIds, playerName, readPlayerName);
-      const sourceTeamNames = await namesOf(source.teamOnCardIds, teamName, readTeamName);
-      const sourceTeamSplits = splitsOf(source.teamOnCardIds);
-      // NEO-528 — the copy pictures the same people as the card it copies:
-      // its cameos travel with it (one no longer in NB is left off), then the
-      // parallel's defaults: its player on a copy that names nobody and holds
-      // no pending name (a copied cameo who is that player moves up), and its
-      // cameos added. A player the card names is never replaced. Nor is a
-      // card whose listing named someone (`listingNamedPlayer`, even a name
-      // ruled "not a person"): it stays blank, exactly as the commit left the
-      // card it copies (Jason, 2026-11-15). Its cameos still go on.
-      await namesOf(source.secondaryPlayerIds, playerName, readPlayerName);
-      const born = bornCardPlayers(
-        source,
-        { playerNames, cameoName: (id) => playerName.get(id as string) ?? null },
-        source.listingNamedPlayer === true && parallelDefaults
-          ? { ...parallelDefaults, playerId: null, player: null }
-          : parallelDefaults,
-      );
-      // NEO-661: a source card still waiting on its team lookup, or pink, holds
-      // the whole build back before this point, so the Set Team / No Team
-      // defaults below now reach a copy only through a lookup that answers
-      // mid-build (`bscTeamLookupOwed`, `applyBscTeamResolution`), not from a
-      // source that was waiting when the build started.
-      // The Set Team gap, fill-empty only: never over a card's own team or a
-      // team name waiting for review (`defaultTeamOnCardIds`), never on a
-      // card an operator ruled teamless, and never where a listing named a
-      // team NB could not match (product invariant 8: that card is the
-      // operator's to settle).
-      const teamDefault =
-        source.teamNoneConfirmedAt === undefined && source.bscTeamName === undefined
-          ? defaultTeamOnCardIds(
-              { teamOnCardIds: source.teamOnCardIds, pendingTeamNames: source.pendingTeamNames },
-              parallelTeamIds ? { teamIds: parallelTeamIds } : null,
-            )
-          : { ids: undefined, defaulted: false };
-      const teamOnCardIds = teamDefault.defaulted ? teamDefault.ids : source.teamOnCardIds;
-      const teamNames = teamDefault.defaulted ? parallelTeamNames : sourceTeamNames;
-      const teamSplits = teamDefault.defaulted ? parallelTeamSplits : sourceTeamSplits;
-      // NEO-556 — under the parallel's No Team, asked of the copy as it will
-      // be born: its teams and pending names, the lookup bookkeeping it
-      // carries from its source, and ITS OWN BSC link. A listing that names a
-      // team, or a BSC lookup still to run on the copy, holds the stamp back
-      // (product invariant 8); `applyBscTeamResolution` stamps it once BSC
-      // answers with no team. That lookup is queued below, after the page
-      // (`bscTeamLookupOwed`). A source the operator ruled teamless already
-      // carries its own stamp (below), so it reads `alreadyNoTeam`.
-      const copyNoTeamStamp =
-        parallelNoTeam &&
-        noTeamCardVerdict({
-          teamOnCardIds,
-          pendingTeamNames: source.pendingTeamNames,
-          teamNoneConfirmedAt: source.teamNoneConfirmedAt,
-          bscTeamName: source.bscTeamName,
-          teamCheckDoneAt: source.teamCheckDoneAt,
-          teamCheckOutcome: source.teamCheckOutcome,
-          platformData: copy.bsc ? { bsc: { ref: copy.bsc.ref } } : {},
-        }).verdict === "stamp"
-          ? stampNoTeam(parallelNoTeam.setByUserId, Date.now())
-          : undefined;
-
-      // NEO-645 — the review state (`sourceDisagreements`, `sourceNumbers`)
-      // does NOT travel: it is the source card's own.
-      const card: NewCardRow = {
-        selectorOptionId: args.parallelId,
-        cardNumber: copy.cardNumber ?? source.cardNumber,
-        cardName: source.cardName,
-        // NEO-254 — the pair, together (the source's, or the parallel's
-        // default player on a copy that had none).
-        playerIds: born.playerIds,
-        playerLinks: born.playerLinks,
-        cameos: born.cameos,
-        teamOnCardIds,
-        // NEO-569 — the copy carries its source's league while it carries
-        // the source's teams; a copy given the parallel's Set Team derives
-        // its own from that team.
-        ...(!teamDefault.defaulted && source.leagueId ? { leagueId: source.leagueId } : {}),
-        // NEO-693 — the source card's chips, plus the trait defaults the
-        // PARALLEL node itself carries (production's `copyFeaturesForParallel`
-        // started from `parallelSnapshot`, so a parallel's own Short Print or
-        // Reprint reached its copies). A chip is the card's only record of a
-        // trait, so the copy's title and stored chips agree.
-        //
-        // Production's `parallelOwns` test (`copyFeaturesForParallel`): a
-        // trait whose value the parallel sets differently from the insert's
-        // is the parallel's, so the source's chip for it is dropped and the
-        // parallel's own comes back through its snapshot.
-        attributes: bornCardAttributes({
-          attributes: withoutParallelOwnedTraitChips(
-            bornCardAttributes({
-              attributes: source.attributes,
-              copy: true,
-            }),
-            sourceRow.features,
-            parallelSnapshot,
-          ),
-          inheritedFeatures: parallelSnapshot,
-          // NEO-743 — a copy born with a team and no player is a team card,
-          // read off the copy's own row (its default player and Set Team
-          // included), not off its source.
-          teamCard: isTeamCardShape({
-            players: [...(born.playerIds ?? []), ...(source.pendingPlayerNames ?? [])],
-            teams: [...(teamOnCardIds ?? []), ...(source.pendingTeamNames ?? [])],
-          }),
-        }),
-        printRun: copy.printRun,
-        // NEO-714 — the copy's own marketplace row's value, never the source's.
-        unnumberedPrintRun: copy.unnumberedPrintRun,
-        cardVariation: source.cardVariation,
-        // NEO-693 — carried wherever `cardVariation` is (an ERR / UER detail).
-        ...(source.cardError !== undefined ? { cardError: source.cardError } : {}),
-        // A legacy row may still carry it; observed only, never stored.
-        autographType: source.autographType,
-        platformData: toStored({
-          ...(copy.bsc ? { bsc: copy.bsc } : {}),
-          ...(copy.sportlots ? { sportlots: copy.sportlots } : {}),
-        }),
-        pendingPlayerNames: source.pendingPlayerNames ?? [],
-        // NEO-528 round 3 — the copy comes from the same listing, so it
-        // carries the claim forward (a parallel of this parallel holds the
-        // default back too).
-        ...(source.listingNamedPlayer === true ? { listingNamedPlayer: true as const } : {}),
-        pendingTeamNames: source.pendingTeamNames ?? [],
-        sortOrder: source.sortOrder,
-        playerNames: born.playerNames,
-        teamNames,
-        ...(teamSplits.length > 0 ? { teamSplits } : {}),
-        // Hobby A4 — the insert card's own facts (an autograph, Signed By,
-        // a short print) survive; the parallel's snapshot wins on what the
-        // parallel IS.
-        baseFeatures: copyFeaturesForParallel({
-          insertSnapshot: sourceRow.features,
-          parallelSnapshot,
-          insertCardFeatures: source.features,
-        }),
-        // NEO-321 — the copy is a card OF this parallel: its parallelName
-        // (and so its listing title) is the parallel row's own NB name.
-        parallelName: parallel.value,
-        ...(copy.keepSku ? { keepSku: copy.keepSku } : {}),
-        carried: {
-          teamCheckDoneAt: source.teamCheckDoneAt,
-          // NEO-345 — the stamp's reason travels with the stamp.
-          teamCheckOutcome: source.teamCheckOutcome,
-          bscTeamName: source.bscTeamName,
-          teamNoneConfirmedAt:
-            copyNoTeamStamp?.teamNoneConfirmedAt ?? source.teamNoneConfirmedAt,
-          teamNoneConfirmedByUserId:
-            copyNoTeamStamp?.teamNoneConfirmedByUserId ?? source.teamNoneConfirmedByUserId,
-          ...variation,
-        },
-      };
-
-      // NEO-535 — the copy's title, in Jason's order (features/carriedTitle):
-      // the builder's own for the parallel card; else the source's hand edit,
-      // re-headed; else the builder's flagged result, counted for the Card
-      // titles dialog. The assessment is the one `insertCardRow` makes from
-      // the same card and set, so "fits" here is "fits" there. The source's
-      // stored inputs are read only for a copy that fails.
-      // NEO-528 — the names the copy is born with (its default player and
-      // its cameos included), the ones `insertCardRow` titles it from.
-      // NEO-743 — the card-tag vocabulary, so this assessment reads the chips
-      // as `insertCardRow` will (it reads it through the same page cache).
-      const cardTags = await tagMapForAttributes(ctx, card.attributes, tagCache);
-      const { inputs, assessment } = assessNewCardListing(
-        card,
-        cardTags ? { ...set, attributeTags: cardTags } : set,
-        {
-          playerNames: card.playerNames,
-          teamNames: card.teamNames,
-          teamSplits: card.teamSplits,
-          cameoNames: born.cameos.map((c) => c.name),
-          // NEO-645 — the name `insertCardRow` titles the copy with.
-          cardName: card.cardName,
-          printedPlayerNames: (card.playerLinks ?? []).map((l) => l.nameOnCard),
-        },
-      );
-      let outcome: ParallelCopyTitle | undefined =
-        assessment.fits && !assessment.tidyUp
-          ? { ...assessment, failing: false }
-          : undefined;
-      if (outcome === undefined) {
-        const { inputs: sourceInputs } = await listingInputsForStoredCard(ctx, source, lookup);
-        outcome = assessParallelCopyTitle(
-          inputs,
-          carriedTitleRest({
-            sourceTitle: source.listingTitle,
-            sourceFlagged: storedTitleFails(source),
-            sourceInputs,
-          }),
-          sourceInputs.unnumberedPrintRun,
-        );
-      }
-      if (outcome.failing) {
-        titlesToFix++;
-      } else if (outcome.carried) {
-        // The operator's own words, so never flagged (NEO-335's rule).
-        card.listingTitle = outcome.title;
-      } else if (!outcome.coreFits) {
-        // Built from the box and fits with full names: the box was the
-        // answer, so the copy is not flagged cut short.
-        card.listingTitleKept = outcome.title;
-      }
-
-      const newId = await insertCardRow(
-        ctx,
-        card,
-        set,
-        { sport: parallelSport, leagueCache, tagCache },
-        countLedger,
-      );
-      writes +=
-        (copy.keepSku ? 1 : 2) +
-        (born.playerIds?.length ?? 0) +
-        (teamOnCardIds?.length ?? 0) +
-        born.cameos.length;
-      newIdOf.set(source._id, newId);
-      created.push({ from: source._id, to: newId });
-      if (
-        bscTeamLookupOwed({
-          hasBscRef: copy.bsc !== undefined,
-          teamOnCardIds,
-          teamCheckDoneAt: source.teamCheckDoneAt,
-          teamNoneConfirmedAt:
-            copyNoTeamStamp?.teamNoneConfirmedAt ?? source.teamNoneConfirmedAt,
-        })
-      ) {
-        lookupOwed.push(newId);
-      }
+      created.push({ from: done.from, to: done.to });
+      if (done.titleFails) titlesToFix++;
     }
-    await countLedger.flush(ctx);
-    // NEO-556 — the copies' own BSC team lookups, onto the one-slot
-    // `bscTeamPool` lane, as the checklist commit queues a synced card's.
-    // One schedule per page (the enqueue chunks itself), so the page stays
-    // a fixed size and runnable where the workpool component is not mounted.
-    if (lookupOwed.length > 0) {
-      await ctx.scheduler.runAfter(0, internal.bscTeamPool.enqueueBscTeamChecks, {
-        cardChecklistIds: lookupOwed,
-        ...(args.queuedBy !== undefined ? { queuedBy: args.queuedBy } : {}),
-      });
-    }
+    await closeCopyPage(ctx, env, args.queuedBy);
     return {
       created,
+      missing,
+      skippedChangedSource,
+      processed,
+      changed: false,
+      titlesToFix,
+    };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// NEO-752 — a collected parallel: add only the new marketplace cards
+// ---------------------------------------------------------------------------
+
+/**
+ * A marketplace card no source card claims, as the action planned it
+ * (`planNewParallelCards`): born as a card of the parallel from the
+ * marketplace row, never copied.
+ */
+const bornValidator = v.object({
+  /** The marketplace's number as given, trimmed; across sides the one NB prefers (`preferCardNumber`). */
+  cardNumber: v.string(),
+  cardName: v.string(),
+  /** The names the listing prints on the card (BSC's, else SportLots'). */
+  players: v.array(v.string()),
+  bsc: v.optional(copyLinkValidator),
+  sportlots: v.optional(copyLinkValidator),
+  printRun: v.optional(v.number()),
+  unnumberedPrintRun: v.optional(v.number()),
+  isVariation: v.optional(v.boolean()),
+  cardVariation: v.optional(v.string()),
+  /**
+   * The team names the listing prints (BSC's, else SportLots', as the commit's
+   * `bsc.teams ?? sl.teams`). The marketplace names a team, so no automated rule
+   * writes a different one (product invariant 8): each one that resolves as the
+   * commit resolves it is the card's team; the rest stay pending names for the
+   * operator.
+   */
+  teams: v.optional(v.array(v.string())),
+  /** NEO-591 — a card both sides printed, under different numbers: both, clipped. */
+  sourceNumbers: v.optional(sourceNumbersValidator),
+  /** The action's own name for this card, so a later variation can name it as its parent. */
+  key: v.optional(v.string()),
+  /** A variation's parent: a card already on the parallel, or one copied this run. */
+  variationOfCardId: v.optional(v.id("cardChecklist")),
+  /** A variation's parent born in this same call (`key` of the parent). */
+  variationOfBornKey: v.optional(v.string()),
+});
+type BornArg = Infer<typeof bornValidator>;
+
+/** Cards at one number read for the "already here" check (numbers are never unique). */
+const SAME_NUMBER_SCAN = 200;
+
+/**
+ * Idempotency: does a card of the parallel at `cardNumber` already hold one of
+ * these marketplace refs? A page that ran twice (a retry, a second tab) adds a
+ * card once.
+ */
+async function parallelHoldsRef(
+  ctx: MutationCtx,
+  parallelId: Id<"selectorOptions">,
+  cardNumber: string,
+  refs: { bsc?: string; sportlots?: string },
+): Promise<boolean> {
+  const rows = await ctx.db
+    .query("cardChecklist")
+    .withIndex("by_selector_option_and_number", (q) =>
+      q.eq("selectorOptionId", parallelId).eq("cardNumber", cardNumber),
+    )
+    .take(SAME_NUMBER_SCAN);
+  return rows.some(
+    (row) =>
+      (refs.bsc !== undefined && row.platformData?.bsc?.ref === refs.bsc) ||
+      (refs.sportlots !== undefined && row.platformData?.sportlots?.ref === refs.sportlots),
+  );
+}
+
+type BornOutcome =
+  | { kind: "deferred" }
+  | { kind: "born"; id: Id<"cardChecklist">; label: string; titleFails: boolean };
+
+/** The set's year, read once per page (`setYearCache`) and only when a rule asks. */
+async function bornSetYear(ctx: MutationCtx, env: CopyPageEnv): Promise<number | undefined> {
+  if (!env.setYearCache.read) {
+    env.setYearCache.read = true;
+    env.setYearCache.year = await findSetYearForSelectorOption(ctx, env.parallelId);
+  }
+  return env.setYearCache.year;
+}
+
+/**
+ * One card born from a marketplace row (NEO-752, D4). Built as the checklist
+ * commit builds a synced card (`commitChunk`'s insert branch), with the parts
+ * the commit's own functions already answer:
+ *
+ *   - the number and the name are stored as the marketplace row gave them
+ *     (the adapter has already cleaned the name), as the commit stores a
+ *     card's `cardNumber` and `cardName`;
+ *   - each printed name resolves to a player only when `sameNamePlayers` finds
+ *     exactly one, or, for several, when `narrowSameNamePlayersByCardYear`
+ *     leaves exactly one (the set's year, then the printed team); every other
+ *     name stays a pending name for the operator (`boundPendingNames`). The
+ *     narrowing shares one card-year cache per page, as the commit's prelude
+ *     does; when that cache's read ceiling is spent the card is NOT born and
+ *     the page ends before it (`deferred`), so the next page walks it from a
+ *     fresh cache and answers as it would have first;
+ *   - a card whose listing printed a name never takes the "Player on every
+ *     card" default (`listingNamedPlayer`, product invariant 8), the cameos
+ *     still apply (`bornCardPlayers`);
+ *   - each printed team resolves as the commit's prelude resolves one
+ *     (`resolveCardTeamName`, accepted only `via` the year or when the year
+ *     agrees); a team that resolves is the card's team, and only a name that
+ *     does not stays a pending team name for the operator (a data claim,
+ *     product invariant 8: it holds the set-level team back). With no team
+ *     printed the team is the parallel's set-level default, else the NEO-645
+ *     fill (the same player's other cards, then his career: `planCardFill`,
+ *     behind the commit's own gate; no batch tier, a page has no batch), else
+ *     the parallel's "No Team" stamp, or the sport's (NEO-426), when
+ *     `noTeamCardVerdict` says so; a BSC-linked card with no team is queued
+ *     for its team lookup (`bscTeamLookupOwed`);
+ *   - features come from the parallel's snapshot; the card is a card OF the
+ *     parallel (`parallelName`);
+ *   - `sortOrder` after the parallel's last card; a variation's parent is the
+ *     one the action resolved (`resolveVariationParents`), else none.
+ *
+ * `canDefer` is false for the first card a page handles: a page that made no
+ * progress would be asked again forever, so that card takes its partial answer
+ * (the commit's own livelock guard).
+ */
+async function insertOneBorn(
+  ctx: MutationCtx,
+  env: CopyPageEnv,
+  row: BornArg,
+  sortOrder: number,
+  ledger: CardCountLedger,
+  parentOfBorn: Id<"cardChecklist"> | undefined,
+  canDefer: boolean,
+): Promise<BornOutcome> {
+  const { parallelId, parallel, parallelSnapshot } = env;
+  const sportId = requireCardSport(await env.parallelSport());
+  const cardNumber = row.cardNumber.trim();
+  const cardName = row.cardName;
+
+  // The teams the listing prints, bounded and deduped as the commit's
+  // `pendingTeamNames` are. The whole list is what the player narrowing reads.
+  const printedTeamNames = boundPendingNames(
+    Array.from(new Set((row.teams ?? []).map((t) => t.trim()).filter(Boolean))),
+    MAX_CARD_TEAMS,
+  );
+
+  const printed = Array.from(new Set(row.players.map((p) => p.trim()).filter(Boolean)));
+  const playerIds: Array<Id<"players">> = [];
+  const playerLinks: Array<{ playerId: Id<"players">; nameOnCard: string }> = [];
+  const resolvedNames: string[] = [];
+  const unresolved: string[] = [];
+  for (const nameOnCard of printed) {
+    let matches = await sameNamePlayers(ctx, normalizeEntityName(nameOnCard), sportId);
+    if (matches.length > 1) {
+      // The commit's own narrowing, after its exactly-one check (NEO-254).
+      const setYear = await bornSetYear(ctx, env);
+      const narrowed = await narrowSameNamePlayersByCardYear(ctx, matches, {
+        ...(setYear !== undefined ? { cardYear: setYear } : {}),
+        cardTeamNames: printedTeamNames,
+        teamCache: env.cardYearTeamCache,
+        sportId,
+      });
+      // NEO-296 (audit condition 2), as the commit's prelude: the page's team
+      // reads are spent, so this name has no final answer here. End the page
+      // before this card; the next one starts it from a fresh cache.
+      if (narrowed.transactionBudgetExhausted && canDefer) return { kind: "deferred" };
+      if (narrowed.playerId) {
+        matches = matches.filter((p) => p._id === narrowed.playerId);
+      }
+    }
+    if (matches.length === 1) {
+      playerIds.push(matches[0]._id);
+      playerLinks.push({ playerId: matches[0]._id, nameOnCard });
+      resolvedNames.push(matches[0].name);
+    } else {
+      unresolved.push(nameOnCard);
+    }
+  }
+  const pendingPlayerNames = boundPendingNames(unresolved, MAX_CARD_PLAYERS);
+  const listingNamed = listingNamesAPlayer(row.players);
+
+  // Each printed team, as the commit's prelude resolves one (`resolveTeamSilently`):
+  // the card rule (the set's year, then the card's players' stints) and the
+  // place search; taken only when the year settled it or agrees with the
+  // players. The rest stay pending names.
+  const resolvedTeamIds: Array<Id<"teams">> = [];
+  const resolvedTeamNames: string[] = [];
+  const resolvedTeamSplits: ListingTeamSplit[] = [];
+  const pendingTeamNames: string[] = [];
+  for (const name of printedTeamNames) {
+    const setYear = await bornSetYear(ctx, env);
+    const pick = await resolveCardTeamName(ctx, sportId, name, setYear, {
+      // The players the commit hands over are every one the card names; a card
+      // with a name still pending has no complete evidence, so none is given.
+      ...(unresolved.length === 0 ? { cardPlayerIds: [playerIds] } : {}),
+      placeLeagueIds: () =>
+        (env.setLeagueIds ??= effectiveSetLeagueIds(ctx, parallelId).then(
+          (ids) => new Set<string>(ids),
+        )),
+      placeCache: env.placeCache,
+    });
+    const teamId =
+      pick.teamId && (pick.via === "year" || pick.agreesWithYear) ? pick.teamId : null;
+    const team = teamId ? await ctx.db.get(teamId) : null;
+    if (!team) {
+      pendingTeamNames.push(name);
+      continue;
+    }
+    if (resolvedTeamIds.includes(team._id)) continue;
+    resolvedTeamIds.push(team._id);
+    resolvedTeamNames.push(teamFullName(team));
+    const split = await titleSplitOfTeam(ctx, team, env.lookup.leagueCollege);
+    if (split) resolvedTeamSplits.push(split);
+  }
+  const listingNamesATeam = pendingTeamNames.length > 0;
+
+  const ownPlayers =
+    playerIds.length > 0
+      ? { playerIds, playerLinks, pendingPlayerNames }
+      : { pendingPlayerNames };
+  const born = bornCardPlayers(
+    ownPlayers,
+    { playerNames: resolvedNames },
+    listingNamed && env.parallelDefaults
+      ? { ...env.parallelDefaults, playerId: null, player: null }
+      : env.parallelDefaults,
+  );
+
+  const teamDefault = defaultTeamOnCardIds(
+    {
+      teamOnCardIds: resolvedTeamIds.length > 0 ? resolvedTeamIds : undefined,
+      pendingTeamNames,
+    },
+    env.parallelTeamIds && !listingNamesATeam ? { teamIds: env.parallelTeamIds } : null,
+  );
+  let teamOnCardIds: Array<Id<"teams">> | undefined = teamDefault.defaulted
+    ? teamDefault.ids
+    : resolvedTeamIds.length > 0
+      ? resolvedTeamIds
+      : undefined;
+  let teamNames: string[] = teamDefault.defaulted ? env.parallelTeamNames : resolvedTeamNames;
+  let teamSplits: ListingTeamSplit[] = teamDefault.defaulted
+    ? env.parallelTeamSplits
+    : resolvedTeamSplits;
+
+  // NEO-645 (Q1 = A), the commit's own gate: a card still teamless after the
+  // set's own default takes the team strict evidence gives it, the player's
+  // other cards, else the one team his career gives for the set's year. Not
+  // when the listing names a team, a team or player is pending, or the set
+  // says "No Team". No batch tier: a page has no batch of cards to read.
+  if (
+    (teamOnCardIds ?? []).length === 0 &&
+    env.parallelNoTeam === undefined &&
+    !listingNamesATeam &&
+    pendingTeamNames.length === 0 &&
+    pendingPlayerNames.length === 0 &&
+    playerIds.length > 0
+  ) {
+    env.careerFill ??= createCareerTeamFill(ctx, {
+      selectorOptionId: parallelId,
+      cardSport: env.parallelSport,
+      setYearOf: () => bornSetYear(ctx, env),
+    });
+    const { fillTeamRow, careerTeamFor } = env.careerFill;
+    const stored: Array<StoredTeamEvidence<Id<"players">, Id<"teams">>> = [];
+    for (let at = 0; at < playerIds.length; at += STORED_TEAM_EVIDENCE_PLAYERS_PER_CALL) {
+      stored.push(
+        ...(await storedTeamEvidenceFor(
+          ctx,
+          parallelId,
+          playerIds.slice(at, at + STORED_TEAM_EVIDENCE_PLAYERS_PER_CALL),
+        )),
+      );
+    }
+    const filled = await planCardFill({
+      players: playerIds,
+      stored,
+      career: careerTeamFor,
+      maxTeams: MAX_CARD_TEAMS,
+    });
+    if (filled) {
+      const rows: Array<Doc<"teams">> = [];
+      for (const teamId of filled.teamIds) {
+        const teamRow = await fillTeamRow(teamId);
+        if (teamRow) rows.push(teamRow);
+      }
+      if (rows.length === filled.teamIds.length && rows.length > 0) {
+        teamOnCardIds = filled.teamIds;
+        teamNames = rows.map((teamRow) => teamFullName(teamRow));
+        const filledSplits: ListingTeamSplit[] = [];
+        for (const teamRow of rows) {
+          const split = await titleSplitOfTeam(ctx, teamRow, env.lookup.leagueCollege);
+          if (split) filledSplits.push(split);
+        }
+        teamSplits = filledSplits;
+      }
+    }
+  }
+
+  // NEO-556 / NEO-426 — "No Team": the parallel's, else the sport's default
+  // (every player's home sport flagged, none pending; the default player
+  // counts), for a card the above left with no team and no ruling, asked of
+  // the card as it will be born.
+  const noTeamStamp = await (async () => {
+    const verdict = noTeamCardVerdict({
+      teamOnCardIds,
+      pendingTeamNames,
+      teamNoneConfirmedAt: undefined,
+      bscTeamName: undefined,
+      teamCheckDoneAt: undefined,
+      teamCheckOutcome: undefined,
+      platformData: row.bsc ? { bsc: { ref: row.bsc.ref } } : {},
+    });
+    if (verdict.verdict !== "stamp") return undefined;
+    const bornPlayers = born.playerIds ?? [];
+    const pendingCount = pendingPlayerNames.length;
+    const vouchedBy =
+      env.parallelNoTeam ??
+      (await env.sportNoTeam.defaultFor({ playerIds: bornPlayers, pendingPlayerNameCount: pendingCount }));
+    return vouchedBy ? stampNoTeam(vouchedBy.setByUserId, Date.now()) : undefined;
+  })();
+
+  const card: NewCardRow = {
+    selectorOptionId: parallelId,
+    cardNumber,
+    cardName,
+    playerIds: born.playerIds,
+    playerLinks: born.playerLinks,
+    cameos: born.cameos,
+    teamOnCardIds,
+    printRun: row.printRun,
+    unnumberedPrintRun: row.unnumberedPrintRun,
+    cardVariation: row.cardVariation,
+    ...(row.isVariation === true ? { isVariation: true } : {}),
+    platformData: env.toStored({
+      ...(row.bsc ? { bsc: row.bsc } : {}),
+      ...(row.sportlots ? { sportlots: row.sportlots } : {}),
+    }),
+    pendingPlayerNames,
+    ...(listingNamed ? { listingNamedPlayer: true as const } : {}),
+    pendingTeamNames,
+    sortOrder,
+    playerNames: born.playerNames,
+    teamNames,
+    ...(teamSplits.length > 0 ? { teamSplits } : {}),
+    // NEO-591 — both sources printed a number and they differ: both are kept,
+    // as the checklist sync keeps them, so Match Cards can say so.
+    ...(row.sourceNumbers ? { sourceNumbers: row.sourceNumbers } : {}),
+    parallelName: parallel.value,
+    ...(noTeamStamp || parentOfBorn
+      ? {
+          carried: {
+            ...(noTeamStamp ?? {}),
+            ...(parentOfBorn ? { variationOfCardId: parentOfBorn } : {}),
+          },
+        }
+      : {}),
+  };
+  const bornSet = { ...env.set, inheritedFeatures: parallelSnapshot };
+  // NEO-535 — the title the card is born with, counted when it still fails
+  // (over 80 after every cut, or short a first name), as a copy's is: the Card
+  // titles dialog's count. No source card, so no hand edit to carry.
+  const { assessment } = assessNewCardListing(card, bornSet, {
+    playerNames: card.playerNames,
+    teamNames: card.teamNames,
+    teamSplits: card.teamSplits,
+    cameoNames: born.cameos.map((c) => c.name),
+    cardName: card.cardName,
+    printedPlayerNames: (card.playerLinks ?? []).map((l) => l.nameOnCard),
+  });
+  const titleFails = !(assessment.fits && !assessment.tidyUp);
+  const id = await insertCardRow(
+    ctx,
+    card,
+    bornSet,
+    { sport: env.parallelSport, leagueCache: env.leagueCache },
+    ledger,
+  );
+  env.writes +=
+    2 +
+    (born.playerIds?.length ?? 0) +
+    (teamOnCardIds?.length ?? 0) +
+    born.cameos.length;
+  if (
+    bscTeamLookupOwed({
+      hasBscRef: row.bsc !== undefined,
+      teamOnCardIds,
+      teamCheckDoneAt: undefined,
+      teamNoneConfirmedAt: noTeamStamp?.teamNoneConfirmedAt,
+    })
+  ) {
+    env.lookupOwed.push(id);
+  }
+  return { kind: "born", id, label: cardLabel({ cardNumber, cardName }), titleFails };
+}
+
+/**
+ * NEO-752 — Jason, 2026-12-07: "If there are any listings associated with a
+ * card then we should not do a full rebuild, rather we should query all
+ * marketplaces and see if there are any additional new cards to add and only
+ * add those."
+ *
+ * One page of the new cards a collected parallel is missing: copies of source
+ * cards the parallel lacks (the rebuild's own copy, `insertOneCopy`) and cards
+ * born from marketplace rows no source card claims (`insertOneBorn`). Nothing
+ * is deleted, re-linked or renamed: the parallel's other cards are not read
+ * beyond the idempotency check.
+ *
+ * Idempotent: a card whose number already holds one of its marketplace refs on
+ * the parallel is skipped (`alreadyHere`), so a retried page adds nothing
+ * twice. The target and its source are resolved here again and must still be
+ * what the action planned from (`changed`, nothing written, otherwise).
+ *
+ * Send copies or born cards in one call, not both: `processed` counts the
+ * copies consumed, then the born cards. A page stops at the same write and
+ * read budgets as `insertParallelCardsPage`.
+ */
+export const insertNewParallelCardsPage = internalMutation({
+  args: {
+    parallelId: v.id("selectorOptions"),
+    sourceId: v.id("selectorOptions"),
+    copies: v.array(copyValidator),
+    born: v.array(bornValidator),
+    remap: v.array(
+      v.object({ from: v.id("cardChecklist"), to: v.id("cardChecklist") }),
+    ),
+    /** The operator building, for the team lane (as `insertParallelCardsPage`). */
+    queuedBy: v.optional(v.string()),
+  },
+  returns: v.object({
+    created: v.array(
+      v.object({ from: v.id("cardChecklist"), to: v.id("cardChecklist") }),
+    ),
+    /** NB display strings (`#142 Aidan Hutchinson`) of the cards born. */
+    bornLabels: v.array(v.string()),
+    /** The cards born that were sent with a `key`, so a later page can parent a variation to one. */
+    bornCreated: v.array(v.object({ key: v.string(), id: v.id("cardChecklist") })),
+    /** Cards the parallel already held a ref of (nothing written). */
+    alreadyHeld: v.number(),
+    missing: v.number(),
+    skippedChangedSource: v.number(),
+    processed: v.number(),
+    changed: v.boolean(),
+    titlesToFix: v.number(),
+  }),
+  handler: async (ctx, args) => {
+    const refused = {
+      created: [],
+      bornLabels: [],
+      bornCreated: [],
+      alreadyHeld: 0,
+      missing: 0,
+      skippedChangedSource: 0,
+      processed: 0,
+      changed: true,
+      titlesToFix: 0,
+    };
+    const parallel = await ctx.db.get(args.parallelId);
+    if (!parallel) return refused;
+    const resolved = await resolveBuildSource(ctx, parallel);
+    if (resolved.status !== "ok" || resolved.source._id !== args.sourceId) {
+      console.warn(
+        JSON.stringify({ msg: "parallel_new_cards_page_refused", parallelId: args.parallelId }),
+      );
+      return refused;
+    }
+    const env = await openCopyPage(ctx, {
+      parallelId: args.parallelId,
+      parallel,
+      sourceId: args.sourceId,
+      sourceRow: resolved.source,
+      parallelSnapshot: snapshotForCopies(parallel, resolved.parent),
+      remap: args.remap,
+      itemCount: args.copies.length + args.born.length,
+    });
+
+    const created: Array<{ from: Id<"cardChecklist">; to: Id<"cardChecklist"> }> = [];
+    const bornLabels: string[] = [];
+    const bornCreated: Array<{ key: string; id: Id<"cardChecklist"> }> = [];
+    const bornIdByKey = new Map<string, Id<"cardChecklist">>();
+    let alreadyHeld = 0;
+    let missing = 0;
+    let skippedChangedSource = 0;
+    let processed = 0;
+    let titlesToFix = 0;
+    let full = false;
+    for (const copy of args.copies) {
+      if (processed > 0 && (await copyPageIsFull(ctx, env))) {
+        full = true;
+        break;
+      }
+      processed++;
+      const number = copy.cardNumber ?? copy.expect.cardNumber;
+      if (
+        await parallelHoldsRef(ctx, args.parallelId, number, {
+          bsc: copy.bsc?.ref,
+          sportlots: copy.sportlots?.ref,
+        })
+      ) {
+        alreadyHeld++;
+        continue;
+      }
+      const done = await insertOneCopy(ctx, env, copy, env.countLedger);
+      if (done.kind === "missing") {
+        missing++;
+        continue;
+      }
+      if (done.kind === "changed") {
+        skippedChangedSource++;
+        continue;
+      }
+      created.push({ from: done.from, to: done.to });
+      if (done.titleFails) titlesToFix++;
+    }
+    if (!full && args.born.length > 0) {
+      // After the parallel's last card, one place per card born.
+      const last = await ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option_and_sort", (q) =>
+          q.eq("selectorOptionId", args.parallelId),
+        )
+        .order("desc")
+        .first();
+      let nextSort = (last?.sortOrder ?? -1) + 1;
+      for (const born of args.born) {
+        if (
+          processed > 0 &&
+          ((await copyPageIsFull(ctx, env)) || !(await roomToReadBornCard(ctx)))
+        ) {
+          break;
+        }
+        processed++;
+        if (
+          await parallelHoldsRef(ctx, args.parallelId, born.cardNumber, {
+            bsc: born.bsc?.ref,
+            sportlots: born.sportlots?.ref,
+          })
+        ) {
+          alreadyHeld++;
+          continue;
+        }
+        // A variation's parent: one born earlier in this call, else the card
+        // the action resolved. Still a card of THIS parallel, or none.
+        const parentId =
+          (born.variationOfBornKey !== undefined
+            ? bornIdByKey.get(born.variationOfBornKey)
+            : undefined) ?? born.variationOfCardId;
+        const parentRow = parentId ? await ctx.db.get(parentId) : null;
+        const made = await insertOneBorn(
+          ctx,
+          env,
+          born,
+          nextSort,
+          env.countLedger,
+          parentRow?.selectorOptionId === args.parallelId ? parentId : undefined,
+          // The page's first card always answers (it would be asked again forever).
+          processed > 1,
+        );
+        if (made.kind === "deferred") {
+          // The team reads this transaction may spend are spent: this card is
+          // the next page's, from a fresh cache. `processed` points AT it.
+          processed--;
+          break;
+        }
+        nextSort++;
+        bornLabels.push(made.label);
+        if (made.titleFails) titlesToFix++;
+        if (born.key !== undefined) {
+          bornIdByKey.set(born.key, made.id);
+          bornCreated.push({ key: born.key, id: made.id });
+        }
+      }
+    }
+    await closeCopyPage(ctx, env, args.queuedBy);
+    return {
+      created,
+      bornLabels,
+      bornCreated,
+      alreadyHeld,
       missing,
       skippedChangedSource,
       processed,
@@ -2397,12 +3255,33 @@ export type BuildParallelResult = {
   };
   rebuilt: boolean;
   blockedReason?: string;
+  /**
+   * NEO-752 — `addNew` when the parallel held collected cards, so the build
+   * only added the cards it was missing (and deleted nothing); `rebuild`
+   * otherwise.
+   */
+  mode?: BuildMode;
+  /** NEO-752 — `addNew` only: the cards this run added (NB display strings, capped). */
+  added?: { count: number; cards: string[] };
+  /**
+   * NEO-752 — `addNew` only, per side: marketplace cards the build could not
+   * tell were on the parallel (a rival, an ambiguity), left for the operator.
+   * Marketplace display strings through `safeMarketplaceText`, as
+   * `extraOnMarketplace`.
+   */
+  ties?: { bsc: { count: number; cards: string[] }; sportlots: { count: number; cards: string[] } };
+  /** NEO-752 — `addNew` only, per side: marketplace cards the parallel already holds. */
+  alreadyHere?: SideCounts;
 };
+
+export type BuildMode = "rebuild" | "addNew";
 
 /** Cards as the BSC checklist adapter returns them — the fields read here. */
 type BscChecklistCard = {
   cardNumber: string;
   cardName: string;
+  team?: string;
+  teams?: string[];
   players?: string[];
   isVariation?: boolean;
   cardVariation?: string;
@@ -2416,6 +3295,8 @@ type BscChecklistCard = {
 type SlChecklistCard = {
   cardNumber: string;
   cardName: string;
+  team?: string;
+  teams?: string[];
   players?: string[];
   isVariation?: boolean;
   cardVariation?: string;
@@ -2424,6 +3305,16 @@ type SlChecklistCard = {
   unnumberedPrintRun?: number;
   platformRef?: string;
 };
+
+/**
+ * The teams a fetched row prints, as the commit reads them
+ * (`teamSources`: `teams`, else the lone `team`). Carried on the fetched card
+ * for a card born from it; absent when the row names none.
+ */
+function printedTeams(c: { team?: string; teams?: string[] }): { teams?: string[] } {
+  const names = c.teams?.length ? c.teams : c.team ? [c.team] : [];
+  return names.length > 0 ? { teams: names } : {};
+}
 
 type SideFetch =
   | { ok: true; cards: FetchedParallelCard[] }
@@ -2466,6 +3357,13 @@ export const buildParallelChecklist = action({
      * absent, nothing is written.
      */
     waitKey: v.optional(v.string()),
+    /**
+     * NEO-752 — set by a caller that asked for an add-only check (the button
+     * said "Check for new cards"). The server still decides the mode, but when
+     * nothing is collected any more it stops, writing nothing, instead of
+     * turning that check into a replacement the operator never confirmed.
+     */
+    expectMode: v.optional(v.literal("addNew")),
   },
   returns: v.object({
     status: v.union(v.literal("built"), v.literal("blocked")),
@@ -2515,8 +3413,9 @@ export const buildParallelChecklist = action({
      * Per fetched side: the parallel's marketplace cards no insert card
      * matched. The count is exact; `cards` names at most `MAX_LISTED_CARDS`.
      *
-     * The ONE place a marketplace's display string (its number and name,
-     * passed through `safeMarketplaceText`) is returned to a client. The
+     * One of two places a marketplace's display string (its number and name,
+     * passed through `safeMarketplaceText`) is returned to a client; the other
+     * is `ties.cards` below (NEO-752, capped at `MAX_LISTED_CARDS` too). The
      * caller is an admin, and the string says what to add by hand — there is
      * no NB card to name it by, because that is the point of the list.
      */
@@ -2537,6 +3436,26 @@ export const buildParallelChecklist = action({
     /** The parallel had cards, and they were replaced. */
     rebuilt: v.boolean(),
     blockedReason: v.optional(v.string()),
+    /**
+     * NEO-752 — what the build did: `rebuild` (the cards were replaced) or
+     * `addNew` (a collector owns one, so only the missing cards were added).
+     * The fields below are set for `addNew` only.
+     */
+    mode: v.optional(v.union(v.literal("rebuild"), v.literal("addNew"))),
+    /** The cards added: how many, and which (at most `MAX_LISTED_CARDS`). */
+    added: v.optional(extraValidator),
+    /**
+     * Per side: marketplace cards left for the operator (a rival or a tie).
+     * `cards` is a marketplace display string returned to the client
+     * (`#142 Aidan Hutchinson`), at most `MAX_LISTED_CARDS`, each passed
+     * through `safeMarketplaceText`: the same disclosure as
+     * `extraOnMarketplace`, to the same admin.
+     */
+    ties: v.optional(
+      v.object({ bsc: extraValidator, sportlots: extraValidator }),
+    ),
+    /** Per side: marketplace cards the parallel already holds. */
+    alreadyHere: v.optional(sideCountsValidator),
   }),
   handler: async (ctx, args): Promise<BuildParallelResult> => {
     const adminId = await requireAdmin(ctx);
@@ -2554,6 +3473,8 @@ export const buildParallelChecklist = action({
     const sourceKind = context.sourceKind;
     // Judged once the plan is known; a block before that skipped nothing.
     let skipped: PlatformSide[] = [];
+    // NEO-752 — decided by the block check: a collected card means add only.
+    let mode: BuildMode = "rebuild";
 
     const blocked = (
       blockedReason: string,
@@ -2587,6 +3508,7 @@ export const buildParallelChecklist = action({
         cards: { leftOff: [], unlinked: emptyLists(), ambiguous: emptyLists() },
         rebuilt: false,
         blockedReason,
+        mode,
       };
       logBuild(args.parallelId, sourceKind, result, startedAt);
       return result;
@@ -2623,6 +3545,17 @@ export const buildParallelChecklist = action({
     if (review.live) return blocked(BLOCKED_REVIEW_OPEN);
     const existing = await checkBlocks(ctx, args.parallelId);
     if (existing.blockedReason) return blocked(existing.blockedReason);
+    // NEO-752 — Jason, 2026-12-07: "If there are cards in collection/inventories
+    // then we should only look for new cards." The trigger is the block check's
+    // own (a collector owns a copy of one of the cards): nothing is deleted.
+    if (existing.collected) mode = "addNew";
+    // The caller asked for an add-only check and nothing is collected now (the
+    // copies were removed since the button looked): a replacement was never
+    // confirmed, so none is run.
+    if (args.expectMode === "addNew" && mode !== "addNew") {
+      return blocked(BLOCKED_CHANGED_NOTHING_CLEARED);
+    }
+    const addOnly = mode === "addNew";
 
     const old = await loadCardsPaged((cursor) =>
       ctx.runQuery(internal.parallelChecklistBuild.loadParallelCardsForLink, {
@@ -2639,10 +3572,13 @@ export const buildParallelChecklist = action({
     // NEO-496 (NQ2) and Security 1 — an unlinked copy never replaces linked
     // cards, and a side it cannot ask never drops the old cards' links there.
     // The same function the list query reads, over EVERY old card here.
-    const oldLinksBlock = oldLinksBlockReason(plan, {
-      bsc: old.cards.some((card) => oldRefOf(card, "bsc")),
-      sportlots: old.cards.some((card) => oldRefOf(card, "sportlots")),
-    });
+    // NEO-752 — a build that only adds cards drops no link, so it asks neither.
+    const oldLinksBlock = addOnly
+      ? undefined
+      : oldLinksBlockReason(plan, {
+          bsc: old.cards.some((card) => oldRefOf(card, "bsc")),
+          sportlots: old.cards.some((card) => oldRefOf(card, "sportlots")),
+        });
     if (oldLinksBlock) return blocked(oldLinksBlock);
 
     const insertCards = await loadCardsPaged((cursor) =>
@@ -2721,6 +3657,7 @@ export const buildParallelChecklist = action({
                     cardNumber: c.cardNumber,
                     cardName: c.cardName,
                     ...(c.players ? { players: c.players } : {}),
+                    ...printedTeams(c),
                     ...(c.isVariation !== undefined
                       ? { isVariation: c.isVariation }
                       : {}),
@@ -2774,6 +3711,7 @@ export const buildParallelChecklist = action({
               cardNumber: c.cardNumber,
               cardName: c.cardName,
               ...(c.players ? { players: c.players } : {}),
+              ...printedTeams(c),
               ...(c.isVariation !== undefined ? { isVariation: c.isVariation } : {}),
               ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
               ...(c.printRun !== undefined ? { printRun: c.printRun } : {}),
@@ -2844,7 +3782,8 @@ export const buildParallelChecklist = action({
       bsc: { count: 0, cards: [] as string[] },
       sportlots: { count: 0, cards: [] as string[] },
     };
-    for (const side of toFetch) {
+    // NEO-752 — the add-new build pairs through `planNewParallelCards` instead.
+    for (const side of addOnly ? [] : toFetch) {
       // Security 2 — the old cards' links, by key, break a tie.
       const earlierRefsByKey = new Map<string, Set<string>>();
       for (const [i, card] of old.cards.entries()) {
@@ -2901,6 +3840,399 @@ export const buildParallelChecklist = action({
           error: err instanceof Error ? err.name : "unknown",
         }),
       );
+    }
+
+    // NEO-616 — the parallel's own print run, from the cards it now holds.
+    // The build is already done: a failure here is logged, never the build's.
+    const refreshPrintRun = async (): Promise<void> => {
+      try {
+        await ctx.runMutation(internal.variantPrintRun.refreshVariantPrintRun, {
+          selectorOptionId: args.parallelId,
+        });
+      } catch (err) {
+        console.warn(
+          JSON.stringify({
+            msg: "parallel_print_run_refresh_failed",
+            parallelId: args.parallelId,
+            error: err instanceof Error ? err.name : "unknown",
+          }),
+        );
+      }
+    };
+
+    // ── 4b. NEO-752: a collected parallel adds only its new cards ───────────
+    // Jason, 2026-12-07: "If there are any listings associated with a card
+    // then we should not do a full rebuild, rather we should query all
+    // marketplaces and see if there are any additional new cards to add and
+    // only add those." Every marketplace was asked above (a side that failed
+    // already stopped the build, writing nothing). Nothing is deleted,
+    // re-linked or renamed: a card the parallel has is left exactly as it is.
+    if (addOnly) {
+      const planned = planNewParallelCards({
+        existing: old.cards.map((c) => ({
+          id: c._id,
+          cardNumber: c.cardNumber,
+          cardName: c.cardName,
+          namesOnCard: c.namesOnCard,
+          isTeamCard: c.isTeamCard,
+          isVariation: c.isVariation,
+          ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
+          ...(c.bscRef ? { bscRef: c.bscRef } : {}),
+          ...(c.slRef ? { slRef: c.slRef } : {}),
+        })),
+        source: linkable,
+        fetched: { bsc: fetchedCards("bsc"), sportlots: fetchedCards("sportlots") },
+        prefixes: { source: plan.sourcePrefix, parallel: plan.parallelPrefix },
+      });
+      const sourceCardById = new Map(insertCards.cards.map((c) => [c._id as string, c]));
+      const linkOf = (f: FetchedParallelCard | undefined) =>
+        f ? { ref: f.ref, ...(f.setId ? { setId: f.setId } : {}) } : undefined;
+
+      type NewCopy = {
+        sourceCardId: Id<"cardChecklist">;
+        expect: { cardNumber: string; cardName: string; namesOnCard: string[] };
+        bsc?: { ref: string; setId?: string };
+        sportlots?: { ref: string; setId?: string };
+        printRun?: number;
+        unnumberedPrintRun?: number;
+        cardNumber?: string;
+        variationOfCardId?: Id<"cardChecklist">;
+        sortOrder: number;
+      };
+      const newCopies: NewCopy[] = [];
+      for (const pc of planned.copies) {
+        const card = sourceCardById.get(pc.sourceCardId);
+        if (!card) continue;
+        const facts = checklistFacts.get(card._id);
+        // The rebuild's own number rule (NEO-616), expression for expression:
+        // the number a side paired by in the prefix alone (the planner's, both
+        // sides through `preferCardNumber`), else the parallel's own
+        // published-checklist row; letters over digits against the source's.
+        const candidateNumber = pc.prefixNumber ?? facts?.cardNumber;
+        const preferredNumber =
+          candidateNumber !== undefined
+            ? preferCardNumber(candidateNumber, card.cardNumber)
+            : undefined;
+        const ownNumber = preferredNumber !== card.cardNumber ? preferredNumber : undefined;
+        // M3 — the print run is the PARALLEL's: SportLots', else its own
+        // published-checklist row (NEO-616). NEO-714 — the unnumbered run:
+        // BSC's, else SportLots', else the checklist row's.
+        const unnumbered =
+          pc.bsc?.unnumberedPrintRun ??
+          pc.sportlots?.unnumberedPrintRun ??
+          facts?.unnumberedPrintRun;
+        const printRun = pc.sportlots?.printRun ?? facts?.printRun;
+        newCopies.push({
+          sourceCardId: card._id,
+          expect: {
+            cardNumber: card.cardNumber,
+            cardName: card.cardName,
+            namesOnCard: card.namesOnCard,
+          },
+          ...(pc.bsc ? { bsc: linkOf(pc.bsc) } : {}),
+          ...(pc.sportlots ? { sportlots: linkOf(pc.sportlots) } : {}),
+          ...(printRun !== undefined ? { printRun } : {}),
+          ...(unnumbered !== undefined ? { unnumberedPrintRun: unnumbered } : {}),
+          ...(ownNumber !== undefined ? { cardNumber: ownNumber } : {}),
+          ...(card.variationOfCardId ? { variationOfCardId: card.variationOfCardId } : {}),
+          sortOrder: card.sortOrder,
+        });
+      }
+      // Parents before their variations, as the rebuild inserts them.
+      newCopies.sort((a, b) => {
+        const va = a.variationOfCardId ? 1 : 0;
+        const vb = b.variationOfCardId ? 1 : 0;
+        return va - vb || a.sortOrder - b.sortOrder;
+      });
+      // A variation copy whose parent is already on the parallel (not copied
+      // this run) takes that card as its parent, when exactly one card there
+      // has the source parent's key; otherwise it is left without one.
+      const parallelIdByKey = new Map<string, Id<"cardChecklist">[]>();
+      old.cards.forEach((c, i) => {
+        const bucket = parallelIdByKey.get(oldKeys[i]);
+        if (bucket) bucket.push(c._id);
+        else parallelIdByKey.set(oldKeys[i], [c._id]);
+      });
+      const keyOfSource = (c: (typeof insertCards.cards)[number]): string =>
+        cardKey({
+          cardNumber: c.cardNumber,
+          cardName: c.cardName,
+          namesOnCard: c.namesOnCard,
+          isTeamCard: c.isTeamCard,
+          isVariation: c.isVariation,
+          ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
+        });
+      const parentOnParallel = (
+        sourceParentId: Id<"cardChecklist">,
+      ): Id<"cardChecklist"> | undefined => {
+        const parent = sourceCardById.get(sourceParentId);
+        const hits = parent ? (parallelIdByKey.get(keyOfSource(parent)) ?? []) : [];
+        return hits.length === 1 ? hits[0] : undefined;
+      };
+
+      // A number past `MAX_CARD_NUMBER_LENGTH` is the one value a born row has
+      // no bound on (the commit refuses it at its boundary): such a card is not
+      // inserted, and the side(s) that printed it are left for the operator as
+      // ties, as for any card this build cannot place.
+      const plannedBorn = planned.born.filter(
+        (b) => b.cardNumber.length <= MAX_CARD_NUMBER_LENGTH,
+      );
+      const overlongBorn = planned.born.filter(
+        (b) => b.cardNumber.length > MAX_CARD_NUMBER_LENGTH,
+      );
+      const tieSides: Record<PlatformSide, FetchedParallelCard[]> = {
+        bsc: [...planned.ties.bsc],
+        sportlots: [...planned.ties.sportlots],
+      };
+      for (const b of overlongBorn) {
+        if (b.bsc) tieSides.bsc.push(b.bsc);
+        if (b.sportlots) tieSides.sportlots.push(b.sportlots);
+      }
+      const bornDrafts = plannedBorn.map((b, index) => {
+        // The commit's own name (`bsc.cardName || sl.cardName || \`Card #n\``).
+        const cardName = b.bsc
+          ? b.bsc.cardName || b.sportlots?.cardName || `Card #${b.bsc.cardNumber}`
+          : b.sportlots!.cardName || `Card #${b.sportlots!.cardNumber}`;
+        const players = b.bsc?.players?.length ? b.bsc.players : (b.sportlots?.players ?? []);
+        const unnumbered = b.bsc?.unnumberedPrintRun ?? b.sportlots?.unnumberedPrintRun;
+        const variation = b.bsc?.cardVariation ?? b.sportlots?.cardVariation;
+        // The commit's `bsc.teams ?? sl.teams`: BSC's, else SportLots'.
+        const teams = b.bsc?.teams ?? b.sportlots?.teams ?? [];
+        // NEO-591 — both sides printed a number and the text differs.
+        const sourceNumbers =
+          b.bsc && b.sportlots && printedNumbersDiffer(b.bsc.cardNumber, b.sportlots.cardNumber)
+            ? {
+                bsc: clipSourceNumber(b.bsc.cardNumber),
+                sportlots: clipSourceNumber(b.sportlots.cardNumber),
+              }
+            : undefined;
+        return {
+          key: `born-${index}`,
+          cardNumber: b.cardNumber,
+          cardName,
+          players,
+          ...(teams.length > 0 ? { teams } : {}),
+          ...(sourceNumbers ? { sourceNumbers } : {}),
+          ...(b.bsc ? { bsc: linkOf(b.bsc) } : {}),
+          ...(b.sportlots ? { sportlots: linkOf(b.sportlots) } : {}),
+          ...(b.sportlots?.printRun !== undefined ? { printRun: b.sportlots.printRun } : {}),
+          ...(unnumbered !== undefined ? { unnumberedPrintRun: unnumbered } : {}),
+          ...(variation ? { cardVariation: variation } : {}),
+          ...((b.bsc?.isVariation ?? b.sportlots?.isVariation) === true
+            ? { isVariation: true as const }
+            : {}),
+        };
+      });
+      // A born variation's parent: the checklist commit's own finalize
+      // (`resolveVariationParents`, grouped by number stem, exactly one
+      // non-variation card in the group) over the parallel's cards, the copies
+      // this run adds and the cards born. As the commit runs it PER
+      // MARKETPLACE SET (a stem is only sound within one marketplace set:
+      // across two, one set's #29 variation would link to another's #29), the
+      // rows are partitioned by the set each came from (`bsc.setId`, else
+      // `sportlots.setId`, else "unattributed"); indices stay global. A stem
+      // with none or several is left without a parent. Parents are born before
+      // their variations.
+      const bornParent = new Map<
+        string,
+        { cardId?: Id<"cardChecklist">; copiedFrom?: Id<"cardChecklist">; bornKey?: string }
+      >();
+      if (bornDrafts.some((b) => b.isVariation === true)) {
+        const setKeyOf = (link?: { setId?: string }, other?: { setId?: string }): string =>
+          link?.setId ?? other?.setId ?? "unattributed";
+        // `bornDrafts` is `plannedBorn` in order, so the sets line up by index.
+        const rows = [
+          ...old.cards.map((c) => ({
+            cardNumber: c.cardNumber,
+            isVariation: !!c.isVariation,
+            variationLabel: c.cardVariation,
+            setKey: c.setId ?? "unattributed",
+          })),
+          ...newCopies.map((c) => ({
+            cardNumber: c.cardNumber ?? c.expect.cardNumber,
+            isVariation: !!sourceCardById.get(c.sourceCardId)?.isVariation,
+            variationLabel: sourceCardById.get(c.sourceCardId)?.cardVariation,
+            setKey: setKeyOf(c.bsc, c.sportlots),
+          })),
+          ...bornDrafts.map((b, j) => ({
+            cardNumber: b.cardNumber,
+            isVariation: b.isVariation === true,
+            variationLabel: b.cardVariation,
+            setKey: setKeyOf(plannedBorn[j].bsc, plannedBorn[j].sportlots),
+          })),
+        ];
+        const partitions = new Map<string, number[]>();
+        rows.forEach((row, i) => {
+          const bucket = partitions.get(row.setKey);
+          if (bucket) bucket.push(i);
+          else partitions.set(row.setKey, [i]);
+        });
+        const parentByIndex = new Map<number, number>();
+        for (const indices of partitions.values()) {
+          const resolved = resolveVariationParents(
+            indices.map((i) => ({
+              cardNumber: rows[i].cardNumber,
+              isVariation: rows[i].isVariation,
+              variationLabel: rows[i].variationLabel,
+            })),
+          );
+          for (const [child, parent] of resolved.parentByIndex) {
+            parentByIndex.set(indices[child], indices[parent]);
+          }
+        }
+        bornDrafts.forEach((b, j) => {
+          if (b.isVariation !== true) return;
+          const parentIndex = parentByIndex.get(old.cards.length + newCopies.length + j);
+          if (parentIndex === undefined) return;
+          if (parentIndex < old.cards.length) {
+            bornParent.set(b.key, { cardId: old.cards[parentIndex]._id });
+          } else if (parentIndex < old.cards.length + newCopies.length) {
+            bornParent.set(b.key, {
+              copiedFrom: newCopies[parentIndex - old.cards.length].sourceCardId,
+            });
+          } else {
+            bornParent.set(b.key, {
+              bornKey: bornDrafts[parentIndex - old.cards.length - newCopies.length].key,
+            });
+          }
+        });
+      }
+      const newBorn = [...bornDrafts].sort(
+        (a, b) => (a.isVariation === true ? 1 : 0) - (b.isVariation === true ? 1 : 0),
+      );
+
+      const addedCards: string[] = [];
+      const listPushAdd = (list: string[], label: string) => {
+        if (list.length < MAX_LISTED_CARDS) list.push(label);
+      };
+      let addedCount = 0;
+      let missingAdd = 0;
+      let changedAdd = 0;
+      let titlesToFixAdd = 0;
+      const newIdOf = new Map<string, Id<"cardChecklist">>();
+      // NEO-321 (audit N1) — a page may stop early on its budget; the next one
+      // starts where it stopped (`processed`).
+      for (let i = 0; i < newCopies.length; ) {
+        const pageCopies = newCopies.slice(i, i + INSERT_COPIES_PER_PAGE);
+        const remap: Array<{ from: Id<"cardChecklist">; to: Id<"cardChecklist"> }> = [];
+        for (const copy of pageCopies) {
+          const parent = copy.variationOfCardId;
+          if (!parent) continue;
+          const to = newIdOf.get(parent) ?? parentOnParallel(parent);
+          if (to) remap.push({ from: parent, to });
+        }
+        const page = await ctx.runMutation(
+          internal.parallelChecklistBuild.insertNewParallelCardsPage,
+          {
+            parallelId: args.parallelId,
+            sourceId: plan.sourceId,
+            copies: pageCopies.map((c) => ({
+              sourceCardId: c.sourceCardId,
+              expect: c.expect,
+              ...(c.bsc ? { bsc: c.bsc } : {}),
+              ...(c.sportlots ? { sportlots: c.sportlots } : {}),
+              ...(c.printRun !== undefined ? { printRun: c.printRun } : {}),
+              ...(c.unnumberedPrintRun !== undefined
+                ? { unnumberedPrintRun: c.unnumberedPrintRun }
+                : {}),
+              ...(c.cardNumber !== undefined ? { cardNumber: c.cardNumber } : {}),
+            })),
+            born: [],
+            remap,
+            ...queuedByField(adminId),
+          },
+        );
+        if (page.changed) {
+          return blocked(blockedChangedMidBuild(0), { sidesFetched: answered });
+        }
+        for (const { from, to } of page.created) {
+          newIdOf.set(from, to);
+          addedCount++;
+          const card = sourceCardById.get(from);
+          if (card) listPushAdd(addedCards, cardLabel(card));
+        }
+        missingAdd += page.missing;
+        changedAdd += page.skippedChangedSource;
+        titlesToFixAdd += page.titlesToFix;
+        i += Math.max(1, page.processed);
+      }
+      const bornIdByKey = new Map<string, Id<"cardChecklist">>();
+      for (let i = 0; i < newBorn.length; ) {
+        const page = await ctx.runMutation(
+          internal.parallelChecklistBuild.insertNewParallelCardsPage,
+          {
+            parallelId: args.parallelId,
+            sourceId: plan.sourceId,
+            copies: [],
+            born: newBorn.slice(i, i + INSERT_COPIES_PER_PAGE).map((b) => {
+              const { isVariation, ...rest } = b;
+              const parent = bornParent.get(b.key);
+              // A parent born on an earlier page is a card by now.
+              const parentId =
+                parent?.cardId ??
+                (parent?.copiedFrom ? newIdOf.get(parent.copiedFrom) : undefined) ??
+                (parent?.bornKey ? bornIdByKey.get(parent.bornKey) : undefined);
+              return {
+                ...rest,
+                ...(isVariation === true ? { isVariation } : {}),
+                ...(parentId ? { variationOfCardId: parentId } : {}),
+                ...(parent?.bornKey && !parentId
+                  ? { variationOfBornKey: parent.bornKey }
+                  : {}),
+              };
+            }),
+            remap: [],
+            ...queuedByField(adminId),
+          },
+        );
+        if (page.changed) {
+          return blocked(blockedChangedMidBuild(0), { sidesFetched: answered });
+        }
+        for (const label of page.bornLabels) {
+          addedCount++;
+          listPushAdd(addedCards, label);
+        }
+        for (const { key, id } of page.bornCreated) bornIdByKey.set(key, id);
+        titlesToFixAdd += page.titlesToFix;
+        i += Math.max(1, page.processed);
+      }
+      await refreshPrintRun();
+
+      const tieCards = (side: PlatformSide) => ({
+        count: tieSides[side].length,
+        cards: tieSides[side]
+          .slice(0, MAX_LISTED_CARDS)
+          .map((c) => safeMarketplaceText(cardLabel(c))),
+      });
+      const result: BuildParallelResult = {
+        status: "built",
+        copied: addedCount,
+        notCopied: 0,
+        unlinked: zero(),
+        ambiguous: zero(),
+        sidesFetched: answered,
+        sidesSkipped: skipped,
+        earlierLinksMissing: zero(),
+        stillListedNotRelinked: zero(),
+        legacyLinksRemoved: zero(),
+        skippedChangedSource: missingAdd + changedAdd,
+        titlesToFix: titlesToFixAdd,
+        extraOnMarketplace: {
+          bsc: { count: 0, cards: [] },
+          sportlots: { count: 0, cards: [] },
+        },
+        cards: { leftOff: [], unlinked: emptyLists(), ambiguous: emptyLists() },
+        rebuilt: false,
+        mode: "addNew",
+        added: { count: addedCount, cards: addedCards },
+        ties: { bsc: tieCards("bsc"), sportlots: tieCards("sportlots") },
+        alreadyHere: {
+          bsc: planned.alreadyHere.bsc.length,
+          sportlots: planned.alreadyHere.sportlots.length,
+        },
+      };
+      logBuild(args.parallelId, sourceKind, result, startedAt);
+      return result;
     }
 
     type Copy = {
@@ -3089,6 +4421,12 @@ export const buildParallelChecklist = action({
     if (recheck.blockedReason) {
       return blocked(recheck.blockedReason, { sidesFetched: answered });
     }
+    // NEO-752 — a collector who arrived since the first check: this build was
+    // planned as a replacement, and a collected card is never deleted. Stopped
+    // before the first page is removed; the next build adds new cards only.
+    if (recheck.collected) {
+      return blocked(BLOCKED_CHANGED_NOTHING_CLEARED, { sidesFetched: answered });
+    }
 
     const dropped = { bsc: [] as string[], sportlots: [] as string[] };
     let deletedTotal = 0;
@@ -3205,21 +4543,7 @@ export const buildParallelChecklist = action({
         ? classify(oldRefsBySide, landedRefs)
         : classified;
 
-    // NEO-616 — the parallel's own print run, from the cards it now holds.
-    // The build is already done: a failure here is logged, never the build's.
-    try {
-      await ctx.runMutation(internal.variantPrintRun.refreshVariantPrintRun, {
-        selectorOptionId: args.parallelId,
-      });
-    } catch (err) {
-      console.warn(
-        JSON.stringify({
-          msg: "parallel_print_run_refresh_failed",
-          parallelId: args.parallelId,
-          error: err instanceof Error ? err.name : "unknown",
-        }),
-      );
-    }
+    await refreshPrintRun();
 
     const copied = newIdOf.size;
     const result: BuildParallelResult = {
@@ -3238,6 +4562,7 @@ export const buildParallelChecklist = action({
       extraOnMarketplace,
       cards: lists,
       rebuilt: deletedTotal > 0,
+      mode: "rebuild",
     };
     logBuild(args.parallelId, sourceKind, result, startedAt);
     return result;
@@ -3332,17 +4657,32 @@ async function loadCardsPaged<C>(
   }
 }
 
-/** Walk every page of the block check; the first block found wins. */
+/**
+ * Walk every page of the block check; the first block found wins.
+ *
+ * NEO-752 — except that a collected card (`collected`) makes the build add new
+ * cards only, so a scan or a cross-listing found before it is not a block:
+ * the walk goes on until a collected card is found or the cards run out, and
+ * answers `collected` with no `blockedReason`. A live review still stops it
+ * at once.
+ */
 async function checkBlocks(
   ctx: Pick<ActionCtx, "runQuery">,
   parallelId: Id<"selectorOptions">,
-): Promise<{ blockedReason?: string; cards: number; linked: SideCounts }> {
+): Promise<{
+  blockedReason?: string;
+  collected: boolean;
+  cards: number;
+  linked: SideCounts;
+}> {
   let cursor: string | null = null;
   let cards = 0;
+  let firstBlock: string | undefined;
   const linked: SideCounts = { bsc: 0, sportlots: 0 };
   for (;;) {
     const page: {
       blockedReason?: string;
+      collected: boolean;
       cards: number;
       linked: SideCounts;
       isDone: boolean;
@@ -3351,13 +4691,17 @@ async function checkBlocks(
       internal.parallelChecklistBuild.checkParallelBuildBlocksPage,
       { parallelId, cursor },
     );
-    if (page.blockedReason) {
-      return { blockedReason: page.blockedReason, cards, linked };
+    if (page.blockedReason === BLOCKED_REVIEW_OPEN) {
+      return { blockedReason: page.blockedReason, collected: false, cards, linked };
     }
+    firstBlock ??= page.blockedReason;
     cards += page.cards;
     linked.bsc += page.linked.bsc;
     linked.sportlots += page.linked.sportlots;
-    if (page.isDone) return { cards, linked };
+    if (page.collected) return { collected: true, cards, linked };
+    if (page.isDone) {
+      return { ...(firstBlock ? { blockedReason: firstBlock } : {}), collected: false, cards, linked };
+    }
     cursor = page.continueCursor;
   }
 }
@@ -3460,6 +4804,9 @@ function logBuild(
       sidesFetched: result.sidesFetched,
       sidesSkipped: result.sidesSkipped,
       rebuilt: result.rebuilt,
+      // NEO-752 — what the build did, and how many cards an add-only run added.
+      mode: result.mode ?? "rebuild",
+      ...(result.added ? { added: result.added.count } : {}),
       blocked: result.status === "blocked",
       // Security 3 — a partial wipe is visible in the log, not only the UI.
       ...(result.deletedCount !== undefined

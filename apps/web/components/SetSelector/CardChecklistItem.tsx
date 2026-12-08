@@ -487,7 +487,7 @@ export default function CardChecklistItem({
           </button>
         )}
       </span>
-      <span className="text-sm font-mono text-ink-3 w-12 text-right shrink-0">
+      <span className="text-sm font-mono text-ink-3 min-w-12 whitespace-nowrap text-right shrink-0">
         #{card.cardNumber}
       </span>
       {/* Clicking anywhere on the row opens the detail panel (the whole row
