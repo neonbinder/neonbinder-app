@@ -13,6 +13,7 @@ A new table holding `cardChecklistId`, or a new `cardChecklist` field, touches m
 - **E2E reset:** a `reset<Table>Batch` drain in selectorOptions.ts looped by `runSetBuilderReset` before the cards, plus a `<table>Deleted` counter in the reset return validators; `resetSetBuilderData.test.ts` pins counts.
 - **Single writer + pin test:** model on `cardTeamLinks.ts` / `cardTeamLinks.pin.test.ts` (greps for any other insert/delete).
 - **Copied cards:** `parallelChecklistBuild` copies base cards through `insertCardRow` with a `carried` bag; decide whether the new data travels.
+- **Per-owner listing tables naming a card** (link rows like `marketplaceListingLinks`): no removeCardRow delete (they "never refuse the wipe"), but they DO join the wipe graph entry, `selectorOptions.resetMarketplaceListingBatch`'s table list (+ a drain test beside the NEO-415 one in `resetSetBuilderData.test.ts`) and `testing.resetMyTestStateRows`, summed into the existing `marketplaceListing` count so the reset return shape (pinned by toEqual in `testing.test.ts`) does not move.
 - Prefer the derived table's `sportId` (the card's sport, stable across `moveCards`) over `selectorOptionId`, as `cardPlayerLinks` does.
 
 Related: [[smart-binder-fits-pattern]]
