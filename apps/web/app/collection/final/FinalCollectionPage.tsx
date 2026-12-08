@@ -707,7 +707,11 @@ function CollectionPage({ side, onExit, shell }: { side: Side; onExit?: () => vo
                   )}
                   {!redirect && tab === "add" && capabilities.intake && (
                     <Suspense fallback={<SkeletonBars rows={4} />}>
-                      {storeKind === "convex" ? <RealAddCardsTab /> : <AddCardsTab />}
+                      {storeKind === "convex" ? (
+                        <RealAddCardsTab actions={actions} selectedCardId={drawer?.cardId ?? null} />
+                      ) : (
+                        <AddCardsTab />
+                      )}
                     </Suspense>
                   )}
                   {!redirect && tab === "sales" && capabilities.marketplaceListing && (

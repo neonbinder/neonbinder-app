@@ -38,6 +38,7 @@ import type { PhotoSource } from "@/components/modules/CardPhotoViewer/types";
 import { PHOTO_OPENER_ATTR, photoOpenerProps, usePhotoViewer } from "@/components/modules/CardPhotoViewer/usePhotoViewer";
 import { asPendingPhotoEdit } from "@/lib/photo-edit/geometry";
 import Overlay from "../../prototypes/p1/Overlay";
+import type { RowActions as ChecklistRowActions } from "../CardRows";
 import Cascade from "../catalog/Cascade";
 import { EMPTY_DRILL, type Drill } from "../catalog/drill";
 import { useDrillState } from "../catalog/useDrillState";
@@ -114,6 +115,7 @@ import {
 } from "./realLanes";
 import { HomeSelect, PRICE_ATTR, PriceInput, QTY_ATTR, RING, StageBadge } from "./ui";
 import { DRAWER_PARAM } from "../drawerParams";
+import AddCardsChecklist from "./AddCardsChecklist";
 import { ScannerJoin, SPEECH_AFTER_FOCUS_MS, startRefusal } from "./ScannerJoin";
 import {
   beginSend,
@@ -333,12 +335,19 @@ const KEY_HELP: { keys: string; does: string }[] = [
   { keys: "Enter", does: "in a count: save, next card" },
 ];
 
-export default function RealAddCardsTab() {
+export interface RealAddCardsTabProps {
+  /** The page's row actions, for the picked set's checklist (NEO-750). */
+  actions: ChecklistRowActions;
+  /** The card whose drawer is open, ringed in the checklist's rows. */
+  selectedCardId: string | null;
+}
+
+export default function RealAddCardsTab({ actions, selectedCardId }: RealAddCardsTabProps) {
   const side = useSide();
   const { userId } = useAuth();
   const heldKey = heldIntakeKey(userId, side);
   // Keyed: the setup below is seeded once from the photos held for this key.
-  return <AddCardsScreen key={heldKey} heldKey={heldKey} />;
+  return <AddCardsScreen key={heldKey} heldKey={heldKey} actions={actions} selectedCardId={selectedCardId} />;
 }
 
 /** What `createIntakeRun` was sent, to compare with the setup once the run has loaded. */
@@ -349,7 +358,11 @@ interface Handover {
   defaults: RunDefaults;
 }
 
-function AddCardsScreen({ heldKey }: { heldKey: string }) {
+function AddCardsScreen({
+  heldKey,
+  actions,
+  selectedCardId,
+}: { heldKey: string } & RealAddCardsTabProps) {
   useWarmPreprocess();
   const side = useSide();
   const kind = side === "inventory" ? "box" : "binder";
@@ -1173,6 +1186,15 @@ function AddCardsScreen({ heldKey }: { heldKey: string }) {
           {lock.locked && gateNews && <span className="sr-only"> {gateNews}</span>}
         </p>
       </div>
+      {/* NEO-750 — the picked set's checklist, the Checklists tab's own, for review and corrections. */}
+      {targetVariantId && (
+        <AddCardsChecklist
+          variantId={targetVariantId}
+          title={targetTitle}
+          actions={actions}
+          selectedCardId={selectedCardId}
+        />
+      )}
       {run ? (
         !notice?.hideWorkspace && (
           <LocalPhotos.Provider value={localPhotos}>

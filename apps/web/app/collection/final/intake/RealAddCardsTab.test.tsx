@@ -19,6 +19,7 @@ import { useEffect, type ReactNode, type Ref } from "react";
 import { MemoryRouter, useLocation, useNavigate, useSearchParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageApiContext, type PageApi } from "../pageApi";
+import type { RowActions } from "../CardRows";
 import { DRAWER_PARAM } from "../drawerParams";
 import {
   INTAKE_NEEDS_PRICE_LINE,
@@ -132,6 +133,15 @@ vi.mock("../data/store", () => ({
   useCopyPhotos: () => mocks.data.copyPhotos,
   useCollectionActions: () => ({ setCommonPrice: mocks.setCommon }),
   writeErrorMessage: (e: unknown) => (e instanceof Error ? e.message : "Something went wrong."),
+}));
+// The picked set's checklist is the Checklists tab's own component and has its
+// own test (AddCardsChecklist.test.tsx); here it is a stand-in that shows what it was handed.
+vi.mock("./AddCardsChecklist", () => ({
+  default: ({ variantId, title }: { variantId: string; title: string | null }) => (
+    <section aria-label="Checklist stand-in" data-variant={variantId}>
+      {title}
+    </section>
+  ),
 }));
 vi.mock("@/src/hooks/useWarmPreprocess", () => ({ useWarmPreprocess: () => undefined }));
 vi.mock("@/src/hooks/usePlaceholderUpload", () => ({
@@ -294,6 +304,15 @@ function setRun(
   mocks.data.matches = [];
 }
 
+const ROW_ACTIONS: RowActions = {
+  have: vi.fn(),
+  removeLine: vi.fn(),
+  addAnother: vi.fn(),
+  toggleWant: vi.fn(),
+  toggleTrade: vi.fn(),
+  open: vi.fn(),
+};
+
 function Tab({ runId }: { runId: string }) {
   return (
     <MemoryRouter initialEntries={[`/collection/final/intake?run=${runId}`]}>
@@ -301,7 +320,7 @@ function Tab({ runId }: { runId: string }) {
         <a href="/inventory" onClick={preventNav}>
           Inventory
         </a>
-        <RealAddCardsTab />
+        <RealAddCardsTab actions={ROW_ACTIONS} selectedCardId={null} />
       </PageApiContext.Provider>
     </MemoryRouter>
   );
@@ -871,7 +890,7 @@ describe("RealAddCardsTab, a run the collector closed from elsewhere (NEO-459)",
             <a href="/inventory" onClick={preventNav}>
               Inventory
             </a>
-            <RealAddCardsTab />
+            <RealAddCardsTab actions={ROW_ACTIONS} selectedCardId={null} />
           </PageApiContext.Provider>
         </MemoryRouter>
       );
@@ -997,7 +1016,7 @@ function NewRun() {
   return (
     <MemoryRouter initialEntries={["/inventory?tab=add"]}>
       <PageApiContext.Provider value={pageApi}>
-        <RealAddCardsTab />
+        <RealAddCardsTab actions={ROW_ACTIONS} selectedCardId={null} />
         <Address />
       </PageApiContext.Provider>
     </MemoryRouter>
@@ -2113,7 +2132,7 @@ describe("leaving a run (NEO-452)", () => {
       <MemoryRouter initialEntries={[initial]}>
         <PageApiContext.Provider value={pageApi}>
           <Go />
-          <RealAddCardsTab />
+          <RealAddCardsTab actions={ROW_ACTIONS} selectedCardId={null} />
           <Address />
         </PageApiContext.Provider>
       </MemoryRouter>
@@ -2696,7 +2715,7 @@ describe("NEO-427: a Saved tile says where its photos are", () => {
       <MemoryRouter initialEntries={[`/collection/final/intake?run=${runId}`]}>
         <PageApiContext.Provider value={pageApi}>
           <Drawer />
-          <RealAddCardsTab />
+          <RealAddCardsTab actions={ROW_ACTIONS} selectedCardId={null} />
         </PageApiContext.Provider>
       </MemoryRouter>
     );
@@ -2907,7 +2926,7 @@ describe("RealAddCardsTab while the shelf or the open run loads (NEO-416)", () =
     return (
       <MemoryRouter initialEntries={[initial]}>
         <PageApiContext.Provider value={pageApi}>
-          <RealAddCardsTab />
+          <RealAddCardsTab actions={ROW_ACTIONS} selectedCardId={null} />
           <Url />
         </PageApiContext.Provider>
       </MemoryRouter>
@@ -3457,7 +3476,7 @@ describe("NEO-446: the run's line, the zip wording and Start a new run", () => {
     return (
       <MemoryRouter initialEntries={[initial]}>
         <PageApiContext.Provider value={pageApi}>
-          <RealAddCardsTab />
+          <RealAddCardsTab actions={ROW_ACTIONS} selectedCardId={null} />
           <Url />
         </PageApiContext.Provider>
       </MemoryRouter>
@@ -4446,5 +4465,27 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         );
       });
     });
+  });
+});
+
+describe("RealAddCardsTab shows the picked set's checklist (NEO-750)", () => {
+  it("mounts the checklist for the run's set under the photo inputs, titled with the set", async () => {
+    const runId = freshRunId();
+    setRun(runId);
+    render(<Tab runId={runId} />);
+    const checklist = await screen.findByRole("region", { name: "Checklist stand-in" });
+    expect(checklist.getAttribute("data-variant")).toBe("v1");
+    expect(checklist.textContent).toBe("1988 Topps Base");
+    // Below the drop zone, above the run's lanes.
+    const zone = screen.getByLabelText("Drag your card photos here, or browse your files");
+    expect(zone.compareDocumentPosition(checklist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows nothing while no set is picked", async () => {
+    const runId = freshRunId();
+    setRun(runId, { variantId: null });
+    render(<Tab runId={runId} />);
+    await screen.findByRole("button", { name: "Done adding photos" });
+    expect(screen.queryByRole("region", { name: "Checklist stand-in" })).toBeNull();
   });
 });
