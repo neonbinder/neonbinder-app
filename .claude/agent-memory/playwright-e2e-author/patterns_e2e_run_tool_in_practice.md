@@ -57,3 +57,15 @@ the tool's current code before relying on any line here; some may be fixed.
 agent driving e2e-run from the Bash tool. Related: [[patterns_local_run_backend_and_vite]].
 - A `setup` red after `--fresh` leaves a half-built seed: a plain `run` re-runs `setup` on it and fails at "No manufacturers available" (setup expects an empty catalogue). Re-run with `--fresh`, not without. A Card titles dialog that opens after a parallels build (copies over 80) intercepts the next click; close it with "Not now" in the spec, naming the copies it lists (NEO-645).
 - `--project both`: the mid-run reseed between desktop and mobile can fail its own verify ("FAIL selectorOptions N rows (expected 17)", then "seed failed: see run.log" and no mobile pass): rows written after the reset by work the desktop specs left scheduled. `e2e-run.mjs seed` once more, then `run --project mobile <specs>`; the second seed verified clean (NEO-693).
+- **Plant runs leave a red's leftovers locally** (the NEO-592 failure reset is
+  opt-in off CI). A plant that reds mid-spec can leave copies or boxes that make
+  the next spec on the worker read a different screen (seen: an eBay plant's box
+  copy hid the next BSC spec's add form). Prefix plant runs with
+  `PW_FAILURE_RESET=1`. Caveat: that reset re-saves marketplace sign-ins, so the
+  next BSC seller spec's first press waits on the seller account again.
+- **`run --setup` on a seed that already ran setup fails** setup's cold-path
+  assertion (it expects an empty Manufacturers column). To redo bootstrap or
+  clear state, use `--fresh`, not `--setup` (NEO-759, 2026-12-08).
+- **A plant on a spec whose first press waits on the BSC seller account** reds
+  at the walk, not at the planted step, when a product gap stops the wait being
+  credited. Warm the account with one unplanted run (no failure reset), then plant.

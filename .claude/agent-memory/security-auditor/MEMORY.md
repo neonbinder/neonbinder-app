@@ -178,3 +178,4 @@
 - [Budgeted list per-card helper](patterns_budgeted_list_per_card_helper.md) — helper gaining a read escapes a list lookup budget; count ranges per unit vs 4096
 - [Real-account capture create flags](patterns_real_account_capture_create_flags.md) — re-arm may-have-landed per create; sweep undo misses hidden objects
 - [NEO-749 pasted key + unsigned webhook](patterns_neo749_pasted_key_and_unsigned_webhook.md) — key proven before store; webhook = hint; traps: replace-key account switch, per-key identity
+- [Neo759 listed total](patterns_neo759_listed_total.md) — per-owner running total: sweep lists, label-cap bypass, high drift never heals
