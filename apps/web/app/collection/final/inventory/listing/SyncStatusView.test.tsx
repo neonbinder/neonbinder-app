@@ -315,7 +315,7 @@ describe("the Sync status screen", () => {
             cards: [
               { cardId: "c1", cardNo: "1", cardLabel: "Ken Griffey Jr.", variantId: "v1", setLabel: "1989 Upper Deck Base", changedAt: T },
               { cardId: "c2", cardNo: "17", variantId: "v1", setLabel: "1989 Upper Deck Base", changedAt: T + 1 },
-              // Gone from the catalog, set and all: no number, no name.
+              // No number, no name: past the label budget or gone from the catalog; the data cannot say which.
               { cardId: "c3", variantId: "v9", setLabel: "A set no longer in NeonBinder", changedAt: T + 2 },
             ],
             more: true,
@@ -328,7 +328,7 @@ describe("the Sync status screen", () => {
     expect(items.map((li) => li.textContent)).toEqual([
       `#1 Ken Griffey Jr. in 1989 Upper Deck Basequeued ${whenSynced(T)}`,
       `#17 in 1989 Upper Deck Basequeued ${whenSynced(T + 1)}`,
-      `A card no longer in NeonBinder in A set no longer in NeonBinderqueued ${whenSynced(T + 2)}`,
+      `A card in A set no longer in NeonBinderqueued ${whenSynced(T + 2)}`,
     ]);
     expect(within(queue).getByText(/^And more\./)).toBeTruthy();
     await expectAccessibleInBothModes(view.container, { label: "Sync status, queue capped", rerender });

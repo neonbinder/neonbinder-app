@@ -7,7 +7,7 @@ import { isReportableSyncReason } from "@/lib/collection/sync-report";
 import { FOCUS } from "../../../prototypes/p1/ui";
 import type { CardId, ListingPlatform, PlatformSyncStatus, SetProblems, SyncProblem, SyncStatus, VariantId } from "../../data/types";
 import {
-  GONE_CARD,
+  cardName,
   LINK,
   TONES,
   foldedLines,
@@ -322,7 +322,7 @@ function Queue({ queuedSets, cut }: { queuedSets: ReadonlyArray<QueuedSet>; cut:
             <li key={`${line.platform}-${line.card.cardId}-${line.card.changedAt}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2.5">
               <span className="min-w-0 flex-1">
                 <span className="font-semibold tabular-nums text-ink">
-                  {line.card.cardNo || line.card.cardLabel?.trim() ? problemCardName(line.card) : GONE_CARD}
+                  {cardName(line.card)}
                 </span>
                 <span className="text-ink-2">
                   {" "}

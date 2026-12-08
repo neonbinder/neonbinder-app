@@ -608,12 +608,16 @@ export function landedLine(
   return stepLandedLine(landed.label, landed.status, done, now.length);
 }
 
-/** Said for a queued card that has since left the catalog (no number, no name). */
-export const GONE_CARD = "A card no longer in NeonBinder";
+/**
+ * Said for a queued card with no number and no name. The server leaves both off
+ * a card past its label budget as well as one that has left the catalog, and
+ * the data cannot tell the two apart, so this claims neither.
+ */
+export const UNNAMED_CARD = "A card";
 
-/** "#12 Ken Griffey Jr." for a queued card. */
-function cardName(c: { cardNo?: string; cardLabel?: string }): string {
-  return c.cardNo || c.cardLabel?.trim() ? problemCardName(c) : GONE_CARD;
+/** "#12 Ken Griffey Jr." for a queued card; `UNNAMED_CARD` when it carries neither. */
+export function cardName(c: { cardNo?: string; cardLabel?: string }): string {
+  return c.cardNo || c.cardLabel?.trim() ? problemCardName(c) : UNNAMED_CARD;
 }
 
 function Queue({ p, level, readOnly }: { p: PlatformSyncStatus; level: number; readOnly: boolean }) {

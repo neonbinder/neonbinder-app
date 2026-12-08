@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router";
 import SyncStatusScreen, { type SyncStatusScreenProps } from "./SyncStatusScreen";
 import { errorsOf, groupBySet, listedTotalOf, queuedSetsOf } from "./syncBySet";
 import { demoSyncStatus } from "./syncStatusDemoFixture";
-import { PLATFORM_PROFILE_PATH } from "./copy";
+import { PLATFORM_PROFILE_PATH, whenSynced } from "./copy";
 import { focusHomes } from "@/app/collection/prototypes/p1/Overlay";
 import { expectAccessibleInBothModes } from "@/lib/testing/axe";
 import type { PlatformSyncStatus, QueuedSyncCard, QueuedSyncSet, SyncProblem, SyncSetResult, SyncStatus } from "../../data/types";
@@ -147,6 +147,15 @@ describe("the queue", () => {
     expect(queue().getByText("#1 Player 1")).toBeTruthy();
     expect(queue().getByText("#4 Player 4")).toBeTruthy();
     expect(queue().queryByText(/cards$/)).toBeNull();
+  });
+
+  it("names a card the server left unlabelled 'A card in {set} on {Platform}', never 'no longer in NeonBinder'", () => {
+    // Past the server's label budget a card carries its id, set and time only.
+    const unnamed = { cardId: "cx", variantId: "v1", setLabel: "2024 Topps Chrome Base", changedAt: NOW - 60_000 };
+    draw(queued({ bsc: [queuedSet(1, { cards: [unnamed] })] }));
+    const [item] = queue().getAllByRole("listitem");
+    expect(item.textContent).toBe(`A card in 2024 Topps Chrome Base on BuySportsCardsqueued ${whenSynced(NOW - 60_000)}`);
+    expect(queue().queryByText(/no longer in NeonBinder/)).toBeNull();
   });
 
   it("folds 5 or more into one line for the set, with the oldest card's time", () => {
