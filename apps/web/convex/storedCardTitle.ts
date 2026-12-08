@@ -363,7 +363,7 @@ export async function titleForStoredCard(
 /**
  * NEO-693 (Q4: existing text is never rewritten) — every text the builder
  * would have written for `inputs`: today's and the ones it wrote before
- * NEO-693 and before NEO-742 (`earlierBuildInputs`). A stored title or
+ * NEO-693, before NEO-742 and before NEO-743 (`earlierBuildInputs`). A stored title or
  * description that equals any is
  * still the builder's own, so the write paths that refresh generated text
  * (a rename, a player link, a cameo, a team removal, a new set name) keep
