@@ -25,6 +25,8 @@ import {
   errorsLoadFailedLine,
   errorsLoadingLine,
   errorsLoadedLine,
+  cardErrorWhere,
+  errorsListName,
   pausedLine,
   problemCardName,
   problemSentence,
@@ -32,7 +34,7 @@ import {
   runStepsName,
   sellerAccountStalledLine,
   sellerConflictLine,
-  showAllErrorsName,
+  showAllErrorsWhere,
   stepName,
   STEP_STATE_WORD,
   whenSynced,
@@ -111,7 +113,16 @@ export default function SyncStatusScreen({
   const { active, sets } = groupBySet(status);
   const queuedSets = queueOf(status);
   if (status.platforms.length === 0) {
-    return <p className="rounded-md border border-dashed border-rule-strong px-3 py-2 text-sm text-ink-3">Nothing has synced yet. Press Sync on a checklist and it shows up here.</p>;
+    // The arrival target when there is no "Listed now" to land on (`SyncStatusTab`): focus lands from script only.
+    return (
+      <p
+        id="sync-empty"
+        tabIndex={-1}
+        className="rounded-md border border-dashed border-rule-strong px-3 py-2 text-sm text-ink-3 focus-outline"
+      >
+        Nothing has synced yet. Press Sync on a checklist and it shows up here.
+      </p>
+    );
   }
   return (
     <div className="space-y-8">
@@ -120,7 +131,7 @@ export default function SyncStatusScreen({
           <h2 id="sync-now" className={H2}>
             Syncing now
           </h2>
-          <ul className="space-y-3">
+          <ul role="list" className="space-y-3">
             {active.map((a) => (
               <li key={`${a.platform}-${a.variantId ?? a.setLabel}`}>
                 <RunningSync sync={a} />
@@ -136,7 +147,7 @@ export default function SyncStatusScreen({
         <h2 id="listed-now" className={H2}>
           Listed now
         </h2>
-        <ul className={`grid grid-cols-1 divide-y divide-rule-strong sm:grid-cols-3 sm:divide-x sm:divide-y-0 ${SHEET}`}>
+        <ul role="list" className={`grid grid-cols-1 divide-y divide-rule-strong sm:grid-cols-3 sm:divide-x sm:divide-y-0 ${SHEET}`}>
           {status.platforms.map((p) => (
             <ListedTile key={p.platform} p={p} unfinished={unfinishedSetup.includes(p.platform)} />
           ))}
@@ -150,7 +161,7 @@ export default function SyncStatusScreen({
         {sets.length === 0 ? (
           <p className="text-sm text-ink-2">Nothing has finished syncing yet.</p>
         ) : (
-          <ol className={`divide-y divide-rule-strong ${SHEET}`}>
+          <ol role="list" className={`divide-y divide-rule-strong ${SHEET}`}>
             {sets.map((set) => (
               <li key={set.variantId}>
                 <SetSection set={set} onOpenCard={onOpenCard} renderReport={renderReport} loadProblems={loadProblems} />
@@ -233,7 +244,7 @@ function ListedTile({ p, unfinished }: { p: PlatformSyncStatus; unfinished: bool
         </p>
       )}
       {pink.length > 0 && (
-        <ul className="mt-2 space-y-1.5 text-sm font-medium text-notice-danger-ink">
+        <ul role="list" className="mt-2 space-y-1.5 text-sm font-medium text-notice-danger-ink">
           {pink.map((blocker) => (
             <ErrorItem key={blocker.line}>
               <BlockerText blocker={blocker} />
@@ -305,7 +316,7 @@ function Queue({ queuedSets, cut }: { queuedSets: ReadonlyArray<QueuedSet>; cut:
       <h2 id="queued" className={H2}>
         Queued for the next sync ({total})
       </h2>
-      <ul aria-labelledby="queued" className={`divide-y divide-rule-strong text-sm ${SHEET}`}>
+      <ul role="list" className={`divide-y divide-rule-strong text-sm ${SHEET}`}>
         {lines.map((line) =>
           line.kind === "card" ? (
             <li key={`${line.platform}-${line.card.cardId}-${line.card.changedAt}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2.5">
@@ -350,23 +361,23 @@ function SetSection({
   renderReport: SyncStatusScreenProps["renderReport"];
   loadProblems: SyncStatusScreenProps["loadProblems"];
 }) {
+  const headingId = useId();
   return (
-    <section className="px-4 py-3.5">
-      <h3 className="text-base font-semibold text-ink">{set.setLabel}</h3>
-      <ul className="mt-2 space-y-2.5">
+    // An article named by its heading, not a section: that is where the card panel's focus goes back to when the
+    // card it was opened from is no longer on the page (`focusHomes`), and an article is no landmark, so a long list of sets is no list of regions.
+    <article aria-labelledby={headingId} className="px-4 py-3.5">
+      <h3 id={headingId} tabIndex={-1} className="rounded-sm text-base font-semibold text-ink focus-outline">
+        {set.setLabel}
+      </h3>
+      <ul role="list" className="mt-2 space-y-2.5">
         {set.outcomes.map((outcome) => (
           <li key={outcome.platform}>
             <PlatformLine set={set} outcome={outcome} onOpenCard={onOpenCard} renderReport={renderReport} loadProblems={loadProblems} />
           </li>
         ))}
       </ul>
-    </section>
+    </article>
   );
-}
-
-/** "1 error", "2 errors": the set's cards in all, and its sync failing. */
-function errorCount(outcome: PlatformOutcome): number {
-  return outcome.cardErrorsTotal + (outcome.syncError !== undefined ? 1 : 0);
 }
 
 function PlatformLine({
@@ -384,24 +395,28 @@ function PlatformLine({
 }) {
   const name = PLATFORM_NAME[outcome.platform];
   const failed = hasError(outcome);
-  const errors = errorCount(outcome);
-  const words: string[] = [];
-  if (outcome.listed !== null) words.push(`${outcome.listed.toLocaleString()} listed`);
-  if (outcome.syncError !== undefined && outcome.listed === null) words.push("Sync failed");
-  if (outcome.cardErrorsTotal > 0) words.push(`${outcome.cardErrorsTotal} ${outcome.cardErrorsTotal === 1 ? "error" : "errors"}`);
+  // What the line says, a part at a time: the count listed is ink, whatever went wrong is pink.
+  const parts: Array<{ text: string; pink: boolean }> = [];
+  if (outcome.listed !== null) parts.push({ text: `${outcome.listed.toLocaleString()} listed`, pink: false });
+  if (outcome.syncError !== undefined && outcome.listed === null) parts.push({ text: "Sync failed", pink: true });
+  if (outcome.cardErrorsTotal > 0) {
+    parts.push({ text: `${outcome.cardErrorsTotal} ${outcome.cardErrorsTotal === 1 ? "error" : "errors"}`, pink: true });
+  }
   return (
     <div>
       {/* A phone: the platform and the time share a line and the outcome sits under the platform. From sm up: platform, outcome, time. */}
       <p className="grid grid-cols-[1fr_auto] items-baseline gap-x-3 gap-y-0.5 text-sm sm:grid-cols-[9rem_1fr_auto]">
         <span className="font-medium text-ink">{name}</span>
-        <span
-          className={`flex min-w-0 items-start gap-1.5 max-sm:col-span-2 max-sm:row-start-2 ${failed ? "font-medium text-notice-danger-ink" : "text-ink"}`}
-        >
+        <span className="flex min-w-0 items-start gap-1.5 text-ink max-sm:col-span-2 max-sm:row-start-2">
           <RunGlyph kind={failed ? "failed" : "built"} tones={TONES} />
           <span>
             {!failed && <span className="sr-only">Synced, </span>}
-            {words.join(", ")}
-            {failed && <span className="sr-only">, {errors === 1 ? "1 error to look at" : `${errors} errors to look at`}</span>}
+            {parts.map((part, i) => (
+              <span key={part.text} className={part.pink ? "font-medium text-notice-danger-ink" : undefined}>
+                {i > 0 ? ", " : ""}
+                {part.text}
+              </span>
+            ))}
           </span>
         </span>
         {outcome.at !== undefined && (
@@ -468,33 +483,50 @@ function ErrorBlock({
           ? errorsLoadFailedLine(set.setLabel, platform)
           : "";
 
+  // Two errors can match on card and reason (a card that is no card of ours, named twice): the second gets its count.
+  const seen = new Map<string, number>();
+  const keyed = shown.map((problem) => {
+    const base = `${problem.cardId ?? `${problem.cardNo ?? ""}|${problem.cardLabel ?? "unmatched"}`}-${problem.reason}`;
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    return { problem, key: n === 1 ? base : `${base}-${n}` };
+  });
+  const loading = open && loaded.state === "loading";
+
   return (
     <div className="space-y-1.5">
-      <ul id={listId} className="space-y-2 rounded-md border border-notice-danger-rule bg-notice-danger-bg px-3 py-2 text-sm text-notice-danger-ink">
+      <ul
+        id={listId}
+        role="list"
+        aria-label={errorsListName(set.setLabel, platform)}
+        aria-busy={loading || undefined}
+        className="space-y-2 rounded-md border border-notice-danger-rule bg-notice-danger-bg px-3 py-2 text-sm text-notice-danger-ink"
+      >
         {outcome.syncError !== undefined && (
           <ErrorItem>
             <span>{outcome.syncError}</span>
           </ErrorItem>
         )}
-        {shown.map((problem, i) => (
-          <ErrorItem key={`${problem.cardId ?? problem.cardNo ?? "unmatched"}-${problem.reason}-${i}`}>
-            <CardError problem={problem} platform={platform} onOpenCard={onOpenCard} />
+        {keyed.map(({ problem, key }) => (
+          <ErrorItem key={key}>
+            <CardError problem={problem} platform={platform} setLabel={set.setLabel} onOpenCard={onOpenCard} />
           </ErrorItem>
         ))}
       </ul>
       {hasMore && (
         <button
           type="button"
-          aria-label={showAllErrorsName(total, set.setLabel, platform)}
           aria-expanded={open}
           aria-controls={listId}
-          aria-busy={(open && loaded.state === "loading") || undefined}
           onClick={toggle}
           className={`inline-flex min-h-6 items-center gap-1 rounded text-sm font-medium text-neon-blue-text hover:underline max-sm:min-h-11 ${FOCUS}`}
         >
           <ChevronRightIcon aria-hidden="true" className={`h-4 w-4 transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
-          {/* The name stays put (aria-expanded says open or shut); the words say what a press does. */}
-          <span aria-hidden="true">{open ? "Show fewer" : `Show all ${total} errors`}</span>
+          {/* The words are the name's start (WCAG 2.5.3); what follows them, unseen, says which list. */}
+          <span>
+            {open ? "Show fewer" : `Show all ${total} errors`}
+            <span className="sr-only">{showAllErrorsWhere(open, set.setLabel, platform)}</span>
+          </span>
         </button>
       )}
       {open && loaded.state === "error" && <p className="text-sm text-neon-pink-text">Couldn&apos;t pull the full list. Close it and try again.</p>}
@@ -515,20 +547,28 @@ function ErrorItem({ children }: { children: ReactNode }) {
 /**
  * One card's error: its name opens the card's panel over this screen (a
  * button, so nothing navigates and focus comes back to it on close), then
- * NB's own sentence for what went wrong.
+ * NB's own sentence for what went wrong. The button's name says which set and
+ * marketplace after the card's name (unseen), and the sentence is its
+ * description, so a list of buttons read alone still says what and where.
  */
 function CardError({
   problem,
   platform,
+  setLabel,
   onOpenCard,
 }: {
   problem: SyncProblem;
   platform: ListingPlatform;
+  setLabel: string;
   onOpenCard: SyncStatusScreenProps["onOpenCard"];
 }) {
+  const reasonId = useId();
   const label = problemCardName(problem, platform);
+  const detail = problem.detail?.trim();
   // On this screen the report is right below, so the sentence says "Report it" (the dashboard's wording).
-  const sentence = problemSentence(problem, false, platform, "dashboard");
+  // A refusal's own text follows it as "Reason: ..." (the sentence alone, so the text is not said twice).
+  const refused = problem.reason === "rejected" && !!detail;
+  const sentence = problemSentence(refused ? { reason: problem.reason } : problem, false, platform, "dashboard");
   const { cardId } = problem;
   return (
     <>
@@ -536,15 +576,20 @@ function CardError({
         <button
           type="button"
           aria-haspopup="dialog"
+          aria-describedby={reasonId}
           onClick={() => onOpenCard(cardId)}
-          className={`rounded-sm font-semibold text-ink underline decoration-neon-blue-text underline-offset-2 hover:text-neon-blue-text max-sm:-my-2.5 max-sm:py-2.5 ${FOCUS}`}
+          className={`min-h-6 rounded-sm font-semibold leading-6 text-ink underline decoration-neon-blue-text underline-offset-2 hover:text-neon-blue-text max-sm:-my-2.5 max-sm:py-2.5 ${FOCUS}`}
         >
           {label}
+          <span className="sr-only">{cardErrorWhere(setLabel, platform)}</span>
         </button>
       ) : (
         <span className="font-semibold text-ink">{label}</span>
       )}{" "}
-      <span>{sentence}</span>
+      <span id={reasonId}>
+        {sentence}
+        {refused && ` Reason: ${detail}`}
+      </span>
     </>
   );
 }

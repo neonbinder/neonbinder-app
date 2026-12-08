@@ -6,6 +6,7 @@ import SyncStatusScreen, { type SyncStatusScreenProps } from "./SyncStatusScreen
 import { errorsOf, groupBySet, listedTotalOf, queuedSetsOf } from "./syncBySet";
 import { demoSyncStatus } from "./syncStatusDemoFixture";
 import { PLATFORM_PROFILE_PATH } from "./copy";
+import { focusHomes } from "@/app/collection/prototypes/p1/Overlay";
 import { expectAccessibleInBothModes } from "@/lib/testing/axe";
 import type { PlatformSyncStatus, QueuedSyncCard, QueuedSyncSet, SyncProblem, SyncSetResult, SyncStatus } from "../../data/types";
 
@@ -91,7 +92,7 @@ describe("order and outline", () => {
   it("names a set as a heading and lists each platform under it", () => {
     drawDemo();
     const heading = screen.getByRole("heading", { level: 3, name: "1993 Topps Finest Base" });
-    const section = heading.closest("section") as HTMLElement;
+    const section = heading.closest("article") as HTMLElement;
     expect(within(section).getByText("BuySportsCards")).toBeTruthy();
     expect(within(section).getByText("eBay")).toBeTruthy();
     expect(within(section).getByText("31 listed")).toBeTruthy();
@@ -207,7 +208,7 @@ describe("steps", () => {
     expect(screen.getAllByRole("listitem", { name: "Gathering data, done" })).toHaveLength(1);
     const recent = within(screen.getByRole("heading", { level: 2, name: "Recent syncs" }).closest("section") as HTMLElement);
     // Its other platforms still report under the set; the one running does not.
-    const refractor = recent.getByRole("heading", { level: 3, name: "2024 Topps Chrome Refractor" }).closest("section") as HTMLElement;
+    const refractor = recent.getByRole("heading", { level: 3, name: "2024 Topps Chrome Refractor" }).closest("article") as HTMLElement;
     expect(within(refractor).getByText("BuySportsCards")).toBeTruthy();
     expect(within(refractor).getByText("MySlabs")).toBeTruthy();
     expect(within(refractor).queryByText("eBay")).toBeNull();
@@ -262,9 +263,13 @@ describe("what never shows", () => {
     expect(goldZone?.problems.map((p) => p.reason)).toEqual(["rejected", "noPrice"]);
     draw(status);
     // ... and only the rejection is drawn.
-    const section = screen.getByRole("heading", { level: 3, name: "2024 Score Gold Zone" }).closest("section") as HTMLElement;
+    const section = screen.getByRole("heading", { level: 3, name: "2024 Score Gold Zone" }).closest("article") as HTMLElement;
     expect(within(section).getAllByRole("button", { name: /^#\d+ / })).toHaveLength(1);
-    expect(within(section).getByText("12 listed, 1 error")).toBeTruthy();
+    // The count listed stays ink; only the error, and its glyph, are pink.
+    expect(within(section).getByText("12 listed").className).not.toMatch(/notice-danger/);
+    expect(within(section).getByText(", 1 error").className).toMatch(/text-notice-danger-ink/);
+    // The words say it all: nothing is added for a screen reader to repeat the count.
+    expect(section.textContent).not.toMatch(/to look at/);
   });
 });
 
@@ -273,6 +278,7 @@ describe("errors", () => {
     drawDemo();
     for (const name of [
       "Report to our crew about 1996 Playoff Contenders Base on BuySportsCards",
+      "Report to our crew about 1993 Topps Finest Base on BuySportsCards",
       "Report to our crew about 2024 Score Gold Zone on eBay",
       "Report to our crew about 1993 Topps Finest Refractor on MySlabs",
       "Report to our crew about 2024 Topps Chrome Chrome Rookie Autographs on eBay",
@@ -280,8 +286,10 @@ describe("errors", () => {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }
     expect(screen.getByText("Sync failed")).toBeTruthy();
-    expect(screen.getByText("BuySportsCards' listing sheet came back in a shape NeonBinder can't read.")).toBeTruthy();
-    expect(screen.getByText(/eBay turned this one down\. It didn't go live\./)).toBeTruthy();
+    expect(screen.getByText("BuySportsCards sent back something we couldn't read. Nothing went up this run.")).toBeTruthy();
+    // The marketplace's own refusal text follows the sentence as its reason.
+    expect(screen.getByText("eBay turned this one down. Reason: It didn't go live.")).toBeTruthy();
+    expect(screen.getByText("BuySportsCards has no match for this card yet, so there's nowhere to list it.")).toBeTruthy();
     expect(screen.getByText(/MySlabs turned this one down\./)).toBeTruthy();
     expect(screen.getByText(/eBay listings need a league, and this card doesn't have one yet\./)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Report to our crew about 2024 Score Gold Zone on eBay" }));
@@ -296,8 +304,11 @@ describe("errors", () => {
 
   it("opens a card from its link as a button, without leaving the screen", () => {
     const { onOpenCard } = drawDemo();
-    const link = screen.getByRole("button", { name: "#301 Caleb Williams" });
+    // The name says whose it is after the card, and the reason is its description.
+    // (happy-dom's name has a space before the comma where a browser's has none.)
+    const link = screen.getByRole("button", { name: /^#301 Caleb Williams ?, in 2024 Score Gold Zone on eBay$/ });
     expect(link.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(document.getElementById(link.getAttribute("aria-describedby")!)?.textContent).toBe("eBay turned this one down. Reason: It didn't go live.");
     fireEvent.click(link);
     expect(onOpenCard).toHaveBeenCalledWith("2024-score-football:gold-zone:301");
     expect(screen.queryByRole("link")).toBeNull();
@@ -318,10 +329,14 @@ describe("show all errors", () => {
 
   it("says the set's whole count and offers the rest only when the server named fewer", () => {
     draw(status(), { loadProblems: async () => ({ problems: full(), problemsTotal: 4 }) });
-    expect(screen.getByText("7 listed, 3 errors")).toBeTruthy();
+    expect(screen.getByText("7 listed")).toBeTruthy();
+    expect(screen.getByText(", 3 errors")).toBeTruthy();
     const toggle = screen.getByRole("button", { name: "Show all 3 errors in 2024 Topps Chrome Base on eBay" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(toggle.textContent).toBe("Show all 3 errors");
+    expect(toggle.textContent).toBe("Show all 3 errors in 2024 Topps Chrome Base on eBay");
+    // The seen words lead the name (WCAG 2.5.3), and the name is not set apart from them.
+    expect(toggle.getAttribute("aria-label")).toBeNull();
+    expect(toggle.querySelector("[aria-hidden='true']:not(svg)")).toBeNull();
   });
 
   it("is not there when every error is shown, or where nothing can load more", () => {
@@ -336,17 +351,23 @@ describe("show all errors", () => {
     const load = vi.fn(async () => ({ problems: full(), problemsTotal: 4 }));
     draw(status(), { loadProblems: load });
     const toggle = screen.getByRole("button", { name: /^Show all 3 errors/ });
+    const list = screen.getByRole("list", { name: "Errors in 2024 Topps Chrome Base on eBay" });
     fireEvent.click(toggle);
-    expect(await screen.findByRole("button", { name: "#3 Third Player" })).toBeTruthy();
+    // The list being read is the one that is busy, not the button.
+    expect(list.getAttribute("aria-busy")).toBe("true");
+    expect(toggle.getAttribute("aria-busy")).toBeNull();
+    expect(await screen.findByRole("button", { name: /^#3 Third Player ?, in 2024 Topps Chrome Base on eBay$/ })).toBeTruthy();
+    expect(list.getAttribute("aria-busy")).toBeNull();
     expect(screen.queryByText(/Unpriced Player/)).toBeNull();
     expect(load).toHaveBeenCalledWith("v1", "ebay");
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(toggle.textContent).toBe("Show fewer");
+    expect(toggle.textContent).toBe("Show fewer errors in 2024 Topps Chrome Base on eBay");
+    expect(screen.getByRole("button", { name: "Show fewer errors in 2024 Topps Chrome Base on eBay" })).toBe(toggle);
     expect(screen.getByRole("status").textContent).toBe("Showing all 3 errors in 2024 Topps Chrome Base on eBay.");
     fireEvent.click(toggle);
-    expect(screen.queryByRole("button", { name: "#3 Third Player" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^#3 Third Player/ })).toBeNull();
     fireEvent.click(toggle);
-    expect(await screen.findByRole("button", { name: "#3 Third Player" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /^#3 Third Player/ })).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(1);
   });
 
@@ -466,6 +487,59 @@ describe("groupBySet", () => {
     const { sets } = groupBySet(status);
     expect(sets.map((s) => s.setLabel)).toEqual(["B", "A"]);
     expect(sets[0].outcomes.map((o) => o.platform)).toEqual(["bsc", "ebay"]);
+  });
+});
+
+describe("lists, focus and the empty screen (NEO-759 audit round)", () => {
+  it("says every list is a list, the queue's by its heading alone", () => {
+    const { container } = drawDemo();
+    expect(container.querySelectorAll("ul:not([role='list']), ol:not([role='list'])")).toHaveLength(0);
+    const queue = screen.getByRole("heading", { level: 2, name: /Queued for the next sync/ }).closest("section") as HTMLElement;
+    expect(queue.querySelector("ul")?.hasAttribute("aria-labelledby")).toBe(false);
+    for (const name of [
+      "Errors in 1996 Playoff Contenders Base on BuySportsCards",
+      "Errors in 2024 Score Gold Zone on eBay",
+    ]) {
+      expect(screen.getByRole("list", { name })).toBeTruthy();
+    }
+  });
+
+  it("gives the card panel's focus a home when the card it was opened from has gone: the set's own heading", () => {
+    drawDemo();
+    const opener = screen.getByRole("button", { name: /^#301 Caleb Williams/ });
+    const home = focusHomes(opener)[0]();
+    expect(home).toBe(screen.getByRole("heading", { level: 3, name: "2024 Score Gold Zone" }));
+    expect(home?.getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("keeps an error's place by its card and reason, not by where it sits", () => {
+    const a: SyncProblem = { reason: "rejected", cardId: "c1", cardNo: "1", cardLabel: "First Player" };
+    const b: SyncProblem = { reason: "noLink", cardId: "c2", cardNo: "2", cardLabel: "Second Player" };
+    const at = (errors: SyncProblem[]) => ({ platforms: [platform({ sets: [set({ errors, errorsTotal: errors.length, problems: errors, problemsTotal: errors.length })] })] });
+    const { rerender } = draw(at([a, b]));
+    const second = screen.getByRole("button", { name: /^#2 Second Player/ }).closest("li");
+    // The first is fixed: the second stays the very same row.
+    rerender(
+      <Theme>
+        <MemoryRouter>
+          <SyncStatusScreen status={at([b])} onOpenCard={vi.fn()} renderReport={stubReport} />
+        </MemoryRouter>
+      </Theme>,
+    );
+    expect(screen.getByRole("button", { name: /^#2 Second Player/ }).closest("li")).toBe(second);
+  });
+
+  it("makes the empty screen's line a target focus can be sent to, from script only", () => {
+    draw({ platforms: [] });
+    const line = screen.getByText("Nothing has synced yet. Press Sync on a checklist and it shows up here.");
+    expect(line.id).toBe("sync-empty");
+    expect(line.getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("says an unreadable sync once, in pink, with no count repeated for a screen reader", () => {
+    draw({ platforms: [platform({ sets: [set({ status: "error", lastError: "It went wrong.", counts: undefined })] })] });
+    expect(screen.getByText("Sync failed").className).toMatch(/text-notice-danger-ink/);
+    expect(document.body.textContent).not.toMatch(/to look at/);
   });
 });
 

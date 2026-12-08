@@ -408,7 +408,7 @@ function conditionWords(step: StepWords): string {
  * NEO-415 — a sync step in the collector's words, from its kind and NB's own
  * condition names (never a marketplace value): "Compare with your boxes",
  * "Read Near Mint", "Send changes to BuySportsCards", "Double-check Near
- * Mint"; eBay's "Upload photos" through "Take down cards at 0".
+ * Mint"; eBay's "Upload photos" through "Take down sold-out cards".
  */
 function stepLabel(step: StepWords, platform: ListingPlatform): string {
   const condition = conditionWords(step);
@@ -430,7 +430,7 @@ function stepLabel(step: StepWords, platform: ListingPlatform): string {
     case "publish":
       return "Go live";
     case "withdraw":
-      return "Take down cards at 0";
+      return "Take down sold-out cards";
   }
 }
 
@@ -515,11 +515,23 @@ export function lastStepsName(setLabel: string, platform: ListingPlatform): stri
 }
 
 /**
- * NEO-759 — Sync status's "Show all N errors" (the visible words lead the
- * name, WCAG 2.5.3; the set and platform say which list it opens).
+ * NEO-759 — the unseen tail of Sync status's "Show all N errors" button: the
+ * visible words lead the name (WCAG 2.5.3) and this says which list. Shut:
+ * "Show all 3 errors" + " in 1993 Topps Finest Base on BuySportsCards". Open:
+ * "Show fewer" + " errors in ...".
  */
-export function showAllErrorsName(total: number, setLabel: string, platform: ListingPlatform): string {
-  return `Show all ${total} errors in ${setLabel} on ${PLATFORM_NAME[platform]}`;
+export function showAllErrorsWhere(open: boolean, setLabel: string, platform: ListingPlatform): string {
+  return `${open ? " errors" : ""} in ${setLabel} on ${PLATFORM_NAME[platform]}`;
+}
+
+/** NEO-759 — the name of one set-and-marketplace's list of errors. */
+export function errorsListName(setLabel: string, platform: ListingPlatform): string {
+  return `Errors in ${setLabel} on ${PLATFORM_NAME[platform]}`;
+}
+
+/** NEO-759 — the unseen tail of a card error's button, after the card's name: ", in 1993 Topps Finest Base on BuySportsCards". */
+export function cardErrorWhere(setLabel: string, platform: ListingPlatform): string {
+  return `, in ${setLabel} on ${PLATFORM_NAME[platform]}`;
 }
 
 /** What the polite line says while the whole list is read, once it lands, and when it can't be. */

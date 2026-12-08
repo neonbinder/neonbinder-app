@@ -235,9 +235,11 @@ describe("the public collection demo", () => {
     expect(tabs.getByRole("link", { name: "Sync status" })).toBeTruthy();
     expect(tabs.queryByRole("link", { name: "Sales" })).toBeNull();
     expect(await screen.findByRole("heading", { level: 2, name: "Recent syncs" })).toBeTruthy();
-    const link = screen.getByRole("button", { name: "#301 Caleb Williams" });
+    const link = screen.getByRole("button", { name: /^#301 Caleb Williams ?, in 2024 Score Gold Zone on eBay$/ });
     fireEvent.click(link);
-    expect(await screen.findByRole("dialog")).toBeTruthy();
+    const dialog = await screen.findByRole("dialog");
+    // The errored card is one the demo collector owns, so its panel shows the copy, not "Need it".
+    expect(within(dialog).queryByText("Need it")).toBeNull();
     // The tab stays put; the card is a param on top of it, so Back closes the panel.
     expect(pageUrl()).toContain("tab=sync");
     expect(pageUrl()).toContain("detail=");
@@ -252,7 +254,10 @@ describe("the public collection demo", () => {
     const report = await screen.findByRole("button", { name: "Report to our crew about 2024 Score Gold Zone on eBay" });
     fireEvent.click(report);
     expect(screen.queryByRole("button", { name: "Report to our crew about 2024 Score Gold Zone on eBay" })).toBeNull();
-    expect(screen.getByText(/Reported to our crew/)).toBeTruthy();
+    const reported = screen.getByText(/Reported to our crew/).closest("p");
+    expect(reported).toBeTruthy();
+    // Focus follows the press onto the line that replaced the button.
+    expect(document.activeElement).toBe(reported);
     // The other sets' reports stay as they were.
     expect(screen.getByRole("button", { name: "Report to our crew about 1993 Topps Finest Refractor on MySlabs" })).toBeTruthy();
   });

@@ -29,7 +29,9 @@ const SyncStatusDemo = lazy(() => import("./SyncStatusDemo"));
  * queue coming and going is not announced: it churns.
  *
  * Arriving by "See what's syncing" (NEO-370), the keyboard lands on the
- * first heading once the status is drawn, since the link it came from is gone.
+ * first heading once the status is drawn (or on the empty line, when nothing
+ * has synced yet), since the link it came from is gone. The demo has no such
+ * link, so it has no arrival.
  *
  * A store with no listing (the demo) draws the same screen on fake data
  * (`SyncStatusDemo`) where its capabilities say so, and otherwise the page
@@ -68,12 +70,14 @@ function Status({ listing }: { listing: ListingExtension }) {
   useEffect(() => {
     if (arrived.current === null) arrived.current = takeSyncStatusArrival();
     if (!arrived.current || status === undefined || !root.current) return;
-    arrived.current = false;
     // "Listed now" is drawn once the status loads; "Syncing now" and "Queued" unmount when the run ends and would drop focus to the body.
-    const target = root.current.querySelector<HTMLElement>("#listed-now");
+    // With nothing synced yet the screen has no heading, and the empty line is the target.
+    const target = root.current.querySelector<HTMLElement>("#listed-now, #sync-empty");
     if (!target) return;
     if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
     target.focus();
+    // Spent only once the focus took (a target that can't hold it yet, or a layer over the page, leaves it armed for the next status).
+    if (document.activeElement === target) arrived.current = false;
   }, [status]);
   return (
     <div ref={root}>

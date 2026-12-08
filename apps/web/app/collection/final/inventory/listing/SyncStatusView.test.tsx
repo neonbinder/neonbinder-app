@@ -864,7 +864,7 @@ describe("the sync steps ledger", () => {
       "List the cards, done",
       "Set prices, working",
       "Go live, waiting",
-      "Take down cards at 0, waiting",
+      "Take down sold-out cards, waiting",
     ]);
     await expectAccessibleInBothModes(view.container, { label: "Sync status, eBay steps", rerender });
   });
@@ -1163,7 +1163,7 @@ describe("the sync steps ledger", () => {
         ["items", "List the cards"],
         ["offers", "Set prices"],
         ["publish", "Go live"],
-        ["withdraw", "Take down cards at 0"],
+        ["withdraw", "Take down sold-out cards"],
       ] as const) {
         const lines = fold([{ kind: "check", status: "done" }, { kind, status: "done" }], kind === "send" ? "bsc" : "ebay");
         expect(lines).toEqual(["Gathering data, done", `${label}, done`]);
@@ -1209,7 +1209,7 @@ describe("the sync steps ledger", () => {
         "List the cards, done",
         "Set prices, done",
         "Go live, done",
-        "Take down cards at 0, failed",
+        "Take down sold-out cards, failed",
       ]);
     });
 

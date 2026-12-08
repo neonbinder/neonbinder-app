@@ -1609,7 +1609,7 @@ describe("the Sales tab (NEO-370)", () => {
       }),
     };
     renderAt("/inventory?tab=sync", makeStore({ listing }));
-    fireEvent.click(await screen.findByRole("button", { name: "#7 Some Player" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^#7 Some Player ?, in 2024 Topps Chrome Base on eBay$/ }));
     await waitFor(() => expect(pageUrl()).toContain("detail=card-1"));
     expect(pageUrl()).toContain("tab=sync");
   });

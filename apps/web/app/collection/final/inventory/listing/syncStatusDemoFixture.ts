@@ -20,7 +20,7 @@ import { cards as fixtureCards } from "@/app/collection/prototypes/_shared/data"
  *
  * The cast: a 2024 Topps Chrome Refractor sync going up to eBay now; two cards
  * queued and a 300-card set waiting on eBay; a Score Gold
- * Zone card eBay turned down; a card with no league on eBay; a BuySportsCards listing sheet NB couldn't read; a MySlabs rejection;
+ * Zone card eBay turned down; a card with no league on eBay; a BuySportsCards sync that came back unreadable; a card with no BuySportsCards match (the dashboard demo's); a MySlabs rejection;
  * and a few sets that simply went up.
  *
  * Nothing here is marketplace data. The held-back reasons that are no error
@@ -150,11 +150,16 @@ export function demoSyncStatus(now: number): SyncStatus {
         setLabel: CONTENDERS_BASE.label,
         status: "error",
         lastRunAt: now - 26 * MIN,
-        lastError: "BuySportsCards' listing sheet came back in a shape NeonBinder can't read.",
+        lastError: "BuySportsCards sent back something we couldn't read. Nothing went up this run.",
         problems: [],
         problemsTotal: 0,
       },
-      ok(FINEST_BASE.id, FINEST_BASE.label, now - 3 * 60 * MIN, 31),
+      {
+        // The dashboard's demo tells the same story: this set's #2 has no BuySportsCards match yet (`app/dashboard/fake-data.ts`, "sync-bsc-finest").
+        ...ok(FINEST_BASE.id, FINEST_BASE.label, now - 3 * 60 * MIN, 31),
+        problems: [problem([FINEST, null, "2"], "noLink")],
+        problemsTotal: 1,
+      },
       ok(UPPER_DECK_BASE.id, UPPER_DECK_BASE.label, now - 5 * 60 * MIN, 24),
       ok(SCORE_1989.id, SCORE_1989.label, now - 26 * 60 * MIN, 52),
     ],
