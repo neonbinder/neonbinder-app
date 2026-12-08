@@ -6,6 +6,7 @@ import { getDashboard, type DashboardData } from "../fake-data";
 import DashboardScreen from "./DashboardScreen";
 import CardPanelHost, { checklistsQuery, suggestionTarget } from "./CardPanelHost";
 import { cardPanelSearch, heldForCard, heldOf, panelHeld, panelSide } from "./panelLink";
+import { MarketBadge } from "./bits";
 
 /**
  * NEO-464 — a card on the dashboard opens its card panel OVER the dashboard,
@@ -40,6 +41,16 @@ describe("the panel's URL", () => {
     expect(heldOf("ebay", "noPhoto")).toEqual({ platform: "ebay", reason: "noPhoto" });
     expect(heldOf("sportlots", "noPhoto")).toBeUndefined();
     expect(heldOf("bsc", undefined)).toBeUndefined();
+  });
+
+  it("a MySlabs held-back card carries its reason into the panel and back out of the URL", () => {
+    const held = { platform: "myslabs", reason: "noPrice" } as const;
+    expect(heldOf("myslabs", "noPrice")).toEqual(held);
+    expect(heldOf("sportlots", "noPrice")).toBeUndefined();
+    const search = cardPanelSearch("", "c1", "inventory", held);
+    expect(search).toBe("?detail=c1&side=inventory&held=myslabs.noPrice");
+    expect(panelHeld(new URLSearchParams(search))).toEqual(held);
+    expect(panelHeld(new URLSearchParams("held=myslabs.madeUp"))).toBeNull();
   });
 
   it("↑ ↓ put the next card's own reason on the URL, from the entry the link pushed, or none", () => {
@@ -416,5 +427,16 @@ describe("every card the dashboard shows opens its panel", () => {
     const closer = within(cheer).getByRole("link", { name: cards[2].title });
     expect(closer.getAttribute("href")).toBe(hrefOf(cards[2].id));
     expect(screen.getByRole("button", { name: "Nice! Hide the Test Checklist cheer" })).toBeTruthy();
+  });
+});
+
+describe("the MySlabs marketplace badge", () => {
+  afterEach(cleanup);
+
+  it("shows MySlabs on the pill and names MySlabs for a reader", () => {
+    const { container } = render(<MarketBadge marketplace="myslabs" />);
+    expect(container.textContent).toBe("MySlabsMySlabs");
+    expect(container.querySelector('[aria-hidden="true"]')?.textContent).toBe("MySlabs");
+    expect(container.querySelector(".sr-only")?.textContent).toBe("MySlabs");
   });
 });
