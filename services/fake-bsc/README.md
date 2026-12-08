@@ -403,13 +403,17 @@ the secret redacted and sends nothing.
 
 ```bash
 # credentials: these two variables of this one process, never flags, never files
-MYSLABS_CLIENT_ID=... MYSLABS_CLIENT_SECRET=... \
+MYSLABS_CLIENT_ID="$(bw get username <vault item>)" MYSLABS_CLIENT_SECRET="$(bw get password <vault item>)" \
   node dist/recorder/cli.js myslabs-capture --image-url <https url> --out <dir> [--fake <url>] [--yes]
 
 # remove a capture slab a failed run left behind
-MYSLABS_CLIENT_ID=... MYSLABS_CLIENT_SECRET=... \
+MYSLABS_CLIENT_ID="$(bw get username <vault item>)" MYSLABS_CLIENT_SECRET="$(bw get password <vault item>)" \
   node dist/recorder/cli.js myslabs-undo [--slab-id <n,n>] --yes
 ```
+
+Never type the value on the command line: it lands in shell history. While the
+process runs, its initial environment is visible to the same OS user (`ps eww`);
+that is acceptable for a one-shot local run.
 
 Only shapes are kept (never a value), buyer and address fields are dropped
 before anything leaves memory, and the run prints plain answers to the open

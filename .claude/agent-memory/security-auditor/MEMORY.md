@@ -175,3 +175,4 @@
 - [Rate cap from deletable rows](patterns_rate_cap_counted_from_deletable_rows.md) — row-count cap resets if a public withdraw deletes rows; use a ticket ledger
 - [Mirrored cap and fail-safe log](patterns_mirrored_cap_and_failsafe_log.md) — caller mirrors internal query cap (cycle): handler still throws, equality test, log error.name only
 - [Process-group stop snippets](patterns_process_group_stop_snippets.md) — zsh `kill -- -` (empty pgid) = kill(0); re-derive vars per call; leader check
+- [Real-account capture create flags](patterns_real_account_capture_create_flags.md) — re-arm may-have-landed per create; sweep undo misses hidden objects

@@ -123,6 +123,27 @@ describe("fake MySlabs: tokens", () => {
   });
 });
 
+describe("fake MySlabs: an expired token", () => {
+  it("answers 401 with the spec's NOT_AUTHENTICATED body once the clock passes the token's life (86400 s)", async () => {
+    const clock = { t: Date.now() };
+    const fake = await startFake({ now: () => clock.t });
+    try {
+      const tok = await seller(fake, "expiry-ns-w0");
+      assert.equal((await ms(fake, "GET", `${V2}/my/slabs`, { token: tok })).status, 200);
+      clock.t += 86400 * 1000 - 1;
+      assert.equal((await ms(fake, "GET", `${V2}/my/slabs`, { token: tok })).status, 200);
+      clock.t += 1;
+      const expired = await ms(fake, "GET", `${V2}/my/slabs`, { token: tok });
+      assert.equal(expired.status, 401);
+      assert.deepEqual(expired.body, { detail: "Authentication credentials were not provided." });
+      // A fresh grant works again.
+      assert.equal((await ms(fake, "GET", `${V2}/my/slabs`, { token: await seller(fake, "expiry-ns-w0") })).status, 200);
+    } finally {
+      await fake.close();
+    }
+  });
+});
+
 describe("fake MySlabs: creating, reading, updating and deleting a slab", () => {
   let fake;
   let tok;
@@ -559,6 +580,14 @@ describe("fake MySlabs: faults", () => {
     const r = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw() });
     assert.equal(r.status, 403);
     assert.deepEqual(r.body, { detail: "Must have a seller account to create a slab" });
+    // `times: 1` is spent: the next call goes through.
+    assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-forbidden-after" }) })).status, 201);
+  });
+
+  it("a forbidden rule with times: 2 answers 403 twice, then expires", async () => {
+    await faults([{ match: { method: "POST", pathTemplate: "myslabs/api/v2/slabs" }, kind: "forbidden", times: 2 }]);
+    for (let i = 0; i < 2; i++) assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: `NB3-forbidden-${i}` }) })).status, 403);
+    assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-forbidden-pass" }) })).status, 201);
   });
 
   it("a slab-id template and the other kinds work", async () => {

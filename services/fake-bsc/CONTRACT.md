@@ -1473,11 +1473,15 @@ seed sees a new missing list.
 Two commands of `recorder/cli.js`; the client is `recorder/myslabs-api.ts`.
 
 ```
-MYSLABS_CLIENT_ID=... MYSLABS_CLIENT_SECRET=... \
+MYSLABS_CLIENT_ID="$(bw get username <vault item>)" MYSLABS_CLIENT_SECRET="$(bw get password <vault item>)" \
   node dist/recorder/cli.js myslabs-capture --image-url <https url> (--fake <url> | --out <dir>) [--yes]
-MYSLABS_CLIENT_ID=... MYSLABS_CLIENT_SECRET=... \
+MYSLABS_CLIENT_ID="$(bw get username <vault item>)" MYSLABS_CLIENT_SECRET="$(bw get password <vault item>)" \
   node dist/recorder/cli.js myslabs-undo [--slab-id <n,n>] [--yes]
 ```
+
+Never type the value on the command line: it lands in shell history. The
+process's initial environment is visible to the same OS user (`ps eww`) while it
+runs; acceptable for a one-shot local run.
 
 - **Credentials** come only from those two environment variables of that one
   process. They are read after a confirmed `--yes` (a dry run reads none and

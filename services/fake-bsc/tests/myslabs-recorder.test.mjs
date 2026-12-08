@@ -410,6 +410,91 @@ describe("myslabs-capture: the run", () => {
     secretFree(lines, "the failure lines");
   });
 
+  describe("the duplicate-create POST (step 7) may have landed", () => {
+    // The first create answers normally and is deleted; the second POST (same external_id) is the one that fails.
+    const secondPostFails = (fail) => {
+      let posts = 0;
+      const h = {
+        "POST /slabs": ({ body }) => {
+          posts += 1;
+          if (posts === 2) return fail();
+          const slab = { id: 5001, ...JSON.parse(body), status: "Not for Sale", sold: false, sold_date: null, payment: null };
+          h.stub.state.slabs.set(5001, slab);
+          return { status: 201, body: slab };
+        },
+      };
+      return h;
+    };
+
+    for (const [what, fail] of [
+      ["times out", () => Object.assign(new Error("reset"), { name: "TimeoutError" })],
+      ["answers 500", () => ({ status: 500, body: null })],
+    ]) {
+      it(`a second POST that ${what} leaves unknownCreate set: the cleanup is not reported verified`, async () => {
+        const h = secondPostFails(fail);
+        const { api: a, stub } = api(h);
+        h.stub = stub;
+        const { out } = await run(a, sink());
+        assert.equal(out.ok, false);
+        assert.equal(out.stage, "cleanup");
+        assert.equal(out.unknownCreate, true);
+        assert.deepEqual(out.leftovers, []);
+        const text = failureLines(out).join("\n");
+        assert.match(text, /THE CLEANUP COULD NOT BE VERIFIED/);
+        assert.match(text, /myslabs-undo --yes/);
+        assert.doesNotMatch(text, /the cleanup removed what the run made \(verified\)/);
+        secretFree(text, "the failure lines");
+      });
+    }
+
+    it("a second POST that is refused (400) is a definite answer: nothing was made, the run is ok", async () => {
+      const { api: a } = api({}, { duplicateRefused: true });
+      const { out } = await run(a, sink());
+      assert.equal(out.unknownCreate, false);
+      assert.equal(out.ok, true, out.reason);
+    });
+
+    it("a second POST that answers 401 or 429 is a refusal too: no slab is assumed", async () => {
+      for (const status of [401, 429]) {
+        const h = secondPostFails(() => ({ status, body: { detail: "Request was throttled. Expected available in 5 seconds." } }));
+        const { api: a, stub } = api(h);
+        h.stub = stub;
+        const { out } = await run(a, sink());
+        assert.equal(out.unknownCreate, false, String(status));
+      }
+    });
+  });
+
+  it("with a lost create id the failure lines say the undo cannot see a not-for-sale slab and the owner must look on myslabs.com", () => {
+    const text = failureLines({ ok: false, stage: "cleanup", reason: "x", writes: 1, stored: 0, uploadFailed: 0, captures: [], findings: {}, leftovers: [], unknownCreate: true }).join("\n");
+    assert.match(text, /cannot see a slab that is not for sale/);
+    assert.match(text, /check their listings on myslabs\.com/);
+    // A known id is a delete-by-id the undo can do: no such caveat.
+    const known = failureLines({ ok: false, stage: "cleanup", reason: "x", writes: 1, stored: 0, uploadFailed: 0, captures: [], findings: {}, leftovers: [5001], unknownCreate: false }).join("\n");
+    assert.doesNotMatch(known, /cannot see a slab that is not for sale/);
+    assert.match(known, /myslabs-undo --slab-id 5001 --yes/);
+  });
+
+  it("findings keep the picture URL without its query, and list facts come from the sanitised body", async () => {
+    const signed = `${IMAGE}?sig=SECRET-QUERY-VALUE`;
+    const { api: a, stub } = api({
+      "POST /slabs": ({ body }) => {
+        const slab = { id: 5001, ...JSON.parse(body), status: "Not for Sale", sold: false, sold_date: null, payment: null };
+        stub.state.slabs.set(5001, slab);
+        return { status: 201, body: slab };
+      },
+      "GET /my/slabs": () => ({ status: 200, body: { buyer_email: PII[1], buyer: PII[0], count: 1, results: [] } }),
+    });
+    const { out, lines } = await run(a, null, { imageUrl: signed });
+    assert.equal(out.findings.u1.sent, IMAGE);
+    assert.equal(out.findings.u1.sameAsSent, true, "the comparison still uses the raw value");
+    assert.deepEqual(out.findings.u5.forSale, { top: "object", keys: ["count", "results"], items: null });
+    const text = `${JSON.stringify(out.findings)}\n${findingsLines(out.findings).join("\n")}\n${lines.join("\n")}`;
+    assert.ok(!text.includes("SECRET-QUERY-VALUE"));
+    piiFree(text);
+    shapeFree(JSON.stringify(out.findings.u5));
+  });
+
   it("the cleanup tries a delete up to three times and re-grants once on a 401", async () => {
     let tries = 0;
     const { api: a, stub } = api({
@@ -686,6 +771,36 @@ describe("myslabs-undo", () => {
     assert.ok(undoPlanLines([12, 34]).every((l) => text.includes(l)));
     assert.match(text, /slabs\/12/);
     secretFree(text);
+  });
+
+  it("with no --slab-id and nothing found it does not say all is well: it is not ok and says the undo cannot see a not-for-sale slab", async () => {
+    const { api: a } = api();
+    const out = await runMyslabsUndo(a, []);
+    assert.equal(out.ok, false);
+    const text = out.lines.join("\n");
+    assert.match(text, /only sees slabs for sale/);
+    assert.match(text, /not for sale/);
+    assert.match(text, /myslabs\.com/);
+    // The command exits non-zero on it.
+    process.env.MYSLABS_CLIENT_ID = CLIENT_ID;
+    process.env.MYSLABS_CLIENT_SECRET = CLIENT_SECRET;
+    try {
+      const stub = stubMyslabs();
+      const { result } = await withStderr(() =>
+        myslabsUndo(flags({ "--yes": true }), { myslabsApi: () => new MyslabsApi({ creds: readMyslabsCredentials(), fetchImpl: stub.fetchImpl, now: () => NOW, sleep: async () => {} }) }),
+      );
+      assert.equal(result, 2);
+    } finally {
+      delete process.env.MYSLABS_CLIENT_ID;
+      delete process.env.MYSLABS_CLIENT_SECRET;
+    }
+  });
+
+  it("with --slab-id given and the slab already gone it stays ok (the owner named it)", async () => {
+    const { api: a } = api();
+    const out = await runMyslabsUndo(a, [99999]);
+    assert.equal(out.ok, true);
+    assert.doesNotMatch(out.lines.join("\n"), /only sees slabs for sale/);
   });
 
   it("--yes runs it, prints the lines, and never the credentials", async () => {

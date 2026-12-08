@@ -5,8 +5,10 @@
  *   bw get item <id> | node dist/recorder/cli.js record --fake <url> (--prefix <p> | --all) [--watch] [--max N] [--include-anon] [--yes]
  *   bw get item <id> | node dist/recorder/cli.js capture-write --fake <url> --request put.json [--file img.jpg] --yes
  *   bw get item <id> | node dist/recorder/cli.js undo-write --request put.json --yes
- *   MYSLABS_CLIENT_ID=... MYSLABS_CLIENT_SECRET=... node dist/recorder/cli.js myslabs-capture --image-url <https url> (--fake <url> | --out <dir>) [--yes]
- *   MYSLABS_CLIENT_ID=... MYSLABS_CLIENT_SECRET=... node dist/recorder/cli.js myslabs-undo [--slab-id <n,n>] [--yes]
+ *   MYSLABS_CLIENT_ID="$(bw get username <item>)" MYSLABS_CLIENT_SECRET="$(bw get password <item>)" node dist/recorder/cli.js myslabs-capture --image-url <https url> (--fake <url> | --out <dir>) [--yes]
+ *   MYSLABS_CLIENT_ID="$(bw get username <item>)" MYSLABS_CLIENT_SECRET="$(bw get password <item>)" node dist/recorder/cli.js myslabs-undo [--slab-id <n,n>] [--yes]
+ *   (never type the secret on the command line: it lands in shell history; the process's initial
+ *   environment is visible to the same OS user via ps eww while it runs, fine for a one-shot local run)
  *
  * BSC credentials come from stdin or a prompt only. The fake's caller and
  * admin keys come from FAKE_BSC_CALLER_KEY / FAKE_BSC_ADMIN_KEY in this
@@ -609,7 +611,7 @@ export async function myslabsCapture(flags: Map<string, string | true>, now: () 
     return 2;
   } catch (err) {
     say(myslabsStopLine(err));
-    say("the run ended early. If the lines above did not say the slab was deleted (verified), check with: node dist/recorder/cli.js myslabs-undo --yes   (same environment)");
+    say("the run ended early. If the lines above did not say the slab was deleted (verified), check your listings on myslabs.com for a title starting \"NB CAPTURE\": the capture slab is not for sale, so myslabs-undo cannot see it without --slab-id <id>");
     return 2;
   } finally {
     api.forget();

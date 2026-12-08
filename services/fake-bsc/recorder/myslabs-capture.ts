@@ -173,7 +173,7 @@ export interface Findings {
 
 export function emptyFindings(imageUrl: string): Findings {
   return {
-    u1: { sent: imageUrl, status: null, returned: null, sameAsSent: null },
+    u1: { sent: plainUrl(imageUrl) ?? "(not a URL)", status: null, returned: null, sameAsSent: null },
     u2: { headers: [], headerNames: [] },
     u3: { status: null, created: false, text: null },
     u4: { status: null, text: null, resurrected: null },
@@ -189,8 +189,9 @@ const ok2xx = (s: number) => s >= 200 && s < 300;
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
 function listFacts(r: MyslabsResponse): ListFacts {
-  if (Array.isArray(r.body)) return { top: "array", keys: [], items: r.body.length };
-  if (isObj(r.body)) return { top: "object", keys: Object.keys(r.body).filter((k) => /^[a-z_]{1,40}$/.test(k)).sort().slice(0, 20), items: null };
+  const body = sanitiseBody(r.body);
+  if (Array.isArray(body)) return { top: "array", keys: [], items: body.length };
+  if (isObj(body)) return { top: "object", keys: Object.keys(body).filter((k) => /^[a-z_]{1,40}$/.test(k)).sort().slice(0, 20), items: null };
   return { top: "other", keys: [], items: null };
 }
 
@@ -303,7 +304,8 @@ export function failureLines(o: CaptureOutcome): string[] {
   }
   lines.push(`THE CLEANUP COULD NOT BE VERIFIED.${o.leftovers.length ? ` Slab id(s): ${o.leftovers.join(", ")}.` : ""}${o.unknownCreate ? " A create was sent whose answer was lost: a slab titled \"NB CAPTURE\" may exist." : ""}`);
   lines.push(`  run: node dist/recorder/cli.js myslabs-undo${o.leftovers.length ? ` --slab-id ${o.leftovers.join(",")}` : ""} --yes   (same MYSLABS_CLIENT_ID / MYSLABS_CLIENT_SECRET environment)`);
-  lines.push("  or delete it on myslabs.com.");
+  if (o.unknownCreate) lines.push("  the undo cannot see a slab that is not for sale (it sweeps the for-sale list), so the owner must check their listings on myslabs.com for a title starting \"NB CAPTURE\" and delete it there.");
+  else lines.push("  or delete it on myslabs.com.");
   return lines;
 }
 
@@ -471,14 +473,17 @@ async function runGuarded(deps: CaptureDeps, progress: Progress, report: (line: 
     if (f.u4.resurrected) gone.delete(id);
 
     // 7. U3: the external_id again, after the delete.
+    // Unknown until it answers definitely: a timeout or a 5xx on this create may have made a slab.
+    progress.unknownCreate = true;
     const dup = await write(C.create(createBody(imageUrl, externalId)));
     keep("createSlab", dup, DUPLICATE);
     const dupId = ok2xx(dup.status) ? idOf(dup) : null;
     f.u3 = { status: dup.status, created: dupId !== null, text: errorTextOf(dup.body) };
     if (dupId !== null) {
+      progress.unknownCreate = false;
       created.add(dupId);
       progress.ids.push(dupId);
-    } else if (ok2xx(dup.status)) progress.unknownCreate = true;
+    } else if (!ok2xx(dup.status)) progress.unknownCreate = false;
   } catch (err) {
     failure = err instanceof MyslabsStop ? err.message : err instanceof Error ? err.message : "error";
     if (err instanceof MyslabsStop && err.retryAfterSeconds !== null) f.throttledSeconds = err.retryAfterSeconds;
@@ -606,6 +611,11 @@ export async function runMyslabsUndo(api: MyslabsApi, slabIds: number[]): Promis
   }
   if (found.size === 0) lines.push(`no slab titled "${TITLE_PREFIX}..." found in the for-sale list`);
   let ok = true;
+  if (found.size === 0 && slabIds.length === 0) {
+    // The capture slab is not for sale, so the for-sale sweep cannot see it: finding nothing is not "nothing there".
+    ok = false;
+    lines.push("this does NOT mean nothing is left: the undo only sees slabs for sale and the capture slab is not for sale. Check your listings on myslabs.com for a title starting \"NB CAPTURE\" and delete it there, or pass --slab-id if you know it.");
+  }
   for (const id of found.keys()) {
     const d = await api.call(C.del(id));
     lines.push(`delete slab ${id}: HTTP ${d.status}`);
