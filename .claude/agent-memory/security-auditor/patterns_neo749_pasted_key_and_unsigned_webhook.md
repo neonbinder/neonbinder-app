@@ -45,3 +45,21 @@ Traps to check on any similar surface:
 
 Related: [[patterns-neo415-ebay-oauth-and-deletion-webhook]],
 [[patterns-neo555-fake-ebay-cutover]], [[patterns-testing-endpoint-gate]].
+
+Delta-round shape that held (fix commit for the traps above):
+
+- Account-switch fix mirrors eBay's `connectGuard`: an internal query sends
+  `expectAccountKey` only while held (live/posting/pending) links exist; the
+  service checks it after the key proof and before the store write, 409 body
+  is `{error_class}` only; the record mutation re-checks in its own txn.
+  Residual shared with eBay: connect does not stand the drain down (Disconnect
+  does), so a row turning held between guard and record lands in the fallback,
+  which discards the NEW session after the service already overwrote the old
+  one. Recoverable by re-pasting the old key; parity, not a new hole.
+- Post-Disconnect different-account connect purges kept rows in an action loop
+  AFTER the record commits: a capped or thrown loop leaves stale rows the next
+  connect will not see (`known` is set by then).
+- Projecting `getUserProfile` field-by-field with a closed `returns` object is
+  the fix for "wholesale profile object leaks every new account field".
+- Owner part in a SKU (short hash of owner id) is a routing separator, not a
+  secret; check every parse call site takes the owner part.

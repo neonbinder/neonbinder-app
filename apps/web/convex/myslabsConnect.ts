@@ -31,6 +31,7 @@ import { isPlatformPaused } from "./marketplacePause";
 import { kickListingDrain, listingStateOf, pushesCounts, stopListingForSite } from "./listingOutbox";
 import { platformSettings } from "./listingSync";
 import { myslabsConfig, myslabsConfigured } from "./lib/myslabsEnv";
+import { waitForMyslabsDrainToStandDown } from "./lib/myslabsDrainWait";
 import {
   isValidMyslabsCents,
   myslabsSettingsOf,
@@ -257,11 +258,13 @@ export const connectGuard = internalQuery({
  * the listing setup checks next) and the connection's bookkeeping on the
  * settings row. The webhook token is minted here the first time and kept by
  * every later connect (a replaced key keeps the URL the seller already pasted
- * into MySlabs). Settings stay as they were. `staleLinks`: the profile named
- * no account (a Disconnect cleared it) but link rows are left (the live and
- * pending ones a Disconnect keeps) from a different account the listing state
- * last bound; the caller clears them, since their slab ids mean nothing on
- * this account.
+ * into MySlabs). Settings stay as they were. `staleLinks`: link rows are
+ * left (the live and pending ones a Disconnect keeps) from a different account
+ * the listing state last bound, and the profile names no account (a Disconnect
+ * cleared it) or already names this one (an earlier connect's purge stopped
+ * short); the caller clears them, since their slab ids mean nothing on this
+ * account. It reports them again until the purge has finished and listing has
+ * started on this account, so a later connect finishes a cut-short purge.
  */
 export const recordMyslabsConnection = internalMutation({
   args: { ownerId: v.string(), accountKey: v.string() },
@@ -284,8 +287,13 @@ export const recordMyslabsConnection = internalMutation({
       .withIndex("by_owner_card_key", (q) => q.eq("ownerId", args.ownerId))
       .first();
     const state = await listingStateOf(ctx, args.ownerId, "myslabs");
+    // The profile names no account (a Disconnect cleared it) or already names
+    // this one (an earlier connect recorded it but its purge stopped short):
+    // either way rows left from another account the listing state last bound
+    // are still stale. The state keeps that account until listing starts on
+    // this one, which a connect does only once the purge has finished.
     const staleLinks =
-      known === undefined &&
+      (known === undefined || known === args.accountKey) &&
       anyLink !== null &&
       state?.platformAccountId !== undefined &&
       state.platformAccountId !== args.accountKey;
@@ -298,6 +306,42 @@ export const recordMyslabsConnection = internalMutation({
       webhookToken: row?.webhookToken ?? newMyslabsWebhookToken(),
     });
     return { kind: "recorded" as const, staleLinks };
+  },
+});
+
+/**
+ * A connect's first step: the drain stands still while the key is replaced.
+ * Only the listing stamp moves (`listingStartedAt` cleared, so a run in flight
+ * stands down at its next write and no new one claims); the queue, the
+ * dormant state and the links stay exactly as they were. Returns the stamp it
+ * took (`null`: listing was not on, nothing held) for `releaseMyslabsDrain`.
+ */
+export const holdMyslabsDrain = internalMutation({
+  args: { ownerId: v.string() },
+  returns: v.union(v.number(), v.null()),
+  handler: async (ctx, args) => {
+    const state = await listingStateOf(ctx, args.ownerId, "myslabs");
+    if (!state || !pushesCounts(state) || state.listingStartedAt === undefined) return null;
+    await ctx.db.patch(state._id, { listingStartedAt: undefined, drainRequested: undefined, lastUpdated: Date.now() });
+    return state.listingStartedAt;
+  },
+});
+
+/**
+ * Puts back what `holdMyslabsDrain` took (`startedAt`, its answer) and runs
+ * the drain for whatever waited. Only while the row is still as the hold left
+ * it (no stamp, not dormant): a Disconnect or a fresh save that landed since
+ * owns the state and this does nothing.
+ */
+export const releaseMyslabsDrain = internalMutation({
+  args: { ownerId: v.string(), startedAt: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const state = await listingStateOf(ctx, args.ownerId, "myslabs");
+    if (!state || state.listingStartedAt !== undefined || state.dormant !== undefined) return null;
+    await ctx.db.patch(state._id, { listingStartedAt: args.startedAt, lastUpdated: Date.now() });
+    await kickListingDrain(ctx, args.ownerId, "myslabs");
+    return null;
   },
 });
 
@@ -471,10 +515,6 @@ async function countLiveMyslabsLinks(ctx: Pick<ActionCtx, "runQuery">, ownerId: 
   }
 }
 
-/** How long Disconnect waits for a running drain to stand down; past it, Disconnect refuses and deletes nothing. */
-const DRAIN_STAND_DOWN_WAIT_MS = 60_000;
-const DRAIN_STAND_DOWN_POLL_MS = 2_000;
-
 /**
  * Disconnects MySlabs. Listing stops first (the queue cleared; a running drain
  * stands down at its next write, and Disconnect waits for it, up to a minute).
@@ -493,14 +533,7 @@ export const disconnect = action({
     const ownerId = await requireSignedIn(ctx);
     const startedAt = Date.now();
     await ctx.runMutation(internal.myslabsConnect.stopMyslabsListing, { ownerId });
-    let drainStoodDown = true;
-    for (const waitStarted = Date.now(); await ctx.runQuery(internal.myslabsConnect.myslabsDrainRunning, { ownerId }); ) {
-      if (Date.now() - waitStarted >= DRAIN_STAND_DOWN_WAIT_MS) {
-        drainStoodDown = false;
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, DRAIN_STAND_DOWN_POLL_MS));
-    }
+    const drainStoodDown = await waitForMyslabsDrainToStandDown(ctx, ownerId);
     // A drain still running could post a slab after the withdraw read the
     // links: touch nothing and let the collector press Disconnect again.
     const result = drainStoodDown

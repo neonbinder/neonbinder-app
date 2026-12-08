@@ -332,6 +332,14 @@ describe("connectMyslabs: replacing the key on another MySlabs account", () => {
     t.run(async (ctx) =>
       (await ctx.db.query("myslabsListingLinks").collect()).map((r) => `${r.listingKey}:${r.status}`).sort(),
     );
+  /** The listing state as the drain leaves it: bound to `account`. */
+  const bindState = (t: ReturnType<typeof convexTest>, account: string) =>
+    t.run(async (ctx) => {
+      const st = await ctx.db.query("marketplaceListingStates").first();
+      await ctx.db.patch(st!._id, { platformAccountId: account } as never);
+    });
+  const stampOf = (t: ReturnType<typeof convexTest>) =>
+    t.run(async (ctx) => (await ctx.db.query("marketplaceListingStates").first())?.listingStartedAt ?? null);
   /** The service as it behaves: a different account than `expectAccountKey` is a 409 before anything is stored. */
   const serviceChecking = (answerAccount: string) => (path: string, init?: RequestInit) => {
     if (init?.method === "DELETE") return new Response(null, { status: 204 });
@@ -366,6 +374,7 @@ describe("connectMyslabs: replacing the key on another MySlabs account", () => {
   test("the same account replaces the key as usual", async () => {
     const t = convexTest(schema, modules);
     await seller(t, { account: ACCOUNT_KEY, statuses: ["live", "pending"] });
+    await bindState(t, ACCOUNT_KEY);
     const calls = stub(serviceChecking(ACCOUNT_KEY));
     expect(await connect(t, "cmVwbGFjZWQ6a2V5")).toEqual({ ok: true });
     expect(calls[0].body).toMatchObject({ expectAccountKey: ACCOUNT_KEY });
@@ -432,6 +441,154 @@ describe("connectMyslabs: replacing the key on another MySlabs account", () => {
     expect(await connect(t)).toEqual({ ok: true });
     expect(await links(t)).toEqual(["R-A:live", "R-B:pending"]);
     await drainScheduled(t);
+  });
+
+  describe("the drain is held while the key is replaced", () => {
+    const claim = (t: ReturnType<typeof convexTest>) =>
+      t.mutation(internal.listingDrain.claimDrain, { ownerId: USER, platform: "myslabs", leaseToken: "late-run" });
+
+    test("a drain run cannot claim between the guard and the service's swap; listing is back as it was afterwards", async () => {
+      const t = convexTest(schema, modules);
+      await seller(t, { account: ACCOUNT_KEY, statuses: ["live"] });
+      await bindState(t, ACCOUNT_KEY);
+      let duringStamp: number | null | undefined;
+      let claimDuring: unknown;
+      stub(async (path, init) => {
+        duringStamp = await stampOf(t);
+        claimDuring = await claim(t);
+        return serviceChecking(ACCOUNT_KEY)(path, init);
+      });
+      expect(await connect(t, "cmVwbGFjZWQ6a2V5")).toEqual({ ok: true });
+      expect(duringStamp).toBeNull();
+      expect(claimDuring).toEqual({ claimed: false, reason: "off" });
+      expect(await stampOf(t)).toBe(1);
+      await drainScheduled(t);
+    });
+
+    test("a refused key puts listing back: the old key stands, the stamp and the queue are untouched", async () => {
+      const t = convexTest(schema, modules);
+      await seller(t, { account: ACCOUNT_KEY, statuses: ["live"] });
+      await bindState(t, ACCOUNT_KEY);
+      await t.run(async (ctx) => {
+        const card = (await ctx.db.query("cardChecklist").first())!;
+        await ctx.db.insert("listingOutbox", {
+          ownerId: USER, platform: "myslabs", cardId: card._id, variantId: card.selectorOptionId, seq: 1, changedAt: 1,
+        } as never);
+      });
+      stub(() => res({ error_class: "invalid_client" }, 401));
+      expect(await connect(t)).toEqual({ ok: false, error: "keyNotAccepted" });
+      expect(await stampOf(t)).toBe(1);
+      expect(await t.run(async (ctx) => (await ctx.db.query("listingOutbox").collect()).length)).toBe(1);
+      expect(await profileKey(t)).toBe(ACCOUNT_KEY);
+      await drainScheduled(t);
+    });
+
+    test("a busy credential lock refuses the connect and puts listing back", async () => {
+      const t = convexTest(schema, modules);
+      await seller(t, { account: ACCOUNT_KEY, statuses: ["live"] });
+      await bindState(t, ACCOUNT_KEY);
+      await t.run(async (ctx) => {
+        const p = await ctx.db.query("userProfiles").withIndex("by_user", (q) => q.eq("userId", USER)).unique();
+        await ctx.db.patch(p!._id, {
+          siteCredentials: [
+            { site: "myslabs", hasCredentials: true, lastUpdated: "2020-01-01T00:00:00.000Z", lockedAt: Date.now(), lockedOp: "store", lockToken: "held" },
+          ],
+        } as never);
+      });
+      const calls = stub(serviceChecking(ACCOUNT_KEY));
+      expect(await connect(t)).toEqual({ ok: false, error: "busy" });
+      expect(calls).toHaveLength(0);
+      expect(await stampOf(t)).toBe(1);
+    });
+
+    test("a drain that does not stand down in time refuses with busy, sends nothing and changes nothing", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+      try {
+        const t = convexTest(schema, modules);
+        await seller(t, { account: ACCOUNT_KEY, statuses: ["live"] });
+        await bindState(t, ACCOUNT_KEY);
+        await t.run(async (ctx) => {
+          const st = await ctx.db.query("marketplaceListingStates").first();
+          await ctx.db.patch(st!._id, { drainLeaseToken: "running", drainLeaseExpiresAt: Date.now() + 10 * 60_000 } as never);
+        });
+        const calls = stub(serviceChecking(ACCOUNT_KEY));
+        const pending = connect(t);
+        await vi.advanceTimersByTimeAsync(61_000);
+        expect(await pending).toEqual({ ok: false, error: "busy" });
+        expect(calls).toHaveLength(0);
+        expect(await stampOf(t)).toBe(1);
+        expect(await profileKey(t)).toBe(ACCOUNT_KEY);
+        expect(await links(t)).toEqual(["R-A:live"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test("no listing on, nothing to hold: the connect runs as before", async () => {
+      const t = convexTest(schema, modules);
+      stub(serviceChecking(ACCOUNT_KEY));
+      expect(await connect(t)).toEqual({ ok: true });
+      await drainScheduled(t);
+    });
+  });
+
+  describe("the stale-link purge is resumable", () => {
+    /** More rows than one connect's purge reads (MAX_STALE_LINK_PAGES x 200). */
+    const MANY = 100 * 200 + 5;
+    async function seedMany(t: ReturnType<typeof convexTest>) {
+      await t.run(async (ctx) => {
+        const card = (await ctx.db.query("cardChecklist").first())!;
+        for (let i = 0; i < MANY; i += 1) {
+          await ctx.db.insert("myslabsListingLinks", {
+            ownerId: USER,
+            cardId: card._id,
+            listingKey: `K-${String(i).padStart(6, "0")}`,
+            target: { kind: "raw", condition: "A" },
+            sku: `NB3-x-${i}`,
+            slabId: String(1000 + i),
+            status: "live",
+            lastUpdated: 0,
+          } as never);
+        }
+      });
+    }
+    const linkCount = (t: ReturnType<typeof convexTest>) =>
+      t.run(async (ctx) => (await ctx.db.query("myslabsListingLinks").collect()).length);
+
+    test("a purge cut short refuses to start listing, keeps the rest stale, and the next connect finishes it", async () => {
+      const t = convexTest(schema, modules);
+      await seller(t, { account: null, statuses: ["live"] });
+      await seedMany(t);
+      const calls = stub(serviceChecking(ACCOUNT_KEY));
+
+      expect(await connect(t)).toEqual({ ok: false, error: "internal" });
+      const left = await linkCount(t);
+      expect(left).toBeGreaterThan(0);
+      expect(left).toBeLessThan(MANY);
+      // The key is recorded, but listing did not start on the new account over old rows.
+      expect(await profileKey(t)).toBe(ACCOUNT_KEY);
+      expect(await stampOf(t)).toBeNull();
+      expect((await entry(t))?.hasCredentials).toBe(false);
+      const state = await t.run(async (ctx) => ctx.db.query("marketplaceListingStates").first());
+      expect(state?.platformAccountId).toBe(OLD_ACCOUNT);
+
+      // The profile now names this account, yet the rows are still stale: the next connect carries on.
+      expect(await connect(t)).toEqual({ ok: true });
+      expect(await links(t)).toEqual([]);
+      expect(calls.filter((c) => c.method === "POST")).toHaveLength(2);
+      expect((await entry(t))?.hasCredentials).toBe(true);
+      await drainScheduled(t);
+    }, 60_000);
+
+    test("rows of the account the profile names are never stale (the same account again keeps them)", async () => {
+      const t = convexTest(schema, modules);
+      await seller(t, { account: ACCOUNT_KEY, statuses: ["live", "pending"] });
+      await bindState(t, ACCOUNT_KEY);
+      stub(serviceChecking(ACCOUNT_KEY));
+      expect(await connect(t)).toEqual({ ok: true });
+      expect(await links(t)).toEqual(["R-A:live", "R-B:pending"]);
+      await drainScheduled(t);
+    });
   });
 });
 

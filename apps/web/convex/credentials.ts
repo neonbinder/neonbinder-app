@@ -20,6 +20,7 @@ import { ebayConfig, ebayConfigured, fakeEbayRequested } from "./lib/ebayEnv";
 import { withdrawOffer, type EbaySellerSession } from "./adapters/ebaySeller";
 import { fakeMyslabsRequested, myslabsConfig, myslabsConfigured } from "./lib/myslabsEnv";
 import { deleteSlab, type MyslabsSellerSession } from "./adapters/myslabsSeller";
+import { waitForMyslabsDrainToStandDown } from "./lib/myslabsDrainWait";
 import {
   fakeBscCredentialKeyFor,
   fakeBscCredentialKeyPrefixFor,
@@ -3132,101 +3133,142 @@ export const connectMyslabs = internalAction({
     if (!myslabsConfigured()) return { ok: false, error: "notConfigured" };
     const pasted = args.key.trim();
     if (pasted.length === 0 || pasted.length > MYSLABS_PASTED_KEY_MAX_LENGTH) return { ok: false, error: "badRequest" };
-    return await withCredentialLock<MyslabsConnectResult>(
-      ctx,
-      args.userId,
-      "myslabs",
-      "store",
-      async () => {
-        const startedAt = Date.now();
-        // While NB has slabs out on the account the profile names, the service
-        // is told to accept only that account's key (`409 account_switch`
-        // before it overwrites the stored one).
-        const guard: { expectAccountKey: string | null } = await ctx.runQuery(
-          internal.myslabsConnect.connectGuard,
-          { ownerId: args.userId },
-        );
-        let response: Response;
-        try {
-          response = await browserFetch("/myslabs/connect", {
-            method: "POST",
-            headers: { ...(await browserAuthHeaders()), "Content-Type": "application/json" },
-            body: JSON.stringify({
-              key: credKey("myslabs", args.userId),
-              myslabsKey: pasted,
-              ...(guard.expectAccountKey !== null ? { expectAccountKey: guard.expectAccountKey } : {}),
-            }),
-          });
-        } catch (err) {
-          logMyslabsCredentialCall("connect", startedAt, "network");
-          return { ok: false, error: myslabsCallFailure(err) };
-        }
-        if (!response.ok) {
-          const errorClass = await serviceErrorClass(response);
-          logMyslabsCredentialCall("connect", startedAt, errorClass ?? "unreadable", response.status);
-          if (response.status === 404 && errorClass === null) return { ok: false, error: "serviceNotReady" };
-          if (errorClass === "invalid_client") return { ok: false, error: "keyNotAccepted" };
-          if (errorClass === "not_seller") return { ok: false, error: "notSeller" };
-          if (response.status === 409 && errorClass === "account_switch") return { ok: false, error: "accountSwitch" };
-          if (errorClass === "bad_request") return { ok: false, error: "badRequest" };
-          if (errorClass === "internal") return { ok: false, error: "internal" };
-          return { ok: false, error: "unavailable" };
-        }
-        // From here the service has stored a session: every refusal discards it.
-        const body = (await response.json().catch(() => null)) as { accountKey?: unknown } | null;
-        const accountKey = typeof body?.accountKey === "string" ? body.accountKey : "";
-        if (!MYSLABS_ACCOUNT_KEY_RE.test(accountKey)) {
-          // NB cannot tell whose session it is, so it cannot check
-          // one-owner-per-account: refuse to keep it.
-          logMyslabsCredentialCall("connect", startedAt, "no_account_key", response.status);
-          await discardMyslabsSession(ctx, args.userId, "no_account_key");
-          return { ok: false, error: "unavailable" };
-        }
-        let recorded: { kind: "accountSwitch" } | { kind: "recorded"; staleLinks: boolean };
-        try {
-          recorded = await ctx.runMutation(internal.myslabsConnect.recordMyslabsConnection, {
-            ownerId: args.userId,
-            accountKey,
-          });
-        } catch {
-          logMyslabsCredentialCall("connect", startedAt, "record_failed", response.status);
-          await discardMyslabsSession(ctx, args.userId, "record_failed");
-          return { ok: false, error: "internal" };
-        }
-        if (recorded.kind === "accountSwitch") {
-          // The service's own check normally stops this first.
-          logMyslabsCredentialCall("connect", startedAt, "account_switch", response.status);
-          await discardMyslabsSession(ctx, args.userId, "account_switch");
-          return { ok: false, error: "accountSwitch" };
-        }
-        if (recorded.staleLinks) {
-          // Rows a Disconnect kept (live, pending) from the account it left:
-          // their slab ids mean nothing on this one, so they are deleted
-          // (those slabs stay up on the old account; Disconnect told the
-          // collector how many).
-          let pages = 0;
-          for (let cursor: string | null = null; pages < MAX_STALE_LINK_PAGES; pages += 1) {
-            const page: { cursor: string; isDone: boolean } = await ctx.runMutation(
-              internal.myslabsConnect.purgeMyslabsLinksPage,
-              { ownerId: args.userId, cursor, dropHeld: true },
-            );
-            if (page.isDone) break;
-            cursor = page.cursor;
+    // The drain stands still while the key is replaced (as Disconnect does
+    // before it touches anything): a link turning `posting` after the guard
+    // below read the links, while the service swapped the key for another
+    // account's, would leave NB with slabs on one account and the key of
+    // another. Held before the lock; a refusal below puts it back.
+    const heldSince = await ctx.runMutation(internal.myslabsConnect.holdMyslabsDrain, { ownerId: args.userId });
+    const release = async () => {
+      if (heldSince !== null) {
+        await ctx.runMutation(internal.myslabsConnect.releaseMyslabsDrain, { ownerId: args.userId, startedAt: heldSince });
+      }
+    };
+    if (!(await waitForMyslabsDrainToStandDown(ctx, args.userId))) {
+      await release();
+      return { ok: false, error: "busy" };
+    }
+    // Set once the service has answered ok: from there the session is the
+    // new one and the drain only comes back through the paths below.
+    let serviceStored = false;
+    try {
+      return await withCredentialLock<MyslabsConnectResult>(
+        ctx,
+        args.userId,
+        "myslabs",
+        "store",
+        async () => {
+          const startedAt = Date.now();
+          // While NB has slabs out on the account the profile names, the service
+          // is told to accept only that account's key (`409 account_switch`
+          // before it overwrites the stored one).
+          const guard: { expectAccountKey: string | null } = await ctx.runQuery(
+            internal.myslabsConnect.connectGuard,
+            { ownerId: args.userId },
+          );
+          let response: Response;
+          try {
+            response = await browserFetch("/myslabs/connect", {
+              method: "POST",
+              headers: { ...(await browserAuthHeaders()), "Content-Type": "application/json" },
+              body: JSON.stringify({
+                key: credKey("myslabs", args.userId),
+                myslabsKey: pasted,
+                ...(guard.expectAccountKey !== null ? { expectAccountKey: guard.expectAccountKey } : {}),
+              }),
+            });
+          } catch (err) {
+            logMyslabsCredentialCall("connect", startedAt, "network");
+            return { ok: false, error: myslabsCallFailure(err) };
           }
-          logMyslabsCredentialCall("connect_stale_links", startedAt, "cleared");
-        }
-        logMyslabsCredentialCall("connect", startedAt, "ok", response.status);
-        await ctx.runMutation(internal.userProfile.updateSiteCredentialStatus, {
-          userId: args.userId,
-          site: "myslabs",
-          hasCredentials: true,
-          needsReauth: false,
-          listing: args.listing,
-        });
-        return { ok: true };
-      },
-      { ok: false, error: "busy" },
-    );
+          if (!response.ok) {
+            const errorClass = await serviceErrorClass(response);
+            logMyslabsCredentialCall("connect", startedAt, errorClass ?? "unreadable", response.status);
+            if (response.status === 404 && errorClass === null) return { ok: false, error: "serviceNotReady" };
+            if (errorClass === "invalid_client") return { ok: false, error: "keyNotAccepted" };
+            if (errorClass === "not_seller") return { ok: false, error: "notSeller" };
+            if (response.status === 409 && errorClass === "account_switch") return { ok: false, error: "accountSwitch" };
+            if (errorClass === "bad_request") return { ok: false, error: "badRequest" };
+            if (errorClass === "internal") return { ok: false, error: "internal" };
+            return { ok: false, error: "unavailable" };
+          }
+          // From here the service has stored a session: every refusal discards it.
+          serviceStored = true;
+          const body = (await response.json().catch(() => null)) as { accountKey?: unknown } | null;
+          const accountKey = typeof body?.accountKey === "string" ? body.accountKey : "";
+          if (!MYSLABS_ACCOUNT_KEY_RE.test(accountKey)) {
+            // NB cannot tell whose session it is, so it cannot check
+            // one-owner-per-account: refuse to keep it.
+            logMyslabsCredentialCall("connect", startedAt, "no_account_key", response.status);
+            await discardMyslabsSession(ctx, args.userId, "no_account_key");
+            return { ok: false, error: "unavailable" };
+          }
+          let recorded: { kind: "accountSwitch" } | { kind: "recorded"; staleLinks: boolean };
+          try {
+            recorded = await ctx.runMutation(internal.myslabsConnect.recordMyslabsConnection, {
+              ownerId: args.userId,
+              accountKey,
+            });
+          } catch {
+            logMyslabsCredentialCall("connect", startedAt, "record_failed", response.status);
+            await discardMyslabsSession(ctx, args.userId, "record_failed");
+            return { ok: false, error: "internal" };
+          }
+          if (recorded.kind === "accountSwitch") {
+            // The service's own check normally stops this first.
+            logMyslabsCredentialCall("connect", startedAt, "account_switch", response.status);
+            await discardMyslabsSession(ctx, args.userId, "account_switch");
+            return { ok: false, error: "accountSwitch" };
+          }
+          if (recorded.staleLinks) {
+            // Rows a Disconnect kept (live, pending) from the account it left:
+            // their slab ids mean nothing on this one, so they are deleted
+            // (those slabs stay up on the old account; Disconnect told the
+            // collector how many).
+            let purged = false;
+            let pages = 0;
+            for (let cursor: string | null = null; pages < MAX_STALE_LINK_PAGES; pages += 1) {
+              const page: { cursor: string; isDone: boolean } = await ctx.runMutation(
+                internal.myslabsConnect.purgeMyslabsLinksPage,
+                { ownerId: args.userId, cursor, dropHeld: true },
+              );
+              if (page.isDone) {
+                purged = true;
+                break;
+              }
+              cursor = page.cursor;
+            }
+            if (!purged) {
+              // Cut short: rows of the old account remain and the record keeps
+              // reporting them (`staleLinks`), so the next connect carries on.
+              // Listing stays held (the drain must not work them against this
+              // account's key) and is not started: the seller connects again.
+              logMyslabsCredentialCall("connect_stale_links", startedAt, "partial");
+              return { ok: false, error: "internal" };
+            }
+            logMyslabsCredentialCall("connect_stale_links", startedAt, "cleared");
+          }
+          // Done with the key: listing goes back as it was, so the sign-in
+          // saved below finds it running (a replaced key starts no new walk).
+          await release();
+          logMyslabsCredentialCall("connect", startedAt, "ok", response.status);
+          await ctx.runMutation(internal.userProfile.updateSiteCredentialStatus, {
+            userId: args.userId,
+            site: "myslabs",
+            hasCredentials: true,
+            needsReauth: false,
+            listing: args.listing,
+          });
+          return { ok: true };
+        },
+        { ok: false, error: "busy" },
+      );
+    } finally {
+      // The service never stored a session (refused, unreachable, lock busy,
+      // throw): the old key and account stand, so listing goes back. Once it
+      // has stored one, the paths above own the drain.
+      if (!serviceStored) await release();
+    }
   },
 });
 

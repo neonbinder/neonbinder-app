@@ -181,6 +181,7 @@ import type * as lib_mlbSync_undoLink from "../lib/mlbSync/undoLink.js";
 import type * as lib_mlbSyncSuggestion from "../lib/mlbSyncSuggestion.js";
 import type * as lib_mlbamClientPin from "../lib/mlbamClientPin.js";
 import type * as lib_mlbamId from "../lib/mlbamId.js";
+import type * as lib_myslabsDrainWait from "../lib/myslabsDrainWait.js";
 import type * as lib_myslabsEnv from "../lib/myslabsEnv.js";
 import type * as lib_myslabsListing from "../lib/myslabsListing.js";
 import type * as lib_myslabsSales from "../lib/myslabsSales.js";
@@ -506,6 +507,7 @@ declare const fullApi: ApiFromModules<{
   "lib/mlbSyncSuggestion": typeof lib_mlbSyncSuggestion;
   "lib/mlbamClientPin": typeof lib_mlbamClientPin;
   "lib/mlbamId": typeof lib_mlbamId;
+  "lib/myslabsDrainWait": typeof lib_myslabsDrainWait;
   "lib/myslabsEnv": typeof lib_myslabsEnv;
   "lib/myslabsListing": typeof lib_myslabsListing;
   "lib/myslabsSales": typeof lib_myslabsSales;
