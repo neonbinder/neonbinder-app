@@ -1,7 +1,7 @@
 /**
  * NEO-358 — what the operator reads when a catalog delete is held back because
- * collectors own the card. Pure, so the Convex guards (`convex/cardRowDelete.ts`,
- * `convex/parallelChecklistBuild.ts`) and the checklist's commit banner
+ * collectors own the card. Pure, so the Convex guards (`convex/cardRowDelete.ts`)
+ * and the checklist's commit banner
  * (`components/SetSelector/CardChecklist.tsx`) say it the same way.
  *
  * The count is of COLLECTORS (distinct owners), read with a bound
@@ -34,16 +34,6 @@ function capitalised(text: string): string {
 export function collectedCardRefusal(count: CollectorCount): string {
   const w = who(count);
   return `Hold up! ${capitalised(w.text)} ${w.one ? "has" : "have"} this card, so it stays in the catalog.`;
-}
-
-/**
- * Why a parallel rebuild is blocked, after "Gold — blocked: ":
- * "3 collectors own copies of its cards, and a rebuild would pull those cards
- * out from under them".
- */
-export function blockedCollectedReason(count: CollectorCount): string {
-  const w = who(count);
-  return `${w.text} ${w.one ? "owns" : "own"} copies of its cards, and a rebuild would pull those cards out from under them`;
 }
 
 /**

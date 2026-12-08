@@ -171,7 +171,10 @@ describe("NEO-358: card inserts, deletes and moves keep the counts", () => {
         "selectorOptions.ts:commitCardChecklistChunk",
         "selectorOptions.ts:commitCardChecklistFinalize",
         "parallelChecklistBuild.ts:deleteParallelCardsPage",
-        "parallelChecklistBuild.ts:insertParallelCardsPage",
+        // The rebuild's page and the new-cards page (NEO-752) share these two:
+        // each takes the page's ledger, and `closeCopyPage` flushes it.
+        "parallelChecklistBuild.ts:insertOneCopy",
+        "parallelChecklistBuild.ts:insertOneBorn",
         "wipeVariantTypeSubtree.ts:wipeCardsPage",
       ]),
     );
