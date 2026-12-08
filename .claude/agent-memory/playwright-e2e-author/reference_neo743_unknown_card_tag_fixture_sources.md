@@ -68,3 +68,20 @@ walked by `walkAnsweringEverything`/`tidyForTheParallelBuild`, did not move.
 Separately, the Title tile's "Shorten the set name for every card" opens on the set row's bare
 name when clicked before the card's `previewListingTitle` answers (no perceivable loading state):
 an intermittent red in the 1996 Score spec, a product race, not a spec fix.
+
+**Chip mapping and Admin → Tags (2026-12-08, after 5588f906/9ddbc566/82b6b3e0):**
+- Tile: native select = `combobox "Or match a chip for T"` (`selectOption({ label: "Highlight (HL)" })`
+  writes nothing), then button `Match chip for T`. Only card-type chips + RC are offered (no relic chip).
+- The walk's answer line is a `role=status` that is sr-only except for a card-tag answer: prove
+  "shown" by its boundingBox height > 1 (toBeVisible passes on sr-only).
+- A mapped tag in the drawer: `Toggle HL` (group "Subset attributes") pressed, no pill in group
+  "Card attributes". A dropped one: pill text "T (dropped from listings)", title "Dropped from listings".
+- Admin drop/map do NOT rebuild stored text ("next time it's rebuilt"): prove a Tags-page drop on a
+  card by Regenerate in the drawer.
+- Only the set-history spec writes tags, so the Tags empty state ("No tags yet. …") is assertable there.
+- Reaching /admin/tags by the hub link right after `signIn("/admin")`: never `page.goto` first —
+  signIn returns mid-hop and a goto lands on the Clerk sign-in page. Wait on the link with LAUNCH_GATE.
+- After picking an insert, the Inserts column search is gone: re-drill (`drillToSet` + Variant Types
+  Insert) before opening another insert.
+- Bare "SN" survey (fake-BSC cache): only 2024 Topps Chrome Black Ivory Autographs and 2026 Topps
+  Chrome 1991 Gold/Purple Refractors carry it; no spec commits those cards, so no live #'d proof.

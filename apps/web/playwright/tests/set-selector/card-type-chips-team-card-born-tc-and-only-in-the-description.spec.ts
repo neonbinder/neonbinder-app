@@ -1,9 +1,10 @@
 // NEO-743 (R1): a card-type chip says what kind of card it is (Team Card,
 // League Leaders ...), so it is in the card's description and never in its
 // listing title. A card hand-added with a team and no player is born a team
-// card (TC pressed); turning on LL and pressing Regenerate leaves both chips
-// out of the title while the description says "Team Card (TC)." and "League
-// Leaders (LL).". MGR is a toggle too. TC turned off leaves the description
+// card (TC pressed); turning on LL, IR and PB and pressing Regenerate leaves
+// every chip out of the title while the description says "Team Card (TC).",
+// "League Leaders (LL).", "Instant Replay (IR)." and "Pro Bowl (PB).". MGR is
+// a toggle too. TC turned off leaves the description
 // (LL stays); 1st turned on joins the description and not the title; each
 // chip's long form is its accessible description; the chips are the stored
 // record (a reload reads them back); the group's last chip fits on screen.
@@ -127,6 +128,17 @@ test(
     await chips.getByRole("button", { name: "Toggle LL", exact: true, disabled: false }).click();
     await expect(chip("LL")).toHaveAttribute("aria-pressed", "true");
     await expect(saved).toBeVisible();
+    // IR and PB on too, each named on hover by its long form. aria-pressed reads
+    // the stored row, so its flip is each save's proof.
+    for (const [abbr, long] of [
+      ["IR", "Instant Replay"],
+      ["PB", "Pro Bowl"],
+    ] as const) {
+      await expect(chips.getByTitle(long, { exact: true })).toHaveAccessibleName(`Toggle ${abbr}`);
+      await expect(chip(abbr)).toHaveAttribute("aria-pressed", "false");
+      await chips.getByRole("button", { name: `Toggle ${abbr}`, exact: true, disabled: false }).click();
+      await expect(chip(abbr)).toHaveAttribute("aria-pressed", "true");
+    }
 
     // Regenerate rebuilds the title and the description (NEO-535). The
     // description lines are the proof the rebuild landed; then the title,
@@ -134,15 +146,19 @@ test(
     await drawer.getByRole("button", { name: "Regenerate card title", exact: true, disabled: false }).click();
     await expect(description).toHaveValue(/^Team Card \(TC\)\.$/m);
     await expect(description).toHaveValue(/^League Leaders \(LL\)\.$/m);
+    await expect(description).toHaveValue(/^Instant Replay \(IR\)\.$/m);
+    await expect(description).toHaveValue(/^Pro Bowl \(PB\)\.$/m);
     await expect(title).toHaveValue(new RegExp(`#${escapeRe(num)}\\b`));
     await expect(title).toHaveValue(new RegExp(escapeRe(team)));
     await expect(title).not.toHaveValue(/\bTC\b/);
     await expect(title).not.toHaveValue(/\bLL\b/);
+    await expect(title).not.toHaveValue(/\bIR\b/);
+    await expect(title).not.toHaveValue(/\bPB\b/);
     await expect(drawer.getByRole("button", { name: "Regenerate card title", exact: true })).toBeVisible();
     // The whole drawer, so its three chip groups (Card, Subset, Listable) too.
     await expectAccessible(page, {
       within: drawer,
-      label: "Card drawer with Card, Subset and Listable chips after Regenerate with TC and LL on",
+      label: "Card drawer with Card, Subset and Listable chips after Regenerate with TC, LL, IR and PB on",
     });
 
     // Each card-type chip's long form is its accessible description; the
@@ -178,6 +194,8 @@ test(
     await expect(drawer.getByRole("textbox", { name: "Card name" })).toHaveValue(cardName);
     await expect(chip("LL")).toHaveAttribute("aria-pressed", "true");
     await expect(chip("1st")).toHaveAttribute("aria-pressed", "true");
+    await expect(chip("IR")).toHaveAttribute("aria-pressed", "true");
+    await expect(chip("PB")).toHaveAttribute("aria-pressed", "true");
     await expect(chip("TC")).toHaveAttribute("aria-pressed", "false");
 
     // The group's last chip (1st) wraps onto the screen, never clipped: fully
