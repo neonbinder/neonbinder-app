@@ -136,7 +136,7 @@ import {
   MYSLABS_SALE_STATUS,
   parseMyslabsSku,
 } from "./lib/myslabsSales";
-import { MYSLABS_PAGE_COUNT, myslabsGradeNumber, nbConditionsOfMyslabsCode } from "./lib/myslabsListing";
+import { MYSLABS_PAGE_COUNT, myslabsGradeNumber, myslabsSkuOwnerPart, nbConditionsOfMyslabsCode } from "./lib/myslabsListing";
 import { isPlatformPaused } from "./marketplacePause";
 import { savedSignInsPassDone } from "./listingSync";
 import { bscEraForYear, isBscRawCondition, nbConditionsFor, type BscEra } from "./lib/bscConditions";
@@ -1113,7 +1113,7 @@ async function applyMyslabsLine(
   listedHome: (homeId: Id<"collectionContainers">) => Promise<boolean>,
 ): Promise<{ item: SaleItem; lowered: number; cardId: Id<"cardChecklist"> } | null> {
   const { ctx, ownerId, now } = scope;
-  const sku = parseMyslabsSku(item.sellerSku);
+  const sku = parseMyslabsSku(item.sellerSku, await myslabsSkuOwnerPart(ownerId));
   const cardId = sku ? ctx.db.normalizeId("cardChecklist", sku.cardId) : null;
   const card = cardId ? await ctx.db.get(cardId) : null;
   if (!sku || !cardId || !card) {
@@ -1803,7 +1803,7 @@ export const recordMyslabsSlab = internalMutation({
       .unique();
     if (!state || !pollsSales(state)) return none("standDown");
     const floor = state._creationTime;
-    const sku = parseMyslabsSku(slab.externalId);
+    const sku = parseMyslabsSku(slab.externalId, await myslabsSkuOwnerPart(ownerId));
     const matches =
       sku !== null && slab.externalId !== null
         ? await ctx.db

@@ -3038,6 +3038,8 @@ export type MyslabsConnectError =
   | "keyNotAccepted"
   /** The key works but the account is not an approved seller (403 not_seller). */
   | "notSeller"
+  /** A different MySlabs account than the one NB has slabs on (409 account_switch). Nothing was stored. */
+  | "accountSwitch"
   | "unavailable"
   | "serviceNotReady"
   | "badRequest"
@@ -3048,6 +3050,7 @@ const myslabsConnectErrorValidator = v.union(
   v.literal("notConfigured"),
   v.literal("keyNotAccepted"),
   v.literal("notSeller"),
+  v.literal("accountSwitch"),
   v.literal("unavailable"),
   v.literal("serviceNotReady"),
   v.literal("badRequest"),
@@ -3136,12 +3139,23 @@ export const connectMyslabs = internalAction({
       "store",
       async () => {
         const startedAt = Date.now();
+        // While NB has slabs out on the account the profile names, the service
+        // is told to accept only that account's key (`409 account_switch`
+        // before it overwrites the stored one).
+        const guard: { expectAccountKey: string | null } = await ctx.runQuery(
+          internal.myslabsConnect.connectGuard,
+          { ownerId: args.userId },
+        );
         let response: Response;
         try {
           response = await browserFetch("/myslabs/connect", {
             method: "POST",
             headers: { ...(await browserAuthHeaders()), "Content-Type": "application/json" },
-            body: JSON.stringify({ key: credKey("myslabs", args.userId), myslabsKey: pasted }),
+            body: JSON.stringify({
+              key: credKey("myslabs", args.userId),
+              myslabsKey: pasted,
+              ...(guard.expectAccountKey !== null ? { expectAccountKey: guard.expectAccountKey } : {}),
+            }),
           });
         } catch (err) {
           logMyslabsCredentialCall("connect", startedAt, "network");
@@ -3153,6 +3167,7 @@ export const connectMyslabs = internalAction({
           if (response.status === 404 && errorClass === null) return { ok: false, error: "serviceNotReady" };
           if (errorClass === "invalid_client") return { ok: false, error: "keyNotAccepted" };
           if (errorClass === "not_seller") return { ok: false, error: "notSeller" };
+          if (response.status === 409 && errorClass === "account_switch") return { ok: false, error: "accountSwitch" };
           if (errorClass === "bad_request") return { ok: false, error: "badRequest" };
           if (errorClass === "internal") return { ok: false, error: "internal" };
           return { ok: false, error: "unavailable" };
@@ -3167,12 +3182,38 @@ export const connectMyslabs = internalAction({
           await discardMyslabsSession(ctx, args.userId, "no_account_key");
           return { ok: false, error: "unavailable" };
         }
+        let recorded: { kind: "accountSwitch" } | { kind: "recorded"; staleLinks: boolean };
         try {
-          await ctx.runMutation(internal.myslabsConnect.recordMyslabsConnection, { ownerId: args.userId, accountKey });
+          recorded = await ctx.runMutation(internal.myslabsConnect.recordMyslabsConnection, {
+            ownerId: args.userId,
+            accountKey,
+          });
         } catch {
           logMyslabsCredentialCall("connect", startedAt, "record_failed", response.status);
           await discardMyslabsSession(ctx, args.userId, "record_failed");
           return { ok: false, error: "internal" };
+        }
+        if (recorded.kind === "accountSwitch") {
+          // The service's own check normally stops this first.
+          logMyslabsCredentialCall("connect", startedAt, "account_switch", response.status);
+          await discardMyslabsSession(ctx, args.userId, "account_switch");
+          return { ok: false, error: "accountSwitch" };
+        }
+        if (recorded.staleLinks) {
+          // Rows a Disconnect kept (live, pending) from the account it left:
+          // their slab ids mean nothing on this one, so they are deleted
+          // (those slabs stay up on the old account; Disconnect told the
+          // collector how many).
+          let pages = 0;
+          for (let cursor: string | null = null; pages < MAX_STALE_LINK_PAGES; pages += 1) {
+            const page: { cursor: string; isDone: boolean } = await ctx.runMutation(
+              internal.myslabsConnect.purgeMyslabsLinksPage,
+              { ownerId: args.userId, cursor, dropHeld: true },
+            );
+            if (page.isDone) break;
+            cursor = page.cursor;
+          }
+          logMyslabsCredentialCall("connect_stale_links", startedAt, "cleared");
         }
         logMyslabsCredentialCall("connect", startedAt, "ok", response.status);
         await ctx.runMutation(internal.userProfile.updateSiteCredentialStatus, {

@@ -176,3 +176,4 @@
 - [Mirrored cap and fail-safe log](patterns_mirrored_cap_and_failsafe_log.md) — caller mirrors internal query cap (cycle): handler still throws, equality test, log error.name only
 - [Process-group stop snippets](patterns_process_group_stop_snippets.md) — zsh `kill -- -` (empty pgid) = kill(0); re-derive vars per call; leader check
 - [Real-account capture create flags](patterns_real_account_capture_create_flags.md) — re-arm may-have-landed per create; sweep undo misses hidden objects
+- [NEO-749 pasted key + unsigned webhook](patterns_neo749_pasted_key_and_unsigned_webhook.md) — key proven before store; webhook = hint; traps: replace-key account switch, per-key identity

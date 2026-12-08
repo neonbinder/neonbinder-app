@@ -17,8 +17,9 @@ import { MyslabsLine, logMyslabsOp } from "../observability";
 /**
  * NEO-749 — MySlabs connect and refresh.
  *
- *   POST /myslabs/connect  { key, myslabsKey }
+ *   POST /myslabs/connect  { key, myslabsKey, expectAccountKey? }
  *     → 200 { accountKey, expiresAt }
+ *     | 409 account_switch (expectAccountKey differs; nothing stored)
  *   POST /myslabs/refresh  { key }
  *     → 200 { token, expiresAt }
  *
@@ -72,6 +73,8 @@ import { MyslabsLine, logMyslabsOp } from "../observability";
 const MYSLABS_KEY_PATTERN = /^myslabs-credentials-[a-zA-Z0-9_-]+$/;
 const MYSLABS_FAKE_KEY_PATTERN = /^myslabs-credentials-fake-[a-zA-Z0-9_-]+$/;
 const MAX_KEY_LENGTH = 256;
+/** An account key as this service makes it: sha256, lower-case hex. */
+const ACCOUNT_KEY_PATTERN = /^[0-9a-f]{64}$/;
 
 /** The error classes a caller can see. Closed set. */
 export type MyslabsErrorClass =
@@ -79,6 +82,7 @@ export type MyslabsErrorClass =
   | "not_seller"
   | "unavailable"
   | "bad_request"
+  | "account_switch"
   | "internal";
 
 /** The slice of SecretsManagerService these routes use; injectable for tests. */
@@ -99,7 +103,7 @@ export interface MyslabsRouterDeps {
   mintIdToken?: (audience: string) => Promise<string>;
 }
 
-type ConnectBody = { key?: unknown; myslabsKey?: unknown };
+type ConnectBody = { key?: unknown; myslabsKey?: unknown; expectAccountKey?: unknown };
 type RefreshBody = { key?: unknown };
 
 type LineBase = Omit<MyslabsLine, "msg" | "duration_ms" | "success" | "status_code">;
@@ -120,6 +124,7 @@ const STATUS: Record<MyslabsErrorClass, number> = {
   bad_request: 400,
   invalid_client: 401,
   not_seller: 403,
+  account_switch: 409,
   unavailable: 502,
   internal: 500,
 };
@@ -244,6 +249,17 @@ export function createMyslabsRouter(deps: MyslabsRouterDeps = {}): Router {
       fail(res, { ...line, error_class: "fake_key_real_pair" }, startMs, "bad_request");
       return;
     }
+    // The account the caller already has listings on (Convex sends it only
+    // while NB has live, posting or pending slabs there): a malformed one is a
+    // bad request, never a way past the check.
+    const expectAccountKey = body.expectAccountKey;
+    if (
+      expectAccountKey !== undefined &&
+      (typeof expectAccountKey !== "string" || !ACCOUNT_KEY_PATTERN.test(expectAccountKey))
+    ) {
+      fail(res, { ...line, error_class: "expect_account_key_unreadable" }, startMs, "bad_request");
+      return;
+    }
 
     // Prove the key before anything is stored.
     let token: MyslabsToken;
@@ -251,6 +267,14 @@ export function createMyslabsRouter(deps: MyslabsRouterDeps = {}): Router {
       token = await fetchMyslabsToken(resolved.target, parsed.key, tokenDeps);
     } catch (err) {
       failToken(err, res, line, startMs);
+      return;
+    }
+
+    // Replacing the key must land on the same MySlabs account NB already lists
+    // on. A different account is refused BEFORE anything is written, so the
+    // stored session (and its linkage) stays as it was.
+    if (expectAccountKey !== undefined && parsed.accountKey !== expectAccountKey) {
+      fail(res, line, startMs, "account_switch");
       return;
     }
 

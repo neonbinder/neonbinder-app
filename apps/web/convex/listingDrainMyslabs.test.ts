@@ -15,6 +15,7 @@ import schema from "./schema";
 import { drainOwnerImpl, type DrainCtx, type DrainReport } from "./listingDrain";
 import { MYSLABS_CARD_REJECTED, MYSLABS_STEP_SAYS } from "./listingDrainMyslabs";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
+import { myslabsSkuOwnerPart } from "./lib/myslabsListing";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -349,7 +350,8 @@ async function oneCard(s: S, priceCents = 2500, over: Record<string, unknown> = 
   await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
   return { v, card: v.cardIds[0], copy };
 }
-const skuOf = (card: string, key: string) => `NB3-${card}-${key}`;
+const OWNER_PART = await myslabsSkuOwnerPart(OWNER);
+const skuOf = (card: string, key: string) => `NB3-${OWNER_PART}-${card}-${key}`;
 
 // ── Tests ───────────────────────────────────────────────────────────────────
 
@@ -724,6 +726,26 @@ describe("MySlabs drain: a crash between create and record", () => {
     expect(myslabs.callsTo("PUT")).toHaveLength(1);
     expect(await outbox(s)).toEqual([]);
     expect(await record(s, v.variantId)).toMatchObject({ status: "idle" });
+  });
+
+  test("the scan never adopts another NB owner's slab on a shared account: the same card and key under a different owner's SKU is left alone and a new slab is posted", async () => {
+    const s = await setup();
+    const { card } = await oneCard(s);
+    myslabs.loseNextCreateAnswer();
+    await drain(s);
+    const mine = myslabs.bySku(skuOf(card, "R-A")) as FakeSlab;
+    // That slab is really another owner's: same card, same key, their own owner part.
+    const theirs = `NB3-${(await myslabsSkuOwnerPart("collector_someone_else")).replace(/^./, (c) => (c === "f" ? "e" : "f"))}-${card}-R-A`;
+    mine.body.external_id = theirs;
+    expect(myslabs.bySku(skuOf(card, "R-A"))).toBeUndefined();
+
+    myslabs.calls = [];
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toHaveLength(1);
+    expect(myslabs.slabs.size).toBe(2);
+    expect(myslabs.bySku(theirs)?.id).toBe(mine.id);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live", slabId: String(myslabs.bySku(skuOf(card, "R-A"))?.id) });
+    expect(myslabs.callsTo("PUT").every((c) => !c.path.endsWith(`/${mine.id}`))).toBe(true);
   });
 
   test("a `posting` link with no slab on MySlabs posts again (the first POST never landed)", async () => {

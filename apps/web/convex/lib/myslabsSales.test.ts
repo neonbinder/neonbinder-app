@@ -60,25 +60,43 @@ describe("a slab's state, from its fields and never its label", () => {
 });
 
 describe("NB's SKU read back by shape", () => {
+  const OWNER = "0a1b2c3d";
   test("round-trips what the listing builds, raw and graded (with a dotted grade and a cert holding dashes)", () => {
-    const raw = buildMyslabsSku("k17abc", "R-C") as string;
-    expect(parseMyslabsSku(raw)).toEqual({ cardId: "k17abc", listingKey: "R-C" });
+    const raw = buildMyslabsSku(OWNER, "k17abc", "R-C") as string;
+    expect(parseMyslabsSku(raw, OWNER)).toEqual({ cardId: "k17abc", listingKey: "R-C" });
     const key = myslabsListingKey({ kind: "graded", grader: "BGS", grade: "9.50", cert: "C-12.3" }) as string;
     expect(key).toBe("G-BGS-9.5-C-12.3");
-    expect(parseMyslabsSku(buildMyslabsSku("k17abc", key))).toEqual({ cardId: "k17abc", listingKey: key });
+    expect(parseMyslabsSku(buildMyslabsSku(OWNER, "k17abc", key), OWNER)).toEqual({ cardId: "k17abc", listingKey: key });
   });
 
-  test("anything not NB's shape is not a SKU: another prefix, a bad code, no key, a non-string", () => {
-    for (const bad of ["NB2-k17abc-NM", "NB3-k17abc-R-F", "NB3-k17abc", "NB3--R-A", "my-own-sku", "NB3-k17abc-R-A-extra", "", null, undefined]) {
-      expect(parseMyslabsSku(bad as string | null | undefined)).toBeNull();
+  test("anything not NB's shape is not a SKU: another prefix, a bad code, no key, a non-string, the old owner-less shape", () => {
+    for (const bad of [
+      "NB2-0a1b2c3d-k17abc-NM",
+      "NB3-0a1b2c3d-k17abc-R-F",
+      "NB3-0a1b2c3d-k17abc",
+      "NB3-0a1b2c3d--R-A",
+      "my-own-sku",
+      "NB3-0a1b2c3d-k17abc-R-A-extra",
+      "NB3-k17abc-R-A",
+      "",
+      null,
+      undefined,
+    ]) {
+      expect(parseMyslabsSku(bad as string | null | undefined, OWNER)).toBeNull();
     }
   });
 
+  test("another owner's SKU is not this owner's, though it is NB's shape", () => {
+    const theirs = buildMyslabsSku("ffffffff", "k17abc", "R-A") as string;
+    expect(parseMyslabsSku(theirs, "ffffffff")).toEqual({ cardId: "k17abc", listingKey: "R-A" });
+    expect(parseMyslabsSku(theirs, OWNER)).toBeNull();
+  });
+
   test("the stored sale words: raw = a copy condition, graded = grader and grade, a slab that is not NB's = empty", () => {
-    expect(myslabsSaleConditionOf(parseMyslabsSku("NB3-k1-R-B"))).toBe("Excellent");
-    expect(myslabsSaleConditionOf(parseMyslabsSku("NB3-k1-R-E"))).toBe("Poor");
-    expect(myslabsSaleConditionOf(parseMyslabsSku("NB3-k1-G-PSA-10-C9"))).toBe("PSA 10");
-    expect(myslabsSaleConditionOf(parseMyslabsSku("NB3-k1-G-BGS-9.5"))).toBe("BGS 9.5");
+    expect(myslabsSaleConditionOf(parseMyslabsSku("NB3-0a1b2c3d-k1-R-B", "0a1b2c3d"))).toBe("Excellent");
+    expect(myslabsSaleConditionOf(parseMyslabsSku("NB3-0a1b2c3d-k1-R-E", "0a1b2c3d"))).toBe("Poor");
+    expect(myslabsSaleConditionOf(parseMyslabsSku("NB3-0a1b2c3d-k1-G-PSA-10-C9", "0a1b2c3d"))).toBe("PSA 10");
+    expect(myslabsSaleConditionOf(parseMyslabsSku("NB3-0a1b2c3d-k1-G-BGS-9.5", "0a1b2c3d"))).toBe("BGS 9.5");
     expect(myslabsSaleConditionOf(null)).toBe("");
     expect(myslabsGradedSaleCondition({ grader: "SGC", grade: "8" })).toBe("SGC 8");
   });

@@ -14,6 +14,7 @@ import schema from "./schema";
 import * as webhook from "./myslabsWebhook";
 import { MYSLABS_CHECK_DEBOUNCE_MS, MYSLABS_WEBHOOK_MAX_BODY_BYTES } from "./myslabsWebhook";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
+import { myslabsSkuOwnerPart } from "./lib/myslabsListing";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -98,7 +99,7 @@ async function setup() {
     cardId: ids.cardId,
     details: { quantity: 1, homeId: box, condition: "Near Mint", minPriceCents: 2500 } as never,
   });
-  const sku = `NB3-${ids.cardId}-R-A`;
+  const sku = `NB3-${await myslabsSkuOwnerPart(OWNER)}-${ids.cardId}-R-A`;
   await t.run(async (ctx) => {
     await ctx.db.insert("myslabsListingLinks", {
       ownerId: OWNER,
@@ -176,6 +177,37 @@ describe("POST /webhooks/myslabs/<token>", () => {
     expect(unknown.status).toBe(404);
     expect(read).toHaveBeenCalledTimes(1);
     expect(await scheduledChecks(s.t)).toEqual([]);
+  });
+
+  test("only /webhooks/myslabs/<token> is the URL: extra path segments are a 404 before any database read, even when the last one is the real token", async () => {
+    const s = own(await setup());
+    const read = vi.spyOn(webhook.ownerOfToken as unknown as { _handler: (...a: unknown[]) => unknown }, "_handler");
+    for (const path of [
+      `/webhooks/myslabs/extra/${TOKEN}`,
+      `/webhooks/myslabs/${TOKEN}/extra`,
+      `/webhooks/myslabs/${TOKEN}/`,
+      `/webhooks/myslabs//${TOKEN}`,
+      `/webhooks/myslabs/a/b/${TOKEN}`,
+    ]) {
+      const r = await s.t.fetch(path, { method: "POST", body: envelope("PAYMENT_COMPLETE") });
+      expect(r.status, path).toBe(404);
+    }
+    expect(read).toHaveBeenCalledTimes(0);
+    expect(await scheduledChecks(s.t)).toEqual([]);
+    // Control: the exact URL reads the owner once and schedules the check.
+    expect((await post(s.t, TOKEN, envelope("PAYMENT_COMPLETE"))).status).toBe(200);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  test("a declared oversize body is refused (413) before the owner is looked up, whoever the token names", async () => {
+    const s = own(await setup());
+    const read = vi.spyOn(webhook.ownerOfToken as unknown as { _handler: (...a: unknown[]) => unknown }, "_handler");
+    const tooBig = { "content-length": String(MYSLABS_WEBHOOK_MAX_BODY_BYTES + 1) };
+    expect((await post(s.t, TOKEN, envelope("PAYMENT_COMPLETE"), tooBig)).status).toBe(413);
+    expect((await post(s.t, "B".repeat(43), envelope("PAYMENT_COMPLETE"), tooBig)).status).toBe(413);
+    expect(read).toHaveBeenCalledTimes(0);
+    // A bad path shape is still a 404 first.
+    expect((await post(s.t, "short", envelope("PAYMENT_COMPLETE"), tooBig)).status).toBe(404);
   });
 
   test("an oversize body is a 413: by its declared length, and by its real length", async () => {

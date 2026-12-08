@@ -371,6 +371,63 @@ describe("POST /myslabs/connect", () => {
     assert.equal(store.map.get(BARE_KEY).token, OLD_BEARER);
   });
 
+  describe("expectAccountKey (replace key on the account NB lists on)", () => {
+    const OTHER_ACCOUNT = "ab".repeat(32);
+
+    it("a key for a DIFFERENT account is refused 409 account_switch after the proof, storing nothing and leaving the old session", async () => {
+      store.map.set(BARE_KEY, { username: OTHER_ACCOUNT, myslabsKey: b64("old:old"), token: OLD_BEARER, expiresAt: 1 });
+      store.writes = 0;
+      const res = await post("/myslabs/connect", { key: BARE_KEY, myslabsKey: KEY_B64, expectAccountKey: OTHER_ACCOUNT });
+      assert.equal(res.status, 409);
+      assert.deepEqual(res.body, { error_class: "account_switch" });
+      assertNoSecrets(res, "account_switch");
+      assert.ok(!res.text.includes(ACCOUNT_KEY) && !res.text.includes(OTHER_ACCOUNT), "no account key in the answer");
+      assert.equal(store.writes, 0);
+      assert.deepEqual(store.map.get(BARE_KEY), {
+        username: OTHER_ACCOUNT,
+        myslabsKey: b64("old:old"),
+        token: OLD_BEARER,
+        expiresAt: 1,
+      });
+      assert.equal(calls.length, 1, "the key was proven first (a bad key is invalid_client, not a switch)");
+      const [line] = lines("myslabs_call");
+      assert.equal(line.success, false);
+      assert.equal(line.error_class, "account_switch");
+      assert.equal(line.status_code, 409);
+    });
+
+    it("the SAME account replaces the key as usual", async () => {
+      store.map.set(BARE_KEY, { username: ACCOUNT_KEY, myslabsKey: b64("old:old"), token: OLD_BEARER, expiresAt: 1 });
+      const res = await post("/myslabs/connect", { key: BARE_KEY, myslabsKey: KEY_B64, expectAccountKey: ACCOUNT_KEY });
+      assert.equal(res.status, 200);
+      assert.deepEqual(res.body, { accountKey: ACCOUNT_KEY, expiresAt: NOW + DAY_MS });
+      assert.equal(store.map.get(BARE_KEY).myslabsKey, KEY_B64);
+    });
+
+    it("a key MySlabs refuses is still invalid_client when an account is expected", async () => {
+      answer = () => json(401, { error: "invalid_client" });
+      const res = await post("/myslabs/connect", { key: BARE_KEY, myslabsKey: KEY_B64, expectAccountKey: OTHER_ACCOUNT });
+      assert.equal(res.status, 401);
+      assert.deepEqual(res.body, { error_class: "invalid_client" });
+    });
+
+    for (const [name, value] of [
+      ["a number", 7],
+      ["not hex", "z".repeat(64)],
+      ["upper-case", "AB".repeat(32)],
+      ["short", "ab".repeat(31)],
+      ["an object", { a: 1 }],
+      ["null", null],
+    ]) {
+      it(`${name} is 400 bad_request, nothing called, nothing stored`, async () => {
+        const res = await post("/myslabs/connect", { key: BARE_KEY, myslabsKey: KEY_B64, expectAccountKey: value });
+        assert.equal(res.status, 400);
+        assert.deepEqual(res.body, { error_class: "bad_request" });
+        assertNothingHappened(res, name);
+      });
+    }
+  });
+
   it("a store write failure is 500 internal, with the store's own text not echoed", async () => {
     store.failWrite = true;
     const res = await post("/myslabs/connect", { key: BARE_KEY, myslabsKey: KEY_B64 });

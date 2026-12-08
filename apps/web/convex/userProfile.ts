@@ -7,13 +7,14 @@ import { listingPlatformForSite, stopListingForSite } from "./listingOutbox";
 import { holdTestListingOff, setUpListing } from "./listingSync";
 import { landBscSellerId } from "./bscSellerId";
 
-// Mirrors schema.ts `userProfiles.marketplaceAccountIds`: a field missing here
-// fails getUserProfile's return validation for every profile that has it.
+// What getUserProfile hands the client of schema.ts `userProfiles.marketplaceAccountIds`:
+// a field the projection returns but this lacks fails the return validation for
+// every profile that has it. `myslabsAccountKey` (NEO-749, sha256 of the
+// connected API client id) is deliberately absent: it is the one-owner-per-
+// account key, read server-side only, never shipped to the browser.
 const marketplaceAccountIdsValidator = v.optional(v.object({
   bscSellerId: v.optional(v.string()),
   ebayUserId: v.optional(v.string()),
-  // NEO-749: sha256 hex of the connected MySlabs API client id.
-  myslabsAccountKey: v.optional(v.string()),
 }));
 
 /**
@@ -79,7 +80,12 @@ export const getUserProfile = query({
         needsReauth: c.needsReauth,
         needsReauthSince: c.needsReauthSince,
       })),
-      marketplaceAccountIds: profile.marketplaceAccountIds,
+      marketplaceAccountIds: profile.marketplaceAccountIds
+        ? {
+            bscSellerId: profile.marketplaceAccountIds.bscSellerId,
+            ebayUserId: profile.marketplaceAccountIds.ebayUserId,
+          }
+        : undefined,
       preferences: profile.preferences,
     };
   },

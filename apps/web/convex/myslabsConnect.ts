@@ -47,6 +47,7 @@ const CONNECT_ERRORS: Record<MyslabsConnectError, string> = {
   busy: "NeonBinder is already working on your MySlabs hookup. Give it a sec and try again.",
   notConfigured: NOT_CONFIGURED,
   keyNotAccepted: "MySlabs didn't accept that key. Copy it again from your MySlabs API keys page and paste it here.",
+  accountSwitch: "That key is for a different MySlabs account. Disconnect first, then connect the new one.",
   notSeller: "That key works, but MySlabs says the account isn't an approved seller yet.",
   unavailable: "MySlabs isn't answering right now. Try again in a bit.",
   serviceNotReady: "NeonBinder's MySlabs hookup is still warming up. Try again in a few minutes.",
@@ -210,22 +211,84 @@ export const setShipping = mutation({
 // ── Connect ────────────────────────────────────────────────────────────────
 
 /**
- * `credentials.connectMyslabs`, after the service stored a session: puts the
- * seller's account key on the profile (`marketplaceAccountIds.myslabsAccountKey`,
- * the one-owner-per-account key the listing setup checks next) and the
- * connection's bookkeeping on the settings row. The webhook token is minted
- * here the first time and kept by every later connect (a replaced key keeps
- * the URL the seller already pasted into MySlabs). Settings stay as they were.
+ * True when NB still has a slab out for the owner on MySlabs: a link row
+ * `live`, `posting` (a POST that may have landed) or `pending` (a payment in
+ * progress). Disconnect keeps the live and pending ones.
+ */
+async function hasHeldMyslabsLinks(ctx: Pick<QueryCtx, "db">, ownerId: string): Promise<boolean> {
+  for (const status of ["live", "posting", "pending"] as const) {
+    const row = await ctx.db
+      .query("myslabsListingLinks")
+      .withIndex("by_owner_status", (q) => q.eq("ownerId", ownerId).eq("status", status))
+      .first();
+    if (row !== null) return true;
+  }
+  return false;
+}
+
+/**
+ * Before a connect reaches the browser service: the MySlabs account it must
+ * stay on, or null when any account may connect. NB's link rows hold slab ids
+ * on the account the profile names, so while any are held a replaced key must
+ * come back as that same account (the service refuses a different one with
+ * `409 account_switch` BEFORE it overwrites the stored key).
+ */
+export const connectGuard = internalQuery({
+  args: { ownerId: v.string() },
+  returns: v.object({ expectAccountKey: v.union(v.string(), v.null()) }),
+  handler: async (ctx, args) => {
+    const profile = await ctx.db
+      .query("userProfiles")
+      .withIndex("by_user", (q) => q.eq("userId", args.ownerId))
+      .first();
+    const known = profile?.marketplaceAccountIds?.myslabsAccountKey;
+    if (known === undefined || !ACCOUNT_KEY_RE.test(known)) return { expectAccountKey: null };
+    return { expectAccountKey: (await hasHeldMyslabsLinks(ctx, args.ownerId)) ? known : null };
+  },
+});
+
+/**
+ * `credentials.connectMyslabs`, after the service stored a session: checks
+ * the account and only then records it, in one transaction. A DIFFERENT
+ * account than the one the profile names, while slabs are held, is refused
+ * writing nothing (`accountSwitch`; the service's own check normally stops it
+ * first). Otherwise it puts the seller's account key on the profile
+ * (`marketplaceAccountIds.myslabsAccountKey`, the one-owner-per-account key
+ * the listing setup checks next) and the connection's bookkeeping on the
+ * settings row. The webhook token is minted here the first time and kept by
+ * every later connect (a replaced key keeps the URL the seller already pasted
+ * into MySlabs). Settings stay as they were. `staleLinks`: the profile named
+ * no account (a Disconnect cleared it) but link rows are left (the live and
+ * pending ones a Disconnect keeps) from a different account the listing state
+ * last bound; the caller clears them, since their slab ids mean nothing on
+ * this account.
  */
 export const recordMyslabsConnection = internalMutation({
   args: { ownerId: v.string(), accountKey: v.string() },
-  returns: v.null(),
+  returns: v.union(
+    v.object({ kind: v.literal("accountSwitch") }),
+    v.object({ kind: v.literal("recorded"), staleLinks: v.boolean() }),
+  ),
   handler: async (ctx, args) => {
     if (!ACCOUNT_KEY_RE.test(args.accountKey)) throw new Error("MySlabs account key has an unexpected shape");
     const profile = await ctx.db
       .query("userProfiles")
       .withIndex("by_user", (q) => q.eq("userId", args.ownerId))
       .first();
+    const known = profile?.marketplaceAccountIds?.myslabsAccountKey;
+    if (known !== undefined && known !== args.accountKey && (await hasHeldMyslabsLinks(ctx, args.ownerId))) {
+      return { kind: "accountSwitch" as const };
+    }
+    const anyLink = await ctx.db
+      .query("myslabsListingLinks")
+      .withIndex("by_owner_card_key", (q) => q.eq("ownerId", args.ownerId))
+      .first();
+    const state = await listingStateOf(ctx, args.ownerId, "myslabs");
+    const staleLinks =
+      known === undefined &&
+      anyLink !== null &&
+      state?.platformAccountId !== undefined &&
+      state.platformAccountId !== args.accountKey;
     const accounts = { ...(profile?.marketplaceAccountIds ?? {}), myslabsAccountKey: args.accountKey };
     if (profile) await ctx.db.patch(profile._id, { marketplaceAccountIds: accounts });
     else await ctx.db.insert("userProfiles", { userId: args.ownerId, marketplaceAccountIds: accounts });
@@ -234,7 +297,7 @@ export const recordMyslabsConnection = internalMutation({
       connectedAt: Date.now(),
       webhookToken: row?.webhookToken ?? newMyslabsWebhookToken(),
     });
-    return null;
+    return { kind: "recorded" as const, staleLinks };
   },
 });
 
@@ -345,7 +408,12 @@ export const markMyslabsLinksEnded = internalMutation({
  * same account can manage it again; `keptLive` counts the live ones.
  */
 export const purgeMyslabsLinksPage = internalMutation({
-  args: { ownerId: v.string(), cursor: v.union(v.string(), v.null()) },
+  args: {
+    ownerId: v.string(),
+    cursor: v.union(v.string(), v.null()),
+    /** A connect to a different account after Disconnect: the kept live and pending rows go too (their slab ids mean nothing there). */
+    dropHeld: v.optional(v.boolean()),
+  },
   returns: v.object({ cursor: v.string(), isDone: v.boolean(), keptLive: v.number() }),
   handler: async (ctx, args) => {
     const page = await ctx.db
@@ -354,7 +422,8 @@ export const purgeMyslabsLinksPage = internalMutation({
       .paginate({ numItems: PURGE_PAGE, cursor: args.cursor });
     let keptLive = 0;
     for (const row of page.page) {
-      if (row.status === "live") keptLive += 1;
+      if (args.dropHeld === true) await ctx.db.delete(row._id);
+      else if (row.status === "live") keptLive += 1;
       else if (row.status !== "pending") await ctx.db.delete(row._id);
     }
     return { cursor: page.continueCursor, isDone: page.isDone, keptLive };

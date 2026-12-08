@@ -16,6 +16,7 @@ import {
   centsToMyslabsValue,
   copyPhotoTokenOfKey,
   foldMyslabsTargets,
+  myslabsSkuOwnerPart,
   myslabsCategoryOf,
   myslabsConditionOf,
   myslabsContentHash,
@@ -54,8 +55,9 @@ function copy(over: Partial<MyslabsListingCopy> & { cardId?: Id<"cardChecklist">
 }
 
 const MIN = 1000;
+const OWNER_PART = "0a1b2c3d";
 const fold = (copies: MyslabsListingCopy[], over: { common?: number | null; minimumCents?: number } = {}) =>
-  foldMyslabsTargets({ copies, commonPriceCents: over.common ?? null, minimumCents: over.minimumCents ?? MIN });
+  foldMyslabsTargets({ skuOwnerPart: OWNER_PART, copies, commonPriceCents: over.common ?? null, minimumCents: over.minimumCents ?? MIN });
 
 describe("condition map (Jason J1)", () => {
   test("Mint and Near Mint are A, Excellent B, Very Good C, Good D, Poor E", () => {
@@ -134,12 +136,28 @@ describe("listing keys and the SKU", () => {
     expect(myslabsListingKey({ kind: "graded", grader: "PSA", grade: "Authentic" })).toBeNull();
   });
 
-  test("the SKU is NB3-<cardId>-<key>, within 255 and the safe charset", () => {
-    expect(buildMyslabsSku(card(1), "R-A")).toBe("NB3-card1abc-R-A");
-    expect(buildMyslabsSku(card(1), "G-PSA-10-ABC.1_2")).toBe("NB3-card1abc-G-PSA-10-ABC.1_2");
-    expect(buildMyslabsSku(card(1), `G-PSA-10-${"9".repeat(300)}`)).toBeNull();
-    expect(buildMyslabsSku(card(1), "G-PSA-10-" + "9".repeat(MYSLABS_SKU_MAX - "NB3-card1abc-G-PSA-10-".length))).toHaveLength(MYSLABS_SKU_MAX);
-    expect(buildMyslabsSku("bad;id", "R-A")).toBeNull();
+  test("the SKU is NB3-<owner>-<cardId>-<key>, within 255 and the safe charset", () => {
+    expect(buildMyslabsSku(OWNER_PART, card(1), "R-A")).toBe("NB3-0a1b2c3d-card1abc-R-A");
+    expect(buildMyslabsSku(OWNER_PART, card(1), "G-PSA-10-ABC.1_2")).toBe("NB3-0a1b2c3d-card1abc-G-PSA-10-ABC.1_2");
+    expect(buildMyslabsSku(OWNER_PART, card(1), `G-PSA-10-${"9".repeat(300)}`)).toBeNull();
+    expect(
+      buildMyslabsSku(OWNER_PART, card(1), "G-PSA-10-" + "9".repeat(MYSLABS_SKU_MAX - "NB3-0a1b2c3d-card1abc-G-PSA-10-".length)),
+    ).toHaveLength(MYSLABS_SKU_MAX);
+    expect(buildMyslabsSku(OWNER_PART, "bad;id", "R-A")).toBeNull();
+    // The owner part is 8 lower-case hex characters, nothing else.
+    for (const bad of ["", "0a1b2c3", "0a1b2c3d4", "0A1B2C3D", "0a1b2c3-", "zzzzzzzz"]) {
+      expect(buildMyslabsSku(bad, card(1), "R-A")).toBeNull();
+    }
+  });
+
+  test("the owner part is the first 8 hex of sha256(ownerId): stable, per owner, hex", async () => {
+    // sha256("owner_a") and sha256("owner_b") differ; the same id always gives the same part.
+    const a = await myslabsSkuOwnerPart("owner_a");
+    expect(a).toMatch(/^[0-9a-f]{8}$/);
+    expect(await myslabsSkuOwnerPart("owner_a")).toBe(a);
+    expect(await myslabsSkuOwnerPart("owner_b")).not.toBe(a);
+    // Pinned against an independent sha256 of "abc": ba7816bf...
+    expect(await myslabsSkuOwnerPart("abc")).toBe("ba7816bf");
   });
 });
 
@@ -155,7 +173,7 @@ describe("the fold: one listing per (card, key)", () => {
       ["R-D", 1, 1500],
     ]);
     expect(f.ready).toHaveLength(2);
-    expect(f.targets[0].sku).toBe(`NB3-${card(1)}-${f.targets[0].listingKey}`);
+    expect(f.targets[0].sku).toBe(`NB3-${OWNER_PART}-${card(1)}-${f.targets[0].listingKey}`);
   });
 
   test("a raw price is the highest floor, and the common price fills a copy with none", () => {

@@ -17,6 +17,7 @@ import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { MAX_OPEN_ORDER_REFRESH, pollOwnerImpl, type PollCtx } from "./listingSales";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
+import { myslabsSkuOwnerPart } from "./lib/myslabsListing";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -224,7 +225,8 @@ type LinkInit = {
   previousSlabIds?: string[];
 };
 
-const skuOf = (cardId: string, key: string) => `NB3-${cardId}-${key}`;
+const OWNER_PART = await myslabsSkuOwnerPart(OWNER);
+const skuOf = (cardId: string, key: string) => `NB3-${OWNER_PART}-${cardId}-${key}`;
 
 async function link(s: S, init: LinkInit): Promise<string> {
   const sku = skuOf(init.cardId, init.key);
@@ -506,6 +508,20 @@ describe("MySlabs sale: the guards", () => {
     expect(sale.items[0]).toMatchObject({ problem: "unmatched", applied: false, condition: "", listed: { title: "2021 Topps #1" } });
     expect(sale.items[0].sellerSku).toBeUndefined();
     expect(await totalQty(s, s.cardId)).toBe(1);
+  });
+
+  test("another NB owner's SKU (same card and key) on the shared account is not this owner's: stored as unmatched, lowers nothing, touches no link", async () => {
+    const s = own(await setup());
+    const { cardId } = await liveRaw(s, { slabId: 5001 });
+    const theirs = skuOf(cardId, "R-A").replace(`NB3-${OWNER_PART}-`, `NB3-${OWNER_PART[0] === "f" ? "e" : "f"}${OWNER_PART.slice(1)}-`);
+    expect(theirs).not.toBe(skuOf(cardId, "R-A"));
+    myslabs.add({ id: 7001, externalId: theirs });
+    myslabs.paid(7001, Date.now() + 1000);
+    await check(s, 7001);
+    const [sale] = await sales(s);
+    expect(sale.items[0]).toMatchObject({ problem: "unmatched", applied: false, condition: "" });
+    expect(await totalQty(s, cardId)).toBe(1);
+    expect(await linkRow(s, cardId, "R-A")).toMatchObject({ status: "live", slabId: "5001" });
   });
 
   test("a slab nobody at NB listed that was paid before the state row began is not stored (the seller's older history is not imported)", async () => {

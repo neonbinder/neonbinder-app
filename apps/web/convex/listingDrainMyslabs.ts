@@ -3,7 +3,7 @@
  *
  * MySlabs is a SLAB-level platform: NB makes one live listing per (owner,
  * card, listing key) on the collector's own MySlabs account, keyed by the SKU
- * NB owns (`NB3-<cardId>-<R-A..E | G-grader-grade[-cert]>`, sent as the slab's
+ * NB owns (`NB3-<owner>-<cardId>-<R-A..E | G-grader-grade[-cert]>`, sent as the slab's
  * `external_id`, `lib/myslabsListing`). A key is one listing at a time, however
  * many identical copies stand behind it (Jason). NB is the only truth: whether
  * to list at all is NB's count of the card in LISTED boxes, the price the
@@ -67,6 +67,7 @@ import {
   buildMyslabsSlabBody,
   copyPhotoTokenOfKey,
   foldMyslabsTargets,
+  myslabsSkuOwnerPart,
   myslabsCategoryOf,
   myslabsContentHash,
   myslabsListingText,
@@ -686,6 +687,7 @@ async function syncMyslabsVariant(
     }
   }
   const fold = foldMyslabsTargets({
+    skuOwnerPart: await myslabsSkuOwnerPart(ownerId),
     copies,
     commonPriceCents: input.commonPriceCents,
     minimumCents: settings.minimumCents,

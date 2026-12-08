@@ -63,8 +63,8 @@ export function myslabsSoldDateMs(soldDate: string | null): number | null {
 
 // ── NB's SKU, read back ─────────────────────────────────────────────────────
 
-/** `NB3-<cardId>-<listingKey>` (`lib/myslabsListing.buildMyslabsSku`), read back by shape only. */
-const NB_SKU = /^NB3-([A-Za-z0-9]+)-(R-[A-E]|G-[A-Z]{2,5}-\d{1,2}(?:\.\d{1,2})?(?:-[A-Za-z0-9._-]+)?)$/;
+/** `NB3-<owner>-<cardId>-<listingKey>` (`lib/myslabsListing.buildMyslabsSku`), read back by shape only. */
+const NB_SKU = /^NB3-([0-9a-f]{8})-([A-Za-z0-9]+)-(R-[A-E]|G-[A-Z]{2,5}-\d{1,2}(?:\.\d{1,2})?(?:-[A-Za-z0-9._-]+)?)$/;
 
 export interface ParsedMyslabsSku {
   /** Unchecked: the caller normalises it (`ctx.db.normalizeId`). */
@@ -72,11 +72,15 @@ export interface ParsedMyslabsSku {
   listingKey: string;
 }
 
-/** Whether `sku` is NB's own SKU shape, and what it names. A shape check, never a lookup. */
-export function parseMyslabsSku(sku: string | null | undefined): ParsedMyslabsSku | null {
+/**
+ * Whether `sku` is NB's own SKU shape FOR THIS OWNER (`ownerPart` is
+ * `myslabsSkuOwnerPart(ownerId)`), and what it names. A shape check, never a
+ * lookup. Another owner's SKU on a shared MySlabs account is not this owner's.
+ */
+export function parseMyslabsSku(sku: string | null | undefined, ownerPart: string): ParsedMyslabsSku | null {
   if (typeof sku !== "string") return null;
   const m = NB_SKU.exec(sku);
-  return m ? { cardId: m[1], listingKey: m[2] } : null;
+  return m && m[1] === ownerPart ? { cardId: m[2], listingKey: m[3] } : null;
 }
 
 /** The NB condition a raw sale carries until the apply knows the copy it lowered (a code folds several NB conditions). */

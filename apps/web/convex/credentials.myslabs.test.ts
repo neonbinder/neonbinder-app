@@ -273,6 +273,168 @@ describe("connectMyslabs", () => {
   });
 });
 
+// NEO-749 audit: a replaced key must stay on the account NB has slabs on.
+describe("connectMyslabs: replacing the key on another MySlabs account", () => {
+  const OLD_ACCOUNT = "b".repeat(64);
+  const connect = (t: ReturnType<typeof convexTest>, key = PASTED) =>
+    t.action(internal.credentials.connectMyslabs, { userId: USER, key, listing: "save" });
+
+  /** A connected seller: profile key, the settings row, the listing state bound to `account`, and link rows. */
+  async function seller(
+    t: ReturnType<typeof convexTest>,
+    opts: { account: string | null; statuses: Array<"live" | "posting" | "pending" | "ended" | "sold"> },
+  ) {
+    await t.run(async (ctx) => {
+      await ctx.db.insert("userProfiles", {
+        userId: USER,
+        ...(opts.account !== null ? { marketplaceAccountIds: { myslabsAccountKey: opts.account } } : {}),
+        siteCredentials: [{ site: "myslabs", hasCredentials: opts.account !== null, lastUpdated: "2020-01-01T00:00:00.000Z" }],
+      } as never);
+      await ctx.db.insert("myslabsSellerSettings", {
+        ownerId: USER,
+        lastUpdated: 1,
+        ...(opts.account !== null ? { webhookToken: "t".repeat(43), connectedAt: 5 } : {}),
+      });
+      await ctx.db.insert("marketplaceListingStates", {
+        ownerId: USER,
+        platform: "myslabs",
+        platformAccountId: OLD_ACCOUNT,
+        listingStartedAt: 1,
+        lastUpdated: 1,
+      } as never);
+      const sel = await ctx.db.insert("selectorOptions", {
+        level: "sport", value: "x", platformData: {}, isCustom: false, children: [], lastUpdated: 0,
+      } as never);
+      const card = await ctx.db.insert("cardChecklist", {
+        selectorOptionId: sel, cardNumber: "1", cardName: "P", listingTitle: "t", sportId: sel,
+        platformData: {}, isCustom: false, sortOrder: 0, lastUpdated: 0,
+      } as never);
+      for (const [i, status] of opts.statuses.entries()) {
+        await ctx.db.insert("myslabsListingLinks", {
+          ownerId: USER,
+          cardId: card,
+          listingKey: `R-${"ABCDE"[i]}`,
+          target: { kind: "raw", condition: "A" },
+          sku: `NB3-x-${card}-R-${"ABCDE"[i]}`,
+          slabId: String(100 + i),
+          status,
+          lastUpdated: 0,
+        } as never);
+      }
+    });
+  }
+  const profileKey = (t: ReturnType<typeof convexTest>) =>
+    t.run(async (ctx) => {
+      const p = await ctx.db.query("userProfiles").withIndex("by_user", (q) => q.eq("userId", USER)).unique();
+      return p?.marketplaceAccountIds?.myslabsAccountKey ?? null;
+    });
+  const links = (t: ReturnType<typeof convexTest>) =>
+    t.run(async (ctx) =>
+      (await ctx.db.query("myslabsListingLinks").collect()).map((r) => `${r.listingKey}:${r.status}`).sort(),
+    );
+  /** The service as it behaves: a different account than `expectAccountKey` is a 409 before anything is stored. */
+  const serviceChecking = (answerAccount: string) => (path: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    const body = JSON.parse(String(init?.body ?? "{}")) as { expectAccountKey?: string };
+    if (body.expectAccountKey !== undefined && body.expectAccountKey !== answerAccount) {
+      return res({ error_class: "account_switch" }, 409);
+    }
+    return res({ accountKey: answerAccount, expiresAt: Date.now() + 86_400_000 });
+  };
+
+  test.each([["live"], ["posting"], ["pending"]] as const)(
+    "a different account while a %s link exists is refused: the service is told which account, and nothing is stored or changed",
+    async (status) => {
+      const t = convexTest(schema, modules);
+      await seller(t, { account: OLD_ACCOUNT, statuses: [status, "ended"] });
+      const calls = stub(serviceChecking(ACCOUNT_KEY));
+      expect(await connect(t)).toEqual({ ok: false, error: "accountSwitch" });
+      expect(calls).toHaveLength(1);
+      expect(calls[0].body).toMatchObject({ key: `myslabs-credentials-${USER}`, myslabsKey: PASTED, expectAccountKey: OLD_ACCOUNT });
+      expect(await profileKey(t)).toBe(OLD_ACCOUNT);
+      expect(await links(t)).toEqual([`R-A:${status}`, "R-B:ended"]);
+      const settings = (await settingsRows(t))[0];
+      expect(settings.webhookToken).toBe("t".repeat(43));
+      expect(settings.connectedAt).toBe(5);
+      expect((await entry(t))?.hasCredentials).toBe(true);
+      // The old session was not touched (no DELETE) and nothing was queued.
+      expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+      expect(await t.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect())).toEqual([]);
+    },
+  );
+
+  test("the same account replaces the key as usual", async () => {
+    const t = convexTest(schema, modules);
+    await seller(t, { account: ACCOUNT_KEY, statuses: ["live", "pending"] });
+    const calls = stub(serviceChecking(ACCOUNT_KEY));
+    expect(await connect(t, "cmVwbGFjZWQ6a2V5")).toEqual({ ok: true });
+    expect(calls[0].body).toMatchObject({ expectAccountKey: ACCOUNT_KEY });
+    expect(await profileKey(t)).toBe(ACCOUNT_KEY);
+    expect(await links(t)).toEqual(["R-A:live", "R-B:pending"]);
+    expect((await settingsRows(t))[0].webhookToken).toBe("t".repeat(43));
+    await drainScheduled(t);
+  });
+
+  test("with no slab held (ended and sold rows only) no account is expected and another account may connect", async () => {
+    const t = convexTest(schema, modules);
+    await seller(t, { account: OLD_ACCOUNT, statuses: ["ended", "sold"] });
+    const calls = stub(serviceChecking(ACCOUNT_KEY));
+    expect(await connect(t)).toEqual({ ok: true });
+    expect(calls[0].body).not.toHaveProperty("expectAccountKey");
+    expect(await profileKey(t)).toBe(ACCOUNT_KEY);
+    await drainScheduled(t);
+  });
+
+  test("the first connect (no account on the profile) sends no expectation", async () => {
+    const t = convexTest(schema, modules);
+    const calls = stub(serviceChecking(ACCOUNT_KEY));
+    expect(await connect(t)).toEqual({ ok: true });
+    expect(calls[0].body).not.toHaveProperty("expectAccountKey");
+    await drainScheduled(t);
+  });
+
+  test("if the service lets a different account through, the record refuses it, writes nothing and discards the new session", async () => {
+    const t = convexTest(schema, modules);
+    await seller(t, { account: OLD_ACCOUNT, statuses: ["live"] });
+    // An older/misbehaving service that ignores expectAccountKey.
+    const calls = stub((path, init) =>
+      init?.method === "DELETE" ? new Response(null, { status: 204 }) : connectOk(),
+    );
+    expect(await connect(t)).toEqual({ ok: false, error: "accountSwitch" });
+    expect(calls.map((c) => `${c.method} ${new URL(c.url).pathname}`)).toEqual([
+      "POST /myslabs/connect",
+      `DELETE /credentials/myslabs-credentials-${USER}`,
+    ]);
+    expect(await profileKey(t)).toBe(OLD_ACCOUNT);
+    expect(await links(t)).toEqual(["R-A:live"]);
+    expect((await settingsRows(t))[0].connectedAt).toBe(5);
+  });
+
+  test("after Disconnect (no account on the profile) a DIFFERENT account clears the live and pending rows Disconnect kept", async () => {
+    const t = convexTest(schema, modules);
+    await seller(t, { account: null, statuses: ["live", "pending", "posting"] });
+    const calls = stub(serviceChecking(ACCOUNT_KEY));
+    expect(await connect(t)).toEqual({ ok: true });
+    expect(calls[0].body).not.toHaveProperty("expectAccountKey");
+    expect(await profileKey(t)).toBe(ACCOUNT_KEY);
+    expect(await links(t)).toEqual([]);
+    await drainScheduled(t);
+  });
+
+  test("after Disconnect the SAME account keeps the rows Disconnect kept", async () => {
+    const t = convexTest(schema, modules);
+    await seller(t, { account: null, statuses: ["live", "pending"] });
+    await t.run(async (ctx) => {
+      const st = await ctx.db.query("marketplaceListingStates").first();
+      await ctx.db.patch(st!._id, { platformAccountId: ACCOUNT_KEY } as never);
+    });
+    stub(serviceChecking(ACCOUNT_KEY));
+    expect(await connect(t)).toEqual({ ok: true });
+    expect(await links(t)).toEqual(["R-A:live", "R-B:pending"]);
+    await drainScheduled(t);
+  });
+});
+
 describe("refreshSiteTokenForUser for myslabs", () => {
   const refresh = (t: ReturnType<typeof convexTest>) =>
     t.action(internal.credentials.refreshSiteTokenForUser, { site: "myslabs", userId: USER });

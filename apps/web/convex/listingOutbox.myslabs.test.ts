@@ -230,9 +230,10 @@ describe("the MySlabs seller account", () => {
       ctx.db.query("userProfiles").withIndex("by_user", (q) => q.eq("userId", ME.subject)).unique(),
     );
     expect(profile?.marketplaceAccountIds).toEqual({ bscSellerId: "bsc-seller", myslabsAccountKey: KEY });
-    // The profile read still validates with the new field present.
+    // The profile read still validates with the new field stored, and never ships it.
     const read = await s.me.query(api.userProfile.getUserProfile, {});
-    expect(read?.marketplaceAccountIds?.myslabsAccountKey).toBe(KEY);
+    expect(read?.marketplaceAccountIds).toEqual({ bscSellerId: "bsc-seller" });
+    expect(JSON.stringify(read)).not.toContain(KEY);
   });
 });
 

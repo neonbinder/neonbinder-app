@@ -429,6 +429,22 @@ describe("saveKey", () => {
     });
   });
 
+  test("a key for a different account while slabs are held answers the account-switch sentence and changes nothing", async () => {
+    const s = await setup();
+    await startListing(s);
+    await seedLinks(s, [{ listingKey: "R-A", status: "live", slabId: "11" }]);
+    const before = await settingsRow(s);
+    world.connectAnswer = () => res({ error_class: "account_switch" }, 409);
+    expect(await s.me.action(api.myslabsConnect.saveKey, { key: PASTED })).toEqual({
+      ok: false,
+      error: "That key is for a different MySlabs account. Disconnect first, then connect the new one.",
+    });
+    expect(await settingsRow(s)).toEqual(before);
+    expect(await linkStatuses(s)).toEqual(["R-A:live"]);
+    expect((await s.me.query(api.myslabsConnect.connectionState, {})).connected).toBe(true);
+    expect(world.events).toEqual(["connect"]);
+  });
+
   test("an unconfigured deployment and a paused MySlabs answer a sentence without a request", async () => {
     const s = await setup({ connected: false });
     vi.stubEnv("MYSLABS_ENVIRONMENT", "");

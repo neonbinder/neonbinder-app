@@ -6,10 +6,12 @@
  * requests are UNSIGNED and NEVER retried, and the payload carries the buyer's
  * name, email and address. So this endpoint is only a HINT:
  *
- *  1. The token's shape is checked BEFORE any database read (`pathPrefix`
- *     matches an empty final segment too), then the token names the owner
+ *  1. The path must be exactly `/webhooks/myslabs/<token>` (`pathPrefix`
+ *     matches deeper paths and an empty final segment too) with a well-shaped
+ *     token, and the declared body size is capped (413), all BEFORE any
+ *     database read; then the token names the owner
  *     (`myslabsSellerSettings.by_webhook_token`); no match is a 404.
- *  2. The declared and the actual body size are capped (413) before parsing.
+ *  2. The actual body size is capped (413) before parsing.
  *  3. Only `event_type` (one of the three) and `slab.id` are read from the
  *     body. Everything else, the buyer's PII included, is dropped on the
  *     spot: the body is never stored, never logged, never passed on.
@@ -41,6 +43,8 @@ export const MYSLABS_WEBHOOK_MAX_BODY_BYTES = 64 * 1024;
  * window (a pending event and the payment right behind it).
  */
 export const MYSLABS_CHECK_DEBOUNCE_MS = 2000;
+
+const WEBHOOK_PATH_PREFIX = "/webhooks/myslabs/";
 
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -142,16 +146,21 @@ function hintOf(raw: string): { slabId: string } | null {
 }
 
 export const handleMyslabsWebhook = httpAction(async (ctx, req) => {
+  // Exactly /webhooks/myslabs/<token>: a path with more segments (or none) is
+  // not the URL NB handed out, whatever its last segment is.
   const pathname = new URL(req.url).pathname;
-  const token = pathname.slice(pathname.lastIndexOf("/") + 1);
+  const token = pathname.startsWith(WEBHOOK_PATH_PREFIX) ? pathname.slice(WEBHOOK_PATH_PREFIX.length) : "";
   if (!MYSLABS_WEBHOOK_TOKEN_RE.test(token)) return json(404, { error: "not_found" });
+
+  // The declared size is checked before the owner lookup: an oversize post to
+  // a well-shaped path costs no database read.
+  const tooLarge = () => json(413, { error: "payload_too_large" });
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > MYSLABS_WEBHOOK_MAX_BODY_BYTES) return tooLarge();
 
   const owner = await ctx.runQuery(internal.myslabsWebhook.ownerOfToken, { token });
   if (!owner) return json(404, { error: "not_found" });
 
-  const tooLarge = () => json(413, { error: "payload_too_large" });
-  const declared = Number(req.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declared) && declared > MYSLABS_WEBHOOK_MAX_BODY_BYTES) return tooLarge();
   const raw = await req.text();
   if (new TextEncoder().encode(raw).length > MYSLABS_WEBHOOK_MAX_BODY_BYTES) return tooLarge();
 

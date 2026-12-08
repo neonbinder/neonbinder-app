@@ -3278,6 +3278,7 @@ describe("NEO-749: MySlabs connection surface", () => {
 
   test.each([
     ["myslabsConnect.ts", "recordMyslabsConnection", "internalMutation"],
+    ["myslabsConnect.ts", "connectGuard", "internalQuery"],
     ["myslabsConnect.ts", "kickMyslabsDrain", "internalMutation"],
     ["myslabsConnect.ts", "liveMyslabsLinksPage", "internalQuery"],
     ["myslabsConnect.ts", "stopMyslabsListing", "internalMutation"],

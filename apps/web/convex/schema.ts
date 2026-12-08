@@ -6112,7 +6112,7 @@ export default defineSchema({
    * One row per (owner, card, listing key): `listingKey` is `R-<A..E>` for a
    * raw card at a MySlabs condition or `G-<grader>-<grade>[-<cert>]` for one
    * graded copy, and `sku` is the `external_id` NB sends verbatim,
-   * `NB3-<cardId>-<listingKey>` (at most 255 characters; a cert outside the
+   * `NB3-<owner>-<cardId>-<listingKey>` (<owner> is 8 hex characters of the owner id's sha256; at most 255 characters; a cert outside the
    * safe charset is a hold, never mangled). LINKAGE, not a mirror: the slab id
    * NB needs to update or end its own slab and to route a sale on it back to
    * the card, plus what NB last pushed so a run sends only what changed.
@@ -6165,7 +6165,9 @@ export default defineSchema({
     // Crash recovery and sale routing by the SKU NB sent.
     .index("by_owner_sku", ["ownerId", "sku"])
     // Sale routing by the slab id MySlabs holds.
-    .index("by_owner_slab", ["ownerId", "slabId"]),
+    .index("by_owner_slab", ["ownerId", "slabId"])
+    // Connect's "does NB still have a slab out on this account" check (live, posting or pending).
+    .index("by_owner_status", ["ownerId", "status"]),
 
   /**
    * ── NEO-415: NB's link to one listing it made on a card-level platform ──

@@ -6,7 +6,7 @@
  *
  * MySlabs is a slab-level platform: NB makes ONE live listing per key on the
  * collector's own account, keyed by a SKU NB owns (`external_id`,
- * `NB3-<cardId>-<listingKey>`). Identical uncertified copies still list one at
+ * `NB3-<owner>-<cardId>-<listingKey>`). Identical uncertified copies still list one at
  * a time (Jason, NEO-749): the key is the listing, the copy count only says
  * whether to list at all. Nothing here reads a marketplace value to decide NB
  * behaviour; MySlabs answers are narrowed to the few fields NB needs
@@ -150,9 +150,29 @@ export function myslabsListingKey(target: MyslabsListingTarget): string | null {
   return `G-${target.grader}-${grade}${target.cert !== undefined ? `-${target.cert}` : ""}`;
 }
 
-/** `NB3-<cardId>-<listingKey>` (the slab's `external_id`), or null when unsafe or over 255. */
-export function buildMyslabsSku(cardId: Id<"cardChecklist"> | string, listingKey: string): string | null {
-  const sku = `${MYSLABS_SKU_PREFIX}-${cardId}-${listingKey}`;
+/** The owner's part of a SKU: hex characters taken from the owner id's sha256. */
+export const MYSLABS_SKU_OWNER_LENGTH = 8;
+const SKU_OWNER_PART = /^[0-9a-f]{8}$/;
+
+/**
+ * The first 8 hex characters of sha256(owner id). One MySlabs API key is one
+ * seller account whoever pastes it, so two NB owners can share an account; the
+ * SKU names its owner so one owner's look for its own SKU (the crash-recovery
+ * scan) and one owner's sale routing never meet another owner's slab.
+ */
+export async function myslabsSkuOwnerPart(ownerId: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ownerId));
+  return Array.from(new Uint8Array(digest).subarray(0, MYSLABS_SKU_OWNER_LENGTH / 2), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** `NB3-<owner>-<cardId>-<listingKey>` (the slab's `external_id`), or null when unsafe or over 255. */
+export function buildMyslabsSku(
+  ownerPart: string,
+  cardId: Id<"cardChecklist"> | string,
+  listingKey: string,
+): string | null {
+  if (!SKU_OWNER_PART.test(ownerPart)) return null;
+  const sku = `${MYSLABS_SKU_PREFIX}-${ownerPart}-${cardId}-${listingKey}`;
   if (sku.length > MYSLABS_SKU_MAX || !SAFE.test(sku)) return null;
   return sku;
 }
@@ -236,6 +256,8 @@ export interface MyslabsHold {
  * alone rather than read a hold as zero; `ready` is what may be sent.
  */
 export function foldMyslabsTargets(input: {
+  /** `myslabsSkuOwnerPart(ownerId)`: the owner's part of every SKU. */
+  skuOwnerPart: string;
   copies: readonly MyslabsListingCopy[];
   commonPriceCents: number | null | undefined;
   minimumCents: number;
@@ -285,7 +307,7 @@ export function foldMyslabsTargets(input: {
       target = { kind: "raw", condition: myslabsConditionOf(copy.condition) };
     }
     const listingKey = myslabsListingKey(target);
-    const sku = listingKey === null ? null : buildMyslabsSku(copy.cardId, listingKey);
+    const sku = listingKey === null ? null : buildMyslabsSku(input.skuOwnerPart, copy.cardId, listingKey);
     if (listingKey === null || sku === null) {
       hold({ cardId: copy.cardId, reason: "noCondition" });
       continue;
