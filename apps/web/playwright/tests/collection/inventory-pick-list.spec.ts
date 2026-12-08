@@ -29,10 +29,13 @@
 //   - a pull survives a refresh taken the moment "Pulled …" shows (the line is
 //     gone; the notice reads "Saving…" until the server has it), an Undo puts
 //     a pull back (the described line's too);
-//   - NEO-522: Row size opens Spacious; Condensed brings back the old rows (the
-//     kind chip beside the variant's name, the described line's "couldn't match"
-//     note, no Variant column, no insert rule) and, at 1920, the same wide page
-//     as Spacious (NEO-598); it survives a reload, and Spacious brings the tags back;
+//   - NEO-522: Row size opens Spacious; Condensed brings back the old rows, dense,
+//     with Spacious's columns in Spacious's order (NEO-753: a plain "Variant"
+//     column before No. holding the kind chip and the variant's name, the
+//     described line's Not in NB chip in the Set column with no "couldn't match"
+//     note, and the insert's 3px rule in its colour under #211 from the Variant
+//     column on), never clipping at the config width and, at 1920, the same wide
+//     page as Spacious (NEO-598); it survives a reload, and Spacious brings the tags back;
 //   - an order that lands while the page is open shows at the bottom, New,
 //     and "Pull these 2" (with its confirm) pulls it under an Order filter;
 //   - shipping the first order takes its lines off the list.
@@ -104,6 +107,19 @@ const CARD_I = { no: "FS-17", short: "#FS-17 Triston Casas" };
 /** The set's divider, and the card number the described line gives (between #205 and #211, boxed by no spec). */
 const SET_TITLE = "2024 Topps Chrome";
 const LISTED_NO = "208";
+/**
+ * NEO-753: a wide Condensed table's columns, as Spacious's, in Spacious's order (no Qty: every
+ * line pulls one; no Slot outside By the Box). "Variant" is plain text, every other named column
+ * sorts ("Set" shares its header with "Serial").
+ */
+const WIDE_COLUMNS = ["Pulled", "Picture", "Variant", "No.", "Player", /^Set/, "Condition", "Order"];
+const VARIANT_COLUMN = WIDE_COLUMNS.indexOf("Variant");
+const SET_COLUMN = WIDE_COLUMNS.indexOf("Player") + 1;
+/**
+ * The insert's rule colour: the dark value of app/theme.css's `variant-insert-rule` role (the
+ * suite runs as a dark-OS user, playwright.config.ts). Change them together.
+ */
+const INSERT_RULE = "rgb(125, 206, 245)";
 
 test(
   "Pick List: a sold order lists its cards to pull (Last ones, Short, the sold copy's photo, Can't find it), pulls stick, a new order lands New, shipping clears it",
@@ -368,23 +384,70 @@ test(
         await expect.poll(regionWidth).toBe(spaciousWidth);
         await page.setViewportSize(viewport);
       }
-      /** The old rows: the kind chip beside the variant's name, and the described line's chip under its variant. */
+      /** A row's cells on screen: the wide columns (WIDE_COLUMNS' order), or tick, picture and a phone's one cell. */
+      const cellsOf = (row: Locator) => seen(row.getByRole("cell"));
+      /**
+       * NEO-753: the variant leads the number, as on Spacious. Wide: the Variant cell reads
+       * `variant`, the next cell `number`. Phone: the one cell's first line puts the kind chip left of the number.
+       */
+      const expectVariantBeforeNumber = async (row: Locator, variant: RegExp, number: string, chip: string) => {
+        if (!isMobile) {
+          await expect(cellsOf(row).nth(VARIANT_COLUMN)).toHaveText(variant);
+          await expect(cellsOf(row).nth(VARIANT_COLUMN + 1)).toHaveText(number);
+        } else {
+          // The one cell (the picture's drawn face carries a number too).
+          const phone = cellsOf(row).last();
+          const lead = (await phone.getByText(chip, { exact: true }).boundingBox())!;
+          const no = (await phone.getByText(number, { exact: true }).boundingBox())!;
+          expect(lead.x + lead.width).toBeLessThanOrEqual(no.x);
+          expect(Math.abs(lead.y + lead.height / 2 - (no.y + no.height / 2))).toBeLessThan(no.height);
+        }
+      };
+      /** Condensed: Spacious's columns and variant rule, the dense rows, the described line's chip in the Set cell. */
       const expectCondensed = async () => {
+        if (!isMobile) {
+          await expect(seen(table.getByRole("columnheader"))).toHaveText(WIDE_COLUMNS);
+          const variantHead = table.getByRole("columnheader", { name: "Variant", exact: true });
+          await expect(variantHead).toBeVisible();
+          await expect(variantHead.getByRole("button")).toHaveCount(0);
+        }
         await expect(seen(pickRow(table, CARD_I.short).getByText("Insert", { exact: true }))).toBeVisible();
         await expect(seen(pickRow(table, CARD_I.short).getByText("Future Stars", { exact: true }))).toBeVisible();
         await expect(seen(rowA.getByText("Base", { exact: true }))).toBeVisible();
-        // The described line wears the chip under its variant chip, in the same cell, and no note repeats it (NEO-590).
+        await expectVariantBeforeNumber(rowI, /^Insert\s*Future Stars$/, `#${CARD_I.no}`, "Insert");
+        await expectVariantBeforeNumber(rowA, /^Base$/, `#${CARD_A.no}`, "Base");
+        // The described line: its variant chip in its own cell before the number, the Not in NB
+        // chip in the Set cell (a phone's set stack, under the variant's line), and no note repeats it (NEO-590).
         const listedRow = pickRow(table, listedTitle);
         const listedVariant = seen(listedRow.getByText("Base", { exact: true }));
         const listedChip = seen(listedRow.getByText("Not in Neon Binder", { exact: true }));
         await expect(listedChip).toBeVisible();
         await expect(listedRow.getByText("Neon Binder couldn't match this line. Check the sales platform.")).toHaveCount(0);
-        await expect(seen(listedRow.getByRole("cell").filter({ has: page.getByText("Base", { exact: true }) })).getByText("Not in Neon Binder", { exact: true })).toBeVisible();
-        const variantBox = (await listedVariant.boundingBox())!;
-        expect((await listedChip.boundingBox())!.y).toBeGreaterThanOrEqual(variantBox.y + variantBox.height - 1);
-        // No heavier rule where the run turns from Base to the insert.
-        await expect(ruleUnder(rowB)).toHaveCSS("border-bottom-width", "1px");
-        if (!isMobile) await expect(table.getByRole("columnheader", { name: "Variant", exact: true })).toHaveCount(0);
+        await expectVariantBeforeNumber(listedRow, /^Base$/, `#${LISTED_NO}`, "Base");
+        if (!isMobile) {
+          await expect(cellsOf(listedRow).nth(SET_COLUMN).getByText("Not in Neon Binder", { exact: true })).toBeVisible();
+          await expect(cellsOf(listedRow).nth(VARIANT_COLUMN)).not.toContainText("Not in Neon Binder");
+        } else {
+          const variantBox = (await listedVariant.boundingBox())!;
+          expect((await listedChip.boundingBox())!.y).toBeGreaterThanOrEqual(variantBox.y + variantBox.height - 1);
+        }
+        // NEO-753: the run turns from Base to the insert under #211 as on Spacious: a 3px rule in
+        // the insert's colour from the Variant column on (a phone's one cell); the tick and picture
+        // cells keep the thin line. A Base row above it and the set's last row keep the thin divider.
+        const cellsB = cellsOf(rowB);
+        const count = isMobile ? 3 : WIDE_COLUMNS.length;
+        await expect(cellsB).toHaveCount(count);
+        const from = isMobile ? count - 1 : VARIANT_COLUMN;
+        for (let i = 0; i < count; i++) {
+          if (i < from) {
+            await expect(cellsB.nth(i), `#${CARD_B.no}, cell ${i}`).toHaveCSS("border-bottom-width", "1px");
+          } else {
+            await expect(cellsB.nth(i), `#${CARD_B.no}, cell ${i}`).toHaveCSS("border-bottom-width", "3px");
+            await expect(cellsB.nth(i), `#${CARD_B.no}, cell ${i}`).toHaveCSS("border-bottom-color", INSERT_RULE);
+          }
+        }
+        await expect(ruleUnder(rowA)).toHaveCSS("border-bottom-width", "1px");
+        await expect(ruleUnder(rowI)).toHaveCSS("border-bottom-width", "1px");
       };
       await expectCondensed();
       if (!isMobile) {
