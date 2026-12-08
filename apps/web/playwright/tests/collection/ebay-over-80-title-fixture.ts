@@ -43,31 +43,40 @@
 //      consent screen and each setup step in full), a common price, one copy of
 //      the card in the box and a photo on it (eBay listings need one).
 //   3. Sync. The checklist's Sync is pressed and Sync status, followed to rest,
-//      reads the set "0 listed, 1 skipped" with ONE card held back, and the
-//      reason it names is the title's: "Its title is over the 80-character limit
-//      for listings, and we won't chop it. Once we shorten it on our end, it
-//      goes up on the next sync." That row is the whole of what a
-//      collector can see of eBay (the app shows no eBay listing of its own), so
-//      "nothing was listed with a chopped title" is read from three things
-//      together: the count says 0 listed, the finished run's ledger holds no
-//      List the cards / Set prices / Go live step, and the card is held back by
-//      name. The axe check runs on this held-back state, light and dark.
+//      reads the set's eBay line "0 listed, 1 error" in pink (NEO-759: a title
+//      over the limit, `titleTooLong`, is an error only our crew can fix, so it
+//      is reportable): under it the card, a button named "#C1 George Brett"
+//      that opens the card's panel over the tab (`detail=` on the same URL;
+//      Back closes it and focus returns to the button), the title's reason:
+//      "Its title is over the 80-character limit for listings, and we won't
+//      chop it. Once we shorten it on our end, it goes up on the next sync.",
+//      and "Report to our crew" (not pressed: a report would land on the
+//      crew's desk). That line is the whole of what a collector can see of
+//      eBay (the app shows no eBay listing of its own), so "nothing was listed
+//      with a chopped title" is read from three things together: the count
+//      says 0 listed, the card is the error by name, and the finished run's
+//      ledger holds no List the cards / Set prices / Go live step (read on
+//      Admin -> Sync Status, with its "0 listed, 1 skipped" row and the card
+//      held back: the tab draws no finished steps). The axe check runs on this
+//      error state, light and dark.
 //   4. Fix it. Back in the Set Builder they open the card, retype its title at
 //      61 characters and save (Enter). The save re-queues the card for eBay by
 //      itself, so Sync status lists it under "Queued for the next sync" with no
-//      Sync pressed, and the Back button steps back through the views.
+//      Sync pressed (the set's line still reads the last run's error until a run
+//      takes the card), and the Back button steps back through the views.
 //   5. The next sync. They press Sync again: the run walks the card through
 //      List the cards / Set prices / Go live (or, when the 15-minute sales poll
 //      got there first, which is real product behaviour, the poll listed it and
-//      the press reads and sends nothing), and the row reads "1 listed" with no
-//      held-back card at all.
+//      the press reads and sends nothing), and the set's line reads "Synced, 1
+//      listed" with no error and no card named; Admin's row reads "1 listed"
+//      with no held-back card at all, beside the run's steps.
 //   6. They tidy up (the copy and its photo out through the card drawer's Remove,
 //      the common price cleared, the box deleted) and Disconnect eBay, which takes
 //      down anything NeonBinder put up on eBay and leaves the account not
 //      connected. The afterEach does the same on a failure.
 //
 // What would turn this red: the drain cutting the title to 80 and listing it
-// ("1 listed" at step 3, no held-back card); a hold that names another reason
+// ("Synced, 1 listed" at step 3, no error); a hold that names another reason
 // (a missing detail, a photo, eBay turning the card down, a card with no league,
 // held noLeague, which step 1 rules out at the drawer); a save at step 4 that
 // leaves the card out of the queue (the queue never shows it, or the second Sync
@@ -92,7 +101,8 @@
 // under the real Baseball > 2024 > Topps; it carries no marketplace ids. Its
 // eBay writes land on the worker's own fake seller (one per test user, so it
 // runs in any shard). Its NB writes are the signed-in user's own rows: the eBay
-// connection and setup, a minted box, one copy with a photo, the common price. It adds a minted team (no
+// connection and setup, a minted box, one copy with a photo, the common price,
+// the public profile's display name (Admin names the collector by it). It adds a minted team (no
 // delete-team affordance exists; the token keeps it unique) that links the
 // seed's existing Major League Baseball row and writes nothing to leagues, links
 // the catalogue's George Brett, deletes nothing of the catalogue, and leaves the
@@ -105,7 +115,7 @@
 // 5 = 99, after the generator drops the team, the number, the sport and the
 // first name; computed with the real generator, not estimated.
 //
-// Minted box name and team: single tokens from `env.ATTEMPT_TOKEN`.
+// Minted box name, display name and team: single tokens from `env.ATTEMPT_TOKEN`.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
@@ -121,15 +131,19 @@ import {
   drillToCollectorChecklist,
   expectNothingSent,
   followRunToEnd,
+  finishedRun,
   followRunToRest,
   inventoryTabs,
   nameOf,
+  openAdminSyncStatus,
   putOtherBoxesInPerson,
   quantityField,
   queueSettled,
   syncRun,
+  syncStatusTab,
   walkForCleanup,
   type CollectorSet,
+  type FinishedRun,
 } from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection, saveEbayConnection } from "../../support/credentials";
 import type { EbayFake } from "../../support/ebayFake";
@@ -155,9 +169,14 @@ const SET_LEN = 21;
 const PAUSED_LINE = "eBay is on a break. Your changes wait here and go up when it's back.";
 const HELD_SENTENCE =
   "Its title is over the 80-character limit for listings, and we won't chop it. Once we shorten it on our end, it goes up on the next sync.";
+/** Admin's read-only reason for the same hold (`problemCopyReadOnly("ebay").titleTooLong`): about the card, not to the collector. */
+const ADMIN_HELD_SENTENCE = "Its title is over the 80-character limit for listings, so it's held back until it's shortened in the set builder.";
 
 /** At or above eBay's $0.99 floor and under $20: the Cards under $20 slot (NB Free Shipping). */
 const COMMON_PRICE = "1.00";
+
+/** The error pink (`--notice-danger-ink`), dark or light: the colour a sighted collector reads an error by. */
+const PINK = /^rgb\((?:255, 64, 163|196, 0, 104)\)$/;
 
 /** The seed's hand-made front photo, committed for the intake specs (about 1000 px wide; eBay wants at least 500). */
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake");
@@ -169,14 +188,19 @@ const written: { connected?: boolean; disconnected?: boolean; priced?: boolean; 
 /** The key that leaves a quantity field: Tab on a desktop, Enter on a phone. */
 const leaveKey = (isMobile: boolean) => (isMobile ? "Enter" : "Tab");
 
-/** The Sync status screen's eBay section and this set's "Last sync by set" row. */
-function syncStatus(page: Page, setLabel: string) {
-  const platform = page.getByRole("region", { name: EBAY, exact: true });
-  const row = platform
-    .getByRole("list", { name: "Last sync by set" })
-    .getByRole("listitem")
-    .filter({ hasText: setLabel });
-  return { platform, row };
+/**
+ * NEO-759: Admin -> Sync Status for this worker's collector, opened on a SECOND
+ * page so the seller's page keeps its place. The seller's tab no longer draws a
+ * finished run's steps or its count line ("0 listed, 1 skipped"); Admin still
+ * does, so each run's ledger is read there, after the walk on the tab. The
+ * admin page is closed only when `check` passed, so a red keeps it for the
+ * failure screenshot.
+ */
+async function onAdmin(page: Page, collector: string, setLabel: string, check: (run: FinishedRun) => Promise<void>): Promise<void> {
+  const admin = await page.context().newPage();
+  const region = await openAdminSyncStatus(admin, collector);
+  await check(finishedRun(region, setLabel, EBAY));
+  await admin.close();
 }
 
 export type Stage = "requeued" | "listed";
@@ -214,8 +238,8 @@ interface Args {
           await clean.goto("/inventory?tab=sync");
           await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
           if (written.setLabel) {
-            const { platform } = syncStatus(clean, written.setLabel);
-            await walkForCleanup(() => followRunToEnd(platform, syncRun(platform, written.setLabel as string, EBAY)));
+            const setLabel = written.setLabel;
+            await walkForCleanup(() => followRunToEnd(clean, syncRun(clean, setLabel, EBAY)));
           }
           await removeEbayConnection(clean, { gate: LAUNCH_GATE });
         }
@@ -295,6 +319,18 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
       "the eBay listing specs list cards; they run only on a deployment wired to the fake eBay (EBAY_ENVIRONMENT=fake)",
     ).toBeVisible();
     await expect(connectedLine).toBeHidden();
+
+    // --- 1a'. A name the admin screen can show: the label of "this worker's collector" -------------------
+    // NEO-759: a finished run's ledger and count line are read on Admin -> Sync Status, which names a
+    // collector by display name, else @username, else an opaque id; the per-user reset leaves no public
+    // profile, so the spec sets its own. A full page load, so the launch gate applies.
+    const collector = `Seller${env.ATTEMPT_TOKEN}`;
+    await page.goto("/profile/public");
+    await expect(page.getByRole("heading", { name: "Profile Settings" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await page.getByLabel(/^Username/).fill(env.TEST_USERNAME);
+    await page.getByLabel("Display Name").fill(collector);
+    await page.getByRole("button", { name: "Save Public Profile" }).click();
+    await expect(page.getByText(/^Profile saved/)).toBeVisible();
 
     // --- 1b. The card: a hand-made insert nobody can fit, one card for George Brett with a team ---------
     // R9: the Set Builder drill helper.
@@ -430,24 +466,55 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
     await expect(seeSyncing).toBeVisible();
     await seeSyncing.click();
     await expect(page).toHaveURL(/[?&]tab=sync/);
-    const { platform, row } = syncStatus(page, SET_LABEL);
-    await expect(platform.getByRole("heading", { level: 2, name: EBAY, exact: true })).toBeVisible();
-    // Walked one step at a time until the press's queued card is gone and the platform is idle:
-    // a press proven to have run (a stale row left by the poll proves nothing).
-    const held = syncRun(platform, SET_LABEL, EBAY);
-    await followRunToRest(platform, held, queueSettled(platform, SET_LABEL));
-    await expect(row.getByText(/^Synced /)).toBeVisible();
-    // Nothing is listed; the card is the one skipped, held back, and the reason is the title's.
-    await expect(row.getByText(/^0 listed, 1 skipped$/)).toBeVisible();
-    await expect(row.getByText("1 held back:", { exact: true })).toBeVisible();
-    const heldCard = row.getByRole("listitem").filter({ hasText: HELD_SENTENCE });
+    const tab = syncStatusTab(page);
+    await expect(tab.drawn).toBeVisible();
+    // Walked one step at a time until the press's queued card is gone and the set is idle on eBay:
+    // a press proven to have run (a stale line left by the poll proves nothing).
+    const held = syncRun(page, SET_LABEL, EBAY);
+    await followRunToRest(page, held, queueSettled(page, SET_LABEL, EBAY));
+    // NEO-759: a title over the limit is an error (`titleTooLong`, only our crew can fix it), so the
+    // set's eBay line says it in words, pink: nothing listed and one error (the sr-only tail is what a
+    // screen reader hears for the pink). A line with an error never reads "Synced".
+    await expect(held.line).toHaveText(new RegExp(`^${EBAY}0 listed, 1 error, 1 error to look at`));
+    await expect(held.listed(0)).toHaveCount(0);
+    // Pink is the outcome's colour, not the line's: the platform's name beside it stays in ink.
+    await expect(held.line.getByText(/^0 listed, 1 error, 1 error to look at$/)).toHaveCSS("color", PINK);
+    await expect(held.line.getByText(EBAY, { exact: true })).not.toHaveCSS("color", PINK);
+    // The error names the card: a button ("#<no> <player>") that opens its panel, then the title's reason.
+    const errorCard = held.line.getByRole("button", { name: `${number} ${PLAYER}`, exact: true });
+    await expect(errorCard).toBeVisible();
+    // (`has` is relative to each item, so its locator is rooted at the page, not at the line.)
+    const heldCard = held.line.getByRole("listitem").filter({ has: page.getByRole("button", { name: `${number} ${PLAYER}`, exact: true }) });
     await expect(heldCard).toHaveCount(1);
-    await expect(heldCard).toContainText(number);
-    // The run gathered its data and sent nothing: no item, offer or publish step was ever taken for the card.
-    await expect(held.last).toBeVisible();
-    await expect(held.gathered()).toBeVisible();
-    await expect(held.last.getByRole("listitem", { name: /^(List the cards|Set prices|Go live)/ })).toHaveCount(0);
-    await expectAccessible(page, { label: "Inventory Sync status, eBay card held back for a title over 80 characters" });
+    await expect(heldCard).toContainText(HELD_SENTENCE);
+    // The crew's fix, so the collector can report it (not pressed here: a report lands on the crew's desk).
+    await expect(held.line.getByRole("button", { name: `Report to our crew about ${SET_LABEL} on ${EBAY}`, exact: true })).toBeVisible();
+    await expectAccessible(page, { label: "Inventory Sync status, eBay card in error for a title over 80 characters" });
+    // The card's name opens its panel over the tab (`detail=` on the same URL); Back closes it and puts
+    // the keyboard back on the card's button.
+    await errorCard.click();
+    await expect(page).toHaveURL(/[?&]tab=sync/);
+    await expect(page).toHaveURL(/[?&]detail=/);
+    await expect(cardDrawer).toBeVisible();
+    await page.goBack();
+    await expect(cardDrawer).toBeHidden();
+    await expect(page).not.toHaveURL(/[?&]detail=/);
+    await expect(page).toHaveURL(/[?&]tab=sync/);
+    await expect(errorCard).toBeFocused();
+    // The run's ledger and its count, on Admin: it gathered its data and sent nothing, so no item,
+    // offer or publish step was ever taken for the card, which Admin shows held back by name.
+    await onAdmin(page, collector, SET_LABEL, async (run) => {
+      await expect(run.row.getByText(/^Synced /)).toBeVisible();
+      await expect(run.row.getByText(/^0 listed, 1 skipped$/)).toBeVisible();
+      await expect(run.row.getByText("1 held back:", { exact: true })).toBeVisible();
+      const adminHeld = run.row.getByRole("listitem").filter({ hasText: ADMIN_HELD_SENTENCE });
+      await expect(adminHeld).toHaveCount(1);
+      await expect(adminHeld).toContainText(number);
+      await expect(run.last).toBeVisible();
+      await expect(run.gathered()).toBeVisible();
+      await expect(run.last.getByRole("listitem", { name: /^(List the cards|Set prices|Go live)/ })).toHaveCount(0);
+    });
+    // Back steps from the panel's close to the checklist the press was made on.
     await page.goBack();
     await expect(page).toHaveURL(/[?&]tab=checklists/);
     await expect(checklist.getByRole("heading", { level: 3, name: TITLE })).toBeVisible();
@@ -471,13 +538,15 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
     // Sync status queues the card (the proof the save reaches eBay with no Sync pressed). A full page load.
     await page.goto("/inventory?tab=sync");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
-    const queued = platform
-      .getByRole("list", { name: /^Queued for the next sync/ })
+    // Under 5 cards the queue names each card: "<card> in <set> on <platform>", then "queued <time>".
+    const queued = tab
+      .queue()
       .getByRole("listitem")
-      .filter({ hasText: new RegExp(`^${escapeRe(number)} .* in ${escapeRe(SET_LABEL)}`) });
+      .filter({ hasText: new RegExp(`^${escapeRe(number)} .* in ${escapeRe(SET_LABEL)} on ${EBAY}queued `) });
     await expect(queued).toHaveCount(1);
-    // The held-back line is still the last result until a run takes the card again.
-    await expect(row.getByText("1 held back:", { exact: true })).toBeVisible();
+    // The error is still the last result until a run takes the card again.
+    await expect(held.line).toHaveText(new RegExp(`^${EBAY}0 listed, 1 error`));
+    await expect(errorCard).toBeVisible();
 
     // --- 5. The next sync lists it -----------------------------------------------------------------
     let reopened: Locator | undefined;
@@ -496,30 +565,37 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
       await expect(said(`Syncing ${TITLE} now. Watch it on Sync status.`)).toBeVisible();
       await relistChecklist.getByRole("link", { name: "See what's syncing", exact: true }).click();
       await expect(page).toHaveURL(/[?&]tab=sync/);
-      const listing = syncRun(platform, SET_LABEL, EBAY);
-      const listedLine = row.getByText(/^1 listed(, 1 updated)?$/);
+      const listing = syncRun(page, SET_LABEL, EBAY);
       // Every step at the standard budget, going live included (NEO-555: the fake answers at once).
-      await followRunToRest(platform, listing, queueSettled(platform, SET_LABEL));
-      await expect(listedLine).toBeVisible();
-      await expect(row.getByText(/^Synced /)).toBeVisible();
-      // The card is no longer held back for anything: the row names no held-back card at all.
-      await expect(row.getByText(/held back/)).toHaveCount(0);
-      await expect(heldCard).toHaveCount(0);
+      await followRunToRest(page, listing, queueSettled(page, SET_LABEL, EBAY));
+      // The set's line: listed, and no error ("Synced" is said only on a line with none).
+      await expect(listing.listed(1)).toBeVisible();
+      // The card is no longer in error: no button names it, no report is offered, and it left the queue.
+      await expect(errorCard).toHaveCount(0);
+      await expect(tab.setItem(SET_LABEL).getByRole("button", { name: /^Report to our crew/ })).toHaveCount(0);
       await expect(queued).toHaveCount(0);
-      // Finished, the set's row keeps the run's steps; the data gathering folds to "Gathering data".
-      await expect(listing.last).toBeVisible();
-      await expect(listing.gathered()).toBeVisible();
-      const pressSent = / \d+ updated\b/.test((await listedLine.textContent()) ?? "");
-      if (pressSent) {
-        // Press first: the press sent the card, so the ledger holds the sending steps, in run order.
-        await expect(listing.last.getByRole("listitem")).toContainText([/^List the cards, done$/, /^Set prices, done$/, /^Go live, done$/]);
-        await expect(listing.nothingNew()).toHaveCount(0);
-      } else {
-        // Poll first (the 15-minute poll took the queued card between the save and the press): the
-        // line's "1 listed" is the proof it is up; the press read and sent nothing.
-        await expectNothingSent(listing);
-      }
       await expectAccessible(page, { label: "Inventory Sync status, eBay listed the card once its title was shortened" });
+      // The run's steps and its count line, on Admin (NEO-759).
+      await onAdmin(page, collector, SET_LABEL, async (run) => {
+        const listedLine = run.row.getByText(/^1 listed(, 1 updated)?$/);
+        await expect(listedLine).toBeVisible();
+        await expect(run.row.getByText(/^Synced /)).toBeVisible();
+        // The card is no longer held back for anything: the row names no held-back card at all.
+        await expect(run.row.getByText(/held back/)).toHaveCount(0);
+        // Finished, the set's row keeps the run's steps; the data gathering folds to "Gathering data".
+        await expect(run.last).toBeVisible();
+        await expect(run.gathered()).toBeVisible();
+        const pressSent = / \d+ updated\b/.test((await listedLine.textContent()) ?? "");
+        if (pressSent) {
+          // Press first: the press sent the card, so the ledger holds the sending steps, in run order.
+          await expect(run.last.getByRole("listitem")).toContainText([/^List the cards, done$/, /^Set prices, done$/, /^Go live, done$/]);
+          await expect(run.nothingNew()).toHaveCount(0);
+        } else {
+          // Poll first (the 15-minute poll took the queued card between the save and the press): the
+          // line's "1 listed" is the proof it is up; the press read and sent nothing.
+          await expectNothingSent(run);
+        }
+      });
     }
 
     // --- 6. Tidy up through the product: the copy and its photo, the price, the box, eBay ----------------

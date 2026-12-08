@@ -11,14 +11,20 @@
 //      loudly, naming the setup it lacks (never a skip, GUIDE hard rule 1). A
 //      deployment with eBay paused (`NEONBINDER_PAUSED_PLATFORMS` names ebay,
 //      the runner's `PAUSED_PLATFORMS` too) takes the paused branch instead:
-//      Profile and Sync status say eBay is on a break and the seed hop
-//      connects nothing. Both branches end in hard asserts (R2).
+//      Profile says eBay is on a break, and so does a pink line in Sync
+//      status's eBay "Listed now" tile (NEO-759); the seed hop connects
+//      nothing. Both branches end in hard asserts (R2).
+//   0b. They name themselves on the public profile (Admin names a collector by
+//      display name, else @username), so Admin -> Sync Status can be read for
+//      them: since NEO-759 a finished run's steps, its count line and its
+//      held-back cards are read there, not on the seller's tab.
 //   1. Profile -> Credentials -> eBay, not connected: the test-mode line (the
 //      safety assert: nothing here lists for real).
 //   2. They make their box and set every OTHER box they have to in-person
 //      (a connection that lists walks every card in a listed box), then Sync
-//      status says eBay is not connected, with the way to connect (Back
-//      returns).
+//      status's eBay "Listed now" tile says eBay is not connected (plain, not
+//      pink), with the way to connect (Back returns); its count is kept as the
+//      baseline the syncs below move.
 //   3. Connect and finish the setup: the seed hop connects the worker's main
 //      fake seller with listing on, and the setup is done (the seller's own
 //      shipping policies, which the spec seeds on the fake, ships-from, Set me up
@@ -35,15 +41,20 @@
 //      lines and no field names another line beside its number, so the first
 //      card reads 2 (plain + scanned), the second 1 and the third 1. They press
 //      Sync, follow "See what's syncing" (Back returns), and Sync status reads
-//      the eBay section's set with 2 listed and 1 skipped: the third card is
-//      held back, named, with eBay's no-photo reason. A press that sends uploads
-//      the photos first (the fake has eBay's picture upload, which the sandbox
-//      lacked: "Upload photos, done" then List the cards, Set prices, Go live).
+//      the set "Synced, 2 listed" on eBay, the eBay tile the baseline plus 2,
+//      and NOTHING about the third card: a card held back for a photo is the
+//      seller's to fix, not an error, so the tab never shows it (NEO-759,
+//      Jason's ruling 2: no "held back", no "skipped"). Admin -> Sync Status
+//      shows the hold: "2 listed, 1 skipped" and the third card held back, named,
+//      with the no-photo reason. A press that sends uploads the photos first
+//      (the fake has eBay's picture upload, which the sandbox lacked: "Upload
+//      photos, done" then List the cards, Set prices, Go live; Admin's ledger).
 //   4a. NEO-481, re-list after an edit: they open the second card's photo in
 //      the card photo viewer, Turn right and Save. Once the new file lands
 //      ("All set. Your edited photo is in."), Sync status queues that card
-//      again, and a Sync re-sends it, the card leaves the queue, and the one
-//      held-back card is still only the third. A poll between the queue's read
+//      again, and a Sync re-sends it, the card leaves the queue, the set still
+//      reads "Synced, 2 listed", and on Admin the one held-back card is still
+//      only the third. A poll between the queue's read
 //      and the press sends it instead, and the press then sends nothing or is
 //      turned away (the three outcomes).
 //   5. NEO-555 (D9), a sale: a buyer orders one of the first card on eBay, plus
@@ -61,11 +72,12 @@
 //      returns to Sync status, and the first card's quick count reads 1 (the
 //      sale lowered its oldest line, the plain copy; the scanned line stays).
 //   6. They turn the box's "Listed on marketplaces" off. NEO-433: Sync status,
-//      left open, shows a run the platform killed read as running, then flip by
-//      itself to the set's last result with the step it was on failed (a seed
-//      hop in a second tab makes the kill; no spec can make the platform do it).
-//      They Sync again, and the set reads 0 listed, with the two cards taken to
-//      0 and nothing held back.
+//      left open, shows a run the platform killed under "Syncing now", then
+//      flips by itself to the set's last result, "Synced, 2 listed" (a seed hop
+//      in a second tab makes the kill; no spec can make the platform do it);
+//      Admin's ledger has the step it was on failed. They Sync again, and the
+//      set reads "Synced, 0 listed", the tile is back at the baseline, and
+//      Admin's count line has the two cards taken to 0 and nothing held back.
 //   6b. NEO-432: a Sync pressed soon after another still runs the changes
 //      queued since (the cron is 15 minutes away). They take the third card to 0
 //      in the in-person box (Sync status queues it), press Sync, and the press
@@ -77,7 +89,7 @@
 //      card stayed queued, so the walk to an empty queue goes red on it. The
 //      press is turned away correctly only when the poll's drain took the card
 //      first (the three outcomes, below): then the queue is already empty, and
-//      the set reads 0 listed with nothing held back either way. The unit tests
+//      the set reads "Synced, 0 listed" either way. The unit tests
 //      pin the branch itself (`listingSync.test.ts`); this proves it live, in
 //      what a collector reads.
 //   7. They tidy up (cards out of the box: 6b took the third by its quantity;
@@ -102,10 +114,14 @@
 // and reads the result; a card eBay would not take becomes a held-back card
 // with a reason (no photo, a missing item detail, a rejection;
 // `profile/ebay-refusals-and-sign-out` makes the fake refuse). So the end state
-// of a sync is two things together: the set's "N listed" count line and the
-// "held back" list (here exactly the one card left without a photo; at the
-// end, none). The spec never calls eBay itself and shows no eBay listing of its
-// own (a product gap if a collector should see one).
+// of a sync is two things together: the set's "N listed" count and its
+// held-back cards. On the seller's tab (NEO-759) that is the set's line reading
+// "Synced, N listed" (a line with an error never says "Synced"; a card held
+// for something the seller fixes, such as a photo, is not shown at all) and the
+// "Listed now" tile's total; on Admin it is the count line ("2 listed, 2
+// updated, 1 skipped") and the "held back" list (here exactly the one card left
+// without a photo; at the end, none). The spec never calls eBay itself and
+// shows no eBay listing of its own (a product gap if a collector should see one).
 //
 // Waits. Every step gets the standard 7 s budget (GUIDE hard rule 3), the eBay
 // calls included: the setup's reads and saves, every Sync step (going live
@@ -122,7 +138,9 @@
 // product behaviour, so the spec neither forces the press to win nor turns the
 // poll off; it presses as soon as its last write is in (the slow axe check
 // waits until after the Sync assertions), reads which toast answered
-// (`pressSync`) and holds each outcome to a hard end state:
+// (`pressSync`) and holds each outcome to a hard end state (the rows and
+// ledgers below are Admin's, NEO-759; the tab reads "Synced, 2 listed" in every
+// outcome):
 //   - press first: the press sends the cards. The row reads "2 listed, 2
 //     updated, 1 skipped" and its ledger holds "Gathering data" (the run's
 //     check, folded) then Upload photos, List the cards, Set prices and Go
@@ -145,14 +163,15 @@
 // it; the screen is the same).
 //
 // A press is proven to have RUN (or the poll's run to have done its work)
-// before any outcome is read. The row a poll leaves behind looks like a press's
-// own, and the page says "Nothing syncing right now." between two runs, so
-// neither the row nor the idle line is evidence. The press's queued cards are:
+// before any outcome is read. The line a poll leaves behind looks like a press's
+// own, and the set is idle between two runs, so neither the line nor an empty
+// "Syncing now" is evidence. The press's queued cards are:
 // the press writes them (its toast comes after), and a run's finish clears them
 // in the same write that records its result, but only if the run claimed them
 // (a run under way when the press landed leaves them, and the set goes round
 // again). So the spec walks step by step until the queue holds no card of the
-// set and the platform is idle (`followRunToRest`), and only then reads the row:
+// set on eBay and the set is idle there (`followRunToRest`), and only then reads
+// the line (and Admin's row):
 // a press whose run never claims leaves its cards queued and goes red in every
 // outcome; so does a press turned away while its cards are still queued
 // (nothing runs them until the cron).
@@ -179,7 +198,8 @@
 // (the eBay connection and setup, a minted box, copies of three cards in a box
 // (a photo on two, one of them from a scan run), an intake run, the common
 // price, a sale (order `<token>s`, its lines kept as history), and every other
-// box set to in-person, which is left that way). On the fake seller it holds
+// box set to in-person, which is left that way, and the public profile's
+// display name, which Admin names the collector by). On the fake seller it holds
 // the fixed shipping policies, makes NeonBinder's standard payment and returns
 // policies where it has none ("Set me up"), and leaves one order in its history
 // (no per-order delete; the pass's reset clears it). The listings end taken
@@ -187,11 +207,11 @@
 // by the hook on a second page (so the failure screenshot keeps the page that
 // failed).
 //
-// Minted box name and order id: single tokens from `env.ATTEMPT_TOKEN`.
+// Minted box name, display name and order id: single tokens from `env.ATTEMPT_TOKEN`.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
-import { backToBoxes, cardsWord, checklistTitle, clearChecklistCommonPrice, confirmRemoved, createBox, deleteOpenBox, drillToCollectorChecklist, emptyBoxCards, expectNothingSent, followRunToEnd, followRunToRest, inventoryTabs, nameOf, pickIntakeSet, pressSync, putOtherBoxesInPerson, quantityField, queueSettled, syncRun, TOPPS_CHROME_2024_FUTURE_STARS, walkForCleanup } from "../../support/collection";
+import { backToBoxes, cardsWord, checklistTitle, clearChecklistCommonPrice, confirmRemoved, createBox, deleteOpenBox, drillToCollectorChecklist, emptyBoxCards, expectNothingSent, finishedRun, followRunToEnd, followRunToRest, inventoryTabs, listedNowCount, nameOf, openAdminSyncStatus, pickIntakeSet, pressSync, putOtherBoxesInPerson, quantityField, queueSettled, syncRun, syncStatusTab, TOPPS_CHROME_2024_FUTURE_STARS, walkForCleanup, type FinishedRun } from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection, saveEbayConnection } from "../../support/credentials";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { EDIT_LANDED, EDIT_LANDS, photoViewer } from "../../support/photo-viewer";
@@ -227,10 +247,16 @@ const PAIR_PROCESSING = 60_000;
 /** At or above eBay's $0.99 floor, and under $20 (the Cards under $20 slot, NB Free Shipping). */
 const COMMON_PRICE = "1.00";
 
-// The words the eBay screens say (lib/marketplace/listing-copy.ts, ebay/page.tsx, SyncStatusView, SalesTab).
+// The words the eBay screens say (lib/marketplace/listing-copy.ts, ebay/page.tsx, SyncStatusScreen, SyncStatusView, SalesTab).
 const CONSENT_HEADING = "Heads up: connecting starts listing";
 const PAUSED_LINE = "eBay is on a break. Your changes wait here and go up when it's back.";
 const NOT_CONNECTED_NOTE = "eBay isn't connected, so nothing lists there.";
+/** Admin's read-only reason for a card held back for a photo (`problemCopyReadOnly("ebay").noPhoto`): about the collector, not to them. */
+const ADMIN_NO_PHOTO = "No photo on a copy of this card yet, and eBay listings need one.";
+/** The error pink (`--notice-danger-ink`), dark or light: the colour of a tile's blocker lines (NEO-759). */
+const PINK = /^rgb\((?:255, 64, 163|196, 0, 104)\)$/;
+/** What the seller's tab never says since NEO-759 (a card that doesn't meet the criteria for listing is no error and is not shown). */
+const HELD_OR_SKIPPED = /held back|skipped/;
 /** A sale line NeonBinder did not list (SalesTab, `saleItemProblem`). */
 const WHY_SALES = "NeonBinder didn't list this one. Boxes untouched. Pull it by hand.";
 
@@ -240,14 +266,20 @@ const written: { connected?: boolean; disconnected?: boolean; priced?: boolean; 
 /** The key that leaves a quantity field: Tab on a desktop, Enter on a phone. */
 const leaveKey = (isMobile: boolean) => (isMobile ? "Enter" : "Tab");
 
-/** The Sync status screen's eBay section and this set's "Last sync by set" row. */
-function syncStatus(page: Page) {
-  const platform = page.getByRole("region", { name: EBAY, exact: true });
-  const row = platform
-    .getByRole("list", { name: "Last sync by set" })
-    .getByRole("listitem")
-    .filter({ hasText: SET_LABEL });
-  return { platform, row };
+/**
+ * NEO-759: Admin -> Sync Status for this worker's collector, opened on a SECOND
+ * page so the seller's page keeps its place (the checklist it drilled to, its
+ * history). The seller's tab no longer draws a finished run's steps, its count
+ * line ("2 listed, 2 updated, 1 skipped") or a card held back for something the
+ * seller fixes (a photo); Admin still does, so each press's outcome is read
+ * there, after the walk on the tab. The admin page is closed only when `check`
+ * passed, so a red keeps it for the failure screenshot.
+ */
+async function onAdmin(page: Page, collector: string, check: (run: FinishedRun, admin: Page) => Promise<void>): Promise<void> {
+  const admin = await page.context().newPage();
+  const region = await openAdminSyncStatus(admin, collector);
+  await check(finishedRun(region, SET_LABEL, EBAY), admin);
+  await admin.close();
 }
 
 // Pass or fail, the account ends with eBay NOT connected. On a failure the
@@ -281,8 +313,7 @@ test.afterEach(async ({ context }, testInfo) => {
         // really won't end, Disconnect refuses, and that red is the honest one.
         await clean.goto("/inventory?tab=sync");
         await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
-        const { platform } = syncStatus(clean);
-        await walkForCleanup(() => followRunToEnd(platform, syncRun(platform, SET_LABEL, EBAY)));
+        await walkForCleanup(() => followRunToEnd(clean, syncRun(clean, SET_LABEL, EBAY)));
         await removeEbayConnection(clean, { gate: LAUNCH_GATE });
       }
     }
@@ -310,8 +341,20 @@ test(
     const disconnectButton = page.getByRole("button", { name: "Disconnect eBay", exact: true });
     const connectedLine = page.getByText(/^Rockin' on eBay as .+ since .+\.$/);
 
+    // --- 0b. A name the admin screen can show: the label of "this worker's collector" ---------
+    // The per-user reset leaves no public profile, and Admin names a collector
+    // by display name, else @username, else an opaque id. So the spec sets its own.
+    const collector = `Seller${env.ATTEMPT_TOKEN}`;
+    await signIn("/profile/public");
+    await expect(page.getByRole("heading", { name: "Profile Settings" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await page.getByLabel(/^Username/).fill(env.TEST_USERNAME);
+    await page.getByLabel("Display Name").fill(collector);
+    await page.getByRole("button", { name: "Save Public Profile" }).click();
+    await expect(page.getByText(/^Profile saved/)).toBeVisible();
+
     // --- 1. Profile -> Credentials -> eBay, before anything: wired, the stand-in, not connected ---------
-    await signIn("/profile/ebay");
+    // A full page load, so the launch gate applies.
+    await page.goto("/profile/ebay");
     await expect(page.getByRole("heading", { name: "Profile Settings" })).toBeVisible({ timeout: LAUNCH_GATE });
     // Fails loudly, naming the setup, when this deployment has no eBay wiring.
     await expectEbayHookedUp(page);
@@ -319,8 +362,9 @@ test(
 
     if (env.EBAY_PAUSED) {
       // --- Paused: the operator's switch stops all contact with eBay -------------------
-      // The seed hop skips a paused platform, so nothing connects; Profile and
-      // Sync status both say eBay is on a break.
+      // The seed hop skips a paused platform, so nothing connects; Profile says
+      // eBay is on a break, and so does Sync status: NEO-759, a pink line under
+      // the eBay tile in "Listed now" (what stops it listing, while it is so).
       await saveEbayConnection(page, { listing: true, gate: LAUNCH_GATE });
       await expect(page.getByText(PAUSED_LINE, { exact: true })).toBeVisible();
       await expect(connectedLine).toBeHidden();
@@ -329,10 +373,14 @@ test(
 
       await page.goto("/inventory?tab=sync");
       await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
-      const paused = syncStatus(page).platform;
-      await expect(paused.getByRole("heading", { level: 2, name: EBAY, exact: true })).toBeVisible();
-      await expect(paused.getByText("On a break", { exact: true })).toBeVisible();
-      await expect(paused.getByText(PAUSED_LINE, { exact: true })).toBeVisible();
+      const pausedTab = syncStatusTab(page);
+      await expect(pausedTab.drawn).toBeVisible();
+      const pausedTile = pausedTab.listedTile(EBAY);
+      await expect(pausedTile).toBeVisible();
+      // The tile's blockers are a list of their own, one item per line, in pink.
+      const pausedLine = pausedTile.getByRole("listitem").filter({ hasText: PAUSED_LINE });
+      await expect(pausedLine).toHaveCount(1);
+      await expect(pausedLine).toHaveCSS("color", PINK);
       await expectAccessible(page, { label: "Inventory Sync status, eBay on a break" });
       return;
     }
@@ -355,22 +403,27 @@ test(
     await expect(boxSpine(0)).toBeVisible();
     await putOtherBoxesInPerson(page, boxName);
 
-    // Sync status: eBay is not connected, and says where to connect.
+    // Sync status: the eBay tile under "Listed now" says eBay is not connected,
+    // in plain ink (no pink line: nothing is wrong, it just isn't connected),
+    // and where to connect. Its count is what this account has listed on eBay
+    // now: the baseline the syncs below move by their own cards (nothing else of
+    // this account can list meanwhile: every other box is in-person).
     await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=sync/);
-    const before = syncStatus(page).platform;
-    await expect(before.getByRole("heading", { level: 2, name: EBAY, exact: true })).toBeVisible();
-    await expect(before.getByText("Not connected", { exact: true })).toBeVisible();
-    await expect(before.getByText(NOT_CONNECTED_NOTE)).toBeVisible();
-    await expect(before.getByText("Listing", { exact: true })).toBeHidden();
+    const tab = syncStatusTab(page);
+    const ebayTile = tab.listedTile(EBAY);
+    const listedBefore = await listedNowCount(page, EBAY);
+    const tileReads = (n: number) => expect(ebayTile).toHaveText(new RegExp(`^${EBAY}\\s*${n.toLocaleString("en-US")}\\s*listed`));
+    await expect(ebayTile.getByText(NOT_CONNECTED_NOTE)).toBeVisible();
+    await expect(ebayTile.getByRole("listitem")).toHaveCount(0);
     await expectAccessible(page, { label: "Inventory Sync status, eBay not connected" });
     // The way there is a link; Back steps to Sync status.
-    await before.getByRole("link", { name: "Connect eBay in Profile → Credentials", exact: true }).click();
+    await ebayTile.getByRole("link", { name: "Connect eBay in Profile → Credentials", exact: true }).click();
     await expect(page).toHaveURL(/\/profile\/credentials\?platform=ebay$/);
     await expect(connectButton).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(/[?&]tab=sync/);
-    await expect(before.getByText("Not connected", { exact: true })).toBeVisible();
+    await expect(ebayTile.getByText(NOT_CONNECTED_NOTE)).toBeVisible();
 
     // --- 3. Connect and finish the setup (the seed hop; the means here, not the subject) --------
     // Recorded BEFORE the hop: the hop may connect and still fail on the way back.
@@ -588,51 +641,71 @@ test(
     await expect(seeSyncing).toBeVisible();
     await seeSyncing.click();
     await expect(page).toHaveURL(/[?&]tab=sync/);
-    const { platform, row } = syncStatus(page);
-    await expect(platform.getByRole("heading", { level: 2, name: EBAY, exact: true })).toBeVisible();
-    await expect(platform.getByText("Listing", { exact: true })).toBeVisible();
-    // The eBay round trip, step by step (the run's ledger on Sync status), each
-    // within the standard budget: the new run is in view (its ledger under
-    // Running now), then the walk waits for the step the run is on to land,
-    // again and again, until the press's queued cards are gone and the platform
-    // is idle (header: a press proven to have run). A press that sends walks (the
-    // check,) the photo uploads, the items, the offers and going live; a press
-    // that lands after the poll listed the box walks the check alone. The line is
-    // the drain's own count: the two cards with a photo are listed, the third is
-    // the one skipped.
-    const run = syncRun(platform, SET_LABEL, EBAY);
-    const settled = queueSettled(platform, SET_LABEL);
-    const listedLine = row.getByText(/^2 listed(, 2 updated)?, 1 skipped$/);
+    await expect(tab.drawn).toBeVisible();
+    // Connected and set up: the eBay tile has nothing in pink (no break, no
+    // connection to renew, no setup to finish), only its count.
+    await expect(ebayTile).toBeVisible();
+    await expect(ebayTile.getByRole("listitem")).toHaveCount(0);
+    // The eBay round trip, step by step (the run's chips under "Syncing now"),
+    // each within the standard budget: the walk waits for the step the run is on
+    // to land, again and again, until the press's queued cards are gone and the
+    // set is idle on eBay (header: a press proven to have run). A press that
+    // sends walks (the check,) the photo uploads, the items, the offers and
+    // going live; a press that lands after the poll listed the box walks the
+    // check alone. Only then is the set's line read.
+    const run = syncRun(page, SET_LABEL, EBAY);
+    const settled = queueSettled(page, SET_LABEL, EBAY);
     // NEO-555: no step has a longer budget. The sandbox-measured "Go live" ceiling
     // (signed off 2026-11-03 for the sandbox's publish calls) is void: the fake answers at once.
-    await followRunToRest(platform, run, settled);
-    await expect(listedLine).toBeVisible();
-    await expect(row.getByText(/^Synced /)).toBeVisible();
-    // Held back is exactly that one card, with the reason a collector can act on
-    // (the copy is problemCopy("ebay").noPhoto in inventory/listing/copy.ts).
-    await expect(row.getByText("1 held back:", { exact: true })).toBeVisible();
-    const heldBack = row.getByRole("listitem").filter({ hasText: "eBay listings need a photo. Add one to a copy of this card and it goes up." });
-    await expect(heldBack).toHaveCount(1);
-    await expect(heldBack).toContainText(c.split(" ")[0]);
-    // Finished, the set's row keeps the run's steps (R2): every finished run has a
-    // ledger, and its data gathering folds to "Gathering data, done" in both orders.
-    // These asserts come BEFORE the branch, so a row with no ledger is red whichever
-    // order the line names.
-    await expect(run.last).toBeVisible();
-    await expect(run.gathered()).toBeVisible();
-    const pressSent = / \d+ updated\b/.test((await listedLine.textContent()) ?? "");
-    if (pressSent) {
-      // Press first: the press sent the cards, so the ledger holds the sending steps, in run order:
-      // the two photos uploaded first (the fake has eBay's picture upload), then the items, offers and publish.
-      await expect(run.last.getByRole("listitem")).toContainText([/^Upload photos, done$/, /^List the cards, done$/, /^Set prices, done$/, /^Go live, done$/]);
-      await expect(run.nothingNew()).toHaveCount(0);
-    } else {
-      // Poll first: the poll listed the cards (the line's "2 listed" is the proof they are
-      // up); the press read and sent nothing, so the ledger is "Gathering data" then "Nothing new to send".
-      await expectNothingSent(run);
-    }
-    // The ledger is showing (either outcome), so the axe check has it.
-    await expectAccessible(page, { label: "Inventory Sync status, eBay 2 listed, the run's steps done and a card held back for no photo" });
+    await followRunToRest(page, run, settled);
+    // The tab: the set synced with the two cards that have a photo listed and no
+    // error (a line with an error reads "<N> listed, <M> errors", never "Synced"),
+    // and the account's eBay total moved by exactly those two.
+    await expect(run.listed(2)).toBeVisible();
+    await tileReads(listedBefore + 2);
+    // The third card, held back for its missing photo, is the seller's to fix, not
+    // an error (NEO-759, Jason's ruling 2), so the tab says nothing about it: no
+    // held-back or skipped words, and no button naming it under the set (an error
+    // card is a button that opens its panel). Paired with the "Synced, 2 listed" above.
+    const setItem = tab.setItem(SET_LABEL);
+    await expect(setItem.getByText(HELD_OR_SKIPPED)).toHaveCount(0);
+    await expect(setItem.getByRole("button", { name: new RegExp(`^${escapeRegExp(c.split(" ")[0])} `) })).toHaveCount(0);
+    await expectAccessible(page, { label: "Inventory Sync status, eBay 2 listed" });
+
+    // --- Admin: the same run, read-only, with its steps and the held-back card (NEO-759) ---
+    // (Worker accounts are admins: the admin specs sign in as them.)
+    await onAdmin(page, collector, async (admin, adminPage) => {
+      // The line is the drain's own count: the two cards with a photo are listed,
+      // the third is the one skipped.
+      const listedLine = admin.row.getByText(/^2 listed(, 2 updated)?, 1 skipped$/);
+      await expect(listedLine).toBeVisible();
+      await expect(admin.row.getByText(/^Synced /)).toBeVisible();
+      // Held back is exactly that one card, with the no-photo reason (Admin's
+      // read-only sentence, about the collector: problemCopyReadOnly("ebay").noPhoto).
+      await expect(admin.row.getByText("1 held back:", { exact: true })).toBeVisible();
+      const heldBack = admin.row.getByRole("listitem").filter({ hasText: ADMIN_NO_PHOTO });
+      await expect(heldBack).toHaveCount(1);
+      await expect(heldBack).toContainText(c.split(" ")[0]);
+      // Finished, the set's row keeps the run's steps (R2): every finished run has a
+      // ledger, and its data gathering folds to "Gathering data, done" in both orders.
+      // These asserts come BEFORE the branch, so a row with no ledger is red whichever
+      // order the line names.
+      await expect(admin.last).toBeVisible();
+      await expect(admin.gathered()).toBeVisible();
+      const pressSent = / \d+ updated\b/.test((await listedLine.textContent()) ?? "");
+      if (pressSent) {
+        // Press first: the press sent the cards, so the ledger holds the sending steps, in run order:
+        // the two photos uploaded first (the fake has eBay's picture upload), then the items, offers and publish.
+        await expect(admin.last.getByRole("listitem")).toContainText([/^Upload photos, done$/, /^List the cards, done$/, /^Set prices, done$/, /^Go live, done$/]);
+        await expect(admin.nothingNew()).toHaveCount(0);
+      } else {
+        // Poll first: the poll listed the cards (the line's "2 listed" is the proof they are
+        // up); the press read and sent nothing, so the ledger is "Gathering data" then "Nothing new to send".
+        await expectNothingSent(admin);
+      }
+      // The ledger and the held-back card are showing (either outcome), so the axe check has them.
+      await expectAccessible(adminPage, { within: admin.platform, label: "Admin Sync status, eBay 2 listed, the run's steps done and a card held back for no photo" });
+    });
     await page.goBack();
     await expect(page).toHaveURL(/[?&]tab=checklists/);
     await expect(checklist.getByRole("heading", { level: 3, name: TITLE })).toBeVisible();
@@ -667,10 +740,11 @@ test(
     // asserted hard (the window since the landing is seconds of the poll's 15 minutes).
     await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=sync/);
-    const relistQueued = platform
-      .getByRole("list", { name: "Queued for the next sync (1)" })
+    // Under 5 cards the queue names each card: "<card> in <set> on <platform>", then "queued <time>".
+    const relistQueued = tab
+      .queue(1)
       .getByRole("listitem")
-      .filter({ hasText: new RegExp(`^${escapeRegExp(b.split(" ")[0])} .* in ${escapeRegExp(SET_LABEL)}`) });
+      .filter({ hasText: new RegExp(`^${escapeRegExp(b.split(" ")[0])} .* in ${escapeRegExp(SET_LABEL)} on ${EBAY}queued `) });
     await expect(relistQueued).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(/[?&]tab=checklists/);
@@ -681,34 +755,44 @@ test(
     const relistPress = await pressSync(page, sync, TITLE);
     await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=sync/);
-    const relist = syncRun(platform, SET_LABEL, EBAY);
-    await followRunToRest(platform, relist, queueSettled(platform, SET_LABEL));
-    // Positives first (R2): the ledger, the line, the one card still held back.
-    await expect(relist.last).toBeVisible();
-    await expect(relist.gathered()).toBeVisible();
-    await expect(row.getByText(/^2 listed(, \d+ updated)?, 1 skipped$/)).toBeVisible();
-    await expect(row.getByText("1 held back:", { exact: true })).toBeVisible();
-    await expect(heldBack).toHaveCount(1);
-    await expect(heldBack).toContainText(c.split(" ")[0]);
+    const relist = syncRun(page, SET_LABEL, EBAY);
+    await followRunToRest(page, relist, queueSettled(page, SET_LABEL, EBAY));
+    // Positives first (R2): the set's line, 2 listed and no error, the tile, then
+    // the edit's queued row gone (followRunToRest waited for that), and still
+    // nothing said of the photo-less card.
+    await expect(relist.listed(2)).toBeVisible();
+    await tileReads(listedBefore + 2);
     await expect(relistQueued).toHaveCount(0);
-    const relisted = await relist.last.getByRole("listitem", { name: "List the cards, done", exact: true }).isVisible();
-    if (relistPress === "throttled") {
-      // Turned away: the poll's run sent the card, so the last run is a sending one.
-      // No "nothing sent" fallback here: a press turned away ran nothing of its own.
-      // The ledger alone does not prove a run newer than the edit (step 4's run also
-      // uploaded and listed): the proof is the edit's queued row gone (`relistQueued`
-      // at 0, above) after the `queueSettled` walk. Never drop that assert.
-      await expect(relist.last.getByRole("listitem")).toContainText([/^Upload photos, done$/, /^List the cards, done$/]);
-      await expect(relist.nothingNew()).toHaveCount(0);
-    } else if (relisted) {
-      // Press first: the new photo went up, then the item again with it.
-      await expect(relist.last.getByRole("listitem")).toContainText([/^Upload photos, done$/, /^List the cards, done$/]);
-      await expect(relist.nothingNew()).toHaveCount(0);
-    } else {
-      // Poll first (between the queue's read and the press): the press read and sent nothing.
-      await expectNothingSent(relist);
-    }
+    await expect(setItem.getByText(HELD_OR_SKIPPED)).toHaveCount(0);
     await expectAccessible(page, { label: "Inventory Sync status, eBay re-listed a card after its photo was edited" });
+    // The run's steps, its count line and the one card still held back, on Admin (NEO-759).
+    await onAdmin(page, collector, async (relisted) => {
+      // Positives first (R2): the ledger, the line, the one card still held back.
+      await expect(relisted.last).toBeVisible();
+      await expect(relisted.gathered()).toBeVisible();
+      await expect(relisted.row.getByText(/^2 listed(, \d+ updated)?, 1 skipped$/)).toBeVisible();
+      await expect(relisted.row.getByText("1 held back:", { exact: true })).toBeVisible();
+      const heldBack = relisted.row.getByRole("listitem").filter({ hasText: ADMIN_NO_PHOTO });
+      await expect(heldBack).toHaveCount(1);
+      await expect(heldBack).toContainText(c.split(" ")[0]);
+      const sentAgain = await relisted.step("List the cards").isVisible();
+      if (relistPress === "throttled") {
+        // Turned away: the poll's run sent the card, so the last run is a sending one.
+        // No "nothing sent" fallback here: a press turned away ran nothing of its own.
+        // The ledger alone does not prove a run newer than the edit (step 4's run also
+        // uploaded and listed): the proof is the edit's queued row gone (`relistQueued`
+        // at 0, above) after the `queueSettled` walk. Never drop that assert.
+        await expect(relisted.last.getByRole("listitem")).toContainText([/^Upload photos, done$/, /^List the cards, done$/]);
+        await expect(relisted.nothingNew()).toHaveCount(0);
+      } else if (sentAgain) {
+        // Press first: the new photo went up, then the item again with it.
+        await expect(relisted.last.getByRole("listitem")).toContainText([/^Upload photos, done$/, /^List the cards, done$/]);
+        await expect(relisted.nothingNew()).toHaveCount(0);
+      } else {
+        // Poll first (between the queue's read and the press): the press read and sent nothing.
+        await expectNothingSent(relisted);
+      }
+    });
 
     // --- 5. NEO-555 (D9): a buyer's order lowers the box and shows on Sales ---------------------
     // One of the first card (listed at 2: its plain and scanned copies), and a
@@ -756,7 +840,7 @@ test(
     // Back steps to Sync status, where the press above was followed.
     await page.goBack();
     await expect(page).toHaveURL(/[?&]tab=sync/);
-    await expect(row.getByText(/^2 listed(, \d+ updated)?, 1 skipped$/)).toBeVisible();
+    await expect(relist.line).toBeVisible();
     // The box: the sale lowered the first card's oldest line (the plain copy), so
     // its quick count reads 1 and the scanned line, with its photos, stays. The
     // other two are untouched (the stranger's line touches no box).
@@ -788,19 +872,27 @@ test(
     // the state one leaves (/testing/killed-drain: a held lease and a running
     // record, linked to a scheduled function that really fails, with the real
     // watcher on it and no grace). This tab sits on Sync status the whole time:
-    // no reload, the row reads as running, then flips by itself with the step
-    // the run was on failed. The press below is the proof the run let go: it
-    // takes the two cards down for real.
+    // no reload, the set reads as running under "Syncing now" (its line under
+    // "Recent syncs" left out while it runs), then flips by itself: the item and
+    // its chips gone, the set's line back with its last result (the dead run
+    // records no new error and no new count, so "Synced, 2 listed"). The step it
+    // was on, failed, is in Admin's ledger (NEO-759: the tab draws no finished
+    // steps). The press below is the proof the run let go: it takes the two
+    // cards down for real.
     await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=sync/);
-    const killed = syncRun(platform, SET_LABEL, EBAY);
+    const killed = syncRun(page, SET_LABEL, EBAY);
     const seedTab = await context.newPage();
     await seedTab.goto(`/testing/killed-drain?platform=ebay&redirect=${encodeURIComponent("/inventory?tab=sync")}`);
     await expect(killed.running).toBeVisible({ timeout: LAUNCH_GATE });
-    await expect(killed.last.getByRole("listitem", { name: "List the cards, failed", exact: true })).toBeVisible();
     await expect(killed.running).toHaveCount(0);
-    await expectAccessible(page, { label: "Inventory Sync status, a run the platform killed, its step failed" });
+    await expect(killed.idle).toBeVisible();
+    await expect(killed.listed(2)).toBeVisible();
+    await expectAccessible(page, { label: "Inventory Sync status, a run the platform killed, let go" });
     await seedTab.close();
+    await onAdmin(page, collector, async (dead) => {
+      await expect(dead.step("List the cards", "failed")).toBeVisible();
+    });
 
     await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=checklists/);
@@ -809,39 +901,46 @@ test(
     await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=sync/);
     // The live eBay round trip, step by step: the set was 2 listed a minute ago,
-    // so the row still shows the LAST run's finished steps until this one claims
-    // the set: the walk ends only when the press's queued cards are gone and the
-    // platform is idle, so the row read next is a run that started after the
-    // press. The poll can take the cards down before the press does (the
+    // so its line still reads the LAST run until this one claims the set: the
+    // walk ends only when the press's queued cards are gone and the set is idle
+    // on eBay, so the line read next (and Admin's row) is a run that started
+    // after the press. The poll can take the cards down before the press does (the
     // header's three outcomes): a press that still runs is then a full read that
     // sends nothing, and one inside the minute of step 4a's press is turned away.
-    const takeDown = syncRun(platform, SET_LABEL, EBAY);
-    const takenLine = row.getByText(/^0 listed(, \d+ updated)?, 2 taken to 0$/);
-    await followRunToRest(platform, takeDown, queueSettled(platform, SET_LABEL));
-    await expect(row.getByText(/^Synced /)).toBeVisible();
-    await expect(row.getByText(/held back/)).toHaveCount(0);
-    // The ledger is asserted BEFORE the branch (R2), so a row with none is red in every outcome.
-    await expect(takeDown.last).toBeVisible();
-    await expect(takeDown.gathered()).toBeVisible();
-    const takeDownStep = takeDown.last.getByRole("listitem", { name: "Take down cards at 0, done", exact: true });
-    if (takeDownPress === "throttled") {
-      // Turned away: the poll's run took the two cards down, so its ledger and line are
-      // the takedown's, asserted hard (no "nothing sent" fallback: the press ran nothing).
-      await expect(takeDownStep).toBeVisible();
-      await expect(takenLine).toBeVisible();
-      await expect(takeDown.nothingNew()).toHaveCount(0);
-    } else if (await takeDownStep.isVisible()) {
-      // Press first: the press withdrew the cards.
-      await expect(takenLine).toBeVisible();
-      await expect(takeDown.last.getByRole("listitem")).toContainText([/^Gathering data, done$/, /^Take down cards at 0, done$/]);
-      await expect(takeDown.nothingNew()).toHaveCount(0);
-    } else {
-      // Poll first: the poll already took them down. The line is this run's count, so it
-      // reads "0 listed" with nothing taken: its 0 is the live listings it read, and it
-      // found nothing to withdraw, so the ledger is "Gathering data" then "Nothing new to send".
-      await expect(row.getByText(/^0 listed$/)).toBeVisible();
-      await expectNothingSent(takeDown);
-    }
+    const takeDown = syncRun(page, SET_LABEL, EBAY);
+    await followRunToRest(page, takeDown, queueSettled(page, SET_LABEL, EBAY));
+    // The tab: the set synced with 0 listed and no error, and the account's eBay
+    // total is back where it started.
+    await expect(takeDown.listed(0)).toBeVisible();
+    await tileReads(listedBefore);
+    // The run's steps and its count line, on Admin (NEO-759).
+    await onAdmin(page, collector, async (off) => {
+      const takenLine = off.row.getByText(/^0 listed(, \d+ updated)?, 2 taken to 0$/);
+      await expect(off.row.getByText(/^Synced /)).toBeVisible();
+      await expect(off.row.getByText(/held back/)).toHaveCount(0);
+      // The ledger is asserted BEFORE the branch (R2), so a row with none is red in every outcome.
+      await expect(off.last).toBeVisible();
+      await expect(off.gathered()).toBeVisible();
+      const takeDownStep = off.step("Take down cards at 0");
+      if (takeDownPress === "throttled") {
+        // Turned away: the poll's run took the two cards down, so its ledger and line are
+        // the takedown's, asserted hard (no "nothing sent" fallback: the press ran nothing).
+        await expect(takeDownStep).toBeVisible();
+        await expect(takenLine).toBeVisible();
+        await expect(off.nothingNew()).toHaveCount(0);
+      } else if (await takeDownStep.isVisible()) {
+        // Press first: the press withdrew the cards.
+        await expect(takenLine).toBeVisible();
+        await expect(off.last.getByRole("listitem")).toContainText([/^Gathering data, done$/, /^Take down cards at 0, done$/]);
+        await expect(off.nothingNew()).toHaveCount(0);
+      } else {
+        // Poll first: the poll already took them down. The line is this run's count, so it
+        // reads "0 listed" with nothing taken: its 0 is the live listings it read, and it
+        // found nothing to withdraw, so the ledger is "Gathering data" then "Nothing new to send".
+        await expect(off.row.getByText(/^0 listed$/)).toBeVisible();
+        await expectNothingSent(off);
+      }
+    });
 
     // --- 6b. NEO-432: a Sync soon after the last one still runs the queued changes ----------------
     // Zero before the box is deleted (step 7), so no copy falls into the Unsorted
@@ -855,9 +954,11 @@ test(
     await emptyBoxCards(page, FUTURE_STARS, boxName, [c], isMobile, "reopened");
     await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=sync/);
-    const queuedList = platform.getByRole("list", { name: /^Queued for the next sync/ });
-    const queuedCards = queuedList.getByRole("listitem");
-    await expect(queuedCards.filter({ hasText: new RegExp(`^${escapeRegExp(c.split(" ")[0])} .* in ${escapeRegExp(SET_LABEL)}`) })).toHaveCount(1);
+    const queuedList = tab.queue();
+    const queuedC = queuedList
+      .getByRole("listitem")
+      .filter({ hasText: new RegExp(`^${escapeRegExp(c.split(" ")[0])} .* in ${escapeRegExp(SET_LABEL)} on ${EBAY}queued `) });
+    await expect(queuedC).toHaveCount(1);
     await expectAccessible(page, { within: queuedList, label: "Inventory Sync status, eBay a card queued" });
     // The press: taken while the card is queued (the old code said "Give it a
     // minute" whenever the set's record held a press from the last minute). It
@@ -880,12 +981,12 @@ test(
     // The queue empties, and only then is nothing under way: the run that took
     // the rows is over before step 7 goes on (its writes and the disconnect
     // would otherwise land in the middle of it).
-    await followRunToRest(platform, takeDown, queueSettled(platform, SET_LABEL));
-    // Either way the card's row is gone and the set reads 0 listed with nothing held
-    // back: the third card was never live on eBay, so taking it to 0 withdraws nothing.
-    await expect(queuedCards.filter({ hasText: new RegExp(`^${escapeRegExp(c.split(" ")[0])} .* in ${escapeRegExp(SET_LABEL)}`) })).toHaveCount(0);
-    await expect(row.getByText(/^0 listed$/)).toBeVisible();
-    await expect(row.getByText(/held back/)).toHaveCount(0);
+    await followRunToRest(page, takeDown, queueSettled(page, SET_LABEL, EBAY));
+    // Either way the set reads "Synced, 0 listed" (no error) and the card's row is
+    // gone: the third card was never live on eBay, so taking it to 0 withdraws nothing.
+    await expect(takeDown.listed(0)).toBeVisible();
+    await expect(queuedC).toHaveCount(0);
+    await expect(setItem.getByText(HELD_OR_SKIPPED)).toHaveCount(0);
 
     // --- 7. Tidy up through the product: the box's cards, the price, the box, eBay --------
     await tabs.getByRole("link", { name: "Checklists", exact: true }).click();

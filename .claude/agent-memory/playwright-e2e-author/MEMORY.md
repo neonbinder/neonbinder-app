@@ -240,3 +240,4 @@
 - [Switch and card-name locators](switch-and-card-name-locators.md) — sr-only Switch: click label text; form-minted cards have no player, a11y name is "#N" only; hasText string not \b
 - [Sync status by set](patterns_sync_status_tab_by_set_neo759.md) — NEO-759 tab handles; set line = finished; steps on Admin (2nd page)
 - [Sync status seeded errors](patterns_sync_status_tab_seeded_errors_neo759.md) — one set per seed call; noPrice then rejected; pink by toHaveCSS
+- [Sync status errors, Admin copy](patterns_sync_status_tab_errors_and_admin_copy_neo759.md) — error line + card button; seller-fix holds absent; Admin read-only reasons; killed flip

@@ -26,5 +26,5 @@ from the seller's tab; `/admin/sync-status` still renders the old SyncStatusView
   queue settled first, as NEO-433).
 - Read Admin on `page.context().newPage()` so the seller page keeps its drilled checklist; close it
   only after the checks pass, so a red keeps it for the failure screenshot.
-- Arrival focus goes to the first h2, which can be a transient "Syncing now"/"Queued" heading.
+- Arrival focus: SyncStatusTab focuses the "Listed now" h2 (not the first h2), whatever runs or waits above it.
 Related: [[listing-specs-race-the-sales-poll]], [[patterns_marketplace_listing_spec_shape]].
