@@ -145,7 +145,7 @@ export class FactReader {
       brandId: (chain?.get("manufacturer")?._id as string | undefined) ?? null,
       setId: (set?._id as string | undefined) ?? null,
       year: yearOfSeason(season),
-      features: new Set(cardFeatures(card)),
+      features: new Set(cardFeatures(card, await this.catalog.tagsFor(card))),
       printRun: typeof card.printRun === "number" && card.printRun > 0 ? card.printRun : null,
       secondaryPlayerIds,
       secondaryHallOfFame,

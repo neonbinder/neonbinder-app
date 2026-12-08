@@ -8,6 +8,7 @@ import {
   ATTRIBUTE_TAG_NAME_MAX,
   ATTRIBUTE_TAG_TOKEN_MAX,
   MAX_ATTRIBUTE_TAGS,
+  chipTargetProblem,
   normalizeTagName,
   normalizeTagToken,
   tagMapForTokens,
@@ -165,5 +166,40 @@ describe("isCodeAttributeToken", () => {
 
   test.each(["XYZ", "IA", "FOO", "TCX"])("%s is not", (token) => {
     expect(isCodeAttributeToken(token)).toBe(false);
+  });
+});
+
+describe("a tag mapped to a chip (NEO-743)", () => {
+  const chip = (c: string) => ({ kind: "chip" as const, chip: c });
+
+  test("chipTargetProblem offers exactly the card-type chips", () => {
+    for (const ok of ["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1ST", " co ", "1st"]) {
+      expect(chipTargetProblem(ok), ok).toBeNull();
+    }
+    for (const bad of ["RC", "AU", "RELIC", "SP", "SSP", "NUM", "REPRINT", "CASEHIT", "PROSPECT", "MGR", "VAR", "ERR", "UER", "EXCH", "FY", "HC", "", "UNMATCHED-BSC"]) {
+      expect(chipTargetProblem(bad), bad).not.toBeNull();
+    }
+  });
+
+  test("the map keeps a chip row, drops one whose chip is not offered", () => {
+    const map = tagMapFromRows([
+      { token: "HC", meaning: chip("CO") },
+      { token: "BAD", meaning: chip("RC") },
+    ]);
+    expect(map).toEqual([{ token: "HC", meaning: chip("CO") }]);
+    expect(tagMeaningOf(map, "hc")).toEqual(chip("CO"));
+    expect(tagMapForTokens(map, ["hc", "BAD"])).toEqual([{ token: "HC", meaning: chip("CO") }]);
+  });
+
+  test("a mapped tag is not unknown, even next to one that is", () => {
+    const map = tagMapFromRows([{ token: "HC", meaning: chip("CO") }]);
+    expect(unknownTagTokens(["HC", "Foo", "CO"], map)).toEqual(["Foo"]);
+    expect(unknownTagTokens(["HC"], undefined)).toEqual(["HC"]);
+  });
+
+  test("withTagMeaning swaps a token between a chip and a name", () => {
+    const map = withTagMeaning([{ token: "HC", meaning: chip("CO") }], "hc", named("Head Coach"));
+    expect(map).toEqual([{ token: "HC", meaning: named("Head Coach") }]);
+    expect(withTagMeaning(map, "HC", chip("TC"))).toEqual([{ token: "HC", meaning: chip("TC") }]);
   });
 });

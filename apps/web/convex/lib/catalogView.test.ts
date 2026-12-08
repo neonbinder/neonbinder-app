@@ -100,3 +100,14 @@ describe("cardFeatures reads every chip (NEO-743)", () => {
     expect([...literals].sort()).toEqual([...RULE_FEATURES].sort());
   });
 });
+
+describe("cardFeatures reads a tag mapped to a chip (NEO-743)", () => {
+  const tags = [{ token: "HC", meaning: { kind: "chip" as const, chip: "CO" } }];
+
+  test("a mapped tag is the chip it is mapped to, only given the vocabulary", () => {
+    expect(cardFeatures(card({ attributes: ["HC"] }), tags)).toEqual(["CO"]);
+    expect(cardFeatures(card({ attributes: ["HC"] }), tags)).toEqual(cardFeatures(card({ attributes: ["CO"] })));
+    expect(cardFeatures(card({ attributes: ["HC"] }))).toEqual([]);
+    expect(cardFeatures(card({ attributes: ["RC", "HC", "co"] }), tags)).toEqual(["RC", "CO"]);
+  });
+});

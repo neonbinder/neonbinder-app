@@ -8,6 +8,7 @@ import {
   attributeShownText,
   attributesFromNodeDefaults,
   cardTraits,
+  chipAliasOf,
   hasAttribute,
   isCodeAttributeToken,
   withoutAttribute,
@@ -370,5 +371,50 @@ describe("withoutParallelOwnedTraitChips", () => {
     expect(
       withoutParallelOwnedTraitChips(["SP", "REPRINT"], { shortPrint: "SP" }, { shortPrint: "SP" }),
     ).toEqual(["SP", "REPRINT"]);
+  });
+});
+
+describe("a token mapped to a chip in the vocabulary (NEO-743: \"Yes, offer chips too\")", () => {
+  const tags = [
+    { token: "HC", meaning: { kind: "chip", chip: "CO" } },
+    { token: "WHAT", meaning: { kind: "chip", chip: "RC" } },
+    { token: "NAME", meaning: { kind: "named", name: "A name" } },
+    { token: "NONE", meaning: { kind: "dropped" } },
+  ];
+
+  test("chipAliasOf answers the card-type chip a token is mapped to, and nothing else", () => {
+    expect(chipAliasOf(tags, "HC")).toBe("CO");
+    expect(chipAliasOf(tags, " hc ")).toBe("CO");
+    expect(chipAliasOf(tags, "NAME")).toBeUndefined();
+    expect(chipAliasOf(tags, "NONE")).toBeUndefined();
+    expect(chipAliasOf(tags, "Foo")).toBeUndefined();
+    // A row naming a chip that is not offered reads as nothing.
+    expect(chipAliasOf(tags, "WHAT")).toBeUndefined();
+    expect(chipAliasOf(undefined, "HC")).toBeUndefined();
+    expect(chipAliasOf([], "HC")).toBeUndefined();
+    // A code token is never an alias, whatever a row says.
+    expect(chipAliasOf([{ token: "TC", meaning: { kind: "chip", chip: "CO" } }], "TC")).toBeUndefined();
+  });
+
+  test("hasAttribute counts a mapped token as the chip, only when given the map", () => {
+    expect(hasAttribute(["HC"], "CO", tags)).toBe(true);
+    expect(hasAttribute(["HC"], "co", tags)).toBe(true);
+    expect(hasAttribute(["HC"], "CO")).toBe(false);
+    expect(hasAttribute(["HC"], "TC", tags)).toBe(false);
+    expect(hasAttribute(["WHAT"], "RC", tags)).toBe(false);
+  });
+
+  test("withoutAttribute removes the chip and every token mapped to it, order kept", () => {
+    expect(withoutAttribute(["RC", "HC", "CO", "Foo"], "CO", tags)).toEqual(["RC", "Foo"]);
+    expect(withoutAttribute(["RC", "hc", "Foo"], "CO", tags)).toEqual(["RC", "Foo"]);
+    expect(withoutAttribute(["RC", "HC"], "CO")).toEqual(["RC", "HC"]);
+    // Another chip's toggle leaves the mapped token alone.
+    expect(withoutAttribute(["HC", "TC"], "TC", tags)).toEqual(["HC"]);
+  });
+
+  test("cardTraits.other holds the chip, not the token", () => {
+    expect(cardTraits({ attributes: ["Foo", "HC"] }, tags).other).toEqual(["Foo", "CO"]);
+    expect(cardTraits({ attributes: ["CO", "HC"] }, tags).other).toEqual(["CO"]);
+    expect(cardTraits({ attributes: ["HC"] }).other).toEqual(["HC"]);
   });
 });

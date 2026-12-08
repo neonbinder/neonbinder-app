@@ -238,3 +238,59 @@ describe("attention: unknownTag", () => {
     expect(got.items.every((i) => i.level === "check")).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// NEO-743 (Jason, 2026-12-07: "Yes, offer chips too") — a tag mapped to a chip
+// ---------------------------------------------------------------------------
+
+describe("a tag mapped to a chip reads exactly as that chip", () => {
+  const hcToCo: AttributeTagMap = tagMapFromRows([
+    { token: "HC", meaning: { kind: "chip", chip: "CO" } },
+    { token: "XYZ", meaning: named("Cross Zone") },
+  ]);
+  const withMap = { attributeTags: hcToCo };
+
+  test("title and description are identical to a card stored with CO", () => {
+    const viaTag = inputsFor(["HC"], withMap);
+    const stored = inputsFor(["CO"], withMap);
+    expect(assessListingTitle(viaTag)).toEqual(assessListingTitle(stored));
+    expect(generateListingDescription(viaTag)).toBe(generateListingDescription(stored));
+    expect(generateListingDescription(viaTag)).toContain("Coach (CO).");
+    expect(generateListingDescription(viaTag)).not.toContain("HC");
+    expect(assessListingTitle(viaTag).title).not.toMatch(/HC|\bCO\b/);
+    expect(viaTag.otherAttributes).toEqual(["CO"]);
+    // A chip row never rides on the card's slice: the chip is already resolved.
+    expect(viaTag.attributeTags).toBeUndefined();
+    expect(readsAsGeneratedDescription(generateListingDescription(viaTag), viaTag)).toBe(true);
+  });
+
+  test("with the other chips and tags the card carries, in stored order, once", () => {
+    const viaTag = inputsFor(["RC", "HC", "xyz", "Foo", "CO"], withMap);
+    const stored = inputsFor(["RC", "CO", "xyz", "Foo"], withMap);
+    expect(generateListingDescription(viaTag)).toBe(generateListingDescription(stored));
+    expect(assessListingTitle(viaTag)).toEqual(assessListingTitle(stored));
+    expect(viaTag.otherAttributes).toEqual(["CO", "xyz", "Foo"]);
+  });
+
+  test("without the row the tag is unknown again, as production reads it", () => {
+    const unknown = inputsFor(["HC"], { attributeTags: [] });
+    expect(generateListingDescription(unknown)).toContain("Attribute: HC.");
+    expect(assessListingTitle(unknown).title).toContain("HC");
+  });
+
+  test("eBay Features says what a CO says", () => {
+    const facts = { ...base, attributes: ["HC"] };
+    const viaTag = buildEbayAspects({ ...facts, attributeTags: [{ token: "HC", meaning: { kind: "chip", chip: "CO" } }] });
+    const stored = buildEbayAspects({ ...base, attributes: ["CO"] });
+    expect(viaTag.Features).toEqual(stored.Features);
+    expect(viaTag.Features).toEqual(["Coach"]);
+    expect(buildEbayAspects(facts).Features).toEqual(["HC"]);
+  });
+
+  test("cardTraits reads it from the map; no map, no change", () => {
+    const entries = [{ token: "HC", meaning: { kind: "chip" as const, chip: "CO" } }];
+    expect(cardTraits({ attributes: ["HC"] }, entries).other).toEqual(["CO"]);
+    expect(cardTraits({ attributes: ["HC"] }).other).toEqual(["HC"]);
+    expect(cardTraits({ attributes: ["HC", "co"] }, entries).other).toEqual(["CO"]);
+  });
+});

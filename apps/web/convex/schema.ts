@@ -1977,12 +1977,19 @@ export const bscCallSummaryValidator = v.object(bscCallSummaryFields);
  * - `named`: the operator's name for the token. Out of the title; the
  *   description reads "Name (TOKEN)."; eBay Features carries the name.
  * - `dropped`: left out of listings entirely (title, description, Features).
+ * - `chip`: the token IS one of NB's own card-type chips (`chip` is a
+ *   `CARD_TYPE_CHIP_TOKENS` token, e.g. BSC's HC -> CO "Coach"). A card
+ *   carrying the token reads exactly as a card carrying that chip: the drawer
+ *   toggle, the smart-binder rules, the title (out), the description and
+ *   eBay Features. Added after `named` and `dropped`: additive, so no
+ *   migration.
  *
  * There is no "unknown" member: unknown is the ABSENCE of a row.
  */
 export const attributeTagMeaningValidator = v.union(
   v.object({ kind: v.literal("named"), name: v.string() }),
   v.object({ kind: v.literal("dropped") }),
+  v.object({ kind: v.literal("chip"), chip: v.string() }),
 );
 
 // Using Clerk for authentication - users are identified by Clerk user IDs

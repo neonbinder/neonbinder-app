@@ -28,7 +28,11 @@
  * slice of it (`tagMapForTokens`) is a handful.
  */
 
-import { cardTraits, isCodeAttributeToken } from "./cardAttributes";
+import {
+  CARD_TYPE_CHIP_TOKENS,
+  cardTraits,
+  isCodeAttributeToken,
+} from "./cardAttributes";
 
 /** The most vocabulary rows there can be; the define mutation refuses past it. */
 export const MAX_ATTRIBUTE_TAGS = 500;
@@ -42,7 +46,9 @@ export const ATTRIBUTE_TAG_NAME_MAX = 40;
 /** Structural twin of `attributeTagMeaningValidator` (schema.ts). */
 export type AttributeTagMeaning =
   | { kind: "named"; name: string }
-  | { kind: "dropped" };
+  | { kind: "dropped" }
+  // The token IS one of NB's card-type chips (`chipTargetProblem`).
+  | { kind: "chip"; chip: string };
 
 /** One token and what it means. `token` is `normalizeTagToken`'d. */
 export type AttributeTagEntry = { token: string; meaning: AttributeTagMeaning };
@@ -105,6 +111,23 @@ export function normalizeTagName(
 }
 
 /**
+ * NEO-743 (Jason, 2026-12-07: "Yes, offer chips too") — why `chip` cannot be
+ * the target of a mapped tag, or null when it can. Only the card-type chips
+ * (`CARD_TYPE_CHIP_TOKENS`: TC CL LL AS HL RB PS AW CO DP IR PB 1ST) are
+ * offered: they are read through `cardTraits().other` and the chip lookups
+ * alone. The others (RC, AU, SP ... NUM, VAR, ERR, UER, MGR, FY) have their own
+ * behaviour read straight off the stored list in places a vocabulary does not
+ * reach (the autograph format, the manager role, the career gaps, Tidy Up's
+ * checks), so a mapped token would half behave as one. `chip` is the chip's
+ * token as `CARD_TYPE_CHIP_TOKENS` spells it (upper case).
+ */
+export function chipTargetProblem(chip: string): string | null {
+  return CARD_TYPE_CHIP_TOKENS.includes(chip.trim().toUpperCase())
+    ? null
+    : "Pick one of NeonBinder's card-type chips for that tag.";
+}
+
+/**
  * The vocabulary from the table's rows, in the order given (the table's
  * `by_token` order). A token that appears twice keeps its first row (the
  * readers are `.first()`, so a duplicate can never brick a page). A row for a
@@ -118,6 +141,8 @@ export function tagMapFromRows(
   for (const row of rows) {
     const token = normalizeTagToken(row.token);
     if (token.length === 0 || seen.has(token) || isCodeAttributeToken(token)) continue;
+    // A chip row whose target is not an offered chip reads as no row at all.
+    if (row.meaning.kind === "chip" && chipTargetProblem(row.meaning.chip) !== null) continue;
     seen.add(token);
     out.push({ token, meaning: row.meaning });
   }
@@ -183,7 +208,9 @@ export function unknownTagTokens(
   map: AttributeTagEntries | undefined,
 ): string[] {
   if (!attributes || attributes.length === 0) return [];
-  return cardTraits({ attributes }).other.filter(
+  // The vocabulary is passed on: a token mapped to a chip reads as that chip,
+  // a code token, so it is never unknown.
+  return cardTraits({ attributes }, map).other.filter(
     (token) =>
       !isCodeAttributeToken(token) &&
       // A chip no row could hold (over the bound, or with a control character)

@@ -2072,7 +2072,7 @@ describe("NEO-726 — a refused player-merge call persists nothing; the preview 
   });
 });
 
-// NEO-743 — the card-tag vocabulary's three writers are admin-only. A refused
+// NEO-743 — the card-tag vocabulary's four writers are admin-only. A refused
 // call leaves the vocabulary row, the open card's title and description and
 // the scheduler exactly as they were.
 describe("NEO-743 — a refused attributeTags write persists and schedules nothing", () => {
@@ -2110,6 +2110,10 @@ describe("NEO-743 — a refused attributeTags write persists and schedules nothi
       (w, t) => t.mutation(api.attributeTags.define, { token: "XYZ", name: "Renamed", cardId: w.cardId }),
     ],
     ["attributeTags.drop", (w, t) => t.mutation(api.attributeTags.drop, { token: "XYZ", cardId: w.cardId })],
+    [
+      "attributeTags.mapToChip",
+      (w, t) => t.mutation(api.attributeTags.mapToChip, { token: "XYZ", chip: "CO", cardId: w.cardId }),
+    ],
     ["attributeTags.forget", (w, t) => t.mutation(api.attributeTags.forget, { token: "XYZ" })],
   ];
 

@@ -652,7 +652,7 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
 
 describe("NEO-743: the card-tag vocabulary is admin-gated", () => {
   /**
-   * `attributeTags.list` and the three writers read and write GLOBAL
+   * `attributeTags.list` and the four writers read and write GLOBAL
    * vocabulary every listing's title, description and eBay Features read, so
    * "admin" is the gate for all four. Called with valid but inert arguments:
    * the gate runs before any of them is used.
@@ -664,6 +664,7 @@ describe("NEO-743: the card-tag vocabulary is admin-gated", () => {
       (t) => t.mutation(api.attributeTags.define, { token: "XYZ", name: "Cross Zone" }),
     ],
     ["attributeTags.drop", (t) => t.mutation(api.attributeTags.drop, { token: "XYZ" })],
+    ["attributeTags.mapToChip", (t) => t.mutation(api.attributeTags.mapToChip, { token: "XYZ", chip: "CO" })],
     ["attributeTags.forget", (t) => t.mutation(api.attributeTags.forget, { token: "XYZ" })],
   ];
 

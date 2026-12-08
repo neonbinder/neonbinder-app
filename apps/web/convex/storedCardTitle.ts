@@ -53,6 +53,7 @@ import {
   tagMapForAttributes,
   type AttributeTagReadCache,
 } from "./lib/attributeTagStore";
+import type { AttributeTagMap } from "./lib/attributeTags";
 
 export type StoredCardInputs = ListingCardInputs & {
   playerNames: string[];
@@ -199,6 +200,12 @@ export async function listingInputsForStoredCard(
   ctx: ReadCtx,
   card: Doc<"cardChecklist">,
   cache: StoredCardReadCache = newStoredCardReadCache(),
+  /**
+   * NEO-743 — read the card as it stood under a DIFFERENT vocabulary (the
+   * retitle page reads a card "as it was" before a save changed a token's
+   * meaning). Absent: the stored vocabulary, as every other caller reads it.
+   */
+  opts?: { attributeTags: AttributeTagMap },
 ): Promise<{
   inputs: StoredCardInputs;
   unresolved: { players: number; teams: number; cameos: number; parent: boolean };
@@ -310,7 +317,9 @@ export async function listingInputsForStoredCard(
       // NEO-743 — the card-tag vocabulary, for a card with a chip the code
       // does not name; every title and description writer that reads a stored
       // card comes through here, so they all read the one map.
-      attributeTags: await tagMapForAttributes(ctx, card.attributes, cache.attributeTags),
+      attributeTags:
+        opts?.attributeTags ??
+        (await tagMapForAttributes(ctx, card.attributes, cache.attributeTags)),
     },
     // NEO-606 — only the teams that resolved to rows can be split; a typed
     // name (`pendingTeamNames`) has no row to read a location off.

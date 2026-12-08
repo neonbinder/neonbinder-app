@@ -27,6 +27,12 @@ import type { QueryCtx } from "../_generated/server";
 import { variantTypeKind, type VariantTypeKind } from "../variantRole";
 import { RULE_FEATURES } from "../../lib/collection/binder-rule";
 import { cardTraits, hasAttribute } from "./cardAttributes";
+import {
+  newAttributeTagReadCache,
+  tagMapForAttributes,
+  type AttributeTagReadCache,
+} from "./attributeTagStore";
+import type { AttributeTagMap } from "./attributeTags";
 
 type Ctx = Pick<QueryCtx, "db">;
 type Row = Doc<"selectorOptions">;
@@ -218,13 +224,16 @@ export type CardFeature = Infer<typeof cardFeatureValidator>;
  * The card's traits, read from its chips through the one shared reading
  * (NEO-693, `cardTraits`). The raw chips never leave; only these words do.
  */
-export function cardFeatures(card: CardRow): CardFeature[] {
+export function cardFeatures(card: CardRow, tags?: AttributeTagMap): CardFeature[] {
+  // NEO-743 — `tags` is the card-tag vocabulary (`CatalogReader.tagsFor`): a
+  // stored token mapped to a chip counts as that chip, so a smart-binder rule
+  // and the Features list read an "HC" mapped to CO as CO.
   const traits = cardTraits({
     attributes: card.attributes,
     features: card.features,
     cardVariation: card.cardVariation,
     variationOfCardId: card.variationOfCardId,
-  });
+  }, tags);
   const has = (feature: CardFeature): boolean => {
     switch (feature) {
       case "RC":
@@ -248,7 +257,7 @@ export function cardFeatures(card: CardRow): CardFeature[] {
         return traits.reprint;
       // The remaining chips are present when the card carries the token.
       default:
-        return hasAttribute(card.attributes, feature);
+        return hasAttribute(card.attributes, feature, tags);
     }
   };
   return RULE_FEATURES.filter(has);
@@ -279,8 +288,18 @@ export class CatalogReader {
   private players = new Map<string, Doc<"players"> | null>();
   private teams = new Map<string, Doc<"teams"> | null>();
   private chains = new Map<string, Map<string, Row> | null>();
+  private tagCache: AttributeTagReadCache = newAttributeTagReadCache();
 
   constructor(private readonly ctx: Ctx) {}
+
+  /**
+   * NEO-743 — the card-tag vocabulary for `card`, read once per reader and
+   * only when the card carries a chip the code does not name (most cards cost
+   * no read). The one place the collection side gets the map.
+   */
+  async tagsFor(card: CardRow): Promise<AttributeTagMap | undefined> {
+    return await tagMapForAttributes(this.ctx, card.attributes, this.tagCache);
+  }
 
   async row(id: Id<"selectorOptions">): Promise<Row | null> {
     const key = id as string;
@@ -433,7 +452,7 @@ export class CatalogReader {
         ? { variationOfCardId: card.variationOfCardId }
         : {}),
       ...(card.notes ? { notes: card.notes } : {}),
-      features: cardFeatures(card),
+      features: cardFeatures(card, await this.tagsFor(card)),
       listingTitle: card.listingTitle,
       players,
       teams,

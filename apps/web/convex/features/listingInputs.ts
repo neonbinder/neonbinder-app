@@ -329,7 +329,9 @@ export function listingInputsForCard(
     cardVariation: card.cardVariation,
     variationOfCardId: card.variationOfCardId,
     cardError: card.cardError,
-  });
+  }, set.attributeTags);
+  // NEO-743 — `traits.other` already reads a token the vocabulary maps to a
+  // chip AS that chip, so `tagsOnCard` holds only named / dropped entries.
   const tagsOnCard = tagMapForTokens(set.attributeTags, traits.other);
   return {
     cardNumber: card.cardNumber,

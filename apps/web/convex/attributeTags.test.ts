@@ -1,10 +1,10 @@
 /**
  * NEO-743 — the card-tag vocabulary's functions (convex/attributeTags.ts):
- * define / drop / forget / list, the bounds they hold, the retitle of the open
+ * define / drop / mapToChip / forget / list, the bounds they hold, the retitle of the open
  * card and the scheduled pages over its leaf, and the readers that put the
  * table into a title (cards born with a tag, a stored card regenerated).
  *
- * The admin gate of the four public functions is pinned in
+ * The admin gate of the public functions is pinned in
  * `publicFunctionAuth.test.ts`.
  */
 
@@ -17,7 +17,10 @@ import { cancelScheduled, drainScheduled } from "../lib/testing/drain-scheduled"
 import { addPlayer, printCard, seedTidyWorld, WORLD_NOW } from "../lib/testing/tidy-world";
 import { listingInputsForStoredCard, newStoredCardReadCache } from "./storedCardTitle";
 import { assessListingTitle, generateListingDescription } from "./features/generateListing";
-import { MAX_ATTRIBUTE_TAGS } from "./lib/attributeTags";
+import { MAX_ATTRIBUTE_TAGS, unknownTagTokens } from "./lib/attributeTags";
+import { cardFeatures } from "./lib/catalogView";
+import { FactReader } from "./binderRules";
+import { ruleMatches, type StoredRule } from "../lib/collection/binder-rule";
 import { loadTagMap } from "./lib/attributeTagStore";
 
 const modules = (import.meta as unknown as {
@@ -379,5 +382,252 @@ describe("every reader puts the table into the text", () => {
     expect(born.listingDescription).toContain("Cross Zone (XYZ).");
     expect(born.listingDescription).toContain("Attribute: Foo.");
     expect(born.listingDescription).not.toContain("QQQ");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-743 (Jason, 2026-12-07: "Yes, offer chips too") — a tag mapped to a chip
+// ---------------------------------------------------------------------------
+
+describe("mapToChip: a tag that is one of NB's chips", () => {
+  const mapToChip = (t: T, s: World, args: { token?: string; chip?: string; cardId?: Id<"cardChecklist"> | null } = {}) =>
+    admin(t).mutation(api.attributeTags.mapToChip, {
+      token: args.token ?? "xyz",
+      chip: args.chip ?? "CO",
+      ...(args.cardId === null ? {} : { cardId: args.cardId ?? s.open }),
+    });
+
+  /** What a card stored with the CHIP (not the tag) titles and describes as. */
+  async function textWithChipStored(t: T, id: Id<"cardChecklist">, chip: string) {
+    return t.run(async (ctx) => {
+      const stored = (await ctx.db.get(id))!;
+      const { inputs } = await listingInputsForStoredCard(
+        ctx as never,
+        { ...stored, attributes: [chip] },
+        newStoredCardReadCache(),
+      );
+      return {
+        title: assessListingTitle(inputs).title,
+        description: generateListingDescription(inputs),
+      };
+    });
+  }
+
+  test("stores {kind: chip} with the chip upper-cased and the token normalised", async () => {
+    const t = newT();
+    const s = await setup(t);
+    const out = await mapToChip(t, s, { token: "  hc ", chip: " co ", cardId: null });
+    expect(out).toEqual({ token: "HC", openCardRetitled: false, scheduled: false });
+    expect(await rows(t)).toMatchObject([{ token: "HC", meaning: { kind: "chip", chip: "CO" } }]);
+    expect((await admin(t).query(api.attributeTags.list, {}))[0].meaning).toEqual({ kind: "chip", chip: "CO" });
+  });
+
+  test.each(["RC", "AU", "NUM", "MGR", "FY", "VAR", "SSP", "ZZZ", "", "  ", "UNMATCHED-BSC"])(
+    "refuses %j as a chip: only the card-type chips are offered",
+    async (chip) => {
+      const t = newT();
+      const s = await setup(t);
+      await expect(mapToChip(t, s, { chip })).rejects.toThrow(/card-type chip/);
+      expect(await rows(t)).toHaveLength(0);
+    },
+  );
+
+  test.each(["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1st"])(
+    "accepts the card-type chip %s",
+    async (chip) => {
+      const t = newT();
+      const s = await setup(t);
+      await mapToChip(t, s, { chip, cardId: null });
+      expect((await rows(t))[0].meaning).toEqual({ kind: "chip", chip: chip.toUpperCase() });
+    },
+  );
+
+  test("holds the same bounds as define and drop: code tokens, token length, the cap, a gone card", async () => {
+    const t = newT();
+    const s = await setup(t);
+    for (const token of ["RC", "tc", "MGR", "unmatched-1", "SN25", "1/1"]) {
+      await expect(mapToChip(t, s, { token }), token).rejects.toThrow(/already knows/);
+    }
+    for (const token of ["", "   ", "x".repeat(33), "a\nb"]) {
+      await expect(mapToChip(t, s, { token }), JSON.stringify(token)).rejects.toThrow();
+    }
+    expect(await rows(t)).toHaveLength(0);
+    const gone = await t.run(async (ctx) => {
+      const id = await printCard(ctx, s.w, { number: "98" });
+      await ctx.db.delete(id);
+      return id;
+    });
+    await expect(mapToChip(t, s, { cardId: gone })).rejects.toThrow(/gone/);
+    await t.run(async (ctx) => {
+      for (let i = 0; i < MAX_ATTRIBUTE_TAGS; i += 1) {
+        await ctx.db.insert("attributeTags", {
+          token: `T${String(i).padStart(4, "0")}`,
+          meaning: { kind: "dropped" },
+          lastUpdated: WORLD_NOW,
+        });
+      }
+    });
+    await expect(mapToChip(t, s, { token: "ONE-TOO-MANY", cardId: null })).rejects.toThrow(/already \d+ tags/);
+    await mapToChip(t, s, { token: "T0007", cardId: null });
+    expect(await rows(t)).toHaveLength(MAX_ATTRIBUTE_TAGS);
+  });
+
+  test("one row per token: it switches between named, dropped and chip, and the same chip again writes nothing", async () => {
+    const t = newT();
+    const s = await setup(t);
+    await define(t, s, { cardId: null });
+    expect((await rows(t))[0].meaning).toEqual({ kind: "named", name: "Cross Zone" });
+    await mapToChip(t, s, { cardId: null });
+    expect(await rows(t)).toHaveLength(1);
+    expect((await rows(t))[0].meaning).toEqual({ kind: "chip", chip: "CO" });
+    const [row] = await rows(t);
+    const again = await mapToChip(t, s);
+    expect(again.scheduled).toBe(false);
+    expect((await rows(t))[0]).toEqual(row);
+    await mapToChip(t, s, { chip: "TC", cardId: null });
+    expect((await rows(t))[0].meaning).toEqual({ kind: "chip", chip: "TC" });
+    await admin(t).mutation(api.attributeTags.drop, { token: "XYZ" });
+    expect((await rows(t))[0].meaning).toEqual({ kind: "dropped" });
+    await mapToChip(t, s, { cardId: null });
+    await define(t, s, { cardId: null, name: "Back" });
+    expect(await rows(t)).toHaveLength(1);
+    expect((await rows(t))[0].meaning).toEqual({ kind: "named", name: "Back" });
+  });
+
+  test("the open card is rebuilt now to the text a card stored with the chip has", async () => {
+    const t = newT();
+    const s = await setup(t);
+    const expected = await textWithChipStored(t, s.open, "CO");
+    expect(expected.description).toContain("Coach (CO).");
+    expect(expected.title).not.toMatch(/XYZ|\bCO\b/);
+    const before = (await card(t, s.open))!;
+    expect(before.listingDescription).toContain("Attribute: XYZ.");
+    const out = await mapToChip(t, s);
+    expect(out).toEqual({ token: "XYZ", openCardRetitled: true, scheduled: true });
+    const after = (await card(t, s.open))!;
+    expect(after.listingTitle).toBe(expected.title);
+    expect(after.listingDescription).toBe(expected.description);
+    // The stored chips are the record: the card still carries the tag.
+    expect(after.attributes).toEqual(["XYZ"]);
+  });
+
+  test("the pages rebuild the leaf's generated cards, leave a hand edit and other leaves alone", async () => {
+    const t = newT();
+    const s = await setup(t);
+    const was = {
+      plain: (await card(t, s.plain))!,
+      elsewhere: (await card(t, s.elsewhere))!,
+      typed: (await card(t, s.typed))!,
+    };
+    await mapToChip(t, s);
+    await drainScheduled(t);
+    const generated = (await card(t, s.generated))!;
+    expect(generated.listingTitle).not.toContain("xyz");
+    expect(generated.listingDescription).toContain("Coach (CO).");
+    expect(generated.listingDescription).not.toContain("Attribute:");
+    expect(await card(t, s.typed)).toEqual(was.typed);
+    expect(await card(t, s.plain)).toEqual(was.plain);
+    expect(await card(t, s.elsewhere)).toEqual(was.elsewhere);
+  });
+
+  test("a page reads the card as it was BEFORE: chip to named and chip to dropped reach a chip-mapped card", async () => {
+    const t = newT();
+    const s = await setup(t);
+    await mapToChip(t, s);
+    await drainScheduled(t);
+    expect((await card(t, s.generated))!.listingDescription).toContain("Coach (CO).");
+    await define(t, s);
+    await drainScheduled(t);
+    const named = (await card(t, s.generated))!;
+    expect(named.listingDescription).toContain("Cross Zone (XYZ).");
+    expect(named.listingDescription).not.toContain("Coach (CO).");
+    await mapToChip(t, s);
+    await drainScheduled(t);
+    expect((await card(t, s.generated))!.listingDescription).toContain("Coach (CO).");
+    await admin(t).mutation(api.attributeTags.drop, { token: "XYZ", cardId: s.open });
+    await drainScheduled(t);
+    const dropped = (await card(t, s.generated))!;
+    expect(dropped.listingDescription).not.toContain("Coach");
+    expect(dropped.listingDescription).not.toContain("XYZ");
+  });
+
+  test("a card stored with CO and the tag both reads one CO, and the forget returns the tag to unknown", async () => {
+    const t = newT();
+    const s = await setup(t);
+    await t.run((ctx) => ctx.db.patch(s.open, { attributes: ["CO", "XYZ"] }));
+    await mapToChip(t, s);
+    const after = (await card(t, s.open))!;
+    expect(after.listingDescription!.match(/Coach \(CO\)\./g)).toHaveLength(1);
+    await admin(t).mutation(api.attributeTags.forget, { token: "XYZ" });
+    const map = await t.run((ctx) => loadTagMap(ctx));
+    expect(unknownTagTokens(["CO", "XYZ"], map)).toEqual(["XYZ"]);
+  });
+
+  test("a mapped tag is not unknown; one with no row, and one mapped to nothing real, still is", async () => {
+    const t = newT();
+    const s = await setup(t);
+    await mapToChip(t, s, { cardId: null });
+    const map = await t.run((ctx) => loadTagMap(ctx));
+    expect(unknownTagTokens(["xyz", "OTHER"], map)).toEqual(["OTHER"]);
+    // A hand-written row naming a chip the vocabulary does not offer reads as no row.
+    await t.run((ctx) =>
+      ctx.db.insert("attributeTags", { token: "BAD", meaning: { kind: "chip", chip: "RC" }, lastUpdated: WORLD_NOW }),
+    );
+    const withBad = await t.run((ctx) => loadTagMap(ctx));
+    expect(withBad.map((e) => e.token)).toEqual(["XYZ"]);
+    expect(unknownTagTokens(["BAD"], withBad)).toEqual(["BAD"]);
+  });
+
+  test("the collection side reads the mapped tag as the chip: the catalog feature and a smart-binder CO rule", async () => {
+    const t = newT();
+    const s = await setup(t);
+    const coRule: StoredRule = {
+      version: 1,
+      match: "all",
+      terms: [{ test: { kind: "feature", feature: "CO" } }],
+    };
+    const read = () =>
+      t.run(async (ctx) => {
+        const stored = (await ctx.db.get(s.open))!;
+        const reader = new FactReader(ctx as never);
+        const facts = await reader.facts(stored, { cameos: false });
+        return {
+          catalog: cardFeatures(stored, await reader.catalog.tagsFor(stored)),
+          viaCard: (await reader.catalog.card(stored)).features,
+          matches: ruleMatches(coRule, facts),
+        };
+      });
+    expect(await read()).toEqual({ catalog: [], viaCard: [], matches: false });
+    await mapToChip(t, s, { cardId: null });
+    expect(await read()).toEqual({ catalog: ["CO"], viaCard: ["CO"], matches: true });
+    await admin(t).mutation(api.attributeTags.drop, { token: "XYZ" });
+    expect(await read()).toEqual({ catalog: [], viaCard: [], matches: false });
+  });
+
+  test("a card with no tag outside the code table reads the vocabulary not at all, on the collection side too", async () => {
+    const t = newT();
+    const s = await setup(t);
+    const reads = await t.run(async (ctx) => {
+      let n = 0;
+      const db = new Proxy(ctx.db, {
+        get(target, prop, receiver) {
+          if (prop === "query") {
+            return (table: string) => {
+              if (table === "attributeTags") n += 1;
+              return (target as never as { query: (t: string) => unknown }).query(table);
+            };
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+      const reader = new FactReader({ db } as never);
+      await reader.catalog.tagsFor((await ctx.db.get(s.plain))!);
+      const none = n;
+      const tagged = (await ctx.db.get(s.open))!;
+      await reader.catalog.tagsFor(tagged);
+      await reader.catalog.tagsFor(tagged);
+      return { none, shared: n };
+    });
+    expect(reads).toEqual({ none: 0, shared: 1 });
   });
 });

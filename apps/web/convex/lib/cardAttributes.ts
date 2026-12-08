@@ -133,35 +133,77 @@ export function claimedChipTokens(raw: ReadonlyArray<string> | null | undefined)
 }
 
 /**
- * Is `stored` the chip `want` (upper case)? Case-insensitive. NEO-743 (Jason,
- * 2026-12-07: "Treat as #'d chip"): a stored bare "SN" (BSC's serial-numbered
- * tag with no print run) is the `NUM` chip.
+ * NEO-743 — the card-tag vocabulary as the chip readers need it: a token and
+ * what it means. Structural, so this module needs no import of
+ * `attributeTags.ts` (which imports this one); `AttributeTagEntries` fits it.
  */
-function isChip(stored: string, want: string): boolean {
+export type ChipAliasEntries = ReadonlyArray<{
+  token: string;
+  meaning: { kind: string; chip?: string };
+}>;
+
+/**
+ * NEO-743 (Jason, 2026-12-07: "Yes, offer chips too") — the NB chip a stored
+ * token is mapped to in the vocabulary, or undefined. A map row `{kind:
+ * "chip", chip: "CO"}` makes a stored "HC" read as the `CO` chip everywhere a
+ * chip is read. Only a card-type chip (`CARD_TYPE_CHIP_TOKENS`) can be the
+ * target, whatever a row says; a code token is never an alias. `tags` holds
+ * normalized (trimmed, upper-cased) tokens, as `attributeTags.ts` builds them.
+ */
+export function chipAliasOf(
+  tags: ChipAliasEntries | null | undefined,
+  stored: string,
+): string | undefined {
+  if (!tags || tags.length === 0) return undefined;
   const upper = stored.trim().toUpperCase();
-  return upper === want || (want === "NUM" && isBareSerialToken(stored));
+  if (upper.length === 0 || isCodeAttributeToken(upper)) return undefined;
+  const meaning = tags.find((entry) => entry.token === upper)?.meaning;
+  if (meaning?.kind !== "chip" || meaning.chip === undefined) return undefined;
+  const chip = meaning.chip.trim().toUpperCase();
+  return CARD_TYPE_CHIP_TOKENS.includes(chip) ? chip : undefined;
 }
 
-/** Is `token` among `attrs`? Case-insensitive; tolerates a missing list. */
+/**
+ * Is `stored` the chip `want` (upper case)? Case-insensitive. NEO-743 (Jason,
+ * 2026-12-07: "Treat as #'d chip"): a stored bare "SN" (BSC's serial-numbered
+ * tag with no print run) is the `NUM` chip. A token the vocabulary maps to a
+ * chip (`chipAliasOf`) is that chip too.
+ */
+function isChip(stored: string, want: string, tags?: ChipAliasEntries | null): boolean {
+  const upper = stored.trim().toUpperCase();
+  return (
+    upper === want ||
+    (want === "NUM" && isBareSerialToken(stored)) ||
+    chipAliasOf(tags, upper) === want
+  );
+}
+
+/**
+ * Is `token` among `attrs`? Case-insensitive; tolerates a missing list. With
+ * `tags` (the vocabulary), a stored token mapped to `token` counts.
+ */
 export function hasAttribute(
   attrs: ReadonlyArray<string> | null | undefined,
   token: string,
+  tags?: ChipAliasEntries | null,
 ): boolean {
   if (!attrs) return false;
   const want = token.trim().toUpperCase();
-  return attrs.some((a) => isChip(a, want));
+  return attrs.some((a) => isChip(a, want, tags));
 }
 
 /**
  * `attrs` without the chip `token`: every spelling of it, so removing `NUM`
- * also removes a stored bare "SN" (NEO-743). Order kept.
+ * also removes a stored bare "SN" (NEO-743), and, given `tags`, removing `CO`
+ * also removes a stored token the vocabulary maps to `CO`. Order kept.
  */
 export function withoutAttribute(
   attrs: ReadonlyArray<string>,
   token: string,
+  tags?: ChipAliasEntries | null,
 ): string[] {
   const want = token.trim().toUpperCase();
-  return attrs.filter((a) => !isChip(a, want));
+  return attrs.filter((a) => !isChip(a, want, tags));
 }
 
 /** The chips whose detail lives in `cardChecklist.cardError`. */
@@ -256,8 +298,14 @@ function trimmedOrUndefined(value: string | null | undefined): string | undefine
   return t ? t : undefined;
 }
 
-/** Read a card's traits from its chips (and its autograph format). */
-export function cardTraits(card: CardTraitsInput): CardTraits {
+/**
+ * Read a card's traits from its chips (and its autograph format). Given
+ * `tags` (the vocabulary), a stored token mapped to a chip is read AS that
+ * chip: it leaves `other` as the chip's own token ("HC" mapped to CO reads as
+ * "CO", once), so every reader of `other` (title, description, eBay Features,
+ * `unknownTagTokens`) sees the card it would see with the chip stored.
+ */
+export function cardTraits(card: CardTraitsInput, tags?: ChipAliasEntries | null): CardTraits {
   const attrs = card.attributes ?? [];
   const autograph = hasAttribute(attrs, "AU");
 
@@ -287,8 +335,10 @@ export function cardTraits(card: CardTraitsInput): CardTraits {
   const other: string[] = [];
   const seen = new Set<string>();
   for (const raw of attrs) {
-    const token = raw.trim();
-    if (!token) continue;
+    const stored = raw.trim();
+    if (!stored) continue;
+    // NEO-743: a token the vocabulary maps to a chip is that chip.
+    const token = chipAliasOf(tags, stored) ?? stored;
     const upper = token.toUpperCase();
     if (NAMED_TOKENS.has(upper)) continue;
     if (upper.startsWith("UNMATCHED-")) continue;

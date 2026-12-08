@@ -13,9 +13,17 @@
  *   the Tidy Up tile's live "known tags".
  * - `define({ token, name, cardId? })`: the token becomes `named`.
  * - `drop({ token, cardId? })`: the token becomes `dropped`.
+ * - `mapToChip({ token, chip, cardId? })`: the token becomes one of NB's
+ *   card-type chips (Jason, 2026-12-07: "Yes, offer chips too"; `chip` is a
+ *   `CARD_TYPE_CHIP_TOKENS` token, e.g. BSC's HC to CO "Coach"). A card carrying
+ *   the token then reads exactly as a card carrying the chip: its title,
+ *   description, eBay Features, the drawer toggle and the smart-binder rules.
+ *   A separate mutation (not a union arg on `define`) so each verb keeps one
+ *   plain arg shape, as `drop` does. Same bounds, cap, code-token refusal,
+ *   open-card rebuild and leaf retitle chain as the other two.
  * - `forget({ token })`: the row goes; the token is unknown again. Rewrites no
  *   stored text (a title written meanwhile keeps what it says).
- * - All three writers are `requireAdmin`. A token the code already names
+ * - All writers are `requireAdmin`. A token the code already names
  *   (`isCodeAttributeToken`) is refused: the code table wins. At most
  *   `MAX_ATTRIBUTE_TAGS` rows.
  * - `cardId` is the card the admin has open (Tidy Up). The call rebuilds that
@@ -49,14 +57,14 @@ import { requireAdmin } from "./auth";
 import { attributeTagMeaningValidator } from "./schema";
 import {
   MAX_ATTRIBUTE_TAGS,
+  chipTargetProblem,
   normalizeTagName,
   normalizeTagToken,
-  tagMapForTokens,
   tagTokenProblem,
   withTagMeaning,
   type AttributeTagMeaning,
 } from "./lib/attributeTags";
-import { findTagRow, loadTagRows } from "./lib/attributeTagStore";
+import { findTagRow, loadTagRows, tagMapForAttributes } from "./lib/attributeTagStore";
 import { cardTraits, isCodeAttributeToken } from "./lib/cardAttributes";
 import {
   generatedTextForms,
@@ -96,7 +104,9 @@ export const list = query({
 
 function sameMeaning(a: AttributeTagMeaning, b: AttributeTagMeaning): boolean {
   if (a.kind !== b.kind) return false;
-  return a.kind === "named" && b.kind === "named" ? a.name === b.name : true;
+  if (a.kind === "named" && b.kind === "named") return a.name === b.name;
+  if (a.kind === "chip" && b.kind === "chip") return a.chip === b.chip;
+  return true;
 }
 
 /** The one writer of a token's meaning. See the module note. */
@@ -177,6 +187,23 @@ export const drop = mutation({
   },
 });
 
+export const mapToChip = mutation({
+  args: {
+    token: v.string(),
+    /** One of the card-type chips (`CARD_TYPE_CHIP_TOKENS`), e.g. "CO". */
+    chip: v.string(),
+    /** The card open in Tidy Up, rebuilt in this call. */
+    cardId: v.optional(v.id("cardChecklist")),
+  },
+  returns: saveResultValidator,
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const problem = chipTargetProblem(args.chip);
+    if (problem) throw new ConvexError(problem);
+    return await saveMeaning(ctx, args, { kind: "chip", chip: args.chip.trim().toUpperCase() });
+  },
+});
+
 export const forget = mutation({
   args: { token: v.string() },
   returns: v.object({ removed: v.boolean() }),
@@ -196,7 +223,7 @@ export const forget = mutation({
 });
 
 /**
- * One scheduled page of `define` / `drop`: the leaf's cards in sort order,
+ * One scheduled page of `define` / `drop` / `mapToChip`: the leaf's cards in sort order,
  * the ones carrying the token rebuilt where their text is the builder's own.
  */
 export const retitleTagPage = internalMutation({
@@ -253,14 +280,13 @@ async function retitleCardForTag(
   oldMeaning: AttributeTagMeaning | undefined,
   cache: ReturnType<typeof newStoredCardReadCache>,
 ): Promise<boolean> {
-  const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
-  const before = {
-    ...inputs,
-    attributeTags: tagMapForTokens(
-      withTagMeaning(inputs.attributeTags, token, oldMeaning),
-      inputs.otherAttributes ?? [],
-    ),
-  };
+  // The card as it read BEFORE the save: the whole vocabulary with this one
+  // token as it was, so a chip mapping (which moves the token in and out of
+  // the card's own chips) reads as it did too.
+  const current = await tagMapForAttributes(ctx, card.attributes, cache.attributeTags);
+  const { inputs: before } = await listingInputsForStoredCard(ctx, card, cache, {
+    attributeTags: withTagMeaning(current, token, oldMeaning),
+  });
   const forms = generatedTextForms(before);
   const patch: Partial<Doc<"cardChecklist">> = {};
   await rebuildListingText(ctx, card, patch, cache);

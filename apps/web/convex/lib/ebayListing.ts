@@ -299,7 +299,7 @@ export interface EbayAspectFacts {
    * NEO-743: what the `attributeTags` table says about this card's chips that
    * have a row (named: the name goes in Features; dropped: nothing does).
    * The card's own slice, resolved by the caller. Absent: every such chip is
-   * unknown and goes as stored.
+   * unknown and goes as stored. A token mapped to a chip is read as that chip.
    */
   attributeTags?: readonly AttributeTagEntry[];
   /** `features.autographed`: the autograph FORMAT ("On Card" / "Sticker/Label"); read only while AU is on. */
@@ -412,7 +412,7 @@ export function buildEbayAspects(
     cardVariation: facts.cardVariation,
     variationOfCardId: facts.variationOfCardId,
     cardError: facts.cardError,
-  });
+  }, facts.attributeTags);
   put("Features", ebayFeatureWords(traits, facts.attributeTags));
   // NEO-693 D7: the AU chip is the record of a signature; the format is a
   // detail sent only when it is a real one.
