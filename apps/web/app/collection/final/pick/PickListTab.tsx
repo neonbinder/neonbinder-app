@@ -1161,9 +1161,13 @@ function PickTable({
         className={`${headCell} max-md:hidden ${className}`}
       >
         {also && condensed ? (
-          <span className="inline-flex items-center gap-2">
+          // NEO-753: with the Variant column in the row, a table short of 90rem of room steers its
+          // columns: Variant keeps a reading width, Set sizes to its content (mostly a serial) and
+          // Player takes the rest. So here the two sorts may stack, as Spacious's do. Wider, every
+          // column fits its content and none of this applies.
+          <span className="inline-flex flex-wrap items-center gap-x-2 @min-[90rem]:flex-nowrap">
             {sortButton(key)}
-            <span aria-hidden="true" className="text-ink-3">
+            <span aria-hidden="true" className="hidden text-ink-3 @min-[90rem]:inline">
               ·
             </span>
             {sortButton(also)}
@@ -1224,12 +1228,12 @@ function PickTable({
             )}
             {showQty && sortHead("qty", condensed ? "w-14 md:w-1" : "w-14")}
             {/* The walk already runs Base, then each insert and parallel by name: the variant does not sort apart. */}
-            <th scope="col" className={`${headCell} max-md:hidden`}>
+            <th scope="col" className={`${headCell} max-md:hidden ${condensed ? "w-1 @min-[62rem]:w-[10.5rem] @min-[90rem]:w-auto" : ""}`}>
               Variant
             </th>
             {sortHead("number", condensed ? "md:w-1" : "w-16")}
             {sortHead("player", condensed ? "" : "@min-[62rem]:w-[30%]")}
-            {sortHead("set", setInCells && !condensed ? "@min-[62rem]:min-w-36" : "", "detail")}
+            {sortHead("set", condensed ? "@max-[90rem]:w-1" : setInCells ? "@min-[62rem]:min-w-36" : "", "detail")}
             {sortHead("condition", condensed ? "md:w-1" : "")}
             {sortHead("order", condensed ? "md:w-1" : "w-28")}
             <th scope="col" className={`${headCell} md:hidden`}>
@@ -1829,8 +1833,8 @@ function VariantWordChip({ word }: { word: string }) {
 
 /**
  * A sale filed with its set by the listing's words alone: NB has no card for it, and the chip
- * says so (the dashed edge echoes the "?" picture). It sits under the variant chip in the Set
- * cell, where the row's place is read; the chip is the whole message, so the row carries no note.
+ * says so (the dashed edge echoes the "?" picture). It rides the Set cell, where the row's place
+ * is read (the variant has its own column); the chip is the whole message, so the row carries no note.
  * Can't find it never shows it: its heading already says as much. A row filed by its title
  * alone is Can't find it's kin, not a listing with a place: no chip.
  */
@@ -2015,16 +2019,17 @@ function CondensedRow({
     </span>
   );
 
-  // Venue and number never break inside either. A stray's order
+  // An order's venue and number never break apart (a row wraps between orders). A stray's order
   // opens that sale on the Sales tab: the sales platform is where to look.
   const orderText = (o: PickOrder) => (
-    <>
-      <span className="whitespace-nowrap">{o.venue}</span> <span className="whitespace-nowrap">{o.number}</span>
-    </>
+    <span className="whitespace-nowrap">
+      {o.venue} {o.number}
+    </span>
   );
   // Stacked on a phone; on a wide screen up to two orders join with a comma on one line, more wrap between orders only.
+  // NEO-753: short of 62rem of room (the Variant column took its share) the two may wrap between orders too.
   const orders = (
-    <span className={`max-md:flex max-md:flex-col md:block ${row.orders.length <= 2 ? "md:whitespace-nowrap" : ""}`}>
+    <span className={`max-md:flex max-md:flex-col md:block ${row.orders.length <= 2 ? "@min-[62rem]:whitespace-nowrap" : ""}`}>
       {row.orders.map((o, i) => (
         <Fragment key={o.id}>
           {i > 0 && <span className="max-md:hidden">, </span>}

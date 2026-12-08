@@ -733,7 +733,8 @@ describe("NEO-522: Spacious or Condensed rows", () => {
     const skenes = await rowOf(/^Pulled #150 Paul Skenes/);
     const orderCell = [...skenes.querySelectorAll("td")].find((td) => td.textContent?.includes("eBay 12-3456") && !td.className.split(/\s+/).includes("md:hidden"))!;
     expect(orderCell.textContent).toMatch(/BSC 88213,\s*eBay 12-3456/);
-    expect(orderCell.firstElementChild?.className).toContain("md:whitespace-nowrap");
+    // (NEO-753: short of 62rem of room the two may wrap between orders, so the nowrap starts there.)
+    expect(orderCell.firstElementChild?.className).toContain("@min-[62rem]:whitespace-nowrap");
   });
 
   it("is one Tab stop: the checked option; the arrow keys, Home and End move and pick", async () => {
