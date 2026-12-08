@@ -4,7 +4,7 @@ import {
   isDocumentScroller,
 } from "../../lib/dnd/pointer-bounded-scroll";
 
-// The lib/ project has no DOM, so the event-shaped cases live here (NEO-685).
+// Lives here because the lib/ vitest project has no DOM; covers the event-dependent cases of lib/dnd/pointer-bounded-scroll.ts (NEO-685).
 describe("dragPointerX with real events", () => {
   it("adds the drag's delta to a mouse activator's x", () => {
     const e = new MouseEvent("mousedown", { clientX: 120, clientY: 30 });
