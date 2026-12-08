@@ -105,6 +105,8 @@ describe("Out the Door, a sale NB holds no card for", () => {
     const bsc = { ...order("o1", "11-4c", [{ card: someCard, quantity: 1 }, { card: null, quantity: 1, title: "Whatever" }]), marketplace: "bsc" as const };
     expect(unitOf(bsc)).toBe("card");
     expect(unitOf({ ...bsc, marketplace: "ebay" })).toBe("item");
+    expect(unitOf({ ...bsc, marketplace: "myslabs" })).toBe("item");
+    expect(unitOf({ ...bsc, marketplace: "sportlots" })).toBe("card");
     drawOut([bsc]);
     expect(screen.getByText(/2 cards\. Sold today\./)).toBeTruthy();
     expect(screen.getByText(/1 order, 2 cards\./)).toBeTruthy();
@@ -112,6 +114,15 @@ describe("Out the Door, a sale NB holds no card for", () => {
     expect(screen.queryByText(/\bitems?\b/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Show all 2 cards/ }));
     expect(screen.getByRole("button", { name: /Hide the cards/ })).toBeTruthy();
+  });
+
+  it("a MySlabs order says items only when a line has no card, cards otherwise", () => {
+    const slabs = { ...order("o1", "11-4m", [{ card: someCard, quantity: 1 }]), marketplace: "myslabs" as const };
+    expect(unitOf(slabs)).toBe("card");
+    const mixed = { ...order("o2", "11-4n", [{ card: someCard, quantity: 1 }, { card: null, quantity: 1, title: "Graded Lot" }]), marketplace: "myslabs" as const };
+    expect(unitOf(mixed)).toBe("item");
+    drawOut([mixed]);
+    expect(screen.getByText(/2 items\. Sold today\./)).toBeTruthy();
   });
 
   it("a single line of several copies shows x N on the lead, not 'and N more' with nothing to open", () => {
