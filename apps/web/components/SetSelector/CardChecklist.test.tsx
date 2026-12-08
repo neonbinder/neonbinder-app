@@ -140,6 +140,7 @@ vi.mock("../../convex/_generated/api", () => ({
     parallelChecklistBuild: {
       getParallelsForBuild: "getParallelsForBuild",
       buildParallelChecklist: "buildParallelChecklist",
+      getParallelBuildMode: "getParallelBuildMode",
     },
     // NEO-487: the "Waiting on BuySportsCards…" lines read this per run key.
     marketplaceWaits: { forRun: "marketplaceWaits.forRun" },
@@ -249,6 +250,7 @@ beforeEach(() => {
   // Tests that set the skipped-names list in their body must not hand it to
   // whichever describe a shuffle runs next (the NEO-321 group never sets it).
   state.skippedNames = [];
+  state.buildMode = { addOnly: false };
 });
 // One function per test, like production's stable mutation reference: a
 // component re-rendering inside a test sees the same identity every time.
@@ -328,6 +330,11 @@ const state: {
    * Undefined (no wait) unless a test sets it.
    */
   marketplaceWait?: unknown;
+  /**
+   * NEO-752: what `getParallelBuildMode` answers (a parallel row with cards).
+   * `{ addOnly: false }` unless a test sets it; `undefined` is "not answered".
+   */
+  buildMode?: { addOnly: boolean };
 } = {
   cards: [],
   variantRow: { value: "Test Set" },
@@ -337,6 +344,7 @@ const state: {
   players: [],
   paused: [],
   skippedNames: [],
+  buildMode: { addOnly: false },
 };
 
 const pickerArgs: unknown[] = [];
@@ -359,6 +367,7 @@ vi.mock("convex/react", () => ({
     }
     if (ref === "entityReviewSkips.listForSet") return state.skippedNames;
     if (ref === "marketplaceWaits.forRun") return state.marketplaceWait;
+    if (ref === "getParallelBuildMode") return state.buildMode;
     // CrossListingImportModal's drill-down queries — never exercised here.
     return undefined;
   },
@@ -5333,6 +5342,35 @@ describe("CardChecklist — NEO-312 a parallel row's Sync slot builds instead of
     );
     expect(mockFetchChecklist).not.toHaveBeenCalled();
     expect(screen.queryByText(/Match Cards/)).toBeNull();
+  });
+});
+
+describe("CardChecklist — NEO-752 a check for new cards starts clean", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    state.cards = [settledCard()];
+    state.variantRow = { value: "Anime Kanji" };
+    state.ancestorChain = [];
+    state.liveCandidates = null;
+    state.buildMode = { addOnly: true };
+    mockGetParallelsForBuild.mockResolvedValue({ parallels: [], truncated: false });
+  });
+
+  it("the last check's result is gone while the next one runs, and the new result replaces it", async () => {
+    mockBuildParallelChecklist.mockResolvedValueOnce(
+      parallelBuiltResult({ mode: "addNew", copied: 0, added: { count: 0, cards: [] } }),
+    );
+    renderParallelRow();
+
+    fireEvent.click(screen.getByRole("button", { name: "Check for new cards" }));
+    expect(await screen.findByText(/No new cards/)).toBeTruthy();
+
+    // The second check hangs: the first one's line must not sit under it.
+    mockBuildParallelChecklist.mockImplementationOnce(() => new Promise(() => {}));
+    fireEvent.click(screen.getByRole("button", { name: "Check for new cards" }));
+
+    await waitFor(() => expect(screen.queryByText(/No new cards/)).toBeNull());
+    expect(await screen.findByRole("button", { name: "Checking…" })).toBeTruthy();
   });
 });
 

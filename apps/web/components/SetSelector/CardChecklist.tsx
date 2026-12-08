@@ -1172,6 +1172,22 @@ export default function CardChecklist({
    */
   const [buildWaitKey, setBuildWaitKey] = useState<string | null>(null);
   /**
+   * NEO-752 — a build or check starting clears the notice the last one left:
+   * "Added 2 new cards" must not sit under a check that is running again.
+   * Only the START (a key) clears; the end hands over `null` after the result
+   * line has been set, which it must not wipe.
+   */
+  const handleBuildWaitKey = useCallback(
+    (waitKey: string | null) => {
+      if (waitKey !== null) {
+        setSyncNotice(null);
+        setNoticeDetailOpen(false);
+      }
+      setBuildWaitKey(waitKey);
+    },
+    [setSyncNotice],
+  );
+  /**
    * NEO-478 — the publisher's checklist the operator added for THIS leaf:
    * in-view state (never the URL, never stored). Keyed on the leaf, so
    * moving to another row drops it, as the file itself is never kept.
@@ -3227,7 +3243,7 @@ export default function CardChecklist({
         runner={parallelRun}
         buttonRef={syncButtonRef}
         onResult={handleParallelBuildResult}
-        onWaitKey={setBuildWaitKey}
+        onWaitKey={handleBuildWaitKey}
       />
     ) : null;
   /**

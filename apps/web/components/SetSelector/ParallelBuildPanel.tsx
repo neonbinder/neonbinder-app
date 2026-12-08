@@ -323,6 +323,7 @@ export const SEE_CARDS_LABEL = "See which cards";
 /** NEO-752 — a collected parallel's button: it looks for new cards, never replaces. */
 export const CHECK_NEW_LABEL = "Check for new cards";
 export const CHECK_NEW_BUSY_LABEL = "Checking…";
+export const CHECK_NEW_STATUS = "Checking for new cards…";
 
 /** NEO-752 — the build only looked for new cards (the parallel holds collected cards). */
 export const isAddNewResult = (result: ParallelBuildResult): boolean =>
@@ -1007,6 +1008,9 @@ function useRunnerCore(defaultClient: BuildClient | null): ParallelBuildRunner {
         value: p.value,
         line: initialLine(p),
       }));
+      const addOnlyIds = new Set(
+        plan.parallels.filter((p) => p.addOnly === true).map((p) => p._id),
+      );
       const total = entries.length;
       const pulses = total > PULSE_AFTER;
       const snapshot = (): ParallelRunEntry[] =>
@@ -1066,6 +1070,9 @@ function useRunnerCore(defaultClient: BuildClient | null): ParallelBuildRunner {
             convex.action(api.parallelChecklistBuild.buildParallelChecklist, {
               parallelId,
               waitKey,
+              // The list said only new cards get added: so the server stops,
+              // rather than replace, if nothing is collected by the time it looks.
+              ...(addOnlyIds.has(parallelId) ? { expectMode: "addNew" as const } : {}),
             }),
           );
           line =
@@ -1637,15 +1644,18 @@ export function ParallelBuildButton({
   const hasCards = cardCount > 0;
   // NEO-752 — a parallel with collected cards is never replaced: the button
   // looks for new cards instead. Only a parallel with cards can be collected,
-  // so an empty one does not subscribe; an unanswered query reads as a
-  // rebuild, and the server decides again when the build lands.
+  // so an empty one does not subscribe. Until the query answers the button does
+  // not know which it is, so it is not ready: same label, `aria-disabled` and
+  // `aria-busy`, and pressing it does nothing (no confirm opens for a check
+  // that is not a rebuild). The server decides again when the build lands.
   const mode = useQuery(
     api.parallelChecklistBuild.getParallelBuildMode,
     hasCards ? { parallelId } : "skip",
   );
   const addOnly = hasCards && mode?.addOnly === true;
+  const modePending = hasCards && mode === undefined;
   const busy = building || (runner?.inFlight.has(parallelId) ?? false);
-  const blocked = busy || held;
+  const blocked = busy || held || modePending;
 
   const build = async () => {
     if (busy) return;
@@ -1653,7 +1663,12 @@ export function ParallelBuildButton({
     const waitKey = mintWaitKey();
     onWaitKey?.(waitKey);
     try {
-      const call = () => buildParallel({ parallelId, waitKey });
+      // A check says so: the server then refuses to turn it into a replacement
+      // if nothing is collected any more.
+      const call = () =>
+        addOnly
+          ? buildParallel({ parallelId, waitKey, expectMode: "addNew" })
+          : buildParallel({ parallelId, waitKey });
       const result: ParallelBuildResult | undefined = runner
         ? await runner.buildOne(parallelId, call)
         : await call();
@@ -1709,13 +1724,19 @@ export function ParallelBuildButton({
         onClick={activate}
         onKeyDown={(event) => activateOnEnter(event, activate, blocked)}
         aria-disabled={blocked || undefined}
-        aria-busy={busy || undefined}
+        aria-busy={busy || modePending || undefined}
         aria-haspopup={hasCards && !addOnly ? "dialog" : undefined}
         inert={confirming || undefined}
         title={label}
       >
         <span className="min-w-0 truncate">{label}</span>
       </NeonButton>
+      {/* Always mounted, so the region exists before it speaks (the house
+          live-region pattern). A check has no dialog and no result line until
+          it lands: this is what a screen reader hears while it runs. */}
+      <span role="status" className="sr-only">
+        {busy && addOnly ? CHECK_NEW_STATUS : ""}
+      </span>
       {confirming && (
         <ConfirmDialog
           title={copy.title}

@@ -54,6 +54,8 @@ import ParallelBuildPanel, {
   addedText,
   CHECK_NEW_LABEL,
   CHECK_NEW_BUSY_LABEL,
+  CHECK_NEW_STATUS,
+  REBUILD_CONFIRM_LABEL,
   blockedText,
   buildNotice,
   parallelLineText,
@@ -126,7 +128,9 @@ beforeEach(() => {
   mockActionFn.mockReset();
   mockUseAction.mockClear();
   mockUseQuery.mockClear();
-  buildMode = undefined;
+  // Answered as a rebuild, as the server says for a parallel nobody collects;
+  // a test of the unanswered state sets undefined itself.
+  buildMode = { addOnly: false };
 });
 
 describe("useParallelBuildRun — the runner's order", () => {
@@ -150,6 +154,27 @@ describe("useParallelBuildRun — the runner's order", () => {
     expect(byId.get(C_NO_IDS)?.kind).toBe("built");
     expect(byId.get(A)?.kind).toBe("built");
     expect(byId.get(D)?.kind).toBe("built");
+  });
+});
+
+describe("useParallelBuildRun — a run of add-only parallels expects add-only (NEO-752)", () => {
+  test("only the parallels the list called add-only send expectMode; the rest send what they always sent", async () => {
+    const withAddOnly = plan();
+    withAddOnly.parallels[0] = { ...withAddOnly.parallels[0], hasCards: true, addOnly: true };
+    mockQuery.mockResolvedValue(withAddOnly);
+    const sent = new Map<Id<"selectorOptions">, Record<string, unknown>>();
+    mockActionFn.mockImplementation(async (_ref: unknown, args: Record<string, unknown>) => {
+      sent.set(args.parallelId as Id<"selectorOptions">, args);
+      return builtResult();
+    });
+
+    const { result } = renderHook(() => useParallelBuildRun());
+    await act(async () => {
+      await result.current.start({ id: INSERT_ID, value: "Anime" });
+    });
+
+    expect(sent.get(A)).toMatchObject({ expectMode: "addNew" });
+    expect(sent.get(D)).not.toHaveProperty("expectMode");
   });
 });
 
@@ -506,9 +531,11 @@ describe("ParallelBuildButton — a collected parallel checks for new cards (NEO
 
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(onResult).toHaveBeenCalled());
+    // A check says it expects a check: the server will not turn it into a replace.
     expect(mockActionFn).toHaveBeenCalledWith({
       parallelId: A,
       waitKey: expect.stringMatching(/^[A-Za-z0-9_-]{1,64}$/),
+      expectMode: "addNew",
     });
     expect(onResult.mock.calls[0][0]).toMatchObject({
       text: "Chrome — Added 2 new cards. BSC only.",
@@ -546,10 +573,56 @@ describe("ParallelBuildButton — a collected parallel checks for new cards (NEO
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
-  test("a mode not yet answered reads as a rebuild, as before", () => {
+  test("a rebuild never sends an expected mode", async () => {
+    buildMode = { addOnly: false };
+    mockActionFn.mockResolvedValue(addResult());
+    renderButton(12);
+    fireEvent.click(screen.getByRole("button", { name: "Rebuild from Base" }));
+    fireEvent.click(await screen.findByRole("button", { name: REBUILD_CONFIRM_LABEL }));
+    await waitFor(() => expect(mockActionFn).toHaveBeenCalled());
+    expect(mockActionFn.mock.calls[0][0]).not.toHaveProperty("expectMode");
+  });
+
+  test("a mode not yet answered is not ready: same label, aria-disabled and aria-busy, and pressing it opens nothing", () => {
     buildMode = undefined;
     renderButton(12);
-    expect(screen.getByRole("button", { name: "Rebuild from Base" })).toBeTruthy();
+    const button = screen.getByRole("button", { name: "Rebuild from Base" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(button);
+    fireEvent.keyDown(button, { key: "Enter" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mockActionFn).not.toHaveBeenCalled();
+  });
+
+  test("an empty parallel never waits on the mode: it builds at once", async () => {
+    buildMode = undefined;
+    mockActionFn.mockResolvedValue(addResult());
+    renderButton(0);
+    const button = screen.getByRole("button", { name: /^Build from/ });
+    expect(button.getAttribute("aria-disabled")).toBeNull();
+    expect(button.getAttribute("aria-busy")).toBeNull();
+    fireEvent.click(button);
+    await waitFor(() => expect(mockActionFn).toHaveBeenCalled());
+  });
+
+  test("a check says so in an always-mounted live region while it runs", async () => {
+    buildMode = { addOnly: true };
+    const pending = deferred<ParallelBuildResult>();
+    mockActionFn.mockReturnValue(pending.promise);
+    renderButton();
+    const region = screen.getByRole("status");
+    expect(region.textContent).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: CHECK_NEW_LABEL }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(CHECK_NEW_STATUS));
+    // The same node: it existed before it spoke.
+    expect(screen.getByRole("status")).toBe(region);
+
+    await act(async () => {
+      pending.resolve(addResult({ added: { count: 0, cards: [] } }));
+    });
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(""));
   });
 });
 

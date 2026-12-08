@@ -204,14 +204,14 @@ describe("planNewParallelCards — a source card the parallel lacks", () => {
     expect(result.born).toEqual([{ cardNumber: "250", bsc: fetched.bsc[0] }]);
   });
 
-  test("a number that differs from the source's only in the prefix pairs, and keeps the parallel's number", () => {
+  test("a number that differs from the source's only in the prefix pairs, and hands back the number it paired by", () => {
     const source = [sourceCard({ id: "s1", who: "Player P", cardNumber: "89B-1" })];
     const fetched = {
       bsc: [onMarketplace({ ref: "b-1", who: "Player P", cardNumber: "89M-1" })],
     };
     const result = plan({ source, fetched });
     expect(result.copies).toEqual([
-      { sourceCardId: "s1", bsc: fetched.bsc[0], cardNumber: "89M-1" },
+      { sourceCardId: "s1", bsc: fetched.bsc[0], prefixNumber: "89M-1" },
     ]);
     expect(result.born).toEqual([]);
   });
@@ -266,14 +266,38 @@ describe("planNewParallelCards — across sides", () => {
     ]);
   });
 
-  test("a born number has the parallel's prefix taken off, across sides", () => {
+  test("a born number is the marketplace's as given, the lettered one across sides (the commit's, never prefix-stripped)", () => {
     const fetched = {
-      bsc: [onMarketplace({ ref: "b-1", who: "Aidan Hutchinson", cardNumber: "CH-142" })],
+      bsc: [onMarketplace({ ref: "b-1", who: "Aidan Hutchinson", cardNumber: " CH-142 " })],
       sportlots: [onMarketplace({ ref: "sl-1", who: "Aidan Hutchinson", cardNumber: "142" })],
     };
     const result = plan({ fetched, prefixes: { parallel: "CH-" } });
     expect(result.born).toEqual([
-      { cardNumber: "142", bsc: fetched.bsc[0], sportlots: fetched.sportlots[0] },
+      { cardNumber: "CH-142", bsc: fetched.bsc[0], sportlots: fetched.sportlots[0] },
+    ]);
+  });
+
+  test("a born number from one side is that side's, trimmed, prefix kept", () => {
+    const fetched = {
+      sportlots: [onMarketplace({ ref: "sl-1", who: "Aidan Hutchinson", cardNumber: " CH-142" })],
+    };
+    const result = plan({ fetched, prefixes: { parallel: "CH-" } });
+    expect(result.born).toEqual([{ cardNumber: "CH-142", sportlots: fetched.sportlots[0] }]);
+  });
+
+  test("both sides paired a copy by prefix: the prefix number is the one NB prefers", () => {
+    const source = [sourceCard({ id: "s1", who: "Player P", cardNumber: "89B-1" })];
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-1", who: "Player P", cardNumber: "89M-1" })],
+      sportlots: [onMarketplace({ ref: "sl-1", who: "Player P", cardNumber: "89M-1" })],
+    };
+    expect(plan({ source, fetched }).copies).toEqual([
+      {
+        sourceCardId: "s1",
+        bsc: fetched.bsc[0],
+        sportlots: fetched.sportlots[0],
+        prefixNumber: "89M-1",
+      },
     ]);
   });
 

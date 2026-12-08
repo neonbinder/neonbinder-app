@@ -113,6 +113,12 @@ export type FetchedParallelCard = {
   printRun?: number;
   /** NEO-714 — the print run that is not serial numbered, as the side's own row gave it. */
   unnumberedPrintRun?: number;
+  /**
+   * NEO-752 — the team names the row prints, as the adapter parsed them. Read
+   * only by a card born from this row (a team the data names is a claim); the
+   * linker never looks at it.
+   */
+  teams?: string[];
 };
 
 /**

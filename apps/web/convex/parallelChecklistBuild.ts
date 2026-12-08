@@ -147,8 +147,9 @@ import {
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS, parallelBuildHold } from "./features/cardAttention";
 import { preferCardNumber } from "../lib/cards/card-number";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
-import { sameNamePlayers } from "./players";
-import { cleanCardNameForWrite } from "./lib/cardNameWrite";
+import { narrowSameNamePlayersByCardYear, sameNamePlayers } from "./players";
+import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
+import { resolveVariationParents } from "../lib/cards/variations";
 import { listingNamesAPlayer } from "./lib/cardPlayerDefaults";
 import { planNewParallelCards } from "./lib/parallelNewCards";
 import { checklistRowFactsForCards, type ChecklistRowFacts } from "./lib/variantPrintRun";
@@ -1296,12 +1297,17 @@ export const getParallelBuildMode = query({
   returns: v.object({ addOnly: v.boolean() }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const cards = await ctx.db
+    // Bounded by bytes as well as rows, as the card loaders are.
+    const { page: cards } = await ctx.db
       .query("cardChecklist")
       .withIndex("by_selector_option", (q) =>
         q.eq("selectorOptionId", args.parallelId),
       )
-      .take(PARALLEL_MODE_CARDS);
+      .paginate({
+        numItems: PARALLEL_MODE_CARDS,
+        cursor: null,
+        maximumBytesRead: BLOCK_CHECK_PAGE_BYTES,
+      });
     for (const card of cards) {
       if (await cardIsCollected(ctx, card._id)) return { addOnly: true };
     }
@@ -2016,6 +2022,9 @@ async function openCopyPage(
     parallelNoTeam,
     parallelTeamNames,
     parallelTeamSplits,
+    // NEO-752 — the set's year, read once per page and only for a born card
+    // whose printed name several NB players answer to (the card-year narrowing).
+    setYearCache: {} as { read?: true; year?: number },
     // NEO-358 — every card adds to the parallel's counts; flushed once, last.
     countLedger: createCardCountLedger(),
     // NEO-556 — cards born owing a BSC team lookup, queued once per page
@@ -2536,7 +2545,7 @@ export const insertParallelCardsPage = internalMutation({
  * marketplace row, never copied.
  */
 const bornValidator = v.object({
-  /** The marketplace's number minus the parallel's prefix, across sides. */
+  /** The marketplace's number as given, trimmed; across sides the one NB prefers (`preferCardNumber`). */
   cardNumber: v.string(),
   cardName: v.string(),
   /** The names the listing prints on the card (BSC's, else SportLots'). */
@@ -2547,6 +2556,18 @@ const bornValidator = v.object({
   unnumberedPrintRun: v.optional(v.number()),
   isVariation: v.optional(v.boolean()),
   cardVariation: v.optional(v.string()),
+  /**
+   * The team names the listing prints (BSC's, then SportLots'). The marketplace
+   * names a team, so no automated rule writes a different one (product
+   * invariant 8): they stay pending names for the operator.
+   */
+  teams: v.optional(v.array(v.string())),
+  /** The action's own name for this card, so a later variation can name it as its parent. */
+  key: v.optional(v.string()),
+  /** A variation's parent: a card already on the parallel, or one copied this run. */
+  variationOfCardId: v.optional(v.id("cardChecklist")),
+  /** A variation's parent born in this same call (`key` of the parent). */
+  variationOfBornKey: v.optional(v.string()),
 });
 type BornArg = Infer<typeof bornValidator>;
 
@@ -2579,23 +2600,33 @@ async function parallelHoldsRef(
 
 /**
  * One card born from a marketplace row (NEO-752, D4). Built as the checklist
- * commit builds a synced card, with the parts the commit's own functions
- * already answer:
+ * commit builds a synced card (`commitChunk`'s insert branch), with the parts
+ * the commit's own functions already answer:
  *
- *   - the name is cleansed (`cleanCardNameForWrite`);
+ *   - the number and the name are stored as the marketplace row gave them
+ *     (the adapter has already cleaned the name), as the commit stores a
+ *     card's `cardNumber` and `cardName`;
  *   - each printed name resolves to a player only when `sameNamePlayers` finds
- *     exactly one (the commit's fast path); every other name stays a pending
- *     name for the operator (`boundPendingNames`);
+ *     exactly one, or, for several, when `narrowSameNamePlayersByCardYear`
+ *     leaves exactly one (the set's year, then the printed team); every other
+ *     name stays a pending name for the operator (`boundPendingNames`);
  *   - a card whose listing printed a name never takes the "Player on every
  *     card" default (`listingNamedPlayer`, product invariant 8), the cameos
  *     still apply (`bornCardPlayers`);
- *   - the team is the parallel's set-level default, or its "No Team" stamp when
+ *   - a team the listing prints is a data claim (product invariant 8): its
+ *     names are pending team names for the operator and hold the parallel's
+ *     set-level team back (`defaultTeamOnCardIds`). With none printed the team
+ *     is the parallel's set-level default, or its "No Team" stamp when
  *     `noTeamCardVerdict` says so, and a BSC-linked card with no team is queued
- *     for its team lookup (`bscTeamLookupOwed`). The marketplace names no team
- *     here, so nothing holds the default back;
+ *     for its team lookup (`bscTeamLookupOwed`);
  *   - features come from the parallel's snapshot; the card is a card OF the
  *     parallel (`parallelName`);
- *   - no variation parent, `sortOrder` after the parallel's last card.
+ *   - `sortOrder` after the parallel's last card; a variation's parent is the
+ *     one the action resolved (`resolveVariationParents`), else none.
+ *
+ * Not ported, because the commit's own version is closures over the commit's
+ * state and not a function (no re-derivation here): the NEO-645 team fill from
+ * the same player's other cards and his career.
  */
 async function insertOneBorn(
   ctx: MutationCtx,
@@ -2603,10 +2634,20 @@ async function insertOneBorn(
   row: BornArg,
   sortOrder: number,
   ledger: CardCountLedger,
-): Promise<{ id: Id<"cardChecklist">; label: string }> {
+  parentOfBorn: Id<"cardChecklist"> | undefined,
+): Promise<{ id: Id<"cardChecklist">; label: string; titleFails: boolean }> {
   const { parallelId, parallel, parallelSnapshot } = env;
   const sportId = requireCardSport(await env.parallelSport());
-  const cardName = cleanCardNameForWrite(row.cardName);
+  const cardNumber = row.cardNumber.trim();
+  const cardName = row.cardName;
+
+  // The teams the listing prints, bounded and deduped as the commit's
+  // `pendingTeamNames` are.
+  const pendingTeamNames = boundPendingNames(
+    Array.from(new Set((row.teams ?? []).map((t) => t.trim()).filter(Boolean))),
+    MAX_CARD_TEAMS,
+  );
+  const listingNamesATeam = pendingTeamNames.length > 0;
 
   const printed = Array.from(new Set(row.players.map((p) => p.trim()).filter(Boolean)));
   const playerIds: Array<Id<"players">> = [];
@@ -2614,7 +2655,23 @@ async function insertOneBorn(
   const resolvedNames: string[] = [];
   const unresolved: string[] = [];
   for (const nameOnCard of printed) {
-    const matches = await sameNamePlayers(ctx, normalizeEntityName(nameOnCard), sportId);
+    let matches = await sameNamePlayers(ctx, normalizeEntityName(nameOnCard), sportId);
+    if (matches.length > 1) {
+      // The commit's own narrowing, after its exactly-one check (NEO-254).
+      if (!env.setYearCache.read) {
+        env.setYearCache.read = true;
+        env.setYearCache.year = await findSetYearForSelectorOption(ctx, parallelId);
+      }
+      const setYear = env.setYearCache.year;
+      const narrowed = await narrowSameNamePlayersByCardYear(ctx, matches, {
+        ...(setYear !== undefined ? { cardYear: setYear } : {}),
+        cardTeamNames: pendingTeamNames,
+        sportId,
+      });
+      if (narrowed.playerId) {
+        matches = matches.filter((p) => p._id === narrowed.playerId);
+      }
+    }
     if (matches.length === 1) {
       playerIds.push(matches[0]._id);
       playerLinks.push({ playerId: matches[0]._id, nameOnCard });
@@ -2639,8 +2696,8 @@ async function insertOneBorn(
   );
 
   const teamDefault = defaultTeamOnCardIds(
-    { teamOnCardIds: undefined, pendingTeamNames: [] },
-    env.parallelTeamIds ? { teamIds: env.parallelTeamIds } : null,
+    { teamOnCardIds: undefined, pendingTeamNames },
+    env.parallelTeamIds && !listingNamesATeam ? { teamIds: env.parallelTeamIds } : null,
   );
   const teamOnCardIds = teamDefault.defaulted ? teamDefault.ids : undefined;
   const teamNames = teamDefault.defaulted ? env.parallelTeamNames : [];
@@ -2649,7 +2706,7 @@ async function insertOneBorn(
     env.parallelNoTeam &&
     noTeamCardVerdict({
       teamOnCardIds,
-      pendingTeamNames: [],
+      pendingTeamNames,
       teamNoneConfirmedAt: undefined,
       bscTeamName: undefined,
       teamCheckDoneAt: undefined,
@@ -2661,7 +2718,7 @@ async function insertOneBorn(
 
   const card: NewCardRow = {
     selectorOptionId: parallelId,
-    cardNumber: row.cardNumber,
+    cardNumber,
     cardName,
     playerIds: born.playerIds,
     playerLinks: born.playerLinks,
@@ -2677,18 +2734,38 @@ async function insertOneBorn(
     }),
     pendingPlayerNames,
     ...(listingNamed ? { listingNamedPlayer: true as const } : {}),
-    pendingTeamNames: [],
+    pendingTeamNames,
     sortOrder,
     playerNames: born.playerNames,
     teamNames,
     ...(teamSplits.length > 0 ? { teamSplits } : {}),
     parallelName: parallel.value,
-    ...(noTeamStamp ? { carried: noTeamStamp } : {}),
+    ...(noTeamStamp || parentOfBorn
+      ? {
+          carried: {
+            ...(noTeamStamp ?? {}),
+            ...(parentOfBorn ? { variationOfCardId: parentOfBorn } : {}),
+          },
+        }
+      : {}),
   };
+  const bornSet = { ...env.set, inheritedFeatures: parallelSnapshot };
+  // NEO-535 — the title the card is born with, counted when it still fails
+  // (over 80 after every cut, or short a first name), as a copy's is: the Card
+  // titles dialog's count. No source card, so no hand edit to carry.
+  const { assessment } = assessNewCardListing(card, bornSet, {
+    playerNames: card.playerNames,
+    teamNames: card.teamNames,
+    teamSplits: card.teamSplits,
+    cameoNames: born.cameos.map((c) => c.name),
+    cardName: card.cardName,
+    printedPlayerNames: (card.playerLinks ?? []).map((l) => l.nameOnCard),
+  });
+  const titleFails = !(assessment.fits && !assessment.tidyUp);
   const id = await insertCardRow(
     ctx,
     card,
-    { ...env.set, inheritedFeatures: parallelSnapshot },
+    bornSet,
     { sport: env.parallelSport, leagueCache: env.leagueCache },
     ledger,
   );
@@ -2707,7 +2784,7 @@ async function insertOneBorn(
   ) {
     env.lookupOwed.push(id);
   }
-  return { id, label: cardLabel({ cardNumber: row.cardNumber, cardName }) };
+  return { id, label: cardLabel({ cardNumber, cardName }), titleFails };
 }
 
 /**
@@ -2749,6 +2826,8 @@ export const insertNewParallelCardsPage = internalMutation({
     ),
     /** NB display strings (`#142 Aidan Hutchinson`) of the cards born. */
     bornLabels: v.array(v.string()),
+    /** The cards born that were sent with a `key`, so a later page can parent a variation to one. */
+    bornCreated: v.array(v.object({ key: v.string(), id: v.id("cardChecklist") })),
     /** Cards the parallel already held a ref of (nothing written). */
     alreadyHeld: v.number(),
     missing: v.number(),
@@ -2761,6 +2840,7 @@ export const insertNewParallelCardsPage = internalMutation({
     const refused = {
       created: [],
       bornLabels: [],
+      bornCreated: [],
       alreadyHeld: 0,
       missing: 0,
       skippedChangedSource: 0,
@@ -2789,6 +2869,8 @@ export const insertNewParallelCardsPage = internalMutation({
 
     const created: Array<{ from: Id<"cardChecklist">; to: Id<"cardChecklist"> }> = [];
     const bornLabels: string[] = [];
+    const bornCreated: Array<{ key: string; id: Id<"cardChecklist"> }> = [];
+    const bornIdByKey = new Map<string, Id<"cardChecklist">>();
     let alreadyHeld = 0;
     let missing = 0;
     let skippedChangedSource = 0;
@@ -2845,14 +2927,34 @@ export const insertNewParallelCardsPage = internalMutation({
           alreadyHeld++;
           continue;
         }
-        const made = await insertOneBorn(ctx, env, born, nextSort++, env.countLedger);
+        // A variation's parent: one born earlier in this call, else the card
+        // the action resolved. Still a card of THIS parallel, or none.
+        const parentId =
+          (born.variationOfBornKey !== undefined
+            ? bornIdByKey.get(born.variationOfBornKey)
+            : undefined) ?? born.variationOfCardId;
+        const parentRow = parentId ? await ctx.db.get(parentId) : null;
+        const made = await insertOneBorn(
+          ctx,
+          env,
+          born,
+          nextSort++,
+          env.countLedger,
+          parentRow?.selectorOptionId === args.parallelId ? parentId : undefined,
+        );
         bornLabels.push(made.label);
+        if (made.titleFails) titlesToFix++;
+        if (born.key !== undefined) {
+          bornIdByKey.set(born.key, made.id);
+          bornCreated.push({ key: born.key, id: made.id });
+        }
       }
     }
     await closeCopyPage(ctx, env, args.queuedBy);
     return {
       created,
       bornLabels,
+      bornCreated,
       alreadyHeld,
       missing,
       skippedChangedSource,
@@ -2921,6 +3023,8 @@ export type BuildMode = "rebuild" | "addNew";
 type BscChecklistCard = {
   cardNumber: string;
   cardName: string;
+  team?: string;
+  teams?: string[];
   players?: string[];
   isVariation?: boolean;
   cardVariation?: string;
@@ -2934,6 +3038,8 @@ type BscChecklistCard = {
 type SlChecklistCard = {
   cardNumber: string;
   cardName: string;
+  team?: string;
+  teams?: string[];
   players?: string[];
   isVariation?: boolean;
   cardVariation?: string;
@@ -2942,6 +3048,16 @@ type SlChecklistCard = {
   unnumberedPrintRun?: number;
   platformRef?: string;
 };
+
+/**
+ * The teams a fetched row prints, as the commit reads them
+ * (`teamSources`: `teams`, else the lone `team`). Carried on the fetched card
+ * for a card born from it; absent when the row names none.
+ */
+function printedTeams(c: { team?: string; teams?: string[] }): { teams?: string[] } {
+  const names = c.teams?.length ? c.teams : c.team ? [c.team] : [];
+  return names.length > 0 ? { teams: names } : {};
+}
 
 type SideFetch =
   | { ok: true; cards: FetchedParallelCard[] }
@@ -2984,6 +3100,13 @@ export const buildParallelChecklist = action({
      * absent, nothing is written.
      */
     waitKey: v.optional(v.string()),
+    /**
+     * NEO-752 — set by a caller that asked for an add-only check (the button
+     * said "Check for new cards"). The server still decides the mode, but when
+     * nothing is collected any more it stops, writing nothing, instead of
+     * turning that check into a replacement the operator never confirmed.
+     */
+    expectMode: v.optional(v.literal("addNew")),
   },
   returns: v.object({
     status: v.union(v.literal("built"), v.literal("blocked")),
@@ -3033,8 +3156,9 @@ export const buildParallelChecklist = action({
      * Per fetched side: the parallel's marketplace cards no insert card
      * matched. The count is exact; `cards` names at most `MAX_LISTED_CARDS`.
      *
-     * The ONE place a marketplace's display string (its number and name,
-     * passed through `safeMarketplaceText`) is returned to a client. The
+     * One of two places a marketplace's display string (its number and name,
+     * passed through `safeMarketplaceText`) is returned to a client; the other
+     * is `ties.cards` below (NEO-752, capped at `MAX_LISTED_CARDS` too). The
      * caller is an admin, and the string says what to add by hand — there is
      * no NB card to name it by, because that is the point of the list.
      */
@@ -3063,7 +3187,13 @@ export const buildParallelChecklist = action({
     mode: v.optional(v.union(v.literal("rebuild"), v.literal("addNew"))),
     /** The cards added: how many, and which (at most `MAX_LISTED_CARDS`). */
     added: v.optional(extraValidator),
-    /** Per side: marketplace cards left for the operator (a rival or a tie). */
+    /**
+     * Per side: marketplace cards left for the operator (a rival or a tie).
+     * `cards` is a marketplace display string returned to the client
+     * (`#142 Aidan Hutchinson`), at most `MAX_LISTED_CARDS`, each passed
+     * through `safeMarketplaceText`: the same disclosure as
+     * `extraOnMarketplace`, to the same admin.
+     */
     ties: v.optional(
       v.object({ bsc: extraValidator, sportlots: extraValidator }),
     ),
@@ -3162,6 +3292,12 @@ export const buildParallelChecklist = action({
     // then we should only look for new cards." The trigger is the block check's
     // own (a collector owns a copy of one of the cards): nothing is deleted.
     if (existing.collected) mode = "addNew";
+    // The caller asked for an add-only check and nothing is collected now (the
+    // copies were removed since the button looked): a replacement was never
+    // confirmed, so none is run.
+    if (args.expectMode === "addNew" && mode !== "addNew") {
+      return blocked(BLOCKED_CHANGED_NOTHING_CLEARED);
+    }
     const addOnly = mode === "addNew";
 
     const old = await loadCardsPaged((cursor) =>
@@ -3264,6 +3400,7 @@ export const buildParallelChecklist = action({
                     cardNumber: c.cardNumber,
                     cardName: c.cardName,
                     ...(c.players ? { players: c.players } : {}),
+                    ...printedTeams(c),
                     ...(c.isVariation !== undefined
                       ? { isVariation: c.isVariation }
                       : {}),
@@ -3317,6 +3454,7 @@ export const buildParallelChecklist = action({
               cardNumber: c.cardNumber,
               cardName: c.cardName,
               ...(c.players ? { players: c.players } : {}),
+              ...printedTeams(c),
               ...(c.isVariation !== undefined ? { isVariation: c.isVariation } : {}),
               ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
               ...(c.printRun !== undefined ? { printRun: c.printRun } : {}),
@@ -3509,14 +3647,16 @@ export const buildParallelChecklist = action({
         const card = sourceCardById.get(pc.sourceCardId);
         if (!card) continue;
         const facts = checklistFacts.get(card._id);
-        // The build's own number rule (NEO-616): the number a side paired by
-        // in the prefix alone (the planner's), else the parallel's own
+        // The rebuild's own number rule (NEO-616), expression for expression:
+        // the number a side paired by in the prefix alone (the planner's, both
+        // sides through `preferCardNumber`), else the parallel's own
         // published-checklist row; letters over digits against the source's.
-        let ownNumber = pc.cardNumber;
-        if (ownNumber === undefined && facts?.cardNumber !== undefined) {
-          const preferred = preferCardNumber(facts.cardNumber, card.cardNumber);
-          if (preferred !== card.cardNumber) ownNumber = preferred;
-        }
+        const candidateNumber = pc.prefixNumber ?? facts?.cardNumber;
+        const preferredNumber =
+          candidateNumber !== undefined
+            ? preferCardNumber(candidateNumber, card.cardNumber)
+            : undefined;
+        const ownNumber = preferredNumber !== card.cardNumber ? preferredNumber : undefined;
         // M3 — the print run is the PARALLEL's: SportLots', else its own
         // published-checklist row (NEO-616). NEO-714 — the unnumbered run:
         // BSC's, else SportLots', else the checklist row's.
@@ -3547,25 +3687,104 @@ export const buildParallelChecklist = action({
         const vb = b.variationOfCardId ? 1 : 0;
         return va - vb || a.sortOrder - b.sortOrder;
       });
-      const newBorn = planned.born.map((b) => {
+      // A variation copy whose parent is already on the parallel (not copied
+      // this run) takes that card as its parent, when exactly one card there
+      // has the source parent's key; otherwise it is left without one.
+      const parallelIdByKey = new Map<string, Id<"cardChecklist">[]>();
+      old.cards.forEach((c, i) => {
+        const bucket = parallelIdByKey.get(oldKeys[i]);
+        if (bucket) bucket.push(c._id);
+        else parallelIdByKey.set(oldKeys[i], [c._id]);
+      });
+      const keyOfSource = (c: (typeof insertCards.cards)[number]): string =>
+        cardKey({
+          cardNumber: c.cardNumber,
+          cardName: c.cardName,
+          namesOnCard: c.namesOnCard,
+          isTeamCard: c.isTeamCard,
+          isVariation: c.isVariation,
+          ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
+        });
+      const parentOnParallel = (
+        sourceParentId: Id<"cardChecklist">,
+      ): Id<"cardChecklist"> | undefined => {
+        const parent = sourceCardById.get(sourceParentId);
+        const hits = parent ? (parallelIdByKey.get(keyOfSource(parent)) ?? []) : [];
+        return hits.length === 1 ? hits[0] : undefined;
+      };
+
+      const bornDrafts = planned.born.map((b, index) => {
         const first = (b.bsc ?? b.sportlots)!;
         const players = b.bsc?.players?.length ? b.bsc.players : (b.sportlots?.players ?? []);
         const unnumbered = b.bsc?.unnumberedPrintRun ?? b.sportlots?.unnumberedPrintRun;
         const variation = b.bsc?.cardVariation ?? b.sportlots?.cardVariation;
+        const teams = Array.from(
+          new Set([...(b.bsc?.teams ?? []), ...(b.sportlots?.teams ?? [])]),
+        );
         return {
+          key: `born-${index}`,
           cardNumber: b.cardNumber,
           cardName: first.cardName,
           players,
+          ...(teams.length > 0 ? { teams } : {}),
           ...(b.bsc ? { bsc: linkOf(b.bsc) } : {}),
           ...(b.sportlots ? { sportlots: linkOf(b.sportlots) } : {}),
           ...(b.sportlots?.printRun !== undefined ? { printRun: b.sportlots.printRun } : {}),
           ...(unnumbered !== undefined ? { unnumberedPrintRun: unnumbered } : {}),
           ...(variation ? { cardVariation: variation } : {}),
           ...((b.bsc?.isVariation ?? b.sportlots?.isVariation) === true
-            ? { isVariation: true }
+            ? { isVariation: true as const }
             : {}),
         };
       });
+      // A born variation's parent: the checklist commit's own finalize
+      // (`resolveVariationParents`, grouped by number stem, exactly one
+      // non-variation card in the group) over the parallel's cards, the copies
+      // this run adds and the cards born. A stem with none or several is left
+      // without a parent. Parents are born before their variations.
+      const bornParent = new Map<
+        string,
+        { cardId?: Id<"cardChecklist">; copiedFrom?: Id<"cardChecklist">; bornKey?: string }
+      >();
+      if (bornDrafts.some((b) => b.isVariation === true)) {
+        const rows = [
+          ...old.cards.map((c) => ({
+            cardNumber: c.cardNumber,
+            isVariation: !!c.isVariation,
+            variationLabel: c.cardVariation,
+          })),
+          ...newCopies.map((c) => ({
+            cardNumber: c.cardNumber ?? c.expect.cardNumber,
+            isVariation: !!sourceCardById.get(c.sourceCardId)?.isVariation,
+            variationLabel: sourceCardById.get(c.sourceCardId)?.cardVariation,
+          })),
+          ...bornDrafts.map((b) => ({
+            cardNumber: b.cardNumber,
+            isVariation: b.isVariation === true,
+            variationLabel: b.cardVariation,
+          })),
+        ];
+        const resolved = resolveVariationParents(rows);
+        bornDrafts.forEach((b, j) => {
+          if (b.isVariation !== true) return;
+          const parentIndex = resolved.parentByIndex.get(old.cards.length + newCopies.length + j);
+          if (parentIndex === undefined) return;
+          if (parentIndex < old.cards.length) {
+            bornParent.set(b.key, { cardId: old.cards[parentIndex]._id });
+          } else if (parentIndex < old.cards.length + newCopies.length) {
+            bornParent.set(b.key, {
+              copiedFrom: newCopies[parentIndex - old.cards.length].sourceCardId,
+            });
+          } else {
+            bornParent.set(b.key, {
+              bornKey: bornDrafts[parentIndex - old.cards.length - newCopies.length].key,
+            });
+          }
+        });
+      }
+      const newBorn = [...bornDrafts].sort(
+        (a, b) => (a.isVariation === true ? 1 : 0) - (b.isVariation === true ? 1 : 0),
+      );
 
       const addedCards: string[] = [];
       const listPushAdd = (list: string[], label: string) => {
@@ -3583,8 +3802,9 @@ export const buildParallelChecklist = action({
         const remap: Array<{ from: Id<"cardChecklist">; to: Id<"cardChecklist"> }> = [];
         for (const copy of pageCopies) {
           const parent = copy.variationOfCardId;
-          const to = parent ? newIdOf.get(parent) : undefined;
-          if (parent && to) remap.push({ from: parent, to });
+          if (!parent) continue;
+          const to = newIdOf.get(parent) ?? parentOnParallel(parent);
+          if (to) remap.push({ from: parent, to });
         }
         const page = await ctx.runMutation(
           internal.parallelChecklistBuild.insertNewParallelCardsPage,
@@ -3621,6 +3841,7 @@ export const buildParallelChecklist = action({
         titlesToFixAdd += page.titlesToFix;
         i += Math.max(1, page.processed);
       }
+      const bornIdByKey = new Map<string, Id<"cardChecklist">>();
       for (let i = 0; i < newBorn.length; ) {
         const page = await ctx.runMutation(
           internal.parallelChecklistBuild.insertNewParallelCardsPage,
@@ -3628,7 +3849,23 @@ export const buildParallelChecklist = action({
             parallelId: args.parallelId,
             sourceId: plan.sourceId,
             copies: [],
-            born: newBorn.slice(i, i + INSERT_COPIES_PER_PAGE),
+            born: newBorn.slice(i, i + INSERT_COPIES_PER_PAGE).map((b) => {
+              const { isVariation, ...rest } = b;
+              const parent = bornParent.get(b.key);
+              // A parent born on an earlier page is a card by now.
+              const parentId =
+                parent?.cardId ??
+                (parent?.copiedFrom ? newIdOf.get(parent.copiedFrom) : undefined) ??
+                (parent?.bornKey ? bornIdByKey.get(parent.bornKey) : undefined);
+              return {
+                ...rest,
+                ...(isVariation === true ? { isVariation } : {}),
+                ...(parentId ? { variationOfCardId: parentId } : {}),
+                ...(parent?.bornKey && !parentId
+                  ? { variationOfBornKey: parent.bornKey }
+                  : {}),
+              };
+            }),
             remap: [],
             ...queuedByField(adminId),
           },
@@ -3640,6 +3877,8 @@ export const buildParallelChecklist = action({
           addedCount++;
           listPushAdd(addedCards, label);
         }
+        for (const { key, id } of page.bornCreated) bornIdByKey.set(key, id);
+        titlesToFixAdd += page.titlesToFix;
         i += Math.max(1, page.processed);
       }
       await refreshPrintRun();

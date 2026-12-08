@@ -31,11 +31,14 @@
  *      one side's cards as the NB cards and the other's as the fetched ones);
  *      a rival is a TIE on both sides.
  *
- * A BORN card's number is the marketplace's number with the parallel's
- * `cardNumberPrefix` taken off (`stripNbCardNumberPrefix`), the one
- * `preferCardNumber` picks across sides (BSC first on a tie). A COPY keeps its
- * source's number unless the build's own prefix rule (NEO-616) gives it the
- * parallel's, exactly as `buildParallelChecklist` computes `ownNumber`.
+ * A BORN card's number is the marketplace's number as given, trimmed, as the
+ * checklist commit stores a synced card's: the one `preferCardNumber` picks
+ * across sides (BSC first on a tie). Nothing strips the parallel's prefix, so a
+ * born "CH-142" reads like a copy paired by prefix, which keeps "CH-142".
+ * A COPY's number is the build's own rule (NEO-616), which needs the checklist
+ * facts the action reads: the planner hands back each copy's `prefixNumber` (the
+ * number the sides paired it by in the prefix alone) and the action applies
+ * `buildParallelChecklist`'s own `ownNumber` expression to it.
  */
 
 import {
@@ -46,7 +49,6 @@ import {
   type LinkableNbCard,
 } from "./parallelCardLink";
 import { preferCardNumber } from "../../lib/cards/card-number";
-import { stripNbCardNumberPrefix } from "../cardNumberPrefix";
 import type { PlatformSide } from "../platformSlots";
 
 const SIDES: readonly PlatformSide[] = ["bsc", "sportlots"];
@@ -80,16 +82,18 @@ export type PlannedCopy = {
   bsc?: FetchedParallelCard;
   sportlots?: FetchedParallelCard;
   /**
-   * The parallel's own number, set only when a side paired it by a number
-   * that differs from the source's in the prefix alone (NEO-616) and
-   * `preferCardNumber` keeps that one. Absent: the copy keeps its source's.
+   * NEO-616 — the number a side paired this copy by when it differs from the
+   * source's in the prefix alone (both sides: the one `preferCardNumber` picks,
+   * BSC first on a tie). The build's `candidateNumber`: absent, the action falls
+   * back to the parallel's own published-checklist row, exactly as the rebuild
+   * does, then lets `preferCardNumber` weigh it against the source's number.
    */
-  cardNumber?: string;
+  prefixNumber?: string;
 };
 
 /** A new marketplace card no source card claims. */
 export type PlannedBorn = {
-  /** The marketplace number minus the parallel's prefix, across sides. */
+  /** The marketplace's number as given, trimmed; across sides the one NB prefers. */
   cardNumber: string;
   bsc?: FetchedParallelCard;
   sportlots?: FetchedParallelCard;
@@ -222,8 +226,7 @@ export function planNewParallelCards(
 
   // 4. Across sides: one card holds both links only on an exactly-one pair.
   const born: PlannedBorn[] = [];
-  const strip = (f: FetchedParallelCard): string =>
-    stripNbCardNumberPrefix(f.cardNumber, prefixes.parallel);
+  const strip = (f: FetchedParallelCard): string => f.cardNumber.trim();
   const bscLeft = leftover.bsc;
   const slLeft = leftover.sportlots;
   const paired = new Set<FetchedParallelCard>();
@@ -274,18 +277,15 @@ export function planNewParallelCards(
         (sourceOrder.get(a.sourceCardId) ?? 0) - (sourceOrder.get(b.sourceCardId) ?? 0),
     )
     .map((copy) => {
-      // The build's own `ownNumber` (NEO-616): the number NB prefers across
-      // sides (BSC first), then against the source's (letters over digits).
+      // The build's `candidateNumber` (NEO-616), the prefix-paired part: the
+      // number NB prefers across sides (BSC first on a tie).
       const numbers = prefixNumbers.get(copy.sourceCardId);
-      const sourceNumber = sourceById.get(copy.sourceCardId)?.cardNumber;
-      if (!numbers || sourceNumber === undefined) return copy;
-      const candidate =
+      if (!numbers) return copy;
+      const prefixNumber =
         numbers.bsc !== undefined && numbers.sportlots !== undefined
           ? preferCardNumber(numbers.bsc, numbers.sportlots)
           : (numbers.bsc ?? numbers.sportlots);
-      if (candidate === undefined) return copy;
-      const preferred = preferCardNumber(candidate, sourceNumber);
-      return preferred !== sourceNumber ? { ...copy, cardNumber: preferred } : copy;
+      return prefixNumber !== undefined ? { ...copy, prefixNumber } : copy;
     });
 
   const inFetchOrder = (
