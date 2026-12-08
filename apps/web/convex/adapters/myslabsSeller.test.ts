@@ -454,6 +454,29 @@ describe("MySlabs' reason for a refusal", () => {
       );
     });
 
+    // The real refusals of POST /slabs, probed 2026-12-08 (NEO-761).
+    test("reads the real single-field refusals", () => {
+      expect(myslabsErrorDetail({ title: ["This field is required."] })).toBe("title: This field is required.");
+      expect(myslabsErrorDetail({ minimum_offer: ["This field may not be null."] })).toBe("minimum_offer: This field may not be null.");
+      expect(myslabsErrorDetail({ grade: ["Ensure this value is less than or equal to 10.0."] })).toBe(
+        "grade: Ensure this value is less than or equal to 10.0.",
+      );
+      expect(
+        myslabsErrorDetail({ card_type: ["Invalid card type. Expected one of ['PSA', 'BECKETT', 'SGC', 'CGC', 'BVG', 'CSG', 'OTHER']"] }),
+      ).toBe("card_type: Invalid card type. Expected one of ['PSA', 'BECKETT', 'SGC', 'CGC', 'BVG', 'CSG', 'OTHER']");
+    });
+
+    test("reads the category list whole, and the publish-type repeat under four keys within the 200-character cap", () => {
+      const category =
+        "Invalid category. Expected one of ['BASEBALL', 'BASKETBALL', 'FOOTBALL', 'HOCKEY', 'SOCCER', 'POKEMON', 'FORMULA_ONE', 'OTHER', 'OTHER_NONSPORT']";
+      expect(myslabsErrorDetail({ category: [category] })).toBe(`category: ${category}`);
+      const publish =
+        "Invalid publish type. Expected one of ['SLABBED_CARD', 'SLABBED_COMIC', 'RAW_CARD_SINGLE', 'RAW_CARD_LOT', 'WAX', 'RAW_COMIC_SINGLE', 'RAW_COMIC_LOT']";
+      const line = myslabsErrorDetail({ condition: [publish], category: [publish], card_type: [publish], publish_type: [publish] }) ?? "";
+      expect(line).toHaveLength(200);
+      expect(line.startsWith("condition: Invalid publish type. Expected one of ['SLABBED_CARD', 'SLABBED_COMIC', 'RAW_CARD_SINGLE'")).toBe(true);
+    });
+
     test("anything else is null", () => {
       for (const body of [null, undefined, "text", 5, [], ["a"], {}, { detail: 5 }, { a: "string" }, { a: [1, 2] }, { a: {} }, { detail: "   " }]) {
         expect(myslabsErrorDetail(body)).toBeNull();

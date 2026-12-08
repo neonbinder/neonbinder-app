@@ -1,9 +1,10 @@
 /**
- * MySlabs' error bodies (CONTRACT.md, "Fake MySlabs"). From the API spec
- * (`/api/v2`): a 400 on a missing field is `{"error": "The field '<name>' is
- * required"}`; every other refusal is Django REST framework's
- * `{"detail": "..."}`; the token endpoint answers `{"error": "<code>"}`.
- * Messages are fixed text: never an echo of the request.
+ * MySlabs' error bodies (CONTRACT.md, "Fake MySlabs"). A refused slab write is
+ * Django REST framework's field-error shape, `{"<field>": ["<message>"]}`
+ * (probed against the real API 2026-12-08, NEO-761; the spec's
+ * `{"error": "The field '<name>' is required"}` is not what it answers). Every
+ * other refusal is `{"detail": "..."}`; the token endpoint answers
+ * `{"error": "<code>"}`. Messages are fixed text: never an echo of the request.
  */
 
 export const NOT_AUTHENTICATED_BODY = { detail: "Authentication credentials were not provided." };
@@ -17,20 +18,46 @@ export function throttledBody(seconds: number): { detail: string } {
   return { detail: `Request was throttled. Expected available in ${n} second${n === 1 ? "" : "s"}.` };
 }
 
-/** `The field '<name>' is required` (the spec's 400 on a create or update). */
-export function fieldRequiredBody(field: string): { error: string } {
-  return { error: `The field '${field}' is required` };
+/** A DRF field-error body: `{field: [message]}`. */
+export function fieldErrorBody(field: string, message: string): Record<string, string[]> {
+  return { [field]: [message] };
 }
 
-/** Not in the spec: the fake's own wording for a field that is present but not allowed. */
-export function fieldInvalidBody(field: string): { error: string } {
-  return { error: `The field '${field}' is invalid` };
+/** `This field is required.` (probed on title, price and year; the same pattern for the other required fields). */
+export function fieldRequiredBody(field: string): Record<string, string[]> {
+  return fieldErrorBody(field, "This field is required.");
+}
+
+/** `This field may not be null.` (probed on `minimum_offer` with offers on; the same pattern for the other fields). */
+export function fieldNullBody(field: string): Record<string, string[]> {
+  return fieldErrorBody(field, "This field may not be null.");
 }
 
 /**
- * The one DRF field-error body (`{field: [messages]}`) the fake answers, from
- * the 2026-12-08 probe of a create with `allow_offer` true and no
- * `minimum_offer`. Its other 400s are `{"error": ...}`.
+ * `Invalid <label>. Expected one of ['A', 'B']` (probed on category, condition,
+ * card type and publish type; the same pattern for the lot type).
+ */
+export function invalidChoiceMessage(label: string, values: readonly string[]): string {
+  return `Invalid ${label}. Expected one of [${values.map((v) => `'${v}'`).join(", ")}]`;
+}
+
+/**
+ * The refusal of an unknown `publish_type`: the one message under each of the
+ * four fields that depend on it (probed 2026-12-08; the real output was
+ * truncated after these four).
+ */
+export function invalidPublishTypeBody(values: readonly string[]): Record<string, string[]> {
+  const message = invalidChoiceMessage("publish type", values);
+  return { condition: [message], category: [message], card_type: [message], publish_type: [message] };
+}
+
+/** The 500 the real API answers a title past 150 characters (probed; the body is not known, the fake's is its own). */
+export const SERVER_ERROR_BODY = { detail: "A server error occurred." };
+
+/**
+ * The 400 of a create or update with `allow_offer` true and `minimum_offer`
+ * omitted (a real capture, 2026-12-08). An explicit `null` is a different
+ * answer, `fieldNullBody("minimum_offer")`.
  */
 export const MINIMUM_OFFER_REQUIRED_BODY = { allow_offer: ["minimum_offer is required if allow_offer is set to True"] };
 

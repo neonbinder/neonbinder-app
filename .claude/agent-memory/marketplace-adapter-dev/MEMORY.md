@@ -125,3 +125,4 @@
 - [Drain test seed traps](reference_drain_test_seed_traps.md) — season is card.features.season; ok status is "idle", error is lastError; hasPhotos true/absent only
 - [Sale line key includes condition](reference_sale_line_key_includes_condition.md) — rewriting a stored condition at apply needs the re-record to reuse it, or a duplicate unapplied line appears; fake sold list sorts
 - [New MySlabs capture variant touch list](reference_new_myslabs_capture_variant_touch_list.md) — variant const + sample answer + endpoint list; text to findings, never a capture; API vs webhook wire forms
+- [Fake built from a spec gets error shapes wrong](reference_fake_built_from_spec_gets_error_shapes_wrong.md) — probe real refusals; DRF {field:[msg]} not spec {error}; 500 on long title is last

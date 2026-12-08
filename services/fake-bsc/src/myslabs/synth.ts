@@ -10,13 +10,26 @@
  * the webhook's slab object keeps the spec's decimal strings. `external_id` is
  * stored and returned, a PUT carries the
  * whole slab (title, price, year, allow_offer, category, card_type,
- * publish_type), a missing field is `{"error": "The field '<name>' is
- * required"}`. What the spec does not say (duplicate `external_id`, a PUT on a
- * sold slab, an out-of-range page) is the fake's own choice, listed in the
- * contract as unconfirmed until the capture answers it.
+ * publish_type). A refused write is DRF's `{field: [message]}`, the shapes
+ * probed against the real API 2026-12-08 (NEO-761); a field the probe did not
+ * reach uses the same pattern (CONTRACT.md lists which are which). What nothing
+ * has answered (duplicate `external_id`, a PUT on a sold slab, an
+ * out-of-range page) is the fake's own choice, listed in the contract as
+ * unconfirmed until a capture answers it.
  */
 import { centsToNumber, centsToValue, MAX_SLABS, type FakePayment, type MyslabsAccountState, type Slab, type SlabEvent } from "./state";
-import { badParamBody, fieldInvalidBody, fieldRequiredBody, MINIMUM_OFFER_REQUIRED_BODY, NOT_A_SELLER_BODY, NOT_FOUND_BODY } from "./errors";
+import {
+  badParamBody,
+  fieldErrorBody,
+  fieldNullBody,
+  fieldRequiredBody,
+  invalidChoiceMessage,
+  invalidPublishTypeBody,
+  MINIMUM_OFFER_REQUIRED_BODY,
+  NOT_A_SELLER_BODY,
+  NOT_FOUND_BODY,
+  SERVER_ERROR_BODY,
+} from "./errors";
 import type { MyslabsAnswer } from "./oauth";
 import type { MyslabsOp } from "./paths";
 
@@ -36,9 +49,10 @@ const PUBLISH_TYPE_LABELS: Record<PublishType, string> = {
   RAW_COMIC_LOT: "Raw Comic Lot",
 };
 
-export const CARD_CATEGORIES = ["BASEBALL", "BASKETBALL", "FOOTBALL", "OTHER", "OTHER_NONSPORT", "HOCKEY", "SOCCER", "POKEMON", "FORMULA_ONE", "TICKETS_MEMORABILIA"] as const;
+// The card lists are the real API's, in the order its refusals print them (the 2026-12-08 probe); the comic lists are the spec's.
+export const CARD_CATEGORIES = ["BASEBALL", "BASKETBALL", "FOOTBALL", "HOCKEY", "SOCCER", "POKEMON", "FORMULA_ONE", "OTHER", "OTHER_NONSPORT"] as const;
 export const COMIC_CATEGORIES = ["DC", "MARVEL", "OTHER", "IMAGE", "DARK_HORSE"] as const;
-export const CARD_GRADERS = ["PSA", "BECKETT", "SGC", "CGC", "BVG", "CSG", "REDEMPTION"] as const;
+export const CARD_GRADERS = ["PSA", "BECKETT", "SGC", "CGC", "BVG", "CSG", "OTHER"] as const;
 export const COMIC_GRADERS = ["CGC", "CGC_SIGNATURE", "CBCS", "CBCS_SIGNATURE"] as const;
 export const CARD_CONDITIONS = ["MYSLABS_A", "MYSLABS_B", "MYSLABS_C", "MYSLABS_D", "MYSLABS_E"] as const;
 export const COMIC_CONDITIONS = ["NEAR_MINT", "VERY_FINE", "FINE", "VERY_GOOD", "GOOD", "FAIR"] as const;
@@ -74,7 +88,8 @@ const REQUIRED_UPDATE = ["title", "price", "year", "allow_offer", "category", "c
 
 type Patch = Partial<Omit<Slab, "id" | "createdAt" | "updatedAt" | "viewCount" | "status" | "soldAt" | "payment" | "pendingOffers" | "envelopes">>;
 
-type ReadResult = { ok: true; patch: Patch } | { ok: false; body: unknown };
+/** A refusal is a 400 unless it says otherwise. */
+type ReadResult = { ok: true; patch: Patch } | { ok: false; body: unknown; status?: number };
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const present = (v: unknown): boolean => v !== undefined && v !== null && v !== "";
@@ -108,109 +123,128 @@ export function readSlabBody(body: unknown, mode: "create" | "update", existing?
   if (!isObj(body)) return { ok: false, body: { error: "The request body must be a JSON object" } };
   const required = mode === "create" ? REQUIRED_CREATE : REQUIRED_UPDATE;
   for (const f of required) {
-    // `card_type` is nullable on the wire: a PUT must carry the key, null included.
-    const ok = f === "card_type" ? body[f] !== undefined : present(body[f]) || (f === "allow_offer" && typeof body[f] === "boolean");
-    if (!ok) return { ok: false, body: fieldRequiredBody(f) };
+    // `card_type` is nullable on the wire and judged below with the publish type (a graded create answers with its own message).
+    if (f === "card_type") continue;
+    if (!(present(body[f]) || (f === "allow_offer" && typeof body[f] === "boolean"))) return { ok: false, body: body[f] === null ? fieldNullBody(f) : fieldRequiredBody(f) };
   }
-  const bad = (f: string): ReadResult => ({ ok: false, body: fieldInvalidBody(f) });
+  const bad = (f: string, message: string): ReadResult => ({ ok: false, body: fieldErrorBody(f, message) });
+  const NUMBER = "A valid number is required.";
   const patch: Patch = {};
+  // Probed 2026-12-08: a title past 150 characters is a 500, so it is the last refusal (every validation passed, then the write failed).
+  let titleTooLong = false;
 
   if (body.title !== undefined) {
-    if (typeof body.title !== "string" || body.title.length < 1 || body.title.length > TITLE_MAX) return bad("title");
+    if (typeof body.title !== "string") return bad("title", "Not a valid string.");
+    if (body.title.length > TITLE_MAX) titleTooLong = true;
     patch.title = body.title;
   }
   if (body.price !== undefined) {
     const c = readMoney(body.price);
-    if (c === null || c === 0) return bad("price");
+    if (c === null || c === 0) return bad("price", NUMBER);
     patch.priceCents = c;
   }
   if (body.shipping_cost !== undefined) {
     if (body.shipping_cost === null) patch.shippingCents = 0;
     else {
       const c = readMoney(body.shipping_cost);
-      if (c === null) return bad("shipping_cost");
+      if (c === null) return bad("shipping_cost", NUMBER);
       patch.shippingCents = c;
     }
   }
   if (body.year !== undefined) {
-    if (typeof body.year !== "number" || !Number.isInteger(body.year) || body.year < 1900 || body.year > 2100) return bad("year");
+    if (typeof body.year !== "number" || !Number.isInteger(body.year)) return bad("year", "A valid integer is required.");
+    if (body.year < 1900) return bad("year", "Ensure this value is greater than or equal to 1900.");
+    if (body.year > 2100) return bad("year", "Ensure this value is less than or equal to 2100.");
     patch.year = body.year;
   }
   const publishType: PublishType | undefined = body.publish_type === undefined ? (existing?.publishType as PublishType | undefined) : isPublishType(body.publish_type) ? body.publish_type : undefined;
   if (body.publish_type !== undefined) {
-    if (publishType === undefined) return bad("publish_type");
+    if (publishType === undefined) return { ok: false, body: invalidPublishTypeBody(PUBLISH_TYPES) };
     patch.publishType = publishType;
   }
   if (publishType === undefined) return { ok: false, body: fieldRequiredBody("publish_type") };
 
   const category = body.category === undefined ? existing?.category : body.category;
-  if (body.category !== undefined && !(typeof category === "string" && categoriesOf(publishType).includes(category))) return bad("category");
+  if (body.category !== undefined && !(typeof category === "string" && categoriesOf(publishType).includes(category))) return bad("category", invalidChoiceMessage("category", categoriesOf(publishType)));
   if (typeof category === "string") patch.category = category;
 
   if (isGraded(publishType)) {
+    const cardTypeRefused = bad("card_type", invalidChoiceMessage("card type", gradersOf(publishType)));
     if (present(body.card_type)) {
-      if (typeof body.card_type !== "string" || !gradersOf(publishType).includes(body.card_type)) return bad("card_type");
+      if (typeof body.card_type !== "string" || !gradersOf(publishType).includes(body.card_type)) return cardTypeRefused;
       patch.cardType = body.card_type;
-    } else if (body.card_type === null) patch.cardType = null;
+    } else if (body.card_type === undefined) return cardTypeRefused; // probed: a graded create without card_type
+    else if (body.card_type === null) patch.cardType = null; // not probed: the fake keeps accepting null
     if (body.grade !== undefined && body.grade !== null) {
-      if (typeof body.grade !== "number" || !Number.isFinite(body.grade) || body.grade < 1 || body.grade > 10) return bad("grade");
+      if (typeof body.grade !== "number" || !Number.isFinite(body.grade)) return bad("grade", NUMBER);
+      if (body.grade > 10) return bad("grade", "Ensure this value is less than or equal to 10.0."); // probed with 11
+      if (body.grade < 1) return bad("grade", "Ensure this value is greater than or equal to 1.0.");
       patch.grade = body.grade;
     } else if (body.grade === null) patch.grade = null;
   } else {
+    // Not probed: a PUT of a raw slab must carry the key (the spec's list; null is the fake's accepted value).
+    if (mode === "update" && body.card_type === undefined) return { ok: false, body: fieldRequiredBody("card_type") };
     patch.cardType = null;
     patch.grade = null;
   }
   const conditions = conditionsOf(publishType);
   if (conditions) {
     if (present(body.condition)) {
-      if (typeof body.condition !== "string" || !conditions.includes(body.condition)) return bad("condition");
+      if (typeof body.condition !== "string" || !conditions.includes(body.condition)) return bad("condition", invalidChoiceMessage("condition", conditions));
       patch.condition = body.condition;
     } else if (body.condition === null) patch.condition = null;
   } else patch.condition = null;
   const lots = lotTypesOf(publishType);
   if (lots) {
     if (present(body.lot_type)) {
-      if (typeof body.lot_type !== "string" || !lots.includes(body.lot_type)) return bad("lot_type");
+      if (typeof body.lot_type !== "string" || !lots.includes(body.lot_type)) return bad("lot_type", invalidChoiceMessage("lot type", lots));
       patch.lotType = body.lot_type;
     } else if (body.lot_type === null) patch.lotType = null;
   } else patch.lotType = null;
 
   if (body.for_sale !== undefined) {
-    if (typeof body.for_sale !== "boolean") return bad("for_sale");
+    if (typeof body.for_sale !== "boolean") return bad("for_sale", "Must be a valid boolean.");
     patch.forSale = body.for_sale;
   }
   if (body.allow_offer !== undefined) {
-    if (typeof body.allow_offer !== "boolean") return bad("allow_offer");
+    if (typeof body.allow_offer !== "boolean") return bad("allow_offer", "Must be a valid boolean.");
     patch.allowOffer = body.allow_offer;
   }
   if (body.minimum_offer !== undefined) {
-    if (body.minimum_offer === null) patch.minimumOffer = null;
-    else {
+    if (body.minimum_offer === null) {
+      // Probed: null with offers on is "may not be null" (not the omitted-field answer). With offers off the fake still takes null (not probed).
+      if (patch.allowOffer ?? existing?.allowOffer ?? false) return { ok: false, body: fieldNullBody("minimum_offer") };
+      patch.minimumOffer = null;
+    } else {
       const c = readMoney(body.minimum_offer);
-      if (c === null) return bad("minimum_offer");
+      if (c === null) return bad("minimum_offer", NUMBER);
       patch.minimumOffer = c / 100;
     }
   }
   for (const [key, field] of [["slab_image_1", "image1"], ["slab_image_2", "image2"]] as const) {
     if (body[key] === undefined) continue;
     const u = readImage(body[key]);
-    if (u === undefined) return bad(key);
+    if (u === undefined) return bad(key, "Enter a valid URL.");
     patch[field] = u;
   }
   if (body.external_id !== undefined) {
     if (body.external_id === null) patch.externalId = null;
-    else if (typeof body.external_id !== "string" || body.external_id.length < 1 || body.external_id.length > EXTERNAL_ID_MAX) return bad("external_id");
+    else if (typeof body.external_id !== "string") return bad("external_id", "Not a valid string.");
+    else if (body.external_id.length < 1) return bad("external_id", "This field may not be blank.");
+    else if (body.external_id.length > EXTERNAL_ID_MAX) return bad("external_id", `Ensure this field has no more than ${EXTERNAL_ID_MAX} characters.`);
     else patch.externalId = body.external_id;
   }
   if (body.description !== undefined) {
     if (body.description === null) patch.description = null;
-    else if (typeof body.description !== "string" || body.description.length > DESCRIPTION_MAX) return bad("description");
+    else if (typeof body.description !== "string") return bad("description", "Not a valid string.");
+    else if (body.description.length > DESCRIPTION_MAX) return bad("description", `Ensure this field has no more than ${DESCRIPTION_MAX} characters.`);
     else patch.description = body.description;
   }
   // The real rule (the 2026-12-08 probe): the slab as it will stand allows offers with no minimum.
   const allowOffer = patch.allowOffer ?? existing?.allowOffer ?? false;
   const minimumOffer = patch.minimumOffer !== undefined ? patch.minimumOffer : (existing?.minimumOffer ?? null);
   if (allowOffer && minimumOffer === null) return { ok: false, body: MINIMUM_OFFER_REQUIRED_BODY };
+  if (titleTooLong) return { ok: false, status: 500, body: SERVER_ERROR_BODY };
   return { ok: true, patch };
 }
 
@@ -345,7 +379,7 @@ export function answerSlabs(account: MyslabsAccountState | null, call: SlabCall)
   if (op === "createSlab") {
     if (!call.seller || !account) return { status: 403, body: NOT_A_SELLER_BODY };
     const read = readSlabBody(call.body, "create");
-    if (!read.ok) return { status: 400, body: read.body };
+    if (!read.ok) return { status: read.status ?? 400, body: read.body };
     if (account.slabs.size >= MAX_SLABS) return { status: 400, body: { error: "Too many slabs" } };
     const p = read.patch;
     account.lastSlabId += 1;
@@ -393,7 +427,7 @@ export function answerSlabs(account: MyslabsAccountState | null, call: SlabCall)
     if (!call.seller) return { status: 403, body: NOT_A_SELLER_BODY };
     if (!found) return { status: 404, body: NOT_FOUND_BODY };
     const read = readSlabBody(call.body, "update", found);
-    if (!read.ok) return { status: 400, body: read.body };
+    if (!read.ok) return { status: read.status ?? 400, body: read.body };
     // Not in the spec (the open question on a PUT of a sold slab): refused like the delete is.
     if (found.status !== "ON_SALE") return { status: 403, body: { detail: found.status === "SOLD" ? "Cannot update a sold slab" : "Cannot update a slab that is being paid for" } };
     Object.assign(found, read.patch, { updatedAt: call.now });

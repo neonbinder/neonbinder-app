@@ -68,7 +68,7 @@ export function sampleAnswers(): Record<string, MyslabsAnswer> {
     params: { slabId: id },
     body: sampleCreateBody({ price: "11.00", card_type: null }),
   });
-  // The fake's own refusal of a PUT: a required field missing. What real MySlabs refuses, and how, comes from a capture.
+  // The fake's own refusal of a PUT: a required field missing, in DRF's `{field: [message]}` shape (probed on POST, NEO-761). What real MySlabs refuses on a PUT comes from a capture.
   const { title: _omitted, ...withoutTitle } = sampleCreateBody({ price: "11.00", card_type: null });
   out[endpointName("updateSlab", REFUSED)] = call("updateSlab", { params: { slabId: id }, body: withoutTitle });
   // The refused create: offers on and no minimum_offer (real MySlabs: HTTP 400, 2026-12-08 probe).
