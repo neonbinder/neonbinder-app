@@ -126,6 +126,19 @@ vi.mock("./adapters/sportlots", async (importOriginal) => {
   };
 });
 
+// NEO-751 — counts the stock-photo lookups, through the real implementation.
+const photoLookups = vi.hoisted(() => ({ count: 0 }));
+vi.mock("./lib/catalogPhotoRows", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/catalogPhotoRows")>();
+  return {
+    ...actual,
+    hasLiveCatalogPhoto: ((...args: Parameters<typeof actual.hasLiveCatalogPhoto>) => {
+      photoLookups.count++;
+      return actual.hasLiveCatalogPhoto(...args);
+    }) as typeof actual.hasLiveCatalogPhoto,
+  };
+});
+
 beforeEach(() => {
   bscState.success = true;
   bscState.cards = [];
@@ -389,6 +402,172 @@ describe("getParallelsForBuild", () => {
     expect(result.parallels[0].owned).toEqual({ bsc: false, sportlots: false });
     expect(result.parallels[0].blocked).toBeUndefined();
   });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-751 — the list's stock-photo lookups are bounded. NEO-381 made `hasScans`
+// one indexed read per card, and the list calls it on up to 4000 sampled cards,
+// which with its other reads went past a transaction's index-range limit and
+// threw in production.
+// ---------------------------------------------------------------------------
+
+describe("getParallelsForBuild — stock-photo lookups are bounded (NEO-751)", () => {
+  const PARALLELS = 21;
+  const CARDS_EACH = 200; // the per-parallel sample cap; 21 x 200 passes the 4000-card budget
+  const LOOKUP_BUDGET = 1000;
+
+  /**
+   * 4,200 cards outweigh the default read-byte reserve in a few parallels, which
+   * would stop the scan early; a larger limit keeps every parallel's sample in play.
+   */
+  const roomyT = () =>
+    convexTest({ schema, modules, transactionLimits: { bytesRead: 256 * 1024 * 1024 } });
+
+  async function seedManyParallels(t: T, insert: Id<"selectorOptions">) {
+    const ids: Array<Id<"selectorOptions">> = [];
+    for (let i = 0; i < PARALLELS; i++) {
+      ids.push(await seedParallel(t, insert, { value: `Parallel ${i}` }));
+    }
+    // One transaction per parallel: a transaction may touch only 4,096 index ranges.
+    for (const id of ids) {
+      await t.run(async (ctx) => {
+        const team = await neutralTeam(ctx, insert);
+        for (let n = 1; n <= CARDS_EACH; n++) {
+          await insertTestCard(ctx, {
+            selectorOptionId: id,
+            platformData: {},
+            teamOnCardIds: [team],
+            sortOrder: n,
+            lastUpdated: SENTINEL,
+            cardNumber: String(n),
+            cardName: `Player ${n}`,
+          });
+        }
+      });
+    }
+    return ids;
+  }
+
+  test("a list over thousands of sampled cards answers, looking up at most the lookup budget", async () => {
+    const t = roomyT();
+    const { insert } = await seedTree(t);
+    await seedManyParallels(t, insert);
+    photoLookups.count = 0;
+
+    const result = await t
+      .withIdentity(ADMIN)
+      .query(api.parallelChecklistBuild.getParallelsForBuild, { insertId: insert });
+
+    expect(result.parallels).toHaveLength(PARALLELS);
+    // Before the fix: one lookup per sampled card, 4000 here, and the query
+    // threw on the 4,096 index-range limit (convex-test enforces it).
+    expect(photoLookups.count).toBeGreaterThan(0);
+    expect(photoLookups.count).toBeLessThanOrEqual(LOOKUP_BUDGET);
+    // Past the budget `blocked` is left unset, as for the cross-listing checks.
+    expect(result.parallels.every((p) => p.blocked === undefined)).toBe(true);
+  }, 120_000);
+
+  test("the production shape: 500 parallels of 8 cards each answers inside the transaction's index-range limit", async () => {
+    const t = roomyT();
+    const { insert } = await seedTree(t);
+    const ids = await t.run(async (ctx) => {
+      const out: Array<Id<"selectorOptions">> = [];
+      for (let i = 0; i < 500; i++) {
+        out.push(
+          await ctx.db.insert("selectorOptions", {
+            level: "parallel",
+            value: `Parallel ${i}`,
+            parentId: insert,
+            platformData: { bsc: { b0: `p-${i}` }, sportlots: { s0: `SL-${i}` } },
+            platformFacets: { bsc: { b0: "variantName" } },
+            children: [],
+            lastUpdated: SENTINEL,
+          }),
+        );
+      }
+      await ctx.db.patch(insert, { children: out });
+      return out;
+    });
+    for (let from = 0; from < ids.length; from += 50) {
+      await t.run(async (ctx) => {
+        const team = await neutralTeam(ctx, insert);
+        for (const id of ids.slice(from, from + 50)) {
+          for (let n = 1; n <= 8; n++) {
+            await insertTestCard(ctx, {
+              selectorOptionId: id,
+              platformData: {},
+              teamOnCardIds: [team],
+              sortOrder: n,
+              lastUpdated: SENTINEL,
+              cardNumber: String(n),
+              cardName: `Player ${n}`,
+            });
+          }
+        }
+      });
+    }
+
+    const result = await t
+      .withIdentity(ADMIN)
+      .query(api.parallelChecklistBuild.getParallelsForBuild, { insertId: insert });
+
+    expect(result.parallels).toHaveLength(500);
+    expect(result.truncated).toBe(false);
+  }, 120_000);
+
+  test("a card with a live stock photo, within the budget, still blocks its parallel", async () => {
+    const t = roomyT();
+    const { insert } = await seedTree(t);
+    const ids = await seedManyParallels(t, insert);
+    // The third card of the second parallel: 200 + 3 lookups in, far inside the budget.
+    await t.run(async (ctx) => {
+      const cards = await ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", ids[1]))
+        .take(3);
+      await ctx.db.insert("catalogCardPhotos", {
+        cardId: cards[2]._id,
+        side: "front",
+        token: "a".repeat(32),
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status: "live",
+        since: 1,
+        source: "upload",
+        addedBy: "admin",
+      });
+    });
+    photoLookups.count = 0;
+
+    const result = await t
+      .withIdentity(ADMIN)
+      .query(api.parallelChecklistBuild.getParallelsForBuild, { insertId: insert });
+
+    expect(result.parallels[1].blocked).toBe(BLOCKED_SCANS);
+    expect(result.parallels[0].blocked).toBeUndefined();
+    expect(photoLookups.count).toBeLessThanOrEqual(LOOKUP_BUDGET);
+  }, 120_000);
+
+  test("a legacy scan is judged on every sampled card, past the lookup budget", async () => {
+    const t = roomyT();
+    const { insert } = await seedTree(t);
+    const ids = await seedManyParallels(t, insert);
+    // The 20th parallel is well past the 1000 lookups, but `imageUrls` costs no read.
+    await t.run(async (ctx) => {
+      const cards = await ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", ids[PARALLELS - 2]))
+        .take(200);
+      await ctx.db.patch(cards[199]._id, { imageUrls: { front: "gs://bucket/front.jpg" } });
+    });
+
+    const result = await t
+      .withIdentity(ADMIN)
+      .query(api.parallelChecklistBuild.getParallelsForBuild, { insertId: insert });
+
+    expect(result.parallels[PARALLELS - 2].blocked).toBe(BLOCKED_SCANS);
+  }, 120_000);
 });
 
 // ---------------------------------------------------------------------------
