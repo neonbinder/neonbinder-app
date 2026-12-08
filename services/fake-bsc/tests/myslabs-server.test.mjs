@@ -300,6 +300,15 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
     assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ card_type: null, external_id: "NB3-post-null" }) })).status, 201);
   });
 
+  it("a PUT with a bogus publish_type and no card_type is refused on publish_type, not card_type", async () => {
+    const id = (await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-put-bogus-pt" }) })).body.id;
+    const full = raw({ price: "11.00", external_id: "NB3-put-bogus-pt" });
+    assert.ok(!("card_type" in full));
+    const r = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: { ...full, publish_type: "NOPE" } });
+    assert.equal(r.status, 400);
+    assert.deepEqual(r.body, { error: "The field 'publish_type' is invalid" });
+  });
+
   it("a graded PUT still must carry card_type (null is fine there); omitted is refused as required", async () => {
     const id = (await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: graded({ external_id: "NB3-put-gr" }) })).body.id;
     const full = graded({ price: "15.00", external_id: "NB3-put-gr" });
