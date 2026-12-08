@@ -64,12 +64,12 @@ describe("the lead over a set's held-back cards says who fixes them", () => {
     );
   });
 
-  it("the crew, every card: short, and no colon (the action is the Report button)", () => {
+  it("the crew, every card: short, and no colon (the action is the Report button); this one, or these", () => {
     expect(heldLead({ ...base, heldBack: 1, crewFix: "all" })).toBe(
       "1 card held back from eBay. Our crew has to fix this one, so give us a shout.",
     );
     expect(heldLead({ ...base, heldBack: 4, crewFix: "all" })).toBe(
-      "4 cards held back from eBay. Our crew has to fix this one, so give us a shout.",
+      "4 cards held back from eBay. Our crew has to fix these, so give us a shout.",
     );
   });
 
@@ -160,8 +160,8 @@ describe("Sync status for a report the crew marked fixed (NEO-720)", () => {
     const article = screen.getByRole("article", { name: `${set.setLabel} on eBay` });
     expect(within(article).getByText(/^Our crew fixed it\. Sync to see it land\./)).toBeTruthy();
     expect(reportButton(set)).toBeNull();
-    // "Our crew has to fix this one..." is the lead for a set nobody has fixed yet.
-    expect(within(article).queryByText(/Our crew has to fix this one/)).toBeNull();
+    // "Our crew has to fix this one / these..." is the lead for a set nobody has fixed yet.
+    expect(within(article).queryByText(/Our crew has to fix/)).toBeNull();
     expect(within(article).getByText(heldLead(set, true))).toBeTruthy();
   });
 

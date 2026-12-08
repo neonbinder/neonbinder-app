@@ -554,6 +554,24 @@ describe("the sync status (review round 4)", () => {
       expect(within(article).queryByText("Couldn't pull the full list.")).toBeNull();
       expect(within(article).getByRole("status").textContent).toBe(`Showing all 10 held back in ${set.setLabel} on eBay.`);
     });
+
+    it("Try again hands focus to the set's Show all, which stays, so it never drops to the page", async () => {
+      let tries = 0;
+      // The retry's read stays out, so the failed line (and Try again) is gone while it runs.
+      const loadAll = vi.fn(() => (++tries === 1 ? Promise.reject(new Error("no")) : new Promise<typeof more>(() => {})));
+      const { data, set } = setOf(loadAll);
+      draw(data);
+      const article = screen.getByRole("article", { name: `${set.setLabel} on eBay` });
+      fireEvent.click(within(article).getByRole("button", { name: `Show all 10 held back in ${set.setLabel} on eBay` }));
+      const retry = await within(article).findByRole("button", { name: `Try again to pull the held-back cards in ${set.setLabel} on eBay` });
+      retry.focus();
+      fireEvent.click(retry);
+      await waitFor(() => expect(within(article).queryByRole("button", { name: /^Try again/ })).toBeNull());
+      const toggle = within(article).getByRole("button", { name: `Show fewer held back in ${set.setLabel} on eBay` });
+      expect(document.activeElement).toBe(toggle);
+      expect(document.activeElement).not.toBe(document.body);
+      expect(loadAll).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("one held-back card is told to fix it; several, each one", () => {

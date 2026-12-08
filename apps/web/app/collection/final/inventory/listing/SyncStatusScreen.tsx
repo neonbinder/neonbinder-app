@@ -229,10 +229,15 @@ function BlockerText({ blocker }: { blocker: Blocker }) {
 /** One platform's tile: how many cards are listed there, and what stops it listing while something does. */
 function ListedTile({ p, unfinished }: { p: PlatformSyncStatus; unfinished: boolean }) {
   const { pink, plain } = blockersOf(p, unfinished);
+  const name = PLATFORM_NAME[p.platform];
+  // The old Sync status's live count under the seller-wait sentence
+  // (`SyncStatusView`'s `RunningNow`): with no run, it counts the wait for the
+  // seller account. A running sync draws its own line (`RunningSync`).
+  const sellerWait = p.connected && !p.running ? p.awaitingSellerSince : undefined;
   return (
     <li className="px-4 py-3">
       <div className="flex items-baseline justify-between gap-3 sm:flex-col sm:items-start sm:gap-0.5">
-        <span className="text-sm font-medium text-ink-2">{PLATFORM_NAME[p.platform]}</span>
+        <span className="text-sm font-medium text-ink-2">{name}</span>
         <span className="text-ink">
           <span className="text-3xl font-bold tabular-nums">{listedTotalOf(p).toLocaleString()}</span>{" "}
           <span className="text-sm text-ink-2">listed</span>
@@ -252,6 +257,7 @@ function ListedTile({ p, unfinished }: { p: PlatformSyncStatus; unfinished: bool
           ))}
         </ul>
       )}
+      {sellerWait !== undefined && <WaitingOnMarketplace waitingSince={sellerWait} marketplace={name} className="mt-1.5" />}
     </li>
   );
 }

@@ -151,7 +151,7 @@ export function heldLead(
   const lead = `${count(set.heldBack, "card")} held back from ${MARKETPLACES[set.marketplace].name}.`;
   const one = set.heldBack === 1;
   // The crew's cases end on a full stop: the action is the Report button under the tiles.
-  if (set.crewFix === "all") return fixed ? lead : `${lead} Our crew has to fix this one, so give us a shout.`;
+  if (set.crewFix === "all") return fixed ? lead : `${lead} Our crew has to fix ${one ? "this one" : "these"}, so give us a shout.`;
   if (set.crewFix === "some") return `${lead} Fix yours on the card. The rest are on us.`;
   return `${lead} ${one ? "Fix it on the card and it goes up next sync:" : "Fix each one on its card and it goes up next sync:"}`;
 }
@@ -228,6 +228,12 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
     started.current = true;
     load();
   }, [all, reads, load]);
+  // "Try again" goes as the read starts (the failed line unmounts), so focus moves to the set's "Show all", which stays.
+  const showAll = useRef<HTMLButtonElement>(null);
+  const retry = () => {
+    load();
+    showAll.current?.focus();
+  };
   const shown = all ? cards : cards.slice(0, HELD_PREVIEW);
   const errorTiles = shown.filter(isCrewCard);
   const fixTiles = shown.filter((c) => !isCrewCard(c));
@@ -330,6 +336,7 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
           {canShowAll && (
             <button
+              ref={showAll}
               type="button"
               aria-expanded={all}
               aria-busy={loading}
@@ -363,7 +370,7 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
               <span className="text-sm text-neon-pink-text">Couldn&apos;t pull the full list.</span>
               <button
                 type="button"
-                onClick={load}
+                onClick={retry}
                 className="inline-flex min-h-11 items-center rounded-md border border-control px-3 text-sm text-ink-2 hover:border-neon-blue hover:text-ink focus-outline sm:min-h-9"
               >
                 Try again

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
 import { MemoryRouter } from "react-router";
 import SyncStatusScreen, { type SyncStatusScreenProps } from "./SyncStatusScreen";
@@ -450,6 +450,42 @@ describe("what a platform's tile says", () => {
     draw({ platforms: [platform({ platform: "bsc", awaitingSellerSince: NOW - 5000 }), platform({ platform: "ebay", sellerAccountStalled: "gaveUp" })] });
     expect(within(tile("BuySportsCards")).getByText(/is slow to confirm your seller account/)).toBeTruthy();
     expect(within(tile("eBay")).getByText(/still hasn't confirmed your seller account/)).toBeTruthy();
+  });
+
+  it("counts the seller-account wait live under its sentence, as the old Sync status does", () => {
+    vi.useFakeTimers({ now: NOW });
+    try {
+      draw({ platforms: [platform({ platform: "bsc", awaitingSellerSince: NOW - 5000 }), platform({ platform: "ebay" })] });
+      const wait = within(tile("BuySportsCards")).getByRole("status");
+      // Mounted empty, then the line once the wait has been watched past the 1.5 s gate.
+      expect(wait.textContent).toBe("");
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(wait.textContent).toBe("Waiting on BuySportsCards…7s");
+      // Under the sentence, not inside its pink list.
+      const sentence = within(tile("BuySportsCards")).getByText(/is slow to confirm your seller account/);
+      const pinkList = sentence.closest("ul") as HTMLElement;
+      expect(pinkList.contains(wait)).toBe(false);
+      expect(pinkList.compareDocumentPosition(wait) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(within(tile("eBay")).queryByRole("status")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves the seller-wait count to the running sync's own line while one runs", () => {
+    draw({
+      platforms: [
+        platform({
+          platform: "bsc",
+          awaitingSellerSince: NOW - 5000,
+          running: { setLabel: "2024 Topps Chrome Base", variantId: "v1", startedAt: NOW - 1000, steps: [] },
+        }),
+      ],
+    });
+    expect(within(tile("BuySportsCards")).queryByRole("status")).toBeNull();
+    expect(screen.getAllByRole("status")).toHaveLength(1);
   });
 
   it("says a platform that isn't connected in plain ink, and nothing pink", () => {
