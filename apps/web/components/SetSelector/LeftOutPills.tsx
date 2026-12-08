@@ -27,9 +27,6 @@ import { useId, type ReactNode } from "react";
  * <item>" (still inside its `<li>`, so the list, the count and the pill text
  * read as before). Every other caller leaves it off and gets the plain pills.
  */
-/** NEO-743 — the line's words when nothing was cut for room. */
-export const NOT_IN_STORED_TITLE = "Not in the stored title.";
-
 export default function LeftOutPills({
   items,
   id,
@@ -37,7 +34,6 @@ export default function LeftOutPills({
   trailing,
   listNamed = true,
   onRestore,
-  room,
 }: {
   items: readonly string[];
   /** On the wrapper, for an `aria-describedby` that points at the whole line. */
@@ -53,24 +49,13 @@ export default function LeftOutPills({
   listNamed?: boolean;
   /** Opt in to buttons: called with the item that was pressed. */
   onRestore?: (item: string) => void;
-  /**
-   * The characters the title has left under its cap. When every item would
-   * fit in them the title was not cut for room, it is just missing the
-   * piece (a tag defined after the title was written): the line then says
-   * "Not in the stored title." and, with `onRestore`, each pill reads "Put
-   * back X". Wording only; the items are the same.
-   */
-  room?: number;
 }) {
   const labelId = useId();
   if (items.length === 0) return null;
-  // One space and the item: how the generator joins a piece onto a title.
-  const fits = room !== undefined && items.every((item) => item.length + 1 <= room);
-  const label = fits ? NOT_IN_STORED_TITLE : "Left out to fit";
   return (
     <div id={id} className={`flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs ${className}`.trim()}>
       <span id={labelId} className="text-ink-2">
-        {label}
+        Left out to fit
       </span>
       <ul role="list" aria-labelledby={listNamed ? labelId : undefined} className="flex min-w-0 flex-wrap gap-1">
         {items.map((item, index) => (
@@ -88,7 +73,7 @@ export default function LeftOutPills({
                 onClick={() => onRestore(item)}
                 className="focus-outline max-w-full cursor-pointer rounded-full px-2 py-1 text-left wrap-anywhere hover:bg-neon-purple/20"
               >
-                {fits ? `Put back ${item}` : item}
+                {item}
               </button>
             ) : (
               item

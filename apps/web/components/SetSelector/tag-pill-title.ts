@@ -59,23 +59,3 @@ export function readOnlyTagClass(map: AttributeTagMap | undefined, token: string
     ? `${base} border-dashed border-control bg-transparent line-through`
     : `${base} border-control bg-chip`;
 }
-
-/**
- * NEO-743 — the room `LeftOutPills` may use to say "Not in the stored title."
- * instead of "Left out to fit": the characters the title has under its cap,
- * but only when every pill is a card tag with no definition of its own (a
- * token the card stores that no code chip owns), so a title missing a piece for
- * any other reason keeps its words. Undefined otherwise.
- */
-export function tagRoomForLeftOut(
-  items: readonly string[],
-  attributes: readonly string[] | undefined,
-  titleLength: number,
-  cap: number,
-): number | undefined {
-  if (items.length === 0 || !attributes) return undefined;
-  const tags = new Set(
-    attributes.filter((a) => a.trim() !== "" && !isCodeAttributeToken(a)).map((a) => a.trim().toUpperCase()),
-  );
-  return items.every((item) => tags.has(item.trim().toUpperCase())) ? cap - titleLength : undefined;
-}

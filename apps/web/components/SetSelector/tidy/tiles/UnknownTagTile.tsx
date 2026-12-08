@@ -144,11 +144,11 @@ function TagBlock({
   const finish = (announcement: string) => {
     if (nextToken === undefined) {
       inputRef.current?.blur();
-      answered(announcement);
+      answered(announcement, { tag: true });
       return;
     }
     focusInput(nextToken);
-    answered(announcement, { keepFocus: true });
+    answered(announcement, { keepFocus: true, tag: true });
   };
 
   const run = async (kind: "save" | "map" | "drop", fn: () => Promise<unknown>) => {

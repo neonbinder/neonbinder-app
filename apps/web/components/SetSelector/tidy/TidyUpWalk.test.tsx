@@ -215,7 +215,25 @@ vi.mock("./tiles/TeamTile", async () => {
 });
 vi.mock("./tiles/AutographTile", () => ({ default: () => <div data-testid="tile-autograph" /> }));
 vi.mock("./tiles/PrintRunTile", () => ({ default: () => <div data-testid="tile-print-run" /> }));
-vi.mock("./tiles/UnknownTagTile", () => ({ default: () => <div data-testid="tile-unknown-tag" /> }));
+vi.mock("./tiles/UnknownTagTile", async () => {
+  const { useAnswered } = await import("./answered");
+  return {
+    // NEO-743: the one tile whose answer is shown, not only spoken.
+    default: function UnknownTagTile() {
+      const onAnswered = useAnswered();
+      return (
+        <div data-testid="tile-unknown-tag">
+          <button type="button" onClick={() => onAnswered("Named BKS: Black Star.", { tag: true })}>
+            Answer as a tag
+          </button>
+          <button type="button" onClick={() => onAnswered("Saved Padres.")}>
+            Answer as anything else
+          </button>
+        </div>
+      );
+    },
+  };
+});
 vi.mock("./tiles/MoreAboutTile", () => ({ default: () => <div data-testid="tile-more" /> }));
 vi.mock("./tiles/TitleTile", async () => {
   const { useInlinePart } = await import("./inline-stack");
@@ -594,6 +612,19 @@ describe("a card carrying an unknown tag (NEO-743)", () => {
       selectorOptionId: LEAF,
       attributes,
     }) as unknown as CardChecklistRow;
+
+  it("shows a card-tag answer on screen, and keeps every other answer sr-only (NEO-743)", async () => {
+    mount([tagged("a", "1", ["BKS"])], { knownTags: [] });
+    await screen.findByTestId("tile-unknown-tag");
+    fireEvent.click(button("Answer as anything else"));
+    await waitFor(() => expect(screen.getByText("Saved Padres.").className).toContain("sr-only"));
+    fireEvent.click(button("Answer as a tag"));
+    await waitFor(() => expect(screen.getByText("Named BKS: Black Star.").className).not.toContain("sr-only"));
+    expect(screen.getByText("Named BKS: Black Star.").getAttribute("role")).toBe("status");
+    // A later answer that is not a tag's puts the line back to sr-only.
+    fireEvent.click(button("Answer as anything else"));
+    await waitFor(() => expect(screen.getByText("Saved Padres.").className).toContain("sr-only"));
+  });
 
   it("joins the walk, blue, and shows the tag tile, once the vocabulary is read with no word for it", async () => {
     mount([tagged("a", "1", ["BKS"])], { knownTags: [] });
@@ -1243,7 +1274,7 @@ describe("the end screen", () => {
   it("says what a team answer saved in its own always-mounted status line, which outlives the tile and is not the alert", async () => {
     mount([pink("a", "1")]);
     await screen.findByTestId("tile-team");
-    const line = screen.getAllByRole("status").find((el) => el.className.includes("text-ink-2") && el.className.includes("text-right"));
+    const line = screen.getAllByRole("status").find((el) => el.className.includes("sr-only"));
     expect(line?.textContent).toBe("");
     fireEvent.click(button("No team on this card"));
     await waitFor(() => expect(line?.textContent).toBe("Saved Padres."));
@@ -1251,8 +1282,6 @@ describe("the end screen", () => {
     expect(screen.queryByRole("button", { name: "No team on this card" })).toBeNull();
     expect(line?.isConnected).toBe(true);
     expect(screen.queryByRole("alert")).toBeNull();
-    // NEO-743: a one-line confirmation people can see, not only hear (never sr-only).
-    expect(line?.className).not.toContain("sr-only");
   });
 
   it("tallies the sitting: cards that left the walk are fixed, the rest are skipped", async () => {
@@ -2652,7 +2681,7 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
     const dialog = screen.getByRole("dialog");
     expect(document.activeElement).not.toBe(document.body);
     expect(dialog.contains(document.activeElement)).toBe(true);
-    const line = screen.getAllByRole("status").find((el) => el.className.includes("text-ink-2") && el.className.includes("text-right"));
+    const line = screen.getAllByRole("status").find((el) => el.className.includes("sr-only"));
     expect(line?.textContent).toBe("Linked Hyeseong Kim to Hye-Seong Kim.");
   });
 
@@ -3042,7 +3071,7 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
     await waitFor(() => expect(url()).toBe("?tidy=b"));
     await nextFrame();
     await act(async () => resolveLink([{ printed: "Hyeseong Kim", player: "Hye-Seong Kim" }]));
-    const line = screen.getAllByRole("status").find((el) => el.className.includes("text-ink-2") && el.className.includes("text-right"));
+    const line = screen.getAllByRole("status").find((el) => el.className.includes("sr-only"));
     expect(line?.textContent).toBe("Card #1 deleted. Linked Hyeseong Kim to Hye-Seong Kim.");
   });
 

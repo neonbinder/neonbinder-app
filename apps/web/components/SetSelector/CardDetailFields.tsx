@@ -38,7 +38,6 @@ import {
   readOnlyTagSrSuffix,
   readOnlyTagText,
   readOnlyTagTitle,
-  tagRoomForLeftOut,
 } from "./tag-pill-title";
 import { LISTING_DESCRIPTION_MAX } from "../../convex/features/listingLimits";
 import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
@@ -1756,7 +1755,7 @@ export function CardDetailFields({
           )}
           {/* NEO-535: read from the text in the field now, so retyping a
               cut word takes it off the list. NEO-665: one purple pill each. */}
-          <LeftOutPills items={titleLeftOut} className="mt-1" room={tagRoomForLeftOut(titleLeftOut, card.attributes, titleLength, LISTING_TITLE_MAX)} />
+          <LeftOutPills items={titleLeftOut} className="mt-1" />
           {preview.chips.length > 0 && (
             // What the title was built from. Plain text, never links: a card's
             // variation text is operator- and marketplace-sourced content, so

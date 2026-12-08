@@ -5,7 +5,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import LeftOutPills from "./LeftOutPills";
-import { tagRoomForLeftOut } from "./tag-pill-title";
 
 afterEach(cleanup);
 
@@ -94,41 +93,5 @@ describe("LeftOutPills", () => {
       render(<LeftOutPills id="line" items={["Cincinnati Reds", "RELIC"]} onRestore={() => {}} trailing={<span>(2 cards)</span>} />);
       expect(document.getElementById("line")?.textContent).toBe("Left out to fitCincinnati Reds, RELIC(2 cards)");
     });
-  });
-});
-
-describe("LeftOutPills with room (NEO-743)", () => {
-  test("every item fits under the cap: the line says it is not in the stored title, and the pills offer to put them back", () => {
-    const onRestore = vi.fn();
-    render(<LeftOutPills items={["HC", "SER2"]} room={20} onRestore={onRestore} />);
-    expect(screen.getByText("Not in the stored title.")).toBeTruthy();
-    expect(screen.queryByText("Left out to fit")).toBeNull();
-    const list = screen.getByRole("list", { name: "Not in the stored title." });
-    const buttons = within(list).getAllByRole("button");
-    expect(buttons.map((b) => b.textContent)).toEqual(["Put back HC", "Put back SER2"]);
-    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["Put back HC", "Put back SER2"]);
-    fireEvent.click(buttons[1]);
-    expect(onRestore).toHaveBeenCalledWith("SER2");
-  });
-
-  test("an item that would not fit keeps today's wording", () => {
-    render(<LeftOutPills items={["HC", "SER2"]} room={4} onRestore={vi.fn()} />);
-    expect(screen.getByText("Left out to fit")).toBeTruthy();
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["HC", "SER2"]);
-  });
-
-  test("without room it is as it was", () => {
-    render(<LeftOutPills items={["HC"]} />);
-    expect(screen.getByText("Left out to fit")).toBeTruthy();
-  });
-});
-
-describe("tagRoomForLeftOut", () => {
-  test("room only when every pill is a card tag no code chip owns", () => {
-    expect(tagRoomForLeftOut(["BKS"], ["RC", "bks"], 60, 80)).toBe(20);
-    expect(tagRoomForLeftOut(["BKS", "Cincinnati Reds"], ["BKS"], 60, 80)).toBeUndefined();
-    expect(tagRoomForLeftOut(["RC"], ["RC"], 60, 80)).toBeUndefined();
-    expect(tagRoomForLeftOut([], ["BKS"], 60, 80)).toBeUndefined();
-    expect(tagRoomForLeftOut(["BKS"], undefined, 60, 80)).toBeUndefined();
   });
 });

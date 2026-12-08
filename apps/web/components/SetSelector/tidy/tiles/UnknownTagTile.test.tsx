@@ -148,7 +148,7 @@ describe("UnknownTagTile", () => {
     expect(mockDefine).toHaveBeenCalledTimes(1);
     expect(mockDefine).toHaveBeenCalledWith({ token: "BKS", name: "Black Star", cardId: "card-1" });
     expect(mockDrop).not.toHaveBeenCalled();
-    expect(onAnswered).toHaveBeenCalledWith("Named BKS: Black Star.");
+    expect(onAnswered).toHaveBeenCalledWith("Named BKS: Black Star.", { tag: true });
   });
 
   it("Enter in the field saves", async () => {
@@ -175,7 +175,7 @@ describe("UnknownTagTile", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Drop from listings: BKS" })));
     expect(mockDrop).toHaveBeenCalledWith({ token: "BKS", cardId: "card-1" });
     expect(mockDefine).not.toHaveBeenCalled();
-    expect(onAnswered).toHaveBeenCalledWith("Dropped BKS from listings.");
+    expect(onAnswered).toHaveBeenCalledWith("Dropped BKS from listings.", { tag: true });
   });
 
   it("shows the server's refusal in an alert and does not hand focus on", async () => {
@@ -225,7 +225,7 @@ describe("UnknownTagTile focus between blocks (A4)", () => {
     fireEvent.change(first, { target: { value: "Black Star" } });
     await act(async () => fireEvent.keyDown(first, { key: "Enter" }));
     expect(onAnswered).toHaveBeenCalledTimes(1);
-    expect(onAnswered).toHaveBeenCalledWith("Named BKS: Black Star.", { keepFocus: true });
+    expect(onAnswered).toHaveBeenCalledWith("Named BKS: Black Star.", { keepFocus: true, tag: true });
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name for ZZ" }));
   });
 
@@ -233,7 +233,7 @@ describe("UnknownTagTile focus between blocks (A4)", () => {
     const onAnswered = vi.fn();
     renderTile(withTokens("BKS", "ZZ"), [row], onAnswered);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Drop from listings: ZZ" })));
-    expect(onAnswered).toHaveBeenCalledWith("Dropped ZZ from listings.", { keepFocus: true });
+    expect(onAnswered).toHaveBeenCalledWith("Dropped ZZ from listings.", { keepFocus: true, tag: true });
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name for BKS" }));
   });
 
@@ -243,7 +243,7 @@ describe("UnknownTagTile focus between blocks (A4)", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Name for BKS" }), { target: { value: "Black Star" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save name for BKS" })));
     expect(onAnswered).toHaveBeenCalledTimes(1);
-    expect(onAnswered.mock.calls[0]).toEqual(["Named BKS: Black Star."]);
+    expect(onAnswered.mock.calls[0]).toEqual(["Named BKS: Black Star.", { tag: true }]);
   });
 
   it("a refused save moves focus nowhere", async () => {
@@ -287,7 +287,7 @@ describe("UnknownTagTile: match a chip (Jason, 2026-12-07: 'Yes, offer chips too
     expect(mockMapToChip).toHaveBeenCalledWith({ token: "BKS", chip: "CO", cardId: "card-1" });
     expect(mockDefine).not.toHaveBeenCalled();
     expect(mockDrop).not.toHaveBeenCalled();
-    expect(onAnswered).toHaveBeenCalledWith("Matched BKS to Coach (CO).");
+    expect(onAnswered).toHaveBeenCalledWith("Matched BKS to Coach (CO).", { tag: true });
   });
 
   it("Match with no chip picked is refused in place and focuses the picker", async () => {
@@ -315,7 +315,7 @@ describe("UnknownTagTile: match a chip (Jason, 2026-12-07: 'Yes, offer chips too
     renderTile(withTokens("BKS", "ZZ"), [row], onAnswered);
     fireEvent.change(picker(), { target: { value: "AS" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Match chip for BKS" })));
-    expect(onAnswered).toHaveBeenCalledWith("Matched BKS to All-Star (AS).", { keepFocus: true });
+    expect(onAnswered).toHaveBeenCalledWith("Matched BKS to All-Star (AS).", { keepFocus: true, tag: true });
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name for ZZ" }));
   });
 

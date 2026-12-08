@@ -823,6 +823,9 @@ function WalkDialog({
   // is gone by the next frame, so the line lives here, mounted for the whole
   // sitting (a change to a live region already in the page is announced).
   const [announcement, setAnnouncement] = useState("");
+  // NEO-743: the sentence a card-tag answer said; shown (not only spoken) while it is still the line.
+  const [tagLine, setTagLine] = useState("");
+  const tagLineShown = tagLine !== "" && announcement === tagLine;
   const [deleteFailed, setDeleteFailed] = useState<string | null>(null);
   const [refocusDelete, setRefocusDelete] = useState(0);
   // A guest row visiting from another product is unlinked on the checklist, not deleted here.
@@ -1071,6 +1074,7 @@ function WalkDialog({
     // An answer is a write: the cards after this one are looked at again before they are shown.
     memory.noteWrite();
     if (!options?.keepFocus) setAnswerTick((t) => t + 1);
+    setTagLine(options?.tag && message ? message : "");
     if (message) setAnnouncement(message);
   }, [memory]);
   // Names linked on open ADD to what is being said (a delete's line may be
@@ -1494,11 +1498,14 @@ function WalkDialog({
               >
                 {!isDone && !skeleton && pinkCount > 0 ? mustFixLine(pinkCount) : ""}
               </p>
-              {/* Always mounted: what the last answer saved, said aloud and shown (NEO-743:
-                  "Named MANU: Manufactured.", "Dropped SER2 from listings." stay on screen
-                  until the card changes, one quiet line, its height held so the buttons
-                  above never move). Kept apart from the alert below. */}
-              <p role="status" className="min-h-4 text-right text-xs text-ink-2">
+              {/* Always mounted: what the last answer saved, for a screen reader. Kept
+                  apart from the alert below. NEO-743: the answer a card-tag tile gave
+                  ("Named T: Name.", "Matched T to Coach (CO).", "Dropped T from
+                  listings.") is shown too, until the card or the line changes. */}
+              <p
+                role="status"
+                className={tagLineShown ? "text-right text-xs text-ink-2" : "sr-only"}
+              >
                 {announcement}
               </p>
               {saveFailed && (
