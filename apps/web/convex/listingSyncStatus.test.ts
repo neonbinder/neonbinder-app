@@ -442,6 +442,40 @@ describe("queuedSets (NEO-759)", () => {
     expect(p.queued.cards).toHaveLength(9);
   });
 
+  test("a set's cards are named only while the platform's label budget (queuedLabelled) lasts; the rest carry id, set and time", async () => {
+    const s = await setup();
+    await listOn(s);
+    // Distinct cards, four to a set (so each set lists its cards), two more than the budget.
+    const total = STATUS_CAPS.queuedLabelled + 2;
+    await s.t.run(async (ctx) => {
+      const { _id: _cardId, _creationTime: _cardTime, ...card } = (await ctx.db.get(s.fx.gooden1))!;
+      const { _id: _variantId, _creationTime: _variantTime, ...variant } = (await ctx.db.get(s.fx.baseId))!;
+      const variantIds: Id<"selectorOptions">[] = [];
+      for (let i = 0; i < total; i += 1) {
+        if (i % 4 === 0) variantIds.push(await ctx.db.insert("selectorOptions", variant));
+        const cardId = await ctx.db.insert("cardChecklist", { ...card, cardNumber: `Q${i}` });
+        await ctx.db.insert("listingOutbox", {
+          ownerId: ME.subject,
+          platform: "bsc",
+          cardId,
+          variantId: variantIds[variantIds.length - 1],
+          seq: 1,
+          changedAt: 1000 + i,
+        });
+      }
+    });
+    const p = await bsc(s);
+    const inSets = p.queuedSets.flatMap((x) => x.cards ?? []);
+    expect(inSets).toHaveLength(total);
+    const named = inSets.filter((c) => c.cardNo !== undefined);
+    expect(named).toHaveLength(STATUS_CAPS.queuedLabelled);
+    // The ones past the budget are the newest, and carry id, set and time alone.
+    const bare = inSets.filter((c) => c.cardNo === undefined);
+    expect(bare).toHaveLength(2);
+    expect(bare.every((c) => c.cardLabel === undefined && typeof c.setLabel === "string" && c.changedAt >= 1000)).toBe(true);
+    expect(p.queued.cards.filter((c) => c.cardNo !== undefined)).toHaveLength(STATUS_CAPS.queuedLabelled);
+  });
+
   test("a window cut at STATUS_CAPS.queued counts the window and says more", async () => {
     const s = await setup();
     await listOn(s);

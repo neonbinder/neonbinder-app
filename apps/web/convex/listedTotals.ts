@@ -42,6 +42,9 @@
  *   # optional: one collector and platform only
  *   npx convex run listedTotals:recountListedTotals '{"ownerId":"<id>","platform":"bsc"}'
  *
+ *   # optional: also rebuild the totals that are already set (they may have drifted)
+ *   npx convex run listedTotals:recountListedTotals '{"confirm":"BACKFILL","force":true}'
+ *
  * The same two arming steps as every backfill here: `confirm` per invocation,
  * the env flag per deployment. A started recount whose continuation died is
  * restarted by the next armed run once it is an hour old.
@@ -211,14 +214,16 @@ export const startRecount = internalMutation({
 // ── Backfill ────────────────────────────────────────────────────────────────
 
 /**
- * Does this (owner, platform) need a recount: no total row, no `listed` yet,
- * or a recount that began more than `RECOUNT_STALE_MS` ago (its continuation
- * died). A recount still young is left alone.
+ * Does this (owner, platform) need a recount: no total row, no `listed` yet
+ * (or, with `force`, a `listed` already set), or a recount that began more
+ * than `RECOUNT_STALE_MS` ago (its continuation died). A recount still young
+ * is left alone, forced or not.
  */
-function needsRecount(total: Doc<"marketplaceListedTotals"> | null, now: number): boolean {
+function needsRecount(total: Doc<"marketplaceListedTotals"> | null, now: number, force = false): boolean {
   if (!total) return true;
   if (total.recount !== undefined) return now - total.recount.startedAt > RECOUNT_STALE_MS;
-  return total.listed === undefined;
+  // `force` also takes the total that is set (a stored number thought to have drifted).
+  return force || total.listed === undefined;
 }
 
 /**
@@ -230,6 +235,7 @@ export const recountListedTotalsPage = internalMutation({
   args: {
     cursor: v.union(v.string(), v.null()),
     armed: v.boolean(),
+    force: v.optional(v.boolean()),
     ownerId: v.optional(v.string()),
     platform: v.optional(listingPlatformValidator),
   },
@@ -257,7 +263,7 @@ export const recountListedTotalsPage = internalMutation({
     let started = 0;
     for (const state of page.page) {
       if (platform !== undefined && state.platform !== platform) continue;
-      if (!needsRecount(await totalOf(ctx, state.ownerId, state.platform), now)) continue;
+      if (!needsRecount(await totalOf(ctx, state.ownerId, state.platform), now, args.force === true)) continue;
       needed += 1;
       if (!args.armed) continue;
       await ctx.scheduler.runAfter(0, internal.listedTotals.startRecount, {
@@ -287,6 +293,8 @@ export const recountListedTotals = internalAction({
   args: {
     /** `"BACKFILL"` states the intent to write; anything else is a dry run. */
     confirm: v.optional(v.string()),
+    /** `true` also recounts the totals whose `listed` is already set (a stored number that has drifted). */
+    force: v.optional(v.boolean()),
     /** Limit the run to one collector (and, with `platform`, one marketplace). */
     ownerId: v.optional(v.string()),
     platform: v.optional(listingPlatformValidator),
@@ -311,6 +319,7 @@ export const recountListedTotals = internalAction({
         await ctx.runMutation(internal.listedTotals.recountListedTotalsPage, {
           cursor,
           armed,
+          ...(args.force === true ? { force: true } : {}),
           ...(args.ownerId !== undefined ? { ownerId: args.ownerId } : {}),
           ...(args.platform !== undefined ? { platform: args.platform } : {}),
         });

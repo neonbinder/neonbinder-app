@@ -306,7 +306,6 @@ describe("syncStatus listedTotal", () => {
     );
     const p = await statusOf(s);
     expect(p.listedTotal).toBe(42);
-    expect(p.listedTotalAtLeast).toBeUndefined();
   });
 
   test("a stored total never reads below zero", async () => {
@@ -322,7 +321,6 @@ describe("syncStatus listedTotal", () => {
     await record(s, s.fx.baseId, 3);
     await record(s, s.fx.goldId, 4);
     expect(await statusOf(s)).toMatchObject({ listedTotal: 7 });
-    expect((await statusOf(s)).listedTotalAtLeast).toBeUndefined();
     await s.t.run((ctx) =>
       ctx.db.insert("marketplaceListedTotals", {
         ownerId: OWNER,
@@ -332,28 +330,6 @@ describe("syncStatus listedTotal", () => {
       }),
     );
     expect(await statusOf(s)).toMatchObject({ listedTotal: 7 });
-  });
-
-  test("no stored total and the sets cut at STATUS_CAPS.sets: the sum is a floor", async () => {
-    const s = await setup();
-    await s.t.run(async (ctx) => {
-      for (let i = 0; i < STATUS_CAPS.sets; i += 1) {
-        await ctx.db.insert("marketplaceListingSyncs", {
-          ownerId: OWNER,
-          variantId: s.fx.baseId,
-          platform: "bsc",
-          status: "idle",
-          lastRunAt: i,
-          counts: { listed: 1, pushed: 0, zeroed: 0, skipped: 0 },
-          problems: [],
-          conditionsPushed: [],
-          lastUpdated: 1,
-        });
-      }
-    });
-    const p = await statusOf(s);
-    expect(p.listedTotal).toBe(STATUS_CAPS.sets);
-    expect(p.listedTotalAtLeast).toBe(true);
   });
 });
 
@@ -439,6 +415,53 @@ describe("recountListedTotals (backfill)", () => {
     // Steady state: nothing is left to start.
     const again = await s.t.action(internal.listedTotals.recountListedTotals, { confirm: undefined });
     expect(again).toMatchObject({ needed: 0 });
+  });
+
+  test("force also recounts a total that is already set; without it that total is left alone", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("ALLOW_LISTED_TOTAL_BACKFILL", "1");
+    const s = await setup();
+    await owners(s);
+    // Every pair has a stored total; the bsc ones have drifted from the records (5 and 3).
+    await s.t.run(async (ctx) => {
+      for (const [ownerId, platform, listed] of [
+        [OWNER, "bsc", 99],
+        [OWNER, "ebay", 0],
+        [OTHER, "bsc", 99],
+      ] as const) {
+        await ctx.db.insert("marketplaceListedTotals", { ownerId, platform, listed, countedAt: 1, lastUpdated: 1 });
+      }
+    });
+    const plain = await s.t.action(internal.listedTotals.recountListedTotals, { confirm: "BACKFILL" });
+    expect(plain).toMatchObject({ armed: true, scanned: 3, needed: 0, started: 0 });
+    expect((await totalRow(s, "bsc"))?.listed).toBe(99);
+    const forced = await s.t.action(internal.listedTotals.recountListedTotals, { confirm: "BACKFILL", force: true });
+    expect(forced).toMatchObject({ armed: true, scanned: 3, needed: 3, started: 3 });
+    await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect((await totalRow(s, "bsc"))?.listed).toBe(5);
+    expect((await totalRow(s, "ebay"))?.listed).toBe(0);
+    expect((await totalRow(s, "bsc", OTHER))?.listed).toBe(3);
+  });
+
+  test("force is a dry run's count too, and leaves a young recount alone", async () => {
+    vi.useFakeTimers();
+    const s = await setup();
+    await owners(s);
+    const now = Date.now();
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("marketplaceListedTotals", { ownerId: OWNER, platform: "bsc", listed: 99, lastUpdated: 1 });
+      await ctx.db.insert("marketplaceListedTotals", {
+        ownerId: OWNER,
+        platform: "ebay",
+        listed: 4,
+        recount: { token: "young", sum: 0, startedAt: now - 1000 },
+        lastUpdated: 1,
+      });
+    });
+    const out = await s.t.action(internal.listedTotals.recountListedTotals, { confirm: undefined, force: true });
+    // OWNER bsc (set, forced) and OTHER bsc (no total) need one; OWNER ebay's recount is young.
+    expect(out).toMatchObject({ armed: false, scanned: 3, needed: 2, started: 0 });
+    expect((await totalRow(s, "bsc"))?.listed).toBe(99);
   });
 
   test("it can be limited to one owner and platform", async () => {

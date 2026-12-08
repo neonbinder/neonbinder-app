@@ -1056,8 +1056,6 @@ const platformStatusValidator = v.object({
    * the sum over the sets read here until the first recount lands.
    */
   listedTotal: v.number(),
-  /** NEO-759: `listedTotal` is a floor ("N+"): no stored total yet, and the sets read were cut at `STATUS_CAPS.sets`. */
-  listedTotalAtLeast: v.optional(v.literal(true)),
   /** Cards waiting for the next sync, oldest first, `STATUS_CAPS.queued` at most. Kept for the admin screen. */
   queued: v.object({
     cards: v.array(queuedCardValidator),
@@ -1144,7 +1142,7 @@ async function platformStatus(
     .order("desc")
     .take(caps.sets);
   // NEO-759: the stored running total (one point read). Until the first recount
-  // lands, the sum of the sets read here; a floor when those were cut.
+  // lands, the sum of the sets read here.
   const totalRow = await ctx.db
     .query("marketplaceListedTotals")
     .withIndex("by_owner_platform", (q) => q.eq("ownerId", ownerId).eq("platform", platform))
@@ -1153,7 +1151,6 @@ async function platformStatus(
     totalRow?.listed !== undefined
       ? Math.max(0, totalRow.listed)
       : records.reduce((sum, r) => sum + (r.counts?.listed ?? 0), 0);
-  const listedTotalAtLeast = totalRow?.listed === undefined && records.length >= caps.sets;
   const live = (r: Doc<"marketplaceListingSyncs">) => r.status === "running" && (r.leaseExpiresAt ?? 0) > now;
 
   // Running: the owner's drain lease, and the set its run holds now (a
@@ -1184,10 +1181,14 @@ async function platformStatus(
     .take(caps.queued + 1);
   const window = rows.slice(0, caps.queued);
   const cards: PlatformStatus["queued"]["cards"] = [];
+  // The cards named (card + players) on this platform, in this list and in
+  // `queuedSets` together, never more than `queuedLabelled`: a card past it
+  // carries its id, its set and its time only. A card is named once, however
+  // many lists carry it.
+  const labelledCards = new Set<string>();
   for (const [i, row] of window.entries()) {
-    // Past the first `queuedLabelled`, no card (or player) is read: the row's
-    // own variant and a cached set label only.
     const card = i < caps.queuedLabelled ? await labels.card(row.cardId) : null;
+    if (i < caps.queuedLabelled) labelledCards.add(row.cardId);
     const variantId = card?.variantId ?? row.variantId;
     cards.push({
       cardId: row.cardId,
@@ -1201,8 +1202,9 @@ async function platformStatus(
 
   // NEO-759: the same window by set. The rows come oldest first, so a set's
   // first row is its oldest and first-seen order is oldest-set-first. A set
-  // under `QUEUE_SET_LINE_FROM` cards names each (labelled); from that many it
-  // is one line, so no card is read for it.
+  // under `QUEUE_SET_LINE_FROM` cards names each while the label budget
+  // (`queuedLabelled`, shared with the list above) lasts; from that many it is
+  // one line, so no card is read for it.
   const bySet = new Map<Id<"selectorOptions">, Doc<"listingOutbox">[]>();
   for (const row of window) {
     const group = bySet.get(row.variantId);
@@ -1221,7 +1223,9 @@ async function platformStatus(
     if (group.length < QUEUE_SET_LINE_FROM) {
       entry.cards = [];
       for (const row of group) {
-        const card = await labels.card(row.cardId);
+        // Named in the list above, or the budget has room: else its id, set and time only.
+        const card = labelledCards.has(row.cardId) || labelledCards.size < caps.queuedLabelled ? await labels.card(row.cardId) : null;
+        if (card !== null) labelledCards.add(row.cardId);
         entry.cards.push({
           cardId: row.cardId,
           ...(card ? { cardNo: card.cardNo } : {}),
@@ -1307,7 +1311,6 @@ async function platformStatus(
     ...(state?.lastDrainAt !== undefined ? { lastDrainAt: state.lastDrainAt } : {}),
     ...wait,
     listedTotal,
-    ...(listedTotalAtLeast ? { listedTotalAtLeast: true as const } : {}),
     queued: { cards, more: rows.length > caps.queued },
     queuedSets,
     sets,
