@@ -6,16 +6,19 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../../convex/_generated/api", () => ({
-  api: { attributeTags: { define: "define", drop: "drop" } },
+  api: { attributeTags: { define: "define", drop: "drop", mapToChip: "mapToChip" } },
 }));
 const mockDefine = vi.fn();
 const mockDrop = vi.fn();
+const mockMapToChip = vi.fn();
 vi.mock("convex/react", () => ({
-  useMutation: (ref: string) => (ref === "define" ? mockDefine : ref === "drop" ? mockDrop : vi.fn()),
+  useMutation: (ref: string) =>
+    ref === "define" ? mockDefine : ref === "drop" ? mockDrop : ref === "mapToChip" ? mockMapToChip : vi.fn(),
 }));
 
 import { AnsweredProvider } from "../answered";
-import UnknownTagTile, { TAG_CARDS_SHOWN, cardsCarryingTag } from "./UnknownTagTile";
+import UnknownTagTile, { NAME_COUNTER_FROM, TAG_CARDS_SHOWN, cardsCarryingTag } from "./UnknownTagTile";
+import { MAPPABLE_CHIP_TOKENS } from "../../../../convex/lib/cardAttributes";
 import type { TidyAttention, TidyRow, TidyTileProps } from "../tile-types";
 
 const mk = (id: string, number: string, name: string, attributes: string[]) =>
@@ -52,6 +55,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockDefine.mockResolvedValue(null);
   mockDrop.mockResolvedValue(null);
+  mockMapToChip.mockResolvedValue(null);
 });
 
 describe("cardsCarryingTag", () => {
@@ -86,10 +90,44 @@ describe("UnknownTagTile", () => {
     const tile = screen.getByRole("group", { name: "Card tag" });
     expect(tile.getAttribute("data-tidy-level")).toBe("check");
     expect(within(tile).getByText("BKS")).toBeTruthy();
-    expect(within(tile).getByText("On 2 cards here: #7 Jo Smith, #8 Al Jones.")).toBeTruthy();
+    expect(within(tile).getByText("On 2 cards in this set: #7 Jo Smith, #8 Al Jones.")).toBeTruthy();
     expect(within(tile).getByRole("textbox", { name: "Name for BKS" })).toBeTruthy();
     expect(within(tile).getByRole("button", { name: "Save name for BKS" })).toBeTruthy();
     expect(within(tile).getByRole("button", { name: "Drop from listings: BKS" }).textContent).toBe("Drop from listings");
+  });
+
+  it("says what it covers: every card in NeonBinder, not this set", () => {
+    renderTile(withTokens("BKS", "ZZ"));
+    expect(screen.getByText("Applies to BKS on every card in NeonBinder.")).toBeTruthy();
+    expect(screen.getByText("Applies to ZZ on every card in NeonBinder.")).toBeTruthy();
+  });
+
+  it("opens with the plain sentence, singular and plural", () => {
+    const { unmount } = renderTile(withTokens("BKS"));
+    expect(screen.getByText("No name yet, so it prints in the title as it is.")).toBeTruthy();
+    unmount();
+    renderTile(withTokens("BKS", "ZZ"));
+    expect(screen.getByText("No name yet, so they print in the title as they are.")).toBeTruthy();
+  });
+
+  it("captions the Name field and wears the neutral chip, not orange", () => {
+    renderTile(withTokens("BKS"));
+    expect(screen.getByText("Name")).toBeTruthy();
+    const pill = screen.getByText("BKS");
+    expect(pill.className).toContain("bg-chip");
+    expect(pill.className).toContain("border-control");
+    expect(pill.className).not.toContain("orange");
+  });
+
+  it("counts the name from 30 characters and says nothing before", () => {
+    renderTile(withTokens("BKS"));
+    const input = screen.getByRole("textbox", { name: "Name for BKS" });
+    fireEvent.change(input, { target: { value: "x".repeat(NAME_COUNTER_FROM - 1) } });
+    expect(screen.queryByText(/ of 40$/)).toBeNull();
+    fireEvent.change(input, { target: { value: "x".repeat(NAME_COUNTER_FROM) } });
+    expect(screen.getByText("30 of 40")).toBeTruthy();
+    fireEvent.change(input, { target: { value: "x".repeat(44) } });
+    expect(screen.getByText("44 of 40").className).toContain("text-neon-pink-text");
   });
 
   it("gives every unknown tag its own block with distinct control names", () => {
@@ -221,3 +259,84 @@ describe("UnknownTagTile focus between blocks (A4)", () => {
   });
 });
 
+describe("UnknownTagTile: match a chip (Jason, 2026-12-07: 'Yes, offer chips too')", () => {
+  const picker = (token = "BKS") => screen.getByRole("combobox", { name: `Or match a chip for ${token}` });
+
+  it("offers every chip the server allows, by long form, under a visible caption", () => {
+    renderTile(withTokens("BKS"));
+    expect(screen.getByText("Or match a chip")).toBeTruthy();
+    const options = within(picker()).getAllByRole("option").map((o) => o.textContent);
+    expect(options[0]).toBe("Pick a chip");
+    expect(options.slice(1)).toHaveLength(MAPPABLE_CHIP_TOKENS.length);
+    expect(options).toContain("Coach (CO)");
+    expect(options).toContain("First Card (1st)");
+    expect(options).toContain("Rookie Card (RC)");
+  });
+
+  it("choosing a chip writes nothing until Match is pressed", () => {
+    renderTile(withTokens("BKS"));
+    fireEvent.change(picker(), { target: { value: "CO" } });
+    expect(mockMapToChip).not.toHaveBeenCalled();
+  });
+
+  it("Match maps the token to the chosen chip for this card and says so", async () => {
+    const onAnswered = vi.fn();
+    renderTile(withTokens("BKS"), [row], onAnswered);
+    fireEvent.change(picker(), { target: { value: "CO" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Match chip for BKS" })));
+    expect(mockMapToChip).toHaveBeenCalledWith({ token: "BKS", chip: "CO", cardId: "card-1" });
+    expect(mockDefine).not.toHaveBeenCalled();
+    expect(mockDrop).not.toHaveBeenCalled();
+    expect(onAnswered).toHaveBeenCalledWith("Matched BKS to Coach (CO).");
+  });
+
+  it("Match with no chip picked is refused in place and focuses the picker", async () => {
+    renderTile(withTokens("BKS"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Match chip for BKS" })));
+    expect(screen.getByRole("alert").textContent).toBe("Pick a chip to match.");
+    expect(mockMapToChip).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(picker());
+  });
+
+  it("shows the server's refusal in the alert", async () => {
+    mockMapToChip.mockRejectedValue(
+      Object.assign(new Error("Server Error"), { data: "Pick one of NeonBinder's card-type chips for that tag." }),
+    );
+    const onAnswered = vi.fn();
+    renderTile(withTokens("BKS"), [row], onAnswered);
+    fireEvent.change(picker(), { target: { value: "CO" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Match chip for BKS" })));
+    expect(screen.getByRole("alert").textContent).toBe("Pick one of NeonBinder's card-type chips for that tag.");
+    expect(onAnswered).not.toHaveBeenCalled();
+  });
+
+  it("with another tag waiting, Match moves focus to that tag's Name field", async () => {
+    const onAnswered = vi.fn();
+    renderTile(withTokens("BKS", "ZZ"), [row], onAnswered);
+    fireEvent.change(picker(), { target: { value: "AS" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Match chip for BKS" })));
+    expect(onAnswered).toHaveBeenCalledWith("Matched BKS to All-Star (AS).", { keepFocus: true });
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name for ZZ" }));
+  });
+
+  it("reads as busy while the write is in flight, and names every control distinctly with no DOM id", async () => {
+    let release: (v: null) => void = () => {};
+    mockMapToChip.mockReturnValue(new Promise((r) => (release = r)));
+    renderTile(withTokens("BKS", "ZZ"));
+    fireEvent.change(picker(), { target: { value: "CO" } });
+    const match = screen.getByRole("button", { name: "Match chip for BKS" });
+    fireEvent.click(match);
+    fireEvent.click(match);
+    expect(mockMapToChip).toHaveBeenCalledTimes(1);
+    expect(match.getAttribute("aria-label")).toBe("Matching chip for BKS");
+    expect(match.textContent).toBe("Matching…");
+    expect(picker().getAttribute("aria-disabled")).toBe("true");
+    await act(async () => release(null));
+
+    const names = [...screen.getAllByRole("button"), ...screen.getAllByRole("combobox"), ...screen.getAllByRole("textbox")].map(
+      (el) => el.getAttribute("aria-label"),
+    );
+    expect(new Set(names).size).toBe(names.length);
+    for (const el of screen.getAllByRole("combobox")) expect(el.getAttribute("id")).toBeNull();
+  });
+});

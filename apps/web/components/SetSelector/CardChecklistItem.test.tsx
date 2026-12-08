@@ -947,3 +947,34 @@ describe("CardChecklistItem — NEO-556 No Team", () => {
     expect(subtitleOf(typed.container)).toBe("Yankees (unconfirmed)");
   });
 });
+
+describe("CardChecklistItem — card tags (NEO-743)", () => {
+  const tags = [
+    { token: "HC", meaning: { kind: "chip" as const, chip: "CO" } },
+    { token: "BKS", meaning: { kind: "named" as const, name: "Black Star" } },
+    { token: "SER2", meaning: { kind: "dropped" as const } },
+  ];
+
+  it("prints a tag matched to a chip as that chip's badge, once, even when the chip is stored too", () => {
+    renderItem({ card: makeCard({ attributes: ["HC", "CO"] }), knownTags: tags });
+    expect(screen.getAllByText("CO")).toHaveLength(1);
+    expect(screen.queryByText("HC")).toBeNull();
+  });
+
+  it("states a named tag in the badge and a dropped tag as dashed and struck", () => {
+    renderItem({ card: makeCard({ attributes: ["BKS", "SER2", "ZZ"] }), knownTags: tags });
+    const named = screen.getByText("BKS · Black Star");
+    expect(named.getAttribute("title")).toBe("Black Star");
+    const dropped = screen.getByText("SER2");
+    expect(dropped.className).toContain("line-through");
+    expect(dropped.className).toContain("border-dashed");
+    expect(dropped.textContent).toContain("(dropped from listings)");
+    expect(screen.getByText("ZZ").getAttribute("title")).toBe("No name yet. Name it in Tidy Up.");
+  });
+
+  it("prints the badges as it did while the vocabulary is unread", () => {
+    renderItem({ card: makeCard({ attributes: ["HC", "RC"] }) });
+    expect(screen.getByText("HC").getAttribute("title")).toBeNull();
+    expect(screen.getByText("RC")).toBeTruthy();
+  });
+});

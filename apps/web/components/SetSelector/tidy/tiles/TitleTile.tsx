@@ -12,6 +12,7 @@ import NeonButton from "../../../modules/NeonButton";
 import { oneLine } from "../../card-titles";
 import { SET_NAME_SHORTENED_TEXT } from "../../title-copy";
 import LeftOutPills from "../../LeftOutPills";
+import { tagRoomForLeftOut } from "../../tag-pill-title";
 import {
   ASPECT_VALUE_MAX,
   LISTING_TITLE_MAX,
@@ -425,7 +426,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
         titleFitsOnShortName(previewData) && <TidyNote>{SET_NAME_SHORTENED_TEXT}</TidyNote>}
       {/* One form, cut or not: a purple pill for each thing left out. */}
       {/* Over the cap too: the pills are how a piece comes back (NEO-712). */}
-      <LeftOutPills items={leftOut} onRestore={putBack} />
+      <LeftOutPills items={leftOut} onRestore={putBack} room={tagRoomForLeftOut(leftOut, row.attributes, shown.length, LISTING_TITLE_MAX)} />
       <DropToggles
         row={row}
         leafId={leafId}

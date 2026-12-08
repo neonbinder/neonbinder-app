@@ -1243,7 +1243,7 @@ describe("the end screen", () => {
   it("says what a team answer saved in its own always-mounted status line, which outlives the tile and is not the alert", async () => {
     mount([pink("a", "1")]);
     await screen.findByTestId("tile-team");
-    const line = screen.getAllByRole("status").find((el) => el.className.includes("sr-only"));
+    const line = screen.getAllByRole("status").find((el) => el.className.includes("text-ink-2") && el.className.includes("text-right"));
     expect(line?.textContent).toBe("");
     fireEvent.click(button("No team on this card"));
     await waitFor(() => expect(line?.textContent).toBe("Saved Padres."));
@@ -1251,6 +1251,8 @@ describe("the end screen", () => {
     expect(screen.queryByRole("button", { name: "No team on this card" })).toBeNull();
     expect(line?.isConnected).toBe(true);
     expect(screen.queryByRole("alert")).toBeNull();
+    // NEO-743: a one-line confirmation people can see, not only hear (never sr-only).
+    expect(line?.className).not.toContain("sr-only");
   });
 
   it("tallies the sitting: cards that left the walk are fixed, the rest are skipped", async () => {
@@ -2650,7 +2652,7 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
     const dialog = screen.getByRole("dialog");
     expect(document.activeElement).not.toBe(document.body);
     expect(dialog.contains(document.activeElement)).toBe(true);
-    const line = screen.getAllByRole("status").find((el) => el.className.includes("sr-only"));
+    const line = screen.getAllByRole("status").find((el) => el.className.includes("text-ink-2") && el.className.includes("text-right"));
     expect(line?.textContent).toBe("Linked Hyeseong Kim to Hye-Seong Kim.");
   });
 
@@ -3040,7 +3042,7 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
     await waitFor(() => expect(url()).toBe("?tidy=b"));
     await nextFrame();
     await act(async () => resolveLink([{ printed: "Hyeseong Kim", player: "Hye-Seong Kim" }]));
-    const line = screen.getAllByRole("status").find((el) => el.className.includes("sr-only"));
+    const line = screen.getAllByRole("status").find((el) => el.className.includes("text-ink-2") && el.className.includes("text-right"));
     expect(line?.textContent).toBe("Card #1 deleted. Linked Hyeseong Kim to Hye-Seong Kim.");
   });
 

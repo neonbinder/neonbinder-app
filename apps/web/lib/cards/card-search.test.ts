@@ -450,6 +450,29 @@ describe("the 'attention' keyword", () => {
   });
 });
 
+describe("card tags (NEO-743)", () => {
+  const tags = [
+    { token: "HC", meaning: { kind: "chip" as const, chip: "CO" } },
+    { token: "BKS", meaning: { kind: "named" as const, name: "Black Star" } },
+  ];
+  const live = { knownTags: tags } as never;
+
+  test("a tag matched to a chip is found as the chip, once", () => {
+    const c = card({ attributes: ["HC"] });
+    expect(cardSearchFields(c, undefined, tags).features).toEqual(["CO"]);
+    expect(cardMatchesSearch(c, "co", undefined, live)).toBe(true);
+    // Without the vocabulary it is the raw tag.
+    expect(cardSearchFields(c).features).toEqual(["HC"]);
+  });
+
+  test("a named tag is found by its token and by its name", () => {
+    const c = card({ attributes: ["BKS"] });
+    expect(cardMatchesSearch(c, "black star", undefined, live)).toBe(true);
+    expect(cardMatchesSearch(c, "bks", undefined, live)).toBe(true);
+    expect(cardMatchesSearch(c, "black star")).toBe(false);
+  });
+});
+
 describe("no match", () => {
   test("nothing on the card answers the query", () => {
     expect(cardMatchesSearch(card(), "zzz-not-here")).toBe(false);

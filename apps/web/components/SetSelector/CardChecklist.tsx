@@ -687,10 +687,10 @@ export default function CardChecklist({
       (cards ?? []).filter(
         (row) =>
           carriesAutograph(row.attributes) &&
-          cardTraits({ attributes: row.attributes, features: row.features })
+          cardTraits({ attributes: row.attributes, features: row.features }, knownTags)
             .autographFormat === undefined,
       ).length,
-    [cards],
+    [cards, knownTags],
   );
   /**
    * NEO-345 — the prompt's answer, latched so its slot can say "saved" in
@@ -4133,6 +4133,7 @@ export default function CardChecklist({
           // `initialData`'s append-only absorb stacks the new batch on the old
           // one. See `pairingInstance`.
           key={pairingInstance}
+          knownTags={knownTags}
           isOpen={pairingPhase === "review"}
           onClose={async () => {
             // Supersede any in-flight fetch so its result cannot reopen this

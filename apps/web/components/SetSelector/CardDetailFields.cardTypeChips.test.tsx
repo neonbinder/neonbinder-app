@@ -302,36 +302,36 @@ describe("Card attributes toggles (NEO-743)", () => {
   });
 });
 
-describe("a read-only tag pill's hover (NEO-743)", () => {
+describe("a read-only tag pill (NEO-743)", () => {
   const SET_WHEN_MADE = "Set when the card was made or matched — not editable here";
+  const NO_NAME = "No name yet. Name it in Tidy Up.";
+  const vocabulary: AttributeTagMap = [
+    { token: "BKS", meaning: { kind: "named", name: "Black Star" } },
+    { token: "SIGNED", meaning: { kind: "dropped" } },
+  ];
   const pill = (token: string) =>
     within(group())
-      .getAllByText(token)
+      .getAllByText(new RegExp(`^${token}`))
       .find((el) => el.tagName === "SPAN") as HTMLElement;
 
-  it("is the name when the tag is named, 'Dropped from listings' when dropped, and today's text when unknown", () => {
-    const vocabulary: AttributeTagMap = [
-      { token: "BKS", meaning: { kind: "named", name: "Black Star" } },
-      { token: "SIGNED", meaning: { kind: "dropped" } },
-    ];
+  it("hovers the name when named, 'Dropped from listings' when dropped, 'No name yet' when nothing defines it", () => {
     render(<Host attributes={["BKS", "SIGNED", "ZZ"]} knownTags={vocabulary} />);
     expect(pill("BKS").getAttribute("title")).toBe("Black Star");
     expect(pill("SIGNED").getAttribute("title")).toBe("Dropped from listings");
-    expect(pill("ZZ").getAttribute("title")).toBe(SET_WHEN_MADE);
+    expect(pill("ZZ").getAttribute("title")).toBe(NO_NAME);
   });
 
-  it("says the name, or that the tag is dropped, to a screen reader; nothing for an unknown tag (A3)", () => {
-    const vocabulary: AttributeTagMap = [
-      { token: "BKS", meaning: { kind: "named", name: "Black Star" } },
-      { token: "SIGNED", meaning: { kind: "dropped" } },
-    ];
+  it("shows its state in the pill: 'BKS · Black Star' when named, struck and dashed when dropped, the token alone when unknown (A3)", () => {
     render(<Host attributes={["BKS", "SIGNED", "ZZ"]} knownTags={vocabulary} />);
-    expect(pill("BKS").textContent).toBe("BKS (Black Star)");
+    expect(pill("BKS").textContent).toBe("BKS · Black Star");
+    expect(pill("BKS").className).not.toContain("line-through");
     expect(pill("SIGNED").textContent).toBe("SIGNED (dropped from listings)");
+    expect(pill("SIGNED").className).toContain("line-through");
+    expect(pill("SIGNED").className).toContain("border-dashed");
     expect(pill("ZZ").textContent).toBe("ZZ");
   });
 
-  it("keeps today's text while the vocabulary is unread or empty, and for a code chip whatever the vocabulary says", () => {
+  it("keeps the old hover while the vocabulary is unread, and for a code chip whatever the vocabulary says", () => {
     const { unmount } = render(<Host attributes={["BKS", "FY"]} />);
     expect(pill("BKS").getAttribute("title")).toBe(SET_WHEN_MADE);
     unmount();
@@ -341,7 +341,64 @@ describe("a read-only tag pill's hover (NEO-743)", () => {
         knownTags={[{ token: "FY", meaning: { kind: "named", name: "Not a code chip's word" } }]}
       />,
     );
-    expect(pill("BKS").getAttribute("title")).toBe(SET_WHEN_MADE);
+    expect(pill("BKS").getAttribute("title")).toBe(NO_NAME);
     expect(pill("FY").getAttribute("title")).toBe(SET_WHEN_MADE);
+  });
+});
+
+describe("a tag matched to a chip (NEO-743, Jason: 'Yes, offer chips too')", () => {
+  const matched: AttributeTagMap = [{ token: "HC", meaning: { kind: "chip", chip: "CO" } }];
+  const toggle = (name: string) => within(subsetGroup()).getByRole("button", { name });
+
+  it("presses the chip's toggle and shows no pill of its own", () => {
+    render(<Host attributes={["HC"]} knownTags={matched} />);
+    expect(toggle("Toggle CO").getAttribute("aria-pressed")).toBe("true");
+    expect(within(group()).queryByText("HC")).toBeNull();
+    expect(screen.queryByText("HC")).toBeNull();
+  });
+
+  it("without the vocabulary the same tag is a locked pill and CO is off", () => {
+    render(<Host attributes={["HC"]} />);
+    expect(toggle("Toggle CO").getAttribute("aria-pressed")).toBe("false");
+    expect(within(group()).getByText("HC")).toBeTruthy();
+  });
+
+  it("toggling the chip off takes the mapped tag off too, and keeps the others", async () => {
+    render(<Host attributes={["RC", "HC"]} knownTags={matched} />);
+    await act(async () => {
+      fireEvent.click(toggle("Toggle CO"));
+    });
+    expect(mockUpdateCard).toHaveBeenLastCalledWith({ id: "card-1", attributes: ["RC"] });
+  });
+
+  it("RC works the same: ROO matched to RC presses Toggle RC and comes off with it", async () => {
+    const roo: AttributeTagMap = [{ token: "ROO", meaning: { kind: "chip", chip: "RC" } }];
+    render(<Host attributes={["ROO", "AU"]} knownTags={roo} />);
+    const rc = within(group()).getByRole("button", { name: "Toggle RC" });
+    expect(rc.getAttribute("aria-pressed")).toBe("true");
+    expect(within(group()).queryByText("ROO")).toBeNull();
+    await act(async () => {
+      fireEvent.click(rc);
+    });
+    expect(mockUpdateCard).toHaveBeenLastCalledWith({ id: "card-1", attributes: ["AU"] });
+  });
+
+  it("toggling the chip on stores the chip, not the tag", async () => {
+    render(<Host attributes={["RC"]} knownTags={matched} />);
+    await act(async () => {
+      fireEvent.click(toggle("Toggle CO"));
+    });
+    expect(mockUpdateCard).toHaveBeenLastCalledWith({ id: "card-1", attributes: ["RC", "CO"] });
+  });
+});
+
+describe("the drawer's three section headings (NEO-743)", () => {
+  it("share one case: Card attributes, Subset attributes and Listable are all upper-cased small print", () => {
+    render(<Host attributes={[]} />);
+    for (const text of ["Card attributes", "Subset attributes", "Listable"]) {
+      const heading = screen.getByText(text).closest("[class*='tracking-wide']") as HTMLElement;
+      expect(heading, text).toBeTruthy();
+      expect(heading.className).toContain("uppercase");
+    }
   });
 });

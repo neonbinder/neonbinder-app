@@ -1358,6 +1358,7 @@ function WalkDialog({
                       season={season}
                       variantName={variantName}
                       variantKind={variantKind}
+                      knownTags={knownTags}
                     />
                     <div
                       ref={headerRef}
@@ -1493,9 +1494,11 @@ function WalkDialog({
               >
                 {!isDone && !skeleton && pinkCount > 0 ? mustFixLine(pinkCount) : ""}
               </p>
-              {/* Always mounted: what the last answer saved, for a screen reader. Kept
-                  apart from the alert below. */}
-              <p role="status" className="sr-only">
+              {/* Always mounted: what the last answer saved, said aloud and shown (NEO-743:
+                  "Named MANU: Manufactured.", "Dropped SER2 from listings." stay on screen
+                  until the card changes, one quiet line, its height held so the buttons
+                  above never move). Kept apart from the alert below. */}
+              <p role="status" className="min-h-4 text-right text-xs text-ink-2">
                 {announcement}
               </p>
               {saveFailed && (

@@ -29,13 +29,14 @@ vi.mock("../../convex/_generated/api", () => ({
       define: "attributeTags.define",
       drop: "attributeTags.drop",
       forget: "attributeTags.forget",
+      mapToChip: "attributeTags.mapToChip",
     },
   },
 }));
 
 type Row = {
   token: string;
-  meaning: { kind: "named"; name: string } | { kind: "dropped" };
+  meaning: { kind: "named"; name: string } | { kind: "dropped" } | { kind: "chip"; chip: string };
   lastUpdated: number;
 };
 
@@ -43,6 +44,7 @@ let tagRows: Row[] | undefined = [];
 const mockDefine = vi.fn();
 const mockDrop = vi.fn();
 const mockForget = vi.fn();
+const mockMapToChip = vi.fn();
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string) => (ref === "attributeTags.list" ? tagRows : undefined),
@@ -50,6 +52,7 @@ vi.mock("convex/react", () => ({
     if (ref === "attributeTags.define") return mockDefine;
     if (ref === "attributeTags.drop") return mockDrop;
     if (ref === "attributeTags.forget") return mockForget;
+    if (ref === "attributeTags.mapToChip") return mockMapToChip;
     return vi.fn();
   },
 }));
@@ -62,6 +65,7 @@ const CHROME: Row = {
   lastUpdated: 1,
 };
 const SPX: Row = { token: "SPX", meaning: { kind: "dropped" }, lastUpdated: 2 };
+const HC: Row = { token: "HC", meaning: { kind: "chip", chip: "CO" }, lastUpdated: 4 };
 const ZZ: Row = { token: "ZZ", meaning: { kind: "named", name: "Zed" }, lastUpdated: 3 };
 
 const rowOf = (token: string) => {
@@ -77,6 +81,7 @@ beforeEach(() => {
   mockDefine.mockReset().mockResolvedValue({ token: "X", openCardRetitled: false, scheduled: false });
   mockDrop.mockReset().mockResolvedValue({ token: "X", openCardRetitled: false, scheduled: false });
   mockForget.mockReset().mockResolvedValue({ removed: true });
+  mockMapToChip.mockReset().mockResolvedValue({ token: "X", openCardRetitled: false, scheduled: false });
 });
 
 describe("TagManagement list", () => {
@@ -97,6 +102,9 @@ describe("TagManagement list", () => {
     const dropped = within(rowOf("SPX"));
     expect(dropped.getByRole("button", { name: "Add name to tag SPX" })).toBeTruthy();
     expect(dropped.queryByRole("button", { name: /^Drop/ })).toBeNull();
+    // Both can be matched to a chip.
+    expect(named.getByRole("button", { name: "Match tag CHROME to a chip" })).toBeTruthy();
+    expect(dropped.getByRole("button", { name: "Match tag SPX to a chip" })).toBeTruthy();
     expect(dropped.queryByRole("button", { name: /^Rename/ })).toBeNull();
   });
 
@@ -343,6 +351,8 @@ describe("TagManagement forget", () => {
     expect(dialog).toBeTruthy();
     expect(mockForget).not.toHaveBeenCalled();
     expect(screen.getByRole("list", { name: "Tags" }).hasAttribute("inert")).toBe(true);
+    // Titles AND descriptions already written keep their text.
+    expect(within(dialog).getByText(/Titles and descriptions already written keep their text\./)).toBeTruthy();
     const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
     expect(new Set(names).size).toBe(names.length);
   });
@@ -400,5 +410,137 @@ describe("TagManagement forget", () => {
         screen.getByText("No tags yet. Name or drop one in Tidy Up and it lands here."),
       ),
     );
+  });
+});
+
+describe("TagManagement wording and look (NEO-743)", () => {
+  it("says once, above the list, when a change takes effect", () => {
+    render(<TagManagement />);
+    expect(
+      screen.getByText("Changes reach a card's title and description the next time it's rebuilt."),
+    ).toBeTruthy();
+  });
+
+  it("Drop reads 'Drop from listings' and is blue; its name stays 'Drop tag X'; Discard is pink", () => {
+    render(<TagManagement />);
+    const drop = screen.getByRole("button", { name: "Drop tag CHROME" });
+    expect(drop.textContent).toBe("Drop from listings");
+    expect(drop.getAttribute("style")).toContain("--neon-blue");
+    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
+    const discard = screen.getByRole("button", { name: "Discard changes to tag CHROME" });
+    expect(discard.getAttribute("style")).toContain("--neon-pink");
+  });
+
+  it("named is a solid neutral chip and dropped is dashed", () => {
+    render(<TagManagement />);
+    const named = within(rowOf("CHROME")).getByText("CHROME");
+    const dropped = within(rowOf("SPX")).getByText("SPX");
+    expect(named.className).not.toContain("border-dashed");
+    expect(named.className).not.toContain("teal");
+    expect(dropped.className).toContain("border-dashed");
+  });
+
+  it("the name field says what it is for, and counts from 30 characters", () => {
+    render(<TagManagement />);
+    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
+    const input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
+    expect(input.getAttribute("placeholder")).toBe("What it stands for");
+    fireEvent.change(input, { target: { value: "x".repeat(29) } });
+    expect(screen.queryByText(/ of 40$/)).toBeNull();
+    fireEvent.change(input, { target: { value: "x".repeat(33) } });
+    expect(screen.getByText("33 of 40")).toBeTruthy();
+    fireEvent.change(input, { target: { value: "x".repeat(41) } });
+    expect(screen.getByText("41 of 40").className).toContain("text-neon-pink-text");
+  });
+
+  it("a refusal sits directly under the field it is about, inside the edit container", () => {
+    render(<TagManagement />);
+    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
+    const input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    const alert = within(rowOf("CHROME")).getByRole("alert");
+    const save = screen.getByRole("button", { name: "Save name for tag CHROME" });
+    const container = save.parentElement?.parentElement as HTMLElement;
+    expect(container.contains(alert)).toBe(true);
+    // After the buttons row, so below the input; one alert per row.
+    expect(container.lastElementChild).toBe(alert);
+    expect(within(rowOf("CHROME")).getAllByRole("alert")).toHaveLength(1);
+  });
+});
+
+describe("TagManagement chips (Jason, 2026-12-07: 'Yes, offer chips too')", () => {
+  it("a chip row reads 'Matches chip: Coach (CO)' with Add name, Change chip, Drop and Forget", () => {
+    tagRows = [HC, CHROME];
+    render(<TagManagement />);
+    const row = within(rowOf("HC"));
+    expect(row.getByText("Matches chip:")).toBeTruthy();
+    expect(row.getByText("Coach (CO)")).toBeTruthy();
+    expect(row.getByRole("button", { name: "Add name to tag HC" })).toBeTruthy();
+    expect(row.getByRole("button", { name: "Change chip for tag HC" }).textContent).toBe("Change chip");
+    expect(row.getByRole("button", { name: "Drop tag HC" })).toBeTruthy();
+    expect(row.getByRole("button", { name: "Forget tag HC" })).toBeTruthy();
+    expect(row.queryByRole("button", { name: /^Rename/ })).toBeNull();
+    expect(within(rowOf("HC")).getByText("HC").className).not.toContain("border-dashed");
+  });
+
+  it("Match chip opens the picker with focus in it, Save needs a chip and sends mapToChip with no card id", async () => {
+    render(<TagManagement />);
+    fireEvent.click(screen.getByRole("button", { name: "Match tag CHROME to a chip" }));
+    const picker = screen.getByRole("combobox", { name: "Chip for tag CHROME" });
+    expect(document.activeElement).toBe(picker);
+    expect(within(picker).getAllByRole("option").map((o) => o.textContent)).toContain("Coach (CO)");
+    fireEvent.click(screen.getByRole("button", { name: "Save chip for tag CHROME" }));
+    expect(within(rowOf("CHROME")).getByRole("alert").textContent).toBe("Pick a chip to match.");
+    expect(mockMapToChip).not.toHaveBeenCalled();
+    fireEvent.change(picker, { target: { value: "CO" } });
+    expect(within(rowOf("CHROME")).getByRole("alert").textContent).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Save chip for tag CHROME" }));
+    await waitFor(() => expect(mockMapToChip).toHaveBeenCalledWith({ token: "CHROME", chip: "CO" }));
+    expect(mockDefine).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Matched CHROME to Coach (CO)."));
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("Change chip opens on the current chip and sends nothing when it is unchanged", () => {
+    tagRows = [HC];
+    render(<TagManagement />);
+    fireEvent.click(screen.getByRole("button", { name: "Change chip for tag HC" }));
+    const picker = screen.getByRole("combobox", { name: "Chip for tag HC" }) as HTMLSelectElement;
+    expect(picker.value).toBe("CO");
+    fireEvent.click(screen.getByRole("button", { name: "Save chip for tag HC" }));
+    expect(mockMapToChip).not.toHaveBeenCalled();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change chip for tag HC" }));
+  });
+
+  it("Discard puts the focus back on Match chip, the control that opened it", () => {
+    render(<TagManagement />);
+    fireEvent.click(screen.getByRole("button", { name: "Match tag CHROME to a chip" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes to tag CHROME" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Match tag CHROME to a chip" }));
+  });
+
+  it("shows the server's refusal under the picker and keeps it open", async () => {
+    mockMapToChip.mockRejectedValue(new ConvexError("Pick one of NeonBinder's card-type chips for that tag."));
+    render(<TagManagement />);
+    fireEvent.click(screen.getByRole("button", { name: "Match tag SPX to a chip" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Chip for tag SPX" }), { target: { value: "LL" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save chip for tag SPX" }));
+    await waitFor(() =>
+      expect(within(rowOf("SPX")).getByRole("alert").textContent).toBe(
+        "Pick one of NeonBinder's card-type chips for that tag.",
+      ),
+    );
+    expect(screen.getByRole("combobox", { name: "Chip for tag SPX" })).toBeTruthy();
+  });
+
+  it("every control keeps a distinct name and no DOM id with a chip row on the page", () => {
+    tagRows = [HC, CHROME, SPX];
+    render(<TagManagement />);
+    const controls = [...screen.getAllByRole("button")];
+    for (const c of controls) expect(c.getAttribute("id")).toBeNull();
+    const names = controls.map((b) => b.getAttribute("aria-label"));
+    expect(new Set(names).size).toBe(names.length);
   });
 });

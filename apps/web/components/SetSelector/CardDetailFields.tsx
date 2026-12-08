@@ -33,7 +33,13 @@ import {
 import { chipShowsLabel, useTitlePreview } from "./useTitlePreview";
 import { linkedNameNote } from "./edit-names-note";
 import type { AttributeTagMap } from "../../convex/lib/attributeTags";
-import { readOnlyTagSrSuffix, readOnlyTagTitle } from "./tag-pill-title";
+import {
+  readOnlyTagClass,
+  readOnlyTagSrSuffix,
+  readOnlyTagText,
+  readOnlyTagTitle,
+  tagRoomForLeftOut,
+} from "./tag-pill-title";
 import { LISTING_DESCRIPTION_MAX } from "../../convex/features/listingLimits";
 import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
 import NeonButton from "@/components/modules/NeonButton";
@@ -43,6 +49,7 @@ import {
   attributeLongForm,
   attributeShownText,
   cardTraits,
+  chipAliasOf,
   hasAttribute,
   withoutAttribute,
 } from "../../convex/lib/cardAttributes";
@@ -1002,14 +1009,18 @@ export function CardDetailFields({
   // on, the Error field only while ERR or UER is.
   const traits = useMemo(
     () =>
-      cardTraits({
-        attributes: card.attributes,
-        features: card.features,
-        cardVariation: card.cardVariation,
-        variationOfCardId: card.variationOfCardId,
-        cardError: card.cardError,
-      }),
+      cardTraits(
+        {
+          attributes: card.attributes,
+          features: card.features,
+          cardVariation: card.cardVariation,
+          variationOfCardId: card.variationOfCardId,
+          cardError: card.cardError,
+        },
+        knownTags,
+      ),
     [
+      knownTags,
       card.attributes,
       card.features,
       card.cardVariation,
@@ -1022,21 +1033,26 @@ export function CardDetailFields({
     // Busy-guard: two toggles in flight would both derive `attributes` from
     // the same pre-toggle array, and the second would undo the first.
     if (attributesBusy) return;
-    const on = hasAttribute(attributes, token);
+    // NEO-743: a stored tag the vocabulary matches to this chip counts as the
+    // chip, so pressing it off takes that tag off too ("HC" matched to CO).
+    const on = hasAttribute(attributes, token, knownTags);
     // `withoutAttribute` also takes a stored bare "SN" off with NUM (NEO-743).
-    const next = on ? withoutAttribute(attributes, token) : [...attributes, token];
+    const next = on ? withoutAttribute(attributes, token, knownTags) : [...attributes, token];
     // A chip can add or remove a control (the Card error field with ERR / UER,
     // the autograph format choices with AU). A screen-reader user is told, in
     // the same announcement as the save. Compared as `cardTraits` reads them,
     // so UER going off while ERR is still on claims nothing.
     const traitsOf = (list: string[]) =>
-      cardTraits({
-        attributes: list,
-        features: card.features,
-        cardVariation: card.cardVariation,
-        variationOfCardId: card.variationOfCardId,
-        cardError: card.cardError,
-      });
+      cardTraits(
+        {
+          attributes: list,
+          features: card.features,
+          cardVariation: card.cardVariation,
+          variationOfCardId: card.variationOfCardId,
+          cardError: card.cardError,
+        },
+        knownTags,
+      );
     const before = traitsOf(attributes);
     const after = traitsOf(next);
     const controlNotes: string[] = [];
@@ -1255,14 +1271,17 @@ export function CardDetailFields({
           !EDITABLE_ATTRIBUTES.includes(t.trim().toUpperCase()) &&
           !UNMATCHED_TOKENS.includes(t.trim().toUpperCase()) &&
           // NEO-743: a bare "SN" is the #'d chip, never a locked pill.
-          !isBareSerialToken(t),
+          !isBareSerialToken(t) &&
+          // NEO-743: a tag matched to a chip is that chip's toggle, never a
+          // locked pill of its own.
+          chipAliasOf(knownTags, t) === undefined,
       ),
-    [attributes],
+    [attributes, knownTags],
   );
 
   // One chip of the attributes panel (NEO-743: shared by Card and Subset).
   const renderChip = (token: string) => {
-    const stored = hasAttribute(attributes, token);
+    const stored = hasAttribute(attributes, token, knownTags);
     // On because a field says so (and the chip itself is not stored).
     const impliedNote = stored
       ? undefined
@@ -1532,9 +1551,9 @@ export function CardDetailFields({
                 <span
                   key={token}
                   title={readOnlyTagTitle(knownTags, token)}
-                  className="text-xs px-2 py-0.5 rounded border bg-neon-orange/15 text-neon-orange-text border-neon-orange-text/50"
+                  className={readOnlyTagClass(knownTags, token)}
                 >
-                  {token}
+                  {readOnlyTagText(knownTags, token)}
                   {spoken && <span className="sr-only">{spoken}</span>}
                 </span>
               );
@@ -1543,7 +1562,7 @@ export function CardDetailFields({
           {/* NEO-743 (Jason, 2026-12-07) — the newer chips sit below the
               established ones, under a smaller, quieter heading, and are
               always shown. Same chips, same toggles: only their place moved. */}
-          <div className="mt-3 mb-1 text-[10px] text-ink-3">
+          <div className="mt-3 mb-1 text-[10px] uppercase tracking-wide text-ink-3">
             Subset attributes
           </div>
           <div
@@ -1602,7 +1621,7 @@ export function CardDetailFields({
               when the card carries a BSC link; eBay is always on, because
               this drawer is the admin's. Each state is in words ("On" /
               "Off") as well as colour. */}
-          <div className="mt-3 mb-1 text-[10px] text-ink-3">Listable</div>
+          <div className="mt-3 mb-1 text-[10px] uppercase tracking-wide text-ink-3">Listable</div>
           <ul role="list" aria-label="Listable" className="m-0 flex list-none flex-wrap gap-1.5 p-0">
             {LISTABLE_MARKETPLACES.map(({ key, label, fullName, srLongForm }) => {
               const on = key === "bsc" ? Boolean(card.platformData?.bsc) : true;
@@ -1737,7 +1756,7 @@ export function CardDetailFields({
           )}
           {/* NEO-535: read from the text in the field now, so retyping a
               cut word takes it off the list. NEO-665: one purple pill each. */}
-          <LeftOutPills items={titleLeftOut} className="mt-1" />
+          <LeftOutPills items={titleLeftOut} className="mt-1" room={tagRoomForLeftOut(titleLeftOut, card.attributes, titleLength, LISTING_TITLE_MAX)} />
           {preview.chips.length > 0 && (
             // What the title was built from. Plain text, never links: a card's
             // variation text is operator- and marketplace-sourced content, so

@@ -427,6 +427,28 @@ describe("CardDetailPanel — listing title length limits (NEO-101)", () => {
     ]);
   });
 
+  it("a card tag missing from a title with room to spare says 'Not in the stored title.' (NEO-743)", async () => {
+    const base = previewResult as { inputs: Record<string, unknown> } & Record<string, unknown>;
+    previewResult = {
+      ...base,
+      title: "2024 Topps Chrome Julio Rodriguez #300b SP BKS",
+      coreFits: true,
+      inputs: { ...base.inputs, teamNames: [], cardVariation: undefined, shortPrint: undefined, otherAttributes: ["BKS"] },
+    };
+    renderPanel(makeCard({ listingTitle: "2024 Topps Chrome Julio Rodriguez #300b SP", attributes: ["BKS"] }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Regenerate card title"));
+    });
+    await act(async () => {
+      focusField(titleInput());
+      fireEvent.change(titleInput(), { target: { value: "2024 Topps Chrome Julio Rodriguez #300b" } });
+    });
+    const list = await screen.findByRole("list", { name: "Not in the stored title." });
+    expect(within(list).getAllByRole("listitem").map((li) => li.firstChild?.textContent)).toEqual(["BKS"]);
+    expect(screen.queryByText("Left out to fit")).toBeNull();
+  });
+
   /**
    * CI regression, PR #225 —
    * `.maestro/flows/set-selector/checklist-title-length-limits-and-fixer.yaml`.

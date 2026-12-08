@@ -5,7 +5,14 @@ import { Input } from "@/components/primitives";
 import NeonButton from "@/components/modules/NeonButton";
 import { ConfirmDialog } from "@/components/modules/confirm-dialog";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
-import { normalizeTagName, type AttributeTagMeaning } from "@/convex/lib/attributeTags";
+import {
+  ATTRIBUTE_TAG_NAME_MAX,
+  normalizeTagName,
+  type AttributeTagMeaning,
+} from "@/convex/lib/attributeTags";
+import TagChipSelect from "@/components/SetSelector/TagChipSelect";
+import { chipChoiceLabel } from "@/components/SetSelector/tag-chip-choices";
+import { WRAP_LABEL_CLASS } from "@/components/SetSelector/tidy/TidyTile";
 
 /**
  * NEO-743 — Admin → Tags: the card-tag vocabulary Tidy Up builds.
@@ -14,17 +21,19 @@ import { normalizeTagName, type AttributeTagMeaning } from "@/convex/lib/attribu
  * update it on the fly." A chip the code table does not know is asked about in
  * Tidy Up, and the answer (a name, or "drop it from the listings") lands here.
  * This screen is where an answer is corrected: rename a tag, switch it between
- * named and dropped, or forget it so Tidy Up asks again.
+ * named, dropped and matched to one of NB's chips (Jason: "Yes, offer chips
+ * too"), or forget it so Tidy Up asks again.
  *
  * Edits here pass no `cardId`, so no stored title or description is rewritten.
  * That is intended: a card picks the new meaning up the next time its listing
  * is built.
  *
  * ## What the rows say
- * A named tag wears a solid teal pill and its name; a tag dropped from listings
- * wears a dashed, quiet pill. The dashed edge is the "this one is not in your
- * titles" signal, so the state reads from across the page as well as from the
- * words.
+ * A named tag, or one matched to a chip, wears a solid neutral pill; a tag
+ * dropped from listings wears a dashed one. The dashed edge is the "this one is
+ * not in your titles" signal, so the state reads from across the page as well
+ * as from the words. The row says it in words too: "Named: ...", "Matches chip:
+ * Coach (CO)", "Dropped from listings".
  *
  * ## Keyboard
  * Rename and Add name open the field with focus in it. Enter saves, Escape puts
@@ -40,26 +49,33 @@ interface TagRowData {
   lastUpdated: number;
 }
 
+/** The name counter shows from here: close enough to the limit to be worth saying. */
+export const NAME_COUNTER_FROM = 30;
+
 const SAVE_FALLBACK = "Couldn't save that tag. Try again.";
 const FORGET_FALLBACK = "Couldn't forget that tag. Try again.";
 
-type Editing = null | "rename" | "name";
+type Editing = null | "rename" | "name" | "chip";
 type Busy = null | "save" | "drop";
-type FocusTarget = "primary" | "drop" | "input";
+type FocusTarget = "primary" | "drop" | "input" | "chip";
 
 interface TagRowProps {
   entry: TagRowData;
   onDefine: (token: string, name: string) => Promise<void>;
+  onMapChip: (token: string, chip: string) => Promise<void>;
   onDrop: (token: string) => Promise<void>;
   onAskForget: (token: string) => void;
 }
 
-function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
+function TagRow({ entry, onDefine, onMapChip, onDrop, onAskForget }: TagRowProps) {
   const { token, meaning } = entry;
   const named = meaning.kind === "named";
+  const dropped = meaning.kind === "dropped";
   const currentName = meaning.kind === "named" ? meaning.name : "";
+  const currentChip = meaning.kind === "chip" ? meaning.chip : "";
   const [editing, setEditing] = useState<Editing>(null);
   const [draft, setDraft] = useState("");
+  const [chipDraft, setChipDraft] = useState("");
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
   const rowRef = useRef<HTMLLIElement | null>(null);
@@ -81,16 +97,45 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
     if (busy) return;
     setError(null);
     setDraft(mode === "rename" ? currentName : "");
+    setChipDraft(currentChip);
     setEditing(mode);
     focusRef.current = "input";
   };
 
   const stopEditing = () => {
     if (busy) return;
+    // Back on the control that opened the part, which still exists.
+    focusRef.current = editing === "chip" ? "chip" : "primary";
     setEditing(null);
     setDraft("");
+    setChipDraft("");
     setError(null);
-    focusRef.current = "primary";
+  };
+
+  const saveChip = async () => {
+    if (busy) return;
+    if (chipDraft === "") {
+      setError("Pick a chip to match.");
+      focusRef.current = "input";
+      return;
+    }
+    if (chipDraft === currentChip) {
+      stopEditing();
+      return;
+    }
+    setBusy("save");
+    setError(null);
+    try {
+      await onMapChip(token, chipDraft);
+      setEditing(null);
+      setChipDraft("");
+      focusRef.current = "primary";
+    } catch (err) {
+      setError(userFacingMessage(err, SAVE_FALLBACK));
+      focusRef.current = "input";
+    } finally {
+      setBusy(null);
+    }
   };
 
   const save = async () => {
@@ -135,6 +180,19 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
     }
   };
 
+  const typed = draft.trim().length;
+  // One slot for the row's refusal: under the field being edited, or, when
+  // nothing is open (a Drop that failed), at the foot of the row.
+  const alert = (
+    <p
+      id={errorId}
+      role="alert"
+      className="basis-full text-sm text-neon-pink-text wrap-anywhere empty:hidden"
+    >
+      {error}
+    </p>
+  );
+
   return (
     <li
       ref={rowRef}
@@ -144,9 +202,9 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
         <span
           className={
             "inline-flex max-w-full rounded-full border px-3 py-1 text-sm font-semibold wrap-anywhere " +
-            (named
-              ? "border-neon-teal-text/60 bg-neon-teal/10 text-neon-teal-text"
-              : "border-dashed border-control bg-chip text-ink-2")
+            (dropped
+              ? "border-dashed border-control bg-chip text-ink-2"
+              : "border-control bg-chip-strong text-ink")
           }
         >
           {token}
@@ -157,6 +215,11 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
               <span className="text-ink-3">Named: </span>
               <span className="font-medium text-foreground">{meaning.name}</span>
             </>
+          ) : meaning.kind === "chip" ? (
+            <>
+              <span className="text-ink-3">Matches chip: </span>
+              <span className="font-medium text-foreground">{chipChoiceLabel(meaning.chip)}</span>
+            </>
           ) : (
             <span className="text-ink-3">Dropped from listings</span>
           )}
@@ -164,49 +227,77 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
       </div>
 
       {editing ? (
-        <div className="flex min-w-0 flex-1 basis-80 flex-wrap items-center gap-2">
-          <Input
-            bare
-            type="text"
-            value={draft}
-            readOnly={busy !== null}
-            aria-label={`Name for tag ${token}`}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? errorId : undefined}
-            data-tag-focus="input"
-            className="min-w-0 flex-1 basis-48 px-3 py-1.5 text-sm"
-            onChange={(e) => {
-              setDraft(e.target.value);
-              if (error) setError(null);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                void save();
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                stopEditing();
-              }
-            }}
-          />
-          <NeonButton
-            type="button"
-            aria-label={`Save name for tag ${token}`}
-            aria-disabled={busy !== null || undefined}
-            onClick={() => void save()}
-          >
-            {busy === "save" ? "Saving…" : "Save"}
-          </NeonButton>
-          <NeonButton
-            type="button"
-            variant="secondary"
-            outline
-            aria-label={`Discard changes to tag ${token}`}
-            aria-disabled={busy !== null || undefined}
-            onClick={stopEditing}
-          >
-            Discard
-          </NeonButton>
+        <div className="min-w-0 flex-1 basis-80 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {editing === "chip" ? (
+              <TagChipSelect
+                value={chipDraft}
+                placeholder="Pick a chip"
+                disabled={busy !== null}
+                invalid={Boolean(error)}
+                describedBy={error ? errorId : undefined}
+                data-tag-focus="input"
+                aria-label={`Chip for tag ${token}`}
+                className="min-w-0 flex-1 basis-48 px-3"
+                onChange={(next) => {
+                  setChipDraft(next);
+                  if (error) setError(null);
+                }}
+              />
+            ) : (
+              <Input
+                bare
+                type="text"
+                value={draft}
+                placeholder="What it stands for"
+                readOnly={busy !== null}
+                aria-label={`Name for tag ${token}`}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? errorId : undefined}
+                data-tag-focus="input"
+                className="min-w-0 flex-1 basis-48 px-3 py-1.5 text-sm"
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  if (error) setError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void save();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    stopEditing();
+                  }
+                }}
+              />
+            )}
+            <NeonButton
+              type="button"
+              aria-label={editing === "chip" ? `Save chip for tag ${token}` : `Save name for tag ${token}`}
+              aria-disabled={busy !== null || undefined}
+              onClick={() => void (editing === "chip" ? saveChip() : save())}
+            >
+              {busy === "save" ? "Saving…" : "Save"}
+            </NeonButton>
+            <NeonButton
+              type="button"
+              variant="negative"
+              outline
+              aria-label={`Discard changes to tag ${token}`}
+              aria-disabled={busy !== null || undefined}
+              onClick={stopEditing}
+            >
+              Discard
+            </NeonButton>
+          </div>
+          {editing !== "chip" && typed >= NAME_COUNTER_FROM && (
+            <p
+              className={`text-xs tabular-nums ${typed > ATTRIBUTE_TAG_NAME_MAX ? "text-neon-pink-text" : "text-ink-3"}`}
+            >
+              {`${typed} of ${ATTRIBUTE_TAG_NAME_MAX}`}
+            </p>
+          )}
+          {alert}
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
@@ -235,17 +326,29 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
               Add name
             </NeonButton>
           )}
-          {named && (
+          <NeonButton
+            type="button"
+            variant="tertiary"
+            outline
+            data-tag-focus="chip"
+            aria-label={meaning.kind === "chip" ? `Change chip for tag ${token}` : `Match tag ${token} to a chip`}
+            aria-disabled={busy !== null || undefined}
+            onClick={() => startEditing("chip")}
+          >
+            {meaning.kind === "chip" ? "Change chip" : "Match chip"}
+          </NeonButton>
+          {!dropped && (
             <NeonButton
               type="button"
-              variant="tertiary"
+              variant="secondary"
               outline
+              className={WRAP_LABEL_CLASS}
               data-tag-focus="drop"
               aria-label={`Drop tag ${token}`}
               aria-disabled={busy !== null || undefined}
               onClick={() => void dropIt()}
             >
-              {busy === "drop" ? "Dropping…" : "Drop"}
+              {busy === "drop" ? "Dropping…" : "Drop from listings"}
             </NeonButton>
           )}
           <NeonButton
@@ -265,13 +368,7 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
         </div>
       )}
 
-      <p
-        id={errorId}
-        role="alert"
-        className="basis-full text-sm text-neon-pink-text wrap-anywhere empty:hidden"
-      >
-        {error}
-      </p>
+      {!editing && alert}
     </li>
   );
 }
@@ -280,6 +377,7 @@ export default function TagManagement() {
   const tags = useQuery(api.attributeTags.list, {}) as TagRowData[] | undefined;
   const define = useMutation(api.attributeTags.define);
   const drop = useMutation(api.attributeTags.drop);
+  const mapToChip = useMutation(api.attributeTags.mapToChip);
   const forget = useMutation(api.attributeTags.forget);
 
   const [notice, setNotice] = useState("");
@@ -318,6 +416,12 @@ export default function TagManagement() {
     setNotice("");
     await define({ token, name });
     setNotice(`Named ${token}: ${name}.`);
+  };
+
+  const onMapChip = async (token: string, chip: string) => {
+    setNotice("");
+    await mapToChip({ token, chip });
+    setNotice(`Matched ${token} to ${chipChoiceLabel(chip)}.`);
   };
 
   const onDrop = async (token: string) => {
@@ -374,28 +478,34 @@ export default function TagManagement() {
           No tags yet. Name or drop one in Tidy Up and it lands here.
         </p>
       ) : (
-        <ul
-          ref={listRef}
-          aria-label="Tags"
-          inert={forgetToken !== null}
-          className="space-y-3"
-        >
-          {tags.map((entry) => (
-            <TagRow
-              key={entry.token}
-              entry={entry}
-              onDefine={onDefine}
-              onDrop={onDrop}
-              onAskForget={askForget}
-            />
-          ))}
-        </ul>
+        <>
+          <p className="text-sm text-ink-2">
+            Changes reach a card&apos;s title and description the next time it&apos;s rebuilt.
+          </p>
+          <ul
+            ref={listRef}
+            aria-label="Tags"
+            inert={forgetToken !== null}
+            className="space-y-3"
+          >
+            {tags.map((entry) => (
+              <TagRow
+                key={entry.token}
+                entry={entry}
+                onDefine={onDefine}
+                onMapChip={onMapChip}
+                onDrop={onDrop}
+                onAskForget={askForget}
+              />
+            ))}
+          </ul>
+        </>
       )}
 
       {forgetToken !== null && (
         <ConfirmDialog
           title={`Forget ${forgetToken}?`}
-          description="Tidy Up asks what it means again. Titles already written keep their text."
+          description="Tidy Up asks what it means again. Titles and descriptions already written keep their text."
           confirmLabel="Yes, ask again"
           busyLabel="Clearing…"
           busy={forgetBusy}

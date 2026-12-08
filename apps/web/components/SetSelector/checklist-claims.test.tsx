@@ -150,6 +150,12 @@ describe("a hand link merges the two halves", () => {
     expect(mergePair(half({}), half({})).isRookie).toBeUndefined();
   });
 
+  test("a tag matched to RC (ROO) counts as the card's own RC (NEO-743)", () => {
+    const tags = [{ token: "ROO", meaning: { kind: "chip" as const, chip: "RC" } }];
+    expect(mergePair(half({ attributes: ["ROO"] }), half({}), tags).isRookie).toBe(true);
+    expect(mergePair(half({ attributes: ["ROO"] }), half({})).isRookie).toBeUndefined();
+  });
+
   test("a manager claim rides on whichever half carried it", () => {
     expect(mergePair(half({ isManager: true }), half({})).isManager).toBe(true);
     expect(mergePair(half({}), half({ isManager: true })).isManager).toBe(true);

@@ -7,10 +7,16 @@ import { teamFullName } from "../../lib/teams/team-name";
 import type { Id } from "../../convex/_generated/dataModel";
 import CardAttentionBadge from "./CardAttentionBadge";
 import { deriveCardAttention, type LiveCareerGap, type TitleDrops } from "./card-attention";
-import type { AttributeTagMap } from "../../convex/lib/attributeTags";
+import { tagMeaningOf, type AttributeTagMap } from "../../convex/lib/attributeTags";
 import type { CardChecklistRow } from "./card-checklist-row";
 import { NO_TEAM_TEXT } from "./team-picker-labels";
-import { attributeShownText, cardTraits } from "../../convex/lib/cardAttributes";
+import {
+  attributeShownText,
+  cardTraits,
+  chipAliasOf,
+  isCodeAttributeToken,
+} from "../../convex/lib/cardAttributes";
+import { readOnlyTagSrSuffix, readOnlyTagTitle } from "./tag-pill-title";
 
 type CardChecklistItemProps = {
   card: {
@@ -185,6 +191,40 @@ function badgeLabel(token: string): { label: string; cls: string } {
   }
 }
 
+type RowBadge = { key: string; label: string; cls: string; title?: string; spoken: string };
+
+/**
+ * NEO-743 — the badges one row prints. A token the vocabulary matches to a chip
+ * is that chip's badge (once, with the chip when it is stored too); a tag the
+ * admin named reads "HC · Head Coach"; one dropped from listings is dashed and
+ * struck through; one nothing defines yet is the plain badge with "No name
+ * yet" on hover. A code chip is as it was.
+ */
+function rowBadges(attributes: readonly string[], tags: AttributeTagMap | undefined): RowBadge[] {
+  const out: RowBadge[] = [];
+  const seen = new Set<string>();
+  for (const attr of attributes) {
+    const token = chipAliasOf(tags, attr) ?? attr;
+    if (seen.has(token)) continue;
+    seen.add(token);
+    const { label, cls } = badgeLabel(token);
+    const isTag = token === attr && attr.trim() !== "" && !isCodeAttributeToken(attr);
+    if (!isTag) {
+      out.push({ key: token, label, cls, spoken: "" });
+      continue;
+    }
+    const meaning = tagMeaningOf(tags, attr);
+    out.push({
+      key: token,
+      label: meaning?.kind === "named" ? `${label} · ${meaning.name}` : label,
+      cls: meaning?.kind === "dropped" ? `${cls} border-dashed line-through` : cls,
+      title: tags === undefined ? undefined : readOnlyTagTitle(tags, attr),
+      spoken: readOnlyTagSrSuffix(tags, attr),
+    });
+  }
+  return out;
+}
+
 export default function CardChecklistItem({
   card,
   sourceLabelMaps,
@@ -333,10 +373,10 @@ export default function CardChecklistItem({
   // deliberately not consulted: BSC never sent it and SportLots sends the
   // literal "Unknown", so reading it made every SportLots auto render
   // "Unknown auto".
-  const { autographFormat } = cardTraits({
-    attributes: card.attributes,
-    features: card.features,
-  });
+  const { autographFormat } = cardTraits(
+    { attributes: card.attributes, features: card.features },
+    knownTags,
+  );
   if (autographFormat) {
     subParts.push(`${autographFormat} auto`);
   }
@@ -499,17 +539,16 @@ export default function CardChecklistItem({
       {/* Attribute badges */}
       {card.attributes && card.attributes.length > 0 && (
         <div className="flex gap-1 shrink-0 flex-wrap max-w-[40%] justify-end">
-          {card.attributes.map((attr) => {
-            const { label, cls } = badgeLabel(attr);
-            return (
-              <span
-                key={attr}
-                className={`text-xs px-1 py-0.5 rounded border ${cls}`}
-              >
-                {label}
-              </span>
-            );
-          })}
+          {rowBadges(card.attributes, knownTags).map(({ key, label, cls, title, spoken }) => (
+            <span
+              key={key}
+              title={title}
+              className={`text-xs px-1 py-0.5 rounded border ${cls}`}
+            >
+              {label}
+              {spoken && <span className="sr-only">{spoken}</span>}
+            </span>
+          ))}
         </div>
       )}
       {/* Platform badges.

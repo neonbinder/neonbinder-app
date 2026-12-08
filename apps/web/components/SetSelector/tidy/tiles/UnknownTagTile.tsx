@@ -1,7 +1,13 @@
 import { useCallback, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
-import { normalizeTagName, normalizeTagToken } from "../../../../convex/lib/attributeTags";
+import {
+  ATTRIBUTE_TAG_NAME_MAX,
+  normalizeTagName,
+  normalizeTagToken,
+} from "../../../../convex/lib/attributeTags";
+import TagChipSelect from "../../TagChipSelect";
+import { chipChoiceLabel } from "../../tag-chip-choices";
 import { Input } from "../../../primitives/Input";
 import NeonButton from "../../../modules/NeonButton";
 import { useAnswered } from "../answered";
@@ -22,13 +28,19 @@ import type { TidyRow, TidyTileProps } from "../tile-types";
  * wherever it was written (this tile or Admin → Tags).
  *
  * One block per unknown tag on the card: the token, the cards of this
- * checklist that carry it, a Name field (Enter saves) and "Drop from listings".
- * Both writes are `requireAdmin` mutations that also rebuild the open card's
+ * checklist that carry it, what the answer covers (every card in NeonBinder,
+ * Jason, 2026-12-07: "Global, and say so"), a Name field (Enter saves), a
+ * picker to match one of NB's chips instead (Jason: "Yes, offer chips too")
+ * and "Drop from listings".
+ * Each write is a `requireAdmin` mutation that also rebuilds the open card's
  * title and description and schedule the rest of the leaf, so after they
  * resolve there is nothing to refresh: attention re-derives and the block
  * leaves. A refusal ("NeonBinder already knows that tag…") is the server's own
  * sentence, shown under the block.
  */
+
+/** The name counter shows from here: close enough to the limit to be worth saying. */
+export const NAME_COUNTER_FROM = 30;
 
 /** The cards of the checklist named under a tag; the rest are counted. */
 export const TAG_CARDS_SHOWN = 5;
@@ -76,8 +88,8 @@ function UnknownTagBlocks({
     <TidyTile heading={plural ? "Card tags" : "Card tag"} level="check">
       <p className="text-sm text-ink-2">
         {plural
-          ? "These tags have no name yet, so they print in the title as they are. Name them, or drop them from the listings."
-          : "This tag has no name yet, so it prints in the title as it is. Name it, or drop it from the listings."}
+          ? "No name yet, so they print in the title as they are."
+          : "No name yet, so it prints in the title as it is."}
       </p>
       {tokens.map((token, i) => (
         <TagBlock
@@ -113,13 +125,18 @@ function TagBlock({
 }) {
   const define = useMutation(api.attributeTags.define);
   const drop = useMutation(api.attributeTags.drop);
+  const mapToChip = useMutation(api.attributeTags.mapToChip);
   const write = useTidyWrite();
   const answered = useAnswered();
   const [draft, setDraft] = useState("");
+  const [chip, setChip] = useState("");
+  const [doing, setDoing] = useState<"save" | "map" | "drop" | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const chipRef = useRef<HTMLSelectElement | null>(null);
   const alertId = useId();
   const carrying = cardsCarryingTag(leafCards, token);
+  const typed = draft.trim().length;
 
   // Another tag still waits on this card: the walk keeps focus where the
   // operator is, and it moves to that tag's Name field. The last one hands
@@ -134,6 +151,15 @@ function TagBlock({
     answered(announcement, { keepFocus: true });
   };
 
+  const run = async (kind: "save" | "map" | "drop", fn: () => Promise<unknown>) => {
+    setDoing(kind);
+    try {
+      return await write.run(fn, "Didn't save, try again.");
+    } finally {
+      setDoing(null);
+    }
+  };
+
   const save = async () => {
     const name = normalizeTagName(draft);
     if (!name.ok) {
@@ -142,16 +168,24 @@ function TagBlock({
       return;
     }
     setRefusal(null);
-    const ok = await write.run(
-      () => define({ token, name: name.name, cardId: row._id }),
-      "Didn't save, try again.",
-    );
+    const ok = await run("save", () => define({ token, name: name.name, cardId: row._id }));
     if (ok) finish(`Named ${token}: ${name.name}.`);
+  };
+
+  const matchChip = async () => {
+    if (chip === "") {
+      setRefusal("Pick a chip to match.");
+      chipRef.current?.focus();
+      return;
+    }
+    setRefusal(null);
+    const ok = await run("map", () => mapToChip({ token, chip, cardId: row._id }));
+    if (ok) finish(`Matched ${token} to ${chipChoiceLabel(chip)}.`);
   };
 
   const dropIt = async () => {
     setRefusal(null);
-    const ok = await write.run(() => drop({ token, cardId: row._id }), "Didn't save, try again.");
+    const ok = await run("drop", () => drop({ token, cardId: row._id }));
     if (ok) finish(`Dropped ${token} from listings.`);
   };
 
@@ -166,57 +200,103 @@ function TagBlock({
   return (
     <div className="grid min-w-0 gap-2 border-t border-rule-strong pt-2 first-of-type:border-t-0 first-of-type:pt-0">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
-        <span className="rounded border border-neon-orange-text/50 bg-neon-orange/15 px-2 py-0.5 text-xs text-neon-orange-text wrap-anywhere">
+        <span className="rounded border border-control bg-chip px-2 py-0.5 text-xs text-ink-2 wrap-anywhere">
           {token}
         </span>
         {carrying.count > 0 && (
           <p className="min-w-0 text-xs text-ink-2 wrap-anywhere">
-            {`On ${carrying.count} ${carrying.count === 1 ? "card" : "cards"} here: ${carrying.text}.`}
+            {`On ${carrying.count} ${carrying.count === 1 ? "card" : "cards"} in this set: ${carrying.text}.`}
           </p>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          bare
-          ref={(el: HTMLInputElement | null) => {
-            inputRef.current = el;
-            register(token, el);
-          }}
-          type="text"
-          value={draft}
-          placeholder="What it stands for"
-          onChange={(e) => {
-            setDraft(e.target.value);
-            setRefusal(null);
-            write.clearError();
-          }}
-          onKeyDown={onKeyDown}
-          readOnly={write.busy}
-          aria-busy={write.busy || undefined}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? alertId : undefined}
-          aria-label={`Name for ${token}`}
-          className="min-w-0 flex-1 p-1.5 text-sm"
-        />
+      <p className="text-xs text-ink-2 wrap-anywhere">{`Applies to ${token} on every card in NeonBinder.`}</p>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="grid min-w-0 flex-1 gap-1">
+          <span className="flex items-baseline justify-between gap-2 text-xs text-ink-2">
+            <span>Name</span>
+            {typed >= NAME_COUNTER_FROM && (
+              <span
+                className={`tabular-nums ${typed > ATTRIBUTE_TAG_NAME_MAX ? "text-neon-pink-text" : "text-ink-2"}`}
+              >
+                {`${typed} of ${ATTRIBUTE_TAG_NAME_MAX}`}
+              </span>
+            )}
+          </span>
+          <Input
+            bare
+            ref={(el: HTMLInputElement | null) => {
+              inputRef.current = el;
+              register(token, el);
+            }}
+            type="text"
+            value={draft}
+            placeholder="What it stands for"
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setRefusal(null);
+              write.clearError();
+            }}
+            onKeyDown={onKeyDown}
+            readOnly={write.busy}
+            aria-busy={write.busy || undefined}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? alertId : undefined}
+            aria-label={`Name for ${token}`}
+            className="w-full min-w-0 p-1.5 text-sm"
+          />
+        </label>
         <NeonButton
           variant="primary"
           size="1"
           type="button"
-          aria-label={write.busy ? `Saving name for ${token}` : `Save name for ${token}`}
+          aria-label={doing === "save" ? `Saving name for ${token}` : `Save name for ${token}`}
           aria-disabled={write.busy || undefined}
           onClick={() => {
             if (write.busy) return;
             void save();
           }}
         >
-          {write.busy ? "Saving…" : "Save"}
+          {doing === "save" ? "Saving…" : "Save"}
+        </NeonButton>
+      </div>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="grid min-w-0 gap-1">
+          <span className="text-xs text-ink-2">Or match a chip</span>
+          <TagChipSelect
+            selectRef={chipRef}
+            value={chip}
+            placeholder="Pick a chip"
+            disabled={write.busy}
+            invalid={Boolean(error)}
+            describedBy={error ? alertId : undefined}
+            aria-label={`Or match a chip for ${token}`}
+            onChange={(next) => {
+              setChip(next);
+              setRefusal(null);
+              write.clearError();
+            }}
+          />
+        </div>
+        <NeonButton
+          variant="primary"
+          outline
+          size="1"
+          type="button"
+          aria-label={doing === "map" ? `Matching chip for ${token}` : `Match chip for ${token}`}
+          aria-disabled={write.busy || undefined}
+          onClick={() => {
+            if (write.busy) return;
+            void matchChip();
+          }}
+        >
+          {doing === "map" ? "Matching…" : "Match"}
         </NeonButton>
         <NeonButton
           variant="secondary"
           outline
           size="1"
           type="button"
-          className={WRAP_LABEL_CLASS}
+          className={`${WRAP_LABEL_CLASS} sm:ml-auto`}
           aria-label={`Drop from listings: ${token}`}
           aria-disabled={write.busy || undefined}
           onClick={() => {

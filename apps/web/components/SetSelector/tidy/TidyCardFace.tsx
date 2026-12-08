@@ -9,6 +9,7 @@ import type {
 } from "../../../app/collection/final/data/types";
 import type { TidyCardContext, TidyRow } from "./tile-types";
 import { cardTraits } from "../../../convex/lib/cardAttributes";
+import type { AttributeTagMap } from "../../../convex/lib/attributeTags";
 
 /** Windows at most this tall draw the small card (`CardFace` `sm`). */
 export const SHORT_VIEWPORT = "(max-height: 720px)";
@@ -36,7 +37,9 @@ export default function TidyCardFace({
   season = "",
   variantName = null,
   variantKind = "other",
+  knownTags,
 }: {
+  knownTags?: AttributeTagMap;
   row: TidyRow;
   context: TidyCardContext | undefined;
   setName?: string;
@@ -53,7 +56,7 @@ export default function TidyCardFace({
     const teams = (context?.teams ?? [])
       .filter((t) => t.onCard)
       .map((t) => ({ id: t.teamId as string, name: t.name, location: "" }));
-    const traits = cardTraits({ attributes: row.attributes });
+    const traits = cardTraits({ attributes: row.attributes }, knownTags);
     const features: CardFeature[] = [];
     if (traits.rookie) features.push("RC");
     if (traits.autograph) features.push("AU");
@@ -92,7 +95,7 @@ export default function TidyCardFace({
       sortOrder: 0,
       finish: variant.finish,
     };
-  }, [row, context, setName, season, variantName, variantKind]);
+  }, [row, context, setName, season, variantName, variantKind, knownTags]);
 
   const front = row.imageUrls?.front;
   const back = row.imageUrls?.back;
