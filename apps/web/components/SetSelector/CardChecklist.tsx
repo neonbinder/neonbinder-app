@@ -1308,7 +1308,7 @@ export default function CardChecklist({
   // NEO-681 (Jason: both Tidy Ups settle on first read): the waiting names this row's cards hold are
   // linked to the team or player that now answers to them once when the row is first read and once
   // more each time its walk closes, never while it is open.
-  useSettleLeafOnRead(variantId, cards, tidyOpen);
+  useSettleLeafOnRead(variantId, cards, tidyOpen, committing);
   /** A commit landed: open the walk once the live rows say a card needs a person. */
   const openTidyAfterCommitRef = useRef(false);
   /** J3, NEO-661: an insert's parallels wait until no card is pink or awaiting its team lookup (`blocksParallelBuild`). */
