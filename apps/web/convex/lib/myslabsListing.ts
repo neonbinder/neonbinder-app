@@ -463,13 +463,11 @@ export function myslabsContentHash(content: MyslabsSlabContent): string {
 }
 
 /**
- * TODO(NEO-749 capture 2): what a PUT of a RAW card sends for `card_type`. The
- * spec says a PUT needs `card_type`, but capture 1 (2026-12-07) answered 400 to
- * `card_type: null` on a raw single. Capture 2, after the PUT variants ship,
- * decides between omitting the key (the default here), `""` and `null`. This is
- * the one place that changes: return `{ card_type: "" }` or `{ card_type: null }`.
- * A POST never sends it (a raw create without it was accepted); a graded PUT
- * always sends the grader.
+ * What a PUT of a RAW card sends for `card_type`: nothing. The spec says a PUT
+ * needs `card_type`, but MySlabs answered 400 to `card_type: null` on a raw
+ * single (capture 1, 2026-12-07) and 200 with the key omitted (capture 2,
+ * 2026-12-08). A POST never sends it either; a graded PUT always sends the
+ * grader.
  */
 export function rawCardPutCardTypeField(): { card_type?: string | null } {
   return {};

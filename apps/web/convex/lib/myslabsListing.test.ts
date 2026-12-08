@@ -383,9 +383,8 @@ describe("the slab body", () => {
     expect(body).not.toHaveProperty("slab_image_2");
   });
 
-  // TODO(NEO-749 capture 2): when capture 2 decides the raw PUT's card_type, this
-  // is the one place to change, and these three lines are the ones to update.
-  test("the raw PUT's card_type is ONE function and defaults to omitting the key", () => {
+  // Capture 2 (2026-12-08): MySlabs took a raw PUT with card_type omitted (200).
+  test("a raw PUT omits card_type, as MySlabs accepted", () => {
     expect(rawCardPutCardTypeField()).toEqual({});
     expect(buildMyslabsSlabBody(input(RAW), "PUT")).not.toHaveProperty("card_type");
     expect(buildMyslabsSlabBody(input(RAW), "POST")).not.toHaveProperty("card_type");
