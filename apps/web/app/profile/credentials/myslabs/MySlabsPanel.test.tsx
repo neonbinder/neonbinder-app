@@ -382,16 +382,71 @@ describe("Profile → Credentials → MySlabs, Disconnect", () => {
 });
 
 describe("Profile → Credentials → MySlabs, listing settings", () => {
-  // Settings show once connected, like eBay's panel.
+  // Settings show connected or not (a seller sets them before saving the key).
   beforeEach(() => {
     connection = state({ connected: true });
   });
 
-  it("not connected yet: no settings", () => {
+  it("not connected yet: the settings are there, above the key field and Save key, so they are set before connecting starts listing", () => {
     connection = state();
     renderPanel();
+    const heading = screen.getByRole("heading", { level: 3, name: "Listing settings" });
+    const before = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(before(heading, keyField())).toBe(true);
+    expect(before(screen.getByRole("button", { name: "Save settings" }), screen.getByRole("button", { name: "Save key" }))).toBe(true);
+    expect(before(screen.getByLabelText("Minimum price ($)"), keyField())).toBe(true);
+    expect(before(screen.getByLabelText("Shipping ($)"), keyField())).toBe(true);
+    expect((screen.getByRole("checkbox", { name: "Take offers" }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Minimum price ($)") as HTMLInputElement).value).toBe("10");
+    // The webhook's token is minted on connect, so it waits for one.
+    expect(screen.queryByRole("heading", { name: "Webhook" })).toBeNull();
+  });
+
+  it("not connected yet: a settings save and the offers switch go through before any key is saved", async () => {
+    connection = state();
+    renderPanel();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Take offers" }));
+    await waitFor(() => expect(fn("myslabsConnect:setOffers")).toHaveBeenCalledWith({ on: false }));
+    fireEvent.change(screen.getByLabelText("Minimum price ($)"), { target: { value: "25" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(fn("myslabsConnect:setMinimum")).toHaveBeenCalledWith({ cents: 2500 }));
+    expect(fn("myslabsConnect:saveKey")).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByText("Saved. These apply to every slab NeonBinder makes.")).toBeTruthy());
+  });
+
+  it("not connected, the key field keeps its own focus behaviour: an empty save lands focus on the key, not the settings", () => {
+    connection = state();
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Save key" }));
+    expect(document.activeElement).toBe(keyField());
+  });
+
+  it("amounts typed but not saved survive the key being saved (the section moves under the connection)", async () => {
+    connection = state();
+    const view = renderPanel();
+    fireEvent.change(screen.getByLabelText("Minimum price ($)"), { target: { value: "25" } });
+    fireEvent.change(screen.getByLabelText("Shipping ($)"), { target: { value: "3" } });
+    typeKey(KEY);
+    fireEvent.click(screen.getByRole("button", { name: "Save key" }));
+    await waitFor(() => expect(fn("myslabsConnect:saveKey")).toHaveBeenCalled());
+    connection = state({ connected: true });
+    view.rerenderFresh();
+    await waitFor(() => expect(screen.getByText("Rockin' on MySlabs.")).toBeTruthy());
+    expect((screen.getByLabelText("Minimum price ($)") as HTMLInputElement).value).toBe("25");
+    expect((screen.getByLabelText("Shipping ($)") as HTMLInputElement).value).toBe("3");
+  });
+
+  it("not hooked up on this NeonBinder: no settings", () => {
+    connection = state({ configured: false });
+    renderPanel();
     expect(screen.queryByRole("heading", { name: "Listing settings" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
+  });
+
+  it("paused and never connected: the settings still show, with no key form", () => {
+    connection = state({ paused: true });
+    renderPanel();
+    expect(screen.getByRole("heading", { level: 3, name: "Listing settings" })).toBeTruthy();
+    expect(screen.queryByLabelText("MySlabs key")).toBeNull();
   });
 
   it("the defaults: $10 minimum, offers on, $0 shipping", () => {

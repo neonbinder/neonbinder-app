@@ -11,8 +11,8 @@
 // no spec lists or sells. The flow:
 //   1. Profile -> Credentials -> the MySlabs tab, not connected: the test-mode
 //      line (the safety assert), where the key lives (a new tab to MySlabs'
-//      keys page), the consent warning, the masked "MySlabs key" field and no
-//      listing settings or webhook yet. Save key with the field empty is
+//      keys page), the consent warning, the listing settings (at their defaults,
+//      above the key field), the masked "MySlabs key" field and no webhook yet. Save key with the field empty is
 //      refused on the field ("Paste your MySlabs key first."), focus on it.
 //   2. Every box goes in-person first (connecting lists every card in a listed
 //      box, and this spec lists nothing).
@@ -30,8 +30,8 @@
 //      closes it with the keyboard back on Replace key, still connected.
 //   7. Disconnect MySlabs asks first (the dialog): Cancel closes it with the
 //      keyboard back on Disconnect; confirmed, "Disconnected from MySlabs...",
-//      the key field is back with the keyboard in it, and the settings and the
-//      webhook are gone.
+//      the key field is back with the keyboard in it, the settings stay, and
+//      the webhook is gone.
 // axe (light and dark) on the not-connected page, the empty-save refusal, the
 // connected page, and the open dialog.
 //
@@ -89,7 +89,7 @@ function panelOf(page: Page) {
     keepKey: panel.getByRole("button", { name: "Keep current key", exact: true }),
     disconnect: panel.getByRole("button", { name: "Disconnect MySlabs", exact: true }),
     settings: panel.getByRole("region", { name: "Listing settings", exact: true }),
-    offers: panel.getByRole("switch", { name: "Take offers", exact: true }),
+    offers: panel.getByRole("checkbox", { name: "Take offers", exact: true }),
     minimum: panel.getByRole("textbox", { name: "Minimum price ($)", exact: true }),
     shipping: panel.getByRole("textbox", { name: "Shipping ($)", exact: true }),
     saveSettings: panel.getByRole("button", { name: "Save settings", exact: true }),
@@ -101,8 +101,8 @@ function panelOf(page: Page) {
 /** Sets the three listing settings and saves them; the switch first, so "Saved." also says its write landed. */
 async function saveSettings(page: Page, to: { offers: boolean; minimum: string; shipping: string }): Promise<void> {
   const p = panelOf(page);
-  if ((await p.offers.getAttribute("aria-checked")) !== String(to.offers)) await p.offers.click();
-  await expect(p.offers).toHaveAttribute("aria-checked", String(to.offers));
+  if ((await p.offers.isChecked()) !== to.offers) await p.offers.click();
+  await expect(p.offers).toBeChecked({ checked: to.offers });
   await p.minimum.fill(to.minimum);
   await p.shipping.fill(to.shipping);
   await p.saveSettings.click();
@@ -184,8 +184,20 @@ test(
     await expect(p.keyField).toHaveAttribute("type", "password");
     await expect(p.keyField).toHaveValue("");
     await expect(p.saveKey).toBeVisible();
-    // R2: the positives above first; nothing to set or copy until a key is saved.
-    await expect(p.settings).toHaveCount(0);
+    // The listing settings are there before any key is saved, at their defaults, and above the key
+    // field and Save key: connecting starts listing, so they are set first.
+    await expect(p.settings.getByRole("heading", { level: 3, name: "Listing settings", exact: true })).toBeVisible();
+    await expect(p.offers).toBeChecked();
+    await expect(p.minimum).toHaveValue(DEFAULTS.minimum);
+    await expect(p.shipping).toHaveValue(DEFAULTS.shipping);
+    await expect(p.saveSettings).toBeVisible();
+    const settingsBox = await p.settings.boundingBox();
+    const keyBox = await p.keyField.boundingBox();
+    const saveKeyBox = await p.saveKey.boundingBox();
+    expect(settingsBox && keyBox && saveKeyBox, "the settings, the key field and Save key are all on the page").toBeTruthy();
+    expect(settingsBox!.y + settingsBox!.height).toBeLessThanOrEqual(keyBox!.y);
+    expect(keyBox!.y).toBeLessThan(saveKeyBox!.y);
+    // R2: the positives above first; the webhook waits for a connection (its token is minted on connect).
     await expect(p.webhook).toHaveCount(0);
     await expect(p.panel.getByText(CONNECTED, { exact: true })).toHaveCount(0);
     await expectAccessible(page, { label: "Profile, Credentials, MySlabs not connected" });
@@ -226,14 +238,14 @@ test(
 
     // --- 4. Listing settings: the defaults, changed, kept through a reload, put back ------------------
     await expect(p.settings.getByRole("heading", { level: 3, name: "Listing settings", exact: true })).toBeVisible();
-    await expect(p.offers).toHaveAttribute("aria-checked", "true");
+    await expect(p.offers).toBeChecked();
     await expect(p.minimum).toHaveValue(DEFAULTS.minimum);
     await expect(p.shipping).toHaveValue(DEFAULTS.shipping);
     written.settingsChanged = true;
     await saveSettings(page, { offers: false, minimum: "12.50", shipping: "3" });
     await page.reload();
     await expect(p.heading).toBeVisible({ timeout: LAUNCH_GATE });
-    await expect(p.offers).toHaveAttribute("aria-checked", "false");
+    await expect(p.offers).toBeChecked({ checked: false });
     await expect(p.minimum).toHaveValue("12.50");
     await expect(p.shipping).toHaveValue("3");
     await saveSettings(page, { offers: true, ...DEFAULTS });
@@ -280,9 +292,11 @@ test(
     await expect(p.keyField).toBeVisible();
     await expect(p.keyField).toBeFocused();
     await expect(p.saveKey).toBeVisible();
+    // The settings stay, so they can be set again before reconnecting.
+    await expect(p.settings).toBeVisible();
+    await expect(p.minimum).toHaveValue(DEFAULTS.minimum);
     // R2: the positives above first; then the connection's own parts are gone.
     await expect(p.panel.getByText(CONNECTED, { exact: true })).toHaveCount(0);
-    await expect(p.settings).toHaveCount(0);
     await expect(p.webhook).toHaveCount(0);
     await expect(p.disconnect).toHaveCount(0);
   },

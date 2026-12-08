@@ -12,7 +12,7 @@
 import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { __resetContractCache } from "./credentials";
@@ -393,6 +393,47 @@ describe("setShipping", () => {
     await s.you.mutation(api.myslabsConnect.setShipping, { cents: 900 });
     expect((await settingsRow(s))?.shippingCents).toBe(100);
     await drainScheduled(s.t);
+  });
+});
+
+describe("settings before a key is saved", () => {
+  test("a collector with no key and no listing state sets all three: rows written, nothing queued, and they are there when the key connects", async () => {
+    const s = await setup({ settings: null, connected: false });
+    expect(await s.t.run(async (ctx) => await ctx.db.query("marketplaceListingStates").first())).toBeNull();
+
+    await s.me.mutation(api.myslabsConnect.setMinimum, { cents: 2500 });
+    await s.me.mutation(api.myslabsConnect.setOffers, { on: false });
+    await s.me.mutation(api.myslabsConnect.setShipping, { cents: 399 });
+
+    expect(await settingsRow(s)).toMatchObject({ ownerId: OWNER, minimumCents: 2500, allowOffers: false, shippingCents: 399 });
+    const state = await s.me.query(api.myslabsConnect.connectionState, {});
+    expect(state.connected).toBe(false);
+    expect(state.webhookUrl).toBeNull();
+    expect(state.settings).toEqual({ minimumCents: 2500, allowOffers: false, shippingCents: 399 });
+    // No listing state means nothing to re-queue: no walk, no drain.
+    expect(await scheduledNames(s.t)).toEqual([]);
+    expect(await s.t.run(async (ctx) => await ctx.db.query("marketplaceListingStates").first())).toBeNull();
+    // The webhook token is not minted by a settings save: that waits for the connect.
+    expect((await settingsRow(s))?.webhookToken).toBeUndefined();
+
+    // Connecting keeps what was set.
+    await s.t.mutation(internal.myslabsConnect.recordMyslabsConnection, { ownerId: OWNER, accountKey: ACCOUNT_KEY });
+    expect(await settingsRow(s)).toMatchObject({ minimumCents: 2500, allowOffers: false, shippingCents: 399 });
+    expect((await settingsRow(s))?.webhookToken).toBeTruthy();
+    await drainScheduled(s.t);
+  });
+
+  test("a collector with no profile row yet can set them too", async () => {
+    const t = convexTest(schema, modules);
+    const me = t.withIdentity(ME);
+    await me.mutation(api.myslabsConnect.setMinimum, { cents: 1500 });
+    await me.mutation(api.myslabsConnect.setOffers, { on: false });
+    await me.mutation(api.myslabsConnect.setShipping, { cents: 100 });
+    expect(await me.query(api.myslabsConnect.connectionState, {})).toMatchObject({
+      connected: false,
+      settings: { minimumCents: 1500, allowOffers: false, shippingCents: 100 },
+    });
+    expect((await scheduledNames(t)).length).toBe(0);
   });
 });
 
