@@ -19,11 +19,12 @@
  *
  * Every answer is narrowed here before anything else reads it. Failures carry
  * an NB-written sentence plus the HTTP status; the sentence is never MySlabs'
- * own text (which can echo the request). A refusal (a 4xx or 5xx other than
- * 401 and 429) also carries `detail`, a short sanitised line from MySlabs'
- * error body (`myslabsErrorDetail`), for the log and the operator's eyes in the
- * log only: nothing user-facing reads it. Logs carry platform, operation,
- * status, timing and that detail, never a token, a request body or buyer data. A 429 names when to come back
+ * own text (which can echo the request). A refusal (a 4xx other than 401 and
+ * 429) also carries `detail`, a short sanitised line from MySlabs' error body
+ * (`myslabsErrorDetail`), for the log and the operator's eyes in the log only:
+ * nothing user-facing reads it. Logs carry platform, operation, status, timing
+ * and that detail: never a token or a request body we send; the detail is
+ * MySlabs' own reason text, sanitised. A 429 names when to come back
  * (`retryAfterMs`, parsed by `lib/myslabsListing.myslabsThrottleWaitMs`); the
  * adapter does not retry it, the drain parks the owner until then.
  *
@@ -162,12 +163,16 @@ const DETAIL_MAX = 200;
 const DETAIL_MAX_FIELDS = 5;
 const DETAIL_MAX_MESSAGES = 3;
 
-/** Every URL cut to its origin and path: a field error can echo an image URL, and a query can hold a signature. */
+/**
+ * Every URL cut to its origin and path: a field error can echo an image URL,
+ * and a query can hold a signature. A copy-photo path carries a 32-hex
+ * capability token, replaced by `<token>`.
+ */
 function trimUrls(v: string): string {
   return v.replace(/https?:\/\/[^\s"'<>)\]]+/gi, (m) => {
     try {
       const u = new URL(m);
-      return `${u.origin}${u.pathname}`;
+      return `${u.origin}${u.pathname.replace(/\/copy-photo\/[0-9a-f]{32}(?=\/|$)/gi, "/copy-photo/<token>")}`;
     } catch {
       return m.split(/[?#]/)[0].replace(/\/\/[^/@]*@/, "//");
     }
@@ -386,7 +391,7 @@ async function send(ctx: SessionCtx, session: MyslabsSellerSession, opts: SendOp
     return { ok: false, failure: failure("throttled", MYSLABS_SAYS.throttled, { httpStatus: 429, retryAfterMs }) };
   }
   if (!res.ok) {
-    const detail = myslabsErrorDetail(body);
+    const detail = res.status < 500 ? myslabsErrorDetail(body) : null;
     logFailure(opts.operation, res.status, detail ? { detail } : {});
     const refused = res.status >= 500 ? MYSLABS_SAYS.busy : MYSLABS_SAYS.refused;
     return { ok: false, failure: failure("http", refused, { httpStatus: res.status, detail }) };

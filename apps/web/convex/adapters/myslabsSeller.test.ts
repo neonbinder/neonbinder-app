@@ -249,7 +249,7 @@ describe("failure classes", () => {
     });
   });
 
-  test("a 400 and a 500 are http failures with NB's words; MySlabs' reason rides only on `detail`", async () => {
+  test("a 400 and a 500 are http failures with NB's words; MySlabs' reason rides only on `detail`, for a 4xx only", async () => {
     answers.push(json({ error: "The field 'price' is invalid" }, 400), json({ detail: "boom" }, 500));
     const refused = await createSlab(noCredentialCalls, session(), {});
     const busy = await createSlab(noCredentialCalls, session(), {});
@@ -259,7 +259,7 @@ describe("failure classes", () => {
       expect(refused.failure.message).not.toContain("price");
       expect(busy.failure.message).not.toContain("boom");
       expect(refused.failure.detail).toBe("The field 'price' is invalid");
-      expect(busy.failure.detail).toBe("boom");
+      expect("detail" in busy.failure).toBe(false);
       expect(sayMyslabsFailure(refused.failure, "REFUSED", "BUSY")).toBe("REFUSED");
       expect(sayMyslabsFailure(busy.failure, "REFUSED", "BUSY")).toBe("BUSY");
     }
@@ -488,6 +488,15 @@ describe("MySlabs' reason for a refusal", () => {
         "slab_image_1: Could not fetch https://cdn.example.com/a/b.jpg now",
       );
       expect(myslabsErrorDetail({ detail: "see http://user:pw@host.example/p?q=1" })).not.toMatch(/pw|q=1/);
+    });
+
+    test("a copy-photo capability token in a URL path is hidden", () => {
+      const token = "0123456789abcdef0123456789ABCDEF";
+      expect(myslabsErrorDetail({ slab_image_1: [`Could not fetch https://myslabs.com/copy-photo/${token}/1.jpg?sig=S now`] })).toBe(
+        "slab_image_1: Could not fetch https://myslabs.com/copy-photo/<token>/1.jpg now",
+      );
+      expect(myslabsErrorDetail({ detail: `see https://myslabs.com/copy-photo/${token}` })).toBe("see https://myslabs.com/copy-photo/<token>");
+      expect(myslabsErrorDetail({ detail: `see https://myslabs.com/copy-photo/${token}/` })).not.toContain(token);
     });
 
     test("keeps printable ASCII, at most 200 characters", () => {
