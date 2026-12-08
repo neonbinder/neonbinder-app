@@ -183,6 +183,7 @@ import type * as lib_mlbamClientPin from "../lib/mlbamClientPin.js";
 import type * as lib_mlbamId from "../lib/mlbamId.js";
 import type * as lib_myslabsEnv from "../lib/myslabsEnv.js";
 import type * as lib_myslabsListing from "../lib/myslabsListing.js";
+import type * as lib_myslabsSales from "../lib/myslabsSales.js";
 import type * as lib_myslabsSettings from "../lib/myslabsSettings.js";
 import type * as lib_pairing_dhash from "../lib/pairing/dhash.js";
 import type * as lib_pairing_names from "../lib/pairing/names.js";
@@ -507,6 +508,7 @@ declare const fullApi: ApiFromModules<{
   "lib/mlbamId": typeof lib_mlbamId;
   "lib/myslabsEnv": typeof lib_myslabsEnv;
   "lib/myslabsListing": typeof lib_myslabsListing;
+  "lib/myslabsSales": typeof lib_myslabsSales;
   "lib/myslabsSettings": typeof lib_myslabsSettings;
   "lib/pairing/dhash": typeof lib_pairing_dhash;
   "lib/pairing/names": typeof lib_pairing_names;
