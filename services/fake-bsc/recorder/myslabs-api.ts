@@ -73,12 +73,28 @@ export function throttleSeconds(body: unknown): number | null {
   return m ? Number(m[1]) : null;
 }
 
-/** The short text of an error body (`detail`, else `error`): printable, at most 200 characters. */
+/**
+ * Every URL in a string cut to its origin and path (no credentials, query or
+ * fragment): a field error can echo the slab's picture URL with a signed query.
+ * A URL the parser refuses is cut at its first `?` or `#`.
+ */
+export function trimUrls(v: string): string {
+  return v.replace(/https?:\/\/[^\s"'<>)\]]+/gi, (m) => {
+    try {
+      const u = new URL(m);
+      return `${u.origin}${u.pathname}`;
+    } catch {
+      return m.split(/[?#]/)[0].replace(/\/\/[^/@]*@/, "//");
+    }
+  });
+}
+
+/** The short text of an error body (`detail`, else `error`): URLs trimmed to origin and path, printable, at most 200 characters. */
 export function errorTextOf(body: unknown): string | null {
   if (!body || typeof body !== "object") return null;
   const b = body as { detail?: unknown; error?: unknown };
   const v = typeof b.detail === "string" ? b.detail : typeof b.error === "string" ? b.error : null;
-  return v === null ? null : v.replace(/[^\x20-\x7e]/g, "?").slice(0, 200);
+  return v === null ? null : trimUrls(v).replace(/[^\x20-\x7e]/g, "?").slice(0, 200);
 }
 
 function stopFor(status: number): MyslabsStopReason | null {

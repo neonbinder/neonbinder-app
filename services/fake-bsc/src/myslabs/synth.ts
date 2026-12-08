@@ -4,15 +4,18 @@
  * functions of the account state and the request, so the router, the control
  * routes and the sample walk all call them without HTTP.
  *
- * Field shapes follow the API spec (`/api/v2`): `price` and `shipping_cost`
- * are decimal strings, `external_id` is stored and returned, a PUT carries the
+ * Field shapes follow the API spec (`/api/v2`) and the one capture of the real
+ * API: a request's `price` and `shipping_cost` may be strings or numbers; an
+ * API answer carries them as JSON numbers (the real slab responses do), while
+ * the webhook's slab object keeps the spec's decimal strings. `external_id` is
+ * stored and returned, a PUT carries the
  * whole slab (title, price, year, allow_offer, category, card_type,
  * publish_type), a missing field is `{"error": "The field '<name>' is
  * required"}`. What the spec does not say (duplicate `external_id`, a PUT on a
  * sold slab, an out-of-range page) is the fake's own choice, listed in the
  * contract as unconfirmed until the capture answers it.
  */
-import { centsToValue, MAX_SLABS, type FakePayment, type MyslabsAccountState, type Slab, type SlabEvent } from "./state";
+import { centsToNumber, centsToValue, MAX_SLABS, type FakePayment, type MyslabsAccountState, type Slab, type SlabEvent } from "./state";
 import { badParamBody, fieldInvalidBody, fieldRequiredBody, NOT_A_SELLER_BODY, NOT_FOUND_BODY } from "./errors";
 import type { MyslabsAnswer } from "./oauth";
 import type { MyslabsOp } from "./paths";
@@ -232,7 +235,7 @@ function paymentWire(p: FakePayment | null): Record<string, unknown> | null {
   };
 }
 
-/** A slab as the API and the webhook carry it. `payment` is the caller's choice (the API: paid sales only). */
+/** A slab as the API and the webhook carry it. `payment` is the caller's choice (the API: paid sales only, and the key is absent without one). */
 export function slabWire(s: Slab, form: "api" | "webhook", payment: FakePayment | null): Record<string, unknown> {
   const type = s.publishType as PublishType;
   const hosted = (n: 1 | 2, thumb: boolean): string | null => ((n === 1 ? s.image1 : s.image2) === null ? null : `https://fake.myslabs.invalid/media/${thumb ? "thumb/" : ""}${s.id}_${n}.jpg`);
@@ -249,10 +252,12 @@ export function slabWire(s: Slab, form: "api" | "webhook", payment: FakePayment 
     year: s.year,
     card_type: s.cardType,
     slab_link: `https://myslabs.com/slab/view/${s.id}/`,
-    lot_type: s.lotType ?? "",
+    // The API answers null on a slab without a lot type (captured); the webhook doc shows a string.
+    lot_type: s.lotType ?? (form === "webhook" ? "" : null),
     allow_offer: s.allowOffer,
-    price: centsToValue(s.priceCents),
-    shipping_cost: centsToValue(s.shippingCents),
+    // The API answers numbers (captured); the webhook doc says strings.
+    price: form === "webhook" ? centsToValue(s.priceCents) : centsToNumber(s.priceCents),
+    shipping_cost: form === "webhook" ? centsToValue(s.shippingCents) : centsToNumber(s.shippingCents),
     view_count: s.viewCount,
     slab_image_1: hosted(1, false),
     slab_image_1_thumbnail: hosted(1, true),
@@ -264,7 +269,8 @@ export function slabWire(s: Slab, form: "api" | "webhook", payment: FakePayment 
     ...(conditionsOf(type) && s.condition !== null ? { condition: s.condition } : {}),
     category: s.category,
     ...(s.allowOffer && s.minimumOffer !== null ? { minimum_offer: s.minimumOffer } : {}),
-    payment: paymentWire(payment),
+    // The captured API answer has no `payment` key on an unpaid slab; the webhook's is `null` until paid.
+    ...(form === "webhook" || payment !== null ? { payment: paymentWire(payment) } : {}),
   };
 }
 

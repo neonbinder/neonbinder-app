@@ -415,6 +415,11 @@ Never type the value on the command line: it lands in shell history. While the
 process runs, its initial environment is visible to the same OS user (`ps eww`);
 that is acceptable for a one-shot local run.
 
+The update step tries the PUT body with `card_type` omitted, then `""`, then
+`null`, on the same not-for-sale slab until one answers 2xx (the plan lists all
+three). A refusal's error body is described (shape, keys, short string values)
+in the findings and the `U9 PUT body:` line, never from the sold list.
+
 Only shapes are kept (never a value), buyer and address fields are dropped
 before anything leaves memory, and the run prints plain answers to the open
 questions. CONTRACT.md "Recorder: MySlabs" has the guards.
