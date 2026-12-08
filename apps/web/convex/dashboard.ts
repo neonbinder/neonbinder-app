@@ -45,7 +45,7 @@
  *
  * NB data only, except `sales` (and `syncAlerts`, which reads NB's records of
  * its own syncs, never a marketplace): an order's status is the platform's own word
- * (NB keeps no shipped state), read through `listingSales.awaitingShipment`.
+ * (MySlabs' shipped state is the Pick List's: every line pulled), read through `listingSales.awaitingShipment`.
  * The sales gate never names a platform, and never reads a login: it shows
  * for an account with at least one order stored.
  */
@@ -1151,8 +1151,8 @@ const saleLineValidator = v.object({
  * platform. A sign-in or a connected platform alone never shows it (Jason,
  * 2026-11-10: each widget shows for what the collector has, "no criteria
  * based simply on whether or not you have a login configured"). Still
- * to ship: `listingSales.awaitingShipment`, the platform's own status word,
- * since NB keeps no shipped state of its own. Bounded: the newest
+ * to ship: `listingSales.awaitingShipment`, the platform's own status word
+ * (MySlabs: every line pulled on the Pick List, NEO-749). Bounded: the newest
  * `SALES_SCAN` orders, at most `SALES_SHOWN` returned, newest first, each
  * with at most `SALE_LINES` lines (NEO-590: a line with no card carries the
  * sale's own `listed` words so the screen can name it, and is never a
@@ -1184,7 +1184,7 @@ export const sales = query({
       .order("desc")
       .take(SALES_SCAN + 1);
     if (rows.length === 0) return { dealer: false, orders: [], more: false };
-    const toShip = rows.slice(0, SALES_SCAN).filter((row) => awaitingShipment(row.platform, row.status));
+    const toShip = rows.slice(0, SALES_SCAN).filter((row) => awaitingShipment(row.platform, row.status, row.items));
     return {
       dealer: true,
       orders: toShip.slice(0, SALES_SHOWN).map((row) => ({

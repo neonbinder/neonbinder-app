@@ -332,27 +332,41 @@ describe("the MySlabs drain entry", () => {
 });
 
 describe("MySlabs sales words", () => {
-  test("only a PAID MySlabs order is a sale (NEO-749 B3); a payment pending, a non-payment and any other word lower nothing; none is ever shipped", () => {
+  test("only a PAID MySlabs order is a sale (NEO-749 B3); a payment pending, a non-payment and any other word lower nothing and are never on the Pick List or to ship", () => {
+    const open = [{ applied: true }] as never;
     expect(saleDisposition("myslabs", "PAID")).toBe("sale");
     expect(saleDisposition("myslabs", "NON_PAYMENT")).toBe("cancelled");
     for (const status of ["PAYMENT_PENDING", "SHIPPED", "READY_TO_SHIP", "FULFILLED", "SOLD", ""]) {
       expect(saleDisposition("myslabs", status)).toBe("unknown");
-      expect(awaitingShipment("myslabs", status)).toBe(false);
-      expect(orderOnPickList({ platform: "myslabs", status })).toBe(false);
+      expect(awaitingShipment("myslabs", status, open)).toBe(false);
+      expect(orderOnPickList({ platform: "myslabs", status, items: open })).toBe(false);
     }
-    for (const status of ["PAID", "NON_PAYMENT", "PAYMENT_PENDING", ""]) expect(orderShipped("myslabs", status)).toBe(false);
+    // No status word makes a MySlabs order shipped: only its lines' Pulled marks do.
+    for (const status of ["PAID", "NON_PAYMENT", "PAYMENT_PENDING", ""]) expect(orderShipped("myslabs", status, open)).toBe(false);
     expect(isFinalOrderStatus("PAID", "myslabs")).toBe(true);
     expect(isFinalOrderStatus("PAYMENT_PENDING", "myslabs")).toBe(false);
-    expect(awaitingShipment("myslabs", "PAID")).toBe(true);
-    expect(orderOnPickList({ platform: "myslabs", status: "PAID" })).toBe(true);
+    expect(awaitingShipment("myslabs", "PAID", open)).toBe(true);
+    expect(orderOnPickList({ platform: "myslabs", status: "PAID", items: open })).toBe(true);
+  });
+
+  test("a paid MySlabs order ships once every line is pulled (NEO-749): off the Pick List and out of Out the Door; one line unpulled holds it", () => {
+    const pulled = { applied: true, pulledAt: 5 };
+    const open = { applied: true };
+    expect(awaitingShipment("myslabs", "PAID", [pulled] as never)).toBe(false);
+    expect(orderOnPickList({ platform: "myslabs", status: "PAID", items: [pulled] as never })).toBe(false);
+    expect(orderShipped("myslabs", "PAID", [pulled] as never)).toBe(true);
+    expect(awaitingShipment("myslabs", "PAID", [pulled, open] as never)).toBe(true);
+    expect(orderOnPickList({ platform: "myslabs", status: "PAID", items: [pulled, open] as never })).toBe(true);
+    // A cancelled word is still not to ship, pulled or not.
+    expect(awaitingShipment("myslabs", "NON_PAYMENT", [pulled] as never)).toBe(false);
   });
 
   test("BSC and eBay keep their own words", () => {
     expect(saleDisposition("bsc", "READY_TO_SHIP")).toBe("sale");
     expect(saleDisposition("ebay", "PAID")).toBe("sale");
-    expect(orderShipped("bsc", "SHIPPED")).toBe(true);
-    expect(orderShipped("ebay", "FULFILLED")).toBe(true);
-    expect(orderShipped("bsc", "FULFILLED")).toBe(false);
+    expect(orderShipped("bsc", "SHIPPED", [])).toBe(true);
+    expect(orderShipped("ebay", "FULFILLED", [])).toBe(true);
+    expect(orderShipped("bsc", "FULFILLED", [])).toBe(false);
   });
 
   test("its order read is version 1", () => {

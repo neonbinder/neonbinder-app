@@ -148,7 +148,7 @@ import {
   type BscOrder,
 } from "./lib/bscOrders";
 import { parseListingSku } from "./lib/listingSku";
-import { MAX_FROM_PER_SALE, MAX_PICK_FROM, pullOpenOf, saleItemKey } from "./lib/pickLines";
+import { MAX_FROM_PER_SALE, MAX_PICK_FROM, orderShipped, pullOpenOf, saleItemKey } from "./lib/pickLines";
 import { isTestSaleOrderId } from "./lib/testSeedMarks";
 import {
   BSC_ORDER_PAGE_SIZE,
@@ -267,25 +267,21 @@ export function saleDisposition(platform: Platform, status: string): "sale" | "c
   }
 }
 
-/** The platform's own words for an order that has gone out (BSC: shipped; eBay: fulfilled). */
-const SHIPPED_STATUSES: Record<Platform, ReadonlySet<string>> = {
-  bsc: new Set(["SHIPPED", "PARTIALLY_REFUNDED_SHIPPED"]),
-  ebay: new Set(["FULFILLED"]),
-  // NEO-749: MySlabs reports no shipped state NB reads; nothing is "gone out".
-  myslabs: new Set<string>(),
-};
-
 /**
  * NEO-464 — the order still has to go out: it sold (`saleDisposition`) and
- * the platform does not report it shipped. NB keeps no shipped state of its
- * own, so the platform's status word is the only answer there is; a
- * cancelled order, or one whose status NB does not know (eBay's PENDING
+ * it has not shipped (`pickLines.orderShipped`: the platform's own status
+ * word, except MySlabs, which reports none, where every line pulled on the
+ * Pick List is shipped, NEO-749); a cancelled order, or one whose status NB does not know (eBay's PENDING
  * payment, a new BSC word), is not one to ship. eBay's stored word prefers
  * a partial refund over its fulfillment state (`ebayOrderStatus`), so a
  * partly refunded eBay order reads as still to ship until fulfilled.
  */
-export function awaitingShipment(platform: Platform, status: string): boolean {
-  return saleDisposition(platform, status) === "sale" && !SHIPPED_STATUSES[platform].has(status);
+export function awaitingShipment(
+  platform: Platform,
+  status: string,
+  items: ReadonlyArray<Pick<SaleItem, "pulledAt">>,
+): boolean {
+  return saleDisposition(platform, status) === "sale" && !orderShipped(platform, status, items);
 }
 
 // ── The cron fan-out ───────────────────────────────────────────────────────

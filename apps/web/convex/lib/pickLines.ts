@@ -93,16 +93,27 @@ export function saleLineIndex(saleId: string, items: ReadonlyArray<KeyedItem>, l
   return saleLineKeys(saleId, items).indexOf(lineId);
 }
 
-/** Whether the platform has marked the order shipped (BSC SHIPPED either way; eBay FULFILLED). */
-export function orderShipped(platform: Sale["platform"], status: string): boolean {
+/**
+ * Whether the order has shipped: BSC SHIPPED either way, eBay FULFILLED (the
+ * platform's own word); MySlabs reports none NB reads, so there NB's own mark
+ * is the answer (NEO-749, Jason 2026-12-08: "Once every line of the MySlabs
+ * order is marked Pulled on the Pick List, it counts as shipped"): every line
+ * carries `pulledAt`. Reading the stored marks, un-pulling a line brings the
+ * order back. An order with no lines has none left to pull, so it reads
+ * shipped too.
+ */
+export function orderShipped(
+  platform: Sale["platform"],
+  status: string,
+  items: ReadonlyArray<Pick<SaleItem, "pulledAt">>,
+): boolean {
   switch (platform) {
     case "bsc":
       return status === "SHIPPED" || status === "PARTIALLY_REFUNDED_SHIPPED";
     case "ebay":
       return status === "FULFILLED";
     case "myslabs":
-      // NEO-749: MySlabs reports no shipped state NB reads.
-      return false;
+      return items.every((item) => item.pulledAt !== undefined);
   }
 }
 
@@ -119,9 +130,9 @@ function dispositionOf(platform: Sale["platform"], status: string): "sale" | "ca
 }
 
 /** An order with lines to pull: a sale (not cancelled, status known) that has not shipped. */
-export function orderOnPickList(sale: Pick<Sale, "platform" | "status">): boolean {
+export function orderOnPickList(sale: Pick<Sale, "platform" | "status" | "items">): boolean {
   const disposition = dispositionOf(sale.platform, sale.status);
-  return disposition === "sale" && !orderShipped(sale.platform, sale.status);
+  return disposition === "sale" && !orderShipped(sale.platform, sale.status, sale.items);
 }
 
 /**

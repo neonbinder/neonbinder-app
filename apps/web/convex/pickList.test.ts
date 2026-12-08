@@ -186,6 +186,44 @@ describe("setPulled", () => {
     expect((await t.run((ctx) => ctx.db.get(saleId)))?.pullOpen).toBe(true);
   });
 
+  test("NEO-749: a paid MySlabs order ships once its last line is pulled (off the list, pullOpen cleared); Undo brings it back", async () => {
+    const { t, sale, applied, me } = await setup();
+    const saleId = await sale(ME.subject, "SLAB-1", 1000, [applied(), applied({ platformCardId: "slab-2" })], {
+      platform: "myslabs", status: "PAID", pullOpen: true,
+    });
+    const lines = (await me.query(api.pickList.open, {})).lines;
+    expect(lines).toHaveLength(2);
+
+    // One line pulled: the order is still to ship, so the other line stays.
+    await me.mutation(api.pickList.setPulled, { ids: [lines[0].id], pulled: true });
+    expect((await me.query(api.pickList.open, {})).lines.map((l) => l.id)).toEqual([lines[1].id]);
+    expect((await t.run((ctx) => ctx.db.get(saleId)))?.pullOpen).toBe(true);
+
+    // The last line pulled: the order has shipped.
+    await me.mutation(api.pickList.setPulled, { ids: [lines[1].id], pulled: true });
+    expect((await me.query(api.pickList.open, {})).lines).toEqual([]);
+    expect((await t.run((ctx) => ctx.db.get(saleId)))?.pullOpen).toBeUndefined();
+
+    // Un-pulling one line puts the order back, that line alone.
+    await me.mutation(api.pickList.setPulled, { ids: [lines[0].id], pulled: false });
+    expect((await me.query(api.pickList.open, {})).lines.map((l) => l.id)).toEqual([lines[0].id]);
+    expect((await t.run((ctx) => ctx.db.get(saleId)))?.pullOpen).toBe(true);
+  });
+
+  test("NEO-749: an unmatched (Can't find it) MySlabs line pulled by hand ships the order too", async () => {
+    const { t, sale, me } = await setup();
+    const saleId = await sale(
+      ME.subject, "SLAB-2", 1000,
+      [{ platformCardId: "slab-x", condition: "", quantity: 1, priceCents: 5, applied: false, problem: "unmatched" }],
+      { platform: "myslabs", status: "PAID", pullOpen: true },
+    );
+    const [line] = (await me.query(api.pickList.open, {})).lines;
+    expect(line.cantFind).toBe("unmatched");
+    await me.mutation(api.pickList.setPulled, { ids: [line.id], pulled: true });
+    expect((await me.query(api.pickList.open, {})).lines).toEqual([]);
+    expect((await t.run((ctx) => ctx.db.get(saleId)))?.pullOpen).toBeUndefined();
+  });
+
   test("another owner's line is refused and nothing is written", async () => {
     const { t, sale, applied, me, them } = await setup();
     const saleId = await sale(THEM.subject, "B-1", 1000, [applied()], { pullOpen: true });

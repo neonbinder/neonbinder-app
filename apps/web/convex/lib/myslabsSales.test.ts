@@ -32,6 +32,7 @@ describe("sale words", () => {
   test("the Pick List shows a paid slab's line only: not a pending, not a non-payment", () => {
     const item = { platformCardId: "1", condition: "Near Mint", quantity: 1, priceCents: 1, applied: true };
     const sale = (status: string) => ({ platform: "myslabs" as const, status, items: [item] });
+    // (An unpulled line: once pulled, the order has shipped and leaves the list, `pickLines.test.ts`.)
     expect(orderOnPickList(sale("PAID"))).toBe(true);
     expect(pullOpenOf(sale("PAID"))).toBe(true);
     expect(orderOnPickList(sale("PAYMENT_PENDING"))).toBe(false);

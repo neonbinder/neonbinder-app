@@ -97,13 +97,68 @@ describe("orderShipped and orderOnPickList", () => {
     ["ebay", "FULLY_REFUNDED", false, false],
     ["ebay", "SOMETHING_NEW", false, false],
   ] as const)("%s %s: shipped %s, on the Pick List %s", (platform, status, shipped, onList) => {
-    expect(orderShipped(platform, status)).toBe(shipped);
-    expect(orderOnPickList({ platform, status })).toBe(onList);
+    // BSC and eBay read the platform's word alone: no mark of NB's own changes it.
+    for (const items of [[], [{ applied: true }], [{ applied: true, pulledAt: 5 }]] as never[][]) {
+      expect(orderShipped(platform, status, items)).toBe(shipped);
+      expect(orderOnPickList({ platform, status, items })).toBe(onList);
+    }
+  });
+
+  describe("MySlabs (NEO-749): shipped once every line is pulled", () => {
+    const open = { applied: true } as const;
+    const pulled = { applied: true, pulledAt: 5 } as const;
+    const myslabs = (items: unknown[], status = "PAID") => ({ platform: "myslabs" as const, status, items: items as never });
+
+    test("a paid order with an unpulled line is on the Pick List, not shipped", () => {
+      const sale = myslabs([open]);
+      expect(orderShipped(sale.platform, sale.status, sale.items)).toBe(false);
+      expect(orderOnPickList(sale)).toBe(true);
+      expect(pullOpenOf(sale)).toBe(true);
+    });
+
+    test("every line pulled: shipped, off the Pick List, pullOpen cleared", () => {
+      const sale = myslabs([pulled]);
+      expect(orderShipped(sale.platform, sale.status, sale.items)).toBe(true);
+      expect(orderOnPickList(sale)).toBe(false);
+      expect(pullOpenOf(sale)).toBeUndefined();
+    });
+
+    test("one line still to pull keeps the whole order on the list; 0 is a time, so pulledAt 0 is pulled", () => {
+      expect(orderOnPickList(myslabs([pulled, open]))).toBe(true);
+      expect(orderOnPickList(myslabs([{ applied: true, pulledAt: 0 }]))).toBe(false);
+    });
+
+    test("a refused line (Can't find it) counts: pulled by hand, it ships the order; unpulled, it holds it", () => {
+      const cantFind = { applied: false, problem: "unmatched" } as const;
+      expect(orderOnPickList(myslabs([cantFind]))).toBe(true);
+      expect(orderOnPickList(myslabs([{ ...cantFind, pulledAt: 5 }]))).toBe(false);
+    });
+
+    test("a line stored but not applied yet is not pulled, so a fresh order is never shipped", () => {
+      expect(orderShipped("myslabs", "PAID", [{ applied: false }])).toBe(false);
+    });
+
+    test("an order with no lines has nothing left to pull: shipped (the literal reading)", () => {
+      expect(orderShipped("myslabs", "PAID", [])).toBe(true);
+      expect(orderOnPickList(myslabs([]))).toBe(false);
+    });
+
+    test("un-pulling a line (its mark cleared) brings the order back", () => {
+      expect(orderOnPickList(myslabs([pulled]))).toBe(false);
+      expect(orderOnPickList(myslabs([{ applied: true }]))).toBe(true);
+    });
+
+    test("an order that is not a sale (pending, non-payment, unknown word) is never on the list, pulled or not", () => {
+      for (const status of ["PAYMENT_PENDING", "NON_PAYMENT", "SHIPPED", ""]) {
+        expect(orderOnPickList(myslabs([open], status))).toBe(false);
+        expect(orderOnPickList(myslabs([pulled], status))).toBe(false);
+      }
+    });
   });
 
   test("a status is read for its own platform: eBay's FULFILLED means nothing on BSC, BSC's SHIPPED nothing on eBay", () => {
-    expect(orderShipped("bsc", "FULFILLED")).toBe(false);
-    expect(orderShipped("ebay", "SHIPPED")).toBe(false);
+    expect(orderShipped("bsc", "FULFILLED", [])).toBe(false);
+    expect(orderShipped("ebay", "SHIPPED", [])).toBe(false);
   });
 });
 

@@ -25,7 +25,9 @@
 //      or the cron's poll: the hop passes whichever stored it), Sales shows
 //      "MySlabs order <slab>" for one card, with "Open slab <slab> on MySlabs
 //      (opens in a new tab)" to MySlabs' slab page, and the Pick List lists the
-//      card to pull under MySlabs' order. The line is pulled.
+//      card to pull under MySlabs' order. The line is pulled, and with every
+//      line of the order pulled the order counts as shipped (Jason, 2026-12-08):
+//      after a reload the Pick List no longer holds it.
 //   6. The minimum raised to $15: Sync status says "1 card under your $15
 //      MySlabs minimum." (card B; A sold its only copy) with "Change your
 //      minimum", which opens the MySlabs settings; Back returns.
@@ -38,7 +40,8 @@
 //
 // What would turn this red: a card left off MySlabs (no "2 listed", a slab
 // missing on the fake), a pending sale shown as a sale, a paid sale missing
-// from Sales or the Pick List or named for another marketplace, no
+// from Sales or the Pick List or named for another marketplace, an order that
+// stays on the Pick List after its last line is pulled, no
 // under-minimum line (or one that counts the sold card).
 //
 // Price: the hop lists a slab's id, status and title only, so the price NB sent
@@ -56,9 +59,10 @@
 // marketplace ids. Its MySlabs writes land on the worker's own fake seller. Its
 // NB writes are the signed-in user's own rows: the MySlabs connection and
 // minimum (restored), a minted box (deleted), two copies with photos
-// (removed), and ONE paid MySlabs order, which stays: MySlabs reports no
-// shipped state, so the order stays stored until the pass's reset (its Pick
-// List line is pulled). The set and its cards stand.
+// (removed), and ONE paid MySlabs order, which stays stored until the pass's
+// reset (MySlabs reports no shipped state, so pulling its line is what ships it
+// and takes it off the Pick List and the dashboard's Out the Door). The set and
+// its cards stand.
 //
 // Minted names (set, box, players) are single tokens from `env.ATTEMPT_TOKEN`.
 import path from "node:path";
@@ -367,11 +371,18 @@ test(
     const pickRowA = pickRow(pick.table, short.a);
     await expect(pickRowA.getByRole("link", { name: `MySlabs ${slabA.id} on your Sales tab`, exact: true }).first()).toBeAttached();
     await expectAccessible(page, { label: "Pick List, a MySlabs sale to pull" });
-    // Pulled, so it does not wait on this account's list for later specs (MySlabs reports no shipped state).
+    // Pulled: MySlabs reports no shipped state, so the last line pulled ships the order (NEO-749).
     const pulled = pulledToggle(pick.table, short.a);
     await expect(pulled).toHaveAttribute("aria-pressed", "false");
     await pulled.click();
     await expect(pulled).toHaveAttribute("aria-pressed", "true");
+    // Saved ("Pulled ..." waits for the server): a fresh load of the list no longer holds the order, so it
+    // does not wait on this account's list for later specs (nor in the dashboard's Out the Door).
+    await page.reload();
+    await expect(pick.heading).toBeVisible({ timeout: LAUNCH_GATE });
+    // The list has loaded (its progress line is up) before the order is looked for.
+    await expect(pick.region.getByText(/^\d+ of \d+ pulled$/)).toBeVisible();
+    await expect(pick.table.getByRole("link", { name: `MySlabs ${slabA.id} on your Sales tab`, exact: true })).toHaveCount(0);
 
     // --- 6. The minimum raised over card B's price: counted on Sync status ------------------------------
     await page.goto(CREDENTIALS);
