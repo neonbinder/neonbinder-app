@@ -22,9 +22,11 @@
 //      15-minute poll may have listed them first: the line is the proof either
 //      way). The fake holds two slabs for sale, one titled for each card.
 //   5. A buyer commits to card A's slab and has not paid: after the sales poll,
-//      Sales has no MySlabs order for it. Paid: after the poll (or the webhook,
-//      or the cron's poll: the hop passes whichever stored it), Sales shows
-//      "MySlabs order <slab>" for one card, with "Open slab <slab> on MySlabs
+//      Sales holds "MySlabs order <slab>" marked "Payment pending", not yet a
+//      sale (stored, not applied: NEO-749 plan item 7; that it lowers nothing
+//      is pinned by convex/listingSales.myslabs.test.ts). Paid: after the poll
+//      (or the webhook, or the cron's poll: the hop passes whichever stored it),
+//      the same order reads "Paid", for one card, with "Open slab <slab> on MySlabs
 //      (opens in a new tab)" to MySlabs' slab page, and the Pick List lists the
 //      card to pull under MySlabs' order, and the dashboard's Out the Door holds
 //      "MySlabs order #<slab>" to ship. The line is pulled, and with every line
@@ -45,9 +47,9 @@
 // under-minimum line.
 //
 // What would turn this red: a card left off MySlabs (no "2 listed", a slab
-// missing on the fake), a pending sale shown as a sale, a paid sale missing
-// from Sales, Out the Door or the Pick List or named for another marketplace,
-// a paid order that stays in Out the Door (or on the Pick List) after its last
+// missing on the fake), a pending sale missing from Sales or read as paid, a
+// paid sale missing from Sales, Out the Door or the Pick List or named for
+// another marketplace, a paid order that stays in Out the Door (or on the Pick List) after its last
 // line is pulled, a slab listed at anything but its copy's own $12.00 (the $20
 // common price, say), no under-minimum line (or one that counts the sold card).
 //
@@ -198,7 +200,7 @@ test.afterEach(async ({ context }) => {
 });
 
 test(
-  "Inventory: boxed cards list on MySlabs at their own price, a card under the MySlabs minimum is counted on Sync status, and a paid MySlabs sale shows on Sales and the Pick List while an unpaid one does not",
+  "Inventory: boxed cards list on MySlabs at their own price, a card under the MySlabs minimum is counted on Sync status, and a MySlabs sale shows on Sales as payment pending until it is paid, then on the Pick List",
   { tag: ["@collection"] },
   async ({ page, signIn, env, isMobile, myslabsFake }) => {
     written.connected = false;
@@ -290,8 +292,11 @@ test(
     // Each card's short name, as its quantity field names it ("Quantity of <card> in <box>"). The minted
     // name is the card's own name, not a linked player, so the row shows it ("#1 Msla...") while the
     // field's name carries the number alone (`shortCardName`, NEO-528): find the field through its row.
+    // `hasText` reads the row's textContent, where the name runs straight into the next element's text
+    // ("…Msla<token>Details"), so no word boundary: a plain substring, which the minted tokens make unique
+    // (Msla/Mslb, neither inside the other nor the box's Msl<token>).
     const shortOf = async (player: string): Promise<string> => {
-      const row = boxList.getByRole("listitem").filter({ hasText: new RegExp(`\\b${escapeRe(player)}\\b`) });
+      const row = boxList.getByRole("listitem").filter({ hasText: player });
       const field = row.getByRole("textbox", { name: new RegExp(`^Quantity of .+ in ${escapeRe(boxName)}$`) });
       const named = new RegExp(`^Quantity of (.+) in ${escapeRe(boxName)}$`).exec(await nameOf(field));
       expect(named, `a quantity field for ${player}`).not.toBeNull();
@@ -360,22 +365,27 @@ test(
     expect(slabA.priceCents, "card A's slab went up at its own $12.00").toBe(Number(PRICE) * 100);
     expect(slabB.priceCents, "card B's slab went up at its own $12.00").toBe(Number(PRICE) * 100);
 
-    // --- 5. A sale: unpaid is not a sale; paid shows on Sales and the Pick List -------------------------
+    // --- 5. A sale: unpaid reads as payment pending; paid shows on Sales and the Pick List ---------------
     const saleOrder = page.getByRole("article", { name: `MySlabs order ${slabA.id}`, exact: true });
     const salesTab = tabs.getByRole("link", { name: "Sales", exact: true });
+    const pending = saleOrder.getByText("Payment pending", { exact: true });
     await myslabsFake.sell(slabA.id, "pending");
     await myslabsFake.pollNow();
     await page.goto("/inventory?tab=sales");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
-    // R2: the Sales tab is up (the positive), and it holds no order for the unpaid slab.
     await expect(salesTab).toHaveAttribute("aria-current", "page");
-    await expect(saleOrder).toHaveCount(0);
+    // Stored, not yet a sale: the order is up and says it waits on payment, never "Paid".
+    await expect(pending).toBeVisible();
+    await expect(saleOrder.getByText("Paid", { exact: true })).toHaveCount(0);
 
     await myslabsFake.sell(slabA.id, "paid");
     await myslabsFake.pollNow();
     await page.reload();
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
     await expect(saleOrder.getByRole("heading", { level: 3, name: `MySlabs order ${slabA.id}`, exact: true })).toBeVisible();
+    // R2: paid (the positive), then no longer pending.
+    await expect(saleOrder.getByText("Paid", { exact: true })).toBeVisible();
+    await expect(pending).toHaveCount(0);
     await expect(saleOrder.getByText(/^1 card\b/)).toBeVisible();
     const slabLink = saleOrder.getByRole("link", { name: `Open slab ${slabA.id} on MySlabs (opens in a new tab)`, exact: true });
     await expect(slabLink).toHaveAttribute("href", `https://myslabs.com/slab/view/${slabA.id}/`);
@@ -402,14 +412,13 @@ test(
     await expect(page).toHaveURL(/[?&]tab=pick(&|$)/);
     const pick = pickList(page);
     await expect(pick.heading).toBeVisible();
-    // The row draws its parts twice (wide columns and a phone's one cell): only the shown copy counts.
-    const orderLink = seen(pick.table.getByRole("link", { name: `MySlabs ${slabA.id} on your Sales tab`, exact: true }));
-    await expect(orderLink).toBeVisible();
+    // The order as the row names it: "MySlabs <slab>", plain text (only a sale with no NB card links to
+    // Sales). The row draws its parts twice (wide columns and a phone's one cell): only the shown copy counts.
+    const orderNamed = `MySlabs ${slabA.id}`;
+    await expect(seen(pick.table.getByText(orderNamed, { exact: true }))).toBeVisible();
     // Card A's short name is its number alone ("#1"), which another set's row on this account may share
-    // (the Pulled name is a prefix match): the row is the one holding this order's link.
-    const pickRowA = pickRow(pick.table, short.a).filter({
-      has: page.getByRole("link", { name: `MySlabs ${slabA.id} on your Sales tab`, exact: true }),
-    });
+    // (the Pulled name is a prefix match): the row is the one naming this order.
+    const pickRowA = pickRow(pick.table, short.a).filter({ has: page.getByText(orderNamed, { exact: true }) });
     await expect(pickRowA).toHaveCount(1);
     await expectAccessible(page, { label: "Pick List, a MySlabs sale to pull" });
     // Pulled: MySlabs reports no shipped state, so the last line pulled ships the order (NEO-749).
@@ -431,7 +440,7 @@ test(
     await expect(page).toHaveURL(/[?&]tab=pick(&|$)/);
     // The list has loaded (its progress line is up) before the order is looked for.
     await expect(pick.region.getByText(/^\d+ of \d+ pulled$/)).toBeVisible();
-    await expect(pick.table.getByRole("link", { name: `MySlabs ${slabA.id} on your Sales tab`, exact: true })).toHaveCount(0);
+    await expect(pick.region.getByText(orderNamed, { exact: true })).toHaveCount(0);
 
     // --- 6. The minimum raised over card B's price: counted on Sync status ------------------------------
     await page.goto(CREDENTIALS);
