@@ -51,3 +51,21 @@ write-capable scope fallback exists, what the public artifact reveals about
 account activity (path presence = "has orders"), and the interrupt path of any
 create-then-undo sequence. Related: [[patterns-neo281-probe-verdicts]],
 [[patterns-shared-cache-host-gate]].
+
+**Last-writer findings slots make "never reaches findings" tests vacuous
+(NEO-749 follow-up).** A recorder that sets a findings field from *any* call
+(e.g. "the 403 text" set inside a shared per-response `note()` hook) bypasses a
+per-call "never describe this call" flag. A test that asserts the protected
+call's text is absent can pass only because a later call in the same run
+overwrites that slot. To verify: build a scratch run where the protected call
+is the only one with that status, and grep findings + findingsLines + stdout.
+
+**URL trimming in error text: what a `https?://`-regex trim does not cover.**
+Run adversarial inputs through the built function (copy the service to the
+scratchpad with `git archive HEAD | tar -x`, build there; never build in a live
+worktree). A regex that stops at `)`, `'`, `]` leaves the query's tail after
+that character; scheme-less (`host/p?sig=`), scheme-relative (`//host`) and
+percent-encoded (`https%3A%2F%2F…`) URLs pass untouched. Acceptable when the
+threat is the server echoing the https URL we sent; a finding if the text can
+carry third-party URLs. Trim before slicing, and to prove a "status only, no
+text" fallback is pinned, mutate the built JS in the scratch copy and rerun.
