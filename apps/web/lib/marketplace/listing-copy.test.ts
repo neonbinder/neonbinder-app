@@ -19,11 +19,12 @@ import {
 
 describe("listing copy per platform (NEO-415)", () => {
   it("names and Profile pages are keyed by NB's own platform key", () => {
-    expect(PLATFORM_NAME).toEqual({ bsc: BSC_NAME, ebay: "eBay" });
-    // Both land on Profile → Credentials with their own platform picked.
+    expect(PLATFORM_NAME).toEqual({ bsc: BSC_NAME, ebay: "eBay", myslabs: "MySlabs" });
+    // Each lands on Profile → Credentials with its own platform picked.
     expect(PLATFORM_PROFILE_PATH).toEqual({
       bsc: "/profile/credentials?platform=buysportscards",
       ebay: "/profile/credentials?platform=ebay",
+      myslabs: "/profile/credentials?platform=myslabs",
     });
     expect(EBAY_PATH).toBe(`${CREDENTIALS_PATH}?platform=ebay`);
     expect(credentialsPathFor("sportlots")).toBe("/profile/credentials?platform=sportlots");

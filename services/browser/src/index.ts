@@ -10,6 +10,7 @@ import { createCredentialsRouter } from "./routes/credentials";
 import { createEasypostRouter } from "./routes/easypost";
 import { createEbayOAuthRouter } from "./routes/ebay-oauth";
 import { createHealthRouter } from "./routes/health";
+import { createMyslabsRouter } from "./routes/myslabs";
 import { createBscProbeRouter } from "./routes/bsc-probe";
 import { createEbayProbeRouter } from "./routes/ebay-probe";
 import { assertBscTargetAllowed } from "./bsc-endpoints";
@@ -466,6 +467,14 @@ app.use(createEasypostRouter());
 // refresh token and the app's client secret never leave this process; see the
 // header of ./routes/ebay-oauth for the response contract.
 app.use(createEbayOAuthRouter());
+
+// --- MySlabs key routes (NEO-749) ---
+//
+// Connect (the seller's pasted key, proven with one client_credentials call)
+// and refresh (a new 24 h bearer from the stored key). A Router for the same
+// NEO-141 testability reason. Plain HTTP, no Chromium. The key and its halves
+// never leave this process; see the header of ./routes/myslabs.
+app.use(createMyslabsRouter());
 
 const PORT: number = parseInt(process.env.PORT || "8080", 10);
 app.listen(PORT, () => console.log(`[${ENV}] Listening on port ${PORT}`));

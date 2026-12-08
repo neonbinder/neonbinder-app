@@ -89,8 +89,30 @@ vi.mock("@/convex/_generated/api", () => ({
       setBestOffer: "ebayConnect:setBestOffer",
       createStandardPolicies: "ebayConnect:createStandardPolicies",
     },
+    // NEO-749: the MySlabs tab draws the MySlabs panel (its own tests are in
+    // app/profile/credentials/myslabs/). Not connected here.
+    myslabsConnect: {
+      connectionState: "myslabsConnect:connectionState",
+      saveKey: "myslabsConnect:saveKey",
+      disconnect: "myslabsConnect:disconnect",
+      setMinimum: "myslabsConnect:setMinimum",
+      setOffers: "myslabsConnect:setOffers",
+      setShipping: "myslabsConnect:setShipping",
+    },
   },
 }));
+
+const MYSLABS_CONNECTION = {
+  configured: true,
+  paused: false,
+  connected: false,
+  needsReauth: false,
+  sellerConflict: false,
+  settings: { minimumCents: 1000, allowOffers: true, shippingCents: 0 },
+  testMode: false,
+  webhookUrl: null,
+};
+let myslabsConnection: unknown = MYSLABS_CONNECTION;
 
 const EBAY_NOT_CONNECTED = {
   configured: true,
@@ -122,7 +144,9 @@ vi.mock("convex/react", () => ({
         ? undefined
         : ref === "ebayConnect:connectionState"
           ? ebayConnection
-          : mocks.profile,
+          : ref === "myslabsConnect:connectionState"
+            ? myslabsConnection
+            : mocks.profile,
   // The eBay panel's Best Offer switch chains an optimistic update.
   useMutation: () => {
     const mutation = vi.fn();
@@ -184,6 +208,7 @@ beforeEach(() => {
   setProfile([]);
   setPaused([]);
   ebayConnection = EBAY_NOT_CONNECTED;
+  myslabsConnection = MYSLABS_CONNECTION;
   mocks.ebayReadPolicies.mockResolvedValue({ ok: true, fulfillment: [], payment: [], returns: [] });
 });
 
@@ -258,6 +283,46 @@ describe("CredentialsPanel — state matrix", () => {
     expect(screen.queryByText("Security Information")).toBeNull();
   });
 
+  it("NEO-749: the MySlabs tab is its key, in place, with no sign-in form, and its settings above the key before it is connected", () => {
+    setProfile([]);
+    render(<CredentialsPanel />, { wrapper: Router });
+    fireEvent.click(screen.getByRole("tab", { name: "MySlabs" }));
+    const panel = screen.getByRole("tabpanel", { name: "MySlabs" });
+    expect(within(panel).getByRole("heading", { level: 2, name: "MySlabs" })).toBeTruthy();
+    expect(within(panel).getByLabelText("MySlabs key")).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: "Save key" })).toBeTruthy();
+    // The settings show before a connection, above the key (connecting starts listing).
+    const settings = within(panel).getByRole("heading", { level: 3, name: "Listing settings" });
+    expect(settings.compareDocumentPosition(within(panel).getByLabelText("MySlabs key")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Nothing password-shaped from the sign-in forms.
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    expect(document.getElementById("password")).toBeNull();
+    expect(screen.queryByText("Security Information")).toBeNull();
+  });
+
+  it("NEO-749: ?platform=myslabs opens it, and switching to it is a history step Back undoes", () => {
+    setProfile([]);
+    const view = renderAt("/profile/credentials?platform=myslabs");
+    expect(screen.getByRole("tab", { name: "MySlabs" }).getAttribute("aria-selected")).toBe("true");
+    view.unmount();
+    renderAt("/profile/credentials");
+    fireEvent.click(screen.getByRole("tab", { name: "MySlabs" }));
+    expect(here).toBe("/profile/credentials?platform=myslabs");
+    act(() => back());
+    expect(here).toBe("/profile/credentials");
+  });
+
+  it("NEO-749: MySlabs' Disconnect holds the tabs while it is up, like eBay's", async () => {
+    setProfile([]);
+    myslabsConnection = { ...MYSLABS_CONNECTION, connected: true };
+    renderAt("/profile/credentials?platform=myslabs");
+    const tab = screen.getByRole("tab", { name: "MySlabs" });
+    expect(tab.closest("[inert]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect MySlabs" }));
+    expect(screen.getByRole("dialog", { name: "Disconnect MySlabs?" })).toBeTruthy();
+    expect(tab.closest("[inert]")).not.toBeNull();
+  });
+
   it("NEO-415: ?platform= opens that platform, and an unknown one opens the first", () => {
     setProfile([]);
     const view = renderAt("/profile/credentials?platform=ebay");
@@ -298,7 +363,7 @@ describe("CredentialsPanel — state matrix", () => {
         <CredentialsPanel />
       </MemoryRouter>,
     );
-    for (const name of ["BuySportsCards", "SportLots", "eBay"]) {
+    for (const name of ["BuySportsCards", "SportLots", "eBay", "MySlabs"]) {
       fireEvent.click(screen.getByRole("tab", { name }));
       expect(screen.getByRole("tabpanel", { name })).toBeTruthy();
     }

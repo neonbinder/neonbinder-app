@@ -81,6 +81,17 @@ export interface Credentials {
    * the userId) key on it. An identifier, not credential material.
    */
   ebayUserId?: string;
+  /**
+   * MySlabs only. NEO-749. The key exactly as MySlabs issues it: base64 of
+   * `client_id:client_secret`. It is the credential every token call presents
+   * (client_credentials has no refresh token), so it is the one piece of
+   * long-lived credential material a MySlabs secret holds, and `username`
+   * carries the non-secret account key (sha256 of the client id) instead.
+   *
+   * SECURITY: never logged, never in a response, never in an error. Only
+   * routes/myslabs.ts reads it, to mint a bearer. Old secrets lack it.
+   */
+  myslabsKey?: string;
 }
 
 /**
@@ -132,13 +143,14 @@ const KEY_PATTERN = /^[a-z0-9]+-credentials-[a-zA-Z0-9_-]+$/;
  */
 const FAKE_KEY_MARKER = '-credentials-fake-';
 /**
- * Only BSC and eBay have a fake (NEO-555 widened this from BSC alone): any
- * other site carrying the marker is refused. eBay's form is
- * `ebay-credentials-fake-<convexSlug>-<clerkUserId>`, for the same reason
- * BSC's is, and gets the same 72 h expiry (it is the marker, not the site,
- * that selects the lifecycle).
+ * Only BSC, eBay and MySlabs have a fake (NEO-555 widened this from BSC alone,
+ * NEO-749 added MySlabs): any other site carrying the marker is refused. The
+ * eBay form is `ebay-credentials-fake-<convexSlug>-<clerkUserId>`, for the
+ * same reason BSC's is, and MySlabs' is the same with `myslabs`; they get the
+ * same 72 h expiry (it is the marker, not the site, that selects the
+ * lifecycle).
  */
-const FAKE_KEY_PATTERN = /^(?:buysportscards|ebay)-credentials-fake-[a-zA-Z0-9_-]+$/;
+const FAKE_KEY_PATTERN = /^(?:buysportscards|ebay|myslabs)-credentials-fake-[a-zA-Z0-9_-]+$/;
 
 /**
  * NEO-552: how long a fake-BSC session secret outlives its last write.
@@ -388,7 +400,8 @@ function isAlreadyExistsError(err: any): boolean {
  *
  * NEO-552 adds refusals for the fake key form (NEO-555 widened the sites from
  * BSC alone to BSC and eBay, and added the prod one):
- *   - on any site but `buysportscards` and `ebay` (only those have a fake),
+ *   - on any site but `buysportscards`, `ebay` and `myslabs` (only those have
+ *     a fake),
  *   - while ENVIRONMENT=prod, and
  *   - while this process talks to REAL BSC (`bscTarget()` is "real"). A fake
  *     key reaching a real-mode revision means a test deployment is wired to
@@ -508,6 +521,17 @@ export class SecretsManagerService {
       // the next /oauth/ebay/refresh (read → merge → write) erases it.
       if (typeof credentials.ebayUserId === "string" && credentials.ebayUserId.length > 0) {
         result.ebayUserId = credentials.ebayUserId;
+      }
+      // NEO-749: same trap as ebayUserId above. A MySlabs refresh reads this
+      // back and writes it again; dropping it here would log the seller out on
+      // the first refresh. Narrowed like every untrusted field: a string with
+      // no control characters (it goes into an Authorization header).
+      if (
+        typeof credentials.myslabsKey === "string" &&
+        credentials.myslabsKey.length > 0 &&
+        !CONTROL_CHARS.test(credentials.myslabsKey)
+      ) {
+        result.myslabsKey = credentials.myslabsKey;
       }
       return result;
     } catch (error: any) {

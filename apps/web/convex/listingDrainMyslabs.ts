@@ -1,0 +1,1134 @@
+/**
+ * NEO-749 — the MySlabs half of the per-owner listing drainer.
+ *
+ * MySlabs is a SLAB-level platform: NB makes one live listing per (owner,
+ * card, listing key) on the collector's own MySlabs account, keyed by the SKU
+ * NB owns (`NB3-<owner>-<cardId>-<R-A..E | G-grader-grade[-cert]>`, sent as the slab's
+ * `external_id`, `lib/myslabsListing`). A key is one listing at a time, however
+ * many identical copies stand behind it (Jason). NB is the only truth: whether
+ * to list at all is NB's count of the card in LISTED boxes, the price the
+ * copy's own price (a slab never takes the common price), the text NB's stored
+ * title (plus grader and grade on a slab), the photos NB's own copy photos
+ * (MySlabs fetches NB's copy-photo URL and re-hosts it at create). Nothing
+ * MySlabs says decides NB behaviour; what NB keeps of MySlabs is linkage
+ * (`myslabsListingLinks`: the slab id, and what NB last sent).
+ *
+ * The drain shares NEO-370's machinery (`listingDrain`): the owner lease
+ * (`claimDrain`, which for MySlabs also refuses an unwired deployment and a
+ * throttled owner), the per-variant walk of the outbox, the variant's copies
+ * and the sync record's counts and problems. Per variant it:
+ *
+ *   1. folds the owner's copies into targets (`foldMyslabsTargets`: listed
+ *      boxes only, grouped per card and key) and holds back a card with no
+ *      condition, no own price (a slab), no photo, a grader MySlabs does not
+ *      take, no year or a too-long title; a price under the owner's minimum is
+ *      not listed and only counted (`belowMinimum`, one summary number);
+ *   2. reads NB's link rows for the cards in play and decides per listing
+ *      what changed: nothing, a full PUT (only when what NB last sent
+ *      differs), a POST (a new listing, or one after a sale or a withdraw);
+ *   3. POSTs a new slab behind a written `posting` intent, and after a crash
+ *      (`posting` still on the row) first looks for the SKU on the seller's
+ *      own slabs before posting again, so a slab made but never recorded is
+ *      adopted, never duplicated;
+ *   4. withdraws a live slab whose count went to 0 (`DELETE`, offers
+ *      rejected; the link goes `ended`);
+ *   5. writes the link rows as each step lands and the variant's summary.
+ *
+ * A held card with a live slab is left as it is (production's rule): a hold is
+ * "NB can't say", never "zero". A slab `pending` payment is never PUT or
+ * DELETEd. A 429 parks the owner until MySlabs' own time (`throttledUntil`)
+ * and schedules the drain for then. Errors are per variant; a dead session, a
+ * pause, a non-seller account or a throttle stops the whole drain.
+ */
+import { v } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
+import { internalMutation, internalQuery } from "./_generated/server";
+import { internal } from "./_generated/api";
+import { myslabsListingTargetValidator } from "./schema";
+import { copyPhotoReadUrl } from "./copyPhotos";
+import { scheduleLinkedDrain } from "./listingOutbox";
+import {
+  DRAIN_BUDGET_MS,
+  MAX_STORED_PROBLEMS,
+  ProgressLedger,
+  distinctCards,
+  newToken,
+  settleRows,
+  type CopyOut,
+  type DrainCtx,
+  type DrainOptions,
+  type DrainReport,
+  type FinishOutcome,
+  type StoredProblem,
+} from "./listingDrain";
+import {
+  MYSLABS_IMAGE_URL_MAX,
+  buildMyslabsSlabBody,
+  copyPhotoTokenOfKey,
+  foldMyslabsTargets,
+  myslabsSkuOwnerPart,
+  myslabsCategoryOf,
+  myslabsContentHash,
+  myslabsListingText,
+  myslabsYearOf,
+  type MyslabsHold,
+  type MyslabsListingTarget,
+  type MyslabsTarget,
+} from "./lib/myslabsListing";
+import { myslabsSettingsOf } from "./lib/myslabsSettings";
+import {
+  createSlab,
+  deleteSlab,
+  findSlabByExternalId,
+  openMyslabsSellerSession,
+  sayMyslabsFailure,
+  updateSlab,
+  type MyslabsFailure,
+  type MyslabsSellerSession,
+} from "./adapters/myslabsSeller";
+
+// ── Limits ─────────────────────────────────────────────────────────────────
+
+/** Cards one facts / links / photos read covers. */
+const READ_CHUNK = 50;
+/** Link rows one card may have (a graded copy each, plus the raw conditions). */
+const LINKS_PER_CARD = 100;
+const MAX_DETAIL = 160;
+/** Earlier slab ids one link remembers (`myslabsListingLinks.previousSlabIds`). */
+const MAX_PREVIOUS_SLAB_IDS = 5;
+
+type Platform = "myslabs";
+
+// ── Reads ──────────────────────────────────────────────────────────────────
+
+/**
+ * What one variant's MySlabs push reads from NB besides copies: its set (the
+ * copy index's key), the owner's common price (raw copies only), the owner's
+ * three settings with their defaults, and the account key NB binds the seller
+ * account by.
+ */
+export const myslabsVariantInput = internalQuery({
+  args: { ownerId: v.string(), variantId: v.id("selectorOptions") },
+  returns: v.union(
+    v.object({ kind: v.literal("gone") }),
+    v.object({
+      kind: v.literal("ok"),
+      setId: v.union(v.id("selectorOptions"), v.null()),
+      settings: v.object({ minimumCents: v.number(), allowOffers: v.boolean(), shippingCents: v.number() }),
+      accountKey: v.union(v.string(), v.null()),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const leaf = await ctx.db.get(args.variantId);
+    if (!leaf) return { kind: "gone" as const };
+    let setId: Id<"selectorOptions"> | null = null;
+    let cursor: Doc<"selectorOptions"> | null = leaf;
+    for (let depth = 0; cursor && depth < 16; depth += 1) {
+      if (cursor.level === "setName") {
+        setId = cursor._id;
+        break;
+      }
+      cursor = cursor.parentId ? await ctx.db.get(cursor.parentId) : null;
+    }
+    const row = await ctx.db
+      .query("myslabsSellerSettings")
+      .withIndex("by_owner", (q) => q.eq("ownerId", args.ownerId))
+      .unique();
+    const profile = await ctx.db
+      .query("userProfiles")
+      .withIndex("by_user", (q) => q.eq("userId", args.ownerId))
+      .unique();
+    return {
+      kind: "ok" as const,
+      setId,
+      settings: myslabsSettingsOf(row),
+      accountKey: profile?.marketplaceAccountIds?.myslabsAccountKey ?? null,
+    };
+  },
+});
+
+const pushedValidator = v.object({
+  priceCents: v.number(),
+  shippingCents: v.number(),
+  allowOffer: v.boolean(),
+  contentHash: v.string(),
+});
+
+const statusValidator = v.union(
+  v.literal("posting"),
+  v.literal("live"),
+  v.literal("pending"),
+  v.literal("ended"),
+  v.literal("sold"),
+);
+
+const linkOutValidator = v.object({
+  cardId: v.id("cardChecklist"),
+  listingKey: v.string(),
+  target: myslabsListingTargetValidator,
+  sku: v.string(),
+  slabId: v.union(v.string(), v.null()),
+  status: statusValidator,
+  pushed: v.union(pushedValidator, v.null()),
+});
+type LinkOut = typeof linkOutValidator.type;
+
+/** The owner's MySlabs link rows for some cards (every key). */
+export const myslabsLinksForCards = internalQuery({
+  args: { ownerId: v.string(), cardIds: v.array(v.id("cardChecklist")) },
+  returns: v.array(linkOutValidator),
+  handler: async (ctx, args) => {
+    const out: LinkOut[] = [];
+    for (const cardId of args.cardIds.slice(0, READ_CHUNK)) {
+      const rows = await ctx.db
+        .query("myslabsListingLinks")
+        .withIndex("by_owner_card_key", (q) => q.eq("ownerId", args.ownerId).eq("cardId", cardId))
+        .take(LINKS_PER_CARD);
+      for (const row of rows) {
+        out.push({
+          cardId: row.cardId,
+          listingKey: row.listingKey,
+          target: row.target,
+          sku: row.sku,
+          slabId: row.slabId ?? null,
+          status: row.status,
+          pushed: row.pushed ?? null,
+        });
+      }
+    }
+    return out;
+  },
+});
+
+// ── Writes ─────────────────────────────────────────────────────────────────
+
+const linkWriteValidator = v.object({
+  cardId: v.id("cardChecklist"),
+  listingKey: v.string(),
+  target: myslabsListingTargetValidator,
+  sku: v.string(),
+  status: statusValidator,
+  /** The id MySlabs gave the slab. Absent keeps the stored one, except on `posting` (see below). */
+  slabId: v.optional(v.string()),
+  /** What NB just sent. Absent keeps the stored value. */
+  pushed: v.optional(pushedValidator),
+});
+type LinkWrite = typeof linkWriteValidator.type;
+
+/**
+ * Upserts link rows (one per owner, card, key). Only the run holding the
+ * owner's drain lease may create a row from nothing; a slab NB made on
+ * MySlabs stays linked even if the run lost its lease mid-step (product
+ * invariant 5), so a write that carries a slab id is recorded regardless. A
+ * field absent on a write keeps the stored value, except that a `posting`
+ * write clears the slab id (nothing is made yet) and moves the old one into
+ * `previousSlabIds`, so a late sale on it still routes.
+ */
+export const recordMyslabsLinks = internalMutation({
+  args: { ownerId: v.string(), leaseToken: v.string(), links: v.array(linkWriteValidator) },
+  returns: v.object({ written: v.number() }),
+  handler: async (ctx, args) => {
+    const state = await ctx.db
+      .query("marketplaceListingStates")
+      .withIndex("by_owner_platform", (q) => q.eq("ownerId", args.ownerId).eq("platform", "myslabs"))
+      .unique();
+    const leaseHeld = state?.drainLeaseToken === args.leaseToken;
+    const now = Date.now();
+    let written = 0;
+    for (const link of args.links.slice(0, 200)) {
+      const existing = await ctx.db
+        .query("myslabsListingLinks")
+        .withIndex("by_owner_card_key", (q) =>
+          q.eq("ownerId", args.ownerId).eq("cardId", link.cardId).eq("listingKey", link.listingKey),
+        )
+        .unique();
+      const previous = existing?.previousSlabIds ?? [];
+      // A new id replaces the old: the old one is remembered, never lost.
+      const replaced =
+        existing?.slabId !== undefined &&
+        (link.status === "posting" || (link.slabId !== undefined && link.slabId !== existing.slabId))
+          ? existing.slabId
+          : undefined;
+      const remembered =
+        replaced !== undefined && !previous.includes(replaced)
+          ? { previousSlabIds: [replaced, ...previous].slice(0, MAX_PREVIOUS_SLAB_IDS) }
+          : {};
+      const fields = {
+        sku: link.sku,
+        status: link.status,
+        ...remembered,
+        ...(link.status === "posting" ? { slabId: undefined } : link.slabId !== undefined ? { slabId: link.slabId } : {}),
+        ...(link.pushed !== undefined ? { pushed: link.pushed } : {}),
+        lastPushedAt: now,
+        lastUpdated: now,
+      };
+      if (existing) {
+        await ctx.db.patch(existing._id, fields);
+      } else if (leaseHeld || link.slabId !== undefined) {
+        await ctx.db.insert("myslabsListingLinks", {
+          ownerId: args.ownerId,
+          cardId: link.cardId,
+          listingKey: link.listingKey,
+          target: link.target,
+          sku: link.sku,
+          status: link.status,
+          ...(link.slabId !== undefined && link.status !== "posting" ? { slabId: link.slabId } : {}),
+          ...(link.pushed !== undefined ? { pushed: link.pushed } : {}),
+          lastPushedAt: now,
+          lastUpdated: now,
+        });
+      } else {
+        continue;
+      }
+      written += 1;
+    }
+    return { written };
+  },
+});
+
+/**
+ * MySlabs answered 429 and named a wait: parks the owner (`throttledUntil`;
+ * `claimDrain` and the poll refuse until then) and schedules the drain for
+ * that moment. Only the run holding the lease writes. Returns the time, or
+ * null when it did not write.
+ */
+export const recordMyslabsThrottle = internalMutation({
+  args: { ownerId: v.string(), leaseToken: v.string(), waitMs: v.number() },
+  returns: v.union(v.number(), v.null()),
+  handler: async (ctx, args) => {
+    const state = await ctx.db
+      .query("marketplaceListingStates")
+      .withIndex("by_owner_platform", (q) => q.eq("ownerId", args.ownerId).eq("platform", "myslabs"))
+      .unique();
+    if (!state || state.drainLeaseToken !== args.leaseToken) return null;
+    const now = Date.now();
+    // A second past MySlabs' own time, so the claim finds the stamp in the past.
+    const delayMs = Math.max(0, args.waitMs) + 1000;
+    const until = now + delayMs;
+    const link = await scheduleLinkedDrain(ctx, { ownerId: args.ownerId, platform: "myslabs", delayMs });
+    await ctx.db.patch(state._id, { throttledUntil: until, drainScheduledAt: now, ...link, lastUpdated: now });
+    return until;
+  },
+});
+
+// ── The drain ──────────────────────────────────────────────────────────────
+
+type VariantResult =
+  | { kind: "ok" }
+  | { kind: "error" }
+  | { kind: "skipped" }
+  | { kind: "stop"; failure: MyslabsFailure }
+  | { kind: "off" }
+  | { kind: "sellerConflict" };
+
+/** What one run learns once and reuses across variants. */
+interface RunState {
+  session: MyslabsSellerSession | null;
+  sessionFailure: MyslabsFailure | null;
+  boundAccount: string | null;
+}
+
+/** A failure that ends the whole drain: every later call would fail the same way (or the owner is parked). */
+const STOPPING: ReadonlySet<MyslabsFailure["kind"]> = new Set([
+  "signed_out",
+  "paused",
+  "no_token",
+  "notConfigured",
+  "notSeller",
+  "throttled",
+]);
+
+/** The MySlabs steps a variant run takes, in order (`marketplaceListingSyncs.progress`): PUT, POST, DELETE. */
+type MyslabsStep = "offers" | "publish" | "withdraw";
+
+/**
+ * What the Sync status tab says when MySlabs stops a whole step: which step,
+ * and what the seller can do. `refused` is MySlabs saying no (a 4xx); `busy`
+ * is MySlabs busy, slow, unreachable or unreadable. MySlabs' status stays in
+ * the structured log lines.
+ */
+export const MYSLABS_STEP_SAYS: Record<MyslabsStep, { refused: string; busy: string }> = {
+  offers: {
+    refused: "MySlabs turned down this set's price and detail changes. Press Sync to try again; if it keeps happening, let us know.",
+    busy: "MySlabs wasn't taking changes just now. This set catches up on the next sync, or press Sync.",
+  },
+  publish: {
+    refused: "MySlabs wouldn't put this set's slabs up. Check your MySlabs seller account, then press Sync.",
+    busy: "MySlabs wasn't taking new slabs just now. They go up on the next sync, or press Sync.",
+  },
+  withdraw: {
+    refused: "MySlabs wouldn't take down the slabs that sold out here. Press Sync to try again, or end them on MySlabs.",
+    busy: "MySlabs wasn't taking slabs down just now. NeonBinder tries again on the next sync, or press Sync.",
+  },
+};
+
+/** One card MySlabs turned down, by step. Never MySlabs' text. */
+export const MYSLABS_CARD_REJECTED: Record<MyslabsStep, string> = {
+  offers: "Its price or details didn't go through. Check the card, then press Sync.",
+  publish: "It didn't go up. Check the card's photos and details, then press Sync.",
+  withdraw: "MySlabs didn't take NeonBinder's zero for this listing.",
+};
+
+/** A step's failure in NB words: the adapter's own sentences for a session, seller or throttle; the step's for the rest. */
+export function sayMyslabsStepFailure(step: MyslabsStep, failure: MyslabsFailure): string {
+  const says = MYSLABS_STEP_SAYS[step];
+  if (failure.kind === "timeout" || failure.kind === "network") return says.busy;
+  return sayMyslabsFailure(failure, says.refused, says.busy);
+}
+
+const SELLER_CONFLICT_ERROR =
+  "This MySlabs seller account already lists from another NeonBinder account, so NeonBinder stopped listing from this one.";
+const STOPPED_ERROR = "Listing on MySlabs stopped part-way through (MySlabs was disconnected).";
+const UNKNOWN_ACCOUNT_ERROR =
+  "NeonBinder doesn't know which MySlabs account this is. Add your MySlabs key again in Profile → Credentials → MySlabs.";
+
+/**
+ * The MySlabs drain (`listingDrain.drainOwnerImpl` dispatches here). Same
+ * shape as the eBay one: claim the owner, walk variants until the budget runs
+ * out, release (rescheduling when work remains).
+ */
+export async function drainMyslabsOwnerImpl(
+  ctx: DrainCtx,
+  args: { ownerId: string; platform: Doc<"listingOutbox">["platform"]; fullVariantIds?: Array<Id<"selectorOptions">>; kickToken?: string },
+  opts: DrainOptions = {},
+): Promise<DrainReport> {
+  const platform: Platform = "myslabs";
+  const now = opts.now ?? Date.now;
+  const budgetMs = opts.budgetMs ?? DRAIN_BUDGET_MS;
+  const startedAt = now();
+  const leaseToken = newToken();
+  const report: DrainReport = { claimed: false, variants: [], stoppedFor: "done" };
+
+  const claim = await ctx.runMutation(internal.listingDrain.claimDrain, {
+    ownerId: args.ownerId,
+    platform,
+    leaseToken,
+    ...(args.fullVariantIds ? { fullVariantIds: args.fullVariantIds } : {}),
+    ...(args.kickToken !== undefined ? { kickToken: args.kickToken } : {}),
+  });
+  if (!claim.claimed) {
+    report.stoppedFor =
+      claim.reason === "noCredentials"
+        ? "noCredentials"
+        : claim.reason === "needsReauth"
+          ? "needsReauth"
+          : claim.reason === "throttled"
+            ? "throttled"
+            : "notClaimed";
+    return report;
+  }
+  report.claimed = true;
+
+  const run: RunState = { session: null, sessionFailure: null, boundAccount: null };
+  let next: "continue" | "done" | "stop" = "done";
+  const fullQueue = [...new Set(args.fullVariantIds ?? [])];
+  try {
+    const done = new Set<string>();
+    let afterVariantId: Id<"selectorOptions"> | undefined;
+    for (;;) {
+      if (now() - startedAt >= budgetMs) {
+        report.stoppedFor = "budget";
+        next = "continue";
+        break;
+      }
+      let variantId: Id<"selectorOptions"> | null;
+      let full = false;
+      if (fullQueue.length > 0) {
+        variantId = fullQueue.shift() ?? null;
+        full = true;
+      } else {
+        variantId = await ctx.runQuery(internal.listingDrain.nextOutboxVariant, {
+          ownerId: args.ownerId,
+          platform,
+          ...(afterVariantId ? { afterVariantId } : {}),
+        });
+        if (variantId === null) break;
+        afterVariantId = variantId;
+        if (done.has(variantId)) continue;
+      }
+      if (variantId === null) continue;
+      done.add(variantId);
+      const result = await syncMyslabsVariant(ctx, { ownerId: args.ownerId, variantId, full, leaseToken }, run, opts);
+      report.variants.push({ variantId, result: result.kind === "stop" ? "stop" : result.kind });
+      if (result.kind === "sellerConflict") {
+        report.stoppedFor = "sellerConflict";
+        next = "stop";
+        fullQueue.length = 0;
+        break;
+      }
+      if (result.kind === "off") {
+        report.stoppedFor = "listingOff";
+        fullQueue.length = 0;
+        break;
+      }
+      if (result.kind === "stop") {
+        report.stoppedFor =
+          result.failure.kind === "paused"
+            ? "paused"
+            : result.failure.kind === "no_token"
+              ? "noToken"
+              : result.failure.kind === "notConfigured"
+                ? "notConfigured"
+                : result.failure.kind === "throttled"
+                  ? "throttled"
+                  : result.failure.kind === "notSeller"
+                    ? "notSeller"
+                    : "signedOut";
+        next = "stop";
+        if (full) fullQueue.unshift(variantId);
+        break;
+      }
+    }
+  } finally {
+    await ctx.runMutation(internal.listingDrain.releaseDrain, {
+      ownerId: args.ownerId,
+      platform,
+      leaseToken,
+      next,
+      ...(fullQueue.length > 0 ? { leftoverFullVariantIds: fullQueue } : {}),
+    });
+  }
+  console.log(
+    JSON.stringify({
+      msg: "listing_drain",
+      platform,
+      operation: "drainOwner",
+      variants: report.variants.length,
+      stoppedFor: report.stoppedFor,
+      durationMs: now() - startedAt,
+    }),
+  );
+  return report;
+}
+
+/** One planned listing write: a full PUT onto a slab NB holds, or a POST of a new one. */
+interface Plan {
+  target: MyslabsTarget;
+  link: LinkOut | null;
+  /** The key and target the link row is written under. */
+  listingKey: string;
+  slabTarget: MyslabsListingTarget;
+  action: "post" | "put";
+  /** The slab id a PUT names (a POST's, once made). */
+  slabId: string | null;
+  /** A `posting` intent is already on the row: look for the SKU on MySlabs before posting again. */
+  adoptFirst: boolean;
+  pushed: { priceCents: number; shippingCents: number; allowOffer: boolean; contentHash: string };
+  /** The slab body: the same for a POST and a PUT but for the raw PUT's `card_type` (`lib/myslabsListing`). */
+  bodyFor: (method: "POST" | "PUT") => Record<string, unknown>;
+}
+
+/**
+ * Takes down the owner's live slabs for some cards (a gone variant's queued
+ * cards) and records each one ended. Best effort per slab; a 404 is already
+ * down. `failedCards` are cards whose slab MySlabs would not take down.
+ */
+async function withdrawLiveForCards(
+  ctx: DrainCtx,
+  run: RunState,
+  args: { ownerId: string; leaseToken: string },
+  cardIds: ReadonlyArray<Id<"cardChecklist">>,
+): Promise<{ kind: "done" | "off"; failedCards: string[] } | { kind: "stop"; failure: MyslabsFailure; failedCards: string[] }> {
+  const live: LinkOut[] = [];
+  for (let i = 0; i < cardIds.length; i += READ_CHUNK) {
+    const page = await ctx.runQuery(internal.listingDrainMyslabs.myslabsLinksForCards, {
+      ownerId: args.ownerId,
+      cardIds: cardIds.slice(i, i + READ_CHUNK),
+    });
+    for (const link of page) if (link.status === "live" && link.slabId) live.push(link);
+  }
+  if (live.length === 0) return { kind: "done", failedCards: [] };
+  if (!run.session && !run.sessionFailure) {
+    const opened = await openMyslabsSellerSession(ctx, args.ownerId);
+    if (opened.ok) run.session = opened.value;
+    else run.sessionFailure = opened.failure;
+  }
+  const failedCards = new Set<string>();
+  if (!run.session) {
+    for (const link of live) failedCards.add(link.cardId);
+    return { kind: "stop", failure: run.sessionFailure as MyslabsFailure, failedCards: [...failedCards] };
+  }
+  for (const link of live) {
+    const held = await ctx.runQuery(internal.listingDrain.drainHeld, {
+      ownerId: args.ownerId,
+      platform: "myslabs",
+      leaseToken: args.leaseToken,
+    });
+    if (!held) return { kind: "off", failedCards: [...failedCards] };
+    const r = await deleteSlab(ctx, run.session, link.slabId as string);
+    if (!r.ok && STOPPING.has(r.failure.kind)) {
+      if (r.failure.kind === "throttled") {
+        await ctx.runMutation(internal.listingDrainMyslabs.recordMyslabsThrottle, {
+          ownerId: args.ownerId,
+          leaseToken: args.leaseToken,
+          waitMs: r.failure.retryAfterMs ?? 0,
+        });
+      }
+      for (const l of live) failedCards.add(l.cardId);
+      return { kind: "stop", failure: r.failure, failedCards: [...failedCards] };
+    }
+    if (!r.ok) {
+      // A sold or payment-flow slab (403) is the sale path's; anything else is not down.
+      if (r.failure.httpStatus === 403) {
+        await ctx.runMutation(internal.listingDrainMyslabs.recordMyslabsLinks, {
+          ownerId: args.ownerId,
+          leaseToken: args.leaseToken,
+          links: [linkWriteOf(link, "pending")],
+        });
+      } else failedCards.add(link.cardId);
+      continue;
+    }
+    await ctx.runMutation(internal.listingDrainMyslabs.recordMyslabsLinks, {
+      ownerId: args.ownerId,
+      leaseToken: args.leaseToken,
+      links: [linkWriteOf(link, "ended")],
+    });
+  }
+  return { kind: "done", failedCards: [...failedCards] };
+}
+
+/** A link row rewritten with a new status, nothing else changed. */
+function linkWriteOf(link: LinkOut, status: LinkWrite["status"]): LinkWrite {
+  return { cardId: link.cardId, listingKey: link.listingKey, target: link.target, sku: link.sku, status };
+}
+
+/** The photo URLs MySlabs fetches (front first), from NB's own copy-photo route; a URL MySlabs cannot take is dropped. */
+function photoPlan(photos: ReadonlyArray<{ side: "front" | "back"; key: string }>): { tokens: string[]; urls: string[] } {
+  const ordered = [...photos].sort((a, b) => (a.side === b.side ? 0 : a.side === "front" ? -1 : 1));
+  const tokens: string[] = [];
+  const urls: string[] = [];
+  for (const photo of ordered) {
+    const token = copyPhotoTokenOfKey(photo.key);
+    if (token === null) continue;
+    const url = copyPhotoReadUrl(token, "image");
+    if (!/^https:\/\/\S+$/.test(url) || url.length > MYSLABS_IMAGE_URL_MAX) continue;
+    tokens.push(token);
+    urls.push(url);
+  }
+  return { tokens: tokens.slice(0, 2), urls: urls.slice(0, 2) };
+}
+
+async function syncMyslabsVariant(
+  ctx: DrainCtx,
+  args: { ownerId: string; variantId: Id<"selectorOptions">; full: boolean; leaseToken: string },
+  run: RunState,
+  opts: DrainOptions,
+): Promise<VariantResult> {
+  const platform: Platform = "myslabs";
+  const { ownerId, variantId, leaseToken } = args;
+  const snapshot = await ctx.runQuery(internal.listingDrain.outboxSnapshot, { ownerId, platform, variantId });
+  const rows = settleRows(snapshot, variantId);
+  const claim = await ctx.runMutation(internal.listingDrain.claimVariant, { ownerId, platform, variantId, leaseToken });
+  if (!claim.claimed && claim.reason === "listingOff") return { kind: "off" };
+  if (!claim.claimed) {
+    await ctx.runMutation(internal.listingDrain.finishVariant, {
+      ownerId,
+      platform,
+      variantId,
+      leaseToken,
+      outcome: { kind: "error", error: "busy" },
+      clear: rows.gone,
+      repoint: rows.repoint,
+    });
+    return { kind: "skipped" };
+  }
+  // Cards whose queued rows must survive this run (a call that did not finish).
+  const keepQueued = new Set<string>();
+  const mineCards = new Map(snapshot.map((r) => [r.rowId as string, r.cardId as string]));
+  const ledger = new ProgressLedger(ctx, { ownerId, platform, variantId, leaseToken }, opts.now);
+  ledger.plan([{ key: "check", kind: "check" }]);
+  await ledger.start("check");
+  const finish = async (outcome: FinishOutcome, clearMine: boolean): Promise<void> => {
+    const kept = (r: { rowId: string }) => !keepQueued.has(mineCards.get(r.rowId) ?? "");
+    const mine = clearMine ? rows.mine.filter(kept) : [];
+    await ctx.runMutation(internal.listingDrain.finishVariant, {
+      ownerId,
+      platform,
+      variantId,
+      leaseToken,
+      outcome,
+      clear: [...mine, ...rows.gone.filter(kept)],
+      repoint: rows.repoint,
+      progress: ledger.steps(),
+    });
+  };
+
+  const input = await ctx.runQuery(internal.listingDrainMyslabs.myslabsVariantInput, { ownerId, variantId });
+  if (input.kind === "gone") {
+    // Nothing can be listed under a gone variant, but a live slab NB made for
+    // one of its queued cards still comes down.
+    const goneCards = [...new Set(snapshot.map((r) => r.cardId))];
+    const left = await withdrawLiveForCards(ctx, run, { ownerId, leaseToken }, goneCards);
+    if (left.kind === "off") {
+      await finish({ kind: "error", error: STOPPED_ERROR }, false);
+      return { kind: "off" };
+    }
+    for (const cardId of left.failedCards) keepQueued.add(cardId);
+    await finish({ kind: "error", error: "This variant is gone from NeonBinder." }, true);
+    return left.kind === "stop" ? { kind: "stop", failure: left.failure } : { kind: "error" };
+  }
+  const settings = input.settings;
+
+  // NB's side: the owner's copies of the variant.
+  const copies: CopyOut[] = [];
+  if (input.setId !== null) {
+    for (let cursor: string | null = null; ; ) {
+      const page: { copies: CopyOut[]; cursor: string; isDone: boolean } = await ctx.runQuery(
+        internal.listingDrain.variantCopiesPage,
+        { ownerId, setId: input.setId, variantId, cursor },
+      );
+      copies.push(...page.copies);
+      if (page.isDone) break;
+      cursor = page.cursor;
+    }
+  }
+  const fold = foldMyslabsTargets({
+    skuOwnerPart: await myslabsSkuOwnerPart(ownerId),
+    copies,
+    minimumCents: settings.minimumCents,
+  });
+
+  // Which cards are in play: the targets, the queued cards, and on a full read
+  // (first run, a Sync press, an explicit full) every card of the variant.
+  const fullRead = args.full || claim.lastSuccessAt === null || claim.fullReadRequested;
+  const inPlay = new Set<string>(fold.targets.map((t) => t.cardId as string));
+  for (const r of snapshot) if (r.currentVariantId === variantId) inPlay.add(r.cardId);
+  // A card gone from the catalog with a queued row: its live slab is not a
+  // target, so it is taken down below like any count at zero.
+  const goneCardIds = new Set<string>(snapshot.filter((r) => r.currentVariantId === null).map((r) => r.cardId as string));
+  for (const id of goneCardIds) inPlay.add(id);
+  for (const h of fold.holds) inPlay.add(h.cardId);
+  if (fullRead) {
+    for (let cursor: string | null = null; ; ) {
+      const page: { cardIds: Array<Id<"cardChecklist">>; cursor: string; isDone: boolean } = await ctx.runQuery(
+        internal.listingDrainEbay.ebayVariantCardIdsPage,
+        { variantId, cursor },
+      );
+      for (const id of page.cardIds) inPlay.add(id);
+      if (page.isDone) break;
+      cursor = page.cursor;
+    }
+  }
+  const cardIds = [...inPlay] as Array<Id<"cardChecklist">>;
+  const links = new Map<string, LinkOut>();
+  for (let i = 0; i < cardIds.length; i += READ_CHUNK) {
+    const page = await ctx.runQuery(internal.listingDrainMyslabs.myslabsLinksForCards, {
+      ownerId,
+      cardIds: cardIds.slice(i, i + READ_CHUNK),
+    });
+    for (const link of page) links.set(link.sku, link);
+  }
+
+  const problems: StoredProblem[] = [];
+  const addHold = (h: MyslabsHold) => {
+    problems.push({
+      cardId: h.cardId,
+      reason: h.reason,
+      ...(h.detail ? { detail: h.detail.slice(0, MAX_DETAIL) } : {}),
+    });
+  };
+  for (const h of fold.holds) addHold(h);
+
+  // Every target (held ones too) keeps its live slab; a live or half-made slab
+  // with no target left is taken down.
+  const targetSkus = new Set(fold.targets.map((t) => t.sku));
+  const toWithdraw = [...links.values()].filter(
+    (l) => !targetSkus.has(l.sku) && ((l.status === "live" && l.slabId !== null) || l.status === "posting"),
+  );
+  const belowMinimum = fold.belowMinimum > 0 ? { belowMinimum: fold.belowMinimum } : {};
+  const liveCount = () => [...links.values()].filter((l) => l.status === "live").length;
+
+  // NB facts and photos for the targets that may be sent.
+  const facts = new Map<string, Awaited<ReturnType<typeof readFacts>>[number]>();
+  const readyCards = [...new Set(fold.ready.map((t) => t.cardId))];
+  for (let i = 0; i < readyCards.length; i += READ_CHUNK) {
+    for (const f of await readFacts(ctx, readyCards.slice(i, i + READ_CHUNK))) facts.set(f.cardId, f);
+  }
+  const photosByCopy = new Map<string, Array<{ side: "front" | "back"; key: string }>>();
+  const photoCopies = [...new Set(fold.ready.map((t) => t.photoCopyId as Id<"collectionCopies">))];
+  for (let i = 0; i < photoCopies.length; i += READ_CHUNK) {
+    const page = await ctx.runQuery(internal.listingDrainEbay.ebayCopyPhotos, { ownerId, copyIds: photoCopies.slice(i, i + READ_CHUNK) });
+    for (const p of page) {
+      const list = photosByCopy.get(p.copyId) ?? [];
+      list.push({ side: p.side, key: p.key });
+      photosByCopy.set(p.copyId, list);
+    }
+  }
+
+  // Plan each listing.
+  const plans: Plan[] = [];
+  for (const t of fold.ready) {
+    const link = links.get(t.sku) ?? null;
+    // Never touch a slab that sold and awaits payment (or any slab NB cannot change).
+    if (link?.status === "pending") continue;
+    const f = facts.get(t.cardId);
+    if (!f) continue; // the card left the catalog under the run
+    const { tokens, urls } = photoPlan(photosByCopy.get(t.photoCopyId as Id<"collectionCopies">) ?? []);
+    if (urls.length === 0) {
+      addHold({ cardId: t.cardId, reason: "noPhoto", listingKey: t.listingKey });
+      continue;
+    }
+    const year = myslabsYearOf(f.facts.season);
+    if (year === null) {
+      addHold({ cardId: t.cardId, reason: "missingAspect", listingKey: t.listingKey, detail: "Year" });
+      continue;
+    }
+    const said = myslabsListingText(f, t.target.kind === "graded" ? { grader: t.target.grader, grade: t.target.grade } : undefined);
+    if (!said.ok) {
+      // Never cut a title to fit (a cut would chop the print run): NB's own hold.
+      console.log(
+        JSON.stringify({
+          msg: "myslabs_title_over_limit",
+          platform: "myslabs",
+          operation: "plan",
+          cardId: t.cardId,
+          titleLength: said.titleLength,
+        }),
+      );
+      addHold({ cardId: t.cardId, reason: "titleTooLong", listingKey: t.listingKey });
+      continue;
+    }
+    const priceCents = t.priceCents as number;
+    const content = {
+      target: t.target,
+      text: said.text,
+      category: myslabsCategoryOf(f.facts.sport),
+      year,
+      photoTokens: tokens,
+    };
+    const contentHash = myslabsContentHash(content);
+    const pushed = { priceCents, shippingCents: settings.shippingCents, allowOffer: settings.allowOffers, contentHash };
+    const live = link?.status === "live" && link.slabId !== null;
+    if (live && link.pushed !== null && sameValues(link.pushed, pushed)) continue; // nothing changed
+    const bodyInput = {
+      ...content,
+      sku: t.sku,
+      priceCents,
+      shippingCents: settings.shippingCents,
+      allowOffer: settings.allowOffers,
+      imageUrls: urls,
+    };
+    plans.push({
+      target: t,
+      link,
+      listingKey: t.listingKey,
+      slabTarget: t.target,
+      action: live ? "put" : "post",
+      slabId: live ? (link.slabId as string) : null,
+      adoptFirst: link?.status === "posting",
+      pushed,
+      bodyFor: (method) => buildMyslabsSlabBody(bodyInput, method),
+    });
+  }
+
+  if (plans.length === 0 && toWithdraw.length === 0) {
+    await finish(
+      {
+        kind: "ok",
+        counts: { listed: liveCount(), pushed: 0, zeroed: 0, skipped: distinctCards(problems) },
+        ...belowMinimum,
+        problems: problems.slice(0, MAX_STORED_PROBLEMS),
+        problemsTotal: problems.length,
+        conditionsPushed: [],
+      },
+      true,
+    );
+    return { kind: "ok" };
+  }
+
+  // MySlabs' side from here on: a session, the seller binding.
+  if (!run.session && !run.sessionFailure) {
+    const opened = await openMyslabsSellerSession(ctx, ownerId);
+    if (opened.ok) run.session = opened.value;
+    else run.sessionFailure = opened.failure;
+  }
+  /** The step a failure is said against (none: the adapter's own sentence, e.g. a dead session). */
+  let failingStep: MyslabsStep | null = null;
+  const fail = async (failure: MyslabsFailure): Promise<VariantResult> => {
+    if (failure.kind === "throttled") {
+      await ctx.runMutation(internal.listingDrainMyslabs.recordMyslabsThrottle, {
+        ownerId,
+        leaseToken,
+        waitMs: failure.retryAfterMs ?? 0,
+      });
+    }
+    await finish(
+      {
+        kind: "error",
+        error: failingStep === null ? failure.message : sayMyslabsStepFailure(failingStep, failure),
+        problems: problems.slice(0, MAX_STORED_PROBLEMS),
+        problemsTotal: problems.length,
+      },
+      false,
+    );
+    return STOPPING.has(failure.kind) ? { kind: "stop", failure } : { kind: "error" };
+  };
+  if (!run.session) return await fail(run.sessionFailure as MyslabsFailure);
+  const session = run.session;
+
+  if (input.accountKey === null) {
+    return await fail({ kind: "bad_response", message: UNKNOWN_ACCOUNT_ERROR });
+  }
+  if (run.boundAccount !== input.accountKey) {
+    const binding = await ctx.runMutation(internal.listingDrain.bindSellerAccount, {
+      ownerId,
+      platform,
+      leaseToken,
+      accountId: input.accountKey,
+    });
+    if (binding === "off") {
+      await finish({ kind: "error", error: STOPPED_ERROR }, false);
+      return { kind: "off" };
+    }
+    if (binding === "conflict") {
+      await finish(
+        { kind: "error", error: SELLER_CONFLICT_ERROR, problems: problems.slice(0, MAX_STORED_PROBLEMS), problemsTotal: problems.length },
+        false,
+      );
+      return { kind: "sellerConflict" };
+    }
+    run.boundAccount = input.accountKey;
+  }
+
+  const drainHeld = async (): Promise<boolean> =>
+    await ctx.runQuery(internal.listingDrain.drainHeld, { ownerId, platform, leaseToken });
+  const write = async (writes: LinkWrite[]): Promise<void> => {
+    if (writes.length === 0) return;
+    await ctx.runMutation(internal.listingDrainMyslabs.recordMyslabsLinks, { ownerId, leaseToken, links: writes });
+  };
+  const reject = (cardId: Id<"cardChecklist">, step: MyslabsStep, failure: MyslabsFailure) => {
+    // MySlabs' status goes to the log line (the adapter wrote it); the card gets NB's sentence.
+    console.log(
+      JSON.stringify({
+        msg: "myslabs_listing_rejected",
+        platform: "myslabs",
+        operation: step,
+        ...(failure.httpStatus !== undefined ? { httpStatus: failure.httpStatus } : {}),
+      }),
+    );
+    problems.push({ cardId, reason: "rejected", detail: MYSLABS_CARD_REJECTED[step].slice(0, MAX_DETAIL) });
+  };
+  /** A refusal (4xx) of one card's call; everything else (busy, unreadable, unknown outcome) ends the variant. */
+  const isRefusal = (f: MyslabsFailure): boolean =>
+    f.kind === "http" && f.httpStatus !== undefined && f.httpStatus >= 400 && f.httpStatus < 500;
+  const landed = (plan: Plan, slabId: string): LinkWrite => ({
+    cardId: plan.target.cardId,
+    listingKey: plan.listingKey,
+    target: plan.slabTarget,
+    sku: plan.target.sku,
+    status: "live",
+    slabId,
+    pushed: plan.pushed,
+  });
+
+  const puts = plans.filter((p) => p.action === "put");
+  const posts = plans.filter((p) => p.action === "post");
+  ledger.add(
+    (
+      [
+        ["offers", puts.length > 0],
+        ["publish", posts.length > 0],
+        ["withdraw", toWithdraw.length > 0],
+      ] as Array<[MyslabsStep, boolean]>
+    )
+      .filter(([, wanted]) => wanted)
+      .map(([kind]) => ({ key: kind, kind })),
+  );
+  const step = async (kind: MyslabsStep, needed: boolean): Promise<void> => {
+    if (!needed) {
+      ledger.drop(kind);
+      return;
+    }
+    failingStep = kind;
+    await ledger.start(kind);
+  };
+
+  const liveNow = new Set([...links.values()].filter((l) => l.status === "live").map((l) => l.sku));
+  let pushedCount = 0;
+  let zeroed = 0;
+
+  /** One full PUT. Returns a stop for a failure that ends the variant or the run, else null. */
+  const putPlan = async (plan: Plan): Promise<VariantResult | null> => {
+    const r = await updateSlab(ctx, session, plan.slabId as string, plan.bodyFor("PUT"));
+    if (r.ok) {
+      await write([landed(plan, plan.slabId as string)]);
+      liveNow.add(plan.target.sku);
+      pushedCount += 1;
+      return null;
+    }
+    if (STOPPING.has(r.failure.kind)) return await fail(r.failure);
+    // A refusal is that card's (the slab is pending, gone or its body refused); it stays linked as it was.
+    reject(plan.target.cardId, "offers", r.failure);
+    return null;
+  };
+
+  // 1. Changes to slabs NB already holds: one full PUT each, only when what NB
+  //    last sent differs.
+  await step("offers", puts.length > 0);
+  for (const plan of puts) {
+    if (!(await drainHeld())) {
+      await finish({ kind: "error", error: STOPPED_ERROR }, false);
+      return { kind: "off" };
+    }
+    const stop = await putPlan(plan);
+    if (stop) return stop;
+  }
+
+  // 2. New slabs: POST behind a written `posting` intent, after a look for the
+  //    SKU when an earlier run left one.
+  await step("publish", posts.length > 0);
+  for (const plan of posts) {
+    if (!(await drainHeld())) {
+      await finish({ kind: "error", error: STOPPED_ERROR }, false);
+      return { kind: "off" };
+    }
+    const base = { cardId: plan.target.cardId, listingKey: plan.listingKey, target: plan.slabTarget, sku: plan.target.sku };
+    if (plan.adoptFirst) {
+      const found = await findSlabByExternalId(ctx, session, plan.target.sku);
+      if (!found.ok) {
+        if (STOPPING.has(found.failure.kind)) return await fail(found.failure);
+        // The scan did not finish: posting now could make a second slab.
+        keepQueued.add(plan.target.cardId);
+        return await fail(found.failure);
+      }
+      /** A slab found sold: linked `pending` (this drain never touches it) and the sale path asked to read it now. */
+      const handToSalePath = async (slabId: string): Promise<void> => {
+        await write([{ ...base, status: "pending", slabId }]);
+        await ctx.runMutation(internal.myslabsWebhook.requestCheck, { ownerId, slabId });
+      };
+      if (found.value === null) {
+        // A slab that sold in the crash window is no longer on the for-sale
+        // list: look at the sold list too, or the POST below would make a
+        // second slab for a card whose first one is already bought.
+        const soldFound = await findSlabByExternalId(ctx, session, plan.target.sku, "sold");
+        if (!soldFound.ok) {
+          if (STOPPING.has(soldFound.failure.kind)) return await fail(soldFound.failure);
+          keepQueued.add(plan.target.cardId);
+          return await fail(soldFound.failure);
+        }
+        if (soldFound.value !== null) {
+          // Paid or awaiting payment alike stays `pending` until the sale path
+          // has lowered the copy (`sold` would let the next run post a new slab
+          // for a copy that is not lowered yet).
+          await handToSalePath(soldFound.value.id);
+          continue;
+        }
+      }
+      if (found.value !== null) {
+        const slab = found.value;
+        if (slab.sold && !slab.forSale) {
+          // Sold already: the sale path owns it. Linked, left alone.
+          await handToSalePath(slab.id);
+          continue;
+        }
+        // Made before the crash: adopt it, and bring it to NB's values.
+        plan.slabId = slab.id;
+        plan.action = "put";
+        await write([{ ...base, status: "live", slabId: slab.id }]);
+        liveNow.add(plan.target.sku);
+        const stop = await putPlan(plan);
+        if (stop) return stop;
+        continue;
+      }
+    } else {
+      await write([{ ...base, status: "posting" }]);
+    }
+    const r = await createSlab(ctx, session, plan.bodyFor("POST"));
+    if (r.ok) {
+      await write([landed(plan, r.value.id)]);
+      liveNow.add(plan.target.sku);
+      pushedCount += 1;
+      continue;
+    }
+    if (STOPPING.has(r.failure.kind)) {
+      keepQueued.add(plan.target.cardId);
+      return await fail(r.failure);
+    }
+    if (isRefusal(r.failure)) {
+      // MySlabs refused this card's slab: none was made. The intent is undone.
+      await write([{ ...base, status: "ended" }]);
+      reject(plan.target.cardId, "publish", r.failure);
+      continue;
+    }
+    // Busy, slow or unreadable: whether the slab was made is not known. The
+    // `posting` intent stays, so the next run looks for the SKU first.
+    keepQueued.add(plan.target.cardId);
+    return await fail(r.failure);
+  }
+
+  // 3. Take down live slabs whose count went to 0 (offers rejected), and look
+  //    for the slab a crashed POST may have made when nothing is left to list.
+  await step("withdraw", toWithdraw.length > 0);
+  for (const link of toWithdraw) {
+    if (!(await drainHeld())) {
+      await finish({ kind: "error", error: STOPPED_ERROR }, false);
+      return { kind: "off" };
+    }
+    let slabId = link.slabId;
+    if (slabId === null) {
+      // A `posting` intent with nothing to list: the slab, if it was made, comes down.
+      const found = await findSlabByExternalId(ctx, session, link.sku);
+      if (!found.ok) {
+        if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
+        return await fail(found.failure);
+      }
+      if (found.value === null) {
+        await write([linkWriteOf(link, "ended")]);
+        continue;
+      }
+      slabId = found.value.id;
+      await write([{ ...linkWriteOf(link, "live"), slabId }]);
+    }
+    const r = await deleteSlab(ctx, session, slabId);
+    if (!r.ok && STOPPING.has(r.failure.kind)) return await fail(r.failure);
+    if (!r.ok && r.failure.httpStatus === 403) {
+      // Sold or in the payment flow: the sale path's now. Never touched again here.
+      await write([{ ...linkWriteOf(link, "pending"), slabId }]);
+      liveNow.delete(link.sku);
+      continue;
+    }
+    if (!r.ok) {
+      if (isRefusal(r.failure)) {
+        reject(link.cardId, "withdraw", r.failure);
+        // A gone card has no other way back to this slab: keep its row queued.
+        if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
+        continue;
+      }
+      if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
+      return await fail(r.failure);
+    }
+    zeroed += 1;
+    liveNow.delete(link.sku);
+    await write([{ ...linkWriteOf(link, "ended"), slabId }]);
+  }
+
+  await finish(
+    {
+      kind: "ok",
+      counts: { listed: liveNow.size, pushed: pushedCount + zeroed, zeroed, skipped: distinctCards(problems) },
+      ...belowMinimum,
+      problems: problems.slice(0, MAX_STORED_PROBLEMS),
+      problemsTotal: problems.length,
+      conditionsPushed: [],
+    },
+    true,
+  );
+  return { kind: "ok" };
+}
+
+/** NB's facts for some cards (`ebayCardFacts` is the one reader of the card's chain, title and season). */
+async function readFacts(ctx: DrainCtx, cardIds: ReadonlyArray<Id<"cardChecklist">>) {
+  return await ctx.runQuery(internal.listingDrainEbay.ebayCardFacts, { cardIds: [...cardIds] });
+}
+
+function sameValues(
+  a: { priceCents: number; shippingCents: number; allowOffer: boolean; contentHash: string },
+  b: { priceCents: number; shippingCents: number; allowOffer: boolean; contentHash: string },
+): boolean {
+  return (
+    a.priceCents === b.priceCents &&
+    a.shippingCents === b.shippingCents &&
+    a.allowOffer === b.allowOffer &&
+    a.contentHash === b.contentHash
+  );
+}

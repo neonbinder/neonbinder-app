@@ -107,6 +107,27 @@ describe("open", () => {
     expect(JSON.stringify(open)).not.toContain("bsc-x");
   });
 
+  test("NEO-749: a line taken from a graded copy carries its grading and no condition; a raw one keeps its condition", async () => {
+    const { ids, sale, applied, me } = await setup();
+    await sale(ME.subject, "G-1", 1000, [
+      applied({
+        from: [
+          { homeId: ids.box, copyId: ids.copy, quantity: 1, grading: { grader: "PSA", grade: "10", cert: "12345678" } },
+          { homeId: ids.box, copyId: ids.copy, quantity: 1, condition: "Near Mint" },
+        ],
+        quantity: 2,
+      }),
+    ], { pullOpen: true });
+
+    const open = await me.query(api.pickList.open, {});
+    expect(open.lines).toHaveLength(1);
+    expect(open.lines[0].from).toEqual([
+      { copyId: ids.copy, boxId: ids.box, quantity: 1, grading: { grader: "PSA", grade: "10", cert: "12345678" } },
+      { copyId: ids.copy, boxId: ids.box, quantity: 1, condition: "Near Mint" },
+    ]);
+    expect("condition" in open.lines[0].from[0]).toBe(false);
+  });
+
   test("a sale applied before NEO-500 (no pullOpen, no from) shows as Box not recorded, with the SKU's box", async () => {
     const { fx, ids, sale, applied, me } = await setup();
     const sku = buildListingSku({ cardId: fx.gooden1, bscCondition: "near_mint", boxId: ids.box });
@@ -163,6 +184,44 @@ describe("setPulled", () => {
     expect(await me.mutation(api.pickList.setPulled, { ids: [line.id], pulled: false })).toEqual({ updated: 1 });
     expect((await me.query(api.pickList.open, {})).lines.map((l) => l.id)).toEqual([line.id]);
     expect((await t.run((ctx) => ctx.db.get(saleId)))?.pullOpen).toBe(true);
+  });
+
+  test("NEO-749: a paid MySlabs order ships once its last line is pulled (off the list, pullOpen cleared); Undo brings it back", async () => {
+    const { t, sale, applied, me } = await setup();
+    const saleId = await sale(ME.subject, "SLAB-1", 1000, [applied(), applied({ platformCardId: "slab-2" })], {
+      platform: "myslabs", status: "PAID", pullOpen: true,
+    });
+    const lines = (await me.query(api.pickList.open, {})).lines;
+    expect(lines).toHaveLength(2);
+
+    // One line pulled: the order is still to ship, so the other line stays.
+    await me.mutation(api.pickList.setPulled, { ids: [lines[0].id], pulled: true });
+    expect((await me.query(api.pickList.open, {})).lines.map((l) => l.id)).toEqual([lines[1].id]);
+    expect((await t.run((ctx) => ctx.db.get(saleId)))?.pullOpen).toBe(true);
+
+    // The last line pulled: the order has shipped.
+    await me.mutation(api.pickList.setPulled, { ids: [lines[1].id], pulled: true });
+    expect((await me.query(api.pickList.open, {})).lines).toEqual([]);
+    expect((await t.run((ctx) => ctx.db.get(saleId)))?.pullOpen).toBeUndefined();
+
+    // Un-pulling one line puts the order back, that line alone.
+    await me.mutation(api.pickList.setPulled, { ids: [lines[0].id], pulled: false });
+    expect((await me.query(api.pickList.open, {})).lines.map((l) => l.id)).toEqual([lines[0].id]);
+    expect((await t.run((ctx) => ctx.db.get(saleId)))?.pullOpen).toBe(true);
+  });
+
+  test("NEO-749: an unmatched (Can't find it) MySlabs line pulled by hand ships the order too", async () => {
+    const { t, sale, me } = await setup();
+    const saleId = await sale(
+      ME.subject, "SLAB-2", 1000,
+      [{ platformCardId: "slab-x", condition: "", quantity: 1, priceCents: 5, applied: false, problem: "unmatched" }],
+      { platform: "myslabs", status: "PAID", pullOpen: true },
+    );
+    const [line] = (await me.query(api.pickList.open, {})).lines;
+    expect(line.cantFind).toBe("unmatched");
+    await me.mutation(api.pickList.setPulled, { ids: [line.id], pulled: true });
+    expect((await me.query(api.pickList.open, {})).lines).toEqual([]);
+    expect((await t.run((ctx) => ctx.db.get(saleId)))?.pullOpen).toBeUndefined();
   });
 
   test("another owner's line is refused and nothing is written", async () => {

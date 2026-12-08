@@ -4,6 +4,7 @@ import { servicePausedPlatforms } from "./marketplacePause";
 import { serveCopyPhoto } from "./copyPhotos";
 import { serveCatalogPhoto } from "./catalogPhotos";
 import { handleEasypostWebhook } from "./shipmentTracking";
+import { handleMyslabsWebhook } from "./myslabsWebhook";
 import { ebayDeletionChallenge, ebayDeletionNotice } from "./ebayConnect";
 
 const http = httpRouter();
@@ -48,6 +49,18 @@ http.route({
   pathPrefix: "/webhooks/easypost/",
   method: "POST",
   handler: handleEasypostWebhook,
+});
+
+// ─── MySlabs sale webhook (NEO-749) ──────────────────────────────────────────
+// `POST /webhooks/myslabs/<43-char token>` — one seller's sale events. The
+// post is unsigned and never retried, so it is only a HINT: the handler checks
+// the token's shape before any read, reads only the event type and the slab
+// id, never stores or logs the body (it holds the buyer's details), and
+// schedules a re-read of the slab from MySlabs. See convex/myslabsWebhook.ts.
+http.route({
+  pathPrefix: "/webhooks/myslabs/",
+  method: "POST",
+  handler: handleMyslabsWebhook,
 });
 
 // ─── Marketplace pause, read by the browser service (NEO-355) ────────────────

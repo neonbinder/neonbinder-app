@@ -10,6 +10,7 @@ import { CONSENT_HEADING, LISTING_CONSENT, PLATFORM_PARAM } from "@/lib/marketpl
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import BscListingSection from "./BscListingSection";
 import EbayPanel from "./ebay/EbayPanel";
+import MySlabsPanel from "./myslabs/MySlabsPanel";
 
 const SUPPORTED_SITES = [
   { key: "buysportscards", label: "BuySportsCards" },
@@ -28,7 +29,15 @@ const SUPPORTED_SITES = [
  */
 const EBAY_SITE = { key: "ebay", label: "eBay" };
 
-const SITE_TABS = [...SUPPORTED_SITES, EBAY_SITE];
+/**
+ * NEO-749 — MySlabs has no password either: one API key the seller copies from
+ * their MySlabs account (NB never fetches it), and its settings (minimum
+ * price, offers, shipping) and webhook live in its tab, drawn by
+ * `MySlabsPanel`, like eBay's.
+ */
+const MYSLABS_SITE = { key: "myslabs", label: "MySlabs" };
+
+const SITE_TABS = [...SUPPORTED_SITES, EBAY_SITE, MYSLABS_SITE];
 
 /**
  * The picked platform lives in the URL (`?platform=`), so a link can open
@@ -93,7 +102,9 @@ export default function CredentialsPanel() {
   const [editMode, setEditMode] = useState(false);
   const [confirmingClear, setConfirmingClear] = useState(false);
   // NEO-415: the eBay panel's Disconnect confirm is up, or a disconnect is running.
+  // NEO-749: likewise MySlabs' (and a key being saved there).
   const [ebayHolding, setEbayHolding] = useState(false);
+  const [myslabsHolding, setMyslabsHolding] = useState(false);
 
   // A platform's request in flight holds the page on that platform until it
   // settles. The tabs are off meanwhile, but Back and Forward still move
@@ -103,7 +114,7 @@ export default function CredentialsPanel() {
   // shown platform stays put, and the URL is put back on it (replace: the
   // Back press simply doesn't take while the page is busy). Only this page's
   // own request holds; another tab's lock just turns the tabs off.
-  const holding = isLoading || ebayHolding;
+  const holding = isLoading || ebayHolding || myslabsHolding;
   const [heldSite, setHeldSite] = useState<string | null>(null);
   if (holding && heldSite === null) setHeldSite(urlSite);
   // Let go once settled and the URL is back on it (putting it back is a
@@ -133,6 +144,7 @@ export default function CredentialsPanel() {
   const profile = useQuery(api.userProfile.getUserProfile);
   const siteMeta = SUPPORTED_SITES.find((s) => s.key === selectedSite);
   const ebay = selectedSite === EBAY_SITE.key;
+  const myslabs = selectedSite === MYSLABS_SITE.key;
 
   const siteCredential = profile?.siteCredentials?.find(
     (cred) => cred.site === selectedSite,
@@ -186,7 +198,7 @@ export default function CredentialsPanel() {
     ) || false;
   const credsBusy = isLoading || anyCredentialOpInFlight;
   // The platform tabs also wait on eBay's Disconnect (its confirm and its run).
-  const tabsOff = credsBusy || ebayHolding;
+  const tabsOff = credsBusy || ebayHolding || myslabsHolding;
 
   // Reset form fields and edit mode when site changes
   useEffect(() => {
@@ -386,8 +398,8 @@ export default function CredentialsPanel() {
           browser needs to type-to-select). Buttons are
           click-driven, accessible (role="tab" each + role="tablist"),
           and announce as a platform group to screen readers. */}
-      {/* Inert behind eBay's Disconnect confirm: only the dialog can be reached. */}
-      <div inert={ebayHolding || undefined}>
+      {/* Inert behind eBay's or MySlabs' Disconnect confirm: only the dialog can be reached. */}
+      <div inert={ebayHolding || myslabsHolding || undefined}>
         <span
           id="site-select-label"
           className="block text-sm font-medium mb-2"
@@ -432,6 +444,14 @@ export default function CredentialsPanel() {
         aria-labelledby={`site-tab-${selectedSite}`}
       >
         <EbayPanel onHoldChange={setEbayHolding} />
+      </div>
+    ) : myslabs ? (
+      <div
+        id="site-credentials-panel"
+        role="tabpanel"
+        aria-labelledby={`site-tab-${selectedSite}`}
+      >
+        <MySlabsPanel onHoldChange={setMyslabsHolding} />
       </div>
     ) : (
       <>

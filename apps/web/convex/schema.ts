@@ -904,16 +904,21 @@ export const collectionCopyGradingValidator = v.object({
  * NEO-500 — one box copy a sale's item was taken from, snapshotted by the
  * apply (`marketplaceSales.items[].from`): the box, the copy row (which may
  * be gone since: a copy lowered to 0 is deleted), how many came off it, and
- * the copy's slot, condition and serial as they were. `condition` is required
- * because the apply only ever lowers raw copies that carry one; no grade,
- * since a graded copy is never lowered by a sale today.
+ * the copy's slot, condition and serial as they were. A raw copy (what the BSC
+ * and eBay applies lower) carries `condition`; NEO-749: a MySlabs slab sale
+ * lowers a graded copy, which carries `grading` instead.
  */
 export const saleItemFromValidator = v.object({
   homeId: v.id("collectionContainers"),
   copyId: v.id("collectionCopies"),
   quantity: v.number(),
   slot: v.optional(v.number()),
-  condition: collectionCopyConditionValidator,
+  /**
+   * NEO-749: optional. A raw copy carries its condition; a graded copy (a
+   * MySlabs slab sale) carries `grading` instead.
+   */
+  condition: v.optional(collectionCopyConditionValidator),
+  grading: v.optional(collectionCopyGradingValidator),
   serialNumber: v.optional(v.string()),
 });
 
@@ -1222,7 +1227,7 @@ export const cardRequestKindValidator = v.union(v.literal("card"), v.literal("se
  * request about a held-back set), so removing a literal needs those rows
  * cleared first.
  */
-export const listingPlatformValidator = v.union(v.literal("bsc"), v.literal("ebay"));
+export const listingPlatformValidator = v.union(v.literal("bsc"), v.literal("ebay"), v.literal("myslabs"));
 
 /**
  * NEO-415: NB's condition buckets for a card-level listing (eBay's four
@@ -1230,6 +1235,33 @@ export const listingPlatformValidator = v.union(v.literal("bsc"), v.literal("eba
  * link row's key (`marketplaceListingLinks.by_owner_platform_card_condition`).
  */
 export const ebayConditionCodeValidator = v.union(v.literal("NM"), v.literal("EX"), v.literal("VG"), v.literal("PR"));
+
+/**
+ * NEO-749: MySlabs' five condition grades for an ungraded card (A best, E
+ * worst). Part of a raw slab's listing key.
+ */
+export const myslabsConditionValidator = v.union(
+  v.literal("A"),
+  v.literal("B"),
+  v.literal("C"),
+  v.literal("D"),
+  v.literal("E"),
+);
+
+/**
+ * NEO-749: what one MySlabs slab is, in NB's words: a raw card at a MySlabs
+ * condition, or one graded copy (grader, grade, and its cert when it has one).
+ * Part of `myslabsListingLinks`' key (`listingKey` is this, as text).
+ */
+export const myslabsListingTargetValidator = v.union(
+  v.object({ kind: v.literal("raw"), condition: myslabsConditionValidator }),
+  v.object({
+    kind: v.literal("graded"),
+    grader: collectionCopyGradingValidator.fields.grader,
+    grade: v.string(),
+    cert: v.optional(v.string()),
+  }),
+);
 
 /**
  * NEO-370 — why one card of a variant did not list on a platform, as the
@@ -1263,6 +1295,9 @@ export const ebayConditionCodeValidator = v.union(v.literal("NM"), v.literal("EX
  *                  characters; NB never cuts it (a cut would chop the print
  *                  run), so the card waits for a shorter title in the set
  *                  builder. NB's own hold, not a platform refusal
+ *   graderNotTaken (MySlabs, NEO-749) a graded copy whose grader the
+ *                  platform does not take (TAG). NB's hold; a live listing
+ *                  is left alone
  * A new reason widens this union (additive, deploy before writing it).
  * Removing one needs every row carrying it cleared first: the listing tables
  * here and, since NEO-720, `requests.detail.cards[].reason` (a collector's sync
@@ -1283,6 +1318,7 @@ export const listingProblemReasonValidator = v.union(
   v.literal("setupIncomplete"),
   v.literal("noLeague"),
   v.literal("titleTooLong"),
+  v.literal("graderNotTaken"),
 );
 
 /**
@@ -2159,6 +2195,10 @@ export default defineSchema({
       // `/oauth/ebay/connect`). The seller-conflict key and the account
       // deletion lookup; never the display username, which a seller can change.
       ebayUserId: v.optional(v.string()),
+      // NEO-749: sha256 hex of the MySlabs API client id the owner connected
+      // (the one-owner-per-account key, like `ebayUserId`; never the id or
+      // the secret themselves, which live only in Secret Manager).
+      myslabsAccountKey: v.optional(v.string()),
     })),
     preferences: v.optional(v.object({
       // NEO-96: `defaultSport: v.optional(v.string())` removed — it had zero
@@ -5586,6 +5626,13 @@ export default defineSchema({
       }),
     ),
     /**
+     * NEO-749 (MySlabs): how many of the run's cards sat under the owner's
+     * minimum price. One summary number, never a per-card problem (Jason: one
+     * line on Sync status). Top level, not in `counts`, which two writers
+     * copy field by field. Absent on every other platform's run.
+     */
+    belowMinimum: v.optional(v.number()),
+    /**
      * At most 200 (the writer caps; `problemsTotal` holds the true count).
      * `cardId` is absent only for a platform row NB cannot tie to a card
      * (then `platformCardId` names it, server-side only: no public reader
@@ -5759,6 +5806,13 @@ export default defineSchema({
     dormant: v.optional(v.union(v.literal("noCredentials"), v.literal("sellerConflict"))),
     /** The platform seller account this owner lists from (BSC seller id). */
     platformAccountId: v.optional(v.string()),
+    /**
+     * NEO-749 (MySlabs): ms. The platform answered 429 and named when to come
+     * back ("Expected available in N seconds", else 15 minutes). `claimDrain`
+     * and the poll refuse until then; Sync status shows it. Written on a 429
+     * only; an old value is simply in the past (cleared lazily).
+     */
+    throttledUntil: v.optional(v.number()),
     /**
      * NEO-483 (BSC only): the owner's background seller-account read
      * (`bscSellerId.ts`). `token` names the chain (a tick whose token no
@@ -6022,6 +6076,98 @@ export default defineSchema({
     // Every read and write is one owner's row (`.unique()`); the per-user test
     // reset and the account-deletion sweep too.
     .index("by_owner", ["ownerId"]),
+
+  /**
+   * ── NEO-749: one owner's MySlabs listing settings ───────────────────────
+   *
+   * One row per owner who connected MySlabs (like `ebaySellerSettings`).
+   * The API key itself is never here: it lives only in Secret Manager, behind
+   * the browser service. Every setting is optional and its absence is its
+   * default, applied by `lib/myslabsListing`: `minimumCents` absent = $10
+   * (1000), `allowOffers` absent = ON, `shippingCents` absent = 0.
+   *
+   * `webhookToken` is the 43-character base64url secret in the owner's
+   * MySlabs webhook URL (`/webhooks/myslabs/<token>`): owner-only, plain like
+   * `easypostWebhooks.urlToken`. Disconnect clears it; Replace key keeps it.
+   * No account key here: that is `userProfiles.marketplaceAccountIds`.
+   */
+  myslabsSellerSettings: defineTable({
+    ownerId: v.string(),
+    minimumCents: v.optional(v.number()),
+    allowOffers: v.optional(v.boolean()),
+    shippingCents: v.optional(v.number()),
+    webhookToken: v.optional(v.string()),
+    connectedAt: v.optional(v.number()),
+    lastUpdated: v.number(),
+  })
+    // Every read and write is one owner's row (`.unique()`); the per-user test
+    // reset too.
+    .index("by_owner", ["ownerId"])
+    // The webhook: the URL's token names the owner.
+    .index("by_webhook_token", ["webhookToken"]),
+
+  /**
+   * ── NEO-749: NB's link to one slab it listed on MySlabs ─────────────────
+   *
+   * One row per (owner, card, listing key): `listingKey` is `R-<A..E>` for a
+   * raw card at a MySlabs condition or `G-<grader>-<grade>[-<cert>]` for one
+   * graded copy, and `sku` is the `external_id` NB sends verbatim,
+   * `NB3-<owner>-<cardId>-<listingKey>` (<owner> is 8 hex characters of the owner id's sha256; at most 255 characters; a cert outside the
+   * safe charset is a hold, never mangled). LINKAGE, not a mirror: the slab id
+   * NB needs to update or end its own slab and to route a sale on it back to
+   * the card, plus what NB last pushed so a run sends only what changed.
+   * Nothing user-facing reads it; it lives inside the listing boundary. Its
+   * own table, not rows of `marketplaceListingLinks`, whose key is eBay's.
+   *
+   * `status`: `posting` (intent written before the POST; after a crash NB
+   * searches the seller's slabs for the SKU before posting again), `live`,
+   * `pending` (a payment-pending sale was seen: the drain leaves the slab
+   * alone), `ended` (NB deleted it; posting the same SKU again is fine),
+   * `sold` (a paid sale was applied; the next drain posts a new slab if
+   * copies remain, and the old id moves to `previousSlabIds`). `slabId` is
+   * decimal text, absent until the POST was answered. `previousSlabIds` is
+   * newest first, at most five, and not indexed (the poll catches a late sale
+   * by SKU). No `images`: MySlabs re-hosts a picture at create; the photo
+   * tokens ride in `pushed.contentHash`.
+   *
+   * Never deleted by the drain. Cleared only by Disconnect (after the
+   * withdraw), the per-user test reset and the set-builder reset.
+   */
+  myslabsListingLinks: defineTable({
+    ownerId: v.string(),
+    cardId: v.id("cardChecklist"),
+    listingKey: v.string(),
+    target: myslabsListingTargetValidator,
+    sku: v.string(),
+    slabId: v.optional(v.string()),
+    previousSlabIds: v.optional(v.array(v.string())),
+    status: v.union(
+      v.literal("posting"),
+      v.literal("live"),
+      v.literal("pending"),
+      v.literal("ended"),
+      v.literal("sold"),
+    ),
+    pushed: v.optional(
+      v.object({
+        priceCents: v.number(),
+        shippingCents: v.number(),
+        allowOffer: v.boolean(),
+        contentHash: v.string(),
+      }),
+    ),
+    checkRequestedAt: v.optional(v.number()),
+    lastPushedAt: v.optional(v.number()),
+    lastUpdated: v.number(),
+  })
+    // The drain's get-or-create, and the per-user reset (prefix ownerId).
+    .index("by_owner_card_key", ["ownerId", "cardId", "listingKey"])
+    // Crash recovery and sale routing by the SKU NB sent.
+    .index("by_owner_sku", ["ownerId", "sku"])
+    // Sale routing by the slab id MySlabs holds.
+    .index("by_owner_slab", ["ownerId", "slabId"])
+    // Connect's "does NB still have a slab out on this account" check (live, posting or pending).
+    .index("by_owner_status", ["ownerId", "status"]),
 
   /**
    * ── NEO-415: NB's link to one listing it made on a card-level platform ──
