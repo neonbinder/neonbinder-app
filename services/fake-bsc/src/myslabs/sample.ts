@@ -65,10 +65,10 @@ export function sampleAnswers(): Record<string, MyslabsAnswer> {
   out[endpointName("getSlab")] = call("getSlab", { params: { slabId: id } });
   out[endpointName("updateSlab")] = call("updateSlab", {
     params: { slabId: id },
-    body: sampleCreateBody({ price: "11.00", card_type: null }),
+    body: sampleCreateBody({ price: "11.00" }),
   });
   // The fake's own refusal of a PUT: a required field missing. What real MySlabs refuses, and how, comes from a capture.
-  const { title: _omitted, ...withoutTitle } = sampleCreateBody({ price: "11.00", card_type: null });
+  const { title: _omitted, ...withoutTitle } = sampleCreateBody({ price: "11.00" });
   out[endpointName("updateSlab", REFUSED)] = call("updateSlab", { params: { slabId: id }, body: withoutTitle });
   out[endpointName("mySlabs")] = call("mySlabs", { query: "status=for-sale&page=1&page_count=1" });
   out[endpointName("createSlab", DUPLICATE)] = call("createSlab", { body: sampleCreateBody() });

@@ -66,7 +66,11 @@ export const EXTERNAL_ID_MAX = 255;
 export const MAX_PAGE_COUNT = 100;
 const MAX_MONEY_CENTS = 999_999_999;
 
-/** The fields a create or update must carry (spec order); `card_type` may be `null`. */
+/**
+ * The fields a create or update must carry (spec order). On an update `card_type`
+ * is required only when the slab is graded (and may be `null` there); a raw card's
+ * PUT carries no `card_type` at all (NEO-763, U9: two real captures).
+ */
 const REQUIRED_CREATE = ["title", "price", "year", "publish_type", "category"] as const;
 const REQUIRED_UPDATE = ["title", "price", "year", "allow_offer", "category", "card_type", "publish_type"] as const;
 
@@ -107,8 +111,12 @@ function readImage(v: unknown): string | null | undefined {
 export function readSlabBody(body: unknown, mode: "create" | "update", existing?: Slab): ReadResult {
   if (!isObj(body)) return { ok: false, body: { error: "The request body must be a JSON object" } };
   const required = mode === "create" ? REQUIRED_CREATE : REQUIRED_UPDATE;
+  const putGraded = mode === "update" && isPublishType(body.publish_type) && isGraded(body.publish_type);
   for (const f of required) {
-    // `card_type` is nullable on the wire: a PUT must carry the key, null included.
+    // A graded PUT must carry the `card_type` key, null included. A raw card's PUT
+    // omits it (real MySlabs answered 200 to that, NEO-763); `card_type: null` on a
+    // raw card is refused below.
+    if (f === "card_type" && !putGraded) continue;
     const ok = f === "card_type" ? body[f] !== undefined : present(body[f]) || (f === "allow_offer" && typeof body[f] === "boolean");
     if (!ok) return { ok: false, body: fieldRequiredBody(f) };
   }
@@ -157,6 +165,9 @@ export function readSlabBody(body: unknown, mode: "create" | "update", existing?
       patch.grade = body.grade;
     } else if (body.grade === null) patch.grade = null;
   } else {
+    // Real MySlabs answered 400 to `card_type: null` on a raw single PUT (capture of
+    // 2026-12-07); the body text was not recorded, so the fake's usual style stands in.
+    if (mode === "update" && body.card_type === null) return bad("card_type");
     patch.cardType = null;
     patch.grade = null;
   }
