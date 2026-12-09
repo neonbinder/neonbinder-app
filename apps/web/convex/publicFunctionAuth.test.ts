@@ -5062,3 +5062,84 @@ describe("NEO-381: catalog stock photos", () => {
     expect(edits.slice(handler, handler + 200)).toMatch(/const adminId = await requireAdmin\(ctx\);/);
   });
 });
+
+/**
+ * NEO-773 — "Copy to Cards" is operator tooling (`requireAdmin`): it rewrites
+ * the attributes of every card under a row. A refused call must not have
+ * written a card or a row.
+ */
+describe("NEO-773: Copy to Cards is admin-gated", () => {
+  async function seedTree(t: ReturnType<typeof convexTest>) {
+    return t.run(async (ctx) => {
+      const mk = (level: "sport" | "year" | "setName" | "insert", value: string, parentId?: Id<"selectorOptions">) =>
+        ctx.db.insert("selectorOptions", {
+          level,
+          value,
+          ...(parentId ? { parentId } : {}),
+          platformData: {},
+          children: [],
+          lastUpdated: 1_700_000_000_000,
+          ...(level === "insert" ? { features: { era: "Modern (1980-Now)" } } : {}),
+        });
+      const sport = await mk("sport", "Baseball");
+      const year = await mk("year", "2024", sport);
+      const set = await mk("setName", "Topps", year);
+      const insertId = await mk("insert", "Chrome", set);
+      await ctx.db.patch(set, { children: [insertId] });
+      const cardId = await insertTestCard(ctx, {
+        selectorOptionId: insertId,
+        cardNumber: "1",
+        cardName: "Card",
+        platformData: {},
+        sortOrder: 0,
+        lastUpdated: 1_700_000_000_000,
+      });
+      return { insertId, cardId };
+    });
+  }
+  const copied = (t: ReturnType<typeof convexTest>, cardId: Id<"cardChecklist">) =>
+    t.run(async (ctx) => (await ctx.db.get(cardId))?.features ?? null);
+  const CALLS: Array<
+    [string, (t: ReturnType<typeof convexTest>, rowId: Id<"selectorOptions">) => Promise<unknown>]
+  > = [
+    ["cardFeaturesCopy.copyToCardsPlan", (t, rowId) => t.query(api.cardFeaturesCopy.copyToCardsPlan, { selectorOptionId: rowId })],
+    [
+      "cardFeaturesCopy.copyToCardsPage",
+      (t, rowId) => t.mutation(api.cardFeaturesCopy.copyToCardsPage, { selectorOptionId: rowId, cursor: null }),
+    ],
+  ];
+
+  test.each(CALLS)("%s rejects an anonymous caller and copies nothing", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    const ids = await seedTree(t);
+    await expect(call(t, ids.insertId)).rejects.toThrow(/not authenticated/i);
+    expect(await copied(t, ids.cardId)).toBeNull();
+  });
+
+  test.each(CALLS)("%s rejects a signed-in non-admin and copies nothing", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    const ids = await seedTree(t);
+    await expect(call(t.withIdentity({ subject: "member", role: "member" }) as never, ids.insertId)).rejects.toThrow(
+      /admin access required/i,
+    );
+    expect(await copied(t, ids.cardId)).toBeNull();
+  });
+
+  test.each(CALLS)("%s answers an admin", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    const ids = await seedTree(t);
+    await expect(call(t.withIdentity(ADMIN) as never, ids.insertId)).resolves.toBeDefined();
+  });
+
+  test("both calls the admin gate before any read or write", () => {
+    const src = readFileSync(join(__dirname, "cardFeaturesCopy.ts"), "utf8");
+    for (const name of ["copyToCardsPlan", "copyToCardsPage"]) {
+      const at = src.indexOf(`export const ${name} = `);
+      const handler = src.indexOf("handler: async (ctx", at);
+      const body = src.slice(handler, handler + 300);
+      const gateAt = body.indexOf("await requireAdmin(ctx)");
+      expect(gateAt, name).toBeGreaterThan(-1);
+      expect(body.slice(0, gateAt), name).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+    }
+  });
+});

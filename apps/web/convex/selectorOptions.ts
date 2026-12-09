@@ -9928,6 +9928,38 @@ export const cascadeSelectorOptionTeams = internalMutation({
   },
 });
 
+/**
+ * Autographed flipping from blank/None to a real format: default Signed By to
+ * the player(s) already attached to the card. Multiple players (e.g. a
+ * dual/triple relic-auto) are all included, comma-separated. An operator can
+ * still edit Signed By afterward — this only seeds it. `features` is the
+ * card's features as the write leaves them (a cleared `autographed` is absent
+ * from it); `signedBy` is written into it and nothing else.
+ * Shared by `setCardFeature` and Copy to Cards (NEO-773).
+ */
+export async function seedSignedByOnAutograph(
+  ctx: { db: QueryCtx["db"] },
+  card: Doc<"cardChecklist">,
+  features: Record<string, string>,
+): Promise<void> {
+  const autographed = features.autographed ?? "";
+  const wasBlank = (card.features?.autographed ?? "None") === "None";
+  // NEO-217: `""` is a CLEAR, which is the opposite of "just became an
+  // autograph" — it must not seed Signed By any more than "None" does.
+  const isNowSet = autographed !== "None" && autographed !== "";
+  if (wasBlank && isNowSet && card.playerIds && card.playerIds.length > 0) {
+    const players = await Promise.all(
+      card.playerIds.map((id) => ctx.db.get(id)),
+    );
+    const names = players
+      .filter((p): p is NonNullable<typeof p> => p !== null)
+      .map((p) => p.name);
+    if (names.length > 0) {
+      features.signedBy = names.join(", ");
+    }
+  }
+}
+
 export const setCardFeature = mutation({
   args: {
     cardChecklistId: v.id("cardChecklist"),
@@ -9962,25 +9994,10 @@ export const setCardFeature = mutation({
     const features = applyFeatureEdit(card.features, args.key, args.value);
 
     // Autographed flipping from blank/None to a real format: default Signed
-    // By to the player(s) already attached to this card. Multiple players
-    // (e.g. a dual/triple relic-auto) are all included, comma-separated.
-    // An operator can still edit Signed By afterward — this only seeds it.
+    // By to the player(s) already attached to this card (see
+    // `seedSignedByOnAutograph`).
     if (args.key === "autographed") {
-      const wasBlank = (card.features?.autographed ?? "None") === "None";
-      // NEO-217: `""` is a CLEAR, which is the opposite of "just became an
-      // autograph" — it must not seed Signed By any more than "None" does.
-      const isNowSet = args.value !== "None" && args.value !== "";
-      if (wasBlank && isNowSet && card.playerIds && card.playerIds.length > 0) {
-        const players = await Promise.all(
-          card.playerIds.map((id) => ctx.db.get(id)),
-        );
-        const names = players
-          .filter((p): p is NonNullable<typeof p> => p !== null)
-          .map((p) => p.name);
-        if (names.length > 0) {
-          features.signedBy = names.join(", ");
-        }
-      }
+      await seedSignedByOnAutograph(ctx, card, features);
     }
 
     // NEO-535 — an autograph, short print or parallel the description carries

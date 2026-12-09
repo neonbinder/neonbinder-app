@@ -1,0 +1,658 @@
+/**
+ * NEO-773 — "Copy to Cards" (`cardFeaturesCopy`): the plan the confirm dialog
+ * reads and the paged run that puts a row's attributes on the cards beneath it.
+ *
+ *   Baseball › 2024 › Topps (setName)
+ *     › Base (variantType, cardCount 0: nothing to walk)
+ *     › Inserts (variantType, cardCount 0)
+ *         › Chrome (insert) › Chrome Gold (parallel)
+ *         › Heritage (insert)
+ *
+ * Replace semantics (Jason, 2026-12-09): a value the row holds replaces the
+ * card's own, one it does not hold leaves the card alone; the rows beneath
+ * follow.
+ */
+
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { api } from "./_generated/api";
+import schema from "./schema";
+import type { Doc, Id } from "./_generated/dataModel";
+import { insertTestCard } from "../lib/testing/card-row";
+import { generateListingDescription } from "./features/generateListing";
+import { listingInputsForStoredCard } from "./storedCardTitle";
+import { teamRowFields } from "./lib/teamRow";
+import {
+  COPY_TO_CARDS_CHECKLIST_CHANGED,
+  COPY_TO_CARDS_COUNT_CAP,
+  COPY_TO_CARDS_PAGE,
+  COPY_TO_CARDS_ROW_MISSING,
+  COPY_TO_CARDS_WRONG_LEVEL,
+  type CopyToCardsPage,
+} from "./cardFeaturesCopy";
+
+const modules = (import.meta as unknown as {
+  glob: (pattern: string) => Record<string, () => Promise<unknown>>;
+}).glob("./**/*.*s");
+
+type T = ReturnType<typeof convexTest>;
+type RowId = Id<"selectorOptions">;
+type CardId = Id<"cardChecklist">;
+
+const ADMIN = { subject: "admin_neo773_copy", role: "admin" };
+const SIGNED_IN = { subject: "user_neo773_copy" };
+const NOW = 1_700_000_000_000;
+
+let harnesses: T[] = [];
+function harness(): T {
+  const t = convexTest(schema, modules);
+  harnesses.push(t);
+  return t;
+}
+
+beforeEach(() => {
+  harnesses = [];
+  vi.stubGlobal("fetch", (async (url: string | URL) => {
+    throw new Error(`NEO-773: test must not reach the network: ${String(url)}`);
+  }) as unknown as typeof fetch);
+});
+
+afterEach(async () => {
+  for (const t of harnesses) {
+    await t.run(async (ctx) => {
+      for (const job of await ctx.db.system.query("_scheduled_functions").collect()) {
+        if (job.state.kind === "pending" || job.state.kind === "inProgress") {
+          await ctx.scheduler.cancel(job._id);
+        }
+      }
+    });
+  }
+  harnesses = [];
+  vi.unstubAllGlobals();
+});
+
+type Rows = {
+  sport: RowId;
+  year: RowId;
+  setName: RowId;
+  base: RowId;
+  inserts: RowId;
+  chrome: RowId;
+  gold: RowId;
+  heritage: RowId;
+};
+
+async function seed(
+  t: T,
+  features: Partial<Record<keyof Rows, Record<string, string>>> = {},
+  counts: Partial<Record<keyof Rows, number>> = {},
+): Promise<Rows> {
+  return t.run(async (ctx) => {
+    const mk = async (
+      key: keyof Rows,
+      level: Doc<"selectorOptions">["level"],
+      value: string,
+      parentId: RowId | undefined,
+    ) => {
+      const id = await ctx.db.insert("selectorOptions", {
+        level,
+        value,
+        ...(parentId ? { parentId } : {}),
+        platformData: {},
+        children: [],
+        lastUpdated: NOW,
+        ...(features[key] ? { features: features[key] } : {}),
+        ...(counts[key] !== undefined ? { cardCount: counts[key] } : {}),
+      });
+      if (parentId) {
+        const parent = await ctx.db.get(parentId);
+        await ctx.db.patch(parentId, { children: [...(parent!.children ?? []), id] });
+      }
+      return id;
+    };
+    const sport = await mk("sport", "sport", "Baseball", undefined);
+    const year = await mk("year", "year", "2024", sport);
+    const setName = await mk("setName", "setName", "Topps", year);
+    const base = await mk("base", "variantType", "Base", setName);
+    const inserts = await mk("inserts", "variantType", "Inserts", setName);
+    const chrome = await mk("chrome", "insert", "Chrome", inserts);
+    const gold = await mk("gold", "parallel", "Chrome Gold", chrome);
+    const heritage = await mk("heritage", "insert", "Heritage", inserts);
+    return { sport, year, setName, base, inserts, chrome, gold, heritage };
+  });
+}
+
+let cardSeq = 0;
+async function card(t: T, selectorOptionId: RowId, extra: Partial<Doc<"cardChecklist">> = {}): Promise<CardId> {
+  cardSeq++;
+  return t.run((ctx) =>
+    insertTestCard(ctx, {
+      selectorOptionId,
+      cardNumber: String(cardSeq),
+      cardName: `Card ${cardSeq}`,
+      platformData: {},
+      sortOrder: cardSeq,
+      lastUpdated: NOW,
+      ...extra,
+    }),
+  );
+}
+
+const cardOf = (t: T, id: CardId) => t.run(async (ctx) => (await ctx.db.get(id))!);
+const rowOf = (t: T, id: RowId) => t.run(async (ctx) => (await ctx.db.get(id))!);
+
+/** Run every page from `rootId` and hand back each page. */
+async function runAll(t: T, rootId: RowId): Promise<CopyToCardsPage[]> {
+  const asAdmin = t.withIdentity(ADMIN);
+  const pages: CopyToCardsPage[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: CopyToCardsPage = await asAdmin.mutation(api.cardFeaturesCopy.copyToCardsPage, {
+      selectorOptionId: rootId,
+      cursor,
+    });
+    pages.push(page);
+    cursor = page.cursor;
+  } while (cursor !== null && pages.length < 50);
+  return pages;
+}
+
+const MODERN = "Modern (1980-Now)";
+const VINTAGE = "Vintage (1970-79)";
+
+describe("copyToCardsPlan", () => {
+  test("lists the card-bearing rows in walk order and counts what would change", async () => {
+    const t = harness();
+    const rows = await seed(
+      t,
+      { setName: { era: MODERN } },
+      { base: 0, inserts: 0, chrome: 2, gold: 1, heritage: 1 },
+    );
+    await card(t, rows.chrome, { features: { era: MODERN } });
+    await card(t, rows.chrome, { features: { era: VINTAGE } });
+    await card(t, rows.gold);
+    await card(t, rows.heritage, { features: { era: MODERN } });
+
+    const plan = await t.withIdentity(ADMIN).query(api.cardFeaturesCopy.copyToCardsPlan, {
+      selectorOptionId: rows.setName,
+    });
+    expect(plan.targets.map((x) => [x.name, x.level, x.toChange])).toEqual([
+      ["Chrome", "insert", 1],
+      ["Chrome Gold", "parallel", 1],
+      ["Heritage", "insert", 0],
+    ]);
+    expect(plan.cardsToChange).toBe(2);
+    expect(plan.cardsMatching).toBe(2);
+    // The rows beneath carry no era of their own yet.
+    expect(plan.rowsToChange).toBe(3);
+    expect(plan.walkTruncated).toBe(false);
+    expect(plan.countTruncated).toBe(false);
+  });
+
+  test("a row beneath that already carries the values is not counted; a row with nothing to copy matches everything", async () => {
+    const t = harness();
+    const rows = await seed(t, { chrome: { era: MODERN }, gold: { era: MODERN } });
+    await card(t, rows.gold, { features: { era: MODERN } });
+    const plan = await t.withIdentity(ADMIN).query(api.cardFeaturesCopy.copyToCardsPlan, {
+      selectorOptionId: rows.chrome,
+    });
+    expect(plan.rowsToChange).toBe(0);
+    expect(plan.cardsToChange).toBe(0);
+    expect(plan.cardsMatching).toBe(1);
+  });
+
+  test("a count past the cap is a floor", async () => {
+    const t = harness();
+    const rows = await seed(t, { chrome: { era: MODERN } }, { gold: 0, heritage: 0 });
+    await t.run(async (ctx) => {
+      for (let i = 0; i < COPY_TO_CARDS_COUNT_CAP + 1; i++) {
+        await insertTestCard(ctx, {
+          selectorOptionId: rows.chrome,
+          cardNumber: String(i),
+          cardName: `Card ${i}`,
+          platformData: {},
+          sortOrder: i,
+          lastUpdated: NOW,
+        });
+      }
+    });
+    const plan = await t.withIdentity(ADMIN).query(api.cardFeaturesCopy.copyToCardsPlan, {
+      selectorOptionId: rows.chrome,
+    });
+    expect(plan.countTruncated).toBe(true);
+    expect(plan.cardsToChange).toBe(COPY_TO_CARDS_COUNT_CAP);
+  });
+});
+
+describe("copyToCardsPage: Replace", () => {
+  test("a held attribute replaces the card's; one the row does not hold, and the keys a card never takes, are left alone", async () => {
+    const t = harness();
+    const rows = await seed(
+      t,
+      {
+        chrome: {
+          era: MODERN,
+          cardThickness: "35",
+          // A row can hold these; a card never takes them from it.
+          parallelName: "Base",
+          signedBy: "Row Signer",
+          cardType: "Insert",
+          manufacturer: "Topps",
+          autographFormat: "On Card",
+          defaultPrintRun: "99",
+          league: "MLB",
+        },
+      },
+      { gold: 0 },
+    );
+    const a = await card(t, rows.chrome, {
+      features: { era: VINTAGE, cardSize: "Standard", signedBy: "Card Signer", cardType: "Base" },
+    });
+    const b = await card(t, rows.chrome);
+
+    const pages = await runAll(t, rows.chrome);
+    expect(pages.map((p) => [p.copied, p.alreadyMatched])).toEqual([[2, 0]]);
+
+    expect((await cardOf(t, a)).features).toEqual({
+      era: MODERN,
+      cardThickness: "35",
+      cardSize: "Standard",
+      signedBy: "Card Signer",
+      cardType: "Base",
+    });
+    expect((await cardOf(t, b)).features).toEqual({ era: MODERN, cardThickness: "35" });
+  });
+
+  test("an old Card Thickness \"20pt\" copies as stored and does not throw", async () => {
+    const t = harness();
+    const rows = await seed(t, { chrome: { cardThickness: "20pt" } });
+    const a = await card(t, rows.chrome);
+    await runAll(t, rows.chrome);
+    expect((await cardOf(t, a)).features).toEqual({ cardThickness: "20pt" });
+  });
+
+  test("trait toggles replace the chips: on adds, off removes, a toggle the row does not hold leaves the card alone", async () => {
+    const t = harness();
+    const rows = await seed(t, {
+      chrome: {
+        shortPrint: "SSP",
+        isReprint: "false",
+        isCaseHit: "true",
+        isRelic: "false",
+        // isProspect is not held: the card's PROSPECT chip stays.
+      },
+    });
+    const a = await card(t, rows.chrome, { attributes: ["RC", "SP", "REPRINT", "PROSPECT", "RELIC"] });
+    await runAll(t, rows.chrome);
+    const after = await cardOf(t, a);
+    expect(after.attributes).toEqual(["RC", "PROSPECT", "SSP", "CASEHIT"]);
+    // A trait is a chip, never a feature.
+    expect(after.features ?? {}).toEqual({});
+  });
+
+  test("the row's default Print run overwrites every card's run; no default leaves it alone", async () => {
+    const t = harness();
+    const rows = await seed(t, { chrome: { defaultPrintRun: "99" } });
+    const a = await card(t, rows.chrome, { printRun: 25 });
+    const b = await card(t, rows.chrome);
+    await runAll(t, rows.chrome);
+    expect((await cardOf(t, a)).printRun).toBe(99);
+    expect((await cardOf(t, b)).printRun).toBe(99);
+
+    const rows2 = await seed(t, { chrome: { era: MODERN } });
+    const c = await card(t, rows2.chrome, { printRun: 25 });
+    await runAll(t, rows2.chrome);
+    expect((await cardOf(t, c)).printRun).toBe(25);
+  });
+
+  test("a set's Print run is not a thing: a set row never copies one", async () => {
+    const t = harness();
+    const rows = await seed(t, { setName: { defaultPrintRun: "99", era: MODERN } }, { base: 0, inserts: 0 });
+    const a = await card(t, rows.chrome, { printRun: 25 });
+    await runAll(t, rows.setName);
+    const after = await cardOf(t, a);
+    expect(after.printRun).toBe(25);
+    expect(after.features).toEqual({ era: MODERN });
+  });
+
+  test("Signed By is seeded when Autographed flips on, as setCardFeature does; an AU card whose row names a format keeps its own Autographed", async () => {
+    const t = harness();
+    const rows = await seed(t, {
+      chrome: { autographed: "Sticker/Label" },
+      // The Gold parallel names its own format: its AU cards keep what it gave them.
+      gold: { autographFormat: "On Card" },
+    });
+    const signer = await t.run(async (ctx) => {
+      const mkPlayer = (name: string) =>
+        ctx.db.insert("players", {
+          name,
+          nameNormalized: name.toLowerCase(),
+          sportId: rows.sport,
+          lastUpdated: NOW,
+        });
+      return [await mkPlayer("Pat Signer"), await mkPlayer("Sam Signer")];
+    });
+    const a = await card(t, rows.chrome, { playerIds: signer, features: { autographed: "None" } });
+    const noPlayers = await card(t, rows.chrome);
+    const gold = await card(t, rows.gold, {
+      attributes: ["AU"],
+      features: { autographed: "On Card" },
+    });
+    await runAll(t, rows.chrome);
+
+    const after = await cardOf(t, a);
+    expect(after.features).toEqual({ autographed: "Sticker/Label", signedBy: "Pat Signer, Sam Signer" });
+    expect((await cardOf(t, noPlayers)).features).toEqual({ autographed: "Sticker/Label" });
+    // The parallel's own format wins for its AU card.
+    expect((await cardOf(t, gold)).features).toEqual({ autographed: "On Card" });
+  });
+});
+
+describe("copyToCardsPage: the rows beneath follow", () => {
+  test("each row beneath takes the held values on its first page; its node-only keys stay; a sibling is untouched", async () => {
+    const t = harness();
+    const rows = await seed(
+      t,
+      {
+        inserts: { era: MODERN, cardThickness: "35", isReprint: "false", defaultPrintRun: "50", autographFormat: "On Card" },
+        chrome: { era: VINTAGE, cardSize: "Mini", autographFormat: "Sticker/Label", defaultPrintRun: "10" },
+        gold: { defaultPrintRun: "5" },
+        heritage: { era: VINTAGE },
+      },
+      { base: 0 },
+    );
+    const gold = await card(t, rows.gold);
+    const chromeCard = await card(t, rows.chrome);
+    const heritageCard = await card(t, rows.heritage, { features: { era: "Pre-WWII (Pre-1942)" } });
+
+    // The run starts on Chrome, so Chrome and its parallel take its values.
+    const pages = await runAll(t, rows.chrome);
+    expect(pages.map((p) => [p.targetIndex, p.rowUpdated])).toEqual([
+      [0, false],
+      [1, true],
+    ]);
+    expect((await rowOf(t, rows.gold)).features).toEqual({
+      defaultPrintRun: "5",
+      era: VINTAGE,
+      cardSize: "Mini",
+    });
+    // The root's own row is untouched by its own run.
+    expect((await rowOf(t, rows.chrome)).features).toEqual({
+      era: VINTAGE,
+      cardSize: "Mini",
+      autographFormat: "Sticker/Label",
+      defaultPrintRun: "10",
+    });
+    // The sibling and its card.
+    expect((await rowOf(t, rows.heritage)).features).toEqual({ era: VINTAGE });
+    expect((await cardOf(t, heritageCard)).features).toEqual({ era: "Pre-WWII (Pre-1942)" });
+    // The run is the root's: every card beneath takes it, a row beneath keeps its own default.
+    expect((await cardOf(t, gold)).printRun).toBe(10);
+    expect((await cardOf(t, chromeCard)).printRun).toBe(10);
+
+    // And from the variant type above, every row beneath follows it.
+    await runAll(t, rows.inserts);
+    expect((await rowOf(t, rows.chrome)).features).toEqual({
+      era: MODERN,
+      cardSize: "Mini",
+      cardThickness: "35",
+      isReprint: "false",
+      autographFormat: "Sticker/Label",
+      defaultPrintRun: "10",
+    });
+    expect((await rowOf(t, rows.gold)).features).toEqual({
+      defaultPrintRun: "5",
+      era: MODERN,
+      cardSize: "Mini",
+      cardThickness: "35",
+      isReprint: "false",
+    });
+    expect((await rowOf(t, rows.heritage)).features).toEqual({
+      era: MODERN,
+      cardThickness: "35",
+      isReprint: "false",
+    });
+  });
+});
+
+describe("copyToCardsPage: paging and reruns", () => {
+  test("250 cards over 3 rows take 4 pages, the cursor resumes where it stopped, and a rerun finds every card matched and writes nothing", async () => {
+    const t = harness();
+    const rows = await seed(t, { inserts: { era: MODERN } }, { base: 0, inserts: 0 });
+    await t.run(async (ctx) => {
+      const mkCards = async (rowId: RowId, n: number) => {
+        for (let i = 0; i < n; i++) {
+          await insertTestCard(ctx, {
+            selectorOptionId: rowId,
+            cardNumber: `${rowId}-${i}`,
+            cardName: `Card ${i}`,
+            platformData: {},
+            sortOrder: i,
+            lastUpdated: NOW,
+          });
+        }
+      };
+      await mkCards(rows.chrome, 130);
+      await mkCards(rows.gold, 60);
+      await mkCards(rows.heritage, 60);
+    });
+
+    const pages = await runAll(t, rows.inserts);
+    expect(pages.map((p) => [p.targetIndex, p.scanned, p.copied])).toEqual([
+      [0, COPY_TO_CARDS_PAGE, COPY_TO_CARDS_PAGE],
+      [0, 30, 30],
+      [1, 60, 60],
+      [2, 60, 60],
+    ]);
+    expect(pages.map((p) => p.targetCount)).toEqual([3, 3, 3, 3]);
+    expect(pages[pages.length - 1].cursor).toBeNull();
+    const total = await t.run(async (ctx) => {
+      const all = await ctx.db.query("cardChecklist").collect();
+      return all.filter((c) => c.features?.era === MODERN).length;
+    });
+    expect(total).toBe(250);
+
+    // Rerun: nothing to write, so nothing is written.
+    const stamp = await t.run(async (ctx) => (await ctx.db.query("cardChecklist").first())!.lastUpdated);
+    await new Promise((r) => setTimeout(r, 5));
+    const again = await runAll(t, rows.inserts);
+    expect(again.reduce((n, p) => n + p.copied, 0)).toBe(0);
+    expect(again.reduce((n, p) => n + p.alreadyMatched, 0)).toBe(250);
+    expect(again.every((p) => !p.rowUpdated)).toBe(true);
+    const stampAfter = await t.run(async (ctx) => (await ctx.db.query("cardChecklist").first())!.lastUpdated);
+    expect(stampAfter).toBe(stamp);
+  });
+
+  test("a checklist that changed between pages is refused, and so is a cursor no page handed out", async () => {
+    const t = harness();
+    const rows = await seed(t, { inserts: { era: MODERN } }, { base: 0, inserts: 0 });
+    await card(t, rows.chrome);
+    await card(t, rows.gold);
+    await card(t, rows.heritage);
+    const asAdmin = t.withIdentity(ADMIN);
+
+    const first = await asAdmin.mutation(api.cardFeaturesCopy.copyToCardsPage, {
+      selectorOptionId: rows.inserts,
+      cursor: null,
+    });
+    expect(first.cursor).not.toBeNull();
+    // Chrome is emptied (its count says so): the row the cursor names moved.
+    await t.run(async (ctx) => {
+      await ctx.db.patch(rows.chrome, { cardCount: 0 });
+    });
+    await expect(
+      asAdmin.mutation(api.cardFeaturesCopy.copyToCardsPage, {
+        selectorOptionId: rows.inserts,
+        cursor: first.cursor,
+      }),
+    ).rejects.toThrow(COPY_TO_CARDS_CHECKLIST_CHANGED);
+
+    for (const cursor of ["nope", JSON.stringify({ i: 0, t: rows.chrome, c: null, r: rows.chrome })]) {
+      await expect(
+        asAdmin.mutation(api.cardFeaturesCopy.copyToCardsPage, { selectorOptionId: rows.inserts, cursor }),
+      ).rejects.toThrow(COPY_TO_CARDS_CHECKLIST_CHANGED);
+    }
+  });
+
+  test("a row with no cards beneath has nothing to walk", async () => {
+    const t = harness();
+    const rows = await seed(t, { base: { era: MODERN } }, { base: 0 });
+    const pages = await runAll(t, rows.base);
+    expect(pages).toEqual([
+      {
+        targetId: null,
+        targetIndex: 0,
+        targetCount: 0,
+        scanned: 0,
+        copied: 0,
+        alreadyMatched: 0,
+        rowUpdated: false,
+        cursor: null,
+      },
+    ]);
+  });
+});
+
+describe("copyToCardsPage: the listing description", () => {
+  async function builderDescription(t: T, id: CardId): Promise<string> {
+    return t.run(async (ctx) => {
+      const c = (await ctx.db.get(id))!;
+      return generateListingDescription((await listingInputsForStoredCard(ctx, c)).inputs);
+    });
+  }
+  async function setDescription(t: T, id: CardId, text: string): Promise<void> {
+    await t.run(async (ctx) => {
+      await ctx.db.patch(id, { listingDescription: text });
+    });
+  }
+
+  test("an unedited description is rebuilt in the same write; a hand-written one stays", async () => {
+    const t = harness();
+    const rows = await seed(t, { chrome: { defaultPrintRun: "99", isRelic: "true" } });
+    const plain = await card(t, rows.chrome);
+    const edited = await card(t, rows.chrome);
+    await setDescription(t, plain, await builderDescription(t, plain));
+    await setDescription(t, edited, "Mint condition. Ships in a top loader.");
+
+    await runAll(t, rows.chrome);
+
+    const after = (await cardOf(t, plain)).listingDescription;
+    expect(after).toBe(await builderDescription(t, plain));
+    expect(after).toContain("/99");
+    expect((await cardOf(t, edited)).listingDescription).toBe("Mint condition. Ships in a top loader.");
+  });
+
+  test("the title is not regenerated and no listing is queued", async () => {
+    const t = harness();
+    const rows = await seed(t, { chrome: { isRelic: "true", defaultPrintRun: "99" } });
+    const a = await card(t, rows.chrome, { listingTitle: "Hand typed title" });
+    await runAll(t, rows.chrome);
+    expect((await cardOf(t, a)).listingTitle).toBe("Hand typed title");
+    const jobs = await t.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    expect(jobs).toEqual([]);
+  });
+});
+
+describe("copyToCardsPage: the cost of a page", () => {
+  test("a full page of 100 cards, each with its own player, team and description to rebuild, stays inside 330 documents", async () => {
+    // Measured on NEO-773 with a counting `db` over the page: 213 reads for a
+    // 3-row walk (convex-test charges 313 once the 100 patches are counted;
+    // the cap passes at 330 and fails at 300), 250 reads for 40 rows, 710 for
+    // the 500-row walk cap. The cap is Convex's per-execution document limit
+    // made small enough to fail if the page ever reads a card's chain per card.
+    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 330 } });
+    harnesses.push(t);
+    const rows = await seed(t, { chrome: { era: MODERN, defaultPrintRun: "99", isRelic: "true" } }, {
+      base: 0,
+      inserts: 0,
+    });
+    const ids = await t.run(async (ctx) => {
+      const team = await ctx.db.insert("teams", {
+        ...teamRowFields({ location: "New York", name: "Yankees" }),
+        sportId: rows.sport,
+        lastUpdated: NOW,
+      });
+      const made: CardId[] = [];
+      for (let i = 0; i < COPY_TO_CARDS_PAGE; i++) {
+        const player = await ctx.db.insert("players", {
+          name: `Player ${i}`,
+          nameNormalized: `player ${i}`,
+          sportId: rows.sport,
+          lastUpdated: NOW,
+        });
+        made.push(
+          await insertTestCard(ctx, {
+            selectorOptionId: rows.chrome,
+            sportId: rows.sport,
+            cardNumber: String(i),
+            cardName: `Player ${i}`,
+            platformData: {},
+            sortOrder: i,
+            lastUpdated: NOW,
+            playerIds: [player],
+            teamOnCardIds: [team],
+          }),
+        );
+      }
+      return made;
+    });
+    // Each card carries the builder's description, so the write rebuilds it.
+    for (let i = 0; i < ids.length; i += 10) {
+      await t.run(async (ctx) => {
+        for (const id of ids.slice(i, i + 10)) {
+          const c = (await ctx.db.get(id))!;
+          const text = generateListingDescription((await listingInputsForStoredCard(ctx, c)).inputs);
+          await ctx.db.patch(id, { listingDescription: text });
+        }
+      });
+    }
+    const page = await t.withIdentity(ADMIN).mutation(api.cardFeaturesCopy.copyToCardsPage, {
+      selectorOptionId: rows.chrome,
+      cursor: null,
+    });
+    expect(page.copied).toBe(COPY_TO_CARDS_PAGE);
+    const rebuilt = await t.run(async (ctx) => (await ctx.db.get(ids[0]))!.listingDescription);
+    expect(rebuilt).toContain("/99");
+  });
+});
+
+describe("access", () => {
+  test("the plan and the page are for an admin: an anonymous or ordinary caller is refused and nothing is written", async () => {
+    const t = harness();
+    const rows = await seed(t, { chrome: { era: MODERN } });
+    const a = await card(t, rows.chrome);
+    for (const caller of [t, t.withIdentity(SIGNED_IN)]) {
+      await expect(
+        caller.query(api.cardFeaturesCopy.copyToCardsPlan, { selectorOptionId: rows.chrome }),
+      ).rejects.toThrow();
+      await expect(
+        caller.mutation(api.cardFeaturesCopy.copyToCardsPage, { selectorOptionId: rows.chrome, cursor: null }),
+      ).rejects.toThrow();
+    }
+    expect((await cardOf(t, a)).features).toBeUndefined();
+    expect((await rowOf(t, rows.chrome)).features).toEqual({ era: MODERN });
+  });
+
+  test("a sport, year or brand is refused, and so is a row that is gone", async () => {
+    const t = harness();
+    const rows = await seed(t);
+    const asAdmin = t.withIdentity(ADMIN);
+    for (const id of [rows.sport, rows.year]) {
+      await expect(
+        asAdmin.query(api.cardFeaturesCopy.copyToCardsPlan, { selectorOptionId: id }),
+      ).rejects.toThrow(COPY_TO_CARDS_WRONG_LEVEL);
+      await expect(
+        asAdmin.mutation(api.cardFeaturesCopy.copyToCardsPage, { selectorOptionId: id, cursor: null }),
+      ).rejects.toThrow(COPY_TO_CARDS_WRONG_LEVEL);
+    }
+    await t.run(async (ctx) => {
+      await ctx.db.delete(rows.heritage);
+    });
+    await expect(
+      asAdmin.query(api.cardFeaturesCopy.copyToCardsPlan, { selectorOptionId: rows.heritage }),
+    ).rejects.toThrow(COPY_TO_CARDS_ROW_MISSING);
+    await expect(
+      asAdmin.mutation(api.cardFeaturesCopy.copyToCardsPage, { selectorOptionId: rows.heritage, cursor: null }),
+    ).rejects.toThrow(COPY_TO_CARDS_ROW_MISSING);
+  });
+});
