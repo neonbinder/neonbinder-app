@@ -27,9 +27,11 @@
  * added there later matches. Never the row's node-only keys (its own Autograph
  * format, its default Print run).
  *
- * Which rows: the row asked about and every card-bearing row beneath it
- * (variant type, insert, parallel) in `children` order, skipping a row known
- * to hold no cards (`cardCount` 0). Client-paged like `cardNoTeamBulk`: a
+ * Which rows: the row asked about (skipped when known to hold no cards,
+ * `cardCount` 0) and every variant type, insert and parallel beneath it in
+ * `children` order. A row beneath with no cards yet is still a target, so its
+ * own attributes follow (a card added there later is born with them); it costs
+ * no card page (`scanned` 0). Client-paged like `cardNoTeamBulk`: a
  * page's cursor is bound to the row the run started from and to the target
  * row it was handed out for, so a checklist whose rows changed between pages
  * is refused rather than walked as the wrong row.
@@ -123,9 +125,10 @@ async function sportOf(ctx: ReadCtx, row: SelectorRow): Promise<string | undefin
 }
 
 /**
- * The card-holding rows the run walks, in walk order (the root first when it
- * holds cards, then depth first through `children` in stored order). A row
- * known to hold no cards (`cardCount` 0) is not walked. Exported for the tests.
+ * The rows the run walks, in walk order (the root first unless it is known to
+ * hold no cards, then every row beneath it depth first through `children` in
+ * stored order, empty ones included: they take the row patch and no card
+ * page). Exported for the tests.
  */
 export async function copyToCardsTargets(
   ctx: ReadCtx,
@@ -138,7 +141,7 @@ export async function copyToCardsTargets(
   const stack: Array<{ row: SelectorRow; depth: number }> = [{ row: root, depth: 0 }];
   while (stack.length > 0) {
     const { row, depth } = stack.pop()!;
-    if (CARD_LEVELS.has(row.level) && row.cardCount !== 0) rows.push(row);
+    if (CARD_LEVELS.has(row.level) && (row.cardCount !== 0 || row._id !== root._id)) rows.push(row);
     if (row.level === "parallel" || depth >= MAX_WALK_DEPTH) continue;
     const kids: SelectorRow[] = [];
     for (const childId of row.children ?? []) {
@@ -221,11 +224,12 @@ export const copyToCardsPlan = query({
     for (const row of walk.rows) {
       let toChange = 0;
       const room = Math.max(0, COPY_TO_CARDS_COUNT_CAP - examined);
+      const hasNoCards = row.cardCount === 0;
       // Once a card past the cap has been seen the numbers are a floor and
       // nothing more is read. Until then a full count still asks each later
       // row for one card (`take(room + 1)` is `take(1)` at room 0), so a cap
       // reached exactly, with nothing beneath it, is not reported as a floor.
-      if (!(room === 0 && countTruncated)) {
+      if (!hasNoCards && !(room === 0 && countTruncated)) {
         // One over the room, so "exactly at the cap" and "past it" differ.
         const cards = await ctx.db
           .query("cardChecklist")
@@ -353,10 +357,14 @@ export async function runCopyToCardsPage(
     }
   }
 
-  const page = await ctx.db
-    .query("cardChecklist")
-    .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", target._id))
-    .paginate({ cursor: at.c, numItems: COPY_TO_CARDS_PAGE });
+  // A row known to hold no cards takes the row patch above and no card page.
+  const page =
+    target.cardCount === 0
+      ? { page: [] as Doc<"cardChecklist">[], isDone: true, continueCursor: "" }
+      : await ctx.db
+          .query("cardChecklist")
+          .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", target._id))
+          .paginate({ cursor: at.c, numItems: COPY_TO_CARDS_PAGE });
   // One lookup cache per page, so the description's chain, teams and players
   // are read once.
   const descriptionCache = newStoredCardReadCache();

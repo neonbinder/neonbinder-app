@@ -3,7 +3,7 @@
  * reads and the paged run that puts a row's attributes on the cards beneath it.
  *
  *   Baseball › 2024 › Topps (setName)
- *     › Base (variantType, cardCount 0: nothing to walk)
+ *     › Base (variantType, cardCount 0: no card page, still takes the row patch)
  *     › Inserts (variantType, cardCount 0)
  *         › Chrome (insert) › Chrome Gold (parallel)
  *         › Heritage (insert)
@@ -161,7 +161,7 @@ const MODERN = "Modern (1980-Now)";
 const VINTAGE = "Vintage (1970-79)";
 
 describe("copyToCardsPlan", () => {
-  test("lists the card-bearing rows in walk order and counts what would change", async () => {
+  test("lists the rows beneath in walk order (empty ones too) and counts what would change", async () => {
     const t = harness();
     const rows = await seed(
       t,
@@ -177,14 +177,16 @@ describe("copyToCardsPlan", () => {
       selectorOptionId: rows.setName,
     });
     expect(plan.targets.map((x) => [x.name, x.level, x.toChange])).toEqual([
+      ["Base", "variantType", 0],
+      ["Inserts", "variantType", 0],
       ["Chrome", "insert", 1],
       ["Chrome Gold", "parallel", 1],
       ["Heritage", "insert", 0],
     ]);
     expect(plan.cardsToChange).toBe(2);
     expect(plan.cardsMatching).toBe(2);
-    // The rows beneath carry no era of their own yet.
-    expect(plan.rowsToChange).toBe(3);
+    // The rows beneath, the empty ones included, carry no era of their own yet.
+    expect(plan.rowsToChange).toBe(5);
     expect(plan.walkTruncated).toBe(false);
     expect(plan.countTruncated).toBe(false);
   });
@@ -251,7 +253,8 @@ describe("copyToCardsPage: Replace", () => {
     const b = await card(t, rows.chrome);
 
     const pages = await runAll(t, rows.chrome);
-    expect(pages.map((p) => [p.copied, p.alreadyMatched])).toEqual([[2, 0]]);
+    // The empty parallel beneath is the second target: a row patch, no cards.
+    expect(pages.map((p) => [p.copied, p.alreadyMatched])).toEqual([[2, 0], [0, 0]]);
 
     expect((await cardOf(t, a)).features).toEqual({
       era: MODERN,
@@ -415,6 +418,42 @@ describe("copyToCardsPage: the rows beneath follow", () => {
   });
 });
 
+describe("copyToCardsPage: an empty row beneath follows too", () => {
+  test("an empty parallel takes the insert's values with no card page, and a card added there later is born with them", async () => {
+    const t = harness();
+    const rows = await seed(
+      t,
+      { chrome: { era: VINTAGE, cardThickness: "35", isReprint: "false" }, gold: { defaultPrintRun: "5" } },
+      { chrome: 1, gold: 0 },
+    );
+    await card(t, rows.chrome);
+
+    const pages = await runAll(t, rows.chrome);
+    expect(pages.map((p) => [p.targetId, p.targetIndex, p.targetCount, p.scanned, p.copied, p.rowUpdated])).toEqual([
+      [rows.chrome, 0, 2, 1, 1, false],
+      [rows.gold, 1, 2, 0, 0, true],
+    ]);
+    expect(pages[1].cursor).toBeNull();
+    expect((await rowOf(t, rows.gold)).features).toEqual({
+      defaultPrintRun: "5",
+      era: VINTAGE,
+      cardThickness: "35",
+      isReprint: "false",
+    });
+
+    // A card added to the parallel through the normal creation path.
+    const asAdmin = t.withIdentity(ADMIN);
+    const newId = await asAdmin.mutation(api.selectorOptions.addCustomCard, {
+      selectorOptionId: rows.gold,
+      cardNumber: "9",
+      cardName: "Late Arrival",
+    });
+    const born = await cardOf(t, newId as CardId);
+    expect(born.features?.era).toBe(VINTAGE);
+    expect(born.features?.cardThickness).toBe("35");
+  });
+});
+
 describe("copyToCardsPage: paging and reruns", () => {
   test("250 cards over 3 rows take 4 pages, the cursor resumes where it stopped, and a rerun finds every card matched and writes nothing", async () => {
     const t = harness();
@@ -476,9 +515,12 @@ describe("copyToCardsPage: paging and reruns", () => {
       cursor: null,
     });
     expect(first.cursor).not.toBeNull();
-    // Chrome is emptied (its count says so): the row the cursor names moved.
+    // Chrome leaves the checklist: the row the cursor names moved.
     await t.run(async (ctx) => {
-      await ctx.db.patch(rows.chrome, { cardCount: 0 });
+      const inserts = await ctx.db.get(rows.inserts);
+      await ctx.db.patch(rows.inserts, {
+        children: (inserts!.children ?? []).filter((id) => id !== rows.chrome),
+      });
     });
     await expect(
       asAdmin.mutation(api.cardFeaturesCopy.copyToCardsPage, {
