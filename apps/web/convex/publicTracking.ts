@@ -10,10 +10,15 @@
  *   - The status and the USPS scans of ONE `labelPurchases` row, the one whose
  *     `scanPageToken` they hold. The token is a bearer credential: 16 random
  *     bytes, 22 base64url characters (128 bits), minted at purchase.
+ *   - The date the label was bought (`purchasedAt`) and the seller's public
+ *     store identity, so a buyer waiting on several envelopes can tell which
+ *     one a link is for: the name (`displayName`, else `username`) and logo
+ *     (`photoUrl`) from the seller's `publicProfiles` row, which is public on
+ *     `/u/<username>` already. Nothing else of the profile, and no link to it.
  *   - Never the zip, country, recipient name or address, tracking code,
- *     postage cost, weight, owner, dates or estimated delivery, and never
- *     EasyPost's `publicTrackingUrl` (it arrives in a webhook body, so a
- *     seller can forge it).
+ *     postage cost, weight, owner, estimated delivery or any other date, and
+ *     never EasyPost's `publicTrackingUrl` (it arrives in a webhook body, so
+ *     a seller can forge it).
  *
  * ## The steps the handler takes
  *
@@ -147,10 +152,30 @@ const publicScanValidator = v.object({
   state: v.optional(v.string()),
 });
 
+/**
+ * The seller's store identity: a name and, when the profile has one a page can
+ * show, a logo. Never the userId, the username as a link, or any other field.
+ */
+const publicSellerValidator = v.object({
+  name: v.string(),
+  photoUrl: v.optional(v.string()),
+});
+
+/**
+ * A logo is returned only in a shape `/u/<username>` would render: an uploaded
+ * image (`https:`) or a staged one (`data:image/`). Anything else is omitted.
+ */
+function publicPhotoUrl(photoUrl: string | undefined): string | undefined {
+  const url = photoUrl?.trim();
+  return url !== undefined && /^(?:https:\/\/|data:image\/)/i.test(url) ? url : undefined;
+}
+
 export const scanPageValidator = v.union(
   v.null(),
   v.object({
     status: v.optional(publicTrackingStatusValidator),
+    purchasedAt: v.number(),
+    seller: v.optional(publicSellerValidator),
     scans: v.array(publicScanValidator),
   }),
 );
@@ -180,9 +205,18 @@ export const scanPage = query({
         };
       });
 
+    const profile = await ctx.db
+      .query("publicProfiles")
+      .withIndex("by_user", (q) => q.eq("userId", row.userId))
+      .first();
+    const name = profile?.displayName?.trim() || profile?.username?.trim() || "";
+    const photoUrl = publicPhotoUrl(profile?.photoUrl);
+
     const status = toPublicStatus(row.trackingStatus);
     return {
       ...(status !== undefined ? { status } : {}),
+      purchasedAt: row.purchasedAt,
+      ...(name !== "" ? { seller: { name, ...(photoUrl !== undefined ? { photoUrl } : {}) } } : {}),
       scans,
     };
   },

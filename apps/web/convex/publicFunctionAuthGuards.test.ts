@@ -2512,6 +2512,33 @@ describe("NEO-764 — publicTracking.scanPage never ships a label's private fiel
         ],
         scanPageToken: SCAN_TOKEN,
       });
+      // The seller's public profile: only its name (and logo) may come back.
+      await ctx.db.insert("publicProfiles", {
+        userId: "user_guard_seller_7f3a",
+        username: "guard-handle-7f3a",
+        displayName: "Guard Store Name",
+        photoUrl: "https://guard-photos.invalid/logo.png",
+        tagline: "guardtagline7f3a",
+        brandColor1: "#7f3a9c",
+        brandColor2: "#9c3a7f",
+        ebayUrl: "https://guard-ebay.invalid/7f3a",
+        buySportsCardsUrl: "https://guard-bsc.invalid/7f3a",
+        sportlotsUrl: "https://guard-sl.invalid/7f3a",
+        mySlabsUrl: "https://guard-slabs.invalid/7f3a",
+        myCardPostUrl: "https://guard-post.invalid/7f3a",
+        paypalUsername: "guardpaypal7f3a",
+        paypalEmail: "guardpaypal7f3a@guard.invalid",
+        venmoUsername: "guardvenmo7f3a",
+        cashAppUsername: "guardcashapp7f3a",
+        twitterUrl: "https://guard-twitter.invalid/7f3a",
+        instagramUrl: "https://guard-insta.invalid/7f3a",
+        tiktokUrl: "https://guard-tiktok.invalid/7f3a",
+        youtubeUrl: "https://guard-youtube.invalid/7f3a",
+        facebookUrl: "https://guard-fb.invalid/7f3a",
+        threadsUrl: "https://guard-threads.invalid/7f3a",
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
     });
 
     const result = await t.query(api.publicTracking.scanPage, { token: SCAN_TOKEN });
@@ -2520,13 +2547,15 @@ describe("NEO-764 — publicTracking.scanPage never ships a label's private fiel
 
     // The answer is the allowlist and nothing more.
     expect(text).toContain("Arrived at USPS Regional Facility");
+    // ...plus the seller's store name and logo, and the purchase date.
+    expect(text).toContain("Guard Store Name");
+    expect(text).toContain("guard-photos.invalid/logo.png");
 
     for (const key of [
       "zip",
       "country",
       "trackingCode",
       "toAddress",
-      "name",
       "company",
       "line1",
       "line2",
@@ -2541,6 +2570,15 @@ describe("NEO-764 — publicTracking.scanPage never ships a label's private fiel
       "estDeliveryAt",
       "trackingStatusDetail",
       "scanPageToken",
+      "username",
+      "displayName",
+      "tagline",
+      "brandColor1",
+      "brandColor2",
+      "paypalUsername",
+      "paypalEmail",
+      "twitterUrl",
+      "ebayUrl",
     ]) {
       expect(text, `key ${key}`).not.toContain(`"${key}"`);
     }
@@ -2563,6 +2601,24 @@ describe("NEO-764 — publicTracking.scanPage never ships a label's private fiel
       "guard_status_detail_7f3a",
       "1777777777777",
       "guard-tracking.invalid",
+      "guard-handle-7f3a",
+      "guardtagline7f3a",
+      "#7f3a9c",
+      "#9c3a7f",
+      "guard-ebay.invalid",
+      "guard-bsc.invalid",
+      "guard-sl.invalid",
+      "guard-slabs.invalid",
+      "guard-post.invalid",
+      "guardpaypal7f3a",
+      "guardvenmo7f3a",
+      "guardcashapp7f3a",
+      "guard-twitter.invalid",
+      "guard-insta.invalid",
+      "guard-tiktok.invalid",
+      "guard-youtube.invalid",
+      "guard-fb.invalid",
+      "guard-threads.invalid",
       "98409-guardzip",
       "GUARDCOUNTRY",
       SCAN_TOKEN,

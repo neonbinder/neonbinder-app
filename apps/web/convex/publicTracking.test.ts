@@ -74,7 +74,8 @@ describe("publicTracking.scanPage", () => {
     const result = await t.query(api.publicTracking.scanPage, { token: TOKEN });
 
     expect(result).not.toBeNull();
-    expect(Object.keys(result!).sort()).toEqual(["scans", "status"]);
+    expect(Object.keys(result!).sort()).toEqual(["purchasedAt", "scans", "status"]);
+    expect(result!.purchasedAt).toBe(NOW);
     expect(result!.status).toBe("out_for_delivery");
     expect(result!.scans).toHaveLength(3);
     for (const scan of result!.scans) {
@@ -106,6 +107,7 @@ describe("publicTracking.scanPage", () => {
       "user_seller_aaaa1111",
       "tracking.invalid",
       "easypost-files",
+      "seller_handle_xyz",
       TOKEN,
     ]) {
       expect(text).not.toContain(secret);
@@ -141,7 +143,7 @@ describe("publicTracking.scanPage", () => {
 
     const result = await t.query(api.publicTracking.scanPage, { token: TOKEN });
 
-    expect(result).toEqual({ scans: [] });
+    expect(result).toEqual({ purchasedAt: NOW, scans: [] });
   });
 
   test("an unknown but well-formed token is null", async () => {
@@ -214,6 +216,99 @@ async function messagesFor(
   const result = await t.query(api.publicTracking.scanPage, { token: TOKEN });
   return result!.scans;
 }
+
+async function seedProfile(
+  t: ReturnType<typeof convexTest>,
+  fields: Record<string, unknown> = {},
+) {
+  await t.run(async (ctx) =>
+    ctx.db.insert("publicProfiles", {
+      userId: "user_seller_aaaa1111",
+      username: "seller_handle_xyz".replace(/_/g, "-"),
+      tagline: "A tagline nobody asked for",
+      brandColor1: "#123456",
+      paypalUsername: "seller-pp-handle",
+      twitterUrl: "https://x.example/seller",
+      createdAt: NOW,
+      updatedAt: NOW,
+      ...fields,
+    } as never),
+  );
+}
+
+describe("publicTracking.scanPage names the seller's store", () => {
+  test("the purchase date is the day the label was bought", async () => {
+    const t = convexTest(schema, modules);
+    await seedRow(t, { purchasedAt: NOW - 5 * HOUR });
+    const result = await t.query(api.publicTracking.scanPage, { token: TOKEN });
+    expect(result!.purchasedAt).toBe(NOW - 5 * HOUR);
+  });
+
+  test("a profile with a display name gives its name and https logo, and nothing else of the profile", async () => {
+    const t = convexTest(schema, modules);
+    await seedRow(t);
+    await seedProfile(t, { displayName: "  Diamond Cards  ", photoUrl: "https://storage.example/logo.png" });
+
+    const result = await t.query(api.publicTracking.scanPage, { token: TOKEN });
+
+    expect(result!.seller).toEqual({ name: "Diamond Cards", photoUrl: "https://storage.example/logo.png" });
+    const text = JSON.stringify(result);
+    for (const leak of ["seller-handle-xyz", "A tagline", "#123456", "seller-pp-handle", "x.example", "user_seller_aaaa1111", "username", "tagline"]) {
+      expect(text, leak).not.toContain(leak);
+    }
+  });
+
+  test("a staged data:image logo is kept", async () => {
+    const t = convexTest(schema, modules);
+    await seedRow(t);
+    await seedProfile(t, { displayName: "Diamond Cards", photoUrl: "data:image/png;base64,iVBORw0KGgo=" });
+    const result = await t.query(api.publicTracking.scanPage, { token: TOKEN });
+    expect(result!.seller).toEqual({ name: "Diamond Cards", photoUrl: "data:image/png;base64,iVBORw0KGgo=" });
+  });
+
+  test.each([
+    ["a blank display name", { displayName: "   " }],
+    ["no display name", {}],
+  ])("%s falls back to the username", async (_name, fields) => {
+    const t = convexTest(schema, modules);
+    await seedRow(t);
+    await seedProfile(t, fields);
+    const result = await t.query(api.publicTracking.scanPage, { token: TOKEN });
+    expect(result!.seller).toEqual({ name: "seller-handle-xyz" });
+  });
+
+  test("a seller with no profile has no seller key at all", async () => {
+    const t = convexTest(schema, modules);
+    await seedRow(t);
+    const result = await t.query(api.publicTracking.scanPage, { token: TOKEN });
+    expect(result).not.toBeNull();
+    expect("seller" in result!).toBe(false);
+  });
+
+  test("another user's profile is never read", async () => {
+    const t = convexTest(schema, modules);
+    await seedRow(t);
+    await seedProfile(t, { userId: "user_someone_else", username: "other-store", displayName: "Other Store" });
+    const result = await t.query(api.publicTracking.scanPage, { token: TOKEN });
+    expect("seller" in result!).toBe(false);
+  });
+
+  test.each([
+    ["http", "http://storage.example/logo.png"],
+    ["javascript", "javascript:alert(1)"],
+    ["data but not an image", "data:text/html;base64,PHNjcmlwdD4="],
+    ["a relative path", "/logo.png"],
+    ["a protocol-relative url", "//storage.example/logo.png"],
+    ["blank", "  "],
+  ])("a %s photoUrl is dropped, the name stays", async (_name, photoUrl) => {
+    const t = convexTest(schema, modules);
+    await seedRow(t);
+    await seedProfile(t, { displayName: "Diamond Cards", photoUrl });
+    const result = await t.query(api.publicTracking.scanPage, { token: TOKEN });
+    expect(result!.seller).toEqual({ name: "Diamond Cards" });
+    expect(Object.keys(result!.seller!)).toEqual(["name"]);
+  });
+});
 
 describe("publicTracking.scanPage filters the scan text at the read", () => {
   test("real USPS wording passes unchanged, the whole fixture included", async () => {
@@ -395,7 +490,7 @@ describe("publicTracking.scanPage status is a closed set of literals", () => {
       await seedRow(t, { trackingStatus: status });
       const result = await t.query(api.publicTracking.scanPage, { token: TOKEN });
       expect(result).not.toBeNull();
-      expect(Object.keys(result!)).toEqual(["scans"]);
+      expect(Object.keys(result!).sort()).toEqual(["purchasedAt", "scans"]);
     },
   );
 });

@@ -1777,7 +1777,39 @@ describe("seedMyTestCredentials — label-scans fixture", () => {
 
     // The buyer's page answers it: pre_transit and no scans.
     const page = await t.query(api.publicTracking.scanPage, { token: empty!.scanPageToken! });
-    expect(page).toEqual({ status: "pre_transit", scans: [] });
+    expect(page).toEqual({
+      status: "pre_transit",
+      purchasedAt: empty!.purchasedAt,
+      seller: { name: "Dugout Card Shop" },
+      scans: [],
+    });
+  });
+
+  test("the scan fixtures give the test user a public store name once, and keep their own username (NEO-764)", async () => {
+    const t = convexTest(schema, modules);
+    vi.stubGlobal("fetch", (async () => {
+      throw new Error("the scan fixture must not call out");
+    }) as unknown as typeof fetch);
+    const caller = t.withIdentity({ subject: USER_A });
+    const profiles = () =>
+      t.run(async (ctx) =>
+        ctx.db.query("publicProfiles").withIndex("by_user", (q) => q.eq("userId", USER_A)).collect(),
+      );
+
+    await caller.action(api.testing.seedMyTestCredentials, { sites: ["label-scans", "label-scans-empty"] });
+    await caller.action(api.testing.seedMyTestCredentials, { sites: ["label-scans"] });
+    const made = await profiles();
+    expect(made).toHaveLength(1);
+    expect(made[0].displayName).toBe("Dugout Card Shop");
+    expect(made[0].photoUrl).toBeUndefined();
+    expect(made[0].username).toMatch(/^dugout-shop-[a-z0-9-]+$/);
+
+    await t.run(async (ctx) => ctx.db.patch(made[0]._id, { username: "my-own-store", displayName: "Renamed" }));
+    await caller.action(api.testing.seedMyTestCredentials, { sites: ["label-scans"] });
+    const kept = await profiles();
+    expect(kept).toHaveLength(1);
+    expect(kept[0].username).toBe("my-own-store");
+    expect(kept[0].displayName).toBe("Dugout Card Shop");
   });
 
   test("label-scans-empty alone files only the empty row, and a re-seed re-uses it (NEO-764)", async () => {

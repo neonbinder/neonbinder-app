@@ -15,8 +15,9 @@ import { describeTrackingStatus } from "@/lib/shipping/tracking-status";
  * status, the scans (time, USPS's words, town) and one note
  * on what USPS scans mean, read live from the label row the webhooks already
  * fill. The answer comes from `convex/publicTracking.ts`, which returns only
- * those fields: no name, address, tracking number, cost or weight, so nothing
- * here can show one.
+ * those fields, plus the seller's public store name and logo and the day the
+ * label was bought: no recipient, address, tracking number, cost or weight, so
+ * nothing here can show one.
  *
  * The token is a bearer credential: it never reaches a log, a title or an
  * error, and a bad shape never reaches the query at all. Every dead end (a
@@ -33,6 +34,47 @@ function Expectation() {
       <span className="font-medium">out for delivery</span>, that&apos;s the last scan you&apos;ll get. Go check the
       mailbox!
     </p>
+  );
+}
+
+/**
+ * Which envelope this is, for a buyer waiting on several: the seller's store
+ * (name and round logo, as the shell shows a collector) and the day the label
+ * was bought. Plain text, never a link: the page's only links stay the shell's.
+ * The name sits beside the logo, so the logo is decorative. A profile with no
+ * photo gets the initial in a circle, like the shell's. `seller` is absent when
+ * the seller has no public profile, and then only the date shows.
+ */
+function Envelope({
+  seller,
+  purchasedAt,
+}: {
+  seller?: { name: string; photoUrl?: string };
+  purchasedAt: number;
+}) {
+  const bought = new Date(purchasedAt);
+  return (
+    <div className="flex flex-col gap-1">
+      {seller && (
+        <p className="flex min-w-0 items-center gap-2">
+          {seller.photoUrl ? (
+            <img src={seller.photoUrl} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover" />
+          ) : (
+            <span
+              aria-hidden="true"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-raised text-sm font-bold"
+            >
+              {seller.name.charAt(0).toUpperCase()}
+            </span>
+          )}
+          <span className="min-w-0 break-words font-semibold">{seller.name}</span>
+        </p>
+      )}
+      <p className="text-sm text-ink-2">
+        Label bought{" "}
+        <time dateTime={bought.toISOString()}>{bought.toLocaleDateString(undefined, { dateStyle: "medium" })}</time>
+      </p>
+    </div>
   );
 }
 
@@ -86,6 +128,7 @@ export default function BuyerScanPage() {
     <Shell username="" title="Mail tracking" narrow>
       <article className="flex flex-col gap-4">
         <h1 className="text-2xl font-bold">{problem ? "Your envelope hit a snag" : "Your cards are in the mail"}</h1>
+        <Envelope seller={page.seller} purchasedAt={page.purchasedAt} />
         <p>
           <span className="sr-only">Status: </span>
           <TrackingStatusPill status={page.status} audience="buyer" />

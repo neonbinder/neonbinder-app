@@ -253,7 +253,8 @@ export default function PrivacyPage() {
                 key is kept in Google Cloud Secret Manager the same way. For each label you buy we keep the
                 tracking code, cost, weight, the address it was sent to, the return address you saved, and
                 the tracking scans EasyPost reports. Each label also gets its own private link, and whoever holds
-                that link can see the label&apos;s USPS scan times and towns, nothing else.
+                that link can see the label&apos;s USPS scan times and towns, the date the label was bought, and your public
+                store name and logo, nothing else.
               </P>
             </Sub>
             <Sub title="Your public profile">

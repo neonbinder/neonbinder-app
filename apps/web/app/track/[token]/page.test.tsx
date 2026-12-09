@@ -38,8 +38,12 @@ import BuyerScanPage from "./page";
 const TOKEN = "AbCdEfGhIjKlMnOpQrStUv";
 
 /** The four scans of a real First-Class letter, oldest first, as the query answers them. */
+const BOUGHT = Date.UTC(2026, 11, 4, 18, 0);
+const BOUGHT_TEXT = new Date(BOUGHT).toLocaleDateString(undefined, { dateStyle: "medium" });
+
 const OUT_FOR_DELIVERY = {
   status: "out_for_delivery",
+  purchasedAt: BOUGHT,
   scans: [
     { at: Date.UTC(2026, 8, 1, 15, 0), message: "Origin Processing Cancellation of Postage", city: "MADISON", state: "WI" },
     { at: Date.UTC(2026, 8, 2, 15, 0), message: "Departed USPS Regional Facility", city: "MINNEAPOLIS", state: "MN" },
@@ -164,9 +168,71 @@ describe("a letter with scans", () => {
   });
 });
 
+describe("which envelope this is", () => {
+  const LOGO = "https://storage.example/logo.png";
+
+  it("shows the store's logo, its name and the day the label was bought, under the heading", () => {
+    queries.scanPage = { ...OUT_FOR_DELIVERY, seller: { name: "Diamond Cards", photoUrl: LOGO } };
+    const { container } = renderAt(`/track/${TOKEN}`);
+    expect(screen.getByText("Diamond Cards")).toBeTruthy();
+    const logo = container.querySelector("img");
+    expect(logo?.getAttribute("src")).toBe(LOGO);
+    expect(logo?.getAttribute("alt")).toBe("");
+    expect(logo?.className).toContain("rounded-full");
+    const bought = screen.getByText(/^Label bought/);
+    expect(bought.textContent).toBe(`Label bought ${BOUGHT_TEXT}`);
+    expect(bought.querySelector("time")?.getAttribute("datetime")).toBe(new Date(BOUGHT).toISOString());
+    const text = container.textContent ?? "";
+    const order = ["Your cards are in the mail", "Diamond Cards", "Label bought", "Status: "].map((x) => text.indexOf(x));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it("shows no time of day, and the heading level is unchanged", () => {
+    queries.scanPage = { ...OUT_FOR_DELIVERY, seller: { name: "Diamond Cards" } };
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByText(/^Label bought/).textContent).not.toMatch(/\d:\d\d/);
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
+  it("with no logo, draws the store's initial in a circle, hidden from readers", () => {
+    queries.scanPage = { ...OUT_FOR_DELIVERY, seller: { name: "diamond cards" } };
+    const { container } = renderAt(`/track/${TOKEN}`);
+    expect(container.querySelector("img")).toBeNull();
+    const initial = screen.getByText("D");
+    expect(initial.getAttribute("aria-hidden")).toBe("true");
+    expect(initial.className).toContain("rounded-full");
+    expect(screen.getByText("diamond cards")).toBeTruthy();
+  });
+
+  it("with no seller, shows only the date", () => {
+    queries.scanPage = OUT_FOR_DELIVERY;
+    const { container } = renderAt(`/track/${TOKEN}`);
+    expect(screen.getByText(/^Label bought/).textContent).toBe(`Label bought ${BOUGHT_TEXT}`);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("h1 ~ div p.font-semibold, h1 ~ div span.rounded-full")).toBeNull();
+  });
+
+  it("is not a link: the page keeps its two header links", () => {
+    queries.scanPage = { ...OUT_FOR_DELIVERY, seller: { name: "Diamond Cards", photoUrl: LOGO } };
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getAllByRole("link")).toHaveLength(2);
+  });
+
+  it.each([
+    ["on a problem", { status: "failure", scans: [] }],
+    ["with no scans yet", { status: "pre_transit", scans: [] }],
+  ])("shows on every tone, %s", (_n, page) => {
+    queries.scanPage = { purchasedAt: BOUGHT, seller: { name: "Diamond Cards" }, ...page };
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByText("Diamond Cards")).toBeTruthy();
+    expect(screen.getByText(/^Label bought/).textContent).toBe(`Label bought ${BOUGHT_TEXT}`);
+  });
+});
+
 describe("a letter with no scans yet", () => {
   it("says so in one line that never mentions a Check button, and still sets the expectation", () => {
-    queries.scanPage = { status: "pre_transit", scans: [] };
+    queries.scanPage = { status: "pre_transit", purchasedAt: BOUGHT, scans: [] };
     renderAt(`/track/${TOKEN}`);
     expect(screen.getByText("Label printed — no scans yet")).toBeTruthy();
     expect(
@@ -180,14 +246,14 @@ describe("a letter with no scans yet", () => {
   });
 
   it("reads the status note a step brighter than the general heads-up", () => {
-    queries.scanPage = { status: "pre_transit", scans: [] };
+    queries.scanPage = { status: "pre_transit", purchasedAt: BOUGHT, scans: [] };
     renderAt(`/track/${TOKEN}`);
     expect(screen.getByText(/^No scans yet\./).className).toContain("text-ink-2");
     expect(screen.getByText(/Heads up: USPS scans letters/).className).toContain("text-ink-3");
   });
 
   it("copes with no status at all", () => {
-    queries.scanPage = { scans: [] };
+    queries.scanPage = { purchasedAt: BOUGHT, scans: [] };
     renderAt(`/track/${TOKEN}`);
     expect(screen.getByRole("heading", { level: 1, name: "Your cards are in the mail" })).toBeTruthy();
     expect(screen.getByText("Label printed — no scans yet")).toBeTruthy();
@@ -196,7 +262,7 @@ describe("a letter with no scans yet", () => {
 
 describe("a letter with a problem", () => {
   it.each(["failure", "error", "cancelled"])("tells a buyer to ask the seller on %s, and drops the lines that do not fit", (status) => {
-    queries.scanPage = { status, scans: [] };
+    queries.scanPage = { status, purchasedAt: BOUGHT, scans: [] };
     renderAt(`/track/${TOKEN}`);
     expect(screen.getByRole("heading", { level: 1, name: "Your envelope hit a snag" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Your cards are in the mail" })).toBeNull();
@@ -224,7 +290,7 @@ describe("a letter with a problem", () => {
 
 describe("the status announcement", () => {
   it("stays silent on first load, then says the new status when it changes", () => {
-    queries.scanPage = { status: "in_transit", scans: OUT_FOR_DELIVERY.scans.slice(0, 2) };
+    queries.scanPage = { status: "in_transit", purchasedAt: BOUGHT, scans: OUT_FOR_DELIVERY.scans.slice(0, 2) };
     const { rerender } = renderAt(`/track/${TOKEN}`);
     const region = screen.getByRole("status");
     expect(region.getAttribute("aria-live")).toBe("polite");
@@ -244,9 +310,9 @@ describe("the status announcement", () => {
   });
 
   it("stays silent when a scan lands without the status changing", () => {
-    queries.scanPage = { status: "in_transit", scans: OUT_FOR_DELIVERY.scans.slice(0, 2) };
+    queries.scanPage = { status: "in_transit", purchasedAt: BOUGHT, scans: OUT_FOR_DELIVERY.scans.slice(0, 2) };
     const { rerender } = renderAt(`/track/${TOKEN}`);
-    queries.scanPage = { status: "in_transit", scans: OUT_FOR_DELIVERY.scans.slice(0, 3) };
+    queries.scanPage = { status: "in_transit", purchasedAt: BOUGHT, scans: OUT_FOR_DELIVERY.scans.slice(0, 3) };
     act(() => {
       rerender(
         <MemoryRouter initialEntries={[`/track/${TOKEN}`]}>

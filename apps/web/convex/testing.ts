@@ -2688,6 +2688,37 @@ export const seedMyTestCredentials = action({
 // EasyPost object, so no flow can accidentally act on one.
 
 /**
+ * NEO-764 — the seller identity the buyer page shows. Gives the test user a
+ * public profile with a fixed display name (no photo, so the page shows the
+ * initial), so a spec can assert the store name. An existing profile keeps its
+ * username and everything else; only its display name is set. The username is
+ * derived from the user id, so it is unique per account.
+ */
+const SCAN_FIXTURE_STORE_NAME = "Dugout Card Shop";
+
+async function ensureScanFixtureProfile(ctx: MutationCtx, userId: string): Promise<void> {
+  const existing = await ctx.db
+    .query("publicProfiles")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .first();
+  const now = Date.now();
+  if (existing) {
+    if (existing.displayName !== SCAN_FIXTURE_STORE_NAME) {
+      await ctx.db.patch(existing._id, { displayName: SCAN_FIXTURE_STORE_NAME, updatedAt: now });
+    }
+    return;
+  }
+  const slug = userId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(-24);
+  await ctx.db.insert("publicProfiles", {
+    userId,
+    username: `dugout-shop-${slug}`,
+    displayName: SCAN_FIXTURE_STORE_NAME,
+    createdAt: now,
+    updatedAt: now,
+  });
+}
+
+/**
  * The name a flow passes in `sites` to ask for the scan fixture.
  *
  * Deliberately hyphenated and not a marketplace name, so it can never collide
@@ -2818,6 +2849,7 @@ export const seedMyTestLabelScans = internalMutation({
     if (row.scanPageToken === undefined) {
       await ctx.db.patch(row._id, { scanPageToken: newScanPageToken() });
     }
+    await ensureScanFixtureProfile(ctx, args.userId);
 
     const scans = [
       {
@@ -2948,6 +2980,7 @@ export const seedMyTestEmptyLabel = internalMutation({
     if (row.scanPageToken === undefined) {
       await ctx.db.patch(row._id, { scanPageToken: newScanPageToken() });
     }
+    await ensureScanFixtureProfile(ctx, args.userId);
     return { purchaseId: row._id, scans: 0, applied: true };
   },
 });
