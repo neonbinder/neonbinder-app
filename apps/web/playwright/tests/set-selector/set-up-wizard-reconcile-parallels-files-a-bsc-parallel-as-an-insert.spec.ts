@@ -288,7 +288,7 @@ test(
     // ══ 5a. THE COLUMN TAG in Reconcile inserts (Jason, 2026-12-04, as 3a): a BSC row's "BSC" tag is
     // visually hidden (the column heading says BSC) and still begins its name. Its count is the same
     // path as 3a and 5b (ReconcileStep -> VariantForm -> the row's description), keyed on this step's
-    // Insert type, but no BSC insert's line is in by now: the background Fetch asks one line at a time
+    // Insert type, but no BSC insert's line is in by now: the background Fetch asks up to 3 lines at a time
     // (the Base, then ~225 Inserts by name), and in the measured run this one, its first Insert line,
     // landed only after the whole spec had reached this step and failed here. So no count is asserted
     // on this step; 5b proves a BSC count.

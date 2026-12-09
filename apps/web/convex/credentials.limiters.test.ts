@@ -110,12 +110,11 @@ async function getToken(t: ReturnType<typeof convexTest>) {
 }
 
 describe("the browser service's own rate limit (60/min per key, /health per IP)", () => {
-  test("a 429 on the token read and on the login is logged with the limiter's headers", async () => {
+  test("a 429 on the token read is logged with the limiter's headers and mints nothing (NEO-754)", async () => {
     const t = convexTest(schema, modules);
     stubFetch(async (url) => {
       if (url.includes("/token")) return rateLimited();
-      if (url.includes("/login/bsc")) return rateLimited();
-      throw new Error(`unexpected fetch: ${url}`);
+      throw new Error(`unexpected fetch (no login on a rate-limited read): ${url}`);
     });
 
     const token = await getToken(t);
@@ -132,9 +131,7 @@ describe("the browser service's own rate limit (60/min per key, /health per IP)"
       resetSec: 37,
       retryAfterSec: 37,
     });
-    expect(fired.find((l) => l.route === "/login")).toMatchObject({
-      outcome: "rejected_429",
-    });
+    expect(fired.find((l) => l.route === "/login")).toBeUndefined();
     noIdentifiersLogged();
   });
 
