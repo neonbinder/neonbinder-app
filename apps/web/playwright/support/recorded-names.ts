@@ -169,6 +169,21 @@ export const RECORDED_NO_MATCH_NAMES = {
       "Dean Zayonce", "Doug Stromback", "Mark Yannetti", "Craig Hamelin",
     ],
   },
+  // NEO-771: the Football player the managing-stint spec owns (a saved head-coach stint, then a
+  // same-name twin for the merge preview). 1995 Tulsa Oilers / Memphis RiverKings CHL names
+  // (checklist fixtures no spec commits), recorded as Football no-matches by GUIDE "Enrichment
+  // fixtures" §4a from a laptop (2026-12-09: every trace transportFailed false, each search
+  // empty twice, then wikidata_player_no_match), and found in no Football catalogue row
+  // (players.resolveNamesForReview, matchCount 0) on a freshly seeded deployment.
+  "player-management-add-a-manager-stint": {
+    kind: "player",
+    sportQid: FOOTBALL,
+    names: [
+      "John Laan", "Trevor Ellerman", "Glen Lang", "Sylvain Naud", "Colin Baustad",
+      "Scott Brower", "Scott Kelsey", "Brent Fleetwood", "Kyuin Shim", "Trent Gleason",
+      "Rick Robus", "Herb Boxer",
+    ],
+  },
   "admin-players-same-name-birth-year": {
     kind: "player",
     sportQid: BASEBALL,

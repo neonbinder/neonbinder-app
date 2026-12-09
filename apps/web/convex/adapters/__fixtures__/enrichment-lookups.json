@@ -442,6 +442,12 @@
       "sportQid": "Q41323",
       "result": null
     },
+    "player|Q41323|brent fleetwood": {
+      "kind": "player",
+      "name": "Brent Fleetwood",
+      "sportQid": "Q41323",
+      "result": null
+    },
     "player|Q41323|brian gallentine": {
       "kind": "player",
       "name": "Brian Gallentine",
@@ -457,6 +463,12 @@
     "player|Q41323|carlos tovar trillo": {
       "kind": "player",
       "name": "Carlos Tovar Trillo",
+      "sportQid": "Q41323",
+      "result": null
+    },
+    "player|Q41323|colin baustad": {
+      "kind": "player",
+      "name": "Colin Baustad",
       "sportQid": "Q41323",
       "result": null
     },
@@ -478,9 +490,21 @@
       "sportQid": "Q41323",
       "result": null
     },
+    "player|Q41323|glen lang": {
+      "kind": "player",
+      "name": "Glen Lang",
+      "sportQid": "Q41323",
+      "result": null
+    },
     "player|Q41323|gustavo jose gil": {
       "kind": "player",
       "name": "Gustavo Jose Gil",
+      "sportQid": "Q41323",
+      "result": null
+    },
+    "player|Q41323|herb boxer": {
+      "kind": "player",
+      "name": "Herb Boxer",
       "sportQid": "Q41323",
       "result": null
     },
@@ -517,6 +541,12 @@
     "player|Q41323|jesus mendoza": {
       "kind": "player",
       "name": "Jesus Mendoza",
+      "sportQid": "Q41323",
+      "result": null
+    },
+    "player|Q41323|john laan": {
+      "kind": "player",
+      "name": "John Laan",
       "sportQid": "Q41323",
       "result": null
     },
@@ -559,6 +589,12 @@
     "player|Q41323|kendry morales": {
       "kind": "player",
       "name": "Kendry Morales",
+      "sportQid": "Q41323",
+      "result": null
+    },
+    "player|Q41323|kyuin shim": {
+      "kind": "player",
+      "name": "Kyuin Shim",
       "sportQid": "Q41323",
       "result": null
     },
@@ -628,6 +664,12 @@
       "sportQid": "Q41323",
       "result": null
     },
+    "player|Q41323|rick robus": {
+      "kind": "player",
+      "name": "Rick Robus",
+      "sportQid": "Q41323",
+      "result": null
+    },
     "player|Q41323|rickie weeks": {
       "kind": "player",
       "name": "Rickie Weeks",
@@ -640,9 +682,39 @@
       "sportQid": "Q41323",
       "result": null
     },
+    "player|Q41323|scott brower": {
+      "kind": "player",
+      "name": "Scott Brower",
+      "sportQid": "Q41323",
+      "result": null
+    },
+    "player|Q41323|scott kelsey": {
+      "kind": "player",
+      "name": "Scott Kelsey",
+      "sportQid": "Q41323",
+      "result": null
+    },
+    "player|Q41323|sylvain naud": {
+      "kind": "player",
+      "name": "Sylvain Naud",
+      "sportQid": "Q41323",
+      "result": null
+    },
     "player|Q41323|tomas salazar": {
       "kind": "player",
       "name": "Tomas Salazar",
+      "sportQid": "Q41323",
+      "result": null
+    },
+    "player|Q41323|trent gleason": {
+      "kind": "player",
+      "name": "Trent Gleason",
+      "sportQid": "Q41323",
+      "result": null
+    },
+    "player|Q41323|trevor ellerman": {
+      "kind": "player",
+      "name": "Trevor Ellerman",
       "sportQid": "Q41323",
       "result": null
     },

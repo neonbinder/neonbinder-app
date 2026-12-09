@@ -13,8 +13,7 @@
 //
 // Fixtures (GUIDE "Fixtures come from the UI"): the player and his team are
 // made by hand in the worker's custom sport (`customSport(env)`: no lookup on
-// create, so the spec re-runs on the same seed; every name carries the attempt
-// token). The playing stint is added and saved first, so the manager stint goes
+// create; every name carries the attempt token). The playing stint is added and saved first, so the manager stint goes
 // onto a player who already holds one. Nothing is deleted (R7).
 //
 // NEO-771: the box and the mark are the SPORT's word for a managing stint, read
@@ -35,19 +34,40 @@
 // seed. The spec reads the label it starts from off the box ("Manager" = none,
 // or "Head coach" once a seed carries it) and restores exactly that.
 //
-// The Football player is the catalogue's one Dan Marino (Football, b. 1961), and
-// he is only READ: his head-coach stint is added and removed again without a
-// Save, the reload proves nothing was written, and the team is a catalogue
-// team picked, not made. A Football player the spec could own needs a Football
-// name that reaches Wikidata (GUIDE "Enrichment fixtures": a recorded no-match
-// per worker), so the STORED head-coach stint read back after a reload, and the
-// merge dialog's "· head coach" line, are not proved here (open gap).
+// The catalogue's one Dan Marino (Football, b. 1961) is only READ: his
+// head-coach stint is added and removed again without a Save, the reload proves
+// nothing was written, and the team is a catalogue team picked, not made.
+//
+// The STORED head-coach stint is proved on a Football player the spec owns: a
+// real name from `recordedNoMatchName(env, "player-management-add-a-manager-stint")`
+// (GUIDE "Enrichment fixtures": a Football player's add reaches the lookup, so
+// the name is a recorded Football no-match, one per worker), with a hand-made
+// team (teams are not looked up; the name carries the attempt token). His
+// head-coach stint is saved and read back after a reload as "{team} ·
+// {from}–{to} · Head coach". Then a second Football player of the same name is
+// made through "Create player … anyway" (born 1970; the first has no birth
+// year, so the create forks), and the merge preview of the first into the
+// second shows the stint as "{team} · {from}–{to} · head coach" on the side
+// that goes away and under "What moves". Escape closes it; nothing is merged.
+// Both players are this worker's alone and stay (players have no delete).
+//
+// FRESH-ONLY (GUIDE "Fresh-only specs"): the recorded name is created once per
+// seed; a second run on the same seed finds it, the add form demotes "Create
+// player <name>" to "… anyway", and the spec fails there by name. Re-seed
+// (`--fresh`) before re-running.
 //
 // Back (house rule): Players is a real navigation from the Set Builder; choosing
 // a player replaces the URL by design, so Back leaves Player Management for the
 // Set Builder.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { addCareerStint, addPlayerByHand, createTeamInCareerEditor, expectPlayersLoaded } from "../../support/players";
+import {
+  addCareerStint,
+  addPlayerByHand,
+  createTeamInCareerEditor,
+  emptyListAndPickSport,
+  expectPlayersLoaded,
+} from "../../support/players";
+import { recordedNoMatchName } from "../../support/recorded-names";
 import { customSport, drillToCustom, escapeRe, setBuilderReady } from "../../support/set-builder";
 import { seedFootballStintLabel } from "../../support/football-suggestions";
 
@@ -60,7 +80,7 @@ const FOOTBALL_TEAM = "Miami Dolphins";
 const COACH_YEAR = "2001";
 
 test(
-  "Player Management — a stint added with the managing box ticked is a managing stint, named by the sport (\"Manager\" by default, football's \"Head coach\"), accepted beside a playing stint on the same team and year, a repeat is refused, and Save keeps it",
+  "Player Management — a stint added with the managing box ticked is a managing stint, named by the sport (\"Manager\" by default, football's \"Head coach\"), accepted beside a playing stint on the same team and year, a repeat is refused, Save keeps it, and the merge preview names a saved football one \"head coach\"",
   { tag: ["@admin"] },
   async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -274,6 +294,91 @@ test(
       await expect(headCoachBox).toHaveCount(0);
       await expect(managerRow).toBeVisible();
       await expect(removeManager).toBeVisible();
+
+      // ── NEO-771: a Football player of the spec's own, his head-coach stint SAVED and read back ──
+      const fb = recordedNoMatchName(env, "player-management-add-a-manager-stint");
+      const fbSearch = `Hcc${T}t`;
+      const fbTeam = `Hcl${T} ${fbSearch}`;
+      const fbRow = career.getByRole("button", { name: `${fbTeam} · 2010–2012 · Head coach`, exact: true });
+      const fbRemove = career.getByRole("button", { name: `Remove ${fbTeam} 2010 head coach stint`, exact: true });
+      await addPlayerByHand(page, fb, "Football");
+      await expect(headCoachBox).toBeVisible();
+      await createTeamInCareerEditor(page, { search: fbSearch, location: `Hcl${T}` });
+      await page.getByRole("button", { name: "Add team" }).click();
+      await page.getByRole("textbox", { name: "Search teams" }).fill(fbSearch);
+      await page
+        .getByRole("listbox", { name: "Team typeahead results" })
+        .getByRole("option", { name: new RegExp(`^Add ${escapeRe(fbTeam)}`) })
+        .click();
+      await expect(page.getByRole("button", { name: `Remove team ${fbTeam}` })).toBeVisible();
+      await fromYear.fill("2010");
+      await toYear.fill("2012");
+      if (isMobile) await headCoachBox.tap();
+      else await headCoachBox.check();
+      await expect(headCoachBox).toBeChecked();
+      if (isMobile) await addStint.tap();
+      else await addStint.click();
+      await expect(fbRow).toBeVisible();
+      await save.click();
+      await expect(page.getByText(`Saved ${fb}.`)).toBeVisible();
+      await expect(save).toBeDisabled();
+      await page.reload();
+      // A reload is a cold app load that waits on the Clerk session: the launch gate (R4).
+      await expect(page.getByRole("heading", { name: fb, exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(career.getByRole("listitem")).toHaveCount(1);
+      await expect(fbRow).toBeVisible();
+      await expect(fbRemove).toBeVisible();
+      await expect(career.getByRole("button", { name: /· Manager$/ })).toHaveCount(0);
+      await expect(headCoachBox).not.toBeChecked();
+      await expectAccessible(page, { label: "Player Management, Football player with a saved Head coach stint" });
+
+      // ── NEO-771: the merge preview names the stint "head coach" ──
+      // A twin of the same name, born 1970 ("Create anyway": the first has no birth year, so it forks).
+      await emptyListAndPickSport(page, "Football");
+      await page.getByRole("button", { name: "Add player" }).click();
+      await expect(page.getByRole("heading", { name: "Add a player" })).toBeVisible();
+      await page.getByRole("textbox", { name: "New player name" }).fill(fb);
+      await page.getByLabel(/^Birth year \(optional\)/).fill("1970");
+      await page.getByRole("button", { name: `Create player ${fb} anyway`, exact: true }).click();
+      await expect(page.getByRole("heading", { name: fb, exact: true })).toBeVisible();
+      await expect(page.getByText(`Added ${fb}`)).toBeVisible();
+      await expect(career.getByRole("listitem")).toHaveCount(0);
+
+      // Open the first (no birth year), the one holding the stint. The filter is fuzzy (near
+      // names from the catalogue list too), so his two rows are counted by their anchored name.
+      await filter.fill(fb);
+      const rowsOfFb = page.getByRole("main").getByRole("button", { name: new RegExp(`^${escapeRe(fb)}\\s*Football`) });
+      await expect(rowsOfFb).toHaveCount(2);
+      await rowsOfFb.filter({ hasNotText: "b. 1970" }).click();
+      await expect(page.getByRole("heading", { name: fb, exact: true })).toBeVisible();
+      await expect(fbRow).toBeVisible();
+
+      await page.getByRole("button", { name: "Merge into…", exact: true }).click();
+      const pickDialog = page.getByRole("dialog", { name: `Merge ${fb} into another player` });
+      await expect(pickDialog).toBeVisible();
+      await pickDialog.getByRole("combobox", { name: "Player to keep" }).fill(fb);
+      const keeper = page
+        .getByRole("listbox", { name: "Player to keep suggestions" })
+        .getByRole("option", { name: new RegExp(`^${escapeRe(fb)}`) });
+      // He is never offered himself: the twin is the one option of that name.
+      await expect(keeper).toHaveCount(1);
+      await expect(keeper).toContainText("Football · b. 1970");
+      await keeper.click();
+      const mergeDialog = page.getByRole("dialog", { name: `Merge ${fb} into ${fb} (b. 1970)?` });
+      await expect(mergeDialog).toBeVisible();
+      const preview = mergeDialog.getByRole("group", { name: "Merge preview" });
+      const gone = preview.getByRole("group", { name: `Merged-away player: ${fb}` });
+      await expect(gone.getByText(`${fbTeam} · 2010–2012 · head coach`, { exact: true })).toBeVisible();
+      await expect(preview.getByRole("region", { name: "What moves" }).getByRole("listitem")).toHaveText([
+        `Stint: ${fbTeam} · 2010–2012 · head coach`,
+      ]);
+      await expect(mergeDialog.getByText(/· manager$/)).toHaveCount(0);
+      await expectAccessible(page, { within: mergeDialog, label: "Player Management, merge preview with a head coach stint" });
+      // Escape: nothing is merged; both stay.
+      await page.keyboard.press("Escape");
+      await expect(mergeDialog).toHaveCount(0);
+      await expect(rowsOfFb).toHaveCount(2);
+      await expect(fbRow).toBeVisible();
     } finally {
       // R7: the shared football row goes back to the label it had.
       await seedFootballStintLabel(page, startingLabel);

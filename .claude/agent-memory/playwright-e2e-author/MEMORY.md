@@ -260,3 +260,4 @@
 - [Parallel build re-run reds](patterns_parallel_build_rerun_on_one_seed_reds_at_first_tick.md) — 2nd run per seed deletes 2x303 cards, tick 1 > 7 s; before/after log timing
 - [Football take-off](patterns_football_link_take_off_spec.md) — NEO-771 seed hop, ESPN first, ZZ codes, Dismiss settles
 - [Sport-row label spec](patterns_sport_row_label_spec_on_a_read_only_catalogue_player.md) — NEO-771: restore seen value; Football needs recorded name, read Dan Marino
+- [Football no-match pool](patterns_record_a_football_no_match_pool.md) — §4a capture, resolveNamesForReview check, fuzzy Players filter
