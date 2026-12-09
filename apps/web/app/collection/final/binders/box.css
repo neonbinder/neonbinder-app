@@ -337,13 +337,16 @@ button.nb-longbox {
 /*
  * NEO-765: in a sorted box the face itself lifts, so the art, the focus or
  * found ring and the quantity badge move together (the art lifting alone would
- * paint over the ring's top edge now the face no longer clips it).
+ * paint over the ring's top edge now the face no longer clips it). Hover is
+ * read off the stationary card, not the face, or the lifting face would drop
+ * the hover at its bottom edge and flicker.
  */
-.nb-box--sorted .nb-box-face:hover,
+.nb-box--sorted .nb-box-card:hover .nb-box-face,
 .nb-box--sorted .nb-box-face:focus-visible {
   transform: translateY(-6px);
 }
 .nb-box--sorted .nb-box-face > :first-child,
+.nb-box--sorted .nb-box-card:hover .nb-box-face > :first-child,
 .nb-box--sorted .nb-box-face:hover > :first-child,
 .nb-box--sorted .nb-box-face:focus-visible > :first-child {
   transform: none;
