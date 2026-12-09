@@ -1014,6 +1014,15 @@ function demoActions(stateRef: { current: DemoState }): CollectionActions {
       };
     },
 
+    async setBoxSort(container, on) {
+      const before = run((s) => demoOps.setBoxSort(s, container.id, on));
+      return {
+        undo: async () => {
+          run((s) => demoOps.setBoxSort(s, container.id, before));
+        },
+      };
+    },
+
     async relayPockets(container, placements) {
       const previous = run((s) => demoOps.relayPockets(s, container.id, placements));
       return {

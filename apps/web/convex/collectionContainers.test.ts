@@ -380,3 +380,98 @@ describe("empty and remove", () => {
     expect((await s.me.query(api.collectionWants.list, {}))[0].binderId).toBe(a);
   });
 });
+
+describe("NEO-765: setBoxSort", () => {
+  const sorted = async (s: S, id: Id<"collectionContainers">) => (await rowOf(s, id))?.sortBySet;
+  const listed = async (s: S, id: Id<"collectionContainers">) =>
+    (await s.me.query(api.collectionContainers.list, {})).find((c) => c._id === id);
+
+  test("a signed-out caller is refused", async () => {
+    const { t } = await setup();
+    await expect(
+      t.mutation(api.collectionContainers.setBoxSort, { containerId: "x" as Id<"collectionContainers">, on: true }),
+    ).rejects.toThrow(/Not authenticated|Validator|Invalid/);
+  });
+
+  test("turning it on stores true and the shelf shows it; turning it off removes the field", async () => {
+    const s = await setup();
+    const box = await mk(s, "box", "Box");
+    expect(await s.me.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: true })).toEqual({ previous: false });
+    expect(await sorted(s, box)).toBe(true);
+    expect((await listed(s, box))?.sortBySet).toBe(true);
+    expect(await s.me.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: false })).toEqual({ previous: true });
+    expect(await rowOf(s, box)).not.toHaveProperty("sortBySet");
+    expect(await listed(s, box)).not.toHaveProperty("sortBySet");
+  });
+
+  test("setting it to what it already is writes nothing and returns the previous", async () => {
+    const s = await setup();
+    const box = await mk(s, "box", "Box");
+    await s.t.run((ctx) => ctx.db.patch(box, { lastUpdated: 123 }));
+    expect(await s.me.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: false })).toEqual({ previous: false });
+    expect((await rowOf(s, box))?.lastUpdated).toBe(123);
+    await s.me.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: true });
+    await s.t.run((ctx) => ctx.db.patch(box, { lastUpdated: 456 }));
+    expect(await s.me.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: true })).toEqual({ previous: true });
+    expect((await rowOf(s, box))?.lastUpdated).toBe(456);
+  });
+
+  test("a binder is refused and keeps no setting", async () => {
+    const s = await setup();
+    const binder = await mk(s, "binder", "Binder");
+    await expect(s.me.mutation(api.collectionContainers.setBoxSort, { containerId: binder, on: true })).rejects.toThrow(
+      /Only a box sorts by set/,
+    );
+    expect(await rowOf(s, binder)).not.toHaveProperty("sortBySet");
+  });
+
+  test("another collector's box is refused and unchanged", async () => {
+    const s = await setup();
+    const box = await mk(s, "box", "Box");
+    await expect(s.them.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: true })).rejects.toThrow();
+    expect(await rowOf(s, box)).not.toHaveProperty("sortBySet");
+  });
+
+  test("a box over the sorted-view cap refuses turning on, and still allows turning off", async () => {
+    const s = await setup();
+    const box = await mk(s, "box", "Box");
+    await s.t.run((ctx) => ctx.db.patch(box, { count: { copies: 2001, lines: 2001 } }));
+    await expect(s.me.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: true })).rejects.toThrow(
+      /too many to keep sorted/,
+    );
+    expect(await rowOf(s, box)).not.toHaveProperty("sortBySet");
+    await s.t.run((ctx) => ctx.db.patch(box, { sortBySet: true }));
+    expect(await s.me.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: false })).toEqual({ previous: true });
+    expect(await rowOf(s, box)).not.toHaveProperty("sortBySet");
+  });
+
+  test("a box at exactly the cap can still be turned on", async () => {
+    const s = await setup();
+    const box = await mk(s, "box", "Box");
+    await s.t.run((ctx) => ctx.db.patch(box, { count: { copies: 2000, lines: 2000 } }));
+    await s.me.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: true });
+    expect(await sorted(s, box)).toBe(true);
+  });
+
+  test("it never touches a copy's row or the listing queue, on or off", async () => {
+    const s = await setup();
+    const box = await mk(s, "box", "Box");
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { quantity: 2, homeId: box, slot: 3 } });
+    const before = await copyRows(s);
+    const outboxBefore = await s.t.run((ctx) => ctx.db.query("listingOutbox").collect());
+    await s.me.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: true });
+    expect(await copyRows(s)).toEqual(before);
+    await s.me.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: false });
+    expect(await copyRows(s)).toEqual(before);
+    expect(before[0].slot).toBe(3);
+    expect(await s.t.run((ctx) => ctx.db.query("listingOutbox").collect())).toEqual(outboxBefore);
+    expect(await s.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).toEqual([]);
+  });
+
+  test("the shelf emits sortBySet only for a box", async () => {
+    const s = await setup();
+    const binder = await mk(s, "binder", "Binder");
+    await s.t.run((ctx) => ctx.db.patch(binder, { sortBySet: true }));
+    expect(await listed(s, binder)).not.toHaveProperty("sortBySet");
+  });
+});

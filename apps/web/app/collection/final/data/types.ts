@@ -618,6 +618,12 @@ export interface Container {
    * count 0 on every marketplace. Absent reads as listed.
    */
   listedOnMarketplaces?: boolean;
+  /**
+   * NEO-765 — a box only: true when it shows its cards in set order, flowing
+   * through its rows. Display only: the rows they were put in stay as they
+   * were. Absent means the rows rule.
+   */
+  sortBySet?: true;
 }
 
 /**

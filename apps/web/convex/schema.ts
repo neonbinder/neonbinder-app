@@ -4947,6 +4947,17 @@ export default defineSchema({
      */
     listedOnMarketplaces: v.optional(v.boolean()),
     /**
+     * NEO-765 — a BOX's "Sort by set" setting. Only `true` means anything: the
+     * box shows its cards in set order, flowing through its rows, and ignores
+     * the rows they were put in. Display only: a copy's row slot is never
+     * written or cleared by it, so turning it off brings the rows back as
+     * they were. Absent (every box made before the field, and every box by
+     * default) means the rows rule. Written only by
+     * `collectionContainers.setBoxSort`, which refuses a binder; no index,
+     * no backfill.
+     */
+    sortBySet: v.optional(v.literal(true)),
+    /**
      * NEO-370 — when the walk that queues this box's cards after a
      * "Listed on marketplaces" flip started (`listingSync.queueBoxForListing`);
      * cleared by the walk's last page. NB's bookkeeping, never shown. A flip
