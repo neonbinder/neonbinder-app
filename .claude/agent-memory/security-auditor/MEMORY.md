@@ -135,8 +135,6 @@
 - [Neo591 retry adoption token](patterns_neo591_retry_adoption_token.md) — row-stored retry token: exclusion must match adoption predicate; pin internal userId writers
 - [Neo602 era-aware alias rule](patterns_neo602_era_aware_alias_rule.md) — era numbers are security inputs; gate/prelude share one guard; per-card overrides; a place may clear a conflict only if the row stays unanswered
 - [Review-queue read pattern](review-queue-read-pattern.md) — entityReviewQueue reads: requireAdmin then assertOwnsRow; pin + cross-admin test; team pick is per name; cardNumber unbounded
-- [Neo555 fake eBay cutover](patterns_neo555_fake_ebay_cutover.md) — two-gate resolver; request-keyed key names; merge-deploy removals; retired lane leaves creds
-- [Listing text trust path](patterns_listing_text_trust_path.md) — generator text reaches eBay unescaped; a new input from a non-admin/marketplace write = finding
 - [Neo616 derived row field refresh](patterns_neo616_derived_row_field_refresh.md) — derived field via scheduled internal refresh: args grep, admin-gated doors, page re-arms; storedRowBytes parity
 - [Patterns neo426 teamless sport default](patterns_neo426_teamless_sport_default.md) — re-sync stamp ignores unaccepted incoming team; un-confirm has no marker
 - [Neo574 client id override](patterns_neo574_client_id_override.md) — per-card id override + stint writer: validator shape that held; dedupe gap
