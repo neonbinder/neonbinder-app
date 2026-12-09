@@ -59,6 +59,10 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
       // carrying that landing address, must not ship them. NEO-434: autocapture
       // records a clicked photo's `src`, which holds its copy-photo bearer token.
       before_send: scrubUrlSecrets,
+      // NEO-764: a `/track/<token>` link's href is a bearer for one label's scans,
+      // and session recording captures an href as raw DOM that `before_send` never
+      // sees, so the link is blocked from the recording.
+      session_recording: { blockSelector: 'a[href*="/track/"]' },
       debug: import.meta.env.MODE === "development",
     });
   }, []);

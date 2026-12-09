@@ -2460,3 +2460,114 @@ describe("NEO-749 — a refused MySlabs setting or connect by another signed-in 
     expect(fetched).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// NEO-764 — the buyer's scan page: an anonymous holder of a token reads one
+// label's scans and nothing else about it.
+// ---------------------------------------------------------------------------
+
+describe("NEO-764 — publicTracking.scanPage never ships a label's private fields", () => {
+  const SCAN_TOKEN = "Qw3_-Er5Ty7Ui9Op1As2Df";
+  const NOW = 1_700_000_000_000;
+
+  test("every forbidden field is seeded with a distinctive value and none of its key or value comes back", async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("labelPurchases", {
+        userId: "user_guard_seller_7f3a",
+        easypostShipmentId: "shp_guard_7f3a9c",
+        trackingCode: "9400guard7f3a9c000000000000",
+        costCents: 73917,
+        weightOz: 48211,
+        toAddress: {
+          name: "Guardname Recipient",
+          company: "Guardco Holdings",
+          line1: "7391 Guardline Boulevard",
+          line2: "Guardsuite 4821",
+          city: "Guardcity",
+          state: "ZX",
+          postalCode: "73917",
+          country: "ZZ",
+        },
+        labelUrl: "https://guard-labels.invalid/7f3a9c.png",
+        purchasedAt: NOW,
+        trackerId: "trk_guard_7f3a9c",
+        trackingStatus: "in_transit",
+        trackingStatusDetail: "guard_status_detail_7f3a",
+        trackerUpdatedAt: NOW,
+        lastScanAt: NOW,
+        estDeliveryAt: 1_777_777_777_777,
+        publicTrackingUrl: "https://guard-tracking.invalid/7f3a9c",
+        lastRefreshAt: NOW,
+        scans: [
+          {
+            at: NOW,
+            status: "in_transit",
+            message: "Arrived at USPS Regional Facility",
+            city: "TACOMA",
+            state: "WA",
+            zip: "98409-guardzip",
+            country: "GUARDCOUNTRY",
+          },
+        ],
+        scanPageToken: SCAN_TOKEN,
+      });
+    });
+
+    const result = await t.query(api.publicTracking.scanPage, { token: SCAN_TOKEN });
+    expect(result).not.toBeNull();
+    const text = JSON.stringify(result);
+
+    // The answer is the allowlist and nothing more.
+    expect(text).toContain("Arrived at USPS Regional Facility");
+
+    for (const key of [
+      "zip",
+      "country",
+      "trackingCode",
+      "toAddress",
+      "name",
+      "company",
+      "line1",
+      "line2",
+      "postalCode",
+      "userId",
+      "easypostShipmentId",
+      "trackerId",
+      "costCents",
+      "weightOz",
+      "labelUrl",
+      "publicTrackingUrl",
+      "estDeliveryAt",
+      "trackingStatusDetail",
+      "scanPageToken",
+    ]) {
+      expect(text, `key ${key}`).not.toContain(`"${key}"`);
+    }
+
+    for (const value of [
+      "user_guard_seller_7f3a",
+      "shp_guard_7f3a9c",
+      "9400guard7f3a9c000000000000",
+      "73917",
+      "48211",
+      "Guardname Recipient",
+      "Guardco Holdings",
+      "7391 Guardline Boulevard",
+      "Guardsuite 4821",
+      "Guardcity",
+      "ZX",
+      "ZZ",
+      "guard-labels.invalid",
+      "trk_guard_7f3a9c",
+      "guard_status_detail_7f3a",
+      "1777777777777",
+      "guard-tracking.invalid",
+      "98409-guardzip",
+      "GUARDCOUNTRY",
+      SCAN_TOKEN,
+    ]) {
+      expect(text, `value ${value}`).not.toContain(value);
+    }
+  });
+});

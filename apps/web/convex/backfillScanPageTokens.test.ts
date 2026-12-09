@@ -4,7 +4,7 @@
  * reschedules itself, and a rerun is a no-op.
  */
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { internal } from "./_generated/api";
 import schema from "./schema";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
@@ -91,5 +91,28 @@ describe("backfillScanPageTokens.run", () => {
     const rows = await allRows(t);
     expect(rows).toHaveLength(PURCHASE_PAGE + 1);
     for (const row of rows) expect(row.scanPageToken).toMatch(SCAN_PAGE_TOKEN_RE);
+  });
+
+  test("the answer, the log lines and the rescheduled args carry counts and the cursor, never a token", async () => {
+    const t = convexTest(schema, modules);
+    for (let n = 1; n <= PURCHASE_PAGE + 1; n++) await seedRow(t, n);
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "));
+    });
+    try {
+      const first = await t.mutation(internal.backfillScanPageTokens.run, { arm: true });
+      const scheduled = await t.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect());
+      const tokens = (await allRows(t)).map((row) => row.scanPageToken).filter((token): token is string => !!token);
+
+      expect(tokens.length).toBe(PURCHASE_PAGE);
+      expect(Object.keys(first).sort()).toEqual(["armed", "continueCursor", "filled", "isDone", "scanned"]);
+      expect(scheduled).toHaveLength(1);
+      expect(Object.keys(scheduled[0].args[0] as object).sort()).toEqual(["arm", "cursor"]);
+      const everything = JSON.stringify([first, scheduled.map((job) => job.args), logged]);
+      for (const token of tokens) expect(everything).not.toContain(token);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

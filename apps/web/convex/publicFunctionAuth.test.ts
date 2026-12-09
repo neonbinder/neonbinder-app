@@ -2781,9 +2781,15 @@ describe("NEO-360: the public share-link reads are public by intent; the switche
 });
 
 describe("NEO-764: the buyer scan page read is public by intent, and answers a stranger with nothing", () => {
-  test("publicTracking.scanPage answers an anonymous caller, and an unknown token reads as null", async () => {
+  test("publicTracking.scanPage answers an anonymous caller", async () => {
     const t = convexTest(schema, modules);
-    await expect(t.query(api.publicTracking.scanPage, { token: "Zz9_-Yy8Xx7Ww6Vv5Uu4Tt" })).resolves.toBeNull();
+    await expect(
+      t.query(api.publicTracking.scanPage, { token: "Zz9_-Yy8Xx7Ww6Vv5Uu4Tt" }),
+    ).resolves.toBeNull();
+  });
+
+  test("publicTracking.scanPage reads a malformed token as the same null", async () => {
+    const t = convexTest(schema, modules);
     await expect(t.query(api.publicTracking.scanPage, { token: "" })).resolves.toBeNull();
   });
 

@@ -26,6 +26,12 @@
  *     error message.
  *  4. Build the answer field by field from an allowlist (`scanPageValidator`).
  *     Never a spread row.
+ *  5. Filter the free text at THIS read, never at storage. A scan's message,
+ *     city and state come from a webhook body a seller can forge, so each is
+ *     normalised and held to a closed character set, and a message that looks
+ *     like a link, an address or a phone number is replaced by the words for
+ *     its scan status. The status is mapped onto a closed set of literals, so
+ *     a forged one reads as absent.
  *
  * Only stored scans are read: a buyer's view never triggers a refresh. The
  * live query picks up whatever the webhooks write.
@@ -34,6 +40,78 @@
 import { v } from "convex/values";
 import { query } from "./_generated/server";
 import { SCAN_PAGE_TOKEN_RE } from "../lib/shipping/scan-page-link";
+import { describeTrackingStatus } from "../lib/shipping/tracking-status";
+
+/**
+ * The statuses a buyer's page can be told: the keys of `STATUS_WORDS` in
+ * `lib/shipping/tracking-status.ts`, which the page maps to words. Anything
+ * else the row holds reads as absent.
+ */
+export const PUBLIC_TRACKING_STATUSES = [
+  "unknown",
+  "pre_transit",
+  "in_transit",
+  "out_for_delivery",
+  "delivered",
+  "available_for_pickup",
+  "return_to_sender",
+  "failure",
+  "error",
+  "cancelled",
+] as const;
+
+export type PublicTrackingStatus = (typeof PUBLIC_TRACKING_STATUSES)[number];
+
+export const publicTrackingStatusValidator = v.union(
+  v.literal("unknown"),
+  v.literal("pre_transit"),
+  v.literal("in_transit"),
+  v.literal("out_for_delivery"),
+  v.literal("delivered"),
+  v.literal("available_for_pickup"),
+  v.literal("return_to_sender"),
+  v.literal("failure"),
+  v.literal("error"),
+  v.literal("cancelled"),
+);
+
+function toPublicStatus(status: string | undefined): PublicTrackingStatus | undefined {
+  const key = status?.trim().toLowerCase();
+  return PUBLIC_TRACKING_STATUSES.find((known) => known === key);
+}
+
+const normalise = (text: string) => text.normalize("NFKC").replace(/\s+/g, " ").trim();
+
+/**
+ * A message is kept only if, once normalised, it is plain USPS wording: a
+ * closed character set, no link, no domain, no run of seven or more digits
+ * (a phone number or a tracking code). Otherwise the status's own words stand
+ * in for it.
+ */
+function publicMessage(message: string, status: string): string {
+  const text = normalise(message);
+  if (
+    /^[A-Za-z0-9 ,.'&()\/:-]{1,200}$/.test(text) &&
+    !/:\/\/|\bwww\b/i.test(text) &&
+    !/[A-Za-z0-9-]{2,}\.[A-Za-z]{2,}(?![A-Za-z])/.test(text) &&
+    !/\d(?:[\s().-]*\d){6,}/.test(text)
+  ) {
+    return text;
+  }
+  return describeTrackingStatus(status).label;
+}
+
+function publicCity(city: string | undefined): string | undefined {
+  if (city === undefined) return undefined;
+  const text = normalise(city);
+  return /^[A-Za-z .'-]{1,40}$/.test(text) ? text : undefined;
+}
+
+function publicState(state: string | undefined): string | undefined {
+  if (state === undefined) return undefined;
+  const text = state.trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(text) ? text : undefined;
+}
 
 /** The scans, oldest first: the order Label History's timeline reads in (and the order the row stores them). */
 const publicScanValidator = v.object({
@@ -46,7 +124,7 @@ const publicScanValidator = v.object({
 export const scanPageValidator = v.union(
   v.null(),
   v.object({
-    status: v.optional(v.string()),
+    status: v.optional(publicTrackingStatusValidator),
     scans: v.array(publicScanValidator),
   }),
 );
@@ -65,15 +143,20 @@ export const scanPage = query({
 
     const scans = [...(row.scans ?? [])]
       .sort((a, b) => a.at - b.at)
-      .map((scan) => ({
-        at: scan.at,
-        message: scan.message,
-        ...(scan.city !== undefined ? { city: scan.city } : {}),
-        ...(scan.state !== undefined ? { state: scan.state } : {}),
-      }));
+      .map((scan) => {
+        const city = publicCity(scan.city);
+        const state = publicState(scan.state);
+        return {
+          at: scan.at,
+          message: publicMessage(scan.message, scan.status),
+          ...(city !== undefined ? { city } : {}),
+          ...(state !== undefined ? { state } : {}),
+        };
+      });
 
+    const status = toPublicStatus(row.trackingStatus);
     return {
-      ...(row.trackingStatus !== undefined ? { status: row.trackingStatus } : {}),
+      ...(status !== undefined ? { status } : {}),
       scans,
     };
   },

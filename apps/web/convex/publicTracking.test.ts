@@ -8,7 +8,11 @@ import { describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import { newScanPageToken } from "./shipmentTracking";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { SCAN_PAGE_TOKEN_RE } from "../lib/shipping/scan-page-link";
+import { describeTrackingStatus } from "../lib/shipping/tracking-status";
+import { PUBLIC_TRACKING_STATUSES } from "./publicTracking";
 
 const modules = (
   import.meta as unknown as {
@@ -198,6 +202,130 @@ describe("publicTracking.scanPage", () => {
       for (const spy of spies) spy.mockRestore();
     }
   });
+});
+
+const LABEL_FOR_IN_TRANSIT = describeTrackingStatus("in_transit").label;
+
+async function messagesFor(
+  scans: Array<{ at: number; status: string; message: string; city?: string; state?: string }>,
+) {
+  const t = convexTest(schema, modules);
+  await seedRow(t, { scans });
+  const result = await t.query(api.publicTracking.scanPage, { token: TOKEN });
+  return result!.scans;
+}
+
+describe("publicTracking.scanPage filters the scan text at the read", () => {
+  test("real USPS wording passes unchanged, the whole fixture included", async () => {
+    const scans = await messagesFor(
+      [...SCANS, "Arrived at USPS Regional Facility", "Delivered, Front Door/Porch", "Notice Left (No Authorized Recipient Available)", "Departed Post Office", "USPS in possession of item.", "Out for Delivery, Expected Delivery by 8:00pm"].map(
+        (entry, i) => (typeof entry === "string" ? { at: NOW + i, status: "in_transit", message: entry } : entry),
+      ),
+    );
+    expect(scans.map((scan) => scan.message).sort()).toEqual(
+      [
+        "Origin Processing Cancellation of Postage",
+        "Destination MMP Processing",
+        "Delivery",
+        "Arrived at USPS Regional Facility",
+        "Delivered, Front Door/Porch",
+        "Notice Left (No Authorized Recipient Available)",
+        "Departed Post Office",
+        "USPS in possession of item.",
+        "Out for Delivery, Expected Delivery by 8:00pm",
+      ].sort(),
+    );
+  });
+
+  test.each([
+    ["an https URL", "See https://evil.example/pay now"],
+    ["a bare domain", "Visit evil.com today"],
+    ["www.", "Go to www.evil now"],
+    ["an email", "Mail me at a@evil.com"],
+    ["a dashed phone number", "Call 555-123-4567"],
+    ["a bracketed phone number", "Call (555) 123 4567"],
+    ["a plus-one phone number", "Call +1 555 123 4567"],
+    ["ten bare digits", "5551234567"],
+    ["a right-to-left override", "Delivered\u202Egpj.exe"],
+    ["a zero-width space", "Deliv\u200Bered"],
+    ["markup", "<b>Delivered</b>"],
+    ["an empty string", ""],
+    ["a whitespace-only string", "   "],
+    ["201 characters", "a".repeat(201)],
+    ["a full-width URL", "ｈｔｔｐｓ://evil.example"],
+  ])("%s falls back to the scan status's own words", async (_name, message) => {
+    const scans = await messagesFor([{ at: NOW, status: "in_transit", message }]);
+    expect(scans[0].message).toBe(LABEL_FOR_IN_TRANSIT);
+  });
+
+  test("a message is normalised: runs of whitespace collapse and the ends are trimmed", async () => {
+    const scans = await messagesFor([{ at: NOW, status: "in_transit", message: "  Arrived \n at   Hub  " }]);
+    expect(scans[0].message).toBe("Arrived at Hub");
+  });
+
+  test("the fallback follows the scan's own status", async () => {
+    const scans = await messagesFor([{ at: NOW, status: "delivered", message: "https://evil.example" }]);
+    expect(scans[0].message).toBe(describeTrackingStatus("delivered").label);
+  });
+
+  test("a city is kept when plain and omitted otherwise", async () => {
+    const scans = await messagesFor([
+      { at: 1, status: "in_transit", message: "A", city: "ST. LOUIS" },
+      { at: 2, status: "in_transit", message: "B", city: "O'FALLON" },
+      { at: 3, status: "in_transit", message: "C", city: "Tacoma@evil" },
+      { at: 4, status: "in_transit", message: "D", city: "Tacoma 98409" },
+      { at: 5, status: "in_transit", message: "E", city: "X".repeat(41) },
+      { at: 6, status: "in_transit", message: "F", city: "" },
+      { at: 7, status: "in_transit", message: "G", city: "  Des   Moines " },
+    ]);
+    expect(scans.map((scan) => scan.city)).toEqual(["ST. LOUIS", "O'FALLON", undefined, undefined, undefined, undefined, "Des Moines"]);
+    for (const scan of scans) expect(Object.keys(scan).sort()).toEqual(scan.city === undefined ? ["at", "message"] : ["at", "city", "message"]);
+  });
+
+  test("a state is trimmed and upper-cased, and omitted unless two letters", async () => {
+    const scans = await messagesFor([
+      { at: 1, status: "in_transit", message: "A", state: " wa " },
+      { at: 2, status: "in_transit", message: "B", state: "WA" },
+      { at: 3, status: "in_transit", message: "C", state: "Washington" },
+      { at: 4, status: "in_transit", message: "D", state: "W1" },
+      { at: 5, status: "in_transit", message: "E", state: "" },
+    ]);
+    expect(scans.map((scan) => scan.state)).toEqual(["WA", "WA", undefined, undefined, undefined]);
+  });
+});
+
+describe("publicTracking.scanPage status is a closed set of literals", () => {
+  test("the literals are exactly the keys of STATUS_WORDS", () => {
+    const source = readFileSync(join(__dirname, "..", "lib", "shipping", "tracking-status.ts"), "utf8");
+    const block = source.match(/const STATUS_WORDS[^=]*=\s*\{([\s\S]*?)\n\};/)![1];
+    const keys = [...block.matchAll(/^  (\w+):/gm)].map((match) => match[1]);
+    expect([...PUBLIC_TRACKING_STATUSES].sort()).toEqual(keys.sort());
+  });
+
+  test.each([...PUBLIC_TRACKING_STATUSES])("%s passes through", async (status) => {
+    const t = convexTest(schema, modules);
+    await seedRow(t, { trackingStatus: status });
+    const result = await t.query(api.publicTracking.scanPage, { token: TOKEN });
+    expect(result!.status).toBe(status);
+  });
+
+  test("case and padding are folded onto the literal", async () => {
+    const t = convexTest(schema, modules);
+    await seedRow(t, { trackingStatus: "  In_Transit " });
+    const result = await t.query(api.publicTracking.scanPage, { token: TOKEN });
+    expect(result!.status).toBe("in_transit");
+  });
+
+  test.each(["<script>alert(1)</script>", "https://evil.example", "delivered!", "", "in transit"])(
+    "%j reads as no status at all",
+    async (status) => {
+      const t = convexTest(schema, modules);
+      await seedRow(t, { trackingStatus: status });
+      const result = await t.query(api.publicTracking.scanPage, { token: TOKEN });
+      expect(result).not.toBeNull();
+      expect(Object.keys(result!)).toEqual(["scans"]);
+    },
+  );
 });
 
 describe("newScanPageToken", () => {

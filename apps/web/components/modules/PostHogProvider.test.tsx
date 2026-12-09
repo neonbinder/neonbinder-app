@@ -52,6 +52,30 @@ describe("PostHog init scrubs the eBay return's code and state (NEO-415)", () =>
     expect(out).toContain("project-key-stays");
   });
 
+  it("before_send redacts a clicked scan page link's token off autocapture (NEO-764)", () => {
+    vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "");
+    render(<PostHogProvider>x</PostHogProvider>);
+    const token = "Ab3_-Zq9Xw1Yt5Ur7Io2Pl";
+    const event = {
+      event: "$autocapture",
+      properties: {
+        $elements: [{ tag_name: "a", attr__href: `/track/${token}` }],
+        $elements_chain: `a:attr__href="/track/${token}"nth-child="2"nth-of-type="1";body:nth-child="2"`,
+        token: "project-key-stays",
+      },
+    };
+    const out = JSON.stringify(runAll(hooks(ph.init.mock.calls[0][1]), event));
+    expect(out).not.toContain(token);
+    expect(out).toContain("/track/<redacted>");
+    expect(out).toContain("project-key-stays");
+  });
+
+  it("session recording blocks a scan page link (NEO-764)", () => {
+    vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "");
+    render(<PostHogProvider>x</PostHogProvider>);
+    expect(ph.init.mock.calls[0][1].session_recording).toEqual({ blockSelector: 'a[href*="/track/"]' });
+  });
+
   it("under E2E, the diagnostic filter is kept AND the scrub runs on events it lets through", () => {
     vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "true");
     render(<PostHogProvider>x</PostHogProvider>);

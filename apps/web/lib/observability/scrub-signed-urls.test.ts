@@ -282,6 +282,22 @@ describe("scrubSignedStorageUrls: the buyer scan page token (NEO-764)", () => {
     expect(scrubbed).not.toContain(SCAN_TOKEN);
   });
 
+  test("redacts /track/ in any case, and a relative track/ path", () => {
+    const out = JSON.stringify(
+      scrubSignedStorageUrls({ a: `/TRACK/${SCAN_TOKEN}`, b: `/Track/${SCAN_TOKEN}?x=1`, c: `https%3A%2F%2Fa.test%2FTRACK%2F${SCAN_TOKEN}`, d: `track/${SCAN_TOKEN}` }),
+    );
+    expect(out).not.toContain(SCAN_TOKEN);
+    expect(out).toContain("/TRACK/<redacted>");
+    expect(out).toContain("/Track/<redacted>?x=1");
+    expect(out).toContain("%2FTRACK%2F<redacted>");
+    expect(out).toContain('"track/<redacted>"');
+  });
+
+  test("leaves soundtrack/ and other words ending in track alone", () => {
+    const value = { a: `soundtrack/${SCAN_TOKEN}`, b: `/soundtrack/${SCAN_TOKEN}`, c: `x-track/${SCAN_TOKEN}`, d: `https://a.test/backtrack/${SCAN_TOKEN}` };
+    expect(scrubSignedStorageUrls(value)).toBe(value);
+  });
+
   test("leaves a 22-character string outside /track/ alone, returning the same object", () => {
     const value = { url: `https://neonbinder.io/u/${SCAN_TOKEN}`, note: SCAN_TOKEN, track: "/tracking/Ab3_-Zq9Xw1Yt5Ur7Io2Pl" };
     expect(scrubSignedStorageUrls(value)).toBe(value);
