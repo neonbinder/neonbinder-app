@@ -8,14 +8,14 @@
  * attributes panel offers (Jason: "We should update the attribute panel to add
  * a button that says "Copy to Cards" that copies all attributes to cards.").
  *
- *   - `copyToCardsPlan` (read once, on demand) lists the rows the run walks,
+ *   - `updateCardsPlan` (read once, on demand) lists the rows the run walks,
  *     for the progress ledger, and counts the cards that would change, so the
  *     confirm dialog can say how many;
- *   - `copyToCardsPage` does one page of one row: patches each card the rules
- *     (`features/copyToCards.ts`) say to patch, and hands back a cursor until
+ *   - `updateCardsPage` does one page of one row: patches each card the rules
+ *     (`features/cardFeatureResolution.ts`) say to patch, and hands back a cursor until
  *     it is null.
  *
- * What a card becomes is `copyToCardPatch`: a value the row holds REPLACES the
+ * What a card becomes is `resolvedCardPatch`: a value the row holds REPLACES the
  * card's own, a value it does not hold leaves the card alone (Jason,
  * 2026-12-09). The write is `setCardFeature`'s: signedBy is seeded when
  * Autographed flips on (`seedSignedByOnAutograph`), an unedited listing
@@ -44,11 +44,11 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import { refreshedListingDescription } from "./cardDescriptionRefresh";
 import {
-  copyToCardPatch,
-  copyToCardsSource,
+  resolvedCardPatch,
+  cardResolutionSource,
   copyToRowFeatures,
-  type CopyToCardsSource,
-} from "./features/copyToCards";
+  type CardResolutionSource,
+} from "./features/cardFeatureResolution";
 import { seedSignedByOnAutograph } from "./selectorOptions";
 import { newStoredCardReadCache } from "./storedCardTitle";
 
@@ -58,41 +58,41 @@ type SelectorRow = Doc<"selectorOptions">;
 /**
  * Cards one page reads and patches. One paginated range, then at most one
  * patch per card plus the description's lookups (shared across the page by one
- * cache), plus the walk's node reads (at most `COPY_TO_CARDS_WALK` rows) —
+ * cache), plus the walk's node reads (at most `UPDATE_CARDS_WALK` rows) —
  * inside the ~900 operations the house treats as comfortable.
  */
-export const COPY_TO_CARDS_PAGE = 100;
+export const UPDATE_CARDS_PAGE = 100;
 /**
  * Rows the walk down reads at most (card-holding or not); past it,
  * `walkTruncated`. The run walks the same way, so a row past this cap is
  * neither counted nor ever visited by the run.
  */
-export const COPY_TO_CARDS_WALK = 500;
+export const UPDATE_CARDS_WALK = 500;
 /**
- * Cards `copyToCardsPlan` reads before it stops counting. A confirm dialog
+ * Cards `updateCardsPlan` reads before it stops counting. A confirm dialog
  * wants a number, not a walk of the catalogue; past this the counts are a floor
  * (`countTruncated`) and the run, which pages, still visits every card. The same
  * 2,000 as `NO_TEAM_COUNT_CAP`.
  */
-export const COPY_TO_CARDS_COUNT_CAP = 2000;
+export const UPDATE_CARDS_COUNT_CAP = 2000;
 /** Depth cutoff of the walks; the hierarchy is seven levels. */
 const MAX_WALK_DEPTH = 16;
 
 /** Levels a card can sit on (`cardChecklist.selectorOptionId`). */
 const CARD_LEVELS: ReadonlySet<string> = new Set(["variantType", "insert", "parallel"]);
 /** Levels the panel's button is offered at: a set and the parts of one. */
-const COPY_LEVELS: ReadonlySet<string> = new Set(["setName", "variantType", "insert", "parallel"]);
+const UPDATE_CARDS_LEVELS: ReadonlySet<string> = new Set(["setName", "variantType", "insert", "parallel"]);
 
 /** The row asked about is gone. */
-export const COPY_TO_CARDS_ROW_MISSING = "That part of the set isn't in Neon Binder anymore.";
+export const UPDATE_CARDS_ROW_MISSING = "That part of the set isn't in Neon Binder anymore.";
 /** The row asked about is a sport, year or manufacturer. */
-export const COPY_TO_CARDS_WRONG_LEVEL = "Copy to Cards works on a set or a part of one.";
+export const UPDATE_CARDS_WRONG_LEVEL = "Copy to Cards works on a set or a part of one.";
 /**
  * A cursor this run's checklist no longer matches (a row was added, removed or
  * emptied), or one no page handed out. The same sentence as
  * `cardNoTeamBulk.NO_TEAM_CHECKLIST_CHANGED`.
  */
-export const COPY_TO_CARDS_CHECKLIST_CHANGED = "This checklist changed mid-way. Give it another go.";
+export const UPDATE_CARDS_CHECKLIST_CHANGED = "This checklist changed mid-way. Give it another go.";
 
 const targetValidator = v.object({
   _id: v.id("selectorOptions"),
@@ -107,8 +107,8 @@ type Target = typeof targetValidator.type;
 /** The row asked about, checked: present and at a level the button is offered at. */
 async function requireCopyRoot(ctx: ReadCtx, rootId: Id<"selectorOptions">): Promise<SelectorRow> {
   const root = await ctx.db.get(rootId);
-  if (!root) throw new ConvexError(COPY_TO_CARDS_ROW_MISSING);
-  if (!COPY_LEVELS.has(root.level)) throw new ConvexError(COPY_TO_CARDS_WRONG_LEVEL);
+  if (!root) throw new ConvexError(UPDATE_CARDS_ROW_MISSING);
+  if (!UPDATE_CARDS_LEVELS.has(root.level)) throw new ConvexError(UPDATE_CARDS_WRONG_LEVEL);
   return root;
 }
 
@@ -130,7 +130,7 @@ async function sportOf(ctx: ReadCtx, row: SelectorRow): Promise<string | undefin
  * stored order, empty ones included: they take the row patch and no card
  * page). Exported for the tests.
  */
-export async function copyToCardsTargets(
+export async function updateCardsTargets(
   ctx: ReadCtx,
   root: SelectorRow,
 ): Promise<{ rows: SelectorRow[]; walkTruncated: boolean }> {
@@ -147,7 +147,7 @@ export async function copyToCardsTargets(
     for (const childId of row.children ?? []) {
       if (seen.has(childId as string)) continue;
       seen.add(childId as string);
-      if (read >= COPY_TO_CARDS_WALK) {
+      if (read >= UPDATE_CARDS_WALK) {
         walkTruncated = true;
         break;
       }
@@ -177,12 +177,12 @@ function autographFormatOf(row: SelectorRow): string | undefined {
 /**
  * What the run would do under one row, for the confirm dialog and the progress
  * ledger. Read ONCE, on demand (`useConvex().query`), never subscribed: it
- * reads up to `COPY_TO_CARDS_COUNT_CAP` cards.
+ * reads up to `UPDATE_CARDS_COUNT_CAP` cards.
  *
- * Refuses exactly what `copyToCardsPage` refuses (a row gone, above a set),
+ * Refuses exactly what `updateCardsPage` refuses (a row gone, above a set),
  * with the same sentence.
  */
-export const copyToCardsPlan = query({
+export const updateCardsPlan = query({
   args: { selectorOptionId: v.id("selectorOptions") },
   returns: v.object({
     /** The ledger's rows, in the order the pages walk them. */
@@ -200,12 +200,12 @@ export const copyToCardsPlan = query({
     /** Rows (the root excepted) whose own attributes the run would update. */
     rowsToChange: v.number(),
     /**
-     * The walk hit `COPY_TO_CARDS_WALK`: rows past it are left out of these
+     * The walk hit `UPDATE_CARDS_WALK`: rows past it are left out of these
      * numbers AND the run will not visit them.
      */
     walkTruncated: v.boolean(),
     /**
-     * The count hit `COPY_TO_CARDS_COUNT_CAP`: the card numbers are a floor,
+     * The count hit `UPDATE_CARDS_COUNT_CAP`: the card numbers are a floor,
      * and the run, which pages, still visits every card on the listed rows.
      */
     countTruncated: v.boolean(),
@@ -213,8 +213,8 @@ export const copyToCardsPlan = query({
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const root = await requireCopyRoot(ctx, args.selectorOptionId);
-    const source = copyToCardsSource(root, await sportOf(ctx, root));
-    const walk = await copyToCardsTargets(ctx, root);
+    const source = cardResolutionSource(root, await sportOf(ctx, root));
+    const walk = await updateCardsTargets(ctx, root);
     let countTruncated = false;
     let cardsToChange = 0;
     let cardsMatching = 0;
@@ -223,7 +223,7 @@ export const copyToCardsPlan = query({
     const targets: Array<Target & { toChange: number }> = [];
     for (const row of walk.rows) {
       let toChange = 0;
-      const room = Math.max(0, COPY_TO_CARDS_COUNT_CAP - examined);
+      const room = Math.max(0, UPDATE_CARDS_COUNT_CAP - examined);
       const hasNoCards = row.cardCount === 0;
       // Once a card past the cap has been seen the numbers are a floor and
       // nothing more is read. Until then a full count still asks each later
@@ -238,7 +238,7 @@ export const copyToCardsPlan = query({
         if (cards.length > room) countTruncated = true;
         for (const card of cards.slice(0, room)) {
           examined++;
-          if (copyToCardPatch(card, source, autographFormatOf(row)) === null) cardsMatching++;
+          if (resolvedCardPatch(card, source, autographFormatOf(row)) === null) cardsMatching++;
           else toChange++;
         }
       }
@@ -262,13 +262,13 @@ export const copyToCardsPlan = query({
 // ───────────────────────────────────────────────────────────────────────────
 
 /**
- * Where a run is: `i` the target's index in `copyToCardsTargets` order, `t`
+ * Where a run is: `i` the target's index in `updateCardsTargets` order, `t`
  * that target's id, `c` the page cursor inside it, and `r` the row the run
  * started from. Null for the first page.
  */
 type CopyCursor = { i: number; t: string | null; c: string | null };
 
-export function parseCopyToCardsCursor(raw: string | null, rootId: Id<"selectorOptions">): CopyCursor {
+export function parseUpdateCardsCursor(raw: string | null, rootId: Id<"selectorOptions">): CopyCursor {
   if (raw === null) return { i: 0, t: null, c: null };
   try {
     const parsed = JSON.parse(raw) as { i?: unknown; t?: unknown; c?: unknown; r?: unknown };
@@ -285,7 +285,7 @@ export function parseCopyToCardsCursor(raw: string | null, rootId: Id<"selectorO
   } catch {
     // fall through
   }
-  throw new ConvexError(COPY_TO_CARDS_CHECKLIST_CHANGED);
+  throw new ConvexError(UPDATE_CARDS_CHECKLIST_CHANGED);
 }
 
 function formatCopyCursor(
@@ -312,16 +312,16 @@ const copyPageValidator = v.object({
   cursor: v.union(v.string(), v.null()),
 });
 
-export type CopyToCardsPage = typeof copyPageValidator.type;
+export type UpdateCardsPage = typeof copyPageValidator.type;
 
-/** One page of the run, with no auth check: `copyToCardsPage` checks it first. Exported for the tests. */
-export async function runCopyToCardsPage(
+/** One page of the run, with no auth check: `updateCardsPage` checks it first. Exported for the tests. */
+export async function runUpdateCardsPage(
   ctx: MutationCtx,
   args: { selectorOptionId: Id<"selectorOptions">; cursor: string | null },
-): Promise<CopyToCardsPage> {
-  const at = parseCopyToCardsCursor(args.cursor, args.selectorOptionId);
+): Promise<UpdateCardsPage> {
+  const at = parseUpdateCardsCursor(args.cursor, args.selectorOptionId);
   const root = await requireCopyRoot(ctx, args.selectorOptionId);
-  const { rows } = await copyToCardsTargets(ctx, root);
+  const { rows } = await updateCardsTargets(ctx, root);
   if (rows.length === 0 && args.cursor === null) {
     return {
       targetId: null,
@@ -338,12 +338,12 @@ export async function runCopyToCardsPage(
   // moved under the run would otherwise send this page into a different
   // row's cards with another row's page cursor.
   if (at.i >= rows.length || (at.t !== null && (rows[at.i]._id as string) !== at.t)) {
-    throw new ConvexError(COPY_TO_CARDS_CHECKLIST_CHANGED);
+    throw new ConvexError(UPDATE_CARDS_CHECKLIST_CHANGED);
   }
   const target = rows[at.i];
   // The root's attributes are read on every page, so an edit between pages
   // is the one the next page copies.
-  const source: CopyToCardsSource = copyToCardsSource(root, await sportOf(ctx, root));
+  const source: CardResolutionSource = cardResolutionSource(root, await sportOf(ctx, root));
   const now = Date.now();
 
   // Rows beneath follow too: on the target's first page its own attributes
@@ -364,7 +364,7 @@ export async function runCopyToCardsPage(
       : await ctx.db
           .query("cardChecklist")
           .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", target._id))
-          .paginate({ cursor: at.c, numItems: COPY_TO_CARDS_PAGE });
+          .paginate({ cursor: at.c, numItems: UPDATE_CARDS_PAGE });
   // One lookup cache per page, so the description's chain, teams and players
   // are read once.
   const descriptionCache = newStoredCardReadCache();
@@ -374,7 +374,7 @@ export async function runCopyToCardsPage(
   let alreadyMatched = 0;
   for (const card of page.page) {
     scanned++;
-    const patch = copyToCardPatch(card, source, autographFormat);
+    const patch = resolvedCardPatch(card, source, autographFormat);
     if (patch === null) {
       alreadyMatched++;
       continue;
@@ -407,12 +407,12 @@ export async function runCopyToCardsPage(
 }
 
 /**
- * Copy the row's attributes onto the cards beneath it, `COPY_TO_CARDS_PAGE`
+ * Copy the row's attributes onto the cards beneath it, `UPDATE_CARDS_PAGE`
  * cards per call. Call again with the returned `cursor` until it is null.
  * Idempotent: a card already carrying every value is counted
  * (`alreadyMatched`), never rewritten.
  */
-export const copyToCardsPage = mutation({
+export const updateCardsPage = mutation({
   args: {
     /** The row whose attributes are copied: a set, variant type, insert or parallel. */
     selectorOptionId: v.id("selectorOptions"),
@@ -422,11 +422,11 @@ export const copyToCardsPage = mutation({
   returns: copyPageValidator,
   handler: async (ctx, args) => {
     const userId = await requireAdmin(ctx);
-    const result = await runCopyToCardsPage(ctx, args);
+    const result = await runUpdateCardsPage(ctx, args);
     // Ids and counts only.
     console.log(
       JSON.stringify({
-        msg: "card_features_copy_page",
+        msg: "card_features_resolve_page",
         selectorOptionId: args.selectorOptionId,
         targetId: result.targetId,
         targetIndex: result.targetIndex,

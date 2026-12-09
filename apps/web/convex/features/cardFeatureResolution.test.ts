@@ -1,5 +1,5 @@
 /**
- * NEO-773 — Copy to Cards, the pure rules (`features/copyToCards.ts`): which
+ * NEO-773 — Copy to Cards, the pure rules (`features/cardFeatureResolution.ts`): which
  * attributes are copied, and what one card (or one row beneath) becomes.
  * Replace semantics (Jason, 2026-12-09): a value the row holds replaces the
  * card's own; one it does not hold leaves the card alone.
@@ -7,23 +7,23 @@
 
 import { describe, expect, test } from "vitest";
 import {
-  copyToCardPatch,
-  copyToCardsKeys,
-  copyToCardsSource,
-  copyToCardsTraitKeys,
+  resolvedCardPatch,
+  resolvedCardKeys,
+  cardResolutionSource,
+  resolvedTraitKeys,
   copyToRowFeatures,
-  type CopyToCardsSource,
-} from "./copyToCards";
+  type CardResolutionSource,
+} from "./cardFeatureResolution";
 
-const source = (over: Partial<CopyToCardsSource> = {}): CopyToCardsSource => ({
+const source = (over: Partial<CardResolutionSource> = {}): CardResolutionSource => ({
   features: {},
   traits: {},
   ...over,
 });
 
-describe("copyToCardsKeys", () => {
+describe("resolvedCardKeys", () => {
   test("is what the panel shows, minus node-only, retired and trait keys", () => {
-    expect(copyToCardsKeys({ level: "insert", sport: "Baseball" })).toEqual([
+    expect(resolvedCardKeys({ level: "insert", sport: "Baseball" })).toEqual([
       "era",
       "vintage",
       "season",
@@ -41,7 +41,7 @@ describe("copyToCardsKeys", () => {
   });
 
   test("never the keys a card must not take from a row", () => {
-    const keys = copyToCardsKeys({ level: "setName" });
+    const keys = resolvedCardKeys({ level: "setName" });
     for (const never of [
       "parallelName",
       "signedBy",
@@ -62,7 +62,7 @@ describe("copyToCardsKeys", () => {
   });
 
   test("the trait toggles are their own list", () => {
-    expect(copyToCardsTraitKeys({ level: "insert" })).toEqual([
+    expect(resolvedTraitKeys({ level: "insert" })).toEqual([
       "shortPrint",
       "isReprint",
       "isCaseHit",
@@ -72,10 +72,10 @@ describe("copyToCardsKeys", () => {
   });
 });
 
-describe("copyToCardsSource", () => {
+describe("cardResolutionSource", () => {
   test("holds only the copied keys the row stores a value for", () => {
     expect(
-      copyToCardsSource(
+      cardResolutionSource(
         {
           level: "insert",
           features: {
@@ -99,20 +99,20 @@ describe("copyToCardsSource", () => {
 
   test("the default Print run is read as a new card reads it, on rows cards hang from only", () => {
     const features = { defaultPrintRun: "99" };
-    expect(copyToCardsSource({ level: "insert", features }).printRun).toBe(99);
-    expect(copyToCardsSource({ level: "parallel", features }).printRun).toBe(99);
-    expect(copyToCardsSource({ level: "variantType", features }).printRun).toBe(99);
-    expect(copyToCardsSource({ level: "setName", features }).printRun).toBeUndefined();
+    expect(cardResolutionSource({ level: "insert", features }).printRun).toBe(99);
+    expect(cardResolutionSource({ level: "parallel", features }).printRun).toBe(99);
+    expect(cardResolutionSource({ level: "variantType", features }).printRun).toBe(99);
+    expect(cardResolutionSource({ level: "setName", features }).printRun).toBeUndefined();
     expect(
-      copyToCardsSource({ level: "insert", features: { defaultPrintRun: "lots" } }).printRun,
+      cardResolutionSource({ level: "insert", features: { defaultPrintRun: "lots" } }).printRun,
     ).toBeUndefined();
-    expect(copyToCardsSource({ level: "insert", features: {} }).printRun).toBeUndefined();
+    expect(cardResolutionSource({ level: "insert", features: {} }).printRun).toBeUndefined();
   });
 });
 
-describe("copyToCardPatch: plain attributes", () => {
+describe("resolvedCardPatch: plain attributes", () => {
   test("a held value replaces the card's own; one the row does not hold is left alone", () => {
-    const patch = copyToCardPatch(
+    const patch = resolvedCardPatch(
       { features: { era: "Vintage (1970-79)", cardSize: "Standard", signedBy: "Keep Me" } },
       source({ features: { era: "Modern (1980-Now)", cardThickness: "35" } }),
     );
@@ -128,13 +128,13 @@ describe("copyToCardPatch: plain attributes", () => {
 
   test("a card already carrying every value is null: already matched", () => {
     expect(
-      copyToCardPatch({ features: { era: "Modern (1980-Now)", cardSize: "x" } }, source({ features: { era: "Modern (1980-Now)" } })),
+      resolvedCardPatch({ features: { era: "Modern (1980-Now)", cardSize: "x" } }, source({ features: { era: "Modern (1980-Now)" } })),
     ).toBeNull();
-    expect(copyToCardPatch({}, source())).toBeNull();
+    expect(resolvedCardPatch({}, source())).toBeNull();
   });
 
   test("a value is copied as stored: an old Card Thickness \"20pt\" does not throw", () => {
-    expect(copyToCardPatch({}, source({ features: { cardThickness: "20pt" } }))).toEqual({
+    expect(resolvedCardPatch({}, source({ features: { cardThickness: "20pt" } }))).toEqual({
       features: { cardThickness: "20pt" },
     });
   });
@@ -142,25 +142,25 @@ describe("copyToCardPatch: plain attributes", () => {
   test("an AU card whose row names a format keeps its Autographed", () => {
     const row = source({ features: { autographed: "None", era: "Modern (1980-Now)" } });
     expect(
-      copyToCardPatch({ attributes: ["AU"], features: { autographed: "On Card" } }, row, "On Card"),
+      resolvedCardPatch({ attributes: ["AU"], features: { autographed: "On Card" } }, row, "On Card"),
     ).toEqual({ features: { autographed: "On Card", era: "Modern (1980-Now)" } });
     // A card without AU takes the row's value, format or not.
     expect(
-      copyToCardPatch({ attributes: [], features: { autographed: "On Card" } }, row, "On Card")?.features
+      resolvedCardPatch({ attributes: [], features: { autographed: "On Card" } }, row, "On Card")?.features
         ?.autographed,
     ).toBe("None");
     // AU with no format on the row says nothing, so the row's value applies.
     expect(
-      copyToCardPatch({ attributes: ["AU"], features: { autographed: "On Card" } }, row)?.features
+      resolvedCardPatch({ attributes: ["AU"], features: { autographed: "On Card" } }, row)?.features
         ?.autographed,
     ).toBe("None");
   });
 });
 
-describe("copyToCardPatch: trait toggles replace the chips", () => {
+describe("resolvedCardPatch: trait toggles replace the chips", () => {
   test("\"on\" puts the chip a new card would get on the card", () => {
     expect(
-      copyToCardPatch(
+      resolvedCardPatch(
         { attributes: ["RC"] },
         source({
           traits: {
@@ -177,7 +177,7 @@ describe("copyToCardPatch: trait toggles replace the chips", () => {
 
   test("\"off\" takes the chip off, whatever its case, and keeps the rest in order", () => {
     expect(
-      copyToCardPatch(
+      resolvedCardPatch(
         { attributes: ["RC", "reprint", "SP", "CASEHIT", "AU"] },
         source({ traits: { isReprint: "false", shortPrint: "None", isCaseHit: "true" } }),
       ),
@@ -186,41 +186,41 @@ describe("copyToCardPatch: trait toggles replace the chips", () => {
 
   test("Short Print on swaps the other short print chip", () => {
     expect(
-      copyToCardPatch({ attributes: ["SP"] }, source({ traits: { shortPrint: "SSP" } })),
+      resolvedCardPatch({ attributes: ["SP"] }, source({ traits: { shortPrint: "SSP" } })),
     ).toEqual({ attributes: ["SSP"] });
     expect(
-      copyToCardPatch({ attributes: ["SSP"] }, source({ traits: { shortPrint: "SP" } })),
+      resolvedCardPatch({ attributes: ["SSP"] }, source({ traits: { shortPrint: "SP" } })),
     ).toEqual({ attributes: ["SP"] });
   });
 
   test("a toggle the row does not hold leaves the card's chip alone", () => {
     expect(
-      copyToCardPatch({ attributes: ["SP", "REPRINT", "RELIC"] }, source({ traits: { isCaseHit: "true" } })),
+      resolvedCardPatch({ attributes: ["SP", "REPRINT", "RELIC"] }, source({ traits: { isCaseHit: "true" } })),
     ).toEqual({ attributes: ["SP", "REPRINT", "RELIC", "CASEHIT"] });
-    expect(copyToCardPatch({ attributes: ["SP", "REPRINT"] }, source())).toBeNull();
+    expect(resolvedCardPatch({ attributes: ["SP", "REPRINT"] }, source())).toBeNull();
   });
 
   test("a chip already on, or an \"off\" with nothing to remove, is already matched", () => {
     expect(
-      copyToCardPatch({ attributes: ["REPRINT"] }, source({ traits: { isReprint: "true", isRelic: "false" } })),
+      resolvedCardPatch({ attributes: ["REPRINT"] }, source({ traits: { isReprint: "true", isRelic: "false" } })),
     ).toBeNull();
   });
 
   test("a trait is never written as a feature", () => {
-    const patch = copyToCardPatch({}, source({ traits: { isReprint: "true" } }));
+    const patch = resolvedCardPatch({}, source({ traits: { isReprint: "true" } }));
     expect(patch).toEqual({ attributes: ["REPRINT"] });
   });
 });
 
-describe("copyToCardPatch: Print run", () => {
+describe("resolvedCardPatch: Print run", () => {
   test("the row's default overwrites the card's run", () => {
-    expect(copyToCardPatch({ printRun: 25 }, source({ printRun: 99 }))).toEqual({ printRun: 99 });
-    expect(copyToCardPatch({}, source({ printRun: 99 }))).toEqual({ printRun: 99 });
+    expect(resolvedCardPatch({ printRun: 25 }, source({ printRun: 99 }))).toEqual({ printRun: 99 });
+    expect(resolvedCardPatch({}, source({ printRun: 99 }))).toEqual({ printRun: 99 });
   });
 
   test("the same run is matched; no row run leaves the card's run alone", () => {
-    expect(copyToCardPatch({ printRun: 99 }, source({ printRun: 99 }))).toBeNull();
-    expect(copyToCardPatch({ printRun: 25 }, source())).toBeNull();
+    expect(resolvedCardPatch({ printRun: 99 }, source({ printRun: 99 }))).toBeNull();
+    expect(resolvedCardPatch({ printRun: 25 }, source())).toBeNull();
   });
 });
 

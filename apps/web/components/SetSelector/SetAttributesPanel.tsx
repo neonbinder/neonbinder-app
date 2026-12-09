@@ -50,7 +50,7 @@ import PromoteToSetControl from "./PromoteToSetControl";
 import PublishedChecklistPanel from "./PublishedChecklistPanel";
 import TeamPicker, { type TeamPickerLabels } from "./TeamPicker";
 import { NO_TEAM_LABELS, NO_TEAM_TEXT } from "./team-picker-labels";
-import CopyToCardsControl from "./CopyToCardsControl";
+import UpdateCardsControl from "./UpdateCardsControl";
 import EveryCardPlayerControl from "./EveryCardPlayerControl";
 import SetLeagueRow from "./SetLeagueRow";
 import NoTeamCardsControl from "./NoTeamCardsControl";
@@ -1508,8 +1508,8 @@ export default function SetAttributesPanel({
           stays on screen when the panel is collapsed, until dismissed. Keyed
           on the row so a note or a finished run never carries over. */}
       {showTeamRow && (
-        <CopyToCardsControl
-          key={`copy-to-cards-${selectorOptionId}`}
+        <UpdateCardsControl
+          key={`update-cards-${selectorOptionId}`}
           selectorOptionId={selectorOptionId}
           level={leafLevel}
           rowName={row.value}

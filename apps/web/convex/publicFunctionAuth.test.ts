@@ -5102,10 +5102,10 @@ describe("NEO-773: Copy to Cards is admin-gated", () => {
   const CALLS: Array<
     [string, (t: ReturnType<typeof convexTest>, rowId: Id<"selectorOptions">) => Promise<unknown>]
   > = [
-    ["cardFeaturesCopy.copyToCardsPlan", (t, rowId) => t.query(api.cardFeaturesCopy.copyToCardsPlan, { selectorOptionId: rowId })],
+    ["cardFeaturesResolve.updateCardsPlan", (t, rowId) => t.query(api.cardFeaturesResolve.updateCardsPlan, { selectorOptionId: rowId })],
     [
-      "cardFeaturesCopy.copyToCardsPage",
-      (t, rowId) => t.mutation(api.cardFeaturesCopy.copyToCardsPage, { selectorOptionId: rowId, cursor: null }),
+      "cardFeaturesResolve.updateCardsPage",
+      (t, rowId) => t.mutation(api.cardFeaturesResolve.updateCardsPage, { selectorOptionId: rowId, cursor: null }),
     ],
   ];
 
@@ -5132,8 +5132,8 @@ describe("NEO-773: Copy to Cards is admin-gated", () => {
   });
 
   test("both calls the admin gate before any read or write", () => {
-    const src = readFileSync(join(__dirname, "cardFeaturesCopy.ts"), "utf8");
-    for (const name of ["copyToCardsPlan", "copyToCardsPage"]) {
+    const src = readFileSync(join(__dirname, "cardFeaturesResolve.ts"), "utf8");
+    for (const name of ["updateCardsPlan", "updateCardsPage"]) {
       const at = src.indexOf(`export const ${name} = `);
       const handler = src.indexOf("handler: async (ctx", at);
       const body = src.slice(handler, handler + 300);

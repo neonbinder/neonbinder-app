@@ -1,5 +1,5 @@
 /**
- * NEO-773 — "Copy to Cards" (`cardFeaturesCopy`): the plan the confirm dialog
+ * NEO-773 — "Copy to Cards" (`cardFeaturesResolve`): the plan the confirm dialog
  * reads and the paged run that puts a row's attributes on the cards beneath it.
  *
  *   Baseball › 2024 › Topps (setName)
@@ -23,13 +23,13 @@ import { generateListingDescription } from "./features/generateListing";
 import { listingInputsForStoredCard } from "./storedCardTitle";
 import { teamRowFields } from "./lib/teamRow";
 import {
-  COPY_TO_CARDS_CHECKLIST_CHANGED,
-  COPY_TO_CARDS_COUNT_CAP,
-  COPY_TO_CARDS_PAGE,
-  COPY_TO_CARDS_ROW_MISSING,
-  COPY_TO_CARDS_WRONG_LEVEL,
-  type CopyToCardsPage,
-} from "./cardFeaturesCopy";
+  UPDATE_CARDS_CHECKLIST_CHANGED,
+  UPDATE_CARDS_COUNT_CAP,
+  UPDATE_CARDS_PAGE,
+  UPDATE_CARDS_ROW_MISSING,
+  UPDATE_CARDS_WRONG_LEVEL,
+  type UpdateCardsPage,
+} from "./cardFeaturesResolve";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -142,12 +142,12 @@ const cardOf = (t: T, id: CardId) => t.run(async (ctx) => (await ctx.db.get(id))
 const rowOf = (t: T, id: RowId) => t.run(async (ctx) => (await ctx.db.get(id))!);
 
 /** Run every page from `rootId` and hand back each page. */
-async function runAll(t: T, rootId: RowId): Promise<CopyToCardsPage[]> {
+async function runAll(t: T, rootId: RowId): Promise<UpdateCardsPage[]> {
   const asAdmin = t.withIdentity(ADMIN);
-  const pages: CopyToCardsPage[] = [];
+  const pages: UpdateCardsPage[] = [];
   let cursor: string | null = null;
   do {
-    const page: CopyToCardsPage = await asAdmin.mutation(api.cardFeaturesCopy.copyToCardsPage, {
+    const page: UpdateCardsPage = await asAdmin.mutation(api.cardFeaturesResolve.updateCardsPage, {
       selectorOptionId: rootId,
       cursor,
     });
@@ -160,7 +160,7 @@ async function runAll(t: T, rootId: RowId): Promise<CopyToCardsPage[]> {
 const MODERN = "Modern (1980-Now)";
 const VINTAGE = "Vintage (1970-79)";
 
-describe("copyToCardsPlan", () => {
+describe("updateCardsPlan", () => {
   test("lists the rows beneath in walk order (empty ones too) and counts what would change", async () => {
     const t = harness();
     const rows = await seed(
@@ -173,7 +173,7 @@ describe("copyToCardsPlan", () => {
     await card(t, rows.gold);
     await card(t, rows.heritage, { features: { era: MODERN } });
 
-    const plan = await t.withIdentity(ADMIN).query(api.cardFeaturesCopy.copyToCardsPlan, {
+    const plan = await t.withIdentity(ADMIN).query(api.cardFeaturesResolve.updateCardsPlan, {
       selectorOptionId: rows.setName,
     });
     expect(plan.targets.map((x) => [x.name, x.level, x.toChange])).toEqual([
@@ -195,7 +195,7 @@ describe("copyToCardsPlan", () => {
     const t = harness();
     const rows = await seed(t, { chrome: { era: MODERN }, gold: { era: MODERN } });
     await card(t, rows.gold, { features: { era: MODERN } });
-    const plan = await t.withIdentity(ADMIN).query(api.cardFeaturesCopy.copyToCardsPlan, {
+    const plan = await t.withIdentity(ADMIN).query(api.cardFeaturesResolve.updateCardsPlan, {
       selectorOptionId: rows.chrome,
     });
     expect(plan.rowsToChange).toBe(0);
@@ -207,7 +207,7 @@ describe("copyToCardsPlan", () => {
     const t = harness();
     const rows = await seed(t, { chrome: { era: MODERN } }, { gold: 0, heritage: 0 });
     await t.run(async (ctx) => {
-      for (let i = 0; i < COPY_TO_CARDS_COUNT_CAP + 1; i++) {
+      for (let i = 0; i < UPDATE_CARDS_COUNT_CAP + 1; i++) {
         await insertTestCard(ctx, {
           selectorOptionId: rows.chrome,
           cardNumber: String(i),
@@ -218,15 +218,15 @@ describe("copyToCardsPlan", () => {
         });
       }
     });
-    const plan = await t.withIdentity(ADMIN).query(api.cardFeaturesCopy.copyToCardsPlan, {
+    const plan = await t.withIdentity(ADMIN).query(api.cardFeaturesResolve.updateCardsPlan, {
       selectorOptionId: rows.chrome,
     });
     expect(plan.countTruncated).toBe(true);
-    expect(plan.cardsToChange).toBe(COPY_TO_CARDS_COUNT_CAP);
+    expect(plan.cardsToChange).toBe(UPDATE_CARDS_COUNT_CAP);
   });
 });
 
-describe("copyToCardsPage: Replace", () => {
+describe("updateCardsPage: Replace", () => {
   test("a held attribute replaces the card's; one the row does not hold, and the keys a card never takes, are left alone", async () => {
     const t = harness();
     const rows = await seed(
@@ -351,7 +351,7 @@ describe("copyToCardsPage: Replace", () => {
   });
 });
 
-describe("copyToCardsPage: the rows beneath follow", () => {
+describe("updateCardsPage: the rows beneath follow", () => {
   test("each row beneath takes the held values on its first page; its node-only keys stay; a sibling is untouched", async () => {
     const t = harness();
     const rows = await seed(
@@ -418,7 +418,7 @@ describe("copyToCardsPage: the rows beneath follow", () => {
   });
 });
 
-describe("copyToCardsPage: an empty row beneath follows too", () => {
+describe("updateCardsPage: an empty row beneath follows too", () => {
   test("an empty parallel takes the insert's values with no card page, and a card added there later is born with them", async () => {
     const t = harness();
     const rows = await seed(
@@ -454,7 +454,7 @@ describe("copyToCardsPage: an empty row beneath follows too", () => {
   });
 });
 
-describe("copyToCardsPage: paging and reruns", () => {
+describe("updateCardsPage: paging and reruns", () => {
   test("250 cards over 3 rows take 4 pages, the cursor resumes where it stopped, and a rerun finds every card matched and writes nothing", async () => {
     const t = harness();
     const rows = await seed(t, { inserts: { era: MODERN } }, { base: 0, inserts: 0 });
@@ -478,7 +478,7 @@ describe("copyToCardsPage: paging and reruns", () => {
 
     const pages = await runAll(t, rows.inserts);
     expect(pages.map((p) => [p.targetIndex, p.scanned, p.copied])).toEqual([
-      [0, COPY_TO_CARDS_PAGE, COPY_TO_CARDS_PAGE],
+      [0, UPDATE_CARDS_PAGE, UPDATE_CARDS_PAGE],
       [0, 30, 30],
       [1, 60, 60],
       [2, 60, 60],
@@ -510,7 +510,7 @@ describe("copyToCardsPage: paging and reruns", () => {
     await card(t, rows.heritage);
     const asAdmin = t.withIdentity(ADMIN);
 
-    const first = await asAdmin.mutation(api.cardFeaturesCopy.copyToCardsPage, {
+    const first = await asAdmin.mutation(api.cardFeaturesResolve.updateCardsPage, {
       selectorOptionId: rows.inserts,
       cursor: null,
     });
@@ -523,16 +523,16 @@ describe("copyToCardsPage: paging and reruns", () => {
       });
     });
     await expect(
-      asAdmin.mutation(api.cardFeaturesCopy.copyToCardsPage, {
+      asAdmin.mutation(api.cardFeaturesResolve.updateCardsPage, {
         selectorOptionId: rows.inserts,
         cursor: first.cursor,
       }),
-    ).rejects.toThrow(COPY_TO_CARDS_CHECKLIST_CHANGED);
+    ).rejects.toThrow(UPDATE_CARDS_CHECKLIST_CHANGED);
 
     for (const cursor of ["nope", JSON.stringify({ i: 0, t: rows.chrome, c: null, r: rows.chrome })]) {
       await expect(
-        asAdmin.mutation(api.cardFeaturesCopy.copyToCardsPage, { selectorOptionId: rows.inserts, cursor }),
-      ).rejects.toThrow(COPY_TO_CARDS_CHECKLIST_CHANGED);
+        asAdmin.mutation(api.cardFeaturesResolve.updateCardsPage, { selectorOptionId: rows.inserts, cursor }),
+      ).rejects.toThrow(UPDATE_CARDS_CHECKLIST_CHANGED);
     }
   });
 
@@ -555,7 +555,7 @@ describe("copyToCardsPage: paging and reruns", () => {
   });
 });
 
-describe("copyToCardsPage: the listing description", () => {
+describe("updateCardsPage: the listing description", () => {
   async function builderDescription(t: T, id: CardId): Promise<string> {
     return t.run(async (ctx) => {
       const c = (await ctx.db.get(id))!;
@@ -595,7 +595,7 @@ describe("copyToCardsPage: the listing description", () => {
   });
 });
 
-describe("copyToCardsPage: the cost of a page", () => {
+describe("updateCardsPage: the cost of a page", () => {
   test("a full page of 100 cards, each with its own player, team and description to rebuild, stays inside 330 documents", async () => {
     // Measured on NEO-773 with a counting `db` over the page: 213 reads for a
     // 3-row walk (convex-test charges 313 once the 100 patches are counted;
@@ -615,7 +615,7 @@ describe("copyToCardsPage: the cost of a page", () => {
         lastUpdated: NOW,
       });
       const made: CardId[] = [];
-      for (let i = 0; i < COPY_TO_CARDS_PAGE; i++) {
+      for (let i = 0; i < UPDATE_CARDS_PAGE; i++) {
         const player = await ctx.db.insert("players", {
           name: `Player ${i}`,
           nameNormalized: `player ${i}`,
@@ -648,11 +648,11 @@ describe("copyToCardsPage: the cost of a page", () => {
         }
       });
     }
-    const page = await t.withIdentity(ADMIN).mutation(api.cardFeaturesCopy.copyToCardsPage, {
+    const page = await t.withIdentity(ADMIN).mutation(api.cardFeaturesResolve.updateCardsPage, {
       selectorOptionId: rows.chrome,
       cursor: null,
     });
-    expect(page.copied).toBe(COPY_TO_CARDS_PAGE);
+    expect(page.copied).toBe(UPDATE_CARDS_PAGE);
     const rebuilt = await t.run(async (ctx) => (await ctx.db.get(ids[0]))!.listingDescription);
     expect(rebuilt).toContain("/99");
   });
@@ -665,10 +665,10 @@ describe("access", () => {
     const a = await card(t, rows.chrome);
     for (const caller of [t, t.withIdentity(SIGNED_IN)]) {
       await expect(
-        caller.query(api.cardFeaturesCopy.copyToCardsPlan, { selectorOptionId: rows.chrome }),
+        caller.query(api.cardFeaturesResolve.updateCardsPlan, { selectorOptionId: rows.chrome }),
       ).rejects.toThrow();
       await expect(
-        caller.mutation(api.cardFeaturesCopy.copyToCardsPage, { selectorOptionId: rows.chrome, cursor: null }),
+        caller.mutation(api.cardFeaturesResolve.updateCardsPage, { selectorOptionId: rows.chrome, cursor: null }),
       ).rejects.toThrow();
     }
     expect((await cardOf(t, a)).features).toBeUndefined();
@@ -681,20 +681,20 @@ describe("access", () => {
     const asAdmin = t.withIdentity(ADMIN);
     for (const id of [rows.sport, rows.year]) {
       await expect(
-        asAdmin.query(api.cardFeaturesCopy.copyToCardsPlan, { selectorOptionId: id }),
-      ).rejects.toThrow(COPY_TO_CARDS_WRONG_LEVEL);
+        asAdmin.query(api.cardFeaturesResolve.updateCardsPlan, { selectorOptionId: id }),
+      ).rejects.toThrow(UPDATE_CARDS_WRONG_LEVEL);
       await expect(
-        asAdmin.mutation(api.cardFeaturesCopy.copyToCardsPage, { selectorOptionId: id, cursor: null }),
-      ).rejects.toThrow(COPY_TO_CARDS_WRONG_LEVEL);
+        asAdmin.mutation(api.cardFeaturesResolve.updateCardsPage, { selectorOptionId: id, cursor: null }),
+      ).rejects.toThrow(UPDATE_CARDS_WRONG_LEVEL);
     }
     await t.run(async (ctx) => {
       await ctx.db.delete(rows.heritage);
     });
     await expect(
-      asAdmin.query(api.cardFeaturesCopy.copyToCardsPlan, { selectorOptionId: rows.heritage }),
-    ).rejects.toThrow(COPY_TO_CARDS_ROW_MISSING);
+      asAdmin.query(api.cardFeaturesResolve.updateCardsPlan, { selectorOptionId: rows.heritage }),
+    ).rejects.toThrow(UPDATE_CARDS_ROW_MISSING);
     await expect(
-      asAdmin.mutation(api.cardFeaturesCopy.copyToCardsPage, { selectorOptionId: rows.heritage, cursor: null }),
-    ).rejects.toThrow(COPY_TO_CARDS_ROW_MISSING);
+      asAdmin.mutation(api.cardFeaturesResolve.updateCardsPage, { selectorOptionId: rows.heritage, cursor: null }),
+    ).rejects.toThrow(UPDATE_CARDS_ROW_MISSING);
   });
 });

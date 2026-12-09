@@ -3,11 +3,11 @@
  * button (Jason: "We should update the attribute panel to add a button that
  * says "Copy to Cards" that copies all attributes to cards.").
  *
- * No `ctx`, no env: the run (`convex/cardFeaturesCopy.ts`) reads the rows and
+ * No `ctx`, no env: the run (`convex/cardFeaturesResolve.ts`) reads the rows and
  * writes the patches, and this module only answers two questions.
  *
- *   - which attributes does the button copy (`copyToCardsKeys`), and
- *   - what does one card become (`copyToCardPatch`).
+ *   - which attributes does the button copy (`resolvedCardKeys`), and
+ *   - what does one card become (`resolvedCardPatch`).
  *
  * ## Replace, not fill (Jason, 2026-12-09)
  *
@@ -68,7 +68,7 @@ function panelShows(feature: (typeof EXPECTED_FEATURES)[number], sport: string |
  * it decides nothing today and is carried so the panel and the run ask one
  * question in one shape.
  */
-export function copyToCardsKeys(args: { level: string; sport?: string }): string[] {
+export function resolvedCardKeys(args: { level: string; sport?: string }): string[] {
   return EXPECTED_FEATURES.filter(
     (feature) =>
       panelShows(feature, args.sport) &&
@@ -82,7 +82,7 @@ export function copyToCardsKeys(args: { level: string; sport?: string }): string
  * The trait toggle keys the panel shows for the row (shortPrint, isReprint,
  * isCaseHit, isProspect, isRelic). Each is a chip on a card.
  */
-export function copyToCardsTraitKeys(args: { level: string; sport?: string }): string[] {
+export function resolvedTraitKeys(args: { level: string; sport?: string }): string[] {
   return EXPECTED_FEATURES.filter(
     (feature) => panelShows(feature, args.sport) && CARD_TRAIT_FEATURE_KEYS.includes(feature.key),
   ).map((feature) => feature.key);
@@ -103,7 +103,7 @@ function traitOffValue(key: string): string {
 }
 
 /** What the row holds, ready to lay over cards. */
-export type CopyToCardsSource = {
+export type CardResolutionSource = {
   /** The plain keys the row holds, values as stored. */
   features: Record<string, string>;
   /** The trait toggles the row holds, values as stored. */
@@ -113,7 +113,7 @@ export type CopyToCardsSource = {
 };
 
 /** What the source row looks like to this module. */
-export type CopyToCardsRow = {
+export type UpdateCardsRow = {
   level: string;
   features?: Readonly<Record<string, string>>;
 };
@@ -124,7 +124,7 @@ export type CopyToCardsRow = {
  * reads "not set"). The default Print run is read the way a new card reads it
  * (`bornCardPrintRun`).
  */
-export function copyToCardsSource(row: CopyToCardsRow, sport?: string): CopyToCardsSource {
+export function cardResolutionSource(row: UpdateCardsRow, sport?: string): CardResolutionSource {
   const held = (keys: string[]): Record<string, string> => {
     const out: Record<string, string> = {};
     for (const key of keys) {
@@ -137,21 +137,21 @@ export function copyToCardsSource(row: CopyToCardsRow, sport?: string): CopyToCa
     ? bornCardPrintRun(undefined, row.features)
     : undefined;
   return {
-    features: held(copyToCardsKeys({ level: row.level, sport })),
-    traits: held(copyToCardsTraitKeys({ level: row.level, sport })),
+    features: held(resolvedCardKeys({ level: row.level, sport })),
+    traits: held(resolvedTraitKeys({ level: row.level, sport })),
     ...(printRun !== undefined ? { printRun } : {}),
   };
 }
 
 /** The card fields this module reads. */
-export type CopyToCardsCard = {
+export type UpdateCardsCard = {
   features?: Readonly<Record<string, string>>;
   attributes?: ReadonlyArray<string>;
   printRun?: number;
 };
 
 /** The fields to write on a card; absent = leave as it is. */
-export type CopyToCardPatch = {
+export type ResolvedCardPatch = {
   features?: Record<string, string>;
   attributes?: string[];
   printRun?: number;
@@ -196,12 +196,12 @@ function chipsAfterToggle(attrs: string[], key: string, value: string): string[]
  * Values are copied as stored, with no `validateFeatureValue`: a row still
  * holding an old value (a Card Thickness written "20pt") copies as it is.
  */
-export function copyToCardPatch(
-  card: CopyToCardsCard,
-  source: CopyToCardsSource,
+export function resolvedCardPatch(
+  card: UpdateCardsCard,
+  source: CardResolutionSource,
   autographFormat?: string,
-): CopyToCardPatch | null {
-  const patch: CopyToCardPatch = {};
+): ResolvedCardPatch | null {
+  const patch: ResolvedCardPatch = {};
 
   const features: Record<string, string> = { ...(card.features ?? {}) };
   let featuresChanged = false;
@@ -239,7 +239,7 @@ export function copyToCardPatch(
  */
 export function copyToRowFeatures(
   rowFeatures: Readonly<Record<string, string>> | undefined,
-  source: CopyToCardsSource,
+  source: CardResolutionSource,
 ): Record<string, string> | null {
   const next: Record<string, string> = { ...(rowFeatures ?? {}) };
   let changed = false;
