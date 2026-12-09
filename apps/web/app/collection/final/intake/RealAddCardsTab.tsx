@@ -23,6 +23,7 @@ import { Input } from "@/components/primitives/Input";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { ENTRY_TOO_MANY_PIXELS } from "@/convex/lib/extractRejections";
+import { INTAKE_NEEDS_PRICE_LINE } from "@/convex/lib/intakeMatch";
 import { classifyIntake } from "@/lib/placeholders/intake-kind";
 import { usePlaceholderUpload } from "@/src/hooks/usePlaceholderUpload";
 import { useWarmPreprocess } from "@/src/hooks/useWarmPreprocess";
@@ -3347,6 +3348,7 @@ function ReviewTile({
 }) {
   const label = tileLabel(row, read);
   const reasonId = useId();
+  const needsPriceId = useId();
   const titleId = useId();
   // A box card with no price anywhere can't be saved yet; the price field is where to fix it.
   const waiting = !!price && waitsForPrice;
@@ -3390,6 +3392,11 @@ function ReviewTile({
               {whyNotSave(row)}
             </p>
           )}
+          {waiting && (
+            <span id={needsPriceId} className="sr-only">
+              {INTAKE_NEEDS_PRICE_LINE}
+            </span>
+          )}
         </div>
       </div>
       <Prompts row={row} actions={actions} onAnswered={onAnswered} />
@@ -3399,7 +3406,7 @@ function ReviewTile({
           variant="primary"
           // aria-disabled keeps it reachable, so its reason can be heard.
           aria-disabled={!canSave || waiting}
-          aria-describedby={!canSave ? reasonId : undefined}
+          aria-describedby={[!canSave ? reasonId : null, waiting ? needsPriceId : null].filter(Boolean).join(" ") || undefined}
           aria-keyshortcuts="y"
           aria-label={`Save ${label}`}
           onClick={(e) => {
@@ -3666,6 +3673,7 @@ function Drawer({
   onMoveOn: (act: () => void) => void;
 }) {
   const [searching, setSearching] = useState(false);
+  const needsPriceId = useId();
   // A box card with no price anywhere can't be saved yet; the price field is where to fix it.
   const waiting = !!price && waitsForPrice;
   // A control that took focus with it (a prompt answer, the search): focus goes back to the title.
@@ -3766,6 +3774,7 @@ function Drawer({
           variant="primary"
           className="max-sm:min-h-11 sm:min-h-8"
           aria-disabled={!canSave || waiting}
+          aria-describedby={waiting ? needsPriceId : undefined}
           onClick={() => {
             if (!canSave) return void actions.save(row);
             if (actions.save(row)) onMoveOn(() => {});
@@ -3773,6 +3782,11 @@ function Drawer({
         >
           Save this card
         </NeonButton>
+        {waiting && (
+          <span id={needsPriceId} className="sr-only">
+            {INTAKE_NEEDS_PRICE_LINE}
+          </span>
+        )}
       </div>
     </div>
   );

@@ -4460,9 +4460,10 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
 
       it("with no Min price and no common price Save is aria-disabled, and no line sits under the price (NEO-760)", async () => {
         const { container, rerender, runId } = boxWithMin(undefined);
-        expect(screen.queryByText(WAIT)).toBeNull();
+        // The line is for screen readers only: Save names it, and nothing sits visible under the price.
         expect(yes().getAttribute("aria-disabled")).toBe("true");
-        expect(yes().getAttribute("aria-describedby")).toBeNull();
+        expect(describedByIds(yes()).map((id) => document.getElementById(id)?.textContent)).toEqual([WAIT]);
+        expect(screen.getByText(WAIT).className).toContain("sr-only");
         await expectAccessibleInBothModes(container, {
           label: "Intake, a box card waiting for a price",
           rerender: () => rerender(<Tab runId={runId} />),
@@ -4546,9 +4547,9 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         const dialog = screen.getByRole("dialog");
         const saveCard = within(dialog).getByRole("button", { name: "Save this card" });
         const drawerPrice = within(dialog).getByRole("textbox", { name: `Price, ${CARD}` });
-        expect(within(dialog).queryByText(WAIT)).toBeNull();
         expect(saveCard.getAttribute("aria-disabled")).toBe("true");
-        expect(saveCard.getAttribute("aria-describedby")).toBeNull();
+        expect(describedByIds(saveCard).map((id) => document.getElementById(id)?.textContent)).toEqual([WAIT]);
+        expect(within(dialog).getByText(WAIT).className).toContain("sr-only");
         fireEvent.click(saveCard);
         await waitFor(() => expect(document.activeElement).toBe(drawerPrice));
         expect(screen.getByRole("dialog")).toBeTruthy();

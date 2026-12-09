@@ -63,6 +63,9 @@ import { VARIANT_TYPES_SYNC, columnHeading, drillToCustom, selectOrCreate, setBu
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake");
 const scans = (...names: string[]) => names.map((n) => path.join(FIXTURES, n));
 /** The placeholder pipeline's exception: the same ceiling as add-cards-from-photos-real-scans (NEO-407). */
+// What a waiting Save tells a screen reader (INTAKE_NEEDS_PRICE_LINE); sr-only, never visible.
+const NEEDS_PRICE = "Price it first: type a price, or set a common price.";
+
 const PIPELINE = 480_000;
 /** NEO-760: each quick price and what it fills (a penny under its label). */
 const QUICK = { $1: "0.99", $2: "1.99", $5: "4.99", $10: "9.99" } as const;
@@ -192,9 +195,10 @@ test(
       const lifted = (yes: Locator) => expect(yes).not.toHaveAttribute("aria-disabled", "true");
       await expect(mcfaddenPrice).toHaveValue("");
       await expect(bowePrice).toHaveValue("");
-      // NEO-760: no line under the field says so; Yes is inert (aria-disabled keeps it in the tab order).
-      await expect(mcfaddenTile.getByText(/^Price it first/)).toHaveCount(0);
-      await expect(boweTile.getByText(/^Price it first/)).toHaveCount(0);
+      // NEO-760: no visible line under the field says so; Save is inert (aria-disabled keeps it in the
+      // tab order) and a screen reader hears why (the line is sr-only, so getByText would still find it).
+      await expect(mcfaddenYes).toHaveAccessibleDescription(NEEDS_PRICE);
+      await expect(boweYes).toHaveAccessibleDescription(NEEDS_PRICE);
       await waits(mcfaddenYes);
       await waits(boweYes);
       // NEO-760: the quick prices sit beside each card's price, all four with no run
@@ -263,8 +267,8 @@ test(
       const drawerPrice = mcfaddenDrawer.getByRole("textbox", { name: "Price, #160 Darren McFadden", exact: true });
       const drawerSave = mcfaddenDrawer.getByRole("button", { name: "Save this card", exact: true });
       await expect(drawerPrice).toHaveValue("");
-      await expect(mcfaddenDrawer.getByText(/^Price it first/)).toHaveCount(0);
       await expect(drawerSave).toHaveAttribute("aria-disabled", "true");
+      await expect(drawerSave).toHaveAccessibleDescription(NEEDS_PRICE);
       // The drawer is wide: all four, $10 included, on both projects.
       for (const label of Object.keys(QUICK) as Quick[]) await expect(quickPrice(mcfaddenDrawer, label, "#160 Darren McFadden")).toBeVisible();
       await expectAccessible(page, { within: mcfaddenDrawer, label: "Add cards into a box, the review drawer's quick prices" });
