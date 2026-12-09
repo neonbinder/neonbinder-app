@@ -546,13 +546,18 @@ describe("the sync status (review round 4)", () => {
       fireEvent.click(within(sync).getByRole("button", { name: `Show all 10 held back in ${set.setLabel} on eBay` }));
       const retry = await within(article).findByRole("button", { name: `Try again to pull the held-back cards in ${set.setLabel} on eBay` });
       expect(within(article).getByText("Couldn't pull the full list.")).toBeTruthy();
-      expect(within(article).getByRole("status").textContent).toBe(`Couldn't pull the full list for ${set.setLabel} on eBay.`);
+      // The live line is written in an effect, a render after the button it sits beside.
+      await waitFor(() =>
+        expect(within(article).getByRole("status").textContent).toBe(`Couldn't pull the full list for ${set.setLabel} on eBay.`),
+      );
       expect(within(sync).queryByRole("link", { name: /more cards on Sync status/ })).toBeNull();
       fireEvent.click(retry);
       await waitFor(() => expect(within(sync).getByRole("link", { name: /#12 Player Twelve/ })).toBeTruthy());
       expect(loadAll).toHaveBeenCalledTimes(2);
       expect(within(article).queryByText("Couldn't pull the full list.")).toBeNull();
-      expect(within(article).getByRole("status").textContent).toBe(`Showing all 10 held back in ${set.setLabel} on eBay.`);
+      await waitFor(() =>
+        expect(within(article).getByRole("status").textContent).toBe(`Showing all 10 held back in ${set.setLabel} on eBay.`),
+      );
     });
 
     it("Try again hands focus to the set's Show all, which stays, so it never drops to the page", async () => {
