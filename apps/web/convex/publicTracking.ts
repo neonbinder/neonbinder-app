@@ -80,6 +80,9 @@ function toPublicStatus(status: string | undefined): PublicTrackingStatus | unde
   return PUBLIC_TRACKING_STATUSES.find((known) => known === key);
 }
 
+/** A dotted domain-shape: `evil.com`. The message and the city both refuse it. */
+const DOMAIN_SHAPE_RE = /[A-Za-z0-9-]{2,}\.[A-Za-z]{2,}(?![A-Za-z])/;
+
 const normalise = (text: string) => text.normalize("NFKC").replace(/\s+/g, " ").trim();
 
 /**
@@ -93,7 +96,7 @@ function publicMessage(message: string, status: string): string {
   if (
     /^[A-Za-z0-9 ,.'&()\/:-]{1,200}$/.test(text) &&
     !/:\/\/|\bwww\b/i.test(text) &&
-    !/[A-Za-z0-9-]{2,}\.[A-Za-z]{2,}(?![A-Za-z])/.test(text) &&
+    !DOMAIN_SHAPE_RE.test(text) &&
     !/\d(?:[\s().-]*\d){6,}/.test(text)
   ) {
     return text;
@@ -104,7 +107,7 @@ function publicMessage(message: string, status: string): string {
 function publicCity(city: string | undefined): string | undefined {
   if (city === undefined) return undefined;
   const text = normalise(city);
-  return /^[A-Za-z .'-]{1,40}$/.test(text) ? text : undefined;
+  return /^[A-Za-z .'-]{1,40}$/.test(text) && !DOMAIN_SHAPE_RE.test(text) ? text : undefined;
 }
 
 function publicState(state: string | undefined): string | undefined {

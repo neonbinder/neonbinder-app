@@ -273,12 +273,15 @@ describe("publicTracking.scanPage filters the scan text at the read", () => {
       { at: 1, status: "in_transit", message: "A", city: "ST. LOUIS" },
       { at: 2, status: "in_transit", message: "B", city: "O'FALLON" },
       { at: 3, status: "in_transit", message: "C", city: "Tacoma@evil" },
+      { at: 8, status: "in_transit", message: "H", city: "evil.com" },
+      { at: 9, status: "in_transit", message: "I", city: "MADISON" },
+      { at: 10, status: "in_transit", message: "J", city: "OLYMPIA" },
       { at: 4, status: "in_transit", message: "D", city: "Tacoma 98409" },
       { at: 5, status: "in_transit", message: "E", city: "X".repeat(41) },
       { at: 6, status: "in_transit", message: "F", city: "" },
       { at: 7, status: "in_transit", message: "G", city: "  Des   Moines " },
     ]);
-    expect(scans.map((scan) => scan.city)).toEqual(["ST. LOUIS", "O'FALLON", undefined, undefined, undefined, undefined, "Des Moines"]);
+    expect(scans.map((scan) => scan.city)).toEqual(["ST. LOUIS", "O'FALLON", undefined, undefined, undefined, undefined, "Des Moines", undefined, "MADISON", "OLYMPIA"]);
     for (const scan of scans) expect(Object.keys(scan).sort()).toEqual(scan.city === undefined ? ["at", "message"] : ["at", "city", "message"]);
   });
 
