@@ -126,7 +126,7 @@ describe("planPlayerMerge: scalar facts", () => {
       [],
     );
     expect(plan.refusal).toBe(MERGE_DIFFERENT_WIKIDATA);
-    expect(plan.refusal).toContain("clear it on that player first");
+    expect(plan.refusal).toContain("Remove Sync Links on that player first");
     expect(
       planPlayerMerge(
         keep({ externalIds: { wikidataId: "Q1" } }),
