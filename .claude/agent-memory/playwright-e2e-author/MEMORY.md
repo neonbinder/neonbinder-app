@@ -243,7 +243,7 @@
 - [Set Builder Tidy Up All](patterns_set_builder_tidy_up_all_after_a_finished_run.md) — NEO-739 leave via "Back to the Set Builder"; clear run by hand (no end screen); plants
 - [Unknown card tag sources](reference_neo743_unknown_card_tag_fixture_sources.md) — NEO-743: BSC-only tokens; chip map/drop handles; Tags hub link after signIn; bare SN unowned
 - [User time vs storage wait](patterns_user_exec_time_splits_code_from_storage_wait.md) — same reads + user time as main, bigger exec = environment; heavy subscription stalls new ones
-- [MySlabs fake specs](patterns_myslabs_fake_specs.md) — NEO-749 hop helpers; pending shows on Sales; pulled paid order ships; Pick List order is text
+- [MySlabs fake specs](patterns_myslabs_fake_specs.md) — NEO-749 hop helpers; sale/Pick List; offer % re-send via "Set prices"; fake deploys from main only
 - [Switch and card-name locators](switch-and-card-name-locators.md) — sr-only Switch: click label text; form-minted cards have no player, a11y name is "#N" only; hasText string not \b
 - [Chip token in a fixture name](patterns_fixture_names_ending_in_a_chip_token.md) — NEO-743 strips CO/LL/TC… from names; header and Player group show the stripped name
 - [Sync status by set](patterns_sync_status_tab_by_set_neo759.md) — NEO-759 tab handles; set line = finished; steps on Admin (2nd page)
@@ -253,3 +253,4 @@
 - [BSC token reads/min](patterns_bsc_token_reads_per_minute_and_convex_log_stream.md) — "couldn't sign in to BSC" = browser-service 60/min per key; stream logs before the run
 - [dnd autoscroll hold](patterns_dnd_autoscroll_hold_and_box_gaps.md) — clock.runFor hold; over-nothing scrolls the active pane
 - [Parallel build per tick](patterns_parallel_build_followed_per_tick.md) — followParallelBuild: each k-of-N tick own 7 s + BSC; Stopping… first; end is plain 7 s
+- [Stale effect eats focus ref](patterns_pending_focus_ref_eaten_by_a_stale_effect.md) — intermittent toBeFocused after an action; no-act createRoot repro

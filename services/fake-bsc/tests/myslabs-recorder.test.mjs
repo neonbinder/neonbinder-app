@@ -19,6 +19,7 @@ const {
   capturePlanLines,
   checkImageUrl,
   createBody,
+  refusedCreateBody,
   describeErrorBody,
   describeLine,
   failureLines,
@@ -215,6 +216,8 @@ describe("myslabs-capture: the plan", () => {
     const lines = capturePlanLines(IMAGE, EXTERNAL);
     const text = lines.join("\n");
     assert.ok(text.includes(JSON.stringify(createBody(IMAGE, EXTERNAL))));
+    assert.ok(text.includes(JSON.stringify(refusedCreateBody(IMAGE, EXTERNAL))), "the refused create is in the plan");
+    assert.match(text, /NO minimum_offer: expected to be refused with HTTP 400/);
     // The three PUT bodies, in the order they are tried, each a line of the plan.
     const puts = lines.filter((l) => l.startsWith("PUT  ") && l.includes('"title"'));
     assert.deepEqual(
@@ -257,6 +260,7 @@ describe("myslabs-capture: the run", () => {
         "POST /oauth2/token",
         "POST /slabs",
         "GET /slabs/5001",
+        "POST /slabs",
         "PUT /slabs/5001",
         "GET /my/slabs",
         "GET /my/slabs",
@@ -275,25 +279,38 @@ describe("myslabs-capture: the run", () => {
     // Exactly the planned bodies.
     assert.deepEqual(JSON.parse(stub.calls[1].body), createBody(IMAGE, EXTERNAL));
     // The first PUT variant (card_type omitted) answered 2xx, so it was the only one sent on the live slab.
-    assert.deepEqual(JSON.parse(stub.calls[3].body), updateBody(IMAGE, EXTERNAL, "omitted"));
-    assert.ok(!("card_type" in JSON.parse(stub.calls[3].body)));
+    assert.deepEqual(JSON.parse(stub.calls[4].body), updateBody(IMAGE, EXTERNAL, "omitted"));
+    assert.ok(!("card_type" in JSON.parse(stub.calls[4].body)));
     assert.equal(out.findings.u9.worked, "omitted");
-    assert.equal(out.writes, 5);
-    assert.equal(stub.calls[7].query.reject_pending_offers, "true");
-    assert.deepEqual(stub.calls[5].query, { status: "for-sale", page: "1", page_count: "50", query: "NB CAPTURE" });
-    assert.equal(stub.calls[6].query.status, "sold");
-    assert.equal(stub.calls[6].query.page_count, "1");
+    assert.equal(out.writes, 6);
+    // The create has offers on with a minimum offer; the refused create is the same slab without the minimum, under its own external_id.
+    assert.equal(JSON.parse(stub.calls[1].body).allow_offer, true);
+    assert.equal(JSON.parse(stub.calls[1].body).minimum_offer, "699.99");
+    assert.deepEqual(JSON.parse(stub.calls[3].body), refusedCreateBody(IMAGE, EXTERNAL));
+    assert.equal(JSON.parse(stub.calls[3].body).allow_offer, true);
+    assert.ok(!("minimum_offer" in JSON.parse(stub.calls[3].body)));
+    assert.notEqual(JSON.parse(stub.calls[3].body).external_id, EXTERNAL);
+    assert.equal(stub.calls[8].query.reject_pending_offers, "true");
+    assert.deepEqual(stub.calls[6].query, { status: "for-sale", page: "1", page_count: "50", query: "NB CAPTURE" });
+    assert.equal(stub.calls[7].query.status, "sold");
+    assert.equal(stub.calls[7].query.page_count, "1");
     // Every capture name is one the fake accepts, and each holds a status and a shape only.
     const names = s.uploads.map((u) => u.endpoint);
     for (const n of names) assert.ok(MYSLABS_CAPTURE_ENDPOINTS.includes(n), n);
     assert.deepEqual(
       [...names].sort(),
-      [endpointName("token"), endpointName("createSlab"), endpointName("getSlab"), endpointName("updateSlab"), endpointName("mySlabs"), endpointName("mySlabs", "sold"), endpointName("deleteSlab"), endpointName("createSlab", "duplicate")].sort(),
+      [endpointName("token"), endpointName("createSlab"), endpointName("createSlab", "refused"), endpointName("getSlab"), endpointName("updateSlab"), endpointName("mySlabs"), endpointName("mySlabs", "sold"), endpointName("deleteSlab"), endpointName("createSlab", "duplicate")].sort(),
     );
     for (const u of s.uploads) assert.deepEqual(Object.keys(u).sort(), ["endpoint", "shape", "status"]);
     assert.equal(s.uploads.find((u) => u.endpoint === endpointName("createSlab")).status, 201);
     assert.equal(s.uploads.find((u) => u.endpoint === endpointName("deleteSlab")).status, 204);
-    assert.equal(out.stored, 8);
+    assert.equal(out.stored, 9);
+    // The refused create is a 400 in DRF's field-error shape, kept as a status and a shape only.
+    const noMin = s.uploads.find((u) => u.endpoint === endpointName("createSlab", "refused"));
+    assert.equal(noMin.status, 400);
+    assert.deepEqual(Object.keys(noMin.shape).sort(), ["", "allow_offer", "allow_offer[]"]);
+    assert.ok(!JSON.stringify(noMin).includes("minimum_offer is required"), "a capture holds a shape, never the text");
+    assert.ok(out.findings.refusals.some((r) => r.call === "a create with allow_offer true and no minimum_offer" && r.status === 400 && /minimum_offer is required if allow_offer is set to True/.test(r.description)));
     // Nothing a response held leaves: no credential, no PII.
     const everything = JSON.stringify({ uploads: s.uploads, captures: out.captures, findings: out.findings, lines });
     secretFree(everything, "the stored output");
@@ -425,12 +442,46 @@ describe("myslabs-capture: the run", () => {
     secretFree(lines, "the failure lines");
   });
 
+  describe("the offers-on create without a minimum_offer (step 2b)", () => {
+    it("is refused: a counted write, a #refused create capture, a described refusal, nothing to delete", async () => {
+      const { api: a, stub } = api();
+      const s = sink();
+      const { out, lines } = await run(a, s);
+      assert.equal(out.ok, true, out.reason);
+      assert.equal(stub.calls.filter((c) => c.method === "POST" && c.path === "/slabs").length, 3);
+      assert.equal(out.unknownCreate, false);
+      assert.ok(lines.some((l) => /a create with allow_offer true and no minimum_offer answered HTTP 400 \(object, keys \[allow_offer\]; allow_offer: \["minimum_offer is required if allow_offer is set to True"\]\)/.test(l)), lines.join("\n"));
+    });
+
+    it("accepted after all: that slab is deleted and verified too, the 2xx is the capture the fake then differs from, and it is said", async () => {
+      const { api: a, stub } = api({}, { acceptNoMinimum: true });
+      const s = sink();
+      const { out, lines } = await run(a, s);
+      assert.equal(out.ok, true, out.reason);
+      assert.equal(stub.state.slabs.size, 0, "nothing left on the account");
+      assert.deepEqual(out.leftovers, []);
+      const deleted = stub.calls.filter((c) => c.method === "DELETE").map((c) => c.path);
+      assert.ok(deleted.includes("/slabs/5002"), "the accepted slab was deleted");
+      assert.equal(s.uploads.find((u) => u.endpoint === endpointName("createSlab", "refused")).status, 201);
+      assert.ok(lines.some((l) => /was ACCEPTED \(HTTP 201\), slab 5002; it is deleted with the others/.test(l)));
+    });
+
+    it("answers that never came may have landed: the run is not reported clean", async () => {
+      const { api: a } = api({ "POST /slabs": ({ body }) => (JSON.parse(body).minimum_offer === undefined ? Object.assign(new Error("reset"), { name: "TimeoutError" }) : { status: 201, body: { id: 5001, title: CAPTURE_TITLE } }) });
+      const { out } = await run(a, sink());
+      assert.equal(out.ok, false);
+      assert.equal(out.unknownCreate, true);
+    });
+  });
+
   describe("the duplicate-create POST (step 7) may have landed", () => {
     // The first create answers normally and is deleted; the second POST (same external_id) is the one that fails.
     const secondPostFails = (fail) => {
       let posts = 0;
       const h = {
         "POST /slabs": ({ body }) => {
+          // The refused create (no minimum_offer) is answered as the real API does; only the duplicate create fails.
+          if (JSON.parse(body).minimum_offer === undefined) return { status: 400, body: { allow_offer: ["minimum_offer is required if allow_offer is set to True"] } };
           posts += 1;
           if (posts === 2) return fail();
           const slab = { id: 5001, ...JSON.parse(body), status: "Not for Sale", sold: false, sold_date: null, payment: null };
@@ -558,7 +609,7 @@ describe("myslabs-capture: the run", () => {
     const { out, lines } = await run(a, s);
     assert.equal(out.ok, false);
     assert.equal(out.uploadFailed, 1);
-    assert.equal(out.stored, 7);
+    assert.equal(out.stored, 8);
     assert.ok(lines.some((l) => /fake verdict shape_drift; differs: price/.test(l)));
     secretFree(lines.join("\n"), "the report");
     assert.match(failureLines(out).join("\n"), /the slab was deleted \(verified\), but 1 capture/);
@@ -625,7 +676,7 @@ describe("myslabs-capture: the PUT body variants (U9) and refusal text", () => {
     // Three on the live slab (the null body worked), plus the one on the deleted slab.
     assert.deepEqual(puts.map((c) => variantOf(c.body)), ["omitted", "empty_string", "null", "null"]);
     assert.deepEqual(puts.slice(0, 3).map((c) => c.path), ["/slabs/5001", "/slabs/5001", "/slabs/5001"]);
-    assert.equal(out.writes, 7, "POST, three PUTs, DELETE, the late PUT, the duplicate POST");
+    assert.equal(out.writes, 8, "POST, the refused POST, three PUTs, DELETE, the late PUT, the duplicate POST");
     assert.equal(out.findings.u9.worked, "null");
     assert.deepEqual(out.findings.u9.tried.map((t) => [t.variant, t.status]), [["omitted", 400], ["empty_string", 400], ["null", 200]]);
     assert.match(out.findings.u9.tried[0].text, /^object, keys \[detail\]; detail: "card_type: not a valid choice"$/);
@@ -640,7 +691,7 @@ describe("myslabs-capture: the PUT body variants (U9) and refusal text", () => {
     assert.equal(refusals[0].status, 400);
     assert.deepEqual(Object.keys(refusals[0].shape).sort(), ["", "detail"]);
     assert.ok(!JSON.stringify(refusals[0]).includes("not a valid choice"), "a capture holds a shape, never the text");
-    assert.equal(out.stored, 9, "the eight of a plain run, plus the refusal");
+    assert.equal(out.stored, 10, "the nine of a plain run, plus the refusal");
     // The text is in the findings and the printed answers; one U9 line.
     assert.ok(lines.some((l) => /PUT slabs\/<id> \(card_type omitted\) answered HTTP 400 \(object, keys \[detail\]; detail: "card_type: not a valid choice"\)/.test(l)));
     const u9 = findingsLines(out.findings).filter((l) => l.includes("U9 PUT body:"));
@@ -656,7 +707,7 @@ describe("myslabs-capture: the PUT body variants (U9) and refusal text", () => {
     const { out } = await run(made.api, s);
     assert.equal(out.ok, true, out.reason);
     assert.deepEqual(live(made.stub.calls).map((c) => variantOf(c.body)), ["omitted", "empty_string", "empty_string"]);
-    assert.equal(out.writes, 6);
+    assert.equal(out.writes, 7);
     assert.equal(out.findings.u9.worked, "empty_string");
     assert.match(findingsLines(out.findings).join("\n"), /U9 PUT body: card_type "" works/);
     assert.equal(s.uploads.filter((u) => u.endpoint === endpointName("updateSlab")).length, 1);
@@ -677,7 +728,7 @@ describe("myslabs-capture: the PUT body variants (U9) and refusal text", () => {
     // The late PUT on the deleted slab used the null body (the one already known to be refused).
     assert.equal(variantOf(live(made.stub.calls).at(-1).body), "null");
     assert.equal(made.stub.state.slabs.size, 0);
-    assert.equal(out.writes, 7);
+    assert.equal(out.writes, 8);
   });
 
   it("a 5xx, 401 or 429 on a variant stops the run (no further variant); the slab is still deleted and verified", async () => {
@@ -921,8 +972,8 @@ describe("myslabs-capture (the command)", () => {
         }),
       );
       assert.equal(result, 0, text);
-      assert.equal(s.uploads.length, 8);
-      assert.match(text, /done: 8 capture\(s\) stored/);
+      assert.equal(s.uploads.length, 9);
+      assert.match(text, /done: 9 capture\(s\) stored/);
     });
   });
 

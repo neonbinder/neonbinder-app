@@ -1429,10 +1429,73 @@ lists `GET /slabs` (everyone's for-sale, here the namespace's) and `GET
   one). The webhook's slab object always has the key, `null` until paid.
   **`minimum_offer`** is a number, present only when the slab allows offers and
   one is set.
-- The enums (publish type, category, grader, condition, lot type) are the
-  spec's; a bad value is `400 {"error":"The field '<name>' is invalid"}` and a
-  missing required one is `400 {"error":"The field '<name>' is required"}`.
-  Other errors are DRF `{detail}`.
+- **Offers need a minimum (confirmed by the 2026-12-08 probe of the real API).**
+  A `POST` or `PUT` whose resulting slab has `allow_offer: true` and no
+  `minimum_offer` is `400` with exactly
+  `{"allow_offer":["minimum_offer is required if allow_offer is set to True"]}`,
+  Django REST framework's field-error shape (`{field: [messages]}`), unlike the
+  fake's other `{"error": ...}` answers. With a `minimum_offer` (the probe sent
+  the decimal string `"699.99"`) the create is `201` and the answer carries
+  `minimum_offer` as a JSON number. `allow_offer: false` needs none. On a `PUT`
+  the rule is checked on the slab as it will stand: an omitted `minimum_offer`
+  keeps the stored one, `null` clears it (with offers off; with offers on a
+  `null` is `{"minimum_offer": ["This field may not be null."]}`, below). A missing required field or an
+  invalid value is answered first. Before this probe the fake accepted offers on
+  with no minimum, and the only capture had been made with `allow_offer: false`,
+  so nothing had exercised it; the recorder now captures an offers-on slab and
+  one refused offers-on create (below).
+- **A refused slab write is Django REST framework's field-error shape,
+  `{"<field>": ["<message>"]}`, not the spec's `{"error": ...}`** (NEO-761: the
+  fake had been built from the spec and got this wrong; the real
+  `POST /slabs` was probed with deliberately bad bodies). Other errors are DRF
+  `{detail}`. Each answer below is **probed against real MySlabs 2026-12-08
+  (NEO-761)** unless it says **inferred**.
+  - A required field omitted (`title`, `price`, `year` probed):
+    `{"title": ["This field is required."]}`, one key per refusal.
+    **Inferred from that pattern:** `category`, `publish_type`, and a PUT's
+    `allow_offer` / `card_type` give the same message; an explicit `null` on a
+    required field gives `This field may not be null.` (the probed `null`
+    message of `minimum_offer`).
+  - `category`: `Invalid category. Expected one of ['BASEBALL', 'BASKETBALL',
+    'FOOTBALL', 'HOCKEY', 'SOCCER', 'POKEMON', 'FORMULA_ONE', 'OTHER',
+    'OTHER_NONSPORT']` (no `TICKETS_MEMORABILIA`). `condition` (a raw card):
+    `Invalid condition. Expected one of ['MYSLABS_A', 'MYSLABS_B', 'MYSLABS_C',
+    'MYSLABS_D', 'MYSLABS_E']`. A raw card **without** a `condition` is `201`.
+  - `publish_type` not in the list: one message, `Invalid publish type.
+    Expected one of ['SLABBED_CARD', 'SLABBED_COMIC', 'RAW_CARD_SINGLE',
+    'RAW_CARD_LOT', 'WAX', 'RAW_COMIC_SINGLE', 'RAW_COMIC_LOT']`, repeated as
+    the single message under each of `condition`, `category`, `card_type` and
+    `publish_type`. (The real output was truncated after those four keys; the
+    fake models exactly those four.)
+  - A graded card (`SLABBED_CARD`) whose `card_type` is omitted **or** not in
+    the list: `{"card_type": ["Invalid card type. Expected one of ['PSA',
+    'BECKETT', 'SGC', 'CGC', 'BVG', 'CSG', 'OTHER']"]}`. `OTHER` is valid;
+    there is no `REDEMPTION` (the fake had one). `grade` 11:
+    `{"grade": ["Ensure this value is less than or equal to 10.0."]}`.
+  - A `title` over 150 characters is **HTTP 500** (the body is unknown; the
+    fake answers `{"detail":"A server error occurred."}` and makes no slab).
+    **Inferred:** it is a database-length failure, so the fake raises it only
+    when nothing else refused the body, and on a PUT too.
+  - `minimum_offer`: a value above the price (`"1500.00"`, stored and
+    answered as `1500`) and `"0.00"` are accepted; with `allow_offer: false` a
+    `minimum_offer` is accepted and the answer has **no** `minimum_offer`; with
+    `allow_offer: true` an explicit `null` is
+    `{"minimum_offer": ["This field may not be null."]}` (omitted keeps the
+    earlier capture's `allow_offer` body, below). `price` and `minimum_offer`
+    as JSON numbers are accepted. Whether a `minimum_offer` sent with offers
+    off is stored is **unconfirmed** (the fake stores it and hides it).
+  - **Inferred from the DRF pattern, not probed:** the lot type's choice
+    message (`Invalid lot type. Expected one of [...]`); the comic lists and
+    their messages (the spec's lists, in the same message form); `year`
+    (`A valid integer is required.` / `Ensure this value is greater than or
+    equal to 1900.` / `... less than or equal to 2100.`); `price`,
+    `shipping_cost`, `minimum_offer` (`A valid number is required.`), `grade`
+    below 1 and a non-number; `for_sale` / `allow_offer` (`Must be a valid
+    boolean.`); images (`Enter a valid URL.`), `external_id` and `description`
+    lengths; a non-string `title` (`Not a valid string.`). The fake still takes
+    `card_type: null` on a graded card, and a string `year`, which it refuses
+    (DRF would coerce it): neither is probed. When several fields are wrong
+    the fake answers the first only (DRF would list them all; **unconfirmed**).
 - **`PUT` needs the full body** (every required field), not a patch; an omitted
   optional field keeps its value. **`card_type` on a raw card's PUT is omitted
   (U9, answered by two real captures):** a raw single PUT with `card_type: null`
@@ -1440,10 +1503,11 @@ lists `GET /slabs` (everyone's for-sale, here the namespace's) and `GET
   PUT with the key omitted was `200` (capture of 2026-12-08). The fake therefore
   accepts a raw-card PUT without `card_type` (the stored card type stays null;
   `""` is also accepted and leaves it null) and refuses `card_type: null` on a
-  raw card with `400 {"error":"The field 'card_type' is invalid"}`, **a body
-  text inferred from the fake's own error style, not recorded**. A graded PUT is
-  unchanged: it must carry the `card_type` key (the grader, or `null`; omitted is
-  `400 The field 'card_type' is required`). A `POST` is unchanged and never needs
+  raw card with `400 {"card_type": ["This field may not be null."]}`, **a body
+  text inferred from the fake's DRF null message, not recorded**. A graded PUT
+  is unchanged: omitting `card_type` is `400` under `card_type` with the
+  card-type message (the same as a graded create); `null` is still accepted
+  there (not probed). A `POST` is unchanged and never needs
   it. `DELETE` honours `reject_pending_offers`
   (pending offers block the delete with the spec's 403 text unless it is true);
   a sold or being-paid-for slab is `403 "Cannot delete a sold slab"` / `"Cannot
@@ -1480,10 +1544,13 @@ non-seller body. A rule on the wrong marketplace's prefix is refused when set.
 
 Capture names are `<METHOD> <template>` (plus ` #sold`, ` #duplicate` or
 ` #refused`): token, create, get, update, delete, `my/slabs` for-sale and sold,
-the duplicate-create answer, and a refused update (`PUT .../slabs/:slabId
+the duplicate-create answer, a refused update (`PUT .../slabs/:slabId
 #refused`, the first PUT the real API answered with a 4xx other than 401 or
-429; the fake's own answer to compare is its `400 The field 'title' is
-required`). The fake synthesises the same nine and checks an
+429; the fake's own answer to compare is its `400 {"title": ["This field is
+required."]}`), and a refused create (`POST .../slabs #refused`: offers on and no
+`minimum_offer`; the fake's answer to compare is the `400` field-error body
+above, so a real answer of another status or shape shows as `shape_drift`). The
+fake synthesises the same ten and checks an
 uploaded one against its own shape (`ok`, `shape_drift`, `unknown_endpoint`);
 fields real MySlabs may omit (`grade`, `condition`, `minimum_offer` on list
 items, and `payment` on the sold list) are optional. **MySlabs captures are not
@@ -1517,8 +1584,14 @@ runs; acceptable for a one-shot local run.
   seconds it names are printed), 5xx, timeout or network error.
 - **`myslabs-capture`** is a dry run without `--yes`: the exact requests, with the
   secret shown as `<redacted>`. With `--yes` it creates ONE slab titled `NB
-  CAPTURE ...`, `for_sale: false`, priced 999.99, using `--image-url` (an https
-  picture MySlabs can fetch, at most 200 characters), then reads it, PUTs the
+  CAPTURE ...`, `for_sale: false`, priced 999.99 with offers on
+  (`allow_offer: true`, `minimum_offer: "699.99"`, so the captured answers carry
+  `minimum_offer`), using `--image-url` (an https
+  picture MySlabs can fetch, at most 200 characters), then reads it, sends one
+  more create, offers on and **no** `minimum_offer` under its own `external_id`
+  (a counted write; expected `400`, kept as the `POST .../slabs #refused`
+  capture; if MySlabs accepts it, that slab is reported and deleted with the
+  others), PUTs the
   full body with the price changed (tried with `card_type` omitted, then `""`,
   then `null`, each a counted write on the same not-for-sale slab, stopping at
   the first 2xx; the dry run lists all three), reads the for-sale list, the same list with
