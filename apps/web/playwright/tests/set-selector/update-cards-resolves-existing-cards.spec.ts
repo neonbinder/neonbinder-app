@@ -14,21 +14,25 @@
 //      these anyway." and opens no confirm;
 //   2. card #1 is added under Base; its drawer reads Card Thickness 20;
 //   3. the Insert variant type goes 20 → 25, and Base's panel follows (25);
-//   4. Base takes 130 and Print run 99; the card's drawer still reads 20 and
-//      no print run (a row edit never touches a card);
+//   4. Base takes 130 (typed "130pt": the box saves and shows 130) and Print
+//      run 99; the card's drawer still reads 20 and no print run (a row edit
+//      never touches a card);
 //   5. Back to the Insert type; Update Cards there asks "Update 1 card?",
 //      "Yes, update" ends "Updated 1 card" with "Base — updated 1 card", and
 //      the card now reads 130 (its own row, Base, not the pressed Insert's
 //      25) and Print run 99;
 //   6. pressed again: "Every card already has these. Nothing to update."
 // Axe (light and dark, R: expectAccessible) on the panel with the button, the
-// confirm and the finished ledger.
+// confirm, the finished ledger and the nothing-to-update line.
+// Desktop and mobile: the flow and layout are the same on both projects, so
+// the spec has no isMobile branch.
 //
 // What turns this red: a press that copies the pressed row's value (25)
 // instead of resolving each card from its own row (130); a row edit that
 // rewrites an existing card, or one that does not carry to the row below that
 // held the old value; Print run not resolved; a confirm that miscounts; a run
-// that never reaches the card; a second press that finds work.
+// that never reaches the card; a second press that finds work; a "130pt" the
+// panel does not read as 130.
 //
 // R7a: a per-attempt hand-made set `thk<token>` under the REAL Baseball › 2024
 // › Topps, `Insert` › `Base`, no marketplace id anywhere beneath it (registered
@@ -195,7 +199,10 @@ test(
     await printRun.press("Enter");
     await expect(savedToast(page, "Print run")).toBeVisible();
     await expect(printRun).toHaveValue("99");
-    await thickness.fill("130");
+    // Typed with its unit, as a paste from a checklist reads: the box holds
+    // "130pt" until Enter, then saves and shows the digits alone.
+    await thickness.fill("130pt");
+    await expect(thickness).toHaveValue("130pt");
     await thickness.press("Enter");
     await expect(savedToast(page, "Card Thickness")).toBeVisible();
     await expect(thickness).toHaveValue("130");
@@ -248,6 +255,7 @@ test(
     await updateCards(page).click();
     await expect(page.getByText(ALL_SET, { exact: true })).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expectAccessible(page, { label: "Update Cards, nothing to update" });
 
     // R7: this attempt's card goes; the set stands.
     await openBase(page);
