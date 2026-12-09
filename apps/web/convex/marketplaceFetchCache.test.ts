@@ -31,7 +31,12 @@ import {
   storeCachedAnswer,
   type CacheTarget,
 } from "./lib/fetchCacheSeam";
-import { armIdleCheck, MAX_HEADERS_PER_SET } from "./marketplaceFetchCache";
+import {
+  armIdleCheck,
+  declareLines,
+  MAX_DECLARE_LINES_PER_CALL,
+  MAX_HEADERS_PER_SET,
+} from "./marketplaceFetchCache";
 
 const modules = (
   import.meta as unknown as {
@@ -372,6 +377,227 @@ describe("begin and the generation rules", () => {
     expect(
       await t.mutation(internal.marketplaceFetchCache.declareLine, { ...beginArgs(set), label: "x" }),
     ).toBeNull();
+  });
+});
+
+describe("declareLines (NEO-754)", () => {
+  type Line = {
+    side: "bsc" | "sportlots";
+    kind: "checklist";
+    requestKey: string;
+    domain: string;
+    label?: string;
+    platformValue?: string;
+    variantTypeId?: Id<"selectorOptions">;
+  };
+  const line = (n: number | string, extra: Partial<Line> = {}): Line => ({
+    side: "bsc",
+    kind: "checklist",
+    requestKey: `{"request":${JSON.stringify(n)}}`,
+    domain: "deployment",
+    label: `Line ${n}`,
+    ...extra,
+  });
+
+  /** A set's headers in creation order, with the ids that differ between two sets removed. */
+  const headersOf = (t: T, setId: SetId) =>
+    t.run(async (ctx) =>
+      (
+        await ctx.db
+          .query("marketplaceFetchCache")
+          .withIndex("by_set_side_key", (q) => q.eq("setId", setId))
+          .collect()
+      )
+        .sort((a, b) => a._creationTime - b._creationTime || (a.requestKey < b.requestKey ? -1 : 1))
+        .map(({ _id, _creationTime, setId: _set, variantTypeId, ...rest }) => ({
+          ...rest,
+          hasVariantType: variantTypeId !== undefined,
+        })),
+    );
+  const idsToKeys = (t: T, ids: Array<Id<"marketplaceFetchCache"> | null>) =>
+    t.run(async (ctx) =>
+      Promise.all(ids.map(async (id) => (id === null ? null : (await ctx.db.get(id))!.requestKey))),
+    );
+  const serial = async (t: T, set: SetId, lines: Line[]) => {
+    const ids: Array<Id<"marketplaceFetchCache"> | null> = [];
+    for (const l of lines) {
+      ids.push(
+        await t.mutation(internal.marketplaceFetchCache.declareLine, {
+          setId: set,
+          ...l,
+          createdByUserId: ADMIN.subject,
+        }),
+      );
+    }
+    return ids;
+  };
+  const batched = (t: T, set: SetId, lines: Line[]) =>
+    t.mutation(internal.marketplaceFetchCache.declareLines, {
+      setId: set,
+      lines,
+      createdByUserId: ADMIN.subject,
+    });
+  async function fill(t: T, setId: SetId, count: number) {
+    await t.run(async (ctx) => {
+      for (let i = 0; i < count; i++) {
+        await ctx.db.insert("marketplaceFetchCache", {
+          setId,
+          side: "bsc",
+          kind: "checklist",
+          requestKey: `{"filler":${i}}`,
+          domain: "deployment",
+          label: `Filler ${i}`,
+          status: "waiting",
+          generation: 0,
+          createdByUserId: ADMIN.subject,
+        });
+      }
+    });
+  }
+
+  test("writes exactly the rows N serial declareLine calls write, in order, repeats and existing headers included", async () => {
+    const t = convexTest(schema, modules);
+    const a = await seedSet(t);
+    const b = await seedSet(t);
+    const variantOf = (set: SetId) =>
+      t.run(async (ctx) =>
+        ctx.db.insert("selectorOptions", {
+          level: "variantType",
+          value: "Insert",
+          parentId: set,
+          platformData: {},
+          children: [],
+          lastUpdated: SENTINEL,
+        }),
+      );
+    const [vtA, vtB] = [await variantOf(a.set), await variantOf(b.set)];
+    // One header already there, answered by a fetch; the batch refreshes its label only.
+    for (const [t2, set] of [[t, a.set], [t, b.set]] as const) {
+      await storeFully(t2, set, ['[{"x":1}]'], line("kept").requestKey);
+    }
+    const mk = (vt: Id<"selectorOptions">): Line[] => [
+      line(1, { platformValue: "p1", variantTypeId: vt }),
+      line("kept", { label: "Renamed" }),
+      line(2, { side: "sportlots", domain: "sportlots", platformValue: "p2", variantTypeId: vt }),
+      line(1, { label: "Line 1 again" }), // a repeat meets its first copy's header
+      line(3, { label: undefined }), // no display fields at all
+    ];
+    const serialIds = await serial(t, a.set, mk(vtA));
+    const batchIds = await batched(t, b.set, mk(vtB));
+
+    expect(await headersOf(t, b.set)).toEqual(await headersOf(t, a.set));
+    expect(await idsToKeys(t, batchIds)).toEqual(await idsToKeys(t, serialIds));
+    expect(batchIds[0]).toBe(batchIds[3]);
+    const kept = (await headersOf(t, b.set)).find((h) => h.requestKey === line("kept").requestKey);
+    expect(kept).toMatchObject({ status: "ok", label: "Renamed" });
+  });
+
+  test("is idempotent: a second identical call leaves every row as it was", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedSet(t);
+    const lines = [line(1, { platformValue: "p1" }), line(2), line(3)];
+    const first = await batched(t, set, lines);
+    const before = await t.run(async (ctx) =>
+      ctx.db.query("marketplaceFetchCache").withIndex("by_set_side_key", (q) => q.eq("setId", set)).collect(),
+    );
+    const second = await batched(t, set, lines);
+    const after = await t.run(async (ctx) =>
+      ctx.db.query("marketplaceFetchCache").withIndex("by_set_side_key", (q) => q.eq("setId", set)).collect(),
+    );
+    expect(second).toEqual(first);
+    expect(after).toEqual(before);
+  });
+
+  test("a cap cut gives what serial calls give: new lines past it answer null, held headers are still refreshed", async () => {
+    const t = convexTest(schema, modules);
+    const a = await seedSet(t);
+    const b = await seedSet(t);
+    await fill(t, a.set, MAX_HEADERS_PER_SET - 2);
+    await fill(t, b.set, MAX_HEADERS_PER_SET - 2);
+    const lines = [
+      line("n1"),
+      line("n2"),
+      { ...line("x", { label: "Refreshed" }), requestKey: '{"filler":5}' },
+      line("n3"),
+      line("n2", { label: "n2 again" }), // already made in this batch: not new
+      line("n4"),
+    ];
+    const serialIds = await serial(t, a.set, lines);
+    const batchIds = await batched(t, b.set, lines);
+
+    expect(batchIds.map((id) => id === null)).toEqual(serialIds.map((id) => id === null));
+    expect(batchIds.map((id) => id === null)).toEqual([false, false, false, true, false, true]);
+    expect(await idsToKeys(t, batchIds)).toEqual(await idsToKeys(t, serialIds));
+    expect(await headersOf(t, b.set)).toEqual(await headersOf(t, a.set));
+    expect(await countRows(t, "marketplaceFetchCache")).toBe(2 * MAX_HEADERS_PER_SET);
+  });
+
+  test("without a live run every line answers null and nothing is written; more than the batch size is refused", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedSet(t, { run: false });
+    expect(await batched(t, set, [line(1), line(2)])).toEqual([null, null]);
+    expect(await countRows(t, "marketplaceFetchCache")).toBe(0);
+
+    const live = await seedSet(t);
+    const tooMany = Array.from({ length: MAX_DECLARE_LINES_PER_CALL + 1 }, (_, i) => line(i));
+    await expect(batched(t, live.set, tooMany)).rejects.toThrow(/at most/);
+    expect(await countRows(t, "marketplaceFetchCache")).toBe(0);
+  });
+
+  test("reads the set's whole header range only for a new line: a batch of existing lines does point reads alone", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedSet(t);
+    await batched(t, set, [line(1), line(2), line(3)]);
+    type Query = Record<string, unknown>;
+    const run = (lines: Line[]) =>
+      t.run(async (ctx) => {
+        const reads = { range: 0, point: 0 };
+        const wrap = (q: Query): Query =>
+          new Proxy(q, {
+            get(target, prop) {
+              const member = target[prop as string];
+              if (typeof member !== "function") return member;
+              return (...a: unknown[]) => {
+                if (prop === "take" || prop === "collect") reads.range += 1;
+                if (prop === "first") reads.point += 1;
+                const out = member.apply(target, a) as unknown;
+                return typeof out === "object" && out !== null && !("then" in out) ? wrap(out as Query) : out;
+              };
+            },
+          });
+        const db = new Proxy(ctx.db as unknown as Query, {
+          get(target, prop) {
+            const member = target[prop as string];
+            if (typeof member !== "function") return member;
+            return (...a: unknown[]) => {
+              const out = member.apply(target, a) as unknown;
+              return prop === "query" && a[0] === "marketplaceFetchCache" ? wrap(out as Query) : out;
+            };
+          },
+        });
+        const ids = await (
+          declareLines as unknown as {
+            _handler: (c: unknown, a: unknown) => Promise<unknown[]>;
+          }
+        )._handler({ ...ctx, db }, { setId: set, lines, createdByUserId: ADMIN.subject });
+        return { reads, ids: ids.map((id) => (id === null ? null : String(id))) };
+      });
+
+    const existing = await run([line(1, { label: "Renamed" }), line(2), line(3), line(1)]);
+    expect(existing.reads.range).toBe(0);
+    expect(existing.reads.point).toBe(3);
+    expect(existing.ids.every((id) => id !== null)).toBe(true);
+
+    const withNew = await run([line(1), line(4), line(5)]);
+    expect(withNew.reads.range).toBe(1);
+  });
+
+  test("touches the run's activity once, like the first serial call", async () => {
+    const t = convexTest(schema, modules);
+    const { set, run } = await seedSet(t);
+    vi.setSystemTime(NOW + 61 * 60 * 1000);
+    await batched(t, set, [line(1), line(2)]);
+    expect((await t.run(async (ctx) => ctx.db.get(run!)))?.lastActivityAt).toBe(NOW + 61 * 60 * 1000);
   });
 });
 
