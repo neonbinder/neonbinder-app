@@ -972,6 +972,41 @@ describe("MySlabs drain: MySlabs' answers", () => {
     expect(await linkFor(s, v.cardIds[0], "R-A")).toMatchObject({ status: "ended" });
   });
 
+  test("a refusal with no readable body keeps the step's own sentence", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", minPriceCents: 2500 });
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    myslabs.fail("POST /slabs", 400, {});
+    await drain(s);
+    const rec = await record(s, v.variantId);
+    expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], reason: "rejected", detail: MYSLABS_CARD_REJECTED.publish }]);
+  });
+
+  test("a long refusal reason is capped at the stored detail's limit, ending in an ellipsis", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", minPriceCents: 2500 });
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    myslabs.fail("POST /slabs", 400, { detail: "word ".repeat(60) });
+    await drain(s);
+    const detail = (await record(s, v.variantId))?.problems[0]?.detail as string;
+    expect(detail).toHaveLength(160);
+    expect(detail.endsWith("…")).toBe(true);
+  });
+
+  test("a URL in the refusal reason is stored trimmed of its query and credentials", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", minPriceCents: 2500 });
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    myslabs.fail("POST /slabs", 400, { detail: "Could not fetch https://cdn.example.com/a/b.jpg?sig=SECRET&x=1 now" });
+    await drain(s);
+    const detail = (await record(s, v.variantId))?.problems[0]?.detail as string;
+    expect(detail).toBe("Could not fetch https://cdn.example.com/a/b.jpg now.");
+    expect(detail).not.toContain("SECRET");
+  });
+
   test("a 403 on the first POST is notSeller: the drain stops and says so in NB's words", async () => {
     const s = await setup();
     const { v } = await oneCard(s);

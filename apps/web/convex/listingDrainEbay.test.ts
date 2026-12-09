@@ -2111,6 +2111,19 @@ describe("eBay drain: the run's steps (NEO-415)", () => {
     expect(ebay.writes()).toHaveLength(0);
   });
 
+  test("25007 is NB's sentence only on publish: refusing an item with 25007 shows eBay's own line", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s);
+    ebay.rejectItemSkus.add(`NB2-${card}-NM`);
+    ebay.itemRejection = { errorId: 25007, message: "RAW-EBAY-TEXT" };
+
+    await drain(s);
+
+    const rec = await record(s, v.variantId);
+    expect(rec?.problems).toEqual([{ cardId: card, reason: "rejected", detail: "RAW-EBAY-TEXT." }]);
+    expect(JSON.stringify(rec)).not.toContain(EBAY_OBSERVED_REFUSALS.publish?.[25007] as string);
+  });
+
   test("eBay refusing the items marks that step failed, drops the later steps, and says so in NB words", async () => {
     const s = await setup();
     const { v } = await oneCard(s);

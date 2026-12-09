@@ -11,6 +11,7 @@ import {
   bulkUpdatePriceQuantity,
   createPolicy,
   ebayErrorDetailsOf,
+  ebayRefusalLine,
   errorIdsOf,
   getCardCategoryAspects,
   getOfferBySku,
@@ -938,6 +939,54 @@ describe("error handling", () => {
     expect(params[0].parameters?.[0]).toEqual({ name: "f0", value: "Fulfillment.shippingOptions[0].costType" });
     expect(ebayErrorDetailsOf(null)).toEqual([]);
     expect(ebayErrorDetailsOf({ warnings: [{ message: "w" }] })).toEqual([]);
+  });
+
+  test("ebayRefusalLine reads the first entry's message, else its longMessage, else null; never parameters or inputRefIds", () => {
+    expect(ebayRefusalLine([{ errorId: 1, message: "the message", longMessage: "the long one" }])).toBe("the message");
+    expect(ebayRefusalLine([{ errorId: 1, longMessage: "the long one" }])).toBe("the long one");
+    // Only the first entry speaks, even when it is silent and a later one is not.
+    expect(ebayRefusalLine([{ errorId: 1 }, { errorId: 2, message: "second" }])).toBeNull();
+    expect(
+      ebayRefusalLine([{ errorId: 1, parameters: [{ name: "field", value: "Fulfillment.costType" }], inputRefIds: ["$.offers[0]"] }]),
+    ).toBeNull();
+    expect(ebayRefusalLine([])).toBeNull();
+    expect(ebayRefusalLine(undefined)).toBeNull();
+  });
+
+  test("a 4xx refusal's failure carries eBay's redacted errors; 401, 429 and 5xx carry only the ids", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const body = { errors: [{ errorId: 2004, message: "Invalid thing", longMessage: "Invalid thing, really" }] };
+    for (const status of [400, 403, 404, 409]) {
+      answers.push(json(body, status));
+      const r = await getPolicies(noCredentialCalls, session(), "payment_policy");
+      expect(r).toMatchObject({ ok: false, failure: { httpStatus: status, errorIds: [2004], errors: [{ errorId: 2004, message: "Invalid thing" }] } });
+    }
+    for (const status of [429, 500, 503]) {
+      answers.push(json(body, status));
+      const r = await getPolicies(noCredentialCalls, session(), "payment_policy");
+      expect(r).toMatchObject({ ok: false, failure: { httpStatus: status, errorIds: [2004] } });
+      if (!r.ok) expect(r.failure).not.toHaveProperty("errors");
+    }
+    vi.restoreAllMocks();
+  });
+
+  test("a 401 that the refresh cannot cure carries no errors", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const body = { errors: [{ errorId: 1001, message: "Invalid access token" }] };
+    answers.push(json(body, 401), json(body, 401), json(body, 401));
+    const r = await getPolicies(noCredentialCalls, session(), "payment_policy");
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.failure).not.toHaveProperty("errors");
+    vi.restoreAllMocks();
+  });
+
+  test("a 4xx whose body says nothing readable carries no errors key", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    answers.push(json({ errors: [{ errorId: 2004 }] }, 400));
+    const r = await getPolicies(noCredentialCalls, session(), "payment_policy");
+    expect(r).toMatchObject({ ok: false, failure: { errorIds: [2004] } });
+    if (!r.ok) expect(r.failure).not.toHaveProperty("errors");
+    vi.restoreAllMocks();
   });
 
   test("redactEbayText keeps eBay's words and field paths, and takes out long runs, emails and long digit runs", () => {
