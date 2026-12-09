@@ -24,7 +24,7 @@
  * ## Failure rules (D12)
  *
  *  - A failed fetch writes nothing in its scope and clears nothing there.
- *  - A failed season read skips both passes; a failed games.csv read writes no
+ *  - A failed season read skips both passes and fails both; a failed games.csv read writes no
  *    coach stints and leaves the roster pass untouched.
  *  - An nflverse code no NB team holds (or two era rows the season cannot pick
  *    between) waits: its rows are not written and the code is listed in the
@@ -412,7 +412,13 @@ async function rostersStep(ctx: ActionCtx, run: Run, carry: FootballCarry, tally
 
 async function coachesStep(ctx: ActionCtx, run: Run, carry: FootballCarry, tally: Tally): Promise<void> {
   const season = carry.season;
-  if (season === undefined) return;
+  if (season === undefined) {
+    // The season read failed, so this pass cannot run. An empty answer and a
+    // failed one differ: report the failure, as the roster pass does for its own.
+    tally("nflCoaches", { fetched: 1, failedFetches: 1 });
+    carry.failures.push({ pass: "nflCoaches", message: "The season read failed, so no coach history was read." });
+    return;
+  }
   const plan = carry.phase === "plan";
   const res = await getGames();
   tally("nflCoaches", { fetched: 1 });

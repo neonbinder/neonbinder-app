@@ -153,9 +153,10 @@ player carries). Each answer links the coach, so it is asked once.
   the numbers; if they are expected, run with `{"override": true}`.
 - **`nflCoaches` failed, `nflRosters` ok:** games.csv could not be read. No
   coach stint was written; the rosters were. The next night reads it again.
-- **`nflRosters` failed and `nflCoaches` fetched nothing:** the season check
-  failed (neither this year's nor last year's roster file answered), so both
-  passes were skipped. Nothing was written.
+- **`nflRosters` and `nflCoaches` both failed, the coach error naming the
+  season read:** the season check failed (neither this year's nor last year's
+  roster file answered), so both passes were skipped and both report `failed`.
+  Nothing was written.
 - **`Waiting: ... <code>` every night:** link that code to its NB team
   (section 3, step 1). Never hand-edit a stint to make it fit.
 - **A stuck lease** (a run died): wait for it to expire (two hours) or clear

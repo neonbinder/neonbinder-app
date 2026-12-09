@@ -364,6 +364,22 @@ describe("footballSync: what waits and what fails", () => {
   });
 });
 
+describe("footballSync: a failed season read", () => {
+  test("fails the coach pass as it fails the roster pass, and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    installNflverse({ fail: (file) => file.startsWith("roster_") });
+    const before = await snapshot(t);
+    await night(t);
+    expect((await snapshot(t)).players).toEqual(before.players);
+    const s = await state(t);
+    expect(s.nflRosters.lastRun?.outcome).toBe("failed");
+    expect(s.nflCoaches.lastRun?.outcome).toBe("failed");
+    expect(s.nflCoaches.lastRun?.detail?.failures.join(" ")).toContain("season read failed");
+    expect(s.nflCoaches.lastSuccessStartedAt).toBeUndefined();
+  });
+});
+
 describe("footballSync: head coaches", () => {
   test("a coach whose name an NB player holds is asked about once, never linked by name; approving links him", async () => {
     const t = convexTest(schema, modules);
