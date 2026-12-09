@@ -2,13 +2,17 @@
 // out and sees the seller's public store name, the day the label was bought and
 // the letter's USPS scans, and nothing private of the seller's: no recipient,
 // address, zip, tracking number, cost or weight, no control and no EasyPost
-// link. A label with no scans says so; a wrong or unknown link is one
-// not-found screen.
+// link. A label with no scans says so; a letter in trouble (returned, or a
+// failed tracker) says it hit a snag and to ask the seller; a wrong or unknown
+// link is one not-found screen.
 //
-// The seed (`sites=label-scans,label-scans-empty`, GUIDE "Seeding a fixture
-// that no UI can create") files two rows on this worker's main account:
-// "Scan Fixture Buyer", four scans ending "Delivery, OLYMPIA, WA"
-// (out_for_delivery), and "Scan Fixture Empty Buyer", no scans (pre_transit).
+// The seed (`sites=label-scans,label-scans-empty,label-scans-problem`, GUIDE
+// "Seeding a fixture that no UI can create") files four rows on this worker's
+// main account: "Scan Fixture Buyer", four scans ending "Delivery, OLYMPIA, WA"
+// (out_for_delivery); "Scan Fixture Empty Buyer", no scans (pre_transit);
+// "Scan Fixture Returned Buyer", two scans, the Madison postmark then "Return to
+// Sender" in Olympia (return_to_sender); and "Scan Fixture Failed Buyer", no
+// scans (failure).
 // It also names this account's public profile "Dugout Card Shop" (no photo, so
 // the page shows an aria-hidden initial, never an image).
 // Each row's token is minted by the seed and read off its link here, so the
@@ -18,7 +22,8 @@ import type { Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 
 /** The tracking codes, recipients, street and zips the seed writes (convex/testing.ts). None may reach the buyer. */
-const SEED_TRACKING_CODES = /0004012345678901234567890123456|0004012345678901234567890123499/;
+const SEED_TRACKING_CODES =
+  /0004012345678901234567890123456|0004012345678901234567890123499|0004012345678901234567890123488|0004012345678901234567890123477/;
 const SEED_ZIPS = /53703|53203|98409|98501/;
 /** "Dec 4, 2026, 7:00 AM": medium date, short time (formatScanTime). `\s` takes ICU's narrow space before AM/PM. */
 const SCAN_TIME = /[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M/;
@@ -35,6 +40,10 @@ const RAIL_STOPS = ["Label bought", "Postmarked", "Moving through USPS", "Out fo
  * its date because the rail's first stop also reads "Label bought" (", done" / ", current").
  */
 const LABEL_BOUGHT = /^Label bought [A-Z][a-z]{2} \d{1,2}, \d{4}$/;
+/** The "what USPS scans mean" note: shown beside a letter on its way, never beside a problem. */
+const HEADS_UP = /^Heads up: USPS scans letters in their sorting machines/;
+/** The no-scans note: for a label not yet scanned, never for a failed tracker. */
+const NO_SCANS_YET = /^No scans yet\. USPS usually scans a letter/;
 /** A token of the right shape that no label holds (22 base64url characters). */
 const UNKNOWN_TOKEN = "notARealEnvelopeToken0";
 
@@ -73,12 +82,27 @@ async function expectOnlyTheShellLinks(p: Page) {
   await expect(p.getByRole("link")).toHaveCount(2);
 }
 
+/**
+ * Phone only: the rail's four stops all fit the screen's width, none cut off or pushed
+ * sideways off it. The rail is brought into view first (the envelope sits above it),
+ * then each stop must lie wholly inside the viewport.
+ */
+async function expectRailFitsThePhone(p: Page) {
+  const rail = p.getByRole("list", { name: "Delivery progress", exact: true });
+  await rail.scrollIntoViewIfNeeded();
+  for (const stop of RAIL_STOPS) {
+    const item = rail.getByRole("listitem").filter({ hasText: stop });
+    await expect(item).toBeVisible();
+    await expect(item).toBeInViewport({ ratio: 1 });
+  }
+}
+
 test(
   "Buyer's tracking page: a signed-out buyer sees the letter's USPS scans and nothing of the seller's",
   { tag: ["@labels"] },
   async ({ page, browser, baseURL, signIn, isMobile }) => {
     // --- The seller's Label History: read each row's buyer link -------------------
-    await signIn("/testing/seed-credentials?sites=label-scans,label-scans-empty%26redirect=/print/labels");
+    await signIn("/testing/seed-credentials?sites=label-scans,label-scans-empty,label-scans-problem%26redirect=/print/labels");
     await expect(page.getByText(/newest first\. Reprint one without paying for it twice/)).toBeVisible({
       timeout: LAUNCH_GATE,
     });
@@ -91,7 +115,9 @@ test(
     };
     const scannedHref = await hrefOf("Scan Fixture Buyer");
     const emptyHref = await hrefOf("Scan Fixture Empty Buyer");
-    expect(emptyHref).not.toBe(scannedHref);
+    const returnedHref = await hrefOf("Scan Fixture Returned Buyer");
+    const failedHref = await hrefOf("Scan Fixture Failed Buyer");
+    expect(new Set([scannedHref, emptyHref, returnedHref, failedHref]).size).toBe(4);
 
     // --- A buyer: signed out, same device as this project ------------------------
     const { viewport, userAgent, deviceScaleFactor, hasTouch } = test.info().project.use;
@@ -146,7 +172,8 @@ test(
           buyer.getByRole("heading", { level: 3, name: new RegExp(`^[A-Z][a-z]{2}, ${monthDay}$`) }),
         ).toBeVisible();
       }
-      await expect(buyer.getByText(/^Heads up: USPS scans letters in their sorting machines/)).toBeVisible();
+      await expect(buyer.getByText(HEADS_UP)).toBeVisible();
+      if (isMobile) await expectRailFitsThePhone(buyer);
 
       await expectTheSellerAndBoughtDay(buyer);
       await expectOnlyTheShellLinks(buyer);
@@ -172,7 +199,7 @@ test(
       await expect(stops.filter({ hasText: "Out for delivery" })).not.toHaveAttribute("aria-current");
       await expect(dayLists).toHaveCount(0);
       await expect(buyer.getByRole("heading", { name: "Every scan" })).toHaveCount(0);
-      await expect(buyer.getByText(/^Heads up: USPS scans letters/)).toBeVisible();
+      await expect(buyer.getByText(HEADS_UP)).toBeVisible();
       await expectTheSellerAndBoughtDay(buyer);
       await expectOnlyTheShellLinks(buyer);
       await expectNothingOfTheSeller(buyer);
@@ -183,6 +210,61 @@ test(
       await expect(buyer).toHaveURL(pathRe(scannedHref));
       await expect(buyer.getByText("Out for delivery — last USPS scan", { exact: true })).toBeVisible();
       await expect(scans).toHaveCount(4);
+
+      // --- Problem, with scans: returned to sender after the postmark ------------
+      // The page says it hit a snag; the pill names it in the buyer's words
+      // (describeTrackingStatus(…, "buyer")); the rail stops where the scans reached
+      // (deliveryProgress: two scans reach "Moving through USPS"), that stop current.
+      const snag = buyer.getByRole("heading", { level: 1, name: "Your envelope hit a snag", exact: true });
+      await buyer.goto(returnedHref);
+      await expect(snag).toBeVisible();
+      await expect(inTheMail).toHaveCount(0);
+      await expect(buyer.getByText("Returned to sender", { exact: true })).toBeVisible();
+      await expect(stops).toHaveText([
+        "Label bought, done",
+        "Postmarked, done",
+        "Moving through USPS, current",
+        "Out for delivery, not yet",
+      ]);
+      await expect(stops.filter({ hasText: "Moving through USPS" })).toHaveAttribute("aria-current", "step");
+      await expect(stops.filter({ hasText: "Out for delivery" })).not.toHaveAttribute("aria-current");
+      // Every scan, one list per day, newest first: the return scan in Olympia,
+      // then the postmark in Madison (72 and 24 hours back: two calendar days).
+      await expect(buyer.getByRole("heading", { level: 2, name: "Every scan", exact: true })).toBeVisible();
+      await expect(scans).toHaveText([/Return to Sender.*OLYMPIA, WA/, /Cancellation of Postage.*MADISON, WI/]);
+      await expect(dayLists).toHaveCount(2);
+      await expect(dayLists.first().getByRole("listitem")).toContainText("OLYMPIA, WA");
+      await expect(dayLists.last().getByRole("listitem")).toContainText("MADISON, WI");
+      await expect(buyer.getByRole("heading", { level: 3 })).toHaveCount(2);
+      // No "what USPS scans mean" note beside a problem (R2: paired with the scans above).
+      await expect(buyer.getByText(HEADS_UP)).toHaveCount(0);
+      if (isMobile) await expectRailFitsThePhone(buyer);
+      await expectTheSellerAndBoughtDay(buyer);
+      await expectOnlyTheShellLinks(buyer);
+      await expectNothingOfTheSeller(buyer);
+      await expectAccessible(buyer, { label: "Buyer's tracking page, problem" });
+
+      // --- Problem, no scans: the tracker failed before any scan ---------------
+      // Ask the seller; the rail stands at "Label bought"; no scan list, no
+      // no-scans note and no heads-up note (the right-hand column is not there).
+      await buyer.goto(failedHref);
+      await expect(buyer.getByText("Problem — ask your seller", { exact: true })).toBeVisible();
+      await expect(snag).toBeVisible();
+      await expect(inTheMail).toHaveCount(0);
+      await expect(stops).toHaveText([
+        "Label bought, current",
+        ...RAIL_STOPS.slice(1).map((s) => `${s}, not yet`),
+      ]);
+      await expect(stops.filter({ hasText: "Label bought" })).toHaveAttribute("aria-current", "step");
+      await expect(stops.filter({ hasText: "Postmarked" })).not.toHaveAttribute("aria-current");
+      await expect(buyer.getByRole("heading", { name: "Every scan" })).toHaveCount(0);
+      await expect(dayLists).toHaveCount(0);
+      await expect(buyer.getByText(NO_SCANS_YET)).toHaveCount(0);
+      await expect(buyer.getByText(HEADS_UP)).toHaveCount(0);
+      await expectTheSellerAndBoughtDay(buyer);
+      await expectOnlyTheShellLinks(buyer);
+      await expectNothingOfTheSeller(buyer);
+      await expectAccessible(buyer, { label: "Buyer's tracking page, problem, no scans" });
 
       // --- Not found: an unknown token of the right shape, and a malformed link ----
       expect(UNKNOWN_TOKEN).toMatch(/^[A-Za-z0-9_-]{22}$/);

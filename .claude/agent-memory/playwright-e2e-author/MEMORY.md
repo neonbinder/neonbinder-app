@@ -250,3 +250,4 @@
 - [Parallel build per tick](patterns_parallel_build_followed_per_tick.md) — followParallelBuild: each k-of-N tick own 7 s + BSC; Stopping… first; end is plain 7 s
 - [Clipboard by paste, Vercel-only specs](patterns_clipboard_by_paste_and_vercel_only_request_specs.md) — paste into setContent field; previews always noindex
 - [Seed hours span variable days](patterns_seed_relative_hours_span_variable_days.md) — now-minus-hours fixtures: day groups vary by clock; derive days from items
+- [Phone-fit rail, aria-hidden marker plants](patterns_phone_fit_rail_and_aria_hidden_marker_plants.md) — scroll list in, toBeInViewport ratio 1 per stop; aria-hidden "!" plant stays green, plant the h1/words
