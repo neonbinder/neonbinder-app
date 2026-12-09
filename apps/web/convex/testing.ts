@@ -72,6 +72,7 @@ import {
   type ProjectedOrder,
 } from "./listingSales";
 import { ebayLineTitle, projectEbayOrder } from "./lib/ebayListing";
+import { getInventoryItem, openEbaySellerSession } from "./adapters/ebaySeller";
 import { TEST_OUTBOX_SEQ, TEST_SALE_ORDER_PREFIX, TEST_SYNC_MARK } from "./lib/testSeedMarks";
 import { bscConditionFor, type BscEra } from "./lib/bscConditions";
 import { buildListingSku } from "./lib/listingSku";
@@ -1252,6 +1253,52 @@ export const addMyEbayOrder = action({
     });
     requireFakeEbayDone(done, "add the order");
     return { lines: order.lines.length };
+  },
+});
+
+/** What `readMyEbayItem` shows of one listed item. */
+export interface MyEbayItemRead {
+  packageType: string | null;
+  weightOz: number | null;
+  cardThickness: string | null;
+}
+
+/**
+ * NEO-773 — what NB sent eBay for one of the caller's listed cards: the
+ * inventory item's package type, its weight in ounces and the first value of
+ * its "Card Thickness" aspect (null where it is absent). The card is named by
+ * its printed number, resolved against the caller's own live eBay listings
+ * (`resolveListedCard`), exactly one. Read-only, through the same eBay client
+ * NB lists with. Locked like the other fake eBay controls; the fake eBay's own
+ * namespace for the caller is the one the session reaches.
+ */
+export const readMyEbayItem = action({
+  args: { cardNumber: v.string() },
+  returns: v.object({
+    packageType: v.union(v.string(), v.null()),
+    weightOz: v.union(v.number(), v.null()),
+    cardThickness: v.union(v.string(), v.null()),
+  }),
+  handler: async (ctx, args): Promise<MyEbayItemRead> => {
+    const { userId } = await callerFakeEbayNamespace(ctx);
+    checkListedCardNumber(args.cardNumber, "cardNumber");
+    const found = await ctx.runQuery(internal.testing.listedCardForOrder, {
+      ownerId: userId,
+      platform: "ebay",
+      cardNumber: args.cardNumber,
+    });
+    if (found.matches !== 1 || !found.ebay) throw listedCardRefusal("cardNumber", "ebay", found.matches);
+    const opened = await openEbaySellerSession(ctx, userId);
+    if (!opened.ok) throw new Error(`Could not open the eBay session: ${opened.failure.message}`);
+    const read = await getInventoryItem(ctx, opened.value, found.ebay.sku);
+    if (!read.ok) throw new Error(`Could not read the eBay item: ${read.failure.message}`);
+    if (read.value === null) throw new Error("eBay has no item for that listing");
+    const { packageType, weight, aspects } = read.value;
+    return {
+      packageType,
+      weightOz: weight !== null && weight.unit === "OUNCE" ? weight.value : null,
+      cardThickness: aspects["Card Thickness"]?.[0] ?? null,
+    };
   },
 });
 

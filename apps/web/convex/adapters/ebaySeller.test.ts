@@ -13,6 +13,7 @@ import {
   ebayErrorDetailsOf,
   errorIdsOf,
   getCardCategoryAspects,
+  getInventoryItem,
   getOfferBySku,
   getOptedInPrograms,
   getOrdersPage,
@@ -612,6 +613,55 @@ describe("request shapes and headers", () => {
     answers.push(json({ errors: [{ errorId: 25713 }] }, 404), json({ offers: [] }));
     expect(await getOfferBySku(noCredentialCalls, session(), "S")).toEqual({ ok: true, value: null });
     expect(await getOfferBySku(noCredentialCalls, session(), "S")).toEqual({ ok: true, value: null });
+  });
+
+  test("getInventoryItem GETs the SKU's item (URL-encoded) and narrows package, weight and aspects", async () => {
+    answers.push(
+      json({
+        sku: "S/1",
+        packageWeightAndSize: { packageType: "LETTER", weight: { value: 3, unit: "OUNCE" }, dimensions: { length: 6 } },
+        product: {
+          title: "t",
+          aspects: { "Card Thickness": ["35pt", "x"], Sport: ["Baseball"], Bad: "no", Mixed: ["a", 1, null] },
+        },
+      }),
+    );
+    const r = await getInventoryItem(noCredentialCalls, session(), "S/1");
+    expect(r).toEqual({
+      ok: true,
+      value: {
+        packageType: "LETTER",
+        weight: { value: 3, unit: "OUNCE" },
+        aspects: { "Card Thickness": ["35pt", "x"], Sport: ["Baseball"], Mixed: ["a"] },
+      },
+    });
+    expect(seen[0].init.method).toBe("GET");
+    expect(seen[0].url.pathname).toBe("/sell/inventory/v1/inventory_item/S%2F1");
+    expect(seen[0].headers.Authorization).toBe("Bearer tok-1");
+  });
+
+  test("getInventoryItem: an item with no package or aspects reads as nulls; 404 is no item; an unreadable body fails", async () => {
+    answers.push(json({ sku: "S" }), json({ errors: [{ errorId: 25710 }] }, 404), json(["not", "an", "object"]));
+    expect(await getInventoryItem(noCredentialCalls, session(), "S")).toEqual({
+      ok: true,
+      value: { packageType: null, weight: null, aspects: {} },
+    });
+    expect(await getInventoryItem(noCredentialCalls, session(), "S")).toEqual({ ok: true, value: null });
+    expect(await getInventoryItem(noCredentialCalls, session(), "S")).toMatchObject({ ok: false, failure: { kind: "bad_response" } });
+  });
+
+  test("getInventoryItem: a refusal fails with eBay's ids and the log line carries platform, operation and timing, never the SKU or token", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    answers.push(json({ errors: [{ errorId: 25001 }] }, 500));
+    const r = await getInventoryItem(noCredentialCalls, session(), "SECRET-SKU");
+    expect(r).toMatchObject({ ok: false, failure: { kind: "http", httpStatus: 500, errorIds: [25001] } });
+    const lines = linesFor(log, "getInventoryItem");
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines[0]).toMatchObject({ platform: "ebay", operation: "getInventoryItem" });
+    const all = log.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(all).not.toContain("SECRET-SKU");
+    expect(all).not.toContain("tok-1");
+    log.mockRestore();
   });
 
   test("updateOffer PUTs the full offer; withdraw POSTs the offer's withdraw path; ids are URL-encoded", async () => {
