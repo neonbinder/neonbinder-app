@@ -249,3 +249,4 @@
 - [dnd autoscroll hold](patterns_dnd_autoscroll_hold_and_box_gaps.md) — clock.runFor hold; over-nothing scrolls the active pane
 - [Parallel build per tick](patterns_parallel_build_followed_per_tick.md) — followParallelBuild: each k-of-N tick own 7 s + BSC; Stopping… first; end is plain 7 s
 - [Clipboard by paste, Vercel-only specs](patterns_clipboard_by_paste_and_vercel_only_request_specs.md) — paste into setContent field; previews always noindex
+- [Seed hours span variable days](patterns_seed_relative_hours_span_variable_days.md) — now-minus-hours fixtures: day groups vary by clock; derive days from items

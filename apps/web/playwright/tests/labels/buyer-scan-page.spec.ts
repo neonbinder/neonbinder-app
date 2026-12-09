@@ -24,7 +24,16 @@ const SEED_ZIPS = /53703|53203|98409|98501/;
 const SCAN_TIME = /[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M/;
 /** The public store name the seed gives this account's profile (convex/testing.ts, ensureScanFixtureProfile). */
 const SEED_STORE_NAME = "Dugout Card Shop";
-/** "Label bought Dec 4, 2026": the medium date alone, no time (the buyer page's Envelope). */
+/** A scan's day, the date part of its full time (the list items carry formatScanTime for a reader). */
+const SCAN_DAY = /([A-Z][a-z]{2} \d{1,2}, \d{4}), \d{1,2}:\d{2}/;
+/** Each day's list of scans: "USPS scans, Dec 4, 2026" (ScanHistory). */
+const SCAN_DAY_LIST = /^USPS scans, [A-Z][a-z]{2} \d{1,2}, \d{4}$/;
+/** The progress rail's four stops, in order (DeliveryRail). */
+const RAIL_STOPS = ["Label bought", "Postmarked", "Moving through USPS", "Out for delivery"] as const;
+/**
+ * "Label bought Dec 4, 2026": the medium date alone, no time (the envelope's line). Anchored with
+ * its date because the rail's first stop also reads "Label bought" (", done" / ", current").
+ */
 const LABEL_BOUGHT = /^Label bought [A-Z][a-z]{2} \d{1,2}, \d{4}$/;
 /** A token of the right shape that no label holds (22 base64url characters). */
 const UNKNOWN_TOKEN = "notARealEnvelopeToken0";
@@ -99,16 +108,44 @@ test(
       await expect(buyer).toHaveTitle("Mail tracking · NeonBinder");
       await expect(buyer.getByText("Out for delivery — last USPS scan", { exact: true })).toBeVisible();
 
+      // The progress rail: all four stops, the last reached. Each stop says its state in words (", done"),
+      // and the reached one is the list's current step.
+      const stops = buyer.getByRole("list", { name: "Delivery progress", exact: true }).getByRole("listitem");
+      await expect(stops).toHaveText([...RAIL_STOPS.slice(0, 3).map((s) => `${s}, done`), "Out for delivery, current"]);
+      await expect(stops.filter({ hasText: "Out for delivery" })).toHaveAttribute("aria-current", "step");
+      await expect(stops.filter({ hasText: "Moving through USPS" })).not.toHaveAttribute("aria-current");
+
       await expect(buyer.getByRole("heading", { level: 2, name: "Every scan", exact: true })).toBeVisible();
-      const scans = buyer.getByRole("list", { name: "USPS scans", exact: true }).getByRole("listitem");
-      // Oldest first: the postmark in Madison to the delivery scan in Olympia.
-      await expect(scans).toHaveText([/MADISON, WI/, /MILWAUKEE, WI/, /TACOMA, WA/, /Delivery.*OLYMPIA, WA/]);
-      await expect(scans.first()).toContainText("Cancellation of Postage");
-      await expect(scans.first()).toContainText("(postmarked");
+      // One list per day ("USPS scans, Dec 4, 2026"), read together they run newest first:
+      // the delivery scan in Olympia down to the postmark in Madison.
+      const dayLists = buyer.getByRole("list", { name: SCAN_DAY_LIST });
+      const scans = dayLists.getByRole("listitem");
+      await expect(scans).toHaveText([/Delivery.*OLYMPIA, WA/, /TACOMA, WA/, /MILWAUKEE, WI/, /MADISON, WI/]);
+      // The newest scan is the history's first row: its town and its full time for a reader.
+      await expect(scans.first()).toContainText("OLYMPIA, WA");
       await expect(scans.first()).toContainText(SCAN_TIME);
-      // The newest scan is the timeline's last row: its town and time, no line of its own above.
-      await expect(scans.last()).toContainText("OLYMPIA, WA");
+      await expect(scans.last()).toContainText("Cancellation of Postage");
+      await expect(scans.last()).toContainText("(postmarked");
       await expect(scans.last()).toContainText(SCAN_TIME);
+
+      // Grouped by day: one day heading and one list per calendar day the scans carry, each list
+      // holding that day's scans. The seed's scans sit 72, 61, 30 and 6 hours back, so they span
+      // three or four calendar days by the local clock; the days are read off the scans themselves.
+      const scanDays = (await scans.allTextContents()).map((text) => text.match(SCAN_DAY)?.[1]);
+      expect(scanDays).toHaveLength(4);
+      expect(scanDays).not.toContain(undefined); // every scan carries its full time
+      const days = [...new Set(scanDays)] as string[];
+      expect(days.length).toBeGreaterThanOrEqual(3);
+      await expect(dayLists).toHaveCount(days.length);
+      await expect(buyer.getByRole("heading", { level: 3 })).toHaveCount(days.length);
+      for (const day of days) {
+        const dayList = buyer.getByRole("list", { name: `USPS scans, ${day}`, exact: true });
+        await expect(dayList.getByRole("listitem")).toHaveCount(scanDays.filter((d) => d === day).length);
+        const monthDay = day.replace(/, \d{4}$/, ""); // "Dec 4": the heading reads "Fri, Dec 4"
+        await expect(
+          buyer.getByRole("heading", { level: 3, name: new RegExp(`^[A-Z][a-z]{2}, ${monthDay}$`) }),
+        ).toBeVisible();
+      }
       await expect(buyer.getByText(/^Heads up: USPS scans letters in their sorting machines/)).toBeVisible();
 
       await expectTheSellerAndBoughtDay(buyer);
@@ -126,7 +163,14 @@ test(
           { exact: true },
         ),
       ).toBeVisible();
-      await expect(buyer.getByRole("list", { name: "USPS scans" })).toHaveCount(0);
+      // The rail still stands: the label was bought, nothing after it yet.
+      await expect(stops).toHaveText([
+        "Label bought, current",
+        ...RAIL_STOPS.slice(1).map((s) => `${s}, not yet`),
+      ]);
+      await expect(stops.filter({ hasText: "Label bought" })).toHaveAttribute("aria-current", "step");
+      await expect(stops.filter({ hasText: "Out for delivery" })).not.toHaveAttribute("aria-current");
+      await expect(dayLists).toHaveCount(0);
       await expect(buyer.getByRole("heading", { name: "Every scan" })).toHaveCount(0);
       await expect(buyer.getByText(/^Heads up: USPS scans letters/)).toBeVisible();
       await expectTheSellerAndBoughtDay(buyer);
@@ -155,7 +199,8 @@ test(
         await expect(inTheMail).toHaveCount(0);
         await expect(buyer.getByText(SEED_STORE_NAME)).toHaveCount(0); // a dead link names no seller
         await expect(buyer.getByText(/^Label bought/)).toHaveCount(0);
-        await expect(buyer.getByRole("list", { name: "USPS scans" })).toHaveCount(0);
+        await expect(dayLists).toHaveCount(0);
+        await expect(stops).toHaveCount(0);
         await expect(buyer.getByRole("button")).toHaveCount(0);
       }
       await expectAccessible(buyer, { label: "Buyer's tracking page, not found" });
