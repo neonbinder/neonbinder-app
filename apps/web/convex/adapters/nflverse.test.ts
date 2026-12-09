@@ -25,8 +25,6 @@ type Call = { url: string; init: RequestInit | undefined };
 
 const csv = (body: string, status = 200): Response =>
   new Response(body, { status, headers: { "content-type": "application/octet-stream" } });
-const json = (body: unknown, status = 200): Response =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 /** A fetch that answers from a function and records every call. */
 function fakeFetch(answer: (call: Call, n: number) => Response | Promise<Response>) {
@@ -59,11 +57,6 @@ const opts = (f: { impl: typeof fetch }, extra: NflverseOptions = {}): NflverseO
   ...extra,
 });
 
-/** The release listing, as GitHub shapes it (only `assets[].name` is read). */
-const release = (...names: string[]) => ({
-  tag_name: "rosters",
-  assets: names.map((name, i) => ({ id: i + 1, name, size: 1000 })),
-});
 const at = (iso: string) => () => Date.parse(iso);
 
 let realFetch: ReturnType<typeof vi.fn>;
@@ -79,9 +72,7 @@ afterEach(() => {
 
 describe("every call", () => {
   test("goes to the nflverse file, with the generic User-Agent and a timeout signal", async () => {
-    const f = fakeFetch((c) =>
-      c.url === NFLVERSE_URLS.rosterRelease ? json(release("roster_2026.csv")) : byUrl(c),
-    );
+    const f = fakeFetch(byUrl);
     await getSeasonRoster(2026, opts(f));
     await getGames(opts(f));
     await getTeams(opts(f));
@@ -92,7 +83,7 @@ describe("every call", () => {
       "https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv",
       "https://github.com/nflverse/nflverse-data/releases/download/teams/teams_colors_logos.csv",
       "https://github.com/nflverse/nflverse-data/releases/download/players/players.csv",
-      "https://api.github.com/repos/nflverse/nflverse-data/releases/tags/rosters",
+      "https://github.com/nflverse/nflverse-data/releases/download/rosters/roster_2026.csv",
     ]);
     for (const c of f.calls) {
       const headers = c.init?.headers as Record<string, string>;
@@ -299,62 +290,82 @@ describe("getPlayersFile", () => {
 });
 
 describe("getLatestRosterSeason", () => {
-  const assets = ["roster_2024.csv", "roster_2025.csv", "roster_2025.parquet", "roster_2026.csv", "roster_2026.rds"];
+  /** Answers a HEAD per roster year: the years listed exist, every other is a 404. */
+  const rosters = (...years: number[]) =>
+    fakeFetch((c) =>
+      years.some((y) => c.url === NFLVERSE_URLS.roster(y)) ? csv("") : csv("Not Found", 404),
+    );
 
-  test("the latest roster csv up to the calendar year", async () => {
-    const f = fakeFetch(() => json(release(...assets)));
+  test("the calendar year's file exists: that season, one HEAD on its download URL", async () => {
+    const f = rosters(2025, 2026);
     expect(await getLatestRosterSeason({ ...opts(f), now: at("2026-12-09T12:00:00Z") })).toEqual({
       ok: true,
       data: 2026,
     });
-    expect(f.calls).toHaveLength(1);
+    expect(f.calls.map((c) => [c.init?.method, c.url])).toEqual([["HEAD", NFLVERSE_URLS.roster(2026)]]);
+    expect(realFetch).not.toHaveBeenCalled();
   });
 
-  test("in the new year, before that year's file exists, it stays on last season", async () => {
-    const f = fakeFetch(() => json(release(...assets)));
+  test("in the new year, before that year's file exists (404), it falls back to last season", async () => {
+    const f = rosters(2025, 2026);
     expect(await getLatestRosterSeason({ ...opts(f), now: at("2027-01-15T12:00:00Z") })).toEqual({
       ok: true,
       data: 2026,
     });
+    expect(f.calls.map((c) => c.url)).toEqual([NFLVERSE_URLS.roster(2027), NFLVERSE_URLS.roster(2026)]);
+    expect(f.calls.every((c) => c.init?.method === "HEAD")).toBe(true);
   });
 
-  test("it moves forward once that year's file exists, and never past the calendar year", async () => {
-    const f = fakeFetch(() => json(release(...assets, "roster_2027.csv", "roster_2028.csv")));
+  test("it moves forward once that year's file exists, and never asks past the calendar year", async () => {
+    const f = rosters(2026, 2027, 2028);
     expect(await getLatestRosterSeason({ ...opts(f), now: at("2027-03-01T00:00:00Z") })).toEqual({
       ok: true,
       data: 2027,
     });
+    expect(f.calls.map((c) => c.url)).toEqual([NFLVERSE_URLS.roster(2027)]);
   });
 
-  test("weekly and other assets do not count; only roster_YYYY.csv", async () => {
-    const f = fakeFetch(() =>
-      json(release("roster_2025.csv", "roster_weekly_2026.csv", "roster_2026.csv.gz", "xroster_2026.csv")),
-    );
+  test("a 404 for both years is a failure, after exactly two HEADs", async () => {
+    const f = rosters(2024);
+    expect(await getLatestRosterSeason({ ...opts(f), now: at("2026-12-09T00:00:00Z") })).toEqual({
+      ok: false,
+      error: expect.stringContaining("no roster file for 2026 or 2025"),
+    });
+    expect(f.calls).toHaveLength(2);
+  });
+
+  test("any other refusal is a failure, never a fall back to last season", async () => {
+    for (const status of [400, 403, 410]) {
+      const f = fakeFetch(() => csv("no", status));
+      expect(await getLatestRosterSeason({ ...opts(f), now: at("2026-12-09T00:00:00Z") })).toEqual({
+        ok: false,
+        error: expect.stringContaining(`HTTP ${status}`),
+      });
+      expect(f.calls).toHaveLength(1);
+    }
+    const thrown = fakeFetch(() => {
+      throw new Error("socket hang up");
+    });
+    expect(await getLatestRosterSeason(opts(thrown))).toEqual({
+      ok: false,
+      error: expect.stringContaining("socket hang up"),
+    });
+    expect(thrown.calls).toHaveLength(1);
+  });
+
+  test("a 429 or 5xx is retried once, then answers as usual", async () => {
+    const f = fakeFetch((c, n) => (n === 1 ? csv("busy", 503) : rosters(2026).impl(c.url, c.init)));
     expect(await getLatestRosterSeason({ ...opts(f), now: at("2026-12-09T00:00:00Z") })).toEqual({
       ok: true,
-      data: 2025,
+      data: 2026,
     });
-  });
-
-  test("no roster asset, or no assets list, is a failure", async () => {
-    const none = fakeFetch(() => json(release("players.csv")));
-    expect((await getLatestRosterSeason({ ...opts(none), now: at("2026-12-09T00:00:00Z") })).ok).toBe(false);
-    const wrong = fakeFetch(() => json({ message: "Not Found" }));
-    expect(await getLatestRosterSeason(opts(wrong))).toEqual({
+    expect(f.calls).toHaveLength(2);
+    const busy = fakeFetch((_c, n) => (n === 1 ? csv("Not Found", 404) : csv("busy", 429)));
+    expect(await getLatestRosterSeason({ ...opts(busy), now: at("2027-01-15T00:00:00Z") })).toEqual({
       ok: false,
-      error: expect.stringContaining("assets"),
+      error: expect.stringContaining("HTTP 429"),
     });
-    const html = fakeFetch(() => csv("<html>"));
-    expect(await getLatestRosterSeason(opts(html))).toEqual({
-      ok: false,
-      error: expect.stringContaining("not JSON"),
-    });
-  });
-
-  test("asks GitHub for its JSON", async () => {
-    const f = fakeFetch(() => json(release(...assets)));
-    await getLatestRosterSeason(opts(f));
-    expect((f.calls[0].init?.headers as Record<string, string>).Accept).toBe("application/vnd.github+json");
+    expect(busy.calls).toHaveLength(3);
   });
 });
 
@@ -388,7 +399,7 @@ describe("failure: never throws, retries a 429 or 5xx once", () => {
   test("a 403, 404 or 400 is not retried", async () => {
     for (const status of [400, 403, 404]) {
       const f = fakeFetch(() => csv("no", status));
-      expect((await getLatestRosterSeason(opts(f))).ok).toBe(false);
+      expect((await getTeams(opts(f))).ok).toBe(false);
       expect(f.calls).toHaveLength(1);
     }
   });
@@ -461,12 +472,6 @@ describe("size caps", () => {
     const exact = new TextEncoder().encode(text).byteLength;
     expect((await getTeams(opts(fakeFetch(() => csv(text)), { maxBytes: exact }))).ok).toBe(true);
     expect((await getTeams(opts(fakeFetch(() => csv(text)), { maxBytes: exact - 1 }))).ok).toBe(false);
-  });
-
-  test("the release listing has a cap too", async () => {
-    const f = fakeFetch(() => json(release("roster_2026.csv")));
-    const r = await getLatestRosterSeason(opts(f, { maxBytes: 10 }));
-    expect(r).toEqual({ ok: false, error: expect.stringMatching(/over the size limit/) });
   });
 
   test("a multi-byte character split across stream chunks is decoded whole", async () => {

@@ -21,8 +21,7 @@
  * counted in `skipped`, the way the MLB adapter drops a row with no id.
  *
  * Sizes measured 2026-12-09: a season roster ~1.0 MB, games.csv 2.2 MB,
- * players.csv 7.7 MB, the teams file 19 KB, the rosters release listing
- * 641 KB (433 assets).
+ * players.csv 7.7 MB, the teams file 19 KB.
  */
 
 import {
@@ -40,8 +39,6 @@ export const NFLVERSE_URLS = {
   players: `${RELEASES}/players/players.csv`,
   teams: `${RELEASES}/teams/teams_colors_logos.csv`,
   games: "https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv",
-  /** The `rosters` release: its asset list says which seasons exist. */
-  rosterRelease: "https://api.github.com/repos/nflverse/nflverse-data/releases/tags/rosters",
 } as const;
 
 /** A response or an error; never a throw. */
@@ -66,15 +63,14 @@ export type NflverseOptions = {
 const MB = 1024 * 1024;
 /**
  * The most bytes each read accepts (D13: 4 MB a season roster, 6 MB games.csv,
- * 12 MB players.csv). The teams file and the release listing are small; their
- * caps leave room to grow without letting a wrong body through.
+ * 12 MB players.csv). The teams file is small; its cap leaves room to grow
+ * without letting a wrong body through.
  */
 export const MAX_BYTES = {
   roster: 4 * MB,
   games: 6 * MB,
   players: 12 * MB,
   teams: 1 * MB,
-  rosterRelease: 4 * MB,
 } as const;
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -160,14 +156,19 @@ const failure = (label: string, detail: string): { ok: false; error: string } =>
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** One GET with a timeout and a single retry on 429 / 5xx. Never throws. */
+/**
+ * One request (GET unless told otherwise) with a timeout and a single retry on
+ * 429 / 5xx. Never throws. A refusal carries its HTTP status, for the one
+ * caller that reads a 404 as an answer (the season check).
+ */
 async function getResponse(
   url: string,
   label: string,
   accept: string,
   defaultTimeoutMs: number,
   opts: NflverseOptions,
-): Promise<{ ok: true; response: Response } | { ok: false; error: string }> {
+  method: "GET" | "HEAD" = "GET",
+): Promise<{ ok: true; response: Response } | { ok: false; error: string; status?: number }> {
   const doFetch = opts.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? defaultTimeoutMs;
   const sleep = opts.sleep ?? defaultSleep;
@@ -175,6 +176,7 @@ async function getResponse(
     let response: Response;
     try {
       response = await doFetch(url, {
+        method,
         headers: {
           Accept: accept,
           // Generic on purpose: no personal details in a third party's logs.
@@ -192,7 +194,7 @@ async function getResponse(
         continue;
       }
       await response.body?.cancel().catch(() => undefined);
-      return failure(label, `HTTP ${response.status}`);
+      return { ...failure(label, `HTTP ${response.status}`), status: response.status };
     }
     return { ok: true, response };
   }
@@ -252,7 +254,7 @@ async function getCsv<C extends string, T>(
   opts: NflverseOptions,
 ): Promise<NflverseResult<NflverseFile<T>>> {
   const got = await getResponse(url, label, "text/csv, */*", defaults.timeoutMs, opts);
-  if (!got.ok) return got;
+  if (!got.ok) return { ok: false, error: got.error };
   const rows: T[] = [];
   let skipped = 0;
   const parser = createCsvParser(columns, (record) => {
@@ -466,64 +468,37 @@ export async function getPlayersFile(
 // ---------------------------------------------------------------------------
 // The season.
 
-const ROSTER_ASSET = /^roster_(\d{4})\.csv$/;
-
 /**
- * The season S the nightly reads: the latest `roster_YYYY.csv` asset of the
- * `rosters` release, no later than the calendar year (plan S3). There is no
- * season API, so the calendar year is taken, moving forward to it only once
- * that year's file exists: in early 2027 the 2027 file is not out yet and S is
- * 2026. One call, the release listing.
+ * The season S the nightly reads (plan S3). There is no season API, so the
+ * calendar year is taken when its `roster_YYYY.csv` exists, and the year
+ * before when that file is not out yet (a 404): in early 2027 S is still 2026.
+ * One HEAD on the release download URL, two when the first is a 404; any
+ * other failure, or a 404 for both years, is a failed read. The release API is
+ * not used: it allows 60 unauthenticated calls an hour per IP, and the
+ * action's IP is shared.
  */
 export async function getLatestRosterSeason(
   opts: NflverseOptions & { now?: () => number } = {},
 ): Promise<NflverseResult<number>> {
-  const label = "rosters release";
-  const got = await getResponse(
-    NFLVERSE_URLS.rosterRelease,
-    label,
-    "application/vnd.github+json",
-    DEFAULT_TIMEOUT_MS,
-    opts,
-  );
-  if (!got.ok) return got;
-  let text = "";
-  let read: "done" | "over" | "stopped";
-  try {
-    read = await streamBoundedText(got.response, opts.maxBytes ?? MAX_BYTES.rosterRelease, (piece) => {
-      text += piece;
-      return true;
-    });
-  } catch (error) {
-    return failure(label, message(error));
-  }
-  if (read === "over") return failure(label, "the response was over the size limit");
-  let body: unknown;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    return failure(label, "the body was not JSON");
-  }
-  const assets =
-    typeof body === "object" && body !== null && !Array.isArray(body)
-      ? (body as Record<string, unknown>).assets
-      : undefined;
-  if (!Array.isArray(assets)) {
-    return { ok: false, error: `nflverse response was not the expected shape (${label}: assets)` };
-  }
   const calendarYear = new Date((opts.now ?? Date.now)()).getUTCFullYear();
-  let latest: number | undefined;
-  for (const asset of assets) {
-    if (typeof asset !== "object" || asset === null) continue;
-    const name = (asset as Record<string, unknown>).name;
-    if (typeof name !== "string") continue;
-    const m = ROSTER_ASSET.exec(name);
-    if (!m) continue;
-    const year = Number(m[1]);
-    if (year <= calendarYear && (latest === undefined || year > latest)) latest = year;
+  for (const year of [calendarYear, calendarYear - 1]) {
+    const label = `roster_${year}.csv`;
+    const got = await getResponse(
+      NFLVERSE_URLS.roster(year),
+      label,
+      "text/csv, */*",
+      DEFAULT_TIMEOUT_MS,
+      opts,
+      "HEAD",
+    );
+    if (got.ok) {
+      await got.response.body?.cancel().catch(() => undefined);
+      return { ok: true, data: year };
+    }
+    if (got.status !== 404) return { ok: false, error: got.error };
   }
-  if (latest === undefined) {
-    return { ok: false, error: `nflverse ${label} lists no roster file up to ${calendarYear}` };
-  }
-  return { ok: true, data: latest };
+  return {
+    ok: false,
+    error: `nflverse has no roster file for ${calendarYear} or ${calendarYear - 1}`,
+  };
 }
