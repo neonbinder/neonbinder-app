@@ -1,8 +1,9 @@
 // NEO-481 (R1): on Add cards into a BOX, every waiting card has a price of its
 // own, and a card saves into the box only WITH a price: its own, else the run's
 // Min price, else the collector's common price for the set. With none of the
-// three the tile says "Price it first: type a price, or set a common price."
-// under its Price field, Yes is aria-disabled (pointing at the same line) and
+// three the tile's Save (`y`; NEO-760 renamed it from "Yes, save") is
+// aria-disabled (NEO-760 removed the always-shown "Price it first" line under
+// the Price field: the disabled Save says it) and
 // pressing it saves nothing and sends focus to that card's Price field; "Save N
 // matched" saves the priced cards only and says how many wait. The server
 // refuses the same save (convex unit tests; the page never lets one through).
@@ -11,8 +12,8 @@
 // common price (it is a per-attempt set this spec builds and nothing writes one
 // to it), so both cards wait. Then McFadden: Yes refused, `p` jumps to the field,
 // a text that isn't a price stays with an alert under the field and saves
-// nothing, a typed price (tab away to keep it) lifts the wait and the same Yes
-// saves THAT card at it. Then Bowe: Yes refused, the run's Min price set mid-run
+// nothing, a quick price kept in the drawer lifts the wait, a typed price (tab
+// away to keep it) replaces it and the same Yes saves THAT card at it. Then Bowe: Yes refused, the run's Min price set mid-run
 // lifts the wait, the field starts at it and Enter saves the card at the run's
 // default. The card drawer then shows each line's own price. A binder never
 // shows a price: that half is asserted on the binder run of
@@ -24,6 +25,17 @@
 // in a set this spec builds. The plan offered a seeded `matchedPairs` run
 // (the /testing/seed-placeholder-run precedent), but no such seed exists and
 // the UI path needs no new testing surface, so the spec drives the UI.
+//
+// NEO-760: $1, $2, $5 and $10 quick prices sit beside each card's Price field,
+// on the tile and in the review drawer ("$2 quick price, fills 1.99, for <card>").
+// A press fills the penny-less price, keeps it as the card's own (the wait
+// lifts) and returns focus to the field; it never saves the card. A button
+// whose whole dollar the run's price already reaches is left out ($1 once the
+// Min price is 1.25), and $10 is left out of a tile narrower than its
+// container query (measured; no real viewport is that narrow, so a desktop
+// viewport narrowed past any device proves the query). Here: all four
+// on both tiles; $2 in McFadden's drawer gives him 1.99 without saving him;
+// $5 clears a price that doesn't look right; Tab leaves the field for $1.
 //
 // R7/R7a: writes only a hand-made, per-attempt set (`intkp-<ATTEMPT_TOKEN>`,
 // SET-REGISTRY.md) under the real Baseball > 2024 > Topps, with no marketplace
@@ -42,6 +54,7 @@
 // every collector action, the price included, runs at 7 s.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Locator } from "@playwright/test";
 import { addCardViaForm, escapeRe } from "../../support/cards";
 import { collectorCascade, confirmRemoved, createBox, deleteOpenBox, intakeDropzone, inventoryTabs, pickIntakeSet } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -50,14 +63,33 @@ import { VARIANT_TYPES_SYNC, columnHeading, drillToCustom, selectOrCreate, setBu
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake");
 const scans = (...names: string[]) => names.map((n) => path.join(FIXTURES, n));
 /** The placeholder pipeline's exception: the same ceiling as add-cards-from-photos-real-scans (NEO-407). */
-const PIPELINE = 480_000;
-/** What a box card with no price at all says (and its Yes points at). */
+// What a waiting Save tells a screen reader (INTAKE_NEEDS_PRICE_LINE); sr-only, never visible.
 const NEEDS_PRICE = "Price it first: type a price, or set a common price.";
+
+const PIPELINE = 480_000;
+/** NEO-760: each quick price and what it fills (a penny under its label). */
+const QUICK = { $1: "0.99", $2: "1.99", $5: "4.99", $10: "9.99" } as const;
+type Quick = keyof typeof QUICK;
+/** A quick price button in a tile or the drawer. Exact: "$1" prefixes "$10". */
+const quickPrice = (scope: Locator, label: Quick, card: string) =>
+  scope.getByRole("button", { name: `${label} quick price, fills ${QUICK[label]}, for ${card}`, exact: true });
+/**
+ * $10 shows only when its container (the tile) is at least 9rem wide inside its
+ * 2px border and 0.5rem padding: a tile of 164px (NEO-760, `TEN_FITS`).
+ */
+const TEN_FITS_TILE_PX = 164;
+/**
+ * A viewport whose Needs you tile is under 164px. No real one is (measured
+ * 2026-12-08: the tile is 192px at 768, the narrowest width with the lanes side
+ * by side, and the viewport less 66px below it, so 254px on a 320px phone), so
+ * this goes past any device to prove the container query itself.
+ */
+const NARROW = 220;
 
 test(
   "Add cards into a box: a card with no price waits (Yes and Save matched save nothing); its own price or the run's Min price lets it save",
   { tag: ["@collection"] },
-  async ({ page, signIn, env }) => {
+  async ({ page, signIn, env, isMobile }) => {
     const setName = `intkp-${env.ATTEMPT_TOKEN}`;
     const boxName = `Price${env.ATTEMPT_TOKEN}`;
     const mcfadden = { cardNumber: "160", playerName: "Darren McFadden" };
@@ -150,25 +182,60 @@ test(
       const boweTile = tile("#315 Dwayne Bowe");
       await expect(mcfaddenTile.getByText(/^Matched \d+%$/)).toBeVisible();
       await expect(boweTile.getByText(/^Matched \d+%$/)).toBeVisible();
+      // NEO-760: the cards arrived on an empty lane (focus was on the upload controls): focus
+      // is on the first card's Count, not on its photo button or anywhere else in the tile.
+      await expect(waiting.getByRole("textbox", { name: "Count", exact: true }).first()).toBeFocused();
 
       // --- No price anywhere: both cards wait ---------------------------------------------------
       const mcfaddenPrice = mcfaddenTile.getByRole("textbox", { name: "Price, #160 Darren McFadden", exact: true });
       const bowePrice = boweTile.getByRole("textbox", { name: "Price, #315 Dwayne Bowe", exact: true });
-      const mcfaddenYes = mcfaddenTile.getByRole("button", { name: "Yes, save #160 Darren McFadden", exact: true });
-      const boweYes = boweTile.getByRole("button", { name: "Yes, save #315 Dwayne Bowe", exact: true });
-      const mcfaddenWaits = mcfaddenTile.getByText(NEEDS_PRICE, { exact: true });
-      const boweWaits = boweTile.getByText(NEEDS_PRICE, { exact: true });
+      const mcfaddenYes = mcfaddenTile.getByRole("button", { name: "Save #160 Darren McFadden", exact: true });
+      const boweYes = boweTile.getByRole("button", { name: "Save #315 Dwayne Bowe", exact: true });
+      const waits = (yes: Locator) => expect(yes).toHaveAttribute("aria-disabled", "true");
+      const lifted = (yes: Locator) => expect(yes).not.toHaveAttribute("aria-disabled", "true");
       await expect(mcfaddenPrice).toHaveValue("");
       await expect(bowePrice).toHaveValue("");
-      await expect(mcfaddenWaits).toBeVisible();
-      await expect(boweWaits).toBeVisible();
-      // Yes is inert (aria-disabled keeps it in the tab order) and its reason is the same line.
-      await expect(mcfaddenYes).toHaveAttribute("aria-disabled", "true");
+      // NEO-760: no visible line under the field says so; Save is inert (aria-disabled keeps it in the
+      // tab order) and a screen reader hears why (the line is sr-only, so getByText would still find it).
       await expect(mcfaddenYes).toHaveAccessibleDescription(NEEDS_PRICE);
-      await expect(boweYes).toHaveAttribute("aria-disabled", "true");
       await expect(boweYes).toHaveAccessibleDescription(NEEDS_PRICE);
-      await expect(mcfaddenPrice).toHaveAccessibleDescription(new RegExp(escapeRe(NEEDS_PRICE)));
-      await expectAccessible(page, { label: "Add cards into a box, cards waiting for a price" });
+      await waits(mcfaddenYes);
+      await waits(boweYes);
+      // NEO-760: the quick prices sit beside each card's price, all four with no run
+      // price. $10 needs a tile of 164px or more; both projects' default viewports
+      // give it one (measured here, so a layout change that drops $10 says so).
+      const tileWidth = async (t: Locator) => (await t.boundingBox())?.width ?? 0;
+      for (const [t, card] of [
+        [mcfaddenTile, "#160 Darren McFadden"],
+        [boweTile, "#315 Dwayne Bowe"],
+      ] as const) {
+        const width = await tileWidth(t);
+        test.info().annotations.push({ type: "tile-width", description: `${card}: ${width}px` });
+        expect(width, `${card}'s tile is wide enough for $10`).toBeGreaterThanOrEqual(TEN_FITS_TILE_PX);
+        for (const label of Object.keys(QUICK) as Quick[]) await expect(quickPrice(t, label, card)).toBeVisible();
+      }
+      // The whole board, the four quick prices on both tiles included.
+      await expectAccessible(page, { label: "Add cards into a box, cards waiting for a price, with quick prices" });
+
+      if (!isMobile) {
+        // NEO-760: $10's container query, on a tile under 164px. The desktop
+        // viewport is narrowed to NARROW for this and put back; the poll is the
+        // relayout, at the 7 s budget (R5), never a wait for time.
+        const viewport = page.viewportSize()!;
+        await page.setViewportSize({ width: NARROW, height: viewport.height });
+        await expect.poll(() => tileWidth(mcfaddenTile)).toBeLessThan(TEN_FITS_TILE_PX);
+        for (const [t, card] of [
+          [mcfaddenTile, "#160 Darren McFadden"],
+          [boweTile, "#315 Dwayne Bowe"],
+        ] as const) {
+          await expect(quickPrice(t, "$10", card)).toBeHidden();
+          for (const label of ["$1", "$2", "$5"] as const) await expect(quickPrice(t, label, card)).toBeVisible();
+        }
+        await expectAccessible(page, { within: waiting, label: "Add cards into a box, a narrow tile's quick prices (no $10)" });
+        await page.setViewportSize(viewport);
+        await expect.poll(() => tileWidth(mcfaddenTile)).toBeGreaterThanOrEqual(TEN_FITS_TILE_PX);
+        await expect(quickPrice(mcfaddenTile, "$10", "#160 Darren McFadden")).toBeVisible();
+      }
 
       // "Save 2 matched" has nothing priced to save: it says so and lands on the first price.
       await page.getByRole("button", { name: "Save 2 matched", exact: true }).click();
@@ -184,7 +251,7 @@ test(
       await expect(bowePrice).toBeFocused();
       await expect(waiting).toHaveAccessibleName("Needs you, 2");
       await expect(saved).toHaveAccessibleName("Saved, 0");
-      await expect(boweWaits).toBeVisible();
+      await waits(boweYes);
 
       // Keys act on the card that has focus (WCAG 2.1.4): McFadden's own Yes, refused the same way.
       await mcfaddenYes.focus();
@@ -192,13 +259,40 @@ test(
       await expect(mcfaddenPrice).toBeFocused();
       await expect(waiting).toHaveAccessibleName("Needs you, 2");
       await expect(saved).toHaveAccessibleName("Saved, 0");
-      await expect(mcfaddenWaits).toBeVisible();
+      await waits(mcfaddenYes);
+
+      // --- NEO-760: a quick price in the drawer gives the card a price, and saves nothing -------
+      await mcfaddenTile.getByRole("button", { name: "Review #160 Darren McFadden", exact: true }).click();
+      const mcfaddenDrawer = page.getByRole("dialog", { name: "#160 Darren McFadden" });
+      const drawerPrice = mcfaddenDrawer.getByRole("textbox", { name: "Price, #160 Darren McFadden", exact: true });
+      const drawerSave = mcfaddenDrawer.getByRole("button", { name: "Save this card", exact: true });
+      await expect(drawerPrice).toHaveValue("");
+      await expect(drawerSave).toHaveAttribute("aria-disabled", "true");
+      await expect(drawerSave).toHaveAccessibleDescription(NEEDS_PRICE);
+      // The drawer is wide: all four, $10 included, on both projects.
+      for (const label of Object.keys(QUICK) as Quick[]) await expect(quickPrice(mcfaddenDrawer, label, "#160 Darren McFadden")).toBeVisible();
+      await expectAccessible(page, { within: mcfaddenDrawer, label: "Add cards into a box, the review drawer's quick prices" });
+      await quickPrice(mcfaddenDrawer, "$2", "#160 Darren McFadden").click();
+      await expect(drawerPrice).toHaveValue("1.99");
+      await expect(drawerPrice).toBeFocused();
+      // Kept as the card's own price: Save is offered, not pressed.
+      await expect(drawerSave).not.toHaveAttribute("aria-disabled", "true");
+      await mcfaddenDrawer.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(mcfaddenDrawer).toBeHidden();
+      await expect(waiting).toHaveAccessibleName("Needs you, 2");
+      await expect(saved).toHaveAccessibleName("Saved, 0");
+      await expect(mcfaddenPrice).toHaveValue("1.99");
+      await lifted(mcfaddenYes);
+      // A price on one card is not a price on the next (Bowe is priced by the Min price below).
+      await expect(bowePrice).toHaveValue("");
+      await waits(boweYes);
 
       // --- p on the card, a text that isn't a price, then a price -------------------------------
       await mcfaddenYes.focus();
       await page.keyboard.press("p");
       await expect(mcfaddenPrice).toBeFocused();
-      // A price that isn't one stays in the field with why under it, and Enter saves nothing.
+      // A price that isn't one stays in the field with why under it, and Enter saves nothing
+      // (the field selects its 1.99 on focus, so the typing replaces it).
       const priceProblem = mcfaddenTile.getByRole("alert").filter({ hasText: "That price doesn't look right. Try something like 1.50." });
       await page.keyboard.type("4.2.5");
       await page.keyboard.press("Enter");
@@ -209,19 +303,29 @@ test(
       await expect(waiting).toHaveAccessibleName("Needs you, 2");
       await expect(saved).toHaveAccessibleName("Saved, 0");
       await expectAccessible(page, { label: "Add cards into a box, a card price that doesn't look right" });
-      // A real price clears the alert; tabbing away keeps it, which lifts the wait.
+      // NEO-760: a quick price clears the alert too, fills its price, keeps focus in the
+      // field and saves nothing.
+      await quickPrice(mcfaddenTile, "$5", "#160 Darren McFadden").click();
+      await expect(priceProblem).toBeHidden();
+      await expect(mcfaddenPrice).not.toHaveAttribute("aria-invalid", "true");
+      await expect(mcfaddenPrice).toHaveValue("4.99");
+      await expect(mcfaddenPrice).toBeFocused();
+      await expect(waiting).toHaveAccessibleName("Needs you, 2");
+      await expect(saved).toHaveAccessibleName("Saved, 0");
+      // A typed price replaces it; tabbing away keeps it.
       await page.keyboard.press("ControlOrMeta+a");
       await page.keyboard.type("4.25");
       await expect(priceProblem).toBeHidden();
       await expect(mcfaddenPrice).not.toHaveAttribute("aria-invalid", "true");
       await expect(mcfaddenPrice).toHaveValue("4.25");
       await page.keyboard.press("Tab");
-      await expect(mcfaddenWaits).toBeHidden();
-      await expect(mcfaddenYes).not.toHaveAttribute("aria-disabled", "true");
+      // NEO-760: the quick prices follow the field in the tab order.
+      await expect(quickPrice(mcfaddenTile, "$1", "#160 Darren McFadden")).toBeFocused();
+      await lifted(mcfaddenYes);
       await expect(mcfaddenYes).toBeEnabled();
       await expect(mcfaddenPrice).toHaveValue("4.25");
       // The other card still waits: a price on one card is not a price on the next.
-      await expect(boweWaits).toBeVisible();
+      await waits(boweYes);
       // The same Yes that was refused now saves it, at its own price.
       await mcfaddenYes.click();
       copiesLeft.add("160");
@@ -236,7 +340,10 @@ test(
       await defaults.click();
       await expect(defaults).toHaveAttribute("aria-expanded", "false");
       await expect(bowePrice).toHaveValue("1.25");
-      await expect(boweWaits).toBeHidden();
+      // NEO-760: the run's price reaches $1, so $1 is left out; the rest stay
+      // ($10 too: the tile measured wide enough above).
+      for (const label of ["$2", "$5", "$10"] as const) await expect(quickPrice(boweTile, label, "#315 Dwayne Bowe")).toBeVisible();
+      await expect(quickPrice(boweTile, "$1", "#315 Dwayne Bowe")).toHaveCount(0);
       await expect(boweYes).not.toHaveAttribute("aria-disabled", "true");
       await bowePrice.focus();
       await page.keyboard.press("Enter");

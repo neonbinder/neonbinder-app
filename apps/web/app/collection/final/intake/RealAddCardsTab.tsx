@@ -23,6 +23,7 @@ import { Input } from "@/components/primitives/Input";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { ENTRY_TOO_MANY_PIXELS } from "@/convex/lib/extractRejections";
+import { INTAKE_NEEDS_PRICE_LINE } from "@/convex/lib/intakeMatch";
 import { classifyIntake } from "@/lib/placeholders/intake-kind";
 import { usePlaceholderUpload } from "@/src/hooks/usePlaceholderUpload";
 import { useWarmPreprocess } from "@/src/hooks/useWarmPreprocess";
@@ -73,7 +74,6 @@ import {
   type PhotoSideName,
   type PhotoViewerTarget,
   pressEnterIn,
-  INTAKE_NEEDS_PRICE_LINE,
   isNeedsPriceRefusal,
   pricePrefill,
   waitingForPriceLine,
@@ -156,7 +156,7 @@ const LocalPhotos = createContext<ReadonlyMap<string, string>>(new Map());
  * Every photo travels the lanes left to right (`./realLanes`): reading,
  * pairing, matching, then "Needs you". Automation is "correct but fixable"
  * (Jason, 2026-10-27): the matcher proposes and explains, and nothing saves
- * until the collector says yes (Yes, Enter in the count, or "Save all
+ * until the collector says yes (Save, Enter in the count, or "Save all
  * matched"). Each save is idempotent per pair, so a double click never
  * counts a card twice; a card scanned twice in one run asks first.
  *
@@ -323,7 +323,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 const KEY_HELP: { keys: string; does: string }[] = [
   { keys: "j k ↓ ↑", does: "next, previous card" },
-  { keys: "y", does: "yes, save it" },
+  { keys: "y", does: "save it" },
   { keys: "o", does: "open it" },
   { keys: "e", does: "open its front photo to turn or crop" },
   { keys: "p", does: "jump to its price (boxes)" },
@@ -1842,7 +1842,7 @@ function RunWorkspace({
   const prefill = pricePrefill(run.defaults?.minPriceCents, commonDollars);
   /**
    * NEO-481 — the price a tile kept (`keepPrice`) as the screen knows it before
-   * the row comes back with it, so a price typed and then Yes clicked saves.
+   * the row comes back with it, so a price typed and then Save clicked saves.
    * Keyed by the card too: a price set for one card never carries to another.
    * null is "back to the default".
    */
@@ -1987,25 +1987,60 @@ function RunWorkspace({
   const find = (id: Id<"placeholderPairs"> | null) => review.find((r) => r.pairId === id) ?? null;
   const open = find(openId);
 
+  /**
+   * NEO-760: focus on a tile. A card's Count when it has one; a card with none yet (no card
+   * picked, or a repeat not answered) gets its Review button, the way in to pick one, and
+   * focus moves on to the Count once it enables, if focus is still on that Review button or
+   * has fallen to the page (`awaitCount`). Only a tile with neither falls back to its first
+   * enabled button.
+   */
+  const awaitCount = useRef<{ pairId: Id<"placeholderPairs">; at: HTMLElement } | null>(null);
+  const landOnTile = (tile: HTMLElement, pairId: Id<"placeholderPairs">, preferCount: boolean) => {
+    awaitCount.current = null;
+    tile.scrollIntoView({ block: "nearest" });
+    const qty = tile.querySelector<HTMLInputElement>(`[${QTY_ATTR}]:not(:disabled)`);
+    if (preferCount && qty) return qty.focus({ preventScroll: true });
+    const review = preferCount ? tile.querySelector<HTMLElement>(REVIEW_BUTTON) : null;
+    const to = review ?? tile.querySelector<HTMLElement>("button:not(:disabled)");
+    to?.focus({ preventScroll: true });
+    if (review && to === review) awaitCount.current = { pairId, at: review };
+  };
   const focusTile = (id: Id<"placeholderPairs"> | null, preferCount: boolean) => {
     setSelected(id);
     if (!id) {
       // The last card is done: land on the lane, never on the page body.
+      awaitCount.current = null;
       requestAnimationFrame(() => document.getElementById(REVIEW_HEADING_ID)?.focus({ preventScroll: true }));
       return;
     }
     requestAnimationFrame(() => {
       const tile = document.querySelector<HTMLElement>(`[${TILE_ATTR}="${id}"]`);
-      if (!tile) return;
-      tile.scrollIntoView({ block: "nearest" });
-      const qty = tile.querySelector<HTMLInputElement>(`[${QTY_ATTR}]:not(:disabled)`);
-      ((preferCount && qty) || tile.querySelector<HTMLElement>("button:not(:disabled)"))?.focus({ preventScroll: true });
+      if (tile) landOnTile(tile, id, preferCount);
     });
   };
-  const after = (id: Id<"placeholderPairs">) => {
-    const at = review.findIndex((r) => r.pairId === id);
-    return (review[at + 1] ?? review[at - 1])?.pairId ?? null;
-  };
+  // The Count of the card focus waits on enabled (a card got picked): focus moves to it, but
+  // only from where we put it or from nowhere. Focus anywhere else is the collector's.
+  useEffect(() => {
+    const waiting = awaitCount.current;
+    if (!waiting) return;
+    const tile = document.querySelector<HTMLElement>(`[${TILE_ATTR}="${waiting.pairId}"]`);
+    if (!tile) {
+      awaitCount.current = null;
+      return;
+    }
+    const qty = tile.querySelector<HTMLInputElement>(`[${QTY_ATTR}]:not(:disabled)`);
+    if (!qty) return;
+    awaitCount.current = null;
+    if (document.activeElement === waiting.at || focusFell()) qty.focus({ preventScroll: true });
+  });
+  /**
+   * NEO-760: where focus lands when a card leaves the lane: the lane's first card
+   * that is not the one just acted on (it may still be in `review` for a render),
+   * or null when it was the last.
+   */
+  const firstLeft = (id: Id<"placeholderPairs">) => review.find((r) => r.pairId !== id)?.pairId ?? null;
+  /** A card off the lane: focus the first card left on its Count, else the lane's heading. */
+  const landOnFirst = (leaving: Id<"placeholderPairs">) => focusTile(firstLeft(leaving), true);
 
   // Keys act only on the card that has focus (WCAG 2.1.4), or on the open
   // drawer's card; read through a ref so the listener is added once.
@@ -2054,7 +2089,7 @@ function RunWorkspace({
       // what's wrong under it), keeps it and saves the card.
       if (inPrice && target) return void pressEnterIn(target);
       const typed = inQty ? Number.parseInt((target as HTMLInputElement).value, 10) : NaN;
-      if (actions.save(row, Number.isFinite(typed) ? typed : undefined)) focusTile(after(row.pairId), inQty);
+      if (actions.save(row, Number.isFinite(typed) ? typed : undefined)) landOnFirst(row.pairId);
     });
     else if (key === "o") run1(() => setOpenId(row.pairId));
     else if (key === "e") run1(() => openFront(row));
@@ -2064,15 +2099,14 @@ function RunWorkspace({
     }
     else if (key === "v") run1(() => actions.nextVariation(row));
     else if (key === "s") run1(() => actions.swap(row));
-    else if (key === "u") run1(() => { focusTile(after(row.pairId), false); actions.unpair(row); });
-    else if (key === "d") run1(() => { focusTile(after(row.pairId), false); actions.aside(row, true); });
+    else if (key === "u") run1(() => { landOnFirst(row.pairId); actions.unpair(row); });
+    else if (key === "d") run1(() => { landOnFirst(row.pairId); actions.aside(row, true); });
   };
-  /** Close the drawer after an action that takes its card off the lane, landing on the next card. */
+  /** Close the drawer after an action that takes its card off the lane, landing on the first card left. */
   const closeAndMoveOn = (row: IntakeMatchRow, act: () => void) => {
-    const next = after(row.pairId);
     act();
     setOpenId(null);
-    focusTile(next, false);
+    landOnFirst(row.pairId);
   };
   const keyRef = useRef(onKey);
   useEffect(() => {
@@ -2098,6 +2132,26 @@ function RunWorkspace({
   // A Back answered "Stay" leaves focus nowhere (the page may have remounted):
   // park it on "Done adding photos" when it is drawn, else the first column's heading.
   useLeaveGuard(done && !loading && !clear, LEAVE_INTAKE_LINE, { onStay: parkFocus });
+
+  // NEO-760: cards arriving on an empty lane take focus to the first card's Count, from the
+  // upload controls too (the drop zone, "browse your files", "Done adding photos"). Only a
+  // collector typing into a field, or inside a dialog, keeps focus: moving it would lose work.
+  // The first settled render only records the count: a lane that is already full when the
+  // page opens is not "arriving".
+  const reviewCount = useRef<number | null>(null);
+  const waitingCount = review.length;
+  useEffect(() => {
+    if (loading) return;
+    const was = reviewCount.current;
+    reviewCount.current = waitingCount;
+    if (was !== 0 || waitingCount === 0) return;
+    requestAnimationFrame(() => {
+      if (holdsFocusAgainstArrival(document.activeElement)) return;
+      const tile = document.querySelector<HTMLElement>(`[${TILE_ATTR}]`);
+      const id = tile?.getAttribute(TILE_ATTR) as Id<"placeholderPairs"> | null | undefined;
+      if (tile && id) landOnTile(tile, id, true);
+    });
+  }, [loading, waitingCount]);
 
   return (
     <div className="space-y-3">
@@ -2274,7 +2328,7 @@ function RunWorkspace({
                   toPrice(waiting[0].pairId);
                   return;
                 }
-                focusTile(review.find((r) => !matched.includes(r))?.pairId ?? null, false);
+                focusTile(review.find((r) => !matched.includes(r))?.pairId ?? null, true);
               }}
             >
               Save {matched.length} matched
@@ -2313,8 +2367,8 @@ function RunWorkspace({
                 actions={actions}
                 canSave={canSave(row)}
                 onOpen={() => setOpenId(row.pairId)}
-                onSaved={() => focusTile(after(row.pairId), true)}
-                onAnswered={(movesOn) => focusTile(movesOn ? after(row.pairId) : row.pairId, false)}
+                onSaved={() => landOnFirst(row.pairId)}
+                onAnswered={(movesOn) => (movesOn ? landOnFirst(row.pairId) : focusTile(row.pairId, false))}
               />
             </li>
           ))}
@@ -2536,8 +2590,28 @@ const PHOTO_ACTION = `-my-1.5 block py-1.5 max-sm:relative max-sm:-mb-2 max-sm:-
 const TILE_ROW = "flex flex-wrap items-center gap-2 rounded-md border-2 bg-surface p-1.5 text-xs";
 const TILE_WORDS = "min-w-0 flex-1 basis-[5.5rem]";
 
+/** A tile's Review button: where focus goes on a card that has no Count yet. */
+const REVIEW_BUTTON = 'button[aria-label^="Review "]:not(:disabled)';
+
 /** Focus has nowhere to be: it fell to the page with something that unmounted. */
 const focusFell = () => !document.activeElement || document.activeElement === document.body;
+
+/** Input types a collector types into: focus in one is theirs, never taken by an arrival. */
+const TEXT_ENTRY_TYPES = new Set([
+  "text", "number", "search", "date", "datetime-local", "month", "week", "time", "email", "url", "tel", "password",
+]);
+/**
+ * NEO-760: where focus must not be taken when cards arrive: a text-entry control (typing
+ * would be lost) or anything inside a dialog. Everything else, the upload controls
+ * included, gives way.
+ */
+const holdsFocusAgainstArrival = (el: Element | null): boolean => {
+  if (!el || !el.isConnected || el === document.body) return false;
+  if (el.closest('[role="dialog"], dialog[open]')) return true;
+  if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
+  if (el instanceof HTMLInputElement) return TEXT_ENTRY_TYPES.has(el.type);
+  return el.closest('[contenteditable="true"], [role="combobox"]') !== null;
+};
 
 /**
  * NEO-427 — a Saved tile's second word: its photos on their way, on the line,
@@ -3237,7 +3311,7 @@ function readLine(read: PairRead): string {
 
 /**
  * A card waiting for you. Its first line is the scans beside the title;
- * its second starts with Yes, so the top card's Yes stays in one spot and
+ * its second starts with Save, so the top card's Save stays in one spot and
  * the next card slides up under the pointer.
  */
 function ReviewTile({
@@ -3274,10 +3348,12 @@ function ReviewTile({
 }) {
   const label = tileLabel(row, read);
   const reasonId = useId();
-  const waitId = useId();
-  const waiting = price && waitsForPrice ? { id: waitId, line: INTAKE_NEEDS_PRICE_LINE } : null;
+  const needsPriceId = useId();
+  const titleId = useId();
+  // A box card with no price anywhere can't be saved yet; the price field is where to fix it.
+  const waiting = !!price && waitsForPrice;
   return (
-    <article aria-label={label} className={`rounded-md border-2 bg-surface p-2 ${edge(row, selected)}`}>
+    <article aria-label={label} className={`@container rounded-md border-2 bg-surface p-2 ${edge(row, selected)}`}>
       <div className="flex flex-wrap gap-2">
         <div className="flex shrink-0 gap-1">
           <ScanThumb
@@ -3301,7 +3377,9 @@ function ReviewTile({
         </div>
         {/* Under the scans when the lane is too narrow for both (768 to about 900px). */}
         <div className="min-w-0 flex-1 basis-[7rem] space-y-1">
-          <p className="m-0 truncate text-sm font-semibold text-ink">{cardLabel(row.card)}</p>
+          <p id={titleId} className="m-0 truncate text-sm font-semibold text-ink">
+            {cardLabel(row.card)}
+          </p>
           <Band row={row} />
           <p className="m-0 text-xs text-ink-3">{readLine(read)}</p>
           {!row.byUser && row.band !== "matched" && <p className="m-0 text-xs text-ink-3">{reasonText(row, read)}</p>}
@@ -3314,6 +3392,11 @@ function ReviewTile({
               {whyNotSave(row)}
             </p>
           )}
+          {waiting && (
+            <span id={needsPriceId} className="sr-only">
+              {INTAKE_NEEDS_PRICE_LINE}
+            </span>
+          )}
         </div>
       </div>
       <Prompts row={row} actions={actions} onAnswered={onAnswered} />
@@ -3322,28 +3405,28 @@ function ReviewTile({
           size="1"
           variant="primary"
           // aria-disabled keeps it reachable, so its reason can be heard.
-          aria-disabled={!canSave || !!waiting}
-          aria-describedby={!canSave ? reasonId : waiting ? waiting.id : undefined}
+          aria-disabled={!canSave || waiting}
+          aria-describedby={[!canSave ? reasonId : null, waiting ? needsPriceId : null].filter(Boolean).join(" ") || undefined}
           aria-keyshortcuts="y"
-          aria-label={`Yes, save ${label}`}
+          aria-label={`Save ${label}`}
           onClick={(e) => {
             e.stopPropagation();
             if (actions.save(row) && canSave) onSaved();
           }}
         >
-          Yes
+          Save
         </NeonButton>
         <NeonButton size="1" variant="secondary" outline aria-keyshortcuts="o" onClick={onOpen} aria-label={`Review ${label}`}>
           Review
         </NeonButton>
-        <CountField row={row} actions={actions} disabled={!canSave} onEnter={onSaved} />
+        <CountField row={row} actions={actions} disabled={!canSave} onEnter={onSaved} describedBy={titleId} />
         {price && (
           <PriceInput
             owner={row.pairId}
             cardLabel={label}
             cents={row.minPriceCents ?? price.prefill}
             disabled={!row.cardId}
-            waiting={waiting}
+            shortcuts={{ runCents: price.prefill }}
             onCommit={(text) => price.keep(row, text)}
             onEnter={(text) => {
               if (price.enter(row, text)) onSaved();
@@ -3430,11 +3513,14 @@ function CountField({
   actions,
   disabled,
   onEnter,
+  describedBy,
 }: {
   row: IntakeMatchRow;
   actions: RowActions;
   disabled: boolean;
   onEnter?: () => void;
+  /** The id of the card's title, so the field is heard with the card it counts. */
+  describedBy?: string;
 }) {
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
@@ -3479,8 +3565,8 @@ function CountField({
           if (Number.isFinite(n)) actions.setCount(row, n);
           setDraft(null);
         }}
-        className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 ${RING}`}
-        aria-describedby={`${id}-hint`}
+        className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 sm:min-h-8 ${RING}`}
+        aria-describedby={describedBy ? `${describedBy} ${id}-hint` : `${id}-hint`}
         aria-keyshortcuts="Enter"
       />
       <span id={`${id}-hint`} className="sr-only">
@@ -3587,13 +3673,14 @@ function Drawer({
   onMoveOn: (act: () => void) => void;
 }) {
   const [searching, setSearching] = useState(false);
-  const waitId = useId();
-  const waiting = price && waitsForPrice ? { id: waitId, line: INTAKE_NEEDS_PRICE_LINE } : null;
+  const needsPriceId = useId();
+  // A box card with no price anywhere can't be saved yet; the price field is where to fix it.
+  const waiting = !!price && waitsForPrice;
   // A control that took focus with it (a prompt answer, the search): focus goes back to the title.
   const toTitle = () => requestAnimationFrame(() => document.getElementById(DRAWER_TITLE_ID)?.focus());
   const tool = `min-h-11 rounded-md border border-rule bg-button-neutral px-2 py-1 text-xs text-ink-2 hover:bg-button-neutral-hover sm:min-h-8 ${RING}`;
   return (
-    <div className="space-y-4 p-5">
+    <div className="@container space-y-4 p-5">
       <div className="flex items-start justify-between gap-2">
         <h2 id={DRAWER_TITLE_ID} tabIndex={-1} className="m-0 text-xl font-bold text-ink">
           {cardLabel(row.card)}
@@ -3676,7 +3763,7 @@ function Drawer({
             cardLabel={cardLabel(row.card)}
             cents={row.minPriceCents ?? price.prefill}
             disabled={!row.cardId}
-            waiting={waiting}
+            shortcuts={{ runCents: price.prefill }}
             onCommit={(text) => price.keep(row, text)}
             onEnter={(text) => {
               if (price.enter(row, text)) onMoveOn(() => {});
@@ -3685,8 +3772,9 @@ function Drawer({
         )}
         <NeonButton
           variant="primary"
-          aria-disabled={!canSave || !!waiting}
-          aria-describedby={canSave && waiting ? waiting.id : undefined}
+          className="max-sm:min-h-11 sm:min-h-8"
+          aria-disabled={!canSave || waiting}
+          aria-describedby={waiting ? needsPriceId : undefined}
           onClick={() => {
             if (!canSave) return void actions.save(row);
             if (actions.save(row)) onMoveOn(() => {});
@@ -3694,6 +3782,11 @@ function Drawer({
         >
           Save this card
         </NeonButton>
+        {waiting && (
+          <span id={needsPriceId} className="sr-only">
+            {INTAKE_NEEDS_PRICE_LINE}
+          </span>
+        )}
       </div>
     </div>
   );

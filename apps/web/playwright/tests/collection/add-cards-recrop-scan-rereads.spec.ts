@@ -124,7 +124,7 @@ test(
 
       // --- The keyboard and the review drawer open the viewer too --------------------------------
       // e on the selected card opens its front; the side switch shows its back.
-      await tile.getByRole("button", { name: `Yes, save ${label}`, exact: true }).focus();
+      await tile.getByRole("button", { name: `Save ${label}`, exact: true }).focus();
       await page.keyboard.press("e");
       await expect(viewer).toBeVisible();
       await expect(sideOf(viewer, "Front")).toBeChecked();
@@ -250,7 +250,7 @@ test(
       await expect(tile.getByText(/^Read: #160 · .*mcfadden/i)).toBeVisible();
 
       // --- Save the card: its photos come along, edit and all --------------------------------------
-      await tile.getByRole("button", { name: `Yes, save ${label}`, exact: true }).click();
+      await tile.getByRole("button", { name: `Save ${label}`, exact: true }).click();
       copyLeft = true;
       await expect(saved).toHaveAccessibleName("Saved, 1");
       const savedTile = saved.getByRole("listitem").filter({ has: page.getByText(label, { exact: true }) });

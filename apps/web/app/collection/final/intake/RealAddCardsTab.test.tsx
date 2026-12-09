@@ -20,8 +20,8 @@ import { MemoryRouter, useLocation, useNavigate, useSearchParams } from "react-r
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageApiContext, type PageApi } from "../pageApi";
 import { DRAWER_PARAM } from "../drawerParams";
+import { INTAKE_NEEDS_PRICE_LINE } from "@/convex/lib/intakeMatch";
 import {
-  INTAKE_NEEDS_PRICE_LINE,
   LEAVE_INTAKE_LINE,
   PHOTO_NEWS_QUIET_MS,
   RUN_CLOSED_LINE,
@@ -3969,7 +3969,7 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
 
   it("e on the selected card opens its front, and the tab's keys stop while the viewer is open", () => {
     showPair();
-    const yes = screen.getByRole("button", { name: `Yes, save ${CARD}` });
+    const yes = screen.getByRole("button", { name: `Save ${CARD}` });
     yes.focus();
     fireEvent.keyDown(yes, { key: "e" });
     expect(viewerHeading(`Front of ${CARD}`)).toBeTruthy();
@@ -3983,7 +3983,7 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
 
   it("with the card drawer open, a key from another dialog never reaches the drawer's card", () => {
     showPair();
-    const yes = screen.getByRole("button", { name: `Yes, save ${CARD}` });
+    const yes = screen.getByRole("button", { name: `Save ${CARD}` });
     yes.focus();
     fireEvent.keyDown(yes, { key: "o" });
     const drawer = document.getElementById("intake-drawer-title")?.closest<HTMLElement>('[role="dialog"]');
@@ -4227,10 +4227,143 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
 
     it("p jumps to the selected card's price", () => {
       boxWithMin(150);
-      const yes = screen.getByRole("button", { name: `Yes, save ${CARD}` });
+      const yes = screen.getByRole("button", { name: `Save ${CARD}` });
       yes.focus();
       fireEvent.keyDown(yes, { key: "p" });
       expect(document.activeElement).toBe(priceField());
+    });
+
+    describe("quick prices (NEO-760)", () => {
+      type Scope = Pick<typeof screen, "queryByRole">;
+      const LABEL: Record<string, string> = { "0.99": "$1", "1.99": "$2", "4.99": "$5", "9.99": "$10" };
+      // Exact names: "$1" is a prefix of "$10".
+      const quick = (price: string, scope: Scope = screen) =>
+        scope.queryByRole("button", { name: `${LABEL[price]} quick price, fills ${price}, for ${CARD}`, exact: true });
+      const shown = (scope: Scope = screen) => ["0.99", "1.99", "4.99", "9.99"].filter((p) => quick(p, scope));
+
+      it("offers every shortcut when the run has no price", () => {
+        boxWithMin(undefined);
+        expect(shown()).toEqual(["0.99", "1.99", "4.99", "9.99"]);
+        expect(quick("0.99")?.textContent).toBe("$1");
+        expect(quick("9.99")?.textContent).toBe("$10");
+      });
+
+      it("skips each one the run's price reaches, by the whole dollar", () => {
+        const at: [number, string[]][] = [
+          [50, ["0.99", "1.99", "4.99", "9.99"]],
+          [99, ["0.99", "1.99", "4.99", "9.99"]],
+          [100, ["1.99", "4.99", "9.99"]],
+          [250, ["4.99", "9.99"]],
+          [500, ["9.99"]],
+          [1000, []],
+        ];
+        for (const [cents, expected] of at) {
+          boxWithMin(cents);
+          expect(shown()).toEqual(expected);
+          cleanup();
+        }
+      });
+
+      it("reads the common price when the run has no Min price", () => {
+        mocks.data.common = { v1: 2 };
+        boxWithMin(undefined);
+        expect(shown()).toEqual(["4.99", "9.99"]);
+      });
+
+      it("a binder's cards have none", () => {
+        showPair();
+        expect(screen.queryByRole("button", { name: /^Price \$/ })).toBeNull();
+      });
+
+      it.each([
+        ["0.99", 99],
+        ["1.99", 199],
+        ["4.99", 499],
+        ["9.99", 999],
+      ])("%s fills the field, keeps the price on the card, and does not save it", async (text, cents) => {
+        const { runId } = boxWithMin(undefined);
+        fireEvent.click(quick(text)!);
+        expect(priceField()?.value).toBe(text);
+        await waitFor(() => expect(setPrice()).toHaveBeenCalledWith({ runId, pairId: "pair1", priceCents: cents }));
+        expect(save()).not.toHaveBeenCalled();
+        expect(mocks.setCommon).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(priceField());
+      });
+
+      it("Enter afterwards saves the card at that price", async () => {
+        const { runId } = boxWithMin(undefined);
+        fireEvent.click(quick("1.99")!);
+        fireEvent.keyDown(priceField()!, { key: "Enter" });
+        await waitFor(() =>
+          expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1, details: { minPriceCents: 199 } }),
+        );
+      });
+
+      it("the drawer has them too", async () => {
+        const { runId } = boxWithMin(undefined);
+        fireEvent.click(screen.getByRole("button", { name: `Review ${CARD}` }));
+        const dialog = screen.getByRole("dialog");
+        expect(shown(within(dialog))).toEqual(["0.99", "1.99", "4.99", "9.99"]);
+        fireEvent.click(quick("4.99", within(dialog))!);
+        await waitFor(() => expect(setPrice()).toHaveBeenCalledWith({ runId, pairId: "pair1", priceCents: 499 }));
+        expect(within(dialog).getByRole("textbox", { name: `Price, ${CARD}` })).toBe(document.activeElement);
+        expect(save()).not.toHaveBeenCalled();
+      });
+
+      it("with no card to price they are disabled and write nothing, on the tile and in the drawer", () => {
+        boxWithMin(undefined, { cardId: undefined });
+        const tile = quick("0.99")!;
+        expect((tile as HTMLButtonElement).disabled).toBe(true);
+        fireEvent.click(tile);
+        fireEvent.click(screen.getByRole("button", { name: `Review ${CARD}` }));
+        const dialog = screen.getByRole("dialog");
+        const inDrawer = quick("1.99", within(dialog))!;
+        expect((inDrawer as HTMLButtonElement).disabled).toBe(true);
+        fireEvent.click(inDrawer);
+        expect(setPrice()).not.toHaveBeenCalled();
+      });
+
+      it("a press clears the alert and invalid mark of a mistyped price, and fills it", async () => {
+        const { runId } = boxWithMin(undefined);
+        const field = priceField()!;
+        fireEvent.change(field, { target: { value: "4.2.5" } });
+        fireEvent.keyDown(field, { key: "Enter" });
+        expect(screen.getByRole("alert")).toBeTruthy();
+        expect(field.getAttribute("aria-invalid")).toBe("true");
+        fireEvent.click(quick("4.99")!);
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(field.getAttribute("aria-invalid")).toBeNull();
+        expect(field.value).toBe("4.99");
+        await waitFor(() => expect(setPrice()).toHaveBeenCalledWith({ runId, pairId: "pair1", priceCents: 499 }));
+      });
+
+      it("a press replaces a half-typed price", async () => {
+        const { runId } = boxWithMin(undefined);
+        const field = priceField()!;
+        field.focus();
+        fireEvent.change(field, { target: { value: "7." } });
+        fireEvent.click(quick("1.99")!);
+        expect(field.value).toBe("1.99");
+        await waitFor(() => expect(setPrice()).toHaveBeenCalledWith({ runId, pairId: "pair1", priceCents: 199 }));
+      });
+
+      it("a press lifts the card's wait for a price and lets it be saved", () => {
+        boxWithMin(undefined);
+        const yes = () => screen.getByRole("button", { name: `Save ${CARD}` });
+        expect(yes().getAttribute("aria-disabled")).toBe("true");
+        fireEvent.click(quick("0.99")!);
+        expect(yes().getAttribute("aria-disabled")).toBe("false");
+      });
+
+      it("a press selects the filled text, so typing replaces it", () => {
+        boxWithMin(undefined);
+        fireEvent.click(quick("0.99")!);
+        const field = priceField()!;
+        expect(document.activeElement).toBe(field);
+        expect(field.value).toBe("0.99");
+        expect(field.selectionStart).toBe(0);
+        expect(field.selectionEnd).toBe(field.value.length);
+      });
     });
 
     it("Enter keeps a new price on the card and saves it at that price, never a common price", async () => {
@@ -4322,22 +4455,22 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
 
     describe("a box card saves with a price (Jason, 2026-11-10)", () => {
       const WAIT = INTAKE_NEEDS_PRICE_LINE;
-      const yes = () => screen.getByRole("button", { name: `Yes, save ${CARD}` });
+      const yes = () => screen.getByRole("button", { name: `Save ${CARD}` });
       const focusLands = () => waitFor(() => expect(document.activeElement).toBe(priceField()));
 
-      it("with no Min price and no common price the card says so under its price, tied to the field and to Yes", async () => {
+      it("with no Min price and no common price Save is aria-disabled, and no line sits under the price (NEO-760)", async () => {
         const { container, rerender, runId } = boxWithMin(undefined);
-        const line = screen.getByText(WAIT);
-        expect(priceField()!.getAttribute("aria-describedby")?.split(" ")).toContain(line.id);
+        // The line is for screen readers only: Save names it, and nothing sits visible under the price.
         expect(yes().getAttribute("aria-disabled")).toBe("true");
-        expect(yes().getAttribute("aria-describedby")).toBe(line.id);
+        expect(describedByIds(yes()).map((id) => document.getElementById(id)?.textContent)).toEqual([WAIT]);
+        expect(screen.getByText(WAIT).className).toContain("sr-only");
         await expectAccessibleInBothModes(container, {
           label: "Intake, a box card waiting for a price",
           rerender: () => rerender(<Tab runId={runId} />),
         });
       });
 
-      it("Yes, y and Enter in the count save nothing and send focus to the card's price", async () => {
+      it("Save, y and Enter in the count save nothing and send focus to the card's price", async () => {
         boxWithMin(undefined);
         fireEvent.click(yes());
         await focusLands();
@@ -4365,13 +4498,13 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         );
       });
 
-      it("a price typed and left, then Yes, saves: the kept price counts before the row comes back with it", async () => {
+      it("a price typed and left, then Save: the kept price counts before the row comes back with it", async () => {
         const { runId } = boxWithMin(undefined);
         const field = priceField()!;
         fireEvent.focus(field);
         fireEvent.change(field, { target: { value: "1.25" } });
         fireEvent.blur(field);
-        expect(screen.queryByText(WAIT)).toBeNull();
+        expect(yes().getAttribute("aria-disabled")).toBe("false");
         fireEvent.click(yes());
         await waitFor(() => expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1 }));
         expect(setPrice()).toHaveBeenCalledWith({ runId, pairId: "pair1", priceCents: 125 });
@@ -4379,19 +4512,18 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
 
       it("the card's own kept price, the run's Min price or a common price each lift it", () => {
         boxWithMin(undefined, { minPriceCents: 300 });
-        expect(screen.queryByText(WAIT)).toBeNull();
+        expect(yes().getAttribute("aria-disabled")).toBe("false");
         cleanup();
         boxWithMin(0);
-        expect(screen.queryByText(WAIT)).toBeNull();
         expect(yes().getAttribute("aria-disabled")).toBe("false");
       });
 
       it("a common price set while the card waits lifts it with nothing retyped", async () => {
         const { rerender, runId } = boxWithMin(undefined);
-        expect(screen.getByText(WAIT)).toBeTruthy();
+        expect(yes().getAttribute("aria-disabled")).toBe("true");
         mocks.data.common = { v1: 0.4 };
         rerender(<Tab runId={runId} />);
-        expect(screen.queryByText(WAIT)).toBeNull();
+        expect(yes().getAttribute("aria-disabled")).toBe("false");
         fireEvent.click(yes());
         await waitFor(() => expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1 }));
       });
@@ -4399,12 +4531,12 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
       it("says nothing while the common price is still on its way; the server judges", () => {
         mocks.data.common = undefined;
         boxWithMin(undefined);
-        expect(screen.queryByText(WAIT)).toBeNull();
+        expect(yes().getAttribute("aria-disabled")).toBe("false");
       });
 
       it("a binder card never waits for a price", async () => {
         const { runId } = showPair();
-        expect(screen.queryByText(WAIT)).toBeNull();
+        expect(yes().getAttribute("aria-disabled")).toBe("false");
         fireEvent.click(yes());
         await waitFor(() => expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1 }));
       });
@@ -4415,9 +4547,9 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         const dialog = screen.getByRole("dialog");
         const saveCard = within(dialog).getByRole("button", { name: "Save this card" });
         const drawerPrice = within(dialog).getByRole("textbox", { name: `Price, ${CARD}` });
-        const line = within(dialog).getByText(WAIT);
         expect(saveCard.getAttribute("aria-disabled")).toBe("true");
-        expect(saveCard.getAttribute("aria-describedby")).toBe(line.id);
+        expect(describedByIds(saveCard).map((id) => document.getElementById(id)?.textContent)).toEqual([WAIT]);
+        expect(within(dialog).getByText(WAIT).className).toContain("sr-only");
         fireEvent.click(saveCard);
         await waitFor(() => expect(document.activeElement).toBe(drawerPrice));
         expect(screen.getByRole("dialog")).toBeTruthy();
@@ -4507,5 +4639,409 @@ describe("RealAddCardsTab shows the picked set's checklist (NEO-750)", () => {
     render(<Tab runId={runId} />);
     await screen.findByRole("button", { name: "Done adding photos" });
     expect(screen.queryByRole("region", { name: "Checklist stand-in" })).toBeNull();
+  });
+});
+
+describe("NEO-760: focus lands on the first card's Count", () => {
+  const heading = () => screen.getByRole("heading", { name: "Needs you" });
+  const rowOf = (n: number, extra: Record<string, unknown> = {}) => ({
+    _id: `match${n}`,
+    pairId: `pair${n}`,
+    frontIndex: n * 2,
+    backIndex: n * 2 + 1,
+    cardId: `card${n}`,
+    card: { _id: `card${n}`, cardNumber: String(n), cardName: `Player ${n}` },
+    candidates: [],
+    variations: [],
+    band: "matched",
+    reason: "numberAndPlayer",
+    confidence: 97,
+    haveHere: 0,
+    ...extra,
+  });
+  const pairsOf = (ns: number[]) => ns.map((n) => ({ frontIndex: n * 2, backIndex: n * 2 + 1 }));
+  const imagesOf = (ns: number[]) => ns.flatMap((n) => [photo(n * 2), photo(n * 2 + 1)]);
+  /** The Count field of card `n`; the tile has no other field with this attribute. */
+  const count = (n: number) => document.querySelector<HTMLInputElement>(`[data-intake-qty="pair${n}"]`);
+  const show = (ns: number[]) => {
+    const runId = freshRunId();
+    setRun(runId, { images: imagesOf(ns) });
+    mocks.data.pairs = pairsOf(ns);
+    mocks.data.matches = ns.map((n) => rowOf(n));
+    const view = render(<Tab runId={runId} />);
+    /** The server takes cards off the lane (or brings them in): the same tab, repainted. */
+    const lane = (to: number[]) => {
+      mocks.data.images = imagesOf(to);
+      mocks.data.pairs = pairsOf(to);
+      mocks.data.matches = to.map((n) => rowOf(n));
+      view.rerender(<Tab runId={runId} />);
+    };
+    return { runId, lane };
+  };
+  const onCount = (n: number) => waitFor(() => expect(document.activeElement).toBe(count(n)));
+
+  describe("a first card with no card picked has no Count yet", () => {
+    /** Card `n` with nothing picked: its Count is disabled until a card is. */
+    const noCard = (n: number) => rowOf(n, { cardId: undefined, card: undefined, band: "none", reason: "noMatch", confidence: 0 });
+    const review = (n: number) => document.querySelector<HTMLElement>(`[data-intake-tile="pair${n}"] button[aria-label^="Review "]`);
+    const onReview = (n: number) => waitFor(() => expect(document.activeElement).toBe(review(n)));
+    /** A lane whose rows come from `rowFor`, repainted on demand. */
+    const showRows = (ns: number[], rowFor: (n: number) => Record<string, unknown>) => {
+      const runId = freshRunId();
+      setRun(runId, { images: imagesOf(ns) });
+      mocks.data.pairs = pairsOf(ns);
+      mocks.data.matches = ns.map(rowFor);
+      const view = render(<Tab runId={runId} />);
+      const repaint = (to: number[], next: (n: number) => Record<string, unknown>) => {
+        mocks.data.images = imagesOf(to);
+        mocks.data.pairs = pairsOf(to);
+        mocks.data.matches = to.map(next);
+        view.rerender(<Tab runId={runId} />);
+      };
+      return { runId, repaint };
+    };
+    /** Cards arrive on an empty lane: the first has nothing picked. */
+    const arrive = async (rowFor: (n: number) => Record<string, unknown>) => {
+      const shown = showRows([1], rowOf as never);
+      shown.repaint([], rowOf as never);
+      await act(async () => {});
+      shown.repaint([1, 2], rowFor);
+      return shown;
+    };
+
+    it("the cards arriving land on its Review button, not its photo, then on the Count once a card is picked", async () => {
+      const { repaint } = await arrive((n) => (n === 1 ? noCard(1) : rowOf(n)));
+      await onReview(1);
+      expect(count(1)!.disabled).toBe(true);
+      repaint([1, 2], rowOf as never);
+      await onCount(1);
+    });
+
+    it("a card picked after the collector put focus in a text field leaves focus there", async () => {
+      const { repaint } = await arrive((n) => (n === 1 ? noCard(1) : rowOf(n)));
+      await onReview(1);
+      const notes = document.createElement("input");
+      notes.type = "text";
+      notes.setAttribute("aria-label", "Notes");
+      document.body.append(notes);
+      try {
+        act(() => notes.focus());
+        repaint([1, 2], rowOf as never);
+        await pastFrames();
+        expect(document.activeElement).toBe(notes);
+        expect(count(1)!.disabled).toBe(false);
+      } finally {
+        notes.remove();
+      }
+    });
+
+    it("a card picked while focus has fallen to the page lands on the Count", async () => {
+      const { repaint } = await arrive((n) => (n === 1 ? noCard(1) : rowOf(n)));
+      await onReview(1);
+      act(() => (document.activeElement as HTMLElement | null)?.blur());
+      repaint([1, 2], rowOf as never);
+      await onCount(1);
+    });
+
+    it("a card picked long after is not chased by a later change", async () => {
+      const { repaint } = await arrive((n) => (n === 1 ? noCard(1) : rowOf(n)));
+      await onReview(1);
+      repaint([1, 2], rowOf as never);
+      await onCount(1);
+      const other = screen.getByRole("button", { name: "Save #2 Player 2" });
+      act(() => other.focus());
+      repaint([1, 2], (n) => rowOf(n, { haveHere: 1 }));
+      await pastFrames();
+      expect(document.activeElement).toBe(other);
+    });
+
+    it("d on the second card lands on the first card's Review button", async () => {
+      showRows([1, 2], (n) => (n === 1 ? noCard(1) : rowOf(n)));
+      const second = screen.getByRole("button", { name: "Save #2 Player 2" });
+      second.focus();
+      fireEvent.keyDown(second, { key: "d" });
+      await onReview(1);
+    });
+
+    it("Save N matched lands on the first card left's Review button", async () => {
+      showRows([1, 2], (n) => (n === 1 ? noCard(1) : rowOf(n)));
+      fireEvent.click(screen.getByRole("button", { name: "Save 1 matched" }));
+      await onReview(1);
+    });
+  });
+
+  it("opening a lane that is already full takes no focus", async () => {
+    show([1, 2]);
+    await act(async () => {});
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("d on the second card lands on the first card's Count", async () => {
+    show([1, 2, 3]);
+    const second = screen.getByRole("button", { name: "Save #2 Player 2" });
+    second.focus();
+    fireEvent.keyDown(second, { key: "d" });
+    await onCount(1);
+  });
+
+  it("d on the first card lands on the new first card's Count, before and after the row leaves", async () => {
+    const { lane } = show([1, 2, 3]);
+    const first = screen.getByRole("button", { name: "Save #1 Player 1" });
+    first.focus();
+    fireEvent.keyDown(first, { key: "d" });
+    await onCount(2);
+    lane([2, 3]);
+    await act(async () => {});
+    expect(document.activeElement).toBe(count(2));
+  });
+
+  it("u lands on the first card left too", async () => {
+    show([1, 2]);
+    const second = screen.getByRole("button", { name: "Save #2 Player 2" });
+    second.focus();
+    fireEvent.keyDown(second, { key: "u" });
+    await onCount(1);
+  });
+
+  it("y on a card's Save lands on the first card left, not the next one", async () => {
+    show([1, 2, 3]);
+    const second = screen.getByRole("button", { name: "Save #2 Player 2" });
+    second.focus();
+    fireEvent.keyDown(second, { key: "y" });
+    await onCount(1);
+    expect(mocks.mutation("intakeRuns.saveIntakeMatch")).toHaveBeenCalledWith(expect.objectContaining({ pairId: "pair2" }));
+  });
+
+  it("Enter in a Count saves and lands on the first card left", async () => {
+    show([1, 2, 3]);
+    const field = count(3)!;
+    field.focus();
+    fireEvent.keyDown(field, { key: "Enter" });
+    await onCount(1);
+  });
+
+  it("Save N matched lands on the first card left", async () => {
+    // Card 1 stays (not matched), card 2 saves.
+    const runId = freshRunId();
+    setRun(runId, { images: imagesOf([1, 2]) });
+    mocks.data.pairs = pairsOf([1, 2]);
+    mocks.data.matches = [rowOf(1, { band: "unsure", confidence: 40, reason: "player" }), rowOf(2)];
+    render(<Tab runId={runId} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save 1 matched" }));
+    await onCount(1);
+  });
+
+  it("the last card going lands on the Needs you heading", async () => {
+    show([1]);
+    const only = screen.getByRole("button", { name: "Save #1 Player 1" });
+    only.focus();
+    fireEvent.keyDown(only, { key: "d" });
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+  });
+
+  it("cards arriving on the emptied lane take focus from the heading to the first card's Count", async () => {
+    const { lane } = show([1]);
+    const only = screen.getByRole("button", { name: "Save #1 Player 1" });
+    only.focus();
+    fireEvent.keyDown(only, { key: "d" });
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+    lane([]);
+    await act(async () => {});
+    expect(document.activeElement).toBe(heading());
+    lane([4, 5]);
+    await onCount(4);
+  });
+
+  it("cards arriving take focus that fell to the page", async () => {
+    const { lane } = show([1]);
+    lane([]);
+    await act(async () => {});
+    (document.activeElement as HTMLElement | null)?.blur();
+    lane([6]);
+    await onCount(6);
+  });
+
+  it("cards arriving take focus from 'Done adding photos' too", async () => {
+    const { lane } = show([1]);
+    lane([]);
+    const done = await screen.findByRole("button", { name: "Done adding photos" });
+    act(() => done.focus());
+    lane([7, 8]);
+    await onCount(7);
+  });
+
+  it("cards arriving take focus from the drop zone's file input", async () => {
+    const { lane } = show([1]);
+    lane([]);
+    await act(async () => {});
+    const zone = screen.getByLabelText(ZONE_NAME);
+    act(() => zone.focus());
+    expect(document.activeElement).toBe(zone);
+    lane([9, 10]);
+    await onCount(9);
+  });
+
+  it("cards arriving never take focus from a text field the collector is typing in", async () => {
+    const { lane } = show([1]);
+    lane([]);
+    await act(async () => {});
+    const notes = document.createElement("input");
+    notes.type = "text";
+    notes.setAttribute("aria-label", "Notes");
+    document.body.append(notes);
+    try {
+      act(() => notes.focus());
+      lane([7, 8]);
+      await pastFrames();
+      expect(document.activeElement).toBe(notes);
+    } finally {
+      notes.remove();
+    }
+  });
+
+  it("cards arriving never take focus from the Defaults panel's Notes or Location", async () => {
+    const { lane } = show([1]);
+    lane([]);
+    await act(async () => {});
+    fireEvent.click(defaultsButton());
+    for (const label of ["Location", "Notes"]) {
+      const field = screen.getByLabelText(label) as HTMLInputElement;
+      act(() => field.focus());
+      lane([7, 8]);
+      await pastFrames();
+      expect(document.activeElement).toBe(field);
+      lane([]);
+      await act(async () => {});
+    }
+  });
+
+  it("a card joining a lane that already has cards takes no focus", async () => {
+    const { lane } = show([1]);
+    const done = await screen.findByRole("button", { name: "Done adding photos" });
+    act(() => done.focus());
+    lane([1, 2]);
+    await act(async () => {});
+    expect(document.activeElement).toBe(done);
+  });
+
+  /** Open card `n`'s drawer from its tile (the `o` key), returning the drawer's dialog. */
+  const openDrawer = (n: number) => {
+    const yes = screen.getByRole("button", { name: `Save #${n} Player ${n}` });
+    yes.focus();
+    fireEvent.keyDown(yes, { key: "o" });
+    return screen.getByRole("dialog");
+  };
+  /** Past the frames the drawer's own focus-restore and the landing run in. */
+  const pastFrames = async () => {
+    for (let i = 0; i < 3; i++) await act(async () => new Promise<void>((r) => requestAnimationFrame(() => r())));
+    await act(async () => new Promise<void>((r) => setTimeout(r, 30)));
+  };
+
+  describe("from the card drawer", () => {
+    it.each([
+      ["Save this card", /^Save this card$/],
+      ["Unpair", /Unpair/],
+      ["Set aside", /Set aside/],
+    ])("%s on the second of three closes the drawer and lands on the first card's Count", async (_label, name) => {
+      show([1, 2, 3]);
+      const drawer = openDrawer(2);
+      fireEvent.click(within(drawer).getByRole("button", { name }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await pastFrames();
+      expect(document.activeElement).toBe(count(1));
+    });
+  });
+
+  describe("from a tile's buttons", () => {
+    it("Save on the second of three lands on the first card's Count", async () => {
+      show([1, 2, 3]);
+      fireEvent.click(screen.getByRole("button", { name: "Save #2 Player 2" }));
+      await onCount(1);
+      await pastFrames();
+      expect(document.activeElement).toBe(count(1));
+    });
+
+    const repeating = () => {
+      const runId = freshRunId();
+      setRun(runId, { images: imagesOf([1, 2, 3]) });
+      mocks.data.pairs = pairsOf([1, 2, 3]);
+      mocks.data.matches = [1, 2, 3].map((n) => rowOf(n, n === 2 ? { repeatOfPairId: "pair1" } : {}));
+      render(<Tab runId={runId} />);
+    };
+
+    it("the move-on answer to an already-in-this-run card lands on the first card's Count", async () => {
+      repeating();
+      fireEvent.click(screen.getByRole("button", { name: "Same card, set it aside" }));
+      await onCount(1);
+    });
+
+    it("a non-moving answer keeps focus on that card's first button", async () => {
+      repeating();
+      const tile = screen.getByRole("button", { name: "Second copy" }).closest("li")!;
+      fireEvent.click(screen.getByRole("button", { name: "Second copy" }));
+      await pastFrames();
+      expect(document.activeElement).toBe(tile.querySelector("button:not(:disabled)"));
+      expect(tile.contains(document.activeElement)).toBe(true);
+    });
+  });
+
+  describe("cards arriving on a lane that opened empty", () => {
+    const opensEmpty = () => {
+      const runId = freshRunId();
+      setRun(runId, { images: [] });
+      mocks.data.pairs = [];
+      mocks.data.matches = [];
+      const view = render(<Tab runId={runId} />);
+      const lane = (to: number[]) => {
+        mocks.data.images = imagesOf(to);
+        mocks.data.pairs = pairsOf(to);
+        mocks.data.matches = to.map((n) => rowOf(n));
+        view.rerender(<Tab runId={runId} />);
+      };
+      return { lane };
+    };
+
+    it("land on the first card's Count when focus is on the page", async () => {
+      const { lane } = opensEmpty();
+      await act(async () => {});
+      (document.activeElement as HTMLElement | null)?.blur();
+      lane([1, 2]);
+      await onCount(1);
+    });
+
+    it("land on the first card's Count when focus is on the Needs you heading", async () => {
+      const { lane } = opensEmpty();
+      await act(async () => {});
+      act(() => heading().focus());
+      lane([1, 2]);
+      await onCount(1);
+    });
+
+    it("land on the first card's Count when focus is on the drop zone, a fresh run's first card", async () => {
+      const { lane } = opensEmpty();
+      await act(async () => {});
+      const zone = screen.getByLabelText(ZONE_NAME);
+      act(() => zone.focus());
+      lane([1]);
+      await onCount(1);
+    });
+
+    it("leave focus in a dialog the tab did not open", async () => {
+      const { lane } = opensEmpty();
+      await act(async () => {});
+      const other = document.createElement("div");
+      other.setAttribute("role", "dialog");
+      const inside = document.createElement("button");
+      other.append(inside);
+      document.body.append(other);
+      try {
+        act(() => inside.focus());
+        lane([1, 2]);
+        await pastFrames();
+        expect(document.activeElement).toBe(inside);
+      } finally {
+        other.remove();
+      }
+    });
   });
 });

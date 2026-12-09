@@ -89,3 +89,8 @@ Related: [[patterns_add_cards_run_start_caps]]
 - The Add cards drop zone is `getByLabel("Drag your card photos here, or browse
   your files")`; "Start a new run" is a substring of nothing else but the setup
   bar's "New run" matches it, so use `exact: true` for both.
+
+- **Leftover `collecting` jobs from an earlier session** (a red that never pressed
+  Done) hold both slots. On your OWN deployment, once they are 30 min idle,
+  `npx convex run placeholderStream:sweepIdleStreams '{}'` closes them now (it is the
+  10-minute cron's own function); check with `npx convex data placeholderJobs`.
