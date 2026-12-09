@@ -420,6 +420,13 @@ export interface CollectionActions {
   /** Changes a binder's settings (Main included; capability `binderSettings`). */
   setBinderSettings(container: Container, patch: BinderSettingsPatch): Promise<UpdateResult>;
   /**
+   * NEO-765 — turns a box's "Sort by set" on or off. Display only: it never
+   * writes a copy's row, so off brings the rows back as they were. Refuses a
+   * binder, and a box holding more than the sorted-view cap. The undo puts
+   * the setting back.
+   */
+  setBoxSort(container: Container, on: boolean): Promise<UpdateResult>;
+  /**
    * Puts every line item of a binder in the pocket given (Sort now; turning a
    * sort off so the pockets match what was drawn). Name every line once.
    */

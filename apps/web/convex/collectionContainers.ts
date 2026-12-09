@@ -149,6 +149,11 @@ export const containerValidator = v.object({
    * only on an in-person box. Absent means listed (every box by default).
    */
   listedOnMarketplaces: v.optional(v.literal(false)),
+  /**
+   * NEO-765 — a box's "Sort by set" setting: present (`true`) only on a box
+   * that shows its cards in set order. Absent means the rows rule.
+   */
+  sortBySet: v.optional(v.literal(true)),
   lastUpdated: v.number(),
 });
 
@@ -170,6 +175,7 @@ function containerOut(
     ...(row.slug ? { slug: row.slug } : {}),
     ...(row.visibility === "public" ? { visibility: "public" as const } : {}),
     ...(row.kind === "box" && row.listedOnMarketplaces === false ? { listedOnMarketplaces: false as const } : {}),
+    ...(row.kind === "box" && row.sortBySet === true ? { sortBySet: true as const } : {}),
     lastUpdated: row.lastUpdated,
   };
 }
@@ -718,6 +724,40 @@ export const setContainerListed = mutation({
     });
     await queueBoxForListing(ctx, ownerId, row, args.listed);
     return null;
+  },
+});
+
+/**
+ * NEO-765 — turn a box's "Sort by set" on or off. On, the box shows its
+ * cards in set order, flowing through its rows; off, the rows they were put
+ * in come back as they were. Display only: it never writes a copy's row slot
+ * and never touches the listing queue. Setting it to what it already is
+ * writes nothing. Refuses a binder (and the shelf rows) and turning it on
+ * for a box holding more than `MAX_SORTED_LINES` lines. Unsorted is a box
+ * and takes it. `previous` is what it was (undo = `setBoxSort` with it).
+ */
+export const setBoxSort = mutation({
+  args: { containerId: v.id("collectionContainers"), on: v.boolean() },
+  returns: v.object({ previous: v.boolean() }),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    const row = await ownContainer(ctx, ownerId, args.containerId);
+    if (row.kind !== "box") {
+      refuse(COLLECTION_ERRORS.invalid, "Only a box sorts by set. A binder has its own sort setting.");
+    }
+    const previous = row.sortBySet === true;
+    if (previous === args.on) return { previous };
+    if (args.on && (row.count?.lines ?? 0) > MAX_SORTED_LINES) {
+      refuse(
+        COLLECTION_ERRORS.limit,
+        `${row.name} holds more than ${MAX_SORTED_LINES.toLocaleString("en-US")} cards, too many to keep sorted. Move some into another box first.`,
+      );
+    }
+    await ctx.db.patch(row._id, {
+      sortBySet: args.on ? true : undefined,
+      lastUpdated: Date.now(),
+    });
+    return { previous };
   },
 });
 
