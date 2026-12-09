@@ -10,6 +10,7 @@ import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { __resetContractCache } from "./credentials";
 import { SEED_BSC_SELLER_CONFLICT_REASON } from "./testing";
+import { EBAY_NO_SHIPPING_SERVICE_REFUSAL } from "../lib/marketplace/listing-copy";
 import { insertTestCard } from "../lib/testing/card-row";
 import { cancelScheduled, drainScheduled } from "../lib/testing/drain-scheduled";
 import { VISIT_GAP_MS } from "./dashboard";
@@ -2234,6 +2235,33 @@ describe("dashboard seeds: a test sale and test sync records (NEO-464)", () => {
       await expect(me.mutation(api.syncReports.report, { variantId: fx.baseId, platform: "ebay" })).resolves.toMatchObject({
         already: false,
       });
+    });
+
+    test("NEO-762: a no-shipping-service refusal is the rejected card with eBay's sentence as its detail, on eBay only; the clear still finds it", async () => {
+      const { t, fx, me } = await withBoxedCard();
+      expect(
+        await me.mutation(api.testing.seedMyTestSync, { pending: false, error: false, held: "rejected", noShippingService: true }),
+      ).toEqual({
+        platforms: [
+          { platform: "bsc", pending: false, error: false, held: false, note: "no held set: only eBay refuses a card for its shipping service" },
+          { platform: "ebay", pending: false, error: false, held: true },
+        ],
+      });
+      const records = await t.run((ctx) => ctx.db.query("marketplaceListingSyncs").collect());
+      expect(records.map((r) => [r.platform, r.problems])).toEqual([
+        ["ebay", [{ cardId: fx.gooden1, reason: "rejected", detail: EBAY_NO_SHIPPING_SERVICE_REFUSAL }]],
+      ]);
+      expect(records[0].lastError?.startsWith("(Test) ")).toBe(true);
+      expect(await me.mutation(api.testing.clearMyTestDashboardSeeds, {})).toEqual({ sales: 0, queued: 0, records: 1 });
+      expect(await t.run((ctx) => ctx.db.query("marketplaceListingSyncs").collect())).toEqual([]);
+    });
+
+    test("NEO-762: noShippingService without a rejected hold is refused, and nothing is written", async () => {
+      const { t, me } = await withBoxedCard();
+      await expect(
+        me.mutation(api.testing.seedMyTestSync, { pending: false, error: false, held: "noLink", noShippingService: true }),
+      ).rejects.toThrow(/held: rejected/);
+      expect(await t.run((ctx) => ctx.db.query("marketplaceListingSyncs").collect())).toEqual([]);
     });
 
     test("NEO-749: a graderNotTaken held set is MySlabs' hold: no seeded platform writes it, and nothing is written", async () => {

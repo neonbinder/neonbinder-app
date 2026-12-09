@@ -73,6 +73,7 @@ import {
 } from "./listingSales";
 import { ebayLineTitle, projectEbayOrder } from "./lib/ebayListing";
 import { TEST_OUTBOX_SEQ, TEST_SALE_ORDER_PREFIX, TEST_SYNC_MARK } from "./lib/testSeedMarks";
+import { EBAY_NO_SHIPPING_SERVICE_REFUSAL } from "../lib/marketplace/listing-copy";
 import { bscConditionFor, type BscEra } from "./lib/bscConditions";
 import { buildListingSku } from "./lib/listingSku";
 import { foldBscTargets, type ListingCopy } from "./lib/bscSheetPlan";
@@ -3110,6 +3111,12 @@ export const seedMyTestSale = mutation({
  * card back for its league, so the others get a note instead. Likewise
  * `graderNotTaken` (NEO-749) on MySlabs only.
  *
+ * `noShippingService` (NEO-762, only with `held: "rejected"`): the rejected
+ * card's `detail` is eBay's no-shipping-service sentence exactly
+ * (`EBAY_NO_SHIPPING_SERVICE_REFUSAL`, unmarked: the record's `lastError`
+ * carries the mark the clear reads), so the collector sees what a real
+ * refusal says. eBay only, as the sentence is eBay's; the others get a note.
+ *
  * Safety as `seedMyTestSale`: production refuses it; caller only.
  */
 export const seedMyTestSync = mutation({
@@ -3118,6 +3125,7 @@ export const seedMyTestSync = mutation({
     error: v.boolean(),
     recovered: v.optional(v.boolean()),
     held: v.optional(listingProblemReasonValidator),
+    noShippingService: v.optional(v.boolean()),
   },
   returns: v.object({
     platforms: v.array(
@@ -3144,6 +3152,9 @@ export const seedMyTestSync = mutation({
     }
     if (args.held !== undefined && (args.error || args.recovered)) {
       throw new Error("Ask for a held set on its own: it is one set's last sync, and so is a failed or recovered one.");
+    }
+    if (args.noShippingService && args.held !== "rejected") {
+      throw new Error("A no-shipping-service refusal is a rejected card: ask for held: rejected with it.");
     }
     const copy = await seedCopyOf(ctx, userId);
     if (!copy) {
@@ -3180,12 +3191,14 @@ export const seedMyTestSync = mutation({
       // `graderNotTaken` is MySlabs' hold, as `noLeague` is eBay's.
       const graderHold = args.held === "graderNotTaken";
       const heldElsewhere =
-        (args.held === "noLeague" && platform !== "ebay") || (graderHold && platform !== "myslabs");
+        ((args.held === "noLeague" || args.noShippingService) && platform !== "ebay") || (graderHold && platform !== "myslabs");
       if (heldElsewhere) {
         notes.push(
           graderHold
             ? "no held set: only MySlabs holds a graded card back for its grader"
-            : "no held set: only eBay holds a card back for its league",
+            : args.noShippingService
+              ? "no held set: only eBay refuses a card for its shipping service"
+              : "no held set: only eBay holds a card back for its league",
         );
       }
       if (!heldElsewhere && (args.error || args.recovered || args.held !== undefined)) {
@@ -3205,7 +3218,9 @@ export const seedMyTestSync = mutation({
         } else {
           const heldDetail =
             args.held === "rejected"
-              ? `${TEST_SYNC_MARK}The marketplace turned this card down.`
+              ? args.noShippingService
+                ? EBAY_NO_SHIPPING_SERVICE_REFUSAL
+                : `${TEST_SYNC_MARK}The marketplace turned this card down.`
               : args.held === "missingAspect"
                 ? `${TEST_SYNC_MARK}Year Manufactured`
                 : undefined;
