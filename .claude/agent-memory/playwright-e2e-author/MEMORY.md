@@ -259,4 +259,5 @@
 - [Stale effect eats focus ref](patterns_pending_focus_ref_eaten_by_a_stale_effect.md) — intermittent toBeFocused after an action; no-act createRoot repro
 - [Parallel build re-run reds](patterns_parallel_build_rerun_on_one_seed_reds_at_first_tick.md) — 2nd run per seed deletes 2x303 cards, tick 1 > 7 s; before/after log timing
 - [eBay item read-back](patterns_ebay_item_read_back_from_the_fake.md) — NEO-773 ebayFake.item: package/oz/thickness; minted number; 1 oz precondition
-- [Copy to Cards specs](patterns_copy_to_cards_specs.md) — NEO-773 panel/drawer cells, confirm, ledger region by heading, plant sites
+- [Update Cards specs](patterns_copy_to_cards_specs.md) — NEO-773 (was Copy to Cards) cells, live note, confirm, ledger region, own-row proof, plant
+- [Parent row panel + save toast](patterns_parent_row_panel_and_shared_save_toast.md) — repick never clears child; drill w/o variant, Back proof; 6 s toast outlives row
