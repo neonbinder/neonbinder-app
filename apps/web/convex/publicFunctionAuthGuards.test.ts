@@ -1181,6 +1181,10 @@ describe("NEO-370 — listing reads ship no lease, SKU, order id or marketplace 
     ).rejects.toThrow();
     expect(await t.run((ctx) => ctx.db.query("marketplaceListingStates").collect())).toEqual([]);
     expect(await t.run((ctx) => ctx.db.query("listingOutbox").collect())).toEqual([]);
+    await expect(
+      t.mutation(api.collectionContainers.setBoxSort, { containerId: boxId, on: true }),
+    ).rejects.toThrow();
+    expect((await t.run((ctx) => ctx.db.get(boxId)))?.sortBySet).toBeUndefined();
     expect((await t.run((ctx) => ctx.db.get(boxId)))?.listedOnMarketplaces).toBeUndefined();
     const scheduled = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
     expect(scheduled).toEqual([]);

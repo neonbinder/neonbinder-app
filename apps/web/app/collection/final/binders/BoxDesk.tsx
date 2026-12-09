@@ -14,9 +14,11 @@ import CardFace from "../../prototypes/_shared/CardFace";
 import { cardCaption, cardNumberLine } from "../captions";
 import { BOX_ROWS, type Card, type Container, type Copy, type CopyId } from "../data/types";
 import { binderText, lineNames, type NamedBinder } from "../lineItems";
+import { VARIANT_CHIP } from "@/lib/variants/colours";
 import { copyDragId, rowDropId, unsortedDropId } from "./dnd";
 import IdTooltip, { IdLines } from "./IdTooltip";
 import { boxOrder, boxRows, havePocketLabel, rowName, shortName, type CardsById } from "./model";
+import { flowRows, setFlow, type FlowTile } from "./setFlow";
 import "./box.css";
 
 /**
@@ -35,6 +37,13 @@ import "./box.css";
  * handles that drop, through the same drop ids).
  *
  * Pressing a card opens the page's card drawer on that copy.
+ *
+ * NEO-765 — a box sorted by set (`box.sortBySet`) is drawn another way: its
+ * cards and card-size dividers (the set's title, then each variant that has
+ * cards) flow Row 1 to Row 5 in set order, split evenly. Display only, and
+ * nothing in it is moved by hand: no dragging, no row pickers, no Alt+arrows,
+ * no table strip. The whole box is one drop target for a card from the hunt
+ * tray. Pressing a card still opens the drawer.
  *
  * Inside a row (and on the table) the cards stand in a dealer's box order
  * (NEO-364 D18): set, then card number, then variant; a stack of identical
@@ -64,13 +73,27 @@ interface BoxDeskProps {
   found: CopyId | null;
   /** The copy being dragged right now, if any. */
   draggingId: string | null;
+  /** NEO-765: the box is sorted by set, so it flows in set order and nothing moves by hand. */
+  sorted?: boolean;
 }
 
 /** How a move was asked for: the row picker keeps focus on a picker, Alt+arrows on the card. */
 type Via = "select" | "keys";
 
-export default function BoxDesk({ box, copies, cards, truncated, onMore, onOpen, onPlace, found, draggingId }: BoxDeskProps) {
+export default function BoxDesk({
+  box,
+  copies,
+  cards,
+  truncated,
+  onMore,
+  onOpen,
+  onPlace,
+  found,
+  draggingId,
+  sorted = false,
+}: BoxDeskProps) {
   const { rows, unsorted } = boxRows(copies, cards);
+  const flow = sorted ? flowRows(setFlow(copies, cards)) : null;
   const [focusTo, setFocusTo] = useState<{ id: CopyId; via: Via } | null>(null);
   /** Said when an Alt+arrow hop has nowhere to go. */
   const [said, setSaid] = useState("");
@@ -127,6 +150,7 @@ export default function BoxDesk({ box, copies, cards, truncated, onMore, onOpen,
         name={names.get(copy.id) ?? shortName(card)}
         found={found === copy.id}
         lifted={draggingId === copyDragId(copy.id)}
+        sorted={sorted}
         onOpen={() => onOpen(card, copy)}
         onPlace={(row, via) => place(copy, row, via)}
         onStuck={(dir) =>
@@ -140,21 +164,50 @@ export default function BoxDesk({ box, copies, cards, truncated, onMore, onOpen,
     );
   };
 
+  const tile = (t: FlowTile) => (t.kind === "divider" ? <BoxDividerTile key={t.key} tile={t} /> : item(t.copy));
+  const cardsIn = (list: FlowTile[]) => list.reduce((n, t) => (t.kind === "copy" ? n + t.copy.quantity : n), 0);
+
   return (
     <div ref={rootRef}>
       <p role="status" className="sr-only">
         {said}
       </p>
-      <div role="region" aria-label={`${box.name}, open`} className="nb-box">
-        {rows.map((list, row) => (
-          <BoxRow key={row} boxId={box.id} row={row} count={list.reduce((n, c) => n + c.quantity, 0)}>
-            {list.map(item)}
-          </BoxRow>
-        ))}
-      </div>
-      <Unsorted boxId={box.id} count={unsorted.length} empty={total === 0}>
-        {unsorted.map(item)}
-      </Unsorted>
+      {flow ? (
+        <SortedShell boxId={box.id} name={box.name}>
+          {flow.map((list, row) => (
+            <BoxRow
+              key={row}
+              boxId={box.id}
+              row={row}
+              count={cardsIn(list)}
+              sorted
+              note={row === 0 && flow.every((l) => l.length === 0) ? "This box is empty. Hunt for a card below and drop it in the box." : undefined}
+              filled={list.length > 0}
+            >
+              {list.map(tile)}
+            </BoxRow>
+          ))}
+        </SortedShell>
+      ) : (
+        <>
+          <div role="region" aria-label={`${box.name}, open`} className="nb-box">
+            {rows.map((list, row) => (
+              <BoxRow
+                key={row}
+                boxId={box.id}
+                row={row}
+                count={list.reduce((n, c) => n + c.quantity, 0)}
+                filled={list.length > 0}
+              >
+                {list.map(item)}
+              </BoxRow>
+            ))}
+          </div>
+          <Unsorted boxId={box.id} count={unsorted.length} empty={total === 0}>
+            {unsorted.map(item)}
+          </Unsorted>
+        </>
+      )}
       {truncated && (
         <NeonButton type="button" variant="secondary" outline onClick={onMore} className="mt-3 min-h-10 max-sm:min-h-11">
           Dig deeper into {box.name}
@@ -164,15 +217,64 @@ export default function BoxDesk({ box, copies, cards, truncated, onMore, onOpen,
   );
 }
 
-function BoxRow({ boxId, row, count, children }: { boxId: string; row: number; count: number; children: ReactNode }) {
-  const { setNodeRef, isOver } = useDroppable({ id: rowDropId(boxId, row), data: { row } });
-  const name = rowName(row);
+/** A box sorted by set: the whole box is the one place a hunted card drops (the table strip's id). */
+function SortedShell({ boxId, name, children }: { boxId: string; name: string; children: ReactNode }) {
+  const { setNodeRef, isOver } = useDroppable({ id: unsortedDropId(boxId) });
   return (
     <div
       ref={setNodeRef}
+      role="region"
+      aria-label={`${name}, open`}
+      data-over={isOver ? "true" : undefined}
+      className="nb-box nb-box--sorted"
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
+ * A divider card in a sorted box: card-size (72px wide, a card's shape), in the
+ * Pick List's colour for its kind, the set's title or the variant's name
+ * across it, wrapping. A label, not a control: no focus, no press. Its
+ * `aria-label` ("Set divider: ...", "Parallel divider: ...") names it.
+ */
+function BoxDividerTile({ tile }: { tile: Extract<FlowTile, { kind: "divider" }> }) {
+  return (
+    <li aria-label={tile.label} className={`nb-box-divcard ${VARIANT_CHIP[tile.role]}`}>
+      {tile.text}
+    </li>
+  );
+}
+
+function BoxRow({
+  boxId,
+  row,
+  count,
+  filled,
+  sorted = false,
+  note,
+  children,
+}: {
+  boxId: string;
+  row: number;
+  count: number;
+  /** Something stands in the row (a card, or in a sorted box a divider). */
+  filled: boolean;
+  /** NEO-765: a sorted box's row is no drop target; an empty one shows only its well. */
+  sorted?: boolean;
+  /** A sorted box's one line when it holds nothing. */
+  note?: string;
+  children: ReactNode;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: rowDropId(boxId, row), data: { row }, disabled: sorted });
+  const name = rowName(row);
+  return (
+    <div
+      ref={sorted ? undefined : setNodeRef}
       role="group"
       aria-label={`${name}, ${count} ${count === 1 ? "card" : "cards"}`}
-      data-over={isOver ? "true" : undefined}
+      data-over={!sorted && isOver ? "true" : undefined}
       className="nb-box-row"
     >
       <div aria-hidden="true" className="nb-box-divider">
@@ -181,7 +283,13 @@ function BoxRow({ boxId, row, count, children }: { boxId: string; row: number; c
         </span>
         {count}
       </div>
-      {count === 0 ? (
+      {sorted ? (
+        filled ? (
+          <ul className="nb-box-cards">{children}</ul>
+        ) : note ? (
+          <p className="nb-box-empty">{note}</p>
+        ) : null
+      ) : count === 0 ? (
         <p className="nb-box-empty">Empty. Drag a card in, or pick {name} under one.</p>
       ) : (
         <ul className="nb-box-cards">{children}</ul>
@@ -228,6 +336,7 @@ function BoxCard({
   name,
   found,
   lifted,
+  sorted,
   onOpen,
   onPlace,
   onStuck,
@@ -237,6 +346,8 @@ function BoxCard({
   name: string;
   found: boolean;
   lifted: boolean;
+  /** NEO-765: a sorted box's card is pressed and read, never moved by hand. */
+  sorted: boolean;
   onOpen: () => void;
   onPlace: (row: number | null, via: Via) => void;
   /** An Alt+arrow hop past the front (-1) or the back (1): nowhere to go. */
@@ -245,13 +356,16 @@ function BoxCard({
   const { setNodeRef, setActivatorNodeRef, listeners } = useDraggable({
     id: copyDragId(copy.id),
     data: { copyId: copy.id },
+    disabled: sorted,
   });
   // Pointer drags only: the keyboard has the row picker and Alt+arrows, so
   // Enter still opens the card instead of picking it up.
-  const pointer = {
-    onMouseDown: listeners?.onMouseDown as MouseEventHandler<HTMLButtonElement> | undefined,
-    onTouchStart: listeners?.onTouchStart as TouchEventHandler<HTMLButtonElement> | undefined,
-  };
+  const pointer = sorted
+    ? {}
+    : {
+        onMouseDown: listeners?.onMouseDown as MouseEventHandler<HTMLButtonElement> | undefined,
+        onTouchStart: listeners?.onTouchStart as TouchEventHandler<HTMLButtonElement> | undefined,
+      };
   const row = copy.slot !== undefined && copy.slot >= 0 && copy.slot < BOX_ROWS ? copy.slot : null;
 
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
@@ -271,12 +385,12 @@ function BoxCard({
           type="button"
           {...pointer}
           onClick={onOpen}
-          onKeyDown={onKeyDown}
+          onKeyDown={sorted ? undefined : onKeyDown}
           data-box-copy={copy.id}
           data-found={found ? "true" : undefined}
           aria-haspopup="dialog"
           aria-label={havePocketLabel(card, [copy])}
-          aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+          aria-keyshortcuts={sorted ? undefined : "Alt+ArrowUp Alt+ArrowDown"}
           className="nb-box-face"
         >
           <span className="block">
@@ -289,20 +403,22 @@ function BoxCard({
           )}
         </button>
       </IdTooltip>
-      <select
-        aria-label={`Row for ${name}`}
-        data-box-pick={copy.id}
-        className="nb-box-row-pick"
-        value={row === null ? "" : String(row)}
-        onChange={(e) => onPlace(e.target.value === "" ? null : Number(e.target.value), "select")}
-      >
-        {Array.from({ length: BOX_ROWS }, (_, r) => (
-          <option key={r} value={r}>
-            {rowName(r)}
-          </option>
-        ))}
-        <option value="">Not in a row</option>
-      </select>
+      {!sorted && (
+        <select
+          aria-label={`Row for ${name}`}
+          data-box-pick={copy.id}
+          className="nb-box-row-pick"
+          value={row === null ? "" : String(row)}
+          onChange={(e) => onPlace(e.target.value === "" ? null : Number(e.target.value), "select")}
+        >
+          {Array.from({ length: BOX_ROWS }, (_, r) => (
+            <option key={r} value={r}>
+              {rowName(r)}
+            </option>
+          ))}
+          <option value="">Not in a row</option>
+        </select>
+      )}
     </li>
   );
 }

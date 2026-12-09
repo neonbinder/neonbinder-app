@@ -979,6 +979,25 @@ export const demoOps = {
   },
 
   /**
+   * NEO-765 — turns a box's "Sort by set" on or off (as the server's
+   * `setBoxSort`). Display only: no copy's row is touched. Returns what it
+   * was, so the undo can put it back.
+   */
+  setBoxSort(state: CollectionState, id: ContainerId, on: boolean): OpResult<boolean> {
+    const target = containerIn(state, id);
+    if (!target) throw new DemoRefusal("That box is gone.");
+    if (target.kind !== "box") throw new DemoRefusal("Only a box sorts by set.");
+    const before = target.sortBySet === true;
+    const made: DemoContainer = { ...target };
+    if (on) made.sortBySet = true;
+    else delete made.sortBySet;
+    return {
+      state: { ...state, containers: state.containers.map((c) => (c.id === id ? made : c)) },
+      result: before,
+    };
+  },
+
+  /**
    * NEO-362 — lays a binder out again (Sort now, or a sort turned off): every
    * line it holds gets the pocket named, exactly once. Returns the old layout.
    */

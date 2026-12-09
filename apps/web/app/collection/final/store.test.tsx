@@ -865,3 +865,28 @@ describe("setBoxQuantity and restoreLines (NEO-364)", () => {
     expect(demoOps.restoreLines(s, same.result.undo).state).toBe(s);
   });
 });
+
+describe("NEO-765: setBoxSort", () => {
+  const box = (s: CollectionState) => s.containers.find((c) => c.id === SHOW_BOX_ID)!;
+
+  it("turns a box's setting on and off, returning what it was", () => {
+    const s0 = initialCollectionState();
+    const on = demoOps.setBoxSort(s0, SHOW_BOX_ID, true);
+    expect(on.result).toBe(false);
+    expect(box(on.state).sortBySet).toBe(true);
+    const off = demoOps.setBoxSort(on.state, SHOW_BOX_ID, false);
+    expect(off.result).toBe(true);
+    expect(box(off.state)).not.toHaveProperty("sortBySet");
+  });
+
+  it("never touches a copy's row", () => {
+    const s0 = initialCollectionState();
+    expect(demoOps.setBoxSort(s0, SHOW_BOX_ID, true).state.copies).toEqual(s0.copies);
+  });
+
+  it("refuses a binder and a box that is gone", () => {
+    const s0 = initialCollectionState();
+    expect(() => demoOps.setBoxSort(s0, MAIN_BINDER_ID, true)).toThrow(DemoRefusal);
+    expect(() => demoOps.setBoxSort(s0, "nope", true)).toThrow(DemoRefusal);
+  });
+});

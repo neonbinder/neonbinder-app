@@ -24,6 +24,7 @@ import BinderView from "./binders/BinderView";
 import "./binders/binders.css";
 import BoxDesk, { TradeBox } from "./binders/BoxDesk";
 import BoxListedToggle from "./binders/BoxListedToggle";
+import BoxSortToggle from "./binders/BoxSortToggle";
 import {
   cardDragId,
   copyDragId,
@@ -340,8 +341,10 @@ export default function MyBindersTab({
         : CONTAINER_COPIES_DEFAULT_LIMIT;
   // A sorted binder is drawn whole, so all of it is read (up to the most
   // lines one may hold sorted); so is one whose settings are open, for Sort now.
+  // NEO-765: so is a box sorted by set, all of it up to the same cap.
+  const boxSorted = isBox && container?.sortBySet === true;
   const limit =
-    keptSorted || (binderSettings && dialog === "settings")
+    keptSorted || boxSorted || (binderSettings && dialog === "settings")
       ? Math.max(limits[viewId] ?? defaultLimit, MAX_SORTED_LINES)
       : (limits[viewId] ?? defaultLimit);
   const more = () =>
@@ -1087,6 +1090,7 @@ export default function MyBindersTab({
     if (id === SPREAD_DROP_ID)
       return isWant ? "your Want List" : `${container?.name ?? "the binder"}`;
     const row = parseRowId(id);
+    if (row && boxSorted) return container?.name ?? "the box";
     if (row)
       return row.row === null
         ? "the table, out of every row"
@@ -1159,7 +1163,7 @@ export default function MyBindersTab({
     if (!card) return;
     if (over === undefined) {
       notify(
-        `Missed! Drop ${shortCardName(card)} on ${isBox ? "a row" : "an empty pocket"}, or press ${
+        `Missed! Drop ${shortCardName(card)} on ${isBox ? (boxSorted ? "the box" : "a row") : "an empty pocket"}, or press ${
           isWant ? "Want it" : moves(card) ? "Move here" : "Slot in"
         }.`,
       );
@@ -1169,6 +1173,8 @@ export default function MyBindersTab({
     if (row && isBox && container && row.boxId === container.id) {
       if (moves(card)) return askMove(card, row.row);
       const here = mine(card.id).filter((c) => c.homeId === container.id);
+      // A sorted box files nothing by hand: the one line it holds is just shown.
+      if (here.length === 1 && boxSorted) return void setFoundCopy(here[0].id);
       if (here.length === 1) return void placeInBox(here[0], row.row);
       return void addCopy(card, container, row.row ?? undefined);
     }
@@ -1228,6 +1234,13 @@ export default function MyBindersTab({
           : `${c.name} is back to its default label.`,
     );
   };
+
+  /** NEO-765: Sort by set on the open box. Resolves once it landed or was refused. */
+  const sortBox = (box: Container, on: boolean) =>
+    run(
+      () => actions.setBoxSort(box, on),
+      () => (on ? `${box.name} is sorted by set.` : `${box.name} is back to your rows.`),
+    );
 
   const saveContainer = async (
     patch: ContainerPatch,
@@ -1537,7 +1550,10 @@ export default function MyBindersTab({
               )
             ) : isBox && container ? (
               <>
-                {listing && <BoxListedToggle box={container} listing={listing} notify={(text) => notify(text)} />}
+                <div className="flex flex-wrap items-start gap-x-3">
+                  <BoxSortToggle box={container} onChange={(on) => sortBox(container, on)} />
+                  {listing && <BoxListedToggle box={container} listing={listing} notify={(text) => notify(text)} />}
+                </div>
                 {listCopies && cards ? (
                   <BoxDesk
                     box={container}
@@ -1555,6 +1571,7 @@ export default function MyBindersTab({
                     onPlace={placeInBox}
                     found={foundCopy}
                     draggingId={activeId}
+                    sorted={boxSorted}
                   />
                 ) : (
                   <p className="py-8 text-center text-ink-2">Lifting the lid…</p>
@@ -1599,6 +1616,7 @@ export default function MyBindersTab({
           <PackTray
             mode={trayMode}
             side={surface}
+            sortedBox={boxSorted}
             query={query}
             onQuery={setQuery}
             hits={trimmed ? trayHits : NO_CARDS}

@@ -532,6 +532,12 @@ describe("copies between the view and the server", () => {
     expect(toContainer({ _id: "m", kind: "binder", system: "main", name: "Main" } as never)).toMatchObject({ system: "main", count: null });
   });
 
+  it("NEO-765: a box carries sortBySet only when the server says true; a binder never does", () => {
+    expect(toContainer({ _id: "b", kind: "box", name: "Box", sortBySet: true } as never)).toMatchObject({ sortBySet: true });
+    expect(toContainer({ _id: "b", kind: "box", name: "Box" } as never)).not.toHaveProperty("sortBySet");
+    expect(toContainer({ _id: "m", kind: "binder", name: "Binder", sortBySet: true } as never)).not.toHaveProperty("sortBySet");
+  });
+
   it("reads a want with no binder as unscoped", () => {
     expect(toWant({ cardId: "k" } as never)).toEqual({ cardId: "k", binderId: null });
     expect(toWant({ cardId: "k", binderId: "b" } as never)).toEqual({ cardId: "k", binderId: "b" });
@@ -2707,5 +2713,44 @@ describe("ownStatusOf (NEO-720)", () => {
     expect(ownStatusOf("waiting")).toBe("waiting");
     // An added request's card is no longer its own; anything else reads as waiting, as before.
     expect(ownStatusOf("added")).toBe("waiting");
+  });
+});
+
+describe("NEO-765: setBoxSort", () => {
+  const writes = () => calls.list.filter((c) => c.name !== "collectionContainers:ensureSystem");
+  const actions = () => renderHook(() => useCollectionActions(), { wrapper }).result.current;
+  const BOX_ROW = { _id: "box1", kind: "box", name: "Show box", count: { copies: 1, lines: 1 } };
+  const BOX_C = { id: "box1", kind: "box" as const, name: "Show box", count: null };
+
+  it("sends the box and the switch, and its undo sends the previous", async () => {
+    calls.answers.set("collectionContainers:setBoxSort", { previous: false });
+    const result = await actions().setBoxSort(BOX_C, true);
+    expect(writes()[0]).toEqual({ name: "collectionContainers:setBoxSort", args: { containerId: "box1", on: true } });
+    await act(result.undo);
+    expect(writes()[1]).toEqual({ name: "collectionContainers:setBoxSort", args: { containerId: "box1", on: false } });
+  });
+
+  it("an undo of an off puts the sort back on", async () => {
+    calls.answers.set("collectionContainers:setBoxSort", { previous: true });
+    const result = await actions().setBoxSort(BOX_C, false);
+    await act(result.undo);
+    expect(writes()[1].args).toEqual({ containerId: "box1", on: true });
+  });
+
+  it("draws the setting at once: on adds true, off drops the field, other rows are left alone", async () => {
+    const other = { _id: "box2", kind: "box", name: "Other" };
+    local.set("collectionContainers:list", {}, [BOX_ROW, other]);
+    calls.answers.set("collectionContainers:setBoxSort", { previous: false });
+    await actions().setBoxSort(BOX_C, true);
+    expect(local.get("collectionContainers:list", {})).toEqual([{ ...BOX_ROW, sortBySet: true }, other]);
+    await actions().setBoxSort(BOX_C, false);
+    expect(local.get("collectionContainers:list", {})).toEqual([BOX_ROW, other]);
+  });
+
+  it("a refused write puts the shelf back as it was", async () => {
+    local.set("collectionContainers:list", {}, [BOX_ROW]);
+    local.failures.set("collectionContainers:setBoxSort", "no");
+    await expect(actions().setBoxSort(BOX_C, true)).rejects.toThrow("no");
+    expect(local.get("collectionContainers:list", {})).toEqual([BOX_ROW]);
   });
 });

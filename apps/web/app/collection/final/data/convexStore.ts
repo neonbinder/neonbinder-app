@@ -503,6 +503,8 @@ function toContainer(raw: RawContainer): Container {
     ...(raw.visibility === "public" ? { isPublic: true } : {}),
     // NEO-370: only a box carries it, and only once switched off (absent = listed).
     ...(raw.kind === "box" && raw.listedOnMarketplaces === false ? { listedOnMarketplaces: false } : {}),
+    // NEO-765: only a box carries it, and only once switched on.
+    ...(raw.kind === "box" && raw.sortBySet === true ? { sortBySet: true as const } : {}),
   };
 }
 
@@ -2106,6 +2108,7 @@ function useConvexActions(): CollectionActions {
   const removeContainerBase = useMutation(api.collectionContainers.remove);
   const setBoxQuantityBase = useMutation(api.collectionInventory.setBoxQuantity);
   const setSettingsBase = useMutation(api.collectionContainers.setSettings);
+  const setBoxSortBase = useMutation(api.collectionContainers.setBoxSort);
   const relayPockets = useMutation(api.collectionContainers.relayPockets);
   const setRule = useMutation(api.collectionContainers.setRule);
   const declineCard = useMutation(api.binderRules.decline);
@@ -2266,6 +2269,20 @@ function useConvexActions(): CollectionActions {
           }),
         );
       }),
+      setBoxSort: setBoxSortBase.withOptimisticUpdate((local, args) => {
+        const shelf = local.getQuery(api.collectionContainers.list, {});
+        if (!shelf) return;
+        local.setQuery(
+          api.collectionContainers.list,
+          {},
+          shelf.map((c) => {
+            if (c._id !== args.containerId) return c;
+            // The server keeps only `true` (absent = the rows rule).
+            const { sortBySet: _was, ...rest } = c;
+            return args.on ? { ...rest, sortBySet: true as const } : rest;
+          }),
+        );
+      }),
       removeContainer: removeContainerBase.withOptimisticUpdate((local, args) => {
         const shelf = local.getQuery(api.collectionContainers.list, {});
         if (shelf) local.setQuery(api.collectionContainers.list, {}, shelf.filter((c) => c._id !== args.containerId));
@@ -2326,6 +2343,7 @@ function useConvexActions(): CollectionActions {
     setBoxQuantityBase,
     undoBoxQuantityBase,
     setSettingsBase,
+    setBoxSortBase,
   ]);
 
   return useMemo<CollectionActions>(() => {
@@ -2684,6 +2702,15 @@ function useConvexActions(): CollectionActions {
         return {
           undo: async () => {
             await m.setSettings({ containerId: asHome(container.id), ...back });
+          },
+        };
+      },
+
+      async setBoxSort(container, on) {
+        const { previous } = await m.setBoxSort({ containerId: asHome(container.id), on });
+        return {
+          undo: async () => {
+            await m.setBoxSort({ containerId: asHome(container.id), on: previous });
           },
         };
       },
