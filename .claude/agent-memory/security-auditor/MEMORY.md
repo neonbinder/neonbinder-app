@@ -182,3 +182,4 @@
 - [Marketplace error detail in logs](patterns_marketplace_error_detail_logging.md) — log-only sanitised refusal text: what to check; path tokens survive trimming (note)
 - [Neo759 listed total](patterns_neo759_listed_total.md) — per-owner running total: sweep lists, label-cap bypass, high drift never heals
 - [Fake card-scoped fault fallthrough](patterns_fake_card_scoped_fault_fallthrough.md) — fake-bsc: no-ns scope + cardId reads every ns's rules; new cardId source reopens it
+- [Edit follow-down walk](patterns_edit_follow_down_walk.md) — subtree patch in a public edit: parentId scope, cycle stop, depth≠count cap, registry pin

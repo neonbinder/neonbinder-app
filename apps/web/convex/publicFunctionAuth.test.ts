@@ -5164,3 +5164,80 @@ describe("NEO-773: Update Cards is admin-gated", () => {
     }
   });
 });
+
+/**
+ * NEO-773 — `selectorOptions.setSelectorOptionFeature` follows an edit down the
+ * set (`followFeatureEditDown` patches the rows beneath that hold the old
+ * value). It stays `requireAdmin`; a refused call must write neither the row
+ * pressed nor the one beneath it. The admin call proves the follow really runs,
+ * so the refusals are not vacuous.
+ */
+describe("NEO-773: setSelectorOptionFeature follow-down is admin-gated", () => {
+  async function seedSet(t: ReturnType<typeof convexTest>) {
+    return t.run(async (ctx) => {
+      const mk = (level: "setName" | "variantType", value: string, parentId?: Id<"selectorOptions">) =>
+        ctx.db.insert("selectorOptions", {
+          level,
+          value,
+          ...(parentId ? { parentId } : {}),
+          platformData: {},
+          children: [],
+          lastUpdated: 1_700_000_000_000,
+          features: { cardThickness: "20" },
+        });
+      const setId = await mk("setName", "Topps");
+      const typeId = await mk("variantType", "Insert", setId);
+      await ctx.db.patch(setId, { children: [typeId] });
+      return { setId, typeId };
+    });
+  }
+  const thicknesses = (t: ReturnType<typeof convexTest>, ids: { setId: Id<"selectorOptions">; typeId: Id<"selectorOptions"> }) =>
+    t.run(async (ctx) => [
+      (await ctx.db.get(ids.setId))?.features?.cardThickness ?? null,
+      (await ctx.db.get(ids.typeId))?.features?.cardThickness ?? null,
+    ]);
+  const args = (setId: Id<"selectorOptions">) => ({
+    selectorOptionId: setId,
+    key: "cardThickness",
+    value: "35",
+  });
+
+  test("rejects an anonymous caller and writes neither row", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seedSet(t);
+    await expect(t.mutation(api.selectorOptions.setSelectorOptionFeature, args(ids.setId))).rejects.toThrow(
+      /not authenticated/i,
+    );
+    expect(await thicknesses(t, ids)).toEqual(["20", "20"]);
+  });
+
+  test("rejects a signed-in non-admin and writes neither row", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seedSet(t);
+    await expect(
+      t
+        .withIdentity({ subject: "member", role: "member" })
+        .mutation(api.selectorOptions.setSelectorOptionFeature, args(ids.setId)),
+    ).rejects.toThrow(/admin access required/i);
+    expect(await thicknesses(t, ids)).toEqual(["20", "20"]);
+  });
+
+  test("an admin's edit reaches the set and the type beneath it", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seedSet(t);
+    await t.withIdentity(ADMIN).mutation(api.selectorOptions.setSelectorOptionFeature, args(ids.setId));
+    expect(await thicknesses(t, ids)).toEqual(["35", "35"]);
+  });
+
+  test("the handler gates on admin before the follow-down", () => {
+    const src = readFileSync(join(__dirname, "selectorOptions.ts"), "utf8");
+    const at = src.indexOf("export const setSelectorOptionFeature = ");
+    const handler = src.indexOf("handler: async (ctx", at);
+    const body = src.slice(handler, handler + 3000);
+    const gateAt = body.indexOf("await requireAdmin(ctx)");
+    const followAt = body.indexOf("followFeatureEditDown(");
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(followAt).toBeGreaterThan(gateAt);
+    expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+  });
+});
