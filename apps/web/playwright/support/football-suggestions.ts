@@ -1,7 +1,7 @@
 /**
  * NEO-771: plant one nflverse (football sync) suggestion on a player the spec
  * made through the UI, the football twin of `seedMlbSuggestion`
- * (`support/mlb-suggestions.ts`), so Player Management has an "nflverse:"
+ * (`support/mlb-suggestions.ts`), so Player Management has an nflverse
  * question to review without fetching nflverse.
  *
  * HOW. A spec cannot call a Convex mutation, so this opens the signed-in

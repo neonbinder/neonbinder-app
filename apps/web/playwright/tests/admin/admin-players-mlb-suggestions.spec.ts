@@ -1,7 +1,7 @@
 // ONE FEATURE (NEO-677): Player Management reviews the nightly MLB sync's
 // suggestions. "Needs review" lists the players MLB disagrees with; opening one
-// shows each suggestion as a block at the head of the panel, our value over
-// MLB's ("Ours: …" / "MLB: …"), and the operator settles it there:
+// shows each suggestion as a block at the head of the panel, one line led by
+// the field ("Name: ours …, MLB …"), and the operator settles it there:
 //   - a name: "Use MLB's name" renames the player and keeps the old name as an
 //     alias; "Keep ours" leaves the name and saves MLB's as an alias;
 //   - which player an MLB person is ("MLB's {season} roster has {name} (born
@@ -403,8 +403,7 @@ test(
     // Selecting a row keeps review mode.
     await expect(page).toHaveURL(/[?&]review=1/);
     const nameBlock = page.getByRole("group", { name: "MLB suggestion: name" });
-    await expect(nameBlock.getByText(`Ours: ${renamed}`, { exact: true })).toBeVisible();
-    await expect(nameBlock.getByText(`MLB: ${renamedTo}`, { exact: true })).toBeVisible();
+    await expect(nameBlock.getByText(`Name: ours ${renamed}, MLB ${renamedTo}`, { exact: true })).toBeVisible();
     await expectAccessible(page, { label: "Player Management, MLB name suggestion" });
     await nameBlock.getByRole("button", { name: "Use MLB's name" }).click();
     await expect(page.getByText(`Now named ${renamedTo}. The old name is saved as an alias.`)).toBeVisible();
@@ -457,8 +456,7 @@ test(
     await reviewRow(page, other).click();
     await expect(page.getByRole("heading", { name: other, exact: true })).toBeVisible();
     const keepBlock = page.getByRole("group", { name: "MLB suggestion: name" });
-    await expect(keepBlock.getByText(`Ours: ${other}`, { exact: true })).toBeVisible();
-    await expect(keepBlock.getByText(`MLB: ${keptAlias}`, { exact: true })).toBeVisible();
+    await expect(keepBlock.getByText(`Name: ours ${other}, MLB ${keptAlias}`, { exact: true })).toBeVisible();
     await keepBlock.getByRole("button", { name: "Keep ours" }).click();
     await expect(page.getByText(`Kept our name. ${keptAlias} is saved as an alias.`)).toBeVisible();
     await expect(page.getByRole("heading", { name: other, exact: true })).toBeVisible();
@@ -474,8 +472,7 @@ test(
     await expect(birthYear).toHaveValue("1993");
     await expect(page.getByText("Birth date: May 4, 1994", { exact: true })).toBeVisible();
     const dateBlock = page.getByRole("group", { name: "MLB suggestion: birth date" });
-    await expect(dateBlock.getByText("Ours: May 4, 1994", { exact: true })).toBeVisible();
-    await expect(dateBlock.getByText("MLB: June 10, 1995", { exact: true })).toBeVisible();
+    await expect(dateBlock.getByText("Birth date: ours May 4, 1994, MLB June 10, 1995", { exact: true })).toBeVisible();
     // While MLB's question is open, the note is ours against ours, directly under the question.
     const underNote = page.getByText("Our birth year doesn't match our stored birth date (1994)", { exact: true });
     await expect(underNote).toBeVisible();
@@ -506,8 +503,7 @@ test(
     await reviewRow(page, dismissedDate).click();
     await expect(page.getByRole("heading", { name: dismissedDate, exact: true })).toBeVisible();
     const dismissBlock = page.getByRole("group", { name: "MLB suggestion: birth date" });
-    await expect(dismissBlock.getByText("Ours: January 1, 1980", { exact: true })).toBeVisible();
-    await expect(dismissBlock.getByText("MLB: February 2, 1981", { exact: true })).toBeVisible();
+    await expect(dismissBlock.getByText("Birth date: ours January 1, 1980, MLB February 2, 1981", { exact: true })).toBeVisible();
     await expect(page.getByText("Our birth year doesn't match our stored birth date (1980)", { exact: true })).toBeVisible();
     await dismissBlock.getByRole("button", { name: "Dismiss birth date" }).click();
     await expect(page.getByText("Left the birth date as it was.", { exact: true })).toBeFocused();

@@ -1,13 +1,14 @@
 // ONE FEATURE (NEO-771): Player Management reviews the nightly football
 // (nflverse) sync's suggestions in the same blocks MLB's use, each naming its
-// source: a name reads "nflverse: <name>" and "Use nflverse's name" renames the
+// source: a name reads "Name: ours <ours>, nflverse <name>" and "Use nflverse's name" renames the
 // player (the old name kept as an alias); a which-player question about a
 // roster person ("nflverse's {season} roster has {name}. Who is this?") offers
 // "this player", the other players answering to the name and "A new player",
 // with Link held until a pick, for each reason the sync raises it (a name tie,
 // a player holding another id); a head-coach question ("nflverse lists {name}
 // as the {season} manager of the {team}, weeks 6–17. Who is this?") says the
-// team, the season and the weeks he led it. A master-list row with a pending
+// team, the season and the weeks he led it, and its dismissal reads "Dismissed
+// the {season} manager question.". A master-list row with a pending
 // suggestion says who is asking in its description: "nflverse has a
 // suggestion.", and once MLB asks about the same player too, "MLB and nflverse
 // have a suggestion.".
@@ -151,12 +152,11 @@ test(
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
     await expect(reviewRow(page, named)).toHaveAccessibleDescription(/Name/);
 
-    // ── (a) A name: "nflverse: …", and "Use nflverse's name" ──
+    // ── (a) A name: "Name: ours …, nflverse …", and "Use nflverse's name" ──
     await reviewRow(page, named).click();
     await expect(page.getByRole("heading", { name: named, exact: true })).toBeVisible();
     const nameBlock = page.getByRole("group", { name: "nflverse suggestion: name" });
-    await expect(nameBlock.getByText(`Ours: ${named}`, { exact: true })).toBeVisible();
-    await expect(nameBlock.getByText(`nflverse: ${namedTo}`, { exact: true })).toBeVisible();
+    await expect(nameBlock.getByText(`Name: ours ${named}, nflverse ${namedTo}`, { exact: true })).toBeVisible();
     await expect(page.getByRole("group", { name: "MLB suggestion: name" })).toHaveCount(0);
     await expectAccessible(page, { within: nameBlock, label: "Player Management, nflverse name suggestion" });
     await nameBlock.getByRole("button", { name: "Use nflverse's name" }).click();
@@ -238,7 +238,7 @@ test(
     }
     await expectAccessible(page, { within: coach, label: "Player Management, nflverse head-coach question" });
     await coachDismiss.click();
-    await expect(page.getByText(`Dismissed ${coachName}.`, { exact: true })).toBeFocused();
+    await expect(page.getByText(`Dismissed the ${season} manager question.`, { exact: true })).toBeFocused();
     await expect(coach).toHaveCount(0);
     await expect(reviewRow(page, coached)).toHaveCount(0);
 
@@ -258,8 +258,8 @@ test(
     await expect(page.getByRole("heading", { name: dual, exact: true })).toBeVisible();
     const mlbBlock = page.getByRole("group", { name: "MLB suggestion: name" });
     const nflBlock = page.getByRole("group", { name: "nflverse suggestion: name" });
-    await expect(mlbBlock.getByText(`MLB: ${dualMlb}`, { exact: true })).toBeVisible();
-    await expect(nflBlock.getByText(`nflverse: ${dualNfl}`, { exact: true })).toBeVisible();
+    await expect(mlbBlock.getByText(`Name: ours ${dual}, MLB ${dualMlb}`, { exact: true })).toBeVisible();
+    await expect(nflBlock.getByText(`Name: ours ${dual}, nflverse ${dualNfl}`, { exact: true })).toBeVisible();
     await nflBlock.getByRole("button", { name: "Keep ours" }).click();
     await expect(page.getByText(`Kept our name. ${dualNfl} is saved as an alias.`)).toBeVisible();
     await expect(nflBlock).toHaveCount(0);
