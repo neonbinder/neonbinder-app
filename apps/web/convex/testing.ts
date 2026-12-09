@@ -220,7 +220,8 @@ const resetCountsFields = {
   // NEO-378: the caller's common prices per variant.
   variantCommonPrices: v.number(),
   // NEO-370: the caller's marketplace listing rows, all four tables
-  // (outbox, per-variant syncs, per-platform states, sales) summed.
+  // (outbox, per-variant syncs, per-platform states, sales) summed, plus
+  // (NEO-759) the stored listed totals and the link and settings rows.
   marketplaceListing: v.number(),
 };
 
@@ -435,6 +436,11 @@ export const resetMyTestStateRows = internalMutation({
       .query("marketplaceSales")
       .withIndex("by_owner_date", (q) => q.eq("ownerId", userId))
       .collect();
+    // NEO-759 — the caller's stored listed totals.
+    const listedTotals = await ctx.db
+      .query("marketplaceListedTotals")
+      .withIndex("by_owner_platform", (q) => q.eq("ownerId", userId))
+      .collect();
     // NEO-415 — the caller's eBay link rows and eBay settings.
     const listingLinks = await ctx.db
       .query("marketplaceListingLinks")
@@ -457,6 +463,7 @@ export const resetMyTestStateRows = internalMutation({
       ...listingOutbox,
       ...listingSyncs,
       ...listingStates,
+      ...listedTotals,
       ...sales,
       ...listingLinks,
       ...ebaySettings,
@@ -480,6 +487,7 @@ export const resetMyTestStateRows = internalMutation({
         listingOutbox.length +
         listingSyncs.length +
         listingStates.length +
+        listedTotals.length +
         sales.length +
         listingLinks.length +
         ebaySettings.length +

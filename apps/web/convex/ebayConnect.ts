@@ -1506,6 +1506,14 @@ export const purgeEbayHistoryPage = internalMutation({
       .withIndex("by_owner_platform_run", (q) => q.eq("ownerId", args.ownerId).eq("platform", "ebay"))
       .take(PURGE_PAGE);
     for (const row of syncs) await ctx.db.delete(row._id);
+    if (syncs.length < PURGE_PAGE) {
+      // NEO-759: the last page of records is gone, so is the owner's eBay listed total.
+      const total = await ctx.db
+        .query("marketplaceListedTotals")
+        .withIndex("by_owner_platform", (q) => q.eq("ownerId", args.ownerId).eq("platform", "ebay"))
+        .unique();
+      if (total) await ctx.db.delete(total._id);
+    }
     return syncs.length === PURGE_PAGE;
   },
 });

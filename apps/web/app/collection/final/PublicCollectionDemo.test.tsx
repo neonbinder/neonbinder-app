@@ -229,6 +229,39 @@ describe("the public collection demo", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Collection" })).toBeTruthy();
   });
 
+  it("shows Sync status on the demo's Inventory side, with no Sales tab, and opens a card over it (NEO-759)", async () => {
+    renderDemo(vi.fn(), [`${DEMO_URL}&side=inventory&tab=sync`]);
+    const tabs = within(screen.getByRole("navigation", { name: "Inventory sections" }));
+    expect(tabs.getByRole("link", { name: "Sync status" })).toBeTruthy();
+    expect(tabs.queryByRole("link", { name: "Sales" })).toBeNull();
+    expect(await screen.findByRole("heading", { level: 2, name: "Recent syncs" })).toBeTruthy();
+    const link = screen.getByRole("button", { name: /^#301 Caleb Williams ?, in 2024 Score Gold Zone on eBay$/ });
+    fireEvent.click(link);
+    const dialog = await screen.findByRole("dialog");
+    // The errored card is one the demo collector owns, so its panel shows the copy, not "Need it".
+    expect(within(dialog).queryByText("Need it")).toBeNull();
+    // The tab stays put; the card is a param on top of it, so Back closes the panel.
+    expect(pageUrl()).toContain("tab=sync");
+    expect(pageUrl()).toContain("detail=");
+    fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(pageUrl()).toContain("tab=sync");
+    expect(screen.getByRole("heading", { level: 2, name: "Recent syncs" })).toBeTruthy();
+  });
+
+  it("reports an error on the demo's Sync status without sending anything (NEO-759)", async () => {
+    renderDemo(vi.fn(), [`${DEMO_URL}&side=inventory&tab=sync`]);
+    const report = await screen.findByRole("button", { name: "Report to our crew about 2024 Score Gold Zone on eBay" });
+    fireEvent.click(report);
+    expect(screen.queryByRole("button", { name: "Report to our crew about 2024 Score Gold Zone on eBay" })).toBeNull();
+    const reported = screen.getByText(/Reported to our crew/).closest("p");
+    expect(reported).toBeTruthy();
+    // Focus follows the press onto the line that replaced the button.
+    expect(document.activeElement).toBe(reported);
+    // The other sets' reports stay as they were.
+    expect(screen.getByRole("button", { name: "Report to our crew about 1993 Topps Finest Refractor on MySlabs" })).toBeTruthy();
+  });
+
   it("says selling works in the demo, and only label printing goes to the tour", () => {
     renderDemo();
     const bar = screen.getByRole("region", { name: "About this demo" });
@@ -339,7 +372,7 @@ describe("the demo's inventory side (NEO-364), on fixture data alone", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Inventory" })).toBeTruthy();
     expect(document.title).toBe("Inventory demo");
     const tabs = within(screen.getByRole("navigation", { name: "Inventory sections" })).getAllByRole("link");
-    expect(tabs.map((t) => t.textContent)).toEqual(["Inventory", "My Boxes", "Checklists", "Add cards", "Pick List"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Inventory", "My Boxes", "Checklists", "Add cards", "Pick List", "Sync status"]);
     expect(tabs[0].getAttribute("aria-current")).toBe("page");
     expect(within(sideSwitch()).getByRole("link", { name: "Boxes I sell" }).getAttribute("aria-current")).toBe("page");
 

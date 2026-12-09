@@ -3,6 +3,8 @@
 // new listing; only an admin sets a card's league, so the collector is never
 // asked to pick one. Sync status on the dashboard says so in a sentence, the
 // card's panel (opened from it) carries the held notice with a Report button,
+// (NEO-759: the lead asks for a shout, the pink tile wears "On our crew", and
+// the set reads lead, tile, Report from the top),
 // and sending the report reads "Reported" in the panel. NEO-720: that line
 // carries "Open request", which lands on the report's thread at /requests
 // (Withdraw offered there, the crew not having written yet); Back steps to the
@@ -83,6 +85,8 @@ const ebaySet = (page: Page, setName: string) =>
     .filter({ has: page.getByRole("heading", { level: 3, name: new RegExp(`${escapeRegExp(setName)}.* on eBay$`) }) });
 
 const REPORTED = "Reported. Our crew's on it.";
+/** The held-back lead's tail when every card is ours to fix (`heldLead`, crewFix "all"); gone once the crew marks it fixed. */
+const CREW_LEAD = "Our crew has to fix this one, so give us a shout.";
 /** The dashboard row's own Withdraw (the failure hook's; the body withdraws from the thread, through its confirm). */
 const WITHDRAW_ON_ROW = /^Withdraw report for /;
 /** The thread panel's Withdraw (NEO-720), which asks first. */
@@ -209,11 +213,20 @@ test(
     const heldCard = set.getByRole("link").filter({ hasText: card.short });
     await expect(heldCard).toBeVisible();
     await expect(heldCard.getByText(NO_LEAGUE_SENTENCE)).toBeVisible();
-    await expect(set.getByText("On our crew, not you.")).toBeVisible();
+    const crewLead = set.getByText(CREW_LEAD);
+    await expect(crewLead).toBeVisible();
+    // NEO-759: a pink tile says it is the crew's in words, not only in colour: every one wears the "On our crew" pill,
+    // even where the lead already says every card is ours.
+    await expect(heldCard.getByText("On our crew", { exact: true })).toBeVisible();
     // The set's label as Sync status and the request name it ("<year> <brand> <set> <checklist>", the server's
     // label), read off the set's own Report button (its aria snapshot line), so the thread and the dashboard row are
     // found by what they say.
     const setReport = set.getByRole("button", { name: /^Report to our crew about .+ on eBay$/ });
+    await expect(setReport).toBeVisible();
+    // NEO-759: the set reads lead, then its pink tile, then the Report they share (top to bottom on both projects).
+    const [leadBox, tileBox, reportBox] = [await crewLead.boundingBox(), await heldCard.boundingBox(), await setReport.boundingBox()];
+    expect(leadBox!.y, "the lead above the pink tile").toBeLessThan(tileBox!.y);
+    expect(tileBox!.y, "the pink tile above the Report").toBeLessThan(reportBox!.y);
     const label = /button "Report to our crew about (.+) on eBay"/.exec(await setReport.ariaSnapshot())?.[1];
     expect(label, "the set's label, from Sync status's Report button").toBeTruthy();
     const setLabel = label!;

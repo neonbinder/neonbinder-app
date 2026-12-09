@@ -35,3 +35,4 @@ Typecheck, lint, worktree, node/shell and macOS tooling gotchas that make gates 
 - [Commit with a temp index](shared-worktree-commit-with-temp-index.md) — take only your hunks when another builder has staged/edited the same files
 - [Corpus snapshot proof via probe copy](reference_corpus_snapshot_proof_via_probe_copy.md) — diff the new corpus output vs origin/main before -u; __proto__ key trap in strip helpers
 - [Split a mixed file into part commits](split-a-mixed-file-into-part-commits-by-reverse-edits.md) — reverse-replace each part's blocks from a scratchpad copy; commit states in order
+- [Real tab reusing a dashboard hook needs a test mock](reference_real_tab_hook_into_dashboard_needs_test_mock.md) — mock useRealCrew, stub PageApi; grep every test that draws the tab

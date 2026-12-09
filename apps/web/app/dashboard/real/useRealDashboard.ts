@@ -75,7 +75,7 @@ import type {
   SetRef,
   Want,
 } from "@/app/collection/final/data/types";
-import { problemSentence } from "@/app/collection/final/inventory/listing/copy";
+import { problemCardName, problemSentence } from "@/app/collection/final/inventory/listing/copy";
 import { listedTitle, toListedCard } from "@/app/collection/final/pick/model";
 import { hasReportableCard, isReportableSyncReason } from "@/lib/collection/sync-report";
 import { dashSetLabel, setRefLabel, toDash, type DashCard } from "../dash-card";
@@ -93,6 +93,7 @@ import type {
   SalesData,
   ShelfBox,
   SmartBinderSummary,
+  MoreHeldCard,
   SyncStatusData,
   TradePile,
   UnlistedBox,
@@ -101,6 +102,7 @@ import type {
 } from "../fake-data";
 import { daysAgoLabel, type Marketplace } from "../dash-labels";
 import { NEED_NAMED } from "../screen/Boards";
+import { isInformationalHold } from "../screen/syncHolds";
 import { COULD_FIT_PREVIEW } from "../screen/CouldFit";
 import type { Pocket, ShelfBinder } from "../screen/shelf-model";
 import {
@@ -112,6 +114,7 @@ import {
   useNewSets,
   useNewSince,
   useSalesRaw,
+  useSetProblemsReader,
   useSyncAlertsRaw,
   useSetBoards,
   useSmartChecklists,
@@ -123,6 +126,7 @@ import {
   type NewListingsRaw,
   type NewSinceRaw,
   type FreshPullsRaw,
+  type SetProblemsRaw,
   type SyncAlertsRaw,
   type SalesRaw,
   type SetBoardRaw,
@@ -524,12 +528,29 @@ export function crewFixOf(set: Pick<SyncAlertsRaw["sets"][number], "failed" | "c
  * The sync status from its read: null when nothing is waiting and nothing is
  * wrong, so no section shows (the widget rule). A held-back card not
  * hydrated yet (or gone from the catalog) is still counted, just not named.
+ *
+ * NEO-759: a card held back for a purely informational reason (`isInformationalHold`)
+ * is dropped, and counted out of `heldBack`; a set left with nothing to show
+ * goes with it. `readAll` (the one-off read of a set's every held-back card)
+ * is what "Show all" calls for a set that names fewer than it holds.
  */
-export function syncStatusOf(raw: SyncAlertsRaw | undefined, cards: CardsById | undefined): SyncStatusData | null {
-  if (!raw || (raw.pending.length === 0 && raw.sets.length === 0)) return null;
+export function syncStatusOf(
+  raw: SyncAlertsRaw | undefined,
+  cards: CardsById | undefined,
+  readAll?: (variantId: SyncSetRaw["variantId"], platform: SyncSetRaw["platform"]) => Promise<SetProblemsRaw>,
+): SyncStatusData | null {
+  if (!raw) return null;
+  const sets = raw.sets.flatMap((set) => {
+    const named = set.cards.filter((c) => !isInformationalHold(c.reason));
+    const dropped = set.cards.length - named.length;
+    const heldBack = Math.max(0, set.heldBack - dropped);
+    if (dropped > 0 && heldBack === 0 && !set.failed) return [];
+    return [{ ...set, cards: named, heldBack }];
+  });
+  if (raw.pending.length === 0 && sets.length === 0) return null;
   return {
     pending: raw.pending.map((p) => ({ marketplace: p.platform as Marketplace, cards: p.cards, more: p.more })),
-    problems: raw.sets.map((set) => ({
+    problems: sets.map((set) => ({
       id: `sync-${set.platform}-${set.variantId}`,
       marketplace: set.platform as Marketplace,
       setLabel: set.setLabel,
@@ -541,14 +562,32 @@ export function syncStatusOf(raw: SyncAlertsRaw | undefined, cards: CardsById | 
       }),
       variantId: set.variantId,
       ...crewFixOf(set),
+      ...(readAll ? { loadAll: () => moreHeldCardsOf(readAll, set) } : {}),
     })),
     more: raw.more,
   };
 }
 
+type SyncSetRaw = SyncAlertsRaw["sets"][number];
+
+/** A set's every held-back card, as `syncSetProblems` stored it: the ones a collector can act on, each named by its label. */
+async function moreHeldCardsOf(
+  readAll: (variantId: SyncSetRaw["variantId"], platform: SyncSetRaw["platform"]) => Promise<SetProblemsRaw>,
+  set: Pick<SyncSetRaw, "variantId" | "platform">,
+): Promise<MoreHeldCard[]> {
+  const { problems } = await readAll(set.variantId, set.platform);
+  return problems.flatMap((p) =>
+    p.cardId === undefined || isInformationalHold(p.reason)
+      ? []
+      : [{ cardId: p.cardId, title: problemCardName(p, set.platform), reason: heldBackReason(p, set.platform), code: p.reason }],
+  );
+}
+
 /** The card ids the sync status names, or null when there are none. */
 export function syncCardIdsOf(raw: SyncAlertsRaw | undefined): CardId[] | null {
-  const ids = raw ? raw.sets.flatMap((s) => s.cards.map((c) => c.cardId as CardId)) : [];
+  const ids = raw
+    ? raw.sets.flatMap((s) => s.cards.filter((c) => !isInformationalHold(c.reason)).map((c) => c.cardId as CardId))
+    : [];
   return ids.length > 0 ? ids : null;
 }
 
@@ -977,6 +1016,7 @@ export function useRealDashboard(): DashboardData | undefined {
   const listingCards = useCardMap(useMemo(() => newListingIds(listingLines?.lines), [listingLines]));
   // The sync status at the top, and the cards it names (their own hydration, so it settles once).
   const syncRaw = useSyncAlertsRaw();
+  const readSetProblems = useSetProblemsReader();
   const syncIds = useMemo(() => syncCardIdsOf(syncRaw), [syncRaw]);
   const syncCards = useCardMap(syncIds);
   // New on NeonBinder: the catalog's newest sets, each with its cover card.
@@ -1063,13 +1103,14 @@ export function useRealDashboard(): DashboardData | undefined {
       additions: freshPullsOf(pulls?.lines ?? [], pullCards, new Map(shelf.map((c) => [c.id, c.name])), since, now),
       newSets: newSetsOf(newSetsRaw, coverCards),
       newListings: newListingsOf(listingLines?.lines ?? [], listingCards, new Map(boxes.map((b) => [b.id, b.name])), now),
-      syncStatus: syncStatusOf(syncRaw, syncCards),
+      syncStatus: syncStatusOf(syncRaw, syncCards, readSetProblems),
       shelfBoxes: shelfBoxesOf(containers),
     });
   }, [
     listingLines,
     listingCards,
     syncRaw,
+    readSetProblems,
     syncIds,
     syncCards,
     pulls,

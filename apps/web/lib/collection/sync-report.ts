@@ -41,9 +41,47 @@ export function isReportableSyncReason(reason: string): reason is ReportableSync
   return REPORTABLE.has(reason);
 }
 
+/**
+ * NEO-759 — reasons that tell the seller nothing to act on: the card is just
+ * not one this marketplace lists (a graded copy, a grader it does not take).
+ * Sync status and the dashboard leave them out (Jason: "Those should stay in
+ * the sync dashboard. The ones that are purely informational should go
+ * away."). The seller-fix reasons (noPrice, noCondition, noPhoto,
+ * priceTooHigh, setupIncomplete) are not in this list.
+ */
+export const INFORMATIONAL_SYNC_REASONS = ["graded", "graderNotTaken"] as const;
+
+const INFORMATIONAL: ReadonlySet<string> = new Set(INFORMATIONAL_SYNC_REASONS);
+
+/** True for a held-back reason that is information only, never something to fix or report. */
+export function isInformationalSyncReason(reason: string): boolean {
+  return INFORMATIONAL.has(reason);
+}
+
 /** Does any of these held-back cards carry a reason worth reporting? */
 export function hasReportableCard(cards: ReadonlyArray<{ reason: string }>): boolean {
   return cards.some((c) => isReportableSyncReason(c.reason));
+}
+
+/**
+ * NEO-759 — a set's queued cards are listed one by one while fewer than this
+ * many wait; from this many the Sync status queue says one line for the set
+ * (Jason: "show all the cards if the count is less than 5, otherwise just show
+ * the Set info.").
+ */
+export const QUEUE_SET_LINE_FROM = 5;
+
+/**
+ * NEO-759 — what a sync record keeps when its held-back list is cut at `max`
+ * (`MAX_STORED_PROBLEMS`). A list that fits is kept as it is; a longer one
+ * keeps the reportable reasons first (stable within each group), so a cut never
+ * drops an error the seller can report in favour of a hold they can fix.
+ */
+export function storedProblems<P extends { reason: string }>(problems: readonly P[], max: number): P[] {
+  if (problems.length <= max) return problems.slice();
+  const errors = problems.filter((p) => isReportableSyncReason(p.reason));
+  const rest = problems.filter((p) => !isReportableSyncReason(p.reason));
+  return [...errors, ...rest].slice(0, max);
 }
 
 /** Held-back cards one report keeps (the rest still count in its `heldBack`). */
