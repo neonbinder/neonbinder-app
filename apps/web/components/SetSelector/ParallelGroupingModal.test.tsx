@@ -67,7 +67,10 @@ vi.mock("../../convex/parallelGroupingPlan", async (importOriginal) => {
  * finished drag would.
  */
 type DndHandlers = {
-  onDragStart?: (e: { active: { id: string } }) => void;
+  onDragStart?: (e: { active: { id: string }; activatorEvent?: Event }) => void;
+  onDragMove?: (e: { activatorEvent: Event | null; delta: { x: number; y: number } }) => void;
+  onDragCancel?: () => void;
+  autoScroll?: { canScroll?: (el: Element) => boolean };
   onDragEnd?: (e: {
     active: { id: string };
     over: { id: string } | null;
@@ -84,6 +87,9 @@ vi.mock("@dnd-kit/core", async (importOriginal) => {
     DndContext: (props: React.ComponentProps<typeof Real>) => {
       dnd.onDragStart = props.onDragStart as DndHandlers["onDragStart"];
       dnd.onDragEnd = props.onDragEnd as DndHandlers["onDragEnd"];
+      dnd.onDragMove = props.onDragMove as unknown as DndHandlers["onDragMove"];
+      dnd.onDragCancel = props.onDragCancel as DndHandlers["onDragCancel"];
+      dnd.autoScroll = props.autoScroll as DndHandlers["autoScroll"];
       return (
         <Real
           {...props}
@@ -2241,5 +2247,60 @@ describe("ParallelGroupingModal — two panes, keyboard and screen reader", () =
     });
     expect(box(STADIUM).hasAttribute("data-jumped")).toBe(false);
     expect(box(STADIUM).className).not.toContain("ring-selection");
+  });
+});
+
+describe("ParallelGroupingModal — a pane auto-scrolls only under the pointer (NEO-685)", () => {
+  const paneRect = (left: number, right: number) =>
+    ({ getBoundingClientRect: () => ({ left, right }) }) as unknown as Element;
+  const pointerAt = (x: number) =>
+    new MouseEvent("pointerdown", { clientX: x, clientY: 10 });
+
+  test("a pointer drag over the other pane holds this pane still", () => {
+    renderModal();
+    act(() => {
+      dnd.onDragStart!({ active: { id: "p1" }, activatorEvent: pointerAt(100) });
+      dnd.onDragMove!({ activatorEvent: pointerAt(100), delta: { x: 500, y: 0 } });
+    });
+    expect(dnd.autoScroll!.canScroll!(paneRect(0, 400))).toBe(false);
+    expect(dnd.autoScroll!.canScroll!(paneRect(400, 800))).toBe(true);
+  });
+
+  test("a keyboard drag leaves every pane at dnd-kit's default", () => {
+    renderModal();
+    act(() => {
+      dnd.onDragMove!({
+        activatorEvent: new KeyboardEvent("keydown", { key: " " }),
+        delta: { x: 0, y: 0 },
+      });
+    });
+    expect(dnd.autoScroll!.canScroll!(paneRect(0, 400))).toBe(true);
+    expect(dnd.autoScroll!.canScroll!(paneRect(400, 800))).toBe(true);
+  });
+
+  test("the pointer's x is forgotten when the drag ends", () => {
+    renderModal();
+    act(() => {
+      dnd.onDragStart!({ active: { id: "p1" }, activatorEvent: pointerAt(100) });
+      dnd.onDragMove!({ activatorEvent: pointerAt(100), delta: { x: 500, y: 0 } });
+    });
+    expect(dnd.autoScroll!.canScroll!(paneRect(0, 400))).toBe(false);
+    act(() => {
+      dnd.onDragEnd!({ active: { id: "p1" }, over: null });
+    });
+    expect(dnd.autoScroll!.canScroll!(paneRect(0, 400))).toBe(true);
+  });
+
+  test("the pointer's x is forgotten when the drag is cancelled", () => {
+    renderModal();
+    act(() => {
+      dnd.onDragStart!({ active: { id: "p1" }, activatorEvent: pointerAt(100) });
+      dnd.onDragMove!({ activatorEvent: pointerAt(100), delta: { x: 500, y: 0 } });
+    });
+    expect(dnd.autoScroll!.canScroll!(paneRect(0, 400))).toBe(false);
+    act(() => {
+      dnd.onDragCancel!();
+    });
+    expect(dnd.autoScroll!.canScroll!(paneRect(0, 400))).toBe(true);
   });
 });
