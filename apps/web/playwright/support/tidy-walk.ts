@@ -106,6 +106,7 @@ export type TidyTileName =
   | "Team"
   | "Autograph"
   | "Listing title"
+  | "Card tag"
   | "More about this card";
 
 /** The sr-only level a pink tile is described by. */

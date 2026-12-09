@@ -86,11 +86,34 @@ test(
       return box ? box.y + box.height : Number.NaN;
     };
     const gapAboveCard = async () => (await topOf(card)) - (await bottomOf(backToBuilder));
+    // NEO-757: Home and End move the page with Chromium's animated scroll, and every gap here is two
+    // box reads taken one after the other, so a read made while the page still moves compares two
+    // different scroll positions (the CI red read the gap above the card at -5px, its screenshot
+    // mid-scroll). Each press therefore waits for the page to come to rest before anything is read:
+    // the card and its link hold the same place on three reads in a row, 100ms apart (a scroll that
+    // is moving, or about to start, moves them between reads). Measured by the same boxes the gaps
+    // are read from (hard rule 8 licenses no evaluate here). A page that never stops fails at 7 s.
+    const pressAndSettle = async (key: "Home" | "End") => {
+      await page.keyboard.press(key);
+      let last = "";
+      let sameInARow = 0;
+      await expect
+        .poll(
+          async () => {
+            const now = `${await topOf(card)} ${await topOf(backToBuilder)}`;
+            sameInARow = now === last && !now.includes("NaN") ? sameInARow + 1 : 0;
+            last = now;
+            return sameInARow;
+          },
+          { message: `the page comes to rest after ${key}`, intervals: [100] },
+        )
+        .toBeGreaterThanOrEqual(2);
+    };
     const footerGapAtScreenBottom = async (step: string, primary: Locator) => {
       await expect(card).toBeVisible();
       await expect(backToBuilder).toBeVisible();
       const screenBottom = page.viewportSize()!.height;
-      // Polled: the page settles its scroll (Home) and the card's height (measured on layout).
+      // Polled: the card's height settles (measured on layout); the scroll has (pressAndSettle).
       // Polled as the distance between the two gaps, both ways: a footer flush with the screen's
       // bottom (gap 0) and a card that stops at its content (a large gap) both fail. NaN (a box
       // gone) never passes.
@@ -111,13 +134,13 @@ test(
     // not only its sticky footer, never touches the bottom. Ends back at the top (Home).
     const cardGapAtPageEnd = async (step: string) => {
       const screenBottom = page.viewportSize()!.height;
-      await page.keyboard.press("End");
+      await pressAndSettle("End");
       await expect
         .poll(async () => Math.abs(screenBottom - (await bottomOf(card)) - (await gapAboveCard())), {
           message: `on ${step}, at the end of the page, px between the card's gap to the screen's bottom (${screenBottom}px) and the gap above it`,
         })
         .toBeLessThanOrEqual(2);
-      await page.keyboard.press("Home");
+      await pressAndSettle("Home");
     };
 
     await signIn("/set-selector");
@@ -159,7 +182,7 @@ test(
     // on Checklist here, on Fetch (a short step: a card that stopped at its content would leave the
     // footer well above the bottom) and on Attributes below; all three must match.
     await stepHeading("Checklist").click();
-    await page.keyboard.press("Home");
+    await pressAndSettle("Home");
     const onChecklist = await footerGapAtScreenBottom("Checklist", next());
     // ...and the card's own bottom edge at the end of the page, as on Fetch and Attributes below.
     await cardGapAtPageEnd("Checklist");
@@ -191,7 +214,7 @@ test(
     // Fetch is short ("Nothing to fetch" and one line; on a phone it fits the screen): the card still
     // reaches the gap above the screen's bottom, so the footer and its Next sit where Checklist's did,
     // and at the end of the page the card itself ends that gap short of the bottom.
-    await page.keyboard.press("Home");
+    await pressAndSettle("Home");
     const onFetch = await footerGapAtScreenBottom("Fetch", next());
     await cardGapAtPageEnd("Fetch");
     expect(Math.abs(onFetch.footer - onChecklist.footer), "the footer's bottom, Fetch vs Checklist").toBeLessThanOrEqual(1);
@@ -216,7 +239,7 @@ test(
     // space we should go full height so that the next button is consistently in the same place") ══
     // Attributes, at the top of the page: the footer is the gap above the screen's bottom again, and its
     // primary button ("Build it" here, "Next" on Fetch) is where Fetch's Next was.
-    await page.keyboard.press("Home");
+    await pressAndSettle("Home");
     const onAttributes = await footerGapAtScreenBottom("Attributes", next("Build it"));
     await cardGapAtPageEnd("Attributes");
     expect(Math.abs(onAttributes.footer - onFetch.footer), "the footer's bottom, Attributes vs Fetch").toBeLessThanOrEqual(1);

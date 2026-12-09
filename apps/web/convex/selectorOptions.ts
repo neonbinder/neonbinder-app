@@ -36,6 +36,7 @@ import {
   deriveCardObservedFeatures,
   deriveOwnLevelFeatures,
   inheritableFeatures,
+  isTeamCardShape,
   RETIRED_FEATURE_KEYS,
   NODE_ONLY_FEATURE_KEYS,
   validateFeatureValue,
@@ -47,7 +48,12 @@ import {
   type ListingTeamSplit,
 } from "./features/generateListing";
 import { LISTING_DESCRIPTION_MAX, LISTING_TITLE_MAX } from "./features/listingLimits";
-import { CARD_TRAIT_FEATURE_KEYS, hasAttribute } from "./lib/cardAttributes";
+import {
+  CARD_TRAIT_FEATURE_KEYS,
+  CARD_TYPE_CHIP_TOKENS,
+  claimedChipTokens,
+  hasAttribute,
+} from "./lib/cardAttributes";
 import {
   checkTitleAnswer,
   generatedTitleTruncatedFlag,
@@ -69,6 +75,8 @@ import {
   type ResolvedNames,
 } from "./listingTitleContext";
 import { generateSku } from "./sku";
+import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
+import { newAttributeTagReadCache, tagMapForAttributes } from "./lib/attributeTagStore";
 import {
   bornCardPlayers,
   insertCardRow,
@@ -5145,6 +5153,9 @@ type CardNameBearing = {
   newPlayerByName?: ReadonlyArray<{ name: string; ref: string }>;
   // NEO-335 — BSC's unsplit team value, the commit's hint source.
   rawTeamName?: string;
+  // NEO-743 — the checklist's card-type chips. Only the COUNT is bounded here;
+  // the commit keeps just the ones NeonBinder has.
+  claimedChips?: ReadonlyArray<string>;
 };
 
 /**
@@ -5192,6 +5203,13 @@ function assertCardBatchWithinLimits(
     const where = card.cardNumber
       ? `card #${card.cardNumber}`
       : `card at index ${index}`;
+    // NEO-743 — a card claims at most one of each card-type chip (as at upload).
+    const chipCount = card.claimedChips?.length ?? 0;
+    if (chipCount > CARD_TYPE_CHIP_TOKENS.length) {
+      throw new Error(
+        `${fnName}: ${where} claims ${chipCount} card-type chips; the limit is ${CARD_TYPE_CHIP_TOKENS.length}.`,
+      );
+    }
     const players = card.players ?? [];
     if (players.length > MAX_CARD_PLAYERS) {
       throw new Error(
@@ -7342,6 +7360,12 @@ export const addCustomCard = mutation({
     const bornAttributes = bornCardAttributes({
       attributes: args.attributes,
       inheritedFeatures,
+      // NEO-743 — a card born with a team and no player is a team card (the row
+      // as it is written: linked ids, else the typed names).
+      teamCard: isTeamCardShape({
+        players: hasLinkedPlayers ? playerIds : (pendingPlayerNames ?? []),
+        teams: hasLinkedTeams ? teamOnCardIds : (pendingTeamNames ?? []),
+      }),
     });
     const storedAttributes = bornAttributes.length > 0 ? bornAttributes : args.attributes;
     // NEO-710 — the form has no run field, so the card is born with its row's
@@ -7416,6 +7440,9 @@ export const addCustomCard = mutation({
         setNameValue,
         manufacturerBrandUnknown,
         ...chainFacts,
+        // NEO-743 — the card-tag vocabulary, for a card with a chip the code
+        // does not name.
+        attributeTags: await tagMapForAttributes(ctx, storedAttributes),
       },
       {
         playerNames: (hasLinkedPlayers ? linkedPlayerNames : pendingPlayerNames) ?? [],
@@ -8439,6 +8466,9 @@ export const previewListingTitle = query({
       isProspect: v.optional(v.boolean()),
       isVariation: v.optional(v.boolean()),
       otherAttributes: v.optional(v.array(v.string())),
+      // NEO-743 — the vocabulary's word on those chips (named / dropped); the
+      // client re-assesses these inputs, so it must ride along.
+      attributeTags: v.optional(attributeTagEntriesValidator),
       cardError: v.optional(v.string()),
       printRun: v.optional(v.number()),
       // NEO-714 — the print run that is not serial numbered (title token
@@ -11063,6 +11093,12 @@ type SetBuilderResetResult = {
    * table, so the scoped reset drains them too.
    */
   mlbSyncSuggestionsDeleted: number;
+  /**
+   * NEO-743 — the card-tag vocabulary (`attributeTags`). Holds no ids and is
+   * not a reference-seed table, so every scope drains it: a test deployment
+   * starts with no tag defined.
+   */
+  attributeTagsDeleted: number;
   /** NEO-313 — a player's additional sports, drained before the players. */
   playerSportsDeleted: number;
   playersDeleted: number;
@@ -11193,6 +11229,7 @@ async function runSetBuilderReset(
     checklistCandidatesDeleted: 0,
     checklistNameResolutionsDeleted: 0,
     mlbSyncSuggestionsDeleted: 0,
+    attributeTagsDeleted: 0,
     playerSportsDeleted: 0,
     playersDeleted: 0,
     playerAliasesDeleted: 0,
@@ -11414,6 +11451,9 @@ async function runSetBuilderReset(
       "mlbSyncSuggestionsDeleted",
       internal.selectorOptions.resetMlbSyncSuggestionsBatch,
     ],
+    // NEO-743 — the card-tag vocabulary names no row, so it drains anywhere;
+    // not in REFERENCE_SEED_TABLES, so the scoped reset drains it too.
+    ["attributeTagsDeleted", internal.selectorOptions.resetAttributeTagsBatch],
     // NEO-313 — a player's additional sports, BEFORE the players they belong
     // to, for the reason the index above goes before the cards.
     ["playerSportsDeleted", internal.selectorOptions.resetPlayerSportsBatch],
@@ -11631,6 +11671,8 @@ export const resetSetBuilderDataFromCli = internalAction({
     // NEO-645 — the printed-name index and the Tidy Up name answers.
     // NEO-677 — the nightly MLB sync's review suggestions.
     mlbSyncSuggestionsDeleted: v.number(),
+    // NEO-743 — the card-tag vocabulary.
+    attributeTagsDeleted: v.number(),
     // NEO-313 — a player's additional sports.
     playerSportsDeleted: v.number(),
     playersDeleted: v.number(),
@@ -12615,6 +12657,27 @@ export const resetLeaguesBatch = internalMutation({
     // other batch — see the note in resetSelectorOptionsBatch.
     assertResetArmed();
     const rows = await ctx.db.query("leagues").take(RESET_BATCH_SIZE);
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
+    }
+    return { deleted: rows.length, hasMore: rows.length === RESET_BATCH_SIZE };
+  },
+});
+
+/**
+ * Internal: delete up to RESET_BATCH_SIZE rows from `attributeTags`, looped by
+ * `runSetBuilderReset` until no rows remain (NEO-743).
+ */
+export const resetAttributeTagsBatch = internalMutation({
+  args: {},
+  returns: v.object({
+    deleted: v.number(),
+    hasMore: v.boolean(),
+  }),
+  handler: async (ctx) => {
+    // Armed-check here as in every batch — see resetSelectorOptionsBatch.
+    assertResetArmed();
+    const rows = await ctx.db.query("attributeTags").take(RESET_BATCH_SIZE);
     for (const row of rows) {
       await ctx.db.delete(row._id);
     }
@@ -16852,6 +16915,11 @@ interface ReconciledCard {
   /** NEO-715 — the checklist's manager claim (born as the MGR chip). */
   isManager?: boolean;
   /**
+   * NEO-743 — the card-type chips the checklist prints for the card ("LL",
+   * "CL", ...), born as chips beside RC and MGR. A claim like `isManager`.
+   */
+  claimedChips?: string[];
+  /**
    * NEO-591 — a checklist-only Prospect row's team cell as printed, set only
    * when it differs from `teams` read as one Prospect claim ("Cincinnati Reds
    * / Prospect (Frisco)"). Display only.
@@ -16959,6 +17027,7 @@ export function checklistPairedRow(
     ...(own.isProspect ? { prospect: true as const } : {}),
     ...(own.isRookie ? { rookie: true as const } : {}),
     ...(own.isManager ? { manager: true as const } : {}),
+    ...(own.claimedChips && own.claimedChips.length > 0 ? { chips: [...own.claimedChips] } : {}),
     ...(variationName ? { variationName } : {}),
     cardName: own.cardName,
   };
@@ -16996,6 +17065,7 @@ export function checklistOnlyCard(
     ...(applied.isProspect ? { isProspect: true } : {}),
     ...(applied.isRookie ? { isRookie: true } : {}),
     ...(applied.isManager ? { isManager: true } : {}),
+    ...(applied.chips && applied.chips.length > 0 ? { claimedChips: [...applied.chips] } : {}),
     ...printedTeamCell(row, applied.teams ?? [], applied.isProspect === true),
     // NEO-714 — the row's own print run that is not serial numbered.
     ...(applied.unnumberedPrintRun !== undefined
@@ -17391,6 +17461,9 @@ const previewCardFields = {
   // NEO-715 — the checklist row is a manager card: the NEW card is born with
   // the MGR chip, by `isProspect`'s route (and ignored on a re-synced row).
   isManager: v.optional(v.boolean()),
+  // NEO-743 — the card-type chips the checklist prints for the row: the NEW card
+  // is born with them, by `isManager`'s route (and ignored on a re-synced row).
+  claimedChips: v.optional(v.array(v.string())),
   printRun: v.optional(v.number()),
   // NEO-714: print run that is not serial numbered; see cardChecklist.
   unnumberedPrintRun: v.optional(v.number()),
@@ -19180,6 +19253,8 @@ export const fetchCardChecklist = action({
           // gets the one RC chip whichever side said it.
           if (applied.isRookie) card.isRookie = true;
           if (applied.isManager) card.isManager = true;
+          // NEO-743 — and so are the card-type chips it prints.
+          if (applied.chips) card.claimedChips = [...applied.chips];
           const teamsFromRow = applied.answered && applied.teams !== null;
           link.revert = {
             ...(ownPlayers ? { players: ownPlayers } : {}),
@@ -19419,6 +19494,7 @@ export const fetchCardChecklist = action({
         // NEO-591 — the streamed path is the only path.
         ...(card.isProspect ? { isProspect: true } : {}),
         ...(card.isManager ? { isManager: true } : {}),
+        ...(card.claimedChips && card.claimedChips.length > 0 ? { chips: card.claimedChips } : {}),
         ...(card.teamCell ? { teamCell: card.teamCell } : {}),
         ...(card.rawTeamName ? { rawTeamName: card.rawTeamName } : {}),
         printRun: card.printRun,
@@ -23494,6 +23570,9 @@ const commitChunkCardValidator = v.object({
   isProspect: v.optional(v.boolean()),
   // NEO-715 — born as the MGR chip on an INSERT; never read on a re-synced row.
   isManager: v.optional(v.boolean()),
+  // NEO-743 — born as the checklist's card-type chips on an INSERT; never read
+  // on a re-synced row.
+  claimedChips: v.optional(v.array(v.string())),
   printRun: v.optional(v.number()),
   // NEO-714 — print run that is not serial numbered: born on an INSERT, and
   // on a re-synced row it only fills an empty field (never overwrites).
@@ -23927,6 +24006,8 @@ export const commitCardChecklistChunk = internalMutation({
     let chunkSport: { id: Id<"selectorOptions"> | undefined } | undefined;
     // NEO-569 — team and set league reads for this chunk's cards, once each.
     const leagueCache = newCardLeagueCache();
+    // NEO-743 — the card-tag vocabulary, read once per chunk if a card needs it.
+    const tagCache = newAttributeTagReadCache();
     const cardSport = async (): Promise<Id<"selectorOptions"> | undefined> => {
       if (!chunkSport) {
         chunkSport = {
@@ -24575,6 +24656,14 @@ export const commitCardChecklistChunk = internalMutation({
             // NEO-591 — new cards only (a re-synced row never reads it).
             isProspect: card.isProspect,
             isManager: card.isManager,
+            // NEO-743 — the checklist's card-type chips, and TC for a card that
+            // is born with a team and no player (`isTeamCardShape`, the card's
+            // own row as it is inserted). New cards only.
+            claimedChips: card.claimedChips,
+            teamCard: isTeamCardShape({
+              players: [...(born.playerIds ?? []), ...insertPendingPlayerNames],
+              teams: [...(insertTeamOnCardIds ?? []), ...insertPendingTeamNames],
+            }),
             printRun: card.printRun,
             // NEO-714 — born with the card; no row default, no variant refresh.
             unnumberedPrintRun: card.unnumberedPrintRun,
@@ -24629,7 +24718,7 @@ export const commitCardChecklistChunk = internalMutation({
           // NEO-313 — the new card's player index, kept inside
           // `insertCardRow` with `fresh: true` and this chunk's `cardSport`.
           // NEO-358 — which also stamps the card's `sportId`.
-          { sport: cardSport, leagueCache },
+          { sport: cardSport, leagueCache, tagCache },
           // NEO-358 — +1 on the leaf's counts, flushed once below.
           countLedger,
         );
@@ -28422,6 +28511,8 @@ export const commitCardChecklist = action({
         ),
         MAX_PENDING_TEAM_NAMES,
       );
+      // NEO-743 — the client is not trusted: only card-type chips, each once.
+      const claimedChips = claimedChipTokens(c.claimedChips).tokens;
       // What the operator is actually told about — see `stampedUnreviewedNames`.
       for (const n of pendingPlayerNames) stampedUnreviewedNames.add(n);
       for (const n of pendingTeamNames) stampedUnreviewedNames.add(n);
@@ -28492,6 +28583,7 @@ export const commitCardChecklist = action({
           isRelic: c.isRelic,
           ...(c.isProspect === true ? { isProspect: true } : {}),
           ...(c.isManager === true ? { isManager: true } : {}),
+          ...(claimedChips.length > 0 ? { claimedChips } : {}),
           printRun: c.printRun,
           // NEO-714 — the client is not trusted: a value outside 1..1,000,000
           // (or not a whole number) is dropped, never stored.

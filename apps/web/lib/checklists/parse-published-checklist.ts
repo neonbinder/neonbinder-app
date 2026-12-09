@@ -108,6 +108,13 @@ import {
 import { cleanseExternalName } from "../entities/cleanse-name";
 import { splitUnnumberedPrintRun } from "../cards/unnumbered-print-run";
 import { HOBBY_MARKER_PATTERN } from "../cards/print-run-markers";
+import {
+  CHIP_NAME_TOKENS,
+  CHIP_ORDER,
+  chipClaimsOf,
+  dropChipTokens,
+  trimEndSpacesAndCommas,
+} from "../cards/chip-name-tokens";
 import { isNoClaimTeamText, isNoTeamText, NO_TEAM_AND_A_TEAM } from "./no-team";
 import { bracketedNotesEnd, matchBrackets, readProspectCell } from "./prospect";
 import { mixedProspectClaim } from "./prospect-team-text";
@@ -230,6 +237,15 @@ export type PublishedChecklistRow = {
    * Only ever `true`.
    */
   rookie?: true;
+  /**
+   * NEO-743: the card-type chips the checklist prints for the card (TC, CL,
+   * LL, AS, HL, RB, PS, AW, CO, DP, IR, PB, 1ST), read like `rookie` out of the text
+   * the cleaners drop (`chipClaimsOf`), in any layout. A claim about the card,
+   * never text: the printed token is read and removed by nothing, so names,
+   * teams and numbers read as they did. Upper-cased, in vocabulary order,
+   * never empty (absent when the row prints none).
+   */
+  chips?: string[];
 };
 
 export type SkippedLine = {
@@ -449,20 +465,6 @@ function splitNames(
   return names;
 }
 
-/** One character that `[\s,]` matches. */
-const SPACE_OR_COMMA = /^[\s,]$/;
-
-/**
- * Trailing whitespace and commas go. An index loop, never `/[\s,]+$/`: the
- * regex retries the run from every start in it and is quadratic on a cell
- * like "a , , , … x" (a 2 MB file of such cells took 31 s).
- */
-function trimEndSpacesAndCommas(text: string): string {
-  let end = text.length;
-  while (end > 0 && SPACE_OR_COMMA.test(text[end - 1])) end--;
-  return end === text.length ? text : text.slice(0, end);
-}
-
 /** Bracketed notes — "(Future Stars)", "[SP]", "{photo variation}" — go. */
 function dropBracketed(text: string): string {
   let out = text;
@@ -473,6 +475,21 @@ function dropBracketed(text: string): string {
     out = next;
   }
   return out;
+}
+
+/** The text of the bracketed notes `dropBracketed` takes out, whole, for a claim read from a note. */
+function bracketedNotes(text: string): string {
+  const notes: string[] = [];
+  let out = text;
+  for (let i = 0; i < 4; i++) {
+    const next = out.replace(/\([^()]*\)|\[[^[\]]*\]|\{[^{}]*\}/g, (note) => {
+      notes.push(note);
+      return " ";
+    });
+    if (next === out) break;
+    out = next;
+  }
+  return notes.join(" ");
 }
 
 /**
@@ -557,6 +574,30 @@ const ROOKIE_TOKEN = /(^|[\s,/;()[\]{}])(?:RC|ROOKIE)(?=$|[\s,/;()[\]{}])/;
  */
 export function rookieClaimOf(text: string): boolean {
   return ROOKIE_TOKEN.test(text);
+}
+
+/** The chip claim reader lives in `lib/cards/chip-name-tokens.ts`, shared with the marketplace adapters (NEO-743). */
+export { chipClaimsOf };
+
+/** Two chip lists as one, each token once, in `CHIP_ORDER`. */
+function mergeChips(a: readonly string[], b: readonly string[]): string[] {
+  const all = new Set([...a, ...b]);
+  return CHIP_ORDER.filter((token) => all.has(token));
+}
+
+/**
+ * NEO-743: a line piece that is nothing but chip tokens (" - LL", " - TC CL"),
+ * which is a marker like RC, never a team. Whole capital tokens, as
+ * `dropChipTokens` reads them.
+ */
+function isChipOnlyPart(part: string): boolean {
+  const rest = part.replace(CHIP_NAME_TOKENS, "$1").replace(/[\s,/]+/g, "");
+  return part.trim() !== "" && rest === "";
+}
+
+/** A line piece set aside as a note: only markers (RC, SP, 1st) or only chip tokens. */
+function isMarkerOnlyPart(part: string): boolean {
+  return cleanNamePart(part).trim() === "" || isChipOnlyPart(cleanNamePart(part));
 }
 
 /**
@@ -704,7 +745,7 @@ function isNotAPerson(name: string): boolean {
  */
 function notAPersonSubject(cell: string): string {
   const subject = subjectOf(cell);
-  return subject !== "" && isNotAPerson(subject) ? subject : "";
+  return subject !== "" && isNotAPerson(subject) ? dropChipTokens(subject) : "";
 }
 
 /**
@@ -715,7 +756,9 @@ function notAPersonSubject(cell: string): string {
 function readPlayers(cell: string): { names: string[]; unnumberedPrintRun?: number } {
   const split = splitUnnumberedPrintRun(cleanNamePart(cell));
   return {
-    names: splitNames(split.name, true, (name) => !isNotAPerson(name), MAX_CARD_PLAYERS),
+    names: splitNames(split.name, true, (name) => !isNotAPerson(name), MAX_CARD_PLAYERS)
+      .map(dropChipTokens)
+      .filter((name) => name !== ""),
     ...(split.unnumberedPrintRun !== undefined
       ? { unnumberedPrintRun: split.unnumberedPrintRun }
       : {}),
@@ -1000,7 +1043,7 @@ const NAME_SUFFIX = /^(?:jr|sr|ii|iii|iv|v)\.?(?=$|[\s,])/i;
  * are a player list with no team. A part after the first that holds only
  * markers (" - SP", ", RC") is a note, never the team.
  */
-function splitPlayerAndTeam(rest: string): { playerPart: string; teamPart: string } {
+function splitPlayerAndTeam(rest: string): { playerPart: string; teamPart: string; notes: string } {
   // Whitespace runs collapse to one space first: splitting on
   // `\s+[-–—]\s+` directly backtracks over every run and is quadratic in
   // its length (100k spaces took seconds on the main thread).
@@ -1009,14 +1052,25 @@ function splitPlayerAndTeam(rest: string): { playerPart: string; teamPart: strin
     .replace(/ ?(?:\.{3,}|…+) ?/g, " - ")
     .replace(/(\p{L})[–—](\p{L})/gu, "$1 - $2")
     .trim();
+  // The pieces set aside as notes (" - SP", ", RC", " - 1st") are neither the
+  // name nor the team; they come back as `notes`, so their tags still count.
+  const notes: string[] = [];
   const parts = text
     .split(/ [-–—] /)
     .map((part) => part.replace(/^[-–—] ?| ?[-–—]$/g, "").trim())
-    .filter((part, i) => i === 0 || cleanNamePart(part).trim() !== "");
+    .filter((part, i) => {
+      const keep = i === 0 || !isMarkerOnlyPart(part);
+      if (!keep) notes.push(part);
+      return keep;
+    });
   if (parts.length > 1) {
     // The team follows the LAST spaced dash, so a hyphenated name
     // ("Jean-Carlos", "Ryu Hyun-jin") stays in one piece.
-    return { playerPart: parts.slice(0, -1).join(" - "), teamPart: parts[parts.length - 1] };
+    return {
+      playerPart: parts.slice(0, -1).join(" - "),
+      teamPart: parts[parts.length - 1],
+      notes: notes.join(" "),
+    };
   }
   // No dash: the ", " parts decide. A suffix part ("Jr.") joins the name
   // before it; a part after the first holding only markers (", RC") is a note.
@@ -1024,17 +1078,24 @@ function splitPlayerAndTeam(rest: string): { playerPart: string; teamPart: strin
   for (const piece of (parts[0] ?? "").split(", ")) {
     if (commaParts.length > 0 && NAME_SUFFIX.test(piece)) {
       commaParts[commaParts.length - 1] += `, ${piece}`;
-    } else if (commaParts.length === 0 || cleanNamePart(piece).trim() !== "") {
+    } else if (commaParts.length === 0 || !isMarkerOnlyPart(piece)) {
       commaParts.push(piece);
+    } else {
+      notes.push(piece);
     }
   }
   // Exactly two: player, team ("Shohei Ohtani, Los Angeles Dodgers"). Three
   // or more is a list of players ("Alonso, Schwarber, Soto") and names no
   // team: a wrong team would be a claim that holds back the BSC lookup
   // (wrapper rule 8), so a list is never read as one.
-  if (commaParts.length === 2) return { playerPart: commaParts[0], teamPart: commaParts[1] };
-  if (commaParts.length >= 3) return { playerPart: commaParts.join(" / "), teamPart: "" };
-  return { playerPart: commaParts[0] ?? "", teamPart: "" };
+  const noteText = notes.join(" ");
+  if (commaParts.length === 2) {
+    return { playerPart: commaParts[0], teamPart: commaParts[1], notes: noteText };
+  }
+  if (commaParts.length >= 3) {
+    return { playerPart: commaParts.join(" / "), teamPart: "", notes: noteText };
+  }
+  return { playerPart: commaParts[0] ?? "", teamPart: "", notes: noteText };
 }
 
 /** Marks a set-aside prospect claim in a line (control characters a line cannot carry). */
@@ -1110,6 +1171,12 @@ function parseLine(
   const variationName = variationNameOf(match[2]);
   const rookie = rookieClaimOf(match[2]);
   const split = splitPlayerAndTeam(protectedRest.text);
+  // NEO-743: the chips a line claims are read from its name part and its notes
+  // (the bracketed ones and the pieces the split sets aside), never the team
+  // part: "AS Roma" and "AS Monaco" are clubs, not All-Stars.
+  const chips = chipClaimsOf(
+    [split.playerPart, bracketedNotes(protectedRest.text), split.notes].join(" "),
+  );
   let playerPart = restoreProspectClaims(split.playerPart, protectedRest.claims);
   let teamPart = split.teamPart;
   // "88 No Team": the only words after the number are the claim, so they are
@@ -1158,6 +1225,7 @@ function parseLine(
     ...(variationName !== undefined ? { variationName } : {}),
     ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
     ...(rookie ? { rookie: true as const } : {}),
+    ...(chips.length > 0 ? { chips } : {}),
   };
 }
 
@@ -1448,6 +1516,7 @@ function rowFromColumns(
   let variationName: string | undefined;
   let unnumberedPrintRun: number | undefined;
   let rookie = false;
+  let chips: string[] = [];
   columns.forEach((column, c) => {
     const cell = cells[c] ?? "";
     // The first variation note among the name and team cells; the number and
@@ -1457,6 +1526,11 @@ function rowFromColumns(
     }
     // NEO-715: the same cells, read for a rookie claim.
     if (!rookie && column !== "number" && column !== "subset") rookie = rookieClaimOf(cell);
+    // NEO-743: and for the card-type chips (name cells, each token once). A
+    // team cell is no claim: "AS Roma" and "AS Monaco" are clubs, not All-Stars.
+    if (column !== "number" && column !== "subset" && column !== "teams") {
+      chips = mergeChips(chips, chipClaimsOf(cell));
+    }
     if (column === "number" && numberCell === "") {
       numberCell = cell;
       noNumber = isNno(cell);
@@ -1498,8 +1572,11 @@ function rowFromColumns(
     const name = personName(firstPart.name, lastPart.name);
     if (name === "") continue;
     unnumberedPrintRun ??= lastPart.unnumberedPrintRun ?? firstPart.unnumberedPrintRun;
-    if (isNotAPerson(name)) notAPerson ||= name;
-    else players.push(name);
+    if (isNotAPerson(name)) notAPerson ||= dropChipTokens(name);
+    else {
+      const kept = dropChipTokens(name);
+      if (kept !== "") players.push(kept);
+    }
   }
   if (numberCell !== "" && readsAsTitle(numberCell, setYear)) return { reason: LOOKS_LIKE_A_TITLE };
   if (!number) {
@@ -1525,6 +1602,7 @@ function rowFromColumns(
       ...(variationName !== undefined ? { variationName } : {}),
       ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
       ...(rookie ? { rookie: true as const } : {}),
+      ...(chips.length > 0 ? { chips } : {}),
     },
     subsetCell: subset,
   };
@@ -2133,11 +2211,14 @@ function readBilingualLines(
       );
       if ("reason" in read) out.skip(record.line, text, read.reason, at);
       else {
+        const tagChips = chipClaimsOf(english.tag);
         const row: PublishedChecklistRow = {
           ...read.row,
           ...(isManagerTag(english.tag) ? { manager: true as const } : {}),
           // The English half's tag column is read like any cell; the Japanese half never is.
           ...(rookieClaimOf(english.tag) ? { rookie: true as const } : {}),
+          // NEO-743: and for the card-type chips, merged with those the cells read.
+          ...(tagChips.length > 0 ? { chips: mergeChips(read.row.chips ?? [], tagChips) } : {}),
         };
         out.keep(record.line, text, row, read.subsetCell, at);
       }
@@ -2373,14 +2454,17 @@ function readNamedColumns(
         let variationName: string | undefined;
         let unnumberedPrintRun: number | undefined;
         let rookie = false;
+        let chips: string[] = [];
         for (const cell of runCells(event.runs)) {
           const joined = splitUnnumberedPrintRun(personName("", cell));
           const name = joined.name;
           if (name !== "" && !isNotAPerson(name)) {
-            players.push(name);
+            const kept = dropChipTokens(name);
+            if (kept !== "") players.push(kept);
             variationName ??= variationNameOf(cell);
             unnumberedPrintRun ??= joined.unnumberedPrintRun;
             rookie ||= rookieClaimOf(cell);
+            chips = mergeChips(chips, chipClaimsOf(cell));
           }
         }
         const text = clip(runCells(event.runs).join(" | "));
@@ -2397,6 +2481,7 @@ function readNamedColumns(
               ...(variationName !== undefined ? { variationName } : {}),
               ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
               ...(rookie ? { rookie: true as const } : {}),
+              ...(chips.length > 0 ? { chips } : {}),
             },
             "",
             atOf(record),

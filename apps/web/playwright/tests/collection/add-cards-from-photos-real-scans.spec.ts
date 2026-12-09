@@ -2,15 +2,23 @@
 // the real pipeline (crop, read, pair), are matched in the set picked, and
 // wait for the collector: a sure match says "Matched", a number that names
 // one card while the name names another says "Check this" and is put right in
-// the review drawer by searching the set, a card saved by keyboard (y on the
-// focused card), and a card fed through twice asks whether it is a second copy
-// (set aside, brought back, then counted). Nothing saves until the collector
-// says yes; what they save lands in the binder, and the Inventory side offers
-// its boxes.
+// the review drawer by searching the set, cards saved by keyboard (y on
+// the focused card, Enter in its Count), and a card scanned twice asks
+// whether it is a second copy (set aside, brought back, then counted).
+// Nothing saves until the collector says so; what they save lands in the
+// binder, and the Inventory side offers its boxes.
 //
-// The scans are six real 2014 Score football photos (McFadden #160, Bowe
-// #315, Bell #174, front then back) plus a re-scan of the Bowe card dropped
-// later into the same run (`playwright/fixtures/intake/`). NEO-427: every save
+// NEO-760: a card leaving the lane (Save, y, Enter, d, the drawer) takes focus
+// to the FIRST card left, on its Count; the last one to the "Needs you"
+// heading; and a card arriving on the empty lane takes focus to its Count, the
+// run's first card too, from the upload controls the collector just used.
+// A binder card has no Price, so none of the box run's quick prices either
+// ($1/$2/$5/$10, add-cards-box-run-per-card-price).
+//
+// The scans are eight real 2014 Score football photos (McFadden #160, Bowe
+// #315, Bell #174 and a re-scan of the Bowe card, front then back;
+// `playwright/fixtures/intake/`). Bowe, Bell and the Bowe re-scan go in first;
+// McFadden is dropped later, alone, once the lane is empty. NEO-427: every save
 // brings its own scans along (the tile says "Photos are in!", and the card's
 // drawer holds the pair, the front and the back each opening the photo viewer),
 // and a scanned save never folds into a line that is already there, so the
@@ -105,9 +113,13 @@ test(
     await expectAccessible(page, { label: "Add cards, set up" });
 
     // --- Drop six photos: the run starts and lands on the URL ----------------------
+    // Bowe, Bell, then the same Bowe card scanned again. McFadden comes later, on
+    // his own, into a lane the collector has emptied (NEO-760).
     const dropzone = page.getByLabel("Drag your card photos here, or browse your files");
+    // Focus is on "browse your files" when the photos go up, as after a click there.
+    await dropzone.focus();
     await dropzone.setInputFiles(
-      scans("01-mcfadden-front.jpg", "02-mcfadden-back.jpg", "03-bowe-front.jpg", "04-bowe-back.jpg", "05-bell-front.jpg", "06-bell-back.jpg"),
+      scans("03-bowe-front.jpg", "04-bowe-back.jpg", "05-bell-front.jpg", "06-bell-back.jpg", "07-bowe-again-front.jpg", "08-bowe-again-back.jpg"),
     );
     // Sending is the pipeline's upload leg (six real scans to storage): its exception.
     await expect(page.getByRole("status").filter({ hasText: "Sent 6 photos." })).toBeVisible({ timeout: PIPELINE });
@@ -123,10 +135,19 @@ test(
     const waiting = page.getByRole("region", { name: /^Needs you, \d+$/ });
     const saved = page.getByRole("region", { name: /^Saved, \d+$/ });
     const tile = (label: string) => waiting.getByRole("article", { name: label, exact: true });
+    // Exact: "Save 2 matched" and the drawer's "Save this card" never answer for a tile.
+    const saveButton = (label: string) => waiting.getByRole("button", { name: `Save ${label}`, exact: true });
     const mcfadden = tile("#160 Darren McFadden");
     const bowe = tile("#315 Dwayne Bowe");
+    const rescan = bowe.filter({ hasText: "This card is already in this run" });
+    const firstBowe = bowe.filter({ hasNotText: "This card is already in this run" });
     // Bell's photo reads #174, which is Antonio Brown in this set.
     const bell = tile("#174 Antonio Brown");
+    // NEO-760: a card leaving the lane takes focus to the lane's FIRST card left, on
+    // its Count (never the next card's, nor a button). Tiles sit in scan order.
+    const COUNT = /^(Count|Had \d+ →)$/;
+    const firstCount = waiting.getByRole("textbox", { name: COUNT }).first();
+    const needsYouHeading = waiting.getByRole("heading", { name: "Needs you", exact: true });
 
     // Every pair read, paired and matched (the pipeline's exception, above). The
     // run's status line comes first so a stall says where: still reading, a
@@ -134,10 +155,11 @@ test(
     const runStatus = page.getByRole("status").filter({ hasText: /^(Working on your photos\.|Everything is read\..*|Done reading\..*|\d+ saved\..*)$/ });
     await expect(runStatus).toHaveText("Everything is read. 3 waiting for you, 0 saved.", { timeout: PIPELINE });
     await expect(waiting).toHaveAccessibleName("Needs you, 3");
+    // NEO-760: the run's first card arrived while focus sat on the upload control.
+    await expect(firstCount).toBeFocused();
 
     // --- The bands ---------------------------------------------------------------
-    await expect(mcfadden.getByText(/^Matched \d+%$/)).toBeVisible();
-    await expect(bowe.getByText(/^Matched \d+%$/)).toBeVisible();
+    await expect(firstBowe.getByText(/^Matched \d+%$/)).toBeVisible();
     await expect(bell.getByText(/^Check this \d+%$/)).toBeVisible();
     // What was read is shown (as read, so any case), and nothing saved itself.
     await expect(bell.getByText(/^Read: #174 · .*bell/i)).toBeVisible();
@@ -145,8 +167,26 @@ test(
     // A binder card never has a price (NEO-481: only a box run's tiles do,
     // add-cards-box-run-per-card-price). The tile's count is there, so the
     // absence means something (R2).
-    await expect(mcfadden.getByRole("textbox", { name: /^(Count|Had \d+ →)$/ })).toBeVisible();
-    await expect(mcfadden.getByRole("textbox", { name: /price/i })).toHaveCount(0);
+    await expect(firstBowe.getByRole("textbox", { name: COUNT })).toBeVisible();
+    await expect(firstBowe.getByRole("textbox", { name: /price/i })).toHaveCount(0);
+    // Nor its quick prices (NEO-760: $1/$2/$5/$10 sit beside a box card's price only).
+    await expect(waiting.getByRole("button", { name: /quick price/ })).toHaveCount(0);
+    // A card scanned twice in one run asks first, and until it is answered it cannot be saved.
+    await expect(rescan).toHaveCount(1);
+    await expect(rescan.getByRole("button", { name: "Save #315 Dwayne Bowe", exact: true })).toBeDisabled();
+
+    // --- d on a card that is not the first: focus goes to the FIRST card's Count ---------
+    // Bell is the middle of three, so the first card (Bowe) and the next one (the
+    // re-scan) differ: landing on the next card is the old behaviour (NEO-760).
+    await saveButton("#174 Antonio Brown").focus();
+    await page.keyboard.press("d");
+    await expect(waiting).toHaveAccessibleName("Needs you, 2");
+    await expect(saved.getByRole("button", { name: "Bring back #174 Antonio Brown" })).toBeVisible();
+    await expect(firstCount).toBeFocused();
+    await expect(firstBowe.getByRole("textbox", { name: COUNT })).toBeFocused();
+    await saved.getByRole("button", { name: "Bring back #174 Antonio Brown" }).click();
+    await expect(waiting).toHaveAccessibleName("Needs you, 3");
+    await expect(bell.getByText(/^Check this \d+%$/)).toBeVisible();
 
     // --- Bell, in the drawer: the misread explained, the right card found -----------
     await bell.getByRole("button", { name: "Review #174 Antonio Brown" }).click();
@@ -162,21 +202,11 @@ test(
     await expect(bellDrawer).toBeHidden();
     await expect(saved).toHaveAccessibleName("Saved, 1");
     await expect(waiting).toHaveAccessibleName("Needs you, 2");
+    // The drawer closed on the first card left (Bowe), not the next one (the re-scan).
+    await expect(firstCount).toBeFocused();
+    await expect(firstBowe.getByRole("textbox", { name: COUNT })).toBeFocused();
 
-    // --- McFadden by keyboard: y on the focused card saves it ------------------------
-    await mcfadden.getByRole("button", { name: "Yes, save #160 Darren McFadden" }).focus();
-    await page.keyboard.press("y");
-    await expect(saved).toHaveAccessibleName("Saved, 2");
-    await expect(waiting).toHaveAccessibleName("Needs you, 1");
-
-    // --- The same Bowe card fed through again, into the same run ------------------
-    await dropzone.setInputFiles(scans("07-bowe-again-front.jpg", "08-bowe-again-back.jpg"));
-    await expect(page.getByRole("status").filter({ hasText: "Sent 2 photos." })).toBeVisible({ timeout: PIPELINE });
-    await expect(waiting).toHaveAccessibleName("Needs you, 2", { timeout: PIPELINE });
-    const rescan = bowe.filter({ hasText: "This card is already in this run" });
-    await expect(rescan).toHaveCount(1);
-    // Until it is answered it cannot be saved.
-    await expect(rescan.getByRole("button", { name: "Yes, save #315 Dwayne Bowe" })).toBeDisabled();
+    // --- The re-scan: set aside, brought back, then a second copy ------------------
     await rescan.getByRole("button", { name: "Same card, set it aside" }).click();
     await expect(waiting).toHaveAccessibleName("Needs you, 1");
     await expect(saved.getByText("Set aside", { exact: true })).toBeVisible();
@@ -187,15 +217,37 @@ test(
     await saved.getByRole("button", { name: "Bring back #315 Dwayne Bowe" }).click();
     await expect(waiting).toHaveAccessibleName("Needs you, 2");
     await rescan.getByRole("button", { name: "Second copy" }).click();
-    const boweYes = waiting.getByRole("button", { name: "Yes, save #315 Dwayne Bowe" });
-    await expect(boweYes).toHaveCount(2);
-    for (const yes of await boweYes.all()) await expect(yes).toBeEnabled();
+    const boweSave = saveButton("#315 Dwayne Bowe");
+    await expect(boweSave).toHaveCount(2);
+    for (const yes of await boweSave.all()) await expect(yes).toBeEnabled();
+
+    // --- By keyboard: y on the focused card, then Enter in the next one's Count ---------
     // Either Bowe tile: they are the same card.
-    await boweYes.first().click();
+    await boweSave.first().focus();
+    await page.keyboard.press("y");
+    await expect(saved).toHaveAccessibleName("Saved, 2");
     await expect(waiting).toHaveAccessibleName("Needs you, 1");
-    await boweYes.click();
+    await expect(firstCount).toBeFocused();
+    // Enter in the Count saves the last card: focus goes to the lane's heading.
+    await page.keyboard.press("Enter");
+    await expect(saved).toHaveAccessibleName("Saved, 3");
+    await expect(waiting).toHaveAccessibleName("Needs you, 0");
+    await expect(needsYouHeading).toBeFocused();
+
+    // --- McFadden arrives on the empty lane: focus goes to his Count ------------------
+    // The bug NEO-760 fixed: the lane was empty and focus stayed on its heading.
+    await dropzone.setInputFiles(scans("01-mcfadden-front.jpg", "02-mcfadden-back.jpg"));
+    await expect(page.getByRole("status").filter({ hasText: "Sent 2 photos." })).toBeVisible({ timeout: PIPELINE });
+    await expect(waiting).toHaveAccessibleName("Needs you, 1", { timeout: PIPELINE });
+    const mcfaddenCount = mcfadden.getByRole("textbox", { name: COUNT });
+    await expect(mcfaddenCount).toBeFocused();
+    // The Count is heard with the card it counts.
+    await expect(mcfaddenCount).toHaveAccessibleDescription(/^#160 Darren McFadden\b/);
+    await expect(mcfadden.getByText(/^Matched \d+%$/)).toBeVisible();
+    await saveButton("#160 Darren McFadden").click();
     await expect(page.getByRole("region", { name: "Saved, 4" })).toBeVisible();
     await expect(waiting).toHaveAccessibleName("Needs you, 0");
+    await expect(needsYouHeading).toBeFocused();
     // NEO-427: every saved pair brings its scans to the copy it made, and says so
     // on its tile (a Saved +1, then the photo line). The Bowe re-scan saved as a
     // line of its own, so there are two Bowe tiles and each has its photos.

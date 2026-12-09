@@ -19,7 +19,11 @@ import { createContext, useContext } from "react";
 const AnsweredContext = createContext<(announcement?: string, options?: AnsweredOptions) => void>(() => {});
 
 /** `keepFocus`: say it and note the write, but leave focus where the operator put it. */
-export type AnsweredOptions = { keepFocus?: boolean };
+export type AnsweredOptions = {
+  keepFocus?: boolean;
+  /** NEO-743: a card-tag answer: its sentence is shown in the walk as well as spoken. */
+  tag?: boolean;
+};
 
 export const AnsweredProvider = AnsweredContext.Provider;
 

@@ -197,10 +197,20 @@ import {
 export { BLOCKED_SOURCE_LOOKING_UP_TEAMS, BLOCKED_SOURCE_NOT_TIDY };
 import { titleChainFacts } from "./listingShortName";
 import { newCardLeagueCache } from "./cardLeague";
-import { bornCardAttributes, deriveOwnLevelFeatures } from "./features/deriveCardFeatures";
+import { newAttributeTagReadCache, tagMapForAttributes } from "./lib/attributeTagStore";
+import {
+  bornCardAttributes,
+  deriveOwnLevelFeatures,
+  isTeamCardShape,
+} from "./features/deriveCardFeatures";
 import { withoutParallelOwnedTraitChips } from "./lib/cardAttributes";
 import { classifyAdapterError } from "./observability";
 import { hasLiveCatalogPhoto } from "./lib/catalogPhotoRows";
+import {
+  firstMatchInWaves,
+  mapBounded,
+  settleAll,
+} from "./lib/boundedConcurrency";
 import { isValidWaitKey } from "./lib/marketplaceWaitWriter";
 import {
   failureFromMessage,
@@ -298,6 +308,15 @@ export const MAX_LISTED_CARDS = 50;
 const LIST_BLOCK_CARD_BUDGET = 4000;
 const LIST_BLOCK_LOOKUP_BUDGET = 1000;
 const LIST_BLOCK_CARDS_PER_PARALLEL = 200;
+/**
+ * NEO-756 — the list reads each parallel's per-card lookups in waves of
+ * `STORAGE_BATCH_WIDTH`, so a wave may read up to 15 cards past the one the
+ * sequential loop stops on. Those reads are never charged to the lookup budget
+ * (the answers stay the sequential loop's); this caps them per transaction, in
+ * cards (a cross-listing card is 2 index ranges, so at most ~540 extra ranges).
+ * Past it the wave width drops to 1, which is the sequential loop.
+ */
+export const LIST_BLOCK_OVERREAD_BUDGET = 256;
 /**
  * NEO-321 (security audit N1) — the read BYTES every bounded read here leaves
  * unread in its transaction's 16 MiB budget, asked of Convex before the read
@@ -1004,19 +1023,24 @@ async function hasScans(ctx: { db: QueryCtx["db"] }, card: Doc<"cardChecklist">)
  * The list's stock-photo check (NEO-751): a live stock photo on any of `cards`,
  * looking at no more than `budget` of them, in order. `looked` is how many
  * lookups it spent, for the caller's lookup budget.
+ *
+ * NEO-756: same reads, batched. The lookups run in waves; `looked` is still
+ * what the one-at-a-time loop spends (the first photo at index i spends i + 1),
+ * and `overread` is the reads a wave made past it, for the caller's cap.
  */
 async function livePhotoWithinBudget(
   ctx: { db: QueryCtx["db"] },
   cards: ReadonlyArray<Doc<"cardChecklist">>,
   budget: number,
-): Promise<{ found: boolean; looked: number }> {
-  let looked = 0;
-  for (const card of cards) {
-    if (looked >= budget) break;
-    looked++;
-    if (await hasLiveCatalogPhoto(ctx, card._id)) return { found: true, looked };
-  }
-  return { found: false, looked };
+  overread: number,
+): Promise<{ found: boolean; looked: number; overread: number }> {
+  const within = cards.slice(0, Math.max(0, budget));
+  const hit = await firstMatchInWaves(
+    within,
+    (card) => hasLiveCatalogPhoto(ctx, card._id),
+    { overread },
+  );
+  return { found: hit.index >= 0, looked: hit.looked, overread: hit.overread };
 }
 
 async function isCrossListingHome(
@@ -1053,16 +1077,15 @@ function namesOnCardOf(row: Doc<"cardChecklist">): string[] {
  */
 export function linkableOf(row: Doc<"cardChecklist">) {
   const namesOnCard = namesOnCardOf(row);
-  const hasTeams =
-    (row.teamOnCardIds?.length ?? 0) > 0 ||
-    (row.pendingTeamNames?.length ?? 0) > 0;
-  const hasPlayers = namesOnCard.length > 0 || (row.playerIds?.length ?? 0) > 0;
   return {
     _id: row._id,
     cardNumber: row.cardNumber,
     cardName: row.cardName,
     namesOnCard,
-    isTeamCard: !hasPlayers && hasTeams,
+    isTeamCard: isTeamCardShape({
+      players: [...namesOnCard, ...(row.playerIds ?? [])],
+      teams: [...(row.teamOnCardIds ?? []), ...(row.pendingTeamNames ?? [])],
+    }),
     isVariation: !!row.variationOfCardId || !!row.cardVariation?.trim(),
     ...(row.cardVariation ? { cardVariation: row.cardVariation } : {}),
   };
@@ -1235,6 +1258,7 @@ export const getParallelsForBuild = query({
 
     let cardBudget = LIST_BLOCK_CARD_BUDGET;
     let lookupBudget = LIST_BLOCK_LOOKUP_BUDGET;
+    let overreadLeft = LIST_BLOCK_OVERREAD_BUDGET;
     // NEO-496 — the build plans with the pause; so does the list.
     const paused = pausedSides();
     const out = [];
@@ -1251,12 +1275,23 @@ export const getParallelsForBuild = query({
         room && !planBlock
           ? Math.max(1, Math.min(LIST_BLOCK_CARDS_PER_PARALLEL, cardBudget))
           : 1;
-      const cards = await ctx.db
-        .query("cardChecklist")
-        .withIndex("by_selector_option", (q) =>
-          q.eq("selectorOptionId", parallel._id),
-        )
-        .take(take);
+      // NEO-756: same reads, batched. The card sample and the live-review
+      // check are both decided before either answer is needed, so they go to
+      // storage together. The review is read only when there is no plan block,
+      // as before.
+      const [cards, reviewLive] = await settleAll<
+        [Doc<"cardChecklist">[], boolean]
+      >([
+        ctx.db
+          .query("cardChecklist")
+          .withIndex("by_selector_option", (q) =>
+            q.eq("selectorOptionId", parallel._id),
+          )
+          .take(take),
+        planBlock
+          ? Promise.resolve(false)
+          : reviewLooksLive(ctx, parallel._id, Date.now() - REVIEW_ACTIVE_WINDOW_MS),
+      ]);
       cardBudget -= cards.length;
 
       // The build's order: side plan, live review, scans, cross-listing and
@@ -1270,9 +1305,7 @@ export const getParallelsForBuild = query({
       let addOnly = false;
       if (blocked) {
         // Refused on the plan alone, as the build refuses it.
-      } else if (
-        await reviewLooksLive(ctx, parallel._id, Date.now() - REVIEW_ACTIVE_WINDOW_MS)
-      ) {
+      } else if (reviewLive) {
         blocked = BLOCKED_REVIEW_OPEN;
       } else {
         // The legacy scans (`imageUrls`) are on the card already: no read, so
@@ -1281,21 +1314,39 @@ export const getParallelsForBuild = query({
         // the cross-listing and collector checks below (NEO-751).
         let scanned = cards.some((card) => card.imageUrls?.front || card.imageUrls?.back);
         if (!scanned && room) {
-          const photos = await livePhotoWithinBudget(ctx, cards, lookupBudget);
+          const photos = await livePhotoWithinBudget(
+            ctx,
+            cards,
+            lookupBudget,
+            overreadLeft,
+          );
           lookupBudget -= photos.looked;
+          overreadLeft -= photos.overread;
           scanned = photos.found;
         }
+        // The cross-listing and collector checks (NEO-358, NEO-751), in waves.
+        // The one-at-a-time loop looks at cards in order until the lookup
+        // budget runs out or a card is collected (that card included), each
+        // look spending one lookup. A collected card makes the parallel
+        // `addOnly`, which beats `crossListed`, so a cross-listing only counts
+        // when no card is collected, and then every looked-at card was read.
         let crossListed = false;
-        for (const card of cards) {
-          if (lookupBudget <= 0 || !room) break;
-          lookupBudget--;
-          if (!crossListed && (await isCrossListingHome(ctx, card._id))) crossListed = true;
-          // NEO-358 — same budget: one more indexed read per card looked at.
-          if (await cardIsCollected(ctx, card._id)) {
-            addOnly = true;
-            break;
-          }
-        }
+        const lookable = cards.slice(0, room ? Math.max(0, lookupBudget) : 0);
+        const collectedAt = await firstMatchInWaves(
+          lookable,
+          async (card) => {
+            const [cross, collected] = await settleAll<[boolean, boolean]>([
+              crossListed ? Promise.resolve(false) : isCrossListingHome(ctx, card._id),
+              cardIsCollected(ctx, card._id),
+            ]);
+            if (cross) crossListed = true;
+            return collected;
+          },
+          { overread: overreadLeft },
+        );
+        lookupBudget -= collectedAt.looked;
+        overreadLeft -= collectedAt.overread;
+        addOnly = collectedAt.index >= 0;
         if (!addOnly) {
           if (scanned) blocked = BLOCKED_SCANS;
           else if (crossListed) blocked = BLOCKED_CROSS_LISTED;
@@ -1367,10 +1418,14 @@ export const getParallelBuildMode = query({
         cursor: null,
         maximumBytesRead: BLOCK_CHECK_PAGE_BYTES,
       });
-    for (const card of cards) {
-      if (await cardIsCollected(ctx, card._id)) return { addOnly: true };
-    }
-    return { addOnly: false };
+    // NEO-756: same reads, batched. True at the first collected card, as the
+    // one-at-a-time loop answers; a wave may read past it.
+    const collected = await firstMatchInWaves(
+      cards,
+      (card) => cardIsCollected(ctx, card._id),
+      { overread: LIST_BLOCK_OVERREAD_BUDGET },
+    );
+    return { addOnly: collected.index >= 0 };
   },
 });
 
@@ -1533,20 +1588,32 @@ export const checkParallelBuildBlocksPage = internalQuery({
     const linked = { bsc: 0, sportlots: 0 };
     let blockedReason: string | undefined;
     let collected = false;
-    for (const card of page.page) {
+    // NEO-756: same reads, batched. The three reads per card (stock photo,
+    // cross-listing, collector) run together across the page, then the answers
+    // are folded in page order exactly as the one-at-a-time loop did: cards
+    // after the first collected one count toward `linked` only, and
+    // `blockedReason` is the first looked-at card with scans (preferred on that
+    // card) or a cross-listing.
+    const looks = await mapBounded(page.page, async (card) => {
+      const [block, owned] = await settleAll<[string | undefined, boolean]>([
+        (async () => {
+          if (await hasScans(ctx, card)) return BLOCKED_SCANS;
+          if (await isCrossListingHome(ctx, card._id)) return BLOCKED_CROSS_LISTED;
+          return undefined;
+        })(),
+        cardIsCollected(ctx, card._id),
+      ]);
+      return { block, owned };
+    });
+    page.page.forEach((card, i) => {
       if (card.platformData?.bsc?.ref) linked.bsc++;
       if (card.platformData?.sportlots?.ref) linked.sportlots++;
-      if (collected) continue;
-      if (!blockedReason) {
-        if (await hasScans(ctx, card)) blockedReason = BLOCKED_SCANS;
-        else if (await isCrossListingHome(ctx, card._id)) {
-          blockedReason = BLOCKED_CROSS_LISTED;
-        }
-      }
+      if (collected) return;
+      if (!blockedReason) blockedReason = looks[i].block;
       // NEO-358 — a collector's card is never deleted, so a build never
       // replaces this parallel's cards (NEO-752: it adds the new ones).
-      if (await cardIsCollected(ctx, card._id)) collected = true;
-    }
+      if (looks[i].owned) collected = true;
+    });
     return {
       ...(blockedReason ? { blockedReason } : {}),
       collected,
@@ -1998,6 +2065,8 @@ async function openCopyPage(
   let pageSport: { id: Id<"selectorOptions"> | undefined } | undefined;
   // NEO-569 — team and set league reads for the copies, once per page.
   const leagueCache = newCardLeagueCache();
+  // NEO-743 — the card-tag vocabulary, read once per page if a copy needs it.
+  const tagCache = newAttributeTagReadCache();
   const parallelSport = async (): Promise<Id<"selectorOptions"> | undefined> => {
     pageSport ??= {
       id: await findSportForSelectorOption(ctx, parallelId),
@@ -2082,6 +2151,7 @@ async function openCopyPage(
     toStored,
     parallelSport,
     leagueCache,
+    tagCache,
     newIdOf,
     lookup,
     playerName,
@@ -2182,6 +2252,7 @@ async function insertOneCopy(
     toStored,
     parallelSport,
     leagueCache,
+    tagCache,
     newIdOf,
     lookup,
     playerName,
@@ -2329,6 +2400,13 @@ async function insertOneCopy(
         parallelSnapshot,
       ),
       inheritedFeatures: parallelSnapshot,
+      // NEO-743 — a copy born with a team and no player is a team card,
+      // read off the copy's own row (its default player and Set Team
+      // included), not off its source.
+      teamCard: isTeamCardShape({
+        players: [...(born.playerIds ?? []), ...(source.pendingPlayerNames ?? [])],
+        teams: [...(teamOnCardIds ?? []), ...(source.pendingTeamNames ?? [])],
+      }),
     }),
     printRun: copy.printRun,
     // NEO-714 — the copy's own marketplace row's value, never the source's.
@@ -2385,15 +2463,22 @@ async function insertOneCopy(
   // stored inputs are read only for a copy that fails.
   // NEO-528 — the names the copy is born with (its default player and
   // its cameos included), the ones `insertCardRow` titles it from.
-  const { inputs, assessment } = assessNewCardListing(card, set, {
-    playerNames: card.playerNames,
-    teamNames: card.teamNames,
-    teamSplits: card.teamSplits,
-    cameoNames: born.cameos.map((c) => c.name),
-    // NEO-645 — the name `insertCardRow` titles the copy with.
-    cardName: card.cardName,
-    printedPlayerNames: (card.playerLinks ?? []).map((l) => l.nameOnCard),
-  });
+  // NEO-743 — the card-tag vocabulary, so this assessment reads the chips
+  // as `insertCardRow` will (it reads it through the same page cache).
+  const cardTags = await tagMapForAttributes(ctx, card.attributes, tagCache);
+  const { inputs, assessment } = assessNewCardListing(
+    card,
+    cardTags ? { ...set, attributeTags: cardTags } : set,
+    {
+      playerNames: card.playerNames,
+      teamNames: card.teamNames,
+      teamSplits: card.teamSplits,
+      cameoNames: born.cameos.map((c) => c.name),
+      // NEO-645 — the name `insertCardRow` titles the copy with.
+      cardName: card.cardName,
+      printedPlayerNames: (card.playerLinks ?? []).map((l) => l.nameOnCard),
+    },
+  );
   let outcome: ParallelCopyTitle | undefined =
     assessment.fits && !assessment.tidyUp
       ? { ...assessment, failing: false }
@@ -2425,7 +2510,7 @@ async function insertOneCopy(
     ctx,
     card,
     set,
-    { sport: parallelSport, leagueCache },
+    { sport: parallelSport, leagueCache, tagCache },
     ledger,
   );
   env.writes +=
@@ -2942,6 +3027,13 @@ async function insertOneBorn(
     playerLinks: born.playerLinks,
     cameos: born.cameos,
     teamOnCardIds,
+    // NEO-743 — a card born with a team and no player is a team card, read
+    // off the row as it is inserted (its default player and team included).
+    // `insertCardRow` and the assessment below both fold it into the chips.
+    teamCard: isTeamCardShape({
+      players: [...(born.playerIds ?? []), ...pendingPlayerNames],
+      teams: [...(teamOnCardIds ?? []), ...pendingTeamNames],
+    }),
     printRun: row.printRun,
     unnumberedPrintRun: row.unnumberedPrintRun,
     cardVariation: row.cardVariation,

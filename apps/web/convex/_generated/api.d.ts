@@ -29,6 +29,7 @@ import type * as adapters_testBscSetParameters from "../adapters/testBscSetParam
 import type * as adapters_types from "../adapters/types.js";
 import type * as adapters_wikidata from "../adapters/wikidata.js";
 import type * as adminUsers from "../adminUsers.js";
+import type * as attributeTags from "../attributeTags.js";
 import type * as auth from "../auth.js";
 import type * as autographFormat from "../autographFormat.js";
 import type * as backfillBinderPockets from "../backfillBinderPockets.js";
@@ -114,6 +115,9 @@ import type * as knownBrands from "../knownBrands.js";
 import type * as latencyProbe from "../latencyProbe.js";
 import type * as leagueBackfill from "../leagueBackfill.js";
 import type * as leagues from "../leagues.js";
+import type * as lib_attributeTagStore from "../lib/attributeTagStore.js";
+import type * as lib_attributeTagValidators from "../lib/attributeTagValidators.js";
+import type * as lib_attributeTags from "../lib/attributeTags.js";
 import type * as lib_baseMatchProbe from "../lib/baseMatchProbe.js";
 import type * as lib_batchIdReads from "../lib/batchIdReads.js";
 import type * as lib_birthDate from "../lib/birthDate.js";
@@ -357,6 +361,7 @@ declare const fullApi: ApiFromModules<{
   "adapters/types": typeof adapters_types;
   "adapters/wikidata": typeof adapters_wikidata;
   adminUsers: typeof adminUsers;
+  attributeTags: typeof attributeTags;
   auth: typeof auth;
   autographFormat: typeof autographFormat;
   backfillBinderPockets: typeof backfillBinderPockets;
@@ -442,6 +447,9 @@ declare const fullApi: ApiFromModules<{
   latencyProbe: typeof latencyProbe;
   leagueBackfill: typeof leagueBackfill;
   leagues: typeof leagues;
+  "lib/attributeTagStore": typeof lib_attributeTagStore;
+  "lib/attributeTagValidators": typeof lib_attributeTagValidators;
+  "lib/attributeTags": typeof lib_attributeTags;
   "lib/baseMatchProbe": typeof lib_baseMatchProbe;
   "lib/batchIdReads": typeof lib_batchIdReads;
   "lib/birthDate": typeof lib_birthDate;

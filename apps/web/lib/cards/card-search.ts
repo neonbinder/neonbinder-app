@@ -68,7 +68,13 @@ import {
   type AttentionCardRow,
   type LiveAttention,
 } from "../../convex/features/cardAttention";
-import { attributeShownText, cardTraits } from "../../convex/lib/cardAttributes";
+import {
+  attributeShownText,
+  cardTraits,
+  chipAliasOf,
+  isCodeAttributeToken,
+} from "../../convex/lib/cardAttributes";
+import { tagMeaningOf, type AttributeTagMap } from "../../convex/lib/attributeTags";
 import { foldNameForCompare } from "../entities/normalize-name";
 
 /**
@@ -172,6 +178,8 @@ function badgeTerms(token: string): string[] {
 export function cardSearchFields(
   card: SearchableCard,
   lookups: CardSearchLookups = EMPTY_CARD_SEARCH_LOOKUPS,
+  /** NEO-743: the card-tag vocabulary; a tag matched to a chip is found as the chip, a named one by its name. */
+  tags?: AttributeTagMap,
 ): CardSearchFields {
   const names: string[] = [];
   if (card.cardName) names.push(card.cardName);
@@ -197,16 +205,23 @@ export function cardSearchFields(
   }
 
   const features: string[] = [];
-  for (const token of card.attributes ?? []) features.push(...badgeTerms(token));
+  for (const stored of card.attributes ?? []) {
+    // NEO-743: as the row prints it (`rowBadges`): the chip a tag is matched
+    // to, or a named tag's token and name.
+    const alias = chipAliasOf(tags, stored);
+    features.push(...badgeTerms(alias ?? stored));
+    const meaning = alias || isCodeAttributeToken(stored) ? undefined : tagMeaningOf(tags, stored);
+    if (meaning?.kind === "named") features.push(`${stored} · ${meaning.name}`, meaning.name);
+  }
   if (card.printRun) features.push(`/${card.printRun}`);
   if (card.cardVariation) features.push(card.cardVariation);
   // NEO-693: the AU chip (above) answers "auto"/"autograph"; the format the
   // row prints ("On Card auto") is searchable only while AU is on, as the row
   // prints it. `cardTraits` is the one reading.
-  const { autographFormat } = cardTraits({
-    attributes: card.attributes,
-    features: card.features,
-  });
+  const { autographFormat } = cardTraits(
+    { attributes: card.attributes, features: card.features },
+    tags,
+  );
   if (autographFormat) features.push(`${autographFormat} auto`);
   if (card.isCrossListed) {
     features.push("cross-release");
@@ -267,7 +282,7 @@ export function cardSearchHaystack(
   /** NEO-656: the career gaps read live for this card; none without them. */
   live?: LiveAttention,
 ): CardSearchHaystack {
-  const fields = cardSearchFields(card, lookups);
+  const fields = cardSearchFields(card, lookups, live?.knownTags);
   return {
     number: foldSearchText(card.cardNumber ?? ""),
     text: foldSearchText(

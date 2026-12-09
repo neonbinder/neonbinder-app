@@ -2090,6 +2090,81 @@ describe("NEO-726 — a refused player-merge call persists nothing; the preview 
   });
 });
 
+// NEO-743 — the card-tag vocabulary's four writers are admin-only. A refused
+// call leaves the vocabulary row, the open card's title and description and
+// the scheduler exactly as they were.
+describe("NEO-743 — a refused attributeTags write persists and schedules nothing", () => {
+  async function tagWorld() {
+    const t = convexTest(schema, modules);
+    const seeded = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const cardId = await printCard(ctx, w, {
+        number: "1",
+        extra: { attributes: ["XYZ"] },
+      });
+      await ctx.db.patch(cardId, {
+        listingTitle: "2024 Topps #1 XYZ",
+        listingDescription: "Card #1.\nAttribute: XYZ.",
+      });
+      await ctx.db.insert("attributeTags", {
+        token: "XYZ",
+        meaning: { kind: "named", name: "Cross Zone" },
+        lastUpdated: 1_000,
+      });
+      return { cardId };
+    });
+    return { t, ...seeded };
+  }
+  type TagWorld = Awaited<ReturnType<typeof tagWorld>>;
+  const snapshot = (w: TagWorld) =>
+    w.t.run(async (ctx) => ({
+      tags: await ctx.db.query("attributeTags").collect(),
+      card: await ctx.db.get(w.cardId),
+    }));
+
+  const calls: Array<[string, (w: TagWorld, t: TagWorld["t"]) => Promise<unknown>]> = [
+    [
+      "attributeTags.define",
+      (w, t) => t.mutation(api.attributeTags.define, { token: "XYZ", name: "Renamed", cardId: w.cardId }),
+    ],
+    ["attributeTags.drop", (w, t) => t.mutation(api.attributeTags.drop, { token: "XYZ", cardId: w.cardId })],
+    [
+      "attributeTags.mapToChip",
+      (w, t) => t.mutation(api.attributeTags.mapToChip, { token: "XYZ", chip: "CO", cardId: w.cardId }),
+    ],
+    ["attributeTags.forget", (w, t) => t.mutation(api.attributeTags.forget, { token: "XYZ" })],
+  ];
+
+  test("the fixture is not vacuous: an admin's define moves the row and the card's text", async () => {
+    const w = await tagWorld();
+    const before = await snapshot(w);
+    await w.t
+      .withIdentity(ADMIN)
+      .mutation(api.attributeTags.define, { token: "XYZ", name: "Renamed", cardId: w.cardId });
+    const after = await snapshot(w);
+    expect(after.tags).not.toEqual(before.tags);
+    expect(after.card?.listingDescription).not.toEqual(before.card?.listingDescription);
+    expect(await scheduledCount(w.t)).toBeGreaterThan(0);
+  });
+
+  for (const [who, identity] of [
+    ["a signed-out caller", undefined],
+    ["a signed-in non-admin", MEMBER],
+  ] as const) {
+    test.each(calls)(`%s refuses ${who} and changes nothing`, async (_name, call) => {
+      const w = await tagWorld();
+      const before = await snapshot(w);
+      const caller = (identity ? w.t.withIdentity(identity) : w.t) as TagWorld["t"];
+      await expect(call(w, caller)).rejects.toThrow(identity ? /admin access required/i : /not authenticated/i);
+      const after = await snapshot(w);
+      expect(after).toEqual(before);
+      expect(after.card?.listingTitle).toBe("2024 Topps #1 XYZ");
+      expect(after.card?.listingDescription).toBe("Card #1.\nAttribute: XYZ.");
+      expect(await scheduledCount(w.t)).toBe(0);
+    });
+  }
+});
+
 // NEO-381 — a catalog card's stock photos. The admin writes refuse a signed-out
 // caller and a signed-in member and leave every row as it was; the collector's
 // calls are owner-scoped; a `submitted` token reaches nobody but its submitter
@@ -2418,7 +2493,7 @@ describe("NEO-749 — a refused MySlabs setting or connect by another signed-in 
     }));
   }
 
-  test("setMinimum, setOffers, setShipping and saveKey refused for the other collector change no table, schedule nothing and send nothing", async () => {
+  test("setMinimum, setOffers, setShipping, setMinimumOffer and saveKey refused for the other collector change no table, schedule nothing and send nothing", async () => {
     const t = convexTest(schema, modules);
     await t.run(async (ctx) => {
       await ctx.db.insert("userProfiles", {
@@ -2451,6 +2526,9 @@ describe("NEO-749 — a refused MySlabs setting or connect by another signed-in 
     await expect(other.mutation(api.myslabsConnect.setShipping, { cents: -100 })).rejects.toThrow();
     await expect(other.mutation(api.myslabsConnect.setShipping, { cents: Number.NaN })).rejects.toThrow();
     await expect(other.mutation(api.myslabsConnect.setOffers, { on: "yes" as never })).rejects.toThrow();
+    await expect(other.mutation(api.myslabsConnect.setMinimumOffer, { percent: 0 })).rejects.toThrow();
+    await expect(other.mutation(api.myslabsConnect.setMinimumOffer, { percent: 101 })).rejects.toThrow();
+    await expect(other.mutation(api.myslabsConnect.setMinimumOffer, { percent: 70.5 })).rejects.toThrow();
     // MySlabs is not hooked up on this deployment, and then a paste that is no key at all.
     expect(await other.action(api.myslabsConnect.saveKey, { key: "cGFzdGVk" })).toMatchObject({ ok: false });
     vi.stubEnv("MYSLABS_ENVIRONMENT", "production");

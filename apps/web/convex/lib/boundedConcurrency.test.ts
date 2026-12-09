@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { STORAGE_BATCH_WIDTH, mapBounded, memoizeAsync, settleAll } from "./boundedConcurrency";
+import {
+  STORAGE_BATCH_WIDTH,
+  firstMatchInWaves,
+  mapBounded,
+  memoizeAsync,
+  settleAll,
+} from "./boundedConcurrency";
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -246,5 +252,171 @@ describe("memoizeAsync and a rejected load", () => {
     expect(loads).toBe(1);
     await expect(load("good")).resolves.toBe("GOOD");
     expect(loads).toBe(2);
+  });
+});
+
+describe("firstMatchInWaves (NEO-756)", () => {
+  const items = (n: number) => Array.from({ length: n }, (_, i) => i);
+  /** The sequential loop it replaces: the answer every case must equal. */
+  const sequential = (n: number, hits: ReadonlySet<number>) => {
+    for (let i = 0; i < n; i++) if (hits.has(i)) return { index: i, looked: i + 1 };
+    return { index: -1, looked: n };
+  };
+  const run = async (n: number, hits: number[], options?: { width?: number; overread?: number }) => {
+    const called: number[] = [];
+    const set = new Set(hits);
+    const out = await firstMatchInWaves(
+      items(n),
+      async (item) => {
+        called.push(item);
+        await tick();
+        return set.has(item);
+      },
+      options ?? { overread: 100 },
+    );
+    return { out, called: [...called].sort((a, b) => a - b) };
+  };
+
+  it("finds nothing: index -1, every item looked at, nothing read past a match", async () => {
+    const { out, called } = await run(40, []);
+    expect(out).toEqual({ index: -1, looked: 40, overread: 0 });
+    expect(called).toEqual(items(40));
+  });
+
+  it("answers an empty list without calling the predicate", async () => {
+    const { out, called } = await run(0, []);
+    expect(out).toEqual({ index: -1, looked: 0, overread: 0 });
+    expect(called).toEqual([]);
+  });
+
+  it.each([
+    // [match index, looked, overread, reads made]
+    [0, 1, 15, 16], // first wave, first item
+    [15, 16, 0, 16], // last item of the first wave
+    [16, 17, 15, 32], // first item of the second wave
+    [17, 18, 14, 32],
+    [35, 36, 4, 40], // a later wave, clipped by the end of the list (32..39)
+    [39, 40, 0, 40], // the very last item
+  ])("a match at %i: looked %i, overread %i, %i reads in all", async (at, looked, overread, reads) => {
+    const { out, called } = await run(40, [at]);
+    expect(out).toEqual({ index: at, looked, overread });
+    expect(called).toEqual(items(reads));
+  });
+
+  it("with several matches, the first in order wins, however late the later ones answer", async () => {
+    // The earlier match answers last: order, not speed, decides.
+    const out = await firstMatchInWaves(
+      items(40),
+      async (item) => {
+        if (item === 5) await new Promise((resolve) => setTimeout(resolve, 15));
+        return item === 5 || item === 9 || item === 20;
+      },
+      { overread: 100 },
+    );
+    // Matches at 9 in the same wave are read past 5 and counted in `overread`.
+    expect(out).toEqual({ index: 5, looked: 6, overread: 10 });
+  });
+
+  it("agrees with the one-at-a-time loop for every match position", async () => {
+    for (let at = 0; at < 40; at++) {
+      const { out } = await run(40, [at, at + 7, at + 20]);
+      const want = sequential(40, new Set([at, at + 7, at + 20]));
+      expect({ index: out.index, looked: out.looked }).toEqual(want);
+    }
+  });
+
+  it("hands the predicate the item's position in the whole list, not in its wave", async () => {
+    const seen = new Map<number, number>();
+    await firstMatchInWaves(
+      items(40).map((n) => n * 10),
+      async (item, index) => {
+        seen.set(index, item);
+        return false;
+      },
+      { overread: 100 },
+    );
+    expect(seen.size).toBe(40);
+    expect([...seen].every(([index, item]) => item === index * 10)).toBe(true);
+  });
+
+  it.each([
+    ["an allowance of 0", { overread: 0 }],
+    ["a spent (negative) allowance", { overread: -14 }],
+    ["no allowance given", {}],
+  ])("%s reads one at a time: nothing past the match", async (_label, options) => {
+    const { out, called } = await run(40, [17], options);
+    expect(out).toEqual({ index: 17, looked: 18, overread: 0 });
+    expect(called).toEqual(items(18));
+  });
+
+  it("an allowance of 1 still reads a whole wave; the caller deducts what it overread", async () => {
+    const { out } = await run(40, [0], { overread: 1 });
+    expect(out).toEqual({ index: 0, looked: 1, overread: 15 });
+  });
+
+  it("a caller whose allowance runs out partway: the last wide wave overdraws it to -14, every call after reads one at a time", async () => {
+    // What the list does: deduct each call's `overread` from one shared allowance.
+    let allowance = 1;
+    const calls: Array<{ out: Awaited<ReturnType<typeof run>>["out"]; reads: number; allowanceBefore: number }> = [];
+    for (let k = 0; k < 3; k++) {
+      const allowanceBefore = allowance;
+      const { out, called } = await run(40, [0], { overread: allowance });
+      allowance -= out.overread;
+      calls.push({ out, reads: called.length, allowanceBefore });
+    }
+    expect(calls[0]).toEqual({ out: { index: 0, looked: 1, overread: 15 }, reads: 16, allowanceBefore: 1 });
+    expect(allowance).toBeLessThan(0);
+    expect(calls[1]).toEqual({ out: { index: 0, looked: 1, overread: 0 }, reads: 1, allowanceBefore: -14 });
+    expect(calls[2]).toEqual({ out: { index: 0, looked: 1, overread: 0 }, reads: 1, allowanceBefore: -14 });
+  });
+
+  it("reads in waves of the width given", async () => {
+    const { out, called } = await run(20, [5], { width: 4, overread: 100 });
+    expect(out).toEqual({ index: 5, looked: 6, overread: 2 });
+    expect(called).toEqual(items(8));
+  });
+
+  it("rejects a width that is not a positive integer", async () => {
+    await expect(firstMatchInWaves([1], async () => true, { width: 0 })).rejects.toThrow(/width/);
+    await expect(firstMatchInWaves([1], async () => true, { width: 1.5 })).rejects.toThrow(/width/);
+  });
+
+  it("a predicate that throws rejects the call, after its whole wave settled, and reads no further wave", async () => {
+    const failure = new Error("storage hiccup");
+    const started: number[] = [];
+    const finished: number[] = [];
+    await expect(
+      firstMatchInWaves(
+        items(40),
+        async (item) => {
+          started.push(item);
+          if (item === 1) throw failure;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          finished.push(item);
+          return false;
+        },
+        { overread: 100 },
+      ),
+    ).rejects.toBe(failure);
+    expect([...started].sort((a, b) => a - b)).toEqual(items(16));
+    // Settled, not abandoned: every other read in the wave completed before the throw surfaced.
+    expect([...finished].sort((a, b) => a - b)).toEqual(items(16).filter((n) => n !== 1));
+  });
+
+  it("a predicate that throws on a one-at-a-time call propagates and stops there", async () => {
+    const failure = new Error("boom");
+    const started: number[] = [];
+    await expect(
+      firstMatchInWaves(
+        items(10),
+        async (item) => {
+          started.push(item);
+          if (item === 3) throw failure;
+          return false;
+        },
+        { overread: 0 },
+      ),
+    ).rejects.toBe(failure);
+    expect(started).toEqual([0, 1, 2, 3]);
   });
 });

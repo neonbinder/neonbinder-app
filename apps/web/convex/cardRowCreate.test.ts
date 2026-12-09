@@ -643,6 +643,32 @@ describe("insertCardRow — insert-then-patch, no imageUrls, no enrichment sched
     expect(cards).toEqual([]);
   });
 
+  test("NEO-743: a card born with a defined tag chip reads the vocabulary for its title and description", async () => {
+    const t = convexTest(schema, modules);
+    const { selectorOptionId, indexing } = await seedSelectorOption(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("attributeTags", {
+        token: "XYZ",
+        meaning: { kind: "named", name: "Cross Zone" },
+        lastUpdated: 1_700_000_000_000,
+      });
+    });
+    const cardId = await t.run(async (ctx) =>
+      insertCardRow(
+        ctx,
+        baseCard({ selectorOptionId, attributes: ["xyz", "Foo"] }),
+        baseSet(),
+        { ...indexing, tagCache: {} },
+        createCardCountLedger(),
+      ),
+    );
+    const row = await t.run(async (ctx) => ctx.db.get(cardId));
+    expect(row?.listingTitle).not.toContain("XYZ");
+    expect(row?.listingTitle).toContain("Foo");
+    expect(row?.listingDescription).toContain("Cross Zone (XYZ).");
+    expect(row?.listingDescription).toContain("Attribute: Foo.");
+  });
+
   test("queues no scheduled function (no team enrichment) for a plain insert", async () => {
     const t = convexTest(schema, modules);
     const { selectorOptionId, indexing } = await seedSelectorOption(t);

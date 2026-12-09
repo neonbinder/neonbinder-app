@@ -2,6 +2,7 @@ import type { FunctionReturnType } from "convex/server";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { api } from "../../../convex/_generated/api";
 import type { deriveCardAttention, TitleDrops } from "../../../convex/features/cardAttention";
+import type { AttributeTagMap } from "../../../convex/lib/attributeTags";
 import type { CardChecklistRow } from "../card-checklist-row";
 
 /** A `getCardChecklist` row. */
@@ -35,4 +36,10 @@ export type TidyTileProps = {
    * tile's chips show them pressed. Omitted (a tile rendered alone): no chips.
    */
   titleDrops?: TitleDrops;
+  /**
+   * NEO-743: the card-tag vocabulary (`api.attributeTags.list`), read once by the
+   * walk's host. The drawer fields in "More about this card" name a tag pill's
+   * hover with it. Omitted: every tag reads as unknown.
+   */
+  knownTags?: AttributeTagMap;
 };

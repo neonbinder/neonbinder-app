@@ -13,7 +13,10 @@
 // - The set builder (admin): the checklist is fetched and committed if it is
 //   still empty (the publisher's checklist uploaded first; every card pairs at
 //   100%, so Match Cards sits out and the cards save first, and the Tidy Up
-//   walk that opens is closed with "Save for later", answering nothing), or adopted as it is (a rerun on the same seed). Card #355's
+//   walk that opens is closed with "Save for later", answering nothing), or adopted as it is (a rerun on the same seed).
+//   NEO-743: league-leader card #202, whose name both sources print ending in "LL", is stored
+//   without the letters and with the LL chip pressed (the letters on one side only would open
+//   Match Cards on #202-207 and fail the fetch above). Card #355's
 //   drawer gets P under "Also on this card"; its own player stays.
 // - The collector marks #123 (P's own) and #355 Have in Main; #355's card
 //   detail lists P under "Also on this card" (Back closes the detail).
@@ -85,6 +88,17 @@ const SET_LABEL = `${BUILD.year} ${BUILD.set}`;
 const CAMEO_NUMBER = "355";
 const OWN_NUMBER = "123";
 const P = "Dan Marino";
+/**
+ * A league-leader card (NEO-743): both sources print its name ending in the LL chip letters, and
+ * the stored card's name is the live one without them (named here, the live card at the call site).
+ */
+const LEADER_NUMBER = "202";
+const LEADER_NAME = "1983 Passing Leaders - Dan Marino / Steve Bartkowski";
+
+/** A set builder card drawer's card-type chip toggle ("LL", "CL", ...), in its "Subset attributes" group. */
+function cardChip(drawer: Locator, name: string): Locator {
+  return drawer.getByRole("group", { name: "Subset attributes", exact: true }).getByRole("button", { name: `Toggle ${name}`, exact: true });
+}
 
 /**
  * The 1984 team-leader cards: BSC names each by its card ("Colts Team Leaders -
@@ -226,6 +240,16 @@ test(
 
     // --- As admin: the real checklist, and P on Fred Dean's card -----------
     await ensureChecklist(page, env);
+    // NEO-743: BSC and the publisher's checklist both print the league-leader cards' names with
+    // the chip letters ("... Steve Bartkowski LL"). The letters come out of the card's name like RC
+    // (Jason, 2026-12-06) on BOTH sides, so the names agree (Match Cards sat out above) and the
+    // card keeps the LL chip. Read off #202's stored card (aria-pressed reads the stored row).
+    const leader = await openCardDrawer(page, LEADER_NUMBER);
+    await expect(leader.getByRole("textbox", { name: "Card name", exact: true }), "the LL came out of #202's name").toHaveValue(LEADER_NAME);
+    await expect(cardChip(leader, "LL"), "#202 carries the LL chip its name printed").toHaveAttribute("aria-pressed", "true");
+    // Paired (R2): only the chip the name printed.
+    await expect(cardChip(leader, "CL")).toHaveAttribute("aria-pressed", "false");
+    await closeCardDrawer(leader);
     const editor = await openCardDrawer(page, CAMEO_NUMBER);
     // The card is Fred Dean's, and P is not on it yet (a red run's hook took
     // him off; R2 precondition, read off the description, which settles with

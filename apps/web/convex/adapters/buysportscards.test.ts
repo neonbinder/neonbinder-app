@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  bscRowAttributeTokens,
   isBscVariationRow,
   normalizeBscAttributeTokens,
   parsePlayerAttributeTokens,
@@ -51,7 +52,101 @@ describe("parsePlayersField", () => {
     ).toEqual({
       players: ["Kyle Schwarber", "Pete Alonso", "Juan Soto"],
       teams: [],
-      namePrefix: "National League Leaders RBI LL",
+      // NEO-743: the "LL" comes out of the name and is the card's claim.
+      namePrefix: "National League Leaders RBI",
+      chips: ["LL"],
+    });
+  });
+
+  describe("chip letters in a name (NEO-743)", () => {
+    test("a trailing chip comes off the player and is the card's claim", () => {
+      expect(
+        parsePlayersField("1983 Passing Leaders - Dan Marino / Steve Bartkowski LL"),
+      ).toEqual({
+        players: ["1983 Passing Leaders - Dan Marino", "Steve Bartkowski"],
+        teams: [],
+        chips: ["LL"],
+      });
+      expect(parsePlayersField("Checklist 1-132 CL")).toEqual({
+        players: ["Checklist 1-132"],
+        teams: [],
+        chips: ["CL"],
+      });
+    });
+
+    test("a name without a chip token is untouched and carries no chips key", () => {
+      for (const raw of ["Alassan Ouattara", "Costa Rica Cl", "Mike Trout"]) {
+        const out = parsePlayersField(raw);
+        expect(out.players).toEqual([raw]);
+        expect("chips" in out).toBe(false);
+      }
+    });
+
+    test("a team card keeps its team, 'AS Roma' included, and claims nothing from it", () => {
+      expect(parsePlayersField("AS Roma TC")).toEqual({
+        players: ["AS Roma"],
+        teams: ["AS Roma"],
+      });
+      expect(parsePlayersField("Kansas City Royals TC")).toEqual({
+        players: ["Kansas City Royals"],
+        teams: ["Kansas City Royals"],
+      });
+    });
+
+    test("a name that is only a chip is left out, and still claimed", () => {
+      expect(parsePlayersField("LL")).toEqual({ players: [], teams: [], chips: ["LL"] });
+    });
+
+    test("a chip letter at the front or in the middle of a name stays, and claims nothing", () => {
+      for (const raw of ["AS Roma", "AS Monaco", "CO Smith", "Pat CO Smith"]) {
+        const out = parsePlayersField(raw);
+        expect(out.players).toEqual([raw]);
+        expect("chips" in out).toBe(false);
+      }
+    });
+
+    test("only the trailing run comes off, so a leading token stays beside a trailing chip", () => {
+      expect(parsePlayersField("AS Roma LL")).toEqual({
+        players: ["AS Roma"],
+        teams: [],
+        chips: ["LL"],
+      });
+      expect(parsePlayersField("Steve Bartkowski LL, ")).toEqual({
+        players: ["Steve Bartkowski"],
+        teams: [],
+        chips: ["LL"],
+      });
+    });
+
+    test("a parenthetical list keeps a leading chip-letter word in its description", () => {
+      expect(parsePlayersField("AS Monaco Leaders (Kyle Schwarber, Pete Alonso) LL")).toEqual({
+        players: ["Kyle Schwarber", "Pete Alonso"],
+        teams: [],
+        namePrefix: "AS Monaco Leaders",
+        chips: ["LL"],
+      });
+    });
+  });
+
+  describe("bscRowAttributeTokens (NEO-743)", () => {
+    test("BSC's own tokens are bounded first, so a full 24-token list plus a name chip is not refused", () => {
+      const own = Array.from({ length: MAX_BSC_ATTRIBUTE_TOKENS - 1 }, (_, i) => `T${i}`);
+      const playerAttribute = [...own, "SN25"].join(", ");
+      expect(parsePlayerAttributeTokens(playerAttribute)).toHaveLength(MAX_BSC_ATTRIBUTE_TOKENS);
+      const tokens = bscRowAttributeTokens(playerAttribute, ["LL"]);
+      expect(tokens).toHaveLength(MAX_BSC_ATTRIBUTE_TOKENS + 1);
+      expect(tokens[tokens.length - 1]).toBe("LL");
+      expect(normalizeBscAttributeTokens(tokens)).toMatchObject({ printRun: 25 });
+      expect(normalizeBscAttributeTokens(tokens).attributes).toContain("LL");
+    });
+
+    test("a refused BSC list stays refused and the name chip still rides", () => {
+      const own = Array.from({ length: MAX_BSC_ATTRIBUTE_TOKENS + 1 }, (_, i) => `T${i}`).join(", ");
+      expect(bscRowAttributeTokens(own, ["CL"])).toEqual(["CL"]);
+    });
+
+    test("no name chips is BSC's tokens alone", () => {
+      expect(bscRowAttributeTokens("AU, SN50")).toEqual(["AU", "SN50"]);
     });
   });
 
@@ -263,7 +358,8 @@ describe("parsePlayersField bounds what one card can carry (NEO-246, NEO-251)", 
     expect(parsed.unrepresentable).toBe(true);
     // The surrounding text is NB card-name data, not a roster — the refusal
     // does not take it along.
-    expect(parsed.namePrefix).toBe("National League Leaders RBI LL");
+    expect(parsed.namePrefix).toBe("National League Leaders RBI");
+    expect(parsed.chips).toEqual(["LL"]);
   });
 
   test("an over-long name is DROPPED, not truncated — the rest of the row survives", () => {
@@ -474,13 +570,13 @@ describe("normalizeBscAttributeTokens (NEO-345)", () => {
 
   test("RC, SP, SSP, VAR, UER and the descriptive tokens are kept, never dropped", () => {
     expect(norm("FY, AU, RC").attributes).toEqual(["FY", "AU", "RC"]);
-    expect(norm("ASR, SP, VAR").attributes).toEqual(["ASR", "SP", "VAR"]);
+    expect(norm("ASR, SP, VAR").attributes).toEqual(["AS", "SP", "VAR"]); // NEO-743: ASR reads as AS
     expect(norm("SSP, UER, IA, BP, FBC, MGR, HC, PC").attributes).toEqual([
       "SSP",
       "UER",
       "IA",
       "BP",
-      "FBC",
+      "1ST", // NEO-743: FBC reads as 1ST
       "MGR",
       "HC",
       "PC",
