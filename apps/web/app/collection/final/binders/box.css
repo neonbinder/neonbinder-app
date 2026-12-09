@@ -185,6 +185,57 @@ button.nb-longbox {
     0 0 22px rgba(0, 213, 88, 0.45);
 }
 
+/* NEO-765: a box sorted by set. The whole box takes the drop, so it lights as one. */
+.nb-box--sorted[data-over="true"] {
+  box-shadow:
+    0 0 0 1px var(--kraft-edge),
+    inset 0 0 0 6px rgba(0, 0, 0, 0.04),
+    0 0 0 3px #00d558,
+    0 0 22px rgba(0, 213, 88, 0.45);
+}
+.nb-box--sorted .nb-box-face {
+  cursor: pointer;
+}
+
+/*
+ * A divider card in a sorted box: a card's size and shape (72px wide, 5:7),
+ * the Pick List's colour for its kind (the chip classes paint the fill, the
+ * ink and the edge colour), a tab poking up like the row dividers' tabs. The
+ * words wrap; a long one grows the card rather than clipping. Sized in rem so
+ * it follows the reader's own font size.
+ */
+.nb-box-divcard {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  aspect-ratio: 5 / 7;
+  padding: 0.5rem 0.125rem;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 4px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.nb-box-divcard::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: 10px;
+  width: 26px;
+  height: 8px;
+  border: 1px solid;
+  border-bottom: 0;
+  border-radius: 3px 3px 0 0;
+  background: inherit;
+  border-color: inherit;
+}
+
 /* The divider: a tall card at the front of the row, its neon tab sticking up. */
 .nb-box-divider {
   position: relative;

@@ -22,7 +22,7 @@ import type { Container } from "../data/types";
  * puts it back and says why.
  */
 
-const CHOICE =
+export const CHOICE =
   "flex cursor-pointer items-start gap-2 rounded-md border border-field-rule bg-field px-3 py-2 text-sm text-ink-2 has-[:checked]:border-selection has-[:checked]:text-ink has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus has-[[aria-disabled=true]]:cursor-progress";
 
 /** What the status line says once the box's setting has saved. */
