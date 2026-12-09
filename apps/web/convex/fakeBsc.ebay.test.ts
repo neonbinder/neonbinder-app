@@ -359,6 +359,15 @@ describe("setFaults for eBay paths", () => {
     expect(bodyOf(spy).rules).toMatchObject([{ kind: "unauthorized", times: 1 }]);
   });
 
+  test("a forbidden rule on a MySlabs slab update goes through (NEO-762)", async () => {
+    armFake();
+    const spy = stubFetch(() => Response.json({ ok: true }));
+    expect(
+      await set([rule({ kind: "forbidden", status: undefined, errorIds: undefined, match: { method: "PUT", pathTemplate: "myslabs/api/v2/slabs/:slabId" } })]),
+    ).toEqual({ ok: true, skipped: false });
+    expect(bodyOf(spy).rules).toMatchObject([{ kind: "forbidden" }]);
+  });
+
   test("a trailing /* is accepted on an eBay template, and the existing kinds still work on it", async () => {
     armFake();
     const spy = stubFetch(() => Response.json({ ok: true }));
@@ -403,6 +412,10 @@ describe("setFaults for eBay paths", () => {
   test.each([
     ["ebayError on a BSC template", { match: { method: "POST", pathTemplate: "seller/order/:id" } }],
     ["unauthorized on a BSC template", { kind: "unauthorized", status: undefined, errorIds: undefined, match: { method: "GET", pathTemplate: "seller/order/:id" } }],
+    ["forbidden on a BSC template", { kind: "forbidden", status: undefined, errorIds: undefined, match: { method: "PUT", pathTemplate: "seller/order/:id" } }],
+    ["forbidden on an eBay template", { kind: "forbidden", status: undefined, errorIds: undefined }],
+    ["status on a forbidden rule", { kind: "forbidden", errorIds: undefined, match: { method: "PUT", pathTemplate: "myslabs/api/v2/slabs/:slabId" } }],
+    ["ebayError on a MySlabs template", { match: { method: "PUT", pathTemplate: "myslabs/api/v2/slabs/:slabId" } }],
     ["status on a 429 rule", { kind: "429", errorIds: undefined }],
     ["errorIds on a 503 rule", { kind: "503", status: undefined }],
   ])("%s is refused and nothing is sent", async (_name, over) => {
