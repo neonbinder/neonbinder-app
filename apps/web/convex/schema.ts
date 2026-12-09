@@ -5678,7 +5678,12 @@ export default defineSchema({
     .index("by_owner_variant_platform", ["ownerId", "variantId", "platform"])
     // The Sync status tab: one platform's sets, most recent run first
     // (prefix owner + platform, order desc, capped `take`).
-    .index("by_owner_platform_run", ["ownerId", "platform", "lastRunAt"]),
+    .index("by_owner_platform_run", ["ownerId", "platform", "lastRunAt"])
+    // NEO-759: the listed-total recount walk only (`listedTotals.recountPage`):
+    // one platform's records in variant order, so a page's cursor is a variant
+    // id. `by_owner_platform_run` can't serve it (`lastRunAt` moves while the
+    // walk pages); `by_owner_variant_platform` splits platforms across a page.
+    .index("by_owner_platform_variant", ["ownerId", "platform", "variantId"]),
 
   /**
    * ── NEO-370: one collector's standing with one listing platform ──────────
@@ -5859,6 +5864,54 @@ export default defineSchema({
     .index("by_platform_dormant_polled", ["platform", "dormant", "lastPolledAt"])
     // One NB owner per seller account: who else holds this account.
     .index("by_platform_account", ["platform", "platformAccountId"]),
+
+  /**
+   * ── NEO-759: one collector's listed total on one listing platform ────────
+   *
+   * The Sync status tab's "Listed now" number: the sum of `counts.listed`
+   * over the owner's `marketplaceListingSyncs` records on that platform, kept
+   * as a running total so the subscribed read is one point read instead of a
+   * walk. `listingDrain.finishVariant` moves it by each ok finish's delta
+   * (`listedTotals.applyListedDelta`); a recount from the records
+   * (`listedTotals.startListedRecount`) builds it when it is missing and
+   * repairs it when it would go negative.
+   *
+   * Its own table, not fields on `marketplaceListingStates`: the hook reads
+   * that row on every box write, and the drainer keeps its writes to it
+   * minimal (see above). A recount's progress (`recount`) lives here too, so
+   * the state row is never written by it.
+   *
+   * Never a source of truth: the records are. A user-facing number only.
+   * `listed` is absent until the first recount finishes (the read falls back
+   * to the sum of the records it already reads). The eBay purge deletes the
+   * eBay row; the per-user test reset and the global reset clear them.
+   */
+  marketplaceListedTotals: defineTable({
+    ownerId: v.string(),
+    platform: listingPlatformValidator,
+    /** Σ `counts.listed` over the owner's records on this platform; absent until the first recount finishes. */
+    listed: v.optional(v.number()),
+    /** When the last recount finished. */
+    countedAt: v.optional(v.number()),
+    /**
+     * A recount in progress: its `token` (a stale continuation stops), the last
+     * variant it has summed (`afterVariantId`, absent before the first page),
+     * the running `sum` of the records up to there, and when it started. A
+     * finish of a record at or before the cursor adds its delta to `sum` too.
+     */
+    recount: v.optional(
+      v.object({
+        token: v.string(),
+        afterVariantId: v.optional(v.id("selectorOptions")),
+        sum: v.number(),
+        startedAt: v.number(),
+      }),
+    ),
+    lastUpdated: v.number(),
+  })
+    // The hook's point read (`.unique()`), the tab's read, the recount, the
+    // eBay purge and the per-user test reset (prefix ownerId).
+    .index("by_owner_platform", ["ownerId", "platform"]),
 
   /**
    * ── NEO-370: deployment-wide listing backfill state ──────────────────────

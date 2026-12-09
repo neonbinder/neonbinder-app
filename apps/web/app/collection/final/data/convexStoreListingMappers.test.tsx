@@ -91,6 +91,45 @@ describe("toSyncStatus", () => {
     expect(p.sets[0]).not.toHaveProperty("counts");
   });
 
+  it("NEO-759: the server's queue by set, listed total and per-set errors pass through, and stay absent when it sends none", () => {
+    const [bare] = toSyncStatus({ platforms: [platform({ sets: [{ variantId: "v1", setLabel: "Base", status: "idle", problemsTotal: 0, problems: [], steps: [] }] })] } as RawStatus).platforms;
+    for (const key of ["queuedSets", "listedTotal"]) expect(bare).not.toHaveProperty(key);
+    for (const key of ["errors", "errorsTotal"]) expect(bare.sets[0]).not.toHaveProperty(key);
+
+    const [p] = toSyncStatus({
+      platforms: [
+        platform({
+          listedTotal: 1284,
+          queuedSets: [
+            { variantId: "v1", setLabel: "Base", count: 1, oldestAt: 5, cards: [{ cardId: "c1", variantId: "v1", setLabel: "Base", changedAt: 5, cardNo: "2" }] },
+            { variantId: "v2", setLabel: "Refractor", count: 300, oldestAt: 3 },
+          ],
+          sets: [
+            {
+              variantId: "v1",
+              setLabel: "Base",
+              status: "idle",
+              problemsTotal: 3,
+              problems: [{ reason: "rejected", cardId: "c1" }],
+              errors: [{ reason: "rejected", cardId: "c1", detail: "No." }],
+              errorsTotal: 0,
+              steps: [],
+            },
+          ],
+        }),
+      ],
+    } as unknown as RawStatus).platforms;
+    expect(p.listedTotal).toBe(1284);
+    expect(p.queuedSets).toEqual([
+      { variantId: "v1", setLabel: "Base", count: 1, oldestAt: 5, cards: [{ cardId: "c1", cardNo: "2", variantId: "v1", setLabel: "Base", changedAt: 5 }] },
+      { variantId: "v2", setLabel: "Refractor", count: 300, oldestAt: 3 },
+    ]);
+    expect(p.queuedSets?.[1]).not.toHaveProperty("cards");
+    expect(p.sets[0].errors).toEqual([{ reason: "rejected", cardId: "c1", detail: "No." }]);
+    // A total smaller than the errors shown is raised to the shown count.
+    expect(p.sets[0].errorsTotal).toBe(1);
+  });
+
   it("NEO-415: the run's steps pass through, kind, NB condition and state only, in run order", () => {
     const steps = [
       { kind: "read", condition: "Mint", conditions: ["Mint", "Near Mint"], status: "done", finishedAt: 4 },

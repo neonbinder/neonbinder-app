@@ -76,6 +76,7 @@ import {
   type MyslabsListingTarget,
   type MyslabsTarget,
 } from "./lib/myslabsListing";
+import { storedProblems } from "../lib/collection/sync-report";
 import { myslabsSettingsOf } from "./lib/myslabsSettings";
 import {
   createSlab,
@@ -852,7 +853,7 @@ async function syncMyslabsVariant(
         kind: "ok",
         counts: { listed: liveCount(), pushed: 0, zeroed: 0, skipped: distinctCards(problems) },
         ...belowMinimum,
-        problems: problems.slice(0, MAX_STORED_PROBLEMS),
+        problems: storedProblems(problems, MAX_STORED_PROBLEMS),
         problemsTotal: problems.length,
         conditionsPushed: [],
       },
@@ -881,7 +882,7 @@ async function syncMyslabsVariant(
       {
         kind: "error",
         error: failingStep === null ? failure.message : sayMyslabsStepFailure(failingStep, failure),
-        problems: problems.slice(0, MAX_STORED_PROBLEMS),
+        problems: storedProblems(problems, MAX_STORED_PROBLEMS),
         problemsTotal: problems.length,
       },
       false,
@@ -907,7 +908,7 @@ async function syncMyslabsVariant(
     }
     if (binding === "conflict") {
       await finish(
-        { kind: "error", error: SELLER_CONFLICT_ERROR, problems: problems.slice(0, MAX_STORED_PROBLEMS), problemsTotal: problems.length },
+        { kind: "error", error: SELLER_CONFLICT_ERROR, problems: storedProblems(problems, MAX_STORED_PROBLEMS), problemsTotal: problems.length },
         false,
       );
       return { kind: "sellerConflict" };
@@ -1133,7 +1134,7 @@ async function syncMyslabsVariant(
       kind: "ok",
       counts: { listed: liveNow.size, pushed: pushedCount + zeroed, zeroed, skipped: distinctCards(problems) },
       ...belowMinimum,
-      problems: problems.slice(0, MAX_STORED_PROBLEMS),
+      problems: storedProblems(problems, MAX_STORED_PROBLEMS),
       problemsTotal: problems.length,
       conditionsPushed: [],
     },

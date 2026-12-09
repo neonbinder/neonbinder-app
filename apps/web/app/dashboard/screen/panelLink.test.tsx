@@ -263,8 +263,13 @@ describe("a card opens its panel over the dashboard", () => {
   it("a plain visit mounts no panel at all", () => {
     renderDashboard("/demo");
     expect(screen.queryByRole("dialog")).toBeNull();
-    // The panel's status line only comes with the panel.
-    expect(screen.getAllByRole("status").map((s) => s.getAttribute("aria-label"))).toEqual(["Page URL"]);
+    // The panel's status line only comes with the panel (a set's own "Show all" line sits in its article).
+    expect(
+      screen
+        .getAllByRole("status")
+        .filter((s) => !s.closest("article"))
+        .map((s) => s.getAttribute("aria-label")),
+    ).toEqual(["Page URL"]);
   });
 });
 

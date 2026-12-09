@@ -2,13 +2,17 @@ import { describe, expect, test } from "vitest";
 import { problemSentence } from "../../app/collection/final/inventory/listing/copy";
 import { listingProblemReasonValidator } from "../../convex/schema";
 import {
+  INFORMATIONAL_SYNC_REASONS,
   MAX_SYNC_REPORT_CARDS,
   MAX_SYNC_REPORT_DETAIL,
   REPORTABLE_SYNC_REASONS,
   hasReportableCard,
   heldBackSentence,
+  isInformationalSyncReason,
   isReportableSyncReason,
+  QUEUE_SET_LINE_FROM,
   reportableProblems,
+  storedProblems,
   syncReportDetail,
 } from "./sync-report";
 
@@ -97,5 +101,41 @@ describe("heldBackSentence (NEO-720)", () => {
         expect(thread).toBe(dashboard);
       }
     }
+  });
+});
+
+describe("storedProblems (NEO-759)", () => {
+  const p = (reason: string, n: number) => ({ reason, n });
+
+  test("a list that fits is kept as it is, in its own order", () => {
+    const list = [p("noPrice", 1), p("noLink", 2), p("noPhoto", 3)];
+    expect(storedProblems(list, 3)).toEqual(list);
+    expect(storedProblems(list, 3)).not.toBe(list);
+  });
+
+  test("a list over the cut keeps the reportable reasons first, each group in its own order", () => {
+    const list = [p("noPrice", 1), p("noLink", 2), p("noPhoto", 3), p("rejected", 4), p("noCondition", 5), p("titleTooLong", 6)];
+    expect(storedProblems(list, 4).map((x) => x.n)).toEqual([2, 4, 6, 1]);
+  });
+
+  test("an error past the cut still survives it", () => {
+    const list = [...Array.from({ length: 200 }, (_, i) => p("noPrice", i)), p("rejected", 999)];
+    const kept = storedProblems(list, 200);
+    expect(kept).toHaveLength(200);
+    expect(kept[0]).toEqual(p("rejected", 999));
+  });
+});
+
+describe("informational reasons and the queue line (NEO-759)", () => {
+  test("exactly graded and graderNotTaken are informational; no reportable reason is", () => {
+    expect(ALL_REASONS.filter(isInformationalSyncReason).sort()).toEqual(["graded", "graderNotTaken"]);
+    for (const r of INFORMATIONAL_SYNC_REASONS) expect(isReportableSyncReason(r)).toBe(false);
+    for (const r of ["noPrice", "noCondition", "noPhoto", "priceTooHigh", "setupIncomplete"]) {
+      expect(isInformationalSyncReason(r)).toBe(false);
+    }
+  });
+
+  test("a set's queued cards are listed under 5", () => {
+    expect(QUEUE_SET_LINE_FROM).toBe(5);
   });
 });

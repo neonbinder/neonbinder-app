@@ -1,6 +1,8 @@
 // R1 (NEO-720): a set whose last sync failed can be reported to our crew from the
 // dashboard's Sync status, carrying NB's own failure sentence. The failed set
-// offers "Report to our crew"; the report's thread on /requests and the crew's
+// offers "Report to our crew" (NEO-759: under the failure sentence and the lead,
+// above the yellow tile of the card the seeded sync held back for its price,
+// which wears no crew pill); the report's thread on /requests and the crew's
 // review on Card Requests both show the failure sentence; the crew's Mark fixed
 // arrives live on the open thread and leaves the dashboard row at "Sync to see it
 // land."; a later sync that finishes clean takes the row (and the failure) away.
@@ -213,6 +215,23 @@ test(
     await expect(set.getByText(TEST_FAILURE, { exact: true })).toBeVisible();
     const reportButton = set.getByRole("button", { name: /^Report to our crew about .+ on BuySportsCards$/ });
     await expect(reportButton).toBeVisible();
+    // NEO-759: the set reads top to bottom as failure sentence, lead, the Report, then the seller's own fixes. The
+    // seeded failure also holds this card back for its price (a yellow tile, the seller's fix, so no crew pill).
+    const failure = set.getByText(TEST_FAILURE, { exact: true });
+    const lead = set.getByText("1 card held back from BuySportsCards. Fix it on the card and it goes up next sync:", { exact: true });
+    const fixTile = set.getByRole("link", { name: /No price yet\./ });
+    await expect(lead).toBeVisible();
+    await expect(fixTile).toHaveCount(1);
+    await expect(fixTile.getByText("On our crew", { exact: true })).toHaveCount(0);
+    const [failureBox, leadBox, reportBox, tileBox] = [
+      await failure.boundingBox(),
+      await lead.boundingBox(),
+      await reportButton.boundingBox(),
+      await fixTile.boundingBox(),
+    ];
+    expect(failureBox!.y, "the failure sentence above the lead").toBeLessThan(leadBox!.y);
+    expect(leadBox!.y, "the lead above the Report").toBeLessThan(reportBox!.y);
+    expect(reportBox!.y, "the Report above the yellow tile").toBeLessThan(tileBox!.y);
     await expectAccessible(page, { label: "Dashboard, a failed set with Report" });
     // "<set label>", read off the button's accessible name (its aria snapshot line) so the later rows are found by what they say.
     const label = /button "Report to our crew about (.+) on BuySportsCards"/.exec(await reportButton.ariaSnapshot())?.[1];
