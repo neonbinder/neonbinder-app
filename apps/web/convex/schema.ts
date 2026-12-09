@@ -1307,9 +1307,9 @@ export const myslabsListingTargetValidator = v.union(
  *   graded         a graded copy (raw only, NEO-373 does slabs)
  *   notOnSheet     the platform's sheet for this variant has no row for it
  *   rejected       the platform refused the row; `detail` is NB's sentence
-                  for a refusal NB has seen the platform return, else the
-                  platform's own one-line reason, sanitised and capped
-                  (NEO-762), else NB's sentence for the step
+ *                  for a refusal NB has seen the platform return, else the
+ *                  platform's own one-line reason, sanitised and capped
+ *                  (NEO-762), else NB's sentence for the step
  *   missingAspect  (eBay) a field eBay requires for the card category is not
  *                  one NB can fill for this card; `detail` is eBay's aspect
  *                  name as eBay sent it: it describes eBay's requirement,

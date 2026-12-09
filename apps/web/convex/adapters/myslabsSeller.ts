@@ -39,6 +39,7 @@ import { isPlatformPaused } from "../marketplacePause";
 import { myslabsConfig, type MyslabsConfig } from "../lib/myslabsEnv";
 import { actionBscIdTokenSource, resolveBscTarget } from "../lib/bscHttp";
 import { signForFake } from "../lib/fakeMarketplace";
+import { COPY_PHOTO_TOKEN_PLACEHOLDER, redactSensitive } from "../lib/redactMarketplaceText";
 import { MYSLABS_PAGE_COUNT, myslabsThrottleWaitMs, myslabsValueToCents } from "../lib/myslabsListing";
 import { readCappedText } from "./bscSeller";
 
@@ -164,6 +165,8 @@ const DETAIL_MAX = 200;
 const DETAIL_MAX_FIELDS = 5;
 const DETAIL_MAX_MESSAGES = 3;
 
+const COPY_PHOTO_PATH_TOKEN = /\/copy-photo\/[0-9a-f]{32}(?=\/|$)/gi;
+
 /**
  * Every URL cut to its origin and path: a field error can echo an image URL,
  * and a query can hold a signature. A copy-photo path carries a 32-hex
@@ -173,9 +176,9 @@ function trimUrls(v: string): string {
   return v.replace(/https?:\/\/[^\s"'<>)\]]+/gi, (m) => {
     try {
       const u = new URL(m);
-      return `${u.origin}${u.pathname.replace(/\/copy-photo\/[0-9a-f]{32}(?=\/|$)/gi, "/copy-photo/<token>")}`;
+      return `${u.origin}${u.pathname.replace(COPY_PHOTO_PATH_TOKEN, `/copy-photo/${COPY_PHOTO_TOKEN_PLACEHOLDER}`)}`;
     } catch {
-      return m.split(/[?#]/)[0].replace(/\/\/[^/@]*@/, "//");
+      return m.split(/[?#]/)[0].replace(/\/\/[^/@]*@/, "//").replace(COPY_PHOTO_PATH_TOKEN, `/copy-photo/${COPY_PHOTO_TOKEN_PLACEHOLDER}`);
     }
   });
 }
@@ -185,8 +188,9 @@ function trimUrls(v: string): string {
  * `{error: "..."}`, or Django REST framework's field errors
  * (`{allow_offer: ["minimum_offer is required ..."]}` reads
  * `allow_offer: minimum_offer is required ...`). URLs are cut to origin and
- * path, anything outside printable ASCII becomes `?`, and the line is at most
- * 200 characters. Null for any other body.
+ * path, anything outside printable ASCII becomes `?`, the shared redaction
+ * floor takes out emails, long runs, digit runs and tokens, and the line is at
+ * most 200 characters. Null for any other body.
  */
 export function myslabsErrorDetail(body: unknown): string | null {
   if (!isRecord(body)) return null;
@@ -204,7 +208,8 @@ export function myslabsErrorDetail(body: unknown): string | null {
     if (parts.length > 0) line = parts.join("; ");
   }
   if (line === null) return null;
-  const clean = trimUrls(line).replace(/[^\x20-\x7e]/g, "?").slice(0, DETAIL_MAX).trim();
+  // The floor both marketplaces share (`lib/redactMarketplaceText`): emails, long runs, digit runs, 32-hex tokens, scheme-less copy-photo paths.
+  const clean = redactSensitive(trimUrls(line).replace(/[^\x20-\x7e]/g, "?")).slice(0, DETAIL_MAX).trim();
   return clean === "" ? null : clean;
 }
 

@@ -211,6 +211,8 @@ import type * as lib_preprocessWarmup from "../lib/preprocessWarmup.js";
 import type * as lib_publishedChecklistCheck from "../lib/publishedChecklistCheck.js";
 import type * as lib_publishedChecklistSections from "../lib/publishedChecklistSections.js";
 import type * as lib_r2 from "../lib/r2.js";
+import type * as lib_redactMarketplaceText from "../lib/redactMarketplaceText.js";
+import type * as lib_refusalDetail from "../lib/refusalDetail.js";
 import type * as lib_searchQueryClamp from "../lib/searchQueryClamp.js";
 import type * as lib_selectorAncestry from "../lib/selectorAncestry.js";
 import type * as lib_selectorLeagues from "../lib/selectorLeagues.js";
@@ -543,6 +545,8 @@ declare const fullApi: ApiFromModules<{
   "lib/publishedChecklistCheck": typeof lib_publishedChecklistCheck;
   "lib/publishedChecklistSections": typeof lib_publishedChecklistSections;
   "lib/r2": typeof lib_r2;
+  "lib/redactMarketplaceText": typeof lib_redactMarketplaceText;
+  "lib/refusalDetail": typeof lib_refusalDetail;
   "lib/searchQueryClamp": typeof lib_searchQueryClamp;
   "lib/selectorAncestry": typeof lib_selectorAncestry;
   "lib/selectorLeagues": typeof lib_selectorLeagues;

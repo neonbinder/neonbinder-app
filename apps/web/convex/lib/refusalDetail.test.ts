@@ -53,4 +53,24 @@ describe("refusalDetail", () => {
     expect(refusalDetail(null)).toBeNull();
     expect(refusalDetail(undefined)).toBeNull();
   });
+
+  test("an emoji at the cut never leaves half a pair, and the result is a valid string", () => {
+    const max = 10;
+    // The emoji's first half sits at index max - 2, so a UTF-16 cut at max - 1 would split it.
+    const line = `${"a".repeat(max - 2)}😀😀 and more words`;
+    const out = refusalDetail(line, max) as string;
+    expect(out).toBe(out.toWellFormed());
+    expect(Array.from(out)).toHaveLength(max);
+    expect(out.endsWith("…")).toBe(true);
+    const long = refusalDetail(`${"😀".repeat(200)}`) as string;
+    expect(long).toBe(long.toWellFormed());
+    expect(Array.from(long)).toHaveLength(REFUSAL_DETAIL_MAX);
+  });
+
+  test("lone surrogates are dropped, paired ones kept", () => {
+    expect(refusalDetail("bad \ud83d half \ude00 here")).toBe("bad half here.");
+    expect(refusalDetail("fine 😀 emoji")).toBe("fine 😀 emoji.");
+    expect(refusalDetail("\ud83d\ude00")).toBe("😀.");
+    expect(refusalDetail("\ud83d")).toBeNull();
+  });
 });

@@ -995,9 +995,23 @@ describe("error handling", () => {
     expect(redactEbayText("a.ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefgh.b")).toBe("[redacted]");
     expect(redactEbayText("mail a@b.co now")).toBe("mail [redacted] now");
     expect(redactEbayText("zip 1234 and 12345")).toBe("zip 1234 and [redacted]");
+    expect(redactEbayText("token 0123456789abcdef0123456789ABCDEF here")).toBe("token [redacted] here");
+    expect(redactEbayText("imageUrls cannot be null or empty.")).toBe("imageUrls cannot be null or empty.");
     expect(redactEbayText("   ")).toBeNull();
     expect(redactEbayText(42)).toBeNull();
     expect(redactEbayText("word ".repeat(100), 20)).toHaveLength(20);
+  });
+
+  test("redactEbayText never stores a lone surrogate, at the pre-cut or the cap", () => {
+    const valid = (v: string) => expect(v).toBe(v.toWellFormed());
+    // 4 * max = 40: the pre-cut lands between the two halves of the emoji at 39.
+    const preCut = redactEbayText(`${"a ".repeat(19)}a😀 tail`, 10) as string;
+    valid(preCut);
+    const atCap = redactEbayText(`${"a".repeat(7)}😀😀 more words`, 10) as string;
+    valid(atCap);
+    expect(Array.from(atCap)).toHaveLength(10);
+    valid(redactEbayText("\ud83d lone \ude00 halves") as string);
+    expect(redactEbayText("\ud83d lone \ude00 halves")).toBe("lone halves");
   });
 
   test("errorIdsOf reads integer ids only, capped at 20", () => {

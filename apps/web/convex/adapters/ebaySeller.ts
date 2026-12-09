@@ -40,6 +40,7 @@ import { isPlatformPaused } from "../marketplacePause";
 import { ebayConfig, type EbayConfig } from "../lib/ebayEnv";
 import { actionBscIdTokenSource, resolveBscTarget } from "../lib/bscHttp";
 import { signForFake } from "../lib/fakeMarketplace";
+import { redactMarketplaceText } from "../lib/redactMarketplaceText";
 import {
   EBAY_CARD_CATEGORY_ID,
   EBAY_CATEGORY_TREE_ID,
@@ -264,14 +265,11 @@ const DETAIL_REFS_MAX = 8;
 const DETAIL_TEXT_MAX = 300;
 const DETAIL_VALUE_MAX = 120;
 const DETAIL_NAME_MAX = 60;
-const REDACTED = "[redacted]";
-/** A dotted field path, optionally indexed: `A[0].b.c`. */
-const FIELD_PATH = /^[A-Za-z0-9_.[\]]+$/;
-const LONG_WORD = /[A-Za-z0-9_]{33,}/;
 
 /**
  * eBay's text with what could be the seller's data or a credential taken
- * out: an email address, any unbroken run of 33+ characters that is not a
+ * out, by the floor both marketplaces share (`lib/redactMarketplaceText`): an
+ * email address, a bare 32-hex token, a lone surrogate, any unbroken run of 33+ characters that is not a
  * dotted field path (a token, a URL, base64), any run of 33+ letters and
  * digits even inside a path, and any run of 5+ digits (a ZIP, a phone
  * number, an order or item id). Whitespace collapsed; capped. Null when
@@ -279,16 +277,7 @@ const LONG_WORD = /[A-Za-z0-9_]{33,}/;
  * `DomesticItemShippingService[0].shippingService` pass through.
  */
 export function redactEbayText(raw: unknown, max: number = DETAIL_TEXT_MAX): string | null {
-  if (typeof raw !== "string") return null;
-  const text = raw
-    .slice(0, 4 * max)
-    .replace(/\S+@\S+/g, REDACTED)
-    .replace(/\S{33,}/g, (run) => (FIELD_PATH.test(run) && !LONG_WORD.test(run) ? run : REDACTED))
-    .replace(/\d{5,}/g, REDACTED)
-    .replace(/\s+/g, " ")
-    .trim();
-  if (text === "") return null;
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  return redactMarketplaceText(raw, max);
 }
 
 /**
