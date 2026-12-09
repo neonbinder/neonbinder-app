@@ -12,13 +12,10 @@ import { formatAbsoluteTime, formatRelativeTime } from "@/lib/time/relative-time
 import { imageBodyHtml, printHtmlDocument } from "@/lib/print/print-html";
 import { DEFAULT_LABEL_FORMAT } from "@/lib/shipping/label-formats";
 import { sellerMessage } from "@/lib/shipping/postage-error";
-import {
-  describeTrackingStatus,
-  formatScanPlace,
-  glossScanMessage,
-  isHttpsUrl,
-  type TrackingTone,
-} from "@/lib/shipping/tracking-status";
+import { formatScanPlace, glossScanMessage } from "@/lib/shipping/tracking-status";
+import { scanPagePath, scanPageUrl } from "@/lib/shipping/scan-page-link";
+import TrackingStatusPill from "@/components/modules/TrackingStatusPill";
+import ScanTimeline, { sortScansOldestFirst } from "@/components/modules/ScanTimeline";
 
 /**
  * NEO-213 — every label the seller has bought, newest first, each reprintable.
@@ -77,21 +74,6 @@ type Scan = NonNullable<LabelPurchase["scans"]>[number];
  * being painted in the failure colour.
  */
 type RowStatus = { text: string; tone: "info" | "error" };
-
-/**
- * Pill colours per tone.
- *
- * All four foregrounds clear WCAG AA on this page's near-black background with
- * room to spare (the dimmest, slate-300, is ~14:1). `text-slate-500` — which
- * NEO-119 pulled out of the operator screens — would not, and is why the idle
- * state uses slate-300 on a filled chip rather than dim grey text.
- */
-const TONE_CLASSES: Record<TrackingTone, string> = {
-  idle: "border-control bg-raised/60 text-ink-2",
-  moving: "border-neon-blue/60 bg-neon-blue/10 text-neon-blue-text",
-  done: "border-neon-green/60 bg-neon-green/10 text-neon-green-text",
-  warn: "border-neon-yellow/60 bg-neon-yellow/10 text-neon-yellow-text",
-};
 
 /**
  * What a failed webhook registration means, in the seller's terms.
@@ -394,13 +376,8 @@ export default function LabelHistoryPage() {
             // every control keeps its visible words as the name's prefix
             // (WCAG 2.5.3).
             const rowLabel = `${recipient}, bought ${formatAbsoluteTime(row.purchasedAt)}, tracking …${row.trackingCode.slice(-4)}`;
-            const status = describeTrackingStatus(row.trackingStatus);
-            // Copied before sorting: the array on the row is Convex's, and
-            // EasyPost's own ordering is not something to depend on. Oldest
-            // first, which is the order the timeline reads in.
-            const scans: Scan[] = [...(row.scans ?? [])].sort(
-              (a, b) => a.at - b.at,
-            );
+            // Oldest first, which is the order the timeline reads in.
+            const scans: Scan[] = sortScansOldestFirst(row.scans ?? []);
             const newest = scans.length > 0 ? scans[scans.length - 1] : undefined;
             const scansOpen = Boolean(openScans[row._id]);
             const scansId = `scans-${row._id}`;
@@ -424,13 +401,7 @@ export default function LabelHistoryPage() {
                   >
                     {row.toAddress.name}
                   </h3>
-                  {/* Words, not a colour: the tone is a second channel, never
-                      the only one (WCAG 1.4.1). */}
-                  <span
-                    className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${TONE_CLASSES[status.tone]}`}
-                  >
-                    {status.label}
-                  </span>
+                  <TrackingStatusPill status={row.trackingStatus} />
                   <span className="ml-auto flex flex-wrap items-center gap-2">
                     <NeonButton
                       variant="secondary"
@@ -532,15 +503,14 @@ export default function LabelHistoryPage() {
                         trackingCode={row.trackingCode}
                         copyLabel={`Copy the tracking number for ${rowLabel}`}
                       />
-                      {/* EasyPost mints a public tracking page for every
-                          tracker — the one thing the ticket said an aggregator
-                          would have been bought for. Scheme-checked here as
-                          well as server-side: the value arrives in a webhook
-                          body, which is seller-forgeable. */}
-                      {isHttpsUrl(row.publicTrackingUrl) && (
+                      {/* NEO-764: NeonBinder's own scan page, one private
+                          link per label, in place of EasyPost's. It shows only
+                          while the row has a token (older rows wait for the
+                          backfill). */}
+                      {row.scanPageToken && (
                         <span className="block">
                           <a
-                            href={row.publicTrackingUrl}
+                            href={scanPagePath(row.scanPageToken)}
                             target="_blank"
                             rel="noopener noreferrer"
                             // a11y (2.5.8): a standalone link, not one inside a
@@ -565,9 +535,11 @@ export default function LabelHistoryPage() {
                               a buyer cannot be sent a click. Same shared Copy
                               control as the tracking number — its own status
                               span rather than the row's shared one, so a copy
-                              result can never overwrite a reprint failure. */}
+                              result can never overwrite a reprint failure. The
+                              origin is the site's own, so a preview's link
+                              points at that preview (as ShareLink does). */}
                           <CopyButton
-                            value={row.publicTrackingUrl}
+                            value={scanPageUrl(window.location.origin, row.scanPageToken)}
                             copyLabel={`Copy the public scan page link for ${rowLabel}`}
                             copiedMessage="Scan page link copied."
                             // Not "select it and copy it": the URL is not on
@@ -575,14 +547,6 @@ export default function LabelHistoryPage() {
                             // that exists — open it and take it from the bar.
                             failedMessage="Couldn't copy — open the link and copy it from your browser's address bar."
                           />
-                          {/* track.easypost.com is not a domain a buyer
-                              recognises, and an unrecognised link from a
-                              stranger is one nobody clicks. Say what is on the
-                              other side before they have to guess. */}
-                          <span className="block text-xs text-ink-3">
-                            EasyPost&apos;s tracking page — same USPS scans, no
-                            login.
-                          </span>
                         </span>
                       )}
                     </dd>
@@ -660,39 +624,13 @@ export default function LabelHistoryPage() {
                         unmounted: `aria-controls` above must point at an
                         element that exists, and `hidden` takes it out of the
                         accessibility tree exactly as removing it would. */}
-                    <ol
+                    <ScanTimeline
+                      scans={scans}
                       id={scansId}
                       hidden={!scansOpen}
-                      aria-label={`USPS scans for ${rowLabel}`}
-                      className="mt-2 space-y-1 border-l border-rule pl-3 text-sm"
-                    >
-                      {scans.map((scan, index) => (
-                        <li
-                          key={`${scan.at}-${index}`}
-                          className="text-ink-2"
-                        >
-                          {/* Absolute times here, relative on the summary
-                              line. Opening the timeline is what a seller does
-                              when "2d ago" stopped being enough. */}
-                          <time
-                            dateTime={new Date(scan.at).toISOString()}
-                            className="text-ink-3"
-                          >
-                            {formatAbsoluteTime(scan.at)}
-                          </time>
-                          <span aria-hidden="true"> · </span>
-                          <span className="sr-only">, </span>
-                          {glossScanMessage(scan.message)}
-                          {formatScanPlace(scan) && (
-                            <>
-                              <span aria-hidden="true"> · </span>
-                              <span className="sr-only">, </span>
-                              {formatScanPlace(scan)}
-                            </>
-                          )}
-                        </li>
-                      ))}
-                    </ol>
+                      label={`USPS scans for ${rowLabel}`}
+                      className="mt-2"
+                    />
                   </div>
                 )}
 

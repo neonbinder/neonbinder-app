@@ -1,0 +1,172 @@
+/**
+ * NEO-764 — the buyer's scan page: logged out, read-only, one not-found for
+ * every dead end, `noindex` while open, and nothing on it a buyer's link
+ * should not carry.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
+
+const queries = vi.hoisted(() => ({
+  scanPage: undefined as unknown,
+  /** Every `scanPage` call's args, `"skip"` included. */
+  scanPageArgs: [] as unknown[],
+}));
+
+vi.mock("convex/react", () => ({
+  useQuery: (ref: unknown, args: unknown) => {
+    const name = String((ref as { _name?: string })?._name ?? ref);
+    if (name.includes("scanPage")) {
+      queries.scanPageArgs.push(args);
+      return args === "skip" ? undefined : queries.scanPage;
+    }
+    return undefined;
+  },
+}));
+
+vi.mock("@/convex/_generated/api", () => ({
+  api: {
+    publicTracking: { scanPage: "publicTracking:scanPage" },
+    publicProfile: { getPublicProfileByUsername: "publicProfile:getPublicProfileByUsername" },
+  },
+}));
+
+import BuyerScanPage from "./page";
+
+const TOKEN = "AbCdEfGhIjKlMnOpQrStUv";
+
+/** The four scans of a real First-Class letter, oldest first, as the query answers them. */
+const OUT_FOR_DELIVERY = {
+  status: "out_for_delivery",
+  scans: [
+    { at: Date.UTC(2026, 8, 1, 15, 0), message: "Origin Processing Cancellation of Postage", city: "MADISON", state: "WI" },
+    { at: Date.UTC(2026, 8, 2, 15, 0), message: "Departed USPS Regional Facility", city: "MINNEAPOLIS", state: "MN" },
+    { at: Date.UTC(2026, 8, 3, 15, 0), message: "Arrived at USPS Regional Facility", city: "SEATTLE", state: "WA" },
+    // A zip rides along only to prove the page cannot show one.
+    { at: Date.UTC(2026, 8, 4, 15, 0), message: "Delivery", city: "OLYMPIA", state: "WA", zip: "98501" },
+  ],
+};
+
+function renderAt(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/track/:token" element={<BuyerScanPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  queries.scanPage = undefined;
+  queries.scanPageArgs = [];
+});
+
+afterEach(() => {
+  cleanup();
+  document.head.querySelectorAll('meta[name="robots"]').forEach((m) => m.remove());
+});
+
+describe("a letter with scans", () => {
+  beforeEach(() => {
+    queries.scanPage = OUT_FOR_DELIVERY;
+  });
+
+  it("shows the status pill, the expectation line and every scan with its town", () => {
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByRole("heading", { level: 1 })).toBeTruthy();
+    expect(screen.getByText("Out for delivery — last USPS scan")).toBeTruthy();
+    expect(screen.getByText(/the finish line/i)).toBeTruthy();
+    const list = screen.getByRole("list", { name: "USPS scans" });
+    const items = within(list).getAllByRole("listitem");
+    expect(items).toHaveLength(4);
+    expect(items[0].textContent).toContain("MADISON, WI");
+    expect(items[3].textContent).toContain("OLYMPIA, WA");
+  });
+
+  it("glosses the postmark, which USPS words like a void", () => {
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByText(/cancellation of postage \(postmarked/i)).toBeTruthy();
+  });
+
+  it("reads oldest first whatever order the scans arrive in", () => {
+    queries.scanPage = { ...OUT_FOR_DELIVERY, scans: [...OUT_FOR_DELIVERY.scans].reverse() };
+    renderAt(`/track/${TOKEN}`);
+    const items = within(screen.getByRole("list", { name: "USPS scans" })).getAllByRole("listitem");
+    expect(items[0].textContent).toContain("MADISON, WI");
+    expect(items[3].textContent).toContain("OLYMPIA, WA");
+  });
+
+  it("never shows a zip, and asks only the one question, by token", () => {
+    const { container } = renderAt(`/track/${TOKEN}`);
+    expect(container.textContent).not.toContain("98501");
+    expect(queries.scanPageArgs).toEqual([{ token: TOKEN }]);
+  });
+
+  it("carries no Check button, name, address, tracking number, cost or weight", () => {
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/\$\d|\boz\b|tracking number/i);
+  });
+
+  it("keeps the page out of search engines", () => {
+    renderAt(`/track/${TOKEN}`);
+    expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex");
+  });
+});
+
+describe("a letter with no scans yet", () => {
+  it("says so in one line that never mentions a Check button", () => {
+    queries.scanPage = { status: "pre_transit", scans: [] };
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByText("Label printed — no scans yet")).toBeTruthy();
+    expect(screen.getByText(/first scan usually lands the day it's mailed/i)).toBeTruthy();
+    expect(screen.queryByText(/hit check/i)).toBeNull();
+    expect(screen.queryByRole("list", { name: "USPS scans" })).toBeNull();
+  });
+
+  it("copes with no status at all", () => {
+    queries.scanPage = { scans: [] };
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByText("Label printed — no scans yet")).toBeTruthy();
+  });
+});
+
+describe("loading", () => {
+  it("shows a spinner with a name, not the not-found screen", () => {
+    queries.scanPage = undefined;
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByRole("status").textContent).toContain("Loading");
+    expect(screen.queryByRole("heading", { name: "Nothing to see here" })).toBeNull();
+  });
+});
+
+describe("a link that goes nowhere", () => {
+  it("shows the not-found screen for a token nobody holds", () => {
+    queries.scanPage = null;
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByRole("heading", { name: "Nothing to see here" })).toBeTruthy();
+    expect(screen.getByText(/ask your seller to send it again/i)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Go to NeonBinder" })).toBeTruthy();
+  });
+
+  it.each([
+    ["too short", "AbCdEfGhIjKlMnOpQrStU"],
+    ["too long", "AbCdEfGhIjKlMnOpQrStUvW"],
+    ["a dot", "AbCdEfGhIjKlMnOpQrSt.v"],
+    ["a plus", "AbCdEfGhIjKlMnOpQrSt+v"],
+  ])("shows the not-found screen for a token that is %s, without asking the server", (_why, bad) => {
+    queries.scanPage = OUT_FOR_DELIVERY;
+    renderAt(`/track/${bad}`);
+    expect(screen.getByRole("heading", { name: "Nothing to see here" })).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "USPS scans" })).toBeNull();
+    expect(queries.scanPageArgs.every((a) => a === "skip")).toBe(true);
+  });
+
+  it("is kept out of search engines too", () => {
+    queries.scanPage = null;
+    renderAt(`/track/${TOKEN}`);
+    expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex");
+  });
+});

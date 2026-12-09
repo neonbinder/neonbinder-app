@@ -347,7 +347,7 @@ export default function ShippingLabelsPage() {
                   <span className="text-neon-blue-text font-bold text-xl">▸</span>
                   <div>
                     <h3 className="font-semibold text-ink-2">Tracking, Copied, Done</h3>
-                    <p>Every purchase hands you a tracking number with a copy button, ready to paste back to your buyer. Then Label History picks up the story — every USPS sorting scan, right up to &quot;out for delivery.&quot;</p>
+                    <p>Every purchase hands you a tracking number with a copy button, ready to paste back to your buyer. Then Label History picks up the story — every USPS sorting scan, right up to &quot;out for delivery.&quot; Every label also gets a free tracking link your buyer can open without signing up.</p>
                   </div>
                 </div>
                 <div className="flex items-start gap-3">
