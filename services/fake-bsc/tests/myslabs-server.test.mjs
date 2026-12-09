@@ -201,7 +201,7 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
       isNums(r.body, wantPrice, wantShip, "POST");
       const id = r.body.id;
       isNums((await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body, wantPrice, wantShip, "GET");
-      const put = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: raw({ price: "20.25", shipping_cost: "1.5", card_type: null }) });
+      const put = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: raw({ price: "20.25", shipping_cost: "1.5" }) });
       isNums(put.body, 20.25, 1.5, "PUT");
       const mine = (await ms(fake, "GET", `${V2}/my/slabs?page_count=100`, { token: tok })).body.find((x) => x.id === id);
       isNums(mine, 20.25, 1.5, "my/slabs");
@@ -261,7 +261,7 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
   it("the rule applies to the slab a PUT leaves: offers switched on without a minimum are refused, a kept minimum satisfies it", async () => {
     const created = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-put-offers" }) });
     const id = created.body.id;
-    const put = (over) => ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: raw({ card_type: null, external_id: "NB3-put-offers", ...over }) });
+    const put = (over) => ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: raw({ external_id: "NB3-put-offers", ...over }) });
     const refused = await put({ allow_offer: true });
     assert.equal(refused.status, 400);
     assert.deepEqual(refused.body, NO_MINIMUM);
@@ -463,23 +463,56 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
     });
   });
 
-  it("a PUT on a raw single: card_type omitted is refused as required, card_type \"\" is accepted and leaves the slab without one (pinned as the fake answers today; the real API refused null, unconfirmed)", async () => {
+  it("a PUT on a raw single: card_type omitted is accepted (as the real API does, NEO-763), \"\" is accepted, null is refused", async () => {
     const id = (await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-put-ct" }) })).body.id;
     const full = raw({ price: "11.00", external_id: "NB3-put-ct" });
+    assert.ok(!("card_type" in full));
     const omitted = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: full });
-    assert.equal(omitted.status, 400);
-    assert.deepEqual(omitted.body, { card_type: ["This field is required."] });
-    const empty = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: { ...full, card_type: "" } });
+    assert.equal(omitted.status, 200);
+    assert.equal(omitted.body.card_type, null);
+    assert.equal(omitted.body.price, 11);
+    const empty = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: { ...full, price: "12.00", card_type: "" } });
     assert.equal(empty.status, 200);
     assert.equal(empty.body.card_type, null);
-    assert.equal(empty.body.price, 11);
+    assert.equal(empty.body.price, 12);
+    // null is refused (the body text is inferred, see CONTRACT.md); the slab is left as it was.
+    const nulled = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: { ...full, price: "13.00", card_type: null } });
+    assert.equal(nulled.status, 400);
+    assert.deepEqual(nulled.body, { card_type: ["This field may not be null."] });
+    assert.equal((await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body.price, 12);
+    // a POST is unchanged: a raw create may still carry card_type null
+    assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ card_type: null, external_id: "NB3-post-null" }) })).status, 201);
   });
 
-  it("a PUT carries the whole slab: each required field is named when missing, card_type may be null", async () => {
+  it("a PUT with a bogus publish_type and no card_type is refused on publish_type, not card_type", async () => {
+    const id = (await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-put-bogus-pt" }) })).body.id;
+    const full = raw({ price: "11.00", external_id: "NB3-put-bogus-pt" });
+    assert.ok(!("card_type" in full));
+    const r = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: { ...full, publish_type: "NOPE" } });
+    assert.equal(r.status, 400);
+    const PUBLISH = "Invalid publish type. Expected one of ['SLABBED_CARD', 'SLABBED_COMIC', 'RAW_CARD_SINGLE', 'RAW_CARD_LOT', 'WAX', 'RAW_COMIC_SINGLE', 'RAW_COMIC_LOT']";
+    assert.deepEqual(r.body, { condition: [PUBLISH], category: [PUBLISH], card_type: [PUBLISH], publish_type: [PUBLISH] });
+  });
+
+  it("a graded PUT still must carry card_type (null is fine there); omitted is refused with the card-type message", async () => {
+    const id = (await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: graded({ external_id: "NB3-put-gr" }) })).body.id;
+    const full = graded({ price: "15.00", external_id: "NB3-put-gr" });
+    const { card_type: _drop, ...omitted } = full;
+    const refused = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: omitted });
+    assert.equal(refused.status, 400);
+    assert.deepEqual(refused.body, { card_type: ["Invalid card type. Expected one of ['PSA', 'BECKETT', 'SGC', 'CGC', 'BVG', 'CSG', 'OTHER']"] });
+    const ok = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: full });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.card_type, "PSA");
+    assert.equal(ok.body.price, 15);
+    assert.equal((await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: { ...full, card_type: null } })).status, 200);
+  });
+
+  it("a PUT carries the whole slab: each required field is named when missing (card_type is a raw card's one exception)", async () => {
     const created = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-put-R-A" }) });
     const id = created.body.id;
-    const full = raw({ price: "11.00", card_type: null, external_id: "NB3-put-R-A" });
-    for (const f of ["title", "price", "year", "allow_offer", "category", "card_type", "publish_type"]) {
+    const full = raw({ price: "11.00", external_id: "NB3-put-R-A" });
+    for (const f of ["title", "price", "year", "allow_offer", "category", "publish_type"]) {
       const body = { ...full };
       delete body[f];
       const r = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body });
@@ -502,7 +535,7 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
   });
 
   it("GET, PUT and DELETE of a slab that is not there are 404 `Not found`", async () => {
-    for (const [m, body] of [["GET"], ["PUT", raw({ card_type: null })], ["DELETE"]]) {
+    for (const [m, body] of [["GET"], ["PUT", raw()], ["DELETE"]]) {
       const r = await ms(fake, m, `${V2}/slabs/99`, { token: tok, ...(body ? { body } : {}) });
       assert.equal(r.status, 404, m);
       assert.deepEqual(r.body, { detail: "Not found" });
@@ -516,7 +549,7 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
     assert.equal(del.status, 204);
     assert.equal(del.text, "");
     assert.equal((await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).status, 404);
-    assert.equal((await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: raw({ card_type: null }) })).status, 404);
+    assert.equal((await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: raw() })).status, 404);
     assert.equal((await ms(fake, "DELETE", `${V2}/slabs/${id}`, { token: tok })).status, 404);
   });
 
@@ -553,7 +586,7 @@ describe("fake MySlabs: namespaces stay apart, non-sellers get 403", () => {
     const id = (await ms(fake, "POST", `${V2}/slabs`, { token: a, body: raw() })).body.id;
     assert.equal((await ms(fake, "GET", `${V2}/slabs/${id}`, { token: b })).status, 404);
     assert.equal((await ms(fake, "DELETE", `${V2}/slabs/${id}`, { token: b })).status, 404);
-    assert.equal((await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: b, body: raw({ card_type: null }) })).status, 404);
+    assert.equal((await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: b, body: raw() })).status, 404);
     assert.deepEqual((await ms(fake, "GET", `${V2}/my/slabs?page_count=10`, { token: b })).body, []);
     assert.equal((await ms(fake, "GET", `${V2}/my/slabs?page_count=10`, { token: a })).body.length, 1);
     const list = await fake.call("GET", "/__fake/myslabs/slabs?ns=iso-b");
@@ -562,7 +595,7 @@ describe("fake MySlabs: namespaces stay apart, non-sellers get 403", () => {
 
   it("a non-seller's slab writes answer the spec's 403; its reads work and are empty", async () => {
     const n = await seller(fake, "iso-c", "nonseller");
-    for (const [m, p, body] of [["POST", "/slabs", raw()], ["PUT", "/slabs/1", raw({ card_type: null })]]) {
+    for (const [m, p, body] of [["POST", "/slabs", raw()], ["PUT", "/slabs/1", raw()]]) {
       const r = await ms(fake, m, `${V2}${p}`, { token: n, body });
       assert.equal(r.status, 403, m);
       assert.deepEqual(r.body, { detail: "Must have a seller account to create a slab" });
@@ -984,10 +1017,7 @@ describe("fake MySlabs: captures", () => {
     const real = await store(name, 400, shapeOf({ detail: ["x"], card_type: ["x"] }));
     assert.equal(real.body.verdict, "shape_drift");
     assert.ok(real.body.paths.length > 0);
-    // No evidence ties a null card_type to the real 400: the fake still accepts it on a raw card.
-    const tok2 = await seller(fake, "put-null-ns");
-    const id = (await ms(fake, "POST", `${V2}/slabs`, { token: tok2, body: raw() })).body.id;
-    assert.equal((await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok2, body: raw({ card_type: null }) })).status, 200);
+    // A real refusal in another shape does not change the PUT validation (NEO-763 changed it from the two raw-PUT captures, not from this).
   });
 
   it("an unknown MySlabs name is refused", async () => {

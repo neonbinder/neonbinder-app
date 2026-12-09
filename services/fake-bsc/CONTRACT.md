@@ -1497,14 +1497,18 @@ lists `GET /slabs` (everyone's for-sale, here the namespace's) and `GET
     (DRF would coerce it): neither is probed. When several fields are wrong
     the fake answers the first only (DRF would list them all; **unconfirmed**).
 - **`PUT` needs the full body** (every required field), not a patch; an omitted
-  optional field keeps its value. The fake, following the spec's list, requires
-  the `card_type` key (`null` or `""` are fine on a raw card; omitted is `400
-  "This field is required." under `card_type`). The real API refused a raw-card PUT with
-  `card_type: null` (`400`, body unread), and the spec both lists `card_type`
-  as required and needs none for a raw single; **which body the real API takes
-  is not known until the next capture answers U9**, so the fake's PUT
-  validation is unchanged until then (**unconfirmed**: the fake still accepts
-  `card_type: null` on a raw-card PUT, which the real API refused). `DELETE` honours `reject_pending_offers`
+  optional field keeps its value. **`card_type` on a raw card's PUT is omitted
+  (U9, answered by two real captures):** a raw single PUT with `card_type: null`
+  was `400` (capture of 2026-12-07; the body text was not recorded) and the same
+  PUT with the key omitted was `200` (capture of 2026-12-08). The fake therefore
+  accepts a raw-card PUT without `card_type` (the stored card type stays null;
+  `""` is also accepted and leaves it null) and refuses `card_type: null` on a
+  raw card with `400 {"card_type": ["This field may not be null."]}`, **a body
+  text inferred from the fake's DRF null message, not recorded**. A graded PUT
+  is unchanged: omitting `card_type` is `400` under `card_type` with the
+  card-type message (the same as a graded create); `null` is still accepted
+  there (not probed). A `POST` is unchanged and never needs
+  it. `DELETE` honours `reject_pending_offers`
   (pending offers block the delete with the spec's 403 text unless it is true);
   a sold or being-paid-for slab is `403 "Cannot delete a sold slab"` / `"Cannot
   delete a slab that is being paid for or has active offers"`. A deleted slab
@@ -1633,4 +1637,4 @@ adapter leans on it:
 | U6 | `GET /slabs/:id` carries `sold_date` | whether it does |
 | U7 | A non-seller's 403 text | the real text (only if the account is not a seller) |
 | U8 | A `for_sale: false` slab is not in the for-sale list | whether it is hidden |
-| U9 | The real PUT body for a raw card (`card_type` omitted, `""` or `null`) | each variant's status and error text, and the one that worked |
+| U9 | The real PUT body for a raw card (`card_type` omitted, `""` or `null`) | **Answered (NEO-763):** `null` is `400` (capture of 2026-12-07, body text unread, so the fake's refusal text is inferred); omitted is `200` (capture of 2026-12-08). `""` was not tried by either capture; the fake accepts it. |

@@ -1273,6 +1273,27 @@ describe("NEO-291: the card-prefix write is admin-gated, and the whole-metadata 
     });
   });
 
+  /**
+   * NEO-626 — `storeSelectorOptions` is the public write the sync stores through
+   * (its batch twin `storeSetBuckets` is internal). It had no pin: a signed-in
+   * non-admin must be refused before any row is written.
+   */
+  test("selectorOptions.storeSelectorOptions refuses a signed-in non-admin and a signed-out caller", async () => {
+    const t = convexTest(schema, modules);
+    const call = (tt: ReturnType<typeof convexTest>) =>
+      tt.mutation(api.selectorOptions.storeSelectorOptions, {
+        level: "sport",
+        options: [{ value: "Baseball", platformData: {} }],
+      });
+    await expect(call(t.withIdentity(SIGNED_IN))).rejects.toThrow();
+    await expect(call(t)).rejects.toThrow();
+    // Refused before any write.
+    expect(await t.run(async (ctx) => ctx.db.query("selectorOptions").collect())).toEqual([]);
+    // And it is the admin gate that refused them: an admin's call lands.
+    await call(t.withIdentity(ADMIN));
+    expect(await t.run(async (ctx) => ctx.db.query("selectorOptions").collect())).toHaveLength(1);
+  });
+
   test("the whole-metadata mutation stays deleted", () => {
     // `api` is a proxy that resolves any name, so the source is the proof.
     const src = readFileSync(join(__dirname, "selectorOptions.ts"), "utf8");

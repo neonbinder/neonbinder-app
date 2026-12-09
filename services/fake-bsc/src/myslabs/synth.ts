@@ -80,7 +80,11 @@ export const EXTERNAL_ID_MAX = 255;
 export const MAX_PAGE_COUNT = 100;
 const MAX_MONEY_CENTS = 999_999_999;
 
-/** The fields a create or update must carry (spec order); `card_type` may be `null`. */
+/**
+ * The fields a create or update must carry (spec order). On an update `card_type`
+ * is required only when the slab is graded (and may be `null` there); a raw card's
+ * PUT carries no `card_type` at all (NEO-763, U9: two real captures).
+ */
 const REQUIRED_CREATE = ["title", "price", "year", "publish_type", "category"] as const;
 const REQUIRED_UPDATE = ["title", "price", "year", "allow_offer", "category", "card_type", "publish_type"] as const;
 
@@ -123,7 +127,7 @@ export function readSlabBody(body: unknown, mode: "create" | "update", existing?
   if (!isObj(body)) return { ok: false, body: { error: "The request body must be a JSON object" } };
   const required = mode === "create" ? REQUIRED_CREATE : REQUIRED_UPDATE;
   for (const f of required) {
-    // `card_type` is nullable on the wire and judged below with the publish type (a graded create answers with its own message).
+    // `card_type` is nullable on the wire and judged below with the publish type: a graded body without it gets the card-type message, a raw PUT may omit it (NEO-763).
     if (f === "card_type") continue;
     if (!(present(body[f]) || (f === "allow_offer" && typeof body[f] === "boolean"))) return { ok: false, body: body[f] === null ? fieldNullBody(f) : fieldRequiredBody(f) };
   }
@@ -182,8 +186,10 @@ export function readSlabBody(body: unknown, mode: "create" | "update", existing?
       patch.grade = body.grade;
     } else if (body.grade === null) patch.grade = null;
   } else {
-    // Not probed: a PUT of a raw slab must carry the key (the spec's list; null is the fake's accepted value).
-    if (mode === "update" && body.card_type === undefined) return { ok: false, body: fieldRequiredBody("card_type") };
+    // Real MySlabs answered 400 to `card_type: null` on a raw single PUT (capture of
+    // 2026-12-07) and 200 with the key omitted (2026-12-08, NEO-763). The body text was not
+    // recorded, so the fake's DRF null message stands in (inferred).
+    if (mode === "update" && body.card_type === null) return { ok: false, body: fieldNullBody("card_type") };
     patch.cardType = null;
     patch.grade = null;
   }
