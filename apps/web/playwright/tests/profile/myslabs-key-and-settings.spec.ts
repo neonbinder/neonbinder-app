@@ -20,10 +20,13 @@
 //      on MySlabs.", focus on the MySlabs heading, and the key nowhere on the
 //      page (no field holds it, no text shows it).
 //   4. Listing settings start at the defaults (offers on, $10 minimum, $0
-//      shipping). Offers off, a $12.50 minimum and $3 shipping are saved
-//      ("Saved."; one client's writes land in order, so the line also says the
-//      switch's write has landed), and a reload keeps all three. They are put
-//      back to the defaults the same way.
+//      shipping, a 70% minimum offer). Offers off, a $12.50 minimum, $3 shipping
+//      and an 85% minimum offer are saved ("Saved."; one client's writes land in
+//      order, so the line also says the switch's write has landed), and a reload
+//      keeps all four. A 0% minimum offer is refused on its field ("Enter a whole
+//      number from 1 to 100.", the keyboard left in it), and the refused form
+//      saves none of its fields: after a reload the $3 shipping changed beside it
+//      and the 85% still stand. They are put back to the defaults the same way.
 //   5. The webhook: a read-only "Webhook URL" holding the seller's own address,
 //      and "Copy webhook URL" says "Webhook URL copied."
 //   6. Replace key opens the key field with the keyboard in it; Keep current key
@@ -33,7 +36,7 @@
 //      the key field is back with the keyboard in it, the settings stay, and
 //      the webhook is gone.
 // axe (light and dark) on the not-connected page, the empty-save refusal, the
-// connected page, and the open dialog.
+// connected page, the refused minimum offer, and the open dialog.
 //
 // Paused (`PAUSED_PLATFORMS` names myslabs): the panel says MySlabs is on a
 // break and offers no key field; that branch ends in hard asserts (R2). Not
@@ -69,10 +72,11 @@ const KEY_MISSING = "Paste your MySlabs key first.";
 const KEY_SAVED = "Key saved. MySlabs is connected.";
 const CONNECTED = "Rockin' on MySlabs.";
 const SETTINGS_SAVED = "Saved. These apply to every slab NeonBinder makes.";
+const PERCENT_REFUSED = "Enter a whole number from 1 to 100.";
 const DISCONNECTED = "Disconnected from MySlabs. Every slab NeonBinder put up there is down.";
 const KEYS_URL = "https://www.myslabs.com/api/v2/keys";
-/** The defaults every seller starts with (convex/lib/myslabsSettings.ts). */
-const DEFAULTS = { minimum: "10", shipping: "0" } as const;
+/** The defaults every seller starts with (convex/lib/myslabsSettings.ts): the minimum offer is a percent of the price. */
+const DEFAULTS = { minimum: "10", shipping: "0", offerPercent: "70" } as const;
 
 /** What the failing run needs undone, filled as the flow goes. */
 const written: { connected?: boolean; disconnected?: boolean; settingsChanged?: boolean } = {};
@@ -92,14 +96,18 @@ function panelOf(page: Page) {
     offers: panel.getByRole("checkbox", { name: "Take offers", exact: true }),
     minimum: panel.getByRole("textbox", { name: "Minimum price ($)", exact: true }),
     shipping: panel.getByRole("textbox", { name: "Shipping ($)", exact: true }),
+    minimumOffer: panel.getByRole("textbox", { name: "Minimum offer (%)", exact: true }),
     saveSettings: panel.getByRole("button", { name: "Save settings", exact: true }),
     webhook: panel.getByRole("region", { name: "Webhook", exact: true }),
     said: (text: string) => panel.getByRole("status").filter({ hasText: text }),
   };
 }
 
-/** Sets the three listing settings and saves them; the switch first, so "Saved." also says its write landed. */
-async function saveSettings(page: Page, to: { offers: boolean; minimum: string; shipping: string }): Promise<void> {
+/** Sets the four listing settings and saves them; the switch first, so "Saved." also says its write landed. */
+async function saveSettings(
+  page: Page,
+  to: { offers: boolean; minimum: string; shipping: string; offerPercent: string },
+): Promise<void> {
   const p = panelOf(page);
   // The pointer: a click on the switch's label, "Take offers" (the whole row is the label). The input
   // itself is visually hidden under the switch's drawn track, so a click aimed at it lands on the
@@ -108,6 +116,7 @@ async function saveSettings(page: Page, to: { offers: boolean; minimum: string; 
   await expect(p.offers).toBeChecked({ checked: to.offers });
   await p.minimum.fill(to.minimum);
   await p.shipping.fill(to.shipping);
+  await p.minimumOffer.fill(to.offerPercent);
   await p.saveSettings.click();
   await expect(p.said(SETTINGS_SAVED)).toBeVisible();
 }
@@ -138,7 +147,7 @@ test.afterEach(async ({ context }) => {
 });
 
 test(
-  "Profile -> Credentials -> MySlabs: a pasted key connects and is never shown back, the listing settings save and survive a reload, the webhook URL copies, Replace key and Disconnect hand the keyboard back, and an empty key is refused",
+  "Profile -> Credentials -> MySlabs: a pasted key connects and is never shown back, the listing settings save and survive a reload (a minimum offer outside 1-100% refused), the webhook URL copies, Replace key and Disconnect hand the keyboard back, and an empty key is refused",
   { tag: ["@profile", "@credentials"] },
   async ({ page, signIn, env, myslabsFake }) => {
     written.connected = false;
@@ -193,6 +202,7 @@ test(
     await expect(p.offers).toBeChecked();
     await expect(p.minimum).toHaveValue(DEFAULTS.minimum);
     await expect(p.shipping).toHaveValue(DEFAULTS.shipping);
+    await expect(p.minimumOffer).toHaveValue(DEFAULTS.offerPercent);
     await expect(p.saveSettings).toBeVisible();
     const settingsBox = await p.settings.boundingBox();
     const keyBox = await p.keyField.boundingBox();
@@ -239,22 +249,43 @@ test(
     await expect(p.disconnect).toBeVisible();
     await expectAccessible(page, { label: "Profile, MySlabs connected" });
 
-    // --- 4. Listing settings: the defaults, changed, kept through a reload, put back ------------------
+    // --- 4. Listing settings: the defaults, changed, kept through a reload, a refusal, put back ----------
     await expect(p.settings.getByRole("heading", { level: 3, name: "Listing settings", exact: true })).toBeVisible();
     await expect(p.offers).toBeChecked();
     await expect(p.minimum).toHaveValue(DEFAULTS.minimum);
     await expect(p.shipping).toHaveValue(DEFAULTS.shipping);
+    await expect(p.minimumOffer).toHaveValue(DEFAULTS.offerPercent);
     written.settingsChanged = true;
-    await saveSettings(page, { offers: false, minimum: "12.50", shipping: "3" });
+    await saveSettings(page, { offers: false, minimum: "12.50", shipping: "3", offerPercent: "85" });
     await page.reload();
     await expect(p.heading).toBeVisible({ timeout: LAUNCH_GATE });
     await expect(p.offers).toBeChecked({ checked: false });
     await expect(p.minimum).toHaveValue("12.50");
     await expect(p.shipping).toHaveValue("3");
+    await expect(p.minimumOffer).toHaveValue("85");
+
+    // A 0% minimum offer: refused on its own field, the keyboard left in it, and nothing saved. The
+    // shipping changed beside it proves the refusal holds back the whole form, not just the percent.
+    await p.shipping.fill("4");
+    await p.minimumOffer.fill("0");
+    await p.saveSettings.click();
+    await expect(p.minimumOffer).toHaveAttribute("aria-invalid", "true");
+    await expect(p.minimumOffer).toHaveAccessibleDescription(PERCENT_REFUSED);
+    await expect(p.minimumOffer).toBeFocused();
+    // R2: the refusal above first; then no "Saved." and the other fields are not marked.
+    await expect(p.said(SETTINGS_SAVED)).toHaveCount(0);
+    await expect(p.shipping).not.toHaveAttribute("aria-invalid", "true");
+    await expectAccessible(page, { label: "Profile, MySlabs, a 0% minimum offer refused" });
+    await page.reload();
+    await expect(p.heading).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(p.minimumOffer).toHaveValue("85");
+    await expect(p.shipping).toHaveValue("3");
+
     await saveSettings(page, { offers: true, ...DEFAULTS });
     written.settingsChanged = false;
     await expect(p.minimum).toHaveValue(DEFAULTS.minimum);
     await expect(p.shipping).toHaveValue(DEFAULTS.shipping);
+    await expect(p.minimumOffer).toHaveValue(DEFAULTS.offerPercent);
 
     // --- 5. The webhook: the seller's own address, read-only, and Copy --------------------------------
     // The copy goes to the browser's clipboard, which the page may write to once granted.
@@ -298,6 +329,7 @@ test(
     // The settings stay, so they can be set again before reconnecting.
     await expect(p.settings).toBeVisible();
     await expect(p.minimum).toHaveValue(DEFAULTS.minimum);
+    await expect(p.minimumOffer).toHaveValue(DEFAULTS.offerPercent);
     // R2: the positives above first; then the connection's own parts are gone.
     await expect(p.panel.getByText(CONNECTED, { exact: true })).toHaveCount(0);
     await expect(p.webhook).toHaveCount(0);

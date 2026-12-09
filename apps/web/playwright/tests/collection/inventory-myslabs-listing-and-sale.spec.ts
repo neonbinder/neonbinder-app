@@ -10,6 +10,8 @@
 //   0. Not wired: the spec FAILS loudly, naming the setup (GUIDE hard rule 1).
 //      Paused (`PAUSED_PLATFORMS` names myslabs): Profile says MySlabs is on a
 //      break and offers no key field, a hard end (R2).
+//   0b. A display name on the public profile, so Admin -> Sync Status can be
+//      read for this worker's collector (step 4b).
 //   1. Two cards in a per-attempt hand-made set (Set Builder), each for a
 //      minted player in the worker's own sport (no lookup is made).
 //   2. A box of their own, every other box set to in-person BEFORE MySlabs
@@ -22,6 +24,17 @@
 //      under Recent syncs, no error (the 15-minute poll may have listed them
 //      first: the line is the proof either way). The fake holds two slabs for
 //      sale, one titled for each card.
+//   4b. The minimum offer raised from the default 70% to 80% (NEO-761; Jason:
+//      "lets set as a percent. Default it to 70% and make it editable in the
+//      MySlabs settings."): the save re-sends every live slab. Walked to rest,
+//      the set reads "Synced, 2 listed" on Sync status; the run's steps are on
+//      Admin -> Sync Status (NEO-759: the seller's tab draws no finished run's
+//      steps), where it has a done "Set prices" step (a live slab's update;
+//      step 4's run only went live) and no "Go live", and the set's row reads
+//      "2 listed, 2 updated". Admin names the collector by display name, so the
+//      spec sets its own on the public profile first. The amount itself
+//      (round(price x percent / 100)) is pinned by
+//      convex/lib/myslabsListing.test.ts: no screen shows it.
 //   5. A buyer commits to card A's slab and has not paid: after the sales poll,
 //      Sales holds "MySlabs order <slab>" marked "Payment pending", not yet a
 //      sale (stored, not applied: NEO-749 plan item 7; that it lowers nothing
@@ -43,11 +56,11 @@
 //      criteria for listing do not qualify as errors or even information that
 //      the user wants to see." So no "under your $N MySlabs minimum" line, no
 //      "Change your minimum" link, and no error on the set's line.
-//   7. Tidy up: the minimum back to $10 (A's box count already 0: the sale
+//   7. Tidy up: the minimum back to $10 and the minimum offer to 70% (A's box count already 0: the sale
 //      took its only copy), B's copy out through its drawer, the common price
 //      cleared, the box deleted, and MySlabs disconnected
-//      (which takes B's slab down). The afterEach restores the minimum and
-//      disconnects on a failure.
+//      (which takes B's slab down). The afterEach restores the minimum and the
+//      minimum offer and disconnects on a failure.
 // axe (light and dark) on Sync status with the cards listed, on Sales with the
 // order, on Out the Door with it, on the Pick List and on Sync status after the
 // minimum's run.
@@ -57,8 +70,9 @@
 // paid sale missing from Sales, Out the Door or the Pick List or named for
 // another marketplace, a paid order that stays in Out the Door (or on the Pick List) after its last
 // line is pulled, a slab listed at anything but its copy's own $12.00 (the $20
-// common price, say), a card under the minimum shown on Sync status (a line, a
-// link or an error on the set).
+// common price, say), a new minimum offer percent that re-sends no live slab,
+// a card under the minimum shown on Sync status (a line, a link or an error on
+// the set).
 //
 // Price: the hop lists each slab's price as NB sent it, so both slabs are read
 // at $12.00, their copies' own price, with the checklist's common price at $20
@@ -74,15 +88,16 @@
 // (`msl<token>`, under `E2E Test Sport <w>` › 2026 › `Topps`, `Insert` ›
 // `Slabs`, cards `1` and `2`, prefix registered in SET-REGISTRY.md), no
 // marketplace ids. Its MySlabs writes land on the worker's own fake seller. Its
-// NB writes are the signed-in user's own rows: the MySlabs connection and
-// minimum (restored), a minted box (deleted), two copies with photos
+// NB writes are the signed-in user's own rows: the public profile's username and
+// display name (left that way: Admin names the collector by it), the MySlabs
+// connection, its minimum and minimum offer (restored), a minted box (deleted), two copies with photos
 // (removed), and ONE paid MySlabs order, which stays stored until the pass's
 // reset (MySlabs reports no shipped state, so pulling its line is what ships it
 // and takes it off the Pick List and the dashboard's Out the Door). The set and
 // its cards stand. The checklist's common price (on the per-attempt set, so
 // nothing else reads it) is cleared in the tidy-up.
 //
-// Minted names (set, box, players) are single tokens from `env.ATTEMPT_TOKEN`.
+// Minted names (set, box, players, display name) are single tokens from `env.ATTEMPT_TOKEN`.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
@@ -95,10 +110,12 @@ import {
   createBox,
   deleteOpenBox,
   drillToCollectorChecklist,
+  finishedRun,
   followRunToEnd,
   followRunToRest,
   inventoryTabs,
   nameOf,
+  openAdminSyncStatus,
   putOtherBoxesInPerson,
   quantityField,
   queueSettled,
@@ -106,6 +123,7 @@ import {
   syncStatusTab,
   walkForCleanup,
   type CollectorSet,
+  type FinishedRun,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import type { FakeSlab } from "../../support/myslabsFake";
@@ -123,6 +141,9 @@ const PRICE = "12";
 const COMMON_PRICE = "20";
 const DEFAULT_MINIMUM = "10";
 const RAISED_MINIMUM = "15";
+/** The minimum offer, a whole percent of each slab's price: the default, and the one step 4b sets. */
+const DEFAULT_OFFER_PERCENT = "70";
+const RAISED_OFFER_PERCENT = "80";
 
 /** The words the screens say (lib/marketplace/listing-copy.ts, MySlabsPanel). */
 const TEST_MODE_LINE = "Test mode: this NeonBinder talks to a stand-in MySlabs, so nothing lists for real.";
@@ -137,7 +158,13 @@ const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "
 const PHOTO = "03-bowe-front.jpg";
 
 /** What the failing run needs undone, filled as the flow goes. */
-const written: { connected?: boolean; disconnected?: boolean; minimumRaised?: boolean; setLabel?: string } = {};
+const written: {
+  connected?: boolean;
+  disconnected?: boolean;
+  minimumRaised?: boolean;
+  offerRaised?: boolean;
+  setLabel?: string;
+} = {};
 
 /** The key that leaves a quantity field: Tab on a desktop, Enter on a phone. */
 const leaveKey = (isMobile: boolean) => (isMobile ? "Enter" : "Tab");
@@ -149,19 +176,22 @@ function credentialsOf(page: Page) {
     panel,
     heading: panel.getByRole("heading", { level: 2, name: MYSLABS, exact: true }),
     minimum: panel.getByRole("textbox", { name: "Minimum price ($)", exact: true }),
+    minimumOffer: panel.getByRole("textbox", { name: "Minimum offer (%)", exact: true }),
     saveSettings: panel.getByRole("button", { name: "Save settings", exact: true }),
     disconnect: panel.getByRole("button", { name: "Disconnect MySlabs", exact: true }),
     said: (text: string) => panel.getByRole("status").filter({ hasText: text }),
   };
 }
 
-/** Saves the MySlabs minimum price (Profile -> Credentials -> MySlabs must be open, connected). */
-async function saveMinimum(page: Page, dollars: string): Promise<void> {
+/** Saves the MySlabs minimum price and minimum offer (Profile -> Credentials -> MySlabs must be open, connected). */
+async function saveSettings(page: Page, to: { minimum: string; offerPercent: string }): Promise<void> {
   const c = credentialsOf(page);
-  await c.minimum.fill(dollars);
+  await c.minimum.fill(to.minimum);
+  await c.minimumOffer.fill(to.offerPercent);
   await c.saveSettings.click();
   await expect(c.said(SETTINGS_SAVED)).toBeVisible();
-  await expect(c.minimum).toHaveValue(dollars);
+  await expect(c.minimum).toHaveValue(to.minimum);
+  await expect(c.minimumOffer).toHaveValue(to.offerPercent);
 }
 
 /** Disconnect MySlabs through its confirm (Profile -> Credentials -> MySlabs must be open, connected). */
@@ -173,7 +203,22 @@ async function disconnectMyslabs(page: Page): Promise<void> {
   await expect(c.panel.getByRole("textbox", { name: "MySlabs key", exact: true })).toBeVisible();
 }
 
-// Pass or fail, the account ends with MySlabs NOT connected and its minimum at $10. On a
+/**
+ * NEO-759: Admin -> Sync Status for this worker's collector, opened on a SECOND
+ * page so the seller's page keeps its place. The seller's tab no longer draws a
+ * finished run's steps or its count line ("2 listed, 2 updated"); Admin still
+ * does, so step 4b's run is read there, after the walk on the tab. The admin
+ * page is closed only when `check` passed, so a red keeps it for the failure
+ * screenshot.
+ */
+async function onAdmin(page: Page, collector: string, setLabel: string, check: (run: FinishedRun) => Promise<void>): Promise<void> {
+  const admin = await page.context().newPage();
+  const region = await openAdminSyncStatus(admin, collector);
+  await check(finishedRun(region, setLabel, MYSLABS));
+  await admin.close();
+}
+
+// Pass or fail, the account ends with MySlabs NOT connected, its minimum at $10 and its minimum offer at 70%. On a
 // second page, so the failure screenshot keeps the page that failed. A run under way ends
 // first: Disconnect waits one out.
 test.afterEach(async ({ context }) => {
@@ -192,7 +237,9 @@ test.afterEach(async ({ context }) => {
     const keyField = c.panel.getByRole("textbox", { name: "MySlabs key", exact: true });
     await expect(c.disconnect.or(keyField).first()).toBeVisible();
     if (!(await c.disconnect.isVisible())) return;
-    if (written.minimumRaised) await saveMinimum(clean, DEFAULT_MINIMUM);
+    if (written.minimumRaised || written.offerRaised) {
+      await saveSettings(clean, { minimum: DEFAULT_MINIMUM, offerPercent: DEFAULT_OFFER_PERCENT });
+    }
     await disconnectMyslabs(clean);
   } finally {
     await clean.close();
@@ -206,6 +253,7 @@ test(
     written.connected = false;
     written.disconnected = false;
     written.minimumRaised = false;
+    written.offerRaised = false;
     written.setLabel = undefined;
 
     const set = `msl${env.ATTEMPT_TOKEN}`;
@@ -246,6 +294,17 @@ test(
     await expect(c.panel.getByText(CONNECTED, { exact: true })).toHaveCount(0);
     await expect(c.panel.getByRole("textbox", { name: "MySlabs key", exact: true })).toBeVisible();
 
+    // --- 0b. A name the admin screen can show: the label of "this worker's collector" ---------------
+    // Step 4b reads its run on Admin -> Sync Status, which names a collector by display name, else
+    // @username, else an opaque id; the per-user reset leaves no public profile, so the spec sets its own.
+    const collector = `Seller${env.ATTEMPT_TOKEN}`;
+    await page.goto("/profile/public");
+    await expect(page.getByRole("heading", { name: "Profile Settings" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await page.getByLabel(/^Username/).fill(env.TEST_USERNAME);
+    await page.getByLabel("Display Name").fill(collector);
+    await page.getByRole("button", { name: "Save Public Profile" }).click();
+    await expect(page.getByText(/^Profile saved/)).toBeVisible();
+
     // --- 1. Two cards in a hand-made set of the worker's own sport ----------------------------------
     // R9: the Set Builder drill helper (inside addCustomCard), then the second card in the same checklist.
     await addCustomCard(page, env, { set, variantType: "Insert", insertName: INSERT, cardNumber: "1", playerName: players.a });
@@ -264,8 +323,9 @@ test(
     await page.goto(CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     await expect(c.panel.getByText(CONNECTED, { exact: true })).toBeVisible();
-    // The minimum this spec's prices are set against: the default.
+    // The minimum this spec's prices are set against, and the minimum offer: the defaults.
     await expect(c.minimum).toHaveValue(DEFAULT_MINIMUM);
+    await expect(c.minimumOffer).toHaveValue(DEFAULT_OFFER_PERCENT);
 
     // --- 3. One copy of each card in the box, each with its own price and a photo -------------------
     await page.goto("/inventory?tab=checklists");
@@ -364,6 +424,34 @@ test(
     expect(slabA.priceCents, "card A's slab went up at its own $12.00").toBe(Number(PRICE) * 100);
     expect(slabB.priceCents, "card B's slab went up at its own $12.00").toBe(Number(PRICE) * 100);
 
+    // --- 4b. The minimum offer raised: every live slab is sent again -------------------------------------
+    // NB sends each slab's minimum offer as a percent of its price while offers are on, so a new percent
+    // changes what both live slabs carry. The save re-queues the listed boxes and runs MySlabs' sync by
+    // itself (as step 6's does); its run updates both slabs: on Admin, a done "Set prices" (a live slab's
+    // update, which step 4's run never had: it only went live), then "2 listed, 2 updated" on the set's row.
+    await page.goto(CREDENTIALS);
+    await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(c.minimumOffer).toHaveValue(DEFAULT_OFFER_PERCENT);
+    written.offerRaised = true;
+    await saveSettings(page, { minimum: DEFAULT_MINIMUM, offerPercent: RAISED_OFFER_PERCENT });
+    await page.goto("/inventory?tab=sync");
+    await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(tab.drawn).toBeVisible();
+    // The save's run walked to rest: the rows the save queued are cleared by the run's finish, so the
+    // line read next is that run's, never the one step 4 left.
+    const offerRun = syncRun(page, SET_LABEL, MYSLABS);
+    await followRunToRest(page, offerRun, queueSettled(page, SET_LABEL, MYSLABS));
+    // "Synced, 2 listed": no error on the set's line, both slabs still up.
+    await expect(offerRun.listed(2)).toBeVisible();
+    // The run's steps and count line are on Admin -> Sync Status (NEO-759). (Worker accounts are admins.)
+    await onAdmin(page, collector, SET_LABEL, async (admin) => {
+      await expect(admin.step("Set prices")).toBeVisible();
+      await expect(admin.row.getByText(/^2 listed, 2 updated$/)).toBeVisible();
+      await expect(admin.row.getByText(/^Synced /)).toBeVisible();
+      // R2: the positives above first; then nothing went up anew (the same two slabs were updated).
+      await expect(admin.step("Go live")).toHaveCount(0);
+    });
+
     // --- 5. A sale: unpaid reads as payment pending; paid shows on Sales and the Pick List ---------------
     const saleOrder = page.getByRole("article", { name: `MySlabs order ${slabA.id}`, exact: true });
     const salesTab = tabs.getByRole("link", { name: "Sales", exact: true });
@@ -445,7 +533,7 @@ test(
     await page.goto(CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     written.minimumRaised = true;
-    await saveMinimum(page, RAISED_MINIMUM);
+    await saveSettings(page, { minimum: RAISED_MINIMUM, offerPercent: RAISED_OFFER_PERCENT });
     // The save re-queues the listed boxes and runs MySlabs' sync by itself: B's
     // copy is queued by the save, so its run is walked to rest on that evidence
     // (the set's queued card gone, `queueSettled`), and the line read next is
@@ -466,11 +554,12 @@ test(
     await expect(tab.main.getByRole("link", { name: /minimum/i })).toHaveCount(0);
     await expectAccessible(page, { label: "Inventory Sync status, a card under the MySlabs minimum left off" });
 
-    // --- 7. Tidy up: the minimum, the copies, the box, MySlabs -------------------------------------------
+    // --- 7. Tidy up: the minimum and minimum offer, the copies, the box, MySlabs -------------------------------------------
     await page.goto(CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
-    await saveMinimum(page, DEFAULT_MINIMUM);
+    await saveSettings(page, { minimum: DEFAULT_MINIMUM, offerPercent: DEFAULT_OFFER_PERCENT });
     written.minimumRaised = false;
+    written.offerRaised = false;
 
     await page.goto("/inventory?tab=checklists");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
