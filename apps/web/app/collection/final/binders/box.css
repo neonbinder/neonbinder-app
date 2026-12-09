@@ -207,6 +207,7 @@ button.nb-longbox {
   height: calc(72px * 7 / 5);
   overflow: visible;
   border-radius: 4px;
+  transition: transform 150ms ease-out;
 }
 
 /*
@@ -220,6 +221,8 @@ button.nb-longbox {
  */
 .nb-box--sorted .nb-box-cards {
   align-items: flex-end;
+  /* Headroom for the lifted face: its ring reaches ~11px above its resting top. */
+  padding-top: 14px;
 }
 .nb-box-divcard {
   position: relative;
@@ -332,6 +335,20 @@ button.nb-longbox {
   transform: translateY(-6px);
 }
 /*
+ * NEO-765: in a sorted box the face itself lifts, so the art, the focus or
+ * found ring and the quantity badge move together (the art lifting alone would
+ * paint over the ring's top edge now the face no longer clips it).
+ */
+.nb-box--sorted .nb-box-face:hover,
+.nb-box--sorted .nb-box-face:focus-visible {
+  transform: translateY(-6px);
+}
+.nb-box--sorted .nb-box-face > :first-child,
+.nb-box--sorted .nb-box-face:hover > :first-child,
+.nb-box--sorted .nb-box-face:focus-visible > :first-child {
+  transform: none;
+}
+/*
  * Rings on the kraft keep their colours in both themes, like the kraft: a
  * neon ring alone washes out on it (cyan and pink are under 2:1 there). So
  * each ring is two-tone, a dark band that holds on the kraft and a light or
@@ -417,6 +434,7 @@ button.nb-longbox {
 @media (prefers-reduced-motion: reduce) {
   .nb-boxspine,
   .nb-box-face > :first-child,
+  .nb-box--sorted .nb-box-face,
   .nb-box-row {
     animation: none;
     transition: none;
