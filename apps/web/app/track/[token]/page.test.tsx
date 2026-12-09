@@ -53,6 +53,16 @@ const OUT_FOR_DELIVERY = {
   ],
 };
 
+/** The envelope's "Label bought <date>" line (the rail's first stop reads "Label bought" too). */
+function labelBought() {
+  return screen.getByText((_, el) => el?.tagName === "P" && /^Label bought .+\d{4}$/.test(el.textContent ?? ""));
+}
+
+/** Every scan, newest first: the page keeps one list per day, each named "USPS scans, <day>". */
+function scanItems() {
+  return screen.getAllByRole("list", { name: /^USPS scans/ }).flatMap((list) => within(list).getAllByRole("listitem"));
+}
+
 function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -83,11 +93,10 @@ describe("a letter with scans", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Your cards are in the mail" })).toBeTruthy();
     expect(screen.getByText("Out for delivery — last USPS scan")).toBeTruthy();
     expect(screen.getByRole("heading", { level: 2, name: "Every scan" })).toBeTruthy();
-    const list = screen.getByRole("list", { name: "USPS scans" });
-    const items = within(list).getAllByRole("listitem");
+    const items = scanItems();
     expect(items).toHaveLength(4);
-    expect(items[0].textContent).toContain("MADISON, WI");
-    expect(items[3].textContent).toContain("OLYMPIA, WA");
+    expect(items[0].textContent).toContain("OLYMPIA, WA");
+    expect(items[3].textContent).toContain("MADISON, WI");
 
     const text = container.textContent ?? "";
     const order = ["Status: ", "Every scan", "Heads up: USPS scans letters"].map((s) => text.indexOf(s));
@@ -104,28 +113,71 @@ describe("a letter with scans", () => {
     expect(pill.previousElementSibling?.textContent).toBe("Status: ");
   });
 
-  it("ends the timeline on the newest scan, with its town and time, and has no separate latest-scan line", () => {
+  it("starts the history on the newest scan, with its town and time, and has no separate latest-scan line", () => {
     const { container } = renderAt(`/track/${TOKEN}`);
     const newest = OUT_FOR_DELIVERY.scans[3];
-    const items = within(screen.getByRole("list", { name: "USPS scans" })).getAllByRole("listitem");
-    expect(items[3].textContent).toBe(`${formatScanTime(newest.at)}, Delivery · , OLYMPIA, WA`);
+    const first = scanItems()[0];
+    expect(first.textContent).toContain(formatScanTime(newest.at));
+    expect(first.textContent).toContain("Delivery");
+    expect(first.textContent).toContain("OLYMPIA, WA");
     expect(container.textContent).not.toContain("Latest scan");
   });
 
-  it("puts each scan's time on its own line above the message and town", () => {
+  it("puts the town in its own line under the message", () => {
     renderAt(`/track/${TOKEN}`);
-    const first = within(screen.getByRole("list", { name: "USPS scans" })).getAllByRole("listitem")[0];
-    const time = first.querySelector("time");
-    expect(time?.className).toContain("block");
-    expect(time?.className).toContain("text-xs");
-    expect(time?.nextElementSibling?.className).toContain("sr-only");
-    expect(time?.nextElementSibling?.nextElementSibling?.className).toContain("block");
+    const first = scanItems()[0];
+    const message = within(first).getByText("Delivery");
+    expect(message.tagName).toBe("P");
+    expect(message.nextElementSibling?.textContent).toBe(", OLYMPIA, WA");
+    expect(message.nextElementSibling?.className).toContain("text-ink-3");
   });
 
-  it("shows scan times as a medium date and short time", () => {
+  it("shows the clock time in the time column and keeps the whole medium date and time for readers", () => {
     renderAt(`/track/${TOKEN}`);
-    const first = within(screen.getByRole("list", { name: "USPS scans" })).getAllByRole("listitem")[0];
-    expect(first.querySelector("time")?.textContent).toBe(formatScanTime(OUT_FOR_DELIVERY.scans[0].at));
+    const oldest = scanItems()[3];
+    const time = oldest.querySelector("time");
+    const at = OUT_FOR_DELIVERY.scans[0].at;
+    expect(time?.getAttribute("datetime")).toBe(new Date(at).toISOString());
+    expect(time?.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+    expect(time?.firstElementChild?.textContent).toBe(new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" }));
+    expect(time?.lastElementChild?.className).toContain("sr-only");
+    expect(time?.lastElementChild?.textContent).toBe(formatScanTime(at));
+  });
+
+  it("groups the scans under a heading for each day, one list per day", () => {
+    renderAt(`/track/${TOKEN}`);
+    const days = screen.getAllByRole("heading", { level: 3 });
+    expect(days).toHaveLength(4);
+    expect(days[0].textContent).toBe(
+      new Date(OUT_FOR_DELIVERY.scans[3].at).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }),
+    );
+    const lists = screen.getAllByRole("list", { name: /^USPS scans/ });
+    expect(lists).toHaveLength(4);
+    lists.forEach((list) => expect(within(list).getAllByRole("listitem")).toHaveLength(1));
+  });
+
+  it("puts scans from one day under one heading, newest first", () => {
+    const day = Date.UTC(2026, 8, 5, 15, 0);
+    queries.scanPage = {
+      ...OUT_FOR_DELIVERY,
+      scans: [
+        { at: day, message: "Arrived at Facility", city: "MADISON", state: "WI" },
+        { at: day + 60_000, message: "Departed Facility", city: "MADISON", state: "WI" },
+      ],
+    };
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getAllByRole("heading", { level: 3 })).toHaveLength(1);
+    const items = scanItems();
+    expect(items).toHaveLength(2);
+    expect(items[0].textContent).toContain("Departed Facility");
+    expect(items[1].textContent).toContain("Arrived at Facility");
+  });
+
+  it("lights the newest scan's dot and no other", () => {
+    renderAt(`/track/${TOKEN}`);
+    const dots = scanItems().map((li) => li.querySelector("span[aria-hidden] > span.rounded-full:last-child"));
+    expect(dots[0]?.className).toContain("bg-neon-green-text");
+    dots.slice(1).forEach((dot) => expect(dot?.className).not.toContain("bg-neon-green-text"));
   });
 
   it("closes with the heads-up that the last scan is out for delivery", () => {
@@ -142,12 +194,12 @@ describe("a letter with scans", () => {
     expect(screen.getByText(/cancellation of postage \(postmarked/i)).toBeTruthy();
   });
 
-  it("reads oldest first whatever order the scans arrive in", () => {
+  it("reads newest first whatever order the scans arrive in", () => {
     queries.scanPage = { ...OUT_FOR_DELIVERY, scans: [...OUT_FOR_DELIVERY.scans].reverse() };
     renderAt(`/track/${TOKEN}`);
-    const items = within(screen.getByRole("list", { name: "USPS scans" })).getAllByRole("listitem");
-    expect(items[0].textContent).toContain("MADISON, WI");
-    expect(items[3].textContent).toContain("OLYMPIA, WA");
+    const items = scanItems();
+    expect(items[0].textContent).toContain("OLYMPIA, WA");
+    expect(items[3].textContent).toContain("MADISON, WI");
   });
 
   it("never shows a zip, and asks only the one question, by token", () => {
@@ -179,7 +231,7 @@ describe("which envelope this is", () => {
     expect(logo?.getAttribute("src")).toBe(LOGO);
     expect(logo?.getAttribute("alt")).toBe("");
     expect(logo?.className).toContain("rounded-full");
-    const bought = screen.getByText(/^Label bought/);
+    const bought = labelBought();
     expect(bought.textContent).toBe(`Label bought ${BOUGHT_TEXT}`);
     expect(bought.querySelector("time")?.getAttribute("datetime")).toBe(new Date(BOUGHT).toISOString());
     const text = container.textContent ?? "";
@@ -191,7 +243,7 @@ describe("which envelope this is", () => {
   it("shows no time of day, and the heading level is unchanged", () => {
     queries.scanPage = { ...OUT_FOR_DELIVERY, seller: { name: "Diamond Cards" } };
     renderAt(`/track/${TOKEN}`);
-    expect(screen.getByText(/^Label bought/).textContent).not.toMatch(/\d:\d\d/);
+    expect(labelBought().textContent).not.toMatch(/\d:\d\d/);
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
@@ -236,9 +288,9 @@ describe("which envelope this is", () => {
   it("with no seller, shows only the date", () => {
     queries.scanPage = OUT_FOR_DELIVERY;
     const { container } = renderAt(`/track/${TOKEN}`);
-    expect(screen.getByText(/^Label bought/).textContent).toBe(`Label bought ${BOUGHT_TEXT}`);
+    expect(labelBought().textContent).toBe(`Label bought ${BOUGHT_TEXT}`);
     expect(container.querySelector("img")).toBeNull();
-    expect(container.querySelector("h1 ~ div p.font-semibold, h1 ~ div span.rounded-full")).toBeNull();
+    expect(screen.queryByText("Sent by")).toBeNull();
   });
 
   it("is not a link: the page keeps its two header links", () => {
@@ -254,7 +306,7 @@ describe("which envelope this is", () => {
     queries.scanPage = { purchasedAt: BOUGHT, seller: { name: "Diamond Cards" }, ...page };
     renderAt(`/track/${TOKEN}`);
     expect(screen.getByText("Diamond Cards")).toBeTruthy();
-    expect(screen.getByText(/^Label bought/).textContent).toBe(`Label bought ${BOUGHT_TEXT}`);
+    expect(labelBought().textContent).toBe(`Label bought ${BOUGHT_TEXT}`);
   });
 });
 
@@ -267,7 +319,7 @@ describe("a letter with no scans yet", () => {
       screen.getByText("No scans yet. USPS usually scans a letter within a day or two of mailing. Check back tomorrow!"),
     ).toBeTruthy();
     expect(screen.queryByText(/hit check/i)).toBeNull();
-    expect(screen.queryByRole("list", { name: "USPS scans" })).toBeNull();
+    expect(screen.queryByRole("list", { name: /^USPS scans/ })).toBeNull();
     expect(screen.queryByText(/Latest scan:/)).toBeNull();
     expect(screen.queryByRole("heading", { name: "Every scan" })).toBeNull();
     expect(screen.getByText(/Heads up: USPS scans letters/)).toBeTruthy();
@@ -277,7 +329,7 @@ describe("a letter with no scans yet", () => {
     queries.scanPage = { status: "pre_transit", purchasedAt: BOUGHT, scans: [] };
     renderAt(`/track/${TOKEN}`);
     expect(screen.getByText(/^No scans yet\./).className).toContain("text-ink-2");
-    expect(screen.getByText(/Heads up: USPS scans letters/).className).toContain("text-ink-3");
+    expect(screen.getByText(/Heads up: USPS scans letters/).className).toContain("text-ink-2");
   });
 
   it("copes with no status at all", () => {
@@ -303,7 +355,7 @@ describe("a letter with a problem", () => {
   it("still shows the scans it has, without the heads-up", () => {
     queries.scanPage = { ...OUT_FOR_DELIVERY, status: "failure" };
     renderAt(`/track/${TOKEN}`);
-    expect(screen.getByRole("list", { name: "USPS scans" })).toBeTruthy();
+    expect(screen.getAllByRole("list", { name: /^USPS scans/ })).toHaveLength(4);
     expect(screen.queryByText(/Heads up:/)).toBeNull();
   });
 
@@ -313,6 +365,79 @@ describe("a letter with a problem", () => {
     expect(screen.getByText("Returned to sender")).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: "Your envelope hit a snag" })).toBeTruthy();
     expect(screen.queryByText(/Heads up:/)).toBeNull();
+  });
+});
+
+describe("the progress rail", () => {
+  const stops = () => within(screen.getByRole("list", { name: "Delivery progress" })).getAllByRole("listitem");
+
+  it("has the four stops in order, each saying where it stands", () => {
+    queries.scanPage = OUT_FOR_DELIVERY;
+    renderAt(`/track/${TOKEN}`);
+    expect(stops().map((li) => li.textContent)).toEqual([
+      "Label bought, done",
+      "Postmarked, done",
+      "Moving through USPS, done",
+      "Out for delivery, current",
+    ]);
+    expect(stops().map((li) => li.getAttribute("aria-current"))).toEqual([null, null, null, "step"]);
+  });
+
+  it("stops at the first stop for a label with no scans", () => {
+    queries.scanPage = { status: "pre_transit", purchasedAt: BOUGHT, scans: [] };
+    renderAt(`/track/${TOKEN}`);
+    expect(stops().map((li) => li.textContent)).toEqual([
+      "Label bought, current",
+      "Postmarked, not yet",
+      "Moving through USPS, not yet",
+      "Out for delivery, not yet",
+    ]);
+  });
+
+  it("is at the postmark after one scan and moving after an in-transit status", () => {
+    queries.scanPage = { status: "pre_transit", purchasedAt: BOUGHT, scans: OUT_FOR_DELIVERY.scans.slice(0, 1) };
+    const { unmount } = renderAt(`/track/${TOKEN}`);
+    expect(stops()[1].getAttribute("aria-current")).toBe("step");
+    unmount();
+    queries.scanPage = { status: "in_transit", purchasedAt: BOUGHT, scans: OUT_FOR_DELIVERY.scans.slice(0, 1) };
+    renderAt(`/track/${TOKEN}`);
+    expect(stops()[2].getAttribute("aria-current")).toBe("step");
+  });
+
+  it("paints a problem pink at the current stop only", () => {
+    queries.scanPage = { ...OUT_FOR_DELIVERY, status: "return_to_sender" };
+    renderAt(`/track/${TOKEN}`);
+    const markers = stops().map((li) => li.querySelector("span[aria-hidden]:not(.absolute)"));
+    expect(markers[2]?.innerHTML).toContain("bg-neon-pink");
+    expect(markers[1]?.innerHTML).not.toContain("bg-neon-pink");
+    expect(markers[1]?.innerHTML).toContain("bg-neon-green");
+  });
+});
+
+describe("the envelope", () => {
+  it("has the postmark of the first scan once there is one, hidden from readers", () => {
+    queries.scanPage = OUT_FOR_DELIVERY;
+    const { container } = renderAt(`/track/${TOKEN}`);
+    const postmark = container.querySelector("svg[viewBox='0 0 170 100']");
+    expect(postmark).not.toBeNull();
+    expect(postmark?.textContent).toContain("MADISON, WI");
+    const first = new Date(OUT_FOR_DELIVERY.scans[0].at);
+    expect(postmark?.textContent).toContain(
+      first.toLocaleDateString(undefined, { month: "short", day: "numeric" }).toUpperCase(),
+    );
+  });
+
+  it("has no postmark before the first scan", () => {
+    queries.scanPage = { status: "pre_transit", purchasedAt: BOUGHT, scans: [] };
+    const { container } = renderAt(`/track/${TOKEN}`);
+    expect(container.querySelector("svg[viewBox='0 0 170 100']")).toBeNull();
+  });
+
+  it("draws no address: only 'Your cards', hidden from readers", () => {
+    queries.scanPage = OUT_FOR_DELIVERY;
+    renderAt(`/track/${TOKEN}`);
+    const note = screen.getByText("Your cards");
+    expect(note.closest("[aria-hidden='true']")).not.toBeNull();
   });
 });
 
@@ -381,7 +506,7 @@ describe("a link that goes nowhere", () => {
     queries.scanPage = OUT_FOR_DELIVERY;
     renderAt(`/track/${bad}`);
     expect(screen.getByRole("heading", { name: "Can't find that envelope" })).toBeTruthy();
-    expect(screen.queryByRole("list", { name: "USPS scans" })).toBeNull();
+    expect(screen.queryByRole("list", { name: /^USPS scans/ })).toBeNull();
     expect(queries.scanPageArgs.every((a) => a === "skip")).toBe(true);
   });
 
