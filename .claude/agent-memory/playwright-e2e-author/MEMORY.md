@@ -244,3 +244,4 @@
 - [dnd autoscroll hold](patterns_dnd_autoscroll_hold_and_box_gaps.md) — clock.runFor hold; over-nothing scrolls the active pane
 - [Parallel build per tick](patterns_parallel_build_followed_per_tick.md) — followParallelBuild: each k-of-N tick own 7 s + BSC; Stopping… first; end is plain 7 s
 - [Plant red leaves worker rows](patterns_plant_red_leaves_worker_rows_run_fresh.md) — mid-spec red leaves minted box/copies; final batch --fresh; Checklists tab re-drill
+- [Prove not clipped](patterns_prove_an_element_is_not_clipped.md) — scroll the row, not the tile; ratio 0.99; wide plant passes on mobile
