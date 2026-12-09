@@ -56,8 +56,12 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 
 /**
  * A games.csv coach string, exactly as written: 1..MAX_SOURCE_ID_LENGTH
- * characters, no surrounding whitespace, no control characters. Not NB data:
- * never displayed, never written to a name or an alias.
+ * characters, no surrounding whitespace, no control characters. It is the
+ * coach's name, used as his key: a coach the night creates takes it as his
+ * player name (`footballSyncWrites.applyCoaches`, after `rosterNameIsUsable`),
+ * and an operator question shows it as the name nflverse lists. As a key it is
+ * matched exactly, never cleansed; the guard here is what keeps it safe to
+ * store and show.
  */
 export function isNflverseCoachKey(x: unknown): x is string {
   return (

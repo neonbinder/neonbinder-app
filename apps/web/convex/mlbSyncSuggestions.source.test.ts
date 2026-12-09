@@ -168,14 +168,16 @@ describe("the MLB passes skip another source's rows", () => {
     expect((await rowsOf(t)).map((r) => r.syncSource)).toEqual(["nflverse"]);
   });
 
-  test("the age-rule page does not judge an nflverse identity row", async () => {
+  test("the age-rule page judges an nflverse identity row as it judges MLB's (M3)", async () => {
     const { t, a } = await world();
+    // No roster team: "A new player" would write no stint, for either source.
     await upsert(t, nflIdentity(a));
+    await upsert(t, { ...nflIdentity(a), syncSource: undefined, sourceId: undefined, mlbamId: 900771 });
     const page = await t.query(internal.mlbSyncSuggestions.identityAgeRulePage, {
       cursor: null,
       numItems: 10,
     });
     expect(page.eligible).toEqual([]);
-    expect(page.skipped).toEqual({});
+    expect(page.skipped).toEqual({ noStint: 2 });
   });
 });

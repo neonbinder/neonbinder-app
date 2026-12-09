@@ -13,6 +13,7 @@ import type { Id } from "./_generated/dataModel";
 import { normalizeTeamName } from "./teams";
 import { normalizePlayerName } from "./players";
 import { linkPlayerSourceId } from "./lib/playerSourceIds";
+import { upsertSuggestion } from "./mlbSyncSuggestions";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -246,8 +247,15 @@ describe("undoFootballLink", () => {
       playerId: w.quill,
     });
     expect(preview?.links).toEqual([
-      { slot: "gsisId", birthDate: "1999-03-14", birthYear: 1999, stints: [expect.objectContaining({ fromYear: S, toYear: S })] },
-      { slot: "espnAthleteId", stints: [] },
+      {
+        slot: "gsisId",
+        // F4: the ESPN id comes off with the NFL player id.
+        alsoSlots: ["espnAthleteId"],
+        birthDate: "1999-03-14",
+        birthYear: 1999,
+        stints: [expect.objectContaining({ fromYear: S, toYear: S })],
+      },
+      { slot: "espnAthleteId", alsoSlots: [], stints: [] },
     ]);
     expect(JSON.stringify(preview)).not.toContain("00-0090001");
     expect(JSON.stringify(preview)).not.toContain("9000001");
@@ -262,7 +270,8 @@ describe("undoFootballLink", () => {
       expect: { birthDate: "1999-03-14", stints: [{ teamId: w.team, fromYear: S, toYear: S }] },
     });
     expect(res).toEqual({ status: "undone", asked: true });
-    expect(await slotsOf(t, w.quill)).toEqual([["espnAthleteId", "9000001"]]);
+    // F4: the ESPN id written beside it comes off too.
+    expect(await slotsOf(t, w.quill)).toEqual([]);
     const quill = await t.run(async (ctx) => ctx.db.get(w.quill));
     expect(quill?.birthDate).toBeUndefined();
     expect(quill?.birthYear).toBeUndefined();
@@ -276,6 +285,42 @@ describe("undoFootballLink", () => {
       sourceId: { slot: "gsisId", value: "00-0090001" },
       rosterTeamId: w.team,
     });
+  });
+
+  test("undoes the season the night last read, not the calendar's (F3)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await linked(t);
+    const last = S - 1;
+    // The night last read S - 1 (early in the year, before S's roster file):
+    // the stint it wrote is S - 1's, and that is what comes off.
+    await t.run(async (ctx) => {
+      await ctx.db.patch(w.quill, { teamYears: [{ teamId: w.team, fromYear: last, toYear: last }] });
+      await ctx.db.insert("footballSyncState", {
+        pass: "nflRosters",
+        lastRun: {
+          startedAt: 1,
+          season: last,
+          counts: { fetched: 0, created: 0, updated: 0, raised: 0, cleared: 0, failedFetches: 0 },
+        },
+      });
+    });
+    const preview = await t.withIdentity(ADMIN).query(api.mlbSyncSuggestions.undoFootballLinkPreview, {
+      playerId: w.quill,
+    });
+    expect(preview?.links[0]).toMatchObject({
+      slot: "gsisId",
+      stints: [expect.objectContaining({ fromYear: last, toYear: last })],
+    });
+    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoFootballLink, {
+      playerId: w.quill,
+      slot: "gsisId",
+      expect: { birthDate: "1999-03-14", stints: [{ teamId: w.team, fromYear: last, toYear: last }] },
+    });
+    expect(res.status).toBe("undone");
+    const quill = await t.run(async (ctx) => ctx.db.get(w.quill));
+    expect(quill?.teamYears).toBeUndefined();
+    const [q] = await rows(t);
+    expect(q).toMatchObject({ kind: "playerIdentity", season: last });
   });
 
   test("taking the ESPN id off takes back nothing else", async () => {
@@ -311,5 +356,70 @@ describe("undoFootballLink", () => {
       expect: { stints: [] },
     });
     expect(res).toEqual({ status: "notLinked", asked: false });
+  });
+});
+
+describe("the age rule reads nflverse questions as it reads MLB's (M3)", () => {
+  async function asked(t: T) {
+    const w = await seedWorld(t);
+    await t.run(async (ctx) => {
+      // Both candidates born too late for a stint in S.
+      await ctx.db.patch(w.quill, { birthYear: S - 10 });
+      await ctx.db.patch(w.other, { birthYear: S - 9 });
+      await upsertSuggestion(ctx, {
+        kind: "playerIdentity",
+        targetId: w.quill,
+        season: S,
+        syncSource: "nflverse",
+        reason: "nameTie",
+        sourceId: { slot: "gsisId", value: "00-0090007" },
+        mlbName: "Quill Ferrent",
+        otherPlayerIds: [w.other],
+        rosterTeamId: w.team,
+      });
+    });
+    return w;
+  }
+
+  test("the dry run lists an nflverse question the rule answers", async () => {
+    const t = convexTest(schema, modules);
+    await asked(t);
+    const page = await t.query(internal.mlbSyncSuggestions.identityAgeRulePage, { cursor: null, numItems: 10 });
+    expect(page.eligible).toEqual([
+      expect.objectContaining({ mlbName: "Quill Ferrent", season: S, candidateBirthYears: [S - 10, S - 9] }),
+    ]);
+  });
+
+  test("the apply answers it with a new football player holding the gsis id", async () => {
+    vi.stubEnv("ALLOW_IDENTITY_AGE_RESOLVE", "true");
+    const t = convexTest(schema, modules);
+    const w = await asked(t);
+    const [row] = await rows(t);
+    const res = await t.mutation(internal.mlbSyncSuggestions.applyIdentityAgeRuleOne, { suggestionId: row._id });
+    expect(res.status).toBe("created");
+    if (res.status !== "created") return;
+    expect(await slotsOf(t, res.playerId)).toEqual([["gsisId", "00-0090007"]]);
+    const created = await t.run(async (ctx) => ctx.db.get(res.playerId));
+    expect(created?.sportId).toBe(w.sportId);
+    expect(created?.teamYears).toEqual([{ teamId: w.team, fromYear: S, toYear: S }]);
+    expect(await rows(t)).toHaveLength(0);
+  });
+
+  test("a question whose gsis id a player now holds is stale, as an MLB row is", async () => {
+    const t = convexTest(schema, modules);
+    await asked(t);
+    await t.run(async (ctx) => {
+      const sportId = (await ctx.db.query("selectorOptions").first())!._id;
+      const holder = await ctx.db.insert("players", {
+        name: "Someone Else",
+        nameNormalized: normalizePlayerName("Someone Else"),
+        sportId,
+        lastUpdated: 1,
+      });
+      await linkPlayerSourceId(ctx, holder, "gsisId", "00-0090007");
+    });
+    const page = await t.query(internal.mlbSyncSuggestions.identityAgeRulePage, { cursor: null, numItems: 10 });
+    expect(page.eligible).toEqual([]);
+    expect(page.skipped).toEqual({ stale: 1 });
   });
 });

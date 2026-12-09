@@ -347,7 +347,12 @@ export const applyRoster = internalMutation({
           // D5 step 2, the id bridge (ESPN's id is a link; this is its one read).
           const bridged = await playerIdsBySourceId(ctx, "espnAthleteId", row.espnId);
           const other = bridged.length === 1 ? await ctx.db.get(bridged[0]) : null;
-          if (other && namesAgree(row.fullName, other)) {
+          // F5 — as MLB's one holder outside the sport (`identityDrafts`): the
+          // ESPN holder outside football is asked about, never adopted. The
+          // question is keyed by the id he holds (the ESPN id), as MLB's is by
+          // the MLB id its holder holds, so it stands while he holds it.
+          const outside = other !== null && !(await playerBelongsToSport(ctx, other, sportId));
+          if (other && !outside && namesAgree(row.fullName, other)) {
             wire.decision = { adopt: other._id };
           } else if (other) {
             const outcome = await raise(ctx, counts, {
@@ -355,8 +360,8 @@ export const applyRoster = internalMutation({
               targetId: other._id,
               season,
               syncSource: NFLVERSE_SOURCE,
-              reason: "nameTie",
-              sourceId,
+              reason: outside ? "holderOutsideSport" : "nameTie",
+              sourceId: outside ? { slot: "espnAthleteId", value: row.espnId } : sourceId,
               mlbName: row.fullName,
               ...(row.birthDate !== undefined && isBirthDate(row.birthDate)
                 ? { mlbBirthDate: row.birthDate }
@@ -546,6 +551,17 @@ const coachEntryValidator = v.object({
   games: v.number(),
 });
 
+/** What a coach question says of him: his key, the season's team and weeks (D18). */
+function coachIncoming(e: Infer<typeof coachEntryValidator>, teamId: Id<"teams">): NflIncomingPerson {
+  return {
+    sourceId: { slot: "nflverseCoach", value: e.coach },
+    mlbName: e.coach,
+    source: "manager",
+    weeks: { first: e.firstWeek, last: e.lastWeek },
+    rosterTeamId: teamId,
+  };
+}
+
 /**
  * One team's head coaches for the season (D17, D18). Each coach is decided by
  * `decideCoachIdentity` (slot, then a question for any name candidate, then a
@@ -591,8 +607,9 @@ export const applyCoaches = internalMutation({
         name: string;
         sourceId: { slot: PlayerSourceSlot; value: string };
         stints: Array<{ teamId: Id<"teams">; fromYear: number; toYear: number; role: "manager" }>;
-        decision?: { create: true };
       }> = [];
+      /** What a question about each loaded coach says (`nflIdentityDrafts`). */
+      const incoming = new Map<string, NflIncomingPerson>();
 
       for (const e of args.entries) {
         if (askedOpen.has(e.coach)) continue;
@@ -636,7 +653,9 @@ export const applyCoaches = internalMutation({
             bump(counts, "held");
             continue;
           }
-          toLoad.push({ key: e.coach, name: e.coach, sourceId, stints: [stint], decision: { create: true } });
+          // F2: no decision, as MLB's manager rows: the loader's own rule decides.
+          toLoad.push({ key: e.coach, name: e.coach, sourceId, stints: [stint] });
+          incoming.set(e.coach, coachIncoming(e, teamId));
           continue;
         }
 
@@ -647,6 +666,7 @@ export const applyCoaches = internalMutation({
         if (cls.kind === "present") continue;
         if (cls.kind === "new") {
           toLoad.push({ key: e.coach, name: player.name, sourceId, stints: [stint] });
+          incoming.set(e.coach, coachIncoming(e, teamId));
           continue;
         }
         let next: NonNullable<Doc<"players">["teamYears"]> | null = null;
@@ -671,13 +691,50 @@ export const applyCoaches = internalMutation({
 
       let consumed = args.entries.length;
       if (toLoad.length > 0) {
-        const written = await loadRosterPlayers(
+        // F2 — `mlbSyncWrites.identifyAndLoad` (1013-1030): the loader's own
+        // preview, then the link rule; a person it holds goes to the operator
+        // as a question (`nflIdentityDrafts`) and is not sent.
+        const preview = await loadRosterPlayers(
           ctx,
           { sport: FOOTBALL_SYNC_SPORT, loadStartedAt: args.loadStartedAt, players: toLoad },
-          write,
+          false,
         );
         // A partial load leaves the rest for the next run (the stint is id-keyed).
-        if (written.processed < toLoad.length) consumed = written.processed;
+        if (preview.processed < toLoad.length) consumed = preview.processed;
+        const link = planNflPlayerLinks(preview.results);
+        const facts = await sourceIdentityFacts(ctx, link, incoming, sportId);
+        for (const draft of nflIdentityDrafts(link, incoming, season, facts)) {
+          const outcome = await raise(ctx, counts, draft);
+          if (draft.kind === "playerIdentity" && outcome !== "invalid" && draft.sourceId) {
+            askedKeys.push(draft.sourceId.value);
+          }
+        }
+        const adoptBy = new Map(link.send.map((s) => [s.key, s] as const));
+        const creates = new Set(
+          preview.results.filter((r) => r.status === "would-create").map((r) => r.key),
+        );
+        const sendPlans = toLoad
+          .slice(0, preview.processed)
+          .filter((p) => creates.has(p.key) || adoptBy.has(p.key));
+        bump(counts, "held", preview.processed - sendPlans.length);
+        if (sendPlans.length === 0) {
+          return { counts, consumed, ...(args.plan ? { createdKeys, askedKeys } : {}) };
+        }
+        const written = await loadRosterPlayers(
+          ctx,
+          {
+            sport: FOOTBALL_SYNC_SPORT,
+            loadStartedAt: args.loadStartedAt,
+            players: sendPlans.map((p) => {
+              const s = adoptBy.get(p.key);
+              return s?.how === "held" ? { ...p, decision: { adopt: s.id } } : p;
+            }),
+          },
+          write,
+        );
+        if (written.processed < sendPlans.length) {
+          consumed = Math.min(consumed, toLoad.indexOf(sendPlans[written.processed]));
+        }
         for (const r of written.results) {
           if (r.status === "created" || r.status === "would-create") {
             bump(counts, "playersCreated");
@@ -837,6 +894,8 @@ export const finishRun = internalMutation({
     startedAt: v.number(),
     finishedAt: v.number(),
     dryRun: v.boolean(),
+    /** The season the night read (absent: the read failed). */
+    season: v.optional(v.number()),
     passes: v.object({ nflRosters: passOutcomeValidator, nflCoaches: passOutcomeValidator }),
   },
   returns: v.null(),
@@ -853,6 +912,7 @@ export const finishRun = internalMutation({
           counts: lastRunCounts({ ...emptyCounts(), ...c }),
           ...(result.error !== undefined ? { error: truncateSyncError(result.error) } : {}),
           ...(result.detail ? { detail: result.detail } : {}),
+          ...(args.season !== undefined ? { season: args.season } : {}),
         },
         ...(result.outcome === "ok" && !args.dryRun ? { lastSuccessStartedAt: args.startedAt } : {}),
         ...(pass === LEASE_PASS && row.lease?.runId === args.runId ? { lease: undefined } : {}),

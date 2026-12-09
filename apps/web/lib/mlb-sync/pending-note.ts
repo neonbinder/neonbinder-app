@@ -5,14 +5,15 @@
  * returns one entry per target and source): absent is MLB. Sources are named in
  * a fixed order, MLB first, whatever order the rows came in.
  */
+import { MLB_WORDS, sourceWordsOf } from "./source-words";
 
 /** A source as a pending row carries it: `undefined` is MLB. */
 export type PendingSource = string | undefined;
 
-const MLB_LABEL = "MLB";
+const MLB_LABEL = MLB_WORDS.name;
 
-const labelOf = (source: PendingSource): string =>
-  source === undefined ? MLB_LABEL : source;
+/** The source's display name, from the suggestion block's own words. */
+const labelOf = (source: PendingSource): string => sourceWordsOf(source).name;
 
 /** The source names, MLB first, each once. Empty input reads as MLB. */
 function sourceNames(sources: ReadonlyArray<PendingSource>): string[] {

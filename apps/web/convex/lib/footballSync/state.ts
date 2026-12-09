@@ -26,10 +26,16 @@ export const FOOTBALL_HISTORY_SKIPPED_MAX = 300;
 export const FOOTBALL_HISTORY_SEASON_FAILURES_MAX = 3;
 
 /**
- * The source-neutral record of one pass's last run. The same validator as
- * `mlbSyncState.lastRun`, under a neutral name; never a copy.
+ * The source-neutral record of one pass's last run: `mlbSyncState.lastRun`'s
+ * fields, spread from its validator (never retyped), plus the season the night
+ * read. F3: the take-off undoes the season the night last read, not the
+ * calendar's (`mlbSyncSuggestions.footballUndoSeason`). MLB's row is untouched.
  */
-export const syncLastRunValidator = mlbSyncLastRunValidator;
+export const syncLastRunValidator = v.object({
+  ...mlbSyncLastRunValidator.fields,
+  /** The season S the night read; absent when its season read failed. */
+  season: v.optional(v.number()),
+});
 
 /**
  * D18 — the one-time coach history run's record, on the `nflCoachHistory`

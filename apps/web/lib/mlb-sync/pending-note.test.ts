@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { pendingGlyphTitle, pendingNote } from "./pending-note";
+import { SOURCE_WORDS, sourceWordsOf } from "./source-words";
 
 describe("pendingNote (NEO-771)", () => {
   it("names MLB when the row has no syncSource", () => {
@@ -21,5 +22,11 @@ describe("pendingNote (NEO-771)", () => {
 
   it("reads no sources as MLB, the copy it always had", () => {
     expect(pendingNote([])).toBe("MLB has a suggestion.");
+  });
+
+  it("names a source by the suggestion block's display words, not its raw key", () => {
+    expect(pendingGlyphTitle(["nflverse"])).toBe(`${SOURCE_WORDS.nflverse.name} has a suggestion`);
+    expect(sourceWordsOf("nflverse")).toEqual({ name: "nflverse", sport: "football" });
+    expect(sourceWordsOf(undefined)).toEqual({ name: "MLB", sport: "baseball" });
   });
 });

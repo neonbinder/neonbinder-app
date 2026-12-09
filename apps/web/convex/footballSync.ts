@@ -535,6 +535,7 @@ async function finish(ctx: ActionCtx, run: Run, carry: FootballCarry, stop?: { r
     startedAt: run.startedAt,
     finishedAt: now,
     dryRun: run.dryRun,
+    ...(carry.season !== undefined ? { season: carry.season } : {}),
     passes,
   });
 

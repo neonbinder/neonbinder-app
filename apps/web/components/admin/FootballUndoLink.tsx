@@ -5,6 +5,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { SOURCE_SLOT_WORDS } from "@/convex/lib/sourceSlots";
 import NeonButton from "@/components/modules/NeonButton";
+import { useReportOpen } from "@/src/hooks/useReportOpen";
 import { ConfirmDialog } from "@/components/modules/confirm-dialog";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { teamFullName } from "@/lib/teams/team-name";
@@ -37,17 +38,26 @@ export function FootballUndoLink({
   playerId,
   playerName,
   onUndone,
+  otherDialogOpen = false,
+  onOpenChange,
 }: {
   playerId: Id<"players">;
   playerName: string;
   /** The line the panel shows once a link is off (it mounts the undone note with it). */
   onUndone: (asked: boolean, message: string) => void;
+  /** MLB's Undo link dialog is up: the triggers go inert with it, so only one dialog opens. */
+  otherDialogOpen?: boolean;
+  /** Tells the panel when this dialog opens and closes (it unmounting closes it). */
+  onOpenChange?: (open: boolean) => void;
 }) {
   const [openSlot, setOpenSlot] = useState<Slot | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const triggerRefs = useRef(new Map<Slot, HTMLButtonElement>());
   const lastOpenRef = useRef<Slot | null>(null);
+
+  const isOpen = openSlot !== null;
+  useReportOpen(isOpen, onOpenChange);
 
   const undoFootballLink = useMutation(api.mlbSyncSuggestions.undoFootballLink);
   const preview = useQuery(api.mlbSyncSuggestions.undoFootballLinkPreview, { playerId });
@@ -71,8 +81,15 @@ export function FootballUndoLink({
     openSlot === null ? undefined : preview?.links.find((l) => l.slot === openSlot);
 
   const confirm = async () => {
-    if (busy || openSlot === null || link === undefined) return;
+    // Still loading: nothing to confirm yet.
+    if (busy || openSlot === null || preview === undefined) return;
     const words = SOURCE_SLOT_WORDS[openSlot];
+    // Loaded, and the link has gone since the dialog opened: say so, as the
+    // server's own `notLinked` answer does.
+    if (link === undefined) {
+      setError(`This player doesn't have an ${words} any more.`);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -118,7 +135,7 @@ export function FootballUndoLink({
       {preview && preview.links.length > 0 && (
         <span
           className="inline-flex flex-wrap items-center gap-x-3 gap-y-2"
-          inert={openSlot !== null}
+          inert={isOpen || otherDialogOpen}
         >
           <span className="text-sm text-ink-2">Linked to nflverse</span>
           {preview.links.map((l) => (
@@ -160,6 +177,9 @@ export function FootballUndoLink({
           ) : (
             <ul className="divide-y divide-rule text-sm text-foreground">
               <li className="p-3">{`The ${words}`}</li>
+              {link.alsoSlots.map((also) => (
+                <li key={also} className="p-3">{`The ${SOURCE_SLOT_WORDS[also]}`}</li>
+              ))}
               {birthDate !== null && <li className="p-3">Birth date: {birthDate}</li>}
               {link.birthYear !== undefined && (
                 <li className="p-3">Birth year: {link.birthYear}</li>

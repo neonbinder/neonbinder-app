@@ -10,8 +10,9 @@ import NeonButton from "@/components/modules/NeonButton";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { reviewCountOf } from "@/lib/mlb-sync/review-count";
 import { pendingGlyphTitle, type PendingSource } from "@/lib/mlb-sync/pending-note";
+import { MLB_WORDS, SOURCE_WORDS, type SourceWords } from "@/lib/mlb-sync/source-words";
 import { formatBirthDate } from "@/lib/players/birth-date";
-import { DEFAULT_MANAGING_STINT_LABEL, inSentence } from "@/lib/players/managing-stint-label";
+import { DEFAULT_MANAGING_STINT_LABEL, aOrAn, inSentence } from "@/lib/players/managing-stint-label";
 import { stintRange } from "@/lib/players/stint-range";
 import { teamFullName } from "@/lib/teams/team-name";
 import { teamTextColor } from "@/lib/teams/team-text-color";
@@ -59,12 +60,6 @@ const KIND_LABEL: Record<Kind, string> = {
   managerPlayingOverlap: "Playing and managing",
 };
 
-/** What a row's source is called, and the sport its people play, for copy only. */
-type SourceWords = { name: string; sport: string };
-const MLB_WORDS: SourceWords = { name: "MLB", sport: "baseball" };
-const SOURCE_WORDS: Record<NonNullable<View["syncSource"]>, SourceWords> = {
-  nflverse: { name: "nflverse", sport: "football" },
-};
 /** NEO-771: the source that raised this row; a row with no `syncSource` is MLB's. */
 const sourceOf = (row: View): SourceWords =>
   row.syncSource === undefined ? MLB_WORDS : SOURCE_WORDS[row.syncSource];
@@ -783,7 +778,11 @@ function Suggestion({
   onDismiss: () => void;
 }) {
   const src = sourceOf(row);
-  const managing = inSentence(managingStintLabel);
+  // NEO-771: the sport row's label ("Head coach") names football's stint only;
+  // an MLB row (no `syncSource`) reads "Manager", as it always has.
+  const stintLabel =
+    row.syncSource === undefined ? DEFAULT_MANAGING_STINT_LABEL : managingStintLabel;
+  const managing = inSentence(stintLabel);
   const groupName = `${src.name} suggestion: ${KIND_LABEL[row.kind].toLowerCase()}${
     row.kind === "playerIdentity" && row.mlbName ? ` for ${row.mlbName}` : ""
   }${row.kind === "managerPlayingOverlap" ? ` with ${overlapTeamName(row)}` : ""}`;
@@ -943,7 +942,7 @@ function Suggestion({
                   as the {row.season} {managing} of the <Chip team={row.rosterTeam} />
                 </>
               ) : (
-                <>as a {row.season} {managing}</>
+                <>as {aOrAn(`${row.season} ${managing}`)} {row.season} {managing}</>
               )}
               {weeks ? `, ${weeks}` : ""}. Who is this?
             </p>
@@ -987,7 +986,7 @@ function Suggestion({
               <div>
                 <dt className="text-xs text-ink-3">
                   {row.source === "manager"
-                    ? managingStintLabel
+                    ? stintLabel
                     : row.source === "draft"
                       ? "Draft"
                       : row.rosterTeam
@@ -1022,7 +1021,7 @@ function Suggestion({
                 birthDate={ours?.birthDate}
                 stints={row.targetStints}
                 moreStints={row.targetMoreStints}
-                managingStintLabel={managingStintLabel}
+                managingStintLabel={stintLabel}
               />
               {(row.otherPlayers ?? []).map((other) => (
                 <Option
@@ -1036,7 +1035,7 @@ function Suggestion({
                   birthDate={other.birthDate}
                   stints={other.stints}
                   moreStints={other.moreStints}
-                  managingStintLabel={managingStintLabel}
+                  managingStintLabel={stintLabel}
                 />
               ))}
               {!outsideSport && (

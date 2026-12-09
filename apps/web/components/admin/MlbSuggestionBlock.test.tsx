@@ -892,6 +892,21 @@ describe("MlbSuggestionBlock: another source's questions (NEO-771)", () => {
     expect(lines).toContain("Las Vegas Raiders 2002–2003 · Head coach");
   });
 
+  it("an MLB coach question keeps Manager even when the panel's sport has another label (M9)", () => {
+    const { syncSource: _nfl, weeks: _weeks, ...mlbCoach } = coach as typeof coach & {
+      syncSource?: string;
+      weeks?: unknown;
+    };
+    rowsForTarget = [{ ...mlbCoach, rosterTeam: undefined }];
+    render(<MlbSuggestionBlock targetId={TARGET} ours={{}} managingStintLabel="Head coach" />);
+    const group = screen.getByRole("group", { name: "MLB suggestion: which player for Bill Callahan" });
+    expect(group.textContent).toContain("MLB lists Bill Callahan as a 2019 manager. Who is this?");
+    expect(screen.getByText("Manager", { selector: "dt" })).toBeTruthy();
+    expect(screen.queryByText("Head coach", { selector: "dt" })).toBeNull();
+    const lines = Array.from(document.querySelectorAll("ul li")).map((li) => li.textContent);
+    expect(lines).toContain("Las Vegas Raiders 2002–2003 · Manager");
+  });
+
   it("one week reads as a week", () => {
     rowsForTarget = [{ ...coach, weeks: { first: 9, last: 9 } }];
     render(<MlbSuggestionBlock targetId={TARGET} ours={{}} managingStintLabel="Head coach" />);

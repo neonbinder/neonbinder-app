@@ -9,6 +9,7 @@ import { teamFullName } from "@/lib/teams/team-name";
 import { formatBirthDate } from "@/lib/players/birth-date";
 import { stintRange } from "@/lib/players/stint-range";
 import { useMlbIdentityOpen } from "./MlbSuggestionBlock";
+import { useReportOpen } from "@/src/hooks/useReportOpen";
 
 /**
  * NEO-699 — "Linked to MLB" and its Undo link, in the player panel's header
@@ -33,12 +34,19 @@ export function MlbUndoLink({
   playerId,
   playerName,
   onUndone,
+  otherDialogOpen = false,
+  onOpenChange,
 }: {
   playerId: Id<"players">;
   playerName: string;
   onUndone: (asked: boolean) => void;
+  /** NEO-771: a football take-off dialog is up; the trigger goes inert with it. */
+  otherDialogOpen?: boolean;
+  /** NEO-771: tells the panel when this dialog opens and closes. */
+  onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
+  useReportOpen(open, onOpenChange);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -106,7 +114,7 @@ export function MlbUndoLink({
     <>
       <span
         className="inline-flex flex-wrap items-center gap-x-3 gap-y-2"
-        inert={open}
+        inert={open || otherDialogOpen}
       >
         <span className="text-sm text-ink-2">Linked to MLB</span>
         <NeonButton

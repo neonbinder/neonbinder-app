@@ -1685,6 +1685,27 @@ describe("PlayerManagement — the detail panel", () => {
     expect(screen.queryByRole("checkbox", { name: "Manager" })).toBeNull();
   });
 
+  it("refuses a repeat managing stint in the sport's own word (NEO-771)", () => {
+    const coach = {
+      ...GRIFFEY,
+      sportId: "sport-football",
+      teamYears: [{ teamId: "t-reds", fromYear: 2026, toYear: 2027, role: "manager" }],
+    };
+    management = { players: [coach], totalCount: 1, truncated: false };
+    PLAYERS_BY_ID["p-griffey"] = coach;
+    render(<PlayerManagement />);
+    selectGriffey();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pick Cincinnati Reds" }));
+    fireEvent.change(screen.getByLabelText("Stint from year"), { target: { value: "2026" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Head coach" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add stint" }));
+
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Cincinnati Reds already has a head coach stint starting in 2026.",
+    );
+  });
+
   it("makes each stint row a button that edits it, not a link (NEO-735)", () => {
     // Jason, 2026-12-05: "edit stint is more valuable as the default click
     // option rather than linking to team". The row text is one button, so the

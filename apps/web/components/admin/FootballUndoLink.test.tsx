@@ -34,12 +34,14 @@ const PLAYER = "p-target" as never;
 const raiders = { _id: "t-lv", name: "Raiders", location: "Las Vegas" };
 const gsis = {
   slot: PLAYER_ID_SLOT,
+  // F4: the ESPN id comes off with the NFL player id.
+  alsoSlots: [ESPN_SLOT],
   birthDate: "1995-03-28",
   birthYear: 1995,
   stints: [{ team: raiders, fromYear: 2026, toYear: 2026 }],
 };
-const espn = { slot: ESPN_SLOT, stints: [] };
-const coach = { slot: COACH_SLOT, stints: [] };
+const espn = { slot: ESPN_SLOT, alsoSlots: [], stints: [] };
+const coach = { slot: COACH_SLOT, alsoSlots: [], stints: [] };
 
 beforeEach(() => {
   preview = undefined;
@@ -84,6 +86,7 @@ describe("FootballUndoLink", () => {
       .map((li) => li.textContent);
     expect(items).toEqual([
       "The NFL player id",
+      "The ESPN id",
       "Birth date: March 28, 1995",
       "Birth year: 1995",
       "Las Vegas Raiders · 2026–2026",
@@ -154,5 +157,48 @@ describe("FootballUndoLink", () => {
       "This player doesn't have an ESPN id any more.",
     );
     expect(onUndone).not.toHaveBeenCalled();
+  });
+
+  it("says so in an alert when the preview shows the link gone before confirming", async () => {
+    preview = { links: [espn] };
+    const onUndone = vi.fn();
+    const ui = () => <FootballUndoLink playerId={PLAYER} playerName="Josh Jacobs" onUndone={onUndone} />;
+    const { rerender } = render(ui());
+    fireEvent.click(screen.getByRole("button", { name: "Take off ESPN id" }));
+    // The link went while the dialog was up: the preview no longer lists it.
+    preview = null;
+    rerender(ui());
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Yes, take it off" }));
+    });
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This player doesn't have an ESPN id any more.",
+    );
+    expect(undoFootballLink).not.toHaveBeenCalled();
+    expect(onUndone).not.toHaveBeenCalled();
+  });
+
+  it("goes inert while another undo dialog is up, and reports its own dialog opening and closing", () => {
+    preview = { links: [espn] };
+    const onOpenChange = vi.fn();
+    const { rerender } = render(
+      <FootballUndoLink
+        playerId={PLAYER}
+        playerName="Josh Jacobs"
+        onUndone={vi.fn()}
+        otherDialogOpen
+        onOpenChange={onOpenChange}
+      />,
+    );
+    const trigger = screen.getByText("Take off ESPN id", { selector: "button" });
+    expect(trigger.closest("[inert]")).not.toBeNull();
+    rerender(
+      <FootballUndoLink playerId={PLAYER} playerName="Josh Jacobs" onUndone={vi.fn()} onOpenChange={onOpenChange} />,
+    );
+    expect(trigger.closest("[inert]")).toBeNull();
+    fireEvent.click(trigger);
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
   });
 });

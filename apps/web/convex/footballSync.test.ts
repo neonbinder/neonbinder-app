@@ -233,6 +233,8 @@ describe("footballSync: a night", () => {
     const s = await state(t);
     expect(s.nflRosters.lastRun?.outcome).toBe("ok");
     expect(s.nflCoaches.lastRun?.outcome).toBe("ok");
+    // F3: the season the night read is kept, for the take-off to undo.
+    expect(s.nflRosters.lastRun?.season).toBe(S);
 
     // A roster person: created, linked by gsis id and by espn id, one {S,S} stint.
     const dexter = await holderOf(t, "gsisId", "00-0090001");
@@ -330,6 +332,69 @@ describe("footballSync: rosters on rows NB already holds", () => {
       (await ctx.db.query("players").collect()).filter((p) => p.name === "Tobias Fennimore"),
     );
     expect(tobiases).toHaveLength(1);
+  });
+});
+
+describe("footballSync: the ESPN id bridge outside football (F5)", () => {
+  test("an ESPN holder outside football is asked about as outside the sport, never adopted", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const baseballId = await t.run(async (ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Baseball",
+        platformData: {},
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+    const tobias = await seedPlayer(t, baseballId, "Tobias Fennimore");
+    await t.run(async (ctx) => {
+      await linkPlayerSourceId(ctx, tobias, "espnAthleteId", "9000004");
+    });
+    installNflverse();
+    await night(t);
+    expect((await state(t)).nflRosters.lastRun?.outcome).toBe("ok");
+    expect(await holderOf(t, "gsisId", "00-0090004")).toBeNull();
+    const row = await t.run(async (ctx) => ctx.db.get(tobias));
+    expect(row?.teamYears).toBeUndefined();
+    const asked = await t.run(async (ctx) =>
+      (await ctx.db.query("mlbSyncSuggestions").collect()).filter((r) => r.targetId === tobias),
+    );
+    expect(asked).toEqual([
+      expect.objectContaining({
+        kind: "playerIdentity",
+        syncSource: "nflverse",
+        reason: "holderOutsideSport",
+        sourceId: { slot: "espnAthleteId", value: "9000004" },
+        otherPlayerIds: [],
+      }),
+    ]);
+  });
+});
+
+describe("footballSync: head coaches the loader decides (F2)", () => {
+  test("a coach create carries no decision: the loader's own rule holds a second string for the same name", async () => {
+    const t = convexTest(schema, modules);
+    const { teamOf } = await seedWorld(t);
+    const entry = (coach: string) => ({ coach, firstWeek: 1, lastWeek: 1, games: 1 });
+    const res = await t.mutation(internal.footballSyncWrites.applyCoaches, {
+      plan: false,
+      season: S,
+      teamId: teamOf.ATL,
+      teamCode: "ATL",
+      loadStartedAt: Date.now(),
+      entries: [entry("Hollis Tamberlane"), entry("Hollis  Tamberlane")],
+    });
+    const hollises = await t.run(async (ctx) =>
+      (await ctx.db.query("players").collect()).filter(
+        (p) => p.nameNormalized === normalizePlayerName("Hollis Tamberlane"),
+      ),
+    );
+    // Old code forced a create for each string: two players of one name.
+    expect(hollises).toHaveLength(1);
+    expect(res.counts.playersCreated).toBe(1);
+    expect(res.counts.held).toBe(1);
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_MANAGING_STINT_LABEL, inSentence, managingStintLabel } from "./managing-stint-label";
+import { DEFAULT_MANAGING_STINT_LABEL, aOrAn, inSentence, managingStintLabel } from "./managing-stint-label";
 
 describe("managingStintLabel (NEO-771)", () => {
   it("reads the sport row's label", () => {
@@ -21,5 +21,16 @@ describe("managingStintLabel (NEO-771)", () => {
     expect(inSentence("Head coach")).toBe("head coach");
     expect(inSentence("Manager")).toBe("manager");
     expect(inSentence("")).toBe("");
+  });
+});
+
+describe("aOrAn (NEO-771)", () => {
+  it("reads an before a vowel letter and a otherwise", () => {
+    expect(aOrAn("owner")).toBe("an");
+    expect(aOrAn("Assistant coach")).toBe("an");
+    expect(aOrAn("head coach")).toBe("a");
+    expect(aOrAn("manager")).toBe("a");
+    expect(aOrAn("2024 manager")).toBe("a");
+    expect(aOrAn("")).toBe("a");
   });
 });

@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -65,7 +66,7 @@ import { filterReviewRows } from "@/lib/mlb-sync/review-filter";
 import { pendingNote } from "@/lib/mlb-sync/pending-note";
 import { MlbUndoLink, MlbUndoneNote } from "./MlbUndoLink";
 import { FootballUndoLink } from "./FootballUndoLink";
-import { inSentence, managingStintLabel } from "@/lib/players/managing-stint-label";
+import { aOrAn, inSentence, managingStintLabel } from "@/lib/players/managing-stint-label";
 import PlayerMergeDialog, { type PlayerMerged } from "./PlayerMergeDialog";
 import { useTheme } from "@/src/theme/ThemeProvider";
 import { surfaceHex } from "@/src/theme/tokens";
@@ -1806,8 +1807,9 @@ function PlayerDetail({
           s.role === role,
       )
     ) {
+      const kind = role ? `${inSentence(stintLabel)} stint` : "stint";
       return {
-        problem: `${teamName(pendingTeam)} already has a ${role ? "manager " : ""}stint starting in ${from}.`,
+        problem: `${teamName(pendingTeam)} already has ${aOrAn(kind)} ${kind} starting in ${from}.`,
       };
     }
     return {
@@ -1934,6 +1936,16 @@ function PlayerDetail({
     null,
   );
   const birthDateRef = useRef<HTMLParagraphElement>(null);
+  // NEO-771 — which undo-link dialog is up, so the other's triggers go inert.
+  const [undoDialog, setUndoDialog] = useState<"mlb" | "football" | null>(null);
+  const onMlbUndoOpen = useCallback(
+    (open: boolean) => setUndoDialog((d) => (open ? "mlb" : d === "mlb" ? null : d)),
+    [],
+  );
+  const onFootballUndoOpen = useCallback(
+    (open: boolean) => setUndoDialog((d) => (open ? "football" : d === "football" ? null : d)),
+    [],
+  );
   // NEO-699 — set by a finished Undo link; `n` re-mounts the note (and so
   // re-focuses it) when a player is linked and undone more than once.
   // NEO-771: `message` is a football take-off's own line (`FootballUndoLink`).
@@ -2124,12 +2136,16 @@ function PlayerDetail({
             <span className="text-sm text-ink-3">Wikidata {qid}</span>
           ))}
         {/* NEO-699 — every linked player can take the link back (the server says who). */}
+        {/* NEO-771 — the two sets of triggers go inert together while either
+            dialog is up, so only one dialog (and one dialog title) exists. */}
         <MlbUndoLink
           playerId={player._id}
           playerName={player.name}
           onUndone={(asked) =>
             setUndone((prev) => ({ asked, n: (prev?.n ?? 0) + 1 }))
           }
+          otherDialogOpen={undoDialog === "football"}
+          onOpenChange={onMlbUndoOpen}
         />
         {/* NEO-771 — and every football link, one take-off each. */}
         <FootballUndoLink
@@ -2138,6 +2154,8 @@ function PlayerDetail({
           onUndone={(asked, message) =>
             setUndone((prev) => ({ asked, message, n: (prev?.n ?? 0) + 1 }))
           }
+          otherDialogOpen={undoDialog === "mlb"}
+          onOpenChange={onFootballUndoOpen}
         />
       </div>
 

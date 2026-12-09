@@ -21,3 +21,12 @@ export function managingStintLabel(sport: SportLike): string {
 export function inSentence(label: string): string {
   return label.length === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1);
 }
+
+/**
+ * The indefinite article for the phrase that follows it: "an" before a vowel
+ * letter ("an owner"), "a" otherwise ("a head coach", "a manager", "a 2024
+ * manager"). Read from the first letter only.
+ */
+export function aOrAn(phrase: string): "a" | "an" {
+  return /^[aeiou]/i.test(phrase.trimStart()) ? "an" : "a";
+}

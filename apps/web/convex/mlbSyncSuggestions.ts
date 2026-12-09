@@ -1283,8 +1283,8 @@ export const AGE_RULE_NAMESAKE_BOUND = 200;
  * plus every player answering to MLB's name now) is dated and was born less
  * than `MIN_AGE_AT_STINT` years before the row's season. An undated candidate
  * is never ruled out (unknown is not a claim), so it keeps the row asked.
- * `sportId` is the baseball sport row; a caller scanning many rows passes it
- * to read it once.
+ * `sportId` is the row's sport (baseball for MLB's, the source's own for
+ * another source's); a caller scanning many rows passes it to read it once.
  */
 export async function ageRuleVerdict(
   ctx: QueryCtx | MutationCtx,
@@ -1292,22 +1292,36 @@ export async function ageRuleVerdict(
   target: Doc<"teams"> | Doc<"players"> | null,
   sportId?: Id<"selectorOptions">,
 ): Promise<AgeRuleVerdict> {
+  // NEO-771 (M3): another source's row is judged by its own key (`sourceId`)
+  // and its own sport, by the same rule.
   const mlbamId = mlbIdentityId(row);
-  if (target === null || mlbamId === undefined || !(await holdsLive(ctx, row, target))) {
+  const sourceKey = row.syncSource !== undefined ? row.sourceId : undefined;
+  if (
+    target === null ||
+    (mlbamId === undefined && sourceKey === undefined) ||
+    !(await holdsLive(ctx, row, target))
+  ) {
     return skipped("stale");
   }
   if (row.reason !== "nameTie" && row.reason !== "holdsOtherId") return skipped(row.reason);
   // "A new player" writes a stint only for a roster row (`approvePlayerIdentity`).
   if (row.rosterTeamId === undefined || row.source === "draft") return skipped("noStint");
   if (row.otherPlayerIds.length >= MAX_IDENTITY_CANDIDATES) return skipped("listFull");
-  if ((await mlbamHolders(ctx, mlbamId)).length > 0) return skipped("idNowHeld");
+  const idHolders =
+    sourceKey !== undefined
+      ? (await playerIdsBySourceId(ctx, sourceKey.slot, sourceKey.value)).length
+      : (await mlbamHolders(ctx, mlbamId as number)).length;
+  if (idHolders > 0) return skipped("idNowHeld");
 
   // NEO-725 (Jason, 2026-12-03: "Check every namesake"): the whole set, not
   // `sameNamePlayers`' first 8. A leg at the bound means the set is unknown.
+  const namesakeSportId = sportId ?? (await ageRuleSportId(ctx, row));
+  // A source whose sport this deployment has no row for has nobody to check.
+  if (namesakeSportId === null) return skipped("stale");
   const { players: namesake, full } = await allNamesakePlayers(
     ctx,
     normalizePlayerName(row.mlbName),
-    sportId ?? (await baseballSportId(ctx)),
+    namesakeSportId,
     AGE_RULE_NAMESAKE_BOUND,
   );
   if (full) return skipped("listFull");
@@ -1332,6 +1346,18 @@ export async function ageRuleVerdict(
     return skipped("candidatePossible");
   }
   return { kind: "eligible", candidateBirthYears };
+}
+
+/**
+ * NEO-771 (M3) — the sport whose namesakes the age rule reads for a row: the
+ * source's own (football for nflverse), baseball for MLB's.
+ */
+async function ageRuleSportId(
+  ctx: QueryCtx | MutationCtx,
+  row: IdentityRow,
+): Promise<Id<"selectorOptions"> | null> {
+  if (row.syncSource === undefined) return await baseballSportId(ctx);
+  return await findSourceSportId(ctx, row.syncSource);
 }
 
 /** The most rows one dry-run/apply page reads (each reads about 40 documents). */
@@ -1387,10 +1413,13 @@ export const identityAgeRulePage = internalQuery({
       .paginate({ cursor: args.cursor, numItems: args.numItems });
     const eligible: AgeRuleEligible[] = [];
     const counts: Record<string, number> = {};
-    const sportId = page.page.length > 0 ? await baseballSportId(ctx) : undefined;
+    // Each source's sport row is read once per page (MLB's is baseball).
+    const sportIds = new Map<string, Id<"selectorOptions"> | null>();
     for (const row of page.page) {
-      // NEO-771: another source's question is skipped until S5.
-      if (row.kind !== "playerIdentity" || row.syncSource !== undefined) continue;
+      if (row.kind !== "playerIdentity") continue;
+      const sportKey = row.syncSource ?? "";
+      if (!sportIds.has(sportKey)) sportIds.set(sportKey, await ageRuleSportId(ctx, row));
+      const sportId = sportIds.get(sportKey) ?? undefined;
       const verdict = await ageRuleVerdict(ctx, row, await readTarget(ctx, row), sportId);
       if (verdict.kind === "eligible") {
         eligible.push({
@@ -2209,6 +2238,32 @@ async function footballUndoPlan(
 }
 
 /**
+ * F4 — the links taken off beside `slot`: the NFL player id takes the ESPN id
+ * with it, as the nightly writes the two together (D2). The others go alone.
+ */
+function footballSlotsGoingWith(
+  slot: PlayerSourceSlot,
+  held: Partial<Record<PlayerSourceSlot, string>>,
+): Array<"espnAthleteId"> {
+  return slot === "gsisId" && held.espnAthleteId !== undefined ? ["espnAthleteId"] : [];
+}
+
+/**
+ * F3 — the season a football take-off undoes: the one the night last read
+ * (`footballSyncState` nflRosters `lastRun.season`). Before any night has read
+ * one, the adapter's latest-season rule's first choice, the calendar year
+ * (`adapters/nflverse.getLatestRosterSeason`; its 404 check needs a fetch,
+ * which a query cannot make).
+ */
+async function footballUndoSeason(ctx: QueryCtx | MutationCtx): Promise<number> {
+  const row = await ctx.db
+    .query("footballSyncState")
+    .withIndex("by_pass", (q) => q.eq("pass", "nflRosters"))
+    .first();
+  return row?.lastRun?.season ?? new Date().getUTCFullYear();
+}
+
+/**
  * NEO-771 — the football links a player holds (slot names, never values) and
  * what taking each off would take back, for the confirm dialog. `null` when
  * he holds none.
@@ -2221,6 +2276,11 @@ export const undoFootballLinkPreview = query({
       links: v.array(
         v.object({
           slot: footballSlotValidator,
+          /**
+           * F4 — the other links that come off with this one: the ESPN id goes
+           * with the NFL player id (the nightly writes them together).
+           */
+          alsoSlots: v.array(footballSlotValidator),
           birthDate: v.optional(v.string()),
           birthYear: v.optional(v.number()),
           stints: v.array(
@@ -2239,7 +2299,7 @@ export const undoFootballLinkPreview = query({
       (slot) => held[slot] !== undefined,
     );
     if (slots.length === 0) return null;
-    const season = new Date().getUTCFullYear();
+    const season = await footballUndoSeason(ctx);
     const cache: TeamLabelCache = new Map();
     const links = [];
     for (const slot of slots) {
@@ -2253,6 +2313,7 @@ export const undoFootballLinkPreview = query({
       }
       links.push({
         slot,
+        alsoSlots: footballSlotsGoingWith(slot, held),
         ...(plan.clearBirthDate && player.birthDate !== undefined ? { birthDate: player.birthDate } : {}),
         ...(plan.clearBirthYear && player.birthYear !== undefined ? { birthYear: player.birthYear } : {}),
         stints,
@@ -2266,7 +2327,7 @@ export const undoFootballLinkPreview = query({
  * NEO-771 — take one football link off a player: the port of `undoMlbLink`
  * for the side-table slots, in one transaction.
  *  - `gsisId` (the roster person's own id): exactly `undoMlbLink`. The link
- *    goes, then the birth date, the birth year when it is the date's, and the
+ *    goes, with the ESPN id written beside it (F4), then the birth date, the birth year when it is the date's, and the
  *    link season's one-season playing stints on teams with an nflverse code;
  *    nflverse's `playerName` and dated `playerBirthDate` questions on him go,
  *    the birth-year question is re-read, and a `nameTie` "Who is this?" is
@@ -2297,10 +2358,11 @@ export const undoFootballLink = mutation({
     await requireAdmin(ctx);
     const player = await ctx.db.get(args.playerId);
     if (!player) return { status: "notLinked" as const, asked: false };
-    const value = (await sourceIdsOfPlayer(ctx, player._id))[args.slot];
+    const held = await sourceIdsOfPlayer(ctx, player._id);
+    const value = held[args.slot];
     if (value === undefined) return { status: "notLinked" as const, asked: false };
 
-    const season = new Date().getUTCFullYear();
+    const season = await footballUndoSeason(ctx);
     const plan = await footballUndoPlan(ctx, player, args.slot, season);
     const plannedBirthDate = plan.clearBirthDate ? player.birthDate : undefined;
     const stintKey = (stint: { teamId: Id<"teams">; fromYear?: number; toYear?: number }) =>
@@ -2316,6 +2378,9 @@ export const undoFootballLink = mutation({
     }
 
     await unlinkPlayerSourceId(ctx, player._id, args.slot);
+    for (const also of footballSlotsGoingWith(args.slot, held)) {
+      await unlinkPlayerSourceId(ctx, player._id, also);
+    }
     if (args.slot !== "gsisId") return { status: "undone" as const, asked: false };
 
     const removed = new Set(plan.removeStintIndexes);

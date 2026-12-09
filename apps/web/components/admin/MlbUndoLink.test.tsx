@@ -128,3 +128,29 @@ describe("MlbUndoLink: a refused undo", () => {
     expect(onUndone).not.toHaveBeenCalled();
   });
 });
+
+describe("MlbUndoLink beside the football take-offs (NEO-771)", () => {
+  it("goes inert while a football dialog is up, and reports its own dialog opening and closing", () => {
+    previewRow = { stints: [] };
+    const onOpenChange = vi.fn();
+    const { rerender } = render(
+      <MlbUndoLink
+        playerId={PLAYER}
+        playerName="Will Smith"
+        onUndone={vi.fn()}
+        otherDialogOpen
+        onOpenChange={onOpenChange}
+      />,
+    );
+    const trigger = screen.getByText("Undo link", { selector: "button" });
+    expect(trigger.closest("[inert]")).not.toBeNull();
+    rerender(
+      <MlbUndoLink playerId={PLAYER} playerName="Will Smith" onUndone={vi.fn()} onOpenChange={onOpenChange} />,
+    );
+    expect(trigger.closest("[inert]")).toBeNull();
+    fireEvent.click(trigger);
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+  });
+});

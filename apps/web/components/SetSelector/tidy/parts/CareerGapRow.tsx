@@ -11,7 +11,7 @@ import type { TidyCardContext, TidyRow } from "../tile-types";
 import CareerStintEntry from "./CareerStintEntry";
 import { careerSwapOptions } from "./career-swap";
 import { NO_CAREER_TEXT, careerLineText, noStintText } from "./copy";
-import { inSentence } from "../../../../lib/players/managing-stint-label";
+import { aOrAn, inSentence } from "../../../../lib/players/managing-stint-label";
 import { useManagingStintLabel } from "./use-sport-value";
 import type { TidyWrite } from "./tidy-write";
 
@@ -112,7 +112,7 @@ export default function CareerGapRow({
       {setYear !== undefined && (
         <p id={defaultHintId} className="text-xs text-ink-2">
           {managerCard
-            ? `Save & next adds it to the career as a ${inSentence(managerLabel)}.`
+            ? `Save & next adds it to the career as ${aOrAn(managerLabel)} ${inSentence(managerLabel)}.`
             : "Save & next adds it to the career."}
         </p>
       )}
