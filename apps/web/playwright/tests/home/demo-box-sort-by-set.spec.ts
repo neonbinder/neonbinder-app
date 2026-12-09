@@ -1,0 +1,123 @@
+// NEO-765 (R1): a box's "Sort by set" setting, on the public demo's Show box.
+// Ticking it shows the box's cards in the Pick List's walk order (sport A-Z,
+// year newest first, set name; inside a set Base, then parallels, then each
+// insert), with a card-size divider naming each set and each variant that has
+// cards, dealt evenly over the five rows; the row pickers and the "Not sorted
+// into a row yet" strip go, since nothing is moved by hand while it is on. A
+// sorted box's card still opens its drawer. Undo, and unticking, bring the
+// collector's own rows back. Display only: no card's row changes either way.
+//
+// The Show box's cards (the demo's seed and `final/data/sample`), as the walk
+// orders them: Baseball 2024 Topps Chrome (the Chrome Rookie Autographs insert
+// only), 1993 Finest (nine base dupes); Football 2024 Score (an Artist's Proof
+// parallel), 1989 Score (three base dupes, one a stack of 2); Hockey 1996-97
+// Upper Deck (a stack of 3). 18 cards and 7 dividers: 25 tiles, 5 a row.
+//
+// The demo is hard-coded data in the browser's sessionStorage, never Convex,
+// so nothing here writes anywhere (R7); the spec still unticks the box at the
+// end, leaving the demo as it found it. Public: signed out (R4).
+import { test, expect, expectAccessible } from "../../support/fixtures";
+import type { Locator } from "@playwright/test";
+
+type Tile = { divider: string } | { card: RegExp };
+
+const divider = (label: string): Tile => ({ divider: label });
+/** A card tile, by how its button's name begins ("<set> [<insert>] #<number> <player>, ..."). */
+const card = (prefix: string): Tile => ({ card: new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} `) });
+
+// The whole box, front to back, in walk order.
+const WALK: Tile[] = [
+  divider("Set divider: 2024 Topps Chrome"),
+  divider("Insert divider: Chrome Rookie Autographs"),
+  card("2024 Topps Chrome Chrome Rookie Autographs #RA-PS"),
+  divider("Set divider: 1993 Finest"),
+  ...["1", "2", "4", "5", "6", "7", "8", "9", "10"].map((n) => card(`1993 Finest #${n}`)),
+  divider("Set divider: 2024 Score"),
+  divider("Parallel divider: Artist's Proof"),
+  card("2024 Score #301"),
+  divider("Set divider: 1989 Score"),
+  ...["211", "257", "270"].map((n) => card(`1989 Score #${n}`)),
+  divider("Set divider: 1996-97 Upper Deck"),
+  card("1996-97 Upper Deck #1"),
+];
+
+// Split evenly (Jason, 2026-12-08): 25 units (a divider is 1, a stack its
+// quantity) at 5 a row; a row's name counts its cards only.
+const ROWS = ["Row 1, 2 cards", "Row 2, 5 cards", "Row 3, 3 cards", "Row 4, 4 cards", "Row 5, 4 cards"];
+
+async function expectWalk(open: Locator): Promise<void> {
+  const tiles = open.getByRole("listitem");
+  await expect(tiles).toHaveCount(WALK.length);
+  for (const [i, tile] of WALK.entries()) {
+    if ("divider" in tile) await expect(tiles.nth(i), `tile ${i + 1}`).toHaveAccessibleName(tile.divider);
+    else await expect(tiles.nth(i).getByRole("button", { name: tile.card }), `tile ${i + 1}`).toBeVisible();
+  }
+}
+
+test(
+  "Demo: Sort by set on the Show box walks its cards by set with dividers, and Undo or unticking brings the rows back",
+  { tag: ["@smoke", "@home"] },
+  async ({ page }) => {
+    await page.goto("/demo/inventory?tab=boxes&b=box-show");
+    await expect(page.getByRole("heading", { level: 2, name: "Show box", exact: true })).toBeVisible();
+    const open = page.getByRole("region", { name: "Show box, open", exact: true });
+    const sortBySet = page.getByRole("checkbox", { name: "Sort by set", exact: true });
+    const pickers = open.getByRole("combobox", { name: /^Row for / });
+    const strip = page.getByRole("group", { name: "Not sorted into a row yet", exact: true });
+    const dividers = open.getByRole("listitem", { name: /divider: / });
+    const said = (text: string) => page.getByRole("status").filter({ hasText: text });
+
+    // --- As the collector filed it: rows with their pickers, the strip, no dividers ---
+    await expect(sortBySet).not.toBeChecked();
+    await expect(open.getByRole("group", { name: /^Row \d, \d+ cards?$/ })).toHaveCount(5);
+    await expect(strip).toBeVisible();
+    await expect(pickers.first()).toBeVisible();
+    const filed = await pickers.count();
+    await expect(dividers).toHaveCount(0);
+
+    // --- Tick: saved at once, the box walks by set ------------------------------------
+    await sortBySet.check();
+    await expect(said("Show box is sorted by set.")).toBeVisible();
+    await expect(sortBySet).toBeChecked();
+    await expectWalk(open);
+    for (const name of ROWS) await expect(open.getByRole("group", { name, exact: true })).toBeVisible();
+    // The front row opens on the first set's divider, its insert's divider behind it.
+    await expect(
+      open.getByRole("group", { name: ROWS[0], exact: true }).getByRole("listitem", { name: "Set divider: 2024 Topps Chrome" }),
+    ).toBeVisible();
+    // Nothing moves by hand while it is sorted: no row pickers, no strip (paired with the walk above).
+    await expect(pickers).toHaveCount(0);
+    await expect(strip).toHaveCount(0);
+    await expectAccessible(page, { label: "Demo, a box sorted by set" });
+
+    // --- A sorted box's card still opens its drawer; Back closes it onto the sorted box ---
+    const yzerman = open.getByRole("button", { name: /^1996-97 Upper Deck #1 Steve Yzerman, .*3 copies/ });
+    await yzerman.click();
+    // The drawer is named for the card it opened.
+    const drawer = page.getByRole("dialog", { name: /^1996-97 Upper Deck #1 Steve Yzerman/ });
+    await expect(drawer).toBeVisible();
+    await page.goBack();
+    await expect(drawer).toBeHidden();
+    await expect(sortBySet).toBeChecked();
+    await expect(dividers).toHaveCount(7);
+
+    // --- Undo: the rows the collector filed, pickers and strip back ------------------
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(sortBySet).not.toBeChecked();
+    await expect(strip).toBeVisible();
+    await expect(pickers).toHaveCount(filed);
+    await expect(dividers).toHaveCount(0);
+
+    // --- Tick again, then untick: "keeps your rows", and the rows are back ----------
+    await sortBySet.check();
+    await expect(said("Show box is sorted by set.")).toBeVisible();
+    await expect(dividers).toHaveCount(7);
+    await expect(pickers).toHaveCount(0);
+    await sortBySet.uncheck();
+    await expect(said("Show box keeps your rows.")).toBeVisible();
+    await expect(sortBySet).not.toBeChecked();
+    await expect(strip).toBeVisible();
+    await expect(pickers).toHaveCount(filed);
+    await expect(dividers).toHaveCount(0);
+  },
+);
