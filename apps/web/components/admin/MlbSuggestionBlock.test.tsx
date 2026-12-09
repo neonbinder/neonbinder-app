@@ -95,8 +95,7 @@ describe("MlbSuggestionBlock", () => {
     ];
     block();
     const text = screen.getByRole("group", { name: "MLB suggestion: new name" }).textContent;
-    expect(text).toContain("Ours: Oakland Athletics");
-    expect(text).toContain("MLB from 2026: Sacramento Athletics");
+    expect(text).toContain("New name: ours Oakland Athletics, MLB from 2026 Sacramento Athletics");
     // No years supplied: it claims the add, never the end of the old era.
     expect(text).toContain("Adds Sacramento Athletics as a new team from 2026.");
     expect(text).not.toContain("ends in");
@@ -228,14 +227,14 @@ describe("MlbSuggestionBlock", () => {
     expect(screen.getByText("San Diego Padres")).toBeTruthy();
     expect(
       screen.getByRole("group", { name: "MLB suggestion: parent club" }).textContent,
-    ).toContain("MLB: San Diego Padres");
+    ).toContain("Parent club: MLB San Diego Padres");
     expect(screen.getByRole("button", { name: "Approve parent club" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Dismiss parent club" })).toBeTruthy();
     unmount();
 
     rowsForTarget = [row({ kind: "teamParentClub" })];
     block();
-    expect(screen.getByRole("group").textContent).toContain("MLB: no parent club");
+    expect(screen.getByRole("group").textContent).toContain("Parent club: MLB no parent club");
   });
 
   it("teamParentClub: shows ours for the season, or none", () => {
@@ -248,7 +247,7 @@ describe("MlbSuggestionBlock", () => {
       />,
     );
     // 2026 is outside the only entry: none.
-    expect(screen.getByRole("group").textContent).toContain("Ours for 2026: none");
+    expect(screen.getByRole("group").textContent).toContain("Parent club: ours for 2026 none, MLB no parent club");
     unmount();
     const inSeason = render(
       <MlbSuggestionBlock
@@ -256,20 +255,18 @@ describe("MlbSuggestionBlock", () => {
         ours={{ parentClubs: [{ parentTeamId: "t7" as never, fromYear: 2010 }] }}
       />,
     );
-    expect(screen.getByRole("group").textContent).toContain("Ours for 2026: Seattle Mariners");
-    expect(screen.getByRole("group").textContent).toContain("MLB: no parent club");
+    expect(screen.getByRole("group").textContent).toContain("Parent club: ours for 2026 Seattle Mariners, MLB no parent club");
     inSeason.unmount();
-    // Without the caller's data, the Ours line is left out.
+    // Without the caller's data, our side is left out of the line.
     render(<MlbSuggestionBlock targetId={TARGET} />);
-    expect(screen.getByRole("group").textContent).not.toContain("Ours");
+    expect(screen.getByRole("group").textContent).not.toContain("ours");
   });
 
   it("playerName: Use MLB's name approves, Keep ours dismisses", async () => {
     rowsForTarget = [row({ kind: "playerName", mlbName: "Ken Griffey Jr." })];
     block();
     const named = screen.getByRole("group", { name: "MLB suggestion: name" }).textContent;
-    expect(named).toContain("Ours: Ken Griffey");
-    expect(named).toContain("MLB: Ken Griffey Jr.");
+    expect(named).toContain("Name: ours Ken Griffey, MLB Ken Griffey Jr.");
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Use MLB's name" }));
     });
@@ -285,8 +282,7 @@ describe("MlbSuggestionBlock", () => {
       <MlbSuggestionBlock targetId={TARGET} ours={{ birthDate: "1970-01-02" }} />,
     );
     const born = screen.getByRole("group", { name: "MLB suggestion: birth date" }).textContent;
-    expect(born).toContain("Ours: January 2, 1970");
-    expect(born).toContain("MLB: November 21, 1969");
+    expect(born).toContain("Birth date: ours January 2, 1970, MLB November 21, 1969");
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Dismiss birth date" }));
     });
@@ -308,7 +304,7 @@ describe("MlbSuggestionBlock", () => {
       />,
     );
     const group = screen.getByRole("group", { name: "MLB suggestion: birth date" });
-    expect(group.textContent).toContain("Ours: none");
+    expect(group.textContent).toContain("Birth date: ours none, MLB November 21, 1969");
     const note = screen.getByText("Our birth year doesn't match our stored birth date (1970)");
     // Beneath the question, outside its frame.
     expect(group.contains(note)).toBe(false);
@@ -868,12 +864,12 @@ describe("MlbSuggestionBlock: another source's questions (NEO-771)", () => {
     render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
     const nfl = screen.getByRole("group", { name: "nflverse suggestion: name" });
     expect(Array.from(nfl.querySelectorAll("p")).map((p) => p.textContent)).toContain(
-      "nflverse: Kenny Griffey",
+      "Name: ours Ken Griffey, nflverse Kenny Griffey",
     );
     expect(within(nfl).getByRole("button", { name: "Use nflverse's name" })).toBeTruthy();
     const mlb = screen.getByRole("group", { name: "MLB suggestion: birth date" });
     expect(Array.from(mlb.querySelectorAll("p")).map((p) => p.textContent)).toContain(
-      "MLB: November 21, 1969",
+      "Birth date: ours none, MLB November 21, 1969",
     );
   });
 
@@ -905,6 +901,16 @@ describe("MlbSuggestionBlock: another source's questions (NEO-771)", () => {
     expect(screen.queryByText("Head coach", { selector: "dt" })).toBeNull();
     const lines = Array.from(document.querySelectorAll("ul li")).map((li) => li.textContent);
     expect(lines).toContain("Las Vegas Raiders 2002–2003 · Manager");
+  });
+
+  it("dismissing a coach question says which season's question, in the sport's word", async () => {
+    rowsForTarget = [coach];
+    render(<MlbSuggestionBlock targetId={TARGET} ours={{}} managingStintLabel="Head coach" />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss Bill Callahan" }));
+    });
+    expect(mockDismiss).toHaveBeenCalledWith({ suggestionId: "s1" });
+    expect(document.activeElement?.textContent).toBe("Dismissed the 2019 head coach question.");
   });
 
   it("one week reads as a week", () => {

@@ -3706,8 +3706,7 @@ describe("NEO-677: MLB suggestions", () => {
     renderScreen();
     fireEvent.click(screen.getByRole("button", { name: /Tony Gwynn/ }));
     const group = screen.getByRole("group", { name: "MLB suggestion: birth date" });
-    expect(group.textContent).toContain("Ours: May 4, 1961");
-    expect(group.textContent).toContain("MLB: May 4, 1960");
+    expect(group.textContent).toContain("Birth date: ours May 4, 1961, MLB May 4, 1960");
     const note = screen.getByText("Our birth year doesn't match our stored birth date (1961)");
     expect(group.contains(note)).toBe(false);
     expect(group.nextElementSibling?.contains(note)).toBe(true);
@@ -3779,8 +3778,7 @@ describe("NEO-677: MLB suggestions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Tony Gwynn" }));
     expect(screen.getByTestId("search").textContent).toBe("?player=p-gwynn&review=1");
     const group = screen.getByRole("group", { name: "MLB suggestion: name" });
-    expect(group.textContent).toContain("Ours: Tony Gwynn");
-    expect(group.textContent).toContain("MLB: Anthony Gwynn");
+    expect(group.textContent).toContain("Name: ours Tony Gwynn, MLB Anthony Gwynn");
     // The block follows the panel's heading (which takes focus, so Tab lands
     // in the block next) and sits above the panel's own fields.
     const heading = screen.getByRole("heading", { name: "Tony Gwynn" });

@@ -2597,8 +2597,7 @@ describe("NEO-677: MLB suggestions", () => {
     fireEvent.click(screen.getByRole("button", { name: "New York Yankees" }));
     expect(screen.getByTestId("search").textContent).toBe("?team=t-yankees&review=1");
     const group = screen.getByRole("group", { name: "MLB suggestion: new name" });
-    expect(group.textContent).toContain("Ours: New York Yankees");
-    expect(group.textContent).toContain("MLB from 2027: Brooklyn Yankees");
+    expect(group.textContent).toContain("New name: ours New York Yankees, MLB from 2027 Brooklyn Yankees");
     // The Yankees row has no years active, so approving would be refused: the
     // block says so up front instead of claiming the add.
     expect(group.textContent).toContain("Fill in Active from to add the new name.");

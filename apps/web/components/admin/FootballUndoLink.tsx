@@ -129,6 +129,17 @@ export function FootballUndoLink({
   const words = openSlot === null ? "" : SOURCE_SLOT_WORDS[openSlot];
   const birthDate =
     link?.birthDate === undefined ? null : (formatBirthDate(link.birthDate) ?? link.birthDate);
+  // The dialog's title names every id that goes, as the button did.
+  const titleWords = link === undefined ? words : takeOffWords(link);
+  // One line in "What comes off" is the link alone; several are the rest too.
+  const itemCount =
+    link === undefined
+      ? 0
+      : 1 +
+        link.alsoSlots.length +
+        (birthDate !== null ? 1 : 0) +
+        (link.birthYear !== undefined ? 1 : 0) +
+        link.stints.length;
 
   return (
     <>
@@ -137,7 +148,9 @@ export function FootballUndoLink({
           className="inline-flex flex-wrap items-center gap-x-3 gap-y-2"
           inert={isOpen || otherDialogOpen}
         >
-          <span className="text-sm text-ink-2">Linked to nflverse</span>
+          <span className="text-sm text-ink-2">
+            {`Linked: ${preview.links.map((l) => SOURCE_SLOT_WORDS[l.slot]).join(" · ")}`}
+          </span>
           {preview.links.map((l) => (
             <NeonButton
               key={l.slot}
@@ -153,15 +166,19 @@ export function FootballUndoLink({
                 setOpenSlot(l.slot);
               }}
             >
-              {`Take off ${SOURCE_SLOT_WORDS[l.slot]}`}
+              {`Take off ${takeOffWords(l)}`}
             </NeonButton>
           ))}
         </span>
       )}
       {openSlot !== null && (
         <ConfirmDialog
-          title={`Take ${playerName}'s ${words} off?`}
-          description="Everything listed here comes off the player. No cards change."
+          title={`Take ${playerName}'s ${titleWords} off?`}
+          description={
+            itemCount === 1
+              ? "This comes off the player. No cards change."
+              : "Everything listed here comes off the player. No cards change."
+          }
           confirmLabel="Yes, take it off"
           busyLabel="Taking it off…"
           busy={busy}
@@ -198,6 +215,17 @@ export function FootballUndoLink({
       )}
     </>
   );
+}
+
+/**
+ * What a take-off button and its dialog call the ids that go: the link's own
+ * words, or "NFL player and ESPN ids" when another id goes with it.
+ */
+function takeOffWords(link: Pick<Link, "slot" | "alsoSlots">): string {
+  const all = [link.slot, ...link.alsoSlots].map((slot) => SOURCE_SLOT_WORDS[slot]);
+  if (all.length === 1) return all[0];
+  if (!all.every((w) => w.endsWith(" id"))) return all.join(" and ");
+  return `${all.map((w) => w.slice(0, -" id".length)).join(" and ")} ids`;
 }
 
 const capitalise = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);

@@ -67,9 +67,9 @@ describe("FootballUndoLink", () => {
   it("offers one take-off per link, named in the merge refusal's words", () => {
     preview = { links: [gsis, espn, coach] };
     mount();
-    expect(screen.getByText("Linked to nflverse")).toBeTruthy();
+    expect(screen.getByText("Linked: NFL player id · ESPN id · NFL coach link")).toBeTruthy();
     expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
-      "Take off NFL player id",
+      "Take off NFL player and ESPN ids",
       "Take off ESPN id",
       "Take off NFL coach link",
     ]);
@@ -79,8 +79,11 @@ describe("FootballUndoLink", () => {
     preview = { links: [gsis, espn] };
     undoFootballLink.mockResolvedValue({ status: "undone", asked: true });
     const onUndone = mount();
-    fireEvent.click(screen.getByRole("button", { name: "Take off NFL player id" }));
-    const dialog = screen.getByRole("dialog", { name: "Take Josh Jacobs's NFL player id off?" });
+    fireEvent.click(screen.getByRole("button", { name: "Take off NFL player and ESPN ids" }));
+    const dialog = screen.getByRole("dialog", {
+      name: "Take Josh Jacobs's NFL player and ESPN ids off?",
+    });
+    expect(within(dialog).getByText("Everything listed here comes off the player. No cards change.")).toBeTruthy();
     const items = within(dialog)
       .getAllByRole("listitem")
       .map((li) => li.textContent);
@@ -113,6 +116,7 @@ describe("FootballUndoLink", () => {
     fireEvent.click(screen.getByRole("button", { name: "Take off ESPN id" }));
     const dialog = screen.getByRole("dialog", { name: "Take Josh Jacobs's ESPN id off?" });
     expect(within(dialog).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["The ESPN id"]);
+    expect(within(dialog).getByText("This comes off the player. No cards change.")).toBeTruthy();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Yes, take it off" }));
     });
