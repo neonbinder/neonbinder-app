@@ -59,6 +59,7 @@ import { minorLeagueClassesValidator } from "./lib/leagueClass";
 import {
   mlbSyncLastRunValidator,
   mlbSyncHistoryValidator,
+  mlbIdentityId,
   mlbSyncPassValidator,
   overlappingPlayingStints,
   truncateSyncError,
@@ -1013,8 +1014,10 @@ async function identifyAndLoad(
     const facts = await identityFacts(ctx, link, incoming, sportId);
     for (const draft of identityDrafts(link, incoming, season, facts)) {
       const outcome = await raise(ctx, counts, draft);
-      if (draft.kind === "playerIdentity" && outcome !== "invalid")
-        askedIds.push(draft.mlbamId);
+      if (draft.kind === "playerIdentity" && outcome !== "invalid") {
+        const asked = mlbIdentityId(draft);
+        if (asked !== undefined) askedIds.push(asked);
+      }
     }
 
     const adoptBy = new Map(link.send.map((s) => [s.key, s] as const));

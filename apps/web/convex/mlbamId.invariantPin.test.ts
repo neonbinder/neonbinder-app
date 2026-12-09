@@ -5,6 +5,9 @@
  * id lives in Convex rows and in the loader that writes it; the one place a
  * client could see it is a whole-document reader, and nothing in the client
  * ever names it.
+ *
+ * NEO-771: the same holds for every outside-source id slot (gsis, ESPN athlete,
+ * nflverse coach and team) and the `playerSourceIds` table that holds them.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -61,6 +64,22 @@ describe("NEO-676 invariant 4: no client code reads mlbamId", () => {
     const { scanned, hits } = scanForMlbam(fs, ["components", "src"]);
     expect(scanned).toBe(3);
     expect(hits.sort()).toEqual(["components/deep/Row.tsx", "src/hooks/use-thing.ts"]);
+  });
+
+  test.each([
+    ["gsisId", "const g = ids.gsisId;"],
+    ["espnAthleteId", "const e = ids.ESPNATHLETEID;"],
+    ["nflverseCoach", "slot === 'nflverseCoach'"],
+    ["nflverseTeam", "team.externalIds?.nflverseTeam"],
+    ["playerSourceIds", "api.lib.playerSourceIds"],
+  ])("NEO-771: the walk flags a planted file naming %s", (_name, content) => {
+    const fs = fakeFs({
+      "components/Clean.tsx": "export const credit = 'Data: nflverse';",
+      "app/route/page.tsx": content,
+    });
+    const { scanned, hits } = scanForMlbam(fs, ["components", "app"]);
+    expect(scanned).toBe(2);
+    expect(hits).toEqual(["app/route/page.tsx"]);
   });
 
   test("the walk reports nothing on a clean tree", () => {

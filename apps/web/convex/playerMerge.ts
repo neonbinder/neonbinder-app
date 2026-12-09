@@ -78,6 +78,7 @@ import {
 import { additionalSportIds, syncPlayerAliases, syncPlayerSports } from "./players";
 import { newStoredCardReadCache, type StoredCardReadCache } from "./storedCardTitle";
 import { MERGE_PLAYER_CHANGED, planPlayerMerge, type PlayerMergePlan } from "./lib/playerMergePlan";
+import { movePlayerSourceIds, sourceIdsOfPlayer } from "./lib/playerSourceIds";
 import { teamFullName } from "../lib/teams/team-name";
 
 /** Cards (and cameo cards) one step moves at most. The read budget decides it: see the note on `BULK_PAGE`. */
@@ -181,7 +182,18 @@ async function readFacts(
 ): Promise<Facts> {
   const keepExtra = await additionalSportIds(ctx as QueryCtx, keep._id);
   const mergeExtra = await additionalSportIds(ctx as QueryCtx, merge._id);
-  return { keep, merge, keepExtra, mergeExtra, plan: planPlayerMerge(keep, merge, keepExtra, mergeExtra) };
+  // NEO-771: the outside-source ids, so two different ones in a slot refuse.
+  const sourceIds = {
+    keep: await sourceIdsOfPlayer(ctx as QueryCtx, keep._id),
+    merge: await sourceIdsOfPlayer(ctx as QueryCtx, merge._id),
+  };
+  return {
+    keep,
+    merge,
+    keepExtra,
+    mergeExtra,
+    plan: planPlayerMerge(keep, merge, keepExtra, mergeExtra, sourceIds),
+  };
 }
 
 async function labelOf(
@@ -561,6 +573,9 @@ async function finishStep(
   // stored list, so the alias clear has to come after it.
   await syncPlayerSports(ctx, merge._id, []);
   await syncPlayerAliases(ctx, { playerId: merge._id, aliases: [] });
+  // NEO-771: its outside-source ids move to the kept row (the plan refused a
+  // slot both hold differently), so no link is lost and none dangles.
+  await movePlayerSourceIds(ctx, merge._id, keep._id);
   await ctx.db.delete(merge._id);
 
   const { result, moved } = plan;

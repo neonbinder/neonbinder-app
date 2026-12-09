@@ -35,6 +35,7 @@ import {
   capIdentityCandidates,
   isStorableSuggestion,
   MAX_IDENTITY_CANDIDATES,
+  mlbIdentityId,
   overlappingPlayingStints,
   PLAYER_SUGGESTION_KINDS,
   suggestionStillHolds,
@@ -42,6 +43,7 @@ import {
   type MlbSyncSuggestion,
   type MlbSyncSuggestionKind,
 } from "./lib/mlbSyncSuggestion";
+import { SYNC_SOURCES, type PlayerSourceSlot, type SyncSource } from "./lib/sourceSlots";
 import { assertBirthDate, isBirthDate } from "./lib/birthDate";
 import { isMlbamId } from "./lib/mlbamId";
 import { planBirthDate } from "./lib/mlbSync/people";
@@ -254,7 +256,11 @@ async function holdsLive(
 ): Promise<boolean> {
   if (target === null) return false;
   if (row.kind === "playerIdentity") {
-    const holders = await mlbamHolders(ctx, row.mlbamId);
+    // NEO-771: a row another source raised is not MLB's question; until S5
+    // adds that source's re-verify, the MLB reads skip it.
+    const mlbamId = mlbIdentityId(row);
+    if (mlbamId === undefined) return false;
+    const holders = await mlbamHolders(ctx, mlbamId);
     // The sport is read for this reason alone (one more read, only here).
     let holderInSport: boolean | undefined;
     if (row.reason === "holderOutsideSport") {
@@ -561,6 +567,29 @@ async function identityRowsOf(
 }
 
 /**
+ * NEO-771 — the rows that ask about one source person (a gsis id or a coach
+ * key), whatever their target: the twin of `identityRowsOf`.
+ */
+async function identityRowsBySourceId(
+  ctx: QueryCtx | MutationCtx,
+  sourceId: { slot: PlayerSourceSlot; value: string },
+): Promise<Array<Extract<SuggestionRow, { kind: "playerIdentity" }>>> {
+  const found = await ctx.db
+    .query("mlbSyncSuggestions")
+    .withIndex("by_kind_and_source_id", (q) =>
+      q
+        .eq("kind", "playerIdentity")
+        .eq("sourceId.slot", sourceId.slot)
+        .eq("sourceId.value", sourceId.value),
+    )
+    .take(IDENTITY_ROWS_PER_TARGET);
+  return found.filter(
+    (r): r is Extract<SuggestionRow, { kind: "playerIdentity" }> =>
+      r.kind === "playerIdentity",
+  );
+}
+
+/**
  * Of these MLB person ids, the ones with an OPEN identity question: a stored
  * `playerIdentity` row that still holds against the live rows. The nightly
  * leaves such a person alone (no create, no adopt, no stint, no birth-date
@@ -584,9 +613,9 @@ export async function openIdentityIds(
 }
 
 /**
- * Raise or refresh one suggestion. One row per (targetId, kind); a
- * `playerIdentity` row is one per MLB person (`mlbamId`), wherever its target
- * is: a new raise for a person replaces the row an earlier night raised (its
+ * Raise or refresh one suggestion. One row per (targetId, kind, syncSource); a
+ * `playerIdentity` row is one per MLB person (`mlbamId`), or per source person
+ * (`sourceId`, NEO-771), wherever its target is: a new raise for a person replaces the row an earlier night raised (its
  * target or reason may have moved), so one person never has two open rows. A
  * replacement is `"updated"`, never a new raise. A draft that is not fit to
  * store (`isStorableSuggestion`) is refused as `"invalid"` and nothing is
@@ -603,15 +632,22 @@ export async function upsertSuggestion(
   const sameTarget = async () =>
     await ctx.db
       .query("mlbSyncSuggestions")
-      .withIndex("by_target_and_kind", (q) =>
-        q.eq("targetId", draft.targetId).eq("kind", draft.kind),
+      .withIndex("by_target_kind_and_source", (q) =>
+        q
+          .eq("targetId", draft.targetId)
+          .eq("kind", draft.kind)
+          .eq("syncSource", draft.syncSource),
       )
       .take(IDENTITY_ROWS_PER_TARGET);
   // NEO-678: an overlap question is one row per player AND team; another
   // team's row on the same player is a different question and is left alone.
   const same: SuggestionRow[] =
     draft.kind === "playerIdentity"
-      ? await identityRowsOf(ctx, draft.mlbamId)
+      ? draft.sourceId !== undefined
+        ? await identityRowsBySourceId(ctx, draft.sourceId)
+        : draft.mlbamId !== undefined
+          ? await identityRowsOf(ctx, draft.mlbamId)
+          : []
       : draft.kind === "managerPlayingOverlap"
         ? (await sameTarget()).filter(
             (r) => r.kind === "managerPlayingOverlap" && r.teamId === draft.teamId,
@@ -638,18 +674,23 @@ export async function upsertSuggestion(
 }
 
 /**
- * Delete a target's rows of one kind; for `playerIdentity`, `mlbamId` narrows it
- * to that roster person's rows. Returns how many rows went.
+ * Delete a target's rows of one kind raised by one source (`syncSource`;
+ * absent = MLB, so an MLB clear never deletes another source's row); for
+ * `playerIdentity`, `mlbamId` narrows it to that roster person's rows. Returns
+ * how many rows went.
  */
 export async function clearSuggestion(
   ctx: MutationCtx,
   targetId: Id<"teams"> | Id<"players">,
   kind: MlbSyncSuggestionKind,
   mlbamId?: number,
+  syncSource?: SyncSource,
 ): Promise<number> {
   const found = await ctx.db
     .query("mlbSyncSuggestions")
-    .withIndex("by_target_and_kind", (q) => q.eq("targetId", targetId).eq("kind", kind))
+    .withIndex("by_target_kind_and_source", (q) =>
+      q.eq("targetId", targetId).eq("kind", kind).eq("syncSource", syncSource),
+    )
     .take(IDENTITY_ROWS_PER_TARGET);
   let deleted = 0;
   for (const row of found) {
@@ -663,8 +704,8 @@ export async function clearSuggestion(
 }
 
 /**
- * NEO-726 — a merged-away player's own open questions (all four player kinds)
- * deleted. Returns how many rows went.
+ * NEO-726 — a merged-away player's own open questions (all four player kinds,
+ * every source's: NEO-771) deleted. Returns how many rows went.
  */
 export async function clearSuggestionsForPlayer(
   ctx: MutationCtx,
@@ -672,7 +713,9 @@ export async function clearSuggestionsForPlayer(
 ): Promise<number> {
   let deleted = 0;
   for (const kind of PLAYER_SUGGESTION_KINDS) {
-    deleted += await clearSuggestion(ctx, playerId, kind);
+    for (const syncSource of [undefined, ...SYNC_SOURCES]) {
+      deleted += await clearSuggestion(ctx, playerId, kind, undefined, syncSource);
+    }
   }
   return deleted;
 }
@@ -731,6 +774,9 @@ export const sweepResolved = internalMutation({
       .paginate({ cursor: args.cursor ?? null, numItems: SWEEP_PAGE_SIZE });
     let cleared = 0;
     for (const row of page.page) {
+      // NEO-771: judged against MLB, so another source's row is skipped until
+      // S5 adds that source's re-verify.
+      if (row.syncSource !== undefined) continue;
       const target = await readTarget(ctx, row);
       if (!(await holdsLive(ctx, row, target))) {
         await ctx.db.delete(row._id);
@@ -756,7 +802,7 @@ export async function raiseBirthYearEdit(
   const player = await ctx.db.get(playerId);
   const existing = await ctx.db
     .query("mlbSyncSuggestions")
-    .withIndex("by_target_and_kind", (q) =>
+    .withIndex("by_target_kind_and_source", (q) =>
       q.eq("targetId", playerId).eq("kind", "playerBirthDate"),
     )
     .take(IDENTITY_ROWS_PER_TARGET);
@@ -836,7 +882,7 @@ export const forTarget = query({
     for (const kind of [...TEAM_SUGGESTION_KINDS, ...PLAYER_SUGGESTION_KINDS]) {
       const rows = await ctx.db
         .query("mlbSyncSuggestions")
-        .withIndex("by_target_and_kind", (q) =>
+        .withIndex("by_target_kind_and_source", (q) =>
           q.eq("targetId", args.targetId).eq("kind", kind),
         )
         .take(IDENTITY_ROWS_PER_TARGET);
@@ -1098,12 +1144,15 @@ export async function ageRuleVerdict(
   target: Doc<"teams"> | Doc<"players"> | null,
   sportId?: Id<"selectorOptions">,
 ): Promise<AgeRuleVerdict> {
-  if (target === null || !(await holdsLive(ctx, row, target))) return skipped("stale");
+  const mlbamId = mlbIdentityId(row);
+  if (target === null || mlbamId === undefined || !(await holdsLive(ctx, row, target))) {
+    return skipped("stale");
+  }
   if (row.reason !== "nameTie" && row.reason !== "holdsOtherId") return skipped(row.reason);
   // "A new player" writes a stint only for a roster row (`approvePlayerIdentity`).
   if (row.rosterTeamId === undefined || row.source === "draft") return skipped("noStint");
   if (row.otherPlayerIds.length >= MAX_IDENTITY_CANDIDATES) return skipped("listFull");
-  if ((await mlbamHolders(ctx, row.mlbamId)).length > 0) return skipped("idNowHeld");
+  if ((await mlbamHolders(ctx, mlbamId)).length > 0) return skipped("idNowHeld");
 
   // NEO-725 (Jason, 2026-12-03: "Check every namesake"): the whole set, not
   // `sameNamePlayers`' first 8. A leg at the bound means the set is unknown.
@@ -1192,7 +1241,8 @@ export const identityAgeRulePage = internalQuery({
     const counts: Record<string, number> = {};
     const sportId = page.page.length > 0 ? await baseballSportId(ctx) : undefined;
     for (const row of page.page) {
-      if (row.kind !== "playerIdentity") continue;
+      // NEO-771: another source's question is skipped until S5.
+      if (row.kind !== "playerIdentity" || row.syncSource !== undefined) continue;
       const verdict = await ageRuleVerdict(ctx, row, await readTarget(ctx, row), sportId);
       if (verdict.kind === "eligible") {
         eligible.push({
@@ -1897,7 +1947,9 @@ export const undoMlbLink = mutation({
     for (const kind of ["playerName", "playerBirthDate"] as const) {
       const rows = await ctx.db
         .query("mlbSyncSuggestions")
-        .withIndex("by_target_and_kind", (q) => q.eq("targetId", player._id).eq("kind", kind))
+        .withIndex("by_target_kind_and_source", (q) =>
+          q.eq("targetId", player._id).eq("kind", kind).eq("syncSource", undefined),
+        )
         .take(IDENTITY_ROWS_PER_TARGET);
       for (const row of rows) {
         if (row.kind === "playerBirthDate" && row.mlbBirthDate === undefined) continue;

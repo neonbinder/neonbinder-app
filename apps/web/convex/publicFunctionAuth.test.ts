@@ -919,6 +919,8 @@ describe("NEO-214: the Set Builder admin panel and its client-callable functions
     "resetMlbSyncSuggestionsBatch",
     // NEO-313 — a player's additional sports, drained before the players.
     "resetPlayerSportsBatch",
+    // NEO-771 — a player's outside-source ids, drained before the players.
+    "resetPlayerSourceIdsBatch",
     "resetPlayersBatch",
     // These three were in the loop but missing from this list; a batch that
     // is not pinned here can be turned public without a test going red, which

@@ -20,6 +20,7 @@ import {
 import {
   MERGE_DIFFERENT_MLB,
   MERGE_DIFFERENT_WIKIDATA,
+  mergeDifferentSourceId,
   mergeStintKey,
   planPlayerMerge,
   type MergePlayer,
@@ -425,5 +426,59 @@ describe("planPlayerMerge: fingerprint", () => {
     const k = keep({ birthYear: 2001 });
     const a = away({ birthYear: 2002 });
     expect(planPlayerMerge(k, a, [], []).fingerprint).not.toBe(planPlayerMerge(a, k, [], []).fingerprint);
+  });
+});
+
+describe("planPlayerMerge: NEO-771 outside-source ids", () => {
+  test("no ids passed reads as none on either side (the plan as before)", () => {
+    expect(planPlayerMerge(keep(), away(), [], []).refusal).toBeUndefined();
+  });
+
+  test("different values in one slot refuse, naming the slot in words, never the values", () => {
+    const plan = planPlayerMerge(keep(), away(), [], [], {
+      keep: { gsisId: "00-0091234", nflverseCoach: "Coach One" },
+      merge: { gsisId: "00-0095678", nflverseCoach: "Coach Two" },
+    });
+    expect(plan.refusal).toBe(
+      [mergeDifferentSourceId("gsisId"), mergeDifferentSourceId("nflverseCoach")].join(" "),
+    );
+    expect(plan.refusal).toMatch(/NFL player ids/);
+    expect(plan.refusal).toMatch(/NFL coach links/);
+    expect(JSON.stringify(plan)).not.toMatch(/00-009|Coach One|Coach Two/);
+  });
+
+  test("an MLB refusal and a source refusal are both said", () => {
+    const plan = planPlayerMerge(
+      keep({ externalIds: { mlbamId: 1 } }),
+      away({ externalIds: { mlbamId: 2 } }),
+      [],
+      [],
+      { keep: { espnAthleteId: "11" }, merge: { espnAthleteId: "12" } },
+    );
+    expect(plan.refusal).toBe(`${MERGE_DIFFERENT_MLB} ${mergeDifferentSourceId("espnAthleteId")}`);
+  });
+
+  test("an equal value, or a slot only one side holds, does not refuse", () => {
+    const plan = planPlayerMerge(keep(), away(), [], [], {
+      keep: { gsisId: "00-0091234" },
+      merge: { gsisId: "00-0091234", espnAthleteId: "11" },
+    });
+    expect(plan.refusal).toBeUndefined();
+  });
+
+  test("the fingerprint moves with the linked slots and holds no value", () => {
+    const none = planPlayerMerge(keep(), away(), [], []).fingerprint;
+    const linked = planPlayerMerge(keep(), away(), [], [], {
+      keep: {},
+      merge: { gsisId: "00-0091234" },
+    }).fingerprint;
+    const otherValue = planPlayerMerge(keep(), away(), [], [], {
+      keep: {},
+      merge: { gsisId: "00-0095678" },
+    }).fingerprint;
+    expect(linked).not.toBe(none);
+    expect(linked).toBe(otherValue);
+    expect(linked).not.toMatch(/00-009/);
+    expect(linked).toMatch(/gsisId/);
   });
 });

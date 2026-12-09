@@ -161,6 +161,8 @@ const teamDocValidator = v.object({
     espnId: v.optional(v.string()),
     // NEO-676: MLB's own club id; linkage only.
     mlbamId: v.optional(v.number()),
+    // NEO-771: nflverse's team code; linkage only.
+    nflverseTeam: v.optional(v.string()),
   })),
   lastUpdated: v.number(),
 });

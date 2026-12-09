@@ -1095,3 +1095,61 @@ describe("what one 50-card page costs (sizes MERGE_CARD_PAGE)", () => {
     expect(m.tally.writes).toBeLessThan(8000);
   });
 });
+
+describe("mergeStep: NEO-771 outside-source ids", () => {
+  const sourceRows = (t: T) => t.run((ctx) => ctx.db.query("playerSourceIds").collect());
+  const plant = (t: T, playerId: Id<"players">, slot: "gsisId" | "espnAthleteId" | "nflverseCoach", value: string) =>
+    t.run((ctx) => ctx.db.insert("playerSourceIds", { playerId, slot, value }));
+
+  test("the merged-away row's ids move onto the kept row; an equal one is not doubled", async () => {
+    const t = newT();
+    const w = await world(t);
+    await plant(t, w.away, "gsisId", "00-0091234");
+    await plant(t, w.away, "espnAthleteId", "4431611");
+    await plant(t, w.keep, "espnAthleteId", "4431611");
+    const p = (await preview(t, w))!;
+    expect(p.refusal).toBeUndefined();
+    // Slot names may reach the fingerprint; values never reach the preview.
+    expect(JSON.stringify(p)).not.toMatch(/00-0091234|4431611/);
+
+    const out = await runMerge(t, w);
+
+    expect(out.status).toBe("merged");
+    expect(await player(t, w.away)).toBeNull();
+    const left = (await sourceRows(t)).map((r) => [r.playerId, r.slot, r.value]).sort();
+    expect(left).toEqual(
+      [
+        [w.keep, "espnAthleteId", "4431611"],
+        [w.keep, "gsisId", "00-0091234"],
+      ].sort(),
+    );
+  });
+
+  test("two different values in one slot refuse every step and write nothing", async () => {
+    const t = newT();
+    const w = await world(t);
+    await plant(t, w.keep, "gsisId", "00-0091234");
+    await plant(t, w.away, "gsisId", "00-0095678");
+    const p = (await preview(t, w))!;
+    expect(p.refusal).toMatch(/different NFL player ids/);
+    expect(JSON.stringify(p)).not.toMatch(/00-009/);
+    for (const phase of ["cards", "finish"] as const) {
+      const err = await step(t, w, p.fingerprint, phase).then(
+        () => null,
+        (e: unknown) => e as Error,
+      );
+      expect(err?.message).toMatch(/different NFL player ids/);
+    }
+    expect(await player(t, w.away)).not.toBeNull();
+    expect((await sourceRows(t)).map((r) => r.playerId).sort()).toEqual([w.keep, w.away].sort());
+  });
+
+  test("an id linked after the preview changes the fingerprint, so the merge writes nothing", async () => {
+    const t = newT();
+    const w = await world(t);
+    const p = (await preview(t, w))!;
+    await plant(t, w.away, "gsisId", "00-0091234");
+    await expect(step(t, w, p.fingerprint, "finish")).rejects.toThrow(MERGE_PLAYER_CHANGED);
+    expect(await player(t, w.away)).not.toBeNull();
+  });
+});
