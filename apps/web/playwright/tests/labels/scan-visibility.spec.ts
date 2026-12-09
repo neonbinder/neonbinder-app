@@ -59,7 +59,9 @@ test("Label History — see what USPS has scanned", { tag: ["@labels"] }, async 
   await expect(pasted).toHaveValue(`${new URL(page.url()).origin}${href}`);
   await pasteTab.close();
 
-  // The full timeline is collapsed: the postmark scan is not shown yet.
+  // The full timeline is collapsed: the postmark scan is not shown yet. A text
+  // locator still finds the collapsed (hidden) DOM, and R2: the same locator is
+  // asserted visible after Show, so this toBeHidden cannot pass on a typo.
   const postmark = label.getByText(/Cancellation of Postage.*postmarked/);
   await expect(postmark).toBeHidden();
   await expectAccessible(page, { label: "Label History, scans collapsed" });
@@ -67,7 +69,12 @@ test("Label History — see what USPS has scanned", { tag: ["@labels"] }, async 
   await label.getByRole("button", { name: /^Show all scans \(4\)/ }).click();
   await expect(postmark).toBeVisible();
   // NEO-764: a scan's time reads as a medium date and a short time ("Dec 4, 2026, 7:00 AM").
-  await expect(postmark).toContainText(SCAN_TIME);
+  // The time is its own line in the scan's row, beside (not inside) the message.
+  const postmarkRow = label
+    .getByRole("list", { name: /^USPS scans for Scan Fixture Buyer,/ })
+    .getByRole("listitem")
+    .filter({ hasText: /Cancellation of Postage.*postmarked/ });
+  await expect(postmarkRow).toContainText(SCAN_TIME);
   await expectAccessible(page, { label: "Label History, scans expanded" });
 
   await label.getByRole("button", { name: /^Hide all scans \(4\)/ }).click();
