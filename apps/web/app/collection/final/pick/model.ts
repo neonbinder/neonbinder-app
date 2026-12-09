@@ -4,12 +4,14 @@
  * By the Box. No store, no React, so the demo and the real store pull the
  * same way.
  *
- * Default order (Jason): sport, year newest first, set, variant type (Base,
- * Parallel, Insert, Parallel of an Insert), the insert or parallel's name,
- * then card number in natural order ("BC-2" before "BC-12", "12" before
- * "12a"). A season files under its start year ("2023-24" sorts as 2023):
- * that is the set's `year`. A card number is never assumed unique: rows
- * that tie on it fall through to the player and the line's id.
+ * Default order (Jason): sport, year newest first, set, then inside a set
+ * (NEO-765, `../walkOrder`) Base, then the parallels by name, then each
+ * insert by name directly followed by its own parallels by name, then card
+ * number in natural order ("BC-2" before "BC-12", "12" before "12a"). A
+ * season files under its start year ("2023-24" sorts as 2023): that is the
+ * set's `year`. A card number is never assumed unique: rows that tie on it
+ * fall through to the player and the line's id. A box sorted by set walks
+ * the same order (`../binders/setFlow`).
  *
  * NEO-509: a sale NB could not tie to a card still walks with its set when
  * the listing says enough (sport, year, set, number). Every rule reads a
@@ -33,18 +35,23 @@ import { variantTypeKindFromTitle } from "@/convex/variantRole";
 import type { VariantRole } from "@/lib/variants/colours";
 import { setLabel } from "../data/labels";
 import type { Card, SetRef } from "../data/types";
+import {
+  cardWalkKeys,
+  compareSetWalk,
+  compareVariantWalk,
+  naturalCompare,
+  TITLE_OTHER_SPORT,
+  variantName,
+  variantRole,
+} from "../walkOrder";
 import type { ListedCard, PickBox, PickGrade, PickOrder, PickPhoto, PickSpot, SaleLine } from "./types";
 
 // ---------------------------------------------------------------------------
 // Natural order
 // ---------------------------------------------------------------------------
 
-const COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-
-/** Natural, case-blind order: "BC-2" < "BC-12", "12" < "12a" < "US150". */
-export function naturalCompare(a: string, b: string): number {
-  return COLLATOR.compare(a, b);
-}
+// naturalCompare lives in ../walkOrder; re-exported so imports here keep working.
+export { naturalCompare, TITLE_OTHER_SPORT, variantName, variantRole };
 
 // ---------------------------------------------------------------------------
 // Variant role
@@ -62,37 +69,6 @@ export const VARIANT_ROLE_LABEL: Record<VariantRole, string> = {
   insert: "Insert",
   insertParallel: "Insert parallel",
 };
-
-const ROLE_RANK: Record<VariantRole, number> = { base: 0, parallel: 1, insert: 2, insertParallel: 3 };
-
-/**
- * Where a row with no role walks: a listing whose variant word NB does not
- * file by ("Variation", "SP") or that names none. Right after Base, since an
- * image variation or a short print shares the base's number; never shown.
- */
-const NO_ROLE_RANK = 0.5;
-
-function roleRank(role: VariantRole | null): number {
-  return role ? ROLE_RANK[role] : NO_ROLE_RANK;
-}
-
-/**
- * A card's divider, from NB's own variant kind: a parallel under an insert
- * is an insert parallel; a variant of no kind ("Promo") reads like an insert.
- */
-export function variantRole(card: Pick<Card, "variant">): VariantRole {
-  const { kind, insertName } = card.variant;
-  if (kind === "base") return "base";
-  if (kind === "parallel") return insertName ? "insertParallel" : "parallel";
-  return "insert";
-}
-
-/** "Pennant Flyers", "Gold Refractor", "Pennant Flyers Gold"; null for Base. */
-export function variantName(card: Pick<Card, "variant">): string | null {
-  const { kind, name, insertName } = card.variant;
-  if (kind === "base" || !name) return null;
-  return insertName ? `${insertName} ${name}` : name;
-}
 
 // ---------------------------------------------------------------------------
 // Rows: sale lines merged
@@ -223,6 +199,10 @@ export interface RowFacts {
   role: VariantRole | null;
   /** A listing's own variant word NB does not file by ("Variation", "SP"); null otherwise. */
   variantWord: string | null;
+  /** NEO-765 — what an insert and its parallels share (the insert's name, or a parallel's own); "" for Base and a listing with no name. */
+  variantGroup: string;
+  /** NEO-765 — 1 for a parallel of an insert (walks after its insert), else 0. */
+  variantSub: 0 | 1;
   /** The insert or parallel's name; null for Base (a listing's Base keeps a name it gives). */
   variantName: string | null;
   cardNumber: string;
@@ -235,9 +215,6 @@ export interface RowFacts {
    */
   fromTitle?: true;
 }
-
-/** The sport key of the title rows no NB player or team placed. */
-export const TITLE_OTHER_SPORT = "title:other";
 
 /** The one divider a sport's title rows file behind, after its NB sets. */
 export const TITLE_SET_TITLE = "Sales Neon Binder didn't list";
@@ -492,6 +469,7 @@ export function rowFacts(row: PickRow): RowFacts | null {
 function factsOf(row: PickRow): RowFacts | null {
   const c = row.card;
   if (c) {
+    const walk = cardWalkKeys(c);
     return {
       sportKey: c.set.sport.id,
       sportName: c.set.sport.name,
@@ -501,9 +479,11 @@ function factsOf(row: PickRow): RowFacts | null {
       setKey: c.set.id,
       setTitle: setLabel(c.set),
       sportCode: row.sportCode,
-      role: variantRole(c),
-      variantWord: null,
-      variantName: variantName(c),
+      role: walk.role,
+      variantWord: walk.variantWord,
+      variantGroup: walk.variantGroup,
+      variantSub: walk.variantSub,
+      variantName: walk.variantName,
       cardNumber: c.cardNumber,
       players: c.players.map((p) => p.name).join(" / "),
     };
@@ -517,6 +497,9 @@ function factsOf(row: PickRow): RowFacts | null {
   const card = {
     role: listed.role ?? null,
     variantWord: word,
+    // A listing carries no insert parallel: its insert is its variant name.
+    variantGroup: name ?? "",
+    variantSub: 0 as const,
     variantName: name,
     cardNumber: place.cardNumber,
     players: listed.players?.trim() ?? "",
@@ -574,6 +557,8 @@ function titleFacts(listed: ListedCard): RowFacts | null {
     sportCode: sport ? sport.code : null,
     role: null,
     variantWord: null,
+    variantGroup: "",
+    variantSub: 0,
     variantName: null,
     cardNumber: parsed.cardNumber,
     players: "",
@@ -667,17 +652,6 @@ function players(row: PickRow): string {
   return rowFacts(row)?.players ?? row.listingTitle;
 }
 
-/** Exact, code-unit order: a set key is an id, never folded, so two keys tie only when equal. */
-function compareKeys(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-/** Newest year first; a row with no year last. */
-function compareYears(a: number | null, b: number | null): number {
-  if (a === null || b === null) return Number(a === null) - Number(b === null);
-  return b - a;
-}
-
 /**
  * The default walking order (see the file comment). Each step compares one
  * fact of both rows, so the order is a plain lexicographic one: transitive
@@ -691,18 +665,8 @@ export function compareDefault(a: PickRow, b: PickRow): number {
     return naturalCompare(orderLabel(a.orders[0]), orderLabel(b.orders[0])) || naturalCompare(a.key, b.key);
   }
   return (
-    // Other (the title rows no sport was found for) walks last; then sport by name.
-    Number(fa.sportKey === TITLE_OTHER_SPORT) - Number(fb.sportKey === TITLE_OTHER_SPORT) ||
-    naturalCompare(fa.sportName, fb.sportName) ||
-    // A sport's NB sets (and listings' own) come before the sales NB didn't list.
-    Number(Boolean(fa.fromTitle)) - Number(Boolean(fb.fromTitle)) ||
-    compareYears(fa.year, fb.year) ||
-    naturalCompare(fa.setName, fb.setName) ||
-    fa.setRank - fb.setRank ||
-    compareKeys(fa.setKey, fb.setKey) ||
-    roleRank(fa.role) - roleRank(fb.role) ||
-    naturalCompare(fa.variantWord ?? "", fb.variantWord ?? "") ||
-    naturalCompare(fa.variantName ?? "", fb.variantName ?? "") ||
+    compareSetWalk(fa, fb) ||
+    compareVariantWalk(fa, fb) ||
     naturalCompare(fa.cardNumber, fb.cardNumber) ||
     naturalCompare(fa.players, fb.players) ||
     naturalCompare(a.condition, b.condition) ||

@@ -197,7 +197,7 @@ function blurbFor({ view, container, mode, layout, describeRule, side }: OpenInp
   if (container.system === "unsorted") {
     return [
       "Everything in here is for sale. A card lands here when you don't pick a box.",
-      "Drag a card between rows, or pick its row.",
+      ...(container.sortBySet ? [] : ["Drag a card between rows, or pick its row."]),
     ];
   }
   if (container.system === "trade") {
@@ -213,7 +213,11 @@ function blurbFor({ view, container, mode, layout, describeRule, side }: OpenInp
     return lines;
   }
   if (container.kind === "box") {
-    lines.push("Everything in here is for sale. Drag a card between rows, or pick its row.");
+    lines.push(
+      container.sortBySet
+        ? "Everything in here is for sale."
+        : "Everything in here is for sale. Drag a card between rows, or pick its row.",
+    );
     return lines;
   }
   if (container.smartRule) {

@@ -808,7 +808,8 @@ export function placesOf(copies: readonly Copy[], containers: readonly Container
     for (const copy of here) {
       if (copy.slot === undefined || copy.slot < 0) loose.push(copy);
       else if (box) {
-        if (copy.slot < BOX_ROWS) rows.set(copy.slot, [...(rows.get(copy.slot) ?? []), copy]);
+        // NEO-765: a box sorted by set shows no rows, so its cards share one place.
+        if (copy.slot < BOX_ROWS && !home?.sortBySet) rows.set(copy.slot, [...(rows.get(copy.slot) ?? []), copy]);
         else loose.push(copy);
       } else {
         const { page, pocket } = pocketOf(copy.slot);

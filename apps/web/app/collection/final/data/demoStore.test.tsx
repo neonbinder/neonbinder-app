@@ -811,6 +811,35 @@ describe("containers through the contract", () => {
     expect(main.count!.lines).toBeGreaterThanOrEqual(moved);
   });
 
+  it("NEO-765: setBoxSort turns a box's sort on, and its undo puts it back off", async () => {
+    const { result } = renderHook(() => ({ actions: useCollectionActions(), containers: useContainers() }), { wrapper });
+    const show = () => result.current.containers!.find((c) => c.id === SHOW_BOX_ID)!;
+    let undo: () => Promise<void> = async () => {};
+    await act(async () => {
+      undo = (await result.current.actions.setBoxSort(show(), true)).undo;
+    });
+    expect(show().sortBySet).toBe(true);
+    await act(undo);
+    expect(show()).not.toHaveProperty("sortBySet");
+  });
+
+  it("NEO-765: setBoxSort off, undone, turns it back on; a binder is refused", async () => {
+    const { result } = renderHook(() => ({ actions: useCollectionActions(), containers: useContainers() }), { wrapper });
+    const show = () => result.current.containers!.find((c) => c.id === SHOW_BOX_ID)!;
+    await act(async () => {
+      await result.current.actions.setBoxSort(show(), true);
+    });
+    let undo: () => Promise<void> = async () => {};
+    await act(async () => {
+      undo = (await result.current.actions.setBoxSort(show(), false)).undo;
+    });
+    expect(show()).not.toHaveProperty("sortBySet");
+    await act(undo);
+    expect(show().sortBySet).toBe(true);
+    const main = result.current.containers!.find((c) => c.id === MAIN_BINDER_ID)!;
+    await expect(result.current.actions.setBoxSort(main, true)).rejects.toThrow();
+  });
+
   it("counts a binder's copies and lines", () => {
     const { result } = renderHook(() => ({ containers: useContainers(), pockets: useContainerCopies(CONTENDERS) }), { wrapper });
     const c = result.current.containers!.find((x) => x.id === CONTENDERS)!;
