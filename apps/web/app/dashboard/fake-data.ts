@@ -749,6 +749,8 @@ export interface HeldBackCard {
   reason: string;
   /** The reason's code, so the card's panel can say it and open on the fix; absent when not known. */
   code?: ListingProblemReason;
+  /** NEO-762: this card's fix is in the collector's eBay settings, not on the card (`fixIsInEbaySettings`). Absent in the demo. */
+  inEbaySettings?: true;
 }
 
 /**
@@ -762,6 +764,8 @@ export interface MoreHeldCard {
   title: string;
   reason: string;
   code: ListingProblemReason;
+  /** NEO-762: as `HeldBackCard.inEbaySettings`. */
+  inEbaySettings?: true;
 }
 
 /** A set whose last sync to a marketplace failed, or held cards back. */
@@ -783,6 +787,13 @@ export interface SyncProblemSet {
    * when the last sync failed (NB tries that again on its own).
    */
   crewFix?: "all" | "some";
+  /**
+   * NEO-762: the set holds a card the crew can be asked about, so Report is
+   * offered. A refused card is reportable without being a crew fix (no "Our
+   * crew has to fix these" lead, no "On our crew" pill), so it sets this and
+   * not `crewFix`. Absent in the demo, which has no refused card.
+   */
+  reportable?: true;
   /**
    * Every card the set held back, read once when "Show all" opens a set that
    * names fewer than it holds. Absent in the demo, which names them all.

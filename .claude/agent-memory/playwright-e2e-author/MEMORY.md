@@ -28,6 +28,8 @@
 - [Checklist total, drawer](patterns_collection_checklist_total_and_drawer.md) — NEO-358 totals
 - [Optimistic writes](patterns_collection_optimistic_writes_wait_for_the_notice.md) — confirm the last write by its notice
 - [Listing spec shape](patterns_marketplace_listing_spec_shape.md) — "N listed" proof, fake eBay faults
+- [MySlabs refusal reason](patterns_myslabs_refusal_reason_and_pending_poll_history.md) — card-targeted myslabsRefusal (id from drawer URL detail=), Reason: assert; pending sale missed after 2+ local sales: --fresh
+- [Open eBay settings link](patterns_neo762_ebay_settings_link_and_refusal_spec_rerun.md) — NEO-762 tab + dashboard handles, plants, rejectedShipping seed (both projects); rerun needs --fresh
 - [Sales poll race](listing-specs-race-the-sales-poll.md) — press within 60 s of a drain; pressSync
 - [page.clock](patterns_page_clock_for_client_timeouts.md) — install before signIn (NEO-431)
 - [Add cards caps](patterns_add_cards_run_start_caps.md) — 2 active batches, 12 per hour
@@ -250,7 +252,7 @@
 - [Sync status by set](patterns_sync_status_tab_by_set_neo759.md) — NEO-759 tab handles; set line = finished; steps on Admin (2nd page)
 - [Sync status seeded errors](patterns_sync_status_tab_seeded_errors_neo759.md) — one set per seed call; noPrice then rejected; pink by toHaveCSS
 - [Sync status errors, Admin copy](patterns_sync_status_tab_errors_and_admin_copy_neo759.md) — error line + card button; seller-fix holds absent; Admin read-only reasons; killed flip
-- [Dashboard Sync status set](patterns_dashboard_sync_status_set_handles_neo759.md) — NEO-759 crew lead, pill on every pink tile, per-set status line, DemoReport focus
+- [Dashboard Sync status set](patterns_dashboard_sync_status_set_handles_neo759.md) — crew lead, pill on crew-fix tiles only (not refused, NEO-762), branded label, DemoReport
 - [BSC token reads/min](patterns_bsc_token_reads_per_minute_and_convex_log_stream.md) — "couldn't sign in to BSC" = browser-service 60/min per key; stream logs before the run
 - [dnd autoscroll hold](patterns_dnd_autoscroll_hold_and_box_gaps.md) — clock.runFor hold; over-nothing scrolls the active pane
 - [Parallel build per tick](patterns_parallel_build_followed_per_tick.md) — followParallelBuild: each k-of-N tick own 7 s + BSC; Stopping… first; end is plain 7 s

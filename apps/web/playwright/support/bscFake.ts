@@ -50,13 +50,14 @@
  * "Polled" either way (assert the screen, not the count).
  *
  * ONE FAULT LIST PER NAMESPACE (NEO-555). The fake keeps one list of rules per
- * worker for BOTH marketplaces it stands in for, and every `?rules=` visit
+ * worker for EVERY marketplace it stands in for, and every `?rules=` visit
  * REPLACES that list. So this class holds the worker's rules for each site and
- * always posts the two merged: `setFaults` replaces the BuySportsCards rules and
- * keeps the eBay ones, and the `ebayFake` fixture (./ebayFake.ts) replaces the
- * eBay rules through `setSiteFaults("ebay", …)` and keeps the BuySportsCards ones.
- * A spec that sets eBay faults never clears its own BuySportsCards faults, and
- * the other way round. Teardown drops both.
+ * always posts them merged: `setFaults` replaces the BuySportsCards rules and
+ * keeps the others, the `ebayFake` fixture (./ebayFake.ts) replaces the eBay
+ * rules through `setSiteFaults("ebay", …)`, and the `myslabsFake` fixture
+ * (./myslabsFake.ts, NEO-762) the MySlabs rules through
+ * `setSiteFaults("myslabs", …)`, each keeping the other sites' rules. A spec
+ * that sets one site's faults never clears another's. Teardown drops them all.
  *
  * Contract helpers only: nothing here asserts product behaviour.
  */
@@ -93,7 +94,7 @@ export type BscFaultKind = "429" | "503" | "delay" | "hang" | "reset";
  */
 export interface FakeFaultRule {
   match: { method: BscMethod; pathTemplate: string; cardId?: string };
-  kind: BscFaultKind | "ebayError" | "unauthorized";
+  kind: BscFaultKind | "ebayError" | "unauthorized" | "myslabsRefusal";
   delayMs?: number;
   retryAfterS?: number;
   times?: number;
@@ -104,9 +105,20 @@ export interface FakeFaultRule {
   errorIds?: number[];
 }
 
-/** The site a rule is about: eBay rules match `ebay/…` templates, every other template is BuySportsCards. */
-export type FakeSite = "bsc" | "ebay";
-const siteOf = (rule: FakeFaultRule): FakeSite => (rule.match.pathTemplate.startsWith("ebay/") ? "ebay" : "bsc");
+/** The site a rule is about: eBay rules match `ebay/…` templates, MySlabs rules `myslabs/…`, every other template is BuySportsCards. */
+export type FakeSite = "bsc" | "ebay" | "myslabs";
+const siteOf = (rule: FakeFaultRule): FakeSite => {
+  const template = rule.match.pathTemplate;
+  if (template.startsWith("ebay/")) return "ebay";
+  if (template.startsWith("myslabs/")) return "myslabs";
+  return "bsc";
+};
+const SITE_NAME: Readonly<Record<FakeSite, string>> = { bsc: "fake BuySportsCards", ebay: "fake eBay", myslabs: "fake MySlabs" };
+const SITE_TEMPLATE: Readonly<Record<FakeSite, string>> = {
+  bsc: "a BuySportsCards template (not ebay/ or myslabs/)",
+  ebay: "an ebay/ template",
+  myslabs: "a myslabs/ template",
+};
 /** The fake's cap on one namespace's list (`MAX_FAKE_BSC_FAULT_RULES`, convex/testing.ts). */
 const MAX_RULES = 20;
 
@@ -214,7 +226,7 @@ export class BscFake {
   private rulesSet = false;
   private gateAtRisk = false;
   /** The worker's rules per site, as last posted (the fake holds them merged). */
-  private readonly rules: Record<FakeSite, readonly FakeFaultRule[]> = { bsc: [], ebay: [] };
+  private readonly rules: Record<FakeSite, readonly FakeFaultRule[]> = { bsc: [], ebay: [], myslabs: [] };
 
   constructor(
     private readonly context: BrowserContext,
@@ -235,30 +247,30 @@ export class BscFake {
   }
 
   /**
-   * Replace ONE site's rules and keep the other's: the fake's list is posted
+   * Replace ONE site's rules and keep the others': the fake's list is posted
    * merged (the header). An empty `rules` drops that site's rules only. The
-   * eBay side is reached through the `ebayFake` fixture; a spec calls
-   * `setFaults` for BuySportsCards.
+   * eBay side is reached through the `ebayFake` fixture and the MySlabs side
+   * through `myslabsFake`; a spec calls `setFaults` for BuySportsCards.
    *
    * Contract: ENTRY the worker is signed in. EXIT the fake holds exactly the
-   * merged rules (or none, when both sites are empty).
+   * merged rules (or none, when every site is empty).
    */
   async setSiteFaults(site: FakeSite, rules: readonly FakeFaultRule[]): Promise<void> {
     const strays = rules.filter((r) => siteOf(r) !== site);
     if (strays.length > 0) {
       throw new Error(
-        `A ${site === "ebay" ? "fake eBay" : "fake BuySportsCards"} fault must match ${site === "ebay" ? "an ebay/ template" : "a BuySportsCards template (not ebay/)"}: ` +
-          `${strays[0].match.pathTemplate} is the other site's.`,
+        `A ${SITE_NAME[site]} fault must match ${SITE_TEMPLATE[site]}: ${strays[0].match.pathTemplate} is another site's.`,
       );
     }
     const risky = rules.filter((r) => GATE_KINDS.has(r.kind as BscFaultKind));
-    const merged = [...(site === "bsc" ? rules : this.rules.bsc), ...(site === "ebay" ? rules : this.rules.ebay)];
+    const sites: readonly FakeSite[] = ["bsc", "ebay", "myslabs"];
+    const merged = sites.flatMap((s) => (s === site ? rules : this.rules[s]));
     if (merged.length > MAX_RULES) {
-      throw new Error(`The fake holds at most ${MAX_RULES} fault rules per worker, both sites together; this would post ${merged.length}.`);
+      throw new Error(`The fake holds at most ${MAX_RULES} fault rules per worker, every site together; this would post ${merged.length}.`);
     }
     if (site === "bsc" && risky.length > 0) this.gateAtRisk = true;
     if (merged.length === 0) {
-      // Nothing left on either site: the fake refuses an empty list, so drop it.
+      // Nothing left on any site: the fake refuses an empty list, so drop it.
       if (this.rulesSet) await this.hop("clear=faults", "Cleared");
       this.rulesSet = false;
     } else {
@@ -282,7 +294,7 @@ export class BscFake {
   }
 
   /**
-   * Drop the worker's fault rules now (both sites), and the worker's own call
+   * Drop the worker's fault rules now (every site), and the worker's own call
    * gate when a rule could have opened it (`clear=all` clears this test user's
    * gate only, never another worker's).
    */
@@ -294,6 +306,7 @@ export class BscFake {
     this.gateAtRisk = false;
     this.rules.bsc = [];
     this.rules.ebay = [];
+    this.rules.myslabs = [];
   }
 
   /**

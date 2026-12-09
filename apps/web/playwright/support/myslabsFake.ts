@@ -23,10 +23,19 @@
  * worker), read its one status line and close it. The spec's own page is never
  * moved. It mirrors ./ebayFake.ts.
  *
- * TEARDOWN. None: the fake keeps a seller's slabs and sales in memory for the
- * namespace until the scripted reset (a pass's seed) or a fake restart, and
- * NeonBinder's own Disconnect takes its slabs down. A spec that connects ends
- * disconnected through the product (Profile -> Credentials -> MySlabs).
+ * FAULTS (NEO-762). `setFaults` makes MySlabs refuse on cue. The rules live on
+ * the worker's one fault list with BuySportsCards' and eBay's (./bscFake.ts,
+ * "ONE FAULT LIST PER NAMESPACE"), so it replaces only the MySlabs rules and the
+ * `bscFake` teardown drops them, red or green. A spec that needs MySlabs to
+ * answer again before its end calls `setFaults([])`.
+ *
+ *   await myslabsFake.setFaults([myslabsFault.refusal(MYSLABS_PATH.slabs, { method: "POST", cardId })]);
+ *
+ * TEARDOWN. Only the faults (above): the fake keeps a seller's slabs and sales
+ * in memory for the namespace until the scripted reset (a pass's seed) or a
+ * fake restart, and NeonBinder's own Disconnect takes its slabs down. A spec
+ * that connects ends disconnected through the product (Profile -> Credentials
+ * -> MySlabs).
  *
  * The key the hop prints is the fake's fixed public pair for the namespace
  * (`fakeBsc.myslabsClient`), never a real seller's key; still, the helper
@@ -36,6 +45,35 @@
  */
 import type { BrowserContext, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
+import type { BscFake, FakeFaultRule } from "./bscFake";
+
+/** The MySlabs path templates the fake's rules match on (services/fake-bsc/src/myslabs/paths.ts). */
+export const MYSLABS_PATH = {
+  /** One slab: GET reads it, PUT updates it (a live slab's price, offer or details), DELETE takes it down. */
+  slab: "myslabs/api/v2/slabs/:slabId",
+  /** The slabs: POST puts a new one up. */
+  slabs: "myslabs/api/v2/slabs",
+} as const;
+
+/** Builders for the MySlabs rules specs ask for; each reads as the behaviour it makes. */
+export const myslabsFault = {
+  /**
+   * Answer MySlabs' recorded 400 grade refusal (NEO-770, `myslabsRefusal`,
+   * services/fake-bsc/CONTRACT.md "Fake MySlabs"). It answers a slab's POST
+   * (MYSLABS_PATH.slabs) or PUT (MYSLABS_PATH.slab). `cardId` is the Convex card
+   * id NB sends as `external_id`, so the refusal lands on that one card; leave it
+   * out and every matching write is refused.
+   */
+  refusal: (
+    pathTemplate: string,
+    o: { method: FakeFaultRule["match"]["method"]; cardId?: string; times?: number; ttlS?: number },
+  ): FakeFaultRule => ({
+    match: { method: o.method, pathTemplate, ...(o.cardId !== undefined ? { cardId: o.cardId } : {}) },
+    kind: "myslabsRefusal",
+    ...(o.times !== undefined ? { times: o.times } : {}),
+    ...(o.ttlS !== undefined ? { ttlS: o.ttlS } : {}),
+  }),
+};
 
 /** One slab on the worker's fake seller, as the hop prints it. */
 export interface FakeSlab {
@@ -67,9 +105,22 @@ const SLAB = /slab (\d+) (\S+) \$(\d+)\.(\d{2}) ship \$(\d+)\.(\d{2}) "([^"]*)"/
 export class MyslabsFake {
   constructor(
     private readonly context: BrowserContext,
+    /** The worker's fault list, which this shares with BuySportsCards and eBay (the `bscFake` fixture). */
+    private readonly faults: BscFake,
     /** The first arrival on a new page pays the app's cold load and Clerk handshake (the suite's LAUNCH_GATE). */
     private readonly arrivalMs: number,
   ) {}
+
+  /**
+   * Replace the worker's MySlabs fault rules with `rules` (each on a
+   * `myslabs/` template), keeping the other sites' rules; `[]` drops the
+   * MySlabs rules only. The `bscFake` teardown drops them at the test's end.
+   *
+   * Contract: ENTRY the worker is signed in. EXIT the fake holds the rules.
+   */
+  async setFaults(rules: readonly FakeFaultRule[]): Promise<void> {
+    await this.faults.setSiteFaults("myslabs", rules);
+  }
 
   /**
    * The worker's fake seller key, as MySlabs hands one out (base64 of

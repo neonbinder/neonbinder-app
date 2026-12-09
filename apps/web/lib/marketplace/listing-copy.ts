@@ -118,6 +118,18 @@ export const NOT_SYNCING_LINE = "Not syncing.";
 /** NEO-415 — eBay is connected but its shipping, payment, returns or ships-from isn't picked yet. */
 export const EBAY_SETUP_LINE = `Your ${EBAY_NAME} setup isn't finished, so nothing goes up there yet.`;
 
+/**
+ * NEO-762 — NB's sentence for eBay's 25007 on publish (a fulfillment policy
+ * with no shipping service), the one refusal NB has seen eBay return. The
+ * eBay drain stores it as the card's refusal `detail`; the admin's read-only
+ * Sync status says it about the collector instead (`...READ_ONLY`), keyed on
+ * this exact stored sentence (NB's own words, never eBay's).
+ */
+export const EBAY_NO_SHIPPING_SERVICE_REFUSAL =
+  "No shipping service on the shipping policy this listing uses. Check your shipping policies in Profile → Credentials → eBay, then press Sync.";
+export const EBAY_NO_SHIPPING_SERVICE_REFUSAL_READ_ONLY =
+  "No shipping service on the shipping policy the collector's listing uses.";
+
 /** "Nov 1, 2026". */
 export function listingDay(at: number): string {
   return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });

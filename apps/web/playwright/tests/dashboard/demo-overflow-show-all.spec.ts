@@ -95,7 +95,7 @@ test(
     await expect(showHeld).toBeVisible();
     const heldTotal = Number(/^Show all (\d+)/.exec((await showHeld.textContent()) ?? "")?.[1]);
     expect(heldTotal, "more held-back cards than the six shown at first").toBeGreaterThan(6);
-    await expect(finest.getByText(`${heldTotal} cards held back from eBay. Fix each one on its card and it goes up next sync:`, { exact: true })).toBeVisible();
+    await expect(finest.getByText(`${heldTotal} cards held back from eBay. Fix what each one says and it goes up next sync:`, { exact: true })).toBeVisible();
     await expect(held).toHaveCount(6);
     await expect(tilesInSet).toHaveCount(6);
     // The set's polite line says nothing while it is folded, then what Show all did (the list opening makes no sound of its own).

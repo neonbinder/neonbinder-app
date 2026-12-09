@@ -1512,6 +1512,47 @@ describe("the sync status: syncStatusOf", () => {
       "eBay listings need a league, and this card doesn't have one yet. Report it and our crew sets it.",
     );
   });
+
+  it("a refused card's detail follows \"Reason:\", the way Sync status says it (NEO-762)", () => {
+    expect(heldBackReason({ reason: "rejected", detail: "It didn't go live." }, "ebay")).toBe(
+      "eBay turned this one down. Reason: It didn't go live.",
+    );
+    expect(
+      heldBackReason({ reason: "rejected", detail: "No shipping service on the shipping policy this listing uses. Check your shipping policies in Profile → Credentials → eBay, then press Sync." }, "ebay"),
+    ).toBe(
+      "eBay turned this one down. Reason: No shipping service on the shipping policy this listing uses. Check your shipping policies in Profile → Credentials → eBay, then press Sync.",
+    );
+    // No detail, no Reason.
+    expect(heldBackReason({ reason: "rejected" }, "ebay")).toBe("eBay turned this one down.");
+  });
+
+  it("a card whose fix is in eBay's settings is marked, on the page's cards and on 'Show all' (NEO-762)", async () => {
+    const refusal = "No shipping service on the shipping policy this listing uses. Check your shipping policies in Profile → Credentials → eBay, then press Sync.";
+    const mk = (cardList: unknown[]) =>
+      ({ ...raw, sets: [{ ...raw.sets[0], failed: false, heldBack: cardList.length, cards: cardList }] }) as unknown as SyncAlertsRaw;
+    const [setup, shipping, other, plain] = [
+      { cardId: cardA.id, reason: "setupIncomplete" },
+      { cardId: cardA.id, reason: "rejected", detail: refusal },
+      { cardId: cardA.id, reason: "rejected", detail: "It didn't go live." },
+      { cardId: cardA.id, reason: "noPrice" },
+    ];
+    const marked = (c: unknown) => syncStatusOf(mk([c]), cards)!.problems[0].cards[0].inEbaySettings;
+    expect(marked(setup)).toBe(true);
+    expect(marked(shipping)).toBe(true);
+    expect(marked(other)).toBeUndefined();
+    expect(marked(plain)).toBeUndefined();
+    const readAll = vi.fn(async () => ({ problems: [{ cardId: cardB.id, reason: "rejected", detail: refusal }], problemsTotal: 1 }));
+    const status = syncStatusOf(mk([plain]), cards, readAll as never)!;
+    const more = await status.problems[0].loadAll!();
+    expect(more.map((m) => m.inEbaySettings)).toEqual([true]);
+  });
+
+  it("a refused set is reportable but not a crew fix: no crewFix, a Report", () => {
+    const refused = { ...raw, sets: [{ ...raw.sets[0], failed: false, cards: [{ cardId: cardA.id, reason: "rejected" }] }] } as unknown as SyncAlertsRaw;
+    const [problem] = syncStatusOf(refused, cards)!.problems;
+    expect(problem.crewFix).toBeUndefined();
+    expect(problem.reportable).toBe(true);
+  });
 });
 
 describe("useRealDashboard: the sync status and New Listings", () => {

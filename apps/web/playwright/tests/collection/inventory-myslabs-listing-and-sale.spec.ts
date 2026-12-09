@@ -35,6 +35,29 @@
 //      spec sets its own on the public profile first. The amount itself
 //      (round(price x percent / 100)) is pinned by
 //      convex/lib/myslabsListing.test.ts: no screen shows it.
+//   4c. MySlabs turns ONE card's update down (NEO-762). Jason, 2026-12-09:
+//      "when we list xyz card then return error". The fake answers card B's
+//      slab PUT, and only that card's, with MySlabs' recorded 400 grade refusal
+//      (`myslabsRefusal`, NEO-770, targeted by B's card id, read off the URL
+//      when its drawer opened in step 3), and the minimum offer is saved back
+//      to 70%, which re-sends both live slabs. Walked to rest, the set's line
+//      on Sync status reads "2 listed, 1 error" (", 1 error" in pink; a refused
+//      update leaves B's slab up), and card B's error is described "MySlabs
+//      turned this one down. Reason: grade: Ensure this value is less than or
+//      equal to 10.0.": MySlabs' own words, not a stock guess. Card A's update
+//      went through, so A has no error. On the dashboard's Sync status the set
+//      has one pink tile with that sentence, with no "On our crew" pill and no
+//      "Our crew has to fix" lead (a refused card is the collector's fix,
+//      Jason, 2026-12-09), and the set still offers "Report to our crew". The
+//      fault is dropped before step 5.
+//      Live here: a refused update (PUT 400) of one card among two. Unit-covered
+//      only, in convex/listingDrainMyslabs.test.ts: a refused create (POST 400:
+//      the card's refusal with MySlabs' own line, the others still go up, or
+//      the step's sentence when the body says nothing), a PUT answered 403
+//      (sold or being paid for: the card's refusal, the link stays live), a
+//      take-down DELETE answered 403 (the link goes pending, no refusal) and a
+//      take-down refused 400 (the "withdraw" refusal, with or without a
+//      readable body).
 //   5. A buyer commits to card A's slab and has not paid: after the sales poll,
 //      Sales holds "MySlabs order <slab>" marked "Payment pending", not yet a
 //      sale (stored, not applied: NEO-749 plan item 7; that it lowers nothing
@@ -61,9 +84,9 @@
 //      cleared, the box deleted, and MySlabs disconnected
 //      (which takes B's slab down). The afterEach restores the minimum and the
 //      minimum offer and disconnects on a failure.
-// axe (light and dark) on Sync status with the cards listed, on Sales with the
-// order, on Out the Door with it, on the Pick List and on Sync status after the
-// minimum's run.
+// axe (light and dark) on Sync status with the cards listed, on Sync status with
+// the one refusal, on the dashboard's Sync status with it, on Sales with the order, on Out the Door with it, on the Pick
+// List and on Sync status after the minimum's run.
 //
 // What would turn this red: a card left off MySlabs (no "2 listed", a slab
 // missing on the fake), a pending sale missing from Sales or read as paid, a
@@ -72,7 +95,10 @@
 // line is pulled, a slab listed at anything but its copy's own $12.00 (the $20
 // common price, say), a new minimum offer percent that re-sends no live slab,
 // a card under the minimum shown on Sync status (a line, a link or an error on
-// the set).
+// the set), a refused update that says nothing of MySlabs' own reason (the
+// stock "didn't take the update" sentence) or is no error on the set's line, a
+// refusal of one card pinned on the other too, a refused card on the dashboard
+// without its reason or wearing "On our crew".
 //
 // Price: the hop lists each slab's price as NB sent it, so both slabs are read
 // at $12.00, their copies' own price, with the checklist's common price at $20
@@ -126,7 +152,7 @@ import {
   type FinishedRun,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import type { FakeSlab } from "../../support/myslabsFake";
+import { MYSLABS_PATH, myslabsFault, type FakeSlab } from "../../support/myslabsFake";
 import { pickList, pickRow, pulledToggle, seen } from "../../support/pick-list";
 import { customSport, escapeRe } from "../../support/set-builder";
 
@@ -152,6 +178,16 @@ const PAUSED_LINE = "MySlabs is on a break. Your changes wait here and go up whe
 const CONNECTED = "Rockin' on MySlabs.";
 const SETTINGS_SAVED = "Saved. These apply to every slab NeonBinder makes.";
 const DISCONNECTED = "Disconnected from MySlabs. Every slab NeonBinder put up there is down.";
+/**
+ * NEO-762: a refused card's error on Sync status, problemCopy("myslabs").rejected
+ * then "Reason: " and the stored detail: MySlabs' own line, read by NB's adapter
+ * from the fake's recorded 400 (`GRADE_TOO_HIGH_BODY`, `{"grade": ["Ensure this
+ * value is less than or equal to 10.0."]}`, services/fake-bsc/src/myslabs/errors.ts)
+ * and sanitised (convex/lib/refusalDetail.ts).
+ */
+const REFUSED_WITH_REASON = "MySlabs turned this one down. Reason: grade: Ensure this value is less than or equal to 10.0.";
+/** `neon-pink-text` in dark mode (app/theme.css): the ink of an error line on Sync status. */
+const ERROR_PINK = "rgb(255, 64, 163)";
 
 /** The seed's hand-made front photo, committed for the intake specs. */
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake");
@@ -367,7 +403,12 @@ test(
     const short = { a: await shortOf(players.a), b: await shortOf(players.b) };
 
     const cardDrawer = (s: string) => page.getByRole("dialog", { name: new RegExp(`^${escapeRe(SET_LABEL)} ${escapeRe(s)}`) });
-    const stock = async (s: string) => {
+    /**
+     * Boxes one copy of the card with its photo and own price, and returns the card's id as the address bar
+     * shows it while its drawer is open (`detail=<cardId>`, app/collection/final/drawerParams.ts): the id
+     * NB sends MySlabs inside the slab's `external_id`, which step 4c's card-targeted refusal names.
+     */
+    const stock = async (s: string): Promise<string> => {
       const field = quantityField(boxList, s, boxName);
       await expect(field).toHaveValue("0");
       await field.fill("1");
@@ -379,6 +420,8 @@ test(
       await checklist.getByRole("button", { name: `Details for ${s}`, exact: true }).click();
       const yourCopies = drawer.getByRole("region", { name: `Your copies of ${s}`, exact: true });
       await expect(yourCopies.getByRole("heading", { name: "Your copies (1 line)", exact: true })).toBeVisible();
+      await expect(page).toHaveURL(/[?&]detail=[A-Za-z0-9_]+(&|$)/);
+      const cardId = new URL(page.url()).searchParams.get("detail") ?? "";
       const editForm = yourCopies.getByRole("form", { name: /^Edit Raw, / });
       await expect(editForm).toBeVisible();
       const photos = editForm.getByRole("region", { name: /^Photos of / });
@@ -390,9 +433,10 @@ test(
       await expect(drawer.getByRole("status").filter({ hasText: `Saved ${s}` })).toBeVisible();
       await drawer.getByRole("button", { name: "Close card detail" }).click();
       await expect(drawer).toBeHidden();
+      return cardId;
     };
     await stock(short.a);
-    await stock(short.b);
+    const cardIdB = await stock(short.b);
 
     // --- 4. Sync: both cards go up on MySlabs ---------------------------------------------------------
     // Pressed the moment the last write is in. The 15-minute poll may list them first: the set's line
@@ -454,6 +498,62 @@ test(
       await expect(admin.step("Go live")).toHaveCount(0);
     });
 
+    // --- 4c. MySlabs turns ONE card's update down: that card says MySlabs' own reason -------------------
+    // Card B's slab PUT, and only B's, answers MySlabs' recorded 400 grade refusal (NEO-770, matched on
+    // the card id NB puts in the slab's external_id). No `times`: whichever run takes the cards, the
+    // press's or the 15-minute poll's, meets it (NEO-433). The offer saved back to 70% re-sends both
+    // live slabs, so A's PUT goes through beside B's refusal.
+    expect(cardIdB, "card B's id, read off the address bar while its drawer was open").toMatch(/^[A-Za-z0-9_]+$/);
+    await myslabsFake.setFaults([myslabsFault.refusal(MYSLABS_PATH.slab, { method: "PUT", cardId: cardIdB })]);
+    await page.goto(CREDENTIALS);
+    await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(c.minimumOffer).toHaveValue(RAISED_OFFER_PERCENT);
+    await saveSettings(page, { minimum: DEFAULT_MINIMUM, offerPercent: DEFAULT_OFFER_PERCENT });
+    written.offerRaised = false;
+    await page.goto("/inventory?tab=sync");
+    await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(tab.drawn).toBeVisible();
+    const refusedRun = syncRun(page, SET_LABEL, MYSLABS);
+    await followRunToRest(page, refusedRun, queueSettled(page, SET_LABEL, MYSLABS));
+    // A refusal is an error (NEO-759): "2 listed, 1 error" (a refused update leaves B's slab up, so both
+    // still count as listed), never the no-error "Synced, " line, with ", 1 error" painted pink.
+    await expect(refusedRun.line.filter({ hasText: new RegExp(`^${MYSLABS}2 listed, 1 error(?!s)`) })).toBeVisible();
+    await expect(refusedRun.line.getByText(/^, 1 error$/)).toHaveCSS("color", ERROR_PINK);
+    const refusals = refusedRun.line.getByRole("list", { name: `Errors in ${SET_LABEL} on ${MYSLABS}`, exact: true });
+    // Each card's name is a button ("#<n> <card>", then unseen ", in <set> on MySlabs").
+    const refusedCard = (s: string) =>
+      refusals.getByRole("button", { name: new RegExp(`^${escapeRe(s)}(?: .+)?, in ${escapeRe(SET_LABEL)} on ${MYSLABS}$`) });
+    // Card B, the one MySlabs refused: one error, described by NB's sentence and MySlabs' reason after "Reason: ".
+    await expect(refusals.getByRole("listitem")).toHaveCount(1);
+    await expect(refusals.getByRole("listitem").filter({ hasText: REFUSED_WITH_REASON })).toHaveCount(1);
+    await expect(refusedCard(short.b)).toHaveCount(1);
+    await expect(refusedCard(short.b)).toHaveAccessibleDescription(REFUSED_WITH_REASON);
+    // R2: beside that positive, card A's update went through, so A has no error on the set's line.
+    await expect(refusedCard(short.a)).toHaveCount(0);
+    await expectAccessible(page, { label: "Inventory Sync status, MySlabs turned one card's update down" });
+    // The dashboard's Sync status says the same of the set (one "Reason:" join everywhere, NEO-762): one pink
+    // tile with NB's sentence and MySlabs' reason. A refused card is the collector's to fix (Jason,
+    // 2026-12-09), so the tile never wears "On our crew" and the lead never says our crew has to fix it; the
+    // Report stays (R2: the tile and the Report are the positives beside those negatives). The set is named with
+    // its brand there (convex/dashboard.ts, NEO-464), so it is found by the minted set name.
+    const dashboardHeading = page.getByRole("heading", { level: 1, name: "Welcome back, slugger." });
+    await page.goto("/dashboard");
+    await expect(dashboardHeading).toBeVisible({ timeout: LAUNCH_GATE });
+    const dashSync = page.getByRole("region", { name: "Sync status" });
+    const refusedOnDash = dashSync.getByRole("article", { name: new RegExp(`\\b${escapeRe(set)}\\b.* on ${MYSLABS}$`) });
+    await expect(refusedOnDash.getByRole("link").filter({ hasText: REFUSED_WITH_REASON })).toHaveCount(1);
+    // One tile only: card A's update went through, so no second refusal of any wording.
+    await expect(refusedOnDash.getByRole("link").filter({ hasText: "MySlabs turned this one down." })).toHaveCount(1);
+    await expect(refusedOnDash.getByRole("button", { name: new RegExp(`^Report to our crew about .+ on ${MYSLABS}$`) })).toBeVisible();
+    await expect(refusedOnDash.getByText("On our crew", { exact: true })).toHaveCount(0);
+    await expect(refusedOnDash.getByText(/Our crew has to fix/)).toHaveCount(0);
+    // NEO-762: only eBay's 25007 (or an unfinished eBay setup) points at eBay's settings; a MySlabs refusal's
+    // set carries no "Open eBay settings" link (R2: its tile and Report above are the positives).
+    await expect(refusedOnDash.getByRole("link", { name: /^Open eBay settings/ })).toHaveCount(0);
+    await expectAccessible(page, { within: dashSync, label: "Dashboard Sync status, MySlabs turned one card's update down" });
+    // MySlabs answers again for the rest of the flow (the bscFake teardown drops it on a red too).
+    await myslabsFake.setFaults([]);
+
     // --- 5. A sale: unpaid reads as payment pending; paid shows on Sales and the Pick List ---------------
     const saleOrder = page.getByRole("article", { name: `MySlabs order ${slabA.id}`, exact: true });
     const salesTab = tabs.getByRole("link", { name: "Sales", exact: true });
@@ -483,7 +583,6 @@ test(
     await expectAccessible(page, { label: "Inventory Sales, a paid MySlabs order" });
 
     // The dashboard's Out the Door: the paid order waits there to ship.
-    const dashboardHeading = page.getByRole("heading", { level: 1, name: "Welcome back, slugger." });
     const outTheDoor = page.getByRole("region", { name: "Out the Door", exact: true });
     const doorOrder = outTheDoor.getByRole("article", { name: `MySlabs order #${slabA.id}`, exact: true });
     await page.goto("/dashboard");
@@ -535,7 +634,8 @@ test(
     await page.goto(CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     written.minimumRaised = true;
-    await saveSettings(page, { minimum: RAISED_MINIMUM, offerPercent: RAISED_OFFER_PERCENT });
+    // The minimum offer stays at the 70% step 4c saved: only the minimum moves.
+    await saveSettings(page, { minimum: RAISED_MINIMUM, offerPercent: DEFAULT_OFFER_PERCENT });
     // The save re-queues the listed boxes and runs MySlabs' sync by itself: B's
     // copy is queued by the save, so its run is walked to rest on that evidence
     // (the set's queued card gone, `queueSettled`), and the line read next is

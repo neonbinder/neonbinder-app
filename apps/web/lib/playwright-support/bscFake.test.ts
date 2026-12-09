@@ -64,7 +64,7 @@ describe("setFaults: any rule posts from any spec", () => {
 
   test("an eBay template is refused on the BuySportsCards side, and nothing is sent", async () => {
     const { f, hops, newPage } = fake();
-    await expect(f.setFaults([bscFault.slow("ebay/sell/inventory", 1, { method: "GET" })])).rejects.toThrow(/is the other site's/);
+    await expect(f.setFaults([bscFault.slow("ebay/sell/inventory", 1, { method: "GET" })])).rejects.toThrow(/is another site's/);
     expect(hops).toEqual([]);
     expect(newPage).not.toHaveBeenCalled();
   });

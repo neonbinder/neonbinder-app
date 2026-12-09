@@ -1306,7 +1306,10 @@ export const myslabsListingTargetValidator = v.union(
  *   noCondition    a copy with no condition NB can map to the platform's
  *   graded         a graded copy (raw only, NEO-373 does slabs)
  *   notOnSheet     the platform's sheet for this variant has no row for it
- *   rejected       the platform refused the row; `detail` says what it said
+ *   rejected       the platform refused the row; `detail` is NB's sentence
+ *                  for a refusal NB has seen the platform return, else the
+ *                  platform's own one-line reason, sanitised and capped
+ *                  (NEO-762), else NB's sentence for the step
  *   missingAspect  (eBay) a field eBay requires for the card category is not
  *                  one NB can fill for this card; `detail` is eBay's aspect
  *                  name as eBay sent it: it describes eBay's requirement,
@@ -5726,7 +5729,9 @@ export default defineSchema({
      * At most 200 (the writer caps; `problemsTotal` holds the true count).
      * `cardId` is absent only for a platform row NB cannot tie to a card
      * (then `platformCardId` names it, server-side only: no public reader
-     * returns it). `detail` is a short NB-written sentence, never a
+     * returns it). `detail` is a short NB-written sentence or, on a
+     * `rejected` card, the marketplace's own one-line reason, sanitised and
+     * capped at 160 (`lib/refusalDetail`; NEO-762); never a raw
      * marketplace value.
      */
     problems: v.array(

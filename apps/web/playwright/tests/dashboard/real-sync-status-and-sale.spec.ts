@@ -181,8 +181,8 @@ test(
       .filter({ hasText: card.player })
       .filter({ hasText: `#${card.number}` });
     await expect(heldBack).toBeVisible();
-    // The lead between them says the fix is the seller's, on the card (no crew line: no card here is the crew's).
-    const lead = ebaySet.getByText(/ held back from eBay\. Fix (it|each one) on (the|its) card and it goes up next sync:$/);
+    // The lead between them says the fix is the seller's, what the card says (no crew line: no card here is the crew's; NEO-762).
+    const lead = ebaySet.getByText(/ held back from eBay\. Fix what (it|each one) says and it goes up next sync:$/);
     await expect(lead).toBeVisible();
     const [failureBox, leadBox, cardBox] = [
       await ebaySet.getByText(TEST_FAILURE).boundingBox(),
