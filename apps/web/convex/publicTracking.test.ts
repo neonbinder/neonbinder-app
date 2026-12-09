@@ -246,6 +246,18 @@ describe("publicTracking.scanPage filters the scan text at the read", () => {
     ["a spaced domain mid-text", "visit evil .net now"],
     ["a spaced dot-com", "evil .com"],
     ["a dot then space then com", "evil. com"],
+    ["a dot, space and ru", "evil. ru now"],
+    ["a dot, space and de", "evil. de"],
+    ["a spaced .ru", "evil .ru"],
+    ["a spaced .cn", "evil. cn"],
+    ["a spaced .tk", "evil. tk"],
+    ["a spaced .top", "evil. top"],
+    ["a spaced .click", "evil. click"],
+    ["a spaced .ai", "evil. ai"],
+    ["a spaced .gg", "evil. gg"],
+    ["a spaced .to", "evil. to"],
+    ["a spaced .cc", "evil. cc"],
+    ["a spaced .pw", "evil. pw"],
     ["a dotted-quad address", "Go to 192.168.0.1 now"],
     ["a bare dotted-quad address", "8.8.8.8"],
     ["www.", "Go to www.evil now"],
@@ -275,6 +287,9 @@ describe("publicTracking.scanPage filters the scan text at the read", () => {
       "Arrived at ST. LOUIS MO DISTRIBUTION CENTER",
       "Accepted by U.S. Postal Service",
       "Arrived at Hub. Departed",
+      "ST. CLOUD",
+      "W. COLUMBIA",
+      "FT. MYERS",
     ];
     const scans = await messagesFor(lines.map((message, i) => ({ at: NOW + i, status: "in_transit", message })));
     expect(scans.map((scan) => scan.message)).toEqual(lines);

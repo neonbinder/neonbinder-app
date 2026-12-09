@@ -84,7 +84,7 @@ function toPublicStatus(status: string | undefined): PublicTrackingStatus | unde
 const DOMAIN_SHAPE_RE = /[A-Za-z0-9-]{2,}\.[A-Za-z]{2,}(?![A-Za-z])/;
 
 /** A domain spaced out to dodge DOMAIN_SHAPE_RE: a space before a dot ("evil .com"), or a dot, optional spaces and a TLD word ("evil. com"). */
-const SPACED_DOMAIN_RE = / \.|\.\s*(?:com|net|org|io|co|us|info|biz|xyz|app|site|online|shop|link|me|ly)\b/i;
+const SPACED_DOMAIN_RE = / \.|\.\s*(?:com|net|org|io|co|us|info|biz|xyz|app|site|online|shop|link|me|ly|ru|cn|tk|top|click|ai|gg|to|cc|pw|de)\b/i;
 
 /** A dotted-quad address: `192.168.0.1`. */
 const IP_ADDRESS_RE = /\b\d{1,3}(?:\.\d{1,3}){3}\b/;
