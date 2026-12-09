@@ -52,3 +52,22 @@ Code-stage findings (NEO-764 diff review):
 - **OG origin.** `VERCEL_URL` on a preview build is harmless, because the page
   is already served from that host. The production risk is a staged
   `--skip-domain` build. Pin it with an explicit build env, not a fallback.
+
+Delta-stage findings (spaced-domain hardening):
+
+- **A new refusal added to one field must reach every sibling field on the
+  same line.** The spaced-domain check (`evil .com`) went into the message
+  filter only. The city allowlist takes letters, spaces and dots, so a forger
+  moves the payload to the city, which the page renders right beside the
+  message. Run the attack strings through each field's filter, not just the
+  one named in the brief.
+- **A spaced-dot regex also matches real abbreviations** (`ST. LOUIS`,
+  `U.S. Postal`, `Hub. Departed`). In the message that only degrades to the
+  status word. In a city it would drop real towns. A TLD word list after the
+  dot is the narrower fix.
+- **Case of a bearer path.** React Router routes match case-insensitively by
+  default, and the PostHog bearer check does too. Whether Vercel's `source`
+  header and rewrite rules do was not verified (path-to-regexp's own default
+  ignores case). If they match case-sensitively, `/TRACK/<token>` renders the
+  page without `no-referrer` or the static OG copy. Mark a bearer route
+  `caseSensitive`, or check on a preview.

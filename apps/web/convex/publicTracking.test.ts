@@ -243,6 +243,9 @@ describe("publicTracking.scanPage filters the scan text at the read", () => {
     ["a domain with a space before the dot", "Visit evil .com"],
     ["a domain with a space after the dot", "Visit evil. com now"],
     ["a spaced domain ending the text", "Pay at evil .net"],
+    ["a spaced domain mid-text", "visit evil .net now"],
+    ["a spaced dot-com", "evil .com"],
+    ["a dot then space then com", "evil. com"],
     ["a dotted-quad address", "Go to 192.168.0.1 now"],
     ["a bare dotted-quad address", "8.8.8.8"],
     ["www.", "Go to www.evil now"],
@@ -269,6 +272,9 @@ describe("publicTracking.scanPage filters the scan text at the read", () => {
       "Out for Delivery, Expected Delivery by 8:00pm",
       "USPS in possession of item.",
       "Arrived at Hub.",
+      "Arrived at ST. LOUIS MO DISTRIBUTION CENTER",
+      "Accepted by U.S. Postal Service",
+      "Arrived at Hub. Departed",
     ];
     const scans = await messagesFor(lines.map((message, i) => ({ at: NOW + i, status: "in_transit", message })));
     expect(scans.map((scan) => scan.message)).toEqual(lines);
@@ -318,12 +324,16 @@ describe("publicTracking.scanPage filters the scan text at the read", () => {
       { at: 8, status: "in_transit", message: "H", city: "evil.com" },
       { at: 9, status: "in_transit", message: "I", city: "MADISON" },
       { at: 10, status: "in_transit", message: "J", city: "OLYMPIA" },
+      { at: 11, status: "in_transit", message: "K", city: "evil .com" },
+      { at: 12, status: "in_transit", message: "L", city: "evil. com" },
+      { at: 13, status: "in_transit", message: "M", city: "VISIT EVIL .COM" },
+      { at: 14, status: "in_transit", message: "N", city: "FT. WORTH" },
       { at: 4, status: "in_transit", message: "D", city: "Tacoma 98409" },
       { at: 5, status: "in_transit", message: "E", city: "X".repeat(41) },
       { at: 6, status: "in_transit", message: "F", city: "" },
       { at: 7, status: "in_transit", message: "G", city: "  Des   Moines " },
     ]);
-    expect(scans.map((scan) => scan.city)).toEqual(["ST. LOUIS", "O'FALLON", undefined, undefined, undefined, undefined, "Des Moines", undefined, "MADISON", "OLYMPIA"]);
+    expect(scans.map((scan) => scan.city)).toEqual(["ST. LOUIS", "O'FALLON", undefined, undefined, undefined, undefined, "Des Moines", undefined, "MADISON", "OLYMPIA", undefined, undefined, undefined, "FT. WORTH"]);
     for (const scan of scans) expect(Object.keys(scan).sort()).toEqual(scan.city === undefined ? ["at", "message"] : ["at", "city", "message"]);
   });
 

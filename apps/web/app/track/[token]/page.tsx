@@ -83,7 +83,7 @@ export default function BuyerScanPage() {
 
   if (!wellFormed || page === null) {
     return (
-      <Shell username="" title={null}>
+      <Shell username="" title="Can't find that envelope">
         <PublicNotFound
           title="Can't find that envelope"
           message="This link isn't quite right. Ask your seller to send it again."

@@ -83,8 +83,8 @@ function toPublicStatus(status: string | undefined): PublicTrackingStatus | unde
 /** A dotted domain-shape: `evil.com`. The message and the city both refuse it. */
 const DOMAIN_SHAPE_RE = /[A-Za-z0-9-]{2,}\.[A-Za-z]{2,}(?![A-Za-z])/;
 
-/** A dot, optional spaces, then a word of two or more letters that ends the text or sits before a space: "evil .com", "evil. com". */
-const SPACED_DOMAIN_RE = /\.\s*[A-Za-z]{2,}(?=\s|$)/;
+/** A domain spaced out to dodge DOMAIN_SHAPE_RE: a space before a dot ("evil .com"), or a dot, optional spaces and a TLD word ("evil. com"). */
+const SPACED_DOMAIN_RE = / \.|\.\s*(?:com|net|org|io|co|us|info|biz|xyz|app|site|online|shop|link|me|ly)\b/i;
 
 /** A dotted-quad address: `192.168.0.1`. */
 const IP_ADDRESS_RE = /\b\d{1,3}(?:\.\d{1,3}){3}\b/;
@@ -115,7 +115,8 @@ function publicMessage(message: string, status: string): string {
 function publicCity(city: string | undefined): string | undefined {
   if (city === undefined) return undefined;
   const text = normalise(city);
-  return /^[A-Za-z .'-]{1,40}$/.test(text) && !DOMAIN_SHAPE_RE.test(text) ? text : undefined;
+  return /^[A-Za-z .'-]{1,40}$/.test(text) && !DOMAIN_SHAPE_RE.test(text) && !SPACED_DOMAIN_RE.test(text)
+    ? text : undefined;
 }
 
 function publicState(state: string | undefined): string | undefined {

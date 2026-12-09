@@ -226,7 +226,7 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
           <Route path="/u/:username/for-sale" element={<Deferred><PublicForSale /></Deferred>} />
           <Route path="/u/:username" element={<Deferred><PublicProfile /></Deferred>} />
           {/* NEO-764 — a label's private scan link. Dark from the first paint, like the public binder. */}
-          <Route path="/track/:token" element={<ForceDark><Deferred><BuyerScanPage /></Deferred></ForceDark>} />
+          <Route path="/track/:token" caseSensitive element={<ForceDark><Deferred><BuyerScanPage /></Deferred></ForceDark>} />
           <Route path="/testing/sign-in" element={<Deferred><TestSignIn /></Deferred>} />
           <Route path="/testing/reset" element={<Deferred><TestReset /></Deferred>} />
           <Route

@@ -269,6 +269,12 @@ describe("a link that goes nowhere", () => {
     expect(queries.scanPageArgs.every((a) => a === "skip")).toBe(true);
   });
 
+  it("names the tab for the missing envelope, in the Shell's format", () => {
+    queries.scanPage = null;
+    renderAt(`/track/${TOKEN}`);
+    expect(document.title).toBe("Can't find that envelope · NeonBinder");
+  });
+
   it("is kept out of search engines too", () => {
     queries.scanPage = null;
     renderAt(`/track/${TOKEN}`);
