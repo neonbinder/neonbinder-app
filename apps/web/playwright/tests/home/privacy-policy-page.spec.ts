@@ -24,7 +24,7 @@ test(
     // NEO-764: the buyer's tracking link, in the shipping labels part of the policy.
     await expect(
       page.getByText(
-        "Each label also gets its own private link, and whoever holds that link can see the label's USPS scan times and towns, nothing else.",
+        "Each label also gets its own private link, and whoever holds that link can see the label's USPS scan times and towns, the date the label was bought, and your public store name and logo (the logo may load from a web address you chose), nothing else.",
       ),
     ).toBeVisible();
 
