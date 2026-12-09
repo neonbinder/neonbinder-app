@@ -1,0 +1,132 @@
+/**
+ * NEO-771: plant one nflverse (football sync) suggestion on a player the spec
+ * made through the UI, the football twin of `seedMlbSuggestion`
+ * (`support/mlb-suggestions.ts`), so Player Management has an "nflverse:"
+ * question to review without fetching nflverse.
+ *
+ * HOW. A spec cannot call a Convex mutation, so this opens the signed-in
+ * worker's second page on `/testing/seed-football-suggestion?suggestion=<JSON>`
+ * (the NEO-771 hop, which calls `api.testing.seedMyTestFootballSuggestion` as
+ * that worker), reads its status line and closes it. The spec's own page is
+ * never moved: the admin screen subscribes to the suggestions, so the seeded
+ * row arrives on the open page by itself.
+ *
+ * The target is found by EXACT name, and exactly one player must answer to it,
+ * so the spec mints its names from `env.ATTEMPT_TOKEN`. A roster person's
+ * `gsisId` must be in the synthetic `00-009…` range (`syntheticGsisId`), so it
+ * can never be a real player's. A coach question passes `coach` (the
+ * games.csv coach string) with `source: "manager"` instead of a `gsisId`.
+ *
+ * TEARDOWN. A suggestion is settled (approved or dismissed) by the spec that
+ * planted it; nothing here deletes one.
+ *
+ * Contract helper only: nothing here asserts product behaviour.
+ */
+import type { Page } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { LAUNCH_GATE } from "./fixtures";
+
+/**
+ * A synthetic gsis id (`00-009dddd`, the only range the seed accepts) for
+ * `token`, FNV-1a of it: mint it from `env.ATTEMPT_TOKEN` plus a suffix per id.
+ */
+export function syntheticGsisId(token: string): string {
+  let h = 0x811c9dc5;
+  for (const ch of token) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `00-009${String(h % 10_000).padStart(4, "0")}`;
+}
+
+/** `api.testing.seedMyTestFootballSuggestion`'s arguments (convex/testing.ts). */
+export type FootballSuggestionSeed = {
+  kind: "playerName" | "playerBirthDate" | "playerIdentity" | "managerPlayingOverlap";
+  /** The player's exact name. */
+  targetName: string;
+  season: number;
+  /** The name nflverse gives. */
+  sourceName?: string;
+  /** "YYYY-MM-DD". */
+  sourceBirthDate?: string;
+  reason?: "nameTie" | "idHeldTwice" | "holdsOtherId" | "holderOutsideSport";
+  /** `playerIdentity`, a roster person: `00-009…` only (`syntheticGsisId`). Exactly one of this and `coach`. */
+  gsisId?: string;
+  /** `playerIdentity`, a head coach: the games.csv coach string; pair with `source: "manager"`. */
+  coach?: string;
+  otherPlayerNames?: string[];
+  /** `playerIdentity`: the team, by full name. `managerPlayingOverlap`: the team he coaches. */
+  rosterTeamName?: string;
+  source?: "manager";
+  /** A coach question: the first and last week he led the team. */
+  weeks?: { first: number; last: number };
+};
+
+const STATUS = /^\[testing-seed-football-suggestion\] /;
+const DONE = /^\[testing-seed-football-suggestion\] Seeded /;
+const FAILED = /^\[testing-seed-football-suggestion\] (Error: |Missing |Testing mode |\?suggestion=)/;
+
+/**
+ * Plant `seed` and wait for the hop to say it is done; throws with the hop's
+ * own words when the seed is refused (no such name, two of them, a gsis id
+ * outside the fixture range, not admin).
+ */
+export async function seedFootballSuggestion(page: Page, seed: FootballSuggestionSeed): Promise<void> {
+  const control = await page.context().newPage();
+  try {
+    await control.goto(`/testing/seed-football-suggestion?suggestion=${encodeURIComponent(JSON.stringify(seed))}`, {
+      waitUntil: "domcontentloaded",
+    });
+    // The hop's one status line. A second page is a cold app load that waits
+    // on the Clerk session: the launch gate (R4).
+    const line = control.getByRole("status");
+    const done = line.filter({ hasText: DONE });
+    const failed = line.filter({ hasText: FAILED });
+    await expect(done.or(failed).first()).toBeVisible({ timeout: LAUNCH_GATE });
+    if (await failed.isVisible()) {
+      throw new Error(
+        `The football suggestion seed refused (${seed.kind} on ${seed.targetName}): ${(await failed.innerText()).replace(STATUS, "")}`,
+      );
+    }
+    await expect(done).toHaveText(`[testing-seed-football-suggestion] Seeded ${seed.kind} on ${seed.targetName}.`);
+  } finally {
+    await control.close();
+  }
+}
+
+/** `api.testing.seedMyTestFootballLinks`'s arguments (convex/testing.ts): fixture ranges only. */
+export type FootballLinksSeed = {
+  /** A player by exact name, given a gsis id (`00-009…`) and/or an ESPN athlete id (9000000 or more). */
+  player?: { name: string; gsisId?: string; espnAthleteId?: string };
+  /** A team by exact full name, given an nflverse team code starting "ZZ". */
+  team?: { name: string; nflverseTeam: string };
+};
+
+const LINKS_STATUS = /^\[testing-seed-football-links\] /;
+const LINKS_DONE = /^\[testing-seed-football-links\] Seeded football links\.$/;
+const LINKS_FAILED = /^\[testing-seed-football-links\] (Error: |Missing |Testing mode |\?links=)/;
+
+/**
+ * Give a player the spec made its football links, and/or a team its nflverse
+ * code, through `/testing/seed-football-links?links=<JSON>` on a second page
+ * (the spec's page subscribes to the player, so the links arrive there by
+ * themselves); throws with the hop's own words on a refusal.
+ */
+export async function seedFootballLinks(page: Page, links: FootballLinksSeed): Promise<void> {
+  const control = await page.context().newPage();
+  try {
+    await control.goto(`/testing/seed-football-links?links=${encodeURIComponent(JSON.stringify(links))}`, {
+      waitUntil: "domcontentloaded",
+    });
+    const line = control.getByRole("status");
+    const done = line.filter({ hasText: LINKS_DONE });
+    const failed = line.filter({ hasText: LINKS_FAILED });
+    // A second page is a cold app load that waits on the Clerk session: the launch gate (R4).
+    await expect(done.or(failed).first()).toBeVisible({ timeout: LAUNCH_GATE });
+    if (await failed.isVisible()) {
+      throw new Error(`The football links seed refused: ${(await failed.innerText()).replace(LINKS_STATUS, "")}`);
+    }
+  } finally {
+    await control.close();
+  }
+}
