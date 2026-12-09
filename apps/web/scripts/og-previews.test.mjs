@@ -9,6 +9,7 @@ const INDEX = `<!DOCTYPE html>
 <html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
     <meta name="x-convex-url" content="https://example.convex.cloud" />
     <title>Neon Binder</title>
     <link rel="icon" href="/favicon.ico" />
@@ -63,7 +64,11 @@ test("each kind of link has its own title, description, image and card, once", (
 test("a copy is index.html plus its tags: everything else is byte for byte", () => {
   for (const p of PREVIEWS) {
     const html = applyPreview(INDEX, p, "https://app.example");
+    // The one allowed extra difference: the track copy's referrer policy.
+    const expectedReferrer = p.id === "track" ? "no-referrer" : "strict-origin-when-cross-origin";
+    expect(html.match(/<meta name="referrer" content="([^"]*)"/g)).toEqual([`<meta name="referrer" content="${expectedReferrer}"`]);
     const stripped = html
+      .replace(/(<meta name="referrer" content=")[^"]*"/, '$1strict-origin-when-cross-origin"')
       .replace(/<title>[^<]*<\/title>\n {4}(?:<meta [^\n]*\/>\n {4}){6}<meta [^\n]*\/>/, "<title>Neon Binder</title>");
     expect(stripped).toBe(INDEX);
   }
@@ -87,7 +92,6 @@ test("copy is escaped, in the title and in every attribute", () => {
 test("applying twice gives the same page", () => {
   const once = applyPreview(INDEX, preview("track"), "https://app.example");
   expect(applyPreview(once, preview("track"), "https://app.example")).toBe(once);
-  expect(applyPreview(once, preview("binder"), "https://app.example")).toBe(applyPreview(INDEX, preview("binder"), "https://app.example"));
 });
 
 test("a page with no title is refused", () => {

@@ -40,6 +40,8 @@ export const PREVIEWS = [
     // /track/*
     id: "track",
     file: "og/track.html",
+    // The tracking code is in this URL: this copy sends no Referer at all (security condition).
+    referrer: "no-referrer",
     title: "Free card mail tracking, from Neon Binder",
     description: "Follow this envelope's USPS scans. Sellers ship with Neon Binder.",
     image: "/og/label.png",
@@ -94,6 +96,8 @@ export function previewTags(preview, origin = "") {
   ].join("\n    ");
 }
 
+const REFERRER_META = /[ \t]*<meta\s+name="referrer"[^>]*>[ \t]*\r?\n?/gi;
+
 const TITLE = /<title>[\s\S]*?<\/title>/i;
 /** A preview tag already in the page, so applying twice never doubles one. */
 const PREVIEW_META = /[ \t]*<meta\s+(?:property="og:[^"]*"|name="twitter:[^"]*")[^>]*>[ \t]*\r?\n?/gi;
@@ -105,7 +109,13 @@ const PREVIEW_META = /[ \t]*<meta\s+(?:property="og:[^"]*"|name="twitter:[^"]*")
  */
 export function applyPreview(html, preview, origin = "") {
   if (!TITLE.test(html)) throw new Error("index.html has no <title> to put the preview tags after");
-  const bare = html.replace(PREVIEW_META, "");
+  let bare = html.replace(PREVIEW_META, "");
+  // A preview may state its own referrer policy, replacing the page's.
+  if (preview.referrer) {
+    if (!REFERRER_META.test(bare)) throw new Error("index.html has no referrer <meta> to replace");
+    REFERRER_META.lastIndex = 0;
+    bare = bare.replace(REFERRER_META, (m) => m.replace(/content="[^"]*"/, `content="${escapeAttr(preview.referrer)}"`));
+  }
   // A function replacement: a `$` in the copy is never read as a group.
   return bare.replace(TITLE, () => `<title>${escapeText(preview.title)}</title>\n    ${previewTags(preview, origin)}`);
 }
