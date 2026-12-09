@@ -70,6 +70,56 @@ export async function mapBounded<T, R>(
 }
 
 /**
+ * NEO-756 — the first item (in order) whose `predicate` is true, found by
+ * reading in waves instead of one at a time.
+ *
+ * A sequential loop `for (item of items) if (await predicate(item)) return`
+ * pays one storage round trip per item. Here the next `width` items are read
+ * together, then the first true in ORDER wins, so the answer is exactly the
+ * loop's. What a wave adds is reads PAST the first match (at most `width - 1`
+ * of them); those are reported as `overread` and never counted in `looked`, so
+ * a caller's budget accounting stays the sequential loop's.
+ *
+ * `overread` is the allowance left for such reads. Once it is spent the wave
+ * width drops to 1, which IS the sequential loop. A wave settles every read in
+ * it before this returns or throws (as `mapBounded` does).
+ *
+ *  - `index`: position of the first match, -1 when none.
+ *  - `looked`: items the sequential loop would have looked at (`index + 1`, or
+ *    `items.length` when none).
+ *  - `overread`: reads made past the match, for the caller to deduct.
+ */
+export async function firstMatchInWaves<T>(
+  items: ReadonlyArray<T>,
+  predicate: (item: T, index: number) => Promise<boolean>,
+  options: { width?: number; overread?: number } = {},
+): Promise<{ index: number; looked: number; overread: number }> {
+  const width = options.width ?? STORAGE_BATCH_WIDTH;
+  if (!Number.isInteger(width) || width < 1) {
+    throw new Error(`firstMatchInWaves: width must be a positive integer, got ${width}`);
+  }
+  // Over-read happens only on the wave that matches, which ends the call, so
+  // the allowance decides the width once for the whole call.
+  const waveWidth = (options.overread ?? 0) > 0 ? width : 1;
+  let position = 0;
+  while (position < items.length) {
+    const size = Math.min(waveWidth, items.length - position);
+    const start = position;
+    const answers = await mapBounded(
+      items.slice(start, start + size),
+      (item, i) => predicate(item, start + i),
+      size,
+    );
+    const hit = answers.indexOf(true);
+    if (hit >= 0) {
+      return { index: start + hit, looked: start + hit + 1, overread: size - 1 - hit };
+    }
+    position += size;
+  }
+  return { index: -1, looked: items.length, overread: 0 };
+}
+
+/**
  * Memoise an async loader by key, caching the PROMISE rather than the value.
  *
  * Once reads run concurrently, a plain `Map<key, value>` cache loses its
