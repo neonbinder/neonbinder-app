@@ -181,3 +181,4 @@
 - [NEO-749 pasted key + unsigned webhook](patterns_neo749_pasted_key_and_unsigned_webhook.md) — key proven before store; webhook = hint; traps: replace-key account switch, per-key identity
 - [Neo764 public bearer scan page](patterns_neo764_public_bearer_scan_page.md) — filter forged text at public read; Replay urls; proxy Referer; OG copies from dist
 - [Text-filter denylists are partial](text-filter-denylists-are-partial.md) — TLD denylists can't close spaced-domain class; probe with node; flag English-word TLDs
+- [Profile fields in bearer pages](patterns_projecting_profile_fields_into_bearer_pages.md) — profile is public baseline; photoUrl unbounded; seller pixel; pin nested keys

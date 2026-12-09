@@ -53,20 +53,30 @@ function Envelope({
   purchasedAt: number;
 }) {
   const bought = new Date(purchasedAt);
+  // A logo that fails to load (a dead address) falls back to the initial, so the
+  // row never keeps an empty gap. Keyed on the address, so a new one gets a try.
+  const [failedLogo, setFailedLogo] = useState<string | undefined>(undefined);
+  const showLogo = seller?.photoUrl !== undefined && seller.photoUrl !== failedLogo;
   return (
     <div className="flex flex-col gap-1">
       {seller && (
         <p className="flex min-w-0 items-center gap-2">
-          {seller.photoUrl ? (
-            <img src={seller.photoUrl} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover" />
+          {showLogo ? (
+            <img
+              src={seller.photoUrl}
+              alt=""
+              onError={() => setFailedLogo(seller.photoUrl)}
+              className="h-8 w-8 shrink-0 rounded-full object-cover"
+            />
           ) : (
             <span
               aria-hidden="true"
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-raised text-sm font-bold"
             >
-              {seller.name.charAt(0).toUpperCase()}
+              {Array.from(seller.name)[0]?.toUpperCase() ?? ""}
             </span>
           )}
+          <span className="sr-only">Sent by </span>
           <span className="min-w-0 break-words font-semibold">{seller.name}</span>
         </p>
       )}

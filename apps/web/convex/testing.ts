@@ -2691,8 +2691,9 @@ export const seedMyTestCredentials = action({
  * NEO-764 — the seller identity the buyer page shows. Gives the test user a
  * public profile with a fixed display name (no photo, so the page shows the
  * initial), so a spec can assert the store name. An existing profile keeps its
- * username and everything else; only its display name is set. The username is
- * derived from the user id, so it is unique per account.
+ * username and everything else; only its display name is set. A new profile's
+ * username carries a short random suffix (never the Clerk user id), checked
+ * against `by_username` and redrawn on a clash.
  */
 const SCAN_FIXTURE_STORE_NAME = "Dugout Card Shop";
 
@@ -2708,10 +2709,25 @@ async function ensureScanFixtureProfile(ctx: MutationCtx, userId: string): Promi
     }
     return;
   }
-  const slug = userId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(-24);
+  const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+  let username = "";
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    let suffix = "";
+    for (let i = 0; i < 8; i += 1) suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+    const candidate = `dugout-shop-${suffix}`;
+    const taken = await ctx.db
+      .query("publicProfiles")
+      .withIndex("by_username", (q) => q.eq("username", candidate))
+      .first();
+    if (!taken) {
+      username = candidate;
+      break;
+    }
+  }
+  if (username === "") throw new Error("could not find a free username for the scan fixture profile");
   await ctx.db.insert("publicProfiles", {
     userId,
-    username: `dugout-shop-${slug}`,
+    username,
     displayName: SCAN_FIXTURE_STORE_NAME,
     createdAt: now,
     updatedAt: now,

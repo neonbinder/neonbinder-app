@@ -254,7 +254,7 @@ export default function PrivacyPage() {
                 tracking code, cost, weight, the address it was sent to, the return address you saved, and
                 the tracking scans EasyPost reports. Each label also gets its own private link, and whoever holds
                 that link can see the label&apos;s USPS scan times and towns, the date the label was bought, and your public
-                store name and logo, nothing else.
+                store name and logo (the logo may load from a web address you chose), nothing else.
               </P>
             </Sub>
             <Sub title="Your public profile">

@@ -2494,11 +2494,11 @@ describe("NEO-764 — publicTracking.scanPage never ships a label's private fiel
         trackerId: "trk_guard_7f3a9c",
         trackingStatus: "in_transit",
         trackingStatusDetail: "guard_status_detail_7f3a",
-        trackerUpdatedAt: NOW,
-        lastScanAt: NOW,
+        trackerUpdatedAt: 1_711_111_111_111,
+        lastScanAt: 1_722_222_222_222,
         estDeliveryAt: 1_777_777_777_777,
         publicTrackingUrl: "https://guard-tracking.invalid/7f3a9c",
-        lastRefreshAt: NOW,
+        lastRefreshAt: 1_733_333_333_333,
         scans: [
           {
             at: NOW,
@@ -2545,7 +2545,9 @@ describe("NEO-764 — publicTracking.scanPage never ships a label's private fiel
     expect(result).not.toBeNull();
     const text = JSON.stringify(result);
 
-    // The answer is the allowlist and nothing more.
+    // The answer is the allowlist and nothing more: exactly these keys.
+    expect(Object.keys(result!).sort()).toEqual(["purchasedAt", "scans", "seller", "status"]);
+    expect(Object.keys(result!.seller!).sort()).toEqual(["name", "photoUrl"]);
     expect(text).toContain("Arrived at USPS Regional Facility");
     // ...plus the seller's store name and logo, and the purchase date.
     expect(text).toContain("Guard Store Name");
@@ -2579,6 +2581,9 @@ describe("NEO-764 — publicTracking.scanPage never ships a label's private fiel
       "paypalEmail",
       "twitterUrl",
       "ebayUrl",
+      "trackerUpdatedAt",
+      "lastScanAt",
+      "lastRefreshAt",
     ]) {
       expect(text, `key ${key}`).not.toContain(`"${key}"`);
     }
@@ -2600,6 +2605,9 @@ describe("NEO-764 — publicTracking.scanPage never ships a label's private fiel
       "trk_guard_7f3a9c",
       "guard_status_detail_7f3a",
       "1777777777777",
+      "1711111111111",
+      "1722222222222",
+      "1733333333333",
       "guard-tracking.invalid",
       "guard-handle-7f3a",
       "guardtagline7f3a",

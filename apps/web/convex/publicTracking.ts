@@ -14,7 +14,7 @@
  *     store identity, so a buyer waiting on several envelopes can tell which
  *     one a link is for: the name (`displayName`, else `username`) and logo
  *     (`photoUrl`) from the seller's `publicProfiles` row, which is public on
- *     `/u/<username>` already. Nothing else of the profile, and no link to it.
+ *     `/u/<username>` already. Nothing else of the profile, and the username is never rendered as a link.
  *   - Never the zip, country, recipient name or address, tracking code,
  *     postage cost, weight, owner, estimated delivery or any other date, and
  *     never EasyPost's `publicTrackingUrl` (it arrives in a webhook body, so

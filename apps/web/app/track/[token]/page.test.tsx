@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { formatScanTime } from "@/lib/shipping/tracking-status";
 
@@ -198,6 +198,34 @@ describe("which envelope this is", () => {
   it("with no logo, draws the store's initial in a circle, hidden from readers", () => {
     queries.scanPage = { ...OUT_FOR_DELIVERY, seller: { name: "diamond cards" } };
     const { container } = renderAt(`/track/${TOKEN}`);
+    expect(container.querySelector("img")).toBeNull();
+    const initial = screen.getByText("D");
+    expect(initial.getAttribute("aria-hidden")).toBe("true");
+    expect(initial.className).toContain("rounded-full");
+    expect(screen.getByText("diamond cards")).toBeTruthy();
+  });
+
+  it("tells a screen reader who sent it, before the store name", () => {
+    queries.scanPage = { ...OUT_FOR_DELIVERY, seller: { name: "Diamond Cards" } };
+    renderAt(`/track/${TOKEN}`);
+    const hint = screen.getByText("Sent by");
+    expect(hint.className).toContain("sr-only");
+    expect(hint.nextElementSibling?.textContent).toBe("Diamond Cards");
+    expect(hint.closest("p")?.textContent).toContain("Sent by Diamond Cards");
+  });
+
+  it("takes the initial as one whole character, never half a surrogate pair", () => {
+    queries.scanPage = { ...OUT_FOR_DELIVERY, seller: { name: "\u{1F3C6} Trophy Cards" } };
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByText("\u{1F3C6}").getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("swaps a logo that fails to load for the initial circle", () => {
+    queries.scanPage = { ...OUT_FOR_DELIVERY, seller: { name: "diamond cards", photoUrl: LOGO } };
+    const { container } = renderAt(`/track/${TOKEN}`);
+    const logo = container.querySelector("img");
+    expect(logo).not.toBeNull();
+    fireEvent.error(logo!);
     expect(container.querySelector("img")).toBeNull();
     const initial = screen.getByText("D");
     expect(initial.getAttribute("aria-hidden")).toBe("true");
