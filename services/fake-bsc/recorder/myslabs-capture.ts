@@ -35,6 +35,8 @@ export const TITLE_PREFIX = "NB CAPTURE";
 export const CAPTURE_TITLE = "NB CAPTURE — test listing, deleted automatically";
 export const CAPTURE_PRICE = "999.99";
 export const CAPTURE_NEW_PRICE = "998.99";
+/** The slab takes offers, so the capture records the answer an offers-on slab gets (the 2026-12-08 probe: a create with `allow_offer` and no `minimum_offer` is refused). */
+export const CAPTURE_MINIMUM_OFFER = "699.99";
 /** Delete: tries each, in the cleanup. */
 export const CLEANUP_TRIES = 3;
 /** A for-sale list read when looking for leftovers: slabs per page and pages. */
@@ -61,7 +63,7 @@ export function checkImageUrl(raw: string): string {
 
 // ── The requests (the dry run prints exactly these) ──────────────────────────
 
-/** The create body: one raw card, NOT for sale. */
+/** The create body: one raw card, NOT for sale, offers on with a minimum offer. */
 export function createBody(imageUrl: string, externalId: string): Record<string, unknown> {
   return {
     title: CAPTURE_TITLE,
@@ -72,10 +74,17 @@ export function createBody(imageUrl: string, externalId: string): Record<string,
     category: "BASEBALL",
     condition: "MYSLABS_A",
     for_sale: false,
-    allow_offer: false,
+    allow_offer: true,
+    minimum_offer: CAPTURE_MINIMUM_OFFER,
     slab_image_1: imageUrl,
     external_id: externalId,
   };
+}
+
+/** The refused create: the same slab with offers on and NO minimum offer (the answer is a 400; if MySlabs accepts it the run deletes that slab too). Its own external_id, so it never muddies the duplicate check. */
+export function refusedCreateBody(imageUrl: string, externalId: string): Record<string, unknown> {
+  const { minimum_offer: _minimum, ...rest } = createBody(imageUrl, externalId);
+  return { ...rest, external_id: `${externalId}-NOMIN` };
 }
 
 /**
@@ -115,8 +124,9 @@ export function capturePlanLines(imageUrl: string, externalId: string): string[]
   const body = (b: unknown) => JSON.stringify(b);
   return [
     "POST https://myslabs.com/api/v2/oauth2/token   Authorization: Basic base64(<MYSLABS_CLIENT_ID>:<redacted>)   grant_type=client_credentials&scope=read write",
-    `POST https://myslabs.com/api/v2/slabs   Authorization: Bearer <redacted>   ${body(createBody(imageUrl, externalId))}   (creates ONE slab, not for sale)`,
+    `POST https://myslabs.com/api/v2/slabs   Authorization: Bearer <redacted>   ${body(createBody(imageUrl, externalId))}   (creates ONE slab, not for sale, offers on with a minimum offer)`,
     "GET  https://myslabs.com/api/v2/slabs/<id>",
+    `POST https://myslabs.com/api/v2/slabs   Authorization: Bearer <redacted>   ${body(refusedCreateBody(imageUrl, externalId))}   (offers on and NO minimum_offer: expected to be refused with HTTP 400; if MySlabs accepts it that slab is deleted too)`,
     `PUT  https://myslabs.com/api/v2/slabs/<id>   ${body(updateBody(imageUrl, externalId, "omitted"))}   (the price changes; card_type omitted)`,
     `PUT  https://myslabs.com/api/v2/slabs/<id>   ${body(updateBody(imageUrl, externalId, "empty_string"))}   (only if the PUT above was refused with a 4xx other than 401 or 429)`,
     `PUT  https://myslabs.com/api/v2/slabs/<id>   ${body(updateBody(imageUrl, externalId, "null"))}   (only if both PUTs above were refused; this body was refused in the first capture)`,
@@ -524,6 +534,23 @@ async function runGuarded(deps: CaptureDeps, progress: Progress, report: (line: 
       keep("getSlab", got);
       f.u6.soldDatePresent = isObj(got.body) ? "sold_date" in got.body : null;
     } else refusal("GET slabs/<id>", got);
+
+    // 2b. Offers on and no minimum offer: the real API refuses it (the 2026-12-08 probe). The answer is
+    // kept as the `#refused` create capture, which the fake's own refusal is checked against. If it is
+    // accepted after all, that slab is deleted like the others. Unknown until it answers definitely.
+    progress.unknownCreate = true;
+    const noMin = await write(C.create(refusedCreateBody(imageUrl, externalId)));
+    keep("createSlab", noMin, REFUSED);
+    const noMinId = ok2xx(noMin.status) ? idOf(noMin) : null;
+    if (noMinId !== null) {
+      progress.unknownCreate = false;
+      created.add(noMinId);
+      progress.ids.push(noMinId);
+      report(`note: a create with allow_offer true and no minimum_offer was ACCEPTED (HTTP ${noMin.status}), slab ${noMinId}; it is deleted with the others`);
+    } else if (!ok2xx(noMin.status)) {
+      progress.unknownCreate = false;
+      refusal("a create with allow_offer true and no minimum_offer", noMin);
+    }
 
     // 3. Update: the whole body, the price changed. The first capture's body (`card_type: null`)
     // was refused with an unreadable 400, so card_type is tried omitted, "", then null, each a

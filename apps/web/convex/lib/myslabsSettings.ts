@@ -5,7 +5,10 @@
  *
  * Every setting is optional on `myslabsSellerSettings` and its absence IS its
  * default (Jason: the minimum "should default to $10", offers "should default
- * to on", shipping one amount defaulting to $0).
+ * to on", shipping one amount defaulting to $0). The minimum offer is a percent
+ * of the price, default 70 (Jason, 2026-12-08: "we said no minimum, but since
+ * its required lets set as a percent. Default it to 70% and make it editable
+ * in the MySlabs settings").
  */
 
 /** The smallest price NB lists a card at on MySlabs when the collector set none: $10. */
@@ -14,27 +17,40 @@ export const MYSLABS_DEFAULT_MINIMUM_CENTS = 1000;
 export const MYSLABS_DEFAULT_ALLOW_OFFERS = true;
 /** The one shipping amount NB sends on every slab unless the collector set one: $0. */
 export const MYSLABS_DEFAULT_SHIPPING_CENTS = 0;
+/** The lowest offer MySlabs will take, as a whole percent of the slab's price, unless the collector set one: 70. */
+export const MYSLABS_DEFAULT_MINIMUM_OFFER_PERCENT = 70;
 
 export interface MyslabsSettingsView {
   minimumCents: number;
   allowOffers: boolean;
   shippingCents: number;
+  /** Whole percent of the price, 1 to 100. */
+  minimumOfferPercent: number;
 }
 
-/** The three settings with defaults applied to whatever the owner's row (if any) holds. */
+/** The four settings with defaults applied to whatever the owner's row (if any) holds. */
 export function myslabsSettingsOf(
-  row: { minimumCents?: number; allowOffers?: boolean; shippingCents?: number } | null | undefined,
+  row:
+    | { minimumCents?: number; allowOffers?: boolean; shippingCents?: number; minimumOfferPercent?: number }
+    | null
+    | undefined,
 ): MyslabsSettingsView {
   return {
     minimumCents: row?.minimumCents ?? MYSLABS_DEFAULT_MINIMUM_CENTS,
     allowOffers: row?.allowOffers ?? MYSLABS_DEFAULT_ALLOW_OFFERS,
     shippingCents: row?.shippingCents ?? MYSLABS_DEFAULT_SHIPPING_CENTS,
+    minimumOfferPercent: row?.minimumOfferPercent ?? MYSLABS_DEFAULT_MINIMUM_OFFER_PERCENT,
   };
 }
 
 /** A price or amount in whole cents: a safe integer, zero or more. */
 export function isValidMyslabsCents(cents: number): boolean {
   return Number.isSafeInteger(cents) && cents >= 0;
+}
+
+/** A minimum offer percent: a whole number from 1 to 100. */
+export function isValidMyslabsPercent(percent: number): boolean {
+  return Number.isInteger(percent) && percent >= 1 && percent <= 100;
 }
 
 /** The webhook token's shape: base64url of 32 random bytes is 43 characters. */

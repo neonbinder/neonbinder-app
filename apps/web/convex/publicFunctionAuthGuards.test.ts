@@ -2414,7 +2414,7 @@ describe("NEO-749 — a refused MySlabs setting or connect by another signed-in 
     }));
   }
 
-  test("setMinimum, setOffers, setShipping and saveKey refused for the other collector change no table, schedule nothing and send nothing", async () => {
+  test("setMinimum, setOffers, setShipping, setMinimumOffer and saveKey refused for the other collector change no table, schedule nothing and send nothing", async () => {
     const t = convexTest(schema, modules);
     await t.run(async (ctx) => {
       await ctx.db.insert("userProfiles", {
@@ -2447,6 +2447,9 @@ describe("NEO-749 — a refused MySlabs setting or connect by another signed-in 
     await expect(other.mutation(api.myslabsConnect.setShipping, { cents: -100 })).rejects.toThrow();
     await expect(other.mutation(api.myslabsConnect.setShipping, { cents: Number.NaN })).rejects.toThrow();
     await expect(other.mutation(api.myslabsConnect.setOffers, { on: "yes" as never })).rejects.toThrow();
+    await expect(other.mutation(api.myslabsConnect.setMinimumOffer, { percent: 0 })).rejects.toThrow();
+    await expect(other.mutation(api.myslabsConnect.setMinimumOffer, { percent: 101 })).rejects.toThrow();
+    await expect(other.mutation(api.myslabsConnect.setMinimumOffer, { percent: 70.5 })).rejects.toThrow();
     // MySlabs is not hooked up on this deployment, and then a paste that is no key at all.
     expect(await other.action(api.myslabsConnect.saveKey, { key: "cGFzdGVk" })).toMatchObject({ ok: false });
     vi.stubEnv("MYSLABS_ENVIRONMENT", "production");

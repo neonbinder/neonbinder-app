@@ -12,6 +12,7 @@ import {
   findSlabByExternalId,
   getSlab,
   isMyslabsSlabId,
+  myslabsErrorDetail,
   listMySlabsPage,
   openMyslabsSellerSession,
   readMyslabsSlab,
@@ -248,15 +249,17 @@ describe("failure classes", () => {
     });
   });
 
-  test("a 400 and a 500 are http failures with NB's words, never MySlabs' text", async () => {
+  test("a 400 and a 500 are http failures with NB's words; MySlabs' reason rides only on `detail`, for a 4xx only", async () => {
     answers.push(json({ error: "The field 'price' is invalid" }, 400), json({ detail: "boom" }, 500));
     const refused = await createSlab(noCredentialCalls, session(), {});
     const busy = await createSlab(noCredentialCalls, session(), {});
     expect(refused).toMatchObject({ ok: false, failure: { kind: "http", httpStatus: 400 } });
     expect(busy).toMatchObject({ ok: false, failure: { kind: "http", httpStatus: 500 } });
-    expect(JSON.stringify([refused, busy])).not.toContain("price");
-    expect(JSON.stringify([refused, busy])).not.toContain("boom");
     if (!refused.ok && !busy.ok) {
+      expect(refused.failure.message).not.toContain("price");
+      expect(busy.failure.message).not.toContain("boom");
+      expect(refused.failure.detail).toBe("The field 'price' is invalid");
+      expect("detail" in busy.failure).toBe(false);
       expect(sayMyslabsFailure(refused.failure, "REFUSED", "BUSY")).toBe("REFUSED");
       expect(sayMyslabsFailure(busy.failure, "REFUSED", "BUSY")).toBe("BUSY");
     }
@@ -402,10 +405,121 @@ describe("findSlabByExternalId: the look before a re-POST", () => {
   });
 });
 
+describe("MySlabs' reason for a refusal", () => {
+  test("the offers-without-minimum 400 keeps its field error as one line", async () => {
+    answers.push(json({ allow_offer: ["minimum_offer is required if allow_offer is set to True"] }, 400));
+    const r = await createSlab(noCredentialCalls, session(), {});
+    expect(r).toMatchObject({
+      ok: false,
+      failure: { kind: "http", httpStatus: 400, detail: "allow_offer: minimum_offer is required if allow_offer is set to True" },
+    });
+    if (!r.ok) expect(sayMyslabsFailure(r.failure, "REFUSED")).toBe("REFUSED");
+  });
+
+  test("a refusal with no readable reason has no detail; 401 and 429 never carry one", async () => {
+    answers.push(empty(400), new Response("<html>nope</html>", { status: 400 }), json({ detail: "x" }, 429), json({ detail: "x" }, 401), json({ detail: "x" }, 401));
+    for (let i = 0; i < 2; i += 1) {
+      const r = await createSlab(noCredentialCalls, session(), {});
+      expect(r).toMatchObject({ ok: false, failure: { kind: "http", httpStatus: 400 } });
+      if (!r.ok) expect("detail" in r.failure).toBe(false);
+    }
+    const throttled = await createSlab(noCredentialCalls, session(), {});
+    if (!throttled.ok) expect("detail" in throttled.failure).toBe(false);
+    const signedOut = await createSlab(noCredentialCalls, session(), {});
+    if (!signedOut.ok) expect("detail" in signedOut.failure).toBe(false);
+  });
+
+  test("the reason is logged on the error line, never the request, the token or buyer data", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    answers.push(json({ allow_offer: ["minimum_offer is required if allow_offer is set to True"] }, 400));
+    await createSlab(noCredentialCalls, session({ token: "super-secret-token" }), { title: "private-title", buyer_email: "buyer@example.com" });
+    const out = lines(log);
+    expect(out.find((l) => l.msg === "myslabs_seller_error")).toMatchObject({
+      platform: "myslabs",
+      operation: "createSlab",
+      httpStatus: 400,
+      detail: "allow_offer: minimum_offer is required if allow_offer is set to True",
+    });
+    const all = JSON.stringify(out);
+    for (const secret of ["super-secret-token", "private-title", "buyer@example.com"]) expect(all).not.toContain(secret);
+  });
+
+  describe("myslabsErrorDetail", () => {
+    test("reads detail, error and DRF field errors", () => {
+      expect(myslabsErrorDetail({ detail: "Not found" })).toBe("Not found");
+      expect(myslabsErrorDetail({ error: "The field 'price' is required" })).toBe("The field 'price' is required");
+      expect(myslabsErrorDetail({ detail: "from detail", error: "from error" })).toBe("from detail");
+      expect(myslabsErrorDetail({ price: ["Ensure this value is greater than 0.", "Another."], year: ["Bad year."] })).toBe(
+        "price: Ensure this value is greater than 0. Another.; year: Bad year.",
+      );
+    });
+
+    // The real refusals of POST /slabs, probed 2026-12-08 (NEO-761).
+    test("reads the real single-field refusals", () => {
+      expect(myslabsErrorDetail({ title: ["This field is required."] })).toBe("title: This field is required.");
+      expect(myslabsErrorDetail({ minimum_offer: ["This field may not be null."] })).toBe("minimum_offer: This field may not be null.");
+      expect(myslabsErrorDetail({ grade: ["Ensure this value is less than or equal to 10.0."] })).toBe(
+        "grade: Ensure this value is less than or equal to 10.0.",
+      );
+      expect(
+        myslabsErrorDetail({ card_type: ["Invalid card type. Expected one of ['PSA', 'BECKETT', 'SGC', 'CGC', 'BVG', 'CSG', 'OTHER']"] }),
+      ).toBe("card_type: Invalid card type. Expected one of ['PSA', 'BECKETT', 'SGC', 'CGC', 'BVG', 'CSG', 'OTHER']");
+    });
+
+    test("reads the category list whole, and the publish-type repeat under four keys within the 200-character cap", () => {
+      const category =
+        "Invalid category. Expected one of ['BASEBALL', 'BASKETBALL', 'FOOTBALL', 'HOCKEY', 'SOCCER', 'POKEMON', 'FORMULA_ONE', 'OTHER', 'OTHER_NONSPORT']";
+      expect(myslabsErrorDetail({ category: [category] })).toBe(`category: ${category}`);
+      const publish =
+        "Invalid publish type. Expected one of ['SLABBED_CARD', 'SLABBED_COMIC', 'RAW_CARD_SINGLE', 'RAW_CARD_LOT', 'WAX', 'RAW_COMIC_SINGLE', 'RAW_COMIC_LOT']";
+      const line = myslabsErrorDetail({ condition: [publish], category: [publish], card_type: [publish], publish_type: [publish] }) ?? "";
+      expect(line).toHaveLength(200);
+      expect(line.startsWith("condition: Invalid publish type. Expected one of ['SLABBED_CARD', 'SLABBED_COMIC', 'RAW_CARD_SINGLE'")).toBe(true);
+    });
+
+    test("anything else is null", () => {
+      for (const body of [null, undefined, "text", 5, [], ["a"], {}, { detail: 5 }, { a: "string" }, { a: [1, 2] }, { a: {} }, { detail: "   " }]) {
+        expect(myslabsErrorDetail(body)).toBeNull();
+      }
+    });
+
+    test("URLs are cut to origin and path, so a signature or query never survives", () => {
+      expect(myslabsErrorDetail({ slab_image_1: ["Could not fetch https://cdn.example.com/a/b.jpg?sig=SECRET&x=1#frag now"] })).toBe(
+        "slab_image_1: Could not fetch https://cdn.example.com/a/b.jpg now",
+      );
+      expect(myslabsErrorDetail({ detail: "see http://user:pw@host.example/p?q=1" })).not.toMatch(/pw|q=1/);
+    });
+
+    test("a copy-photo capability token in a URL path is hidden", () => {
+      const token = "0123456789abcdef0123456789ABCDEF";
+      expect(myslabsErrorDetail({ slab_image_1: [`Could not fetch https://myslabs.com/copy-photo/${token}/1.jpg?sig=S now`] })).toBe(
+        "slab_image_1: Could not fetch https://myslabs.com/copy-photo/<token>/1.jpg now",
+      );
+      expect(myslabsErrorDetail({ detail: `see https://myslabs.com/copy-photo/${token}` })).toBe("see https://myslabs.com/copy-photo/<token>");
+      expect(myslabsErrorDetail({ detail: `see https://myslabs.com/copy-photo/${token}/` })).not.toContain(token);
+    });
+
+    test("keeps printable ASCII, at most 200 characters", () => {
+      expect(myslabsErrorDetail({ detail: "caf\u00e9 \u0000 ok" })).toBe("caf? ? ok");
+      const long = myslabsErrorDetail({ detail: "x".repeat(500) });
+      expect(long).toHaveLength(200);
+      expect(myslabsErrorDetail({ f: ["y".repeat(500)] })).toHaveLength(200);
+    });
+
+    test("bounds the fields and messages it reads", () => {
+      const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f${i}`, ["m1", "m2", "m3", "m4"]]));
+      const line = myslabsErrorDetail(many) ?? "";
+      expect(line.startsWith("f0: m1 m2 m3; f1:")).toBe(true);
+      expect(line).not.toContain("m4");
+      expect(line).not.toContain("f5");
+    });
+  });
+});
+
 describe("logs", () => {
   test("carry platform, operation, status and timing, never the token or a body", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    answers.push(json({ detail: "secret-body-text price 25.50" }, 400), json(SLAB, 201));
+    answers.push(json({ detail: "secret-body-text price 25.50", buyer: "Jane Buyer" }, 400), json(SLAB, 201));
     await createSlab(noCredentialCalls, session({ token: "super-secret-token" }), { title: "private-title" });
     await createSlab(noCredentialCalls, session({ token: "super-secret-token" }), { title: "private-title" });
     const out = lines(log);
@@ -413,6 +527,7 @@ describe("logs", () => {
     for (const l of out) expect(l).toMatchObject({ platform: "myslabs" });
     expect(out.find((l) => l.msg === "myslabs_seller_call")).toMatchObject({ operation: "createSlab", outcome: "http_error", httpStatus: 400 });
     const all = JSON.stringify(out);
-    for (const secret of ["super-secret-token", "secret-body-text", "private-title", "25.50"]) expect(all).not.toContain(secret);
+    // MySlabs' own reason is logged on the error line (`detail`); the token, the request and the buyer fields never are.
+    for (const secret of ["super-secret-token", "private-title", "Jane Buyer"]) expect(all).not.toContain(secret);
   });
 });

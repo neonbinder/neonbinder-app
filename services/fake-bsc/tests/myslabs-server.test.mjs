@@ -226,24 +226,91 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
     assert.ok(!("minimum_offer" in off.body));
   });
 
-  it("answers the spec's `The field '<name>' is required` for each missing required field", async () => {
+  // The 2026-12-08 probe: offers on with no minimum_offer is refused in DRF's field-error shape, not the fake's `{error}` shape.
+  const NO_MINIMUM = { allow_offer: ["minimum_offer is required if allow_offer is set to True"] };
+  // The 2026-12-08 probe (NEO-761): offers on with an explicit null minimum_offer is a different 400 from the omitted one.
+  const MINIMUM_NULL = { minimum_offer: ["This field may not be null."] };
+
+  it("a create with allow_offer true and no minimum_offer is the real 400, and makes no slab", async () => {
+    const before = (await ms(fake, "GET", `${V2}/my/slabs?status=for-sale&page=1&page_count=100`, { token: tok })).body.length;
+    for (const [over, want] of [
+      [{ allow_offer: true }, NO_MINIMUM],
+      [{ allow_offer: true, minimum_offer: null }, MINIMUM_NULL],
+    ]) {
+      const r = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-nomin", ...over }) });
+      assert.equal(r.status, 400, JSON.stringify(over));
+      assert.deepEqual(r.body, want);
+    }
+    const after = (await ms(fake, "GET", `${V2}/my/slabs?status=for-sale&page=1&page_count=100`, { token: tok })).body.length;
+    assert.equal(after, before);
+  });
+
+  it("a create with allow_offer true and a minimum_offer is accepted, and the answer carries the minimum as a number", async () => {
+    const r = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ allow_offer: true, minimum_offer: "699.99", external_id: "NB3-min" }) });
+    assert.equal(r.status, 201);
+    assert.equal(r.body.allow_offer, true);
+    assert.equal(r.body.minimum_offer, 699.99);
+    const got = await ms(fake, "GET", `${V2}/slabs/${r.body.id}`, { token: tok });
+    assert.equal(got.body.minimum_offer, 699.99);
+    // allow_offer false with no minimum_offer stays accepted.
+    const off = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ allow_offer: false, external_id: "NB3-nooffers" }) });
+    assert.equal(off.status, 201);
+    assert.ok(!("minimum_offer" in off.body));
+  });
+
+  it("the rule applies to the slab a PUT leaves: offers switched on without a minimum are refused, a kept minimum satisfies it", async () => {
+    const created = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-put-offers" }) });
+    const id = created.body.id;
+    const put = (over) => ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: raw({ external_id: "NB3-put-offers", ...over }) });
+    const refused = await put({ allow_offer: true });
+    assert.equal(refused.status, 400);
+    assert.deepEqual(refused.body, NO_MINIMUM);
+    assert.equal((await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body.allow_offer, false, "a refused PUT changes nothing");
+    const nulled = await put({ allow_offer: true, minimum_offer: null });
+    assert.deepEqual(nulled.body, MINIMUM_NULL);
+    const ok = await put({ allow_offer: true, minimum_offer: 5 });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.minimum_offer, 5);
+    // The minimum is kept when a later PUT leaves it out: the slab as it stands still has one.
+    const kept = await put({ allow_offer: true, price: "13.00" });
+    assert.equal(kept.status, 200);
+    assert.equal(kept.body.minimum_offer, 5);
+    // Offers off with no minimum is fine, and the minimum is not shown.
+    const off = await put({ allow_offer: false, minimum_offer: null });
+    assert.equal(off.status, 200);
+    assert.ok(!("minimum_offer" in off.body));
+    // Switched on again with the minimum cleared: refused.
+    assert.deepEqual((await put({ allow_offer: true })).body, NO_MINIMUM);
+  });
+
+  it("a missing required field or an invalid value is answered before the offers rule", async () => {
+    const missing = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ allow_offer: true, title: undefined }) });
+    assert.deepEqual(missing.body, { title: ["This field is required."] });
+    const invalid = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ allow_offer: true, year: 1800 }) });
+    assert.deepEqual(invalid.body, { year: ["Ensure this value is greater than or equal to 1900."] });
+  });
+
+  it("answers DRF's `This field is required.` for each missing required field (title, price, year probed; the others by the same pattern)", async () => {
     for (const f of ["title", "price", "year", "publish_type", "category"]) {
       const body = raw();
       delete body[f];
       const r = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body });
       assert.equal(r.status, 400, f);
-      assert.deepEqual(r.body, { error: `The field '${f}' is required` });
+      assert.deepEqual(r.body, { [f]: ["This field is required."] });
     }
-    assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ title: "" }) })).body.error, "The field 'title' is required");
+    assert.deepEqual((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ title: "" }) })).body, { title: ["This field is required."] });
+    // null is DRF's other answer (the probed pattern of minimum_offer).
+    assert.deepEqual((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ price: null }) })).body, { price: ["This field may not be null."] });
   });
 
   it("validates the spec's enums and ranges", async () => {
     const bad = async (over, field) => {
       const r = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: { ...raw(), ...over } });
       assert.equal(r.status, 400, field);
-      assert.equal(r.body.error, `The field '${field}' is invalid`);
+      assert.deepEqual(Object.keys(r.body), [field], JSON.stringify(r.body));
+      assert.ok(Array.isArray(r.body[field]) && r.body[field].length === 1 && typeof r.body[field][0] === "string", JSON.stringify(r.body));
     };
-    await bad({ publish_type: "SLABBED" }, "publish_type");
+    await bad({ category: "TICKETS_MEMORABILIA" }, "category"); // not in the real list
     await bad({ category: "MARVEL" }, "category"); // a comic category on a card
     await bad({ category: "baseball" }, "category");
     await bad({ condition: "MYSLABS_F" }, "condition");
@@ -256,7 +323,7 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
     await bad({ price: "0" }, "price");
     await bad({ price: "abc" }, "price");
     await bad({ shipping_cost: "1.234" }, "shipping_cost");
-    await bad({ title: "x".repeat(151) }, "title");
+    await bad({ title: 5 }, "title");
     await bad({ for_sale: "yes" }, "for_sale");
     await bad({ allow_offer: 1 }, "allow_offer");
     await bad({ slab_image_1: "http://x.example/a.jpg" }, "slab_image_1");
@@ -265,6 +332,7 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
     // graded types
     const g = (over, field) => bad({ ...graded(), ...over }, field);
     await g({ card_type: "TAG" }, "card_type");
+    await g({ card_type: "REDEMPTION" }, "card_type"); // the real list has OTHER, no REDEMPTION
     await g({ grade: 0 }, "grade");
     await g({ grade: 10.5 }, "grade");
     await g({ grade: "10" }, "grade");
@@ -277,6 +345,122 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
     assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ publish_type: "RAW_CARD_LOT", lot_type: "PLAYER_LOT" }) })).status, 201);
     assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ publish_type: "RAW_COMIC_SINGLE", category: "DC", condition: "NEAR_MINT" }) })).status, 201);
     assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ price: 12.5 }) })).body.price, 12.5);
+  });
+
+  // The 2026-12-08 refusal probe of the real POST /slabs (NEO-761): one assertion per case, the exact body.
+  describe("the real API's probed refusals", () => {
+    const post = (body) => ms(fake, "POST", `${V2}/slabs`, { token: tok, body });
+    const probeRaw = (over = {}) => ({
+      title: "NB CAPTURE refusal probe",
+      description: "probe",
+      price: "999.99",
+      shipping_cost: "0.00",
+      year: 2026,
+      category: "FOOTBALL",
+      for_sale: false,
+      allow_offer: true,
+      minimum_offer: "699.99",
+      external_id: "NB-probe",
+      publish_type: "RAW_CARD_SINGLE",
+      condition: "MYSLABS_A",
+      ...over,
+    });
+    const probeGraded = (over = {}) => probeRaw({ publish_type: "SLABBED_CARD", card_type: "PSA", grade: 9, condition: undefined, ...over });
+    const without = (body, key) => {
+      const { [key]: _x, ...rest } = body;
+      return rest;
+    };
+    const PUBLISH = "Invalid publish type. Expected one of ['SLABBED_CARD', 'SLABBED_COMIC', 'RAW_CARD_SINGLE', 'RAW_CARD_LOT', 'WAX', 'RAW_COMIC_SINGLE', 'RAW_COMIC_LOT']";
+
+    it("a. title omitted", async () => {
+      const r = await post(without(probeRaw(), "title"));
+      assert.equal(r.status, 400);
+      assert.deepEqual(r.body, { title: ["This field is required."] });
+    });
+    it("b. price omitted", async () => {
+      const r = await post(without(probeRaw(), "price"));
+      assert.equal(r.status, 400);
+      assert.deepEqual(r.body, { price: ["This field is required."] });
+    });
+    it("c. year omitted", async () => {
+      const r = await post(without(probeRaw(), "year"));
+      assert.equal(r.status, 400);
+      assert.deepEqual(r.body, { year: ["This field is required."] });
+    });
+    it("d. an unknown category lists the real nine", async () => {
+      const r = await post(probeRaw({ category: "NOPE" }));
+      assert.equal(r.status, 400);
+      assert.deepEqual(r.body, {
+        category: ["Invalid category. Expected one of ['BASEBALL', 'BASKETBALL', 'FOOTBALL', 'HOCKEY', 'SOCCER', 'POKEMON', 'FORMULA_ONE', 'OTHER', 'OTHER_NONSPORT']"],
+      });
+    });
+    it("e. an unknown condition lists MYSLABS_A to E", async () => {
+      const r = await post(probeRaw({ condition: "NOPE" }));
+      assert.equal(r.status, 400);
+      assert.deepEqual(r.body, { condition: ["Invalid condition. Expected one of ['MYSLABS_A', 'MYSLABS_B', 'MYSLABS_C', 'MYSLABS_D', 'MYSLABS_E']"] });
+    });
+    it("f. an unknown publish type is one message under condition, category, card_type and publish_type", async () => {
+      const r = await post(probeRaw({ publish_type: "NOPE" }));
+      assert.equal(r.status, 400);
+      assert.deepEqual(r.body, { condition: [PUBLISH], category: [PUBLISH], card_type: [PUBLISH], publish_type: [PUBLISH] });
+    });
+    it("g. a raw card without a condition is accepted", async () => {
+      const r = await post(without(probeRaw({ external_id: "NB-probe-g" }), "condition"));
+      assert.equal(r.status, 201);
+      assert.ok(!("condition" in r.body));
+    });
+    it("h. a graded card without card_type, or with an unknown one, lists the real graders (OTHER, no REDEMPTION)", async () => {
+      const want = { card_type: ["Invalid card type. Expected one of ['PSA', 'BECKETT', 'SGC', 'CGC', 'BVG', 'CSG', 'OTHER']"] };
+      const omitted = await post(without(probeGraded(), "card_type"));
+      assert.equal(omitted.status, 400);
+      assert.deepEqual(omitted.body, want);
+      const wrong = await post(probeGraded({ card_type: "NOPE" }));
+      assert.equal(wrong.status, 400);
+      assert.deepEqual(wrong.body, want);
+      assert.equal((await post(probeGraded({ card_type: "OTHER", external_id: "NB-probe-h" }))).status, 201);
+    });
+    it("i. grade 11", async () => {
+      const r = await post(probeGraded({ grade: 11 }));
+      assert.equal(r.status, 400);
+      assert.deepEqual(r.body, { grade: ["Ensure this value is less than or equal to 10.0."] });
+    });
+    it("j. a title over 150 characters is a 500, and makes no slab", async () => {
+      const before = (await ms(fake, "GET", `${V2}/my/slabs?status=for-sale&page=1&page_count=100`, { token: tok })).body.length;
+      const r = await post(probeRaw({ title: "x".repeat(151), external_id: "NB-probe-j" }));
+      assert.equal(r.status, 500);
+      const after = (await ms(fake, "GET", `${V2}/my/slabs?status=for-sale&page=1&page_count=100`, { token: tok })).body.length;
+      assert.equal(after, before);
+      assert.equal((await post(probeRaw({ title: "x".repeat(150), external_id: "NB-probe-j2" }))).status, 201);
+    });
+    it("k. a minimum_offer above the price is accepted and stored", async () => {
+      const r = await post(probeRaw({ minimum_offer: "1500.00", external_id: "NB-probe-k" }));
+      assert.equal(r.status, 201);
+      assert.equal(r.body.minimum_offer, 1500);
+    });
+    it("l. a minimum_offer of 0.00 is accepted", async () => {
+      assert.equal((await post(probeRaw({ minimum_offer: "0.00", external_id: "NB-probe-l" }))).status, 201);
+    });
+    it("m. allow_offer false with a minimum_offer is accepted and the answer has no minimum_offer", async () => {
+      const r = await post(probeRaw({ allow_offer: false, minimum_offer: "699.99", external_id: "NB-probe-m" }));
+      assert.equal(r.status, 201);
+      assert.ok(!("minimum_offer" in r.body));
+    });
+    it("n. allow_offer true with minimum_offer null", async () => {
+      const r = await post(probeRaw({ minimum_offer: null }));
+      assert.equal(r.status, 400);
+      assert.deepEqual(r.body, { minimum_offer: ["This field may not be null."] });
+    });
+    it("o. price and minimum_offer as JSON numbers are accepted, and answered as numbers", async () => {
+      const r = await post(probeRaw({ price: 999.99, minimum_offer: 699.99, external_id: "NB-probe-o" }));
+      assert.equal(r.status, 201);
+      assert.equal(r.body.price, 999.99);
+      assert.equal(r.body.minimum_offer, 699.99);
+    });
+    it("allow_offer true with minimum_offer omitted keeps the earlier capture's body", async () => {
+      const r = await post(without(probeRaw(), "minimum_offer"));
+      assert.equal(r.status, 400);
+      assert.deepEqual(r.body, { allow_offer: ["minimum_offer is required if allow_offer is set to True"] });
+    });
   });
 
   it("a PUT on a raw single: card_type omitted is accepted (as the real API does, NEO-763), \"\" is accepted, null is refused", async () => {
@@ -294,7 +478,7 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
     // null is refused (the body text is inferred, see CONTRACT.md); the slab is left as it was.
     const nulled = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: { ...full, price: "13.00", card_type: null } });
     assert.equal(nulled.status, 400);
-    assert.deepEqual(nulled.body, { error: "The field 'card_type' is invalid" });
+    assert.deepEqual(nulled.body, { card_type: ["This field may not be null."] });
     assert.equal((await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body.price, 12);
     // a POST is unchanged: a raw create may still carry card_type null
     assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ card_type: null, external_id: "NB3-post-null" }) })).status, 201);
@@ -306,16 +490,17 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
     assert.ok(!("card_type" in full));
     const r = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: { ...full, publish_type: "NOPE" } });
     assert.equal(r.status, 400);
-    assert.deepEqual(r.body, { error: "The field 'publish_type' is invalid" });
+    const PUBLISH = "Invalid publish type. Expected one of ['SLABBED_CARD', 'SLABBED_COMIC', 'RAW_CARD_SINGLE', 'RAW_CARD_LOT', 'WAX', 'RAW_COMIC_SINGLE', 'RAW_COMIC_LOT']";
+    assert.deepEqual(r.body, { condition: [PUBLISH], category: [PUBLISH], card_type: [PUBLISH], publish_type: [PUBLISH] });
   });
 
-  it("a graded PUT still must carry card_type (null is fine there); omitted is refused as required", async () => {
+  it("a graded PUT still must carry card_type (null is fine there); omitted is refused with the card-type message", async () => {
     const id = (await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: graded({ external_id: "NB3-put-gr" }) })).body.id;
     const full = graded({ price: "15.00", external_id: "NB3-put-gr" });
     const { card_type: _drop, ...omitted } = full;
     const refused = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: omitted });
     assert.equal(refused.status, 400);
-    assert.deepEqual(refused.body, { error: "The field 'card_type' is required" });
+    assert.deepEqual(refused.body, { card_type: ["Invalid card type. Expected one of ['PSA', 'BECKETT', 'SGC', 'CGC', 'BVG', 'CSG', 'OTHER']"] });
     const ok = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: full });
     assert.equal(ok.status, 200);
     assert.equal(ok.body.card_type, "PSA");
@@ -332,7 +517,7 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
       delete body[f];
       const r = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body });
       assert.equal(r.status, 400, f);
-      assert.deepEqual(r.body, { error: `The field '${f}' is required` });
+      assert.deepEqual(r.body, { [f]: ["This field is required."] });
     }
     const ok = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: full });
     assert.equal(ok.status, 200);
@@ -824,7 +1009,7 @@ describe("fake MySlabs: captures", () => {
     assert.ok(MYSLABS_CAPTURE_ENDPOINTS.includes(name));
     const mine = sampleAnswers()[name];
     assert.equal(mine.status, 400);
-    assert.deepEqual(mine.body, { error: "The field 'title' is required" });
+    assert.deepEqual(mine.body, { title: ["This field is required."] });
     const ok = await store(name, 400, shapeOf(mine.body));
     assert.equal(ok.status, 200);
     assert.equal(ok.body.verdict, "ok");

@@ -16,7 +16,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { __resetContractCache } from "./credentials";
-import { MYSLABS_MINIMUM_REFUSED, MYSLABS_SHIPPING_REFUSED } from "./myslabsConnect";
+import { MYSLABS_MINIMUM_OFFER_REFUSED, MYSLABS_MINIMUM_REFUSED, MYSLABS_SHIPPING_REFUSED } from "./myslabsConnect";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 
 const modules = (import.meta as unknown as {
@@ -199,17 +199,17 @@ describe("connectionState", () => {
       connected: false,
       needsReauth: false,
       sellerConflict: false,
-      settings: { minimumCents: 1000, allowOffers: true, shippingCents: 0 },
+      settings: { minimumCents: 1000, allowOffers: true, shippingCents: 0, minimumOfferPercent: 70 },
       testMode: false,
       webhookUrl: null,
     });
   });
 
   test("reads the stored settings", async () => {
-    const s = await setup({ settings: { minimumCents: 2500, allowOffers: false, shippingCents: 450 } });
+    const s = await setup({ settings: { minimumCents: 2500, allowOffers: false, shippingCents: 450, minimumOfferPercent: 55 } });
     const state = await s.me.query(api.myslabsConnect.connectionState, {});
     expect(state.connected).toBe(true);
-    expect(state.settings).toEqual({ minimumCents: 2500, allowOffers: false, shippingCents: 450 });
+    expect(state.settings).toEqual({ minimumCents: 2500, allowOffers: false, shippingCents: 450, minimumOfferPercent: 55 });
   });
 
   test("an unconfigured deployment says so", async () => {
@@ -396,20 +396,72 @@ describe("setShipping", () => {
   });
 });
 
+describe("setMinimumOffer", () => {
+  test("writes the percent; repeating the same value (the default included) writes nothing", async () => {
+    const s = await setup({ settings: {} });
+    await s.me.mutation(api.myslabsConnect.setMinimumOffer, { percent: 70 });
+    expect((await settingsRow(s))?.minimumOfferPercent).toBeUndefined();
+    await s.me.mutation(api.myslabsConnect.setMinimumOffer, { percent: 85 });
+    expect((await settingsRow(s))?.minimumOfferPercent).toBe(85);
+    expect((await s.me.query(api.myslabsConnect.connectionState, {})).settings.minimumOfferPercent).toBe(85);
+    const stamp = (await settingsRow(s))?.lastUpdated;
+    await s.me.mutation(api.myslabsConnect.setMinimumOffer, { percent: 85 });
+    expect((await settingsRow(s))?.lastUpdated).toBe(stamp);
+    await drainScheduled(s.t);
+  });
+
+  test.each([0, -5, 101, 70.5, Number.NaN, Number.POSITIVE_INFINITY])("refuses %s with NB's sentence and writes nothing", async (percent) => {
+    const s = await setup({ settings: {} });
+    const before = await settingsRow(s);
+    const refusal = await s.me.mutation(api.myslabsConnect.setMinimumOffer, { percent }).catch((e: unknown) => e);
+    expect(refusal).toBeInstanceOf(ConvexError);
+    expect((refusal as ConvexError<string>).data).toBe(MYSLABS_MINIMUM_OFFER_REFUSED);
+    expect(await settingsRow(s)).toEqual(before);
+  });
+
+  test("a change re-queues the owner's listed cards when they list on MySlabs", async () => {
+    const s = await setup({ settings: {} });
+    await startListing(s);
+    await s.me.mutation(api.myslabsConnect.setMinimumOffer, { percent: 50 });
+    expect((await scheduledNames(s.t)).some((n) => n.includes("startListingWalk"))).toBe(true);
+    await drainScheduled(s.t);
+  });
+
+  test("a collector who does not list on MySlabs queues nothing", async () => {
+    const s = await setup({ settings: {} });
+    await s.me.mutation(api.myslabsConnect.setMinimumOffer, { percent: 50 });
+    expect((await scheduledNames(s.t)).some((n) => n.includes("startListingWalk"))).toBe(false);
+  });
+
+  test("a change only touches the caller's own row", async () => {
+    const s = await setup({ settings: { minimumOfferPercent: 60 } });
+    await s.you.mutation(api.myslabsConnect.setMinimumOffer, { percent: 90 });
+    expect((await settingsRow(s))?.minimumOfferPercent).toBe(60);
+    await drainScheduled(s.t);
+  });
+});
+
 describe("settings before a key is saved", () => {
-  test("a collector with no key and no listing state sets all three: rows written, nothing queued, and they are there when the key connects", async () => {
+  test("a collector with no key and no listing state sets all four: rows written, nothing queued, and they are there when the key connects", async () => {
     const s = await setup({ settings: null, connected: false });
     expect(await s.t.run(async (ctx) => await ctx.db.query("marketplaceListingStates").first())).toBeNull();
 
     await s.me.mutation(api.myslabsConnect.setMinimum, { cents: 2500 });
     await s.me.mutation(api.myslabsConnect.setOffers, { on: false });
     await s.me.mutation(api.myslabsConnect.setShipping, { cents: 399 });
+    await s.me.mutation(api.myslabsConnect.setMinimumOffer, { percent: 60 });
 
-    expect(await settingsRow(s)).toMatchObject({ ownerId: OWNER, minimumCents: 2500, allowOffers: false, shippingCents: 399 });
+    expect(await settingsRow(s)).toMatchObject({
+      ownerId: OWNER,
+      minimumCents: 2500,
+      allowOffers: false,
+      shippingCents: 399,
+      minimumOfferPercent: 60,
+    });
     const state = await s.me.query(api.myslabsConnect.connectionState, {});
     expect(state.connected).toBe(false);
     expect(state.webhookUrl).toBeNull();
-    expect(state.settings).toEqual({ minimumCents: 2500, allowOffers: false, shippingCents: 399 });
+    expect(state.settings).toEqual({ minimumCents: 2500, allowOffers: false, shippingCents: 399, minimumOfferPercent: 60 });
     // No listing state means nothing to re-queue: no walk, no drain.
     expect(await scheduledNames(s.t)).toEqual([]);
     expect(await s.t.run(async (ctx) => await ctx.db.query("marketplaceListingStates").first())).toBeNull();
@@ -562,7 +614,7 @@ describe("disconnect", () => {
     const state = await s.me.query(api.myslabsConnect.connectionState, {});
     expect(state.connected).toBe(false);
     expect(state.webhookUrl).toBeNull();
-    expect(state.settings).toEqual({ minimumCents: 2500, allowOffers: false, shippingCents: 300 });
+    expect(state.settings).toEqual({ minimumCents: 2500, allowOffers: false, shippingCents: 300, minimumOfferPercent: 70 });
 
     // The profile forgets the account key and the sign-in.
     const profile = await s.t.run(async (ctx) => ctx.db.query("userProfiles").first());
