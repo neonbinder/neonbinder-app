@@ -128,6 +128,22 @@ describe("open", () => {
     expect(fromOf(1)[0]).toMatchObject({ boxId: ids.box, slot: 2 });
   });
 
+  test("NEO-765: a binder carrying a stray sortBySet keeps its slot (only a box drops it)", async () => {
+    const { t, ids, sale, applied, me } = await setup();
+    const binder = await t.run(async (ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: "Stray", sortBySet: true, lastUpdated: 0 }),
+    );
+    const copy = await t.run(async (ctx) => {
+      const { _id, _creationTime, ...rest } = (await ctx.db.get(ids.copy))!;
+      return ctx.db.insert("collectionCopies", { ...rest, homeId: binder, slot: 6 });
+    });
+    await sale(ME.subject, "S-2", 1000, [
+      applied({ from: [{ homeId: binder, copyId: copy, quantity: 1, slot: 6, condition: "Near Mint" }] }),
+    ], { pullOpen: true });
+    const open = await me.query(api.pickList.open, {});
+    expect(open.lines[0].from[0]).toMatchObject({ boxId: binder, slot: 6 });
+  });
+
   test("NEO-749: a line taken from a graded copy carries its grading and no condition; a raw one keeps its condition", async () => {
     const { ids, sale, applied, me } = await setup();
     await sale(ME.subject, "G-1", 1000, [
