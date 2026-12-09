@@ -32,6 +32,7 @@ import {
   sortRows,
   titleParses,
   variantBreaks,
+  variantName,
   variantRole,
   variantTag,
   type PickRow,
@@ -514,6 +515,10 @@ describe("NEO-509: a sale filed by its listing's words", () => {
   it("sorts transitively over any mix of cards, joined, own-divider and undescribed sales", () => {
     const rows = mergeLines([
       line(card({ number: "3" })),
+      line(card({ number: "3", kind: "insert", name: "NAP" })),
+      line(card({ number: "3", kind: "parallel", name: "Holo", insertName: "NAP" })),
+      line(card({ number: "3", kind: "parallel", name: "Black", insertName: "All Pro" })),
+      stray(listed({ cardNumber: "3", role: "insertParallel", variantName: "NAP Holo" })),
       line(card({ number: "4", setId: "s2", setName: "Bowman" })),
       line(card({ number: "4", setId: "s3", setName: "Bowman" })),
       line(card({ number: "1", sport: "Football", season: "2024" })),
@@ -538,6 +543,92 @@ describe("NEO-509: a sale filed by its listing's words", () => {
         }
       }
     }
+  });
+});
+
+describe("NEO-765: Jason's walk inside a set", () => {
+  const ins = (insertName: string, name?: string) =>
+    name ? card({ number: "1", kind: "parallel", insertName, name }) : card({ number: "1", kind: "insert", name: insertName });
+  const sequence = [
+    card({ number: "1" }),
+    ins("All Pro"),
+    ins("All Pro", "Black"),
+    ins("All Pro", "Holo"),
+    ins("NAP"),
+    ins("NAP", "Holo"),
+    ins("NAP", "Silver"),
+    ins("The Expansion"),
+    ins("The Expansion", "Black"),
+    ins("The Expansion", "Holo"),
+    ins("The Expansion", "Orange"),
+  ];
+  const names = (rows: PickRow[]) => rows.map((r) => (r.card ? (variantName(r.card) ?? "Base") : "?"));
+  const expected = ["Base", "All Pro", "All Pro Black", "All Pro Holo", "NAP", "NAP Holo", "NAP Silver", "The Expansion", "The Expansion Black", "The Expansion Holo", "The Expansion Orange"];
+
+  it("walks Base / All Pro / All Pro Black / ... / The Expansion Orange in the Pick List, whatever order it arrives in", () => {
+    const rows = mergeLines([...sequence].reverse().map((c) => line(c)));
+    expect(names(sortRows(rows, null))).toEqual(expected);
+  });
+
+  it("follows the same order when sorted by the set column and in By the Box", () => {
+    const rows = mergeLines([...sequence].reverse().map((c) => line(c, { spot: { boxId: "b" } })));
+    expect(names(sortRows(rows, "set"))).toEqual(expected);
+    const [stop] = boxWalk(
+      [...sequence].reverse().map((c) => line(c, { spot: { boxId: "b" } })),
+      [{ id: "b", name: "Box" }],
+    );
+    expect(names(stop.rows)).toEqual(expected);
+  });
+
+  it("sorts a descending set column in exactly the reverse order", () => {
+    const rows = mergeLines(sequence.map((c) => line(c)));
+    expect(names(sortRows(rows, "set", "desc"))).toEqual([...expected].reverse());
+  });
+
+  it("puts base parallels between Base and the first insert", () => {
+    const rows = mergeLines([
+      line(card({ number: "1", kind: "insert", name: "Aardvark" })),
+      line(card({ number: "1", kind: "parallel", name: "Gold" })),
+      line(card({ number: "1" })),
+    ]);
+    expect(names(sortRows(rows, null))).toEqual(["Base", "Gold", "Aardvark"]);
+  });
+
+  it("files an insert parallel where its insert would sit when the insert has no rows", () => {
+    const rows = mergeLines([
+      line(card({ number: "1", kind: "insert", name: "Zed" })),
+      line(ins("NAP", "Holo")),
+      line(card({ number: "1", kind: "insert", name: "All Pro" })),
+    ]);
+    expect(names(sortRows(rows, null))).toEqual(["All Pro", "NAP Holo", "Zed"]);
+  });
+
+  it("keeps a listing with no role right after Base, before the parallels and inserts", () => {
+    const rows = mergeLines([
+      line(card({ number: "1", kind: "parallel", name: "Gold" })),
+      line(card({ number: "1", kind: "insert", name: "Flyers" })),
+      line(card({ number: "1" })),
+      line(null, { sportCode: null, listed: { sportName: "Baseball", year: 2026, season: "2026", setName: "Topps", cardNumber: "1", variantWord: "SP" } }),
+    ]);
+    expect(sortRows(rows, null).map((r) => (r.card ? (variantName(r.card) ?? "Base") : "listing"))).toEqual(["Base", "listing", "Gold", "Flyers"]);
+  });
+
+  it("walks a listing's own insert parallel after the listing's insert, by its variant name", () => {
+    const listed = (variantName: string, role: "insert" | "parallel"): ListedCard => ({
+      sportName: "Baseball",
+      year: 2026,
+      season: "2026",
+      setName: "Topps",
+      cardNumber: "1",
+      role,
+      variantName,
+    });
+    const rows = mergeLines([
+      line(null, { sportCode: null, listed: listed("Zed", "insert") }),
+      line(null, { sportCode: null, listed: listed("Gold", "parallel") }),
+      line(null, { sportCode: null, listed: listed("Flyers", "insert") }),
+    ]);
+    expect(sortRows(rows, null).map((r) => rowFacts(r)?.variantName)).toEqual(["Gold", "Flyers", "Zed"]);
   });
 });
 
