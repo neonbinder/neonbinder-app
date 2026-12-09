@@ -261,3 +261,4 @@
 - [eBay item read-back](patterns_ebay_item_read_back_from_the_fake.md) — NEO-773 ebayFake.item: package/oz/thickness; minted number; 1 oz precondition
 - [Update Cards specs](patterns_copy_to_cards_specs.md) — NEO-773 (was Copy to Cards) cells, live note, confirm, ledger region, own-row proof, plant
 - [Parent row panel + save toast](patterns_parent_row_panel_and_shared_save_toast.md) — repick never clears child; drill w/o variant, Back proof; 6 s toast outlives row
+- [Row edits follow down (NEO-773)](patterns_row_attribute_edits_follow_down_neo773.md) — parent save carries to rows holding old/none; cards never; drift-grep recipe
