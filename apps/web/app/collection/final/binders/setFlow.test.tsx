@@ -202,7 +202,7 @@ describe("flowRows: Split evenly", () => {
   });
 
   it("counts a divider as one unit and a stack as its quantity", () => {
-    // 1 + 4 + 1 + 4 = 10 units, perRow 2: a divider and a 4-stack fill a row past 2 units.
+    // 1 + 4 + 1 + 4 = 10 units, perRow 2: a divider and its 4-stack fill a row past 2 units.
     const rows = flowRows([divider(), copyTile(4), divider(), copyTile(4)]);
     expect(sizes(rows)).toEqual([2, 2, 0, 0, 0]);
   });
@@ -218,6 +218,22 @@ describe("flowRows: Split evenly", () => {
     const rows = flowRows([copyTile(), copyTile(), copyTile()]);
     expect(rows).toHaveLength(5);
     expect(sizes(rows)).toEqual([1, 1, 1, 0, 0]);
+  });
+
+  it("keeps a divider with the card it heads, even at a row boundary", () => {
+    // 4 stacks + 1 divider = 5 units over 2 rows, perRow 3. Dealt tile by tile the
+    // divider would end row 1 (3 units held) with its card on row 2.
+    const [a, b, head, c] = [copyTile(), copyTile(), copyTile(), copyTile()];
+    const div = divider();
+    const rows = flowRows([a, b, div, head, c], 2);
+    expect(rows).toEqual([[a, b, div, head], [c]]);
+  });
+
+  it("deals a run of dividers together with the first card after it", () => {
+    const [a, head, x] = [copyTile(), copyTile(), copyTile()];
+    const [d1, d2] = [divider(), divider()];
+    // 5 units over 2 rows, perRow 3: a, d1, d2 would fill row 1 and strand head.
+    expect(flowRows([a, d1, d2, head, x], 2)).toEqual([[a, d1, d2, head], [x]]);
   });
 
   it("returns 5 empty rows for no tiles", () => {

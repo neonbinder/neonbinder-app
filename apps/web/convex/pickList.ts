@@ -272,7 +272,7 @@ async function lineOf(
       copyId: entry.copyId,
       ...(home ? { boxId: home._id } : {}),
       // NEO-765: a box sorted by set has no rows to point at.
-      ...(entry.slot !== undefined && !home?.sortBySet ? { slot: entry.slot } : {}),
+      ...(entry.slot !== undefined && !(home?.kind === "box" && home.sortBySet) ? { slot: entry.slot } : {}),
       quantity: entry.quantity,
       ...(entry.condition !== undefined ? { condition: entry.condition } : {}),
       ...(entry.grading !== undefined ? { grading: entry.grading } : {}),

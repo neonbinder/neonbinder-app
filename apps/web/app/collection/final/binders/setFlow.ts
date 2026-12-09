@@ -82,23 +82,38 @@ function unitsOf(tile: FlowTile): number {
 
 /**
  * Deals the tiles into `rows` rows, split evenly (Jason): perRow =
- * ceil(totalUnits / rows); a tile goes into the current row while it holds
+ * ceil(totalUnits / rows); a block goes into the current row while it holds
  * fewer than perRow units, otherwise the next row; the last row takes the
- * rest. A stack is never split. Always `rows` arrays, empty ones included.
+ * rest. A block is a run of consecutive dividers together with the copy tile
+ * that follows it (a set divider and its first variant's divider travel with
+ * that variant's first card), so a divider never ends a row with its cards on
+ * the next; a block's units are the sum of its tiles'. A stack is never
+ * split. Always `rows` arrays, empty ones included.
  */
 export function flowRows(tiles: readonly FlowTile[], rows = 5): FlowTile[][] {
+  const blocks: FlowTile[][] = [];
+  let open: FlowTile[] = [];
+  for (const tile of tiles) {
+    open.push(tile);
+    if (tile.kind === "copy") {
+      blocks.push(open);
+      open = [];
+    }
+  }
+  // Dividers with no card after them (none today) stand as a block of their own.
+  if (open.length) blocks.push(open);
   const out: FlowTile[][] = Array.from({ length: rows }, () => []);
   const total = tiles.reduce((n, t) => n + unitsOf(t), 0);
   const perRow = Math.ceil(total / rows);
   let row = 0;
   let held = 0;
-  for (const tile of tiles) {
+  for (const block of blocks) {
     if (held >= perRow && row < rows - 1) {
       row += 1;
       held = 0;
     }
-    out[row].push(tile);
-    held += unitsOf(tile);
+    out[row].push(...block);
+    held += block.reduce((n, t) => n + unitsOf(t), 0);
   }
   return out;
 }

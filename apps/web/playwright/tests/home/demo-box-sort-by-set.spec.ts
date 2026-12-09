@@ -42,8 +42,13 @@ const WALK: Tile[] = [
 ];
 
 // Split evenly (Jason, 2026-12-08): 25 units (a divider is 1, a stack its
-// quantity) at 5 a row; a row's name counts its cards only.
-const ROWS = ["Row 1, 2 cards", "Row 2, 5 cards", "Row 3, 3 cards", "Row 4, 4 cards", "Row 5, 4 cards"];
+// quantity) at 5 a row, a divider dealt together with the card it heads (a
+// block); a row's name counts its cards only. The blocks, in units: Chrome
+// 3, Finest #1 2, Finest #2-#10 one each, 2024 Score 3, 1989 Score #211 3,
+// #257 and #270 one each, Upper Deck 4. Row 1 takes the first two blocks
+// (5), Row 2 five Finests, Row 3 three Finests and the 2024 Score block (6),
+// Row 4 the 1989 Score block with #257 and #270 (5), Row 5 Upper Deck.
+const ROWS = ["Row 1, 2 cards", "Row 2, 5 cards", "Row 3, 4 cards", "Row 4, 4 cards", "Row 5, 3 cards"];
 
 async function expectWalk(open: Locator): Promise<void> {
   const tiles = open.getByRole("listitem");
@@ -85,6 +90,13 @@ test(
     await expect(
       open.getByRole("group", { name: ROWS[0], exact: true }).getByRole("listitem", { name: "Set divider: 2024 Topps Chrome" }),
     ).toBeVisible();
+    // A divider stands in the same row as the card it heads, never at a row's end.
+    await expect(
+      open.getByRole("group", { name: ROWS[2], exact: true }).getByRole("listitem", { name: "Parallel divider: Artist's Proof" }),
+    ).toBeVisible();
+    await expect(
+      open.getByRole("group", { name: ROWS[2], exact: true }).getByRole("button", { name: /^2024 Score #301 / }),
+    ).toBeVisible();
     // Nothing moves by hand while it is sorted: no row pickers, no strip (paired with the walk above).
     await expect(pickers).toHaveCount(0);
     await expect(strip).toHaveCount(0);
@@ -108,13 +120,13 @@ test(
     await expect(pickers).toHaveCount(filed);
     await expect(dividers).toHaveCount(0);
 
-    // --- Tick again, then untick: "keeps your rows", and the rows are back ----------
+    // --- Tick again, then untick: "is back to your rows", and the rows are back ----------
     await sortBySet.check();
     await expect(said("Show box is sorted by set.")).toBeVisible();
     await expect(dividers).toHaveCount(7);
     await expect(pickers).toHaveCount(0);
     await sortBySet.uncheck();
-    await expect(said("Show box keeps your rows.")).toBeVisible();
+    await expect(said("Show box is back to your rows.")).toBeVisible();
     await expect(sortBySet).not.toBeChecked();
     await expect(strip).toBeVisible();
     await expect(pickers).toHaveCount(filed);

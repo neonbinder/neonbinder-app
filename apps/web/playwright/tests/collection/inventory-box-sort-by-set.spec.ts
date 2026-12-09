@@ -2,7 +2,7 @@
 // two base cards of different numbers, ticks Sort by set on the open box, and
 // the box shows the set's divider (its title) and then the two cards in number
 // order, with no row pickers and no "Not sorted into a row yet" strip. The
-// setting is saved: a reload keeps it ticked. Unticking says "keeps your rows"
+// setting is saved: a reload keeps it ticked. Unticking says "is back to your rows"
 // and brings the collector's own rows back. Display only: no card's row
 // changes either way (the cards sit unfiled before and after).
 //
@@ -114,7 +114,7 @@ test(
 
     // --- Untick: the collector's own rows come back, nothing refiled -------------------
     await sortBySet.uncheck();
-    await expect(said(`${boxName} keeps your rows.`)).toBeVisible();
+    await expect(said(`${boxName} is back to your rows.`)).toBeVisible();
     await expect(sortBySet).not.toBeChecked();
     await expect(strip).toBeVisible();
     await expect(strip.getByRole("combobox", { name: /^Row for / })).toHaveCount(2);

@@ -198,29 +198,36 @@ button.nb-longbox {
 }
 
 /*
- * A divider card in a sorted box: a card's size and shape (72px wide, 5:7),
- * the Pick List's colour for its kind (the chip classes paint the fill, the
- * ink and the edge colour), a tab poking up like the row dividers' tabs. The
- * words wrap; a long one grows the card rather than clipping. Sized in rem so
- * it follows the reader's own font size.
+ * A divider card in a sorted box: a card's width (72px) and at least a card's
+ * height (5:7), the Pick List's colour for its kind (the chip classes paint
+ * the fill, the ink and the edge colour), a tab poking up like the row
+ * dividers' tabs. The words wrap and hyphenate; a long one grows the card
+ * taller rather than clipping, and so does a bigger font size. Sized in rem
+ * so it follows the reader's own font size. A sorted row bottom-aligns its
+ * tiles, so a taller divider stands above the cards like a real one.
  */
+.nb-box--sorted .nb-box-cards {
+  align-items: flex-end;
+}
 .nb-box-divcard {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
   width: 72px;
-  aspect-ratio: 5 / 7;
-  padding: 0.5rem 0.125rem;
+  min-height: calc(72px * 7 / 5);
+  padding: 0.5rem 0.0625rem;
   border-width: 1px;
   border-style: solid;
   border-radius: 4px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
-  font-size: 0.75rem;
+  font-size: 0.6875rem;
   font-weight: 600;
   line-height: 1.2;
   text-align: center;
-  overflow-wrap: anywhere;
+  hyphens: auto;
+  overflow-wrap: break-word;
 }
 .nb-box-divcard::before {
   content: "";

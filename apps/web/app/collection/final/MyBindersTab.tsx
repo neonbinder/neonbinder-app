@@ -1239,7 +1239,7 @@ export default function MyBindersTab({
   const sortBox = (box: Container, on: boolean) =>
     run(
       () => actions.setBoxSort(box, on),
-      () => (on ? `${box.name} is sorted by set.` : `${box.name} keeps your rows.`),
+      () => (on ? `${box.name} is sorted by set.` : `${box.name} is back to your rows.`),
     );
 
   const saveContainer = async (

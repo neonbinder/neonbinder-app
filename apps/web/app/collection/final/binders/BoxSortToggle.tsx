@@ -12,7 +12,7 @@ import { CHOICE } from "./BoxListedToggle";
  * Drawn as `BoxListedToggle`'s row (its `CHOICE` class): a native checkbox so
  * Space flips it, the whole row the hit area, "Sort by set" its name and
  * nothing under it. It saves as it is flipped (`onChange` is the page's
- * `run`, which says "{box} is sorted by set." or "{box} keeps your rows." with
+ * `run`, which says "{box} is sorted by set." or "{box} is back to your rows." with
  * an Undo). While the write is out the box shows the new state and ignores
  * presses (`aria-disabled`, never native `disabled`, so focus stays put); a
  * refusal puts it back, and the page says why.
@@ -42,7 +42,7 @@ export default function BoxSortToggle({
   };
 
   return (
-    <label className={`${CHOICE} mb-3 max-sm:min-h-11`}>
+    <label className={`${CHOICE} mb-3 max-w-xl max-sm:min-h-11`}>
       <Checkbox
         className="mt-0.5"
         checked={shown}
