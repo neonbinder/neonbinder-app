@@ -21,6 +21,12 @@ test(
     const h1 = page.getByRole("heading", { level: 1 });
     await expect(h1).toHaveText("Privacy Policy");
     await expect(h1).toHaveCount(1);
+    // NEO-764: the buyer's tracking link, in the shipping labels part of the policy.
+    await expect(
+      page.getByText(
+        "Each label also gets its own private link, and whoever holds that link can see the label's USPS scan times and towns, nothing else.",
+      ),
+    ).toBeVisible();
 
     // The eBay section, and the in-page nav reaching it.
     const ebay = page.getByRole("region", { name: "eBay", exact: true });
