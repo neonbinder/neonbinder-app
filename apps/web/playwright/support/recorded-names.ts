@@ -17,8 +17,8 @@
  * the recording on:
  *   - the enrichment is a fixture HIT that makes no request, and
  *   - it returns null, so the new row stays exactly as bare as a minted name's
- *     did (no Wikidata id, no stints): the specs' "No stints recorded yet."
- *     still holds.
+ *     did (no stints, and no Wikidata id stored, so no "Remove Sync Links"):
+ *     the specs' "No stints recorded yet." still holds.
  * `convex/enrichmentFixtureFile.test.ts` fails if any name here stops being a
  * recorded Baseball no-match. Measured absent from the reference catalogue:
  * each one was looked up by the Venezuelan set's review in both passes of a CI
