@@ -94,6 +94,41 @@ export async function seedFootballSuggestion(page: Page, seed: FootballSuggestio
   }
 }
 
+const LABEL_STATUS = /^\[testing-seed-football-stint-label\] /;
+const LABEL_FAILED = /^\[testing-seed-football-stint-label\] (Error: |Missing |Testing mode )/;
+
+/**
+ * Set what a managing stint is called on the football sport row ("Head coach"), or remove it
+ * with `""` (every career then reads the default "Manager"), through
+ * `/testing/seed-football-stint-label?label=<label>` on a second page; throws with the hop's own
+ * words on a refusal. The football row is SHARED by every worker: a caller sets it, asserts, and
+ * restores what it found in a `finally` (R7).
+ */
+export async function seedFootballStintLabel(page: Page, label: string): Promise<void> {
+  const control = await page.context().newPage();
+  try {
+    await control.goto(`/testing/seed-football-stint-label?label=${encodeURIComponent(label)}`, {
+      waitUntil: "domcontentloaded",
+    });
+    const line = control.getByRole("status");
+    const trimmed = label.trim();
+    const doneText =
+      trimmed.length > 0
+        ? `[testing-seed-football-stint-label] Seeded stint label ${trimmed}.`
+        : "[testing-seed-football-stint-label] Removed stint label.";
+    const done = line.filter({ hasText: doneText });
+    const failed = line.filter({ hasText: LABEL_FAILED });
+    // A second page is a cold app load that waits on the Clerk session: the launch gate (R4).
+    await expect(done.or(failed).first()).toBeVisible({ timeout: LAUNCH_GATE });
+    if (await failed.isVisible()) {
+      throw new Error(`The football stint label seed refused: ${(await failed.innerText()).replace(LABEL_STATUS, "")}`);
+    }
+    await expect(done).toHaveText(doneText);
+  } finally {
+    await control.close();
+  }
+}
+
 /** `api.testing.seedMyTestFootballLinks`'s arguments (convex/testing.ts): fixture ranges only. */
 export type FootballLinksSeed = {
   /** A player by exact name, given a gsis id (`00-009…`) and/or an ESPN athlete id (9000000 or more). */

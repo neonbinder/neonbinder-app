@@ -27,19 +27,16 @@
 // Back (house rule): Players is a real navigation from the Set Builder; choosing
 // a player replaces the URL by design, the Link's follow included, so Back
 // leaves Player Management for the Set Builder.
-import type { Locator, Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { addCareerStint, addPlayerByHand, createTeamInCareerEditor, expectPlayersLoaded } from "../../support/players";
+import {
+  addCareerStint,
+  addPlayerByHand,
+  careerLine,
+  createTeamInCareerEditor,
+  expectPlayersLoaded,
+} from "../../support/players";
 import { customSport, drillToCustom, escapeRe, setBuilderReady } from "../../support/set-builder";
 import { seedMlbFields, syntheticMlbamId } from "../../support/mlb-suggestions";
-
-/** One line of the open player's "Career history" list (`<team> · <from>–<to>`). */
-function careerLine(page: Page, team: string, from: number, to: number): Locator {
-  return page
-    .getByRole("list", { name: "Career history" })
-    .getByRole("listitem")
-    .filter({ hasText: `${team} · ${from}–${to}` });
-}
 
 test(
   "Player Management — Undo link takes back what an MLB link filled in (the id, the birth date and year, the roster stint) and asks MLB's who-is-this again, which another player can then answer",

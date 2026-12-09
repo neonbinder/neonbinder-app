@@ -17,15 +17,50 @@
 // token). The playing stint is added and saved first, so the manager stint goes
 // onto a player who already holds one. Nothing is deleted (R7).
 //
+// NEO-771: the box and the mark are the SPORT's word for a managing stint, read
+// from the sport row (`sportConfig.managingStintLabel`), "Manager" when the row
+// has none. Football's is "Head coach": on a Football player the box is named
+// "Head coach", a stint added with it ticked reads "{team} · {from}–{to} · Head
+// coach" and is removed by "Remove {team} {from} head coach stint", and the label
+// is still there after a reload; the custom-sport player, at the same moment,
+// still says "Manager" (the fallback).
+//
+// The football row is SHARED by every worker and has no UI writer, so the label
+// is set through the NEO-771 testing hop (`seedFootballStintLabel`) and put back
+// to what the spec found, in a `finally` (R7). That is safe beside the parallel
+// shards because no other spec reads the football label: every other managing
+// stint in the suite is on a custom-sport player (the nflverse spec says so in
+// its header), the label is not marketplace data (R7a governs sets with
+// marketplace ids; this is no set), and one project runs this spec once per
+// seed. The spec reads the label it starts from off the box ("Manager" = none,
+// or "Head coach" once a seed carries it) and restores exactly that.
+//
+// The Football player is the catalogue's one Dan Marino (Football, b. 1961), and
+// he is only READ: his head-coach stint is added and removed again without a
+// Save, the reload proves nothing was written, and the team is a catalogue
+// team picked, not made. A Football player the spec could own needs a Football
+// name that reaches Wikidata (GUIDE "Enrichment fixtures": a recorded no-match
+// per worker), so the STORED head-coach stint read back after a reload, and the
+// merge dialog's "· head coach" line, are not proved here (open gap).
+//
 // Back (house rule): Players is a real navigation from the Set Builder; choosing
 // a player replaces the URL by design, so Back leaves Player Management for the
 // Set Builder.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { addCareerStint, addPlayerByHand, createTeamInCareerEditor, expectPlayersLoaded } from "../../support/players";
 import { customSport, drillToCustom, escapeRe, setBuilderReady } from "../../support/set-builder";
+import { seedFootballStintLabel } from "../../support/football-suggestions";
+
+/** The catalogue Football player the football leg reads (one Football row of that name, b. 1961). */
+const FOOTBALL_PLAYER = "Dan Marino";
+const FOOTBALL_ROW = /^Dan Marino\s*Football\b.*\bb\. 1961\b/;
+/** A catalogue Football team the head-coach stint is staged on (picked, never made). */
+const FOOTBALL_TEAM = "Miami Dolphins";
+/** The year of the staged head-coach stint: after his playing days, so it sits beside nothing. */
+const COACH_YEAR = "2001";
 
 test(
-  "Player Management — a stint added with Manager ticked is a manager stint, accepted beside a playing stint on the same team and year, a repeat manager stint is refused, and Save keeps it",
+  "Player Management — a stint added with the managing box ticked is a managing stint, named by the sport (\"Manager\" by default, football's \"Head coach\"), accepted beside a playing stint on the same team and year, a repeat is refused, and Save keeps it",
   { tag: ["@admin"] },
   async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -164,6 +199,85 @@ test(
     await expect(managerRow).toBeVisible();
     await expect(removeManager).toBeVisible();
     await expect(managerBox).not.toBeChecked();
+
+    // ── NEO-771: football's own word for the managing stint, "Head coach" ──
+    const sportPicker = page.getByRole("combobox", { name: "Sport", exact: true });
+    const filter = page.getByRole("textbox", { name: "Filter players" });
+    /** Open a player from the master list by its filter text and its row name. */
+    const openPlayer = async (sportName: string, name: string, row: RegExp) => {
+      await sportPicker.selectOption({ label: sportName });
+      await expect(sportPicker.getByRole("option", { selected: true })).toHaveText(sportName);
+      await filter.fill(name);
+      await page.getByRole("main").getByRole("button", { name: row }).click();
+      await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    };
+    const headCoachBox = page.getByRole("checkbox", { name: "Head coach", exact: true });
+    await openPlayer("Football", FOOTBALL_PLAYER, FOOTBALL_ROW);
+    // The label the football row starts with, read off the box: none ("Manager") or "Head coach".
+    await expect(managerBox.or(headCoachBox)).toBeVisible();
+    const startingLabel = (await headCoachBox.isVisible()) ? "Head coach" : "";
+
+    const coachRow = career.getByRole("button", {
+      name: `${FOOTBALL_TEAM} · ${COACH_YEAR}–${COACH_YEAR} · Head coach`,
+      exact: true,
+    });
+    const removeCoach = career.getByRole("button", {
+      name: `Remove ${FOOTBALL_TEAM} ${COACH_YEAR} head coach stint`,
+      exact: true,
+    });
+    await seedFootballStintLabel(page, "Head coach");
+    try {
+      // The open panel follows the sport row: the box is "Head coach", and no "Manager" box is left.
+      await expect(headCoachBox).toBeVisible();
+      await expect(headCoachBox).not.toBeChecked();
+      await expect(managerBox).toHaveCount(0);
+
+      // A head-coach stint, staged (never saved: he is a catalogue player).
+      await page.getByRole("button", { name: "Add team" }).click();
+      await page.getByRole("textbox", { name: "Search teams" }).fill("Dolphins");
+      await page
+        .getByRole("listbox", { name: "Team typeahead results" })
+        .getByRole("option", { name: new RegExp(`^Add ${escapeRe(FOOTBALL_TEAM)}\\b`) })
+        .click();
+      await expect(page.getByRole("button", { name: `Remove team ${FOOTBALL_TEAM}` })).toBeVisible();
+      await fromYear.fill(COACH_YEAR);
+      await toYear.fill(COACH_YEAR);
+      if (isMobile) await headCoachBox.tap();
+      else await headCoachBox.check();
+      await expect(headCoachBox).toBeChecked();
+      if (isMobile) await addStint.tap();
+      else await addStint.click();
+      await expect(coachRow).toBeVisible();
+      await expect(removeCoach).toBeVisible();
+      await expect(career.getByRole("button", { name: /· Manager$/ })).toHaveCount(0);
+      await expect(headCoachBox).not.toBeChecked();
+      await expect(save).toBeEnabled();
+      await expectAccessible(page, { within: career, label: "Player Management, football Career history with a Head coach stint" });
+
+      // Taken off again: nothing of his changes.
+      await removeCoach.click();
+      await expect(coachRow).toHaveCount(0);
+      await expect(save).toBeDisabled();
+
+      // The label is the sport's stored word: still "Head coach" after a reload, and nothing was written.
+      await page.reload();
+      // A reload is a cold app load that waits on the Clerk session: the launch gate (R4).
+      await expect(page.getByRole("heading", { name: FOOTBALL_PLAYER, exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(headCoachBox).toBeVisible();
+      await expect(managerBox).toHaveCount(0);
+      await expect(coachRow).toHaveCount(0);
+
+      // The custom-sport player, while football says "Head coach": still "Manager" (the fallback),
+      // his stored manager stint still marked "· Manager".
+      await openPlayer(sport, player, new RegExp(`^${escapeRe(player)}\\s*${escapeRe(sport)}`));
+      await expect(managerBox).toBeVisible();
+      await expect(headCoachBox).toHaveCount(0);
+      await expect(managerRow).toBeVisible();
+      await expect(removeManager).toBeVisible();
+    } finally {
+      // R7: the shared football row goes back to the label it had.
+      await seedFootballStintLabel(page, startingLabel);
+    }
 
     // Back leaves Player Management for the Set Builder (choosing a player replaces the URL).
     await page.goBack();

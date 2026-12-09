@@ -21,20 +21,17 @@
 // The coded stint is `{S, S}` for S = the current UTC year: the season the
 // take-off undoes before any nightly has read one (footballUndoSeason in
 // convex/mlbSyncSuggestions.ts).
-import type { Locator, Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { addCareerStint, addPlayerByHand, createTeamInCareerEditor, expectPlayersLoaded } from "../../support/players";
+import {
+  addCareerStint,
+  addPlayerByHand,
+  careerLine,
+  createTeamInCareerEditor,
+  expectPlayersLoaded,
+} from "../../support/players";
 import { customSport, drillToCustom, setBuilderReady } from "../../support/set-builder";
 import { seedFootballLinks } from "../../support/football-suggestions";
 import { syntheticMlbamId } from "../../support/mlb-suggestions";
-
-/** One line of the open player's "Career history" list (`<team> · <from>–<to>`). */
-function careerLine(page: Page, team: string, from: number, to: number): Locator {
-  return page
-    .getByRole("list", { name: "Career history" })
-    .getByRole("listitem")
-    .filter({ hasText: `${team} · ${from}–${to}` });
-}
 
 test(
   "Player Management — football links come off one at a time: the ESPN id alone, or the NFL player id with the ESPN id and the season's stint on the coded team",
