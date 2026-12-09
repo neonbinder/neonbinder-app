@@ -1690,6 +1690,14 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
         }),
     ],
     [
+      "seedMyTestFootballLinks (NEO-771)",
+      (_w, t) =>
+        t.mutation(api.testing.seedMyTestFootballLinks, {
+          player: { name: "Quill Ferrent", espnAthleteId: "9000001" },
+          team: { name: "Lakeside Hounds", nflverseTeam: "ZZH" },
+        }),
+    ],
+    [
       "seedMyTestMlbSuggestion",
       (_w, t) =>
         t.mutation(api.testing.seedMyTestMlbSuggestion, {

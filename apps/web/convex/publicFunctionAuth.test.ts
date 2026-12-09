@@ -4950,6 +4950,43 @@ describe("NEO-771: the football stint label seed is locked like the other testin
 });
 
 /**
+ * NEO-771 — `testing.seedMyTestFootballLinks`, the specs' hop for a hand-made
+ * player's fixture football links and a hand-made team's fixture team code,
+ * locked like the other testing seeds.
+ */
+describe("NEO-771: the football links seed is locked like the other testing seeds", () => {
+  const args = { team: { name: "Nowhere Nobodies", nflverseTeam: "ZZN" } };
+  const planted = (t: ReturnType<typeof convexTest>) =>
+    t.run(async (ctx) => ({
+      teams: (await ctx.db.query("teams").collect()).filter((row) => row.externalIds !== undefined).length,
+      links: (await ctx.db.query("playerSourceIds").collect()).length,
+    }));
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test("refuses an anonymous caller and a signed-in non-admin", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    await expect(t.mutation(api.testing.seedMyTestFootballLinks, args)).rejects.toThrow(/Not authenticated/);
+    await expect(
+      t.withIdentity(SIGNED_IN).mutation(api.testing.seedMyTestFootballLinks, args),
+    ).rejects.toThrow(/Admin access required/);
+    expect(await planted(t)).toEqual({ teams: 0, links: 0 });
+  });
+
+  test("throws and writes nothing when TESTING_RESET_SECRET is unset", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "");
+    const t = convexTest(schema, modules);
+    await expect(
+      t.withIdentity(ADMIN).mutation(api.testing.seedMyTestFootballLinks, args),
+    ).rejects.toThrow(/not enabled on this deployment/);
+    expect(await planted(t)).toEqual({ teams: 0, links: 0 });
+  });
+});
+
+/**
  * NEO-677 — `testing.seedMyTestMlbFields`, the same hop's second seed (the
  * NEO-676 fields). Locked exactly like `seedMyTestMlbSuggestion`; behaviour is
  * pinned in `mlbSyncSuggestions.test.ts`.
