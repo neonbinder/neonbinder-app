@@ -107,6 +107,27 @@ describe("open", () => {
     expect(JSON.stringify(open)).not.toContain("bsc-x");
   });
 
+  test("NEO-765: a line whose home box is sorted by set has no slot; an unsorted box keeps its slot", async () => {
+    const { t, ids, sale, applied, me } = await setup();
+    const sortedBox = await t.run(async (ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "box", name: "Sorted", sortBySet: true, lastUpdated: 0 }),
+    );
+    const sortedCopy = await t.run(async (ctx) => {
+      const c = (await ctx.db.get(ids.copy))!;
+      const { _id, _creationTime, ...rest } = c;
+      return ctx.db.insert("collectionCopies", { ...rest, homeId: sortedBox, slot: 4 });
+    });
+    await sale(ME.subject, "S-1", 1000, [
+      applied({ from: [{ homeId: sortedBox, copyId: sortedCopy, quantity: 1, slot: 4, condition: "Near Mint" }] }),
+      applied({ platformCardId: "bsc-2", from: [{ homeId: ids.box, copyId: ids.copy, quantity: 1, slot: 2, condition: "Near Mint" }] }),
+    ], { pullOpen: true });
+    const open = await me.query(api.pickList.open, {});
+    const fromOf = (n: number) => open.lines[n].from;
+    expect(fromOf(0)).toEqual([{ copyId: sortedCopy, boxId: sortedBox, quantity: 1, condition: "Near Mint" }]);
+    expect(fromOf(0)[0]).not.toHaveProperty("slot");
+    expect(fromOf(1)[0]).toMatchObject({ boxId: ids.box, slot: 2 });
+  });
+
   test("NEO-749: a line taken from a graded copy carries its grading and no condition; a raw one keeps its condition", async () => {
     const { ids, sale, applied, me } = await setup();
     await sale(ME.subject, "G-1", 1000, [

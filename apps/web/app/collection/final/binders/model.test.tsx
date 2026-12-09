@@ -440,6 +440,19 @@ describe("where a card lives (the hunt tray)", () => {
     expect(placeWords(place)).toBe("Show box");
   });
 
+  it("NEO-765: a box sorted by set gives no row places; its slotted copies fall into the box's one loose place", () => {
+    const sortedShelf = shelf.map((c) => (c.id === BOX ? { ...c, sortBySet: true as const } : c));
+    const places = placesOf([inRow, inRow2], sortedShelf);
+    expect(places).toHaveLength(1);
+    expect(places[0].row).toBeNull();
+    expect(placeWords(places[0])).toBe("Show box ×3");
+    expect(places[0]).toMatchObject({ quantity: 3, copyIds: [inRow.id, inRow2.id] });
+  });
+
+  it("NEO-765: an unsorted box still lists its rows", () => {
+    expect(placesOf([inRow], shelf).map(placeWords)).toEqual(["Show box, row 2 ×2"]);
+  });
+
   it("skips an emptied line", () => {
     expect(placesOf([copy(c0, { quantity: 0 })], shelf)).toEqual([]);
   });

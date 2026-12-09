@@ -3182,6 +3182,23 @@ describe("NEO-370: listing is the signed-in collector's own", () => {
     ).resolves.toBeNull();
   });
 
+  test("NEO-765: a box's sort setting: anonymous refused; another collector's box refused; the owner's own answers", async () => {
+    const t = convexTest(schema, modules);
+    const boxId = await t.run(async (ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId: SIGNED_IN.subject, kind: "box", name: "Box", lastUpdated: 0 }),
+    );
+    await expect(t.mutation(api.collectionContainers.setBoxSort, { containerId: boxId, on: true })).rejects.toThrow(
+      /Not authenticated/,
+    );
+    await expect(
+      t.withIdentity({ subject: "someone_else_765" }).mutation(api.collectionContainers.setBoxSort, { containerId: boxId, on: true }),
+    ).rejects.toThrow();
+    expect((await t.run((ctx) => ctx.db.get(boxId)))?.sortBySet).toBeUndefined();
+    await expect(
+      t.withIdentity(SIGNED_IN).mutation(api.collectionContainers.setBoxSort, { containerId: boxId, on: true }),
+    ).resolves.toEqual({ previous: false });
+  });
+
   test.each([
     ["listingSync.ts", "queueBoxesPage", "internalMutation"],
     ["listingSync.ts", "queueListedBoxPage", "internalMutation"],
