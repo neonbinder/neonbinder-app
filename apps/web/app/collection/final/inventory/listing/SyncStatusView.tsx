@@ -84,7 +84,7 @@ export interface SyncStatusViewProps {
 }
 
 /** Glyph colours for the ledger on a raised panel (the defaults are the blue banner's). */
-const TONES: Record<RunLineKind, string> = {
+export const TONES: Record<RunLineKind, string> = {
   waiting: "text-ink-3",
   building: "text-neon-blue-text motion-safe:animate-spin",
   built: "text-neon-green-text",
@@ -95,7 +95,7 @@ const TONES: Record<RunLineKind, string> = {
   unfinished: "text-neon-yellow-text",
 };
 
-const LINK = "rounded-sm font-medium text-neon-blue-text underline focus-outline";
+export const LINK = "rounded-sm font-medium text-neon-blue-text underline focus-outline";
 const RULE = "border-t border-dashed border-rule-strong pt-3";
 
 function Heading({ level, id, className, children }: { level: number; id?: string; className: string; children: ReactNode }) {
@@ -172,7 +172,7 @@ function needsReauthWord(platform: ListingPlatform): string {
 }
 
 /** The not-connected line: a sign-in for BSC, a connection for eBay, a key for MySlabs. */
-function notConnectedLine(platform: ListingPlatform, name: string): string {
+export function notConnectedLine(platform: ListingPlatform, name: string): string {
   switch (platform) {
     case "bsc":
       return `No ${name} sign-in saved, so nothing lists there.`;
@@ -184,7 +184,7 @@ function notConnectedLine(platform: ListingPlatform, name: string): string {
 }
 
 /** The link beside the reauth line: where to put the sign-in back. */
-function reauthLinkWords(platform: ListingPlatform, name: string): string {
+export function reauthLinkWords(platform: ListingPlatform, name: string): string {
   switch (platform) {
     case "bsc":
       return `Sign in to ${name} again`;
@@ -530,7 +530,7 @@ function seenRunOf(p: PlatformSyncStatus): SeenRun {
  * - A run starting or ending with nothing to say clears the line, so the
  *   same sentence next time is a change the reader hears.
  */
-function useRunLine(platforms: ReadonlyArray<PlatformSyncStatus>): string {
+export function useRunLine(platforms: ReadonlyArray<PlatformSyncStatus>): string {
   const now = platforms.map((p) => ({ p, at: seenRunOf(p) }));
   const signature = now.map(({ p, at }) => `${p.platform}#${at.key}#${at.stepsKey}`).join("~");
   const [seen, setSeen] = useState(() => ({
@@ -608,12 +608,16 @@ export function landedLine(
   return stepLandedLine(landed.label, landed.status, done, now.length);
 }
 
-/** Said for a queued card that has since left the catalog (no number, no name). */
-export const GONE_CARD = "A card no longer in NeonBinder";
+/**
+ * Said for a queued card with no number and no name. The server leaves both off
+ * a card past its label budget as well as one that has left the catalog, and
+ * the data cannot tell the two apart, so this claims neither.
+ */
+export const UNNAMED_CARD = "A card";
 
-/** "#12 Ken Griffey Jr." for a queued card. */
-function cardName(c: { cardNo?: string; cardLabel?: string }): string {
-  return c.cardNo || c.cardLabel?.trim() ? problemCardName(c) : GONE_CARD;
+/** "#12 Ken Griffey Jr." for a queued card; `UNNAMED_CARD` when it carries neither. */
+export function cardName(c: { cardNo?: string; cardLabel?: string }): string {
+  return c.cardNo || c.cardLabel?.trim() ? problemCardName(c) : UNNAMED_CARD;
 }
 
 function Queue({ p, level, readOnly }: { p: PlatformSyncStatus; level: number; readOnly: boolean }) {

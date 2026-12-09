@@ -8,6 +8,12 @@
 // had a successful sync of that card/set later"), the waiting cards still are.
 // Clear the seeds and both are gone.
 //
+// NEO-759: on the dashboard a set's errors come first (the failed sync's
+// sentence, in pink), and a card the seller fixes (no price) is a yellow tile
+// under them. Inventory's Sync status shows errors only (Jason, ruling 2): the
+// set's line reads "Sync failed" with the failure, and the no-price card is not
+// there at all, so its way to the fix is the dashboard's tile.
+//
 // Neither can be made on demand from a marketplace (a sale arrives from an
 // order poll, a sync problem from a real sync), so the spec seeds NB's own
 // records of them with /testing/seed-dashboard (`seedMyTestSale`,
@@ -28,7 +34,17 @@
 // would show on this account's dashboard to every spec that follows). The box's
 // name is a single token minted from `env.ATTEMPT_TOKEN`.
 import { pickList } from "../../support/pick-list";
-import { confirmRemoved, createBox, deleteBoxNamed, deleteOpenBox, drillToCollectorBase, inventoryTabs, ordinaryBaseRows, shortNameOf } from "../../support/collection";
+import {
+  confirmRemoved,
+  createBox,
+  deleteBoxNamed,
+  deleteOpenBox,
+  drillToCollectorBase,
+  inventoryTabs,
+  ordinaryBaseRows,
+  shortNameOf,
+  syncStatusTab,
+} from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import type { Page } from "@playwright/test";
 
@@ -158,14 +174,25 @@ test(
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(outTheDoor.getByRole("heading", { level: 3, name: / order #TEST-[0-9A-F]+$/ })).toBeVisible();
 
-    // Held-back cards lead the set: this card, with its reason, comes before the failure sentence.
+    // NEO-759: errors lead the set: the failure sentence first, then this card's yellow tile (a fix the seller
+    // makes), with its reason.
     const heldBack = ebaySet
       .getByRole("link", { name: /No price yet\./ })
       .filter({ hasText: card.player })
       .filter({ hasText: `#${card.number}` });
     await expect(heldBack).toBeVisible();
-    const [cardBox, failureBox] = [await heldBack.boundingBox(), await ebaySet.getByText(TEST_FAILURE).boundingBox()];
-    expect(cardBox!.y).toBeLessThan(failureBox!.y);
+    // The lead between them says the fix is the seller's, on the card (no crew line: no card here is the crew's).
+    const lead = ebaySet.getByText(/ held back from eBay\. Fix (it|each one) on (the|its) card and it goes up next sync:$/);
+    await expect(lead).toBeVisible();
+    const [failureBox, leadBox, cardBox] = [
+      await ebaySet.getByText(TEST_FAILURE).boundingBox(),
+      await lead.boundingBox(),
+      await heldBack.boundingBox(),
+    ];
+    expect(failureBox!.y, "the failure sentence above the lead").toBeLessThan(leadBox!.y);
+    expect(leadBox!.y, "the lead above the yellow tile").toBeLessThan(cardBox!.y);
+    // A yellow tile is the seller's own fix: it never wears the crew's pill (that is a pink tile's, NEO-759).
+    await expect(heldBack.getByText("On our crew", { exact: true })).toHaveCount(0);
 
     // The held-back card opens its own card panel OVER the dashboard (a Back step), carrying why it was
     // held back: the panel says so above Your copies and opens the box copy's Edit form with the keyboard
@@ -198,21 +225,26 @@ test(
     await sync.getByRole("link", { name: "Open Sync status", exact: true }).click();
     await expect(page).toHaveURL(/\/inventory\?tab=sync$/);
 
-    // On Sync status too, every held-back card is a way to its fix (so cards past what the dashboard
-    // names are reachable): the row, its reason beside it, opens the card's panel; Back returns here.
-    const ebayStatus = page.getByRole("region", { name: "eBay", exact: true });
-    const statusRow = ebayStatus.getByRole("link", {
-      name: new RegExp(`^#${escapeRegExp(card.number)} ${escapeRegExp(card.player)} .*price`, "i"),
-    });
-    await expect(statusRow).toBeVisible();
-    await expectAccessible(page, { label: "Inventory Sync status, held-back cards as links" });
-    await statusRow.click();
-    await expect(page).toHaveURL(/\/inventory\?tab=cards&detail=[^&]+$/);
-    await expect(drawer).toBeVisible();
-    await expect(yourCopies.getByRole("button", { name: `Edit ${card.short}, Raw, Excellent`, exact: true })).toBeVisible();
-    await page.goBack();
-    await expect(page).toHaveURL(/\/inventory\?tab=sync$/);
-    await expect(statusRow).toBeVisible();
+    // NEO-759: Sync status shows errors only (Jason, ruling 2). The seeded set (the one item under "Recent syncs" whose
+    // h3 heads the seeded failure) has its eBay line reading "Sync failed" with the failure under it (the positive: the
+    // tab is drawn and this set is on it), and the no-price card is not there at all: no button naming the card, no
+    // price sentence, no held-back line (the negatives, scoped to the same set, R2). The way to its fix is the
+    // dashboard's yellow tile, followed above.
+    const syncTab = syncStatusTab(page);
+    await expect(syncTab.drawn).toBeVisible();
+    const seededSet = syncTab.recent
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("heading", { level: 3 }) })
+      .filter({ hasText: TEST_FAILURE });
+    await expect(seededSet).toHaveCount(1);
+    // The line reads "Sync failed" alone: the no-price hold is the seller's fix, not an error the line counts.
+    const failedLine = seededSet.getByRole("listitem").filter({ hasText: /^eBaySync failed/ });
+    await expect(failedLine.getByText("Sync failed", { exact: true })).toBeVisible();
+    await expect(failedLine.getByText(/^(?:, )?\d+ errors?$/)).toHaveCount(0);
+    await expect(failedLine.getByRole("listitem").filter({ hasText: TEST_FAILURE })).toBeVisible();
+    await expect(seededSet.getByRole("button", { name: new RegExp(escapeRegExp(card.player)) })).toHaveCount(0);
+    await expect(seededSet.getByText(/no price|held back/i)).toHaveCount(0);
+    await expectAccessible(page, { label: "Inventory Sync status, a failed set's error line and no seller fixes" });
 
     // --- A later sync puts the set right: it is not on the dashboard any more ---
     // (Jason: only errors "that have not had a successful sync of that card/set later".) The seed

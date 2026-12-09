@@ -227,6 +227,7 @@ import type * as lib_tidyLookupEnrichment from "../lib/tidyLookupEnrichment.js";
 import type * as lib_titleQuery from "../lib/titleQuery.js";
 import type * as lib_titleSport from "../lib/titleSport.js";
 import type * as lib_variantPrintRun from "../lib/variantPrintRun.js";
+import type * as listedTotals from "../listedTotals.js";
 import type * as listingDrain from "../listingDrain.js";
 import type * as listingDrainEbay from "../listingDrainEbay.js";
 import type * as listingDrainMyslabs from "../listingDrainMyslabs.js";
@@ -556,6 +557,7 @@ declare const fullApi: ApiFromModules<{
   "lib/titleQuery": typeof lib_titleQuery;
   "lib/titleSport": typeof lib_titleSport;
   "lib/variantPrintRun": typeof lib_variantPrintRun;
+  listedTotals: typeof listedTotals;
   listingDrain: typeof listingDrain;
   listingDrainEbay: typeof listingDrainEbay;
   listingDrainMyslabs: typeof listingDrainMyslabs;

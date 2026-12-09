@@ -118,6 +118,9 @@ export const SELECTOR_DEPENDANT_TABLES = [
   // before the selector rows and the cards.
   "listingOutbox",
   "marketplaceListingSyncs",
+  // NEO-759 — a recount's cursor (recount.afterVariantId). Drained by the same
+  // reset batch.
+  "marketplaceListedTotals",
   // NEO-509 — a sale line's description names NB's sport row
   // (`items[].listed.sportId`). Drained by the same reset batch.
   "marketplaceSales",

@@ -155,6 +155,13 @@ async function seedUser(
       platform: "bsc",
       lastUpdated: 0,
     });
+    // NEO-759 — the stored listed total.
+    await ctx.db.insert("marketplaceListedTotals", {
+      ownerId: userId,
+      platform: "bsc",
+      listed: 3,
+      lastUpdated: 0,
+    });
     // NEO-536 / NEO-720 — a report of that set: a sync request, counted with
     // the requests (not the listing tables).
     await ctx.db.insert("requests", {
@@ -239,6 +246,7 @@ async function countRows(
       "listingOutbox",
       "marketplaceListingSyncs",
       "marketplaceListingStates",
+      "marketplaceListedTotals",
       "marketplaceSales",
     ] as const) {
       listing += (await ctx.db.query(table).collect()).filter((r) => r.ownerId === userId).length;
@@ -278,7 +286,7 @@ describe("resetMyTestState", () => {
       collectionContainers: 1,
       collectionBuildingSets: 1,
       variantCommonPrices: 1,
-      marketplaceListing: 4,
+      marketplaceListing: 5,
       fakeBscNamespaceReset: false,
     });
     expect(await countRows(t, USER_A)).toEqual({
@@ -325,7 +333,7 @@ describe("resetMyTestState", () => {
       collectionBuildingSets: 1,
       variantCommonPrices: 1,
       binderFits: 2,
-      listing: 4,
+      listing: 5,
       requests: 1,
     });
   });
@@ -353,8 +361,8 @@ describe("resetMyTestState", () => {
 
     const result = await t.withIdentity({ subject: USER_A }).action(api.testing.resetMyTestState, {});
 
-    // The four NB listing rows from `seedUser` plus the slab link and the settings.
-    expect(result.marketplaceListing).toBe(6);
+    // The five NB listing rows from `seedUser` (the listed total included) plus the slab link and the settings.
+    expect(result.marketplaceListing).toBe(7);
     const left = await t.run(async (ctx) => ({
       links: (await ctx.db.query("myslabsListingLinks").collect()).map((r) => r.ownerId),
       settings: (await ctx.db.query("myslabsSellerSettings").collect()).map((r) => r.ownerId),
@@ -402,7 +410,7 @@ describe("resetMyTestState", () => {
       collectionBuildingSets: 1,
       variantCommonPrices: 1,
       binderFits: 2,
-      listing: 4,
+      listing: 5,
       requests: 1,
     });
   });
@@ -427,7 +435,7 @@ describe("resetMyTestState", () => {
       collectionBuildingSets: 1,
       variantCommonPrices: 1,
       binderFits: 2,
-      listing: 4,
+      listing: 5,
       requests: 1,
     });
   });

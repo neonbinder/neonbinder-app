@@ -8,6 +8,10 @@
 // opening a panel from it and Back come home with it still open. The expanded states and the
 // panels they open are checked for accessibility, since that is where a keyboard or
 // screen-reader user spends their time (a folded page is checked by the one-screen spec).
+// NEO-759: on Sync status the set with an error (pink, the crew's) leads, the eBay set's
+// "Show all N" counts only its own tiles (all seller fixes, matching its lead's number), and
+// the set's polite status line says "Showing all N held back in <set> on eBay." once it opens
+// in place, and goes quiet when it folds.
 import { test, expect, expectAccessible } from "../../support/fixtures";
 
 test(
@@ -75,17 +79,35 @@ test(
     await expect(page).not.toHaveURL(/open=/);
 
     // --- Sync status: a set holds back more cards than it shows ----------------------------------------
+    // NEO-759: the sets with an error lead (the demo's one pink set, a BuySportsCards card only our crew can fix);
+    // the eBay set under it holds back the seller's own fixes only, so its "Show all N" counts yellow tiles and
+    // nothing of the crew's. Counted deliberately: every tile in the set (any link), the fixes by their reason, the
+    // crew's pill, and the lead's own number, so a crew tile slipping into N fails here.
     const sync = page.getByRole("region", { name: "Sync status" });
+    const sets = sync.getByRole("article");
+    await expect(sets.first()).toHaveAccessibleName("1993 Topps Finest Base on BuySportsCards");
+    const pinkSet = sync.getByRole("article", { name: "1993 Topps Finest Base on BuySportsCards" });
+    await expect(pinkSet.getByRole("link").filter({ hasText: "On our crew" })).toHaveCount(1);
     const finest = sync.getByRole("article", { name: "1993 Topps Finest Base on eBay" });
+    const tilesInSet = finest.getByRole("link");
     const held = finest.getByRole("link", { name: /(No price yet|need a photo)/ });
     const showHeld = finest.getByRole("button", { name: /^Show all \d+ held back in 1993 Topps Finest Base on eBay$/ });
     await expect(showHeld).toBeVisible();
     const heldTotal = Number(/^Show all (\d+)/.exec((await showHeld.textContent()) ?? "")?.[1]);
     expect(heldTotal, "more held-back cards than the six shown at first").toBeGreaterThan(6);
+    await expect(finest.getByText(`${heldTotal} cards held back from eBay. Fix each one on its card and it goes up next sync:`, { exact: true })).toBeVisible();
     await expect(held).toHaveCount(6);
+    await expect(tilesInSet).toHaveCount(6);
+    // The set's polite line says nothing while it is folded, then what Show all did (the list opening makes no sound of its own).
+    const heldLive = finest.getByRole("status");
+    await expect(heldLive).toHaveText("");
     await showHeld.click();
     await expect(finest.getByRole("button", { name: /^Show fewer held back in 1993 Topps Finest Base on eBay$/, expanded: true })).toBeVisible();
+    await expect(heldLive).toHaveText(`Showing all ${heldTotal} held back in 1993 Topps Finest Base on eBay.`);
     await expect(held).toHaveCount(heldTotal);
+    await expect(tilesInSet).toHaveCount(heldTotal);
+    // None of them is the crew's (the positive: the pink set above has its one pill).
+    await expect(finest.getByText("On our crew", { exact: true })).toHaveCount(0);
     await expectAccessible(page, { within: finest, label: "Dashboard demo, every held-back card of a set showing" });
 
     // A card past the fold opens its panel on the reason it was held back (its own, set by the demo's data), with the keyboard on the fix.
@@ -108,6 +130,7 @@ test(
     await finest.getByRole("button", { name: /^Show fewer held back in 1993 Topps Finest Base on eBay$/ }).click();
     await expect(showHeld).toBeVisible();
     await expect(held).toHaveCount(6);
+    await expect(heldLive).toHaveText("");
 
     // --- Fresh Pulls: a 34-card batch, six at first ---------------------------------------------------
     const batch = page.getByRole("region", { name: "Fresh Pulls" }).getByRole("article", { name: /^Tuesday: \d+ cards into \d+ binders$/ });
