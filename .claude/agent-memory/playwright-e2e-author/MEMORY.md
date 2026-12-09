@@ -117,6 +117,7 @@
 - [Axe red: read the nodes](patterns_axe_red_read_the_attachment_nodes.md) — decode the axe attachment in e2e.json; target-size 12px = layout squeeze
 - [List overflow](patterns_prove_a_list_overflows_its_scroller.md) — last row in view, first not
 - [Container query width proof](patterns_container_query_width_proof.md) — boundingBox the @container, border+padding in the threshold; intake tile widths (NEO-760)
+- [Settle Home/End scroll](patterns_settle_an_animated_scroll_before_two_box_reads.md) — NEO-757 two-box gap skews mid-scroll; stable-boxes poll, no evaluate
 - [Scroll box outside the region](patterns_inner_scroll_box_outside_the_named_region.md) — `within` misses a wrapping scroller; heading-passes-block proof; Tab reach
 - [Hold a read](patterns_hold_a_read_to_prove_a_wait_line.md) — slow read = no dialog yet
 - [e2e-run in practice](patterns_e2e_run_tool_in_practice.md) — 180 s auto-background, plant re-seeds, PW_FAILURE_RESET for plants, no --setup on warm seed
