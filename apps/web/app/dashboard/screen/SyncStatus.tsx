@@ -2,6 +2,8 @@ import { ArrowPathIcon, ChevronDownIcon, ExclamationTriangleIcon } from "@heroic
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { LiveLine } from "@/components/modules/RunLedger";
+import { EBAY_SETTINGS_LINK } from "@/app/collection/final/inventory/listing/copy";
+import { EBAY_PATH } from "@/lib/marketplace/listing-copy";
 import { isCrewFixSyncReason, isReportableSyncReason } from "@/lib/collection/sync-report";
 import type { CardId } from "@/app/collection/final/data/types";
 import type { HeldBackCard, MoreHeldCard, SyncProblemSet, SyncStatusData } from "../fake-data";
@@ -157,7 +159,8 @@ export function heldLead(
   // The crew's cases end on a full stop: the action is the Report button under the tiles.
   if (set.crewFix === "all") return fixed ? lead : `${lead} Our crew has to fix ${one ? "this one" : "these"}, so give us a shout.`;
   if (set.crewFix === "some") return `${lead} Fix yours on the card. The rest are on us.`;
-  return `${lead} ${one ? "Fix it on the card and it goes up next sync:" : "Fix each one on its card and it goes up next sync:"}`;
+  // NEO-762 (Jason, 2026-12-09): the fix is not always on the card (eBay's settings), so the line says "what it says".
+  return `${lead} ${one ? "Fix what it says and it goes up next sync:" : "Fix what each one says and it goes up next sync:"}`;
 }
 
 /** A held-back card that is an error, pink and reportable (NEO-536): its reason's code says so. A refused card is one (NEO-762). */
@@ -185,10 +188,24 @@ interface HeldTile {
   title: string;
   reason: string;
   code?: HeldBackCard["code"];
+  inEbaySettings?: true;
 }
 
-const tileOfCard = ({ card, reason, code }: HeldBackCard): HeldTile => ({ id: card.id, card, title: card.title, reason, code });
-const tileOfMore = (m: MoreHeldCard): HeldTile => ({ id: m.cardId as CardId, title: m.title, reason: m.reason, code: m.code });
+const tileOfCard = ({ card, reason, code, inEbaySettings }: HeldBackCard): HeldTile => ({
+  id: card.id,
+  card,
+  title: card.title,
+  reason,
+  code,
+  inEbaySettings,
+});
+const tileOfMore = (m: MoreHeldCard): HeldTile => ({
+  id: m.cardId as CardId,
+  title: m.title,
+  reason: m.reason,
+  code: m.code,
+  inEbaySettings: m.inEbaySettings,
+});
 
 /** What the polite line says about "Show all": the read going, the cards shown, the read failing. */
 export function pullingLine(setLabel: string, market: string): string {
@@ -310,6 +327,7 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
     );
   };
   // Where the page has a crew, the real Report; the logged-out demo has none and draws one that sends nothing (`DemoReport`).
+  const inEbaySettings = cards.some((c) => c.inEbaySettings);
   const needsReport = Boolean(set.crewFix || set.reportable || set.failure);
   const report = !needsReport ? null : !crew ? (
     <DemoReport setLabel={set.setLabel} marketplace={market} />
@@ -341,6 +359,15 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
         <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{errorTiles.map(tile)}</ul>
       )}
       {report}
+      {inEbaySettings && (
+        // NEO-762 (Jason: "include direct links to where the user can fix it"): the fix is in eBay's settings, not on the card, so one link per set, beside the Report and never inside a tile (a tile is already a link).
+        <p className="mt-2">
+          <Link to={EBAY_PATH} className={SYNC_LINK}>
+            {EBAY_SETTINGS_LINK}
+            <span className="sr-only"> for {set.setLabel}</span>
+          </Link>
+        </p>
+      )}
       {fixTiles.length > 0 && <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{fixTiles.map(tile)}</ul>}
       {set.heldBack > 0 && canShowAll && (
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">

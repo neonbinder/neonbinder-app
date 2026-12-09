@@ -6,6 +6,7 @@ import SyncStatusScreen, { type SyncStatusScreenProps } from "./SyncStatusScreen
 import { errorsOf, groupBySet, listedTotalOf, queuedSetsOf } from "./syncBySet";
 import { demoSyncStatus } from "./syncStatusDemoFixture";
 import { PLATFORM_PROFILE_PATH, whenSynced } from "./copy";
+import { EBAY_NO_SHIPPING_SERVICE_REFUSAL } from "@/lib/marketplace/listing-copy";
 import { focusHomes } from "@/app/collection/prototypes/p1/Overlay";
 import { expectAccessibleInBothModes } from "@/lib/testing/axe";
 import type { PlatformSyncStatus, QueuedSyncCard, QueuedSyncSet, SyncProblem, SyncSetResult, SyncStatus } from "../../data/types";
@@ -321,6 +322,36 @@ describe("errors", () => {
     fireEvent.click(link);
     expect(onOpenCard).toHaveBeenCalledWith("2024-score-football:gold-zone:301");
     expect(screen.queryByRole("link")).toBeNull();
+  });
+});
+
+describe("a refusal whose fix is in eBay's settings (NEO-762)", () => {
+  const refused: SyncProblem = { reason: "rejected", cardId: "c1", cardNo: "1", cardLabel: "First Player", detail: EBAY_NO_SHIPPING_SERVICE_REFUSAL };
+  const other: SyncProblem = { reason: "rejected", cardId: "c2", cardNo: "2", cardLabel: "Second Player", detail: "It didn't go live." };
+  const one = (errors: SyncProblem[], over: Partial<SyncSetResult> = {}): SyncStatus => ({
+    platforms: [platform({ sets: [set({ errors, errorsTotal: errors.length, problems: errors, problemsTotal: errors.length, ...over })] })],
+  });
+
+  it("links to Profile → Credentials → eBay once for the set, beside its errors and outside every card button", () => {
+    draw(one([refused, { ...refused, cardId: "c3", cardNo: "3" }]));
+    const link = screen.getByRole("link", { name: "Open eBay settings for 2024 Topps Chrome Base" });
+    expect(link.getAttribute("href")).toBe("/profile/credentials?platform=ebay");
+    expect(link.textContent).toBe("Open eBay settings for 2024 Topps Chrome Base");
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(link.closest("button")).toBeNull();
+    expect(screen.getByRole("button", { name: "Report to our crew about 2024 Topps Chrome Base on eBay" })).toBeTruthy();
+  });
+
+  it("is not there when no error in the set is one", () => {
+    draw(one([other]));
+    expect(screen.queryByRole("link", { name: /Open eBay settings/ })).toBeNull();
+  });
+
+  it("appears once 'Show all' reads a card that needs it", async () => {
+    draw(one([other], { errorsTotal: 2 }), { loadProblems: async () => ({ problems: [other, refused], problemsTotal: 2 }) });
+    expect(screen.queryByRole("link", { name: /Open eBay settings/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Show all 2 errors/ }));
+    expect(await screen.findByRole("link", { name: "Open eBay settings for 2024 Topps Chrome Base" })).toBeTruthy();
   });
 });
 

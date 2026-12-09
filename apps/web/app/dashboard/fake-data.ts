@@ -749,6 +749,8 @@ export interface HeldBackCard {
   reason: string;
   /** The reason's code, so the card's panel can say it and open on the fix; absent when not known. */
   code?: ListingProblemReason;
+  /** NEO-762: this card's fix is in the collector's eBay settings, not on the card (`fixIsInEbaySettings`). Absent in the demo. */
+  inEbaySettings?: true;
 }
 
 /**
@@ -762,6 +764,8 @@ export interface MoreHeldCard {
   title: string;
   reason: string;
   code: ListingProblemReason;
+  /** NEO-762: as `HeldBackCard.inEbaySettings`. */
+  inEbaySettings?: true;
 }
 
 /** A set whose last sync to a marketplace failed, or held cards back. */

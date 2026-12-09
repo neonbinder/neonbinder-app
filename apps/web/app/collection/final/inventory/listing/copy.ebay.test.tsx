@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { EBAY_NO_SHIPPING_SERVICE_REFUSAL } from "@/lib/marketplace/listing-copy";
 import {
   EBAY_ORDERS_URL,
+  EBAY_SETTINGS_LINK,
+  fixIsInEbaySettings,
   heldBackNotice,
   EBAY_SANDBOX_ORDERS_URL,
   PROBLEM_COPY,
@@ -143,6 +145,16 @@ describe("listing copy, per platform (NEO-415)", () => {
     expect(problemSentence({ reason: "rejected", detail: "Check the card" }, true, "ebay")).toBe(
       "eBay turned this one down. Reason: Check the card.",
     );
+  });
+
+  it("only eBay's 25007 refusal and an unfinished setup have their fix in eBay's settings (NEO-762)", () => {
+    expect(EBAY_SETTINGS_LINK).toBe("Open eBay settings");
+    expect(fixIsInEbaySettings({ reason: "rejected", detail: EBAY_NO_SHIPPING_SERVICE_REFUSAL })).toBe(true);
+    expect(fixIsInEbaySettings({ reason: "rejected", detail: `  ${EBAY_NO_SHIPPING_SERVICE_REFUSAL} ` })).toBe(true);
+    expect(fixIsInEbaySettings({ reason: "setupIncomplete" })).toBe(true);
+    expect(fixIsInEbaySettings({ reason: "rejected", detail: "It didn't go live." })).toBe(false);
+    expect(fixIsInEbaySettings({ reason: "rejected" })).toBe(false);
+    expect(fixIsInEbaySettings({ reason: "noPrice", detail: EBAY_NO_SHIPPING_SERVICE_REFUSAL })).toBe(false);
   });
 
   it("BSC callers that pass no platform still get BSC's sentence", () => {

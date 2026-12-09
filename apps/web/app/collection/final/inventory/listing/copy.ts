@@ -210,6 +210,24 @@ export function problemSentence(
 }
 
 /**
+ * NEO-762 — the words on the link to Profile → Credentials → eBay, drawn once
+ * per set whose held-back cards need it (`fixIsInEbaySettings`). The set it is
+ * for follows, unseen, so a page with several of them names each one.
+ */
+export const EBAY_SETTINGS_LINK = "Open eBay settings";
+
+/**
+ * NEO-762 — a held-back card whose fix is in the collector's eBay setup, not on
+ * the card: eBay's 25007 refusal (the detail is NB's own sentence for it, the
+ * same equality `problemSentence` uses for the read-only swap) or an eBay setup
+ * that is not finished (`setupIncomplete`).
+ */
+export function fixIsInEbaySettings(problem: Pick<SyncProblem, "reason" | "detail">): boolean {
+  if (problem.reason === "setupIncomplete") return true;
+  return problem.reason === "rejected" && problem.detail?.trim() === EBAY_NO_SHIPPING_SERVICE_REFUSAL;
+}
+
+/**
  * NEO-464 — the card panel's one line for a card a sync held back, when the
  * dashboard's Sync status opened it: why, and that the fix is right here. A
  * price or a photo is fixed on the copy below (the panel opens its Edit form

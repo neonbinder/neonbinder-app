@@ -75,7 +75,7 @@ import type {
   SetRef,
   Want,
 } from "@/app/collection/final/data/types";
-import { problemCardName, problemSentence } from "@/app/collection/final/inventory/listing/copy";
+import { fixIsInEbaySettings, problemCardName, problemSentence } from "@/app/collection/final/inventory/listing/copy";
 import { listedTitle, toListedCard } from "@/app/collection/final/pick/model";
 import { hasCrewFixCard, hasReportableCard, isCrewFixSyncReason } from "@/lib/collection/sync-report";
 import { dashSetLabel, setRefLabel, toDash, type DashCard } from "../dash-card";
@@ -566,7 +566,9 @@ export function syncStatusOf(
       heldBack: set.heldBack,
       cards: set.cards.flatMap((c) => {
         const card = cards?.get(c.cardId as CardId);
-        return card ? [{ card: toDash(card), reason: heldBackReason(c, set.platform), code: c.reason }] : [];
+        return card
+          ? [{ card: toDash(card), reason: heldBackReason(c, set.platform), code: c.reason, ...(fixIsInEbaySettings(c) ? { inEbaySettings: true as const } : {}) }]
+          : [];
       }),
       variantId: set.variantId,
       ...crewFixOf(set),
@@ -588,7 +590,15 @@ async function moreHeldCardsOf(
   return problems.flatMap((p) =>
     p.cardId === undefined || isInformationalHold(p.reason)
       ? []
-      : [{ cardId: p.cardId, title: problemCardName(p, set.platform), reason: heldBackReason(p, set.platform), code: p.reason }],
+      : [
+          {
+            cardId: p.cardId,
+            title: problemCardName(p, set.platform),
+            reason: heldBackReason(p, set.platform),
+            code: p.reason,
+            ...(fixIsInEbaySettings(p) ? { inEbaySettings: true as const } : {}),
+          },
+        ],
   );
 }
 

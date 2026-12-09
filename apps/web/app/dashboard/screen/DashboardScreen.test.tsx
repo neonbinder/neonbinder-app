@@ -578,10 +578,10 @@ describe("the sync status (review round 4)", () => {
     const data = getDashboard();
     draw(data);
     const sync = screen.getByRole("region", { name: "Sync status" });
-    expect(within(sync).getByText("1 card held back from eBay. Fix it on the card and it goes up next sync:")).toBeTruthy();
+    expect(within(sync).getByText("1 card held back from eBay. Fix what it says and it goes up next sync:")).toBeTruthy();
     const finest = data.syncStatus!.problems[1];
     expect(
-      within(sync).getByText(`${finest.heldBack} cards held back from eBay. Fix each one on its card and it goes up next sync:`),
+      within(sync).getByText(`${finest.heldBack} cards held back from eBay. Fix what each one says and it goes up next sync:`),
     ).toBeTruthy();
   });
 
@@ -601,7 +601,7 @@ describe("the sync status (review round 4)", () => {
     draw({ ...data, syncStatus: { pending: [], problems: [set], more: true } });
     const sync = screen.getByRole("region", { name: "Sync status" });
     const failure = within(sync).getByText("The marketplace didn't answer.");
-    expect(within(sync).getByText("5 cards held back from eBay. Fix each one on its card and it goes up next sync:")).toBeTruthy();
+    expect(within(sync).getByText("5 cards held back from eBay. Fix what each one says and it goes up next sync:")).toBeTruthy();
     expect(sync.className).toContain("border-notice-danger-rule");
     // Errors lead: the failure sentence comes before every named card.
     for (const link of within(sync).getAllByRole("link", { name: /No price yet|need a photo/ })) {

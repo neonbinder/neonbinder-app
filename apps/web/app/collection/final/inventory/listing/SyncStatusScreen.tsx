@@ -18,6 +18,8 @@ import {
   type LedgerLine,
 } from "./SyncStatusView";
 import {
+  EBAY_PATH,
+  EBAY_SETTINGS_LINK,
   EBAY_SETUP_LINE,
   PLATFORM_NAME,
   PLATFORM_PROFILE_PATH,
@@ -27,6 +29,7 @@ import {
   errorsLoadedLine,
   cardErrorWhere,
   errorsListName,
+  fixIsInEbaySettings,
   pausedLine,
   problemCardName,
   problemSentence,
@@ -519,6 +522,15 @@ function ErrorBlock({
           </ErrorItem>
         ))}
       </ul>
+      {shown.some(fixIsInEbaySettings) && (
+        // NEO-762 (Jason: "include direct links to where the user can fix it"): a refused card's fix is in eBay's settings, not on the card. One link per set and platform, beside its errors, never inside a card button.
+        <p>
+          <Link to={EBAY_PATH} className={`${LINK} text-sm`}>
+            {EBAY_SETTINGS_LINK}
+            <span className="sr-only"> for {set.setLabel}</span>
+          </Link>
+        </p>
+      )}
       {hasMore && (
         <button
           type="button"

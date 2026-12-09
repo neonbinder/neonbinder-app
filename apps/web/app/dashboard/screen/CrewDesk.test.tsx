@@ -57,10 +57,10 @@ const ask = (over: Partial<CrewAsk> & Pick<CrewAsk, "id" | "kind">): CrewAsk => 
 
 describe("the lead over a set's held-back cards says who fixes them", () => {
   const base = { marketplace: "ebay" as const };
-  it("the collector: each card's own fix (unchanged)", () => {
-    expect(heldLead({ ...base, heldBack: 1 })).toBe("1 card held back from eBay. Fix it on the card and it goes up next sync:");
+  it("the collector: fix what each card says, wherever the fix is (NEO-762)", () => {
+    expect(heldLead({ ...base, heldBack: 1 })).toBe("1 card held back from eBay. Fix what it says and it goes up next sync:");
     expect(heldLead({ ...base, heldBack: 3 })).toBe(
-      "3 cards held back from eBay. Fix each one on its card and it goes up next sync:",
+      "3 cards held back from eBay. Fix what each one says and it goes up next sync:",
     );
   });
 
@@ -273,6 +273,28 @@ describe("a mixed set's tiles say which cards are the crew's", () => {
     expect(screen.queryByText(/Our crew has to fix/)).toBeNull();
     // The Report stays, so they can still ask the crew.
     expect(reportButton(refused)).not.toBeNull();
+  });
+
+  it("a set with a card that needs eBay's settings links there once, beside the Report, outside every tile (NEO-762)", () => {
+    const { data, set } = mixedSet(3, 0);
+    const cards = set.cards.map((c, i) =>
+      i < 2 ? { ...c, code: "rejected" as const, reason: "eBay turned this one down.", inEbaySettings: true as const } : c,
+    );
+    const refused: SyncProblemSet = { ...set, cards, crewFix: undefined, reportable: true };
+    draw({ ...data, syncStatus: { ...data.syncStatus!, problems: [data.syncStatus!.problems[0], refused] } }, crewOf());
+    const links = screen.getAllByRole("link", { name: `Open eBay settings for ${refused.setLabel}` });
+    expect(links).toHaveLength(1);
+    expect(links[0].getAttribute("href")).toBe("/profile/credentials?platform=ebay");
+    // Never nested in a tile: a tile is already a link.
+    expect(links[0].parentElement?.closest("a")).toBeNull();
+    expect(links[0].parentElement?.tagName).toBe("P");
+    expect(reportButton(refused)).not.toBeNull();
+  });
+
+  it("no link when no card in the set needs eBay's settings (the card fixes it)", () => {
+    const { data } = mixedSet(3, 0);
+    draw(data, crewOf());
+    expect(screen.queryByRole("link", { name: /Open eBay settings/ })).toBeNull();
   });
 
   it("the demo's one pink tile wears the words too, and its fix tiles carry none", () => {
