@@ -51,6 +51,7 @@ import { refusalSentence } from "../ebay/refusal";
  */
 
 type Connection = FunctionReturnType<typeof api.myslabsConnect.connectionState>;
+type FocusTarget = "heading" | "key" | "replace";
 
 type Phase =
   | { kind: "idle" }
@@ -112,8 +113,14 @@ export default function MySlabsPanel({
   const disconnectRef = useRef<HTMLButtonElement>(null);
   /** Backed out of the confirm: Disconnect gets focus back once the page is live again. */
   const restoreDisconnect = useRef(false);
-  /** Where focus goes once the page has drawn what just happened. */
-  const focusNext = useRef<null | "heading" | "key" | "replace">(null);
+  /**
+   * Where focus goes once the page has drawn what just happened, tagged with the
+   * phase object that same update sets. The move belongs to the render that
+   * draws that phase: an effect still pending from an earlier render (the
+   * connection query can commit just before an action's answer lands) sees an
+   * older phase and leaves the move alone, instead of using it up or dropping it.
+   */
+  const focusNext = useRef<null | { to: FocusTarget; phase: Phase }>(null);
 
   const saving = phase.kind === "saving";
   const holding = saving || confirming || disconnecting;
@@ -126,7 +133,9 @@ export default function MySlabsPanel({
   const connected = connection?.connected === true;
   const keyShows = replacing || !connected;
   useEffect(() => {
-    const next = focusNext.current;
+    const pending = focusNext.current;
+    if (pending && pending.phase !== phase) return;
+    const next = pending?.to;
     if (next === "heading" && ((phase.kind === "saved" && connected) || phase.kind === "disconnected")) {
       focusNext.current = null;
       headingRef.current?.focus();
@@ -140,7 +149,7 @@ export default function MySlabsPanel({
     // A target that isn't in the page and can't come into it in this state
     // doesn't wait: left pending, it would pull focus later, when something
     // unrelated (a pause lifting) finally draws it.
-    if (focusNext.current !== null && !focusCanLand(focusNext.current, phase, connection)) focusNext.current = null;
+    if (focusNext.current !== null && !focusCanLand(focusNext.current.to, phase, connection)) focusNext.current = null;
   }, [phase, connected, keyShows, connection]);
 
   useEffect(() => {
@@ -166,8 +175,9 @@ export default function MySlabsPanel({
         // The key has done its job: nothing here holds it any longer.
         setKeyText("");
         setReplacing(false);
-        focusNext.current = "heading";
-        setPhase({ kind: "saved" });
+        const saved: Phase = { kind: "saved" };
+        focusNext.current = { to: "heading", phase: saved };
+        setPhase(saved);
       } else {
         setPhase({ kind: "error", error: answer.error });
       }
@@ -187,11 +197,12 @@ export default function MySlabsPanel({
       }
       // The key field is where focus goes, unless this state draws no key form
       // (paused for everyone): then the heading, which is always there.
-      focusNext.current = connection?.configured && !connection.paused ? "key" : "heading";
+      const disconnected: Phase = { kind: "disconnected", notEnded: answer.notEnded };
+      focusNext.current = { to: connection?.configured && !connection.paused ? "key" : "heading", phase: disconnected };
       setConfirming(false);
       setReplacing(false);
       setKeyText("");
-      setPhase({ kind: "disconnected", notEnded: answer.notEnded });
+      setPhase(disconnected);
     } catch {
       setDisconnectError(DISCONNECT_FAILED);
     } finally {
@@ -200,15 +211,16 @@ export default function MySlabsPanel({
   };
 
   const openReplace = () => {
-    setPhase({ kind: "idle" });
-    focusNext.current = "key";
+    const idle: Phase = { kind: "idle" };
+    setPhase(idle);
+    focusNext.current = { to: "key", phase: idle };
     setReplacing(true);
   };
   const closeReplace = () => {
     setReplacing(false);
     setKeyText("");
     setKeyError(undefined);
-    focusNext.current = "replace";
+    focusNext.current = { to: "replace", phase };
   };
 
   const testMode = connection?.testMode === true;
@@ -387,7 +399,7 @@ export default function MySlabsPanel({
  * connection the page last heard. Unknown or in-between (the query hasn't
  * caught up with an action yet) counts as "can", so the move waits for it.
  */
-function focusCanLand(target: "heading" | "key" | "replace", phase: Phase, connection: Connection | undefined): boolean {
+function focusCanLand(target: FocusTarget, phase: Phase, connection: Connection | undefined): boolean {
   if (connection === undefined) return true;
   switch (target) {
     case "heading":
