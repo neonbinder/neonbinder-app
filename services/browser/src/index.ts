@@ -1,11 +1,10 @@
 import express, { Request, Response } from "express";
-import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import { SUPPORTED_SITES } from "./adapters";
 import { BSCAdapter } from "./adapters/bsc-adapter";
 import { SportlotsAdapter } from "./adapters/sportlots-adapter";
 import { LoginDiagnostic } from "./services/login-diagnostic";
-import { credentialRateLimitKey } from "./rate-limit";
+import { createCredentialLimiters } from "./rate-limit";
 import { createCredentialsRouter } from "./routes/credentials";
 import { createEasypostRouter } from "./routes/easypost";
 import { createEbayOAuthRouter } from "./routes/ebay-oauth";
@@ -110,15 +109,13 @@ app.use(express.json({ limit: "10kb" }));
 // parallel users / E2E workers 429'd each other on, silently dropping the
 // credential seeds (then the PUT /credentials write, since removed) and
 // poisoning the parallel suite.
-const limiter = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 60, // per credential key — ample for one user+site, still catches a runaway loop
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: credentialRateLimitKey,
-  validate: ENV === "dev" ? { xForwardedForHeader: false, trustProxy: false } : true,
-});
-app.use(limiter);
+// NEO-754: GET /credentials/:key/token has its own 600/min bucket so parallel
+// token reads cannot starve /login; the 60/min limiter skips those reads.
+app.use(
+  createCredentialLimiters(
+    ENV === "dev" ? { xForwardedForHeader: false, trustProxy: false } : true,
+  ),
+);
 
 // NEO-20: authentication is now enforced upstream by Cloud Run IAM (only the
 // neonbinder-convex service account holds roles/run.invoker on this service).
