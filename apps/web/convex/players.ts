@@ -3910,9 +3910,9 @@ export const createByAdmin = mutation({
  *
  * ## Field semantics
  *
- * Omitting a field leaves it alone. `wikidataId: null` clears it — the same
- * optional-and-clearable shape `saveTeamFields` uses, and for the same reason:
- * "" and "unset" are different states, and only one of them is a valid QID.
+ * Omitting a field leaves it alone. The Wikidata id is not editable here: the
+ * only ways to change `externalIds` on a player are the enrichment and the
+ * "Remove Sync Links" action (NEO-771).
  *
  * `name` changes rewrite `nameNormalized` too, or the row becomes invisible to
  * every `by_name_normalized` lookup that resolves checklist names back onto it
@@ -3926,8 +3926,6 @@ export const savePlayerFields = mutation({
     id: v.id("players"),
     name: v.optional(v.string()),
     isHallOfFame: v.optional(v.boolean()),
-    /** `null` clears `externalIds.wikidataId`; a string must be a `Q<digits>` id. */
-    wikidataId: v.optional(v.union(v.string(), v.null())),
     /**
      * The player's whole career history, replaced wholesale. An empty array is
      * a legitimate value and clears it — "this player has no recorded stints"
@@ -4032,30 +4030,6 @@ export const savePlayerFields = mutation({
 
     if (args.isHallOfFame !== undefined) {
       patch.isHallOfFame = args.isHallOfFame;
-    }
-
-    if (args.wikidataId !== undefined) {
-      const rest: { wikidataId?: string; mlbamId?: number } = { ...(existing.externalIds ?? {}) };
-      if (args.wikidataId === null) {
-        delete rest.wikidataId;
-      } else {
-        const qid = args.wikidataId.trim();
-        // Validated at the write, not just in the UI. A malformed id is worse
-        // than a missing one: `enrichPlayer` treats ANY stored `wikidataId` as
-        // "already enriched" and skips the row forever, so a typo here silently
-        // opts a player out of enrichment.
-        if (!isWikidataQid(qid)) {
-          // The raw argument rather than `qid`: `isWikidataQid` is a type
-          // guard, so inside this branch `qid` has narrowed to `never` and
-          // cannot be interpolated. The operator recognises what they typed
-          // more readily than its trimmed form in any case.
-          throw new ConvexError(`Not a Wikidata entity id: ${args.wikidataId}`);
-        }
-        rest.wikidataId = qid;
-      }
-      // Drop the container entirely once it holds nothing, so a cleared row is
-      // indistinguishable from one that never had an id.
-      patch.externalIds = Object.keys(rest).length > 0 ? rest : undefined;
     }
 
     if (args.teamYears !== undefined) {
