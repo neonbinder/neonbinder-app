@@ -22,6 +22,7 @@ import {
   useSensor,
   useSensors,
   type DragEndEvent,
+  type DragMoveEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
 import type { FunctionReturnType } from "convex/server";
@@ -42,6 +43,11 @@ import { isEditableTarget } from "../../lib/dom/is-editable-target";
 import { useDebouncedValue } from "../../src/hooks/useDebouncedValue";
 import { useOverflowing } from "../../src/hooks/useOverflowing";
 import { keyboardAwareCollision } from "../../lib/dnd/keyboard-aware-collision";
+import {
+  canPaneAutoScroll,
+  dragPointerX,
+  isDocumentScroller,
+} from "../../lib/dnd/pointer-bounded-scroll";
 import { userFacingMessage } from "../../lib/errors/user-facing-message";
 import { chunkGroupingPlan } from "../../convex/parallelGroupingPlan";
 import { cardsText } from "../SetUp/FetchLedger";
@@ -1138,7 +1144,26 @@ export default function ParallelGroupingModal({
     [selectedSet, state.selected],
   );
 
+  // NEO-685 — the pointer's x, so a pane auto-scrolls only while the pointer
+  // is over it (see `canPaneAutoScroll`). Null for a keyboard drag.
+  const dragPointerXRef = useRef<number | null>(null);
+  const handleDragMove = useCallback((e: DragMoveEvent) => {
+    dragPointerXRef.current = dragPointerX(e.activatorEvent, e.delta);
+  }, []);
+  const autoScrollOptions = useMemo(
+    () => ({
+      canScroll: (element: Element) =>
+        canPaneAutoScroll(
+          element.getBoundingClientRect(),
+          dragPointerXRef.current,
+          isDocumentScroller(element),
+        ),
+    }),
+    [],
+  );
+
   const handleDragStart = useCallback((e: DragStartEvent) => {
+    dragPointerXRef.current = dragPointerX(e.activatorEvent, { x: 0, y: 0 });
     setActiveDragId(e.active.id as string);
     // NEO-472 — a drag's own highlight takes over: the jump's light goes
     // out so the two never show at once.
@@ -1154,11 +1179,13 @@ export default function ParallelGroupingModal({
   // dimmed and the Escape guard below kept treating every later Escape as
   // "cancel the drag", so the dialog stopped closing until another drag ran.
   const handleDragCancel = useCallback(() => {
+    dragPointerXRef.current = null;
     setActiveDragId(null);
   }, []);
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
+      dragPointerXRef.current = null;
       setActiveDragId(null);
       const { active, over } = event;
       if (!over) return;
@@ -1754,12 +1781,16 @@ export default function ParallelGroupingModal({
             // `md` up, so it is not one). A box's measured rectangle tracks
             // its own pane's scroll (dnd-kit's Rect), so a drop after the
             // right pane has scrolled still lands on the box under the
-            // pointer. `grid-rows-1` is minmax(0, 1fr): the row is held to
+            // pointer. `canScroll` (NEO-685) keeps a pane still while the
+            // pointer is over the other pane: dnd-kit tests only the y.
+            // `grid-rows-1` is minmax(0, 1fr): the row is held to
             // the body's height, so the panes scroll instead of growing.
             <DndContext
               sensors={sensors}
               collisionDetection={keyboardAwareCollision}
+              autoScroll={autoScrollOptions}
               onDragStart={handleDragStart}
+              onDragMove={handleDragMove}
               onDragEnd={handleDragEnd}
               onDragCancel={handleDragCancel}
             >
