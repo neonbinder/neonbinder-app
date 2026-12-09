@@ -5,7 +5,8 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { cardFeatures } from "./catalogView";
+import { RULE_FEATURES } from "../../lib/collection/binder-rule";
+import { cardFeatureValidator, cardFeatures } from "./catalogView";
 import type { Doc } from "../_generated/dataModel";
 
 const card = (fields: Partial<Doc<"cardChecklist">>) => fields as Doc<"cardChecklist">;
@@ -17,6 +18,7 @@ describe("cardFeatures reads the chips (NEO-693)", () => {
       "AU",
       "Relic",
       "SP",
+      "SSP",
     ]);
     expect(cardFeatures(card({ attributes: ["sp"] }))).toEqual(["SP"]);
   });
@@ -39,5 +41,83 @@ describe("cardFeatures reads the chips (NEO-693)", () => {
   test("no chips, no traits", () => {
     expect(cardFeatures(card({}))).toEqual([]);
     expect(cardFeatures(card({ attributes: [] }))).toEqual([]);
+  });
+});
+
+describe("cardFeatures reads every chip (NEO-743)", () => {
+  test("SP alone is SP; SSP is both SP and SSP", () => {
+    expect(cardFeatures(card({ attributes: ["SP"] }))).toEqual(["SP"]);
+    expect(cardFeatures(card({ attributes: ["SSP"] }))).toEqual(["SP", "SSP"]);
+  });
+
+  test("every chip maps to its own key, in the picker's order", () => {
+    const chips = ["1st", "pb", "ir", "dp", "CO", "AW", "PS", "RB", "HL", "AS", "LL", "CL", "TC", "REPRINT", "CASEHIT", "FY", "UER", "ERR", "VAR", "MGR", "PROSPECT"];
+    expect(cardFeatures(card({ attributes: chips }))).toEqual([
+      "PROSPECT",
+      "MGR",
+      "VAR",
+      "ERR",
+      "UER",
+      "FY",
+      "CASEHIT",
+      "REPRINT",
+      "TC",
+      "CL",
+      "LL",
+      "AS",
+      "HL",
+      "RB",
+      "PS",
+      "AW",
+      "CO",
+      "DP",
+      "IR",
+      "PB",
+      "1ST",
+    ]);
+  });
+
+  test("a chip the binder has no line for (EXCH, NUM, unmatched) says nothing", () => {
+    expect(cardFeatures(card({ attributes: ["EXCH", "NUM", "unmatched-bsc", "SN25"] }))).toEqual([]);
+  });
+
+  test("VAR is a variation however the card says so: the chip, a name, or a link", () => {
+    expect(cardFeatures(card({ attributes: ["VAR"] }))).toEqual(["VAR"]);
+    expect(cardFeatures(card({ cardVariation: "Sliding" }))).toEqual(["VAR"]);
+    expect(cardFeatures(card({ cardVariation: "  " }))).toEqual([]);
+    expect(
+      cardFeatures(card({ variationOfCardId: "k17abc" as Doc<"cardChecklist">["variationOfCardId"] })),
+    ).toEqual(["VAR"]);
+  });
+
+  test("ERR and UER are each read from their own chip", () => {
+    expect(cardFeatures(card({ attributes: ["UER"] }))).toEqual(["UER"]);
+    expect(cardFeatures(card({ attributes: ["ERR", "UER"] }))).toEqual(["ERR", "UER"]);
+  });
+
+  test("the validator accepts exactly the keys a rule line can name", () => {
+    const literals = cardFeatureValidator.members.map((m) => (m as { value: string }).value);
+    expect([...literals].sort()).toEqual([...RULE_FEATURES].sort());
+  });
+});
+
+describe("cardFeatures reads a tag mapped to a chip (NEO-743)", () => {
+  const tags = [{ token: "HC", meaning: { kind: "chip" as const, chip: "CO" } }];
+
+  test("a mapped tag is the chip it is mapped to, only given the vocabulary", () => {
+    expect(cardFeatures(card({ attributes: ["HC"] }), tags)).toEqual(["CO"]);
+    expect(cardFeatures(card({ attributes: ["HC"] }), tags)).toEqual(cardFeatures(card({ attributes: ["CO"] })));
+    expect(cardFeatures(card({ attributes: ["HC"] }))).toEqual([]);
+    expect(cardFeatures(card({ attributes: ["RC", "HC", "co"] }), tags)).toEqual(["RC", "CO"]);
+  });
+});
+
+describe("cardFeatures reads a tag mapped to RC as RC (NEO-743, Jason 2026-12-08)", () => {
+  const tags = [{ token: "ROO", meaning: { kind: "chip" as const, chip: "RC" } }];
+
+  test("a rookie rule and the Features list see it, only given the vocabulary", () => {
+    expect(cardFeatures(card({ attributes: ["ROO"] }), tags)).toEqual(["RC"]);
+    expect(cardFeatures(card({ attributes: ["ROO"] }), tags)).toEqual(cardFeatures(card({ attributes: ["RC"] })));
+    expect(cardFeatures(card({ attributes: ["ROO"] }))).toEqual([]);
   });
 });

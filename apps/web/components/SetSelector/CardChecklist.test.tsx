@@ -69,6 +69,8 @@ vi.mock("../../convex/_generated/api", () => ({
     // NEO-681: the leaf settles its waiting names on first read (`useSettleLeafOnRead`).
     tidySettleTeamNames: { settleTeamNames: "tidySettleTeamNames.settleTeamNames" },
     careerCoverage: { careerGaps: "careerCoverage.careerGaps" },
+    // NEO-743: the card-tag vocabulary, read once by the checklist (`useKnownTags`).
+    attributeTags: { list: "attributeTags.list" },
     selectorOptions: {
       getCardChecklist: "getCardChecklist",
       getSelectorOptionById: "getSelectorOptionById",
@@ -250,6 +252,7 @@ beforeEach(() => {
   // Tests that set the skipped-names list in their body must not hand it to
   // whichever describe a shuffle runs next (the NEO-321 group never sets it).
   state.skippedNames = [];
+  state.tagRows = [];
   state.buildMode = { addOnly: false };
 });
 // One function per test, like production's stable mutation reference: a
@@ -326,6 +329,11 @@ const state: {
   /** NEO-287: paused credential site keys, as `getPausedPlatforms` returns them. */
   paused: string[];
   /**
+   * NEO-743: what `attributeTags.list` answers. `[]` (read, nothing defined) is the
+   * state every test runs in; undefined is "not read yet".
+   */
+  tagRows: unknown[] | undefined;
+  /**
    * NEO-487: what `marketplaceWaits.forRun` answers for ANY run key.
    * Undefined (no wait) unless a test sets it.
    */
@@ -343,6 +351,7 @@ const state: {
   teams: [],
   players: [],
   paused: [],
+  tagRows: [],
   skippedNames: [],
   buildMode: { addOnly: false },
 };
@@ -353,6 +362,7 @@ vi.mock("convex/react", () => ({
   useQuery: (ref: string, args: unknown) => {
     if (ref === "teams.pickerCandidates") pickerArgs.push(args);
     if (ref === "getCardChecklist") return state.cards;
+    if (ref === "attributeTags.list") return state.tagRows;
     if (ref === "getSelectorOptionById") return state.variantRow;
     if (ref === "getAncestorChain") return state.ancestorChain;
     if (ref === "getReadyCandidates") return state.liveCandidates;
@@ -3530,6 +3540,25 @@ describe("CardChecklist — NEO-102 attention count and walker (NEO-335: one 'N 
     expect(within(banner).queryByRole("button")).toBeNull();
     expect(screen.queryByRole("button", { name: /one at a time/ })).toBeNull();
     expect(needsYou("1 needs you, 1 to fix")).toBeTruthy();
+  });
+
+  it("after a commit, waits for the card-tag vocabulary before it opens the walk, then opens it for a card whose only item is an unknown tag (NEO-743)", async () => {
+    state.cards = [settledCard({ attributes: ["BKS"] })];
+    state.tagRows = undefined;
+    const { rerender } = await commitZeroCandidatePath();
+    // Unread vocabulary: nothing is claimed, so the walk is not opened (and the ref stays set).
+    expect(screen.queryByRole("dialog")).toBeNull();
+    state.tagRows = [];
+    rerender(
+      <MemoryRouter>
+        <CardChecklist
+          variantId={VARIANT_ID}
+          sourceChips={{}}
+          sourceLabelMaps={{ bsc: {}, sportlots: {} }}
+        />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("dialog", { name: "Tidy up Test Set" })).toBeTruthy();
   });
 
   it("the header pill carries the live count after a commit", async () => {

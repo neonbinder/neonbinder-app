@@ -10,6 +10,7 @@ import type {
 } from "../../../app/collection/final/data/types";
 import type { TidyCardContext, TidyRow } from "./tile-types";
 import { cardTraits } from "../../../convex/lib/cardAttributes";
+import type { AttributeTagMap } from "../../../convex/lib/attributeTags";
 import {
   STOCK_PHOTO_ACCEPT,
   useCatalogPhotoTarget,
@@ -52,7 +53,9 @@ export default function TidyCardFace({
   season = "",
   variantName = null,
   variantKind = "other",
+  knownTags,
 }: {
+  knownTags?: AttributeTagMap;
   row: TidyRow;
   context: TidyCardContext | undefined;
   setName?: string;
@@ -69,7 +72,7 @@ export default function TidyCardFace({
     const teams = (context?.teams ?? [])
       .filter((t) => t.onCard)
       .map((t) => ({ id: t.teamId as string, name: t.name, location: "" }));
-    const traits = cardTraits({ attributes: row.attributes });
+    const traits = cardTraits({ attributes: row.attributes }, knownTags);
     const features: CardFeature[] = [];
     if (traits.rookie) features.push("RC");
     if (traits.autograph) features.push("AU");
@@ -108,7 +111,7 @@ export default function TidyCardFace({
       sortOrder: 0,
       finish: variant.finish,
     };
-  }, [row, context, setName, season, variantName, variantKind]);
+  }, [row, context, setName, season, variantName, variantKind, knownTags]);
 
   // NEO-381 — the stock photo first; the old `imageUrls` (nothing writes them now) behind it.
   // Both are the catalog card's pictures, never a collector's: the face says "Stock photo".

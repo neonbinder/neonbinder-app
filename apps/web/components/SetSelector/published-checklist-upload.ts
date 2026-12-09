@@ -90,6 +90,8 @@ function rowBytes(row: ChecklistSectionRow): number {
     ...(row.manager ? { manager: true as const } : {}),
     // NEO-715: a checklist's RC / ROOKIE claim (spread, as above).
     ...(row.rookie ? { rookie: true as const } : {}),
+    // NEO-743: the card-type chips the row prints, counted too.
+    ...(row.chips && row.chips.length > 0 ? { chips: row.chips } : {}),
   });
 }
 

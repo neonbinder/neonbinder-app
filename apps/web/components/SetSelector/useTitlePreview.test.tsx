@@ -256,6 +256,12 @@ describe("titleSourceChips — chips are the card's traits (NEO-693)", () => {
     expect(chips.slice(-2)).toEqual(["Attribute:UER", "Attribute:EXCH"]);
   });
 
+  it("a card-type chip (TC, LL, 1ST ...) is not built into the title, so it has no chip (NEO-743)", () => {
+    const chips = pairs(fullInputs({ otherAttributes: ["UER", "TC", "LL", "1ST", "MGR"] }));
+    expect(chips.slice(-2)).toEqual(["Attribute:UER", "Attribute:MGR"]);
+    expect(chips.filter((c) => /TC|LL|1ST/.test(c))).toEqual([]);
+  });
+
   it("Prospect is never a title chip", () => {
     expect(labels(fullInputs({ isProspect: true }))).not.toContain("Prospect");
   });
@@ -272,6 +278,23 @@ describe("chipShowsLabel — no doubled label and value (NEO-693)", () => {
     expect(chipShowsLabel({ label: "Variation", value: "Sliding" })).toBe(true);
     expect(chipShowsLabel({ label: "Auto", value: "On Card" })).toBe(true);
     expect(chipShowsLabel({ label: "Player", value: "Ichiro" })).toBe(true);
+  });
+});
+
+describe("the preview's inputs keep the card-tag vocabulary (NEO-743)", () => {
+  const tagged = (attributeTags?: PreviewInputs["attributeTags"]) =>
+    pairs(fullInputs({ otherAttributes: ["BKS", "ZZ"], ...(attributeTags ? { attributeTags } : {}) }));
+
+  it("an unknown tag stays a chip, as it always was", () => {
+    expect(tagged().filter((p) => p.endsWith(":BKS") || p.endsWith(":ZZ")).length).toBe(2);
+  });
+
+  it("a named and a dropped tag leave the chips", () => {
+    const rows = tagged([
+      { token: "BKS", meaning: { kind: "named", name: "Black Star" } },
+      { token: "ZZ", meaning: { kind: "dropped" } },
+    ]);
+    expect(rows.some((p) => p.endsWith(":BKS") || p.endsWith(":ZZ"))).toBe(false);
   });
 });
 

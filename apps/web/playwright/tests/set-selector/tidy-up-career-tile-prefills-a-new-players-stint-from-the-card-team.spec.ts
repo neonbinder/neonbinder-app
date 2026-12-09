@@ -22,11 +22,14 @@
 // the REAL Baseball › 2024 › Topps (the cards' teams resolve against Baseball's catalogue teams),
 // `Insert` › `Base`, no marketplace id anywhere: a pasted five-row checklist is the one source (no
 // Match Cards, no BSC). Each card is a different NEW player, because the prefill is the card the
-// player is made on. All five are real people whose Baseball lookup the enrichment recording holds
-// as a no-match (`result: null`, the retired 1996 Line Up Venezuelan Winter League fixture), in no
+// player is made on. All five are real people from the retired 1996 Line Up Venezuelan Winter
+// League fixture, whose Baseball lookup answers no match (four recorded `result: null`), in no
 // pool of support/recorded-names.ts, on no committed checklist, and not in the catalogue (probed
 // 2026-11-24 by a run: each stayed a pending name; Alex Speas, also recorded, is a catalogue player
-// and was dropped; #5 is named as the Venezuelan set printed him, "CO" for coach): each Add as new player is a recorded hit that sends nothing to Wikidata and leaves
+// and was dropped). #5 drops the "CO" (coach) the Venezuelan set printed after his name: NEO-743
+// reads a trailing chip token out of a checklist name cell, so "Jesus Tiamo" is not in the
+// recording and his lookup is refused as a no-match (`enrichment_fixture_live_refused`), the same
+// empty answer. Each Add as new player sends nothing to Wikidata and leaves
 // the career empty ("No career from Wikidata."), so the only stint is the one this spec adds.
 //   #1 Jose G. Urdaneta · Seattle Mariners   prefilled, "+ Add" as shown       -> Mariners 2024
 //   #2 Carlos Alvarez · Colorado Rockies     From edited to 2022, Enter        -> Rockies 2022–2024
@@ -36,7 +39,7 @@
 //                                            (gap stays), a Manager stint on
 //                                            the Padres 2024 (gap closes),
 //                                            Save & next                       -> the two manager stints only
-//   #5 Jesus Tiamo CO · No Team              no form opens                     -> no stint
+//   #5 Jesus Tiamo · No Team                 no form opens                     -> no stint
 // The walk's card order follows each card's lookups, so the spec answers whichever card is up.
 // FRESH-ONLY: the five players are global rows with real names, so a second run on the same seed
 // links to them. CI reseeds each pass. Nothing is deleted (R7): the set, its cards and the players
@@ -75,7 +78,7 @@ const CARDS = {
   entered: { n: "2", player: "Carlos Alvarez", team: "Colorado Rockies" },
   saved: { n: "3", player: "Cristobal Colon", team: "Chicago Cubs" },
   escaped: { n: "4", player: "Antonio Armas Jr.", team: "San Diego Padres" },
-  teamless: { n: "5", player: "Jesus Tiamo CO", team: "No Team" },
+  teamless: { n: "5", player: "Jesus Tiamo", team: "No Team" },
 } as const;
 type CardKey = keyof typeof CARDS;
 /** The catalogue's Baseball Seattle Mariners era (read only), as a team suggestion names it. */

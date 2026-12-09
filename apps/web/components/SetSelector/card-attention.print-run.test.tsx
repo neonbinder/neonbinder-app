@@ -69,3 +69,48 @@ describe("the print run item through the SPA seam", () => {
     expect(tidyItemLabel({ kind: "printRun" })).toBe("print run differs from the set's");
   });
 });
+
+// NEO-743 — the unknown-tag check through the SPA seam: `knownTags` undefined
+// raises nothing, [] and a list enable it, and the pill, badge, walk and search
+// all read the one answer.
+describe("the unknown tag item through the SPA seam", () => {
+  const tagged = { ...tidyCard, printRun: undefined, attributes: ["BKS", "RC", "SIGNED"] };
+  const named = { token: "BKS", meaning: { kind: "named" as const, name: "Black Star" } };
+  const dropped = { token: "SIGNED", meaning: { kind: "dropped" as const } };
+
+  it("raises nothing while the vocabulary is unread (undefined)", () => {
+    const live = liveAttentionFor(tagged, "leaf", undefined, undefined, undefined, undefined);
+    expect(deriveCardAttention(tagged, live).items.some((i) => i.kind === "unknownTag")).toBe(false);
+    expect(needsTidyUp(tagged, live)).toBe(false);
+  });
+
+  it("an empty vocabulary is an answer: every non-code chip is unknown (blue, never blocking)", () => {
+    const live = liveAttentionFor(tagged, "leaf", undefined, undefined, undefined, []);
+    const attention = deriveCardAttention(tagged, live);
+    const item = attention.items.find((i) => i.kind === "unknownTag");
+    expect(item).toEqual({ level: "check", kind: "unknownTag", tokens: ["BKS", "SIGNED"] });
+    expect(attention.level).toBe("check");
+    expect(needsTidyUp(tagged, live)).toBe(true);
+  });
+
+  it("names and drops settle a token; the card leaves the walk when none is left", () => {
+    const some = deriveCardAttention(tagged, liveAttentionFor(tagged, "leaf", undefined, undefined, undefined, [named]));
+    expect(some.items.find((i) => i.kind === "unknownTag")).toEqual({
+      level: "check",
+      kind: "unknownTag",
+      tokens: ["SIGNED"],
+    });
+    const all = liveAttentionFor(tagged, "leaf", undefined, undefined, undefined, [named, dropped]);
+    expect(needsTidyUp(tagged, all)).toBe(false);
+  });
+
+  it("is global: a guest card reads the vocabulary like a home one", () => {
+    const guest = { ...tagged, selectorOptionId: "other" };
+    expect(liveAttentionFor(guest, "leaf", undefined, undefined, undefined, []).knownTags).toEqual([]);
+    expect(needsTidyUp(guest, liveAttentionFor(guest, "leaf", undefined, undefined, undefined, []))).toBe(true);
+  });
+
+  it("has its own badge words", () => {
+    expect(tidyItemLabel({ kind: "unknownTag" })).toBe("a card tag needs naming or dropping");
+  });
+});

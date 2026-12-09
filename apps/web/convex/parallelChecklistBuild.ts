@@ -197,7 +197,12 @@ import {
 export { BLOCKED_SOURCE_LOOKING_UP_TEAMS, BLOCKED_SOURCE_NOT_TIDY };
 import { titleChainFacts } from "./listingShortName";
 import { newCardLeagueCache } from "./cardLeague";
-import { bornCardAttributes, deriveOwnLevelFeatures } from "./features/deriveCardFeatures";
+import { newAttributeTagReadCache, tagMapForAttributes } from "./lib/attributeTagStore";
+import {
+  bornCardAttributes,
+  deriveOwnLevelFeatures,
+  isTeamCardShape,
+} from "./features/deriveCardFeatures";
 import { withoutParallelOwnedTraitChips } from "./lib/cardAttributes";
 import { classifyAdapterError } from "./observability";
 import { hasLiveCatalogPhoto } from "./lib/catalogPhotoRows";
@@ -1053,16 +1058,15 @@ function namesOnCardOf(row: Doc<"cardChecklist">): string[] {
  */
 export function linkableOf(row: Doc<"cardChecklist">) {
   const namesOnCard = namesOnCardOf(row);
-  const hasTeams =
-    (row.teamOnCardIds?.length ?? 0) > 0 ||
-    (row.pendingTeamNames?.length ?? 0) > 0;
-  const hasPlayers = namesOnCard.length > 0 || (row.playerIds?.length ?? 0) > 0;
   return {
     _id: row._id,
     cardNumber: row.cardNumber,
     cardName: row.cardName,
     namesOnCard,
-    isTeamCard: !hasPlayers && hasTeams,
+    isTeamCard: isTeamCardShape({
+      players: [...namesOnCard, ...(row.playerIds ?? [])],
+      teams: [...(row.teamOnCardIds ?? []), ...(row.pendingTeamNames ?? [])],
+    }),
     isVariation: !!row.variationOfCardId || !!row.cardVariation?.trim(),
     ...(row.cardVariation ? { cardVariation: row.cardVariation } : {}),
   };
@@ -1998,6 +2002,8 @@ async function openCopyPage(
   let pageSport: { id: Id<"selectorOptions"> | undefined } | undefined;
   // NEO-569 — team and set league reads for the copies, once per page.
   const leagueCache = newCardLeagueCache();
+  // NEO-743 — the card-tag vocabulary, read once per page if a copy needs it.
+  const tagCache = newAttributeTagReadCache();
   const parallelSport = async (): Promise<Id<"selectorOptions"> | undefined> => {
     pageSport ??= {
       id: await findSportForSelectorOption(ctx, parallelId),
@@ -2082,6 +2088,7 @@ async function openCopyPage(
     toStored,
     parallelSport,
     leagueCache,
+    tagCache,
     newIdOf,
     lookup,
     playerName,
@@ -2182,6 +2189,7 @@ async function insertOneCopy(
     toStored,
     parallelSport,
     leagueCache,
+    tagCache,
     newIdOf,
     lookup,
     playerName,
@@ -2329,6 +2337,13 @@ async function insertOneCopy(
         parallelSnapshot,
       ),
       inheritedFeatures: parallelSnapshot,
+      // NEO-743 — a copy born with a team and no player is a team card,
+      // read off the copy's own row (its default player and Set Team
+      // included), not off its source.
+      teamCard: isTeamCardShape({
+        players: [...(born.playerIds ?? []), ...(source.pendingPlayerNames ?? [])],
+        teams: [...(teamOnCardIds ?? []), ...(source.pendingTeamNames ?? [])],
+      }),
     }),
     printRun: copy.printRun,
     // NEO-714 — the copy's own marketplace row's value, never the source's.
@@ -2385,15 +2400,22 @@ async function insertOneCopy(
   // stored inputs are read only for a copy that fails.
   // NEO-528 — the names the copy is born with (its default player and
   // its cameos included), the ones `insertCardRow` titles it from.
-  const { inputs, assessment } = assessNewCardListing(card, set, {
-    playerNames: card.playerNames,
-    teamNames: card.teamNames,
-    teamSplits: card.teamSplits,
-    cameoNames: born.cameos.map((c) => c.name),
-    // NEO-645 — the name `insertCardRow` titles the copy with.
-    cardName: card.cardName,
-    printedPlayerNames: (card.playerLinks ?? []).map((l) => l.nameOnCard),
-  });
+  // NEO-743 — the card-tag vocabulary, so this assessment reads the chips
+  // as `insertCardRow` will (it reads it through the same page cache).
+  const cardTags = await tagMapForAttributes(ctx, card.attributes, tagCache);
+  const { inputs, assessment } = assessNewCardListing(
+    card,
+    cardTags ? { ...set, attributeTags: cardTags } : set,
+    {
+      playerNames: card.playerNames,
+      teamNames: card.teamNames,
+      teamSplits: card.teamSplits,
+      cameoNames: born.cameos.map((c) => c.name),
+      // NEO-645 — the name `insertCardRow` titles the copy with.
+      cardName: card.cardName,
+      printedPlayerNames: (card.playerLinks ?? []).map((l) => l.nameOnCard),
+    },
+  );
   let outcome: ParallelCopyTitle | undefined =
     assessment.fits && !assessment.tidyUp
       ? { ...assessment, failing: false }
@@ -2425,7 +2447,7 @@ async function insertOneCopy(
     ctx,
     card,
     set,
-    { sport: parallelSport, leagueCache },
+    { sport: parallelSport, leagueCache, tagCache },
     ledger,
   );
   env.writes +=
@@ -2942,6 +2964,13 @@ async function insertOneBorn(
     playerLinks: born.playerLinks,
     cameos: born.cameos,
     teamOnCardIds,
+    // NEO-743 — a card born with a team and no player is a team card, read
+    // off the row as it is inserted (its default player and team included).
+    // `insertCardRow` and the assessment below both fold it into the chips.
+    teamCard: isTeamCardShape({
+      players: [...(born.playerIds ?? []), ...pendingPlayerNames],
+      teams: [...(teamOnCardIds ?? []), ...pendingTeamNames],
+    }),
     printRun: row.printRun,
     unnumberedPrintRun: row.unnumberedPrintRun,
     cardVariation: row.cardVariation,

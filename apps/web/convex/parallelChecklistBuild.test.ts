@@ -1544,7 +1544,8 @@ describe("buildParallelChecklist — traits are chips, the copy keeps its source
       .action(api.parallelChecklistBuild.buildParallelChecklist, { parallelId });
 
     const [copy] = await cardsOn(t, parallelId);
-    expect(copy.attributes).toEqual(["RC", "SP", "UER"]);
+    // NEO-743: the fixture card has a team and no player, so its copy is born TC.
+    expect(copy.attributes).toEqual(["RC", "SP", "UER", "TC"]);
     expect(copy.cardError).toBe("Wrong birth year");
     for (const key of ["shortPrint", "isRookie", "isRelic", "isReprint", "isCaseHit", "isProspect"]) {
       expect(copy.features ?? {}).not.toHaveProperty(key);
@@ -1573,7 +1574,8 @@ describe("buildParallelChecklist — traits are chips, the copy keeps its source
       .action(api.parallelChecklistBuild.buildParallelChecklist, { parallelId });
 
     const [copy] = await cardsOn(t, parallelId);
-    expect(copy.attributes).toEqual(["RELIC"]);
+    // NEO-743: team and no player: the copy is born TC.
+    expect(copy.attributes).toEqual(["RELIC", "TC"]);
     expect(copy.features ?? {}).not.toHaveProperty("isRelic");
   });
 
@@ -1598,7 +1600,8 @@ describe("buildParallelChecklist — traits are chips, the copy keeps its source
       .action(api.parallelChecklistBuild.buildParallelChecklist, { parallelId });
 
     const [copy] = await cardsOn(t, parallelId);
-    expect(copy.attributes).toEqual(["RC", "SSP", "REPRINT"]);
+    // NEO-743: team and no player: the copy is born TC.
+    expect(copy.attributes).toEqual(["RC", "SSP", "REPRINT", "TC"]);
     for (const key of ["shortPrint", "isReprint", "isCaseHit"]) {
       expect(copy.features ?? {}).not.toHaveProperty(key);
     }
@@ -1629,7 +1632,8 @@ describe("buildParallelChecklist — traits are chips, the copy keeps its source
       .action(api.parallelChecklistBuild.buildParallelChecklist, { parallelId });
 
     const [copy] = await cardsOn(t, parallelId);
-    expect(copy.attributes).toEqual(["RC", "REPRINT"]);
+    // NEO-743: team and no player: the copy is born TC.
+    expect(copy.attributes).toEqual(["RC", "REPRINT", "TC"]);
   });
 });
 

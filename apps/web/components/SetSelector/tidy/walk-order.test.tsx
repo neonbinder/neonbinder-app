@@ -24,7 +24,8 @@ import {
   withShown,
   type WalkRow,
 } from "./walk-order";
-import { deriveCardAttention } from "../card-attention";
+import { deriveCardAttention, liveAttentionFor, needsTidyUp } from "../card-attention";
+import type { AttributeTagMap } from "../../../convex/lib/attributeTags";
 
 /** A card with a team and a pending player name: pink for the name. */
 const pinkName = (id: string, cardNumber: string, extra: Partial<WalkRow> = {}): WalkRow => ({
@@ -79,6 +80,49 @@ describe("walkOrder", () => {
         walkOrder([runCard("a", "1")], undefined, undefined, { leafId: "leaf", printRun: undefined }),
       ).toEqual([]);
       expect(walkOrder([runCard("a", "1")])).toEqual([]);
+    });
+  });
+
+  describe("a card carrying an unknown tag (NEO-743)", () => {
+    const tagCard = (id: string, cardNumber: string, attributes: string[]): WalkRow => ({
+      ...tidy(id, cardNumber),
+      selectorOptionId: "leaf",
+      attributes,
+    });
+    const leaf = (knownTags?: AttributeTagMap) => ({ leafId: "leaf", printRun: undefined, knownTags });
+
+    it("joins the walk, blue, once the vocabulary is read and has no word for the tag", () => {
+      const walked = walkOrder([tagCard("a", "1", ["BKS"])], undefined, undefined, leaf([]));
+      expect(walked.map((e) => e.row._id)).toEqual(["a"]);
+      expect(walked[0].attention.level).toBe("check");
+    });
+
+    it("stays out while the vocabulary is unread, once it names or drops the tag, and when the chips are all known", () => {
+      const rows = [tagCard("a", "1", ["BKS"])];
+      expect(walkOrder(rows, undefined, undefined, leaf(undefined))).toEqual([]);
+      expect(
+        walkOrder(rows, undefined, undefined, leaf([{ token: "BKS", meaning: { kind: "named", name: "Black Star" } }])),
+      ).toEqual([]);
+      expect(walkOrder(rows, undefined, undefined, leaf([{ token: "BKS", meaning: { kind: "dropped" } }]))).toEqual([]);
+      expect(walkOrder([tagCard("b", "2", ["RC", "RELIC"])], undefined, undefined, leaf([]))).toEqual([]);
+    });
+
+    it("agrees with the pill's count (needsTidyUp over liveAttentionFor) for every vocabulary state", () => {
+      const rows = [tagCard("a", "1", ["BKS"]), tagCard("b", "2", ["ZZ"]), tagCard("c", "3", ["RC"]), tidy("d", "4")];
+      const vocabularies: Array<AttributeTagMap | undefined> = [
+        undefined,
+        [],
+        [{ token: "BKS", meaning: { kind: "dropped" } }],
+        [
+          { token: "BKS", meaning: { kind: "named", name: "Black Star" } },
+          { token: "ZZ", meaning: { kind: "dropped" } },
+        ],
+      ];
+      for (const known of vocabularies) {
+        const pill = rows.filter((r) => needsTidyUp(r, liveAttentionFor(r, "leaf", undefined, undefined, undefined, known)));
+        const walked = walkOrder(rows, undefined, undefined, leaf(known));
+        expect(walked.map((e) => e.row._id).sort()).toEqual(pill.map((r) => r._id).sort());
+      }
     });
   });
 

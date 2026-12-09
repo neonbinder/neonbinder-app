@@ -14,6 +14,7 @@ import { ArchiveBoxIcon, BookOpenIcon, ExclamationTriangleIcon, PlusIcon, StarIc
 import { StarIcon as StarOutline } from "@heroicons/react/24/outline";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
+import { attributeLongForm, CARD_TYPE_CHIP_TOKENS } from "@/convex/lib/cardAttributes";
 import { COPY_PHOTO_ACCEPT } from "@/lib/collection/copy-photo-resize";
 import { MAX_PRICE_CENTS } from "@/lib/collection/price-cap";
 import CardFace from "../prototypes/_shared/CardFace";
@@ -678,6 +679,7 @@ export default function CardDetail({
                 <dd className="text-ink-2">{card.cardVariation}</dd>
               </>
             )}
+            <CardTypesRow features={card.features} />
             <CardNotesRow notes={card.notes} />
             {want && (
               <>
@@ -934,6 +936,23 @@ export function AlsoPicturedRow({ players }: { players?: readonly { name: string
     <>
       <dt className="text-ink-3">Also on this card</dt>
       <dd className="min-w-0 text-ink-2 [overflow-wrap:anywhere]">{players.map((p) => p.name).join(", ")}</dd>
+    </>
+  );
+}
+
+/**
+ * NEO-743 — what kind of card it is (TC, CL, LL, ...), in words: "Team Card ·
+ * League Leaders". The row's badges stay the short marks; the long forms live
+ * only here. NB's own order (`CARD_TYPE_CHIP_TOKENS`), not the order the card
+ * lists them. Nothing at all when the card has none.
+ */
+export function CardTypesRow({ features }: { features: readonly string[] }) {
+  const words = CARD_TYPE_CHIP_TOKENS.filter((t) => features.includes(t)).map((t) => attributeLongForm(t) ?? t);
+  if (words.length === 0) return null;
+  return (
+    <>
+      <dt className="text-ink-3">Card type</dt>
+      <dd className="min-w-0 text-ink-2 [overflow-wrap:anywhere]">{words.join(" · ")}</dd>
     </>
   );
 }

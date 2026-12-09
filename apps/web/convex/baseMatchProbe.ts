@@ -52,6 +52,7 @@ import type { ActionCtx, QueryCtx } from "./_generated/server";
 import { requireAdmin } from "./auth";
 import { stripNbCardNumberPrefix } from "./cardNumberPrefix";
 import { variantTypeKind } from "./variantRole";
+import { isTeamCardShape } from "./features/deriveCardFeatures";
 import {
   MAX_INSERT_CARDS_FOR_BUILD,
   MAX_VARIANT_TYPES_PER_SET,
@@ -579,12 +580,14 @@ function signatureCardsOf(
   for (const card of cards) {
     if (fetchedIsVariation(card)) continue;
     const namesOnCard = card.players ?? [];
-    const hasTeams = (card.teams?.length ?? 0) > 0 || !!card.team;
     out.push({
       cardNumber: stripNbCardNumberPrefix(card.cardNumber, prefix),
       cardName: card.cardName,
       namesOnCard,
-      isTeamCard: namesOnCard.length === 0 && hasTeams,
+      isTeamCard: isTeamCardShape({
+        players: namesOnCard,
+        teams: [...(card.teams ?? []), ...(card.team ? [card.team] : [])],
+      }),
     });
   }
   return out;

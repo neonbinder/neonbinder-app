@@ -115,6 +115,7 @@
 - [Duplicate key owner](patterns_find_a_duplicate_key_owner_with_captureownerstack.md) — snapshot probe in main.tsx
 - [Axe cost](patterns_axe_cost_options_and_result_types.md) — options() replaces withTags; long list + axe outlasts the 10 s Undo notice
 - [Axe red: read the nodes](patterns_axe_red_read_the_attachment_nodes.md) — decode the axe attachment in e2e.json; target-size 12px = layout squeeze
+- [Order across roles](patterns_section_order_across_roles_with_or.md) — .or() union is DOM-ordered; nth toHaveAccessibleName; label-swap plant
 - [List overflow](patterns_prove_a_list_overflows_its_scroller.md) — last row in view, first not
 - [Container query width proof](patterns_container_query_width_proof.md) — boundingBox the @container, border+padding in the threshold; intake tile widths (NEO-760)
 - [Settle Home/End scroll](patterns_settle_an_animated_scroll_before_two_box_reads.md) — NEO-757 two-box gap skews mid-scroll; stable-boxes poll, no evaluate
@@ -234,15 +235,18 @@
 - [Hand link from a server pair](patterns_hand_link_from_a_server_pair_in_match_cards.md) — Unlink → Keeping, Select, Link; keep server-pair + hand-link coverage both
 - [Section to Insert title](patterns_checklist_section_to_insert_title_case.md) — Reconcile title-cases ALL-CAPS (II->Ii); Numbers cell proves a parse
 - [Settle an on-screen walk card](patterns_settle_an_on_screen_walk_card_from_a_second_tab.md) — NEO-737 step-past: 2nd-tab stint, header-click touch, plants
+- [Card-type chips, feature binder](patterns_card_type_chip_and_feature_binder_specs.md) — NEO-743 team card mint, description not title, MGR toggle, Insert›Base labels; checklist claims; BSC ASR; both-side name strip plant; soft probe
 - [NEO-742 card name in titles](patterns_neo742_card_name_title_and_edit_names_players_only.md) — Edit names = players only; prefill proof after save; header names players; RC once; plants
 - [NEO-742 card-name titles](patterns_neo742_card_name_title_specs.md) — people-only test, team split, sport repeat; parallel-only plant
 - [NEO-742 Apply to card name](patterns_neo742_apply_to_card_name_fixture.md) — no-name row + Card name tile fixture; negatives after the field closes; chip/Remove player read-back; plant
 - [Focus after write, stale field](patterns_focus_after_write_meets_uncontrolled_field_guard.md) — focus() after a write keeps old text; blur reverts
 - [card= rings, detail= drawer](patterns_collection_card_param_rings_detail_opens_drawer.md) — binder link no drawer; admin Back goes bare, lands Sync
 - [Set Builder Tidy Up All](patterns_set_builder_tidy_up_all_after_a_finished_run.md) — NEO-739 leave via "Back to the Set Builder"; clear run by hand (no end screen); plants
+- [Unknown card tag sources](reference_neo743_unknown_card_tag_fixture_sources.md) — NEO-743: BSC-only tokens; chip map/drop handles; Tags hub link after signIn; bare SN unowned
 - [User time vs storage wait](patterns_user_exec_time_splits_code_from_storage_wait.md) — same reads + user time as main, bigger exec = environment; heavy subscription stalls new ones
 - [MySlabs fake specs](patterns_myslabs_fake_specs.md) — NEO-749 hop helpers; sale/Pick List; offer % re-send via "Set prices"; fake deploys from main only
 - [Switch and card-name locators](switch-and-card-name-locators.md) — sr-only Switch: click label text; form-minted cards have no player, a11y name is "#N" only; hasText string not \b
+- [Chip token in a fixture name](patterns_fixture_names_ending_in_a_chip_token.md) — NEO-743 strips CO/LL/TC… from names; header and Player group show the stripped name
 - [Sync status by set](patterns_sync_status_tab_by_set_neo759.md) — NEO-759 tab handles; set line = finished; steps on Admin (2nd page)
 - [Sync status seeded errors](patterns_sync_status_tab_seeded_errors_neo759.md) — one set per seed call; noPrice then rejected; pink by toHaveCSS
 - [Sync status errors, Admin copy](patterns_sync_status_tab_errors_and_admin_copy_neo759.md) — error line + card button; seller-fix holds absent; Admin read-only reasons; killed flip
