@@ -596,13 +596,17 @@ describe("TagManagement chips (Jason, 2026-12-07: 'Yes, offer chips too')", () =
     fireEvent.change(screen.getByRole("combobox", { name: "Chip for tag CHROME" }), { target: { value: "CO" } });
     fireEvent.click(screen.getByRole("button", { name: "Save chip for tag CHROME" }));
     await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Match chip for tag CHROME" })),
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Change chip for tag HC" }));
     fireEvent.change(screen.getByRole("combobox", { name: "Chip for tag HC" }), { target: { value: "LL" } });
     fireEvent.click(screen.getByRole("button", { name: "Save chip for tag HC" }));
     await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change chip for tag HC" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change chip for tag HC" })),
+    );
   });
 
   it("every control keeps a distinct name and no DOM id with a chip row on the page", () => {
