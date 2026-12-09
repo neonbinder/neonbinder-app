@@ -4473,7 +4473,8 @@ describe("NEO-574: the career check reads are admin-gated; the writer is interna
 
 /**
  * NEO-555 — the fake eBay test controls (`testing.fakeEbayConsent`,
- * `testing.setMyEbaySeller`, `testing.addMyEbayOrder`) and the poll-now
+ * `testing.setMyEbaySeller`, `testing.addMyEbayOrder`), the read of a listed
+ * item (`testing.readMyEbayItem`, NEO-773) and the poll-now
  * control (`testing.pollMySalesNow`). Public because the stand-in consent page
  * and the E2E hops call them as the signed-in suite account, so they carry the
  * testing seeds' locks: refused to an anonymous caller, refused where
@@ -4494,6 +4495,8 @@ describe("NEO-555: the fake eBay test controls are locked like the other testing
       (t) => t.action(api.testing.addMyEbayOrder, { order: { lines: [{ listedCardNumber: "1", quantity: 1 }] } }),
     ],
     ["testing.pollMySalesNow", (t) => t.action(api.testing.pollMySalesNow, { platform: "ebay" })],
+    // NEO-773: the read-only look at what NB sent eBay for one of the caller's listed cards.
+    ["testing.readMyEbayItem", (t) => t.action(api.testing.readMyEbayItem, { cardNumber: "1" })],
   ];
 
   afterEach(() => {
@@ -5064,11 +5067,13 @@ describe("NEO-381: catalog stock photos", () => {
 });
 
 /**
- * NEO-773 — "Copy to Cards" is operator tooling (`requireAdmin`): it rewrites
+ * NEO-773 — "Update Cards" is operator tooling (`requireAdmin`): it rewrites
  * the attributes of every card under a row. A refused call must not have
- * written a card or a row.
+ * written a card or a row. The pressed row is the set; the insert beneath it
+ * holds the value, so an admin's page really changes the card (the refusals are
+ * not vacuous).
  */
-describe("NEO-773: Copy to Cards is admin-gated", () => {
+describe("NEO-773: Update Cards is admin-gated", () => {
   async function seedTree(t: ReturnType<typeof convexTest>) {
     return t.run(async (ctx) => {
       const mk = (level: "sport" | "year" | "setName" | "insert", value: string, parentId?: Id<"selectorOptions">) =>
@@ -5079,13 +5084,13 @@ describe("NEO-773: Copy to Cards is admin-gated", () => {
           platformData: {},
           children: [],
           lastUpdated: 1_700_000_000_000,
-          ...(level === "insert" ? { features: { era: "Modern (1980-Now)" } } : {}),
+          ...(level === "insert" ? { features: { cardThickness: "35" } } : {}),
         });
       const sport = await mk("sport", "Baseball");
       const year = await mk("year", "2024", sport);
-      const set = await mk("setName", "Topps", year);
-      const insertId = await mk("insert", "Chrome", set);
-      await ctx.db.patch(set, { children: [insertId] });
+      const setId = await mk("setName", "Topps", year);
+      const insertId = await mk("insert", "Chrome", setId);
+      await ctx.db.patch(setId, { children: [insertId] });
       const cardId = await insertTestCard(ctx, {
         selectorOptionId: insertId,
         cardNumber: "1",
@@ -5093,12 +5098,13 @@ describe("NEO-773: Copy to Cards is admin-gated", () => {
         platformData: {},
         sortOrder: 0,
         lastUpdated: 1_700_000_000_000,
+        features: { cardThickness: "20" },
       });
-      return { insertId, cardId };
+      return { setId, insertId, cardId };
     });
   }
-  const copied = (t: ReturnType<typeof convexTest>, cardId: Id<"cardChecklist">) =>
-    t.run(async (ctx) => (await ctx.db.get(cardId))?.features ?? null);
+  const thickness = (t: ReturnType<typeof convexTest>, cardId: Id<"cardChecklist">) =>
+    t.run(async (ctx) => (await ctx.db.get(cardId))?.features?.cardThickness ?? null);
   const CALLS: Array<
     [string, (t: ReturnType<typeof convexTest>, rowId: Id<"selectorOptions">) => Promise<unknown>]
   > = [
@@ -5109,26 +5115,41 @@ describe("NEO-773: Copy to Cards is admin-gated", () => {
     ],
   ];
 
-  test.each(CALLS)("%s rejects an anonymous caller and copies nothing", async (_name, call) => {
+  test.each(CALLS)("%s rejects an anonymous caller and updates nothing", async (_name, call) => {
     const t = convexTest(schema, modules);
     const ids = await seedTree(t);
-    await expect(call(t, ids.insertId)).rejects.toThrow(/not authenticated/i);
-    expect(await copied(t, ids.cardId)).toBeNull();
+    await expect(call(t, ids.setId)).rejects.toThrow(/not authenticated/i);
+    expect(await thickness(t, ids.cardId)).toBe("20");
   });
 
-  test.each(CALLS)("%s rejects a signed-in non-admin and copies nothing", async (_name, call) => {
+  test.each(CALLS)("%s rejects a signed-in non-admin and updates nothing", async (_name, call) => {
     const t = convexTest(schema, modules);
     const ids = await seedTree(t);
-    await expect(call(t.withIdentity({ subject: "member", role: "member" }) as never, ids.insertId)).rejects.toThrow(
+    await expect(call(t.withIdentity({ subject: "member", role: "member" }) as never, ids.setId)).rejects.toThrow(
       /admin access required/i,
     );
-    expect(await copied(t, ids.cardId)).toBeNull();
+    expect(await thickness(t, ids.cardId)).toBe("20");
   });
 
-  test.each(CALLS)("%s answers an admin", async (_name, call) => {
+  test("an admin's page updates the card from its own row", async () => {
     const t = convexTest(schema, modules);
     const ids = await seedTree(t);
-    await expect(call(t.withIdentity(ADMIN) as never, ids.insertId)).resolves.toBeDefined();
+    const page = await t
+      .withIdentity(ADMIN)
+      .mutation(api.cardFeaturesResolve.updateCardsPage, { selectorOptionId: ids.setId, cursor: null });
+    expect(page.updated).toBe(1);
+    expect(page.cursor).toBeNull();
+    expect(await thickness(t, ids.cardId)).toBe("35");
+  });
+
+  test("an admin's plan counts it without writing", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seedTree(t);
+    const plan = await t
+      .withIdentity(ADMIN)
+      .query(api.cardFeaturesResolve.updateCardsPlan, { selectorOptionId: ids.setId });
+    expect(plan.cardsToChange).toBe(1);
+    expect(await thickness(t, ids.cardId)).toBe("20");
   });
 
   test("both calls the admin gate before any read or write", () => {

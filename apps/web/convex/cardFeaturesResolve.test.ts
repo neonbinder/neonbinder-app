@@ -1,16 +1,20 @@
 /**
- * NEO-773 — "Copy to Cards" (`cardFeaturesResolve`): the plan the confirm dialog
- * reads and the paged run that puts a row's attributes on the cards beneath it.
+ * NEO-773 — "Update Cards" (`cardFeaturesResolve`): the plan the confirm dialog
+ * reads and the paged run that re-evaluates the attributes of the cards beneath
+ * a row.
  *
  *   Baseball › 2024 › Topps (setName)
- *     › Base (variantType, cardCount 0: no card page, still takes the row patch)
- *     › Inserts (variantType, cardCount 0)
+ *     › Base (variantType)
+ *     › Inserts (variantType)
  *         › Chrome (insert) › Chrome Gold (parallel)
  *         › Heritage (insert)
  *
- * Replace semantics (Jason, 2026-12-09): a value the row holds replaces the
- * card's own, one it does not hold leaves the card alone; the rows beneath
- * follow.
+ * Jason, 2026-12-09: "if the Insert level set 20 but the specific insert
+ * variant set it to 130 then the card should resolve to 130". Each card
+ * resolves from the row it hangs from; the row pressed only sets the scope.
+ * A value that row holds replaces the card's own, one it does not hold leaves
+ * the card alone. A row with no cards is not a target, and no selector row is
+ * ever written.
  */
 
 import { convexTest } from "convex-test";
@@ -39,8 +43,8 @@ type T = ReturnType<typeof convexTest>;
 type RowId = Id<"selectorOptions">;
 type CardId = Id<"cardChecklist">;
 
-const ADMIN = { subject: "admin_neo773_copy", role: "admin" };
-const SIGNED_IN = { subject: "user_neo773_copy" };
+const ADMIN = { subject: "admin_neo773_update", role: "admin" };
+const SIGNED_IN = { subject: "user_neo773_update" };
 const NOW = 1_700_000_000_000;
 
 let harnesses: T[] = [];
@@ -161,11 +165,11 @@ const MODERN = "Modern (1980-Now)";
 const VINTAGE = "Vintage (1970-79)";
 
 describe("updateCardsPlan", () => {
-  test("lists the rows beneath in walk order (empty ones too) and counts what would change", async () => {
+  test("lists the rows that hold cards in walk order, each counted against its own row", async () => {
     const t = harness();
     const rows = await seed(
       t,
-      { setName: { era: MODERN } },
+      { chrome: { era: MODERN }, gold: { era: MODERN }, heritage: { era: MODERN } },
       { base: 0, inserts: 0, chrome: 2, gold: 1, heritage: 1 },
     );
     await card(t, rows.chrome, { features: { era: MODERN } });
@@ -176,31 +180,63 @@ describe("updateCardsPlan", () => {
     const plan = await t.withIdentity(ADMIN).query(api.cardFeaturesResolve.updateCardsPlan, {
       selectorOptionId: rows.setName,
     });
+    // Base and Inserts hold no cards (cardCount 0): never listed.
     expect(plan.targets.map((x) => [x.name, x.level, x.toChange])).toEqual([
-      ["Base", "variantType", 0],
-      ["Inserts", "variantType", 0],
       ["Chrome", "insert", 1],
       ["Chrome Gold", "parallel", 1],
       ["Heritage", "insert", 0],
     ]);
     expect(plan.cardsToChange).toBe(2);
     expect(plan.cardsMatching).toBe(2);
-    // The rows beneath, the empty ones included, carry no era of their own yet.
-    expect(plan.rowsToChange).toBe(5);
     expect(plan.walkTruncated).toBe(false);
     expect(plan.countTruncated).toBe(false);
+    expect(Object.keys(plan).sort()).toEqual([
+      "cardsMatching",
+      "cardsToChange",
+      "countTruncated",
+      "targets",
+      "walkTruncated",
+    ]);
   });
 
-  test("a row beneath that already carries the values is not counted; a row with nothing to copy matches everything", async () => {
+  test("a card is counted against its own row, not the row pressed", async () => {
     const t = harness();
-    const rows = await seed(t, { chrome: { era: MODERN }, gold: { era: MODERN } });
-    await card(t, rows.gold, { features: { era: MODERN } });
+    // Chrome says 20, its parallel says 130: a card on the parallel already at
+    // 130 matches even though the pressed row (Chrome) says 20.
+    const rows = await seed(t, { chrome: { cardThickness: "20" }, gold: { cardThickness: "130" } });
+    await card(t, rows.chrome, { features: { cardThickness: "20" } });
+    await card(t, rows.gold, { features: { cardThickness: "130" } });
+    await card(t, rows.gold, { features: { cardThickness: "20" } });
     const plan = await t.withIdentity(ADMIN).query(api.cardFeaturesResolve.updateCardsPlan, {
       selectorOptionId: rows.chrome,
     });
-    expect(plan.rowsToChange).toBe(0);
-    expect(plan.cardsToChange).toBe(0);
-    expect(plan.cardsMatching).toBe(1);
+    expect(plan.cardsToChange).toBe(1);
+    expect(plan.cardsMatching).toBe(2);
+  });
+
+  test("a row listed in children whose parentId is another row is not walked", async () => {
+    const t = harness();
+    const rows = await seed(t, { chrome: { era: MODERN } }, { base: 0 });
+    const stray = await t.run(async (ctx) => {
+      // Parented to the set, but also listed under Inserts.
+      const id = await ctx.db.insert("selectorOptions", {
+        level: "insert",
+        value: "Stray",
+        parentId: rows.base,
+        platformData: {},
+        children: [],
+        features: { era: VINTAGE },
+        lastUpdated: NOW,
+      });
+      const inserts = await ctx.db.get(rows.inserts);
+      await ctx.db.patch(rows.inserts, { children: [...(inserts!.children ?? []), id] });
+      return id;
+    });
+    await card(t, stray);
+    const plan = await t.withIdentity(ADMIN).query(api.cardFeaturesResolve.updateCardsPlan, {
+      selectorOptionId: rows.inserts,
+    });
+    expect(plan.targets.map((x) => x.name)).not.toContain("Stray");
   });
 
   test("a count past the cap is a floor", async () => {
@@ -253,8 +289,8 @@ describe("updateCardsPage: Replace", () => {
     const b = await card(t, rows.chrome);
 
     const pages = await runAll(t, rows.chrome);
-    // The empty parallel beneath is the second target: a row patch, no cards.
-    expect(pages.map((p) => [p.copied, p.alreadyMatched])).toEqual([[2, 0], [0, 0]]);
+    // The empty parallel beneath holds no cards: it is not a target.
+    expect(pages.map((p) => [p.updated, p.alreadyMatched])).toEqual([[2, 0]]);
 
     expect((await cardOf(t, a)).features).toEqual({
       era: MODERN,
@@ -264,9 +300,12 @@ describe("updateCardsPage: Replace", () => {
       cardType: "Base",
     });
     expect((await cardOf(t, b)).features).toEqual({ era: MODERN, cardThickness: "35" });
+    // No selector row is written by the run.
+    expect((await rowOf(t, rows.chrome)).lastUpdated).toBe(NOW);
+    expect((await rowOf(t, rows.gold)).features).toBeUndefined();
   });
 
-  test("an old Card Thickness \"20pt\" copies as stored and does not throw", async () => {
+  test("an old Card Thickness \"20pt\" is applied as stored and does not throw", async () => {
     const t = harness();
     const rows = await seed(t, { chrome: { cardThickness: "20pt" } });
     const a = await card(t, rows.chrome);
@@ -308,21 +347,26 @@ describe("updateCardsPage: Replace", () => {
     expect((await cardOf(t, c)).printRun).toBe(25);
   });
 
-  test("a set's Print run is not a thing: a set row never copies one", async () => {
+  test("the pressed row only sets the scope: its own values are not laid on cards of a row that holds none", async () => {
     const t = harness();
-    const rows = await seed(t, { setName: { defaultPrintRun: "99", era: MODERN } }, { base: 0, inserts: 0 });
+    const rows = await seed(
+      t,
+      { setName: { defaultPrintRun: "99", era: VINTAGE, cardThickness: "20" }, chrome: { era: MODERN } },
+      { base: 0, inserts: 0 },
+    );
     const a = await card(t, rows.chrome, { printRun: 25 });
     await runAll(t, rows.setName);
     const after = await cardOf(t, a);
     expect(after.printRun).toBe(25);
+    // Chrome says MODERN and holds no thickness: the set's VINTAGE and 20 are not applied.
     expect(after.features).toEqual({ era: MODERN });
   });
 
-  test("Signed By is seeded when Autographed flips on, as setCardFeature does; an AU card whose row names a format keeps its own Autographed", async () => {
+  test("Signed By is seeded when Autographed flips on, as setCardFeature does; an AU card takes its row's Autograph format where the row holds no value", async () => {
     const t = harness();
     const rows = await seed(t, {
       chrome: { autographed: "Sticker/Label" },
-      // The Gold parallel names its own format: its AU cards keep what it gave them.
+      // The Gold parallel holds no Autographed but names its format: its AU card takes it.
       gold: { autographFormat: "On Card" },
     });
     const signer = await t.run(async (ctx) => {
@@ -339,125 +383,98 @@ describe("updateCardsPage: Replace", () => {
     const noPlayers = await card(t, rows.chrome);
     const gold = await card(t, rows.gold, {
       attributes: ["AU"],
-      features: { autographed: "On Card" },
+      features: { autographed: "Sticker/Label" },
     });
+    const goldPlain = await card(t, rows.gold, { features: { autographed: "Sticker/Label" } });
     await runAll(t, rows.chrome);
 
     const after = await cardOf(t, a);
     expect(after.features).toEqual({ autographed: "Sticker/Label", signedBy: "Pat Signer, Sam Signer" });
     expect((await cardOf(t, noPlayers)).features).toEqual({ autographed: "Sticker/Label" });
-    // The parallel's own format wins for its AU card.
+    // The parallel's own format gives its AU card its Autographed; a card without AU keeps its own.
     expect((await cardOf(t, gold)).features).toEqual({ autographed: "On Card" });
+    expect((await cardOf(t, goldPlain)).features).toEqual({ autographed: "Sticker/Label" });
   });
 });
 
-describe("updateCardsPage: the rows beneath follow", () => {
-  test("each row beneath takes the held values on its first page; its node-only keys stay; a sibling is untouched", async () => {
+describe("updateCardsPage: each card resolves from its own row", () => {
+  test("Jason's case: the insert type says 20, the specific insert says 130, so the card resolves to 130", async () => {
     const t = harness();
     const rows = await seed(
       t,
       {
-        inserts: { era: MODERN, cardThickness: "35", isReprint: "false", defaultPrintRun: "50", autographFormat: "On Card" },
-        chrome: { era: VINTAGE, cardSize: "Mini", autographFormat: "Sticker/Label", defaultPrintRun: "10" },
-        gold: { defaultPrintRun: "5" },
-        heritage: { era: VINTAGE },
+        inserts: { cardThickness: "20" },
+        chrome: { cardThickness: "130" },
+        gold: { cardThickness: "130" },
+        heritage: { cardThickness: "20" },
       },
       { base: 0 },
     );
-    const gold = await card(t, rows.gold);
-    const chromeCard = await card(t, rows.chrome);
-    const heritageCard = await card(t, rows.heritage, { features: { era: "Pre-WWII (Pre-1942)" } });
+    const chromeCard = await card(t, rows.chrome, { features: { cardThickness: "20" } });
+    const goldCard = await card(t, rows.gold, { features: { cardThickness: "20" } });
+    const heritageCard = await card(t, rows.heritage, { features: { cardThickness: "35" } });
 
-    // The run starts on Chrome, so Chrome and its parallel take its values.
-    const pages = await runAll(t, rows.chrome);
-    expect(pages.map((p) => [p.targetIndex, p.rowUpdated])).toEqual([
-      [0, false],
-      [1, true],
-    ]);
-    expect((await rowOf(t, rows.gold)).features).toEqual({
-      defaultPrintRun: "5",
-      era: VINTAGE,
-      cardSize: "Mini",
-    });
-    // The root's own row is untouched by its own run.
-    expect((await rowOf(t, rows.chrome)).features).toEqual({
-      era: VINTAGE,
-      cardSize: "Mini",
-      autographFormat: "Sticker/Label",
-      defaultPrintRun: "10",
-    });
-    // The sibling and its card.
-    expect((await rowOf(t, rows.heritage)).features).toEqual({ era: VINTAGE });
-    expect((await cardOf(t, heritageCard)).features).toEqual({ era: "Pre-WWII (Pre-1942)" });
-    // The run is the root's: every card beneath takes it, a row beneath keeps its own default.
-    expect((await cardOf(t, gold)).printRun).toBe(10);
-    expect((await cardOf(t, chromeCard)).printRun).toBe(10);
-
-    // And from the variant type above, every row beneath follows it.
     await runAll(t, rows.inserts);
-    expect((await rowOf(t, rows.chrome)).features).toEqual({
-      era: MODERN,
-      cardSize: "Mini",
-      cardThickness: "35",
-      isReprint: "false",
-      autographFormat: "Sticker/Label",
-      defaultPrintRun: "10",
-    });
-    expect((await rowOf(t, rows.gold)).features).toEqual({
-      defaultPrintRun: "5",
-      era: MODERN,
-      cardSize: "Mini",
-      cardThickness: "35",
-      isReprint: "false",
-    });
-    expect((await rowOf(t, rows.heritage)).features).toEqual({
-      era: MODERN,
-      cardThickness: "35",
-      isReprint: "false",
-    });
-  });
-});
 
-describe("updateCardsPage: an empty row beneath follows too", () => {
-  test("an empty parallel takes the insert's values with no card page, and a card added there later is born with them", async () => {
+    expect((await cardOf(t, chromeCard)).features?.cardThickness).toBe("130");
+    expect((await cardOf(t, goldCard)).features?.cardThickness).toBe("130");
+    expect((await cardOf(t, heritageCard)).features?.cardThickness).toBe("20");
+  });
+
+  test("the set goes 20 to 35 after the inserts exist: rows beneath follow the edit, an override keeps 130, and pressing at the set updates every card", async () => {
     const t = harness();
     const rows = await seed(
       t,
-      { chrome: { era: VINTAGE, cardThickness: "35", isReprint: "false" }, gold: { defaultPrintRun: "5" } },
-      { chrome: 1, gold: 0 },
+      {
+        setName: { cardThickness: "20" },
+        base: { cardThickness: "20" },
+        inserts: { cardThickness: "20" },
+        chrome: { cardThickness: "20" },
+        gold: { cardThickness: "130" },
+        heritage: { cardThickness: "20" },
+      },
+      {},
     );
+    const baseCard = await card(t, rows.base, { features: { cardThickness: "20" } });
+    const chromeCard = await card(t, rows.chrome, { features: { cardThickness: "20" } });
+    const goldCard = await card(t, rows.gold, { features: { cardThickness: "130" } });
+    const heritageCard = await card(t, rows.heritage, { features: { cardThickness: "20" } });
+
+    await t.withIdentity(ADMIN).mutation(api.selectorOptions.setSelectorOptionFeature, {
+      selectorOptionId: rows.setName,
+      key: "cardThickness",
+      value: "35",
+    });
+    // The edit alone changes no card.
+    expect((await cardOf(t, chromeCard)).features?.cardThickness).toBe("20");
+
+    await runAll(t, rows.setName);
+
+    expect((await cardOf(t, baseCard)).features?.cardThickness).toBe("35");
+    expect((await cardOf(t, chromeCard)).features?.cardThickness).toBe("35");
+    expect((await cardOf(t, heritageCard)).features?.cardThickness).toBe("35");
+    expect((await cardOf(t, goldCard)).features?.cardThickness).toBe("130");
+  });
+
+  test("a row with no cards (cardCount 0) is never a target, and a row never counted still is", async () => {
+    const t = harness();
+    const rows = await seed(t, { chrome: { era: MODERN } }, { base: 0, inserts: 0, gold: 0 });
     await card(t, rows.chrome);
-
-    const pages = await runAll(t, rows.chrome);
-    expect(pages.map((p) => [p.targetId, p.targetIndex, p.targetCount, p.scanned, p.copied, p.rowUpdated])).toEqual([
-      [rows.chrome, 0, 2, 1, 1, false],
-      [rows.gold, 1, 2, 0, 0, true],
-    ]);
-    expect(pages[1].cursor).toBeNull();
-    expect((await rowOf(t, rows.gold)).features).toEqual({
-      defaultPrintRun: "5",
-      era: VINTAGE,
-      cardThickness: "35",
-      isReprint: "false",
-    });
-
-    // A card added to the parallel through the normal creation path.
-    const asAdmin = t.withIdentity(ADMIN);
-    const newId = await asAdmin.mutation(api.selectorOptions.addCustomCard, {
-      selectorOptionId: rows.gold,
-      cardNumber: "9",
-      cardName: "Late Arrival",
-    });
-    const born = await cardOf(t, newId as CardId);
-    expect(born.features?.era).toBe(VINTAGE);
-    expect(born.features?.cardThickness).toBe("35");
+    await card(t, rows.heritage);
+    const pages = await runAll(t, rows.setName);
+    expect(pages.map((p) => p.targetId)).toEqual([rows.chrome, rows.heritage]);
+    expect(pages.every((p) => p.targetCount === 2)).toBe(true);
   });
 });
 
 describe("updateCardsPage: paging and reruns", () => {
   test("250 cards over 3 rows take 4 pages, the cursor resumes where it stopped, and a rerun finds every card matched and writes nothing", async () => {
     const t = harness();
-    const rows = await seed(t, { inserts: { era: MODERN } }, { base: 0, inserts: 0 });
+    const rows = await seed(
+      t,
+      { chrome: { era: MODERN }, gold: { era: MODERN }, heritage: { era: MODERN } },
+      { base: 0, inserts: 0 },
+    );
     await t.run(async (ctx) => {
       const mkCards = async (rowId: RowId, n: number) => {
         for (let i = 0; i < n; i++) {
@@ -477,7 +494,7 @@ describe("updateCardsPage: paging and reruns", () => {
     });
 
     const pages = await runAll(t, rows.inserts);
-    expect(pages.map((p) => [p.targetIndex, p.scanned, p.copied])).toEqual([
+    expect(pages.map((p) => [p.targetIndex, p.scanned, p.updated])).toEqual([
       [0, UPDATE_CARDS_PAGE, UPDATE_CARDS_PAGE],
       [0, 30, 30],
       [1, 60, 60],
@@ -495,9 +512,8 @@ describe("updateCardsPage: paging and reruns", () => {
     const stamp = await t.run(async (ctx) => (await ctx.db.query("cardChecklist").first())!.lastUpdated);
     await new Promise((r) => setTimeout(r, 5));
     const again = await runAll(t, rows.inserts);
-    expect(again.reduce((n, p) => n + p.copied, 0)).toBe(0);
+    expect(again.reduce((n, p) => n + p.updated, 0)).toBe(0);
     expect(again.reduce((n, p) => n + p.alreadyMatched, 0)).toBe(250);
-    expect(again.every((p) => !p.rowUpdated)).toBe(true);
     const stampAfter = await t.run(async (ctx) => (await ctx.db.query("cardChecklist").first())!.lastUpdated);
     expect(stampAfter).toBe(stamp);
   });
@@ -546,9 +562,8 @@ describe("updateCardsPage: paging and reruns", () => {
         targetIndex: 0,
         targetCount: 0,
         scanned: 0,
-        copied: 0,
+        updated: 0,
         alreadyMatched: 0,
-        rowUpdated: false,
         cursor: null,
       },
     ]);
@@ -596,13 +611,13 @@ describe("updateCardsPage: the listing description", () => {
 });
 
 describe("updateCardsPage: the cost of a page", () => {
-  test("a full page of 100 cards, each with its own player, team and description to rebuild, stays inside 330 documents", async () => {
-    // Measured on NEO-773 with a counting `db` over the page: 213 reads for a
-    // 3-row walk (convex-test charges 313 once the 100 patches are counted;
-    // the cap passes at 330 and fails at 300), 250 reads for 40 rows, 710 for
-    // the 500-row walk cap. The cap is Convex's per-execution document limit
-    // made small enough to fail if the page ever reads a card's chain per card.
-    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 330 } });
+  test("a full page of 100 cards, each with its own player, team and description to rebuild, stays inside 320 documents", async () => {
+    // Measured on NEO-773: convex-test charges 312 documents for the page (the
+    // cap passes at 312 and fails at 311): the walk's row reads, the 100 cards,
+    // the shared team and the 100 players, plus the 100 patches counted as
+    // reads. The cap is Convex's per-execution document limit made small enough
+    // to fail if the page ever reads a card's chain per card.
+    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 320 } });
     harnesses.push(t);
     const rows = await seed(t, { chrome: { era: MODERN, defaultPrintRun: "99", isRelic: "true" } }, {
       base: 0,
@@ -652,7 +667,7 @@ describe("updateCardsPage: the cost of a page", () => {
       selectorOptionId: rows.chrome,
       cursor: null,
     });
-    expect(page.copied).toBe(UPDATE_CARDS_PAGE);
+    expect(page.updated).toBe(UPDATE_CARDS_PAGE);
     const rebuilt = await t.run(async (ctx) => (await ctx.db.get(ids[0]))!.listingDescription);
     expect(rebuilt).toContain("/99");
   });
@@ -676,6 +691,7 @@ describe("access", () => {
   });
 
   test("a sport, year or brand is refused, and so is a row that is gone", async () => {
+    expect(UPDATE_CARDS_WRONG_LEVEL).toBe("Update Cards works on a set or a part of one.");
     const t = harness();
     const rows = await seed(t);
     const asAdmin = t.withIdentity(ADMIN);

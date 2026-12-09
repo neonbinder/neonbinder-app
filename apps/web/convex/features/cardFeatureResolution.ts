@@ -1,31 +1,44 @@
 /**
- * NEO-773 — "Copy to Cards": the pure rules behind the attributes panel's
- * button (Jason: "We should update the attribute panel to add a button that
- * says "Copy to Cards" that copies all attributes to cards.").
+ * NEO-773 — "Update Cards": the pure rules behind the attributes panel's
+ * button. Jason, 2026-12-09: "What we really need to do is just trigger
+ * re-evaluation of all of the attributes on all of the cards under whatever we
+ * have set"; "copy does not copy values down but rather retriggers attribute
+ * resolution on all cards below it"; "if the Insert level set 20 but the
+ * specific insert variant set it to 130 then the card should resolve to 130".
  *
  * No `ctx`, no env: the run (`convex/cardFeaturesResolve.ts`) reads the rows and
  * writes the patches, and this module only answers two questions.
  *
- *   - which attributes does the button copy (`resolvedCardKeys`), and
- *   - what does one card become (`resolvedCardPatch`).
+ *   - which attributes does a card re-evaluate (`resolvedCardKeys`,
+ *     `resolvedTraitKeys`), and
+ *   - what does one card become under the row it hangs from
+ *     (`cardResolutionSource`, `resolvedCardPatch`).
  *
- * ## Replace, not fill (Jason, 2026-12-09)
+ * ## Each card resolves from its own row
  *
- * A value the row holds REPLACES the card's own. A value the row does not hold
- * leaves the card alone.
+ * A row's `features` is its resolved snapshot (a row below follows an edit
+ * above it unless it set its own, `setSelectorOptionFeature`), so the nearest
+ * row that set a value is the card's own row's value. The row the operator
+ * pressed the button on only sets which cards are re-checked; it is never the
+ * source.
  *
- *   - Plain attributes (Era, Season, Autographed, Card Thickness, …): the
- *     row's stored value is written onto the card's `features`, as stored.
+ * A value the card's row holds REPLACES the card's own. A value the row does
+ * not hold leaves the card alone.
+ *
+ *   - Plain attributes (Era, Season, Card Thickness, …): the row's stored value
+ *     is written onto the card's `features`, as stored.
+ *   - Autographed: the row's value, as `mergeCardFeatures` resolves a new card;
+ *     where the row holds none or "None" and the card carries AU, the row's
+ *     Autograph format gives it (`autographedFromFormat`).
  *   - Trait toggles (Short Print, Reprint, Case Hit, Prospect, Relic): a card's
  *     traits are its chips (NEO-693), never a feature. A toggle the row holds
  *     "on" puts the chip on the card (the chip `attributesFromNodeDefaults`
  *     gives a new card); one it holds "off" takes the chip off.
- *   - The row's default Print run overwrites the card's `printRun`, on the
- *     rows cards hang from only.
+ *   - The row's default Print run overwrites the card's `printRun`.
  *
- * Never copied: the keys that live on one node (`NODE_ONLY_FEATURE_KEYS`: the
- * Autograph format and the default Print run itself), the retired ones, the
- * trait keys as `features`, and the card-only Signed By.
+ * Never re-evaluated: the keys that live on one node (`NODE_ONLY_FEATURE_KEYS`:
+ * the Autograph format and the default Print run themselves), the retired ones,
+ * the trait keys as `features`, Total Card Count, and the card-only Signed By.
  */
 
 import {
@@ -44,11 +57,11 @@ import {
 /**
  * The levels cards hang from (`CARD_BEARING_LEVELS`, convex/cardCounts.ts; not
  * imported: that module carries the count ledger). The default Print run is
- * copied from these rows only.
+ * read from these rows only.
  */
 const CARD_BEARING_LEVELS: ReadonlySet<string> = new Set(["variantType", "insert", "parallel"]);
 
-/** The panel's own applicability test for a feature, minus what Copy to Cards never copies. */
+/** The panel's own applicability test for a feature, minus what Update Cards never re-evaluates. */
 function panelShows(feature: (typeof EXPECTED_FEATURES)[number], sport: string | undefined): boolean {
   // The panel is the set-level view of the list (`hiddenAtLevels: ["set"]`).
   if (feature.hiddenAtLevels?.includes("set")) return false;
@@ -58,7 +71,7 @@ function panelShows(feature: (typeof EXPECTED_FEATURES)[number], sport: string |
 }
 
 /**
- * The plain feature keys Copy to Cards copies: what the attributes panel shows
+ * The plain feature keys Update Cards re-evaluates: what the attributes panel shows
  * for the row (`SetAttributesPanel`'s `applicable`), without the node-only,
  * retired and trait keys. Today: era, vintage, season, releaseDate,
  * autographed, countryOfOrigin, cardSize, cardMaterial,
@@ -103,7 +116,7 @@ function traitOffValue(key: string): string {
   return key === "shortPrint" ? "None" : "false";
 }
 
-/** What the row holds, ready to lay over cards. */
+/** What a card's own row holds, ready to lay over the cards on it. */
 export type CardResolutionSource = {
   /** The plain keys the row holds, values as stored. */
   features: Record<string, string>;
@@ -111,6 +124,12 @@ export type CardResolutionSource = {
   traits: Record<string, string>;
   /** The row's default Print run, on a row cards hang from; else absent. */
   printRun?: number;
+  /**
+   * The row's own Autograph format (`features.autographFormat`, a node-only
+   * key), which an AU card under it takes for `autographed` when the row's own
+   * value is absent or "None".
+   */
+  autographFormat?: string;
 };
 
 /** What the source row looks like to this module. */
@@ -120,7 +139,7 @@ export type UpdateCardsRow = {
 };
 
 /**
- * What `row` holds of the attributes Copy to Cards copies. A key counts as held
+ * What `row` holds of the attributes Update Cards re-evaluates. A key counts as held
  * when the row stores a non-empty value for it (an empty value is how the panel
  * reads "not set"). The default Print run is read the way a new card reads it
  * (`bornCardPrintRun`).
@@ -137,10 +156,12 @@ export function cardResolutionSource(row: UpdateCardsRow, sport?: string): CardR
   const printRun = CARD_BEARING_LEVELS.has(row.level)
     ? bornCardPrintRun(undefined, row.features)
     : undefined;
+  const autographFormat = row.features?.autographFormat;
   return {
     features: held(resolvedCardKeys({ level: row.level, sport })),
     traits: held(resolvedTraitKeys({ level: row.level, sport })),
     ...(printRun !== undefined ? { printRun } : {}),
+    ...(autographFormat !== undefined ? { autographFormat } : {}),
   };
 }
 
@@ -186,30 +207,36 @@ function chipsAfterToggle(attrs: string[], key: string, value: string): string[]
 }
 
 /**
- * What one card becomes under `source`, or `null` when it already matches (an
- * "already matched" card is counted and never written).
+ * What one card becomes under `source` (its own row), or `null` when it already
+ * matches (an "already matched" card is counted and never written).
  *
- * `autographFormat` is the card's own row's Autograph format (the leaf's
- * `features.autographFormat`): a card carrying AU whose row names a real
- * format keeps its `autographed`, the one that format gave it
- * (`autographedFromFormat`, NEO-345).
+ * Autographed follows `mergeCardFeatures`: the row's value; where the row holds
+ * none or "None" and the card carries AU, the row's Autograph format
+ * (`autographedFromFormat`, NEO-345) gives it; if that says nothing either, the
+ * card keeps its own.
  *
- * Values are copied as stored, with no `validateFeatureValue`: a row still
- * holding an old value (a Card Thickness written "20pt") copies as it is.
+ * Values are written as stored, with no `validateFeatureValue`: a row still
+ * holding an old value (a Card Thickness written "20pt") is applied as it is.
  */
 export function resolvedCardPatch(
   card: UpdateCardsCard,
   source: CardResolutionSource,
-  autographFormat?: string,
 ): ResolvedCardPatch | null {
   const patch: ResolvedCardPatch = {};
 
   const features: Record<string, string> = { ...(card.features ?? {}) };
   let featuresChanged = false;
+  const wanted: Array<[string, string]> = [];
   for (const [key, value] of Object.entries(source.features)) {
-    if (key === "autographed" && autographedFromFormat(card.attributes, autographFormat) !== undefined) {
-      continue;
-    }
+    if (key === "autographed") continue;
+    wanted.push([key, value]);
+  }
+  let autographed: string | undefined = source.features.autographed;
+  if (autographed === undefined || autographed === "None") {
+    autographed = autographedFromFormat(card.attributes, source.autographFormat) ?? autographed;
+  }
+  if (autographed !== undefined) wanted.push(["autographed", autographed]);
+  for (const [key, value] of wanted) {
     if (features[key] !== value) {
       features[key] = value;
       featuresChanged = true;
@@ -229,26 +256,4 @@ export function resolvedCardPatch(
   }
 
   return Object.keys(patch).length === 0 ? null : patch;
-}
-
-/**
- * The row beneath's `features` after the same copy (rows below follow too,
- * Jason 2026-12-09): the held plain keys and trait toggles laid over its own
- * features, so a card added there later matches. `null` when it already
- * matches. Never the row's node-only keys (its own Autograph format, its own
- * default Print run), which `source` never holds.
- */
-export function copyToRowFeatures(
-  rowFeatures: Readonly<Record<string, string>> | undefined,
-  source: CardResolutionSource,
-): Record<string, string> | null {
-  const next: Record<string, string> = { ...(rowFeatures ?? {}) };
-  let changed = false;
-  for (const [key, value] of [...Object.entries(source.features), ...Object.entries(source.traits)]) {
-    if (next[key] !== value) {
-      next[key] = value;
-      changed = true;
-    }
-  }
-  return changed ? next : null;
 }

@@ -1,8 +1,8 @@
 /**
- * NEO-773 — Copy to Cards, the pure rules (`features/cardFeatureResolution.ts`): which
- * attributes are copied, and what one card (or one row beneath) becomes.
- * Replace semantics (Jason, 2026-12-09): a value the row holds replaces the
- * card's own; one it does not hold leaves the card alone.
+ * NEO-773 — Update Cards, the pure rules (`features/cardFeatureResolution.ts`):
+ * which attributes a card re-evaluates, and what one card becomes under the row
+ * it hangs from. Replace semantics (Jason, 2026-12-09): a value the row holds
+ * replaces the card's own; one it does not hold leaves the card alone.
  */
 
 import { describe, expect, test } from "vitest";
@@ -11,7 +11,6 @@ import {
   resolvedCardKeys,
   cardResolutionSource,
   resolvedTraitKeys,
-  copyToRowFeatures,
   type CardResolutionSource,
 } from "./cardFeatureResolution";
 
@@ -22,7 +21,7 @@ const source = (over: Partial<CardResolutionSource> = {}): CardResolutionSource 
 });
 
 describe("resolvedCardKeys", () => {
-  test("is what the panel shows, minus node-only, retired and trait keys", () => {
+  test("is what the panel shows, minus node-only, retired and trait keys and Total Card Count", () => {
     expect(resolvedCardKeys({ level: "insert", sport: "Baseball" })).toEqual([
       "era",
       "vintage",
@@ -72,7 +71,7 @@ describe("resolvedCardKeys", () => {
 });
 
 describe("cardResolutionSource", () => {
-  test("holds only the copied keys the row stores a value for", () => {
+  test("holds only the re-evaluated keys the row stores a value for", () => {
     expect(
       cardResolutionSource(
         {
@@ -93,7 +92,16 @@ describe("cardResolutionSource", () => {
     ).toEqual({
       features: { era: "Modern (1980-Now)" },
       traits: { isReprint: "false", shortPrint: "SSP" },
+      // The row's own Autograph format rides along for an AU card's Autographed.
+      autographFormat: "On Card",
     });
+  });
+
+  test("never holds Total Card Count", () => {
+    expect(
+      cardResolutionSource({ level: "insert", features: { totalCardCount: "100", era: "Modern (1980-Now)" } })
+        .features,
+    ).toEqual({ era: "Modern (1980-Now)" });
   });
 
   test("the default Print run is read as a new card reads it, on rows cards hang from only", () => {
@@ -132,27 +140,63 @@ describe("resolvedCardPatch: plain attributes", () => {
     expect(resolvedCardPatch({}, source())).toBeNull();
   });
 
-  test("a value is copied as stored: an old Card Thickness \"20pt\" does not throw", () => {
+  test("a value is applied as stored: an old Card Thickness \"20pt\" does not throw", () => {
     expect(resolvedCardPatch({}, source({ features: { cardThickness: "20pt" } }))).toEqual({
       features: { cardThickness: "20pt" },
     });
   });
 
-  test("an AU card whose row names a format keeps its Autographed", () => {
-    const row = source({ features: { autographed: "None", era: "Modern (1980-Now)" } });
+});
+
+describe("resolvedCardPatch: Autographed resolves as a new card does (mergeCardFeatures)", () => {
+  test("None, an AU card and a row format: the format", () => {
     expect(
-      resolvedCardPatch({ attributes: ["AU"], features: { autographed: "On Card" } }, row, "On Card"),
-    ).toEqual({ features: { autographed: "On Card", era: "Modern (1980-Now)" } });
-    // A card without AU takes the row's value, format or not.
+      resolvedCardPatch(
+        { attributes: ["AU"], features: { autographed: "Sticker/Label" } },
+        source({ features: { autographed: "None" }, autographFormat: "On Card" }),
+      ),
+    ).toEqual({ features: { autographed: "On Card" } });
+  });
+
+  test("a row that holds no Autographed gives an AU card its format", () => {
     expect(
-      resolvedCardPatch({ attributes: [], features: { autographed: "On Card" } }, row, "On Card")?.features
-        ?.autographed,
-    ).toBe("None");
-    // AU with no format on the row says nothing, so the row's value applies.
+      resolvedCardPatch({ attributes: ["AU"] }, source({ autographFormat: "On Card" })),
+    ).toEqual({ features: { autographed: "On Card" } });
+  });
+
+  test("a row holding a real value replaces the card's, whatever the format", () => {
     expect(
-      resolvedCardPatch({ attributes: ["AU"], features: { autographed: "On Card" } }, row)?.features
-        ?.autographed,
-    ).toBe("None");
+      resolvedCardPatch(
+        { attributes: ["AU"], features: { autographed: "None" } },
+        source({ features: { autographed: "On Card" }, autographFormat: "Sticker/Label" }),
+      ),
+    ).toEqual({ features: { autographed: "On Card" } });
+  });
+
+  test("a card without AU takes the row's value; the format says nothing for it", () => {
+    expect(
+      resolvedCardPatch(
+        { features: { autographed: "On Card" } },
+        source({ features: { autographed: "None" }, autographFormat: "On Card" }),
+      ),
+    ).toEqual({ features: { autographed: "None" } });
+  });
+
+  test("a row that holds \"None\" and no format replaces the card's own value", () => {
+    expect(
+      resolvedCardPatch(
+        { attributes: ["AU"], features: { autographed: "Sticker/Label" } },
+        source({ features: { autographed: "None" } }),
+      ),
+    ).toEqual({ features: { autographed: "None" } });
+  });
+
+  test("a row with nothing to say and no format leaves the card alone", () => {
+    expect(resolvedCardPatch({ attributes: ["AU"], features: { autographed: "Sticker/Label" } }, source())).toBeNull();
+    // An unknown format is no format.
+    expect(
+      resolvedCardPatch({ attributes: ["AU"] }, source({ autographFormat: "Hand Signed" })),
+    ).toBeNull();
   });
 });
 
@@ -220,34 +264,5 @@ describe("resolvedCardPatch: Print run", () => {
   test("the same run is matched; no row run leaves the card's run alone", () => {
     expect(resolvedCardPatch({ printRun: 99 }, source({ printRun: 99 }))).toBeNull();
     expect(resolvedCardPatch({ printRun: 25 }, source())).toBeNull();
-  });
-});
-
-describe("copyToRowFeatures: the rows below follow", () => {
-  test("the held keys and toggles are laid over the row's own; its node-only keys stay", () => {
-    expect(
-      copyToRowFeatures(
-        { era: "Vintage (1970-79)", autographFormat: "On Card", defaultPrintRun: "10", cardSize: "x" },
-        source({
-          features: { era: "Modern (1980-Now)", cardThickness: "35" },
-          traits: { isReprint: "false" },
-          printRun: 99,
-        }),
-      ),
-    ).toEqual({
-      era: "Modern (1980-Now)",
-      autographFormat: "On Card",
-      defaultPrintRun: "10",
-      cardSize: "x",
-      cardThickness: "35",
-      isReprint: "false",
-    });
-  });
-
-  test("null when the row already carries every value", () => {
-    expect(
-      copyToRowFeatures({ era: "Modern (1980-Now)", isReprint: "false" }, source({ features: { era: "Modern (1980-Now)" }, traits: { isReprint: "false" } })),
-    ).toBeNull();
-    expect(copyToRowFeatures(undefined, source())).toBeNull();
   });
 });

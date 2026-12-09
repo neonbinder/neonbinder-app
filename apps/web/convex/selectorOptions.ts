@@ -10030,7 +10030,7 @@ export const cascadeSelectorOptionTeams = internalMutation({
  * still edit Signed By afterward — this only seeds it. `features` is the
  * card's features as the write leaves them (a cleared `autographed` is absent
  * from it); `signedBy` is written into it and nothing else.
- * Shared by `setCardFeature` and Copy to Cards (NEO-773).
+ * Shared by `setCardFeature` and Update Cards (NEO-773).
  */
 export async function seedSignedByOnAutograph(
   ctx: { db: QueryCtx["db"] },
