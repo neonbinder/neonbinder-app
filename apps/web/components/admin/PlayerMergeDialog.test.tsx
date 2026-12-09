@@ -1,6 +1,6 @@
 /**
  * NEO-726 — the "Merge into…" dialog. `convex/react` is module-mocked and
- * routed by the (string-mocked) function reference, as `MlbUndoLink.test.tsx`
+ * routed by the (string-mocked) function reference, as `RemoveSyncLinks.test.tsx`
  * does: `useQuery` answers the picker's search, `useConvex().query` answers the
  * one-shot preview, `useMutation` is the paged `mergeStep`.
  */
@@ -534,7 +534,7 @@ describe("PlayerMergeDialog refusal", () => {
 
   it("shows the MLB and Wikidata refusals in full on one alert", async () => {
     const refusal =
-      "These two are linked to different MLB players, so they're two people. If one link is wrong, Undo link on that player first, then merge.";
+      "These two are linked to different MLB players, so they're two people. If one link is wrong, Remove Sync Links on that player first, then merge.";
     await openToPreview(previewOf({ refusal }));
     expect(screen.getByRole("alert").textContent).toBe(refusal);
   });

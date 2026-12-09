@@ -105,13 +105,13 @@ export type PlayerMergePlan = {
 
 /** The merged-away name and sport copy are worded for an operator who just picked both rows. */
 export const MERGE_DIFFERENT_MLB =
-  "These two are linked to different MLB players, so they're two people. If one link is wrong, Undo link on that player first, then merge.";
+  "These two are linked to different MLB players, so they're two people. If one link is wrong, Remove Sync Links on that player first, then merge.";
 export const MERGE_DIFFERENT_WIKIDATA =
   "These two have different Wikidata ids, so they're two people. If one is wrong, clear it on that player first, then merge.";
 
 /** NEO-771 — the refusal when both rows hold a different value in one source slot. */
 export const mergeDifferentSourceId = (slot: PlayerSourceSlot): string =>
-  `These two have different ${SOURCE_SLOT_WORDS[slot]}s, so they're two people. If one link is wrong, take it off that player first, then merge.`;
+  `These two have different ${SOURCE_SLOT_WORDS[slot]}s, so they're two people. If one link is wrong, Remove Sync Links on that player first, then merge.`;
 
 export const MERGE_PLAYER_CHANGED = "That player changed since you opened this. Close and try again.";
 

@@ -25,7 +25,7 @@ import { stintRange } from "@/lib/players/stint-range";
  * cameos, binders, questions, finish) until it answers `merged`, so no single
  * call reads more than a page of cards. Nothing is kept here after it ends.
  *
- * Keyboard and focus follow `MlbUndoLink`'s dialog contract, for the same
+ * Keyboard and focus follow `RemoveSyncLinks`'s dialog contract, for the same
  * reason: Escape cancels, focus opens on the first safe control (the picker),
  * Tab is trapped and the page behind goes `inert`, and focus returns to what
  * opened the dialog. The preview step parks focus on the title, which already

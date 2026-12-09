@@ -111,7 +111,7 @@ describe("planPlayerMerge: scalar facts", () => {
       [],
     );
     expect(plan.refusal).toBe(MERGE_DIFFERENT_MLB);
-    expect(plan.refusal).toContain("Undo link on that player first");
+    expect(plan.refusal).toContain("Remove Sync Links on that player first");
     expect(plan.conflicts).toEqual([]);
     const text = JSON.stringify([plan.refusal, plan.conflicts, plan.fingerprint]);
     expect(text).not.toContain("111222");
