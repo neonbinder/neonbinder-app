@@ -195,4 +195,20 @@ crons.daily(
   {},
 );
 
+/**
+ * NEO-771 — the nightly football sync (nflverse): the season's rosters (a
+ * season added to each player's stint on his team, a CUT closing an open one)
+ * and its head coaches, with every disagreement left as an "nflverse:"
+ * suggestion in Player Management. Daily at 11:00 UTC (nflverse refreshes at
+ * about 07:00Z, and the MLB night has its own hour). A no-op unless
+ * `FOOTBALL_SYNC_ENABLED` is "true": the entry returns before any fetch or
+ * read. See `footballSync.ts` and `docs/operations/neo-771-football-nightly.md`.
+ */
+crons.daily(
+  "sync football rosters and coaches",
+  { hourUTC: 11, minuteUTC: 0 },
+  internal.footballSync.nightly,
+  {},
+);
+
 export default crons;
