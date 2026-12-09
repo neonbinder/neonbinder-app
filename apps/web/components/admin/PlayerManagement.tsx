@@ -2069,7 +2069,7 @@ function PlayerDetail({
         <h3
           ref={headingRef}
           tabIndex={-1}
-          className="scroll-mt-20 text-lg font-semibold leading-tight focus-outline focus-visible:rounded-sm"
+          className="scroll-mt-20 min-w-0 wrap-anywhere text-lg font-semibold leading-tight focus-outline focus-visible:rounded-sm"
         >
           {player.name}
         </h3>
