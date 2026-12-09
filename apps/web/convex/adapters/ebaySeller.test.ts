@@ -421,7 +421,7 @@ describe("request shapes and headers", () => {
     expect(lines.join("\n")).not.toContain("SECRET-BODY");
   });
 
-  test("a refusal logs eBay's ids, its text and the field it names; the failure itself still says only NB's words", async () => {
+  test("a refusal logs eBay's ids, its text and the field it names; the failure's own sentence is NB's, with eBay's redacted text beside it", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     // The shape of the sandbox's answer to an eSE fulfillment policy (20403).
     answers.push(
@@ -463,7 +463,12 @@ describe("request shapes and headers", () => {
       ],
     });
     expect(r).toMatchObject({ ok: false, failure: { kind: "http", errorIds: [20403], message: "eBay turned that one down. Try again in a bit." } });
-    expect(JSON.stringify(r)).not.toMatch(/shipping service|XPATH/);
+    // The 4xx refusal carries eBay's redacted entries (NEO-762); the sentence stays NB's.
+    expect(r).toMatchObject({
+      ok: false,
+      failure: { errors: [{ errorId: 20403, message: "Invalid .", longMessage: "Please select a valid shipping service." }] },
+    });
+    expect(r.ok ? "" : r.failure.message).not.toMatch(/shipping service|XPATH/);
   });
 
   test("the logged eBay text never carries the token, the request body or what looks like the seller's data", async () => {

@@ -956,7 +956,7 @@ describe("MySlabs drain: MySlabs' answers", () => {
     }
   });
 
-  test("a 400 on one card is that card's rejection in NB's words; the others still go up", async () => {
+  test("a 400 on one card is that card's rejection with MySlabs' own line; the others still go up", async () => {
     const s = await setup();
     const v = await seedVariant(s.t, { cards: [{ number: "1" }, { number: "2" }] });
     for (const cardId of v.cardIds) await addWithPhoto(s, cardId, { homeId: s.box, condition: "Near Mint", minPriceCents: 2500 });
@@ -965,8 +965,9 @@ describe("MySlabs drain: MySlabs' answers", () => {
     await drain(s);
     expect(myslabs.slabs.size).toBe(1);
     const rec = await record(s, v.variantId);
-    expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], reason: "rejected", detail: MYSLABS_CARD_REJECTED.publish }]);
-    expect(JSON.stringify(rec)).not.toContain("price is invalid");
+    expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], reason: "rejected", detail: "price is invalid." }]);
+    // Only the one sanitised line: the other field's text never rides along.
+    expect(JSON.stringify(rec)).not.toContain("bad");
     // The refused card has no link left posting.
     expect(await linkFor(s, v.cardIds[0], "R-A")).toMatchObject({ status: "ended" });
   });
@@ -1022,7 +1023,7 @@ describe("MySlabs drain: MySlabs' answers", () => {
     await drain(s);
     expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
     expect((await record(s, v.variantId))?.problems).toEqual([
-      { cardId: card, reason: "rejected", detail: MYSLABS_CARD_REJECTED.offers },
+      { cardId: card, reason: "rejected", detail: "sold." },
     ]);
   });
 });

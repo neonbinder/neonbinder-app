@@ -166,10 +166,11 @@ export function problemCopyReadOnly(platform: ListingPlatform): Record<ListingPr
 export const PROBLEM_COPY_READ_ONLY: Record<ListingProblemReason, string> = problemCopyReadOnly("bsc");
 
 /**
- * The full sentence for one problem: for `rejected`, NB's own sentence for
- * what didn't go through (the server writes it: eBay's `EBAY_CARD_REJECTED`,
- * BSC's `rejectedPushDetail`), said as ours, never framed as a quote from the
- * platform; for `missingAspect` the detail it wants, when the server names
+ * The full sentence for one problem: for `rejected`, the server's `detail`:
+ * NB's own sentence for a refusal NB has seen the platform return (eBay 25007
+ * on publish), else the platform's own sanitised one-line reason (MySlabs and
+ * eBay, NEO-762), else NB's step sentence (`EBAY_CARD_REJECTED`,
+ * `MYSLABS_CARD_REJECTED`; BSC's `rejectedPushDetail` gives no reason); for `missingAspect` the detail it wants, when the server names
  * it ("Team").
  *
  * `surface` is where the sentence shows. Only the dashboard's Sync status

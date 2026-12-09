@@ -102,6 +102,7 @@ import {
   bulkCreateOffers,
   bulkCreateOrReplaceInventoryItems,
   bulkUpdatePriceQuantity,
+  ebayRefusalLine,
   getCardCategoryAspects,
   getOfferBySku,
   openEbaySellerSession,
@@ -118,6 +119,7 @@ import {
 import { storedProblems } from "../lib/collection/sync-report";
 import { EBAY_SANDBOX_TEST_PICTURE_URL, ebayHasPictureUpload } from "./lib/ebayEnv";
 import { cardTraits } from "./lib/cardAttributes";
+import { refusalDetail } from "./lib/refusalDetail";
 import { tagMapForTokens } from "./lib/attributeTags";
 import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
 import { newAttributeTagReadCache, tagMapForAttributes } from "./lib/attributeTagStore";
@@ -655,7 +657,8 @@ export const EBAY_STEP_SAYS: Record<EbayStep | "aspects", { refused: string; bus
 
 /**
  * One card eBay turned down, by step (shown after "eBay turned this one
- * down."). Never eBay's text or error ids: those go to the log line.
+ * down."). The fallback: shown only when eBay's own refusal carried no
+ * readable text (NEO-762). eBay's error ids never reach the card.
  */
 export const EBAY_CARD_REJECTED: Record<EbayStep, string> = {
   photos: "Its photos didn't go through. Check them on the card, then press Sync.",
@@ -663,6 +666,24 @@ export const EBAY_CARD_REJECTED: Record<EbayStep, string> = {
   offers: "Its price or your eBay shipping, payment and returns picks didn't pass. Check them in Profile → Credentials → eBay, then press Sync.",
   publish: "It didn't go live. Check eBay's Seller Hub for a selling limit, then press Sync.",
   withdraw: "eBay didn't take NeonBinder's zero for this listing.",
+};
+
+/**
+ * The refusals eBay has actually been seen to return, by step then error id,
+ * with NB's own sentence for each (NEO-762). Jason, 2026-12-09: a refusal gets
+ * NB's wording only if a marketplace actually returned it; every other refusal
+ * shows eBay's own sanitised line (`ebayRefusalLine`), else the step sentence
+ * above. Keyed on eBay's numeric error id, never on its text.
+ *
+ * 25007 on publish: the sandbox's `publish #refused` answer was a 400 with
+ * errorId 25007 (a fulfillment policy with no shipping service;
+ * `services/fake-bsc/CONTRACT.md`, eBay publish refusals).
+ */
+export const EBAY_OBSERVED_REFUSALS: Partial<Record<EbayStep, Readonly<Record<number, string>>>> = {
+  publish: {
+    25007:
+      "eBay wants at least one shipping service on this listing. Check the shipping policy you picked in Profile → Credentials → eBay, then press Sync.",
+  },
 };
 
 /** A step's failure in NB words: the adapter's own sentences for a session or pause; the step's for the rest. */
@@ -689,8 +710,11 @@ function rejectedDetail(
   fulfillmentPolicyId?: string,
 ): string {
   // eBay's numeric ids and, from a bulk entry, its redacted text and
-  // parameters (`ebayErrorDetailsOf`) go to the log, never the sync record.
-  // A single call's text is already on its own `ebay_seller_error` line.
+  // parameters (`ebayErrorDetailsOf`) go to the log. A single call's text is
+  // already on its own `ebay_seller_error` line. The sync record gets, in
+  // order: NB's sentence for a refusal eBay has been seen to return
+  // (`EBAY_OBSERVED_REFUSALS`, by error id), else eBay's own sanitised line
+  // (`ebayRefusalLine`), else the step sentence (NEO-762).
   console.log(
     JSON.stringify({
       msg: "ebay_listing_rejected",
@@ -701,7 +725,10 @@ function rejectedDetail(
       ...(fulfillmentPolicyId ? { fulfillmentPolicyId: fulfillmentPolicyId.slice(0, 64) } : {}),
     }),
   );
-  return EBAY_CARD_REJECTED[step].slice(0, MAX_DETAIL);
+  const observed = EBAY_OBSERVED_REFUSALS[step];
+  const known = observed ? errorIds.find((id) => observed[id] !== undefined) : undefined;
+  if (observed && known !== undefined) return observed[known].slice(0, MAX_DETAIL);
+  return refusalDetail(ebayRefusalLine(errors), MAX_DETAIL) ?? EBAY_CARD_REJECTED[step].slice(0, MAX_DETAIL);
 }
 
 const SELLER_CONFLICT_ERROR =
@@ -1360,7 +1387,7 @@ async function syncEbayVariant(
     const stored = plan.link?.images ?? [];
     const images: Array<{ url: string; photoToken: string; expiresAt?: number }> = [];
     let complete = true;
-    let refused: readonly number[] | null = null;
+    let refused: EbayFailure | null = null;
     for (const photo of plan.photos) {
       const known = stored.find((image) => reusable(image, photo.key, live));
       if (known) {
@@ -1389,7 +1416,7 @@ async function syncEbayVariant(
       });
       if (!up.ok) {
         if (STOPPING.has(up.failure.kind)) return (await stopOn(up)) as VariantResult;
-        if (photoRefused(up.failure)) refused = up.failure.errorIds ?? [];
+        if (photoRefused(up.failure)) refused = up.failure;
         else photosStopped = up.failure;
         complete = false;
         break;
@@ -1401,8 +1428,8 @@ async function syncEbayVariant(
       });
     }
     if (refused !== null) {
-      // eBay said no to this card's picture: the card says so in NB words.
-      reject(plan, "photos", refused);
+      // eBay said no to this card's picture: the card shows eBay's reason, else NB's sentence.
+      reject(plan, "photos", refused.errorIds ?? [], refused.errors);
       continue;
     }
     if (!complete) {
@@ -1513,7 +1540,7 @@ async function syncEbayVariant(
     }
     const r = await updateOffer(ctx, session, plan.offerId as string, offerBody(plan, false));
     if (!r.ok && STOPPING.has(r.failure.kind)) return (await stopOn(r)) as VariantResult;
-    if (!r.ok) reject(plan, "offers", r.failure.errorIds ?? []);
+    if (!r.ok) reject(plan, "offers", r.failure.errorIds ?? [], r.failure.errors);
   }
 
   // 5. Price and quantity on live listings that changed only those (the
@@ -1629,7 +1656,7 @@ async function syncEbayVariant(
     if (!r.ok && STOPPING.has(r.failure.kind)) return (await stopOn(r)) as VariantResult;
     // 404: eBay no longer has the offer live (ended or sold out elsewhere).
     if (!r.ok && r.failure.httpStatus !== 404) {
-      problems.push({ cardId: link.cardId, reason: "rejected", detail: rejectedDetail("withdraw", r.failure.errorIds ?? []) });
+      problems.push({ cardId: link.cardId, reason: "rejected", detail: rejectedDetail("withdraw", r.failure.errorIds ?? [], r.failure.errors) });
       // A gone card has no other way back to this listing: keep its row queued.
       if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
       continue;

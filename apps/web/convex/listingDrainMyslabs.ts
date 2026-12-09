@@ -78,6 +78,7 @@ import {
 } from "./lib/myslabsListing";
 import { storedProblems } from "../lib/collection/sync-report";
 import { myslabsSettingsOf } from "./lib/myslabsSettings";
+import { refusalDetail } from "./lib/refusalDetail";
 import {
   createSlab,
   deleteSlab,
@@ -370,7 +371,7 @@ export const MYSLABS_STEP_SAYS: Record<MyslabsStep, { refused: string; busy: str
   },
 };
 
-/** One card MySlabs turned down, by step. Never MySlabs' text. */
+/** One card MySlabs turned down, by step. The fallback: shown only when MySlabs' refusal carried no readable reason (NEO-762). */
 export const MYSLABS_CARD_REJECTED: Record<MyslabsStep, string> = {
   offers: "Its price or details didn't go through. Check the card, then press Sync.",
   publish: "It didn't go up. Check the card's photos and details, then press Sync.",
@@ -923,7 +924,8 @@ async function syncMyslabsVariant(
     await ctx.runMutation(internal.listingDrainMyslabs.recordMyslabsLinks, { ownerId, leaseToken, links: writes });
   };
   const reject = (cardId: Id<"cardChecklist">, step: MyslabsStep, failure: MyslabsFailure) => {
-    // MySlabs' status goes to the log line (the adapter wrote it); the card gets NB's sentence.
+    // MySlabs' status goes to the log line (the adapter wrote it). The card gets
+    // MySlabs' own sanitised reason when it gave one (NEO-762), else NB's step sentence.
     console.log(
       JSON.stringify({
         msg: "myslabs_listing_rejected",
@@ -933,7 +935,7 @@ async function syncMyslabsVariant(
         ...(failure.detail ? { detail: failure.detail } : {}),
       }),
     );
-    problems.push({ cardId, reason: "rejected", detail: MYSLABS_CARD_REJECTED[step].slice(0, MAX_DETAIL) });
+    problems.push({ cardId, reason: "rejected", detail: refusalDetail(failure.detail, MAX_DETAIL) ?? MYSLABS_CARD_REJECTED[step].slice(0, MAX_DETAIL) });
   };
   /** A refusal (4xx) of one card's call; everything else (busy, unreadable, unknown outcome) ends the variant. */
   const isRefusal = (f: MyslabsFailure): boolean =>

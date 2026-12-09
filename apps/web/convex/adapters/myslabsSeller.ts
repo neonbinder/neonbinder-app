@@ -21,10 +21,11 @@
  * an NB-written sentence plus the HTTP status; the sentence is never MySlabs'
  * own text (which can echo the request). A refusal (a 4xx other than 401 and
  * 429) also carries `detail`, a short sanitised line from MySlabs' error body
- * (`myslabsErrorDetail`), for the log and the operator's eyes in the log only:
- * nothing user-facing reads it. Logs carry platform, operation, status, timing
- * and that detail: never a token or a request body we send; the detail is
- * MySlabs' own reason text, sanitised. A 429 names when to come back
+ * (`myslabsErrorDetail`). The drain stores it on the card's sync problem and
+ * the collector reads it after "MySlabs turned this one down. Reason:"
+ * (NEO-762). Logs carry platform, operation, status, timing and that detail:
+ * never a token or a request body we send; the detail is MySlabs' own reason
+ * text, sanitised. A 429 names when to come back
  * (`retryAfterMs`, parsed by `lib/myslabsListing.myslabsThrottleWaitMs`); the
  * adapter does not retry it, the drain parks the owner until then.
  *
@@ -79,7 +80,7 @@ export interface MyslabsFailure {
   retryAfterMs?: number;
   /** NB-written; safe for logs and the sync record. */
   message: string;
-  /** MySlabs' own reason for a refusal, one sanitised line (`myslabsErrorDetail`). Log-only: never shown to a user or stored. */
+  /** MySlabs' own reason for a refusal, one sanitised line (`myslabsErrorDetail`). Stored on the card's sync problem and shown to the collector (NEO-762), so it stays sanitised and short. */
   detail?: string;
 }
 
