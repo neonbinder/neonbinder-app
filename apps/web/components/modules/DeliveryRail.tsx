@@ -96,7 +96,7 @@ export default function DeliveryRail({
           )}
           <Marker state={stop.state} problem={problem} last={index === stops.length - 1} />
           <span
-            className={`w-full min-w-0 text-[0.6875rem] leading-snug [overflow-wrap:anywhere] hyphens-auto min-[360px]:text-xs sm:text-sm ${
+            className={`w-full min-w-0 text-[0.6875rem] leading-snug [overflow-wrap:anywhere] hyphens-auto min-[360px]:px-0.5 min-[360px]:text-xs sm:px-2 sm:text-sm ${
               stop.state === "upcoming" ? "text-ink-3" : stop.state === "current" ? "font-semibold text-ink" : "text-ink-2"
             }`}
           >
