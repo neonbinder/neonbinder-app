@@ -14,20 +14,25 @@
 //      off BSC's). NB's own numbers stay bare: `#26`, never `#BCV-26`. That is the
 //      shape the fix is about (a bare NB number against a prefixed BSC one), so the
 //      spec asserts it and cannot silently stop testing it.
-//   2. A collector makes a box, puts a common price on the checklist, starts
-//      syncing, stocks one copy each of #26 Dak Prescott and #54 Patrick Mahomes
-//      II (BSC's BCV-26 and BCV-54, the cards the owner named) and presses Sync.
-//      The price comes before listing starts: a price set while listing queues
-//      the variant's first card as a wake row, a third entry on Sync status.
-//      Sync status reads the set listed, 2 listed, with nothing held back and no
-//      "numbers this card differently" line.
+//   2. A collector names themselves on the public profile (Admin names a
+//      collector by display name, else @username), makes a box, puts a common
+//      price on the checklist, starts syncing, stocks one copy each of #26 Dak
+//      Prescott and #54 Patrick Mahomes II (BSC's BCV-26 and BCV-54, the cards
+//      the owner named) and presses Sync. The price comes before listing
+//      starts: a price set while listing queues the variant's first card as a
+//      wake row, a third entry on Sync status. Sync status (NEO-759, by set)
+//      reads the set "Synced, 2 listed" under Recent syncs, with no error and
+//      no "numbers this card differently" line; Admin -> Sync Status holds the
+//      finished run's steps and its count line ("2 listed"), nothing held back
+//      or skipped (the seller's tab no longer draws a finished run's steps).
 //      NEO-752: with the two boxed (after that Sync), Chrome holds collected
 //      cards, so in the Set Builder its row reads "Check for new cards" (said
 //      why in its description) and a press adds only BSC's two Chrome cards
 //      Base doesn't have ("Chrome — Added 2 new cards (checked BSC).", 198 to
 //      200, the boxed cards kept); a second press reads "No new cards (checked
 //      BSC)." (`checkChromeForNewCards`).
-//   3. They take both back to 0 and Sync again: both are taken off BSC.
+//   3. They take both back to 0 and Sync again: the set reads "Synced, 0
+//      listed", and Admin's count line has both taken to 0.
 //   4. They stop: the BSC sign-in is removed and saved again WITHOUT listing=on.
 //      The afterEach does the same on a failure, after first zeroing the rows.
 //
@@ -51,8 +56,9 @@
 // BSC round trips on data nothing synced yet (the fake, NEO-552): each waits 7 s
 // plus the seconds "Waiting on BuySportsCards" is up (`expectAfterMarketplace`), and
 // the drill helpers keep their old ceilings only while SportLots is live
-// (`expectStepWithSportLots`). Sync is walked one ledger step at a time
-// (`followRunToEnd`). The one other wait above 7 s is the seed hop's sign-in when
+// (`expectStepWithSportLots`). Sync is walked one step at a time on the tab's
+// "Syncing now" chips (`followRunToRest`), and the finished run's steps are read
+// on Admin afterwards. The one other wait above 7 s is the seed hop's sign-in when
 // the sign-in is saved again (`SEED_SIGN_IN`). The first
 // press can also meet a worker whose BuySportsCards seller account NeonBinder is
 // still waiting to hear (NEO-483): Sync status says BuySportsCards is slow to confirm the seller account
@@ -81,15 +87,20 @@ import {
   collectorCascade,
   createBox,
   deleteOpenBox,
+  expectNothingSent,
   expectRunOrSellerWait,
+  finishedRun,
   followRunToEnd,
   followRunToRest,
   inventoryTabs,
+  openAdminSyncStatus,
   putOtherBoxesInPerson,
   quantityField,
   queueSettled,
   syncRun,
+  syncStatusTab,
   walkForCleanup,
+  type FinishedRun,
 } from "../../support/collection";
 import { BSC_PATH, bscFault } from "../../support/bscFake";
 import { removeBscSignIn, saveBscSignIn } from "../../support/credentials";
@@ -170,14 +181,38 @@ const written: {
 /** The key that leaves a quantity field: Tab on a desktop, Enter on a phone. */
 const leaveKey = (isMobile: boolean) => (isMobile ? "Enter" : "Tab");
 
-/** The Sync status screen's BuySportsCards section and this set's "Last sync by set" row. */
-function syncStatus(scope: Page | Locator) {
-  const platform = scope.getByRole("region", { name: BSC, exact: true });
-  const row = platform
-    .getByRole("list", { name: "Last sync by set" })
-    .getByRole("listitem")
-    .filter({ hasText: SET_LABEL });
-  return { platform, row };
+/**
+ * NEO-759: Admin -> Sync Status for this worker's collector, opened on a SECOND
+ * page so the seller's page keeps its place (the drilled checklist, its
+ * history, which Back steps through). The seller's tab no longer draws a
+ * finished run's steps or its count line ("2 listed", "2 taken to 0"); Admin
+ * still does, so each press's outcome is read there, after the walk on the tab.
+ * Closed only when `check` passed, so a red keeps it for the failure screenshot.
+ * (The Future Stars listing spec has the same few lines.)
+ */
+async function onAdmin(page: Page, collector: string, check: (run: FinishedRun) => Promise<void>): Promise<void> {
+  const admin = await page.context().newPage();
+  const region = await openAdminSyncStatus(admin, collector);
+  await check(finishedRun(region, SET_LABEL, BSC));
+  await admin.close();
+}
+
+/**
+ * A finished run on Admin that sent (the BuySportsCards ledger folds every read
+ * into one "Gathering data" item, then the update steps in run order, and drops
+ * the double-checks), or one that sent nothing ("Gathering data" then "Nothing
+ * new to send"). The positives come first, so the negatives cannot pass on a
+ * missing list.
+ */
+async function expectFolded(run: FinishedRun, sent: boolean): Promise<void> {
+  await expect(run.last).toBeVisible();
+  if (sent) {
+    await expect(run.last.getByRole("listitem")).toContainText([/^Gathering data, done$/, new RegExp(`^${escapeRegExp(SEND)}, done$`)]);
+    await expect(run.nothingNew()).toHaveCount(0);
+  } else {
+    await expectNothingSent(run);
+  }
+  await expect(run.last.getByRole("listitem", { name: /^(Read|Double-check) / })).toHaveCount(0);
 }
 
 /** Profile -> Credentials' "Listing on BuySportsCards" section. */
@@ -457,8 +492,7 @@ test.afterEach(async ({ context, isMobile }, testInfo) => {
         // so the Sync below is the one that sees the zeros.
         await clean.goto("/inventory?tab=sync");
         await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
-        const before = syncStatus(clean);
-        await followRunToEnd(before.platform, syncRun(before.platform, SET_LABEL, BSC), undefined, {}, BSC);
+        await followRunToEnd(clean, syncRun(clean, SET_LABEL, BSC), undefined, {}, BSC);
         await clean.goto("/inventory?tab=checklists");
         await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
         const checklist = await drillToChrome(clean);
@@ -470,15 +504,14 @@ test.afterEach(async ({ context, isMobile }, testInfo) => {
           'no "Syncing ... now" toast: the zeroing press was answered "just synced", so no run is coming',
         ).toBeVisible();
         await clean.goto("/inventory?tab=sync");
-        const zeroing = syncStatus(clean);
-        const zeroingRun = syncRun(zeroing.platform, SET_LABEL, BSC);
+        const zeroingRun = syncRun(clean, SET_LABEL, BSC);
         // The zeroing run is walked to rest with the press's queued cards as the
         // evidence (`queueSettled`), the seller-account claim wait covered (BSC passed),
         // so a run held for the seller account does not fail the hook on a flat 7 s gate.
         // A walk that stalls is tried again, and the hook rethrows what it could not do.
         cleanupFailure = await walkForCleanup(async () => {
-          await followRunToRest(zeroing.platform, zeroingRun, queueSettled(zeroing.platform, SET_LABEL), {}, BSC);
-          await expect(zeroing.row.getByText(/^0 listed/)).toBeVisible();
+          await followRunToRest(clean, zeroingRun, queueSettled(clean, SET_LABEL, BSC), {}, BSC);
+          await expect(zeroingRun.listed(0)).toBeVisible();
         });
       }
     } finally {
@@ -521,8 +554,21 @@ test(
     const boxSpine = (cards: number) =>
       boxes.getByRole("button", { name: `${boxName}, box, ${cardsWord(cards)} for sale`, exact: true });
 
+    // --- 0. A name the admin screen can show: the label of "this worker's collector" ---
+    // NEO-759: each run's steps are read on Admin -> Sync Status, which names a
+    // collector by display name, else @username, else an opaque id. The per-user
+    // reset leaves no public profile, so the spec sets its own.
+    const collector = `Seller${env.ATTEMPT_TOKEN}`;
+    await signIn("/profile/public");
+    await expect(page.getByRole("heading", { name: "Profile Settings" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await page.getByLabel(/^Username/).fill(env.TEST_USERNAME);
+    await page.getByLabel("Display Name").fill(collector);
+    await page.getByRole("button", { name: "Save Public Profile" }).click();
+    await expect(page.getByText(/^Profile saved/)).toBeVisible();
+
     // --- 1. The set, built through the Set Builder: prefix first, then the cards ---
-    await signIn("/set-selector");
+    // A full page load, so the launch gate (cold app + Clerk handshake) applies.
+    await page.goto("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
     await buildFixture(page, env);
 
@@ -634,15 +680,17 @@ test(
     // --- 6. Before Sync: Sync status queues the two cards ----------------------------
     await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=sync/);
-    const { platform, row } = syncStatus(page);
-    await expect(platform.getByRole("heading", { level: 2, name: BSC, exact: true })).toBeVisible();
-    await expect(platform.getByText("Listing", { exact: true })).toBeVisible();
-    await expect(platform.getByRole("heading", { level: 3, name: "Queued for the next sync (2)", exact: true })).toBeVisible();
-    const queued = platform.getByRole("list", { name: "Queued for the next sync (2)" }).getByRole("listitem");
+    // NEO-759: one queue for the whole tab, by set; under 5 cards it names each
+    // card: "<card> in <set> on <platform>", then "queued <time>".
+    const tab = syncStatusTab(page);
+    await expect(tab.drawn).toBeVisible();
+    const queued = tab.queue(2).getByRole("listitem");
     await expect(queued).toHaveCount(2);
     for (const short of [CARD_A, CARD_B]) {
       const [number] = short.split(" ");
-      await expect(queued.filter({ hasText: new RegExp(`^${escapeRegExp(number)} .* in ${escapeRegExp(SET_LABEL)}`) })).toHaveCount(1);
+      await expect(
+        queued.filter({ hasText: new RegExp(`^${escapeRegExp(number)} .* in ${escapeRegExp(SET_LABEL)} on ${BSC}queued `) }),
+      ).toHaveCount(1);
     }
     await expectAccessible(page, { label: "Inventory Sync status, two Chrome cards queued" });
 
@@ -660,54 +708,59 @@ test(
     await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=sync/);
     // The live BSC round trip, one step per wait (`followRunToRest`, NEO-433): the
-    // new run is in view (its ledger under Running now, or its own result line if
-    // it already finished); the walk then waits for the step the run is on to
-    // land, again and again, until the press's queued cards are gone and the
-    // platform is idle, which proves a run that started after the press has
+    // walk waits for the step the run is on (a chip under "Syncing now") to land,
+    // again and again, until the press's queued cards are gone and the set is idle
+    // on BuySportsCards, which proves a run that started after the press has
     // finished. Every step gets 7 s plus the seconds BSC is visibly holding it
     // (support/marketplace-wait.ts): a read has no ceiling of its own any more (the fake
     // answers the sheet in 0.8 s at most).
     //
     // NEO-483: this is the worker's first press on a freshly saved sign-in, so
     // NeonBinder may still be waiting for BuySportsCards to name the seller account.
-    // Sync status then says BuySportsCards is slow to confirm the seller account (no
+    // The BuySportsCards tile then says it is slow to confirm the seller account (no
     // run, no result line yet) and the run starts by itself when the answer lands: the walk's claim
     // wait covers it (SELLER_ACCOUNT_CAP_MS). `expectRunOrSellerWait` settles on
     // whichever state the press led to and checks the wait line for accessibility.
-    // Both orders reach the same unconditional asserts below (R2): the ledger, the
-    // "2 listed" line, nothing held back. "Seller account in use", or a
-    // gave-up sentence (still hasn't confirmed / isn't set up to sell), throws by name.
-    const run = syncRun(platform, SET_LABEL, BSC);
-    const resultLine = row.getByText(/^\d+ listed/);
-    const settled = queueSettled(platform, SET_LABEL);
-    await expectRunOrSellerWait(platform, run, settled, { marketplace: BSC, label: "Inventory Sync status, waiting on BuySportsCards for the seller account" });
-    await followRunToRest(platform, run, settled, {}, BSC);
-    await expect(run.last).toBeVisible();
-    await expect(run.gathered()).toBeVisible();
-    await expect(resultLine).toBeVisible();
-    // THE FEATURE: both prefix-built Chrome cards list. Before NEO-458 the planner
-    // refused both for a number BSC spells with a prefix and NB without ("0 listed,
-    // 2 skipped", "2 held back"); since NEO-719 there is no number check at all, so
-    // this named absence guards against that hold coming back, and the "held back"
-    // and "skipped" absences below catch a card the build left unlinked.
+    // Both orders reach the same unconditional asserts below (R2): the set's
+    // "Synced, 2 listed" line, then Admin's ledger and count line, nothing held
+    // back. A tile saying the seller account already lists from another account,
+    // or a gave-up sentence (still hasn't confirmed / isn't set up to sell), throws by name.
+    const run = syncRun(page, SET_LABEL, BSC);
+    const settled = queueSettled(page, SET_LABEL, BSC);
+    await expectRunOrSellerWait(page, run, settled, { marketplace: BSC, label: "Inventory Sync status, waiting on BuySportsCards for the seller account" });
+    await followRunToRest(page, run, settled, {}, BSC);
+    // THE FEATURE: both prefix-built Chrome cards list. The tab's line reads
+    // "Synced, 2 listed": "Synced" is said only on a line with no error, and a
+    // card held back for a number BSC spells differently (or for no BSC match)
+    // is an error the crew must fix, so it would read "<N> listed, <M> errors".
+    await expect(run.listed(2)).toBeVisible();
+    // Before NEO-458 the planner refused both for a number BSC spells with a
+    // prefix and NB without; since NEO-719 there is no number check at all, so
+    // this named absence (after the positive above) guards against that hold
+    // coming back as an error under the set.
     await expect(
-      row.getByText(/numbers this card differently/),
+      tab.setItem(SET_LABEL).getByText(/numbers this card differently/),
       "a Chrome card was held back as numbered differently: BSC's BCV-26 against NB's 26",
     ).toHaveCount(0);
-    await expect(row.getByText(/^2 listed(, 2 updated)?$/)).toBeVisible();
-    await expect(row.getByText(/^Synced /)).toBeVisible();
-    await expect(row.getByText(/held back/)).toHaveCount(0);
-    await expect(row.getByText(/skipped/)).toHaveCount(0);
-    // Two orders are real (NEO-433): the press sent the cards (the ledger holds
-    // the send and its double-check), or the 15-minute poll listed them first and
-    // the press was a full read that sent nothing ("Nothing new to send"). Each is
-    // a hard assert.
-    if (await run.last.getByRole("listitem", { name: `${SEND}, done`, exact: true }).isVisible()) {
-      await expect(run.confirmLanded()).toBeVisible();
-    } else {
-      await expect(run.nothingNew()).toBeVisible();
-    }
-    await expectAccessible(page, { label: "Inventory Sync status, 2 Chrome cards listed, none held back" });
+    await expectAccessible(page, { label: "Inventory Sync status, 2 Chrome cards listed, no error" });
+    // The run's steps and its count line, on Admin (NEO-759).
+    await onAdmin(page, collector, async (listed) => {
+      // Positives first (R2): the count line, the result sentence, the folded ledger.
+      await expect(listed.row.getByText(/^2 listed(, 2 updated)?$/)).toBeVisible();
+      await expect(listed.row.getByText(/^Synced /)).toBeVisible();
+      await expect(listed.gathered()).toBeVisible();
+      await expect(
+        listed.row.getByText(/numbers this card differently/),
+        "a Chrome card was held back as numbered differently: BSC's BCV-26 against NB's 26",
+      ).toHaveCount(0);
+      await expect(listed.row.getByText(/held back/)).toHaveCount(0);
+      await expect(listed.row.getByText(/skipped/)).toHaveCount(0);
+      // Two orders are real (NEO-433): the press sent the cards (the folded
+      // ledger holds the send), or the 15-minute poll listed them first and the
+      // press was a full read that sent nothing ("Gathering data" then "Nothing
+      // new to send"). Each is a hard assert.
+      await expectFolded(listed, await listed.step(SEND).isVisible());
+    });
 
     // --- 7b. NEO-752: Chrome holds collected cards, so the Set Builder only adds new ones ---
     // After the Sync on purpose: the seller account is confirmed and no run is
@@ -728,28 +781,35 @@ test(
     await expect(said(`Syncing ${TITLE} now. Watch it on Sync status.`)).toBeVisible();
     await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=sync/);
-    const takeDown = syncRun(platform, SET_LABEL, BSC);
-    const takenLine = row.getByText(/^0 listed(, \d+ updated)?, 2 taken to 0$/);
-    await expect(takeDown.underWay(takenLine.or(row.getByText(/^0 listed/)).first())).toBeVisible();
-    // The walk ends only when the press's queued cards are gone and the platform
-    // is idle, so the row read next is a run that started after the press, finished.
-    await followRunToRest(platform, takeDown, queueSettled(platform, SET_LABEL), {}, BSC);
-    await expect(takeDown.last).toBeVisible();
-    await expect(takeDown.gathered()).toBeVisible();
-    await expect(row.getByText(/held back/)).toHaveCount(0);
-    // Press first: the run sent the two zeros (the send is in the finished
-    // ledger, with its double-check, and the line says "2 taken to 0"). Poll
-    // first (NEO-433): the poll already took the cards off and the press, a full
-    // read, sent nothing. Accepted limit (Jason, NEO-433): a takedown that sent
-    // nothing cannot tell the poll from anything else having zeroed them on the
-    // fake seller account (the worker's own, NEO-552), so the poll is the only other writer.
-    if (await takeDown.last.getByRole("listitem", { name: `${SEND}, done`, exact: true }).isVisible()) {
-      await expect(takenLine).toBeVisible();
-      await expect(takeDown.confirmLanded()).toBeVisible();
-    } else {
-      await expect(row.getByText(/^0 listed$/)).toBeVisible();
-      await expect(takeDown.nothingNew()).toBeVisible();
-    }
+    const takeDown = syncRun(page, SET_LABEL, BSC);
+    // The new run is in view: under "Syncing now", or its own "Synced, 0 listed"
+    // line (the last run's line reads 2 listed, so it cannot stand in).
+    await expect(takeDown.underWay(takeDown.listed(0))).toBeVisible();
+    // The walk ends only when the press's queued cards are gone and the set is
+    // idle on BuySportsCards, so the line read next is a run that started after
+    // the press, finished.
+    await followRunToRest(page, takeDown, queueSettled(page, SET_LABEL, BSC), {}, BSC);
+    await expect(takeDown.listed(0)).toBeVisible();
+    await onAdmin(page, collector, async (off) => {
+      const takenLine = off.row.getByText(/^0 listed(, \d+ updated)?, 2 taken to 0$/);
+      // The ledger is asserted BEFORE the branch (R2), so a row with none is red in every outcome.
+      await expect(off.last).toBeVisible();
+      await expect(off.gathered()).toBeVisible();
+      await expect(off.row.getByText(/held back/)).toHaveCount(0);
+      // Press first: the run sent the two zeros (the send is in the folded
+      // ledger, and the line says "2 taken to 0"). Poll first (NEO-433): the poll
+      // already took the cards off and the press, a full read, sent nothing.
+      // Accepted limit (Jason, NEO-433): a takedown that sent nothing cannot tell
+      // the poll from anything else having zeroed them on the fake seller account
+      // (the worker's own, NEO-552), so the poll is the only other writer.
+      if (await off.step(SEND).isVisible()) {
+        await expect(takenLine).toBeVisible();
+        await expectFolded(off, true);
+      } else {
+        await expect(off.row.getByText(/^0 listed$/)).toBeVisible();
+        await expectFolded(off, false);
+      }
+    });
 
     // --- Tidy up through the product: the common price, then the box ----------------
     await page.goBack();

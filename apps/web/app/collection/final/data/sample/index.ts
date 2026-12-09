@@ -9,7 +9,8 @@
  * - the 1989 Score Football base set, all 330, in its own binder ("'89
  *   Score"), finished today (Barry Sanders #257 was the last card);
  * - real Reggie White cards across his career, for "All Reggie White";
- * - more cards for sale in the Show box, most priced, over five sets.
+ * - more cards for sale in the Show box, most priced, over five sets (and the
+ *   cards the Sync status demo shows an error on, so each is owned).
  *
  * Signed-in pages never import it, so its checklists never reach their
  * chunks. Sample data from published checklists (see each file), not NB data.
@@ -65,6 +66,15 @@ function baseCard(setId: SetId, cardNumber: string): CardId {
     (c: Card) => c.setId === setId && c.variantPath.type === "Base" && c.cardNumber === cardNumber && c.variation === null,
   );
   if (matches.length !== 1) throw new Error(`demo sample: ${setId} #${cardNumber} matched ${matches.length} cards`);
+  return matches[0].id;
+}
+
+/** The one regular (no variation) card at (set, variant name, number): a parallel's or an insert's, which `baseCard` leaves out. Throws unless exactly one. */
+function variantCard(setId: SetId, variantName: string, cardNumber: string): CardId {
+  const matches = cards.filter(
+    (c: Card) => c.setId === setId && c.variantPath.name === variantName && c.cardNumber === cardNumber && c.variation === null,
+  );
+  if (matches.length !== 1) throw new Error(`demo sample: ${setId} ${variantName} #${cardNumber} matched ${matches.length} cards`);
   return matches[0].id;
 }
 
@@ -157,6 +167,10 @@ function load(): void {
   for (const [id, n, price] of finestDupes) {
     forSale(id, baseCard("1993-finest-baseball", n), price, { acquiredAt: "2026-11-03" });
   }
+  // NEO-759: the cards the Sync status tab's demo shows an error on, each owned (a Show box dupe), so its card panel shows the copy and not "Need it".
+  forSale("copy-box-13", variantCard("2024-score-football", "Gold Zone", "301"), 6);
+  forSale("copy-box-14", variantCard("2024-topps-chrome-baseball", "Chrome Rookie Autographs", "RA-JH"), 25);
+  forSale("copy-box-15", variantCard("1993-finest-baseball", "Refractor", "5"), 9);
 }
 
 load();

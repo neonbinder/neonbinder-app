@@ -115,6 +115,7 @@ import {
   type EbayResult,
   type EbaySellerSession,
 } from "./adapters/ebaySeller";
+import { storedProblems } from "../lib/collection/sync-report";
 import { EBAY_SANDBOX_TEST_PICTURE_URL, ebayHasPictureUpload } from "./lib/ebayEnv";
 import { cardTraits } from "./lib/cardAttributes";
 import { tagMapForTokens } from "./lib/attributeTags";
@@ -1065,7 +1066,7 @@ async function syncEbayVariant(
       {
         kind: "ok",
         counts: { listed, pushed: 0, zeroed: 0, skipped: distinctCards(problems) },
-        problems: problems.slice(0, MAX_STORED_PROBLEMS),
+        problems: storedProblems(problems, MAX_STORED_PROBLEMS),
         problemsTotal: problems.length,
         conditionsPushed: [],
       },
@@ -1087,7 +1088,7 @@ async function syncEbayVariant(
       {
         kind: "error",
         error: failingStep === null ? failure.message : sayEbayStepFailure(failingStep, failure),
-        problems: problems.slice(0, MAX_STORED_PROBLEMS),
+        problems: storedProblems(problems, MAX_STORED_PROBLEMS),
         problemsTotal: problems.length,
       },
       false,
@@ -1112,7 +1113,7 @@ async function syncEbayVariant(
       return { kind: "off" };
     }
     if (binding === "conflict") {
-      await finish({ kind: "error", error: SELLER_CONFLICT_ERROR, problems: problems.slice(0, MAX_STORED_PROBLEMS), problemsTotal: problems.length }, false);
+      await finish({ kind: "error", error: SELLER_CONFLICT_ERROR, problems: storedProblems(problems, MAX_STORED_PROBLEMS), problemsTotal: problems.length }, false);
       return { kind: "sellerConflict" };
     }
     run.boundAccount = input.ebayUserId;
@@ -1663,7 +1664,7 @@ async function syncEbayVariant(
       {
         kind: "error",
         error: sayEbayStepFailure("photos", photosStopped),
-        problems: problems.slice(0, MAX_STORED_PROBLEMS),
+        problems: storedProblems(problems, MAX_STORED_PROBLEMS),
         problemsTotal: problems.length,
         conditionsPushed,
       },
@@ -1675,7 +1676,7 @@ async function syncEbayVariant(
     {
       kind: "ok",
       counts: { listed: listedNow, pushed: pushedCount + zeroed, zeroed, skipped: distinctCards(problems) },
-      problems: problems.slice(0, MAX_STORED_PROBLEMS),
+      problems: storedProblems(problems, MAX_STORED_PROBLEMS),
       problemsTotal: problems.length,
       conditionsPushed,
     },

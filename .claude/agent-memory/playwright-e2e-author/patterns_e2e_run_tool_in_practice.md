@@ -60,3 +60,15 @@ agent driving e2e-run from the Bash tool. Related: [[patterns_local_run_backend_
 - `status`/the digest header say "convex/: CHANGED since the push at <t> (rerun with --push)" after a push made by the workspace's deployment script rather than `--push`: the tool tracks only its own pushes. With a clean `git status` and a script push from HEAD, it is stale bookkeeping, not stale code (NEO-743).
 - Two agents in one worktree share the lock: a sibling running plants back to back re-takes it before a plain `wait` then `plant` reaches it (exit "refused: a plant manifest is still present"). In one Bash call, loop a few times: `wait --slice 150`, then the run with `--slice 0`, and retry only on "refused"/lock text (NEO-743).
 - An adopting spec's desktop green says nothing about its fetch path: on a fresh seed (a sibling's `--project both` reseed) the same spec fetches and commits the whole checklist first. A red there, before your lines, is that path's finding; once the save lands, a rerun adopts and reaches your assertions (NEO-743).
+- **Plant runs leave a red's leftovers locally** (the NEO-592 failure reset is
+  opt-in off CI). A plant that reds mid-spec can leave copies or boxes that make
+  the next spec on the worker read a different screen (seen: an eBay plant's box
+  copy hid the next BSC spec's add form). Prefix plant runs with
+  `PW_FAILURE_RESET=1`. Caveat: that reset re-saves marketplace sign-ins, so the
+  next BSC seller spec's first press waits on the seller account again.
+- **`run --setup` on a seed that already ran setup fails** setup's cold-path
+  assertion (it expects an empty Manufacturers column). To redo bootstrap or
+  clear state, use `--fresh`, not `--setup` (NEO-759, 2026-12-08).
+- **A plant on a spec whose first press waits on the BSC seller account** reds
+  at the walk, not at the planted step, when a product gap stops the wait being
+  credited. Warm the account with one unplanted run (no failure reset), then plant.

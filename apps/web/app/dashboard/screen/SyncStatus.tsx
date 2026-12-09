@@ -1,11 +1,15 @@
-import { ArrowPathIcon, CheckCircleIcon, ChevronDownIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
-import { lazy, Suspense, useState } from "react";
+import { ArrowPathIcon, ChevronDownIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
+import { LiveLine } from "@/components/modules/RunLedger";
 import { isReportableSyncReason } from "@/lib/collection/sync-report";
-import type { HeldBackCard, SyncProblemSet, SyncStatusData } from "../fake-data";
+import type { CardId } from "@/app/collection/final/data/types";
+import type { HeldBackCard, MoreHeldCard, SyncProblemSet, SyncStatusData } from "../fake-data";
 import { MARKETPLACES } from "../dash-labels";
 import { CardTitle, count, MarketBadge, sideHref, Thumb } from "./bits";
-import { askThreadHref, useCrew, type AskAwaiting, type Crew } from "./crew";
+import { useCrew } from "./crew";
+import { FixedByCrew, fixedOf, SyncActionHost, type FixedLatch } from "./CrewFixed";
+import DemoReport from "./DemoReport";
 import { heldOf, PanelLink } from "./panelLink";
 import ReportToCrew from "./ReportToCrew";
 import { useOpen } from "./useOpen";
@@ -30,20 +34,47 @@ import { useOpen } from "./useOpen";
  * the read names open on Sync status. The link at the top opens Inventory's
  * Sync status tab. Nothing waiting and nothing wrong: no section (the caller
  * passes null).
+ *
+ * NEO-759 (Jason: errors "should be shown in pink and end up on the seller's
+ * dashboard so they can escalate to an admin"; "Those [the ones a seller can
+ * fix] should stay in the sync dashboard. The ones that are purely
+ * informational should go away."): errors come first, in pink, with the
+ * Report: a failed sync, and the cards only the crew can fix. The cards the
+ * seller fixes stay under them, in yellow. Purely informational holds are not
+ * here (`./syncHolds`). The sets with an error lead the list, in whatever order
+ * the read named them. A pink tile always wears the "On our crew" pill, so it
+ * is marked in words as well as in colour. "Show all" says what it is doing in
+ * a polite line (reading, shown, couldn't), and a read that fails offers a
+ * retry in place: the Sync status tab no longer lists those cards, so there is
+ * no link to send the seller to for them.
  */
 
 /** Held-back cards a set shows before "Show all". */
 export const HELD_PREVIEW = 6;
 
 /**
- * The frame says how bad it is: a set whose last sync failed is the danger
- * rule; only cards held back (each one a fix the collector can make) is the
- * warning rule; only cards waiting for the next sync is the plain rule.
+ * An error: the last sync failed, or a card is held back that only the crew
+ * can fix (`crewFix` names it even where the card itself was not hydrated).
+ */
+export function isErrorSet(set: Pick<SyncProblemSet, "failure" | "crewFix" | "cards">): boolean {
+  return set.failure !== null || set.crewFix !== undefined || set.cards.some(isCrewCard);
+}
+
+/**
+ * The frame says how bad it is: a set with an error (a failed sync, or a card
+ * only the crew can fix) is the danger rule; only cards held back (each one a
+ * fix the collector can make) is the warning rule; only cards waiting for the
+ * next sync is the plain rule.
  */
 export function syncFrame(status: SyncStatusData): "danger" | "warn" | "plain" {
-  if (status.problems.some((p) => p.failure)) return "danger";
+  if (status.problems.some(isErrorSet)) return "danger";
   if (status.problems.length > 0) return "warn";
   return "plain";
+}
+
+/** The sets with an error first, each group in the order the read named it. */
+export function errorsFirst<S extends Pick<SyncProblemSet, "failure" | "crewFix" | "cards">>(sets: readonly S[]): S[] {
+  return [...sets.filter(isErrorSet), ...sets.filter((set) => !isErrorSet(set))];
 }
 
 const FRAME_RULE = {
@@ -51,41 +82,6 @@ const FRAME_RULE = {
   warn: "border-notice-warn-rule",
   plain: "border-rule",
 } as const;
-
-/** The checklist's Sync button, with the page API it speaks through: loaded only when a fixed set is on screen. */
-const SyncAction = lazy(() => import("./SyncAction"));
-/** The one status line and redirect those buttons share, mounted once above the list. */
-const SyncActionHost = lazy(() => import("./SyncAction").then((m) => ({ default: m.SyncActionHost })));
-
-/** The room a Sync button takes, held while its chunk loads so the line doesn't shift when it lands. */
-const SYNC_BUTTON_ROOM = "inline-block h-6 w-[4.5rem] shrink-0 max-sm:h-11";
-
-/** What a mount last saw each fixed set await, keyed `${variantId}:${marketplace}`. */
-type FixedLatch = Map<string, { requestId: string; awaiting: AskAwaiting }>;
-
-/**
- * A set whose report the crew marked fixed and that waits on a sync: no new Report, a Sync instead.
- * The hold list is read once, so when the sync lands and the live awaiting state clears, the set would
- * flip back to "Report to our crew" and unmount the Sync under the collector. The latch exists so the
- * Sync button pressed on a fixed set doesn't unmount when that sync lands, so it keeps only
- * `syncToSee` for this mount; any other live state (`stillHeld`) clears it and is shown as is. A
- * reopened request (an open report) still wins over it.
- */
-function fixedOf(
-  crew: Crew | null,
-  set: SyncProblemSet,
-  latch: FixedLatch,
-): { requestId: string; awaiting: AskAwaiting } | null {
-  if (!crew || !set.variantId || crew.openReportOf(set.variantId, set.marketplace)) return null;
-  const key = `${set.variantId}:${set.marketplace}`;
-  const live = crew.awaitingOf(set.variantId, set.marketplace);
-  if (live) {
-    if (live.awaiting === "syncToSee") latch.set(key, live);
-    else latch.delete(key);
-    return live;
-  }
-  return latch.get(key) ?? null;
-}
 
 /** A link on its own line: a 44px target on a phone, its text height beside the heading on wider screens. */
 const SYNC_LINK =
@@ -119,7 +115,7 @@ export default function SyncStatus({ status }: { status: SyncStatusData }) {
       )}
       {trouble && (
         <ul className="mt-4 flex flex-col gap-5">
-          {status.problems.map((set) => (
+          {errorsFirst(status.problems).map((set) => (
             <li key={set.id}>
               <ProblemSet set={set} pathname={pathname} latch={latch} />
             </li>
@@ -155,7 +151,7 @@ export function heldLead(
   const lead = `${count(set.heldBack, "card")} held back from ${MARKETPLACES[set.marketplace].name}.`;
   const one = set.heldBack === 1;
   // The crew's cases end on a full stop: the action is the Report button under the tiles.
-  if (set.crewFix === "all") return fixed ? lead : `${lead} On our crew, not you.`;
+  if (set.crewFix === "all") return fixed ? lead : `${lead} Our crew has to fix ${one ? "this one" : "these"}, so give us a shout.`;
   if (set.crewFix === "some") return `${lead} Fix yours on the card. The rest are on us.`;
   return `${lead} ${one ? "Fix it on the card and it goes up next sync:" : "Fix each one on its card and it goes up next sync:"}`;
 }
@@ -166,13 +162,38 @@ export function isCrewCard(card: Pick<HeldBackCard, "code">): boolean {
 }
 
 /**
- * A set's held-back cards in the order they show: the collector's own fixes
- * first, the crew's after them, each kind in the read's order. In a mixed
- * set the crew's tiles say so ("On our crew"), so the ones to act on lead.
+ * A set's held-back cards in the order they show: the crew's errors first, the
+ * collector's own fixes after them, each kind in the read's order.
  */
 export function heldOrder<C extends Pick<HeldBackCard, "code">>(cards: readonly C[]): C[] {
-  return [...cards.filter((c) => !isCrewCard(c)), ...cards.filter(isCrewCard)];
+  return [...cards.filter(isCrewCard), ...cards.filter((c) => !isCrewCard(c))];
 }
+
+/** A held-back card as a tile draws it: one the page hydrated has a picture, one read on "Show all" only its label. */
+interface HeldTile {
+  id: CardId;
+  card?: HeldBackCard["card"];
+  title: string;
+  reason: string;
+  code?: HeldBackCard["code"];
+}
+
+const tileOfCard = ({ card, reason, code }: HeldBackCard): HeldTile => ({ id: card.id, card, title: card.title, reason, code });
+const tileOfMore = (m: MoreHeldCard): HeldTile => ({ id: m.cardId as CardId, title: m.title, reason: m.reason, code: m.code });
+
+/** What the polite line says about "Show all": the read going, the cards shown, the read failing. */
+export function pullingLine(setLabel: string, market: string): string {
+  return `Pulling every held-back card in ${setLabel} on ${market}…`;
+}
+export function showingLine(total: number, setLabel: string, market: string): string {
+  return `Showing all ${total} held back in ${setLabel} on ${market}.`;
+}
+export function pullFailedLine(setLabel: string, market: string): string {
+  return `Couldn't pull the full list for ${setLabel} on ${market}.`;
+}
+
+/** Where a set's "Show all" read stands: only a set that names fewer cards than it holds reads. */
+type MoreRead = { status: "idle" | "loading" | "failed" } | { status: "done"; cards: MoreHeldCard[] };
 
 function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: string; latch: FixedLatch }) {
   const crew = useCrew();
@@ -181,20 +202,114 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
   const fixed = fixedOf(crew, set, latch);
   const headingId = `${set.id}-heading`;
   const [all, toggle] = useOpen(set.id);
-  const cards = heldOrder(set.cards);
-  // Only a mixed set tags the crew's tiles; where every card is the crew's, the lead says so once.
-  const tagCrew = set.crewFix === "some";
+  const [read, setRead] = useState<MoreRead>({ status: "idle" });
+  const named = set.cards.map(tileOfCard);
+  const namedIds = new Set(named.map((t) => t.id));
+  // "Show all" reads the set's own list once, for the cards the page did not name.
+  const tiles =
+    read.status === "done" ? [...named, ...read.cards.map(tileOfMore).filter((t) => !namedIds.has(t.id))] : named;
+  const cards = heldOrder(tiles);
+  const unnamed = Math.max(0, set.heldBack - cards.length);
+  const total = Math.max(cards.length, set.heldBack);
+  const reads = set.loadAll !== undefined && unnamed > 0;
+  const started = useRef(false);
+  const { loadAll } = set;
+  const load = useCallback(() => {
+    if (!loadAll) return;
+    setRead({ status: "loading" });
+    loadAll().then(
+      (more) => setRead({ status: "done", cards: more }),
+      () => setRead({ status: "failed" }),
+    );
+  }, [loadAll]);
+  useEffect(() => {
+    // Open (a click, or a refreshed link that kept `?open=`) on a set that names fewer than it holds: read it, once. A failed read is retried by hand.
+    if (!all || !reads || started.current) return;
+    started.current = true;
+    load();
+  }, [all, reads, load]);
+  // "Try again" goes as the read starts (the failed line unmounts), so focus moves to the set's "Show all", which stays.
+  const showAll = useRef<HTMLButtonElement>(null);
+  const retry = () => {
+    load();
+    showAll.current?.focus();
+  };
   const shown = all ? cards : cards.slice(0, HELD_PREVIEW);
-  const folded = cards.length - HELD_PREVIEW;
-  const unnamed = set.heldBack - cards.length;
+  const errorTiles = shown.filter(isCrewCard);
+  const fixTiles = shown.filter((c) => !isCrewCard(c));
+  const folded = total - Math.min(cards.length, HELD_PREVIEW);
+  const canShowAll = cards.length > HELD_PREVIEW || reads || read.status !== "idle";
+  const loading = all && read.status === "loading";
+  const failed = all && read.status === "failed";
+  // What "Show all" is doing, said once for a listener: the list opening in place makes no sound of its own.
+  const live = !all
+    ? ""
+    : read.status === "loading"
+      ? pullingLine(set.setLabel, market)
+      : read.status === "failed"
+        ? pullFailedLine(set.setLabel, market)
+        : read.status === "done" || !reads
+          ? showingLine(total, set.setLabel, market)
+          : "";
   // ↑ ↓ in a held-back card's panel walk the set's held-back cards in the order they show, the folded ones too, each with its reason.
-  const heldIds = cards.map((c) => c.card.id);
+  const heldIds = cards.map((c) => c.id);
   const heldList = new Map(
     cards.flatMap((c) => {
       const held = heldOf(set.marketplace, c.code);
-      return held ? [[c.card.id, held] as const] : [];
+      return held ? [[c.id, held] as const] : [];
     }),
   );
+  const tile = (t: HeldTile) => {
+    const error = isCrewCard(t);
+    return (
+      <li key={t.id} className="min-w-0">
+        <PanelLink
+          cardId={t.id}
+          side="inventory"
+          list={heldIds}
+          held={heldOf(set.marketplace, t.code)}
+          heldList={heldList}
+          // An error is pink, a fix the collector makes is yellow; the tint stays under the pointer: the rule darkens and the title underlines.
+          className={`group flex h-full min-w-0 items-start gap-2.5 rounded-md border p-2 focus-outline ${
+            error
+              ? "border-notice-danger-rule bg-notice-danger-bg hover:border-notice-danger-ink"
+              : "border-notice-warn-rule bg-notice-warn-bg hover:border-notice-warn-ink"
+          }`}
+        >
+          {t.card && <Thumb card={t.card} className="w-10" />}
+          <span className="min-w-0 flex-1 text-xs leading-snug">
+            {t.card ? (
+              <CardTitle card={t.card} className="font-semibold text-ink underline-offset-2 group-hover:underline" />
+            ) : (
+              <span title={t.title} className="block min-w-0 break-words font-semibold text-ink underline-offset-2 group-hover:underline">
+                {t.title}
+              </span>
+            )}
+            <span className={`mt-1 block ${error ? "text-notice-danger-ink" : "text-notice-warn-ink"}`}>{t.reason}</span>
+            {error && (
+              // Words, not only a colour (a pink tile always has them): the crew's blue, on the card's own ground, off the tint.
+              <span className="mt-1.5 block">
+                <span className="inline-flex items-center rounded-full border border-neon-blue/60 bg-raised px-2 py-0.5 font-semibold text-neon-blue-text">
+                  On our crew
+                </span>
+              </span>
+            )}
+          </span>
+        </PanelLink>
+      </li>
+    );
+  };
+  // Where the page has a crew, the real Report; the logged-out demo has none and draws one that sends nothing (`DemoReport`).
+  const needsReport = Boolean(set.crewFix || set.failure);
+  const report = !needsReport ? null : !crew ? (
+    <DemoReport setLabel={set.setLabel} marketplace={market} />
+  ) : set.variantId ? (
+    fixed ? (
+      <FixedByCrew awaiting={fixed} set={set} variantId={set.variantId} />
+    ) : (
+      <ReportToCrew crew={crew} set={set} variantId={set.variantId} />
+    )
+  ) : null;
   return (
     <article aria-labelledby={headingId} className="min-w-0">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -204,150 +319,71 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
           <span className="sr-only"> on {market}</span>
         </h3>
       </div>
-      {set.heldBack > 0 && (
-        <>
-          <p className="mt-2 text-sm font-semibold text-ink">{heldLead(set, fixed !== null)}</p>
-          {shown.length > 0 && (
-            <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {shown.map(({ card, reason, code }) => (
-                <li key={card.id} className="min-w-0">
-                  <PanelLink
-                    cardId={card.id}
-                    side="inventory"
-                    list={heldIds}
-                    held={heldOf(set.marketplace, code)}
-                    heldList={heldList}
-                    // The warn tint stays under the pointer: the rule darkens and the title underlines.
-                    className="group flex h-full min-w-0 items-start gap-2.5 rounded-md border border-notice-warn-rule bg-notice-warn-bg p-2 hover:border-notice-warn-ink focus-outline"
-                  >
-                    <Thumb card={card} className="w-10" />
-                    <span className="min-w-0 flex-1 text-xs leading-snug">
-                      <CardTitle
-                        card={card}
-                        className="font-semibold text-ink underline-offset-2 group-hover:underline"
-                      />
-                      <span className="mt-1 block text-notice-warn-ink">{reason}</span>
-                      {tagCrew && isCrewCard({ code }) && (
-                        // Words, not only a colour: the crew's blue, on the card's own ground, off the warn tint.
-                        <span className="mt-1.5 block">
-                          <span className="inline-flex items-center rounded-full border border-neon-blue/60 bg-raised px-2 py-0.5 font-semibold text-neon-blue-text">
-                            On our crew
-                          </span>
-                        </span>
-                      )}
-                    </span>
-                  </PanelLink>
-                </li>
-              ))}
-            </ul>
-          )}
-          {(folded > 0 || unnamed > 0) && (
-            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-              {folded > 0 && (
-                <button
-                  type="button"
-                  aria-expanded={all}
-                  onClick={toggle}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-control px-3 text-sm text-ink-2 hover:border-neon-blue hover:text-ink focus-outline sm:min-h-9"
-                >
-                  <ChevronDownIcon
-                    aria-hidden="true"
-                    className={`size-4 transition-transform motion-reduce:transition-none ${all ? "rotate-180" : ""}`}
-                  />
-                  {/* The words on it lead its name (WCAG 2.5.3): the count it adds is seen, the set it is in is read, last. */}
-                  {all ? "Show fewer" : `Show all ${cards.length}`}
-                  {!all && (
-                    <span aria-hidden="true" className="text-ink-3">
-                      {" "}
-                      (+{folded})
-                    </span>
-                  )}
-                  <span className="sr-only">
-                    {" "}
-                    held back in {set.setLabel} on {market}
-                  </span>
-                </button>
-              )}
-              {unnamed > 0 && (
-                <Link
-                  to={sideHref(pathname, "inventory", { tab: "sync" })}
-                  aria-label={`${count(unnamed, "more card")} on Sync status, held back in ${set.setLabel} on ${market}`}
-                  className={SYNC_LINK}
-                >
-                  {count(unnamed, "more card")} on Sync status
-                </Link>
-              )}
-            </div>
-          )}
-        </>
-      )}
+      {/* Errors first: the failure, then the crew's cards, then the Report they share, then the fixes that are yours. */}
       {set.failure && (
         <p className="mt-2 flex items-start gap-2 rounded-md border border-notice-danger-rule bg-notice-danger-bg px-2 py-1.5 text-sm text-notice-danger-ink">
           <ExclamationTriangleIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span>{set.failure}</span>
         </p>
       )}
-      {/* The Report goes after the failure's sentence it may be about. */}
-      {crew &&
-        (set.crewFix || set.failure) &&
-        set.variantId &&
-        (fixed ? (
-          <FixedByCrew awaiting={fixed} set={set} variantId={set.variantId} />
-        ) : (
-          <ReportToCrew crew={crew} set={set} variantId={set.variantId} />
-        ))}
+      {set.heldBack > 0 && <p className="mt-2 text-sm font-semibold text-ink">{heldLead(set, fixed !== null)}</p>}
+      {errorTiles.length > 0 && (
+        <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{errorTiles.map(tile)}</ul>
+      )}
+      {report}
+      {fixTiles.length > 0 && <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{fixTiles.map(tile)}</ul>}
+      {set.heldBack > 0 && canShowAll && (
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+          {canShowAll && (
+            <button
+              ref={showAll}
+              type="button"
+              aria-expanded={all}
+              aria-busy={loading}
+              onClick={toggle}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-control px-3 text-sm text-ink-2 hover:border-neon-blue hover:text-ink focus-outline sm:min-h-9"
+            >
+              {loading ? (
+                <ArrowPathIcon aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
+              ) : (
+                <ChevronDownIcon
+                  aria-hidden="true"
+                  className={`size-4 transition-transform motion-reduce:transition-none ${all ? "rotate-180" : ""}`}
+                />
+              )}
+              {/* The words on it lead its name (WCAG 2.5.3): the count it adds is seen, the set it is in is read, last. */}
+              {all ? "Show fewer" : `Show all ${total}`}
+              {!all && (
+                <span aria-hidden="true" className="text-ink-3">
+                  {" "}
+                  (+{folded})
+                </span>
+              )}
+              <span className="sr-only">
+                {" "}
+                held back in {set.setLabel} on {market}
+              </span>
+            </button>
+          )}
+          {failed && (
+            <>
+              <span className="text-sm text-neon-pink-text">Couldn&apos;t pull the full list.</span>
+              <button
+                type="button"
+                onClick={retry}
+                className="inline-flex min-h-11 items-center rounded-md border border-control px-3 text-sm text-ink-2 hover:border-neon-blue hover:text-ink focus-outline sm:min-h-9"
+              >
+                Try again
+                <span className="sr-only">
+                  {" "}
+                  to pull the held-back cards in {set.setLabel} on {market}
+                </span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {set.heldBack > 0 && canShowAll && <LiveLine text={live} />}
     </article>
-  );
-}
-
-/**
- * NEO-720 — a report the crew marked fixed that waits on a sync (read from the
- * server's own awaiting state, `crew.awaitingOf`). In place of "Report to our
- * crew": the Sync that lands the fix, or, after a clean sync that still held
- * cards back, the crew desk's own line with the way to reply.
- */
-function FixedByCrew({
-  awaiting,
-  set,
-  variantId,
-}: {
-  awaiting: { requestId: string; awaiting: AskAwaiting };
-  set: Pick<SyncProblemSet, "setLabel" | "marketplace">;
-  variantId: string;
-}) {
-  const market = MARKETPLACES[set.marketplace].name;
-  if (awaiting.awaiting === "stillHeld") {
-    return (
-      <p className="mt-3 text-sm text-ink-2">
-        Still held back after your sync.{" "}
-        <Link
-          to={askThreadHref(awaiting.requestId, "closed")}
-          className="rounded-sm font-semibold text-neon-blue-text underline underline-offset-2 hover:no-underline focus-outline"
-        >
-          Reply to tell the crew.
-          <span className="sr-only">
-            {" "}
-            about {set.setLabel} on {market}
-          </span>
-        </Link>
-      </p>
-    );
-  }
-  return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-      <p className="flex items-center gap-2 text-sm font-semibold text-neon-green-text">
-        <CheckCircleIcon aria-hidden="true" className="size-5 shrink-0" />
-        <span>
-          Our crew fixed it. Sync to see it land.
-          <span className="sr-only">
-            {" "}
-            {set.setLabel} on {market}
-          </span>
-        </span>
-      </p>
-      <Suspense fallback={<span aria-hidden="true" className={SYNC_BUTTON_ROOM} />}>
-        <SyncAction variantId={variantId} title={set.setLabel} />
-      </Suspense>
-    </div>
   );
 }

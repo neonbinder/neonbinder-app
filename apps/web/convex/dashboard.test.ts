@@ -1970,7 +1970,7 @@ describe("syncAlerts", () => {
       lastRunAt: number;
       lastSuccessAt?: number;
       lastError?: string;
-      problems?: Array<{ cardId?: Id<"cardChecklist">; reason: "noPrice" | "noLink" | "rejected"; detail?: string }>;
+      problems?: Array<{ cardId?: Id<"cardChecklist">; reason: "noPrice" | "noLink" | "rejected" | "noCondition"; detail?: string }>;
       problemsTotal?: number;
       ownerId?: string;
     },
@@ -2043,14 +2043,16 @@ describe("syncAlerts", () => {
     });
     await record(s, { status: "error", lastRunAt: NOW, lastError: "theirs", ownerId: THEM.subject });
     const out = await s.me.query(api.dashboard.syncAlerts, {});
+    // NEO-759: both sets have an error (a failed run; a card only the crew can fix), newest run first.
     expect(out.sets.map((x) => [x.platform, x.failed, x.heldBack])).toEqual([
-      ["ebay", false, SYNC_CARDS_NAMED + 40],
       ["bsc", true, 0],
+      ["ebay", false, SYNC_CARDS_NAMED + 40],
     ]);
-    expect(out.sets[1].message).toBe("BuySportsCards didn't answer. NB tries again on the next sync.");
-    expect(out.sets[0].message).toBeUndefined();
-    expect(out.sets[0].cards).toHaveLength(SYNC_CARDS_NAMED);
-    expect(out.sets[0].cards[1]).toEqual({ cardId: s.fx.gold1, reason: "rejected", detail: "Too blurry" });
+    expect(out.sets[0].message).toBe("BuySportsCards didn't answer. NB tries again on the next sync.");
+    expect(out.sets[1].message).toBeUndefined();
+    expect(out.sets[1].cards).toHaveLength(SYNC_CARDS_NAMED);
+    // The reportable card is named first, ahead of the seller-fix holds stored before it.
+    expect(out.sets[1].cards[0]).toEqual({ cardId: s.fx.gold1, reason: "rejected", detail: "Too blurry" });
     expect(typeof out.sets[0].setLabel).toBe("string");
   });
 
@@ -2060,8 +2062,66 @@ describe("syncAlerts", () => {
     await record(s, { platform: "ebay", variantId: s.fx.baseId, status: "idle", lastRunAt: NOW, lastSuccessAt: NOW, problems: [{ cardId: s.fx.gooden1, reason: "noPrice" }] });
     await record(s, { platform: "bsc", variantId: s.fx.goldId, status: "error", lastRunAt: NOW - 1, lastError: "theirs" });
     const out = await s.me.query(api.dashboard.syncAlerts, {});
-    // Base reads as the set alone; any other variant after it.
-    expect(out.sets.map((x) => x.setLabel)).toEqual(["2024 Topps Chrome", "2024 Topps Chrome Gold Refractor"]);
+    // Base reads as the set alone; any other variant after it. The failed run comes first (NEO-759).
+    expect(out.sets.map((x) => x.setLabel)).toEqual(["2024 Topps Chrome Gold Refractor", "2024 Topps Chrome"]);
+  });
+
+  test("NEO-759: errors first, then seller-fix sets, newest first within each; informational holds go away", async () => {
+    const s = await setup();
+    const card = s.fx.gold1;
+    // A seller-fix set, newest of all.
+    await record(s, { platform: "bsc", variantId: s.fx.baseId, status: "idle", lastRunAt: NOW + 3000, problems: [{ cardId: card, reason: "noPrice" }] });
+    // An error set (a reportable card), older.
+    await record(s, { platform: "ebay", variantId: s.fx.baseId, status: "idle", lastRunAt: NOW + 1000, problems: [{ cardId: card, reason: "noLink" }] });
+    // A failed set, newer than the error set above.
+    await record(s, { platform: "bsc", variantId: s.fx.goldId, status: "error", lastRunAt: NOW + 2000, lastError: "It failed." });
+    // Another seller-fix set, oldest.
+    await record(s, { platform: "ebay", variantId: s.fx.goldId, status: "idle", lastRunAt: NOW, problems: [{ cardId: card, reason: "noCondition" }] });
+    const out = await s.me.query(api.dashboard.syncAlerts, {});
+    expect(out.sets.map((x) => [x.platform, x.variantId, x.failed])).toEqual([
+      ["bsc", s.fx.goldId, true],
+      ["ebay", s.fx.baseId, false],
+      ["bsc", s.fx.baseId, false],
+      ["ebay", s.fx.goldId, false],
+    ]);
+  });
+
+  test("NEO-759: graded and grader-not-taken are not returned; a set holding only those does not appear", async () => {
+    const s = await setup();
+    const card = s.fx.gold1;
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("marketplaceListingSyncs", {
+        ownerId: ME.subject,
+        variantId: s.fx.baseId,
+        platform: "bsc",
+        status: "idle",
+        lastRunAt: NOW,
+        problems: [
+          { cardId: card, reason: "graded" },
+          { cardId: card, reason: "graderNotTaken" },
+        ],
+        problemsTotal: 2,
+        conditionsPushed: [],
+        lastUpdated: NOW,
+      });
+      await ctx.db.insert("marketplaceListingSyncs", {
+        ownerId: ME.subject,
+        variantId: s.fx.goldId,
+        platform: "bsc",
+        status: "idle",
+        lastRunAt: NOW - 1,
+        problems: [
+          { cardId: card, reason: "graded" },
+          { cardId: card, reason: "noPhoto" },
+        ],
+        problemsTotal: 2,
+        conditionsPushed: [],
+        lastUpdated: NOW,
+      });
+    });
+    const out = await s.me.query(api.dashboard.syncAlerts, {});
+    expect(out.sets).toHaveLength(1);
+    expect(out.sets[0]).toMatchObject({ variantId: s.fx.goldId, heldBack: 1, cards: [{ cardId: card, reason: "noPhoto" }] });
   });
 
   test(`at most SYNC_ALERTS_SHOWN (${SYNC_ALERTS_SHOWN}) sets, with more said`, async () => {

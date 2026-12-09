@@ -22,8 +22,10 @@
 //   2. Stock it: a box (every other box in-person BEFORE eBay connects), eBay
 //      connected and set up (`connectEbayAndFinishSetup`), a common price, one
 //      copy in the box and a photo on it (the drain holds a photo-less card first).
-//   3. Sync from the checklist: Sync status reads "0 listed, 1 skipped" with one
-//      card held back for its league.
+//   3. Sync from the checklist: on Sync status the set's eBay line reads
+//      "0 listed, 1 error" (NEO-759: a card only the crew can fix is an error, in
+//      pink, its words read out), with the card's button and "Report to our crew"
+//      under it. No "skipped" count and no held-back line: the tab shows errors only.
 //   4. Report it from the dashboard's Sync status ("Reported. Our crew's on it.").
 //      Its thread shows Withdraw (no crew message yet).
 //   5. The crew, in a second tab of the same admin session: the report's review
@@ -39,7 +41,7 @@
 //   7. Back to the dashboard, and Sync pressed THERE: "Syncing <set> now." on the
 //      dashboard's one status line, and "See what's syncing" under the button,
 //      which lands on Inventory's Sync status in place of its own entry; the run
-//      is followed to rest ("1 listed", nothing held back). Back to the
+//      is followed to rest ("Synced, 1 listed", no error left). Back to the
 //      dashboard: the row has left (the settle at the sync's finish, NEO-720).
 //   8. The thread again: the card reads "Listed" and the summary "The reported
 //      card is listed."; its Sync is answered on the Requests page's status line
@@ -63,7 +65,7 @@
 // What would turn this red: Sync missing or inert on the dashboard or /requests
 // (no host, store or status line under it), a press that toasts nothing, "See
 // what's syncing" left on the dashboard (no redirect to Sync status), a league
-// pick that does not reach the next sync (still held back), a dashboard row that
+// pick that does not reach the next sync (still an error), a dashboard row that
 // stays after a clean finish, Withdraw offered after the crew wrote.
 //
 // Waits. Every step gets the standard 7 s budget (GUIDE hard rule 3), the eBay
@@ -120,6 +122,7 @@ import {
   quantityField,
   queueSettled,
   syncRun,
+  syncStatusTab,
   walkForCleanup,
   type CollectorSet,
 } from "../../support/collection";
@@ -140,9 +143,12 @@ const NUM = "NL1";
 const GREETING = "Welcome back, slugger.";
 const PAUSED_LINE = "eBay is on a break. Your changes wait here and go up when it's back.";
 const REPORTED = "Reported. Our crew's on it.";
-/** The hold's reason, in each surface's words (inventory/listing/copy.ts, lib/collection/sync-report.ts, the admin review). */
-const INVENTORY_REASON =
-  "eBay listings need a league, and this card doesn't have one yet. Report it from Sync status on your dashboard and our crew sets it.";
+/** The held-back lead's tail when every card is ours to fix (`heldLead`, crewFix "all"); gone once the crew marks it fixed. */
+const CREW_LEAD = "Our crew has to fix this one, so give us a shout.";
+/**
+ * The hold's reason, in each surface's words (inventory/listing/copy.ts, lib/collection/sync-report.ts, the admin review).
+ * NEO-759: Sync status draws the dashboard's sentence ("Report it", the Report is right under it).
+ */
 const DASHBOARD_REASON = "eBay listings need a league, and this card doesn't have one yet. Report it and our crew sets it.";
 const THREAD_REASON = "eBay listings need a league, and this card doesn't have one yet.";
 const CREW_REASON = "No league on this card yet, and eBay listings need one. Pick it in the card's panel.";
@@ -170,16 +176,6 @@ const written: {
 
 /** The key that leaves a quantity field: Tab on a desktop, Enter on a phone. */
 const leaveKey = (isMobile: boolean) => (isMobile ? "Enter" : "Tab");
-
-/** The Inventory Sync status screen's eBay section and this set's "Last sync by set" row. */
-function syncStatus(page: Page, setLabel: string) {
-  const platform = page.getByRole("region", { name: EBAY, exact: true });
-  const row = platform
-    .getByRole("list", { name: "Last sync by set" })
-    .getByRole("listitem")
-    .filter({ hasText: setLabel });
-  return { platform, row };
-}
 
 /** The Requests page's thread pane. */
 const threadPane = (page: Page) => page.getByRole("region", { name: "Thread", exact: true });
@@ -275,8 +271,7 @@ test.afterEach(async ({ context }, testInfo) => {
         await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
         if (target) {
           const setLabel = checklistTitle(target);
-          const { platform } = syncStatus(clean, setLabel);
-          const stalled = await walkForCleanup(() => followRunToEnd(platform, syncRun(platform, setLabel, EBAY)));
+          const stalled = await walkForCleanup(() => followRunToEnd(clean, syncRun(clean, setLabel, EBAY)));
           if (stalled) failures.push(stalled);
         }
         await removeEbayConnection(clean, { gate: LAUNCH_GATE });
@@ -443,16 +438,25 @@ test(
     await expect(said(`Syncing ${TITLE} now. Watch it on Sync status.`)).toBeVisible();
     await checklist.getByRole("link", { name: "See what's syncing", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=sync/);
-    const { platform, row } = syncStatus(page, SET_LABEL);
-    await expect(platform.getByRole("heading", { level: 2, name: EBAY, exact: true })).toBeVisible();
-    const firstRun = syncRun(platform, SET_LABEL, EBAY);
-    await followRunToRest(platform, firstRun, queueSettled(platform, SET_LABEL));
-    await expect(row.getByText(/^Synced /)).toBeVisible();
-    await expect(row.getByText(/^0 listed, 1 skipped$/)).toBeVisible();
-    await expect(row.getByText("1 held back:", { exact: true })).toBeVisible();
-    const heldHere = row.getByRole("listitem").filter({ hasText: INVENTORY_REASON });
+    const syncTab = syncStatusTab(page);
+    await expect(syncTab.drawn).toBeVisible();
+    const firstRun = syncRun(page, SET_LABEL, EBAY);
+    await followRunToRest(page, firstRun, queueSettled(page, SET_LABEL, EBAY));
+    // NEO-759: a card only the crew can fix is an ERROR on the tab. The set's eBay line counts it in words: "0 listed"
+    // in ink, then ", 1 error" in pink (`--neon-pink-text`, dark or light), never "Synced, " (the no-error line's
+    // sr-only lead).
+    await expect(firstRun.line).toHaveText(new RegExp(`^${EBAY}0 listed, 1 error(?!s)`));
+    await expect(firstRun.line.getByText(/^, 1 error$/)).toHaveCSS("color", /^rgb\((?:255, 64, 163|196, 0, 104)\)$/);
+    await expect(firstRun.listed(0)).toHaveCount(0);
+    // The error names the card (its button opens the card's panel) and the reason, with the Report under it.
+    const heldHere = firstRun.line.getByRole("listitem").filter({ hasText: DASHBOARD_REASON });
     await expect(heldHere).toHaveCount(1);
-    await expect(heldHere).toContainText(NUM);
+    await expect(heldHere.getByRole("button", { name: new RegExp(`^#${escapeRe(NUM)}(?: |$)`) })).toBeVisible();
+    const reportOnTab = firstRun.line.getByRole("button", { name: `Report to our crew about ${SET_LABEL} on ${EBAY}`, exact: true });
+    await expect(reportOnTab).toBeVisible();
+    // Errors only: the old "skipped" count and held-back line are gone (paired with the line above, R2).
+    await expect(firstRun.line.getByText(/skipped|held back/)).toHaveCount(0);
+    await expectAccessible(page, { label: "Sync status, a no-league card as an error with its Report" });
 
     // --- 4. Report it from the dashboard's Sync status -----------------------------------------------
     // A full page load, so the launch gate applies.
@@ -465,7 +469,7 @@ test(
     await expect(ebaySet).toBeVisible();
     const heldCard = ebaySet.getByRole("link").filter({ hasText: NUM });
     await expect(heldCard.getByText(DASHBOARD_REASON)).toBeVisible();
-    await expect(ebaySet.getByText("On our crew, not you.")).toBeVisible();
+    await expect(ebaySet.getByText(CREW_LEAD)).toBeVisible();
     const reportButton = ebaySet.getByRole("button", { name: /^Report to our crew about .+ on eBay$/ });
     await expect(reportButton).toBeVisible();
     // The set's label, read off the Report button's accessible name (its aria snapshot line), so the request's rows,
@@ -548,7 +552,7 @@ test(
     await expect(ebaySet).toContainText("Our crew fixed it. Sync to see it land.");
     await expect(ebaySet.getByRole("button", { name: `Sync ${label}`, exact: true })).toBeVisible();
     await expect(ebaySet.getByRole("link", { name: `Reported, see thread for ${label} on ${EBAY}`, exact: true })).toHaveCount(0);
-    await expect(ebaySet.getByText("On our crew, not you.")).toHaveCount(0);
+    await expect(ebaySet.getByText(CREW_LEAD)).toHaveCount(0);
     await expectAccessible(page, { label: "Dashboard, a fixed no-league report waiting on a sync" });
     await askRow.getByRole("link").click();
     await expect(page).toHaveURL(/\/requests\?(.*&)?request=[^&]+/);
@@ -598,13 +602,14 @@ test(
     // entry, so Back returns to the dashboard.
     await seeSyncingHere.click();
     await expect(page).toHaveURL(/\/inventory\?tab=sync/);
-    await expect(platform.getByRole("heading", { level: 2, name: EBAY, exact: true })).toBeVisible();
-    const listing = syncRun(platform, SET_LABEL, EBAY);
-    // Walked one step at a time until the press's queued card is gone and the platform is idle.
-    await followRunToRest(platform, listing, queueSettled(platform, SET_LABEL));
-    await expect(row.getByText(/^1 listed(, 1 updated)?$/)).toBeVisible();
-    await expect(row.getByText(/held back/)).toHaveCount(0);
+    await expect(syncTab.drawn).toBeVisible();
+    const listing = syncRun(page, SET_LABEL, EBAY);
+    // Walked one step at a time until the press's queued card is gone and the set is idle on eBay.
+    await followRunToRest(page, listing, queueSettled(page, SET_LABEL, EBAY));
+    // "Synced, 1 listed": the card went up, and the line's sr-only "Synced, " says there is no error left.
+    await expect(listing.listed(1)).toBeVisible();
     await expect(heldHere).toHaveCount(0);
+    await expect(reportOnTab).toHaveCount(0);
 
     // Back to the dashboard: the sync landed the card, so the row has left.
     await page.goBack();
@@ -636,11 +641,13 @@ test(
     await expectAccessible(page, { label: "Requests, a thread's Sync answered" });
     await seeSyncing.click();
     await expect(page).toHaveURL(/\/inventory\?tab=sync/);
-    await expect(platform.getByRole("heading", { level: 2, name: EBAY, exact: true })).toBeVisible();
+    await expect(syncTab.drawn).toBeVisible();
     // A press that ran is walked to rest before the tidy-up; one turned away is already at rest.
-    await followRunToRest(platform, syncRun(platform, SET_LABEL, EBAY), queueSettled(platform, SET_LABEL));
-    await expect(row.getByText(/held back/)).toHaveCount(0);
-    await expect(row.getByText(/^Synced /)).toBeVisible();
+    const again = syncRun(page, SET_LABEL, EBAY);
+    await followRunToRest(page, again, queueSettled(page, SET_LABEL, EBAY));
+    // Whichever answered, the set's line reads synced with no error (its sr-only "Synced, " lead), and no card error.
+    await expect(again.line.filter({ hasText: new RegExp(`^${EBAY}Synced, \\d+ listed`) })).toBeVisible();
+    await expect(heldHere).toHaveCount(0);
     // Back to the thread.
     await page.goBack();
     await expect(page).toHaveURL(/\/requests\?(.*&)?request=[^&]+/);

@@ -13,12 +13,21 @@ import { crewDeskOf, crewErrorMessage, reportedKeysOf, reportKey, useRealCrew, t
 import type { SyncAlertsRaw } from "./useDashboardServer";
 import { crewFixOf, syncStatusOf } from "./useRealDashboard";
 
-const crewMocks = vi.hoisted(() => ({ sendReport: vi.fn(), mine: undefined as unknown }));
+const crewMocks = vi.hoisted(() => ({
+  sendReport: vi.fn(),
+  mine: undefined as unknown,
+  isAdmin: false,
+  /** The args each `useQuery` was called with, in call order: `mine`, then `waiting`. */
+  queryArgs: [] as unknown[],
+}));
 vi.mock("convex/react", () => ({
-  useQuery: () => crewMocks.mine,
+  useQuery: (_ref: unknown, args: unknown) => {
+    crewMocks.queryArgs.push(args);
+    return crewMocks.mine;
+  },
   useMutation: () => crewMocks.sendReport,
 }));
-vi.mock("@/src/hooks/useIsAdmin", () => ({ useIsAdmin: () => ({ isAdmin: false }) }));
+vi.mock("@/src/hooks/useIsAdmin", () => ({ useIsAdmin: () => ({ isAdmin: crewMocks.isAdmin }) }));
 
 type Raw = Record<string, unknown>;
 const mineOf = (raw: Raw): CrewMineRaw =>
@@ -196,6 +205,18 @@ describe("a report on a MySlabs held-back card", () => {
     const sent = await result.current.report({ variantId: "v1", platform: "myslabs", note: " held back " });
     expect(crewMocks.sendReport).toHaveBeenCalledWith({ variantId: "v1", platform: "myslabs", note: "held back" });
     expect(sent).toMatchObject({ requestId: "req-1" });
+  });
+
+  it("reads the crew desk's waiting list for an admin, and skips it when the caller asks for no desk", () => {
+    crewMocks.mine = mineOf({});
+    crewMocks.isAdmin = true;
+    crewMocks.queryArgs = [];
+    renderHook(() => useRealCrew());
+    expect(crewMocks.queryArgs[1]).toEqual({});
+    crewMocks.queryArgs = [];
+    renderHook(() => useRealCrew({ desk: false }));
+    expect(crewMocks.queryArgs[1]).toBe("skip");
+    crewMocks.isAdmin = false;
   });
 
   it("still refuses a report on a marketplace that does not list, without calling the backend", async () => {

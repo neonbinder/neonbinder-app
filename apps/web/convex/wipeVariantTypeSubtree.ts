@@ -241,6 +241,11 @@ export const SUBTREE_REFERENCE_GRAPH = {
     handling:
       "NEO-370 a summary of one variant's last push. Never refuses the wipe and is untouched: the panel reads it from a variant the page shows, so a gone variant's record is never read, and a gone card in its problems renders as no card",
   },
+  marketplaceListedTotals: {
+    fields: ["recount.afterVariantId"],
+    handling:
+      "NEO-759 a recount's place in the owner's records. Never refuses the wipe and is untouched: only a gt range bound, never read as a row",
+  },
   marketplaceSales: {
     fields: ["items[].cardId"],
     handling:
