@@ -356,6 +356,10 @@ test(
     await page.goto("/dashboard");
     await expect(greeting).toBeVisible();
     const dashboardSet = ebaySetOnDashboard(page, setName);
+    // The lead says the fix is in what the card says (NEO-762: not always on the card), for the seed's one card,
+    // and the card's pink tile carries eBay's 25007 sentence after "Reason: ".
+    await expect(dashboardSet.getByText("1 card held back from eBay. Fix what it says and it goes up next sync:", { exact: true })).toBeVisible();
+    await expect(dashboardSet.getByText(`eBay turned this one down. Reason: ${NO_SHIPPING_SERVICE}`, { exact: true })).toBeVisible();
     const dashboardSettings = dashboardSet.getByRole("link", { name: `Open eBay settings for ${dashboardSetLabel(setName)}`, exact: true });
     await expect(dashboardSettings).toBeVisible();
     await expect(dashboardSet.getByRole("link", { name: /^Open eBay settings/ })).toHaveCount(1);
