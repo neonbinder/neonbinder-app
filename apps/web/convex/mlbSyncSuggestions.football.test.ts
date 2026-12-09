@@ -1,0 +1,280 @@
+/**
+ * NEO-771 (S5) — nflverse suggestions in the shared review module: the seed
+ * hop, live checks, approve and dismiss on a source-keyed identity question,
+ * the source-scoped sweep, and taking a football link off a player.
+ *
+ * Every test asserts the rows left behind. Ids are synthetic (`00-009xxxx`).
+ */
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { api, internal } from "./_generated/api";
+import schema from "./schema";
+import type { Id } from "./_generated/dataModel";
+import { normalizeTeamName } from "./teams";
+import { normalizePlayerName } from "./players";
+import { linkPlayerSourceId } from "./lib/playerSourceIds";
+
+const modules = (import.meta as unknown as {
+  glob: (pattern: string) => Record<string, () => Promise<unknown>>;
+}).glob("./**/*.*s");
+
+const ADMIN = { subject: "admin", role: "admin" };
+const S = new Date().getUTCFullYear();
+type T = ReturnType<typeof convexTest>;
+
+beforeEach(() => {
+  vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+  vi.stubEnv("FOOTBALL_SYNC_ENABLED", "true");
+});
+afterEach(() => vi.unstubAllEnvs());
+
+async function seedWorld(t: T) {
+  return t.run(async (ctx) => {
+    const sportId = await ctx.db.insert("selectorOptions", {
+      level: "sport",
+      value: "Football",
+      platformData: {},
+      children: [],
+      lastUpdated: 1_700_000_000_000,
+    });
+    const team = await ctx.db.insert("teams", {
+      name: "Fixture Hawks",
+      nameNormalized: normalizeTeamName("Fixture Hawks"),
+      sportId,
+      externalIds: { nflverseTeam: "ATL" },
+      lastUpdated: 1_700_000_000_000,
+    });
+    const player = (name: string, extra: Record<string, unknown> = {}) =>
+      ctx.db.insert("players", {
+        name,
+        nameNormalized: normalizePlayerName(name),
+        sportId,
+        lastUpdated: 1_700_000_000_000,
+        ...extra,
+      });
+    const quill = await player("Quill Ferrent");
+    const other = await player("Mara Ferrent");
+    return { sportId, team, quill, other };
+  });
+}
+
+const rows = (t: T) => t.run(async (ctx) => ctx.db.query("mlbSyncSuggestions").collect());
+const slotsOf = (t: T, playerId: Id<"players">) =>
+  t.run(async (ctx) =>
+    (await ctx.db.query("playerSourceIds").collect())
+      .filter((r) => r.playerId === playerId)
+      .map((r) => [r.slot, r.value]),
+  );
+
+describe("seedMyTestFootballSuggestion", () => {
+  test("plants a coach identity question the review reads as nflverse's, with its weeks", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const admin = t.withIdentity(ADMIN);
+    const args = {
+      kind: "playerIdentity" as const,
+      targetName: "Quill Ferrent",
+      season: S,
+      sourceName: "Quill Ferrent",
+      coach: "Quill Ferrent",
+      rosterTeamName: "Fixture Hawks",
+      source: "manager" as const,
+      weeks: { first: 3, last: 9 },
+    };
+    await admin.mutation(api.testing.seedMyTestFootballSuggestion, args);
+    await admin.mutation(api.testing.seedMyTestFootballSuggestion, args);
+    expect(await rows(t)).toHaveLength(1);
+    const view = await admin.query(api.mlbSyncSuggestions.forTarget, { targetId: w.quill });
+    expect(view).toHaveLength(1);
+    expect(view[0]).toMatchObject({ kind: "playerIdentity", syncSource: "nflverse", weeks: { first: 3, last: 9 } });
+    // The coach key is server-side only.
+    expect(JSON.stringify(view)).not.toContain("nflverseCoach");
+  });
+
+  test("refuses a gsis id outside the fixture range and a question with no person key", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const admin = t.withIdentity(ADMIN);
+    const base = { kind: "playerIdentity" as const, targetName: "Quill Ferrent", season: S, sourceName: "Q F" };
+    await expect(
+      admin.mutation(api.testing.seedMyTestFootballSuggestion, { ...base, gsisId: "00-0033873" }),
+    ).rejects.toThrow(/00-009 range/);
+    await expect(admin.mutation(api.testing.seedMyTestFootballSuggestion, base)).rejects.toThrow(/exactly one/);
+    expect(await rows(t)).toHaveLength(0);
+  });
+});
+
+describe("nflverse identity questions", () => {
+  const plant = (t: T, gsisId = "00-0090001") =>
+    t.withIdentity(ADMIN).mutation(api.testing.seedMyTestFootballSuggestion, {
+      kind: "playerIdentity",
+      targetName: "Quill Ferrent",
+      season: S,
+      sourceName: "Quill Ferrent",
+      sourceBirthDate: "1999-03-14",
+      gsisId,
+      otherPlayerNames: ["Mara Ferrent"],
+      rosterTeamName: "Fixture Hawks",
+    });
+
+  test("approving 'same as' links the gsis id and writes the roster stint", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await plant(t);
+    const [row] = await rows(t);
+    const res = await t
+      .withIdentity(ADMIN)
+      .mutation(api.mlbSyncSuggestions.approve, { suggestionId: row._id, choice: w.quill });
+    expect(res).toMatchObject({ status: "approved", playerId: w.quill });
+    expect(await slotsOf(t, w.quill)).toEqual([["gsisId", "00-0090001"]]);
+    const quill = await t.run(async (ctx) => ctx.db.get(w.quill));
+    expect(quill?.teamYears).toEqual([{ teamId: w.team, fromYear: S, toYear: S }]);
+    expect(quill?.birthDate).toBe("1999-03-14");
+    expect(quill?.externalIds?.mlbamId).toBeUndefined();
+    expect(await rows(t)).toHaveLength(0);
+  });
+
+  test("approving 'new' creates a football player holding the gsis id", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await plant(t);
+    const [row] = await rows(t);
+    const res = await t
+      .withIdentity(ADMIN)
+      .mutation(api.mlbSyncSuggestions.approve, { suggestionId: row._id, choice: "new" });
+    expect(res.status).toBe("approved");
+    expect(res.playerId).not.toBe(w.quill);
+    expect(await slotsOf(t, res.playerId!)).toEqual([["gsisId", "00-0090001"]]);
+    expect(await slotsOf(t, w.quill)).toEqual([]);
+  });
+
+  test("a question whose gsis id another player now holds is stale, and the sweep clears it", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await plant(t);
+    const [row] = await rows(t);
+    await t.run(async (ctx) => {
+      await linkPlayerSourceId(ctx, w.other, "gsisId", "00-0090001");
+    });
+    const res = await t
+      .withIdentity(ADMIN)
+      .mutation(api.mlbSyncSuggestions.approve, { suggestionId: row._id, choice: w.quill });
+    expect(res.status).toBe("stale");
+    expect(await slotsOf(t, w.quill)).toEqual([]);
+
+    // The MLB sweep leaves nflverse rows alone; nflverse's own sweep clears it.
+    vi.stubEnv("MLB_SYNC_ENABLED", "true");
+    await t.mutation(internal.mlbSyncSuggestions.sweepResolved, {});
+    expect(await rows(t)).toHaveLength(1);
+    const swept = await t.mutation(internal.mlbSyncSuggestions.sweepResolved, { syncSource: "nflverse" });
+    expect(swept.cleared).toBe(1);
+    expect(await rows(t)).toHaveLength(0);
+  });
+
+  test("the nflverse sweep refuses without its flag", async () => {
+    vi.stubEnv("FOOTBALL_SYNC_ENABLED", "");
+    const t = convexTest(schema, modules);
+    await expect(t.mutation(internal.mlbSyncSuggestions.sweepResolved, { syncSource: "nflverse" })).rejects.toThrow();
+  });
+
+  test("dismissing removes the question and writes nothing else", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await plant(t);
+    const [row] = await rows(t);
+    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: row._id });
+    expect(res.status).toBe("dismissed");
+    expect(await rows(t)).toHaveLength(0);
+    expect(await slotsOf(t, w.quill)).toEqual([]);
+  });
+});
+
+describe("undoFootballLink", () => {
+  async function linked(t: T) {
+    const w = await seedWorld(t);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(w.quill, {
+        birthDate: "1999-03-14",
+        birthYear: 1999,
+        teamYears: [{ teamId: w.team, fromYear: S, toYear: S }],
+      });
+      await linkPlayerSourceId(ctx, w.quill, "gsisId", "00-0090001");
+      await linkPlayerSourceId(ctx, w.quill, "espnAthleteId", "9000001");
+    });
+    return w;
+  }
+
+  test("the preview names each linked slot and what taking it off takes back", async () => {
+    const t = convexTest(schema, modules);
+    const w = await linked(t);
+    const preview = await t.withIdentity(ADMIN).query(api.mlbSyncSuggestions.undoFootballLinkPreview, {
+      playerId: w.quill,
+    });
+    expect(preview?.links).toEqual([
+      { slot: "gsisId", birthDate: "1999-03-14", birthYear: 1999, stints: [expect.objectContaining({ fromYear: S, toYear: S })] },
+      { slot: "espnAthleteId", stints: [] },
+    ]);
+    expect(JSON.stringify(preview)).not.toContain("00-0090001");
+    expect(JSON.stringify(preview)).not.toContain("9000001");
+  });
+
+  test("taking the gsis id off takes back its data and asks who the roster person is", async () => {
+    const t = convexTest(schema, modules);
+    const w = await linked(t);
+    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoFootballLink, {
+      playerId: w.quill,
+      slot: "gsisId",
+      expect: { birthDate: "1999-03-14", stints: [{ teamId: w.team, fromYear: S, toYear: S }] },
+    });
+    expect(res).toEqual({ status: "undone", asked: true });
+    expect(await slotsOf(t, w.quill)).toEqual([["espnAthleteId", "9000001"]]);
+    const quill = await t.run(async (ctx) => ctx.db.get(w.quill));
+    expect(quill?.birthDate).toBeUndefined();
+    expect(quill?.birthYear).toBeUndefined();
+    expect(quill?.teamYears).toBeUndefined();
+    const [q] = await rows(t);
+    expect(q).toMatchObject({
+      kind: "playerIdentity",
+      targetId: w.quill,
+      syncSource: "nflverse",
+      reason: "nameTie",
+      sourceId: { slot: "gsisId", value: "00-0090001" },
+      rosterTeamId: w.team,
+    });
+  });
+
+  test("taking the ESPN id off takes back nothing else", async () => {
+    const t = convexTest(schema, modules);
+    const w = await linked(t);
+    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoFootballLink, {
+      playerId: w.quill,
+      slot: "espnAthleteId",
+      expect: { stints: [] },
+    });
+    expect(res).toEqual({ status: "undone", asked: false });
+    expect(await slotsOf(t, w.quill)).toEqual([["gsisId", "00-0090001"]]);
+    const quill = await t.run(async (ctx) => ctx.db.get(w.quill));
+    expect(quill?.birthDate).toBe("1999-03-14");
+    expect(quill?.teamYears).toHaveLength(1);
+    expect(await rows(t)).toHaveLength(0);
+  });
+
+  test("a player changed since the preview is refused with no write; an unlinked slot is notLinked", async () => {
+    const t = convexTest(schema, modules);
+    const w = await linked(t);
+    await expect(
+      t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoFootballLink, {
+        playerId: w.quill,
+        slot: "gsisId",
+        expect: { stints: [] },
+      }),
+    ).rejects.toThrow(/changed since you opened this/);
+    expect(await slotsOf(t, w.quill)).toHaveLength(2);
+    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoFootballLink, {
+      playerId: w.quill,
+      slot: "nflverseCoach",
+      expect: { stints: [] },
+    });
+    expect(res).toEqual({ status: "notLinked", asked: false });
+  });
+});

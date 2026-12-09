@@ -1629,6 +1629,24 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
       }),
     ],
     [
+      "undoFootballLink (NEO-771)",
+      (w, t) => t.mutation(api.mlbSyncSuggestions.undoFootballLink, {
+        playerId: w.targetPlayerId,
+        slot: "gsisId",
+        expect: { stints: [] },
+      }),
+    ],
+    [
+      "seedMyTestFootballSuggestion (NEO-771)",
+      (_w, t) =>
+        t.mutation(api.testing.seedMyTestFootballSuggestion, {
+          kind: "playerName",
+          targetName: "Quill Ferrent",
+          season: 2026,
+          sourceName: "Someone Else",
+        }),
+    ],
+    [
       "seedMyTestMlbSuggestion",
       (_w, t) =>
         t.mutation(api.testing.seedMyTestMlbSuggestion, {
