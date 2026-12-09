@@ -258,3 +258,4 @@
 - [Prove not clipped](patterns_prove_an_element_is_not_clipped.md) — scroll the row, not the tile; ratio 0.99; wide plant passes on mobile
 - [Stale effect eats focus ref](patterns_pending_focus_ref_eaten_by_a_stale_effect.md) — intermittent toBeFocused after an action; no-act createRoot repro
 - [Parallel build re-run reds](patterns_parallel_build_rerun_on_one_seed_reds_at_first_tick.md) — 2nd run per seed deletes 2x303 cards, tick 1 > 7 s; before/after log timing
+- [Football take-off](patterns_football_link_take_off_spec.md) — NEO-771 seed hop, ESPN first, ZZ codes, Dismiss settles
