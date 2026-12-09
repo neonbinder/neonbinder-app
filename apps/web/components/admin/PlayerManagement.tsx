@@ -49,7 +49,6 @@ import { stintRange } from "@/lib/players/stint-range";
 // every screen that does it.
 import { teamTextColor } from "@/lib/teams/team-text-color";
 import {
-  MLB_PENDING_NOTE,
   MlbPendingGlyph,
   MlbReviewList,
   MlbReviewToggle,
@@ -63,6 +62,7 @@ import {
 // lib/players/wikidata-id.ts.
 import { WIKIDATA_QID, wikidataUrl } from "@/lib/players/wikidata-id";
 import { filterReviewRows } from "@/lib/mlb-sync/review-filter";
+import { pendingNote } from "@/lib/mlb-sync/pending-note";
 import { MlbUndoLink, MlbUndoneNote } from "./MlbUndoLink";
 import { FootballUndoLink } from "./FootballUndoLink";
 import { inSentence, managingStintLabel } from "@/lib/players/managing-stint-label";
@@ -3232,6 +3232,7 @@ export default function PlayerManagement() {
               {visible.map((player) => {
                 const isSelected = player._id === selectedId;
                 const hasSuggestion = review.targetIds.has(player._id);
+                const suggestionSources = review.sourcesOf(player._id);
                 const sportLabel =
                   sportNameById.get(player.sportId as string) ?? "";
                 const alsoLabel = ((player as Player).alsoSportIds ?? [])
@@ -3300,7 +3301,7 @@ export default function PlayerManagement() {
                           <span className="min-w-0 flex-1 wrap-anywhere">
                             {player.name}
                           </span>
-                          <MlbPendingGlyph />
+                          <MlbPendingGlyph sources={suggestionSources} />
                         </span>
                       ) : (
                         <span className="w-full truncate" title={player.name}>
@@ -3372,7 +3373,7 @@ export default function PlayerManagement() {
                     </button>
                     {hasSuggestion && (
                       <span id={`mlb-row-${player._id}`} className="sr-only">
-                        {MLB_PENDING_NOTE}
+                        {pendingNote(suggestionSources)}
                       </span>
                     )}
                   </li>

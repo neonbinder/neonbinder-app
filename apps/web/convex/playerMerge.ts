@@ -80,6 +80,7 @@ import { newStoredCardReadCache, type StoredCardReadCache } from "./storedCardTi
 import { MERGE_PLAYER_CHANGED, planPlayerMerge, type PlayerMergePlan } from "./lib/playerMergePlan";
 import { movePlayerSourceIds, sourceIdsOfPlayer } from "./lib/playerSourceIds";
 import { teamFullName } from "../lib/teams/team-name";
+import { managingStintLabel } from "../lib/players/managing-stint-label";
 
 /** Cards (and cameo cards) one step moves at most. The read budget decides it: see the note on `BULK_PAGE`. */
 export const MERGE_CARD_PAGE = BULK_PAGE;
@@ -109,6 +110,11 @@ const sideValidator = v.object({
   name: v.string(),
   /** The home sport's label. */
   sport: v.string(),
+  /**
+   * NEO-771 — what a managing stint is called on the home sport, read off the
+   * sport row (`sportConfig.managingStintLabel`, "Manager" when it has none).
+   */
+  managingStintLabel: v.string(),
   /** Labels of the sports beside the home one. */
   extraSports: v.array(v.string()),
   birthYear: v.union(v.number(), v.null()),
@@ -288,6 +294,14 @@ export const mergePreview = query({
       }
       return out;
     };
+    const stintLabels = new Map<string, string>();
+    const stintLabelOf = async (id: Id<"selectorOptions">) => {
+      const held = stintLabels.get(id);
+      if (held !== undefined) return held;
+      const label = managingStintLabel(await ctx.db.get(id));
+      stintLabels.set(id, label);
+      return label;
+    };
     const sportsOf = async (ids: ReadonlyArray<Id<"selectorOptions">>) => {
       const out: string[] = [];
       for (const id of ids) out.push(await labelOf(ctx, sports, id, false));
@@ -304,6 +318,7 @@ export const mergePreview = query({
       id: row._id,
       name: row.name,
       sport: await labelOf(ctx, sports, row.sportId, false),
+      managingStintLabel: await stintLabelOf(row.sportId),
       extraSports: await sportsOf(extra),
       birthYear: row.birthYear ?? null,
       birthDate: row.birthDate ?? null,
@@ -321,6 +336,7 @@ export const mergePreview = query({
       id: keep._id,
       name: keep.name,
       sport: keepSide.sport,
+      managingStintLabel: keepSide.managingStintLabel,
       extraSports: await sportsOf(plan.result.extraSportIds),
       birthYear: plan.result.birthYear ?? null,
       birthDate: plan.result.birthDate ?? null,

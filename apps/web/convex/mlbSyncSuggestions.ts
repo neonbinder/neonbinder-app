@@ -381,19 +381,39 @@ async function livePending(
 }
 
 /**
+ * One (target, source) pair with a live row: `syncSource` absent is MLB
+ * (NEO-771), the same reading the row itself carries.
+ */
+type PendingTargetSource = {
+  targetId: Id<"teams"> | Id<"players">;
+  syncSource?: SyncSource;
+};
+
+/**
  * NEO-695 — the distinct targets with a row that still holds, for the badge
  * read. Walks each kind's rows in turn under one shared row budget
- * (`TARGET_ROW_SCAN`): a row whose target is already counted costs no target
- * read, any other reads its target once (a target is cached, dead or alive) and
- * counts when the row still holds. Stops at `PENDING_CAP` live targets. `capped`
- * means the count is a floor: that many targets, or rows left unexamined.
+ * (`TARGET_ROW_SCAN`): a row whose target is already counted for the row's
+ * source costs no read, any other reads its target once (a target is cached,
+ * dead or alive) and counts when the row still holds. Stops at `PENDING_CAP`
+ * live targets. `capped` means the count is a floor: that many targets, or rows
+ * left unexamined.
+ *
+ * NEO-771 — `targetSources` names every source with a live row on a counted
+ * target, one entry per (target, source), so the badge can say which source is
+ * asking. A floor (`capped`) can leave a counted target's later source unseen.
  */
 async function pendingTargetIds(
   ctx: QueryCtx,
   screen: Screen,
-): Promise<{ targetIds: Array<Id<"teams"> | Id<"players">>; capped: boolean }> {
+): Promise<{
+  targetIds: Array<Id<"teams"> | Id<"players">>;
+  targetSources: PendingTargetSource[];
+  capped: boolean;
+}> {
   const live: Array<Id<"teams"> | Id<"players">> = [];
+  const targetSources: PendingTargetSource[] = [];
   const counted = new Set<string>();
+  const sourcesCounted = new Set<string>();
   const targets = new Map<string, Doc<"teams"> | Doc<"players"> | null>();
   let budget = TARGET_ROW_SCAN;
   let capped = false;
@@ -406,20 +426,27 @@ async function pendingTargetIds(
     const examined = found.slice(0, budget);
     budget -= examined.length;
     for (const row of examined) {
-      if (counted.has(row.targetId)) continue;
+      const pairKey = `${row.targetId}|${row.syncSource ?? ""}`;
+      if (sourcesCounted.has(pairKey)) continue;
       let target = targets.get(row.targetId);
       if (target === undefined) {
         target = await readTarget(ctx, row);
         targets.set(row.targetId, target);
       }
       if (target !== null && (await holdsLive(ctx, row, target))) {
+        sourcesCounted.add(pairKey);
+        targetSources.push({
+          targetId: row.targetId,
+          ...(row.syncSource !== undefined ? { syncSource: row.syncSource } : {}),
+        });
+        if (counted.has(row.targetId)) continue;
         counted.add(row.targetId);
         live.push(row.targetId);
-        if (live.length >= PENDING_CAP) return { targetIds: live, capped: true };
+        if (live.length >= PENDING_CAP) return { targetIds: live, targetSources, capped: true };
       }
     }
   }
-  return { targetIds: live, capped };
+  return { targetIds: live, targetSources, capped };
 }
 
 // ---------------------------------------------------------------------------
@@ -944,11 +971,20 @@ export const countPending = query({
   },
 });
 
-/** The targets with a pending row, for the list's row badges. */
+/**
+ * The targets with a pending row, for the list's row badges. `targetSources`
+ * says which source asks about each (NEO-771; `syncSource` absent is MLB).
+ */
 export const pendingTargets = query({
   args: { screen: screenValidator },
   returns: v.object({
     targetIds: v.array(v.union(v.id("teams"), v.id("players"))),
+    targetSources: v.array(
+      v.object({
+        targetId: v.union(v.id("teams"), v.id("players")),
+        syncSource: v.optional(syncSourceValidator),
+      }),
+    ),
     capped: v.boolean(),
   }),
   handler: async (ctx, args) => {

@@ -118,7 +118,13 @@ const mockEnrich = vi.fn();
 /** NEO-313 — the Sports field's own write, independent of Save. */
 const mockSetAdditionalSports = vi.fn();
 /** NEO-677 — MLB suggestions: the answers the screen's reads get, and the two writes. */
-let mlbTargets: { targetIds: string[]; capped: boolean } | undefined;
+let mlbTargets:
+  | {
+      targetIds: string[];
+      targetSources?: Array<{ targetId: string; syncSource?: string }>;
+      capped: boolean;
+    }
+  | undefined;
 let mlbList: { rows: unknown[]; capped: boolean } | undefined;
 let mlbForTarget: Record<string, unknown[]> = {};
 /** `n` pending players, each once: what the toggle and the counter count. */
@@ -3775,6 +3781,35 @@ describe("NEO-677: MLB suggestions", () => {
     rerender(<PlayerManagement />);
     expect(screen.queryByRole("button", { name: /^Needs review/ })).toBeNull();
     expect(screen.getByRole("button", { name: /Ken Griffey Jr\./ })).toBeTruthy();
+  });
+
+  it("names the source that is asking: nflverse, MLB, or both (NEO-771)", () => {
+    mlbTargets = {
+      targetIds: ["p-rice", "p-griffey"],
+      targetSources: [
+        { targetId: "p-rice", syncSource: "nflverse" },
+        { targetId: "p-griffey" },
+        { targetId: "p-griffey", syncSource: "nflverse" },
+      ],
+      capped: false,
+    };
+    render(<PlayerManagement />);
+    const noteOf = (name: RegExp) => {
+      const row = screen.getByRole("button", { name });
+      const glyph = [...row.querySelectorAll("span[aria-hidden='true']")].find(
+        (el) => el.textContent === "●",
+      ) as HTMLElement;
+      const note = document.getElementById(row.getAttribute("aria-describedby") as string);
+      return { title: glyph.getAttribute("title"), note: note?.textContent };
+    };
+    expect(noteOf(/Jerry Rice/)).toEqual({
+      title: "nflverse has a suggestion",
+      note: "nflverse has a suggestion.",
+    });
+    expect(noteOf(/Ken Griffey Jr\./)).toEqual({
+      title: "MLB and nflverse have a suggestion",
+      note: "MLB and nflverse have a suggestion.",
+    });
   });
 
   it("marks a row that has a suggestion without changing its name", () => {

@@ -10,6 +10,7 @@ import { SportTag } from "@/components/SetSelector/PlayerPicker";
 import { inertBackground } from "@/lib/dom/inert-background";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { formatBirthDate } from "@/lib/players/birth-date";
+import { inSentence } from "@/lib/players/managing-stint-label";
 import { stintRange } from "@/lib/players/stint-range";
 
 /**
@@ -60,11 +61,13 @@ const count = (n: number, one: string, many: string, capped?: boolean) =>
 const stintKey = (s: MergeStint) =>
   `${s.teamId}|${s.fromYear ?? "undated"}|${s.role ?? "player"}`;
 
-const stintLine = (s: MergeStint) =>
+// NEO-771: a managing stint reads as its side's sport calls it ("head coach"
+// on football, "manager" by default), lowercased in the line as before.
+const stintLine = (s: MergeStint, managingLabel: string) =>
   `${s.team} · ${stintRange({
     fromYear: s.fromYear ?? undefined,
     toYear: s.toYear ?? undefined,
-  })}${s.role === "manager" ? " · manager" : ""}`;
+  })}${s.role === "manager" ? ` · ${inSentence(managingLabel)}` : ""}`;
 
 function birthLine(side: MergeSide): string {
   if (side.birthDate !== null) {
@@ -91,7 +94,7 @@ export function mergeMoves(preview: Pick<MergePreview, "keep" | "merge" | "resul
   }
   const keptStints = new Set(keep.stints.map(stintKey));
   for (const stint of result.stints) {
-    if (!keptStints.has(stintKey(stint))) lines.push(`Stint: ${stintLine(stint)}`);
+    if (!keptStints.has(stintKey(stint))) lines.push(`Stint: ${stintLine(stint, result.managingStintLabel)}`);
   }
   const keptAliases = new Set(keep.aliases.map((a) => a.toLowerCase()));
   for (const alias of result.aliases) {
@@ -603,7 +606,7 @@ function SideColumn({ side, kind }: { side: MergeSide; kind: "keep" | "merge" })
         )}
         {side.stints.map((s) => (
           <li key={stintKey(s)} className="wrap-anywhere">
-            {stintLine(s)}
+            {stintLine(s, side.managingStintLabel)}
           </li>
         ))}
         <li>{count(side.cardCount, "card", "cards", side.cardCountCapped)}</li>

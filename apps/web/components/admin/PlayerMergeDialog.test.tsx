@@ -45,6 +45,7 @@ const OTHER_ID = "p-other";
 const side = (over: Record<string, unknown> = {}) => ({
   name: "Ken Griffey",
   sport: "Baseball",
+  managingStintLabel: "Manager",
   birthDate: null,
   birthYear: 1969,
   isHallOfFame: false,
@@ -323,6 +324,39 @@ describe("PlayerMergeDialog preview", () => {
     );
     const moves = screen.getByRole("heading", { name: "What moves" }).parentElement!;
     expect(moves.textContent).toContain("Alias: Ken Griffey");
+  });
+
+  it("reads a managing stint as each side's sport calls it, lowercased (NEO-771)", async () => {
+    const managing = (team: string, fromYear: number) => ({
+      teamId: `t-${team}`,
+      team,
+      fromYear,
+      toYear: fromYear + 1,
+      role: "manager",
+    });
+    const keep = side({
+      name: "Ken Griffey Jr.",
+      sport: "Football",
+      managingStintLabel: "Head coach",
+      stints: [managing("Bengals", 2001)],
+    });
+    const merge = side({ name: "Ken Griffey", stints: [managing("Reds", 1990)] });
+    await openToPreview(
+      previewOf({
+        keep,
+        merge,
+        result: { ...keep, stints: [managing("Bengals", 2001), managing("Reds", 1990)] },
+      }),
+    );
+    expect(screen.getByRole("group", { name: "Kept player: Ken Griffey Jr." }).textContent).toContain(
+      "Bengals · 2001–2002 · head coach",
+    );
+    expect(screen.getByRole("group", { name: "Merged-away player: Ken Griffey" }).textContent).toContain(
+      "Reds · 1990–1991 · manager",
+    );
+    // What moves reads the result, which is the kept row's sport.
+    const moves = screen.getByRole("heading", { name: "What moves" }).parentElement!;
+    expect(moves.textContent).toContain("Stint: Reds · 1990–1991 · head coach");
   });
 
   it("says nothing moves when the merged-away player holds nothing", async () => {

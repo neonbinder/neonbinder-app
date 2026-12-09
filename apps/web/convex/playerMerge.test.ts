@@ -913,6 +913,25 @@ describe("mergePreview", () => {
     expect((await preview(t, w, w.keep, w.other))!.differs).toEqual({ names: false, sports: false });
   });
 
+  test("each side carries its home sport's managing-stint label; the result carries the kept row's (NEO-771)", async () => {
+    const t = newT();
+    const w = await world(t);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(w.football, { sportConfig: { managingStintLabel: "Head coach" } } as never);
+    });
+    await patchPlayer(t, w.other, { sportId: w.football });
+    // The football row is kept: it and the result read "Head coach".
+    const keptFootball = (await preview(t, w, w.other, w.keep))!;
+    expect(keptFootball.keep.managingStintLabel).toBe("Head coach");
+    expect(keptFootball.merge.managingStintLabel).toBe("Manager");
+    expect(keptFootball.result.managingStintLabel).toBe("Head coach");
+    // The other way round: the baseball row (no label on its sport) is kept.
+    const keptBaseball = (await preview(t, w, w.keep, w.other))!;
+    expect(keptBaseball.keep.managingStintLabel).toBe("Manager");
+    expect(keptBaseball.merge.managingStintLabel).toBe("Head coach");
+    expect(keptBaseball.result.managingStintLabel).toBe("Manager");
+  });
+
   test("a refusal rides in the preview", async () => {
     const t = newT();
     const w = await world(t);

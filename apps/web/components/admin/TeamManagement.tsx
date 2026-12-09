@@ -26,7 +26,6 @@ import { teamFullName, teamShortName } from "@/lib/teams/team-name";
 import { eraLabel, teamOptionLabel } from "@/lib/teams/team-era";
 import { useFollowedParam } from "@/src/hooks/use-followed-param";
 import {
-  MLB_PENDING_NOTE,
   MlbPendingGlyph,
   MlbReviewList,
   MlbReviewToggle,
@@ -38,6 +37,7 @@ import { useTheme } from "@/src/theme/ThemeProvider";
 import { surfaceHex } from "@/src/theme/tokens";
 import { teamFilterReadings, teamMatchesFilter, teamSearchReadings } from "@/lib/teams/team-filter";
 import { filterReviewRows } from "@/lib/mlb-sync/review-filter";
+import { pendingNote } from "@/lib/mlb-sync/pending-note";
 
 /**
  * NEO-236 security review — the browser-side half of `teams.saveTeamFields`'s
@@ -2081,6 +2081,7 @@ export default function TeamManagement() {
                 const era = eraLabel(team.yearsActive);
                 const isSelected = team._id === selectedId;
                 const hasSuggestion = review.targetIds.has(team._id);
+                const suggestionSources = review.sourcesOf(team._id);
                 return (
                   <li key={team._id}>
                     <button
@@ -2239,7 +2240,7 @@ export default function TeamManagement() {
                           {attention === "choice" ? "?" : "—"}
                         </span>
                       )}
-                      {hasSuggestion && <MlbPendingGlyph />}
+                      {hasSuggestion && <MlbPendingGlyph sources={suggestionSources} />}
                       {(attention || league || hasSuggestion) && (
                         <span id={`team-row-${team._id}`} className="sr-only">
                           {league
@@ -2250,7 +2251,7 @@ export default function TeamManagement() {
                             : attention === "colors"
                               ? "No colors yet."
                               : ""}
-                          {hasSuggestion ? ` ${MLB_PENDING_NOTE}` : ""}
+                          {hasSuggestion ? ` ${pendingNote(suggestionSources)}` : ""}
                         </span>
                       )}
                     </button>

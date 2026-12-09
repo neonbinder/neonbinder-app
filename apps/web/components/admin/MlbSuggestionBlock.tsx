@@ -9,6 +9,7 @@ import { RadioButton } from "@/components/primitives/RadioButton";
 import NeonButton from "@/components/modules/NeonButton";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { reviewCountOf } from "@/lib/mlb-sync/review-count";
+import { pendingGlyphTitle, type PendingSource } from "@/lib/mlb-sync/pending-note";
 import { formatBirthDate } from "@/lib/players/birth-date";
 import { DEFAULT_MANAGING_STINT_LABEL, inSentence } from "@/lib/players/managing-stint-label";
 import { stintRange } from "@/lib/players/stint-range";
@@ -130,7 +131,21 @@ export function useMlbReview(screen: Screen) {
     () => new Set<string>((targets?.targetIds ?? []) as string[]),
     [targets],
   );
-  return { on, setOn, count, targetIds, list };
+  // NEO-771: which source asks about each target (`syncSource` absent is MLB).
+  const sourcesByTarget = useMemo(() => {
+    const out = new Map<string, PendingSource[]>();
+    for (const { targetId, syncSource } of targets?.targetSources ?? []) {
+      const found = out.get(targetId);
+      if (found) found.push(syncSource);
+      else out.set(targetId, [syncSource]);
+    }
+    return out;
+  }, [targets]);
+  const sourcesOf = useCallback(
+    (id: string): PendingSource[] => sourcesByTarget.get(id) ?? [],
+    [sourcesByTarget],
+  );
+  return { on, setOn, count, targetIds, sourcesOf, list };
 }
 
 // ---------------------------------------------------------------------------
@@ -193,21 +208,22 @@ export function MlbReviewToggle({
   );
 }
 
-/** The mark on a list row that has a suggestion. Decorative: say it with `MlbPendingNote`. */
-export function MlbPendingGlyph() {
+/**
+ * The mark on a list row that has a suggestion. Decorative: say it with
+ * `pendingNote(sources)` in an `sr-only` span the row's `aria-describedby`
+ * points at. `sources` names who is asking (NEO-771; `undefined` is MLB).
+ */
+export function MlbPendingGlyph({ sources }: { sources: ReadonlyArray<PendingSource> }) {
   return (
     <span
       aria-hidden="true"
       className="shrink-0 text-xs text-neon-blue-text"
-      title="MLB has a suggestion"
+      title={pendingGlyphTitle(sources)}
     >
       ●
     </span>
   );
 }
-
-/** The sentence the glyph stands for. `sr-only`; point `aria-describedby` at it. */
-export const MLB_PENDING_NOTE = "MLB has a suggestion.";
 
 /**
  * The "Needs review" list: one row per target, however many suggestions it has.

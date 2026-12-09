@@ -4905,6 +4905,51 @@ describe("NEO-771: the football suggestion seed is locked like the other testing
 });
 
 /**
+ * NEO-771 — `testing.seedMyTestFootballStintLabel`, the specs' hop for the
+ * football row's managing-stint label, locked like the other testing seeds.
+ */
+describe("NEO-771: the football stint label seed is locked like the other testing seeds", () => {
+  const args = { label: "Head coach" };
+  const seedFootball = (t: ReturnType<typeof convexTest>) =>
+    t.run(async (ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Football",
+        platformData: {},
+        children: [],
+        lastUpdated: 1,
+      }),
+    );
+  const labelOf = (t: ReturnType<typeof convexTest>, id: Id<"selectorOptions">) =>
+    t.run(async (ctx) => (await ctx.db.get(id))?.sportConfig?.managingStintLabel ?? null);
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test("refuses an anonymous caller and a signed-in non-admin", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    const sportId = await seedFootball(t);
+    await expect(t.mutation(api.testing.seedMyTestFootballStintLabel, args)).rejects.toThrow(/Not authenticated/);
+    await expect(
+      t.withIdentity(SIGNED_IN).mutation(api.testing.seedMyTestFootballStintLabel, args),
+    ).rejects.toThrow(/Admin access required/);
+    expect(await labelOf(t, sportId)).toBeNull();
+  });
+
+  test("throws and writes nothing when TESTING_RESET_SECRET is unset", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "");
+    const t = convexTest(schema, modules);
+    const sportId = await seedFootball(t);
+    await expect(
+      t.withIdentity(ADMIN).mutation(api.testing.seedMyTestFootballStintLabel, args),
+    ).rejects.toThrow(/not enabled on this deployment/);
+    expect(await labelOf(t, sportId)).toBeNull();
+  });
+});
+
+/**
  * NEO-677 — `testing.seedMyTestMlbFields`, the same hop's second seed (the
  * NEO-676 fields). Locked exactly like `seedMyTestMlbSuggestion`; behaviour is
  * pinned in `mlbSyncSuggestions.test.ts`.

@@ -148,7 +148,7 @@ describe("pendingTargets (NEO-695)", () => {
       { kind: "playerBirthDate", targetId: mixed, mlbBirthDate: "1990-01-02" },
     ]);
     const result = await targetsOf(t);
-    expect(result).toEqual({ targetIds: [mixed], capped: false });
+    expect(result).toEqual({ targetIds: [mixed], targetSources: [{ targetId: mixed }], capped: false });
   });
 
   test("a target's several live rows count it once", async () => {
@@ -167,7 +167,40 @@ describe("pendingTargets (NEO-695)", () => {
         otherPlayerIds: [],
       },
     ]);
-    expect(await targetsOf(t)).toEqual({ targetIds: [p], capped: false });
+    expect(await targetsOf(t)).toEqual({ targetIds: [p], targetSources: [{ targetId: p }], capped: false });
+  });
+
+  test("each target names every source with a live row, once each (NEO-771)", async () => {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const mlbOnly = await seedPlayer(t, sportId, "Quill Mlbonly");
+    const nflOnly = await seedPlayer(t, sportId, "Quill Nflonly");
+    const both = await seedPlayer(t, sportId, "Quill Bothsources");
+    const deadNfl = await seedPlayer(t, sportId, "Quill Deadnfl");
+    await insertRows(t, [
+      { kind: "playerName", targetId: mlbOnly, mlbName: "Quill Renamed1" },
+      { kind: "playerName", targetId: nflOnly, syncSource: "nflverse", mlbName: "Quill Renamed2" },
+      { kind: "playerName", targetId: both, mlbName: "Quill Renamed3" },
+      { kind: "playerName", targetId: both, syncSource: "nflverse", mlbName: "Quill Renamed4" },
+      // A second nflverse row on the same target names nflverse once.
+      { kind: "playerBirthDate", targetId: both, syncSource: "nflverse", mlbBirthDate: "1990-01-02" },
+      // MLB's row is live; nflverse spells the name as NB does, so its row is not.
+      { kind: "playerName", targetId: deadNfl, mlbName: "Quill Renamed5" },
+      { kind: "playerName", targetId: deadNfl, syncSource: "nflverse", mlbName: "Quill Deadnfl" },
+    ]);
+    const result = await targetsOf(t);
+    expect(new Set(result.targetIds)).toEqual(new Set([mlbOnly, nflOnly, both, deadNfl]));
+    const sourcesOf = (id: Id<"players">) =>
+      result.targetSources
+        .filter((s) => s.targetId === id)
+        .map((s) => s.syncSource ?? "mlb")
+        .sort();
+    expect(sourcesOf(mlbOnly)).toEqual(["mlb"]);
+    expect(sourcesOf(nflOnly)).toEqual(["nflverse"]);
+    expect(sourcesOf(both)).toEqual(["mlb", "nflverse"]);
+    expect(sourcesOf(deadNfl)).toEqual(["mlb"]);
+    // An MLB entry carries no `syncSource` key at all, as its row does not.
+    expect(result.targetSources.find((s) => s.targetId === mlbOnly)).toEqual({ targetId: mlbOnly });
   });
 
   test("rows of a counted target cost no target read, and a dead target is read once", async () => {
@@ -193,7 +226,11 @@ describe("pendingTargets (NEO-695)", () => {
     await t.run(async (ctx) => ctx.db.patch(dead, { birthDate: "1990-01-02", birthYear: 1990 }));
 
     const handler = (pendingTargets as unknown as {
-      _handler: (c: unknown, a: { screen: "players" }) => Promise<{ targetIds: string[]; capped: boolean }>;
+      _handler: (c: unknown, a: { screen: "players" }) => Promise<{
+        targetIds: string[];
+        targetSources: Array<{ targetId: string; syncSource?: string }>;
+        capped: boolean;
+      }>;
     })._handler;
     const reads: string[] = [];
     const result = await t.withIdentity(ADMIN).run(async (ctx) => {
@@ -210,7 +247,7 @@ describe("pendingTargets (NEO-695)", () => {
       });
       return handler({ ...ctx, db, auth: ctx.auth }, { screen: "players" });
     });
-    expect(result).toEqual({ targetIds: [live], capped: false });
+    expect(result).toEqual({ targetIds: [live], targetSources: [{ targetId: live }], capped: false });
     // One read for `live` (its two later rows are skipped), one for `dead` (cached for its second row).
     expect(reads.filter((id) => id === live)).toHaveLength(1);
     expect(reads.filter((id) => id === dead)).toHaveLength(1);
@@ -235,10 +272,10 @@ describe("pendingTargets (NEO-695)", () => {
     await dead("playerName", 200, "Alpha");
     await dead("playerBirthDate", 50, "Beta");
     // Exactly the budget: everything was examined, so it is not a floor.
-    expect(await targetsOf(t)).toEqual({ targetIds: [], capped: false });
+    expect(await targetsOf(t)).toEqual({ targetIds: [], targetSources: [], capped: false });
     // One row past it, in the second kind: unexamined rows are left.
     await dead("playerBirthDate", 1, "Gamma");
-    expect(await targetsOf(t)).toEqual({ targetIds: [], capped: true });
+    expect(await targetsOf(t)).toEqual({ targetIds: [], targetSources: [], capped: true });
   });
 
   test("the budget is spent by the first kind: rows past it in a later kind are not examined", async () => {
@@ -252,7 +289,7 @@ describe("pendingTargets (NEO-695)", () => {
     const late = await seedPlayer(t, sportId, "Quill Latecomer");
     rows.push({ kind: "playerBirthDate", targetId: late, mlbBirthDate: "1990-01-02" }); // live, unexamined
     await insertRows(t, rows);
-    expect(await targetsOf(t)).toEqual({ targetIds: [], capped: true });
+    expect(await targetsOf(t)).toEqual({ targetIds: [], targetSources: [], capped: true });
   });
 
   test("a non-admin is refused", async () => {

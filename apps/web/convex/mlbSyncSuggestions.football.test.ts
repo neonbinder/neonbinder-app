@@ -104,6 +104,41 @@ describe("seedMyTestFootballSuggestion", () => {
   });
 });
 
+describe("seedMyTestFootballStintLabel", () => {
+  const sportConfigOf = (t: T, id: Id<"selectorOptions">) =>
+    t.run(async (ctx) => (await ctx.db.get(id))?.sportConfig);
+
+  test("sets the football row's managing-stint label, keeps its other config, and removes it on empty", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(w.sportId, { sportConfig: { skuCode: "FB" } });
+    });
+    const admin = t.withIdentity(ADMIN);
+    await admin.mutation(api.testing.seedMyTestFootballStintLabel, { label: "  Head coach " });
+    expect(await sportConfigOf(t, w.sportId)).toEqual({ skuCode: "FB", managingStintLabel: "Head coach" });
+    // A repeat writes nothing.
+    const stamp = await t.run(async (ctx) => (await ctx.db.get(w.sportId))?.lastUpdated);
+    await admin.mutation(api.testing.seedMyTestFootballStintLabel, { label: "Head coach" });
+    expect(await t.run(async (ctx) => (await ctx.db.get(w.sportId))?.lastUpdated)).toBe(stamp);
+    await admin.mutation(api.testing.seedMyTestFootballStintLabel, { label: "" });
+    expect(await sportConfigOf(t, w.sportId)).toEqual({ skuCode: "FB" });
+  });
+
+  test("refuses a label past 40 characters and a deployment with no football row", async () => {
+    const t = convexTest(schema, modules);
+    const admin = t.withIdentity(ADMIN);
+    await expect(
+      admin.mutation(api.testing.seedMyTestFootballStintLabel, { label: "Head coach" }),
+    ).rejects.toThrow(/needs a football sport row/);
+    const w = await seedWorld(t);
+    await expect(
+      admin.mutation(api.testing.seedMyTestFootballStintLabel, { label: "x".repeat(41) }),
+    ).rejects.toThrow(/at most 40 characters/);
+    expect(await sportConfigOf(t, w.sportId)).toBeNull();
+  });
+});
+
 describe("nflverse identity questions", () => {
   const plant = (t: T, gsisId = "00-0090001") =>
     t.withIdentity(ADMIN).mutation(api.testing.seedMyTestFootballSuggestion, {

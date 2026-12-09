@@ -87,6 +87,8 @@ import { managesTeamInSeason, overlappingPlayingStints } from "./lib/mlbSyncSugg
 import { sortTeamYears } from "../lib/players/team-tenure";
 import { isGsisId, isNflverseCoachKey } from "./lib/sourceSlots";
 import { sourceIdsOfPlayer } from "./lib/playerSourceIds";
+import { findFootballSportId } from "./lib/footballSync/sportRow";
+import { MAX_MANAGING_STINT_LABEL_LENGTH } from "./setSportManagingStintLabel";
 import { normalizePlayerName } from "./players";
 import { normalizeTeamName } from "./teams";
 import { normalizeLeagueName } from "./leagues";
@@ -4171,6 +4173,51 @@ export const seedMyTestFootballSuggestion = mutation({
     if ((await upsertSuggestion(ctx, draft)) === "invalid") {
       throw new Error("The football suggestion fixture was refused as not fit to store");
     }
+    return null;
+  },
+});
+
+/**
+ * NEO-771 — set (or, with an empty `label`, remove) what a managing stint is
+ * called on the football sport row (`sportConfig.managingStintLabel`, "Head
+ * coach"), so a spec can show the label where a career, the merge dialog or
+ * an nflverse question prints it. The row is the one the football sync reads
+ * (`findFootballSportId`); the spec never passes a sport id or name. The
+ * operator's own path is the armed internal `setSportManagingStintLabel:run`.
+ *
+ * Same locks as `seedMyTestFootballSuggestion`: fails closed where
+ * `TESTING_RESET_SECRET` is unset (production), and only an admin may call it.
+ * Idempotent: a label the row already carries writes nothing.
+ */
+export const seedMyTestFootballStintLabel = mutation({
+  args: {
+    /** Trimmed; 1 to 40 characters, or empty to remove the key. */
+    label: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("The football stint label fixture is not enabled on this deployment");
+    }
+    await requireAdmin(ctx);
+    const label = args.label.trim();
+    if (label.length > MAX_MANAGING_STINT_LABEL_LENGTH) {
+      throw new Error(
+        `The football stint label fixture takes at most ${MAX_MANAGING_STINT_LABEL_LENGTH} characters`,
+      );
+    }
+    const sportId = await findFootballSportId(ctx);
+    if (sportId === null) throw new Error("The football stint label fixture needs a football sport row");
+    const row = await ctx.db.get(sportId);
+    if (row === null) throw new Error("The football stint label fixture needs a football sport row");
+    const before = row.sportConfig?.managingStintLabel;
+    const after = label.length > 0 ? label : undefined;
+    if (before === after) return null;
+    const { managingStintLabel: _drop, ...rest } = row.sportConfig ?? {};
+    await ctx.db.patch(row._id, {
+      sportConfig: after === undefined ? rest : { ...rest, managingStintLabel: after },
+      lastUpdated: Date.now(),
+    });
     return null;
   },
 });
