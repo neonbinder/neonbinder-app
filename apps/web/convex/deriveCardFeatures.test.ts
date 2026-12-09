@@ -14,6 +14,7 @@ import {
   eraForYear,
   inheritableFeatures,
   validateFeatureValue,
+  parseCardThickness,
   ERA_BUCKET_OPTIONS,
   RETIRED_FEATURE_KEYS,
 } from "./features/deriveCardFeatures";
@@ -38,7 +39,7 @@ describe("deriveSetLevelFeatures", () => {
       autographed: "None",
       cardSize: "Standard",
       cardMaterial: "Card Stock",
-      cardThickness: "20pt",
+      cardThickness: "20",
       language: "English",
       countryOfOrigin: "USA",
     });
@@ -138,6 +139,22 @@ describe("eraForYear (eBay-standard buckets)", () => {
   });
 });
 
+describe("parseCardThickness (NEO-773)", () => {
+  test.each([
+    ["20", 20],
+    ["20pt", 20],
+    ["35 PT", 35],
+    [" 100 ", 100],
+    ["", undefined],
+    ["thick", undefined],
+    ["20.5", undefined],
+    ["0", undefined],
+    [undefined, undefined],
+  ])("%j -> %j", (input, expected) => {
+    expect(parseCardThickness(input)).toBe(expected);
+  });
+});
+
 describe("validateFeatureValue (NEO-72/73 server-side guard)", () => {
   test("accepts every ERA_BUCKET_OPTIONS value", () => {
     for (const era of ERA_BUCKET_OPTIONS) {
@@ -155,6 +172,17 @@ describe("validateFeatureValue (NEO-72/73 server-side guard)", () => {
     for (const bad of ["None", "Unknown", "on card", "Sticker", ""]) {
       expect(() => validateFeatureValue("autographFormat", bad)).toThrow(
         /Invalid autographFormat/,
+      );
+    }
+  });
+
+  test("NEO-773: cardThickness accepts plain whole-number digits only", () => {
+    for (const ok of ["35", "20", "1"]) {
+      expect(() => validateFeatureValue("cardThickness", ok)).not.toThrow();
+    }
+    for (const bad of ["35pt", "abc", "0", "20.5", " 35"]) {
+      expect(() => validateFeatureValue("cardThickness", bad)).toThrow(
+        /Invalid cardThickness/,
       );
     }
   });

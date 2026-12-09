@@ -146,6 +146,19 @@ function parseDefaultPrintRun(value: string | undefined): number | undefined {
 }
 
 /**
+ * NEO-773 — a Card Thickness as whole points: `20`, `20pt` and `35 PT` all read
+ * as that integer when it is at least 1. Anything else (empty, words, decimals,
+ * 0) is `undefined`. The value is stored as plain digits; "pt" is a display unit.
+ */
+export function parseCardThickness(value?: string): number | undefined {
+  if (value === undefined) return undefined;
+  const match = /^\s*(\d+)\s*(pt)?\s*$/i.exec(value);
+  if (!match) return undefined;
+  const n = Number(match[1]);
+  return Number.isInteger(n) && n >= 1 ? n : undefined;
+}
+
+/**
  * NEO-710 — the Print run a NEW card is born with. "Default for new cards"
  * (Jason): the card keeps its own run when it brings one (a marketplace, a
  * checklist, a parallel copy's SportLots/checklist run); only a card that
@@ -298,7 +311,7 @@ export function deriveSetLevelFeatures(
   // enough to encode) — "USA" is the fallback until a better source exists.
   f.cardSize = "Standard";
   f.cardMaterial = "Card Stock";
-  f.cardThickness = "20pt";
+  f.cardThickness = "20";
   f.language = "English";
   f.countryOfOrigin = "USA";
 
@@ -336,7 +349,7 @@ const LEVEL_HEURISTIC_KEYS: Partial<Record<string, string[]>> = {
  *
  * `deriveSetLevelFeatures` unconditionally returns `isReprint: "false"`,
  * `autographed: "None"`, `cardSize: "Standard"`, `cardMaterial: "Card Stock"`,
- * `cardThickness: "20pt"`, `language: "English"`, and
+ * `cardThickness: "20"`, `language: "English"`, and
  * `countryOfOrigin: "USA"` on every call regardless of input, so a naive
  * per-level reuse would leak them onto every level — `LEVEL_HEURISTIC_KEYS`
  * filters each level down to only the key(s) it actually owns.
@@ -516,6 +529,15 @@ export function validateFeatureValue(key: string, value: string): void {
   // guard; see `applyFeatureEdit` in selectorOptions.ts.)
   if (key === "defaultPrintRun" && parseDefaultPrintRun(value) === undefined) {
     throw new Error(`Invalid defaultPrintRun value: ${value}`);
+  }
+  // NEO-773: Card Thickness is a whole number of points in plain digits, at
+  // least 1 ("pt" is the display unit, never part of the stored value). (A
+  // clear, "", never reaches this guard; see `applyFeatureEdit`.)
+  if (
+    key === "cardThickness" &&
+    (!/^\d+$/.test(value) || parseCardThickness(value) === undefined)
+  ) {
+    throw new Error(`Invalid cardThickness value: ${value}`);
   }
   // NEO-345: a leaf's autograph format is a closed vocabulary — the cascade
   // writes it into `features.autographed`, whose own options are exactly
