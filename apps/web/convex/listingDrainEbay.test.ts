@@ -591,6 +591,30 @@ describe("eBay drain: the first sync", () => {
     expect(pkg(1)).toMatchObject({ packageType: "PADDED_BAGS", weight: { value: 6, unit: "OUNCE" } });
   });
 
+  test("a card thicker than 20pt under $20 is stored at 3 oz with a 35pt aspect; at $20+ and at 20pt nothing changes (NEO-773)", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }, { number: "2" }, { number: "3" }] });
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(v.cardIds[0], { features: { cardThickness: "35" } });
+      await ctx.db.patch(v.cardIds[1], { features: { cardThickness: "35" } });
+      await ctx.db.patch(v.cardIds[2], { features: { cardThickness: "20" } });
+    });
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", minPriceCents: 1999 });
+    await addWithPhoto(s, v.cardIds[1], { homeId: s.box, condition: "Near Mint", minPriceCents: 2000 });
+    await addWithPhoto(s, v.cardIds[2], { homeId: s.box, condition: "Near Mint", minPriceCents: 1999 });
+    await listOnEbay(s);
+    await queue(s, v.cardIds.map((cardId) => ({ cardId, variantId: v.variantId })));
+
+    await drain(s);
+
+    const item = (i: number) => ebay.items.get(`NB2-${v.cardIds[i]}-NM`);
+    expect(item(0).packageWeightAndSize).toMatchObject({ packageType: "LETTER", weight: { value: 3, unit: "OUNCE" } });
+    expect(item(0).product.aspects["Card Thickness"]).toEqual(["35pt"]);
+    expect(item(1).packageWeightAndSize).toMatchObject({ packageType: "PADDED_BAGS", weight: { value: 6, unit: "OUNCE" } });
+    expect(item(2).packageWeightAndSize).toMatchObject({ packageType: "LETTER", weight: { value: 1, unit: "OUNCE" } });
+    expect(item(2).product.aspects["Card Thickness"]).toEqual(["20pt"]);
+  });
+
   test("a floor under $0.99 lists at $0.99", async () => {
     const s = await setup();
     const { card } = await oneCard(s, 10);

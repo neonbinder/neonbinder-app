@@ -13,6 +13,7 @@ import {
   EBAY_MAILER_WEIGHT_OZ,
   EBAY_ORDER_STATUSES,
   EBAY_SKU_MAX,
+  EBAY_THICK_CARD_OVER_PT,
   buildEbayAspects,
   buildEbaySku,
   centsToEbayValue,
@@ -303,6 +304,20 @@ describe("buildEbayAspects (NEO-415)", () => {
     expect(buildEbayAspects({ ...base, printRun: 0 })["Print Run"]).toBeUndefined();
     expect(buildEbayAspects({ ...base, printRun: 2.5 })["Print Run"]).toBeUndefined();
   });
+
+  // NEO-773: "we need to ensure we are sending "20pt" to ebay as that is how they need the value."
+  test.each([
+    ["35", ["35pt"]],
+    ["35pt", ["35pt"]],
+    ["35 PT", ["35pt"]],
+    ["20", ["20pt"]],
+  ])("Card Thickness %j goes as %j", (cardThickness, expected) => {
+    expect(buildEbayAspects({ ...base, cardThickness })["Card Thickness"]).toEqual(expected);
+  });
+
+  test.each([undefined, "", "thick", "0", "0pt", "3.5", "35mm"])("no Card Thickness aspect when %j does not parse", (cardThickness) => {
+    expect("Card Thickness" in buildEbayAspects({ ...base, ...(cardThickness !== undefined ? { cardThickness } : {}) })).toBe(false);
+  });
 });
 
 describe("League (NEO-569)", () => {
@@ -517,6 +532,38 @@ describe("price to shipping slot and floor (NEO-415)", () => {
     // A weight NB would never store reads as the default rather than reaching eBay.
     for (const bad of [0, 4, 1.5, Number.NaN]) expect(ebayPackageFor(99, bad)).toEqual(EBAY_ENVELOPE_PACKAGE);
     expect(ebayEnvelopePackage(3).dimensions).toEqual(EBAY_ENVELOPE_PACKAGE.dimensions);
+  });
+
+  describe("NEO-773: a card thicker than 20pt under $20 weighs the larger of its card weight and 3 oz", () => {
+    const letter = (oz: number) => ({ ...EBAY_ENVELOPE_PACKAGE, weight: { value: oz, unit: "OUNCE" } });
+
+    test("the threshold is 20pt, strictly more", () => {
+      expect(EBAY_THICK_CARD_OVER_PT).toBe(20);
+    });
+
+    test.each([
+      // [price cents, card weight, thickness, expected package]
+      ...[1, 2, 3].flatMap((w) =>
+        [undefined, 20].map((pt) => [1999, w, pt, letter(w)] as const),
+      ),
+      ...[1, 2, 3].flatMap((w) => [21, 35].map((pt) => [1999, w, pt, letter(3)] as const)),
+      ...[1, 2, 3].flatMap((w) =>
+        [undefined, 20, 21, 35].map((pt) => [2000, w, pt, EBAY_MAILER_PACKAGE] as const),
+      ),
+    ])("%i cents, card weight %i oz, thickness %s pt", (cents, weight, pt, expected) => {
+      expect(ebayPackageFor(cents, weight, pt)).toEqual(expected);
+    });
+
+    test("an unusable card weight reads as the default, then the thickness lifts it", () => {
+      expect(ebayPackageFor(99, 0, 35)).toEqual(letter(3));
+      expect(ebayPackageFor(99, 4, 20)).toEqual(EBAY_ENVELOPE_PACKAGE);
+    });
+
+    test("the fingerprint changes when a card's thickness crosses 20pt", () => {
+      const content = (pkg: unknown) => contentFingerprint({ text: { title: "t", description: "d" }, package: pkg });
+      expect(content(ebayPackageFor(99, 1, 35))).not.toBe(content(ebayPackageFor(99, 1, 20)));
+      expect(content(ebayPackageFor(99, 3, 35))).toBe(content(ebayPackageFor(99, 3, 20)));
+    });
   });
 
   test("the item fingerprint changes when the card weight changes the package", () => {

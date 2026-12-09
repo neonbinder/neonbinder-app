@@ -22,6 +22,7 @@ import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
 import { hasListingCondition, listingFloorCents } from "./listingReadiness";
 import { attributeLongForm, attributeShownText, cardTraits, type CardTraits } from "./cardAttributes";
 import { tagMeaningOf, type AttributeTagEntry } from "./attributeTags";
+import { parseCardThickness } from "../features/deriveCardFeatures";
 
 // ── Constants ───────────────────────────────────────────────────────────────
 
@@ -304,6 +305,11 @@ export interface EbayAspectFacts {
   attributeTags?: readonly AttributeTagEntry[];
   /** `features.autographed`: the autograph FORMAT ("On Card" / "Sticker/Label"); read only while AU is on. */
   autographed?: string;
+  /**
+   * NEO-773: `features.cardThickness`, whole points as stored ("35"); "35pt"
+   * reads the same. Goes to eBay as "<n>pt" only when it parses.
+   */
+  cardThickness?: string;
   /** `cardChecklist.cardVariation`: a variation's name. */
   cardVariation?: string;
   /** `cardChecklist.variationOfCardId`: the card this one varies. */
@@ -430,6 +436,10 @@ export function buildEbayAspects(
   ) {
     put("Print Run", [String(facts.unnumberedPrintRun)]);
   }
+  // NEO-773 (Jason, 2026-12-09): "we need to ensure we are sending "20pt" to
+  // ebay as that is how they need the value." Only a value that parses goes.
+  const thicknessPt = parseCardThickness(facts.cardThickness);
+  if (thicknessPt !== undefined) put("Card Thickness", [`${thicknessPt}pt`]);
   put("Type", ["Sports Trading Card"]);
   put("Graded", ["No"]);
   return out;
@@ -771,6 +781,8 @@ export function ebayGroundAdvantageService(services: ReadonlyArray<EbayMetadataS
 export const EBAY_DEFAULT_CARD_WEIGHT_OZ = 1;
 export const EBAY_MAX_CARD_WEIGHT_OZ = 3;
 export const EBAY_MAILER_WEIGHT_OZ = 6;
+/** NEO-773: a card thicker than this many points (strictly more) ships at 3 oz under $20. */
+export const EBAY_THICK_CARD_OVER_PT = 20;
 
 /** A "weight of a single card" NB accepts: a whole number of ounces, 1 to 3. */
 export function isValidCardWeightOz(ounces: number): boolean {
@@ -818,9 +830,23 @@ export const EBAY_MAILER_PACKAGE: EbayPackage = {
  * slot. Under $20 the letter weighs `cardWeightOz` (the collector's setting;
  * anything that is not a whole 1–3 reads as the default); $20 and up is the
  * 6 oz mailer.
+ *
+ * NEO-773 (Jason, 2026-12-09): "we need to set the weight to 3oz on thick
+ * patch cards. Anything that has a thickness > 20pt", and on the seller's card
+ * weight: "max of the two". So under $20 a card whose thickness is more than
+ * `EBAY_THICK_CARD_OVER_PT` weighs the larger of the valid card weight and
+ * `EBAY_MAX_CARD_WEIGHT_OZ`; the $20 and up mailer is unchanged. The thickness
+ * is the card's own value only, never a set or product name.
  */
-export function ebayPackageFor(priceCents: number, cardWeightOz: number = EBAY_DEFAULT_CARD_WEIGHT_OZ): EbayPackage {
-  return fulfillmentSlotFor(priceCents) === "twentyPlus" ? EBAY_MAILER_PACKAGE : ebayEnvelopePackage(cardWeightOz);
+export function ebayPackageFor(
+  priceCents: number,
+  cardWeightOz: number = EBAY_DEFAULT_CARD_WEIGHT_OZ,
+  thicknessPt?: number,
+): EbayPackage {
+  if (fulfillmentSlotFor(priceCents) === "twentyPlus") return EBAY_MAILER_PACKAGE;
+  const cardWeight = isValidCardWeightOz(cardWeightOz) ? cardWeightOz : EBAY_DEFAULT_CARD_WEIGHT_OZ;
+  const thickWeight = thicknessPt !== undefined && thicknessPt > EBAY_THICK_CARD_OVER_PT ? EBAY_MAX_CARD_WEIGHT_OZ : 0;
+  return ebayEnvelopePackage(Math.max(cardWeight, thickWeight));
 }
 
 export interface NarrowReturnPolicy {
