@@ -545,6 +545,9 @@ test(
     await expect(refusedOnDash.getByRole("button", { name: new RegExp(`^Report to our crew about .+ on ${MYSLABS}$`) })).toBeVisible();
     await expect(refusedOnDash.getByText("On our crew", { exact: true })).toHaveCount(0);
     await expect(refusedOnDash.getByText(/Our crew has to fix/)).toHaveCount(0);
+    // NEO-762: only eBay's 25007 (or an unfinished eBay setup) points at eBay's settings; a MySlabs refusal's
+    // set carries no "Open eBay settings" link (R2: its tile and Report above are the positives).
+    await expect(refusedOnDash.getByRole("link", { name: /^Open eBay settings/ })).toHaveCount(0);
     await expectAccessible(page, { within: dashSync, label: "Dashboard Sync status, MySlabs turned one card's update down" });
     // MySlabs answers again for the rest of the flow (the bscFake teardown drops it on a red too).
     await myslabsFake.setFaults([]);

@@ -26,7 +26,10 @@
 //      refusal, one eBay has actually returned (NEO-762, EBAY_OBSERVED_REFUSALS),
 //      after "Reason: ": "No shipping service on the shipping policy this
 //      listing uses. Check your shipping policies in Profile → Credentials →
-//      eBay, then press Sync." axe (light and dark) on that state.
+//      eBay, then press Sync." axe (light and dark) on that state. Under the
+//      errors, one "Open eBay settings" link (named "… for <set>", NEO-762)
+//      opens Profile -> Credentials with eBay's tab picked; Back returns.
+//      Step 3's 25717 has no such link: its fix is on the card.
 //   5. eBay's sign-in lapses once (`unauthorized`: one 401 on the next write
 //      of the cards' details, a request only a listing push makes). The quick
 //      counts back to 1 queue the cards again; Sync: the cards were never live
@@ -257,6 +260,8 @@ test(
     const cardButtonName = (short: string) =>
       new RegExp(`^${escapeRegExp(short.split(" ")[0])} .+, in ${escapeRegExp(SET_LABEL)} on ${EBAY}$`);
     const report = run.line.getByRole("button", { name: `Report to our crew about ${SET_LABEL} on ${EBAY}`, exact: true });
+    /** NEO-762: any link to eBay's settings under the set's errors, by its visible start (the set follows, unseen). */
+    const settingsLink = run.line.getByRole("link", { name: /^Open eBay settings/ });
     const syncAndRead = async () => {
       await sync.click();
       await expect(said(`Syncing ${TITLE} now. Watch it on Sync status.`)).toBeVisible();
@@ -304,6 +309,9 @@ test(
     await ebayFake.setFaults([ebayFault.error(EBAY_PATH.bulkItems, 400, [25717])]);
     await syncAndRead();
     await expectErrorsBoth(ITEMS_REFUSED);
+    // NEO-762: 25717's fix is on the card, not in eBay's settings, so no "Open eBay settings" link under these
+    // errors (R2: the errors and the Report above are the positives; step 4's 25007 shows the link).
+    await expect(settingsLink).toHaveCount(0);
     await expectAccessible(page, { label: "Inventory Sync status, eBay turned two cards' details down" });
     // The card's name is a button: it opens that card over Sync status (a history entry
     // of its own), and closing it returns there with the keyboard back on the button.
@@ -323,7 +331,22 @@ test(
     await syncAndRead();
     await expectErrorsBoth(PUBLISH_REFUSED);
     await expect(errorFor(ITEMS_REFUSED)).toHaveCount(0);
+    // NEO-762 (Jason, 2026-12-09: "include direct links to where the user can fix it"): 25007's fix is the
+    // shipping policy in eBay's settings, so the set's errors carry one link there, its words "Open eBay
+    // settings", then, unseen, " for <set>".
+    const ebaySettings = run.line.getByRole("link", { name: `Open eBay settings for ${SET_LABEL}`, exact: true });
+    await expect(ebaySettings).toBeVisible();
+    await expect(settingsLink).toHaveCount(1);
+    await expect(ebaySettings).toHaveAttribute("href", /\/profile\/credentials\?platform=ebay$/);
     await expectAccessible(page, { label: "Inventory Sync status, eBay wouldn't take the listing live" });
+    // It opens Profile -> Credentials with eBay's tab picked; Back returns to Sync status with the link.
+    await ebaySettings.click();
+    await expect(page).toHaveURL(CREDENTIALS);
+    await expect(page.getByRole("tablist").getByRole("tab", { name: EBAY, exact: true, selected: true })).toBeVisible();
+    await expect(page.getByRole("tabpanel").getByRole("heading", { level: 2, name: EBAY, exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/[?&]tab=sync/);
+    await expect(ebaySettings).toBeVisible();
     await backToChecklist();
 
     // --- 5. eBay's sign-in lapses once: renewed by itself, and the cards list ---------------------------------

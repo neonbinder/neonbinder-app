@@ -275,6 +275,8 @@ test(
     await expect(errors.getByText(/^eBay turned this one down\. Reason: /)).toBeVisible();
     const report = ebayError.getByRole("button", { name: /^Report to our crew about .+ on eBay$/ });
     await expect(report).toBeVisible();
+    // NEO-762: the seed's refusal is not eBay's 25007, so its fix is on the card: no link to eBay's settings (R2: the Report above).
+    await expect(ebayError.getByRole("link", { name: /^Open eBay settings/ })).toHaveCount(0);
     await expectAccessible(page, { label: "Inventory Sync status, a set with a card eBay turned down" });
 
     // --- The error's card opens its panel over the tab; Back closes it ----------

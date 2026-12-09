@@ -29,6 +29,7 @@
 - [Optimistic writes](patterns_collection_optimistic_writes_wait_for_the_notice.md) — confirm the last write by its notice
 - [Listing spec shape](patterns_marketplace_listing_spec_shape.md) — "N listed" proof, fake eBay faults
 - [MySlabs refusal reason](patterns_myslabs_refusal_reason_and_pending_poll_history.md) — card-targeted myslabsRefusal (id from drawer URL detail=), Reason: assert; pending sale missed after 2+ local sales: --fresh
+- [Open eBay settings link](patterns_neo762_ebay_settings_link_and_refusal_spec_rerun.md) — NEO-762 handles, tab selected, plants; ebay-refusals rerun needs --fresh
 - [Sales poll race](listing-specs-race-the-sales-poll.md) — press within 60 s of a drain; pressSync
 - [page.clock](patterns_page_clock_for_client_timeouts.md) — install before signIn (NEO-431)
 - [Add cards caps](patterns_add_cards_run_start_caps.md) — 2 active batches, 12 per hour
