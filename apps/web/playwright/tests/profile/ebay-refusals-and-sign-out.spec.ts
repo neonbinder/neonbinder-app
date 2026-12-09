@@ -15,14 +15,18 @@
 //      the Sync status tab (NEO-759): the set's eBay line under "Recent syncs"
 //      reads "0 listed, 2 errors" (", 2 errors" in pink; never "Synced"), each
 //      card is a button that opens its card, with "eBay turned this one down."
-//      and, after "Reason: ", the step's own text ("Its card details (title,
-//      photos or facts) didn't pass. Check the card, then press Sync."), and
-//      "Report to our crew" follows.
+//      and, after "Reason: ", eBay's own words for 25717 ("imageUrls cannot be
+//      null or empty.", the fake's message; NEO-762: eBay's text, not a stock
+//      guess, for a refusal NB has never seen from eBay), and "Report to our
+//      crew" follows.
 //   4. eBay refuses to put them live (`ebayError` 400 / 25007 on publish). A
 //      box write on each card (a quick count up to 2) queues them again, newer
 //      than the last run, so the press within the minute is taken. Sync: still
-//      "0 listed, 2 errors", each card's error now "It didn't go live. Check
-//      eBay's Seller Hub for a selling limit, then press Sync."
+//      "0 listed, 2 errors", each card's error now NB's own sentence for this
+//      refusal, one eBay has actually returned (NEO-762, EBAY_OBSERVED_REFUSALS):
+//      "eBay wants at least one shipping service on this listing. Check the
+//      shipping policy you picked in Profile → Credentials → eBay, then press
+//      Sync."
 //   5. eBay's sign-in lapses once (`unauthorized`: one 401 on the next write
 //      of the cards' details, a request only a listing push makes). The quick
 //      counts back to 1 queue the cards again; Sync: the cards were never live
@@ -87,10 +91,13 @@ const SET_LABEL = TITLE;
 const COMMON_PRICE = "1.00";
 const PAUSED_LINE = "eBay is on a break. Your changes wait here and go up when it's back.";
 const CREDENTIALS = /\/profile\/credentials\?platform=ebay$/;
-/** problemCopy("ebay").rejected, then the step's EBAY_CARD_REJECTED detail (convex/listingDrainEbay.ts). */
+/** problemCopy("ebay").rejected; the card's stored detail follows it after "Reason: " (NEO-762, convex/listingDrainEbay.ts `rejectedDetail`). */
 const TURNED_DOWN = "eBay turned this one down.";
-const ITEMS_REFUSED = "Its card details (title, photos or facts) didn't pass. Check the card, then press Sync.";
-const PUBLISH_REFUSED = "It didn't go live. Check eBay's Seller Hub for a selling limit, then press Sync.";
+/** eBay's own message for 25717, as the fake sends it (services/fake-bsc/src/ebay/errors.ts): a refusal NB has no sentence of its own for. */
+const ITEMS_REFUSED = "imageUrls cannot be null or empty.";
+/** NB's sentence for 25007 on publish, a refusal eBay has actually returned (EBAY_OBSERVED_REFUSALS). */
+const PUBLISH_REFUSED =
+  "eBay wants at least one shipping service on this listing. Check the shipping policy you picked in Profile → Credentials → eBay, then press Sync.";
 /** `neon-pink-text` in dark mode (app/theme.css): the ink of an error line on Sync status. */
 const ERROR_PINK = "rgb(255, 64, 163)";
 const PHOTOS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake");
@@ -228,7 +235,7 @@ test(
     const run = ebayRun(page);
     /** The set's errors on eBay: a list named for the set and marketplace. */
     const errors = run.line.getByRole("list", { name: `Errors in ${SET_LABEL} on ${EBAY}`, exact: true });
-    /** A card's error: NB's sentence, then eBay's own refusal after "Reason: " (NEO-759). */
+    /** A card's error: NB's sentence, then the refusal's reason after "Reason: " (NEO-759, NEO-762). */
     const errorFor = (detail: string) => errors.getByRole("listitem").filter({ hasText: `${TURNED_DOWN} Reason: ${detail}` });
     /**
      * A card's error names it "#<number> <card>", then, unseen, ", in <set> on eBay": the button, by the
@@ -264,7 +271,7 @@ test(
      * A refusal is an error (NEO-759): the line reads "0 listed, 2 errors"
      * (anchored on "eBay0", so never the no-error "Synced, " line), ", 2 errors"
      * in pink and "0 listed" in ink; each card's error names the card by a
-     * button, described by NB's sentence and eBay's `detail` after "Reason: ",
+     * button, described by NB's sentence and the stored `detail` after "Reason: ",
      * and the report follows.
      */
     const expectErrorsBoth = async (detail: string) => {

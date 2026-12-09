@@ -35,6 +35,16 @@
 //      spec sets its own on the public profile first. The amount itself
 //      (round(price x percent / 100)) is pinned by
 //      convex/lib/myslabsListing.test.ts: no screen shows it.
+//   4c. MySlabs turns the update down (NEO-762): the fake answers every slab's
+//      PUT with its 403 "Must have a seller account to create a slab" (the
+//      `forbidden` fault, which NB reads as that card's refusal on a PUT), and
+//      the minimum offer is saved back to 70%, which re-sends both live slabs.
+//      Walked to rest, the set's line on Sync status reads "2 listed, 2
+//      errors" (", 2 errors" in pink; a refused update leaves both slabs up),
+//      and each card's error is described
+//      "MySlabs turned this one down. Reason: Must have a seller account to
+//      create a slab.": MySlabs' own words, not a stock guess. The fault is
+//      dropped before step 5.
 //   5. A buyer commits to card A's slab and has not paid: after the sales poll,
 //      Sales holds "MySlabs order <slab>" marked "Payment pending", not yet a
 //      sale (stored, not applied: NEO-749 plan item 7; that it lowers nothing
@@ -61,9 +71,9 @@
 //      cleared, the box deleted, and MySlabs disconnected
 //      (which takes B's slab down). The afterEach restores the minimum and the
 //      minimum offer and disconnects on a failure.
-// axe (light and dark) on Sync status with the cards listed, on Sales with the
-// order, on Out the Door with it, on the Pick List and on Sync status after the
-// minimum's run.
+// axe (light and dark) on Sync status with the cards listed, on Sync status with
+// the two refusals, on Sales with the order, on Out the Door with it, on the Pick
+// List and on Sync status after the minimum's run.
 //
 // What would turn this red: a card left off MySlabs (no "2 listed", a slab
 // missing on the fake), a pending sale missing from Sales or read as paid, a
@@ -72,7 +82,8 @@
 // line is pulled, a slab listed at anything but its copy's own $12.00 (the $20
 // common price, say), a new minimum offer percent that re-sends no live slab,
 // a card under the minimum shown on Sync status (a line, a link or an error on
-// the set).
+// the set), a refused update that says nothing of MySlabs' own reason (the
+// stock "didn't take the update" sentence) or is no error on the set's line.
 //
 // Price: the hop lists each slab's price as NB sent it, so both slabs are read
 // at $12.00, their copies' own price, with the checklist's common price at $20
@@ -126,7 +137,7 @@ import {
   type FinishedRun,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import type { FakeSlab } from "../../support/myslabsFake";
+import { MYSLABS_PATH, myslabsFault, type FakeSlab } from "../../support/myslabsFake";
 import { pickList, pickRow, pulledToggle, seen } from "../../support/pick-list";
 import { customSport, escapeRe } from "../../support/set-builder";
 
@@ -152,6 +163,15 @@ const PAUSED_LINE = "MySlabs is on a break. Your changes wait here and go up whe
 const CONNECTED = "Rockin' on MySlabs.";
 const SETTINGS_SAVED = "Saved. These apply to every slab NeonBinder makes.";
 const DISCONNECTED = "Disconnected from MySlabs. Every slab NeonBinder put up there is down.";
+/**
+ * NEO-762: a refused card's error on Sync status, problemCopy("myslabs").rejected
+ * then "Reason: " and the stored detail: MySlabs' own line (the fake's 403 body,
+ * `NOT_A_SELLER_BODY` in services/fake-bsc/src/myslabs/errors.ts) with a full
+ * stop added (convex/lib/refusalDetail.ts).
+ */
+const REFUSED_WITH_REASON = "MySlabs turned this one down. Reason: Must have a seller account to create a slab.";
+/** `neon-pink-text` in dark mode (app/theme.css): the ink of an error line on Sync status. */
+const ERROR_PINK = "rgb(255, 64, 163)";
 
 /** The seed's hand-made front photo, committed for the intake specs. */
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake");
@@ -452,6 +472,37 @@ test(
       await expect(admin.step("Go live")).toHaveCount(0);
     });
 
+    // --- 4c. MySlabs turns the update down: each card says MySlabs' own reason --------------------------
+    // Every slab's PUT answers MySlabs' 403 (no `times`: whichever run takes the cards, the press's or
+    // the 15-minute poll's, meets it, NEO-433). The offer saved back to 70% re-sends both live slabs.
+    await myslabsFake.setFaults([myslabsFault.forbidden(MYSLABS_PATH.slab, { method: "PUT" })]);
+    await page.goto(CREDENTIALS);
+    await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(c.minimumOffer).toHaveValue(RAISED_OFFER_PERCENT);
+    await saveSettings(page, { minimum: DEFAULT_MINIMUM, offerPercent: DEFAULT_OFFER_PERCENT });
+    written.offerRaised = false;
+    await page.goto("/inventory?tab=sync");
+    await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(tab.drawn).toBeVisible();
+    const refusedRun = syncRun(page, SET_LABEL, MYSLABS);
+    await followRunToRest(page, refusedRun, queueSettled(page, SET_LABEL, MYSLABS));
+    // A refusal is an error (NEO-759): "2 listed, 2 errors" (a refused update leaves both slabs up, so
+    // both still count as listed), never the no-error "Synced, " line, with ", 2 errors" painted pink.
+    await expect(refusedRun.line.filter({ hasText: new RegExp(`^${MYSLABS}2 listed, 2 errors`) })).toBeVisible();
+    await expect(refusedRun.line.getByText(/^, 2 errors$/)).toHaveCSS("color", ERROR_PINK);
+    const refusals = refusedRun.line.getByRole("list", { name: `Errors in ${SET_LABEL} on ${MYSLABS}`, exact: true });
+    await expect(refusals.getByRole("listitem").filter({ hasText: REFUSED_WITH_REASON })).toHaveCount(2);
+    // Each card's name is a button ("#<n> <card>", then unseen ", in <set> on MySlabs") described by
+    // NB's sentence and MySlabs' reason after "Reason: ".
+    for (const s of [short.a, short.b]) {
+      const card = refusals.getByRole("button", { name: new RegExp(`^${escapeRe(s)}(?: .+)?, in ${escapeRe(SET_LABEL)} on ${MYSLABS}$`) });
+      await expect(card).toHaveCount(1);
+      await expect(card).toHaveAccessibleDescription(REFUSED_WITH_REASON);
+    }
+    await expectAccessible(page, { label: "Inventory Sync status, MySlabs turned two cards' update down" });
+    // MySlabs answers again for the rest of the flow (the bscFake teardown drops it on a red too).
+    await myslabsFake.setFaults([]);
+
     // --- 5. A sale: unpaid reads as payment pending; paid shows on Sales and the Pick List ---------------
     const saleOrder = page.getByRole("article", { name: `MySlabs order ${slabA.id}`, exact: true });
     const salesTab = tabs.getByRole("link", { name: "Sales", exact: true });
@@ -533,7 +584,8 @@ test(
     await page.goto(CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     written.minimumRaised = true;
-    await saveSettings(page, { minimum: RAISED_MINIMUM, offerPercent: RAISED_OFFER_PERCENT });
+    // The minimum offer stays at the 70% step 4c saved: only the minimum moves.
+    await saveSettings(page, { minimum: RAISED_MINIMUM, offerPercent: DEFAULT_OFFER_PERCENT });
     // The save re-queues the listed boxes and runs MySlabs' sync by itself: B's
     // copy is queued by the save, so its run is walked to rest on that evidence
     // (the set's queued card gone, `queueSettled`), and the line read next is
