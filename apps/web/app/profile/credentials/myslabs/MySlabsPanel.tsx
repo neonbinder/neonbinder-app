@@ -134,6 +134,9 @@ export default function MySlabsPanel({
   const keyShows = replacing || !connected;
   useEffect(() => {
     const pending = focusNext.current;
+    // Deliberate: an effect from an earlier render (a query update that committed
+    // before the action's phase) must not take or drop the move. A move whose phase
+    // never renders stays inert until the next action replaces it.
     if (pending && pending.phase !== phase) return;
     const next = pending?.to;
     if (next === "heading" && ((phase.kind === "saved" && connected) || phase.kind === "disconnected")) {
