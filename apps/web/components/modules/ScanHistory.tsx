@@ -54,7 +54,7 @@ export default function ScanHistory({ scans }: { scans: readonly TimelineScan[] 
       {groups.map((group) => (
         <div key={group.key} className="flex flex-col gap-3">
           <h3 className="text-sm font-semibold text-ink">{group.heading}</h3>
-          <ol aria-label={`USPS scans, ${group.full}`} className="flex flex-col">
+          <ol role="list" aria-label={`USPS scans, ${group.full}`} className="flex flex-col">
             {group.scans.map(({ scan, newest }, index) => {
               const place = formatScanPlace(scan);
               const lastInDay = index === group.scans.length - 1;

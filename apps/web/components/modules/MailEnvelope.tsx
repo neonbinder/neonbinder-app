@@ -50,18 +50,18 @@ function Postmark({ place, at }: { place: string; at: number }) {
     <svg
       aria-hidden="true"
       viewBox="0 0 170 100"
-      className="pointer-events-none absolute -left-[5.9rem] top-0 h-[6.2rem] w-[10.5rem] -rotate-6 text-on-paper/75 mix-blend-multiply sm:-left-[6.5rem] sm:h-[7rem] sm:w-[11.9rem]"
+      className="pointer-events-none absolute right-0 top-0 h-[6.2rem] w-[10.5rem] -rotate-6 text-on-paper/75 mix-blend-multiply sm:h-[7rem] sm:w-[11.9rem]"
       fill="none"
       stroke="currentColor"
     >
-      <circle cx="50" cy="50" r="44" strokeWidth="2.5" />
-      <circle cx="50" cy="50" r="31" strokeWidth="1" />
+      <circle cx="92" cy="50" r="44" strokeWidth="2.5" />
+      <circle cx="92" cy="50" r="31" strokeWidth="1" />
       {[28, 44, 60, 76].map((y) => (
-        <path key={y} d={`M100 ${y} q9 -7 18 0 t18 0 t16 0`} strokeWidth="2" strokeLinecap="round" />
+        <path key={y} d={`M138 ${y} q9 -7 18 0 t12 0`} strokeWidth="2" strokeLinecap="round" />
       ))}
       {place && (
         <>
-          <path id={arc} d="M 13 50 A 37 37 0 0 1 87 50" stroke="none" />
+          <path id={arc} d="M 55 50 A 37 37 0 0 1 129 50" stroke="none" />
           <text fill="currentColor" stroke="none" fontSize={size} fontWeight="700" letterSpacing="0.4" textAnchor="middle">
             <textPath href={`#${arc}`} startOffset="50%">
               {place}
@@ -69,10 +69,10 @@ function Postmark({ place, at }: { place: string; at: number }) {
           </text>
         </>
       )}
-      <text x="50" y="52" fill="currentColor" stroke="none" fontSize="14" fontWeight="800" textAnchor="middle">
+      <text x="92" y="52" fill="currentColor" stroke="none" fontSize="14" fontWeight="800" textAnchor="middle">
         {day}
       </text>
-      <text x="50" y="65" fill="currentColor" stroke="none" fontSize="9" fontWeight="600" textAnchor="middle">
+      <text x="92" y="65" fill="currentColor" stroke="none" fontSize="9" fontWeight="600" textAnchor="middle">
         {year}
       </text>
     </svg>
@@ -99,10 +99,10 @@ export default function MailEnvelope({
       className="rounded-lg p-1.5 shadow-offset"
       style={{ backgroundImage: AIRMAIL_EDGE, filter: EDGE_GLOW }}
     >
-      <div className="flex min-h-[15rem] flex-col rounded-md bg-paper p-4 text-on-paper sm:min-h-[16.5rem] sm:p-5">
+      <div className="flex min-h-[15rem] flex-col overflow-hidden rounded-md bg-paper p-4 text-on-paper sm:min-h-[16.5rem] sm:p-5">
         <div className="flex items-start justify-between gap-3">
           {seller ? (
-            <p className="flex min-w-0 max-w-[58%] items-center gap-2">
+            <p className="flex min-w-0 max-w-[calc(100%-8.5rem)] sm:max-w-[calc(100%-9.5rem)] items-center gap-2">
               {showLogo ? (
                 <img
                   src={seller.photoUrl}

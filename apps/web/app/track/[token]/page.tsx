@@ -114,15 +114,43 @@ export default function BuyerScanPage() {
   const scans = sortScansOldestFirst(page.scans);
   const described = describeTrackingStatus(page.status, "buyer");
   const problem = described.tone === "warn";
+  // The right-hand column holds the scans (or the no-scans note) and the "what
+  // USPS scans mean" note. A problem with no scans leaves it empty, so it is not
+  // rendered then and the left column takes the whole width.
+  const hasScans = scans.length > 0;
+  const rightColumn =
+    hasScans || !problem ? (
+      <>
+        {hasScans ? (
+          <section className="flex flex-col gap-4 rounded-lg border border-panel-rule bg-panel p-4 shadow-offset sm:p-5">
+            <h2 className="text-lg font-semibold">Every scan</h2>
+            <ScanHistory scans={scans} />
+          </section>
+        ) : (
+          <div className={NOTE_CARD}>
+            <NoteIcon>
+              <circle cx="12" cy="12" r="8.5" />
+              <path d="M12 7.5V12l3 2" />
+            </NoteIcon>
+            <p className="text-sm text-ink-2">
+              No scans yet. USPS usually scans a letter within a day or two of mailing. Check back tomorrow!
+            </p>
+          </div>
+        )}
+        {!problem && <Expectation />}
+      </>
+    ) : null;
   return (
     <Shell username="" title="Mail tracking">
-      <article className="grid gap-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:gap-x-10">
-        <h1 className="text-2xl font-bold lg:col-span-2">
+      <article
+        className={`grid grid-cols-[minmax(0,1fr)] gap-6 lg:gap-x-10 ${rightColumn ? "lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]" : "lg:mx-auto lg:w-full lg:max-w-2xl"}`}
+      >
+        <h1 className="text-2xl font-bold lg:col-span-full">
           {problem ? "Your envelope hit a snag" : "Your cards are in the mail"}
         </h1>
         <div className="flex flex-col gap-6">
           <MailEnvelope seller={page.seller} purchasedAt={page.purchasedAt} firstScan={scans[0]} />
-          <div className="flex flex-col gap-5 rounded-lg border border-panel-rule bg-panel p-4 shadow-offset sm:p-5">
+          <div className="flex flex-col gap-5 rounded-lg border border-panel-rule bg-panel p-3 shadow-offset min-[360px]:p-4 sm:p-5">
             <p>
               <span className="sr-only">Status: </span>
               <TrackingStatusPill status={page.status} audience="buyer" />
@@ -131,27 +159,7 @@ export default function BuyerScanPage() {
           </div>
           <StatusAnnouncer text={described.label} />
         </div>
-        <div className="flex flex-col gap-6">
-          {scans.length === 0 ? (
-            !problem && (
-              <div className={NOTE_CARD}>
-                <NoteIcon>
-                  <circle cx="12" cy="12" r="8.5" />
-                  <path d="M12 7.5V12l3 2" />
-                </NoteIcon>
-                <p className="text-sm text-ink-2">
-                  No scans yet. USPS usually scans a letter within a day or two of mailing. Check back tomorrow!
-                </p>
-              </div>
-            )
-          ) : (
-            <section className="flex flex-col gap-4 rounded-lg border border-panel-rule bg-panel p-4 shadow-offset sm:p-5">
-              <h2 className="text-lg font-semibold">Every scan</h2>
-              <ScanHistory scans={scans} />
-            </section>
-          )}
-          {!problem && <Expectation />}
-        </div>
+        {rightColumn && <div className="flex flex-col gap-6">{rightColumn}</div>}
       </article>
     </Shell>
   );

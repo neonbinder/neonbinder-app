@@ -404,12 +404,12 @@ describe("the progress rail", () => {
     expect(stops()[2].getAttribute("aria-current")).toBe("step");
   });
 
-  it("paints a problem pink at the current stop only", () => {
+  it("paints a problem in the status pill's warn yellow at the current stop only", () => {
     queries.scanPage = { ...OUT_FOR_DELIVERY, status: "return_to_sender" };
     renderAt(`/track/${TOKEN}`);
     const markers = stops().map((li) => li.querySelector("span[aria-hidden]:not(.absolute)"));
-    expect(markers[2]?.innerHTML).toContain("bg-neon-pink");
-    expect(markers[1]?.innerHTML).not.toContain("bg-neon-pink");
+    expect(markers[2]?.innerHTML).toContain("bg-neon-yellow");
+    expect(markers[1]?.innerHTML).not.toContain("bg-neon-yellow");
     expect(markers[1]?.innerHTML).toContain("bg-neon-green");
   });
 });
