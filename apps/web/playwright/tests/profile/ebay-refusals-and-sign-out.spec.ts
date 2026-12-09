@@ -23,10 +23,10 @@
 //      box write on each card (a quick count up to 2) queues them again, newer
 //      than the last run, so the press within the minute is taken. Sync: still
 //      "0 listed, 2 errors", each card's error now NB's own sentence for this
-//      refusal, one eBay has actually returned (NEO-762, EBAY_OBSERVED_REFUSALS):
-//      "eBay wants at least one shipping service on this listing. Check the
-//      shipping policy you picked in Profile → Credentials → eBay, then press
-//      Sync."
+//      refusal, one eBay has actually returned (NEO-762, EBAY_OBSERVED_REFUSALS),
+//      after "Reason: ": "No shipping service on the shipping policy this
+//      listing uses. Check your shipping policies in Profile → Credentials →
+//      eBay, then press Sync." axe (light and dark) on that state.
 //   5. eBay's sign-in lapses once (`unauthorized`: one 401 on the next write
 //      of the cards' details, a request only a listing push makes). The quick
 //      counts back to 1 queue the cards again; Sync: the cards were never live
@@ -54,9 +54,19 @@
 // write, which the poll's own sales read never makes, so whichever run lists the
 // cards (the press's or the poll's drain) is the one that meets it.
 //
-// Desktop only (project-scope.mjs PROJECT_IGNORE, with the reason): what it
-// proves is the server's answer to eBay's refusals, shown on the screens the
-// phone run of the listing and connect specs already covers.
+// Desktop only (project-scope.mjs PROJECT_IGNORE, NEO-555). The reason: what
+// this spec proves is server behaviour on the stand-in eBay (an `ebayError`
+// fault becomes a card's refusal with its reason, a 401 forces one token
+// refresh and a retry, a second eBay account connects after a Disconnect), and
+// every screen it reads is already read on the phone by a spec that runs on
+// both projects: the Sync status error list (pink "N errors", "Errors in <set>
+// on <marketplace>", each card's button described "<Marketplace> turned this
+// one down. Reason: ...", "Report to our crew") by
+// `collection/inventory-sync-status-errors-report-and-panel` (a seeded eBay
+// refusal) and `collection/inventory-myslabs-listing-and-sale` (a live
+// refusal from the MySlabs fake); the consent page, the connection card and
+// Disconnect by `profile/ebay-connect-and-setup`. The phone run would add no
+// UI coverage.
 //
 // Waits. Every step gets the standard 7 s budget (GUIDE hard rule 3); the fake
 // answers at once. The longer waits are full page loads (`LAUNCH_GATE`).
@@ -95,9 +105,12 @@ const CREDENTIALS = /\/profile\/credentials\?platform=ebay$/;
 const TURNED_DOWN = "eBay turned this one down.";
 /** eBay's own message for 25717, as the fake sends it (services/fake-bsc/src/ebay/errors.ts): a refusal NB has no sentence of its own for. */
 const ITEMS_REFUSED = "imageUrls cannot be null or empty.";
-/** NB's sentence for 25007 on publish, a refusal eBay has actually returned (EBAY_OBSERVED_REFUSALS). */
+/**
+ * NB's sentence for 25007 on publish, a refusal eBay has actually returned (EBAY_OBSERVED_REFUSALS):
+ * EBAY_NO_SHIPPING_SERVICE_REFUSAL in lib/marketplace/listing-copy.ts, the collector's wording (it follows "Reason: ").
+ */
 const PUBLISH_REFUSED =
-  "eBay wants at least one shipping service on this listing. Check the shipping policy you picked in Profile → Credentials → eBay, then press Sync.";
+  "No shipping service on the shipping policy this listing uses. Check your shipping policies in Profile → Credentials → eBay, then press Sync.";
 /** `neon-pink-text` in dark mode (app/theme.css): the ink of an error line on Sync status. */
 const ERROR_PINK = "rgb(255, 64, 163)";
 const PHOTOS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake");
@@ -310,6 +323,7 @@ test(
     await syncAndRead();
     await expectErrorsBoth(PUBLISH_REFUSED);
     await expect(errorFor(ITEMS_REFUSED)).toHaveCount(0);
+    await expectAccessible(page, { label: "Inventory Sync status, eBay wouldn't take the listing live" });
     await backToChecklist();
 
     // --- 5. eBay's sign-in lapses once: renewed by itself, and the cards list ---------------------------------

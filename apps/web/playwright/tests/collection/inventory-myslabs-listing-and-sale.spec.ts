@@ -43,8 +43,18 @@
 //      errors" (", 2 errors" in pink; a refused update leaves both slabs up),
 //      and each card's error is described
 //      "MySlabs turned this one down. Reason: Must have a seller account to
-//      create a slab.": MySlabs' own words, not a stock guess. The fault is
-//      dropped before step 5.
+//      create a slab.": MySlabs' own words, not a stock guess. On the
+//      dashboard's Sync status the set's two pink tiles read the same
+//      sentence, with no "On our crew" pill and no "Our crew has to fix" lead
+//      (a refused card is the collector's fix, Jason, 2026-12-09), and the set
+//      still offers "Report to our crew". The fault is dropped before step 5.
+//      Only the update (PUT) refusal is live here. A refused create (POST 400:
+//      the card's refusal with MySlabs' own line, or the step's sentence when
+//      the body says nothing) is unit-covered in
+//      convex/listingDrainMyslabs.test.ts, as is a take-down DELETE answered
+//      403 (sold or being paid for: the link goes pending, no refusal); a
+//      take-down refused with any other 4xx (the "withdraw" refusal) has no
+//      unit test of its own.
 //   5. A buyer commits to card A's slab and has not paid: after the sales poll,
 //      Sales holds "MySlabs order <slab>" marked "Payment pending", not yet a
 //      sale (stored, not applied: NEO-749 plan item 7; that it lowers nothing
@@ -72,7 +82,7 @@
 //      (which takes B's slab down). The afterEach restores the minimum and the
 //      minimum offer and disconnects on a failure.
 // axe (light and dark) on Sync status with the cards listed, on Sync status with
-// the two refusals, on Sales with the order, on Out the Door with it, on the Pick
+// the two refusals, on the dashboard's Sync status with them, on Sales with the order, on Out the Door with it, on the Pick
 // List and on Sync status after the minimum's run.
 //
 // What would turn this red: a card left off MySlabs (no "2 listed", a slab
@@ -83,7 +93,8 @@
 // common price, say), a new minimum offer percent that re-sends no live slab,
 // a card under the minimum shown on Sync status (a line, a link or an error on
 // the set), a refused update that says nothing of MySlabs' own reason (the
-// stock "didn't take the update" sentence) or is no error on the set's line.
+// stock "didn't take the update" sentence) or is no error on the set's line, a
+// refused card on the dashboard without its reason or wearing "On our crew".
 //
 // Price: the hop lists each slab's price as NB sent it, so both slabs are read
 // at $12.00, their copies' own price, with the checklist's common price at $20
@@ -500,6 +511,21 @@ test(
       await expect(card).toHaveAccessibleDescription(REFUSED_WITH_REASON);
     }
     await expectAccessible(page, { label: "Inventory Sync status, MySlabs turned two cards' update down" });
+    // The dashboard's Sync status says the same of the set (one "Reason:" join everywhere, NEO-762): two pink
+    // tiles, each with NB's sentence and MySlabs' reason. A refused card is the collector's to fix (Jason,
+    // 2026-12-09), so no tile wears "On our crew" and the lead never says our crew has to fix it; the Report
+    // stays (R2: the tiles and the Report are the positives beside those negatives). The set is named with its
+    // brand there (convex/dashboard.ts, NEO-464), so it is found by the minted set name.
+    const dashboardHeading = page.getByRole("heading", { level: 1, name: "Welcome back, slugger." });
+    await page.goto("/dashboard");
+    await expect(dashboardHeading).toBeVisible({ timeout: LAUNCH_GATE });
+    const dashSync = page.getByRole("region", { name: "Sync status" });
+    const refusedOnDash = dashSync.getByRole("article", { name: new RegExp(`\\b${escapeRe(set)}\\b.* on ${MYSLABS}$`) });
+    await expect(refusedOnDash.getByRole("link").filter({ hasText: REFUSED_WITH_REASON })).toHaveCount(2);
+    await expect(refusedOnDash.getByRole("button", { name: new RegExp(`^Report to our crew about .+ on ${MYSLABS}$`) })).toBeVisible();
+    await expect(refusedOnDash.getByText("On our crew", { exact: true })).toHaveCount(0);
+    await expect(refusedOnDash.getByText(/Our crew has to fix/)).toHaveCount(0);
+    await expectAccessible(page, { within: dashSync, label: "Dashboard Sync status, MySlabs turned two cards' update down" });
     // MySlabs answers again for the rest of the flow (the bscFake teardown drops it on a red too).
     await myslabsFake.setFaults([]);
 
@@ -532,7 +558,6 @@ test(
     await expectAccessible(page, { label: "Inventory Sales, a paid MySlabs order" });
 
     // The dashboard's Out the Door: the paid order waits there to ship.
-    const dashboardHeading = page.getByRole("heading", { level: 1, name: "Welcome back, slugger." });
     const outTheDoor = page.getByRole("region", { name: "Out the Door", exact: true });
     const doorOrder = outTheDoor.getByRole("article", { name: `MySlabs order #${slabA.id}`, exact: true });
     await page.goto("/dashboard");

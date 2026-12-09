@@ -251,7 +251,7 @@
 - [Sync status by set](patterns_sync_status_tab_by_set_neo759.md) — NEO-759 tab handles; set line = finished; steps on Admin (2nd page)
 - [Sync status seeded errors](patterns_sync_status_tab_seeded_errors_neo759.md) — one set per seed call; noPrice then rejected; pink by toHaveCSS
 - [Sync status errors, Admin copy](patterns_sync_status_tab_errors_and_admin_copy_neo759.md) — error line + card button; seller-fix holds absent; Admin read-only reasons; killed flip
-- [Dashboard Sync status set](patterns_dashboard_sync_status_set_handles_neo759.md) — NEO-759 crew lead, pill on every pink tile, per-set status line, DemoReport focus
+- [Dashboard Sync status set](patterns_dashboard_sync_status_set_handles_neo759.md) — crew lead, pill on crew-fix tiles only (not refused, NEO-762), branded label, DemoReport
 - [BSC token reads/min](patterns_bsc_token_reads_per_minute_and_convex_log_stream.md) — "couldn't sign in to BSC" = browser-service 60/min per key; stream logs before the run
 - [dnd autoscroll hold](patterns_dnd_autoscroll_hold_and_box_gaps.md) — clock.runFor hold; over-nothing scrolls the active pane
 - [Parallel build per tick](patterns_parallel_build_followed_per_tick.md) — followParallelBuild: each k-of-N tick own 7 s + BSC; Stopping… first; end is plain 7 s
