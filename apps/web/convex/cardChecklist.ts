@@ -1956,6 +1956,70 @@ export const teamSuggestionsForPreview = query({
 export const STORED_TEAM_EVIDENCE_PLAYERS_PER_CALL = 16;
 
 /**
+ * The read behind `storedTeamEvidence`, as a function of any ctx that can read
+ * (NEO-752): the checklist commit asks it through the query, and a card born
+ * on a parallel asks it inside its own transaction, so both read the same
+ * evidence the same way. The caller bounds `askAbout`
+ * (`STORED_TEAM_EVIDENCE_PLAYERS_PER_CALL`).
+ */
+export async function storedTeamEvidenceFor(
+  ctx: QueryCtx | MutationCtx,
+  selectorOptionId: Id<"selectorOptions">,
+  askAbout: ReadonlyArray<Id<"players">>,
+): Promise<
+  Array<{
+    playerId: Id<"players">;
+    status: "answer" | "disagree";
+    teamIds: Array<Id<"teams">>;
+  }>
+> {
+  const node = await ctx.db.get(selectorOptionId);
+  if (!node) return [];
+  const { sportId, parallelOfNodeId, baseNodeId } = await storedTierNodes(ctx, node);
+  if (!sportId) return [];
+  const relevantNodes = new Set<string>(
+    [node._id, parallelOfNodeId, baseNodeId].filter(
+      (id): id is Id<"selectorOptions"> => id !== null,
+    ),
+  );
+  const out: Array<{
+    playerId: Id<"players">;
+    status: "answer" | "disagree";
+    teamIds: Array<Id<"teams">>;
+  }> = [];
+  for (const playerId of new Set(askAbout)) {
+    const cards: Array<Doc<"cardChecklist">> = [];
+    for (const cardId of await recentCardIdsForPlayer(
+      ctx,
+      playerId,
+      sportId,
+      TEAM_SUGGESTION_LINKS_PER_PLAYER,
+    )) {
+      const card = await ctx.db.get(cardId);
+      if (card && relevantNodes.has(card.selectorOptionId)) cards.push(card);
+    }
+    const suggestion = suggestTeamsForPlayer({
+      playerId,
+      // No player row: the stored tiers only, the career is the chunk's.
+      player: undefined,
+      cards,
+      nodeId: node._id,
+      parallelOfNodeId,
+      baseNodeId,
+      year: undefined,
+      currentYear: new Date().getFullYear(),
+      maxCandidates: TEAM_SUGGESTION_MAX_CANDIDATES,
+    });
+    if (suggestion.answer) {
+      out.push({ playerId, status: "answer", teamIds: suggestion.answer.teamIds });
+    } else if (suggestion.candidates.length > 0) {
+      out.push({ playerId, status: "disagree", teamIds: [] });
+    }
+  }
+  return out;
+}
+
+/**
  * NEO-645 (Q1 = A) — the "stored cards of the set" tier of the commit's own
  * team fill: for each player, the team set his OTHER cards already carry under
  * the node being saved, the node it copies (a parallel), or the set's base
@@ -1991,49 +2055,6 @@ export const storedTeamEvidence = internalQuery({
         `Too many players to read stored teams for at once (${args.askAbout.length}; max ${STORED_TEAM_EVIDENCE_PLAYERS_PER_CALL}).`,
       );
     }
-    const node = await ctx.db.get(args.selectorOptionId);
-    if (!node) return [];
-    const { sportId, parallelOfNodeId, baseNodeId } = await storedTierNodes(ctx, node);
-    if (!sportId) return [];
-    const relevantNodes = new Set<string>(
-      [node._id, parallelOfNodeId, baseNodeId].filter(
-        (id): id is Id<"selectorOptions"> => id !== null,
-      ),
-    );
-    const out: Array<{
-      playerId: Id<"players">;
-      status: "answer" | "disagree";
-      teamIds: Array<Id<"teams">>;
-    }> = [];
-    for (const playerId of new Set(args.askAbout)) {
-      const cards: Array<Doc<"cardChecklist">> = [];
-      for (const cardId of await recentCardIdsForPlayer(
-        ctx,
-        playerId,
-        sportId,
-        TEAM_SUGGESTION_LINKS_PER_PLAYER,
-      )) {
-        const card = await ctx.db.get(cardId);
-        if (card && relevantNodes.has(card.selectorOptionId)) cards.push(card);
-      }
-      const suggestion = suggestTeamsForPlayer({
-        playerId,
-        // No player row: the stored tiers only, the career is the chunk's.
-        player: undefined,
-        cards,
-        nodeId: node._id,
-        parallelOfNodeId,
-        baseNodeId,
-        year: undefined,
-        currentYear: new Date().getFullYear(),
-        maxCandidates: TEAM_SUGGESTION_MAX_CANDIDATES,
-      });
-      if (suggestion.answer) {
-        out.push({ playerId, status: "answer", teamIds: suggestion.answer.teamIds });
-      } else if (suggestion.candidates.length > 0) {
-        out.push({ playerId, status: "disagree", teamIds: [] });
-      }
-    }
-    return out;
+    return await storedTeamEvidenceFor(ctx, args.selectorOptionId, args.askAbout);
   },
 });

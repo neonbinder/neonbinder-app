@@ -1172,6 +1172,23 @@ export default function CardChecklist({
    */
   const [buildWaitKey, setBuildWaitKey] = useState<string | null>(null);
   /**
+   * NEO-752 — a check for new cards starting clears the notice the last one
+   * left: "Added 2 new cards" must not sit under a check that is running
+   * again. Only the START of a check (a key, in add-only mode) clears; a plain
+   * Build or Rebuild keeps the notice as it always did, and the end hands over
+   * `null` after the result line has been set, which it must not wipe.
+   */
+  const handleBuildWaitKey = useCallback(
+    (waitKey: string | null, addOnly?: boolean) => {
+      if (waitKey !== null && addOnly === true) {
+        setSyncNotice(null);
+        setNoticeDetailOpen(false);
+      }
+      setBuildWaitKey(waitKey);
+    },
+    [setSyncNotice],
+  );
+  /**
    * NEO-478 — the publisher's checklist the operator added for THIS leaf:
    * in-view state (never the URL, never stored). Keyed on the leaf, so
    * moving to another row drops it, as the file itself is never kept.
@@ -1291,7 +1308,7 @@ export default function CardChecklist({
   // NEO-681 (Jason: both Tidy Ups settle on first read): the waiting names this row's cards hold are
   // linked to the team or player that now answers to them once when the row is first read and once
   // more each time its walk closes, never while it is open.
-  useSettleLeafOnRead(variantId, cards, tidyOpen);
+  useSettleLeafOnRead(variantId, cards, tidyOpen, committing);
   /** A commit landed: open the walk once the live rows say a card needs a person. */
   const openTidyAfterCommitRef = useRef(false);
   /** J3, NEO-661: an insert's parallels wait until no card is pink or awaiting its team lookup (`blocksParallelBuild`). */
@@ -3227,7 +3244,7 @@ export default function CardChecklist({
         runner={parallelRun}
         buttonRef={syncButtonRef}
         onResult={handleParallelBuildResult}
-        onWaitKey={setBuildWaitKey}
+        onWaitKey={handleBuildWaitKey}
       />
     ) : null;
   /**

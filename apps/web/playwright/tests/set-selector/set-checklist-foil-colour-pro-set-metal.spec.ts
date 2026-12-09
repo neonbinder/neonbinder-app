@@ -54,6 +54,7 @@ import {
   columnSelection,
   drillToColdManufacturer,
   expectAfterBscSync,
+  followParallelBuild,
   setBuilderReady,
   syncChecklistButton,
 } from "../../support/set-builder";
@@ -347,11 +348,10 @@ test(
     await expect(needsYouPill(page)).toHaveAccessibleName(`${CARDS.length} need you`);
 
     // The save builds the subset's four parallels from its cards. The two BSC lists are each
-    // a BSC card read, under the screen's "Waiting on BuySportsCards" line: the marketplace rule.
-    await expectAfterMarketplace(page, page.getByRole("heading", { name: `${BASE} parallels — 4 built` }), {
-      platform: "BuySportsCards",
-      what: "the 1989 Pro Set Base parallels build",
-    });
+    // a BSC card read, under the screen's "Waiting on BuySportsCards" line. NEO-577 (Jason,
+    // 2026-12-08): the run is followed tick by tick, each its own 7 s plus BSC's seconds (GUIDE R5).
+    await followParallelBuild(page, BASE, { what: "the 1989 Pro Set Base parallels build" });
+    await expect(page.getByRole("heading", { name: `${BASE} parallels — 4 built` })).toBeVisible();
     // The two Minis build from the subset like any parallel of it (Jason, 2026-11-19). Mini
     // Prismatic Gold is BSC's, and BSC numbers a Mini apart from the subset's 89B-n: its cards
     // are the same players and the numbers differ only in the prefix (89M-1 against 89B-1), so

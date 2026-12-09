@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  blockedCollectedReason,
   collectedCardRefusal,
   keptCollectedNote,
   mergeCollectorCounts,
@@ -23,15 +22,6 @@ describe("collector counts in the operator's words", () => {
   it("a floor of one still reads 'a collector', which stays true however many more there are", () => {
     expect(collectedCardRefusal({ collectors: 1, atLeast: true })).toBe(
       "Hold up! A collector has this card, so it stays in the catalog.",
-    );
-  });
-
-  it("names the collectors behind a blocked parallel rebuild", () => {
-    expect(blockedCollectedReason({ collectors: 1, atLeast: false })).toBe(
-      "a collector owns copies of its cards, and a rebuild would pull those cards out from under them",
-    );
-    expect(blockedCollectedReason({ collectors: 4, atLeast: true })).toBe(
-      "4+ collectors own copies of its cards, and a rebuild would pull those cards out from under them",
     );
   });
 

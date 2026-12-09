@@ -252,7 +252,7 @@ function VariantNeeds({
                 className="flex min-h-11 break-inside-avoid items-center gap-2 border-b border-rule py-0.5 text-sm sm:min-h-8 print:min-h-0 print:border-b-0"
               >
                 <span aria-hidden="true" className="hidden size-3 shrink-0 border print:inline-block" />
-                <span className="flex w-12 shrink-0 items-center gap-0.5 font-bold tabular-nums text-ink">
+                <span className="flex min-w-12 shrink-0 items-center gap-0.5 whitespace-nowrap font-bold tabular-nums text-ink">
                   {wanted ? (
                     <StarIcon aria-hidden="true" className="size-3.5 shrink-0 text-neon-yellow-text" />
                   ) : (
