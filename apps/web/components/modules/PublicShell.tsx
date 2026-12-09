@@ -56,7 +56,7 @@ export function Shell({
   return (
     <div data-theme="dark" className="min-h-screen bg-surface text-ink">
       <header className="border-b border-rule bg-surface px-4 py-3">
-        <div className={`mx-auto flex ${column} items-center justify-between gap-3`}>
+        <div className={`mx-auto flex ${column} flex-wrap items-center justify-between gap-3 gap-y-1`}>
           {username && profile === undefined ? (
             // Holds the slot, so the collector's name doesn't arrive by replacing ours.
             <span aria-hidden="true" data-name-slot className="flex min-h-10 items-center gap-2">

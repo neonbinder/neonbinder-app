@@ -30,7 +30,7 @@ function Marker({ state, problem, last }: { state: StopState; problem: boolean; 
     <span aria-hidden="true" className="relative z-10 flex h-7 w-7 items-center justify-center">
       {state === "current" && (
         <span
-          className={`absolute -inset-1.5 rounded-full ${warn ? "bg-neon-yellow/25" : "bg-neon-green/25"} ${last ? "" : "motion-safe:animate-[pulse_2s_ease-in-out_3]"}`}
+          className={`absolute -inset-1.5 rounded-full ${warn ? "bg-neon-yellow/25" : "bg-neon-green/25"} ${last ? "" : "motion-safe:animate-[pulse_2s_ease-in-out_2]"}`}
         />
       )}
       <span

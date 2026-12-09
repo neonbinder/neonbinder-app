@@ -50,7 +50,7 @@ function Postmark({ place, at }: { place: string; at: number }) {
     <svg
       aria-hidden="true"
       viewBox="0 0 170 100"
-      className="pointer-events-none absolute right-0 top-0 h-[6.2rem] w-[10.5rem] -rotate-6 text-on-paper/75 mix-blend-multiply sm:h-[7rem] sm:w-[11.9rem]"
+      className="pointer-events-none absolute right-0 top-0 h-[6.2rem] w-[10.5rem] -rotate-6 text-on-paper/75 mix-blend-multiply sm:h-[7rem] sm:w-[11.9rem] @max-[15rem]:h-auto @max-[15rem]:w-[55%]"
       fill="none"
       stroke="currentColor"
     >
@@ -99,10 +99,13 @@ export default function MailEnvelope({
       className="rounded-lg p-1.5 shadow-offset"
       style={{ backgroundImage: AIRMAIL_EDGE, filter: EDGE_GLOW }}
     >
-      <div className="flex min-h-[15rem] flex-col overflow-hidden rounded-md bg-paper p-4 text-on-paper sm:min-h-[16.5rem] sm:p-5">
-        <div className="flex items-start justify-between gap-3">
+      {/* The envelope measures itself in rem, so large text, not just a small phone, is what tips the corner:
+          once the row is under 15rem the stamp takes its own line and the store's name drops below it,
+          where the postmark (sized to the row there) can't reach. */}
+      <div className="@container flex min-h-[15rem] flex-col overflow-hidden rounded-md bg-paper p-4 text-on-paper sm:min-h-[16.5rem] sm:p-5">
+        <div className="relative flex items-start justify-between gap-3 @max-[15rem]:flex-col-reverse @max-[15rem]:items-stretch">
           {seller ? (
-            <p className="flex min-w-0 max-w-[calc(100%-8.5rem)] sm:max-w-[calc(100%-9.5rem)] items-center gap-2">
+            <p className="flex min-w-0 max-w-[calc(100%-8.5rem)] items-center gap-2 sm:max-w-[calc(100%-9.5rem)] @max-[15rem]:max-w-full @max-[15rem]:flex-wrap">
               {showLogo ? (
                 <img
                   src={seller.photoUrl}
@@ -124,7 +127,7 @@ export default function MailEnvelope({
           ) : (
             <span />
           )}
-          <div className="relative">
+          <div className="@max-[15rem]:self-end">
             <Stamp />
             {firstScan && <Postmark place={formatScanPlace(firstScan)} at={firstScan.at} />}
           </div>
