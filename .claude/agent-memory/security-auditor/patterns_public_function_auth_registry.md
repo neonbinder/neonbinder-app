@@ -35,3 +35,12 @@ the registry (e.g. `teams.saveTeamFields`) can be gated in code with no anon/non
 rejection pin anywhere. On any diff that changes a public function's behaviour, even
 with the gate untouched, grep both registry files for `api.<module>.<fn>`; if absent,
 recommend the one-line entry in the same PR.
+
+## Partial registry touch hides a skipped function (seen NEO-773)
+
+A diff can add a registry block for its admin functions and still skip a new
+`testing.*` action in the same diff, pinning that one only in its own file. The
+testing seeds have a shared case list in the registry (NEO-555 fake eBay, NEO-749
+fake MySlabs: anonymous / secret unset / not-the-fake); a new fake-marketplace
+control belongs in that list. Grep the registry for every new export by name,
+not just "was the file touched".
