@@ -8,7 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "../../../../convex/_generated/dataModel";
 
 vi.mock("../../../../convex/_generated/api", () => ({
-  api: { teams: { pickerCandidates: "teams.pickerCandidates" } },
+  api: {
+    teams: { pickerCandidates: "teams.pickerCandidates" },
+    selectorOptions: { getSelectorOptions: "selectorOptions.getSelectorOptions" },
+  },
 }));
 
 // One array, as Convex hands back: the form holds the last answer by identity.

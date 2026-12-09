@@ -176,10 +176,13 @@ export function MlbUndoLink({
 export function MlbUndoneNote({
   playerId,
   asked,
+  message,
   onSettled,
 }: {
   playerId: Id<"players">;
   asked: boolean;
+  /** NEO-771: the line another source's undo says instead (`FootballUndoLink`). */
+  message?: string;
   onSettled: (hadFocus: boolean) => void;
 }) {
   const ref = useRef<HTMLParagraphElement>(null);
@@ -201,9 +204,10 @@ export function MlbUndoneNote({
       tabIndex={-1}
       className="rounded-sm text-sm text-ink-2 focus-outline"
     >
-      {asked
-        ? "Link undone. MLB's question about who this is appears below."
-        : "Link undone. MLB has nothing to ask about this player right now."}
+      {message ??
+        (asked
+          ? "Link undone. MLB's question about who this is appears below."
+          : "Link undone. MLB has nothing to ask about this player right now.")}
     </p>
   );
 }

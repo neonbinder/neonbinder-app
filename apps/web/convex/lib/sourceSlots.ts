@@ -24,6 +24,17 @@ export const playerSourceSlotValidator = v.union(
 export type PlayerSourceSlot = Infer<typeof playerSourceSlotValidator>;
 export const PLAYER_SOURCE_SLOTS = ["gsisId", "espnAthleteId", "nflverseCoach"] as const;
 
+/**
+ * Each slot in the operator's words: the merge refusal names a slot with it
+ * ("take it off that player first") and Player Management's take-off control
+ * carries the same words, so the refusal points at a control that exists.
+ */
+export const SOURCE_SLOT_WORDS: Record<PlayerSourceSlot, string> = {
+  gsisId: "NFL player id",
+  espnAthleteId: "ESPN id",
+  nflverseCoach: "NFL coach link",
+};
+
 /** Which sync raised a suggestion. Absent on a row = MLB. PR 2 adds "cfbd". */
 export const syncSourceValidator = v.union(v.literal("nflverse"));
 export type SyncSource = Infer<typeof syncSourceValidator>;

@@ -839,3 +839,80 @@ describe("MlbSuggestionBlock: managerPlayingOverlap", () => {
     expect(screen.getByText("Playing and managing")).toBeTruthy();
   });
 });
+
+describe("MlbSuggestionBlock: another source's questions (NEO-771)", () => {
+  const raiders = { _id: "t-lv", name: "Raiders", location: "Las Vegas" };
+  const coach = row({
+    kind: "playerIdentity",
+    syncSource: "nflverse",
+    source: "manager",
+    mlbName: "Bill Callahan",
+    season: 2019,
+    rosterTeam: raiders,
+    weeks: { first: 6, last: 17 },
+    otherPlayers: [
+      {
+        _id: "p-other",
+        name: "Bill Callahan",
+        birthYear: 1956,
+        stints: [{ team: raiders, fromYear: 2002, toYear: 2003, role: "manager" }],
+      },
+    ],
+  });
+
+  it("names nflverse where an MLB row names MLB, and an MLB row still says MLB beside it", () => {
+    rowsForTarget = [
+      row({ _id: "s-nfl", kind: "playerName", syncSource: "nflverse", mlbName: "Kenny Griffey" }),
+      row({ _id: "s-mlb", kind: "playerBirthDate", mlbBirthDate: "1969-11-21" }),
+    ];
+    render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
+    const nfl = screen.getByRole("group", { name: "nflverse suggestion: name" });
+    expect(Array.from(nfl.querySelectorAll("p")).map((p) => p.textContent)).toContain(
+      "nflverse: Kenny Griffey",
+    );
+    expect(within(nfl).getByRole("button", { name: "Use nflverse's name" })).toBeTruthy();
+    const mlb = screen.getByRole("group", { name: "MLB suggestion: birth date" });
+    expect(Array.from(mlb.querySelectorAll("p")).map((p) => p.textContent)).toContain(
+      "MLB: November 21, 1969",
+    );
+  });
+
+  it("a coach question shows the team, the season and the weeks, in the sport's own word", () => {
+    rowsForTarget = [coach];
+    render(<MlbSuggestionBlock targetId={TARGET} ours={{}} managingStintLabel="Head coach" />);
+    const group = screen.getByRole("group", { name: "nflverse suggestion: which player for Bill Callahan" });
+    expect(group.textContent).toContain(
+      "nflverse lists Bill Callahan as the 2019 head coach of the Las Vegas Raiders, weeks 6–17. Who is this?",
+    );
+    expect(screen.getByText("nflverse name", { selector: "dt" })).toBeTruthy();
+    expect(screen.getByText("Head coach", { selector: "dt" }).nextElementSibling?.textContent).toBe(
+      "Las Vegas Raiders 2019, weeks 6–17",
+    );
+    const lines = Array.from(document.querySelectorAll("ul li")).map((li) => li.textContent);
+    expect(lines).toContain("Las Vegas Raiders 2002–2003 · Head coach");
+  });
+
+  it("one week reads as a week", () => {
+    rowsForTarget = [{ ...coach, weeks: { first: 9, last: 9 } }];
+    render(<MlbSuggestionBlock targetId={TARGET} ours={{}} managingStintLabel="Head coach" />);
+    expect(
+      screen.getByRole("group", { name: "nflverse suggestion: which player for Bill Callahan" }).textContent,
+    ).toContain("as the 2019 head coach of the Las Vegas Raiders, week 9. Who is this?");
+  });
+
+  it("a player outside football is told so in football's words", () => {
+    rowsForTarget = [
+      row({
+        kind: "playerIdentity",
+        syncSource: "nflverse",
+        reason: "holderOutsideSport",
+        mlbName: "Bo Jackson",
+        otherPlayers: [],
+      }),
+    ];
+    block();
+    expect(
+      screen.getByRole("group", { name: "nflverse suggestion: which player for Bo Jackson" }).textContent,
+    ).toContain("nflverse lists Bo Jackson in football; Ken Griffey isn't in football here yet.");
+  });
+});

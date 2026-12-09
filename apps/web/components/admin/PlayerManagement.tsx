@@ -64,6 +64,8 @@ import {
 import { WIKIDATA_QID, wikidataUrl } from "@/lib/players/wikidata-id";
 import { filterReviewRows } from "@/lib/mlb-sync/review-filter";
 import { MlbUndoLink, MlbUndoneNote } from "./MlbUndoLink";
+import { FootballUndoLink } from "./FootballUndoLink";
+import { inSentence, managingStintLabel } from "@/lib/players/managing-stint-label";
 import PlayerMergeDialog, { type PlayerMerged } from "./PlayerMergeDialog";
 import { useTheme } from "@/src/theme/ThemeProvider";
 import { surfaceHex } from "@/src/theme/tokens";
@@ -1451,6 +1453,9 @@ function PlayerDetail({
 }) {
   const savePlayerFields = useMutation(api.players.savePlayerFields);
   const enrichFromWikidata = useAction(api.players.enrichFromWikidata);
+  // NEO-771 — what a managing stint is called on this player's sport, read
+  // off the sport row ("Head coach" on football; "Manager" when it has none).
+  const stintLabel = managingStintLabel(sports.find((s) => s._id === player.sportId));
 
   /**
    * NEO-319 — the panel's own heading takes focus whenever the player it is
@@ -1931,9 +1936,12 @@ function PlayerDetail({
   const birthDateRef = useRef<HTMLParagraphElement>(null);
   // NEO-699 — set by a finished Undo link; `n` re-mounts the note (and so
   // re-focuses it) when a player is linked and undone more than once.
-  const [undone, setUndone] = useState<{ asked: boolean; n: number } | null>(
-    null,
-  );
+  // NEO-771: `message` is a football take-off's own line (`FootballUndoLink`).
+  const [undone, setUndone] = useState<{
+    asked: boolean;
+    n: number;
+    message?: string;
+  } | null>(null);
   const birthYearFixErrorRef = useRef<HTMLParagraphElement>(null);
   const birthYearNoteId = useId();
   // While MLB's birth-date question is open the note moves under it, worded as
@@ -2123,6 +2131,14 @@ function PlayerDetail({
             setUndone((prev) => ({ asked, n: (prev?.n ?? 0) + 1 }))
           }
         />
+        {/* NEO-771 — and every football link, one take-off each. */}
+        <FootballUndoLink
+          playerId={player._id}
+          playerName={player.name}
+          onUndone={(asked, message) =>
+            setUndone((prev) => ({ asked, message, n: (prev?.n ?? 0) + 1 }))
+          }
+        />
       </div>
 
       {/* NEO-699 — what the undo did, right above the question it raised. */}
@@ -2131,6 +2147,7 @@ function PlayerDetail({
           key={undone.n}
           playerId={player._id}
           asked={undone.asked}
+          message={undone.message}
           onSettled={(hadFocus) => {
             // The note unmounts with focus on it: park it on the heading.
             // Focus anywhere else (the question) stays where it is.
@@ -2147,6 +2164,7 @@ function PlayerDetail({
         targetId={player._id}
         onOpenPlayer={onSelect}
         ours={{ birthDate: player.birthDate, birthYear: player.birthYear }}
+        managingStintLabel={stintLabel}
         birthDateNote={
           birthYearFix ? (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -2413,15 +2431,15 @@ function PlayerDetail({
                   className="inline-flex min-h-6 min-w-0 items-center justify-self-start rounded-sm text-left text-neon-blue-text underline underline-offset-2 transition-colors wrap-anywhere hover:decoration-2 focus-outline"
                 >
                   {teamName(stint.teamId)} · {stintRange(stint)}
-                  {stint.role === "manager" ? " · Manager" : ""}
+                  {stint.role === "manager" ? ` · ${stintLabel}` : ""}
                 </button>
                 <button
                   type="button"
                   onClick={() => removeStint(index)}
                   aria-label={
                     stint.fromYear === undefined
-                      ? `Remove ${teamName(stint.teamId)} undated ${stint.role === "manager" ? "manager " : ""}stint`
-                      : `Remove ${teamName(stint.teamId)} ${stint.fromYear} ${stint.role === "manager" ? "manager " : ""}stint`
+                      ? `Remove ${teamName(stint.teamId)} undated ${stint.role === "manager" ? `${inSentence(stintLabel)} ` : ""}stint`
+                      : `Remove ${teamName(stint.teamId)} ${stint.fromYear} ${stint.role === "manager" ? `${inSentence(stintLabel)} ` : ""}stint`
                   }
                   className="min-h-6 shrink-0 rounded px-2 py-1 text-xs text-neon-pink-text transition-colors hover:bg-neon-pink/10 focus-outline"
                 >
@@ -2515,7 +2533,7 @@ function PlayerDetail({
                 setPendingManager(e.target.checked);
               }}
             >
-              Manager
+              {stintLabel}
             </Checkbox>
 
             <NeonButton

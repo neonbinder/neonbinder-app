@@ -221,7 +221,14 @@ import PlayerManagement, { playerCounterSentence } from "./PlayerManagement";
 
 const SPORTS = [
   { _id: "sport-baseball", _creationTime: 1, level: "sport", value: "Baseball" },
-  { _id: "sport-football", _creationTime: 1, level: "sport", value: "Football" },
+  // NEO-771: football's sport row calls a managing stint "Head coach".
+  {
+    _id: "sport-football",
+    _creationTime: 1,
+    level: "sport",
+    value: "Football",
+    sportConfig: { managingStintLabel: "Head coach" },
+  },
 ];
 
 const GRIFFEY = {
@@ -1646,6 +1653,30 @@ describe("PlayerManagement — the detail panel", () => {
       { teamId: "t-reds", fromYear: 2026, toYear: 2026, role: "manager" },
       { teamId: "t-reds", fromYear: 2027, toYear: 2028, role: "manager" },
     ]);
+  });
+
+  it("calls a managing stint what the player's sport calls it (NEO-771)", () => {
+    // Football's sport row says "Head coach"; the row, its Remove label and the
+    // add row's box all read it. Baseball (no label) keeps "Manager" above.
+    const coach = {
+      ...GRIFFEY,
+      sportId: "sport-football",
+      teamYears: [{ teamId: "t-reds", fromYear: 2026, toYear: 2027, role: "manager" }],
+    };
+    management = { players: [coach], totalCount: 1, truncated: false };
+    PLAYERS_BY_ID["p-griffey"] = coach;
+    render(<PlayerManagement />);
+    selectGriffey();
+
+    const rows = screen
+      .getByRole("list", { name: "Career history" })
+      .querySelectorAll("li");
+    expect(Array.from(rows).map((li) => li.querySelector("button")?.textContent)).toEqual([
+      "Cincinnati Reds · 2026–2027 · Head coach",
+    ]);
+    expect(screen.getByLabelText("Remove Cincinnati Reds 2026 head coach stint")).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Head coach" })).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: "Manager" })).toBeNull();
   });
 
   it("makes each stint row a button that edits it, not a link (NEO-735)", () => {

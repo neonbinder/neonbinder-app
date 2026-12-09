@@ -230,6 +230,26 @@ describe("CareerTile", () => {
       expect(screen.getByText("No San Diego Padres in the career by 2024.")).toBeTruthy();
     });
 
+    it("a sport with its own word for a managing stint labels the chips and the hint with it (NEO-771)", () => {
+      queryResults["selectorOptions.getSelectorOptions"] = [
+        { _id: SPORT, level: "sport", value: "Football", sportConfig: { managingStintLabel: "Head coach" } },
+      ];
+      renderTile(
+        [gapItem],
+        context({
+          players: [
+            player({
+              stints: [{ teamId: "t-old", teamName: "Las Vegas Raiders", fromYear: 2018, toYear: 2019, role: "manager" }],
+            }),
+          ],
+        }),
+        undefined,
+        card({ attributes: ["MGR"] }),
+      );
+      expect(screen.getByText("Las Vegas Raiders · 2018–2019 · Head coach")).toBeTruthy();
+      expect(screen.getByText("Save & next adds it to the career as a head coach.")).toBeTruthy();
+    });
+
     it("a player with no stints at all has 'No career on file yet.'", () => {
       renderTile([gapItem], context({ players: [player({ stints: [] })] }));
       expect(screen.getByText("No career on file yet.")).toBeTruthy();

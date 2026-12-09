@@ -38,7 +38,7 @@ import {
   normalizePlayerName,
 } from "../players";
 import { sortTeamYears } from "../../lib/players/team-tenure";
-import { PLAYER_SOURCE_SLOTS, type PlayerSourceSlot } from "./sourceSlots";
+import { PLAYER_SOURCE_SLOTS, SOURCE_SLOT_WORDS, type PlayerSourceSlot } from "./sourceSlots";
 
 /** One player's outside-source ids, slot → value (`sourceIdsOfPlayer`). SERVER-ONLY. */
 export type MergeSourceIds = Partial<Record<PlayerSourceSlot, string>>;
@@ -108,13 +108,6 @@ export const MERGE_DIFFERENT_MLB =
   "These two are linked to different MLB players, so they're two people. If one link is wrong, Undo link on that player first, then merge.";
 export const MERGE_DIFFERENT_WIKIDATA =
   "These two have different Wikidata ids, so they're two people. If one is wrong, clear it on that player first, then merge.";
-
-/** Each source slot in the operator's words. */
-const SOURCE_SLOT_WORDS: Record<PlayerSourceSlot, string> = {
-  gsisId: "NFL player id",
-  espnAthleteId: "ESPN id",
-  nflverseCoach: "NFL coach link",
-};
 
 /** NEO-771 — the refusal when both rows hold a different value in one source slot. */
 export const mergeDifferentSourceId = (slot: PlayerSourceSlot): string =>
