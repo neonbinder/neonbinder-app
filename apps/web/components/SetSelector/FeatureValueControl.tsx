@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode } from "react";
 import { useReactiveField } from "../forms/useReactiveField";
 import type { ExpectedFeature } from "../../convex/features/expectedFeatures";
 import { Input } from "../primitives/Input";
+import { parseCardThickness } from "../../convex/features/deriveCardFeatures";
 
 /**
  * NEO-71–74 — shared value editor for the "text"/"select" `ExpectedFeature`
@@ -109,6 +110,8 @@ export function FeatureValueControl({
       className={className}
       dataFeatKey={dataFeatKey}
       numeric={feat.numeric}
+      unit={feat.unit}
+      label={feat.label}
       ariaDescribedBy={ariaDescribedBy}
     />
   );
@@ -127,6 +130,21 @@ function describedBy(
   return [hintId, error ? errorId : null].filter(Boolean).join(" ") || undefined;
 }
 
+/**
+ * NEO-773 (Jason): a unit-bearing numeric feature (Card Thickness, "pt") is
+ * entered as a whole number with the unit printed beside it. The stored value
+ * is plain digits; an older stored "20pt" still reads as 20, so the field
+ * never shows the unit twice and never mistakes "20pt" vs a typed 20 for an
+ * edit.
+ */
+function unitDisplay(value: string): string;
+function unitDisplay(value: string | undefined): string | undefined;
+function unitDisplay(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const parsed = parseCardThickness(value);
+  return parsed === undefined ? value : String(parsed);
+}
+
 function TextValueControl({
   value,
   compareBaseline,
@@ -137,6 +155,8 @@ function TextValueControl({
   className,
   dataFeatKey,
   numeric,
+  unit,
+  label,
   ariaDescribedBy,
 }: {
   value: string;
@@ -148,32 +168,59 @@ function TextValueControl({
   className: string;
   dataFeatKey?: string;
   numeric?: boolean;
+  unit?: string;
+  label: string;
   ariaDescribedBy?: string;
 }) {
   const { inputProps, busy, error } = useReactiveField({
-    value,
-    compareBaseline,
-    onSave: (trimmed) => onSave(trimmed),
+    value: unit ? unitDisplay(value) : value,
+    compareBaseline: unit ? unitDisplay(compareBaseline) : compareBaseline,
+    onSave: (trimmed) => {
+      // The server refuses anything but plain digits; refuse here first so a
+      // "35pt" never leaves the field.
+      if (unit && (!/^\d+$/.test(trimmed) || parseCardThickness(trimmed) === undefined)) {
+        return Promise.reject(new Error(`${label} is a whole number, like 35.`));
+      }
+      return onSave(trimmed);
+    },
     onEmptyCommit,
   });
   // On the error span, never on the input: an id on the field would replace
   // its aria-label as Maestro's resource-id (see useFieldTestClass).
   const errorId = useId();
+  const unitId = useId();
+
+  const input = (
+    <Input
+      bare
+      {...inputProps}
+      type="text"
+      inputMode={numeric ? "numeric" : undefined}
+      data-feat-key={dataFeatKey}
+      disabled={busy}
+      aria-label={ariaLabel}
+      aria-describedby={describedBy(
+        [ariaDescribedBy, unit ? unitId : undefined].filter(Boolean).join(" ") || undefined,
+        errorId,
+        error,
+      )}
+      placeholder={placeholder ?? "—"}
+      className={unit ? `${className} min-w-0` : className}
+    />
+  );
 
   return (
     <>
-      <Input
-        bare
-        {...inputProps}
-        type="text"
-        inputMode={numeric ? "numeric" : undefined}
-        data-feat-key={dataFeatKey}
-        disabled={busy}
-        aria-label={ariaLabel}
-        aria-describedby={describedBy(ariaDescribedBy, errorId, error)}
-        placeholder={placeholder ?? "—"}
-        className={className}
-      />
+      {unit ? (
+        <span className="flex items-center gap-1.5">
+          {input}
+          <span id={unitId} className="text-ink-3">
+            {unit}
+          </span>
+        </span>
+      ) : (
+        input
+      )}
       {error && (
         <span id={errorId} className="text-[10px] text-neon-pink-text" role="alert">
           {error}
