@@ -1,6 +1,6 @@
 // NEO-773 (R1): a card thicker than 20pt, priced under $20, goes up on eBay as
 // a 3 oz letter, and eBay is told its thickness ("Card Thickness" aspect, as
-// "<n>pt"). Jason, 2026-12-09: "we need to set the weight to 3oz on thick patch
+// "<n>pt"); a card left at the default 20pt beside it stays a 1 oz letter. Jason, 2026-12-09: "we need to set the weight to 3oz on thick patch
 // cards. Anything that has a thickness > 20pt", the larger of that and the
 // seller's own card weight; and "we need to ensure we are sending "20pt" to ebay
 // as that is how they need the value."
@@ -12,30 +12,34 @@
 //      hard rule 1); one with eBay paused takes the paused branch (the connect
 //      hop connects nothing; Profile says eBay is on a break). Both branches
 //      end in hard asserts (R2).
-//   1. The card. In the Set Builder, under a per-attempt hand-made insert, one
-//      card for the catalogue's George Brett with a team of its own that plays in
-//      Major League Baseball (the card takes its league from its team, NEO-569,
-//      so it is never held for a missing league). Its title fits eBay's 80 (no
-//      over-the-limit note), so it is never held for its title either. In the
-//      card's drawer its Card Thickness reads the default 20, with "pt" beside
-//      it; they type 35 and press Enter ("Saved Card Thickness"), and the drawer
-//      opened again reads 35.
+//   1. The cards. In the Set Builder, under a per-attempt hand-made insert, two
+//      cards for the catalogue's George Brett with a team of its own that plays in
+//      Major League Baseball (a card takes its league from its team, NEO-569,
+//      so it is never held for a missing league; the second card picks the team
+//      the first made). Their titles fit eBay's 80 (no over-the-limit note), so
+//      they are never held for a title either. In the thick card's drawer its
+//      Card Thickness reads the default 20, with "pt" beside it; they type 35 and
+//      press Enter ("Saved Card Thickness"), and the drawer opened again reads
+//      35. The second card is left at the default 20.
 //   2. Stock it. A box of their own (every other box in-person BEFORE eBay
 //      connects, so nothing else lists), eBay connected through the seed hop and
 //      its setup finished (`connectEbayAndFinishSetup`); the weight of a single
 //      card is the default 1 oz (asserted: the precondition that makes 3 oz the
 //      thickness's doing, not the seller's setting). A common price of $1.00
-//      (under $20: the letter slot), one copy in the box and a photo on it.
-//   3. Sync. Sync status, followed to rest, reads the set's eBay line "1 listed".
-//      Then the item NeonBinder sent eBay, read back from the fake
-//      (`ebayFake.item`): package LETTER, weight 3 oz, Card Thickness "35pt".
+//      (under $20: the letter slot, for both cards), one copy of each card in
+//      the box and a photo on each.
+//   3. Sync. Sync status, followed to rest, reads the set's eBay line "2 listed".
+//      Then the items NeonBinder sent eBay, read back from the fake
+//      (`ebayFake.item`): the thick card LETTER, 3 oz, Card Thickness "35pt";
+//      the 20pt card LETTER, 1 oz, Card Thickness "20pt".
 //      Back steps from Sync status to the checklist.
-//   4. They tidy up (the copy and its photo out through the drawer's Remove, the
+//   4. They tidy up (both copies and their photos out through the drawer's Remove, the
 //      common price cleared, the box deleted) and Disconnect eBay, which takes
 //      down what NeonBinder put up. The afterEach does the same on a failure.
 //
 // What would turn this red: a thick card under $20 sent at the seller's 1 oz
-// (the rule missing or reading the wrong field), a package other than the
+// (the rule missing or reading the wrong field), a 20pt card sent at 3 oz (the
+// rule firing at 20 rather than above it), a package other than the
 // letter, the aspect missing or sent without "pt" ("35") or with the stored
 // text as is, the field refusing a whole number, or the save not landing.
 //
@@ -50,7 +54,7 @@
 // (no delete-team affordance exists; the token keeps it unique). Its eBay
 // writes land on the worker's own fake seller. Its NB writes are the signed-in
 // user's own: the eBay connection and setup, a minted box `Etk<token>`, one copy
-// with a photo, the common price. The set and card stand (nothing reads them
+// of each card with a photo, the common price. The set and card stand (nothing reads them
 // again).
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -156,8 +160,10 @@ test(
     const set = `etk${env.ATTEMPT_TOKEN}`;
     const team = `ETK${env.ATTEMPT_TOKEN}`;
     const boxName = `Etk${env.ATTEMPT_TOKEN}`;
-    /** The card's printed number, minted: the item read names the card by it, exactly one live listing. */
+    /** The cards' printed numbers, minted: the item read names a card by it, exactly one live listing each. */
     const NUM = `T${env.ATTEMPT_TOKEN}`;
+    /** The second card, left at the default 20pt. */
+    const NUM20 = `U${env.ATTEMPT_TOKEN}`;
     const target: CollectorSet = { sport: SPORT, year: YEAR, manufacturer: MANUFACTURER, set, checklist: { type: "Insert", name: INSERT } };
     const TITLE = checklistTitle(target);
     // An insert reads as part of the set's name on Sync status and in the card drawer.
@@ -242,6 +248,26 @@ test(
     await expect(cardName).toBeHidden();
     await expect(editCardButton(page, NUM)).toBeVisible();
 
+    // The second card, the same player and the team the first one made (picked, "Add <team>").
+    await page.getByRole("button", { name: "Open add card form" }).click();
+    await expect(cardName).toBeVisible();
+    await page.getByRole("textbox", { name: "Card number", exact: true }).fill(NUM20);
+    await page.getByRole("button", { name: "Add team" }).click();
+    await teamSearch.fill(team);
+    await page.getByRole("option", { name: new RegExp(`^Add ${escapeRe(team)}`) }).click();
+    await expect(page.getByRole("button", { name: `Remove team ${team}` })).toBeVisible();
+    await cardName.click();
+    await expect(teamSearch).toBeHidden();
+    await page.getByRole("button", { name: "Add a player to the new card" }).click();
+    await findPlayer.fill(PLAYER);
+    await page.getByRole("option", { name: `Add ${PLAYER}`, exact: true }).click();
+    await expect(page.getByRole("button", { name: `Remove player ${PLAYER}` })).toBeVisible();
+    await cardName.click();
+    await expect(findPlayer).toBeHidden();
+    await page.getByRole("button", { name: "Submit new card" }).click();
+    await expect(cardName).toBeHidden();
+    await expect(editCardButton(page, NUM20)).toBeVisible();
+
     // --- 1b. In its drawer: nothing else to hold it back, and Card Thickness 35 ------------------------
     await editCardButton(page, NUM).click();
     await expect(cardTitle).toBeVisible();
@@ -265,6 +291,15 @@ test(
     await editCardButton(page, NUM).click();
     await showFeatures.click();
     await expect(thickness).toHaveValue("35");
+    await doneEditing.click();
+    await expect(cardTitle).toBeHidden();
+    // The second card: nothing holds it back either, and its Card Thickness is the default 20, untouched.
+    await editCardButton(page, NUM20).click();
+    await expect(cardTitle).not.toHaveValue("");
+    await expect(overCap).toHaveCount(0);
+    await expect(drawer.getByRole("combobox", { name: "Card league" })).toHaveValue(MLB);
+    await showFeatures.click();
+    await expect(thickness).toHaveValue("20");
     await doneEditing.click();
     await expect(cardTitle).toBeHidden();
 
@@ -302,12 +337,17 @@ test(
     await expect(sync).toBeVisible();
     await expect(sync).not.toHaveAttribute("aria-disabled", "true");
 
-    // The card's short name, as the quantity field names it ("Quantity of <card> in <box>").
-    const fieldName = await nameOf(boxList.getByRole("textbox").first());
-    const named = new RegExp(`^Quantity of (.+) in ${escapeRe(boxName)}$`).exec(fieldName);
-    expect(named, `a quantity field named "Quantity of <card> in ${boxName}" (read: ${fieldName})`).not.toBeNull();
-    const short = named![1];
-    expect(short, "the checklist's one card is the fixture's").toContain(NUM);
+    // Each card's short name, as its quantity field names it ("Quantity of <card> in <box>").
+    await expect(boxList.getByRole("textbox")).toHaveCount(2);
+    const shortOf = async (num: string): Promise<string> => {
+      const quantityOf = new RegExp(`^Quantity of (.*\\b${escapeRe(num)}\\b.*) in ${escapeRe(boxName)}$`);
+      const fieldName = await nameOf(boxList.getByRole("textbox", { name: quantityOf }));
+      const named = quantityOf.exec(fieldName);
+      expect(named, `a quantity field named "Quantity of <card ${num}> in ${boxName}" (read: ${fieldName})`).not.toBeNull();
+      return named![1];
+    };
+    const short = await shortOf(NUM);
+    const short20 = await shortOf(NUM20);
 
     // A common price under $20: a listed box is held until its cards have one.
     await checklist.getByRole("button", { name: `Set a common price for ${TITLE}`, exact: true }).click();
@@ -318,18 +358,20 @@ test(
     await page.keyboard.press("Enter");
     await expect(said(`Common price for ${TITLE} is $${COMMON_PRICE}`)).toBeVisible();
 
-    const field = quantityField(boxList, short, boxName);
-    await expect(field).toHaveValue("0");
-    await field.fill("1");
-    await page.keyboard.press(leaveKey(isMobile));
-    await expect(said(new RegExp(`^Boxed 1 more of ${escapeRe(short)}\\.`))).toBeVisible();
-    await expect(field).toHaveValue("1");
+    // One copy of each card, and a photo on each, by hand in the card's drawer: a box row's Details opens
+    // the drawer already editing the card's ONE line.
+    const cardDrawer = (card: string) => page.getByRole("dialog", { name: new RegExp(`^${escapeRe(SET_LABEL)} ${escapeRe(card)}`) });
+    for (const card of [short, short20]) {
+      const field = quantityField(boxList, card, boxName);
+      await expect(field).toHaveValue("0");
+      await field.fill("1");
+      await page.keyboard.press(leaveKey(isMobile));
+      await expect(said(new RegExp(`^Boxed 1 more of ${escapeRe(card)}\\.`))).toBeVisible();
+      await expect(field).toHaveValue("1");
 
-    // The photo, by hand in the card's drawer: a box row's Details opens the drawer already editing the card's ONE line.
-    const cardDrawer = page.getByRole("dialog", { name: new RegExp(`^${escapeRe(SET_LABEL)} ${escapeRe(short)}`) });
-    {
-      await checklist.getByRole("button", { name: `Details for ${short}`, exact: true }).click();
-      const yourCopies = cardDrawer.getByRole("region", { name: `Your copies of ${short}`, exact: true });
+      const opened = cardDrawer(card);
+      await checklist.getByRole("button", { name: `Details for ${card}`, exact: true }).click();
+      const yourCopies = opened.getByRole("region", { name: `Your copies of ${card}`, exact: true });
       await expect(yourCopies.getByRole("heading", { name: "Your copies (1 line)", exact: true })).toBeVisible();
       const editForm = yourCopies.getByRole("form", { name: /^Edit Raw, / });
       await expect(editForm).toBeVisible();
@@ -337,13 +379,13 @@ test(
       await expect(panel.getByText("No front photo yet")).toBeAttached();
       await panel.getByLabel("Front photo file", { exact: true }).setInputFiles(path.join(FIXTURES, PHOTO));
       await expect(panel.getByRole("status")).toHaveText("Front photo saved.");
-      await cardDrawer.getByRole("button", { name: "Close card detail" }).click();
-      await expect(cardDrawer).toBeHidden();
+      await opened.getByRole("button", { name: "Close card detail" }).click();
+      await expect(opened).toBeHidden();
     }
 
-    // --- 3. Sync: the card goes up, and eBay holds a 3 oz letter with Card Thickness 35pt ----------------
+    // --- 3. Sync: both cards go up; eBay holds the thick one as a 3 oz letter (35pt), the 20pt one at 1 oz --
     // Pressed the moment the last write is in. The 15-minute sales poll may take the queued card first
-    // (real product behaviour, "already in the works"); either way the walk below ends on the card listed.
+    // (real product behaviour, "already in the works"); either way the walk below ends on both cards listed.
     await pressSync(page, sync, TITLE);
     await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=sync/);
@@ -351,17 +393,23 @@ test(
     await expect(tab.drawn).toBeVisible();
     const listing = syncRun(page, SET_LABEL, EBAY);
     await followRunToRest(page, listing, queueSettled(page, SET_LABEL, EBAY));
-    // The set's line: one listed, and no error ("Synced" is said only on a line with none).
-    await expect(listing.listed(1)).toBeVisible();
+    // The set's line: two listed, and no error ("Synced" is said only on a line with none).
+    await expect(listing.listed(2)).toBeVisible();
     await expect(tab.setItem(SET_LABEL).getByRole("button", { name: /^Report to our crew/ })).toHaveCount(0);
     await expectAccessible(page, { label: "Inventory Sync status, the thick card listed on eBay" });
 
-    // What NeonBinder sent eBay for the card, read back from the stand-in seller.
+    // What NeonBinder sent eBay for each card, read back from the stand-in seller.
     const item = await ebayFake.item(NUM);
     expect(item, "a card thicker than 20pt under $20 goes as a 3 oz letter, its thickness sent as <n>pt").toEqual({
       packageType: "LETTER",
       weightOz: 3,
       cardThickness: "35pt",
+    });
+    const item20 = await ebayFake.item(NUM20);
+    expect(item20, "a 20pt card (not thicker than 20pt) under $20 keeps the seller's 1 oz letter, sent as 20pt").toEqual({
+      packageType: "LETTER",
+      weightOz: 1,
+      cardThickness: "20pt",
     });
 
     // Back steps from Sync status to the checklist the press was made on.
@@ -370,21 +418,22 @@ test(
     await expect(checklist.getByRole("heading", { level: 3, name: TITLE })).toBeVisible();
 
     // --- 4. Tidy up through the product: the copy and its photo, the price, the box, eBay ----------------
-    {
-      // The card's only line goes out through its drawer's Remove, photo and all (so no copy falls into Unsorted).
-      await checklist.getByRole("button", { name: `Details for ${short}`, exact: true }).click();
-      const yourCopies = cardDrawer.getByRole("region", { name: `Your copies of ${short}`, exact: true });
+    for (const card of [short, short20]) {
+      // Each card's only line goes out through its drawer's Remove, photo and all (so no copy falls into Unsorted).
+      const opened = cardDrawer(card);
+      await checklist.getByRole("button", { name: `Details for ${card}`, exact: true }).click();
+      const yourCopies = opened.getByRole("region", { name: `Your copies of ${card}`, exact: true });
       await expect(yourCopies.getByRole("heading", { name: "Your copies (1 line)", exact: true })).toBeVisible();
       const editForm = yourCopies.getByRole("form", { name: /^Edit Raw, / });
       await expect(editForm).toBeVisible();
       await editForm.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect(editForm).toBeHidden();
-      await yourCopies.getByRole("button", { name: new RegExp(`^Remove ${escapeRe(short)}, Raw, `) }).click();
+      await yourCopies.getByRole("button", { name: new RegExp(`^Remove ${escapeRe(card)}, Raw, `) }).click();
       await expect(yourCopies.getByText("None yet. Fill in what you know below and add it.")).toBeVisible();
-      await confirmRemoved(cardDrawer, `Removed ${short}, Raw, `);
-      await cardDrawer.getByRole("button", { name: "Close card detail" }).click();
-      await expect(cardDrawer).toBeHidden();
-      await expect(quantityField(checklist.getByRole("list", { name: `Quantities in ${boxName}` }), short, boxName)).toHaveValue("0");
+      await confirmRemoved(opened, `Removed ${card}, Raw, `);
+      await opened.getByRole("button", { name: "Close card detail" }).click();
+      await expect(opened).toBeHidden();
+      await expect(quantityField(checklist.getByRole("list", { name: `Quantities in ${boxName}` }), card, boxName)).toHaveValue("0");
     }
     await clearChecklistCommonPrice(page, checklist, TITLE, COMMON_PRICE);
     written.priced = false;
