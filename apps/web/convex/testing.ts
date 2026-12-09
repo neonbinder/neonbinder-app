@@ -110,6 +110,12 @@ type ScanFixtureResult = {
   applied: boolean;
 };
 
+/** What {@link seedMyTestProblemLabels} hands back; named for the same inference-cycle reason as {@link ScanFixtureResult}. */
+type ProblemScanFixtureResult = {
+  purchaseIds: Id<"labelPurchases">[];
+  applied: boolean;
+};
+
 // ─── NEO-552 — the fake BuySportsCards account of a test user ───────────────
 //
 // On a deployment wired to the fake BSC (`resolveBscTarget` is not "real",
@@ -2370,8 +2376,12 @@ export const seedMyTestCredentials = action({
     const requested = args.sites ?? ["buysportscards", "sportlots"];
     const wantsScanFixture = requested.includes(SCAN_FIXTURE_SELECTOR);
     const wantsEmptyScanFixture = requested.includes(EMPTY_SCAN_FIXTURE_SELECTOR);
+    const wantsProblemScanFixture = requested.includes(PROBLEM_SCAN_FIXTURE_SELECTOR);
     const sites = requested.filter(
-      (site) => site !== SCAN_FIXTURE_SELECTOR && site !== EMPTY_SCAN_FIXTURE_SELECTOR,
+      (site) =>
+        site !== SCAN_FIXTURE_SELECTOR &&
+        site !== EMPTY_SCAN_FIXTURE_SELECTOR &&
+        site !== PROBLEM_SCAN_FIXTURE_SELECTOR,
     );
     const seeded: SeededSite[] = [];
 
@@ -2389,6 +2399,14 @@ export const seedMyTestCredentials = action({
         { userId },
       );
       seeded.push({ site: EMPTY_SCAN_FIXTURE_SELECTOR, stored: emptyFixture.applied });
+    }
+
+    if (wantsProblemScanFixture) {
+      const problemFixture: ProblemScanFixtureResult = await ctx.runMutation(
+        internal.testing.seedMyTestProblemLabels,
+        { userId },
+      );
+      seeded.push({ site: PROBLEM_SCAN_FIXTURE_SELECTOR, stored: problemFixture.applied });
     }
 
     for (const site of sites) {
@@ -2766,6 +2784,25 @@ const EMPTY_SCAN_FIXTURE_TRACKING_CODE = "0004012345678901234567890123499";
 const EMPTY_SCAN_FIXTURE_RECIPIENT = "Scan Fixture Empty Buyer";
 
 /**
+ * NEO-764 — a third option on the scan fixture: TWO more label rows in a
+ * problem state, so a spec can reach the buyer page's problem copy. One was
+ * returned to sender (two scans), one failed (no scans).
+ * `sites=label-scans-problem` files both, alone or beside the other selectors.
+ * Not a site; never triggers a marketplace login. A spec reads each row's
+ * buyer link off the seller's Label History, by recipient heading, exactly as
+ * it does for the other two.
+ */
+const PROBLEM_SCAN_FIXTURE_SELECTOR = "label-scans-problem";
+const RETURNED_SCAN_FIXTURE_SHIPMENT_ID = "shp_e2escanfixture0000000000000003";
+const RETURNED_SCAN_FIXTURE_TRACKER_ID = "trk_e2escanfixture0000000000000003";
+const RETURNED_SCAN_FIXTURE_TRACKING_CODE = "0004012345678901234567890123488";
+const RETURNED_SCAN_FIXTURE_RECIPIENT = "Scan Fixture Returned Buyer";
+const FAILED_SCAN_FIXTURE_SHIPMENT_ID = "shp_e2escanfixture0000000000000004";
+const FAILED_SCAN_FIXTURE_TRACKER_ID = "trk_e2escanfixture0000000000000004";
+const FAILED_SCAN_FIXTURE_TRACKING_CODE = "0004012345678901234567890123477";
+const FAILED_SCAN_FIXTURE_RECIPIENT = "Scan Fixture Failed Buyer";
+
+/**
  * Synthetic EasyPost identifiers. `by_shipment` on this id is what makes the
  * seed idempotent — a re-run finds the row it wrote last time instead of
  * filing a second one, so a worker account never accumulates fixture rows.
@@ -3006,6 +3043,145 @@ export const seedMyTestEmptyLabel = internalMutation({
     }
     await ensureScanFixtureProfile(ctx, args.userId);
     return { purchaseId: row._id, scans: 0, applied: true };
+  },
+});
+
+/**
+ * NEO-764: file the problem-state scan fixtures: a letter returned to sender
+ * (two scans: the Madison postmark, then the return scan) and a label whose
+ * tracker failed (no scans). Same safety as {@link seedMyTestLabelScans}
+ * (internal, fails closed in production, writes only through the product's own
+ * purchase and tracker writers, idempotent, never deletes). Each row gets a
+ * buyer link and the fixture seller's public profile. The returned row is
+ * filed and then given its snapshot through the webhook's own mutation, like
+ * the main fixture, so a re-seed re-applies it with fresh times; the failed
+ * row carries its tracker at purchase, like the empty fixture. `applied` is
+ * true once both rows exist.
+ */
+export const seedMyTestProblemLabels = internalMutation({
+  args: { userId: v.string() },
+  returns: v.object({
+    purchaseIds: v.array(v.id("labelPurchases")),
+    applied: v.boolean(),
+  }),
+  handler: async (ctx, args): Promise<ProblemScanFixtureResult> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test scan seeding is not enabled on this deployment");
+    }
+
+    const now = Date.now();
+
+    const findRow = async (shipmentId: string) =>
+      await ctx.db
+        .query("labelPurchases")
+        .withIndex("by_shipment", (q) => q.eq("easypostShipmentId", shipmentId))
+        .filter((q) => q.eq(q.field("userId"), args.userId))
+        .first();
+
+    // --- returned to sender: the postmark, then the return scan ---------------
+    let returned = await findRow(RETURNED_SCAN_FIXTURE_SHIPMENT_ID);
+    if (!returned) {
+      await ctx.runMutation(internal.shipping.recordLabelPurchase, {
+        userId: args.userId,
+        easypostShipmentId: RETURNED_SCAN_FIXTURE_SHIPMENT_ID,
+        trackingCode: RETURNED_SCAN_FIXTURE_TRACKING_CODE,
+        costCents: 78,
+        weightOz: 1,
+        toAddress: {
+          name: RETURNED_SCAN_FIXTURE_RECIPIENT,
+          line1: "1 Capitol Way N",
+          city: "Olympia",
+          state: "WA",
+          postalCode: "98501",
+          country: "US",
+        },
+        labelUrl: "https://easypost-files.invalid/e2e-scan-fixture-returned-label.png",
+      });
+      returned = await findRow(RETURNED_SCAN_FIXTURE_SHIPMENT_ID);
+      if (!returned) {
+        throw new Error("Returned scan fixture: purchase row was not written");
+      }
+    }
+    if (returned.scanPageToken === undefined) {
+      await ctx.db.patch(returned._id, { scanPageToken: newScanPageToken() });
+    }
+
+    const returnedScans = [
+      {
+        at: now - 72 * HOUR_MS,
+        status: "pre_transit",
+        message: "Origin Processing Cancellation of Postage",
+        city: "MADISON",
+        state: "WI",
+        zip: "53703",
+        country: "US",
+      },
+      {
+        at: now - 24 * HOUR_MS,
+        status: "return_to_sender",
+        message: "Return to Sender",
+        city: "OLYMPIA",
+        state: "WA",
+        zip: "98501",
+        country: "US",
+      },
+    ];
+    await ctx.runMutation(
+      internal.shipmentTracking.applyTrackerSnapshot,
+      {
+        purchaseId: returned._id,
+        userId: args.userId,
+        snapshot: {
+          trackerId: RETURNED_SCAN_FIXTURE_TRACKER_ID,
+          status: "return_to_sender",
+          statusDetail: "return_to_sender",
+          updatedAt: now,
+          lastScanAt: returnedScans[returnedScans.length - 1].at,
+          publicTrackingUrl: SCAN_FIXTURE_PUBLIC_URL,
+          scans: returnedScans,
+        },
+      },
+    );
+
+    // --- failed: a tracker that never scanned and is dead ---------------------
+    let failed = await findRow(FAILED_SCAN_FIXTURE_SHIPMENT_ID);
+    if (!failed) {
+      await ctx.runMutation(internal.shipping.recordLabelPurchase, {
+        userId: args.userId,
+        easypostShipmentId: FAILED_SCAN_FIXTURE_SHIPMENT_ID,
+        trackingCode: FAILED_SCAN_FIXTURE_TRACKING_CODE,
+        costCents: 78,
+        weightOz: 1,
+        toAddress: {
+          name: FAILED_SCAN_FIXTURE_RECIPIENT,
+          line1: "1 Capitol Way N",
+          city: "Olympia",
+          state: "WA",
+          postalCode: "98501",
+          country: "US",
+        },
+        labelUrl: "https://easypost-files.invalid/e2e-scan-fixture-failed-label.png",
+        tracker: {
+          trackerId: FAILED_SCAN_FIXTURE_TRACKER_ID,
+          status: "failure",
+          updatedAt: Date.now(),
+          scans: [],
+        },
+      });
+      failed = await findRow(FAILED_SCAN_FIXTURE_SHIPMENT_ID);
+      if (!failed) {
+        throw new Error("Failed scan fixture: purchase row was not written");
+      }
+    }
+    if (failed.scanPageToken === undefined) {
+      await ctx.db.patch(failed._id, { scanPageToken: newScanPageToken() });
+    }
+
+    await ensureScanFixtureProfile(ctx, args.userId);
+    return {
+      purchaseIds: [returned._id, failed._id],
+      applied: true,
+    };
   },
 });
 

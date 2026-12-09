@@ -1839,6 +1839,93 @@ describe("seedMyTestCredentials — label-scans fixture", () => {
     expect(again[0].scanPageToken).toBe(first[0].scanPageToken);
   });
 
+  test("label-scans-problem files a returned-to-sender row (two scans) and a failed row (none), each with a buyer link (NEO-764)", async () => {
+    const t = convexTest(schema, modules);
+    let fetchCalled = false;
+    vi.stubGlobal("fetch", (async () => {
+      fetchCalled = true;
+      throw new Error("the scan fixture must not call out");
+    }) as unknown as typeof fetch);
+
+    const caller = t.withIdentity({ subject: USER_A });
+    const result = await caller.action(api.testing.seedMyTestCredentials, {
+      sites: ["label-scans", "label-scans-empty", "label-scans-problem"],
+    });
+    expect(result.seeded).toEqual([
+      { site: "label-scans", stored: true },
+      { site: "label-scans-empty", stored: true },
+      { site: "label-scans-problem", stored: true },
+    ]);
+    expect(fetchCalled).toBe(false);
+
+    const rows = await readFixtureRows(t, USER_A);
+    expect(rows).toHaveLength(4);
+    const byName = (name: string) => rows.find((row) => row.toAddress.name === name);
+    const returned = byName("Scan Fixture Returned Buyer");
+    const failed = byName("Scan Fixture Failed Buyer");
+
+    expect(returned?.trackingStatus).toBe("return_to_sender");
+    expect(returned?.scans?.map((scan: { message: string }) => scan.message)).toEqual([
+      "Origin Processing Cancellation of Postage",
+      "Return to Sender",
+    ]);
+    expect(returned?.scans?.[0]).toMatchObject({ city: "MADISON", state: "WI" });
+    expect(returned?.lastScanAt).toBe(returned?.scans?.at(-1)?.at);
+    expect(failed?.trackingStatus).toBe("failure");
+    expect(failed?.scans ?? []).toHaveLength(0);
+
+    // Four rows, four distinct buyer tokens, four distinct tracking codes.
+    const tokens = rows.map((row) => row.scanPageToken);
+    for (const token of tokens) expect(token).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(new Set(tokens).size).toBe(4);
+    expect(new Set(rows.map((row) => row.trackingCode)).size).toBe(4);
+
+    // The buyer's page answers each with its problem status.
+    const returnedPage = await t.query(api.publicTracking.scanPage, { token: returned!.scanPageToken! });
+    expect(returnedPage).toMatchObject({ status: "return_to_sender", seller: { name: "Dugout Card Shop" } });
+    expect(returnedPage?.scans).toHaveLength(2);
+    const failedPage = await t.query(api.publicTracking.scanPage, { token: failed!.scanPageToken! });
+    expect(failedPage).toMatchObject({ status: "failure", scans: [] });
+  });
+
+  test("label-scans-problem alone files only the two problem rows, and a re-seed re-uses them (NEO-764)", async () => {
+    const t = convexTest(schema, modules);
+    vi.stubGlobal("fetch", (async () => {
+      throw new Error("the scan fixture must not call out");
+    }) as unknown as typeof fetch);
+
+    const caller = t.withIdentity({ subject: USER_A });
+    await caller.action(api.testing.seedMyTestCredentials, { sites: ["label-scans-problem"] });
+    const first = await readFixtureRows(t, USER_A);
+    expect(first.map((row) => row.toAddress.name).sort()).toEqual([
+      "Scan Fixture Failed Buyer",
+      "Scan Fixture Returned Buyer",
+    ]);
+
+    await caller.action(api.testing.seedMyTestCredentials, { sites: ["label-scans-problem"] });
+    const again = await readFixtureRows(t, USER_A);
+    expect(again).toHaveLength(2);
+    for (const row of again) {
+      const before = first.find((f) => f._id === row._id);
+      expect(before).toBeDefined();
+      expect(row.scanPageToken).toBe(before?.scanPageToken);
+    }
+    expect(again.find((row) => row.toAddress.name === "Scan Fixture Returned Buyer")?.scans).toHaveLength(2);
+  });
+
+  test("label-scans and label-scans-empty alone file no problem rows (NEO-764)", async () => {
+    const t = convexTest(schema, modules);
+    vi.stubGlobal("fetch", (async () => {
+      throw new Error("the scan fixture must not call out");
+    }) as unknown as typeof fetch);
+
+    await t
+      .withIdentity({ subject: USER_A })
+      .action(api.testing.seedMyTestCredentials, { sites: ["label-scans", "label-scans-empty"] });
+    const names = (await readFixtureRows(t, USER_A)).map((row) => row.toAddress.name).sort();
+    expect(names).toEqual(["Scan Fixture Buyer", "Scan Fixture Empty Buyer"]);
+  });
+
   test("label-scans alone files no empty row (NEO-764)", async () => {
     const t = convexTest(schema, modules);
     vi.stubGlobal("fetch", (async () => {
