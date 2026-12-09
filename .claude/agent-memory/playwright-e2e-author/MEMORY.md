@@ -242,3 +242,4 @@
 - [MySlabs fake specs](patterns_myslabs_fake_specs.md) — NEO-749 hop helpers; sale/Pick List; offer % re-send via "Set prices"; fake deploys from main only
 - [Switch and card-name locators](switch-and-card-name-locators.md) — sr-only Switch: click label text; form-minted cards have no player, a11y name is "#N" only; hasText string not \b
 - [Parallel build per tick](patterns_parallel_build_followed_per_tick.md) — followParallelBuild: each k-of-N tick own 7 s + BSC; Stopping… first; end is plain 7 s
+- [Stale effect eats focus ref](patterns_pending_focus_ref_eaten_by_a_stale_effect.md) — intermittent toBeFocused after an action; no-act createRoot repro
