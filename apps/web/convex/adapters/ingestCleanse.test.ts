@@ -184,7 +184,9 @@ describe("BSC checklist rows", () => {
 
     const insert = result.cards.find((c) => c.cardNumber === "13");
     expect(insert?.players).toEqual(["Wilmer Rios", "Jose Ramirez"]);
-    expect(insert?.cardName).toBe("National League Leaders RBI LL (Wilmer Rios / Jose Ramirez)");
+    expect(insert?.cardName).toBe("National League Leaders RBI (Wilmer Rios / Jose Ramirez)");
+    // NEO-743: the "LL" left the name and is the card's chip.
+    expect(insert?.attributes).toContain("LL");
     expect(insert?.platformRef).toBe("bsc-2");
   });
 

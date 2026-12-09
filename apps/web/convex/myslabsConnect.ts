@@ -1,5 +1,5 @@
 /**
- * NEO-749 — a collector's MySlabs seller connection and the three settings
+ * NEO-749 — a collector's MySlabs seller connection and the settings
  * NeonBinder lists with there. The counterpart of `ebayConnect.ts`.
  *
  * MySlabs signs in by API key, never by password or consent page: the seller
@@ -13,7 +13,7 @@
  *
  * Connected = listing (NEO-370 Revision 5). Settings, each optional with its
  * default applied here (`lib/myslabsSettings`): a $10 minimum price, offers on,
- * one shipping amount of $0. A settings save re-queues the owner's listed boxes
+ * one shipping amount of $0, a minimum offer of 70% of the price. A settings save re-queues the owner's listed boxes
  * so every live slab picks the change up.
  *
  * The owner's webhook URL (`<convex site url>/webhooks/myslabs/<token>`) is
@@ -34,6 +34,7 @@ import { myslabsConfig, myslabsConfigured } from "./lib/myslabsEnv";
 import { waitForMyslabsDrainToStandDown } from "./lib/myslabsDrainWait";
 import {
   isValidMyslabsCents,
+  isValidMyslabsPercent,
   myslabsSettingsOf,
   myslabsWebhookUrl,
   newMyslabsWebhookToken,
@@ -59,6 +60,8 @@ const CONNECT_ERRORS: Record<MyslabsConnectError, string> = {
 export const MYSLABS_MINIMUM_REFUSED = "Enter a minimum price of $0 or more.";
 /** `setShipping` refused an amount that is not whole cents, zero or more. */
 export const MYSLABS_SHIPPING_REFUSED = "Enter a shipping amount of $0 or more.";
+/** `setMinimumOffer` refused a percent that is not a whole number from 1 to 100. */
+export const MYSLABS_MINIMUM_OFFER_REFUSED = "Enter a minimum offer from 1% to 100%.";
 
 /** Link rows one page of Disconnect's walks reads. */
 const PURGE_PAGE = 200;
@@ -136,6 +139,8 @@ export const connectionState = query({
       allowOffers: v.boolean(),
       /** Whole cents, one amount on every slab; default 0. */
       shippingCents: v.number(),
+      /** Whole percent of a slab's price, 1 to 100; default 70. Sent as the slab's minimum offer when offers are on. */
+      minimumOfferPercent: v.number(),
     }),
     /** True on a test deployment wired to the fake MySlabs. */
     testMode: v.boolean(),
@@ -204,6 +209,25 @@ export const setShipping = mutation({
     const row = await settingsOf(ctx, ownerId);
     if (myslabsSettingsOf(row).shippingCents === args.cents) return null;
     await patchSettings(ctx, ownerId, { shippingCents: args.cents });
+    await settingsChanged(ctx, ownerId);
+    return null;
+  },
+});
+
+/**
+ * The lowest offer NB lets MySlabs take on every slab, a whole percent of the
+ * slab's price, 1 to 100 (default 70). Re-queues. Unchanged: nothing written,
+ * nothing queued.
+ */
+export const setMinimumOffer = mutation({
+  args: { percent: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    if (!isValidMyslabsPercent(args.percent)) throw new ConvexError(MYSLABS_MINIMUM_OFFER_REFUSED);
+    const row = await settingsOf(ctx, ownerId);
+    if (myslabsSettingsOf(row).minimumOfferPercent === args.percent) return null;
+    await patchSettings(ctx, ownerId, { minimumOfferPercent: args.percent });
     await settingsChanged(ctx, ownerId);
     return null;
   },

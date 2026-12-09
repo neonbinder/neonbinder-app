@@ -45,6 +45,7 @@ import {
   stripCardTraitFeatures,
 } from "./deriveCardFeatures";
 import { cardTraits } from "../lib/cardAttributes";
+import { tagMapForTokens, type AttributeTagMap } from "../lib/attributeTags";
 import {
   assessListingTitle,
   leftOutOfTitle,
@@ -111,6 +112,14 @@ export type ListingSetContext = {
    * `parallelLeafValue` as before.
    */
   titleLevels?: TitleLevelFact[];
+  /**
+   * NEO-743 — the card-tag vocabulary (`attributeTags`), whole: the ONE map
+   * every title, description and eBay Features writer resolves a card's
+   * non-code chips through (`attributeTags` on the inputs is the card's own
+   * slice of it). Loaded by the caller from `attributeTagStore`; absent reads
+   * every such chip as unknown, which is production's text.
+   */
+  attributeTags?: AttributeTagMap;
 };
 
 /**
@@ -177,6 +186,9 @@ export type ListingCardFacts = {
   isProspect?: boolean;
   isManager?: boolean;
   isVariation?: boolean;
+  /** NEO-743 — the checklist's card-type chips and the team-card shape, folded into chips the same way. */
+  claimedChips?: ReadonlyArray<string>;
+  teamCard?: boolean;
   /** Observed only: folded into `features.autographed`. */
   autographType?: string;
   cardVariation?: string;
@@ -310,12 +322,17 @@ export function listingInputsForCard(
       isProspect: card.isProspect,
       isManager: card.isManager,
       isVariation: card.isVariation,
+      claimedChips: card.claimedChips,
+      teamCard: card.teamCard,
     }),
     features: mergedFeatures,
     cardVariation: card.cardVariation,
     variationOfCardId: card.variationOfCardId,
     cardError: card.cardError,
-  });
+  }, set.attributeTags);
+  // NEO-743 — `traits.other` already reads a token the vocabulary maps to a
+  // chip AS that chip, so `tagsOnCard` holds only named / dropped entries.
+  const tagsOnCard = tagMapForTokens(set.attributeTags, traits.other);
   return {
     cardNumber: card.cardNumber,
     playerNames: names.playerNames,
@@ -347,6 +364,10 @@ export function listingInputsForCard(
     ...(traits.variation.isVariation ? { isVariation: true } : {}),
     cardVariation: card.cardVariation,
     ...(traits.other.length > 0 ? { otherAttributes: traits.other } : {}),
+    // NEO-743 — the vocabulary's word on this card's own chips, resolved here
+    // once; absent when none has a row, so a card without one builds exactly
+    // the inputs it did before.
+    ...(tagsOnCard.length > 0 ? { attributeTags: tagsOnCard } : {}),
     ...(traits.error?.detail ? { cardError: traits.error.detail } : {}),
     teamNames: names.teamNames,
     // NEO-606 — absent when no team on the card has a split, so a card without
@@ -608,6 +629,8 @@ export function assessNewCardListing(
       isProspect: card.isProspect,
       isManager: card.isManager,
       isVariation: card.isVariation,
+      claimedChips: card.claimedChips,
+      teamCard: card.teamCard,
       inheritedFeatures: card.baseFeatures ?? set.inheritedFeatures,
       copy: card.baseFeatures !== undefined,
     }),

@@ -16,7 +16,7 @@ import {
   pausedLine,
   sellerConflictLine,
 } from "@/lib/marketplace/listing-copy";
-import { centsToField, parseDollars } from "@/lib/marketplace/myslabs-money";
+import { centsToField, parseDollars, parsePercent } from "@/lib/marketplace/myslabs-money";
 import { refusalSentence } from "../ebay/refusal";
 
 /**
@@ -26,9 +26,9 @@ import { refusalSentence } from "../ebay/refusal";
  * goes straight to the server; the panel never shows a stored key, only that
  * one is saved, and "Replace key" asks for the whole key again.
  *
- * Beside the connection, in the same panel: the three things the seller sets
+ * Beside the connection, in the same panel: the four things the seller sets
  * for every slab NB makes (the lowest price it lists at, whether offers are
- * on, the one shipping amount), shown connected or not, and, once connected,
+ * on, the one shipping amount, the lowest offer as a percent of the price), shown connected or not, and, once connected,
  * the webhook URL to copy into their MySlabs profile so sales reach NB right
  * away. The settings draw from one place in the page in every state, after the
  * heading's section; before the key is saved the key block (intro, where to find
@@ -51,6 +51,7 @@ import { refusalSentence } from "../ebay/refusal";
  */
 
 type Connection = FunctionReturnType<typeof api.myslabsConnect.connectionState>;
+type FocusTarget = "heading" | "key" | "replace";
 
 type Phase =
   | { kind: "idle" }
@@ -65,6 +66,7 @@ const SAVE_FAILED = `Couldn't reach ${MYSLABS_NAME} to save your key. Give it an
 const DISCONNECT_FAILED = `Couldn't disconnect from ${MYSLABS_NAME}. Give it another try.`;
 const KEY_MISSING = `Paste your ${MYSLABS_NAME} key first.`;
 const AMOUNT_HINT = "Enter a dollar amount, like 10 or 12.50.";
+const PERCENT_HINT = "Enter a whole number from 1 to 100.";
 
 /** The alert after a disconnect that couldn't take every NB slab down. */
 function notEndedLine(n: number): string {
@@ -111,8 +113,14 @@ export default function MySlabsPanel({
   const disconnectRef = useRef<HTMLButtonElement>(null);
   /** Backed out of the confirm: Disconnect gets focus back once the page is live again. */
   const restoreDisconnect = useRef(false);
-  /** Where focus goes once the page has drawn what just happened. */
-  const focusNext = useRef<null | "heading" | "key" | "replace">(null);
+  /**
+   * Where focus goes once the page has drawn what just happened, tagged with the
+   * phase object that same update sets. The move belongs to the render that
+   * draws that phase: an effect still pending from an earlier render (the
+   * connection query can commit just before an action's answer lands) sees an
+   * older phase and leaves the move alone, instead of using it up or dropping it.
+   */
+  const focusNext = useRef<null | { to: FocusTarget; phase: Phase }>(null);
 
   const saving = phase.kind === "saving";
   const holding = saving || confirming || disconnecting;
@@ -125,7 +133,12 @@ export default function MySlabsPanel({
   const connected = connection?.connected === true;
   const keyShows = replacing || !connected;
   useEffect(() => {
-    const next = focusNext.current;
+    const pending = focusNext.current;
+    // Deliberate: an effect from an earlier render (a query update that committed
+    // before the action's phase) must not take or drop the move. A move whose phase
+    // never renders stays inert until the next action replaces it.
+    if (pending && pending.phase !== phase) return;
+    const next = pending?.to;
     if (next === "heading" && ((phase.kind === "saved" && connected) || phase.kind === "disconnected")) {
       focusNext.current = null;
       headingRef.current?.focus();
@@ -139,7 +152,7 @@ export default function MySlabsPanel({
     // A target that isn't in the page and can't come into it in this state
     // doesn't wait: left pending, it would pull focus later, when something
     // unrelated (a pause lifting) finally draws it.
-    if (focusNext.current !== null && !focusCanLand(focusNext.current, phase, connection)) focusNext.current = null;
+    if (focusNext.current !== null && !focusCanLand(focusNext.current.to, phase, connection)) focusNext.current = null;
   }, [phase, connected, keyShows, connection]);
 
   useEffect(() => {
@@ -165,8 +178,9 @@ export default function MySlabsPanel({
         // The key has done its job: nothing here holds it any longer.
         setKeyText("");
         setReplacing(false);
-        focusNext.current = "heading";
-        setPhase({ kind: "saved" });
+        const saved: Phase = { kind: "saved" };
+        focusNext.current = { to: "heading", phase: saved };
+        setPhase(saved);
       } else {
         setPhase({ kind: "error", error: answer.error });
       }
@@ -186,11 +200,12 @@ export default function MySlabsPanel({
       }
       // The key field is where focus goes, unless this state draws no key form
       // (paused for everyone): then the heading, which is always there.
-      focusNext.current = connection?.configured && !connection.paused ? "key" : "heading";
+      const disconnected: Phase = { kind: "disconnected", notEnded: answer.notEnded };
+      focusNext.current = { to: connection?.configured && !connection.paused ? "key" : "heading", phase: disconnected };
       setConfirming(false);
       setReplacing(false);
       setKeyText("");
-      setPhase({ kind: "disconnected", notEnded: answer.notEnded });
+      setPhase(disconnected);
     } catch {
       setDisconnectError(DISCONNECT_FAILED);
     } finally {
@@ -199,15 +214,16 @@ export default function MySlabsPanel({
   };
 
   const openReplace = () => {
-    setPhase({ kind: "idle" });
-    focusNext.current = "key";
+    const idle: Phase = { kind: "idle" };
+    setPhase(idle);
+    focusNext.current = { to: "key", phase: idle };
     setReplacing(true);
   };
   const closeReplace = () => {
     setReplacing(false);
     setKeyText("");
     setKeyError(undefined);
-    focusNext.current = "replace";
+    focusNext.current = { to: "replace", phase };
   };
 
   const testMode = connection?.testMode === true;
@@ -386,7 +402,7 @@ export default function MySlabsPanel({
  * connection the page last heard. Unknown or in-between (the query hasn't
  * caught up with an action yet) counts as "can", so the move waits for it.
  */
-function focusCanLand(target: "heading" | "key" | "replace", phase: Phase, connection: Connection | undefined): boolean {
+function focusCanLand(target: FocusTarget, phase: Phase, connection: Connection | undefined): boolean {
   if (connection === undefined) return true;
   switch (target) {
     case "heading":
@@ -513,8 +529,8 @@ type FormLine = { kind: "saving" | "saved" | "error"; text: string } | null;
 /**
  * What the seller sets for every slab NB makes: offers (a switch that flips at
  * once, an optimistic update on the connection state, rolled back with an
- * alert when the save fails), and the lowest price NB lists at and the one
- * shipping amount (a form; Enter in either saves). Every change re-queues the
+ * alert when the save fails), and the lowest price NB lists at, the one
+ * shipping amount and the minimum offer percent (a form; Enter in any saves). Every change re-queues the
  * slabs on the server.
  */
 function SettingsSection({ settings }: { settings: Connection["settings"] }) {
@@ -522,6 +538,7 @@ function SettingsSection({ settings }: { settings: Connection["settings"] }) {
   const switchId = useId();
   const setMinimum = useMutation(api.myslabsConnect.setMinimum);
   const setShipping = useMutation(api.myslabsConnect.setShipping);
+  const setMinimumOffer = useMutation(api.myslabsConnect.setMinimumOffer);
   const setOffers = useMutation(api.myslabsConnect.setOffers).withOptimisticUpdate((local, args) => {
     const current = local.getQuery(api.myslabsConnect.connectionState, {});
     if (!current) return;
@@ -543,22 +560,25 @@ function SettingsSection({ settings }: { settings: Connection["settings"] }) {
 
   const [minimum, setMinimumText] = useState(centsToField(settings.minimumCents));
   const [shipping, setShippingText] = useState(centsToField(settings.shippingCents));
+  const [offerPercent, setOfferPercentText] = useState(String(settings.minimumOfferPercent));
   const [dirty, setDirty] = useState(false);
-  const [seen, setSeen] = useState(`${settings.minimumCents}|${settings.shippingCents}`);
-  const [errors, setErrors] = useState<{ minimum?: string; shipping?: string }>({});
+  const [seen, setSeen] = useState(`${settings.minimumCents}|${settings.shippingCents}|${settings.minimumOfferPercent}`);
+  const [errors, setErrors] = useState<{ minimum?: string; shipping?: string; offerPercent?: string }>({});
   const [line, setLine] = useState<FormLine>(null);
   const busy = line?.kind === "saving";
   const minimumRef = useRef<HTMLInputElement>(null);
   const shippingRef = useRef<HTMLInputElement>(null);
+  const offerPercentRef = useRef<HTMLInputElement>(null);
   const focusField = useRef<HTMLInputElement | null>(null);
 
   // What's saved changed (a save from another tab): refill, unless the seller is mid-edit.
-  const key = `${settings.minimumCents}|${settings.shippingCents}`;
+  const key = `${settings.minimumCents}|${settings.shippingCents}|${settings.minimumOfferPercent}`;
   if (key !== seen) {
     setSeen(key);
     if (!dirty) {
       setMinimumText(centsToField(settings.minimumCents));
       setShippingText(centsToField(settings.shippingCents));
+      setOfferPercentText(String(settings.minimumOfferPercent));
     }
   }
 
@@ -568,7 +588,7 @@ function SettingsSection({ settings }: { settings: Connection["settings"] }) {
     focusField.current = null;
   }, [errors]);
 
-  const edit = (field: "minimum" | "shipping", set: (v: string) => void) => (e: ChangeEvent<HTMLInputElement>) => {
+  const edit = (field: "minimum" | "shipping" | "offerPercent", set: (v: string) => void) => (e: ChangeEvent<HTMLInputElement>) => {
     set(e.target.value);
     setDirty(true);
     if (errors[field]) setErrors((prev) => ({ ...prev, [field]: undefined }));
@@ -578,11 +598,14 @@ function SettingsSection({ settings }: { settings: Connection["settings"] }) {
     if (busy) return;
     const minimumCents = parseDollars(minimum);
     const shippingCents = parseDollars(shipping);
-    if (minimumCents === null || shippingCents === null) {
-      focusField.current = minimumCents === null ? minimumRef.current : shippingRef.current;
+    const offerPercentValue = parsePercent(offerPercent);
+    if (minimumCents === null || shippingCents === null || offerPercentValue === null) {
+      focusField.current =
+        minimumCents === null ? minimumRef.current : shippingCents === null ? shippingRef.current : offerPercentRef.current;
       setErrors({
         ...(minimumCents === null ? { minimum: AMOUNT_HINT } : {}),
         ...(shippingCents === null ? { shipping: AMOUNT_HINT } : {}),
+        ...(offerPercentValue === null ? { offerPercent: PERCENT_HINT } : {}),
       });
       setLine(null);
       return;
@@ -592,8 +615,10 @@ function SettingsSection({ settings }: { settings: Connection["settings"] }) {
     try {
       if (minimumCents !== settings.minimumCents) await setMinimum({ cents: minimumCents });
       if (shippingCents !== settings.shippingCents) await setShipping({ cents: shippingCents });
+      if (offerPercentValue !== settings.minimumOfferPercent) await setMinimumOffer({ percent: offerPercentValue });
       setMinimumText(centsToField(minimumCents));
       setShippingText(centsToField(shippingCents));
+      setOfferPercentText(String(offerPercentValue));
       setDirty(false);
       setLine({ kind: "saved", text: "Saved. These apply to every slab NeonBinder makes." });
     } catch (error) {
@@ -651,6 +676,17 @@ function SettingsSection({ settings }: { settings: Connection["settings"] }) {
             autoComplete="off"
             aria-required="true"
             error={errors.shipping}
+          />
+          <Input
+            ref={offerPercentRef}
+            label="Minimum offer (%)"
+            className="min-h-11"
+            value={offerPercent}
+            onChange={edit("offerPercent", setOfferPercentText)}
+            inputMode="numeric"
+            autoComplete="off"
+            aria-required="true"
+            error={errors.offerPercent}
           />
         </div>
         <NeonButton

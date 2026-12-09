@@ -43,7 +43,9 @@ import MoreAboutTile from "./tiles/MoreAboutTile";
 import PlayerTile from "./tiles/PlayerTile";
 import SourcesDisagreeTile from "./tiles/SourcesDisagreeTile";
 import TeamTile from "./tiles/TeamTile";
+import type { AttributeTagMap } from "../../../convex/lib/attributeTags";
 import TitleTile from "./tiles/TitleTile";
+import UnknownTagTile from "./tiles/UnknownTagTile";
 import { useTidyKeys } from "./useTidyKeys";
 import { TIDY_DONE, useTidyWalkUrl } from "./useTidyWalkUrl";
 import {
@@ -232,6 +234,12 @@ type WalkProps = {
    */
   titleDrops?: TitleDrops;
   /**
+   * NEO-743: the card-tag vocabulary (`api.attributeTags.list`), read ONCE by the
+   * host. A card carrying a chip that is in no code table and has no entry here
+   * raises the blue "unknown tag" tile. Omitted or not read yet: none does.
+   */
+  knownTags?: AttributeTagMap;
+  /**
    * A durable control to give focus back to. The pill that opens the walk
    * leaves the page when the count reaches zero, so the opener cannot be
    * trusted to survive the sitting.
@@ -333,6 +341,7 @@ function WalkDialog({
   careerGapsReady = true,
   rowPrintRun,
   titleDrops,
+  knownTags,
   restoreFocusRef,
   onClose,
   skipSummary = false,
@@ -382,8 +391,8 @@ function WalkDialog({
     [hasDrops, dropTeam, dropNumber],
   );
   const leafRun = useMemo(
-    () => ({ leafId: leafId as string, printRun: rowPrintRun, titleDrops: leafDrops }),
-    [leafId, rowPrintRun, leafDrops],
+    () => ({ leafId: leafId as string, printRun: rowPrintRun, titleDrops: leafDrops, knownTags }),
+    [leafId, rowPrintRun, leafDrops, knownTags],
   );
   const order = useMemo(() => walkOrder(cards, careerGaps, undefined, leafRun), [cards, careerGaps, leafRun]);
   const rowsById = useMemo(() => new Map(cards.map((c) => [c._id as string, c])), [cards]);
@@ -397,9 +406,9 @@ function WalkDialog({
   // The end screen's lookup line must not say "nothing for you to do" while cards still need a person.
   const needYouCount = useMemo(
     () =>
-      cards.filter((c) => needsTidyUp(c, liveAttentionFor(c, leafId, careerGaps.get(c._id), rowPrintRun, leafDrops)))
+      cards.filter((c) => needsTidyUp(c, liveAttentionFor(c, leafId, careerGaps.get(c._id), rowPrintRun, leafDrops, knownTags)))
         .length,
-    [cards, careerGaps, leafId, rowPrintRun, leafDrops],
+    [cards, careerGaps, leafId, rowPrintRun, leafDrops, knownTags],
   );
 
   // What the walk counts as done: `passed`, less the skipped cards being
@@ -416,7 +425,7 @@ function WalkDialog({
   const attention = current
     ? deriveCardAttention(
         current,
-        liveAttentionFor(current, leafId, careerGaps.get(current._id), rowPrintRun, leafDrops),
+        liveAttentionFor(current, leafId, careerGaps.get(current._id), rowPrintRun, leafDrops, knownTags),
       )
     : undefined;
 
@@ -814,6 +823,9 @@ function WalkDialog({
   // is gone by the next frame, so the line lives here, mounted for the whole
   // sitting (a change to a live region already in the page is announced).
   const [announcement, setAnnouncement] = useState("");
+  // NEO-743: the sentence a card-tag answer said; shown (not only spoken) while it is still the line.
+  const [tagLine, setTagLine] = useState("");
+  const tagLineShown = tagLine !== "" && announcement === tagLine;
   const [deleteFailed, setDeleteFailed] = useState<string | null>(null);
   const [refocusDelete, setRefocusDelete] = useState(0);
   // A guest row visiting from another product is unlinked on the checklist, not deleted here.
@@ -1062,6 +1074,7 @@ function WalkDialog({
     // An answer is a write: the cards after this one are looked at again before they are shown.
     memory.noteWrite();
     if (!options?.keepFocus) setAnswerTick((t) => t + 1);
+    setTagLine(options?.tag && message ? message : "");
     if (message) setAnnouncement(message);
   }, [memory]);
   // Names linked on open ADD to what is being said (a delete's line may be
@@ -1227,7 +1240,7 @@ function WalkDialog({
 
   const tileProps: TidyTileProps | null =
     current && attention
-      ? { row: current, context, attention, leafId, sportId, leafCards: cards, setName, setNoTeam, titleDrops: leafDrops }
+      ? { row: current, context, attention, leafId, sportId, leafCards: cards, setName, setNoTeam, titleDrops: leafDrops, knownTags }
       : null;
 
   // Jason, 2026-11-28: the bar alone says how much is left (no count), and it covers every
@@ -1349,6 +1362,7 @@ function WalkDialog({
                       season={season}
                       variantName={variantName}
                       variantKind={variantKind}
+                      knownTags={knownTags}
                     />
                     <div
                       ref={headerRef}
@@ -1372,6 +1386,7 @@ function WalkDialog({
                   <TeamTile {...tileProps} />
                   <AutographTile {...tileProps} />
                   <PrintRunTile {...tileProps} />
+                  <UnknownTagTile {...tileProps} />
                   <TitleTile {...tileProps} />
                   <MoreAboutTile {...tileProps} />
                 </div>
@@ -1484,8 +1499,13 @@ function WalkDialog({
                 {!isDone && !skeleton && pinkCount > 0 ? mustFixLine(pinkCount) : ""}
               </p>
               {/* Always mounted: what the last answer saved, for a screen reader. Kept
-                  apart from the alert below. */}
-              <p role="status" className="sr-only">
+                  apart from the alert below. NEO-743: the answer a card-tag tile gave
+                  ("Named T: Name.", "Matched T to Coach (CO).", "Dropped T from
+                  listings.") is shown too, until the card or the line changes. */}
+              <p
+                role="status"
+                className={tagLineShown ? "text-right text-xs text-ink-2" : "sr-only"}
+              >
                 {announcement}
               </p>
               {saveFailed && (

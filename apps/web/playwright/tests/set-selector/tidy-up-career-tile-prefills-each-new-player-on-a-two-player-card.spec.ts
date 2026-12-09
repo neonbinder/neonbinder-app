@@ -14,12 +14,16 @@
 // the REAL Baseball › 2024 › Topps (the cards' teams resolve against Baseball's catalogue teams),
 // `Insert` › `Base`, no marketplace id anywhere: a pasted two-row checklist is the one source (no
 // Match Cards, no BSC). A cell naming several players or teams splits on "/".
-//   #1 Bob Humphryes CO / Carlos Moreno CO · Seattle Mariners          both new, both prefilled
-//   #2 Gilberto Marcano CO / Mike Trout · Chicago Cubs / Colorado Rockies   Marcano new, no form
-// The three "CO" names are coaches as the 1996 Line Up Venezuelan Winter League set printed them:
-// each Baseball lookup is a recorded no-match (`result: null`) in no pool of
+//   #1 Bob Humphryes / Carlos Moreno · Seattle Mariners          both new, both prefilled
+//   #2 Gilberto Marcano / Mike Trout · Chicago Cubs / Colorado Rockies   Marcano new, no form
+// The three new names are coaches from the 1996 Line Up Venezuelan Winter League set, which printed
+// "CO" after each; the fixture leaves it off, because NEO-743 reads a trailing chip token out of a
+// checklist name cell (the card would claim CO and the name would lose it). The stripped names are
+// not in the enrichment recording (it holds the "CO" spellings), so each Baseball lookup is
+// refused as a no-match (`enrichment_fixture_live_refused`); they are in no pool of
 // support/recorded-names.ts and on no committed checklist, so "Add as new player" sends nothing to
-// Wikidata and leaves the career empty. Mike Trout is the catalogue's own player, linked by name at
+// Wikidata and leaves the career empty. A Soccer Carlos Moreno is on file, so his row may first
+// offer that namesake, declined with "... anyway" (makeNewPlayer). Mike Trout is the catalogue's own player, linked by name at
 // the commit and only read (no stint is written to him: card #2 shows no career form at all).
 // FRESH-ONLY: the three new players are global rows with real names, so a second run on the same
 // seed links to them. CI reseeds each pass. Nothing is deleted (R7): the set, its cards and the
@@ -46,10 +50,10 @@ import { LOOKUPS } from "../../support/recorded-names";
 
 const YEAR = "2024";
 /** Card #1: two new players, one NB team. */
-const PAIR = ["Bob Humphryes CO", "Carlos Moreno CO"] as const;
+const PAIR = ["Bob Humphryes", "Carlos Moreno"] as const;
 const PAIR_TEAM = "Seattle Mariners";
 /** Card #2: one new player beside a catalogue player, two NB teams. */
-const LONE = "Gilberto Marcano CO";
+const LONE = "Gilberto Marcano";
 const CATALOGUE_PLAYER = "Mike Trout";
 const TWO_TEAMS = ["Chicago Cubs", "Colorado Rockies"] as const;
 

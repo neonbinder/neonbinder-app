@@ -72,6 +72,12 @@
  */
 
 import { LISTING_DESCRIPTION_MAX, LISTING_TITLE_MAX } from "./listingLimits";
+import { ATTRIBUTE_TOKENS, attributeInTitle, attributeLongForm, attributeShownText } from "../lib/cardAttributes";
+import {
+  namedTagDescriptionLine,
+  tagMeaningOf,
+  type AttributeTagEntry,
+} from "../lib/attributeTags";
 import { variantTypeKindFromTitle } from "../variantRole";
 import { singularTypeName, singularWord } from "../listingShortName";
 
@@ -242,6 +248,15 @@ export type ListingCardInputs = {
    * and each has a description line.
    */
   otherAttributes?: string[];
+  /**
+   * NEO-743 — what the `attributeTags` table says about the chips in
+   * `otherAttributes` that have a row (resolved once, at the
+   * `listingInputsForCard` boundary; a card's own slice of the vocabulary).
+   * `named`: out of the title, "Name (TOKEN)." in the description. `dropped`:
+   * out of the title and the description. A chip with no entry is unknown and
+   * reads as it always did. Absent when no chip has a row.
+   */
+  attributeTags?: AttributeTagEntry[];
   /** NEO-693 — `cardChecklist.cardError`: the detail of an ERR / UER chip. */
   cardError?: string;
   /**
@@ -261,6 +276,14 @@ export type ListingCardInputs = {
    * recognise a title written then as still the builder's own.
    */
   preNeo742?: true;
+  /**
+   * NEO-743 (existing text is never rewritten) — build the title and the
+   * description as they were built BEFORE the card-type chips and the tag
+   * vocabulary: every other chip in the title tail, in stored order, and
+   * "Attribute: TOKEN." for each in the description. Set only by
+   * `preNeo743Inputs`, to recognise text written then as still the builder's own.
+   */
+  preNeo743?: true;
   printRun?: number;
   /**
    * NEO-714 — `cardChecklist.unnumberedPrintRun`: a known print run that is
@@ -617,6 +640,7 @@ export function preNeo693Inputs(inputs: ListingCardInputs): ListingCardInputs {
     isVariation: _isVariation,
     isAutograph: _isAutograph,
     otherAttributes: _otherAttributes,
+    attributeTags: _attributeTags,
     cardError: _cardError,
     ...rest
   } = inputs;
@@ -632,21 +656,62 @@ export function preNeo742Inputs(inputs: ListingCardInputs): ListingCardInputs {
 }
 
 /**
+ * NEO-743 (existing text is never rewritten) — `inputs` as the card's text was
+ * built before the card-type chips and the tag vocabulary
+ * (`ListingCardInputs.preNeo743`): the vocabulary is left out, and the flag
+ * makes every other chip read as it did.
+ */
+export function preNeo743Inputs(inputs: ListingCardInputs): ListingCardInputs {
+  const { attributeTags: _attributeTags, ...rest } = inputs;
+  return { ...rest, preNeo743: true };
+}
+
+/**
  * Every earlier build of the card's text, to recognise a stored title or
- * description as the builder's own: before NEO-693, before NEO-742, and both.
+ * description as the builder's own: before NEO-693, before NEO-742, before
+ * NEO-743, and their combinations. (Before NEO-743 on top of before NEO-693
+ * reads the same as before NEO-693 alone: that build carries no other chips.)
  * Today's build is the caller's own `inputs`.
  */
 export function earlierBuildInputs(inputs: ListingCardInputs): ListingCardInputs[] {
   const preNeo693 = preNeo693Inputs(inputs);
-  return [preNeo693, preNeo742Inputs(inputs), preNeo742Inputs(preNeo693)];
+  const preNeo743 = preNeo743Inputs(inputs);
+  return [
+    preNeo693,
+    preNeo742Inputs(inputs),
+    preNeo742Inputs(preNeo693),
+    preNeo743,
+    preNeo742Inputs(preNeo743),
+  ];
 }
 
 /** NEO-693 — the chips `otherAttributes` carries that hold an error's detail. */
 const ERROR_TOKENS: ReadonlySet<string> = new Set(["ERR", "UER"]);
 
 /** NEO-693 — the other chips, trimmed and blanks dropped, in stored order. */
-function otherAttributesOf(inputs: ListingCardInputs): string[] {
+function otherAttributesOf(
+  inputs: Pick<ListingCardInputs, "otherAttributes">,
+): string[] {
   return (inputs.otherAttributes ?? []).map((t) => t.trim()).filter(Boolean);
+}
+
+/**
+ * NEO-743 — the other chips that may be in the title: the card-type chips
+ * (TC, LL ...) are details and description only (Jason: "These should not
+ * show up in the title, but in the details & description yes"). The title tail,
+ * `leftOutOfTitle` and the preview all read through this.
+ */
+export function titleAttributesOf(
+  inputs: Pick<ListingCardInputs, "otherAttributes" | "attributeTags" | "preNeo743">,
+): string[] {
+  // NEO-743 — a card written before the card-type chips had every other chip
+  // in its title, whatever the chip.
+  if (inputs.preNeo743 === true) return otherAttributesOf(inputs);
+  // NEO-743 — a chip the vocabulary names or drops is out of the title too; an
+  // unknown one stays in, as it always did.
+  return otherAttributesOf(inputs).filter(
+    (token) => attributeInTitle(token) && tagMeaningOf(inputs.attributeTags, token) === undefined,
+  );
 }
 
 /**
@@ -1656,7 +1721,7 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   if (sport) pushUnlessSaid("sport", sport);
   // NEO-693 (Jason, Q2) — every other chip closes the title, as stored.
   // EXCH is not one of them on an autographed card: it rides with AUTO (above).
-  for (const token of otherAttributesOf(inputs)) {
+  for (const token of titleAttributesOf(inputs)) {
     if (token !== exchange) pushChip("other", token);
   }
   return { state, repeats };
@@ -2490,7 +2555,7 @@ export function leftOutOfTitle(
   // operator to read: a decision (the box text, Tidy Up, the cut-short flag)
   // reads the list with `codes: false`, because cutting a code is quiet.
   if (options.codes !== false) {
-    for (const code of otherAttributesOf(inputs)) {
+    for (const code of titleAttributesOf(inputs)) {
       if (!said(code.toLowerCase())) add(code);
     }
   }
@@ -2851,8 +2916,22 @@ export function generateListingDescription(
       lines.push("Exchange card (EXCH).");
     } else if (upper === "FY") {
       lines.push("First Year (FY).");
-    } else {
+    } else if (inputs.preNeo743 === true) {
+      // NEO-743 — as it was built before the card-type chips and the vocabulary.
       lines.push(`Attribute: ${token}.`);
+    } else {
+      // NEO-743 — a chip the vocabulary defines: named says "Name (TOKEN).",
+      // dropped says nothing. A code chip is never in the vocabulary, so this
+      // is asked only of the chips the code table does not name.
+      const meaning = tagMeaningOf(inputs.attributeTags, token);
+      if (meaning?.kind === "dropped") continue;
+      if (meaning?.kind === "named") {
+        lines.push(namedTagDescriptionLine(meaning.name, token.toUpperCase()));
+        continue;
+      }
+      // NEO-743 — a card-type chip says its long form, as FY does above.
+      const long = attributeLongForm(token);
+      lines.push(long ? `${long} (${attributeShownText(token)}).` : `Attribute: ${token}.`);
     }
   }
   const teamNames = (inputs.teamNames ?? []).map((t) => t.trim()).filter(Boolean);
@@ -2906,7 +2985,19 @@ const DESCRIPTION_FACT_LINES: readonly RegExp[] = [
   /^Uncorrected error \(UER\)(?:: .+|\.)$/,
   /^Exchange card \(EXCH\)\.$/,
   /^First Year \(FY\)\.$/,
+  // NEO-743 — a card-type chip's line ("Team Card (TC)."), from the table.
+  new RegExp(
+    `^(?:${ATTRIBUTE_TOKENS.filter((t) => t.inTitle === false && t.long)
+      .map((t) => t.long)
+      .join("|")}) \\(.+\\)\\.$`,
+  ),
   /^Attribute: .+\.$/,
+  // NEO-743 — a named tag's line, "Name (TOKEN).": a name without brackets
+  // (1-40, the store refuses brackets), one space, the token in brackets
+  // (1-32, never a lower-case letter: a generated token is upper-cased, and
+  // at least one A-Z, so an operator's "(see photos)" or "(60/40)" is not
+  // taken for one). Anchored and bounded, so the match never backtracks far.
+  /^[^()\n]{1,40} \((?=[^A-Z()\n]*[A-Z])[^a-z()\n]{1,32}\)\.$/,
   /^Team: .+\.$/,
   // NEO-528 — the cameo line (no second full stop after "Jr.").
   /^Cameos?: .+$/,

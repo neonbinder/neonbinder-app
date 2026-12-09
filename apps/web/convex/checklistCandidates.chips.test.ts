@@ -1,0 +1,129 @@
+/**
+ * NEO-743 - a checklist's card-type chips survive the candidate table: the
+ * batch the fetch streams carries them as `chips`, the modal's read returns
+ * them as the card-level `claimedChips`, and a paired row keeps its `chips` so
+ * an Unlink or a relink puts back the same row.
+ */
+
+import { convexTest } from "convex-test";
+import { describe, expect, test } from "vitest";
+import { api, internal } from "./_generated/api";
+import schema from "./schema";
+
+const modules = (import.meta as unknown as {
+  glob: (pattern: string) => Record<string, () => Promise<unknown>>;
+}).glob("./**/*.*s");
+
+const ADMIN = { subject: "admin_cand_chips", role: "admin" };
+
+async function seedRow(t: ReturnType<typeof convexTest>) {
+  return t.run(async (ctx) =>
+    ctx.db.insert("selectorOptions", {
+      level: "variantType",
+      value: "Base",
+      platformData: {},
+      lastUpdated: Date.now(),
+    }),
+  );
+}
+
+const cand = (cardNumber: string, extra: Record<string, unknown> = {}) => ({
+  cardNumber,
+  cardName: `Card ${cardNumber}`,
+  platformData: { bsc: { ref: `b${cardNumber}` } },
+  bucket: "matched" as const,
+  ...extra,
+});
+
+async function startAndRead(candidates: ReturnType<typeof cand>[]) {
+  const t = convexTest(schema, modules);
+  const id = await seedRow(t);
+  await t.mutation(internal.checklistCandidates.startCandidateBatch, {
+    selectorOptionId: id,
+    batchId: "batch-743",
+    userId: ADMIN.subject,
+    candidates,
+    readyImmediately: true,
+  });
+  return t.withIdentity(ADMIN).query(api.checklistCandidates.getReadyCandidates, { selectorOptionId: id });
+}
+
+describe("checklistCandidates: card-type chip claims", () => {
+  test("chips come back as claimedChips, and stay absent where there is no claim", async () => {
+    const res = await startAndRead([
+      cand("1", { chips: ["CL", "LL"] }),
+      cand("2", { chips: ["AS"], isManager: true }),
+      cand("3"),
+    ]);
+    const by = (n: string) => res.cards.find((c) => c.cardNumber === n)!;
+    expect(by("1").claimedChips).toEqual(["CL", "LL"]);
+    expect(by("2").claimedChips).toEqual(["AS"]);
+    expect(by("2").isManager).toBe(true);
+    expect(by("3").claimedChips).toBeUndefined();
+  });
+
+  test("chips are stored canonical: trimmed, upper-cased, deduped, in chip order", async () => {
+    const res = await startAndRead([
+      cand("1", { chips: [" tc ", "TC", "tc"] }),
+      cand("2", { chips: ["ll", " CL", "LL"] }),
+    ]);
+    const by = (n: string) => res.cards.find((c) => c.cardNumber === n)!;
+    expect(by("1").claimedChips).toEqual(["TC"]);
+    expect(by("2").claimedChips).toEqual(["CL", "LL"]);
+  });
+
+  test("a paired row carries its chips through checklistLink.row", async () => {
+    const res = await startAndRead([
+      cand("1", {
+        chips: ["LL"],
+        checklistLink: {
+          via: "player" as const,
+          row: {
+            number: "1",
+            players: ["Ryuta Inagawa"],
+            teams: ["Tigers"],
+            chips: ["LL"],
+            cardName: "Ryuta Inagawa",
+          },
+          revert: { teamsFromRow: false },
+        },
+      }),
+    ]);
+    expect(res.cards[0].checklistLink?.row).toEqual({
+      number: "1",
+      players: ["Ryuta Inagawa"],
+      teams: ["Tigers"],
+      chips: ["LL"],
+      cardName: "Ryuta Inagawa",
+    });
+  });
+  describe("bounds", () => {
+    const start = async (chips: string[]) => {
+      const t = convexTest(schema, modules);
+      const id = await seedRow(t);
+      return t.mutation(internal.checklistCandidates.startCandidateBatch, {
+        selectorOptionId: id,
+        batchId: "batch-743-bounds",
+        userId: ADMIN.subject,
+        candidates: [cand("1", { chips })],
+        readyImmediately: true,
+      });
+    };
+
+    test("a chip NeonBinder does not have is refused", async () => {
+      await expect(start(["TC", "NOPE"])).rejects.toThrow(/card-type chip NeonBinder does not have/);
+    });
+
+    test("more chips than there are is refused, even if each is real", async () => {
+      await expect(start(Array.from({ length: 14 }, () => "TC"))).rejects.toThrow(
+        /claims 14 card-type chips; the limit is 13/,
+      );
+    });
+
+    test("every chip at once is accepted", async () => {
+      await expect(
+        start(["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1ST"]),
+      ).resolves.not.toThrow();
+    });
+  });
+});

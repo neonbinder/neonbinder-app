@@ -19,6 +19,7 @@ import { cardNumberStem } from "../lib/cards/variations";
 // at this boundary too — see `startCandidateBatch`'s handler.
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS } from "./features/cardAttention";
 import { MAX_PLAYER_NAME_LENGTH } from "../lib/players/name-limits";
+import { CARD_TYPE_CHIP_TOKENS, claimedChipTokens } from "./lib/cardAttributes";
 // NEO-333 — the whole-name-first team match, through the one resolution the
 // review gate and the commit prelude also use.
 import { effectiveSetLeagueIds } from "./lib/selectorLeagues";
@@ -175,6 +176,8 @@ const candidateInputValidator = v.object({
   isProspect: v.optional(v.boolean()),
   // NEO-715 — the checklist's manager claim (see the schema note).
   isManager: v.optional(v.boolean()),
+  // NEO-743 — the checklist's card-type chips (see the schema note).
+  chips: v.optional(v.array(v.string())),
   // NEO-591 — the row's team cell as printed, display only (see the schema note).
   teamCell: v.optional(v.string()),
   rawTeamName: v.optional(v.string()),
@@ -540,6 +543,20 @@ export const startCandidateBatch = internalMutation({
           `startCandidateBatch: card #${c.cardNumber.slice(0, MAX_SOURCE_NUMBER_LENGTH)} carries a team cell of ${c.teamCell.length} characters; the limit is ${MAX_TEAM_CELL_LENGTH}.`,
         );
       }
+      // NEO-743 — a claimed chip is one of the card-type chips, nothing else,
+      // and there are only so many; refused whole, as at upload.
+      if (c.chips !== undefined) {
+        if (c.chips.length > CARD_TYPE_CHIP_TOKENS.length) {
+          throw new Error(
+            `startCandidateBatch: card #${c.cardNumber.slice(0, MAX_SOURCE_NUMBER_LENGTH)} claims ${c.chips.length} card-type chips; the limit is ${CARD_TYPE_CHIP_TOKENS.length}.`,
+          );
+        }
+        if (claimedChipTokens(c.chips).unknown > 0) {
+          throw new Error(
+            `startCandidateBatch: card #${c.cardNumber.slice(0, MAX_SOURCE_NUMBER_LENGTH)} claims a card-type chip NeonBinder does not have.`,
+          );
+        }
+      }
       // NEO-591 — the numbers each source printed, held to a card number's
       // length like every other string that comes from a marketplace page.
       for (const printed of Object.values(c.sourceNumbers ?? {})) {
@@ -657,6 +674,9 @@ async function writeCandidatePage(
   for (const { teamPending, ...c } of page) {
     await ctx.db.insert("checklistCandidates", {
       ...c,
+      // NEO-743 — stored canonical (trimmed, upper-cased, deduped, in chip
+      // order), whatever form the caller sent; the refusals above already ran.
+      ...(c.chips !== undefined ? { chips: claimedChipTokens(c.chips).tokens } : {}),
       selectorOptionId: args.selectorOptionId,
       batchId: args.batchId,
       createdByUserId: args.userId,
@@ -1341,6 +1361,9 @@ export const getReadyCandidates = query({
         // NEO-591 — see the schema note.
         isProspect: v.optional(v.boolean()),
         isManager: v.optional(v.boolean()),
+        // NEO-743 — the table's `chips`, named as the card-level claim the
+        // client carries (`claimedChips`).
+        claimedChips: v.optional(v.array(v.string())),
         teamCell: v.optional(v.string()),
         printRun: v.optional(v.number()),
         unnumberedPrintRun: v.optional(v.number()),
@@ -1411,6 +1434,7 @@ export const getReadyCandidates = query({
         isRelic: r.isRelic,
         isProspect: r.isProspect,
         isManager: r.isManager,
+        claimedChips: r.chips,
         teamCell: r.teamCell,
         printRun: r.printRun,
         unnumberedPrintRun: r.unnumberedPrintRun,

@@ -124,6 +124,28 @@ describe("ebayCardFacts — the card's traits come from its chips (NEO-693)", ()
     expect(aspects["Autograph Format"]).toEqual(["On Card"]);
   });
 
+  test("a tag the vocabulary maps to a chip goes to eBay as that chip (NEO-743)", async () => {
+    const t = convexTest(schema, modules);
+    const s = await seed(t, { on: false });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(s.onInsert, { attributes: ["HC"] });
+      await ctx.db.patch(s.onGold, { attributes: ["CO"] });
+    });
+    // Before the mapping the tag is unknown and goes as stored.
+    const unknown = buildEbayAspects((await factsOf(t, s.onInsert)) as EbayAspectFacts);
+    expect(unknown.Features).toEqual(["HC"]);
+    await t.run((ctx) =>
+      ctx.db.insert("attributeTags", { token: "HC", meaning: { kind: "chip", chip: "CO" }, lastUpdated: NOW }),
+    );
+    const mapped = await factsOf(t, s.onInsert);
+    expect(mapped.attributeTags).toEqual([{ token: "HC", meaning: { kind: "chip", chip: "CO" } }]);
+    const stored = await factsOf(t, s.onGold);
+    expect(buildEbayAspects(mapped as EbayAspectFacts).Features).toEqual(["Coach"]);
+    expect(buildEbayAspects(mapped as EbayAspectFacts).Features).toEqual(
+      buildEbayAspects(stored as EbayAspectFacts).Features,
+    );
+  });
+
   test("a card with no chips has no Features and is not autographed", async () => {
     const t = convexTest(schema, modules);
     const s = await seed(t, { on: false });

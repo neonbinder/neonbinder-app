@@ -49,7 +49,7 @@ export function stubMyslabs(over = {}, opts = {}) {
   const calls = [];
   const slabs = new Map();
   let next = 5000;
-  const state = { slabs, calls, usedExternal: new Set(), duplicateRefused: opts.duplicateRefused ?? false, putOnDeleted: opts.putOnDeleted ?? 404 };
+  const state = { slabs, calls, usedExternal: new Set(), duplicateRefused: opts.duplicateRefused ?? false, putOnDeleted: opts.putOnDeleted ?? 404, acceptNoMinimum: opts.acceptNoMinimum ?? false };
   const json = (status, body, headers = {}) => ({ status, body, headers });
   const hosted = (s) => ({ ...s, slab_image_1: `https://s3.example.invalid/media/${s.id}_1.jpg?sig=SECRET-SIGNATURE`, slab_image_1_thumbnail: "https://s3.example.invalid/t.jpg" });
 
@@ -57,6 +57,10 @@ export function stubMyslabs(over = {}, opts = {}) {
     "POST /oauth2/token": () => json(200, { access_token: TOKEN, expires_in: 86400, token_type: "Bearer", scope: "read write" }),
     "POST /slabs": ({ body }) => {
       const b = JSON.parse(body);
+      // The real rule (2026-12-08 probe): offers on and no minimum_offer is a 400 in DRF's field-error shape.
+      if (b.allow_offer === true && (b.minimum_offer === undefined || b.minimum_offer === null) && !state.acceptNoMinimum) {
+        return json(400, { allow_offer: ["minimum_offer is required if allow_offer is set to True"] });
+      }
       if (state.duplicateRefused && state.usedExternal.has(b.external_id)) return json(400, { error: "A slab with this external_id already exists" });
       state.usedExternal.add(b.external_id);
       next += 1;

@@ -1365,6 +1365,34 @@ describe("a born card's printed teams resolve as the commit resolves them", () =
     expect(born.pendingTeamNames).toEqual(["Detroit Lions"]);
   });
 
+  test("NEO-743: a card born with a team and no player gets the TC chip; a player card does not", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    const mariners = await insertTeam(t, parallelId, "Seattle", "Mariners");
+    bscState.cards = [
+      bscGriffey,
+      {
+        cardNumber: "142",
+        cardName: "Seattle Mariners",
+        players: [],
+        teams: ["Seattle Mariners"],
+        platformRef: "bsc-142",
+        sourceBscSetSlug: "anime-kanji",
+      },
+    ];
+    slState.bySlId["SL-PARALLEL-1"] = [slGriffey];
+
+    await build(t, parallelId);
+
+    const cards = await cardsOn(t, parallelId);
+    const teamCard = cards.find((c) => c.cardNumber === "142")!;
+    expect(teamCard.teamOnCardIds).toEqual([mariners]);
+    expect(teamCard.attributes ?? []).toContain("TC");
+    const playerCard = cards.find((c) => c.cardNumber !== "142" && (c.playerIds ?? []).length > 0)!;
+    expect(playerCard).toBeDefined();
+    expect(playerCard.attributes ?? []).not.toContain("TC");
+  });
+
   test("the printed teams are BSC's, else SportLots', never both", async () => {
     const t = convexTest(schema, modules);
     const { parallelId, bscGriffey, slGriffey } = await collectedParallel(t);

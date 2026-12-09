@@ -185,6 +185,79 @@ button.nb-longbox {
     0 0 22px rgba(0, 213, 88, 0.45);
 }
 
+/* NEO-765: a box sorted by set. The whole box takes the drop, so it lights as one. */
+.nb-box--sorted[data-over="true"] {
+  box-shadow:
+    0 0 0 1px var(--kraft-edge),
+    inset 0 0 0 6px rgba(0, 0, 0, 0.04),
+    0 0 0 3px #00d558,
+    0 0 22px rgba(0, 213, 88, 0.45);
+}
+.nb-box--sorted .nb-box-face {
+  cursor: pointer;
+}
+/*
+ * NEO-765: rows are as tall as a divider card, so a card shows whole, not its
+ * top. The face is the divider's own size (72px, 5:7); the art inside fills
+ * its width at 5:7 and draws its own corners, so the face rounds all four
+ * and lets the art lift past its edge without clipping. The quantity badge is
+ * pinned to the face's bottom corner, so it still sits on the card.
+ */
+.nb-box--sorted .nb-box-face {
+  height: calc(72px * 7 / 5);
+  overflow: visible;
+  border-radius: 4px;
+  transition: transform 150ms ease-out;
+}
+
+/*
+ * A divider card in a sorted box: a card's width (72px) and at least a card's
+ * height (5:7), the Pick List's colour for its kind (the chip classes paint
+ * the fill, the ink and the edge colour), a tab poking up like the row
+ * dividers' tabs. The words wrap and hyphenate; a long one grows the card
+ * taller rather than clipping, and so does a bigger font size. Sized in rem
+ * so it follows the reader's own font size. A sorted row bottom-aligns its
+ * tiles, so a taller divider stands above the cards like a real one.
+ */
+.nb-box--sorted .nb-box-cards {
+  align-items: flex-end;
+  /* Headroom for the lifted face: its ring reaches ~11px above its resting top. */
+  padding-top: 14px;
+}
+.nb-box-divcard {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 72px;
+  min-height: calc(72px * 7 / 5);
+  padding: 0.5rem 0.0625rem;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 4px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  hyphens: auto;
+  overflow-wrap: break-word;
+}
+.nb-box-divcard::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: 10px;
+  width: 26px;
+  height: 8px;
+  border: 1px solid;
+  border-bottom: 0;
+  border-radius: 3px 3px 0 0;
+  background: inherit;
+  border-color: inherit;
+}
+
 /* The divider: a tall card at the front of the row, its neon tab sticking up. */
 .nb-box-divider {
   position: relative;
@@ -260,6 +333,23 @@ button.nb-longbox {
 .nb-box-face:hover > :first-child,
 .nb-box-face:focus-visible > :first-child {
   transform: translateY(-6px);
+}
+/*
+ * NEO-765: in a sorted box the face itself lifts, so the art, the focus or
+ * found ring and the quantity badge move together (the art lifting alone would
+ * paint over the ring's top edge now the face no longer clips it). Hover is
+ * read off the stationary card, not the face, or the lifting face would drop
+ * the hover at its bottom edge and flicker.
+ */
+.nb-box--sorted .nb-box-card:hover .nb-box-face,
+.nb-box--sorted .nb-box-face:focus-visible {
+  transform: translateY(-6px);
+}
+.nb-box--sorted .nb-box-face > :first-child,
+.nb-box--sorted .nb-box-card:hover .nb-box-face > :first-child,
+.nb-box--sorted .nb-box-face:hover > :first-child,
+.nb-box--sorted .nb-box-face:focus-visible > :first-child {
+  transform: none;
 }
 /*
  * Rings on the kraft keep their colours in both themes, like the kraft: a
@@ -347,6 +437,7 @@ button.nb-longbox {
 @media (prefers-reduced-motion: reduce) {
   .nb-boxspine,
   .nb-box-face > :first-child,
+  .nb-box--sorted .nb-box-face,
   .nb-box-row {
     animation: none;
     transition: none;

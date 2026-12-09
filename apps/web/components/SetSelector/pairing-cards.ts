@@ -51,6 +51,8 @@ export type ReadyCandidate = {
   isProspect?: boolean;
   /** NEO-715 — the checklist's manager claim; see `PairingCard.isManager`. */
   isManager?: boolean;
+  /** NEO-743 — the checklist's card-type chips; see `PairingCard.claimedChips`. */
+  claimedChips?: string[];
   /** NEO-591 — the row's team cell as printed; see `PairingCard.teamCell`. */
   teamCell?: string;
   printRun?: number;
@@ -153,6 +155,8 @@ export function candidateToPairingCard(
     ...(c.isProspect ? { isProspect: true } : {}),
     // NEO-715: and the manager claim, on the same terms.
     ...(c.isManager ? { isManager: true } : {}),
+    // NEO-743: and the card-type chips it prints, on the same terms.
+    ...(c.claimedChips && c.claimedChips.length > 0 ? { claimedChips: [...c.claimedChips] } : {}),
     ...(c.teamCell ? { teamCell: c.teamCell } : {}),
     // NEO-478: the checklist's disagreement, on the same terms. It is NOT a
     // cross-marketplace question, so the dialog carries it through untouched

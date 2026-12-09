@@ -182,5 +182,6 @@
 - [Neo764 public bearer scan page](patterns_neo764_public_bearer_scan_page.md) — filter forged text at public read; Replay urls; proxy Referer; OG copies from dist
 - [Text-filter denylists are partial](text-filter-denylists-are-partial.md) — TLD denylists can't close spaced-domain class; probe with node; flag English-word TLDs
 - [Profile fields in bearer pages](patterns_projecting_profile_fields_into_bearer_pages.md) — profile is public baseline; photoUrl unbounded; seller pixel; pin nested keys
+- [Marketplace error detail in logs](patterns_marketplace_error_detail_logging.md) — log-only sanitised refusal text: what to check; path tokens survive trimming (note)
 - [Neo759 listed total](patterns_neo759_listed_total.md) — per-owner running total: sweep lists, label-cap bypass, high drift never heals
 - [Testing seed fixture audit](testing-seed-fixture-audit-pattern.md) — selectors on seedMyTestCredentials; env gate + identity + internal writers checklist

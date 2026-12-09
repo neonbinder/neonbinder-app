@@ -269,3 +269,67 @@ describe("the box on the page (demo store)", () => {
     await waitFor(() => expect(document.activeElement?.getAttribute("data-box-copy")).toBe(id));
   });
 });
+
+describe("an open box sorted by set (NEO-765)", () => {
+  const pick = (id: string) => demoCard(id)!;
+  const sortedCards = [
+    pick("1996-playoff-contenders:base:1"),
+    pick("1996-97-upper-deck-hockey:base:1"),
+    pick("1996-playoff-contenders:pennant-flyers:1"),
+    pick("1996-playoff-contenders:blue-foil:1"),
+  ];
+  const sortedById = new Map(sortedCards.map((c) => [c.id, c]));
+  const sortedLines = sortedCards.map((c, i) => line(`s${i}`, c, i % 2));
+
+  function renderSorted(copies: Copy[], cardsById = sortedById) {
+    const onPlace = vi.fn(async (c: Copy) => c.id);
+    render(
+      <Theme>
+        <DndContext>
+          <BoxDesk box={{ ...BOX, sortBySet: true }} sorted copies={copies} cards={cardsById} truncated={false} found={null} draggingId={null} onPlace={onPlace} onOpen={vi.fn()} onMore={vi.fn()} />
+        </DndContext>
+      </Theme>,
+    );
+    return { onPlace };
+  }
+
+  it("flows the set, insert and parallel dividers in walking order between the cards", () => {
+    renderSorted(sortedLines);
+    // The cards are list items too; only a divider carries a label.
+    expect(screen.getAllByRole("listitem").map((li) => li.getAttribute("aria-label")).filter(Boolean)).toEqual([
+      "Set divider: 1996 Playoff Contenders",
+      "Parallel divider: Blue Foil",
+      "Insert divider: Pennant Flyers",
+      "Set divider: 1996-97 Upper Deck",
+    ]);
+  });
+
+  it("draws five rows that count cards only, with no row picker, no unsorted strip and no Alt+Arrow hint", () => {
+    renderSorted(sortedLines);
+    const rows = screen.getAllByRole("group").map((r) => r.getAttribute("aria-label")!);
+    expect(rows).toHaveLength(5);
+    rows.forEach((label, i) => expect(label).toMatch(new RegExp(`^Row ${i + 1}, \\d+ cards?$`)));
+    const counted = rows.reduce((n, label) => n + Number(/, (\d+) card/.exec(label)![1]), 0);
+    expect(counted).toBe(4);
+    expect(screen.queryByRole("combobox", { name: /^Row for / })).toBeNull();
+    expect(screen.queryByText("Not sorted into a row yet")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Not sorted into a row yet" })).toBeNull();
+    expect(document.querySelector("[aria-keyshortcuts]")).toBeNull();
+  });
+
+  it("Alt+ArrowDown on a card does not move it", () => {
+    const { onPlace } = renderSorted(sortedLines);
+    fireEvent.keyDown(screen.getAllByRole("button", { name: /Playoff Contenders/ })[0], { key: "ArrowDown", altKey: true });
+    expect(onPlace).not.toHaveBeenCalled();
+  });
+
+  it("an empty box says so in Row 1 only, and still draws five rows", () => {
+    renderSorted([]);
+    const note = "This box is empty. Hunt for a card below and drop it in the box.";
+    expect(screen.getAllByText(note)).toHaveLength(1);
+    const rows = screen.getAllByRole("group");
+    expect(rows).toHaveLength(5);
+    expect(within(rows[0]).getByText(note)).toBeTruthy();
+    expect(screen.queryByRole("listitem")).toBeNull();
+  });
+});

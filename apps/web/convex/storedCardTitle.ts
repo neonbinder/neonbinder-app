@@ -48,6 +48,12 @@ import { titleSplitOfTeam } from "./lib/teamTitleSplit";
 // moved it here for the same reason; NEO-528's home in listingShortName.ts
 // is the one kept.)
 import { findAncestorLabels } from "./listingShortName";
+import {
+  newAttributeTagReadCache,
+  tagMapForAttributes,
+  type AttributeTagReadCache,
+} from "./lib/attributeTagStore";
+import type { AttributeTagMap } from "./lib/attributeTags";
 
 export type StoredCardInputs = ListingCardInputs & {
   playerNames: string[];
@@ -97,6 +103,11 @@ export type StoredCardReadCache = {
    * once per league per cache.
    */
   leagueCollege: Map<string, boolean>;
+  /**
+   * NEO-743 — the card-tag vocabulary, read once per cache and only for a card
+   * that carries a chip the code does not name (`tagMapForAttributes`).
+   */
+  attributeTags: AttributeTagReadCache;
 };
 
 export function newStoredCardReadCache(): StoredCardReadCache {
@@ -106,6 +117,7 @@ export function newStoredCardReadCache(): StoredCardReadCache {
     teams: new Map(),
     teamSplits: new Map(),
     leagueCollege: new Map(),
+    attributeTags: newAttributeTagReadCache(),
   };
 }
 
@@ -188,6 +200,12 @@ export async function listingInputsForStoredCard(
   ctx: ReadCtx,
   card: Doc<"cardChecklist">,
   cache: StoredCardReadCache = newStoredCardReadCache(),
+  /**
+   * NEO-743 — read the card as it stood under a DIFFERENT vocabulary (the
+   * retitle page reads a card "as it was" before a save changed a token's
+   * meaning). Absent: the stored vocabulary, as every other caller reads it.
+   */
+  opts?: { attributeTags: AttributeTagMap },
 ): Promise<{
   inputs: StoredCardInputs;
   unresolved: { players: number; teams: number; cameos: number; parent: boolean };
@@ -296,6 +314,12 @@ export async function listingInputsForStoredCard(
       setNameValue,
       manufacturerBrandUnknown,
       ...chainFacts,
+      // NEO-743 — the card-tag vocabulary, for a card with a chip the code
+      // does not name; every title and description writer that reads a stored
+      // card comes through here, so they all read the one map.
+      attributeTags:
+        opts?.attributeTags ??
+        (await tagMapForAttributes(ctx, card.attributes, cache.attributeTags)),
     },
     // NEO-606 — only the teams that resolved to rows can be split; a typed
     // name (`pendingTeamNames`) has no row to read a location off.
@@ -339,7 +363,7 @@ export async function titleForStoredCard(
 /**
  * NEO-693 (Q4: existing text is never rewritten) — every text the builder
  * would have written for `inputs`: today's and the ones it wrote before
- * NEO-693 and before NEO-742 (`earlierBuildInputs`). A stored title or
+ * NEO-693, before NEO-742 and before NEO-743 (`earlierBuildInputs`). A stored title or
  * description that equals any is
  * still the builder's own, so the write paths that refresh generated text
  * (a rename, a player link, a cameo, a team removal, a new set name) keep

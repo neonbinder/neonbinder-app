@@ -43,6 +43,7 @@ import TidyUpWalk from "./tidy/TidyUpWalk";
 import { useTidyWalkUrl } from "./tidy/useTidyWalkUrl";
 import { useSettleLeafOnRead } from "./tidy/parts/use-settle-team-names";
 import { useLeafCareerGaps } from "./useLeafCareerGaps";
+import { useKnownTags } from "./useKnownTags";
 import { resetSitting } from "./tidy/walk-order";
 // NEO-497: the tidy-up dialogs name the set ("Tidy up 2024 Topps Chrome").
 import { tidyUpTitleFromChain } from "./WizardChrome";
@@ -218,6 +219,8 @@ type FetchPreview = {
     isProspect?: boolean;
     /** NEO-715 — the checklist's manager claim; see `PairingCard.isManager`. */
     isManager?: boolean;
+    /** NEO-743 — the checklist's card-type chips; see `PairingCard.claimedChips`. */
+    claimedChips?: string[];
     printRun?: number;
     /** NEO-714 — print run that is not serial numbered; the drawer edits it. */
     unnumberedPrintRun?: number;
@@ -624,6 +627,10 @@ export default function CardChecklist({
   // NEO-656: the blue "team missing from the career" item is read from the
   // data, never stored on the card. One subscribed query for the leaf.
   const careerGaps = useLeafCareerGaps(cards);
+  // NEO-743: the card-tag vocabulary, read ONCE here and handed to every attention
+  // read below (the pill, the badge, the walk, the search word) and to the
+  // walk and the drawer, so they cannot disagree about which tags are unknown.
+  const knownTags = useKnownTags();
   // Names the set in the pairing dialog's header. That dialog is modal and can
   // be hundreds of rows long — without this it says only "Match Cards" and an
   // operator who steps away has no way to tell which set they came back to.
@@ -680,10 +687,10 @@ export default function CardChecklist({
       (cards ?? []).filter(
         (row) =>
           carriesAutograph(row.attributes) &&
-          cardTraits({ attributes: row.attributes, features: row.features })
+          cardTraits({ attributes: row.attributes, features: row.features }, knownTags)
             .autographFormat === undefined,
       ).length,
-    [cards],
+    [cards, knownTags],
   );
   /**
    * NEO-345 — the prompt's answer, latched so its slot can say "saved" in
@@ -799,6 +806,8 @@ export default function CardChecklist({
             // NEO-715: and so are its rookie and manager claims.
             ...(p.row.rookie ? { rookie: true } : {}),
             ...(p.row.manager ? { manager: true } : {}),
+            // NEO-743: and its card-type chips.
+            ...(p.row.chips && p.row.chips.length > 0 ? { chips: p.row.chips } : {}),
           },
         })),
       },
@@ -812,6 +821,7 @@ export default function CardChecklist({
       ...(a.isProspect ? { isProspect: true as const } : {}),
       ...(a.isRookie ? { isRookie: true as const } : {}),
       ...(a.isManager ? { isManager: true as const } : {}),
+      ...(a.claimedChips && a.claimedChips.length > 0 ? { claimedChips: a.claimedChips } : {}),
     }));
   };
   /**
@@ -2523,9 +2533,9 @@ export default function CardChecklist({
    */
   const attentionCount = useMemo(
     () =>
-      (cards ?? []).filter((c) => needsTidyUp(c, liveAttentionFor(c, variantId, careerGaps.gapsByCard.get(c._id), leafPrintRun, leafTitleDrops)))
+      (cards ?? []).filter((c) => needsTidyUp(c, liveAttentionFor(c, variantId, careerGaps.gapsByCard.get(c._id), leafPrintRun, leafTitleDrops, knownTags)))
         .length,
-    [cards, careerGaps.gapsByCard, variantId, leafPrintRun, leafTitleDrops],
+    [cards, careerGaps.gapsByCard, variantId, leafPrintRun, leafTitleDrops, knownTags],
   );
   // Of those, the cards with something pink on them (cannot be listed yet):
   // the pill says how many, so a checklist of mere checks reads differently.
@@ -2535,10 +2545,10 @@ export default function CardChecklist({
         (c) =>
           deriveCardAttention(
             c,
-            liveAttentionFor(c, variantId, careerGaps.gapsByCard.get(c._id), leafPrintRun, leafTitleDrops),
+            liveAttentionFor(c, variantId, careerGaps.gapsByCard.get(c._id), leafPrintRun, leafTitleDrops, knownTags),
           ).level === "fix",
       ).length,
-    [cards, careerGaps.gapsByCard, variantId, leafPrintRun, leafTitleDrops],
+    [cards, careerGaps.gapsByCard, variantId, leafPrintRun, leafTitleDrops, knownTags],
   );
   /**
    * NEO-535 — a parallel's cards whose stored title still fails (over 80, or
@@ -2712,11 +2722,13 @@ export default function CardChecklist({
     if (!cards) return;
     // NEO-656: wait for the career gaps, so a card whose only blue item is a
     // gap still opens the walk. The ref stays set until they have arrived.
-    if (openTidyAfterCommitRef.current && careerGaps.ready) {
+    // NEO-743: also wait for the card-tag vocabulary, so a card whose only blue item is
+    // an unknown tag still opens the walk (the ref stays set until it has arrived).
+    if (openTidyAfterCommitRef.current && careerGaps.ready && knownTags !== undefined) {
       openTidyAfterCommitRef.current = false;
       if (
         cards.some((c) =>
-          needsTidyUp(c, liveAttentionFor(c, variantId, careerGaps.gapsByCard.get(c._id), leafPrintRun, leafTitleDrops)),
+          needsTidyUp(c, liveAttentionFor(c, variantId, careerGaps.gapsByCard.get(c._id), leafPrintRun, leafTitleDrops, knownTags)),
         )
       ) {
         openTidyWalk();
@@ -2738,7 +2750,7 @@ export default function CardChecklist({
     // `openTidyWalk` changes with the router's params; the ticks and the live
     // rows are what this reacts to.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [postCommitTick, cards, variantId, careerGaps.ready, careerGaps.gapsByCard, leafPrintRun, leafTitleDrops]);
+  }, [postCommitTick, cards, variantId, careerGaps.ready, careerGaps.gapsByCard, leafPrintRun, leafTitleDrops, knownTags]);
 
   /**
    * a11y (NEO-335) — the "N need you" pill leaves the page the moment the
@@ -2890,12 +2902,12 @@ export default function CardChecklist({
         cardSearchHaystack(
           card,
           searchLookups,
-          liveAttentionFor(card, variantId, careerGaps.gapsByCard.get(card._id), leafPrintRun, leafTitleDrops),
+          liveAttentionFor(card, variantId, careerGaps.gapsByCard.get(card._id), leafPrintRun, leafTitleDrops, knownTags),
         ),
       );
     }
     return map;
-  }, [cards, searchLookups, searching, careerGaps.gapsByCard, variantId, leafPrintRun, leafTitleDrops]);
+  }, [cards, searchLookups, searching, careerGaps.gapsByCard, variantId, leafPrintRun, leafTitleDrops, knownTags]);
   const searchedCards = useMemo(() => {
     if (!searchHaystacks) return sortedCards;
     return sortedCards.filter((c) =>
@@ -4016,6 +4028,7 @@ export default function CardChecklist({
                   careerGaps={careerGaps.gapsByCard.get(row.card._id)}
                   rowPrintRun={liveAttentionFor(row.card, variantId, undefined, leafPrintRun).rowPrintRun}
                   rowTitleDrops={liveAttentionFor(row.card, variantId, undefined, undefined, leafTitleDrops).titleDrops}
+                  knownTags={knownTags}
                   isSelected={row.card._id === selectedCardId}
                   onEdit={(id) => setSelectedCardId(id)}
                   variationCount={row.variationCount}
@@ -4079,6 +4092,7 @@ export default function CardChecklist({
           ancestorSport={ancestorSport}
           ancestorSportId={ancestorSportId}
           contextOptionId={variantId}
+          knownTags={knownTags}
           onClose={() => setSelectedCardId(null)}
           onPrev={() => selectByIndex(selectedIndex - 1)}
           onNext={() => selectByIndex(selectedIndex + 1)}
@@ -4112,6 +4126,8 @@ export default function CardChecklist({
           rowPrintRun={leafPrintRun}
           // NEO-711: the leaf's Drop Team / Drop Number settings, for its own cards' cut titles.
           titleDrops={leafTitleDrops}
+          // NEO-743: the card-tag vocabulary, for the "unknown tag" check and tile.
+          knownTags={knownTags}
           // a11y: the durable restore target, because the control that opened
           // this may not survive the sitting: the pill unmounts when the count
           // reaches zero, which is the state the walk is in when it ends. The
@@ -4134,6 +4150,7 @@ export default function CardChecklist({
           // `initialData`'s append-only absorb stacks the new batch on the old
           // one. See `pairingInstance`.
           key={pairingInstance}
+          knownTags={knownTags}
           isOpen={pairingPhase === "review"}
           onClose={async () => {
             // Supersede any in-flight fetch so its result cannot reopen this

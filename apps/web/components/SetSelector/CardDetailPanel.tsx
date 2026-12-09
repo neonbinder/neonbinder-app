@@ -4,6 +4,7 @@ import { Theme } from "@radix-ui/themes";
 import { CheckIcon } from "@heroicons/react/20/solid";
 import NeonButton from "@/components/modules/NeonButton";
 import type { Id } from "../../convex/_generated/dataModel";
+import type { AttributeTagMap } from "../../convex/lib/attributeTags";
 import {
   ALL_CARD_DETAIL_SECTIONS,
   CardDetailFields,
@@ -46,6 +47,8 @@ type CardDetailPanelProps = {
    * falls back to name order.
    */
   contextOptionId?: Id<"selectorOptions">;
+  /** NEO-743: the card-tag vocabulary, for the attribute pills' hover. Omitted: every tag reads as unknown. */
+  knownTags?: AttributeTagMap;
   onClose: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -59,6 +62,7 @@ export default function CardDetailPanel({
   ancestorSport,
   ancestorSportId,
   contextOptionId,
+  knownTags,
   onClose,
   onPrev,
   onNext,
@@ -250,6 +254,7 @@ export default function CardDetailPanel({
             ancestorSport={ancestorSport}
             ancestorSportId={ancestorSportId}
             contextOptionId={contextOptionId}
+            knownTags={knownTags}
             sections={ALL_CARD_DETAIL_SECTIONS}
             status={status}
             autoFocusName

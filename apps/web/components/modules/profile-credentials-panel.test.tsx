@@ -98,6 +98,7 @@ vi.mock("@/convex/_generated/api", () => ({
       setMinimum: "myslabsConnect:setMinimum",
       setOffers: "myslabsConnect:setOffers",
       setShipping: "myslabsConnect:setShipping",
+      setMinimumOffer: "myslabsConnect:setMinimumOffer",
     },
   },
 }));
@@ -108,7 +109,7 @@ const MYSLABS_CONNECTION = {
   connected: false,
   needsReauth: false,
   sellerConflict: false,
-  settings: { minimumCents: 1000, allowOffers: true, shippingCents: 0 },
+  settings: { minimumCents: 1000, allowOffers: true, shippingCents: 0, minimumOfferPercent: 70 },
   testMode: false,
   webhookUrl: null,
 };

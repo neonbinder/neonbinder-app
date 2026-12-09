@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Input } from "../primitives/Input";
 import { Textarea } from "../primitives/Textarea";
 import { oneLine } from "./card-titles";
@@ -33,15 +33,28 @@ import {
 } from "./TitleLengthMeter";
 import { chipShowsLabel, useTitlePreview } from "./useTitlePreview";
 import { linkedNameNote } from "./edit-names-note";
+import type { AttributeTagMap } from "../../convex/lib/attributeTags";
+import {
+  readOnlyTagClass,
+  readOnlyTagSrSuffix,
+  readOnlyTagText,
+  readOnlyTagTitle,
+} from "./tag-pill-title";
 import { LISTING_DESCRIPTION_MAX } from "../../convex/features/listingLimits";
 import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
 import NeonButton from "@/components/modules/NeonButton";
 import CatalogPhotosField from "@/components/modules/PhotoPairField/CatalogPhotosField";
 import {
+  ATTRIBUTE_TOKENS,
+  CARD_TYPE_CHIP_TOKENS,
+  attributeLongForm,
   attributeShownText,
   cardTraits,
+  chipAliasOf,
   hasAttribute,
+  withoutAttribute,
 } from "../../convex/lib/cardAttributes";
+import { isBareSerialToken } from "../../convex/lib/bscAttributeTokens";
 
 const AUTOGRAPHED_FEATURE = EXPECTED_FEATURES.find(
   (f) => f.key === "autographed",
@@ -130,23 +143,69 @@ const AUTOGRAPHED_FEATURE = EXPECTED_FEATURES.find(
 // as "#'d", and its aria-label says the same ("Toggle #'d") so the visible
 // text is in the accessible name (WCAG 2.5.3). Any
 // other raw token (FY, IA, ...) stays read-only below, as in production.
-const EDITABLE_ATTRIBUTES = [
-  "RC",
-  "AU",
-  "RELIC",
-  "SP",
-  "SSP",
-  "NUM",
-  "REPRINT",
-  "CASEHIT",
-  "PROSPECT",
-  "VAR",
-  "ERR",
-  "UER",
-  "EXCH",
-] as const;
+//
+// NEO-743: the list is the chip table's own (`ATTRIBUTE_TOKENS`, in its order),
+// so MGR and every card-type chip (TC, CL, LL ...) are toggles too. FY is the
+// one table entry that stays read-only here, as before.
+const READ_ONLY_TABLE_TOKENS: ReadonlySet<string> = new Set(["FY"]);
+const EDITABLE_ATTRIBUTES: readonly string[] = ATTRIBUTE_TOKENS.map(
+  (t) => t.token,
+).filter((token) => !READ_ONLY_TABLE_TOKENS.has(token));
 
 const CHIP_TEXT_OVERRIDE: Record<string, string> = { NUM: "#'d" };
+
+/**
+ * NEO-743 (Jason, 2026-12-07) — the chips split into "Card attributes" and the
+ * quieter "Subset attributes": MGR plus the card-type chips. The card-type
+ * half is the table's own `CARD_TYPE_CHIP_TOKENS`, so a chip added there
+ * lands in Subset with no second list here; MGR is the one extra. Card
+ * attributes are every other editable chip, in the table's order.
+ */
+const SUBSET_TOKENS: ReadonlySet<string> = new Set(["MGR", ...CARD_TYPE_CHIP_TOKENS]);
+const CARD_ATTRIBUTES: readonly string[] = EDITABLE_ATTRIBUTES.filter(
+  (token) => !SUBSET_TOKENS.has(token),
+);
+const SUBSET_ATTRIBUTES: readonly string[] = EDITABLE_ATTRIBUTES.filter((token) =>
+  SUBSET_TOKENS.has(token),
+);
+
+/**
+ * The hover name of a chip whose table entry has no `long` form (the table's
+ * `long` leads description lines, so it is not widened for a tooltip).
+ */
+const CHIP_FULL_NAME: Record<string, string> = {
+  RC: "Rookie Card",
+  AU: "Autograph",
+  RELIC: "Relic",
+  SP: "Short Print",
+  SSP: "Super Short Print",
+  NUM: "Serial Numbered",
+  REPRINT: "Reprint",
+  CASEHIT: "Case Hit",
+  PROSPECT: "Prospect",
+  MGR: "Manager",
+};
+
+/**
+ * NEO-743 — the two places a card can be listed. `label` is what the status
+ * reads and is named by; `fullName` is the hover text.
+ */
+const LISTABLE_MARKETPLACES: ReadonlyArray<{
+  key: "bsc" | "ebay";
+  label: string;
+  fullName: string;
+  /** Screen-reader-only long form after the visible text; none when the label already says it. */
+  srLongForm?: string;
+}> = [
+  { key: "bsc", label: "BSC", fullName: "BuySportsCards", srLongForm: " (BuySportsCards)" },
+  { key: "ebay", label: "eBay", fullName: "eBay" },
+];
+
+/**
+ * The tokens that used to show as read-only "BSC only" / "SL only" pills. The
+ * drawer's Listable section says what they stood for, so the pills are gone.
+ */
+const UNMATCHED_TOKENS: readonly string[] = ["UNMATCHED-BSC", "UNMATCHED-SL"];
 
 /**
  * NEO-693 (Jason, 2026-11-29: "Show it on, read-only") — a chip a field already
@@ -497,6 +556,13 @@ export type CardDetailFieldsProps = {
   ancestorSportId?: Id<"selectorOptions">;
   /** NEO-331 — the checklist's row; orders the Teams picker. */
   contextOptionId?: Id<"selectorOptions">;
+  /**
+   * NEO-743 — the card-tag vocabulary (`api.attributeTags.list`), read once by
+   * the host. Names a read-only tag pill's hover: the name when named, "Left
+   * out of listings" when dropped. Omitted or no row: the pill keeps its
+   * "Set when the card was made or matched" text.
+   */
+  knownTags?: AttributeTagMap;
   /** Which sections to render. */
   sections: readonly CardDetailSection[];
   status: FieldToast;
@@ -512,6 +578,7 @@ export function CardDetailFields({
   ancestorSport,
   ancestorSportId,
   contextOptionId,
+  knownTags,
   sections,
   status,
   autoFocusName = false,
@@ -852,6 +919,7 @@ export function CardDetailFields({
   const [attributesError, setAttributesError] = useState<string | null>(null);
   const attributesErrorId = `${uid}-attributes-error`;
   const impliedChipNoteId = `${uid}-implied-chip-note`;
+  const chipLongFormId = `${uid}-chip-long-form`;
   const errorFieldMountedRef = useRef(false);
   const saveCardError = async (value: string, done: string) => {
     try {
@@ -997,14 +1065,18 @@ export function CardDetailFields({
   // on, the Error field only while ERR or UER is.
   const traits = useMemo(
     () =>
-      cardTraits({
-        attributes: card.attributes,
-        features: card.features,
-        cardVariation: card.cardVariation,
-        variationOfCardId: card.variationOfCardId,
-        cardError: card.cardError,
-      }),
+      cardTraits(
+        {
+          attributes: card.attributes,
+          features: card.features,
+          cardVariation: card.cardVariation,
+          variationOfCardId: card.variationOfCardId,
+          cardError: card.cardError,
+        },
+        knownTags,
+      ),
     [
+      knownTags,
       card.attributes,
       card.features,
       card.cardVariation,
@@ -1017,22 +1089,26 @@ export function CardDetailFields({
     // Busy-guard: two toggles in flight would both derive `attributes` from
     // the same pre-toggle array, and the second would undo the first.
     if (attributesBusy) return;
-    const on = hasAttribute(attributes, token);
-    const next = on
-      ? attributes.filter((t) => t.trim().toUpperCase() !== token)
-      : [...attributes, token];
+    // NEO-743: a stored tag the vocabulary matches to this chip counts as the
+    // chip, so pressing it off takes that tag off too ("HC" matched to CO).
+    const on = hasAttribute(attributes, token, knownTags);
+    // `withoutAttribute` also takes a stored bare "SN" off with NUM (NEO-743).
+    const next = on ? withoutAttribute(attributes, token, knownTags) : [...attributes, token];
     // A chip can add or remove a control (the Card error field with ERR / UER,
     // the autograph format choices with AU). A screen-reader user is told, in
     // the same announcement as the save. Compared as `cardTraits` reads them,
     // so UER going off while ERR is still on claims nothing.
     const traitsOf = (list: string[]) =>
-      cardTraits({
-        attributes: list,
-        features: card.features,
-        cardVariation: card.cardVariation,
-        variationOfCardId: card.variationOfCardId,
-        cardError: card.cardError,
-      });
+      cardTraits(
+        {
+          attributes: list,
+          features: card.features,
+          cardVariation: card.cardVariation,
+          variationOfCardId: card.variationOfCardId,
+          cardError: card.cardError,
+        },
+        knownTags,
+      );
     const before = traitsOf(attributes);
     const after = traitsOf(next);
     const controlNotes: string[] = [];
@@ -1248,12 +1324,106 @@ export function CardDetailFields({
     () =>
       attributes.filter(
         (t) =>
-          !(EDITABLE_ATTRIBUTES as readonly string[]).includes(
-            t.trim().toUpperCase(),
-          ),
+          !EDITABLE_ATTRIBUTES.includes(t.trim().toUpperCase()) &&
+          !UNMATCHED_TOKENS.includes(t.trim().toUpperCase()) &&
+          // NEO-743: a bare "SN" is the #'d chip, never a locked pill.
+          !isBareSerialToken(t) &&
+          // NEO-743: a tag matched to a chip is that chip's toggle, never a
+          // locked pill of its own.
+          chipAliasOf(knownTags, t) === undefined,
       ),
-    [attributes],
+    [attributes, knownTags],
   );
+
+  // One chip of the attributes panel (NEO-743: shared by Card and Subset).
+  const renderChip = (token: string) => {
+    const stored = hasAttribute(attributes, token, knownTags);
+    // On because a field says so (and the chip itself is not stored).
+    const impliedNote = stored
+      ? undefined
+      : token === "VAR" && traits.variation.isVariation
+        ? traits.variation.name !== undefined
+          ? IMPLIED_CHIP_NOTE.variationName
+          : IMPLIED_CHIP_NOTE.variationOf
+        : token === "NUM" && card.printRun != null
+          ? IMPLIED_CHIP_NOTE.printRun
+          : undefined;
+    const implied = impliedNote !== undefined;
+    const active = stored || implied;
+    const shown = attributeShownText(token);
+    // NEO-743: the bare abbreviations (TC, LL, 1st ...) say what
+    // they are to a screen reader, beside the button, so the
+    // visible text and the "Toggle TC" name are untouched.
+    // Only the chips new in NEO-743: VAR, ERR, UER and EXCH were bare
+    // abbreviations before and keep the DOM they had.
+    const longForm = CARD_TYPE_CHIP_TOKENS.includes(token)
+      ? attributeLongForm(token)
+      : undefined;
+    const describedBy =
+      [
+        implied ? `${impliedChipNoteId}-${token}` : undefined,
+        longForm !== undefined ? `${chipLongFormId}-${token}` : undefined,
+      ]
+        .filter(Boolean)
+        .join(" ") || undefined;
+    return (
+      <Fragment key={token}>
+        <button
+          type="button"
+          aria-label={`Toggle ${CHIP_TEXT_OVERRIDE[token] ?? shown}`}
+          aria-pressed={active}
+          // A read-only chip stays focusable (aria-disabled, never
+          // native `disabled`) so a keyboard user can reach its note.
+          aria-describedby={describedBy}
+          // Every chip names itself on hover (Jason, 2026-12-07); the
+          // implied note still wins while it applies.
+          title={impliedNote ?? attributeLongForm(token) ?? CHIP_FULL_NAME[token]}
+          // a11y (audit fix, NEO-216/217): NOT native `disabled`.
+          // The busy flag is shared by the whole row (see
+          // `toggleAttribute`'s comment), so setting it disables
+          // EVERY chip on the very next render — including the one
+          // just clicked. A native `disabled` attribute forces a
+          // browser blur on the instant it applies, dropping focus
+          // to `<body>` mid-toggle with zero warning to a keyboard
+          // user. `aria-disabled` keeps the button focusable and
+          // reachable while still announcing the state; the
+          // existing `if (attributesBusy) return` guard in
+          // `toggleAttribute` already makes a second click while
+          // busy a no-op, so nothing depends on the native
+          // click-blocking behaviour `disabled` would have added.
+          aria-disabled={attributesBusy || implied || undefined}
+          onClick={() => {
+            if (implied) return;
+            void toggleAttribute(token);
+          }}
+          className={`text-xs px-2 py-0.5 rounded border transition-colors ${
+            implied
+              ? "bg-neon-green text-on-neon-green border-dashed border-neon-green-text font-semibold cursor-default"
+              : `aria-disabled:cursor-progress aria-disabled:opacity-60 ${
+                  active
+                    ? "bg-neon-green text-on-neon-green border-neon-green-text font-semibold"
+                    : "bg-transparent text-ink-3 border-control hover:border-neon-green-text hover:text-neon-green-text"
+                }`
+          }`}
+        >
+          {CHIP_TEXT_OVERRIDE[token] ?? shown}
+          {implied && (
+            <span id={`${impliedChipNoteId}-${token}`} className="sr-only">
+              {impliedNote}
+            </span>
+          )}
+        </button>
+        {longForm !== undefined && (
+          // `hidden`: out of the accessibility tree as text, still
+          // the target of aria-describedby, so it is read once, as
+          // the description (`sr-only` could be read twice).
+          <span id={`${chipLongFormId}-${token}`} hidden>
+            {longForm}
+          </span>
+        )}
+      </Fragment>
+    );
+  };
 
   const inheritedLevels = (ancestorChain ?? []).filter(
     (a) => LEVEL_LABEL[a.level],
@@ -1411,7 +1581,7 @@ export function CardDetailFields({
       {has("attributes") && (
         <div>
           <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wide text-ink-3 mb-1">
-            <span>Attributes</span>
+            <span>Card attributes</span>
             {/* The busy state in words as well as the dimmed chips: a
                 disabled-looking pill is a colour-only signal, and this row is
                 the one control here with no text field to carry a note. */}
@@ -1426,81 +1596,37 @@ export function CardDetailFields({
               attributesError ? attributesErrorId : undefined
             }
           >
-            {EDITABLE_ATTRIBUTES.map((token) => {
-              const stored = hasAttribute(attributes, token);
-              // On because a field says so (and the chip itself is not stored).
-              const impliedNote = stored
-                ? undefined
-                : token === "VAR" && traits.variation.isVariation
-                  ? traits.variation.name !== undefined
-                    ? IMPLIED_CHIP_NOTE.variationName
-                    : IMPLIED_CHIP_NOTE.variationOf
-                  : token === "NUM" && card.printRun != null
-                    ? IMPLIED_CHIP_NOTE.printRun
-                    : undefined;
-              const implied = impliedNote !== undefined;
-              const active = stored || implied;
-              const shown = attributeShownText(token);
+            {CARD_ATTRIBUTES.map(renderChip)}
+            {readOnlyTokens.map((token) => {
+              const spoken = readOnlyTagSrSuffix(knownTags, token);
               return (
-                <button
+                <span
                   key={token}
-                  type="button"
-                  aria-label={`Toggle ${CHIP_TEXT_OVERRIDE[token] ?? shown}`}
-                  aria-pressed={active}
-                  // A read-only chip stays focusable (aria-disabled, never
-                  // native `disabled`) so a keyboard user can reach its note.
-                  aria-describedby={implied ? `${impliedChipNoteId}-${token}` : undefined}
-                  title={impliedNote}
-                  // a11y (audit fix, NEO-216/217): NOT native `disabled`.
-                  // The busy flag is shared by the whole row (see
-                  // `toggleAttribute`'s comment), so setting it disables
-                  // EVERY chip on the very next render — including the one
-                  // just clicked. A native `disabled` attribute forces a
-                  // browser blur on the instant it applies, dropping focus
-                  // to `<body>` mid-toggle with zero warning to a keyboard
-                  // user. `aria-disabled` keeps the button focusable and
-                  // reachable while still announcing the state; the
-                  // existing `if (attributesBusy) return` guard in
-                  // `toggleAttribute` already makes a second click while
-                  // busy a no-op, so nothing depends on the native
-                  // click-blocking behaviour `disabled` would have added.
-                  aria-disabled={attributesBusy || implied || undefined}
-                  onClick={() => {
-                    if (implied) return;
-                    void toggleAttribute(token);
-                  }}
-                  className={`text-xs px-2 py-0.5 rounded border transition-colors ${
-                    implied
-                      ? "bg-neon-green text-on-neon-green border-dashed border-neon-green-text font-semibold cursor-default"
-                      : `aria-disabled:cursor-progress aria-disabled:opacity-60 ${
-                          active
-                            ? "bg-neon-green text-on-neon-green border-neon-green-text font-semibold"
-                            : "bg-transparent text-ink-3 border-control hover:border-neon-green-text hover:text-neon-green-text"
-                        }`
-                  }`}
+                  title={readOnlyTagTitle(knownTags, token)}
+                  className={readOnlyTagClass(knownTags, token)}
                 >
-                  {CHIP_TEXT_OVERRIDE[token] ?? shown}
-                  {implied && (
-                    <span id={`${impliedChipNoteId}-${token}`} className="sr-only">
-                      {impliedNote}
-                    </span>
-                  )}
-                </button>
+                  {readOnlyTagText(knownTags, token)}
+                  {spoken && <span className="sr-only">{spoken}</span>}
+                </span>
               );
             })}
-            {readOnlyTokens.map((token) => (
-              <span
-                key={token}
-                title="Set when the card was made or matched — not editable here"
-                className="text-xs px-2 py-0.5 rounded border bg-neon-orange/15 text-neon-orange-text border-neon-orange-text/50"
-              >
-                {token === "unmatched-bsc"
-                  ? "SL only"
-                  : token === "unmatched-sl"
-                    ? "BSC only"
-                    : token}
-              </span>
-            ))}
+          </div>
+          {/* NEO-743 (Jason, 2026-12-07) — the newer chips sit below the
+              established ones, under a smaller, quieter heading, and are
+              always shown. Same chips, same toggles: only their place moved. */}
+          <div className="mt-3 mb-1 text-[10px] uppercase tracking-wide text-ink-3">
+            Subset attributes
+          </div>
+          <div
+            className="flex flex-wrap gap-1.5"
+            role="group"
+            aria-label="Subset attributes"
+            aria-busy={attributesBusy || undefined}
+            aria-describedby={
+              attributesError ? attributesErrorId : undefined
+            }
+          >
+            {SUBSET_ATTRIBUTES.map(renderChip)}
           </div>
           <FieldFeedback
             busy={false}
@@ -1541,6 +1667,32 @@ export function CardDetailFields({
               />
             </div>
           )}
+          {/* NEO-743 (Jason, 2026-12-07) — where this card can be listed,
+              replacing the read-only "BSC only" / "SL only" pills. Status
+              only: nothing here is pressed and nothing is stored. BSC is on
+              when the card carries a BSC link; eBay is always on, because
+              this drawer is the admin's. Each state is in words ("On" /
+              "Off") as well as colour. */}
+          <div className="mt-3 mb-1 text-[10px] uppercase tracking-wide text-ink-3">Listable</div>
+          <ul role="list" aria-label="Listable" className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+            {LISTABLE_MARKETPLACES.map(({ key, label, fullName, srLongForm }) => {
+              const on = key === "bsc" ? Boolean(card.platformData?.bsc) : true;
+              return (
+                <li
+                  key={key}
+                  title={fullName}
+                  className={`text-xs px-2 py-0.5 rounded border cursor-default ${
+                    on
+                      ? "border-neon-green-text/60 text-neon-green-text"
+                      : "border-dashed border-control text-ink-3"
+                  }`}
+                >
+                  {label}: {on ? "On" : "Off"}
+                  {srLongForm && <span className="sr-only">{srLongForm}</span>}
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
 

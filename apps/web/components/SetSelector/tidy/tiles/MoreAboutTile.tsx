@@ -27,7 +27,7 @@ import type { TidyTileProps } from "../tile-types";
  * The fields mount only while open, so a collapsed tile subscribes to nothing
  * and holds no second copy of a control the walk already shows.
  */
-export default function MoreAboutTile({ row, leafId, sportId }: TidyTileProps) {
+export default function MoreAboutTile({ row, leafId, sportId, knownTags }: TidyTileProps) {
   const [open, setOpen] = useState(false);
   const fieldsId = useId();
 
@@ -58,7 +58,7 @@ export default function MoreAboutTile({ row, leafId, sportId }: TidyTileProps) {
     >
       {open && (
         <div id={fieldsId}>
-          <OpenFields row={row} leafId={leafId} sportId={sportId} />
+          <OpenFields row={row} leafId={leafId} sportId={sportId} knownTags={knownTags} />
         </div>
       )}
     </TidyTile>
@@ -69,7 +69,8 @@ function OpenFields({
   row,
   leafId,
   sportId,
-}: Pick<TidyTileProps, "row" | "leafId" | "sportId">) {
+  knownTags,
+}: Pick<TidyTileProps, "row" | "leafId" | "sportId" | "knownTags">) {
   const status = useFieldToast();
   // Same arguments as the checklist's own read, so Convex serves it once.
   const chain = useQuery(api.selectorOptions.getAncestorChain, { id: leafId });
@@ -92,6 +93,7 @@ function OpenFields({
         ancestorSport={chain?.find((c) => c.level === "sport")?.value}
         ancestorSportId={sportId}
         contextOptionId={leafId}
+        knownTags={knownTags}
         sections={MORE_ABOUT_SECTIONS}
         status={status}
       />

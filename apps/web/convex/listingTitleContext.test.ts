@@ -20,6 +20,7 @@ import type { Id } from "./_generated/dataModel";
 import { normalizeTeamName } from "./teams";
 import { normalizePlayerName } from "./players";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
+import { buildTitleContext, emptyResolvedNames } from "./listingTitleContext";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -237,6 +238,63 @@ describe("listingTitleContext internals", () => {
         resolvedTeamIds,
       }),
     ).rejects.toThrow(/resolved team ids exceeds/);
+  });
+
+  test("titleSetFacts reads the card-tag vocabulary only when asked (NEO-743 P7)", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, leafId } = await seedTree(t);
+    await t.run((ctx) =>
+      ctx.db.insert("attributeTags", {
+        token: "XYZ",
+        meaning: { kind: "named", name: "Cross Zone" },
+        lastUpdated: 1,
+      }),
+    );
+    const without = await t.query(internal.listingTitleContext.titleSetFacts, {
+      selectorOptionId: leafId,
+      sportId,
+    });
+    expect(without.attributeTags).toBeUndefined();
+    const off = await t.query(internal.listingTitleContext.titleSetFacts, {
+      selectorOptionId: leafId,
+      sportId,
+      needsTags: false,
+    });
+    expect(off.attributeTags).toBeUndefined();
+    const withTags = await t.query(internal.listingTitleContext.titleSetFacts, {
+      selectorOptionId: leafId,
+      sportId,
+      needsTags: true,
+    });
+    expect(withTags.attributeTags).toEqual([
+      { token: "XYZ", meaning: { kind: "named", name: "Cross Zone" } },
+    ]);
+  });
+
+  test("buildTitleContext asks for the vocabulary only when a card carries a chip the code does not know (NEO-743 P7)", async () => {
+    const asked: Array<boolean | undefined> = [];
+    const runQuery = (async (_ref: unknown, args: { needsTags?: boolean }) => {
+      asked.push(args.needsTags);
+      return {
+        sportValue: "Baseball",
+        setTeamNames: [],
+        setPlayerNames: [],
+      };
+    }) as never;
+    const build = (attributes?: string[]) =>
+      buildTitleContext({ runQuery }, {
+        selectorOptionId: "s" as Id<"selectorOptions">,
+        sportId: "p" as Id<"selectorOptions">,
+        cards: [{ players: [], ...(attributes ? { attributes } : {}) }],
+        resolved: emptyResolvedNames(),
+      });
+    await build();
+    await build([]);
+    await build(["RC", "AU", "TC", "SN25", "1/1", "UNMATCHED-2"]);
+    expect(asked).toEqual([false, false, false]);
+    asked.length = 0;
+    await build(["RC", "Foo"]);
+    expect(asked).toEqual([true]);
   });
 
   test.each(["titleSetFacts", "playerNamesByIds"])(

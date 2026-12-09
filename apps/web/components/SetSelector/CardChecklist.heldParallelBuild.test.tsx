@@ -22,6 +22,8 @@ vi.mock("../../convex/_generated/api", () => ({
     // NEO-681: the leaf settles its waiting names on first read (`useSettleLeafOnRead`).
     tidySettleTeamNames: { settleTeamNames: "tidySettleTeamNames.settleTeamNames" },
     careerCoverage: { careerGaps: "careerCoverage.careerGaps" },
+    // NEO-743: the card-tag vocabulary, read once by the checklist (`useKnownTags`).
+    attributeTags: { list: "attributeTags.list" },
     selectorOptions: {
       getCardChecklist: "getCardChecklist",
       getSelectorOptionById: "getSelectorOptionById",

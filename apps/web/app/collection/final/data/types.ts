@@ -18,7 +18,7 @@
  * which draws a card from its variant's title and drives nothing else.
  */
 
-import type { StoredRule, StoredRuleLeaf, StoredRuleTerm } from "@/lib/collection/binder-rule";
+import type { RuleFeature, StoredRule, StoredRuleLeaf, StoredRuleTerm } from "@/lib/collection/binder-rule";
 import type { PendingPhotoEdit } from "@/lib/photo-edit/geometry";
 
 // ---------------------------------------------------------------------------
@@ -174,7 +174,12 @@ export interface SetSummary {
   totalCardsAll: number;
 }
 
-export type CardFeature = "RC" | "AU" | "Relic" | "SP";
+/**
+ * NEO-743 — every chip is a feature: the same keys a smart binder's feature
+ * line names (`RULE_FEATURES`). A card carries SP beside SSP (either mark is
+ * a short print), so SP reads both.
+ */
+export type CardFeature = RuleFeature;
 
 export interface CardPlayer {
   id: PlayerId;
@@ -613,6 +618,12 @@ export interface Container {
    * count 0 on every marketplace. Absent reads as listed.
    */
   listedOnMarketplaces?: boolean;
+  /**
+   * NEO-765 — a box only: true when it shows its cards in set order, flowing
+   * through its rows. Display only: the rows they were put in stay as they
+   * were. Absent means the rows rule.
+   */
+  sortBySet?: true;
 }
 
 /**

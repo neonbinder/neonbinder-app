@@ -5,6 +5,7 @@ import {
   InboxArrowDownIcon,
   SignalIcon,
   SquaresPlusIcon,
+  TagIcon,
   TrophyIcon,
   UserGroupIcon,
   UserIcon,
@@ -62,6 +63,12 @@ const TOOL_DETAILS: Record<
     description:
       "Name the leagues teams play in, set abbreviations and eras, and fold duplicate spellings into one row.",
     icon: TrophyIcon,
+    accent: "text-neon-teal-text group-hover:border-neon-teal/50",
+  },
+  "/admin/tags": {
+    description:
+      "Rename the tags Tidy Up learned, match one to a chip, drop one from listings, or forget it so Tidy Up asks again.",
+    icon: TagIcon,
     accent: "text-neon-teal-text group-hover:border-neon-teal/50",
   },
   "/admin/pipeline-runs": {

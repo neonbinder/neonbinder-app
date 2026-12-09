@@ -71,6 +71,8 @@ import { Checkbox } from "../primitives/Checkbox";
 // server uses (so a suggestion here is the server's own rule), the merge of
 // the server's per-link answers, and the dialog's one-line row text.
 import { isNoNumber, playersAgree } from "@/lib/checklists/match-published-checklist";
+import { hasAttribute } from "../../convex/lib/cardAttributes";
+import type { AttributeTagMap } from "../../convex/lib/attributeTags";
 import {
   applyChecklistAnswers,
   buildChecklistPairRequests,
@@ -170,6 +172,12 @@ export type PairingCard = {
    * marketplace's RC sets, so the card gets the one RC chip.)
    */
   isManager?: boolean;
+  /**
+   * NEO-743 — the card-type chips the publisher checklist prints for the row
+   * ("LL", "CL", ...): the card is born with them beside its own `attributes`.
+   * A claim about the card, riding through the dialog like `isManager`.
+   */
+  claimedChips?: string[];
   /**
    * NEO-591 — a checklist-only Prospect row's team cell as printed ("Cincinnati
    * Reds / Prospect (Frisco)"), present only when `teams` read as one Prospect
@@ -688,9 +696,16 @@ type State = {
    * counted by `countPairingEdits`.
    */
   checklistServerUnlinks: number;
+  /**
+   * NEO-743 — the card-tag vocabulary, so a tag matched to RC (ROO) counts as
+   * the card's own RC where the pairing reads RC (`mergePair`, an Unlink's
+   * revert). Held in the state the reducer already owns, refreshed by `SET_TAGS`.
+   */
+  tags?: AttributeTagMap;
 };
 
 type Action =
+  | { type: "SET_TAGS"; tags: AttributeTagMap | undefined }
   // Keyed on candidateKey (the marketplace ref), NOT the card number:
   // SportLots files "#1 [ Sliding ]" and "#1 [ In Dugout ]" under the same
   // number, so a number-keyed link silently picks whichever came first.
@@ -1290,7 +1305,9 @@ function seedMatched(incoming: IncomingPair[]): MatchedPair[] {
 function seedState({
   initialData,
   checklistSource,
+  tags,
 }: {
+  tags?: AttributeTagMap;
   initialData: PairingInitialData;
   /** NEO-496 — the checklist is a source of this fetch (`sources`). */
   checklistSource: boolean;
@@ -1340,6 +1357,7 @@ function seedState({
     checklistKept: [...checklistPreKept],
     checklistLinks: new Map(),
     checklistServerUnlinks: 0,
+    tags,
   });
 }
 
@@ -1401,6 +1419,8 @@ export function checklistRowOf(card: PairingCard): ChecklistLinkRow {
     // NEO-715: and so do its rookie and manager claims.
     ...(card.isRookie ? { rookie: true as const } : {}),
     ...(card.isManager ? { manager: true as const } : {}),
+    // NEO-743: and its card-type chips.
+    ...(card.claimedChips && card.claimedChips.length > 0 ? { chips: [...card.claimedChips] } : {}),
     ...(card.teamCell ? { claim: card.teamCell } : {}),
     // NEO-645: a row with no player is named for what it printed ("Checklist",
     // "Team Card"); the placeholder name is no name and is not sent.
@@ -1657,7 +1677,7 @@ function unlinkServerChecklist(state: State, cardKey: string): State {
   const mi = state.matched.findIndex((m) => candidateKey(m.card) === cardKey);
   if (mi !== -1) {
     const pair = state.matched[mi];
-    const reverted = revertServerChecklistPair(pair.card);
+    const reverted = revertServerChecklistPair(pair.card, state.tags);
     const rows = listRow(pair.card);
     if (!reverted || !rows) return state;
     if (isMarketplacePair(pair.card)) {
@@ -1687,7 +1707,7 @@ function unlinkServerChecklist(state: State, cardKey: string): State {
     const list = state[name];
     const i = list.findIndex((c) => candidateKey(c) === cardKey);
     if (i === -1) continue;
-    const reverted = revertServerChecklistPair(list[i]);
+    const reverted = revertServerChecklistPair(list[i], state.tags);
     const rows = listRow(list[i]);
     if (!reverted || !rows) return state;
     return {
@@ -1712,8 +1732,13 @@ function revertNumberOf(revert: ServerPairRevert, before: string, after: string)
   return next;
 }
 
+/** NEO-743 — the card-type chips either half claims, each once, in the order met. */
+function mergedClaimedChips(bsc: PairingCard, sl: PairingCard): string[] {
+  return Array.from(new Set([...(bsc.claimedChips ?? []), ...(sl.claimedChips ?? [])]));
+}
+
 /** Merge a BSC-side and SL-side candidate into the single NB card they describe. */
-export function mergePair(bsc: PairingCard, sl: PairingCard): PairingCard {
+export function mergePair(bsc: PairingCard, sl: PairingCard, tags?: AttributeTagMap): PairingCard {
   const attributes = Array.from(
     new Set([...(bsc.attributes ?? []), ...(sl.attributes ?? [])]),
   );
@@ -1758,7 +1783,7 @@ export function mergePair(bsc: PairingCard, sl: PairingCard): PairingCard {
     attributes: attributes.length ? attributes : undefined,
     // NEO-715: the checklist's rookie claim is `isRookie` too, and rides on
     // whichever half carried it; recomputing from the chips alone would drop it.
-    isRookie: attributes.includes("RC") || bsc.isRookie || sl.isRookie || undefined,
+    isRookie: hasAttribute(attributes, "RC", tags) || bsc.isRookie || sl.isRookie || undefined,
     isRelic: attributes.includes("RELIC") || undefined,
     printRun: bsc.printRun ?? sl.printRun,
     // NEO-714: BSC first, then SportLots, as `printRun` merges.
@@ -1785,6 +1810,8 @@ export function mergePair(bsc: PairingCard, sl: PairingCard): PairingCard {
     ...(bsc.isProspect || sl.isProspect ? { isProspect: true } : {}),
     // NEO-715: and so is its manager claim.
     ...(bsc.isManager || sl.isManager ? { isManager: true } : {}),
+    // NEO-743: and its card-type chips, from whichever half carried them.
+    ...(mergedClaimedChips(bsc, sl).length > 0 ? { claimedChips: mergedClaimedChips(bsc, sl) } : {}),
     // NEO-478: a checklist disagreement is about the CARD, not about either
     // marketplace's half, so a hand-linked pair keeps whichever side carried
     // one. Dropping it would commit a card the operator was never asked
@@ -2095,7 +2122,7 @@ function baseReducer(state: State, action: Action): State {
         matched: [
           ...state.matched,
           {
-            card: mergePair(bscSide, slSide),
+            card: mergePair(bscSide, slSide, state.tags),
             // Operator-made pairing: shown as manual rather than scored, so a
             // hand-linked row is never mistaken for a high-confidence guess.
             confidence: 0,
@@ -2154,7 +2181,7 @@ function baseReducer(state: State, action: Action): State {
       // gets the card as it was before the row, when the link says what that
       // was (a pair stored before it did keeps the old behaviour).
       const slBase =
-        pair.card.checklistLink && revertServerChecklistPair(pair.card);
+        pair.card.checklistLink && revertServerChecklistPair(pair.card, state.tags);
       const slPlayers =
         pair.playersConflict?.sportlots ?? (slBase ? slBase.players : pair.card.players);
       const slSide: PairingCard = {
@@ -2734,6 +2761,8 @@ function baseReducer(state: State, action: Action): State {
         ? { ...state, keptBsc: mapped }
         : { ...state, keptSl: mapped };
     }
+    case "SET_TAGS":
+      return state.tags === action.tags ? state : { ...state, tags: action.tags };
     case "UNLINK_SERVER_CHECKLIST": {
       const next = unlinkServerChecklist(state, action.cardKey);
       return next === state
@@ -3585,7 +3614,10 @@ export default function CardPairingModal({
   waitingSlot,
   sources,
   resolveChecklistPairs,
+  knownTags,
 }: {
+  /** NEO-743 — the card-tag vocabulary (`useKnownTags`); a tag matched to RC reads as RC here. */
+  knownTags?: AttributeTagMap;
   /**
    * NEO-496 — the sources this fetch draws cards from (`fetchCardChecklist`'s
    * `sources`, or the caller's prediction until it returns). A marketplace
@@ -3665,9 +3697,13 @@ export default function CardPairingModal({
 }) {
   const [state, dispatch] = useReducer(
     reducer,
-    { initialData, checklistSource: sources?.includes("checklist") === true },
+    { initialData, checklistSource: sources?.includes("checklist") === true, tags: knownTags },
     seedState,
   );
+  // The vocabulary can arrive (or change) after the dialog opened.
+  useEffect(() => {
+    dispatch({ type: "SET_TAGS", tags: knownTags });
+  }, [knownTags]);
   const [selectedBsc, setSelectedBsc] = useState<string | null>(null);
   /** NEO-490 — the checklist row picked for the button path, by row index. */
   const [selectedRow, setSelectedRow] = useState<number | null>(null);

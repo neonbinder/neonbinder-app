@@ -48,6 +48,8 @@ const KNOWN_BSC_ATTRIBUTE_TOKENS = new Set([
   "PC",
   "FY",
   "EXCH",
+  // NEO-743: a bare SN (serial numbered, no print run) is the #'d chip.
+  "SN",
   // NB's own canonical tokens, so an already-normalised list reads as one.
   "NUM",
 ]);
@@ -57,6 +59,35 @@ const RELIC_TOKENS = new Set(["RELIC", "MEM", "JSY", "JERSEY", "PATCH"]);
 
 /** Tokens kept under their canonical upper-case spelling. */
 const CANONICAL_TOKENS = new Set(["AU", "RC", "SP", "SSP", "VAR", "UER", "NUM"]);
+
+/**
+ * NEO-743: the card-type chips, kept under their canonical upper-case
+ * spelling like `CANONICAL_TOKENS`.
+ */
+const CHIP_TOKENS = new Set([
+  "TC",
+  "CL",
+  "LL",
+  "AS",
+  "HL",
+  "RB",
+  "PS",
+  "AW",
+  "CO",
+  "DP",
+  "IR",
+  "PB",
+  "1ST",
+]);
+
+/**
+ * NEO-743 (Jason: "AS | All-Star (also BSC's ASR, All-Star Rookie)", "1st |
+ * First Bowman / first card (BSC's FBC)"): BSC's own spelling read as the chip.
+ */
+const CHIP_ALIASES = new Map([
+  ["ASR", "AS"],
+  ["FBC", "1ST"],
+]);
 
 /** A print run is a positive whole number no larger than this. */
 export const MAX_BSC_PRINT_RUN = 1_000_000;
@@ -72,6 +103,18 @@ export const MAX_BSC_ATTRIBUTE_TOKENS = 24;
 
 const SN_PATTERN = /^SN\s*(\d{1,7})$/i;
 const ONE_OF_ONE_PATTERN = /^1\s*\/\s*1$/;
+
+/**
+ * NEO-743 (Jason, 2026-12-07: "Treat as #'d chip"): BSC tags some
+ * serial-numbered cards with a bare "SN" and no number. It is the `NUM` chip
+ * with no print run.
+ */
+const BARE_SN_PATTERN = /^SN$/i;
+
+/** Is `token` BSC's bare "SN" (serial numbered, no print run)? */
+export function isBareSerialToken(token: string): boolean {
+  return BARE_SN_PATTERN.test(token.trim());
+}
 
 /** `n` when `token` is a print-run token (`SN<n>` or `1/1`), else undefined. */
 export function printRunFromToken(token: string): number | undefined {
@@ -133,6 +176,10 @@ export function normalizeBscAttributeTokensDetailed(
     const token = raw.trim();
     if (!token) continue;
     const upper = token.toUpperCase();
+    if (isBareSerialToken(token)) {
+      push("NUM");
+      continue;
+    }
     const n = printRunFromToken(token);
     if (n !== undefined) {
       printRuns.add(n);
@@ -147,7 +194,12 @@ export function normalizeBscAttributeTokensDetailed(
       push(upper);
       continue;
     }
-    // IA, BP, ASR, FBC, MGR, HC, PC, FY, EXCH and anything unknown: kept as
+    const chip = CHIP_ALIASES.get(upper) ?? (CHIP_TOKENS.has(upper) ? upper : undefined);
+    if (chip !== undefined) {
+      push(chip);
+      continue;
+    }
+    // IA, BP, MGR, HC, PC, FY, EXCH and anything unknown: kept as
     // BSC wrote it, never dropped.
     push(token);
   }
@@ -176,12 +228,15 @@ export function normalizeBscAttributeTokensDetailed(
  *
  * - `SN<n>` (1..1,000,000) and `1/1` -> `NUM` (replacing the raw token),
  *   `printRun = n`.
+ * - NEO-743: a bare `SN` (no number) -> `NUM`, with no print run.
  * - `AU` -> `AU`. The FORMAT never comes from here (see the module note).
  * - `RC` -> `RC`; `SP`/`SSP` kept. NEO-693: these chips ARE the card's
  *   traits; nothing mirrors them into a column or a feature key.
  * - `RELIC`/`MEM`/`JSY`/`JERSEY`/`PATCH` -> `RELIC`.
- * - `VAR`, `UER` kept; every other token (IA, BP, ASR, FBC, MGR, HC, PC,
- *   unknown) kept raw, never dropped.
+ * - `VAR`, `UER` kept.
+ * - NEO-743: `ASR` -> `AS`, `FBC` -> `1ST`; the chip tokens TC, CL, LL, AS,
+ *   HL, RB, PS, AW, CO, DP, IR, PB, 1ST are kept in upper case.
+ * - Every other token (IA, BP, MGR, HC, PC, unknown) kept raw, never dropped.
  *
  * Idempotent: a normalised list normalises to itself (with no print run,
  * since `NUM` carries none).

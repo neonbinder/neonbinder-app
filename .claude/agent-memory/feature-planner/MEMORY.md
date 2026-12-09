@@ -108,3 +108,5 @@
 - [Checklist claims read like variationName](checklist-claims-read-like-variation-name.md) — raw-text claim at variationNameOf sites; strip-key corpus diff; reuse isRookie; unlink restores from attributes
 - [Manager stints count in career rules](manager-stints-count-in-career-rules.md) — NEO-738 reversed NEO-678: every career rule reads all stints; role = key/label; picker chips stay display-only
 - [MLB Stats API history depth](mlb-stats-api-history-depth.md) — MiLB rosters 1988+, rehab rows 2009+, MiLB managers ~2005+, 51 = WBC only; past-season replay rules
+- [DB vocabulary over the code chip table](db-vocabulary-over-code-chip-table.md) — DB tags add names/drop only; pass map to pure helpers; stored titles need retitle; E2E per-worker token
+- [Retry red at credentials gate = refused reset](retry-red-at-credentials-gate-is-a-refused-failure-reset.md) — FAILED failure-reset leaves no BSC sign-in; seed clear misses polled orders (NEO-669/755)
