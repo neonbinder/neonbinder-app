@@ -45,6 +45,12 @@ const NO_SCANS_YET: TrackingStatusDescription = {
   tone: "idle",
 };
 
+/** The seller's words for a failed, errored or cancelled tracker: they can look at USPS. */
+const SELLER_PROBLEM: TrackingStatusDescription = { label: "Problem — check USPS", tone: "warn" };
+
+/** A buyer cannot fix it and has no USPS account on it: the seller can. NEO-764. */
+const BUYER_PROBLEM: TrackingStatusDescription = { label: "Problem — ask your seller", tone: "warn" };
+
 const STATUS_WORDS: Record<string, TrackingStatusDescription> = {
   unknown: NO_SCANS_YET,
   pre_transit: NO_SCANS_YET,
@@ -58,9 +64,9 @@ const STATUS_WORDS: Record<string, TrackingStatusDescription> = {
   // is a scan, and it is one the buyer has to act on.
   available_for_pickup: { label: "Waiting at the post office", tone: "moving" },
   return_to_sender: { label: "Returned to sender", tone: "warn" },
-  failure: { label: "Problem — check USPS", tone: "warn" },
-  error: { label: "Problem — check USPS", tone: "warn" },
-  cancelled: { label: "Problem — check USPS", tone: "warn" },
+  failure: SELLER_PROBLEM,
+  error: SELLER_PROBLEM,
+  cancelled: SELLER_PROBLEM,
 };
 
 /**
@@ -71,9 +77,12 @@ const STATUS_WORDS: Record<string, TrackingStatusDescription> = {
  */
 export function describeTrackingStatus(
   status?: string,
+  /** `buyer` (NEO-764) words the problem statuses for someone who cannot check USPS. Every other word is the same. */
+  audience: "seller" | "buyer" = "seller",
 ): TrackingStatusDescription {
   if (!status) return NO_SCANS_YET;
-  return STATUS_WORDS[status.trim().toLowerCase()] ?? NO_SCANS_YET;
+  const described = STATUS_WORDS[status.trim().toLowerCase()] ?? NO_SCANS_YET;
+  return audience === "buyer" && described === SELLER_PROBLEM ? BUYER_PROBLEM : described;
 }
 
 /**
@@ -121,21 +130,10 @@ export function formatScanPlace(place: {
 }
 
 /**
- * Is this a URL safe to render as an anchor?
- *
- * `publicTrackingUrl` originates in a webhook body, and a webhook body is
- * seller-forgeable (a seller can read their own webhook secret out of the
- * EasyPost dashboard). The backend scheme-checks it before storing; this is the
- * second check at the anchor, because a `javascript:` href that only one layer
- * rejects is one deploy away from being rendered. `new URL` rather than a
- * `startsWith("https://")` string test so a scheme-relative or whitespace-
- * padded value cannot slip through.
+ * A scan's time as a reader wants it: "Dec 4, 2026, 7:00 AM", in their own
+ * locale and time zone. Shared by the scan timeline and the latest-scan lines
+ * (NEO-764).
  */
-export function isHttpsUrl(url: string | undefined | null): url is string {
-  if (!url) return false;
-  try {
-    return new URL(url).protocol === "https:";
-  } catch {
-    return false;
-  }
+export function formatScanTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }

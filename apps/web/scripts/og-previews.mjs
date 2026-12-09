@@ -4,8 +4,8 @@
  *
  * A chat app or a social feed that unfurls a link reads the raw HTML, and the
  * app is a SPA with one `index.html`. So a build writes copies of the built
- * `dist/index.html`, each with its own `<title>` and Open Graph / Twitter
- * tags, and `vercel.json` rewrites a kind of link to its copy ahead of the SPA
+ * `dist/index.html`, each with its own Open Graph / Twitter tags (the page's
+ * `<title>` is left as built), and `vercel.json` rewrites a kind of link to its copy ahead of the SPA
  * catch-all. The browser boots the same app from either. The copies are made
  * FROM `dist/index.html` after the build, so they can never drift from it
  * (the hashed asset names, the theme script and the `x-convex-url` meta that
@@ -42,8 +42,8 @@ export const PREVIEWS = [
     file: "og/track.html",
     // The tracking code is in this URL: this copy sends no Referer at all (security condition).
     referrer: "no-referrer",
-    title: "Free card mail tracking, from Neon Binder",
-    description: "Follow this envelope's USPS scans. Sellers ship with Neon Binder.",
+    title: "Track your envelope · Neon Binder",
+    description: "Follow every USPS scan from the seller's mailbox to yours.",
     image: "/og/label.png",
   },
   {
@@ -103,9 +103,10 @@ const TITLE = /<title>[\s\S]*?<\/title>/i;
 const PREVIEW_META = /[ \t]*<meta\s+(?:property="og:[^"]*"|name="twitter:[^"]*")[^>]*>[ \t]*\r?\n?/gi;
 
 /**
- * `html` (the built index.html) with `preview`'s title and tags. Everything
- * else, byte for byte, is left alone. Throws when the page has no `<title>`,
- * the one anchor the tags hang from.
+ * `html` (the built index.html) with `preview`'s tags. The `<title>` is kept
+ * as built; `preview.title` is the og:title only. Everything else, byte for
+ * byte, is left alone. Throws when the page has no `<title>`, the one anchor
+ * the tags hang from.
  */
 export function applyPreview(html, preview, origin = "") {
   if (!TITLE.test(html)) throw new Error("index.html has no <title> to put the preview tags after");
@@ -117,7 +118,7 @@ export function applyPreview(html, preview, origin = "") {
     bare = bare.replace(REFERRER_META, (m) => m.replace(/content="[^"]*"/, `content="${escapeAttr(preview.referrer)}"`));
   }
   // A function replacement: a `$` in the copy is never read as a group.
-  return bare.replace(TITLE, () => `<title>${escapeText(preview.title)}</title>\n    ${previewTags(preview, origin)}`);
+  return bare.replace(TITLE, (title) => `${title}\n    ${previewTags(preview, origin)}`);
 }
 
 /**

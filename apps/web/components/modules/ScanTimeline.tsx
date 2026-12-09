@@ -1,5 +1,4 @@
-import { formatAbsoluteTime } from "@/lib/time/relative-time";
-import { formatScanPlace, glossScanMessage } from "@/lib/shipping/tracking-status";
+import { formatScanPlace, formatScanTime, glossScanMessage } from "@/lib/shipping/tracking-status";
 
 /** The part of a scan the timeline shows. A buyer's answer carries no more than this. */
 export interface TimelineScan {
@@ -53,7 +52,7 @@ export default function ScanTimeline({
           {/* Absolute times here, relative on the summary line. Opening the
               timeline is what a reader does when "2d ago" stopped being enough. */}
           <time dateTime={new Date(scan.at).toISOString()} className="text-ink-3">
-            {formatAbsoluteTime(scan.at)}
+            {formatScanTime(scan.at)}
           </time>
           <span aria-hidden="true"> · </span>
           <span className="sr-only">, </span>

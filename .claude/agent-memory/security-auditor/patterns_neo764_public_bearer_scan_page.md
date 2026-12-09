@@ -35,3 +35,20 @@ their own webhook secret in the carrier dashboard).
   stringified result. [[patterns-public-surface-prs-skip-the-guards-file-pins]]
 
 Related: [[patterns-postage-label-trust-boundary]], [[patterns-signed-url-scrub-coverage]].
+
+Code-stage findings (NEO-764 diff review):
+
+- **PostHog recording on a bearer-path page.** posthog-js (checked at 1.444)
+  sends `$snapshot` through `capture()`, so `before_send` sees it. Only
+  FullSnapshot, Mutation and StyleSheetRule events are gzipped to strings. The
+  Meta event (`href`) stays plain JSON, so a URL scrub reaches it. An href
+  inside a FullSnapshot cannot be scrubbed, so it needs `blockSelector`.
+  Re-check both after a posthog-js bump. Turning recording off on the path is
+  the sturdier fix.
+- **PostHog cookie.** `$initial_person_info` (first URL, referrer) is one of
+  the cookie-persisted keys. A bearer in the first-landed path is stored in a
+  long-lived first-party cookie, possibly on the parent domain, and no
+  `before_send` touches that. The exposure is on the device only.
+- **OG origin.** `VERCEL_URL` on a preview build is harmless, because the page
+  is already served from that host. The production risk is a staged
+  `--skip-domain` build. Pin it with an explicit build env, not a fallback.

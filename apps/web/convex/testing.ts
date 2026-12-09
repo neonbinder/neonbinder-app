@@ -2361,7 +2361,10 @@ export const seedMyTestCredentials = action({
     // flow that asks only for it pays for no marketplace logins.
     const requested = args.sites ?? ["buysportscards", "sportlots"];
     const wantsScanFixture = requested.includes(SCAN_FIXTURE_SELECTOR);
-    const sites = requested.filter((site) => site !== SCAN_FIXTURE_SELECTOR);
+    const wantsEmptyScanFixture = requested.includes(EMPTY_SCAN_FIXTURE_SELECTOR);
+    const sites = requested.filter(
+      (site) => site !== SCAN_FIXTURE_SELECTOR && site !== EMPTY_SCAN_FIXTURE_SELECTOR,
+    );
     const seeded: SeededSite[] = [];
 
     if (wantsScanFixture) {
@@ -2370,6 +2373,14 @@ export const seedMyTestCredentials = action({
         { userId },
       );
       seeded.push({ site: SCAN_FIXTURE_SELECTOR, stored: fixture.scans > 0 });
+    }
+
+    if (wantsEmptyScanFixture) {
+      const emptyFixture: ScanFixtureResult = await ctx.runMutation(
+        internal.testing.seedMyTestEmptyLabel,
+        { userId },
+      );
+      seeded.push({ site: EMPTY_SCAN_FIXTURE_SELECTOR, stored: emptyFixture.applied });
     }
 
     for (const site of sites) {
@@ -2685,6 +2696,21 @@ export const seedMyTestCredentials = action({
 const SCAN_FIXTURE_SELECTOR = "label-scans";
 
 /**
+ * NEO-764 — an option on the scan fixture: a SECOND label row with a buyer
+ * link and no scans (status `pre_transit`), so a spec can reach the buyer
+ * page's no-scans state. `sites=label-scans,label-scans-empty` files both rows;
+ * `sites=label-scans-empty` alone files only this one. Like the main selector
+ * it is not a site and never triggers a marketplace login.
+ */
+const EMPTY_SCAN_FIXTURE_SELECTOR = "label-scans-empty";
+const EMPTY_SCAN_FIXTURE_SHIPMENT_ID = "shp_e2escanfixture0000000000000002";
+const EMPTY_SCAN_FIXTURE_TRACKER_ID = "trk_e2escanfixture0000000000000002";
+/** 31 digits, distinct from the main fixture's so the two rows' tracking suffixes differ. */
+const EMPTY_SCAN_FIXTURE_TRACKING_CODE = "0004012345678901234567890123499";
+/** Distinct from {@link SCAN_FIXTURE_RECIPIENT} so a spec can tell the rows apart by heading. */
+const EMPTY_SCAN_FIXTURE_RECIPIENT = "Scan Fixture Empty Buyer";
+
+/**
  * Synthetic EasyPost identifiers. `by_shipment` on this id is what makes the
  * seed idempotent — a re-run finds the row it wrote last time instead of
  * filing a second one, so a worker account never accumulates fixture rows.
@@ -2860,6 +2886,69 @@ export const seedMyTestLabelScans = internalMutation({
       scans: scans.length,
       applied: result.applied,
     };
+  },
+});
+
+/**
+ * NEO-764: file the second scan fixture, a label bought and not yet scanned:
+ * a buyer link, status `pre_transit`, no scans. Same safety as
+ * {@link seedMyTestLabelScans} (internal, fails closed in production, writes
+ * only through the product's own purchase writer, idempotent, never deletes).
+ * `applied` is true once the row exists.
+ */
+export const seedMyTestEmptyLabel = internalMutation({
+  args: { userId: v.string() },
+  returns: v.object({
+    purchaseId: v.id("labelPurchases"),
+    scans: v.number(),
+    applied: v.boolean(),
+  }),
+  handler: async (ctx, args): Promise<ScanFixtureResult> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test scan seeding is not enabled on this deployment");
+    }
+
+    const findRow = async () =>
+      await ctx.db
+        .query("labelPurchases")
+        .withIndex("by_shipment", (q) => q.eq("easypostShipmentId", EMPTY_SCAN_FIXTURE_SHIPMENT_ID))
+        .filter((q) => q.eq(q.field("userId"), args.userId))
+        .first();
+
+    let row = await findRow();
+    if (!row) {
+      await ctx.runMutation(internal.shipping.recordLabelPurchase, {
+        userId: args.userId,
+        easypostShipmentId: EMPTY_SCAN_FIXTURE_SHIPMENT_ID,
+        trackingCode: EMPTY_SCAN_FIXTURE_TRACKING_CODE,
+        costCents: 78,
+        weightOz: 1,
+        toAddress: {
+          name: EMPTY_SCAN_FIXTURE_RECIPIENT,
+          line1: "1 Capitol Way N",
+          city: "Olympia",
+          state: "WA",
+          postalCode: "98501",
+          country: "US",
+        },
+        labelUrl: "https://easypost-files.invalid/e2e-scan-fixture-empty-label.png",
+        // The tracker EasyPost returns with a label nobody has scanned yet.
+        tracker: {
+          trackerId: EMPTY_SCAN_FIXTURE_TRACKER_ID,
+          status: "pre_transit",
+          updatedAt: Date.now(),
+          scans: [],
+        },
+      });
+      row = await findRow();
+      if (!row) {
+        throw new Error("Empty scan fixture: purchase row was not written");
+      }
+    }
+    if (row.scanPageToken === undefined) {
+      await ctx.db.patch(row._id, { scanPageToken: newScanPageToken() });
+    }
+    return { purchaseId: row._id, scans: 0, applied: true };
   },
 });
 

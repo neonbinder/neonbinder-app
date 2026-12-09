@@ -240,6 +240,11 @@ describe("publicTracking.scanPage filters the scan text at the read", () => {
   test.each([
     ["an https URL", "See https://evil.example/pay now"],
     ["a bare domain", "Visit evil.com today"],
+    ["a domain with a space before the dot", "Visit evil .com"],
+    ["a domain with a space after the dot", "Visit evil. com now"],
+    ["a spaced domain ending the text", "Pay at evil .net"],
+    ["a dotted-quad address", "Go to 192.168.0.1 now"],
+    ["a bare dotted-quad address", "8.8.8.8"],
     ["www.", "Go to www.evil now"],
     ["an email", "Mail me at a@evil.com"],
     ["a dashed phone number", "Call 555-123-4567"],
@@ -256,6 +261,43 @@ describe("publicTracking.scanPage filters the scan text at the read", () => {
   ])("%s falls back to the scan status's own words", async (_name, message) => {
     const scans = await messagesFor([{ at: NOW, status: "in_transit", message }]);
     expect(scans[0].message).toBe(LABEL_FOR_IN_TRANSIT);
+  });
+
+  test("real USPS lines with a dot, a comma or a time still pass", async () => {
+    const lines = [
+      "Delivered, Front Door/Porch",
+      "Out for Delivery, Expected Delivery by 8:00pm",
+      "USPS in possession of item.",
+      "Arrived at Hub.",
+    ];
+    const scans = await messagesFor(lines.map((message, i) => ({ at: NOW + i, status: "in_transit", message })));
+    expect(scans.map((scan) => scan.message)).toEqual(lines);
+  });
+
+  test("the length boundary: 200 characters are kept, 201 are not", async () => {
+    const kept = "a".repeat(200);
+    const scans = await messagesFor([
+      { at: 1, status: "in_transit", message: kept },
+      { at: 2, status: "in_transit", message: "a".repeat(201) },
+    ]);
+    expect(scans.map((scan) => scan.message)).toEqual([kept, LABEL_FOR_IN_TRANSIT]);
+  });
+
+  test("the digit boundary: a run of 6 digits is kept, a run of 7 is not", async () => {
+    const scans = await messagesFor([
+      { at: 1, status: "in_transit", message: "Hub 123456" },
+      { at: 2, status: "in_transit", message: "Hub 1234567" },
+    ]);
+    expect(scans.map((scan) => scan.message)).toEqual(["Hub 123456", LABEL_FOR_IN_TRANSIT]);
+  });
+
+  test("the city boundary: 40 characters are kept, 41 are not", async () => {
+    const forty = "X".repeat(40);
+    const scans = await messagesFor([
+      { at: 1, status: "in_transit", message: "A", city: forty },
+      { at: 2, status: "in_transit", message: "B", city: "X".repeat(41) },
+    ]);
+    expect(scans.map((scan) => scan.city)).toEqual([forty, undefined]);
   });
 
   test("a message is normalised: runs of whitespace collapse and the ends are trimmed", async () => {

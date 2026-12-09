@@ -107,12 +107,13 @@ export function Loading({ progress }: { progress?: string }) {
 
 /**
  * The one not-found screen: worded the same whether the page is private, mistyped or missing.
- * `message` swaps the second line for a page whose fix is different (NEO-764).
+ * `message` swaps the second line, and `title` the heading, for a page whose
+ * fix is different (NEO-764).
  */
-export function PublicNotFound({ message }: { message?: string } = {}) {
+export function PublicNotFound({ message, title }: { message?: string; title?: string } = {}) {
   return (
     <div className="flex flex-col items-center gap-3 py-16 text-center">
-      <h1 className="text-2xl font-bold">Nothing to see here</h1>
+      <h1 className="text-2xl font-bold">{title ?? "Nothing to see here"}</h1>
       <p className="max-w-sm text-ink-2">
         {message ?? "This page is private, or the link isn't quite right. Ask whoever shared it for a fresh link."}
       </p>

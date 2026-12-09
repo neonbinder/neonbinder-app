@@ -709,7 +709,9 @@ describe("the scan timeline", () => {
     expect(times[0].getAttribute("dateTime")).toBe(
       new Date(row.scans[0].at).toISOString(),
     );
-    expect(times[0].textContent).toBe(new Date(row.scans[0].at).toLocaleString());
+    expect(times[0].textContent).toBe(
+      new Date(row.scans[0].at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }),
+    );
   });
 
   it("flips aria-expanded and the word on the button", () => {
@@ -919,10 +921,10 @@ describe("checking for new scans", () => {
   });
 });
 
-describe("the public scan page link", () => {
+describe("the buyer's tracking page link", () => {
   it("links to NeonBinder's own scan page, in a new tab", () => {
     renderPage([makeRow()]);
-    const link = screen.getByRole("link", { name: /public scan page/i });
+    const link = screen.getByRole("link", { name: /buyer's tracking page/i });
     expect(link.getAttribute("href")).toBe(`/track/${SCAN_TOKEN}`);
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
@@ -932,7 +934,7 @@ describe("the public scan page link", () => {
 
   it("renders no link on a row that has no token yet", () => {
     renderPage([bareRow()]);
-    expect(screen.queryByRole("link", { name: /public scan page/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /buyer's tracking page/i })).toBeNull();
   });
 
   /**
@@ -941,7 +943,7 @@ describe("the public scan page link", () => {
    */
   it("never links to EasyPost's page, even where the row carries its url", () => {
     renderPage([makeRow({ scanPageToken: undefined })]);
-    expect(screen.queryByRole("link", { name: /public scan page/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /buyer's tracking page/i })).toBeNull();
     expect(document.querySelector('a[href*="easypost"]')).toBeNull();
   });
 
@@ -958,7 +960,7 @@ describe("the public scan page link", () => {
  * is the shared CopyButton — the same one the tracking number uses — so the
  * denied-clipboard branch is covered here as well as in its own test.
  */
-describe("copying the public scan page link", () => {
+describe("copying the buyer's tracking link", () => {
   const writeText = vi.fn();
 
   beforeEach(() => {
@@ -974,11 +976,11 @@ describe("copying the public scan page link", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: /^Copy the public scan page link for Jane Buyer,/,
+        name: /^Copy the buyer's tracking link for Jane Buyer,/,
       }),
     );
 
-    expect(await screen.findByText("Scan page link copied.")).toBeTruthy();
+    expect(await screen.findByText("Tracking link copied — send it to your buyer!")).toBeTruthy();
     // The site's own origin, so a preview's link points at that preview.
     expect(writeText).toHaveBeenCalledWith(
       `${window.location.origin}/track/${SCAN_TOKEN}`,
@@ -997,7 +999,7 @@ describe("copying the public scan page link", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: /^Copy the public scan page link for Jane Buyer,/,
+        name: /^Copy the buyer's tracking link for Jane Buyer,/,
       }),
     );
 
@@ -1018,10 +1020,10 @@ describe("copying the public scan page link", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: /^Copy the public scan page link for Jane Buyer,/,
+        name: /^Copy the buyer's tracking link for Jane Buyer,/,
       }),
     );
-    await screen.findByText("Scan page link copied.");
+    await screen.findByText("Tracking link copied — send it to your buyer!");
 
     const row = screen.getByRole("listitem");
     const regions = within(row).getAllByRole("status");
@@ -1041,7 +1043,7 @@ describe("copying the public scan page link", () => {
     ]);
     expect(
       screen.getByRole("button", {
-        name: /^Copy the public scan page link for Sam Seller,/,
+        name: /^Copy the buyer's tracking link for Sam Seller,/,
       }),
     ).toBeTruthy();
   });
@@ -1049,7 +1051,7 @@ describe("copying the public scan page link", () => {
   it("offers no copy button on a row with no token", () => {
     renderPage([bareRow()]);
     expect(
-      screen.queryByRole("button", { name: /copy the public scan page link/i }),
+      screen.queryByRole("button", { name: /copy the buyer's tracking link/i }),
     ).toBeNull();
   });
 });
@@ -1093,7 +1095,7 @@ describe("25 rows that share one recipient name", () => {
       /^Check for new scans for Jane Buyer,/,
       /^Reprint the label for Jane Buyer,/,
       /^Copy the tracking number for Jane Buyer,/,
-      /^Copy the public scan page link for Jane Buyer,/,
+      /^Copy the buyer's tracking link for Jane Buyer,/,
       /^Show all scans \(4\) for Jane Buyer,/,
     ]) {
       const names = screen

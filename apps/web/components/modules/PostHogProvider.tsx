@@ -51,8 +51,14 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    // NEO-764: the address of a buyer's scan page is a bearer for one label's
+    // scans. Landing there, nothing is recorded as DOM and nothing is kept
+    // between visits (no cookie or storage, so no id ties this visit to another).
+    const bearerPage = /^\/track\//i.test(window.location.pathname);
+
     posthog.init(posthogKey, {
       ...base,
+      ...(bearerPage ? { disable_session_recording: true, persistence: "memory" as const } : {}),
       capture_exceptions: true,
       // NEO-415: the eBay return lands on /profile/ebay?code=…&state=… (and
       // forwards to Credentials at once); the first pageview, and anything else

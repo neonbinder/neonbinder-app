@@ -21,8 +21,15 @@ const TONE_CLASSES: Record<TrackingTone, string> = {
  * buyer's scan page (NEO-764), so the two can never word a status differently.
  * `status` is EasyPost's stored `tracker.status`, verbatim.
  */
-export default function TrackingStatusPill({ status }: { status?: string }) {
-  const described = describeTrackingStatus(status);
+export default function TrackingStatusPill({
+  status,
+  audience = "seller",
+}: {
+  status?: string;
+  /** `buyer` words a problem for someone who cannot check USPS (NEO-764). */
+  audience?: "seller" | "buyer";
+}) {
+  const described = describeTrackingStatus(status, audience);
   return (
     <span
       className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${TONE_CLASSES[described.tone]}`}

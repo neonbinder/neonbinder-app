@@ -12,7 +12,7 @@ import { formatAbsoluteTime, formatRelativeTime } from "@/lib/time/relative-time
 import { imageBodyHtml, printHtmlDocument } from "@/lib/print/print-html";
 import { DEFAULT_LABEL_FORMAT } from "@/lib/shipping/label-formats";
 import { sellerMessage } from "@/lib/shipping/postage-error";
-import { formatScanPlace, glossScanMessage } from "@/lib/shipping/tracking-status";
+import { formatScanPlace, formatScanTime, glossScanMessage } from "@/lib/shipping/tracking-status";
 import { scanPagePath, scanPageUrl } from "@/lib/shipping/scan-page-link";
 import TrackingStatusPill from "@/components/modules/TrackingStatusPill";
 import ScanTimeline, { sortScansOldestFirst } from "@/components/modules/ScanTimeline";
@@ -521,7 +521,7 @@ export default function LabelHistoryPage() {
                             // would drop the space before the arrow.
                             className="inline-block py-0.5 text-sm text-neon-teal-text hover:decoration-2 underline focus-outline rounded-sm"
                           >
-                            Public scan page
+                            Buyer&apos;s tracking page
                             {/* Visible arrow for sighted users, spelled out for
                                 everyone else — a link that steals the tab with
                                 no warning is WCAG 3.2.5. */}
@@ -540,8 +540,8 @@ export default function LabelHistoryPage() {
                               points at that preview (as ShareLink does). */}
                           <CopyButton
                             value={scanPageUrl(window.location.origin, row.scanPageToken)}
-                            copyLabel={`Copy the public scan page link for ${rowLabel}`}
-                            copiedMessage="Scan page link copied."
+                            copyLabel={`Copy the buyer's tracking link for ${rowLabel}`}
+                            copiedMessage="Tracking link copied — send it to your buyer!"
                             // Not "select it and copy it": the URL is not on
                             // screen, so the manual fallback has to be the one
                             // that exists — open it and take it from the bar.
@@ -570,8 +570,8 @@ export default function LabelHistoryPage() {
                         <span className="sr-only">, </span>
                         <time
                           dateTime={new Date(newest.at).toISOString()}
-                          title={formatAbsoluteTime(newest.at)}
-                          aria-label={`${formatRelativeTime(newest.at, now)} (${formatAbsoluteTime(newest.at)})`}
+                          title={formatScanTime(newest.at)}
+                          aria-label={`${formatRelativeTime(newest.at, now)} (${formatScanTime(newest.at)})`}
                         >
                           {formatRelativeTime(newest.at, now)}
                         </time>

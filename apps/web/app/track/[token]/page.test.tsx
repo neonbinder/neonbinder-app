@@ -5,8 +5,9 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
+import { formatScanTime } from "@/lib/shipping/tracking-status";
 
 const queries = vi.hoisted(() => ({
   scanPage: undefined as unknown,
@@ -73,16 +74,52 @@ describe("a letter with scans", () => {
     queries.scanPage = OUT_FOR_DELIVERY;
   });
 
-  it("shows the status pill, the expectation line and every scan with its town", () => {
-    renderAt(`/track/${TOKEN}`);
-    expect(screen.getByRole("heading", { level: 1 })).toBeTruthy();
+  it("shows the heading, the status, the latest scan, every scan with its town, then the expectation", () => {
+    const { container } = renderAt(`/track/${TOKEN}`);
+    expect(screen.getByRole("heading", { level: 1, name: "Your cards are in the mail" })).toBeTruthy();
     expect(screen.getByText("Out for delivery — last USPS scan")).toBeTruthy();
-    expect(screen.getByText(/the finish line/i)).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Every scan" })).toBeTruthy();
     const list = screen.getByRole("list", { name: "USPS scans" });
     const items = within(list).getAllByRole("listitem");
     expect(items).toHaveLength(4);
     expect(items[0].textContent).toContain("MADISON, WI");
     expect(items[3].textContent).toContain("OLYMPIA, WA");
+
+    const text = container.textContent ?? "";
+    const order = ["Status: ", "Latest scan: ", "Every scan", "Heads up: USPS scans letters"].map((s) => text.indexOf(s));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it("puts a hidden 'Status: ' before the pill, in one paragraph", () => {
+    renderAt(`/track/${TOKEN}`);
+    const pill = screen.getByText("Out for delivery — last USPS scan");
+    expect(pill.parentElement?.tagName).toBe("P");
+    expect(pill.parentElement?.textContent).toBe("Status: Out for delivery — last USPS scan");
+    expect(pill.previousElementSibling?.className).toContain("sr-only");
+    expect(pill.previousElementSibling?.textContent).toBe("Status: ");
+  });
+
+  it("says what the newest scan is, with its town and time", () => {
+    renderAt(`/track/${TOKEN}`);
+    const newest = OUT_FOR_DELIVERY.scans[3];
+    const line = screen.getByText(/Latest scan:/).closest("p");
+    expect(line?.textContent).toBe(`Latest scan: Delivery · , OLYMPIA, WA · , ${formatScanTime(newest.at)}`);
+  });
+
+  it("shows scan times as a medium date and short time", () => {
+    renderAt(`/track/${TOKEN}`);
+    const first = within(screen.getByRole("list", { name: "USPS scans" })).getAllByRole("listitem")[0];
+    expect(first.querySelector("time")?.textContent).toBe(formatScanTime(OUT_FOR_DELIVERY.scans[0].at));
+  });
+
+  it("closes with the heads-up that the last scan is out for delivery", () => {
+    renderAt(`/track/${TOKEN}`);
+    expect(
+      screen.getByText(/Heads up: USPS scans letters in their sorting machines, not at your mailbox\./).textContent,
+    ).toBe(
+      "Heads up: USPS scans letters in their sorting machines, not at your mailbox. Once your post office marks it out for delivery, that's the last scan you'll get. Go check the mailbox!",
+    );
   });
 
   it("glosses the postmark, which USPS words like a void", () => {
@@ -117,19 +154,87 @@ describe("a letter with scans", () => {
 });
 
 describe("a letter with no scans yet", () => {
-  it("says so in one line that never mentions a Check button", () => {
+  it("says so in one line that never mentions a Check button, and still sets the expectation", () => {
     queries.scanPage = { status: "pre_transit", scans: [] };
     renderAt(`/track/${TOKEN}`);
     expect(screen.getByText("Label printed — no scans yet")).toBeTruthy();
-    expect(screen.getByText(/first scan usually lands the day it's mailed/i)).toBeTruthy();
+    expect(
+      screen.getByText("No scans yet. USPS usually scans a letter within a day or two of mailing. Check back tomorrow!"),
+    ).toBeTruthy();
     expect(screen.queryByText(/hit check/i)).toBeNull();
     expect(screen.queryByRole("list", { name: "USPS scans" })).toBeNull();
+    expect(screen.queryByText(/Latest scan:/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Every scan" })).toBeNull();
+    expect(screen.getByText(/Heads up: USPS scans letters/)).toBeTruthy();
   });
 
   it("copes with no status at all", () => {
     queries.scanPage = { scans: [] };
     renderAt(`/track/${TOKEN}`);
     expect(screen.getByText("Label printed — no scans yet")).toBeTruthy();
+  });
+});
+
+describe("a letter with a problem", () => {
+  it.each(["failure", "error", "cancelled"])("tells a buyer to ask the seller on %s, and drops the lines that do not fit", (status) => {
+    queries.scanPage = { status, scans: [] };
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByText("Problem — ask your seller")).toBeTruthy();
+    expect(screen.queryByText(/check usps/i)).toBeNull();
+    expect(screen.queryByText(/No scans yet\./)).toBeNull();
+    expect(screen.queryByText(/Heads up:/)).toBeNull();
+  });
+
+  it("still shows the scans it has, without the heads-up", () => {
+    queries.scanPage = { ...OUT_FOR_DELIVERY, status: "failure" };
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByRole("list", { name: "USPS scans" })).toBeTruthy();
+    expect(screen.queryByText(/Heads up:/)).toBeNull();
+  });
+
+  it("leaves out the heads-up for a returned letter too", () => {
+    queries.scanPage = { ...OUT_FOR_DELIVERY, status: "return_to_sender" };
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByText("Returned to sender")).toBeTruthy();
+    expect(screen.queryByText(/Heads up:/)).toBeNull();
+  });
+});
+
+describe("the status announcement", () => {
+  it("stays silent on first load, then says the new status when it changes", () => {
+    queries.scanPage = { status: "in_transit", scans: OUT_FOR_DELIVERY.scans.slice(0, 2) };
+    const { rerender } = renderAt(`/track/${TOKEN}`);
+    const region = screen.getByRole("status");
+    expect(region.getAttribute("aria-live")).toBe("polite");
+    expect(region.textContent).toBe("");
+
+    queries.scanPage = OUT_FOR_DELIVERY;
+    act(() => {
+      rerender(
+        <MemoryRouter initialEntries={[`/track/${TOKEN}`]}>
+          <Routes>
+            <Route path="/track/:token" element={<BuyerScanPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+    expect(screen.getByRole("status").textContent).toBe("Out for delivery — last USPS scan");
+  });
+
+  it("stays silent when a scan lands without the status changing", () => {
+    queries.scanPage = { status: "in_transit", scans: OUT_FOR_DELIVERY.scans.slice(0, 2) };
+    const { rerender } = renderAt(`/track/${TOKEN}`);
+    queries.scanPage = { status: "in_transit", scans: OUT_FOR_DELIVERY.scans.slice(0, 3) };
+    act(() => {
+      rerender(
+        <MemoryRouter initialEntries={[`/track/${TOKEN}`]}>
+          <Routes>
+            <Route path="/track/:token" element={<BuyerScanPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+    expect(screen.getByRole("status").textContent).toBe("");
   });
 });
 
@@ -146,8 +251,8 @@ describe("a link that goes nowhere", () => {
   it("shows the not-found screen for a token nobody holds", () => {
     queries.scanPage = null;
     renderAt(`/track/${TOKEN}`);
-    expect(screen.getByRole("heading", { name: "Nothing to see here" })).toBeTruthy();
-    expect(screen.getByText(/ask your seller to send it again/i)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Can't find that envelope" })).toBeTruthy();
+    expect(screen.getByText("This link isn't quite right. Ask your seller to send it again.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Go to NeonBinder" })).toBeTruthy();
   });
 
@@ -159,7 +264,7 @@ describe("a link that goes nowhere", () => {
   ])("shows the not-found screen for a token that is %s, without asking the server", (_why, bad) => {
     queries.scanPage = OUT_FOR_DELIVERY;
     renderAt(`/track/${bad}`);
-    expect(screen.getByRole("heading", { name: "Nothing to see here" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Can't find that envelope" })).toBeTruthy();
     expect(screen.queryByRole("list", { name: "USPS scans" })).toBeNull();
     expect(queries.scanPageArgs.every((a) => a === "skip")).toBe(true);
   });

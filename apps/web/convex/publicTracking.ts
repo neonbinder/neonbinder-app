@@ -83,12 +83,18 @@ function toPublicStatus(status: string | undefined): PublicTrackingStatus | unde
 /** A dotted domain-shape: `evil.com`. The message and the city both refuse it. */
 const DOMAIN_SHAPE_RE = /[A-Za-z0-9-]{2,}\.[A-Za-z]{2,}(?![A-Za-z])/;
 
+/** A dot, optional spaces, then a word of two or more letters that ends the text or sits before a space: "evil .com", "evil. com". */
+const SPACED_DOMAIN_RE = /\.\s*[A-Za-z]{2,}(?=\s|$)/;
+
+/** A dotted-quad address: `192.168.0.1`. */
+const IP_ADDRESS_RE = /\b\d{1,3}(?:\.\d{1,3}){3}\b/;
+
 const normalise = (text: string) => text.normalize("NFKC").replace(/\s+/g, " ").trim();
 
 /**
  * A message is kept only if, once normalised, it is plain USPS wording: a
- * closed character set, no link, no domain, no run of seven or more digits
- * (a phone number or a tracking code). Otherwise the status's own words stand
+ * closed character set, no link, no domain (spaced out or not), no IP address,
+ * no run of seven or more digits (a phone number or a tracking code). Otherwise the status's own words stand
  * in for it.
  */
 function publicMessage(message: string, status: string): string {
@@ -97,6 +103,8 @@ function publicMessage(message: string, status: string): string {
     /^[A-Za-z0-9 ,.'&()\/:-]{1,200}$/.test(text) &&
     !/:\/\/|\bwww\b/i.test(text) &&
     !DOMAIN_SHAPE_RE.test(text) &&
+    !SPACED_DOMAIN_RE.test(text) &&
+    !IP_ADDRESS_RE.test(text) &&
     !/\d(?:[\s().-]*\d){6,}/.test(text)
   ) {
     return text;

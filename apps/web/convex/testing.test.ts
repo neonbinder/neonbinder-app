@@ -1747,6 +1747,69 @@ describe("seedMyTestCredentials — label-scans fixture", () => {
     expect((await readFixtureRows(t, USER_A))[0].scanPageToken).toBe(filled.scanPageToken);
   });
 
+  test("label-scans-empty also files a second row: a buyer link, pre_transit, no scans (NEO-764)", async () => {
+    const t = convexTest(schema, modules);
+    let fetchCalled = false;
+    vi.stubGlobal("fetch", (async () => {
+      fetchCalled = true;
+      throw new Error("the scan fixture must not call out");
+    }) as unknown as typeof fetch);
+
+    const caller = t.withIdentity({ subject: USER_A });
+    const result = await caller.action(api.testing.seedMyTestCredentials, {
+      sites: ["label-scans", "label-scans-empty"],
+    });
+    expect(result.seeded).toEqual([
+      { site: "label-scans", stored: true },
+      { site: "label-scans-empty", stored: true },
+    ]);
+    expect(fetchCalled).toBe(false);
+
+    const rows = await readFixtureRows(t, USER_A);
+    expect(rows).toHaveLength(2);
+    const empty = rows.find((row) => row.toAddress.name === "Scan Fixture Empty Buyer");
+    const full = rows.find((row) => row.toAddress.name === "Scan Fixture Buyer");
+    expect(empty?.scanPageToken).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(empty?.trackingStatus).toBe("pre_transit");
+    expect(empty?.scans ?? []).toHaveLength(0);
+    expect(empty?.scanPageToken).not.toBe(full?.scanPageToken);
+    expect(full?.scans).toHaveLength(4);
+
+    // The buyer's page answers it: pre_transit and no scans.
+    const page = await t.query(api.publicTracking.scanPage, { token: empty!.scanPageToken! });
+    expect(page).toEqual({ status: "pre_transit", scans: [] });
+  });
+
+  test("label-scans-empty alone files only the empty row, and a re-seed re-uses it (NEO-764)", async () => {
+    const t = convexTest(schema, modules);
+    vi.stubGlobal("fetch", (async () => {
+      throw new Error("the scan fixture must not call out");
+    }) as unknown as typeof fetch);
+
+    const caller = t.withIdentity({ subject: USER_A });
+    await caller.action(api.testing.seedMyTestCredentials, { sites: ["label-scans-empty"] });
+    const first = await readFixtureRows(t, USER_A);
+    expect(first).toHaveLength(1);
+    expect(first[0].toAddress.name).toBe("Scan Fixture Empty Buyer");
+
+    await caller.action(api.testing.seedMyTestCredentials, { sites: ["label-scans-empty"] });
+    const again = await readFixtureRows(t, USER_A);
+    expect(again).toHaveLength(1);
+    expect(again[0]._id).toEqual(first[0]._id);
+    expect(again[0].scanPageToken).toBe(first[0].scanPageToken);
+  });
+
+  test("label-scans alone files no empty row (NEO-764)", async () => {
+    const t = convexTest(schema, modules);
+    vi.stubGlobal("fetch", (async () => {
+      throw new Error("the scan fixture must not call out");
+    }) as unknown as typeof fetch);
+
+    await t.withIdentity({ subject: USER_A }).action(api.testing.seedMyTestCredentials, { sites: ["label-scans"] });
+    const rows = await readFixtureRows(t, USER_A);
+    expect(rows.map((row) => row.toAddress.name)).toEqual(["Scan Fixture Buyer"]);
+  });
+
   test("is idempotent: a second seed re-uses the row instead of filing another", async () => {
     const t = convexTest(schema, modules);
     vi.stubGlobal("fetch", (async () => {

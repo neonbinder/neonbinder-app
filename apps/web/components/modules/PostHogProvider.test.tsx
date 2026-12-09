@@ -76,6 +76,35 @@ describe("PostHog init scrubs the eBay return's code and state (NEO-415)", () =>
     expect(ph.init.mock.calls[0][1].session_recording).toEqual({ blockSelector: 'a[href*="/track/"]' });
   });
 
+  describe("a buyer's scan page (NEO-764)", () => {
+    const at = (path: string) => window.history.pushState({}, "", path);
+    afterEach(() => at("/"));
+
+    it.each(["/track/Ab3_-Zq9Xw1Yt5Ur7Io2Pl", "/TRACK/Ab3_-Zq9Xw1Yt5Ur7Io2Pl"])(
+      "%s starts with no session recording and memory-only persistence",
+      (path) => {
+        vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "");
+        at(path);
+        render(<PostHogProvider>x</PostHogProvider>);
+        const options = ph.init.mock.calls[0][1];
+        expect(options.disable_session_recording).toBe(true);
+        expect(options.persistence).toBe("memory");
+      },
+    );
+
+    it.each(["/", "/dashboard", "/u/someone", "/tracking/x", "/print/track/x"])(
+      "%s keeps recording and the default persistence",
+      (path) => {
+        vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "");
+        at(path);
+        render(<PostHogProvider>x</PostHogProvider>);
+        const options = ph.init.mock.calls[0][1];
+        expect(options.disable_session_recording).toBeUndefined();
+        expect(options.persistence).toBeUndefined();
+      },
+    );
+  });
+
   it("under E2E, the diagnostic filter is kept AND the scrub runs on events it lets through", () => {
     vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "true");
     render(<PostHogProvider>x</PostHogProvider>);
