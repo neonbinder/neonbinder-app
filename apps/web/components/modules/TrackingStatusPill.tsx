@@ -3,10 +3,9 @@ import { describeTrackingStatus, type TrackingTone } from "@/lib/shipping/tracki
 /**
  * Pill colours per tone.
  *
- * All four foregrounds clear WCAG AA on this page's near-black background with
- * room to spare (the dimmest, slate-300, is ~14:1). `text-slate-500` — which
- * NEO-119 pulled out of the operator screens — would not, and is why the idle
- * state uses slate-300 on a filled chip rather than dim grey text.
+ * All four foregrounds are theme roles (`text-ink-2`, `text-neon-*-text`), so
+ * each is set once per mode in theme.css. The idle state sits on a filled chip
+ * in `ink-2` rather than dim grey text on the bare page.
  */
 const TONE_CLASSES: Record<TrackingTone, string> = {
   idle: "border-control bg-raised/60 text-ink-2",

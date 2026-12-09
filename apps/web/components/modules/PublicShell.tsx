@@ -32,12 +32,15 @@ export function Shell({
   username,
   title,
   wide = false,
+  narrow = false,
   children,
 }: {
   username: string;
   title?: string | null;
   /** A little more room, so an open binder reaches its full size. */
   wide?: boolean;
+  /** A single reading column, so the header lines up with the page under it. */
+  narrow?: boolean;
   children: ReactNode;
 }) {
   useNoIndex();
@@ -46,7 +49,7 @@ export function Shell({
     username ? { username } : "skip",
   );
   const name = profile?.displayName ?? profile?.username ?? username;
-  const column = wide ? "max-w-6xl" : "max-w-5xl";
+  const column = narrow ? "max-w-xl" : wide ? "max-w-6xl" : "max-w-5xl";
   useDocumentTitle(
     title === null ? "Nothing to see here · NeonBinder" : title ? `${title} · ${name || "NeonBinder"}` : "NeonBinder",
   );
@@ -117,7 +120,10 @@ export function PublicNotFound({ message, title }: { message?: string; title?: s
       <p className="max-w-sm text-ink-2">
         {message ?? "This page is private, or the link isn't quite right. Ask whoever shared it for a fresh link."}
       </p>
-      <Link to="/" className="text-neon-blue-text underline underline-offset-4 focus-outline">
+      <Link
+        to="/"
+        className="inline-flex min-h-10 items-center text-neon-blue-text underline underline-offset-4 focus-outline"
+      >
         Go to NeonBinder
       </Link>
     </div>

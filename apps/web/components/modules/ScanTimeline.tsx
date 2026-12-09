@@ -18,8 +18,8 @@ export function sortScansOldestFirst<T extends { at: number }>(scans: readonly T
 }
 
 /**
- * A letter's USPS scans, one list item each: the absolute time, USPS's own
- * words (glossed where they alarm) and the town. Shared by Label History and
+ * A letter's USPS scans, one list item each: the absolute time on its own
+ * line, then USPS's own words (glossed where they alarm) and the town. Shared by Label History and
  * the buyer's scan page (NEO-764).
  *
  * `scans` arrive oldest first (`sortScansOldestFirst`). `id` and `hidden` are
@@ -45,25 +45,28 @@ export default function ScanTimeline({
       id={id}
       hidden={hidden}
       aria-label={label}
-      className={`space-y-1 border-l border-rule pl-3 text-sm ${className}`.trim()}
+      className={`space-y-3 border-l border-rule pl-3 text-sm ${className}`.trim()}
     >
       {scans.map((scan, index) => (
         <li key={`${scan.at}-${index}`} className="text-ink-2">
           {/* Absolute times here, relative on the summary line. Opening the
-              timeline is what a reader does when "2d ago" stopped being enough. */}
-          <time dateTime={new Date(scan.at).toISOString()} className="text-ink-3">
+              timeline is what a reader does when "2d ago" stopped being enough.
+              The time sits on its own line so a phone's narrow column never
+              runs it into USPS's words. */}
+          <time dateTime={new Date(scan.at).toISOString()} className="block text-xs text-ink-3">
             {formatScanTime(scan.at)}
           </time>
-          <span aria-hidden="true"> · </span>
           <span className="sr-only">, </span>
-          {glossScanMessage(scan.message)}
-          {formatScanPlace(scan) && (
-            <>
-              <span aria-hidden="true"> · </span>
-              <span className="sr-only">, </span>
-              {formatScanPlace(scan)}
-            </>
-          )}
+          <span className="block">
+            {glossScanMessage(scan.message)}
+            {formatScanPlace(scan) && (
+              <>
+                <span aria-hidden="true"> · </span>
+                <span className="sr-only">, </span>
+                {formatScanPlace(scan)}
+              </>
+            )}
+          </span>
         </li>
       ))}
     </ol>

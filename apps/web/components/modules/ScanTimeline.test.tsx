@@ -40,4 +40,15 @@ describe("ScanTimeline", () => {
     expect(first?.textContent).toBe(formatScanTime(SCANS[0].at));
     expect(first?.getAttribute("dateTime")).toBe(new Date(SCANS[0].at).toISOString());
   });
+
+  it("sets the time on its own line above the message and town, with room between rows", () => {
+    const { container, getByRole } = render(<ScanTimeline scans={SCANS} label="USPS scans" />);
+    expect(getByRole("list", { name: "USPS scans" }).className).toContain("space-y-3");
+    const time = container.querySelector("time");
+    expect(time?.className).toContain("block");
+    expect(time?.className).toContain("text-xs");
+    expect(time?.className).toContain("text-ink-3");
+    const items = within(getByRole("list", { name: "USPS scans" })).getAllByRole("listitem");
+    expect(items[2].textContent).toBe(`${formatScanTime(SCANS[2].at)}, Delivery · , OLYMPIA, WA`);
+  });
 });

@@ -82,11 +82,6 @@ test(
       await expect(buyer).toHaveTitle("Mail tracking · NeonBinder");
       await expect(buyer.getByText("Out for delivery — last USPS scan", { exact: true })).toBeVisible();
 
-      const latest = buyer.getByRole("paragraph").filter({ hasText: /^Latest scan:/ });
-      await expect(latest).toContainText("Delivery");
-      await expect(latest).toContainText("OLYMPIA, WA");
-      await expect(latest).toContainText(SCAN_TIME);
-
       await expect(buyer.getByRole("heading", { level: 2, name: "Every scan", exact: true })).toBeVisible();
       const scans = buyer.getByRole("list", { name: "USPS scans", exact: true }).getByRole("listitem");
       // Oldest first: the postmark in Madison to the delivery scan in Olympia.
@@ -94,6 +89,9 @@ test(
       await expect(scans.first()).toContainText("Cancellation of Postage");
       await expect(scans.first()).toContainText("(postmarked");
       await expect(scans.first()).toContainText(SCAN_TIME);
+      // The newest scan is the timeline's last row: its town and time, no line of its own above.
+      await expect(scans.last()).toContainText("OLYMPIA, WA");
+      await expect(scans.last()).toContainText(SCAN_TIME);
       await expect(buyer.getByText(/^Heads up: USPS scans letters in their sorting machines/)).toBeVisible();
 
       await expectOnlyTheShellLinks(buyer);
@@ -112,7 +110,7 @@ test(
       ).toBeVisible();
       await expect(buyer.getByRole("list", { name: "USPS scans" })).toHaveCount(0);
       await expect(buyer.getByRole("heading", { name: "Every scan" })).toHaveCount(0);
-      await expect(buyer.getByText(/^Latest scan:/)).toHaveCount(0);
+      await expect(buyer.getByText(/^Heads up: USPS scans letters/)).toBeVisible();
       await expectOnlyTheShellLinks(buyer);
       await expectNothingOfTheSeller(buyer);
       await expectAccessible(buyer, { label: "Buyer's tracking page, no scans yet" });
