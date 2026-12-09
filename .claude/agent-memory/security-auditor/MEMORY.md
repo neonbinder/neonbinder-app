@@ -180,3 +180,4 @@
 - [Neo752 add-only parallel build](patterns_neo752_add_only_parallel_build.md) — throwing edit validator on marketplace text; confirm-skip mode hint
 - [NEO-749 pasted key + unsigned webhook](patterns_neo749_pasted_key_and_unsigned_webhook.md) — key proven before store; webhook = hint; traps: replace-key account switch, per-key identity
 - [Neo764 public bearer scan page](patterns_neo764_public_bearer_scan_page.md) — filter forged text at public read; Replay urls; proxy Referer; OG copies from dist
+- [Text-filter denylists are partial](text-filter-denylists-are-partial.md) — TLD denylists can't close spaced-domain class; probe with node; flag English-word TLDs

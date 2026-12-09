@@ -83,8 +83,22 @@ function toPublicStatus(status: string | undefined): PublicTrackingStatus | unde
 /** A dotted domain-shape: `evil.com`. The message and the city both refuse it. */
 const DOMAIN_SHAPE_RE = /[A-Za-z0-9-]{2,}\.[A-Za-z]{2,}(?![A-Za-z])/;
 
-/** A domain spaced out to dodge DOMAIN_SHAPE_RE: a space before a dot ("evil .com"), or a dot, optional spaces and a TLD word ("evil. com"). */
-const SPACED_DOMAIN_RE = / \.|\.\s*(?:com|net|org|io|co|us|info|biz|xyz|app|site|online|shop|link|me|ly|ru|cn|tk|top|click|ai|gg|to|cc|pw|de)\b/i;
+/**
+ * A domain spaced out to dodge DOMAIN_SHAPE_RE. Two branches:
+ *
+ * - ` \.` (a space before a dot, "evil .com") is complete: any such text is refused.
+ * - `\.\s*<ending>` (a dot, optional spaces, a TLD word, "evil. com") is a best-effort
+ *   list of common endings, not a closed class. A spaced domain on an ending not listed
+ *   here gets through. That leftover risk is accepted: refused text falls back to the
+ *   status label, the character allowlist is closed (no `@`, `/` runs into a scheme,
+ *   etc.), `://` and `www` are refused, and the page renders text only, never a link.
+ *
+ * The full TLD list is deliberately not used: it would refuse ordinary text after a
+ * period ("Hub. In", "Left. To"). `to` and `me` are left off for the same reason, since
+ * they refuse real USPS sentences such as "Delivery Attempted. To schedule redelivery".
+ * The list is not to keep growing.
+ */
+const SPACED_DOMAIN_RE = / \.|\.\s*(?:com|net|org|io|co|us|info|biz|xyz|app|site|online|shop|link|ly|ru|cn|tk|top|click|ai|gg|cc|pw|de)\b/i;
 
 /** A dotted-quad address: `192.168.0.1`. */
 const IP_ADDRESS_RE = /\b\d{1,3}(?:\.\d{1,3}){3}\b/;

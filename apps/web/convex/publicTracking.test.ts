@@ -248,14 +248,14 @@ describe("publicTracking.scanPage filters the scan text at the read", () => {
     ["a dot then space then com", "evil. com"],
     ["a dot, space and ru", "evil. ru now"],
     ["a dot, space and de", "evil. de"],
-    ["a spaced .ru", "evil .ru"],
+    ["a spaced .ru", "EVIL. RU"],
     ["a spaced .cn", "evil. cn"],
     ["a spaced .tk", "evil. tk"],
     ["a spaced .top", "evil. top"],
     ["a spaced .click", "evil. click"],
     ["a spaced .ai", "evil. ai"],
     ["a spaced .gg", "evil. gg"],
-    ["a spaced .to", "evil. to"],
+    ["a space before .to", "evil .to"],
     ["a spaced .cc", "evil. cc"],
     ["a spaced .pw", "evil. pw"],
     ["a dotted-quad address", "Go to 192.168.0.1 now"],
@@ -287,6 +287,7 @@ describe("publicTracking.scanPage filters the scan text at the read", () => {
       "Arrived at ST. LOUIS MO DISTRIBUTION CENTER",
       "Accepted by U.S. Postal Service",
       "Arrived at Hub. Departed",
+      "Delivery Attempted. To schedule redelivery",
       "ST. CLOUD",
       "W. COLUMBIA",
       "FT. MYERS",
@@ -343,12 +344,13 @@ describe("publicTracking.scanPage filters the scan text at the read", () => {
       { at: 12, status: "in_transit", message: "L", city: "evil. com" },
       { at: 13, status: "in_transit", message: "M", city: "VISIT EVIL .COM" },
       { at: 14, status: "in_transit", message: "N", city: "FT. WORTH" },
+      { at: 15, status: "in_transit", message: "O", city: "EVIL. TK" },
       { at: 4, status: "in_transit", message: "D", city: "Tacoma 98409" },
       { at: 5, status: "in_transit", message: "E", city: "X".repeat(41) },
       { at: 6, status: "in_transit", message: "F", city: "" },
       { at: 7, status: "in_transit", message: "G", city: "  Des   Moines " },
     ]);
-    expect(scans.map((scan) => scan.city)).toEqual(["ST. LOUIS", "O'FALLON", undefined, undefined, undefined, undefined, "Des Moines", undefined, "MADISON", "OLYMPIA", undefined, undefined, undefined, "FT. WORTH"]);
+    expect(scans.map((scan) => scan.city)).toEqual(["ST. LOUIS", "O'FALLON", undefined, undefined, undefined, undefined, "Des Moines", undefined, "MADISON", "OLYMPIA", undefined, undefined, undefined, "FT. WORTH", undefined]);
     for (const scan of scans) expect(Object.keys(scan).sort()).toEqual(scan.city === undefined ? ["at", "message"] : ["at", "city", "message"]);
   });
 
