@@ -74,3 +74,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Batch N round trips into one](pattern_batch_round_trips_by_extracting_the_handler_body.md) — extract handler to an in-tx helper, shared budget, resume point, replay loop
 - [Moving a card insert trips source-grep pins](pattern_moving_a_card_insert_trips_source_grep_pins.md) — cardCounts.pin / playerLinksPin red only in the full run; helper takes `ledger: CardCountLedger`
 - [Optional index field scopes by absence](reference_optional_index_field_scopes_by_absence.md) — per-source upsert key: optional last index field, `.eq(f, undefined)` = legacy rows; guard optional key lookups
+- [Port a sync rule by calling the MLB function](pattern_port_a_sync_rule_by_calling_the_mlb_function.md) — translate matchedBy/slot at the boundary; placeholder mlbamId traces identityDrafts back; copy only MLB-fact bodies
