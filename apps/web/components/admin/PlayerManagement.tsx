@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -58,14 +57,9 @@ import {
   useMlbBirthDateOpen,
   useMlbReview,
 } from "./MlbSuggestionBlock";
-// NEO-212 security review: `WIKIDATA_QID` used to be re-declared here. It now
-// comes from the one module that also gates the href — see
-// lib/players/wikidata-id.ts.
-import { WIKIDATA_QID, wikidataUrl } from "@/lib/players/wikidata-id";
 import { filterReviewRows } from "@/lib/mlb-sync/review-filter";
 import { pendingNote } from "@/lib/mlb-sync/pending-note";
-import { MlbUndoLink, MlbUndoneNote } from "./MlbUndoLink";
-import { FootballUndoLink } from "./FootballUndoLink";
+import { RemoveSyncLinks, SyncLinksRemovedNote } from "./RemoveSyncLinks";
 import { aOrAn, inSentence, managingStintLabel } from "@/lib/players/managing-stint-label";
 import PlayerMergeDialog, { type PlayerMerged } from "./PlayerMergeDialog";
 import { useTheme } from "@/src/theme/ThemeProvider";
@@ -272,7 +266,6 @@ function rowBackgrounds(mode: ThemeMode): { idle: string; selected: string } {
 function fieldSignature(fields: {
   name: string;
   isHallOfFame: boolean;
-  wikidataId: string;
   /** NEO-254: the raw comma-separated box, compared as typed. */
   aliases: string;
   // NEO-254: the draft holds it as a STRING (it is an input), so the signature
@@ -284,7 +277,6 @@ function fieldSignature(fields: {
   return JSON.stringify([
     fields.name.trim(),
     fields.isHallOfFame,
-    fields.wikidataId.trim(),
     fields.aliases.trim(),
     fields.birthYear.trim(),
     sortStints(fields.stints).map((s) => [
@@ -301,7 +293,6 @@ function rowSignature(row: Player): string {
   return fieldSignature({
     name: row.name,
     isHallOfFame: row.isHallOfFame ?? false,
-    wikidataId: row.externalIds?.wikidataId ?? "",
     aliases: (row.aliases ?? []).join(", "),
     birthYear: row.birthYear === undefined ? "" : String(row.birthYear),
     stints: row.teamYears ?? [],
@@ -1516,9 +1507,6 @@ function PlayerDetail({
   const [isHallOfFame, setIsHallOfFame] = useState(
     player.isHallOfFame ?? false,
   );
-  const [wikidataId, setWikidataId] = useState(
-    player.externalIds?.wikidataId ?? "",
-  );
   /**
    * NEO-254 — held as a string, like every other field here.
    *
@@ -1622,7 +1610,6 @@ function PlayerDetail({
   const seedFrom = (row: Player) => {
     setName(row.name);
     setIsHallOfFame(row.isHallOfFame ?? false);
-    setWikidataId(row.externalIds?.wikidataId ?? "");
     setBirthYear(row.birthYear === undefined ? "" : String(row.birthYear));
     setAliases((row.aliases ?? []).join(", "));
     setStints(sortStints(row.teamYears ?? []));
@@ -1643,7 +1630,6 @@ function PlayerDetail({
   const draftSignature = fieldSignature({
     name,
     isHallOfFame,
-    wikidataId,
     birthYear,
     aliases,
     stints,
@@ -1688,11 +1674,6 @@ function PlayerDetail({
     setNameTakenId(null);
   };
 
-  /** Caption under the Wikidata field. Its own row in the grid (see the render)
-   *  rather than the primitive's `helperText`, so the field boxes above it stay
-   *  on one line; the association it would have lost is passed back by hand. */
-  const qidCaptionId = useId();
-
   // One batched lookup for every team named anywhere in this panel — the drafted
   // stints plus whatever the picker currently holds, so the duplicate refusal
   // below can name the team rather than saying "that team".
@@ -1714,12 +1695,9 @@ function PlayerDetail({
   const teamName = (id: Id<"teams">) => teamNameById.get(id as string) ?? "…";
 
   const trimmedName = name.trim();
-  const trimmedQid = wikidataId.trim();
-  const qidValid = trimmedQid.length === 0 || WIKIDATA_QID.test(trimmedQid);
 
   const nameChanged = trimmedName !== player.name;
   const hofChanged = isHallOfFame !== (player.isHallOfFame ?? false);
-  const qidChanged = trimmedQid !== (player.externalIds?.wikidataId ?? "");
   const stintsChanged = !stintsEqual(stints, player.teamYears ?? []);
 
   // NEO-254 — same client-side mirror of `assertBirthYear` as the add form.
@@ -1764,12 +1742,11 @@ function PlayerDetail({
   const dirty =
     nameChanged ||
     hofChanged ||
-    qidChanged ||
     birthYearChanged ||
     aliasesChanged ||
     stintsChanged;
   const canSave =
-    dirty && trimmedName.length > 0 && qidValid && birthYearValid && busy === null;
+    dirty && trimmedName.length > 0 && birthYearValid && busy === null;
 
   /**
    * The pending stint, checked: either the stint "Add stint" would append (or
@@ -1936,24 +1913,9 @@ function PlayerDetail({
     null,
   );
   const birthDateRef = useRef<HTMLParagraphElement>(null);
-  // NEO-771 — which undo-link dialog is up, so the other's triggers go inert.
-  const [undoDialog, setUndoDialog] = useState<"mlb" | "football" | null>(null);
-  const onMlbUndoOpen = useCallback(
-    (open: boolean) => setUndoDialog((d) => (open ? "mlb" : d === "mlb" ? null : d)),
-    [],
-  );
-  const onFootballUndoOpen = useCallback(
-    (open: boolean) => setUndoDialog((d) => (open ? "football" : d === "football" ? null : d)),
-    [],
-  );
-  // NEO-699 — set by a finished Undo link; `n` re-mounts the note (and so
-  // re-focuses it) when a player is linked and undone more than once.
-  // NEO-771: `message` is a football take-off's own line (`FootballUndoLink`).
-  const [undone, setUndone] = useState<{
-    asked: boolean;
-    n: number;
-    message?: string;
-  } | null>(null);
+  // NEO-699 / NEO-771 — set by a finished Remove Sync Links; `n` re-mounts the
+  // note (and so re-focuses it) when a player is linked and unlinked more than once.
+  const [undone, setUndone] = useState<{ asked: boolean; n: number } | null>(null);
   const birthYearFixErrorRef = useRef<HTMLParagraphElement>(null);
   const birthYearNoteId = useId();
   // While MLB's birth-date question is open the note moves under it, worded as
@@ -2035,10 +1997,9 @@ function PlayerDetail({
         id: player._id,
         ...(nameChanged ? { name: trimmedName } : {}),
         ...(hofChanged ? { isHallOfFame } : {}),
-        ...(qidChanged ? { wikidataId: trimmedQid || null } : {}),
-        // NEO-254: `null` CLEARS, matching `wikidataId` above — an empty field
-        // is the operator saying they do not know, which is a different and
-        // more useful answer than leaving a wrong year on the row.
+        // NEO-254: `null` CLEARS — an empty field is the operator saying they
+        // do not know, which is a different and more useful answer than
+        // leaving a wrong year on the row.
         ...(birthYearChanged
           ? { birthYear: birthYearNum === undefined ? null : birthYearNum }
           : {}),
@@ -2091,9 +2052,6 @@ function PlayerDetail({
     }
   };
 
-  const qid = player.externalIds?.wikidataId;
-  const qidUrl = wikidataUrl(qid);
-
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -2116,56 +2074,23 @@ function PlayerDetail({
           {player.name}
         </h3>
         <CopyButton value={player.name} label="player name" />
-        {qid &&
-          (qidUrl ? (
-            <a
-              href={qidUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-6 items-center text-sm text-neon-blue-text underline underline-offset-2 focus-outline rounded-sm"
-            >
-              Wikidata {qid}
-              <span className="sr-only"> (opens in new tab)</span>
-            </a>
-          ) : (
-            // A stored id that is not `Q<digits>` — a legacy row, or one
-            // written before this field was validated. Shown as text so the
-            // operator can see the bad value and fix it in the editor below;
-            // never as a link, because the id would be interpolated into the
-            // href verbatim.
-            <span className="text-sm text-ink-3">Wikidata {qid}</span>
-          ))}
-        {/* NEO-699 — every linked player can take the link back (the server says who). */}
-        {/* NEO-771 — the two sets of triggers go inert together while either
-            dialog is up, so only one dialog (and one dialog title) exists. */}
-        <MlbUndoLink
+        {/* NEO-771 — one button takes every sync link off the player (the
+            server says whether there is one to take). */}
+        <RemoveSyncLinks
           playerId={player._id}
           playerName={player.name}
-          onUndone={(asked) =>
+          onRemoved={(asked) =>
             setUndone((prev) => ({ asked, n: (prev?.n ?? 0) + 1 }))
           }
-          otherDialogOpen={undoDialog === "football"}
-          onOpenChange={onMlbUndoOpen}
-        />
-        {/* NEO-771 — and every football link, one take-off each. */}
-        <FootballUndoLink
-          playerId={player._id}
-          playerName={player.name}
-          onUndone={(asked, message) =>
-            setUndone((prev) => ({ asked, message, n: (prev?.n ?? 0) + 1 }))
-          }
-          otherDialogOpen={undoDialog === "mlb"}
-          onOpenChange={onFootballUndoOpen}
         />
       </div>
 
-      {/* NEO-699 — what the undo did, right above the question it raised. */}
+      {/* NEO-699 — what the removal did, right above the question it raised. */}
       {undone && (
-        <MlbUndoneNote
+        <SyncLinksRemovedNote
           key={undone.n}
           playerId={player._id}
           asked={undone.asked}
-          message={undone.message}
           onSettled={(hadFocus) => {
             // The note unmounts with focus on it: park it on the heading.
             // Focus anywhere else (the question) stays where it is.
@@ -2245,7 +2170,7 @@ function PlayerDetail({
           </p>
         </div>
 
-        {/* NEO-254 — its own row above the Wikidata/HoF pair, and captioned
+        {/* NEO-254 — its own row above the Hall of Fame box, and captioned
             with what it is FOR. It is the field that tells two players with
             one name apart, so it is what the review wizard's candidate list
             renders and what `findOrCreate`'s tiebreaker reads; an operator
@@ -2316,42 +2241,14 @@ function PlayerDetail({
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 sm:items-end">
-          <Input
-            label="Wikidata id"
-            value={wikidataId}
-            placeholder="Q…"
-            onChange={(e) => setWikidataId(e.target.value)}
-            // The caption is rendered as its own grid row below so the boxes
-            // stay on one line; `helperText`/`error` would have put it inside
-            // this cell and pushed the box up off the checkbox's line. The
-            // association the primitive would have made is made by hand.
-            aria-describedby={qidCaptionId}
-            aria-invalid={qidValid ? undefined : true}
-          />
-
-          <div className={`flex items-center ${FIELD_BOX_HEIGHT}`}>
-            <Checkbox
-              className="text-sm text-ink-2"
-              checked={isHallOfFame}
-              onChange={(e) => setIsHallOfFame(e.target.checked)}
-            >
-              Hall of Fame
-            </Checkbox>
-          </div>
-        </div>
-
-        {/* The caption row. One line, always in the same place, whether it is
-            saying how to clear the field or why the id is refused. */}
-        <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
-          <p
-            id={qidCaptionId}
-            className={`text-sm ${qidValid ? "text-ink-3" : "text-neon-pink-text"}`}
+        <div className={`flex items-center ${FIELD_BOX_HEIGHT}`}>
+          <Checkbox
+            className="text-sm text-ink-2"
+            checked={isHallOfFame}
+            onChange={(e) => setIsHallOfFame(e.target.checked)}
           >
-            {qidValid
-              ? "Leave empty to clear it."
-              : "A Wikidata id looks like Q12345."}
-          </p>
+            Hall of Fame
+          </Checkbox>
         </div>
       </div>
 

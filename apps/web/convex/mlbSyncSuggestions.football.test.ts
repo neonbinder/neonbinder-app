@@ -1,7 +1,7 @@
 /**
  * NEO-771 (S5) — nflverse suggestions in the shared review module: the seed
  * hop, live checks, approve and dismiss on a source-keyed identity question,
- * the source-scoped sweep, and taking a football link off a player.
+ * the source-scoped sweep, and Remove Sync Links on a football player.
  *
  * Every test asserts the rows left behind. Ids are synthetic (`00-009xxxx`).
  */
@@ -12,7 +12,7 @@ import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { normalizeTeamName } from "./teams";
 import { normalizePlayerName } from "./players";
-import { linkPlayerSourceId } from "./lib/playerSourceIds";
+import { linkPlayerSourceId, unlinkPlayerSourceId } from "./lib/playerSourceIds";
 import { upsertSuggestion } from "./mlbSyncSuggestions";
 
 const modules = (import.meta as unknown as {
@@ -225,7 +225,7 @@ describe("nflverse identity questions", () => {
   });
 });
 
-describe("undoFootballLink", () => {
+describe("removeSyncLinks: football links (NEO-771)", () => {
   async function linked(t: T) {
     const w = await seedWorld(t);
     await t.run(async (ctx) => {
@@ -239,38 +239,32 @@ describe("undoFootballLink", () => {
     });
     return w;
   }
+  const preview = (t: T, playerId: Id<"players">) =>
+    t.withIdentity(ADMIN).query(api.mlbSyncSuggestions.removeSyncLinksPreview, { playerId });
 
-  test("the preview names each linked slot and what taking it off takes back", async () => {
+  test("the preview is one answer for every link, and carries no id and no slot", async () => {
     const t = convexTest(schema, modules);
     const w = await linked(t);
-    const preview = await t.withIdentity(ADMIN).query(api.mlbSyncSuggestions.undoFootballLinkPreview, {
-      playerId: w.quill,
+    const answer = await preview(t, w.quill);
+    expect(answer).toEqual({
+      birthDate: "1999-03-14",
+      birthYear: 1999,
+      stints: [expect.objectContaining({ fromYear: S, toYear: S })],
     });
-    expect(preview?.links).toEqual([
-      {
-        slot: "gsisId",
-        // F4: the ESPN id comes off with the NFL player id.
-        alsoSlots: ["espnAthleteId"],
-        birthDate: "1999-03-14",
-        birthYear: 1999,
-        stints: [expect.objectContaining({ fromYear: S, toYear: S })],
-      },
-      { slot: "espnAthleteId", alsoSlots: [], stints: [] },
-    ]);
-    expect(JSON.stringify(preview)).not.toContain("00-0090001");
-    expect(JSON.stringify(preview)).not.toContain("9000001");
+    const text = JSON.stringify(answer);
+    for (const secret of ["00-0090001", "9000001", "gsisId", "espnAthleteId", "nflverseCoach"]) {
+      expect(text).not.toContain(secret);
+    }
   });
 
-  test("taking the gsis id off takes back its data and asks who the roster person is", async () => {
+  test("the gsis id takes the ESPN id and its data with it, and asks who the roster person is", async () => {
     const t = convexTest(schema, modules);
     const w = await linked(t);
-    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoFootballLink, {
+    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, {
       playerId: w.quill,
-      slot: "gsisId",
       expect: { birthDate: "1999-03-14", stints: [{ teamId: w.team, fromYear: S, toYear: S }] },
     });
-    expect(res).toEqual({ status: "undone", asked: true });
-    // F4: the ESPN id written beside it comes off too.
+    expect(res).toEqual({ status: "removed", asked: true });
     expect(await slotsOf(t, w.quill)).toEqual([]);
     const quill = await t.run(async (ctx) => ctx.db.get(w.quill));
     expect(quill?.birthDate).toBeUndefined();
@@ -287,7 +281,7 @@ describe("undoFootballLink", () => {
     });
   });
 
-  test("undoes the season the night last read, not the calendar's (F3)", async () => {
+  test("takes back the season the night last read, not the calendar's (F3)", async () => {
     const t = convexTest(schema, modules);
     const w = await linked(t);
     const last = S - 1;
@@ -304,58 +298,115 @@ describe("undoFootballLink", () => {
         },
       });
     });
-    const preview = await t.withIdentity(ADMIN).query(api.mlbSyncSuggestions.undoFootballLinkPreview, {
-      playerId: w.quill,
-    });
-    expect(preview?.links[0]).toMatchObject({
-      slot: "gsisId",
+    expect(await preview(t, w.quill)).toMatchObject({
       stints: [expect.objectContaining({ fromYear: last, toYear: last })],
     });
-    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoFootballLink, {
+    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, {
       playerId: w.quill,
-      slot: "gsisId",
       expect: { birthDate: "1999-03-14", stints: [{ teamId: w.team, fromYear: last, toYear: last }] },
     });
-    expect(res.status).toBe("undone");
+    expect(res.status).toBe("removed");
     const quill = await t.run(async (ctx) => ctx.db.get(w.quill));
     expect(quill?.teamYears).toBeUndefined();
     const [q] = await rows(t);
     expect(q).toMatchObject({ kind: "playerIdentity", season: last });
   });
 
-  test("taking the ESPN id off takes back nothing else", async () => {
+  test("an ESPN id and an NFL coach link alone come off and take back nothing else, with no question", async () => {
     const t = convexTest(schema, modules);
     const w = await linked(t);
-    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoFootballLink, {
+    await t.run(async (ctx) => {
+      await unlinkPlayerSourceId(ctx, w.quill, "gsisId");
+      await linkPlayerSourceId(ctx, w.quill, "nflverseCoach", "Quill Ferrent");
+    });
+    expect(await slotsOf(t, w.quill)).toHaveLength(2);
+    // Only links with no data of their own: nothing but the links to list.
+    expect(await preview(t, w.quill)).toEqual({ stints: [] });
+    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, {
       playerId: w.quill,
-      slot: "espnAthleteId",
       expect: { stints: [] },
     });
-    expect(res).toEqual({ status: "undone", asked: false });
-    expect(await slotsOf(t, w.quill)).toEqual([["gsisId", "00-0090001"]]);
+    expect(res).toEqual({ status: "removed", asked: false });
+    expect(await slotsOf(t, w.quill)).toEqual([]);
     const quill = await t.run(async (ctx) => ctx.db.get(w.quill));
     expect(quill?.birthDate).toBe("1999-03-14");
     expect(quill?.teamYears).toHaveLength(1);
     expect(await rows(t)).toHaveLength(0);
   });
 
-  test("a player changed since the preview is refused with no write; an unlinked slot is notLinked", async () => {
+  test("a mixed player (MLB, NFL, ESPN, coach, Wikidata) loses every link in one write and is asked both ways", async () => {
+    const t = convexTest(schema, modules);
+    const w = await linked(t);
+    const club = await t.run(async (ctx) =>
+      ctx.db.insert("teams", {
+        name: "Fixture Nine",
+        nameNormalized: normalizeTeamName("Fixture Nine"),
+        sportId: w.sportId,
+        externalIds: { mlbamId: 900401 },
+        lastUpdated: 1,
+      }),
+    );
+    const indie = await t.run(async (ctx) =>
+      ctx.db.insert("teams", {
+        name: "Fixture Indies",
+        nameNormalized: normalizeTeamName("Fixture Indies"),
+        sportId: w.sportId,
+        lastUpdated: 1,
+      }),
+    );
+    await t.run(async (ctx) => {
+      await ctx.db.patch(w.quill, {
+        externalIds: { mlbamId: 900402, wikidataId: "Q42" },
+        teamYears: [
+          { teamId: w.team, fromYear: S, toYear: S },
+          { teamId: club, fromYear: S, toYear: S },
+          { teamId: indie, fromYear: S, toYear: S },
+        ],
+      });
+      await linkPlayerSourceId(ctx, w.quill, "nflverseCoach", "Quill Ferrent");
+    });
+    const answer = await preview(t, w.quill);
+    // The football club's and the baseball club's stints, once each; the indie stays.
+    expect(answer?.stints.map((s) => s.team._id).sort()).toEqual([w.team, club].sort());
+    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, {
+      playerId: w.quill,
+      expect: {
+        birthDate: "1999-03-14",
+        stints: [
+          { teamId: w.team, fromYear: S, toYear: S },
+          { teamId: club, fromYear: S, toYear: S },
+        ],
+      },
+    });
+    expect(res).toEqual({ status: "removed", asked: true });
+    expect(await slotsOf(t, w.quill)).toEqual([]);
+    const quill = await t.run(async (ctx) => ctx.db.get(w.quill));
+    expect(quill?.externalIds).toBeUndefined();
+    expect(quill?.birthDate).toBeUndefined();
+    expect(quill?.teamYears).toEqual([{ teamId: indie, fromYear: S, toYear: S }]);
+    // One question for each person that was linked.
+    const questions = await rows(t);
+    expect(questions.map((r) => r.syncSource ?? "mlb").sort()).toEqual(["mlb", "nflverse"]);
+    expect(await preview(t, w.quill)).toBeNull();
+  });
+
+  test("a player changed since the preview is refused with no write; no link at all is notLinked", async () => {
     const t = convexTest(schema, modules);
     const w = await linked(t);
     await expect(
-      t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoFootballLink, {
+      t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, {
         playerId: w.quill,
-        slot: "gsisId",
         expect: { stints: [] },
       }),
     ).rejects.toThrow(/changed since you opened this/);
     expect(await slotsOf(t, w.quill)).toHaveLength(2);
-    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoFootballLink, {
-      playerId: w.quill,
-      slot: "nflverseCoach",
+    expect(await rows(t)).toHaveLength(0);
+    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, {
+      playerId: w.other,
       expect: { stints: [] },
     });
     expect(res).toEqual({ status: "notLinked", asked: false });
+    expect(await preview(t, w.other)).toBeNull();
   });
 });
 

@@ -26,8 +26,8 @@ export const PLAYER_SOURCE_SLOTS = ["gsisId", "espnAthleteId", "nflverseCoach"] 
 
 /**
  * Each slot in the operator's words: the merge refusal names a slot with it
- * ("take it off that player first") and Player Management's take-off control
- * carries the same words, so the refusal points at a control that exists.
+ * ("take it off that player first"); the control that takes it off is Player
+ * Management's "Remove Sync Links".
  */
 export const SOURCE_SLOT_WORDS: Record<PlayerSourceSlot, string> = {
   gsisId: "NFL player id",

@@ -45,6 +45,7 @@ import {
 } from "./lib/mlbSyncSuggestion";
 import {
   isPlayerSourceValue,
+  PLAYER_SOURCE_SLOTS,
   syncSourceValidator,
   SYNC_SOURCES,
   type PlayerSourceSlot,
@@ -1991,7 +1992,7 @@ async function approvePlayerIdentity(
 }
 
 // ---------------------------------------------------------------------------
-// Undo link (NEO-699)
+// Remove Sync Links (NEO-699 undo link, NEO-771 football links, NEO-771 one button)
 // ---------------------------------------------------------------------------
 
 /**
@@ -2017,187 +2018,6 @@ async function mlbTeamIdsOf(
 }
 
 /**
- * What undoing the link takes from this player, for the confirm dialog; `null`
- * when he holds no MLB id (nothing to undo). Nothing here carries the MLB id.
- */
-export const undoMlbLinkPreview = query({
-  args: { playerId: v.id("players") },
-  returns: v.union(
-    v.null(),
-    v.object({
-      birthDate: v.optional(v.string()),
-      birthYear: v.optional(v.number()),
-      stints: v.array(
-        v.object({
-          team: teamLabelValidator,
-          fromYear: v.number(),
-          toYear: v.number(),
-        }),
-      ),
-    }),
-  ),
-  handler: async (ctx, args) => {
-    await requireAdmin(ctx);
-    const player = await ctx.db.get(args.playerId);
-    if (!player || player.externalIds?.mlbamId === undefined) return null;
-    const season = new Date().getUTCFullYear();
-    const plan = planUndoLink({
-      player,
-      season,
-      mlbTeamIds: await mlbTeamIdsOf(ctx, player, season),
-    });
-    const cache: TeamLabelCache = new Map();
-    const stints: Array<{
-      team: typeof teamLabelValidator.type;
-      fromYear: number;
-      toYear: number;
-    }> = [];
-    for (const stint of plan.removedStints) {
-      const team = await teamLabel(ctx, stint.teamId, cache);
-      if (team && stint.fromYear !== undefined && stint.toYear !== undefined) {
-        stints.push({ team, fromYear: stint.fromYear, toYear: stint.toYear });
-      }
-    }
-    return {
-      ...(plan.clearBirthDate && player.birthDate !== undefined
-        ? { birthDate: player.birthDate }
-        : {}),
-      ...(plan.clearBirthYear && player.birthYear !== undefined
-        ? { birthYear: player.birthYear }
-        : {}),
-      stints,
-    };
-  },
-});
-
-/**
- * Take back what an MLB link added, and ask "Who is this?" again at once.
- * Nothing is stored about the link, so this is the rule in `planUndoLink` (the
- * same one the preview shows), in one transaction:
- *  - the MLB id goes (the Wikidata id stays), then the birth date, the birth
- *    year when it is the date's, and the link season's one-season stints on
- *    MLB clubs; aliases are left as they are;
- *  - the player's `playerName` questions and the `playerBirthDate` questions
- *    that carry an MLB date go, and the birth-year question is re-read;
- *  - a `playerIdentity` `nameTie` question is raised for the person who was
- *    linked, on this player, with the other same-name players of his sport as
- *    choices. An open question marks him asked, so the nightly leaves him alone
- *    until an operator answers it.
- * `asked` says whether that question now stands (false when it could not be
- * stored, or another player still holds the id).
- */
-export const undoMlbLink = mutation({
-  args: {
-    playerId: v.id("players"),
-    /**
-     * What the preview the operator confirmed showed: the birth date that goes
-     * (absent when none does) and which stints go. A player who changed since
-     * is refused with no write.
-     */
-    expect: v.object({
-      birthDate: v.optional(v.string()),
-      stints: v.array(
-        v.object({ teamId: v.id("teams"), fromYear: v.number(), toYear: v.number() }),
-      ),
-    }),
-  },
-  returns: v.object({
-    status: v.union(v.literal("undone"), v.literal("notLinked")),
-    asked: v.boolean(),
-  }),
-  handler: async (ctx, args) => {
-    await requireAdmin(ctx);
-    const player = await ctx.db.get(args.playerId);
-    const mlbamId = player?.externalIds?.mlbamId;
-    if (!player || mlbamId === undefined) return { status: "notLinked" as const, asked: false };
-
-    const season = new Date().getUTCFullYear();
-    const plan = planUndoLink({
-      player,
-      season,
-      mlbTeamIds: await mlbTeamIdsOf(ctx, player, season),
-    });
-
-    const plannedBirthDate = plan.clearBirthDate ? player.birthDate : undefined;
-    // The stints compare as a set: the same team and years, in any order.
-    const stintKey = (stint: { teamId: Id<"teams">; fromYear?: number; toYear?: number }) =>
-      `${stint.teamId}:${stint.fromYear}:${stint.toYear}`;
-    const plannedStints = plan.removedStints.map(stintKey).sort();
-    const expectedStints = args.expect.stints.map(stintKey).sort();
-    if (
-      plannedBirthDate !== args.expect.birthDate ||
-      plannedStints.length !== expectedStints.length ||
-      plannedStints.some((key, index) => key !== expectedStints[index])
-    ) {
-      throw new ConvexError("The player changed since you opened this. Close and try again.");
-    }
-
-    const removed = new Set(plan.removeStintIndexes);
-    const kept = (player.teamYears ?? []).filter((_, index) => !removed.has(index));
-    const { mlbamId: _drop, ...restIds } = player.externalIds ?? {};
-    await ctx.db.patch(player._id, {
-      externalIds: Object.keys(restIds).length > 0 ? restIds : undefined,
-      ...(plan.clearBirthDate ? { birthDate: undefined } : {}),
-      ...(plan.clearBirthYear ? { birthYear: undefined } : {}),
-      ...(removed.size > 0 ? { teamYears: kept.length > 0 ? kept : undefined } : {}),
-      lastUpdated: Date.now(),
-    });
-
-    // The questions the link's data answered: MLB's name, MLB's birth date.
-    for (const kind of ["playerName", "playerBirthDate"] as const) {
-      const rows = await ctx.db
-        .query("mlbSyncSuggestions")
-        .withIndex("by_target_kind_and_source", (q) =>
-          q.eq("targetId", player._id).eq("kind", kind).eq("syncSource", undefined),
-        )
-        .take(IDENTITY_ROWS_PER_TARGET);
-      for (const row of rows) {
-        if (row.kind === "playerBirthDate" && row.mlbBirthDate === undefined) continue;
-        await ctx.db.delete(row._id);
-      }
-    }
-    await raiseBirthYearEdit(ctx, player._id);
-
-    // The candidates come from the baseball sport, as the nightly's do.
-    const candidateSportId = (await findBaseballSportId(ctx)) ?? player.sportId;
-    const others = (await sameNamePlayers(ctx, player.nameNormalized, candidateSportId))
-      .filter((p) => p._id !== player._id)
-      .map((p) => p._id);
-    const clearedDate =
-      plan.clearBirthDate && player.birthDate !== undefined && isBirthDate(player.birthDate)
-        ? player.birthDate
-        : undefined;
-    const outcome = await upsertSuggestion(ctx, {
-      kind: "playerIdentity",
-      targetId: player._id,
-      season,
-      reason: "nameTie",
-      mlbamId,
-      mlbName: player.name,
-      ...(clearedDate !== undefined ? { mlbBirthDate: clearedDate } : {}),
-      otherPlayerIds: capIdentityCandidates(others),
-      ...(plan.removedStints.length === 1 ? { rosterTeamId: plan.removedStints[0].teamId } : {}),
-    });
-    const asked = outcome !== "invalid" && (await mlbamHolders(ctx, mlbamId)).length === 0;
-    return { status: "undone" as const, asked };
-  },
-});
-
-// ---------------------------------------------------------------------------
-// NEO-771 (S5) — take a football link off a player
-// ---------------------------------------------------------------------------
-
-/**
- * The football slots an operator may take off a player: the ones the merge
- * refusal ("take it off that player first", `lib/playerMergePlan.ts`) names.
- */
-const footballSlotValidator = v.union(
-  v.literal("gsisId"),
-  v.literal("espnAthleteId"),
-  v.literal("nflverseCoach"),
-);
-
-/**
  * Of a player's one-season stints in `season`, the teams that carry an
  * nflverse code: `mlbTeamIdsOf` for the nflverse team slot.
  */
@@ -2219,36 +2039,6 @@ async function nflverseTeamIdsOf(
 }
 
 /**
- * What taking `slot` off `player` also takes back. Only the roster person's
- * own id (`gsisId`) wrote data beside the link (a birth date, a one-season
- * stint on a team with an nflverse code), so only it runs `planUndoLink`, the
- * MLB rule, read for the nflverse team slot. The ESPN id is a link only, and a
- * coach key's stints are manager stints, which that rule always keeps.
- */
-async function footballUndoPlan(
-  ctx: QueryCtx | MutationCtx,
-  player: Doc<"players">,
-  slot: PlayerSourceSlot,
-  season: number,
-) {
-  if (slot !== "gsisId") {
-    return { clearBirthDate: false, clearBirthYear: false, removeStintIndexes: [], removedStints: [] };
-  }
-  return planUndoLink({ player, season, mlbTeamIds: await nflverseTeamIdsOf(ctx, player, season) });
-}
-
-/**
- * F4 — the links taken off beside `slot`: the NFL player id takes the ESPN id
- * with it, as the nightly writes the two together (D2). The others go alone.
- */
-function footballSlotsGoingWith(
-  slot: PlayerSourceSlot,
-  held: Partial<Record<PlayerSourceSlot, string>>,
-): Array<"espnAthleteId"> {
-  return slot === "gsisId" && held.espnAthleteId !== undefined ? ["espnAthleteId"] : [];
-}
-
-/**
  * F3 — the season a football take-off undoes: the one the night last read
  * (`footballSyncState` nflRosters `lastRun.season`). Before any night has read
  * one, the adapter's latest-season rule's first choice, the calendar year
@@ -2263,29 +2053,103 @@ async function footballUndoSeason(ctx: QueryCtx | MutationCtx): Promise<number> 
   return row?.lastRun?.season ?? new Date().getUTCFullYear();
 }
 
+type UndoPlan = ReturnType<typeof planUndoLink>;
+
 /**
- * NEO-771 — the football links a player holds (slot names, never values) and
- * what taking each off would take back, for the confirm dialog. `null` when
- * he holds none.
+ * Every sync link a player holds, and what taking each back would take from the
+ * player's own data. `mlb` is the MLB side (`planUndoLink` read for MLB club
+ * ids, the season the link wrote); `football` is the roster person's own id
+ * (`gsisId`) side, the same rule read for the nflverse team slot, in the
+ * season the night last read. The ESPN id is a link only, and a coach key's
+ * stints are manager stints, which that rule always keeps, so neither
+ * contributes a plan.
  */
-export const undoFootballLinkPreview = query({
+type HeldLinks = {
+  held: Partial<Record<PlayerSourceSlot, string>>;
+  mlbamId?: number;
+  hasWikidata: boolean;
+  mlb?: { season: number; plan: UndoPlan };
+  football?: { season: number; plan: UndoPlan };
+};
+
+/** `null` when the player holds no sync link of any kind. */
+async function readHeldLinks(
+  ctx: QueryCtx | MutationCtx,
+  player: Doc<"players">,
+): Promise<HeldLinks | null> {
+  const held = await sourceIdsOfPlayer(ctx, player._id);
+  const mlbamId = player.externalIds?.mlbamId;
+  const hasWikidata = player.externalIds?.wikidataId !== undefined;
+  const hasFootball = PLAYER_SOURCE_SLOTS.some((slot) => held[slot] !== undefined);
+  if (mlbamId === undefined && !hasWikidata && !hasFootball) return null;
+
+  const links: HeldLinks = { held, hasWikidata };
+  if (mlbamId !== undefined) {
+    const season = new Date().getUTCFullYear();
+    links.mlbamId = mlbamId;
+    links.mlb = {
+      season,
+      plan: planUndoLink({ player, season, mlbTeamIds: await mlbTeamIdsOf(ctx, player, season) }),
+    };
+  }
+  if (held.gsisId !== undefined) {
+    const season = await footballUndoSeason(ctx);
+    links.football = {
+      season,
+      plan: planUndoLink({
+        player,
+        season,
+        mlbTeamIds: await nflverseTeamIdsOf(ctx, player, season),
+      }),
+    };
+  }
+  return links;
+}
+
+/**
+ * What all the plans take together. Each plan reads the same player, so the
+ * birth date and year go if any plan says so, and the stints are the union of
+ * the plans' (by index into `player.teamYears`).
+ */
+function combinedTakeBack(links: HeldLinks): {
+  clearBirthDate: boolean;
+  clearBirthYear: boolean;
+  removeStintIndexes: number[];
+  removedStints: UndoPlan["removedStints"];
+} {
+  const plans = [links.mlb?.plan, links.football?.plan].filter(
+    (plan): plan is UndoPlan => plan !== undefined,
+  );
+  const byIndex = new Map<number, UndoPlan["removedStints"][number]>();
+  for (const plan of plans) {
+    plan.removeStintIndexes.forEach((index, i) => byIndex.set(index, plan.removedStints[i]));
+  }
+  const removeStintIndexes = [...byIndex.keys()].sort((a, b) => a - b);
+  return {
+    clearBirthDate: plans.some((plan) => plan.clearBirthDate),
+    clearBirthYear: plans.some((plan) => plan.clearBirthYear),
+    removeStintIndexes,
+    removedStints: removeStintIndexes.map((index) => byIndex.get(index)!),
+  };
+}
+
+/**
+ * What removing the links takes from this player, for the confirm dialog;
+ * `null` when he holds no link at all. Nothing here carries an id or says
+ * which link a thing came from.
+ */
+export const removeSyncLinksPreview = query({
   args: { playerId: v.id("players") },
   returns: v.union(
     v.null(),
     v.object({
-      links: v.array(
+      birthDate: v.optional(v.string()),
+      birthYear: v.optional(v.number()),
+      stints: v.array(
         v.object({
-          slot: footballSlotValidator,
-          /**
-           * F4 — the other links that come off with this one: the ESPN id goes
-           * with the NFL player id (the nightly writes them together).
-           */
-          alsoSlots: v.array(footballSlotValidator),
-          birthDate: v.optional(v.string()),
-          birthYear: v.optional(v.number()),
-          stints: v.array(
-            v.object({ team: teamLabelValidator, fromYear: v.number(), toYear: v.number() }),
-          ),
+          team: teamLabelValidator,
+          fromYear: v.number(),
+          toYear: v.number(),
         }),
       ),
     }),
@@ -2294,55 +2158,165 @@ export const undoFootballLinkPreview = query({
     await requireAdmin(ctx);
     const player = await ctx.db.get(args.playerId);
     if (!player) return null;
-    const held = await sourceIdsOfPlayer(ctx, player._id);
-    const slots = (["gsisId", "espnAthleteId", "nflverseCoach"] as const).filter(
-      (slot) => held[slot] !== undefined,
-    );
-    if (slots.length === 0) return null;
-    const season = await footballUndoSeason(ctx);
+    const links = await readHeldLinks(ctx, player);
+    if (links === null) return null;
+    const taken = combinedTakeBack(links);
     const cache: TeamLabelCache = new Map();
-    const links = [];
-    for (const slot of slots) {
-      const plan = await footballUndoPlan(ctx, player, slot, season);
-      const stints: Array<{ team: typeof teamLabelValidator.type; fromYear: number; toYear: number }> = [];
-      for (const stint of plan.removedStints) {
-        const team = await teamLabel(ctx, stint.teamId, cache);
-        if (team && stint.fromYear !== undefined && stint.toYear !== undefined) {
-          stints.push({ team, fromYear: stint.fromYear, toYear: stint.toYear });
-        }
+    const stints: Array<{
+      team: typeof teamLabelValidator.type;
+      fromYear: number;
+      toYear: number;
+    }> = [];
+    for (const stint of taken.removedStints) {
+      const team = await teamLabel(ctx, stint.teamId, cache);
+      if (team && stint.fromYear !== undefined && stint.toYear !== undefined) {
+        stints.push({ team, fromYear: stint.fromYear, toYear: stint.toYear });
       }
-      links.push({
-        slot,
-        alsoSlots: footballSlotsGoingWith(slot, held),
-        ...(plan.clearBirthDate && player.birthDate !== undefined ? { birthDate: player.birthDate } : {}),
-        ...(plan.clearBirthYear && player.birthYear !== undefined ? { birthYear: player.birthYear } : {}),
-        stints,
-      });
     }
-    return { links };
+    return {
+      ...(taken.clearBirthDate && player.birthDate !== undefined
+        ? { birthDate: player.birthDate }
+        : {}),
+      ...(taken.clearBirthYear && player.birthYear !== undefined
+        ? { birthYear: player.birthYear }
+        : {}),
+      stints,
+    };
   },
 });
 
 /**
- * NEO-771 — take one football link off a player: the port of `undoMlbLink`
- * for the side-table slots, in one transaction.
- *  - `gsisId` (the roster person's own id): exactly `undoMlbLink`. The link
- *    goes, with the ESPN id written beside it (F4), then the birth date, the birth year when it is the date's, and the
- *    link season's one-season playing stints on teams with an nflverse code;
- *    nflverse's `playerName` and dated `playerBirthDate` questions on him go,
- *    the birth-year question is re-read, and a `nameTie` "Who is this?" is
- *    raised for the person who was linked, so the nightly leaves him alone
- *    until an operator answers.
- *  - `espnAthleteId`, `nflverseCoach`: the link goes and nothing else. The ESPN
- *    id wrote nothing beside itself, and a coach with no slot holder is asked
- *    about by the nightly anyway (D18: a coach is never linked by name).
- * `expect` is what the confirmed preview showed for that slot; a player who
- * changed since is refused with no write.
+ * The questions MLB's link data answered go, and "Who is this?" is raised for
+ * the person who was linked, on this player, with the other same-name players
+ * of his sport as choices. An open question marks him asked, so the nightly
+ * leaves him alone until an operator answers it. `asked` says whether that
+ * question now stands (false when it could not be stored, or another player
+ * still holds the id). `player` is the row as it stood before the write.
  */
-export const undoFootballLink = mutation({
+async function raiseMlbQuestion(
+  ctx: MutationCtx,
+  player: Doc<"players">,
+  mlbamId: number,
+  mlb: { season: number; plan: UndoPlan },
+): Promise<boolean> {
+  const { season, plan } = mlb;
+  // The questions the link's data answered: MLB's name, MLB's birth date.
+  for (const kind of ["playerName", "playerBirthDate"] as const) {
+    const rows = await ctx.db
+      .query("mlbSyncSuggestions")
+      .withIndex("by_target_kind_and_source", (q) =>
+        q.eq("targetId", player._id).eq("kind", kind).eq("syncSource", undefined),
+      )
+      .take(IDENTITY_ROWS_PER_TARGET);
+    for (const row of rows) {
+      if (row.kind === "playerBirthDate" && row.mlbBirthDate === undefined) continue;
+      await ctx.db.delete(row._id);
+    }
+  }
+  await raiseBirthYearEdit(ctx, player._id);
+
+  // The candidates come from the baseball sport, as the nightly's do.
+  const candidateSportId = (await findBaseballSportId(ctx)) ?? player.sportId;
+  const others = (await sameNamePlayers(ctx, player.nameNormalized, candidateSportId))
+    .filter((p) => p._id !== player._id)
+    .map((p) => p._id);
+  const clearedDate =
+    plan.clearBirthDate && player.birthDate !== undefined && isBirthDate(player.birthDate)
+      ? player.birthDate
+      : undefined;
+  const outcome = await upsertSuggestion(ctx, {
+    kind: "playerIdentity",
+    targetId: player._id,
+    season,
+    reason: "nameTie",
+    mlbamId,
+    mlbName: player.name,
+    ...(clearedDate !== undefined ? { mlbBirthDate: clearedDate } : {}),
+    otherPlayerIds: capIdentityCandidates(others),
+    ...(plan.removedStints.length === 1 ? { rosterTeamId: plan.removedStints[0].teamId } : {}),
+  });
+  return outcome !== "invalid" && (await mlbamHolders(ctx, mlbamId)).length === 0;
+}
+
+/**
+ * `raiseMlbQuestion` for nflverse and the roster person's own id (`gsisId`):
+ * nflverse's `playerName` and dated `playerBirthDate` questions on him go, the
+ * birth-year question is re-read, and a `nameTie` "Who is this?" is raised so
+ * the nightly leaves him alone until an operator answers.
+ */
+async function raiseFootballQuestion(
+  ctx: MutationCtx,
+  player: Doc<"players">,
+  gsisId: string,
+  football: { season: number; plan: UndoPlan },
+): Promise<boolean> {
+  const { season, plan } = football;
+  // The questions the link's data answered: nflverse's name and birth date.
+  for (const kind of ["playerName", "playerBirthDate"] as const) {
+    const rows = await ctx.db
+      .query("mlbSyncSuggestions")
+      .withIndex("by_target_kind_and_source", (q) =>
+        q.eq("targetId", player._id).eq("kind", kind).eq("syncSource", "nflverse"),
+      )
+      .take(IDENTITY_ROWS_PER_TARGET);
+    for (const row of rows) {
+      if (row.kind === "playerBirthDate" && row.mlbBirthDate === undefined) continue;
+      await ctx.db.delete(row._id);
+    }
+  }
+  await raiseBirthYearEdit(ctx, player._id);
+
+  // The candidates come from the football sport, as the nightly's do.
+  const candidateSportId = (await findFootballSportId(ctx)) ?? player.sportId;
+  const others = (await sameNamePlayers(ctx, player.nameNormalized, candidateSportId))
+    .filter((p) => p._id !== player._id)
+    .map((p) => p._id);
+  const clearedDate =
+    plan.clearBirthDate && player.birthDate !== undefined && isBirthDate(player.birthDate)
+      ? player.birthDate
+      : undefined;
+  const outcome = await upsertSuggestion(ctx, {
+    kind: "playerIdentity",
+    targetId: player._id,
+    season,
+    syncSource: "nflverse",
+    reason: "nameTie",
+    sourceId: { slot: "gsisId", value: gsisId },
+    mlbName: player.name,
+    ...(clearedDate !== undefined ? { mlbBirthDate: clearedDate } : {}),
+    otherPlayerIds: capIdentityCandidates(others),
+    ...(plan.removedStints.length === 1 ? { rosterTeamId: plan.removedStints[0].teamId } : {}),
+  });
+  return outcome !== "invalid" && (await playerIdsBySourceId(ctx, "gsisId", gsisId)).length === 0;
+}
+
+/**
+ * Take every sync link off a player, in one transaction: what the MLB Undo
+ * link did (NEO-699), what each football take-off did (NEO-771), and the
+ * Wikidata id, as one operation. Nothing is stored about what a link added, so
+ * this is the rule in `planUndoLink` (the same one the preview shows), once
+ * per side that holds an id:
+ *  - the MLB id and the Wikidata id come off `externalIds`; the football ids
+ *    (the NFL player id with the ESPN id written beside it, then any NFL coach
+ *    link) are unlinked;
+ *  - the birth date, the birth year when it is the date's, and the link
+ *    season's one-season playing stints on clubs with an MLB or nflverse id go;
+ *    aliases are left as they are;
+ *  - each source's `playerName` and dated `playerBirthDate` questions on the
+ *    player go, the birth-year question is re-read, and a `playerIdentity`
+ *    `nameTie` question is raised for the MLB id and for the NFL player id,
+ *    the ones that were linked. An open question marks him asked, so the
+ *    nightly leaves him alone until an operator answers it.
+ * `asked` says whether any of those questions now stands.
+ */
+export const removeSyncLinks = mutation({
   args: {
     playerId: v.id("players"),
-    slot: footballSlotValidator,
+    /**
+     * What the preview the operator confirmed showed: the birth date that goes
+     * (absent when none does) and which stints go. A player who changed since
+     * is refused with no write.
+     */
     expect: v.object({
       birthDate: v.optional(v.string()),
       stints: v.array(
@@ -2351,23 +2325,22 @@ export const undoFootballLink = mutation({
     }),
   },
   returns: v.object({
-    status: v.union(v.literal("undone"), v.literal("notLinked")),
+    status: v.union(v.literal("removed"), v.literal("notLinked")),
     asked: v.boolean(),
   }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const player = await ctx.db.get(args.playerId);
     if (!player) return { status: "notLinked" as const, asked: false };
-    const held = await sourceIdsOfPlayer(ctx, player._id);
-    const value = held[args.slot];
-    if (value === undefined) return { status: "notLinked" as const, asked: false };
+    const links = await readHeldLinks(ctx, player);
+    if (links === null) return { status: "notLinked" as const, asked: false };
 
-    const season = await footballUndoSeason(ctx);
-    const plan = await footballUndoPlan(ctx, player, args.slot, season);
-    const plannedBirthDate = plan.clearBirthDate ? player.birthDate : undefined;
+    const taken = combinedTakeBack(links);
+    const plannedBirthDate = taken.clearBirthDate ? player.birthDate : undefined;
+    // The stints compare as a set: the same team and years, in any order.
     const stintKey = (stint: { teamId: Id<"teams">; fromYear?: number; toYear?: number }) =>
       `${stint.teamId}:${stint.fromYear}:${stint.toYear}`;
-    const plannedStints = plan.removedStints.map(stintKey).sort();
+    const plannedStints = taken.removedStints.map(stintKey).sort();
     const expectedStints = args.expect.stints.map(stintKey).sort();
     if (
       plannedBirthDate !== args.expect.birthDate ||
@@ -2377,61 +2350,36 @@ export const undoFootballLink = mutation({
       throw new ConvexError("The player changed since you opened this. Close and try again.");
     }
 
-    await unlinkPlayerSourceId(ctx, player._id, args.slot);
-    for (const also of footballSlotsGoingWith(args.slot, held)) {
-      await unlinkPlayerSourceId(ctx, player._id, also);
-    }
-    if (args.slot !== "gsisId") return { status: "undone" as const, asked: false };
-
-    const removed = new Set(plan.removeStintIndexes);
+    const removed = new Set(taken.removeStintIndexes);
     const kept = (player.teamYears ?? []).filter((_, index) => !removed.has(index));
-    if (plan.clearBirthDate || plan.clearBirthYear || removed.size > 0) {
+    const { mlbamId: _mlbamId, wikidataId: _wikidataId, ...restIds } = player.externalIds ?? {};
+    const idsChanged = links.mlbamId !== undefined || links.hasWikidata;
+    if (idsChanged || taken.clearBirthDate || taken.clearBirthYear || removed.size > 0) {
       await ctx.db.patch(player._id, {
-        ...(plan.clearBirthDate ? { birthDate: undefined } : {}),
-        ...(plan.clearBirthYear ? { birthYear: undefined } : {}),
+        ...(idsChanged
+          ? { externalIds: Object.keys(restIds).length > 0 ? restIds : undefined }
+          : {}),
+        ...(taken.clearBirthDate ? { birthDate: undefined } : {}),
+        ...(taken.clearBirthYear ? { birthYear: undefined } : {}),
         ...(removed.size > 0 ? { teamYears: kept.length > 0 ? kept : undefined } : {}),
         lastUpdated: Date.now(),
       });
     }
 
-    // The questions the link's data answered: nflverse's name and birth date.
-    for (const kind of ["playerName", "playerBirthDate"] as const) {
-      const rows = await ctx.db
-        .query("mlbSyncSuggestions")
-        .withIndex("by_target_kind_and_source", (q) =>
-          q.eq("targetId", player._id).eq("kind", kind).eq("syncSource", "nflverse"),
-        )
-        .take(IDENTITY_ROWS_PER_TARGET);
-      for (const row of rows) {
-        if (row.kind === "playerBirthDate" && row.mlbBirthDate === undefined) continue;
-        await ctx.db.delete(row._id);
-      }
+    // The football ids, the NFL player id first (it is the first slot) and the
+    // ESPN id written beside it with it.
+    const footballValue = links.held.gsisId;
+    for (const slot of PLAYER_SOURCE_SLOTS) {
+      if (links.held[slot] !== undefined) await unlinkPlayerSourceId(ctx, player._id, slot);
     }
-    await raiseBirthYearEdit(ctx, player._id);
 
-    // The candidates come from the football sport, as the nightly's do.
-    const candidateSportId = (await findFootballSportId(ctx)) ?? player.sportId;
-    const others = (await sameNamePlayers(ctx, player.nameNormalized, candidateSportId))
-      .filter((p) => p._id !== player._id)
-      .map((p) => p._id);
-    const clearedDate =
-      plan.clearBirthDate && player.birthDate !== undefined && isBirthDate(player.birthDate)
-        ? player.birthDate
-        : undefined;
-    const outcome = await upsertSuggestion(ctx, {
-      kind: "playerIdentity",
-      targetId: player._id,
-      season,
-      syncSource: "nflverse",
-      reason: "nameTie",
-      sourceId: { slot: "gsisId", value },
-      mlbName: player.name,
-      ...(clearedDate !== undefined ? { mlbBirthDate: clearedDate } : {}),
-      otherPlayerIds: capIdentityCandidates(others),
-      ...(plan.removedStints.length === 1 ? { rosterTeamId: plan.removedStints[0].teamId } : {}),
-    });
-    const asked =
-      outcome !== "invalid" && (await playerIdsBySourceId(ctx, "gsisId", value)).length === 0;
-    return { status: "undone" as const, asked };
+    let asked = false;
+    if (links.mlb && links.mlbamId !== undefined) {
+      if (await raiseMlbQuestion(ctx, player, links.mlbamId, links.mlb)) asked = true;
+    }
+    if (links.football && footballValue !== undefined) {
+      if (await raiseFootballQuestion(ctx, player, footballValue, links.football)) asked = true;
+    }
+    return { status: "removed" as const, asked };
   },
 });

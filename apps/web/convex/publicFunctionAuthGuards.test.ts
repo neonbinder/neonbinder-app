@@ -1665,17 +1665,9 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
       (w, t) => t.mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: w.teamNameId }),
     ],
     [
-      "undoMlbLink (NEO-701)",
-      (w, t) => t.mutation(api.mlbSyncSuggestions.undoMlbLink, {
+      "removeSyncLinks (NEO-701, NEO-771)",
+      (w, t) => t.mutation(api.mlbSyncSuggestions.removeSyncLinks, {
         playerId: w.targetPlayerId,
-        expect: { stints: [] },
-      }),
-    ],
-    [
-      "undoFootballLink (NEO-771)",
-      (w, t) => t.mutation(api.mlbSyncSuggestions.undoFootballLink, {
-        playerId: w.targetPlayerId,
-        slot: "gsisId",
         expect: { stints: [] },
       }),
     ],
@@ -1777,24 +1769,21 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
   test("NEO-771: an admin's football reads carry no source id key, slot or value", async () => {
     const w = await world();
     const admin = w.t.withIdentity(ADMIN);
-    const preview = await admin.query(api.mlbSyncSuggestions.undoFootballLinkPreview, {
+    const preview = await admin.query(api.mlbSyncSuggestions.removeSyncLinksPreview, {
       playerId: w.targetPlayerId,
     });
     const pending = await admin.query(api.mlbSyncSuggestions.listPending, { screen: "players" });
     const forTarget = await admin.query(api.mlbSyncSuggestions.forTarget, { targetId: w.candidateId });
-    // Not vacuous: the preview lists the held link, and both reads show the
-    // nflverse question.
-    expect(preview?.links.map((l) => l.slot)).toEqual(["gsisId"]);
+    // Not vacuous: the player holds a link, so the preview answers (it says
+    // nothing of which one), and both reads show the nflverse question.
+    expect(preview).not.toBeNull();
     expect(pending.rows.some((r) => r.targetId === w.candidateId)).toBe(true);
     expect(forTarget.length).toBeGreaterThan(0);
-    // The preview names a held slot by design (the confirm dialog's words come
-    // from it); everything else it carries must hold no key, slot or value.
-    const previewRest = preview?.links.map(({ slot: _slot, ...rest }) => rest);
-    const everything = [JSON.stringify(previewRest), JSON.stringify(pending), JSON.stringify(forTarget)].join("\n");
+    const everything = [JSON.stringify(preview), JSON.stringify(pending), JSON.stringify(forTarget)].join("\n");
     for (const secret of FOOTBALL_SECRETS) expect(everything).not.toContain(secret);
   });
 
-  test("NEO-701: the undo preview and the candidate careers carry no MLB id either, and the preview is not vacuous", async () => {
+  test("NEO-701: the removal preview and the candidate careers carry no MLB id either, and the preview is not vacuous", async () => {
     const w = await world();
     const season = new Date().getUTCFullYear();
     await w.t.run(async (ctx) => {
@@ -1806,7 +1795,7 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
       await ctx.db.patch(w.candidateId, { teamYears: [{ teamId: w.rosterTeamId, fromYear: 2020, toYear: 2021 }] });
     });
     const admin = w.t.withIdentity(ADMIN);
-    const preview = await admin.query(api.mlbSyncSuggestions.undoMlbLinkPreview, { playerId: w.targetPlayerId });
+    const preview = await admin.query(api.mlbSyncSuggestions.removeSyncLinksPreview, { playerId: w.targetPlayerId });
     expect(preview).toMatchObject({ birthDate: "1991-03-04", stints: [{ team: { name: "Hounds" } }] });
     const careers = await admin.query(api.mlbSyncSuggestions.forTarget, { targetId: w.targetPlayerId });
     // Not vacuous: the identity view carries the stints the pin must cover.

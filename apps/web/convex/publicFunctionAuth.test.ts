@@ -407,10 +407,10 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
         return t.mutation(api.mlbSyncSuggestions.dismiss, { suggestionId });
       },
     ],
-    // NEO-701 (Undo link): the preview and the undo, both admin-only. A player
-    // row is seeded because the id validator runs before the handler.
+    // NEO-771 (Remove Sync Links): the preview and the removal, both admin-only.
+    // A player row is seeded because the id validator runs before the handler.
     [
-      "mlbSyncSuggestions.undoMlbLinkPreview",
+      "mlbSyncSuggestions.removeSyncLinksPreview",
       async (t, sportId) => {
         const playerId = await t.run(async (ctx) =>
           ctx.db.insert("players", {
@@ -421,11 +421,11 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
             lastUpdated: 1,
           }),
         );
-        return t.query(api.mlbSyncSuggestions.undoMlbLinkPreview, { playerId });
+        return t.query(api.mlbSyncSuggestions.removeSyncLinksPreview, { playerId });
       },
     ],
     [
-      "mlbSyncSuggestions.undoMlbLink",
+      "mlbSyncSuggestions.removeSyncLinks",
       async (t, sportId) => {
         const playerId = await t.run(async (ctx) =>
           ctx.db.insert("players", {
@@ -436,30 +436,7 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
             lastUpdated: 1,
           }),
         );
-        return t.mutation(api.mlbSyncSuggestions.undoMlbLink, { playerId, expect: { stints: [] } });
-      },
-    ],
-    // NEO-771: the football undo preview and the detach, both admin-only.
-    [
-      "mlbSyncSuggestions.undoFootballLinkPreview",
-      async (t, sportId) => {
-        const playerId = await t.run(async (ctx) =>
-          ctx.db.insert("players", { name: "Quill Ferrent", nameNormalized: "ferrent quill", sportId, lastUpdated: 1 }),
-        );
-        return t.query(api.mlbSyncSuggestions.undoFootballLinkPreview, { playerId });
-      },
-    ],
-    [
-      "mlbSyncSuggestions.undoFootballLink",
-      async (t, sportId) => {
-        const playerId = await t.run(async (ctx) =>
-          ctx.db.insert("players", { name: "Quill Ferrent", nameNormalized: "ferrent quill", sportId, lastUpdated: 1 }),
-        );
-        return t.mutation(api.mlbSyncSuggestions.undoFootballLink, {
-          playerId,
-          slot: "gsisId",
-          expect: { stints: [] },
-        });
+        return t.mutation(api.mlbSyncSuggestions.removeSyncLinks, { playerId, expect: { stints: [] } });
       },
     ],
     // NEO-726 (Merge into…): the preview and the paged merge, both admin-only.
