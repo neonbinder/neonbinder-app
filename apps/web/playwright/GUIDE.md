@@ -1143,7 +1143,9 @@ seed:
 | --- | --- |
 | *(omitted)* | BSC + SportLots credentials (+ the EasyPost key, when configured) |
 | `sportlots` / `buysportscards` | just that platform's credentials (credential-gate fixtures) |
-| `label-scans` | one `labelPurchases` row plus a four-scan tracker snapshot, for `labels/scan-visibility` |
+| `label-scans` | one `labelPurchases` row ("Scan Fixture Buyer") plus a four-scan tracker snapshot, for `labels/scan-visibility`. Also sets this account's public profile display name to "Dugout Card Shop" (creating a profile if there is none) |
+| `label-scans-empty` | a second `labelPurchases` row ("Scan Fixture Empty Buyer") with a buyer link and no scans (`pre_transit`); alone it files only that row, with `label-scans` both. Also sets this account's public profile display name to "Dugout Card Shop" |
+| `label-scans-problem` | two more `labelPurchases` rows, each with a buyer link: "Scan Fixture Returned Buyer" (`return_to_sender`, two scans: the Madison WI "Origin Processing Cancellation of Postage" postmark, then a "Return to Sender" scan in Olympia) and "Scan Fixture Failed Buyer" (`failure`, no scans). Alone it files only these two; it combines with the other two selectors. A spec reads each buyer link off Label History by the recipient heading, as for the other rows. Also sets this account's public profile display name to "Dugout Card Shop" |
 | `ebay` | connects the worker's main fake eBay seller (NEO-555: a consent code minted and spent server-side; no password, no browser login) and, with `listing=on`, starts listing. A deployment still on the sandbox connects its seller by refresh token (`DEV_EBAY_REFRESH_TOKEN`). SKIPPED, not failed, when eBay is paused or unwired: the eBay spec then fails loudly on its next assert, by name (NEO-415) |
 
 A fixture selector is handled before the credential loop, so asking for it

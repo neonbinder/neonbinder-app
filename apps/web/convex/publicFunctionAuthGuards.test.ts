@@ -2542,3 +2542,178 @@ describe("NEO-749 — a refused MySlabs setting or connect by another signed-in 
     expect(fetched).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// NEO-764 — the buyer's scan page: an anonymous holder of a token reads one
+// label's scans and nothing else about it.
+// ---------------------------------------------------------------------------
+
+describe("NEO-764 — publicTracking.scanPage never ships a label's private fields", () => {
+  const SCAN_TOKEN = "Qw3_-Er5Ty7Ui9Op1As2Df";
+  const NOW = 1_700_000_000_000;
+
+  test("every forbidden field is seeded with a distinctive value and none of its key or value comes back", async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("labelPurchases", {
+        userId: "user_guard_seller_7f3a",
+        easypostShipmentId: "shp_guard_7f3a9c",
+        trackingCode: "9400guard7f3a9c000000000000",
+        costCents: 73917,
+        weightOz: 48211,
+        toAddress: {
+          name: "Guardname Recipient",
+          company: "Guardco Holdings",
+          line1: "7391 Guardline Boulevard",
+          line2: "Guardsuite 4821",
+          city: "Guardcity",
+          state: "ZX",
+          postalCode: "73917",
+          country: "ZZ",
+        },
+        labelUrl: "https://guard-labels.invalid/7f3a9c.png",
+        purchasedAt: NOW,
+        trackerId: "trk_guard_7f3a9c",
+        trackingStatus: "in_transit",
+        trackingStatusDetail: "guard_status_detail_7f3a",
+        trackerUpdatedAt: 1_711_111_111_111,
+        lastScanAt: 1_722_222_222_222,
+        estDeliveryAt: 1_777_777_777_777,
+        publicTrackingUrl: "https://guard-tracking.invalid/7f3a9c",
+        lastRefreshAt: 1_733_333_333_333,
+        scans: [
+          {
+            at: NOW,
+            status: "in_transit",
+            message: "Arrived at USPS Regional Facility",
+            city: "TACOMA",
+            state: "WA",
+            zip: "98409-guardzip",
+            country: "GUARDCOUNTRY",
+          },
+        ],
+        scanPageToken: SCAN_TOKEN,
+      });
+      // The seller's public profile: only its name (and logo) may come back.
+      await ctx.db.insert("publicProfiles", {
+        userId: "user_guard_seller_7f3a",
+        username: "guard-handle-7f3a",
+        displayName: "Guard Store Name",
+        photoUrl: "https://guard-photos.invalid/logo.png",
+        tagline: "guardtagline7f3a",
+        brandColor1: "#7f3a9c",
+        brandColor2: "#9c3a7f",
+        ebayUrl: "https://guard-ebay.invalid/7f3a",
+        buySportsCardsUrl: "https://guard-bsc.invalid/7f3a",
+        sportlotsUrl: "https://guard-sl.invalid/7f3a",
+        mySlabsUrl: "https://guard-slabs.invalid/7f3a",
+        myCardPostUrl: "https://guard-post.invalid/7f3a",
+        paypalUsername: "guardpaypal7f3a",
+        paypalEmail: "guardpaypal7f3a@guard.invalid",
+        venmoUsername: "guardvenmo7f3a",
+        cashAppUsername: "guardcashapp7f3a",
+        twitterUrl: "https://guard-twitter.invalid/7f3a",
+        instagramUrl: "https://guard-insta.invalid/7f3a",
+        tiktokUrl: "https://guard-tiktok.invalid/7f3a",
+        youtubeUrl: "https://guard-youtube.invalid/7f3a",
+        facebookUrl: "https://guard-fb.invalid/7f3a",
+        threadsUrl: "https://guard-threads.invalid/7f3a",
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+    });
+
+    const result = await t.query(api.publicTracking.scanPage, { token: SCAN_TOKEN });
+    expect(result).not.toBeNull();
+    const text = JSON.stringify(result);
+
+    // The answer is the allowlist and nothing more: exactly these keys.
+    expect(Object.keys(result!).sort()).toEqual(["purchasedAt", "scans", "seller", "status"]);
+    expect(Object.keys(result!.seller!).sort()).toEqual(["name", "photoUrl"]);
+    expect(text).toContain("Arrived at USPS Regional Facility");
+    // ...plus the seller's store name and logo, and the purchase date.
+    expect(text).toContain("Guard Store Name");
+    expect(text).toContain("guard-photos.invalid/logo.png");
+
+    for (const key of [
+      "zip",
+      "country",
+      "trackingCode",
+      "toAddress",
+      "company",
+      "line1",
+      "line2",
+      "postalCode",
+      "userId",
+      "easypostShipmentId",
+      "trackerId",
+      "costCents",
+      "weightOz",
+      "labelUrl",
+      "publicTrackingUrl",
+      "estDeliveryAt",
+      "trackingStatusDetail",
+      "scanPageToken",
+      "username",
+      "displayName",
+      "tagline",
+      "brandColor1",
+      "brandColor2",
+      "paypalUsername",
+      "paypalEmail",
+      "twitterUrl",
+      "ebayUrl",
+      "trackerUpdatedAt",
+      "lastScanAt",
+      "lastRefreshAt",
+    ]) {
+      expect(text, `key ${key}`).not.toContain(`"${key}"`);
+    }
+
+    for (const value of [
+      "user_guard_seller_7f3a",
+      "shp_guard_7f3a9c",
+      "9400guard7f3a9c000000000000",
+      "73917",
+      "48211",
+      "Guardname Recipient",
+      "Guardco Holdings",
+      "7391 Guardline Boulevard",
+      "Guardsuite 4821",
+      "Guardcity",
+      "ZX",
+      "ZZ",
+      "guard-labels.invalid",
+      "trk_guard_7f3a9c",
+      "guard_status_detail_7f3a",
+      "1777777777777",
+      "1711111111111",
+      "1722222222222",
+      "1733333333333",
+      "guard-tracking.invalid",
+      "guard-handle-7f3a",
+      "guardtagline7f3a",
+      "#7f3a9c",
+      "#9c3a7f",
+      "guard-ebay.invalid",
+      "guard-bsc.invalid",
+      "guard-sl.invalid",
+      "guard-slabs.invalid",
+      "guard-post.invalid",
+      "guardpaypal7f3a",
+      "guardvenmo7f3a",
+      "guardcashapp7f3a",
+      "guard-twitter.invalid",
+      "guard-insta.invalid",
+      "guard-tiktok.invalid",
+      "guard-youtube.invalid",
+      "guard-fb.invalid",
+      "guard-threads.invalid",
+      "98409-guardzip",
+      "GUARDCOUNTRY",
+      SCAN_TOKEN,
+    ]) {
+      expect(text, `value ${value}`).not.toContain(value);
+    }
+  });
+});

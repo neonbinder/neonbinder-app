@@ -40,7 +40,7 @@ vi.mock("@/convex/_generated/api", () => ({
   },
 }));
 
-type Profile = Record<string, string | undefined> | undefined;
+type Profile = Record<string, string | undefined> | null | undefined;
 let currentProfile: Profile;
 const mockUpsert = vi.fn();
 
@@ -68,22 +68,72 @@ const displayName = () =>
   screen.getByLabelText(/Display Name/i) as HTMLInputElement;
 
 beforeEach(() => {
-  currentProfile = undefined;
+  // `undefined` is "the query has not answered"; `null` is "no profile yet".
+  currentProfile = null;
   mockUpsert.mockReset();
 });
 
-describe("PublicProfileEditor — hydration", () => {
-  it("populates the form once the profile arrives", () => {
-    const { rerender } = render(<PublicProfileEditor />);
-    expect(tagline().value).toBe("");
+describe("PublicProfileEditor — loading (NEO-764)", () => {
+  it("shows a status and no editable fields until the query answers", () => {
+    currentProfile = undefined;
+    render(<PublicProfileEditor />);
 
-    currentProfile = profile();
+    expect(screen.getByRole("status").textContent).toBe("Loading your profile…");
+    expect(screen.queryByLabelText(/Tagline/i)).toBeNull();
+    expect(screen.queryByLabelText(/Display Name/i)).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /save/i })).toBeNull();
+  });
+
+  it("mounts the form already filled in once the profile arrives", () => {
+    currentProfile = undefined;
+    const { rerender } = render(<PublicProfileEditor />);
+
+    currentProfile = profile({ brandColor1: "#112233" });
     rerender(<PublicProfileEditor />);
+
+    expect(screen.queryByText("Loading your profile…")).toBeNull();
+    expect(tagline().value).toBe("Vintage baseball");
+    expect(displayName().value).toBe("Collector");
+    expect(
+      (screen.getByLabelText("Brand hex code 1") as HTMLInputElement).value,
+    ).toBe("#112233");
+  });
+
+  it("prefills every field on the very first render of a saved profile", () => {
+    currentProfile = profile();
+    render(<PublicProfileEditor />);
 
     expect(tagline().value).toBe("Vintage baseball");
     expect(displayName().value).toBe("Collector");
+    expect((screen.getByLabelText(/^Username/) as HTMLInputElement).value).toBe(
+      "collector",
+    );
+    expect(
+      (screen.getByLabelText(/Venmo username/i) as HTMLInputElement).value,
+    ).toBe("collector-venmo");
+    expect(
+      (screen.getByLabelText(/^eBay Store URL$/) as HTMLInputElement).value,
+    ).toBe("https://www.ebay.com/str/collector");
   });
 
+  it("shows empty fields and the default brand colours when there is no profile", () => {
+    currentProfile = null;
+    render(<PublicProfileEditor />);
+
+    expect(screen.queryByText("Loading your profile…")).toBeNull();
+    expect(tagline().value).toBe("");
+    expect(displayName().value).toBe("");
+    expect(
+      (screen.getByLabelText("Brand hex code 1") as HTMLInputElement).value,
+    ).toBe("#00D558");
+    expect(
+      (screen.getByLabelText("Brand hex code 2") as HTMLInputElement).value,
+    ).toBe("#A44AFF");
+  });
+});
+
+describe("PublicProfileEditor — hydration", () => {
   it("re-hydrates on a later push while the form is still pristine", () => {
     currentProfile = profile();
     const { rerender } = render(<PublicProfileEditor />);

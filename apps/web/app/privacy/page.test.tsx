@@ -40,7 +40,7 @@ describe("PrivacyPage", () => {
 
   it("shows the last-updated date", () => {
     renderPrivacy();
-    expect(screen.getByText("December 7, 2026").getAttribute("datetime")).toBe("2026-12-07");
+    expect(screen.getByText("December 8, 2026").getAttribute("datetime")).toBe("2026-12-08");
   });
 
   it("says a scan cropped by hand is read again by the same services (NEO-481)", () => {

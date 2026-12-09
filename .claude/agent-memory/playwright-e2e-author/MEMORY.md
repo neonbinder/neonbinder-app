@@ -254,7 +254,11 @@
 - [BSC token reads/min](patterns_bsc_token_reads_per_minute_and_convex_log_stream.md) — "couldn't sign in to BSC" = browser-service 60/min per key; stream logs before the run
 - [dnd autoscroll hold](patterns_dnd_autoscroll_hold_and_box_gaps.md) — clock.runFor hold; over-nothing scrolls the active pane
 - [Parallel build per tick](patterns_parallel_build_followed_per_tick.md) — followParallelBuild: each k-of-N tick own 7 s + BSC; Stopping… first; end is plain 7 s
+- [Clipboard by paste, Vercel-only specs](patterns_clipboard_by_paste_and_vercel_only_request_specs.md) — paste into setContent field; previews always noindex
+- [Seed hours span variable days](patterns_seed_relative_hours_span_variable_days.md) — now-minus-hours fixtures: day groups vary by clock; derive days from items
+- [Phone-fit rail, aria-hidden marker plants](patterns_phone_fit_rail_and_aria_hidden_marker_plants.md) — scroll list in, toBeInViewport ratio 1 per stop; aria-hidden "!" plant stays green, plant the h1/words
 - [Plant red leaves worker rows](patterns_plant_red_leaves_worker_rows_run_fresh.md) — mid-spec red leaves minted box/copies; final batch --fresh; Checklists tab re-drill
 - [Prove not clipped](patterns_prove_an_element_is_not_clipped.md) — scroll the row, not the tile; ratio 0.99; wide plant passes on mobile
 - [Stale effect eats focus ref](patterns_pending_focus_ref_eaten_by_a_stale_effect.md) — intermittent toBeFocused after an action; no-act createRoot repro
 - [Parallel build re-run reds](patterns_parallel_build_rerun_on_one_seed_reds_at_first_tick.md) — 2nd run per seed deletes 2x303 cards, tick 1 > 7 s; before/after log timing
+- [fill races late hydration](patterns_fill_races_a_late_hydrating_form.md) — saved value prefixed to typed text = fill before load; fix = status + mount on answer

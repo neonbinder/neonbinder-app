@@ -291,7 +291,9 @@ jobs:
         id: deploy
         run: |
           set -euo pipefail
-          URL="$(vercel deploy --prod --skip-domain --token="$VERCEL_TOKEN")"
+          # OG_ORIGIN: the hosted build's og-previews.mjs step needs the public origin for
+          # og:image; a staged (--skip-domain) deployment's own host is not what people share.
+          URL="$(vercel deploy --prod --skip-domain --build-env OG_ORIGIN=https://neonbinder.io --token="$VERCEL_TOKEN")"
           if [ -z "$URL" ]; then
             echo "::error::vercel deploy returned no URL"; exit 1
           fi

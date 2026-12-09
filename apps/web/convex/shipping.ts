@@ -27,7 +27,7 @@ import {
   trackerSnapshotValidator,
   trackingScanValidator,
 } from "./schema";
-import { sanitizeSnapshot } from "./shipmentTracking";
+import { newScanPageToken, sanitizeSnapshot } from "./shipmentTracking";
 
 /**
  * Drop keys whose value is `undefined`.
@@ -78,6 +78,9 @@ const labelPurchaseDocValidator = v.object({
   publicTrackingUrl: v.optional(v.string()),
   scans: v.optional(v.array(trackingScanValidator)),
   lastRefreshAt: v.optional(v.number()),
+  // NEO-764 — the buyer scan page's token. Hand-kept like the rest: leave it
+  // out and `listMyLabelPurchases` throws for every seller.
+  scanPageToken: v.optional(v.string()),
 });
 
 /**
@@ -231,6 +234,8 @@ export const recordLabelPurchase = internalMutation({
       toAddress: args.toAddress,
       labelUrl: args.labelUrl,
       purchasedAt: Date.now(),
+      // NEO-764 — the buyer's scan page link, minted once, here.
+      scanPageToken: newScanPageToken(),
       // Through the SAME sanitiser the webhook path uses — truncated strings,
       // capped scans, https-only public URL. One definition of "stored", so
       // the two write paths cannot disagree about what a snapshot becomes.
