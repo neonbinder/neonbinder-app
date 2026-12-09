@@ -120,6 +120,7 @@ import { storedProblems } from "../lib/collection/sync-report";
 import { EBAY_SANDBOX_TEST_PICTURE_URL, ebayHasPictureUpload } from "./lib/ebayEnv";
 import { cardTraits } from "./lib/cardAttributes";
 import { refusalDetail } from "./lib/refusalDetail";
+import { EBAY_NO_SHIPPING_SERVICE_REFUSAL } from "../lib/marketplace/listing-copy";
 import { tagMapForTokens } from "./lib/attributeTags";
 import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
 import { newAttributeTagReadCache, tagMapForAttributes } from "./lib/attributeTagStore";
@@ -681,8 +682,7 @@ export const EBAY_CARD_REJECTED: Record<EbayStep, string> = {
  */
 export const EBAY_OBSERVED_REFUSALS: Partial<Record<EbayStep, Readonly<Record<number, string>>>> = {
   publish: {
-    25007:
-      "eBay wants at least one shipping service on this listing. Check the shipping policy you picked in Profile → Credentials → eBay, then press Sync.",
+    25007: EBAY_NO_SHIPPING_SERVICE_REFUSAL,
   },
 };
 

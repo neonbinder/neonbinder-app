@@ -2,7 +2,7 @@ import { ArrowPathIcon, ChevronDownIcon, ExclamationTriangleIcon } from "@heroic
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { LiveLine } from "@/components/modules/RunLedger";
-import { isReportableSyncReason } from "@/lib/collection/sync-report";
+import { isCrewFixSyncReason, isReportableSyncReason } from "@/lib/collection/sync-report";
 import type { CardId } from "@/app/collection/final/data/types";
 import type { HeldBackCard, MoreHeldCard, SyncProblemSet, SyncStatusData } from "../fake-data";
 import { MARKETPLACES } from "../dash-labels";
@@ -42,8 +42,12 @@ import { useOpen } from "./useOpen";
  * Report: a failed sync, and the cards only the crew can fix. The cards the
  * seller fixes stay under them, in yellow. Purely informational holds are not
  * here (`./syncHolds`). The sets with an error lead the list, in whatever order
- * the read named them. A pink tile always wears the "On our crew" pill, so it
- * is marked in words as well as in colour. "Show all" says what it is doing in
+ * the read named them. A pink tile the crew has to fix wears the "On our crew"
+ * pill, so it is marked in words as well as in colour; a refused card (NEO-762,
+ * Jason, 2026-12-09) is pink and reportable but is not the crew's to fix, so it
+ * has no pill and no "Our crew has to fix these" lead, and keeps its Report
+ * ("Refused cards drop the 'Our crew has to fix these' header and 'On our crew'
+ * pill; the Report button stays so they can still ask the crew"). "Show all" says what it is doing in
  * a polite line (reading, shown, couldn't), and a read that fails offers a
  * retry in place: the Sync status tab no longer lists those cards, so there is
  * no link to send the seller to for them.
@@ -56,8 +60,8 @@ export const HELD_PREVIEW = 6;
  * An error: the last sync failed, or a card is held back that only the crew
  * can fix (`crewFix` names it even where the card itself was not hydrated).
  */
-export function isErrorSet(set: Pick<SyncProblemSet, "failure" | "crewFix" | "cards">): boolean {
-  return set.failure !== null || set.crewFix !== undefined || set.cards.some(isCrewCard);
+export function isErrorSet(set: Pick<SyncProblemSet, "failure" | "crewFix" | "reportable" | "cards">): boolean {
+  return set.failure !== null || set.crewFix !== undefined || set.reportable !== undefined || set.cards.some(isErrorCard);
 }
 
 /**
@@ -73,7 +77,7 @@ export function syncFrame(status: SyncStatusData): "danger" | "warn" | "plain" {
 }
 
 /** The sets with an error first, each group in the order the read named it. */
-export function errorsFirst<S extends Pick<SyncProblemSet, "failure" | "crewFix" | "cards">>(sets: readonly S[]): S[] {
+export function errorsFirst<S extends Pick<SyncProblemSet, "failure" | "crewFix" | "reportable" | "cards">>(sets: readonly S[]): S[] {
   return [...sets.filter(isErrorSet), ...sets.filter((set) => !isErrorSet(set))];
 }
 
@@ -156,9 +160,14 @@ export function heldLead(
   return `${lead} ${one ? "Fix it on the card and it goes up next sync:" : "Fix each one on its card and it goes up next sync:"}`;
 }
 
-/** A held-back card only the crew can fix (NEO-536): its reason's code says so. */
-export function isCrewCard(card: Pick<HeldBackCard, "code">): boolean {
+/** A held-back card that is an error, pink and reportable (NEO-536): its reason's code says so. A refused card is one (NEO-762). */
+export function isErrorCard(card: Pick<HeldBackCard, "code">): boolean {
   return card.code !== undefined && isReportableSyncReason(card.code);
+}
+
+/** An error card only the crew can fix, so it wears "On our crew" (NEO-762: a refused card is not one). */
+export function isCrewCard(card: Pick<HeldBackCard, "code">): boolean {
+  return card.code !== undefined && isCrewFixSyncReason(card.code);
 }
 
 /**
@@ -166,7 +175,7 @@ export function isCrewCard(card: Pick<HeldBackCard, "code">): boolean {
  * collector's own fixes after them, each kind in the read's order.
  */
 export function heldOrder<C extends Pick<HeldBackCard, "code">>(cards: readonly C[]): C[] {
-  return [...cards.filter(isCrewCard), ...cards.filter((c) => !isCrewCard(c))];
+  return [...cards.filter(isErrorCard), ...cards.filter((c) => !isErrorCard(c))];
 }
 
 /** A held-back card as a tile draws it: one the page hydrated has a picture, one read on "Show all" only its label. */
@@ -235,8 +244,8 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
     showAll.current?.focus();
   };
   const shown = all ? cards : cards.slice(0, HELD_PREVIEW);
-  const errorTiles = shown.filter(isCrewCard);
-  const fixTiles = shown.filter((c) => !isCrewCard(c));
+  const errorTiles = shown.filter(isErrorCard);
+  const fixTiles = shown.filter((c) => !isErrorCard(c));
   const folded = total - Math.min(cards.length, HELD_PREVIEW);
   const canShowAll = cards.length > HELD_PREVIEW || reads || read.status !== "idle";
   const loading = all && read.status === "loading";
@@ -260,7 +269,8 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
     }),
   );
   const tile = (t: HeldTile) => {
-    const error = isCrewCard(t);
+    const error = isErrorCard(t);
+    const onCrew = isCrewCard(t);
     return (
       <li key={t.id} className="min-w-0">
         <PanelLink
@@ -286,8 +296,8 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
               </span>
             )}
             <span className={`mt-1 block ${error ? "text-notice-danger-ink" : "text-notice-warn-ink"}`}>{t.reason}</span>
-            {error && (
-              // Words, not only a colour (a pink tile always has them): the crew's blue, on the card's own ground, off the tint.
+            {onCrew && (
+              // Words, not only a colour (a pink tile the crew fixes always has them): the crew's blue, on the card's own ground, off the tint.
               <span className="mt-1.5 block">
                 <span className="inline-flex items-center rounded-full border border-neon-blue/60 bg-raised px-2 py-0.5 font-semibold text-neon-blue-text">
                   On our crew
@@ -300,7 +310,7 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
     );
   };
   // Where the page has a crew, the real Report; the logged-out demo has none and draws one that sends nothing (`DemoReport`).
-  const needsReport = Boolean(set.crewFix || set.failure);
+  const needsReport = Boolean(set.crewFix || set.reportable || set.failure);
   const report = !needsReport ? null : !crew ? (
     <DemoReport setLabel={set.setLabel} marketplace={market} />
   ) : set.variantId ? (

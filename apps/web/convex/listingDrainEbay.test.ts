@@ -2111,6 +2111,17 @@ describe("eBay drain: the run's steps (NEO-415)", () => {
     expect(ebay.writes()).toHaveLength(0);
   });
 
+  test("NB's 25007 sentence is the one Jason set (NEO-762), and it fits the stored detail whole", () => {
+    const sentence = EBAY_OBSERVED_REFUSALS.publish?.[25007] as string;
+    expect(sentence).toBe(
+      "No shipping service on the shipping policy this listing uses. Check your shipping policies in Profile → Credentials → eBay, then press Sync.",
+    );
+    // Stored at most 160 characters: a cut would drop the end of the instruction.
+    expect(sentence.length).toBeLessThanOrEqual(160);
+    // It no longer opens with the marketplace's name (the line reads "eBay turned this one down. Reason: ...").
+    expect(sentence).not.toMatch(/^eBay/);
+  });
+
   test("25007 is NB's sentence only on publish: refusing an item with 25007 shows eBay's own line", async () => {
     const s = await setup();
     const { v, card } = await oneCard(s);

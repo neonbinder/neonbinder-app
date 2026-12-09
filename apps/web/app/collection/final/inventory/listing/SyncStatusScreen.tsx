@@ -570,11 +570,9 @@ function CardError({
 }) {
   const reasonId = useId();
   const label = problemCardName(problem, platform);
-  const detail = problem.detail?.trim();
   // On this screen the report is right below, so the sentence says "Report it" (the dashboard's wording).
-  // A refusal's own text follows it as "Reason: ..." (the sentence alone, so the text is not said twice).
-  const refused = problem.reason === "rejected" && !!detail;
-  const sentence = problemSentence(refused ? { reason: problem.reason } : problem, false, platform, "dashboard");
+  // A refusal's own text follows it as "Reason: ..." (`problemSentence` joins it, the same everywhere).
+  const sentence = problemSentence(problem, false, platform, "dashboard");
   const { cardId } = problem;
   return (
     <>
@@ -592,10 +590,7 @@ function CardError({
       ) : (
         <span className="font-semibold text-ink">{label}</span>
       )}{" "}
-      <span id={reasonId}>
-        {sentence}
-        {refused && ` Reason: ${detail}`}
-      </span>
+      <span id={reasonId}>{sentence}</span>
     </>
   );
 }

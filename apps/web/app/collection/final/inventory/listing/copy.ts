@@ -7,7 +7,14 @@ import type {
   SyncStep,
   SyncStepStatus,
 } from "../../data/types";
-import { BSC_NAME, EBAY_NAME, MYSLABS_NAME, PLATFORM_NAME } from "@/lib/marketplace/listing-copy";
+import {
+  BSC_NAME,
+  EBAY_NAME,
+  EBAY_NO_SHIPPING_SERVICE_REFUSAL,
+  EBAY_NO_SHIPPING_SERVICE_REFUSAL_READ_ONLY,
+  MYSLABS_NAME,
+  PLATFORM_NAME,
+} from "@/lib/marketplace/listing-copy";
 
 /**
  * NEO-500 — the Sales tab's one-order link (`?tab=sales&sorder=<sale id>`):
@@ -166,8 +173,10 @@ export function problemCopyReadOnly(platform: ListingPlatform): Record<ListingPr
 export const PROBLEM_COPY_READ_ONLY: Record<ListingProblemReason, string> = problemCopyReadOnly("bsc");
 
 /**
- * The full sentence for one problem: for `rejected`, the server's `detail`:
- * NB's own sentence for a refusal NB has seen the platform return (eBay 25007
+ * The full sentence for one problem: for `rejected`, the server's `detail`
+ * after "Reason:" (one join for Sync status, the dashboard, the admin's view
+ * and a request's thread; the admin's read-only view says eBay's 25007
+ * sentence about the collector): NB's own sentence for a refusal NB has seen the platform return (eBay 25007
  * on publish), else the platform's own sanitised one-line reason (MySlabs and
  * eBay, NEO-762), else NB's step sentence (`EBAY_CARD_REJECTED`,
  * `MYSLABS_CARD_REJECTED`; BSC's `rejectedPushDetail` gives no reason); for `missingAspect` the detail it wants, when the server names
@@ -192,7 +201,11 @@ export function problemSentence(
     return `${PLATFORM_NAME[platform]} wants this card's ${detail}, and we don't have it yet, so it's held back.`;
   }
   const base = (readOnly ? problemCopyReadOnly(platform) : problemCopy(platform))[problem.reason];
-  if (problem.reason === "rejected" && detail) return `${base} ${/[.!?]$/.test(detail) ? detail : `${detail}.`}`;
+  if (problem.reason === "rejected" && detail) {
+    // NEO-762: the admin's read-only view says NB's 25007 sentence about the collector, not to them.
+    const said = readOnly && detail === EBAY_NO_SHIPPING_SERVICE_REFUSAL ? EBAY_NO_SHIPPING_SERVICE_REFUSAL_READ_ONLY : detail;
+    return `${base} Reason: ${/[.!?]$/.test(said) ? said : `${said}.`}`;
+  }
   return base;
 }
 

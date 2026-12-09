@@ -784,6 +784,13 @@ export interface SyncProblemSet {
    */
   crewFix?: "all" | "some";
   /**
+   * NEO-762: the set holds a card the crew can be asked about, so Report is
+   * offered. A refused card is reportable without being a crew fix (no "Our
+   * crew has to fix these" lead, no "On our crew" pill), so it sets this and
+   * not `crewFix`. Absent in the demo, which has no refused card.
+   */
+  reportable?: true;
+  /**
    * Every card the set held back, read once when "Show all" opens a set that
    * names fewer than it holds. Absent in the demo, which names them all.
    */

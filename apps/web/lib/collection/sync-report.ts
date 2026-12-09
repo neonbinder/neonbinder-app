@@ -42,6 +42,18 @@ export function isReportableSyncReason(reason: string): reason is ReportableSync
 }
 
 /**
+ * NEO-762 — a refused card (`rejected`) is reportable but is not framed as the
+ * crew's to fix: the dashboard's Sync status leaves off the "Our crew has to
+ * fix these" lead and the "On our crew" pill for it, and still offers Report
+ * (Jason, 2026-12-09: "Refused cards drop the 'Our crew has to fix these'
+ * header and 'On our crew' pill; the Report button stays so they can still ask
+ * the crew."). Every other reportable reason is a crew fix.
+ */
+export function isCrewFixSyncReason(reason: string): reason is ReportableSyncReason {
+  return isReportableSyncReason(reason) && reason !== "rejected";
+}
+
+/**
  * NEO-759 — reasons that tell the seller nothing to act on: the card is just
  * not one this marketplace lists (a graded copy, a grader it does not take).
  * Sync status and the dashboard leave them out (Jason: "Those should stay in
@@ -61,6 +73,11 @@ export function isInformationalSyncReason(reason: string): boolean {
 /** Does any of these held-back cards carry a reason worth reporting? */
 export function hasReportableCard(cards: ReadonlyArray<{ reason: string }>): boolean {
   return cards.some((c) => isReportableSyncReason(c.reason));
+}
+
+/** Does any of these held-back cards carry a reason only the crew can fix (a refused card is not one)? */
+export function hasCrewFixCard(cards: ReadonlyArray<{ reason: string }>): boolean {
+  return cards.some((c) => isCrewFixSyncReason(c.reason));
 }
 
 /**
@@ -186,7 +203,7 @@ export function heldBackSentence(
     graderNotTaken: `${name} doesn't take this grading company, so this graded copy is held back.`,
   };
   const sentence = base[problem.reason];
-  if (problem.reason === "rejected" && detail) return `${sentence} ${/[.!?]$/.test(detail) ? detail : `${detail}.`}`;
+  if (problem.reason === "rejected" && detail) return `${sentence} Reason: ${/[.!?]$/.test(detail) ? detail : `${detail}.`}`;
   return sentence;
 }
 

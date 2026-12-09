@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { EBAY_NO_SHIPPING_SERVICE_REFUSAL } from "@/lib/marketplace/listing-copy";
 import {
   EBAY_ORDERS_URL,
   heldBackNotice,
@@ -109,20 +110,39 @@ describe("listing copy, per platform (NEO-415)", () => {
     expect(heldBackNotice("noPrice", "ebay", false)).toBe(heldBackNotice("noPrice", "ebay"));
   });
 
-  it("a rejected row's detail is NB's own sentence, said as ours, never as a quote from the platform", () => {
+  it("a rejected row's detail follows \"Reason:\", the same everywhere, never as a quote from the platform", () => {
     // EBAY_CARD_REJECTED (convex/listingDrainEbay.ts) and BSC's rejectedPushDetail are both NB-written.
     const ebay = "Its photos didn't go through. Check them on the card, then press Sync.";
-    expect(problemSentence({ reason: "rejected", detail: ebay }, false, "ebay")).toBe(`eBay turned this one down. ${ebay}`);
+    expect(problemSentence({ reason: "rejected", detail: ebay }, false, "ebay")).toBe(`eBay turned this one down. Reason: ${ebay}`);
     const bsc = "NeonBinder sent 3 for Near Mint, but the listing didn't take it.";
-    expect(problemSentence({ reason: "rejected", detail: bsc }, false, "bsc")).toBe(`BuySportsCards turned this one down. ${bsc}`);
+    expect(problemSentence({ reason: "rejected", detail: bsc }, false, "bsc")).toBe(`BuySportsCards turned this one down. Reason: ${bsc}`);
     for (const platform of ["ebay", "bsc"] as const) {
       expect(problemSentence({ reason: "rejected", detail: "Check the card" }, false, platform)).not.toMatch(/They said|“|”/);
     }
     // A detail with no full stop still ends as a sentence; none at all leaves the reason alone.
     expect(problemSentence({ reason: "rejected", detail: "Check the card" }, false, "ebay")).toBe(
-      "eBay turned this one down. Check the card.",
+      "eBay turned this one down. Reason: Check the card.",
     );
     expect(problemSentence({ reason: "rejected" }, false, "ebay")).toBe("eBay turned this one down.");
+    expect(problemSentence({ reason: "rejected", detail: "   " }, false, "ebay")).toBe("eBay turned this one down.");
+    // Only a refusal carries a Reason: no other reason takes one.
+    expect(problemSentence({ reason: "noLink", detail: "x" }, false, "ebay")).not.toMatch(/Reason:/);
+  });
+
+  it("eBay's 25007 sentence reads to the collector as theirs and to the admin's read-only view as the collector's (NEO-762)", () => {
+    expect(EBAY_NO_SHIPPING_SERVICE_REFUSAL).toBe(
+      "No shipping service on the shipping policy this listing uses. Check your shipping policies in Profile → Credentials → eBay, then press Sync.",
+    );
+    const detail = EBAY_NO_SHIPPING_SERVICE_REFUSAL;
+    expect(problemSentence({ reason: "rejected", detail }, false, "ebay")).toBe(`eBay turned this one down. Reason: ${detail}`);
+    expect(problemSentence({ reason: "rejected", detail }, false, "ebay", "dashboard")).toBe(`eBay turned this one down. Reason: ${detail}`);
+    const readOnly = problemSentence({ reason: "rejected", detail }, true, "ebay");
+    expect(readOnly).toBe("eBay turned this one down. Reason: No shipping service on the shipping policy the collector's listing uses.");
+    expect(readOnly).not.toMatch(/you picked|press Sync|your/i);
+    // Only this one detail: any other refusal reads the same read-only as not.
+    expect(problemSentence({ reason: "rejected", detail: "Check the card" }, true, "ebay")).toBe(
+      "eBay turned this one down. Reason: Check the card.",
+    );
   });
 
   it("BSC callers that pass no platform still get BSC's sentence", () => {
