@@ -2676,6 +2676,20 @@ describe("NEO-677: MLB suggestions", () => {
     // The league tag the description already carried is still there.
     expect(note.textContent).toContain("MLB");
   });
+
+  it("NEO-771: passes the row's own sources to the glyph, so it names every source asking", () => {
+    mlbTargets = {
+      targetIds: ["t-yankees"],
+      capped: false,
+      targetSources: [
+        { targetId: "t-yankees", syncSource: "nflverse" },
+        { targetId: "t-yankees" },
+      ],
+    } as typeof mlbTargets;
+    renderAt("/admin/teams");
+    const glyph = [...row("Yankees").querySelectorAll("span")].find((el) => el.textContent === "●");
+    expect(glyph?.getAttribute("title")).toBe("MLB and nflverse have a suggestion");
+  });
 });
 
 // ---------------------------------------------------------------------------

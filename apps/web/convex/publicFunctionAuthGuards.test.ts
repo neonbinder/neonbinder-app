@@ -1527,6 +1527,17 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
     candidate: 900622,
     identity: 900777,
   } as const;
+  // NEO-771: synthetic gsis ids (00-009…), the link and the question's person.
+  const FOOTBALL_SEEDED = { link: "00-0090001", identity: "00-0090009" } as const;
+  /** Nothing an admin read may carry: the server-only key, any slot, any value. */
+  const FOOTBALL_SECRETS = [
+    "sourceId",
+    "gsisId",
+    "espnAthleteId",
+    "nflverseCoach",
+    FOOTBALL_SEEDED.link,
+    FOOTBALL_SEEDED.identity,
+  ];
 
   async function world() {
     const t = convexTest(schema, modules);
@@ -1583,7 +1594,34 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
         otherPlayerIds: [candidateId],
         rosterTeamId,
       });
-      return { parentTeamId, targetTeamId, rosterTeamId, targetPlayerId, candidateId, teamNameId, playerNameId, identityId };
+      // NEO-771: the football link the undo would take off, and an nflverse
+      // identity question, each carrying a synthetic gsis id.
+      await ctx.db.insert("playerSourceIds", {
+        playerId: targetPlayerId,
+        slot: "gsisId",
+        value: FOOTBALL_SEEDED.link,
+      });
+      const nflverseIdentityId = await suggest({
+        kind: "playerIdentity",
+        targetId: candidateId,
+        syncSource: "nflverse",
+        reason: "nameTie",
+        sourceId: { slot: "gsisId", value: FOOTBALL_SEEDED.identity },
+        mlbName: "Quill Ferrant",
+        otherPlayerIds: [targetPlayerId],
+        rosterTeamId,
+      });
+      return {
+        parentTeamId,
+        targetTeamId,
+        rosterTeamId,
+        targetPlayerId,
+        candidateId,
+        teamNameId,
+        playerNameId,
+        identityId,
+        nflverseIdentityId,
+      };
     });
     return { t, sportId, ...ids };
   }
@@ -1598,6 +1636,7 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
       suggestions: await ctx.db.query("mlbSyncSuggestions").collect(),
       teamAliases: await ctx.db.query("teamAliases").collect(),
       playerAliases: await ctx.db.query("playerAliases").collect(),
+      playerSourceIds: await ctx.db.query("playerSourceIds").collect(),
     }));
 
   const writes: Array<[string, (w: World, t: World["t"]) => Promise<unknown>]> = [
@@ -1612,6 +1651,10 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
     [
       "approve (an identity, a new player)",
       (w, t) => t.mutation(api.mlbSyncSuggestions.approve, { suggestionId: w.identityId, choice: "new" }),
+    ],
+    [
+      "approve (an nflverse identity, a new player) (NEO-771)",
+      (w, t) => t.mutation(api.mlbSyncSuggestions.approve, { suggestionId: w.nflverseIdentityId, choice: "new" }),
     ],
     [
       "dismiss (a player name)",
@@ -1669,7 +1712,7 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
     vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
     const w = await world();
     const before = await snapshotOf(w);
-    expect(before.suggestions).toHaveLength(4);
+    expect(before.suggestions).toHaveLength(5);
     await w.t
       .withIdentity(ADMIN)
       .mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: w.playerNameId });
@@ -1685,7 +1728,13 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
       const w = await world();
       const before = await snapshotOf(w);
       // Not vacuous: the seeded row and its targets exist, each carrying an MLB id.
-      expect(before.suggestions).toHaveLength(4);
+      expect(before.suggestions).toHaveLength(5);
+      // NEO-771: the gsis link the football undo would take off, and the
+      // nflverse question the approve would settle.
+      expect(before.playerSourceIds).toEqual([
+        expect.objectContaining({ playerId: w.targetPlayerId, slot: "gsisId", value: FOOTBALL_SEEDED.link }),
+      ]);
+      expect(before.suggestions.filter((s) => s.syncSource === "nflverse")).toHaveLength(1);
       expect(before.teams.every((x) => x.externalIds?.mlbamId !== undefined)).toBe(true);
 
       const caller = (identity ? w.t.withIdentity(identity) : w.t) as World["t"];
@@ -1715,6 +1764,26 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
     expect(everything).not.toContain("mlbamId");
     expect(everything).not.toContain("externalIds");
     for (const value of Object.values(SEEDED)) expect(everything).not.toContain(String(value));
+  });
+
+  test("NEO-771: an admin's football reads carry no source id key, slot or value", async () => {
+    const w = await world();
+    const admin = w.t.withIdentity(ADMIN);
+    const preview = await admin.query(api.mlbSyncSuggestions.undoFootballLinkPreview, {
+      playerId: w.targetPlayerId,
+    });
+    const pending = await admin.query(api.mlbSyncSuggestions.listPending, { screen: "players" });
+    const forTarget = await admin.query(api.mlbSyncSuggestions.forTarget, { targetId: w.candidateId });
+    // Not vacuous: the preview lists the held link, and both reads show the
+    // nflverse question.
+    expect(preview?.links.map((l) => l.slot)).toEqual(["gsisId"]);
+    expect(pending.rows.some((r) => r.targetId === w.candidateId)).toBe(true);
+    expect(forTarget.length).toBeGreaterThan(0);
+    // The preview names a held slot by design (the confirm dialog's words come
+    // from it); everything else it carries must hold no key, slot or value.
+    const previewRest = preview?.links.map(({ slot: _slot, ...rest }) => rest);
+    const everything = [JSON.stringify(previewRest), JSON.stringify(pending), JSON.stringify(forTarget)].join("\n");
+    for (const secret of FOOTBALL_SECRETS) expect(everything).not.toContain(secret);
   });
 
   test("NEO-701: the undo preview and the candidate careers carry no MLB id either, and the preview is not vacuous", async () => {
