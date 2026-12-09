@@ -327,8 +327,10 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   (what Save key does, listing on), `slabs` (id, status word, title of each slab NB
   made; no price), `sell(id, "pending" | "paid" | "nonpayment")` and `pollNow` (the
   MySlabs sales poll now, either order with the cron), and (NEO-762)
-  `setFaults([myslabsFault.forbidden(MYSLABS_PATH.slab, { method: "PUT" })])`, a
-  403 "not a seller" on a slab's update, which NB stores as that card's refusal.
+  `setFaults([myslabsFault.refusal(MYSLABS_PATH.slabs, { method: "POST", cardId })])`,
+  MySlabs' recorded 400 grade refusal (NEO-770 `myslabsRefusal`) on that one card's
+  slab write (`cardId` is the Convex card id; `MYSLABS_PATH.slab` + `PUT` for an
+  update), which NB stores as that card's refusal.
   Its faults share `bscFake`'s one list per worker and its teardown (`setFaults([])`
   drops the MySlabs rules only). Otherwise no teardown: the slabs and sales stay on
   the fake until the pass's reset, and a spec that connects ends disconnected

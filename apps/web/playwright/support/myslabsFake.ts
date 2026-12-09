@@ -29,7 +29,7 @@
  * `bscFake` teardown drops them, red or green. A spec that needs MySlabs to
  * answer again before its end calls `setFaults([])`.
  *
- *   await myslabsFake.setFaults([myslabsFault.forbidden(MYSLABS_PATH.slab, { method: "PUT" })]);
+ *   await myslabsFake.setFaults([myslabsFault.refusal(MYSLABS_PATH.slabs, { method: "POST", cardId })]);
  *
  * TEARDOWN. Only the faults (above): the fake keeps a seller's slabs and sales
  * in memory for the namespace until the scripted reset (a pass's seed) or a
@@ -58,13 +58,18 @@ export const MYSLABS_PATH = {
 /** Builders for the MySlabs rules specs ask for; each reads as the behaviour it makes. */
 export const myslabsFault = {
   /**
-   * Answer 403 with MySlabs' "not a seller" body (`NOT_A_SELLER_BODY`,
-   * services/fake-bsc/src/myslabs/errors.ts). On a slab's PUT NB reads it as
-   * that card's refusal (no `asSeller`: convex/adapters/myslabsSeller.ts).
+   * Answer MySlabs' recorded 400 grade refusal (NEO-770, `myslabsRefusal`,
+   * services/fake-bsc/CONTRACT.md "Fake MySlabs"). It answers a slab's POST
+   * (MYSLABS_PATH.slabs) or PUT (MYSLABS_PATH.slab). `cardId` is the Convex card
+   * id NB sends as `external_id`, so the refusal lands on that one card; leave it
+   * out and every matching write is refused.
    */
-  forbidden: (pathTemplate: string, o: { method: FakeFaultRule["match"]["method"]; times?: number; ttlS?: number }): FakeFaultRule => ({
-    match: { method: o.method, pathTemplate },
-    kind: "forbidden",
+  refusal: (
+    pathTemplate: string,
+    o: { method: FakeFaultRule["match"]["method"]; cardId?: string; times?: number; ttlS?: number },
+  ): FakeFaultRule => ({
+    match: { method: o.method, pathTemplate, ...(o.cardId !== undefined ? { cardId: o.cardId } : {}) },
+    kind: "myslabsRefusal",
     ...(o.times !== undefined ? { times: o.times } : {}),
     ...(o.ttlS !== undefined ? { ttlS: o.ttlS } : {}),
   }),

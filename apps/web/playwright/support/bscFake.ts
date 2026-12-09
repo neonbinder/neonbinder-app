@@ -94,7 +94,7 @@ export type BscFaultKind = "429" | "503" | "delay" | "hang" | "reset";
  */
 export interface FakeFaultRule {
   match: { method: BscMethod; pathTemplate: string; cardId?: string };
-  kind: BscFaultKind | "ebayError" | "unauthorized" | "forbidden";
+  kind: BscFaultKind | "ebayError" | "unauthorized" | "myslabsRefusal";
   delayMs?: number;
   retryAfterS?: number;
   times?: number;

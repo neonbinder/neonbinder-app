@@ -537,8 +537,8 @@ export const fakeBscFaultRuleValidator = v.object({
     // NEO-555 — the two kinds that answer in eBay's own bodies; their template must start `ebay/`.
     v.literal("ebayError"),
     v.literal("unauthorized"),
-    // NEO-762 — answers MySlabs' own 403; its template must start `myslabs/`.
-    v.literal("forbidden"),
+    // NEO-770 — answers MySlabs' recorded 400 grade refusal; its template must start `myslabs/`.
+    v.literal("myslabsRefusal"),
   ),
   delayMs: v.optional(v.number()),
   retryAfterS: v.optional(v.number()),
@@ -623,8 +623,8 @@ export function checkFakeBscFaultRules(rules: FakeBscFaultRule[]): void {
     if (ebayKind && !template.startsWith("ebay/")) {
       throw new Error(`A ${rule.kind} fault's pathTemplate must start with ebay/`);
     }
-    if (rule.kind === "forbidden" && !template.startsWith("myslabs/")) {
-      throw new Error("A forbidden fault's pathTemplate must start with myslabs/");
+    if (rule.kind === "myslabsRefusal" && !template.startsWith("myslabs/")) {
+      throw new Error("A myslabsRefusal fault's pathTemplate must start with myslabs/");
     }
     if (rule.kind === "ebayError") {
       if (!isWholeIn(rule.status, 400, 599) || rule.status === undefined) {
