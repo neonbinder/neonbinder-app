@@ -63,6 +63,8 @@ import {
  *    team like any other and rides in `teams`);
  *  - NEO-715: `isRookie` — the row prints the card as a rookie (it folds into
  *    the card's RC chip), `isManager` — a manager row (the MGR chip).
+ *  - NEO-743: `claimedChips` — the card-type chips the row prints ("LL", "CL",
+ *    ...), the card's own claims like `isManager`.
  * An empty object means the row changes nothing on that card (a row naming
  * no team, a refused team text, players and teams that agree).
  */
@@ -74,6 +76,7 @@ const pairAnswerValidator = v.object({
   isProspect: v.optional(v.literal(true)),
   isRookie: v.optional(v.literal(true)),
   isManager: v.optional(v.literal(true)),
+  claimedChips: v.optional(v.array(v.string())),
 });
 
 /** A card's names as the operator sees them, checked to a card's caps. */
@@ -206,6 +209,7 @@ export const applyPublishedChecklistPairs = action({
         ...(applied.isProspect ? { isProspect: true as const } : {}),
         ...(applied.isRookie ? { isRookie: true as const } : {}),
         ...(applied.isManager ? { isManager: true as const } : {}),
+        ...(applied.chips && applied.chips.length > 0 ? { claimedChips: [...applied.chips] } : {}),
       };
     });
     // Counts and timing only — never a name.

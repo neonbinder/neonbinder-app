@@ -2,6 +2,8 @@ import { describe, expect, test } from "vitest";
 import {
   MAX_BSC_PRINT_RUN,
   bscAttributeLabelTokens,
+  isBareSerialToken,
+  isBscAttributeLabel,
   normalizeBscAttributeTokens,
   normalizeBscAttributeTokensDetailed,
   printRunFromToken,
@@ -54,6 +56,51 @@ describe("normalizeBscAttributeTokensDetailed", () => {
   });
 });
 
+describe("a bare SN (NEO-743)", () => {
+  test("reads as NUM with no print run, in any case and padding", () => {
+    for (const raw of ["SN", "sn", " SN ", "Sn"]) {
+      expect(normalizeBscAttributeTokensDetailed([raw])).toEqual({
+        attributes: ["NUM"],
+        printRunTokens: [],
+      });
+    }
+    expect(normalizeBscAttributeTokens(["AU", " SN "])).toStrictEqual({
+      attributes: ["AU", "NUM"],
+    });
+  });
+
+  test("SN<n> keeps its print-run handling, and a bare SN beside it is one NUM", () => {
+    expect(normalizeBscAttributeTokensDetailed(["AU", "SN25"])).toEqual({
+      attributes: ["AU", "NUM"],
+      printRun: 25,
+      printRunTokens: ["SN25"],
+    });
+    expect(normalizeBscAttributeTokensDetailed(["SN", "SN25"])).toEqual({
+      attributes: ["NUM"],
+      printRun: 25,
+      printRunTokens: ["SN25"],
+    });
+  });
+
+  test("is idempotent", () => {
+    const once = normalizeBscAttributeTokens(["SN", "RC"]);
+    expect(normalizeBscAttributeTokens(once.attributes)).toEqual(once);
+  });
+
+  test("a teamName of AU SN is an attribute label, not a team", () => {
+    expect(isBscAttributeLabel("AU  SN", [])).toBe(true);
+    expect(isBscAttributeLabel("SN", [])).toBe(true);
+    expect(isBscAttributeLabel("Seattle Mariners", [])).toBe(false);
+  });
+
+  test("isBareSerialToken matches only SN with no number", () => {
+    expect(isBareSerialToken(" sn ")).toBe(true);
+    expect(isBareSerialToken("SN25")).toBe(false);
+    expect(isBareSerialToken("SN 25")).toBe(false);
+    expect(isBareSerialToken("S N")).toBe(false);
+  });
+});
+
 describe("normalizeBscAttributeTokens", () => {
   test("omits printRun when there is none, rather than writing undefined", () => {
     expect(normalizeBscAttributeTokens(["rc"])).toStrictEqual({ attributes: ["RC"] });
@@ -66,6 +113,48 @@ describe("normalizeBscAttributeTokens", () => {
   test("is idempotent on its own output", () => {
     const once = normalizeBscAttributeTokens(["AU", "SN99", "JSY"]);
     expect(normalizeBscAttributeTokens(once.attributes).attributes).toEqual(once.attributes);
+  });
+});
+
+describe("NEO-743 chip tokens", () => {
+  test("ASR reads as AS and FBC as 1ST, in any case", () => {
+    expect(normalizeBscAttributeTokens(["ASR"]).attributes).toEqual(["AS"]);
+    expect(normalizeBscAttributeTokens(["fbc"]).attributes).toEqual(["1ST"]);
+    expect(normalizeBscAttributeTokens(["Asr", "Fbc"]).attributes).toEqual(["AS", "1ST"]);
+  });
+
+  test("each chip token is upper-cased from lower and mixed case", () => {
+    for (const chip of ["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1ST"]) {
+      expect(normalizeBscAttributeTokens([chip.toLowerCase()]).attributes).toEqual([chip]);
+      expect(normalizeBscAttributeTokens([chip[0] + chip.slice(1).toLowerCase()]).attributes).toEqual([chip]);
+      expect(normalizeBscAttributeTokens([chip]).attributes).toEqual([chip]);
+    }
+  });
+
+  test("AS beside ASR is one AS", () => {
+    expect(normalizeBscAttributeTokens(["as", "ASR"]).attributes).toEqual(["AS"]);
+  });
+
+  test("existing tokens behave as before", () => {
+    expect(
+      normalizeBscAttributeTokens(["rc", "jsy", "sp", "ia", "BP", "mgr", "Hc", "pc", "exch", "SN5"]),
+    ).toEqual({
+      attributes: ["RC", "RELIC", "SP", "ia", "BP", "mgr", "Hc", "pc", "exch", "NUM"],
+      printRun: 5,
+    });
+  });
+
+  test("is idempotent over the new mappings", () => {
+    const once = normalizeBscAttributeTokens(["ASR", "fbc", "ll", "AU", "SN9"]);
+    expect(once.attributes).toEqual(["AS", "1ST", "LL", "AU", "NUM"]);
+    expect(normalizeBscAttributeTokens(once.attributes).attributes).toEqual(once.attributes);
+  });
+
+  test("team-label detection is unchanged: raw ASR/FBC still read as a label, chip-only words do not", () => {
+    expect(isBscAttributeLabel("ASR FBC", [])).toBe(true);
+    expect(isBscAttributeLabel("AU  SN1", [])).toBe(true);
+    expect(isBscAttributeLabel("LL", [])).toBe(false);
+    expect(isBscAttributeLabel("Seattle Mariners", ["AS"])).toBe(false);
   });
 });
 

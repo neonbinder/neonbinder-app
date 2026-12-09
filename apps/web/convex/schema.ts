@@ -1140,7 +1140,35 @@ export const collectionRuleLeafValidator = v.union(
   // (`lib/catalogView.ts` `cardFeatures`, the single source of what each means).
   v.object({
     kind: v.literal("feature"),
-    feature: v.union(v.literal("RC"), v.literal("AU"), v.literal("Relic"), v.literal("SP")),
+    // NEO-743 — the chip tokens a rule may match, beside the original four.
+    feature: v.union(
+      v.literal("RC"),
+      v.literal("AU"),
+      v.literal("Relic"),
+      v.literal("SP"),
+      v.literal("SSP"),
+      v.literal("PROSPECT"),
+      v.literal("MGR"),
+      v.literal("VAR"),
+      v.literal("ERR"),
+      v.literal("UER"),
+      v.literal("FY"),
+      v.literal("CASEHIT"),
+      v.literal("REPRINT"),
+      v.literal("TC"),
+      v.literal("CL"),
+      v.literal("LL"),
+      v.literal("AS"),
+      v.literal("HL"),
+      v.literal("RB"),
+      v.literal("PS"),
+      v.literal("AW"),
+      v.literal("CO"),
+      v.literal("DP"),
+      v.literal("IR"),
+      v.literal("PB"),
+      v.literal("1ST"),
+    ),
   }),
   // A NUMBERED card whose `cardChecklist.printRun` is in range, inclusive;
   // either end open, at least one present. "Numbered under /50" is `max: 49`.
@@ -1638,6 +1666,12 @@ export const publishedChecklistStoredRowValidator = v.object({
    */
   rookie: v.optional(v.boolean()),
   manager: v.optional(v.boolean()),
+  /**
+   * NEO-743 — card-type chips the checklist prints for the card ("LL", "CL",
+   * "AS", ...), upper-cased tokens. A claim like `rookie` / `manager`: a card
+   * made from the row is born with them. Nothing reads them to pair.
+   */
+  chips: v.optional(v.array(v.string())),
   /** DEPRECATED (NEO-591): never written; see the note above. */
   prospectTeams: v.optional(v.array(v.string())),
   // NEO-591 — which of `teams` sat INSIDE the Prospect parens when only some
@@ -1779,6 +1813,12 @@ export const checklistPairedRowValidator = v.object({
   // back the same row and the card made from it keeps its RC / MGR chip.
   rookie: v.optional(v.literal(true)),
   manager: v.optional(v.literal(true)),
+  /**
+   * NEO-743 — card-type chips the checklist prints for the card ("LL", "CL",
+   * "AS", ...), upper-cased tokens. A claim like `rookie` / `manager`: a card
+   * made from the row is born with them. Nothing reads them to pair.
+   */
+  chips: v.optional(v.array(v.string())),
   /** DEPRECATED (NEO-591): never written. */
   prospectTeams: v.optional(v.array(v.string())),
   // Collector review — the row's team cell AS PRINTED ("Seattle", "Prospect
@@ -2014,6 +2054,31 @@ export const bscCallSummaryFields = {
   refused: v.optional(v.record(v.string(), v.number())),
 };
 export const bscCallSummaryValidator = v.object(bscCallSummaryFields);
+
+/**
+ * NEO-743 — what an `attributeTags` row says a chip token means. Shared by
+ * the table and by the define mutation's args and the list query's returns,
+ * so the stored and wire shapes cannot drift. Our own code writes it, so it
+ * is a closed union: a new meaning is additive and must deploy before
+ * anything writes it.
+ *
+ * - `named`: the operator's name for the token. Out of the title; the
+ *   description reads "Name (TOKEN)."; eBay Features carries the name.
+ * - `dropped`: left out of listings entirely (title, description, Features).
+ * - `chip`: the token IS one of NB's own card-type chips (`chip` is a
+ *   `CARD_TYPE_CHIP_TOKENS` token, e.g. BSC's HC -> CO "Coach"). A card
+ *   carrying the token reads exactly as a card carrying that chip: the drawer
+ *   toggle, the smart-binder rules, the title (out), the description and
+ *   eBay Features. Added after `named` and `dropped`: additive, so no
+ *   migration.
+ *
+ * There is no "unknown" member: unknown is the ABSENCE of a row.
+ */
+export const attributeTagMeaningValidator = v.union(
+  v.object({ kind: v.literal("named"), name: v.string() }),
+  v.object({ kind: v.literal("dropped") }),
+  v.object({ kind: v.literal("chip"), chip: v.string() }),
+);
 
 // Using Clerk for authentication - users are identified by Clerk user IDs
 export default defineSchema({
@@ -3813,6 +3878,9 @@ export default defineSchema({
     // route to NEW cards only. A checklist's rookie claim needs no field: it is
     // folded into `isRookie`, so the card gets the one RC chip.
     isManager: v.optional(v.boolean()),
+    // NEO-743 — card-type chips the checklist prints for the row (`chips` on
+    // the stored row); the card is born with them (`bornCardAttributes`).
+    chips: v.optional(v.array(v.string())),
     // NEO-591 — a checklist-only row's team cell AS PRINTED ("Cincinnati Reds /
     // Prospect (Frisco)"), for display only: Match Cards prints it on the row.
     // Present only when the printed cell differs from `teams` read as one
@@ -6570,4 +6638,49 @@ export default defineSchema({
     // The hourly cap (eq owner + "collector", gt at now-1h, take cap); the
     // per-user test reset (prefix owner).
     .index("by_owner_from_at", ["ownerId", "from", "at"]),
+
+  /**
+   * ── NEO-743: the card-tag vocabulary the code chip table doesn't know ────
+   *
+   * Jason, 2026-12-07: "We should keep the mapping in a table so that we can
+   * update it on the fly. Tidy Up should present an unknown tag to the admin
+   * to define. They should have the option to fill in a name for it or drop
+   * it from the listings."
+   *
+   * One row per token, GLOBAL: no sport, set or owner key (rules are
+   * general, never set-specific). NB's own vocabulary about NB's own chips
+   * (`cardChecklist.attributes`); nothing here is read from or sent to a
+   * marketplace as an id, and no row is ever written by a sync.
+   *
+   * - `token` is the chip as `cardTraits` compares it: trimmed, upper-cased,
+   *   1-32 UTF-16 units. Never a code-table token (`ATTRIBUTE_TOKENS`, the
+   *   named traits, `UNMATCHED-*`, a print run `SN<n>` / `1/1`): the code
+   *   table wins, and the define mutation refuses those.
+   * - UNIQUE by token. Convex has no unique index, so the one writer (the
+   *   requireAdmin define mutation) reads `by_token` eq and patches the row
+   *   it finds or inserts; the read and the insert are one serialisable
+   *   transaction, so two concurrent defines cannot both insert. Readers use
+   *   `.first()`, never `.unique()`, so a duplicate can never brick a page.
+   * - `meaning.name` is trimmed, 1-40 characters, no control characters.
+   * - At most MAX_ATTRIBUTE_TAGS rows (the define refuses past it), so the
+   *   whole vocabulary is one bounded `by_token` range read.
+   *
+   * Not a per-card answer: the card's chips stay the record (rule 9); this
+   * is vocabulary, like a league. Unknown = a token in `cardTraits().other`
+   * with no row here; attention reads this table live, no seen flag.
+   *
+   * Holds no ids, so neither the subtree-wipe pin nor the reference-seed
+   * dependant walk lists it, and it is NOT in the reference-seed bundle.
+   * The set-builder reset drains it in every scope (an E2E deployment starts
+   * with an empty vocabulary); the per-user `/testing/reset` leaves it alone.
+   */
+  attributeTags: defineTable({
+    token: v.string(),
+    meaning: attributeTagMeaningValidator,
+    lastUpdated: v.number(),
+  })
+    // Every read: the define/forget upsert (eq token, .first()); the tag map
+    // and the live known-tags set (full range, take MAX_ATTRIBUTE_TAGS); the
+    // admin list, which wants token order anyway.
+    .index("by_token", ["token"]),
 });

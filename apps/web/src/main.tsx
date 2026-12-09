@@ -92,6 +92,7 @@ const AdminSetBuilder = lazy(() => import("@/app/admin/set-builder/page"));
 const AdminPlayers = lazy(() => import("@/app/admin/players/page"));
 const AdminTeams = lazy(() => import("@/app/admin/teams/page"));
 const AdminLeagues = lazy(() => import("@/app/admin/leagues/page"));
+const AdminTags = lazy(() => import("@/app/admin/tags/page"));
 const AdminFranchises = lazy(() => import("@/app/admin/franchises/page"));
 const AdminCardRequests = lazy(() => import("@/app/admin/card-requests/page"));
 const AdminSyncStatus = lazy(() => import("@/app/admin/sync-status/page"));
@@ -362,6 +363,8 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
                       until now; every row a mid-import find-or-create wrote
                       stayed exactly as that caller left it. */}
                   <Route path="leagues" element={<Deferred><AdminLeagues /></Deferred>} />
+                  {/* NEO-743 — the card-tag vocabulary Tidy Up builds. */}
+                  <Route path="tags" element={<Deferred><AdminTags /></Deferred>} />
                   {/* NEO-254 — franchises. Teams are one row per historical
                       name; this is where an operator says which of those rows
                       are one continuous club. */}

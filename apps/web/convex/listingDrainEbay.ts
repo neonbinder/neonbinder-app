@@ -117,6 +117,10 @@ import {
 } from "./adapters/ebaySeller";
 import { storedProblems } from "../lib/collection/sync-report";
 import { EBAY_SANDBOX_TEST_PICTURE_URL, ebayHasPictureUpload } from "./lib/ebayEnv";
+import { cardTraits } from "./lib/cardAttributes";
+import { tagMapForTokens } from "./lib/attributeTags";
+import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
+import { newAttributeTagReadCache, tagMapForAttributes } from "./lib/attributeTagStore";
 
 // ── Limits ─────────────────────────────────────────────────────────────────
 
@@ -325,6 +329,8 @@ const cardFactsValidator = v.object({
     cardNumber: v.string(),
     parallelName: v.optional(v.string()),
     attributes: v.optional(v.array(v.string())),
+    // NEO-743: the card-tag vocabulary's word on this card's chips (named / dropped).
+    attributeTags: v.optional(attributeTagEntriesValidator),
     autographed: v.optional(v.string()),
     cardVariation: v.optional(v.string()),
     variationOfCardId: v.optional(v.string()),
@@ -380,6 +386,7 @@ export const ebayCardFacts = internalQuery({
       chains.set(leafId, out);
       return out;
     };
+    const tagCache = newAttributeTagReadCache();
     const sports = new Map<string, string | undefined>();
     const sportHasLeagues = new Map<string, boolean>();
     const leagues = new Map<string, string | undefined>();
@@ -415,6 +422,12 @@ export const ebayCardFacts = internalQuery({
         }
         noLeague = ebayLeagueMissing({ league, sportHasLeagues: sportHasLeagues.get(card.sportId) === true });
       }
+      // NEO-743 — the card-tag vocabulary for a card with a chip the code does
+      // not name: read once per call, through its one reader.
+      const cardTags = tagMapForTokens(
+        await tagMapForAttributes(ctx, card.attributes, tagCache),
+        cardTraits({ attributes: card.attributes }).other,
+      );
       const features = card.features ?? {};
       const parallel = features.parallelName?.trim() ? features.parallelName : chain.parallelLeaf;
       const sport = sports.get(card.sportId);
@@ -435,6 +448,7 @@ export const ebayCardFacts = internalQuery({
           cardNumber: card.cardNumber,
           ...(parallel ? { parallelName: parallel } : {}),
           ...(card.attributes?.length ? { attributes: card.attributes } : {}),
+          ...(cardTags.length > 0 ? { attributeTags: cardTags } : {}),
           ...(features.autographed ? { autographed: features.autographed } : {}),
           ...(card.cardVariation ? { cardVariation: card.cardVariation } : {}),
           ...(card.variationOfCardId ? { variationOfCardId: card.variationOfCardId } : {}),

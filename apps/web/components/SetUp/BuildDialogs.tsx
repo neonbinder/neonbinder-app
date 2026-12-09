@@ -14,6 +14,7 @@ import { useSettleLeafOnRead } from "@/components/SetSelector/tidy/parts/use-set
 import { faceHeaderFromChain } from "@/components/SetSelector/tidy/face-header";
 import { setTeamDefaultKind } from "@/components/SetSelector/teams-on-cards";
 import { useLeafCareerGaps } from "@/components/SetSelector/useLeafCareerGaps";
+import { useKnownTags } from "@/components/SetSelector/useKnownTags";
 import WizardChrome, { tidyUpTitleFromChain } from "@/components/SetSelector/WizardChrome";
 import DialogFrame, { DEFAULT_TABBABLE_SELECTOR, trapTab } from "@/components/modules/DialogFrame";
 import { inertBackground } from "@/lib/dom/inert-background";
@@ -243,6 +244,7 @@ export function TidyWalkHost({
 }) {
   const cards = useQuery(api.selectorOptions.getCardChecklist, { selectorOptionId: leafId });
   const careerGaps = useLeafCareerGaps(cards);
+  const knownTags = useKnownTags();
   const chain = useQuery(api.selectorOptions.getAncestorChain, { id: leafId });
   const row = useQuery(api.selectorOptions.getSelectorOptionById, { id: leafId });
   const title = useMemo(() => tidyUpTitleFromChain(chain), [chain]);
@@ -272,6 +274,8 @@ export function TidyWalkHost({
       rowPrintRun={leafDefaultPrintRun(row?.features)}
       // NEO-711: the row's Drop Team / Drop Number settings, for its own cards' cut titles.
       titleDrops={row ? titleDropsOf(row.metadata) : undefined}
+      // NEO-743: the card-tag vocabulary, for the "unknown tag" tile.
+      knownTags={knownTags}
       restoreFocusRef={restoreFocusRef}
       onClose={onClose}
       onFinished={onFinished}

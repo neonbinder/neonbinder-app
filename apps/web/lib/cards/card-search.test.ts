@@ -362,6 +362,28 @@ describe("the 'attention' keyword", () => {
     expect(cardMatchesSearch(settled, "attention")).toBe(false);
   });
 
+  test("reads the unknown-tag check live: undefined raises nothing, [] and a list enable it (NEO-743)", () => {
+    const tagged = card({
+      cardNumber: "5",
+      cardName: "Tag Card",
+      playerIds: ["p"],
+      teamOnCardIds: ["team-buf"],
+      attributes: ["BKS"],
+    });
+    expect(cardMatchesSearch(tagged, "attention", undefined, { knownTags: undefined })).toBe(false);
+    expect(cardMatchesSearch(tagged, "attention", undefined, { knownTags: [] })).toBe(true);
+    expect(
+      cardMatchesSearch(tagged, "attention", undefined, {
+        knownTags: [{ token: "BKS", meaning: { kind: "named", name: "Black Star" } }],
+      }),
+    ).toBe(false);
+    expect(
+      cardMatchesSearch(tagged, "attention", undefined, {
+        knownTags: [{ token: "BKS", meaning: { kind: "dropped" } }],
+      }),
+    ).toBe(false);
+  });
+
   test("is folded like the platform keywords: case and a leading '#'", () => {
     for (const query of ["Attention", "ATTENTION", "#attention", "  attention  "]) {
       expect(cardMatchesSearch(teamless, query)).toBe(true);
@@ -425,6 +447,29 @@ describe("the 'attention' keyword", () => {
       expect(cardSearchHaystack(c).attention).toBe(flags[i]);
       expect(cardMatchesSearch(c, "attention")).toBe(flags[i]);
     });
+  });
+});
+
+describe("card tags (NEO-743)", () => {
+  const tags = [
+    { token: "HC", meaning: { kind: "chip" as const, chip: "CO" } },
+    { token: "BKS", meaning: { kind: "named" as const, name: "Black Star" } },
+  ];
+  const live = { knownTags: tags } as never;
+
+  test("a tag matched to a chip is found as the chip, once", () => {
+    const c = card({ attributes: ["HC"] });
+    expect(cardSearchFields(c, undefined, tags).features).toEqual(["CO"]);
+    expect(cardMatchesSearch(c, "co", undefined, live)).toBe(true);
+    // Without the vocabulary it is the raw tag.
+    expect(cardSearchFields(c).features).toEqual(["HC"]);
+  });
+
+  test("a named tag is found by its token and by its name", () => {
+    const c = card({ attributes: ["BKS"] });
+    expect(cardMatchesSearch(c, "black star", undefined, live)).toBe(true);
+    expect(cardMatchesSearch(c, "bks", undefined, live)).toBe(true);
+    expect(cardMatchesSearch(c, "black star")).toBe(false);
   });
 });
 

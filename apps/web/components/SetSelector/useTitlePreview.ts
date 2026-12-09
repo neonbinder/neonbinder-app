@@ -7,12 +7,14 @@ import {
   assessListingTitle,
   leftOutOfTitle,
   singularTypeName,
+  titleAttributesOf,
   titleSubjectParts,
   titleWithPieceBack,
   unnumberedPrintRunText,
   type ListingCardInputs,
 } from "../../convex/features/generateListing";
 import { withoutWaitingNames } from "../../convex/features/setNameInTitles";
+import type { AttributeTagMap } from "../../convex/lib/attributeTags";
 import { variantTypeKindFromTitle } from "../../convex/variantRole";
 
 /**
@@ -112,6 +114,14 @@ type PreviewResult = {
     isVariation?: boolean;
     /** NEO-693 — every chip with no field of its own (ERR, UER, EXCH, FY ...). */
     otherAttributes?: string[];
+    /**
+     * NEO-743 — the vocabulary's word on this card's own non-code chips
+     * (named or dropped). Kept on the inputs so the client-side title rebuild
+     * (`titleAttributesOf`, the "Left out to fit" read) leaves them out as the
+     * server's does. Optional: an older deploy predates it, and a chip without
+     * a row is unknown (printed as it always was).
+     */
+    attributeTags?: AttributeTagMap;
     /** NEO-693 — the detail of an ERR / UER chip. */
     cardError?: string;
     /** NEO-693 — set only server-side, to recognise text built before NEO-693. */
@@ -249,8 +259,9 @@ export function titleSourceChips(inputs: PreviewResult["inputs"]): TitleSourceCh
     if (name) chips.push({ label: "Team", value: name });
   }
   push("Sport", inputs.sport);
-  for (const token of inputs.otherAttributes ?? []) {
-    if (token.trim()) chips.push({ label: "Attribute", value: token.trim() });
+  // NEO-743: a card-type chip is not in the title, so it is not built into it.
+  for (const token of titleAttributesOf(inputs)) {
+    chips.push({ label: "Attribute", value: token });
   }
 
   return chips;

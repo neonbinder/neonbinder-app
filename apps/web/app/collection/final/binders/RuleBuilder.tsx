@@ -13,6 +13,7 @@ import {
 import { CameoGlyph } from "../CameoTag";
 import { useSearchText } from "../catalog/search";
 import { searchable, useDrill, useRuleBrands, useSuggestions } from "../data/store";
+import { FEATURE_WORDS, featurePickerLabel } from "../data/featureWords";
 import type { SmartRule, SmartRuleLeaf, SmartRuleTerm, Suggestion } from "../data/types";
 
 /**
@@ -43,7 +44,7 @@ export const RULE_KIND_WORDS: Record<RuleKind, string> = {
   brand: "Brand",
   set: "Set",
   year: "Years",
-  feature: "Rookie, auto, relic or short print",
+  feature: "Card feature",
   printRun: "Numbered",
   hallOfFame: "Hall of Famers",
 };
@@ -61,12 +62,10 @@ const KIND_ORDER: RuleKind[] = [
   "hallOfFame",
 ];
 
-export const FEATURE_WORDS: Record<RuleFeature, string> = {
-  RC: "Rookie cards",
-  AU: "Autographs",
-  Relic: "Relics",
-  SP: "Short prints",
-};
+export { FEATURE_WORDS };
+
+/** NEO-743 — the picker's second group: what kind of card it is, not what is on it. */
+const CARD_TYPE_FEATURES: readonly RuleFeature[] = ["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1ST"];
 
 /** A rule with nothing in it yet: one player line. */
 export function blankRule(): SmartRule {
@@ -401,11 +400,20 @@ function LeafEditor({
             value={leaf.feature}
             onChange={(e) => onChange({ kind: "feature", feature: e.target.value as RuleFeature })}
           >
-            {RULE_FEATURES.map((f) => (
-              <option key={f} value={f}>
-                {FEATURE_WORDS[f]}
-              </option>
-            ))}
+            <optgroup label="What's on it">
+              {RULE_FEATURES.filter((f) => !CARD_TYPE_FEATURES.includes(f)).map((f) => (
+                <option key={f} value={f}>
+                  {featurePickerLabel(f)}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Card type">
+              {RULE_FEATURES.filter((f) => CARD_TYPE_FEATURES.includes(f)).map((f) => (
+                <option key={f} value={f}>
+                  {featurePickerLabel(f)}
+                </option>
+              ))}
+            </optgroup>
           </select>
         </label>
       );

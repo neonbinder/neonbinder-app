@@ -25,7 +25,14 @@ import type { Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { variantTypeKind, type VariantTypeKind } from "../variantRole";
-import { cardTraits } from "./cardAttributes";
+import { RULE_FEATURES } from "../../lib/collection/binder-rule";
+import { cardTraits, hasAttribute } from "./cardAttributes";
+import {
+  newAttributeTagReadCache,
+  tagMapForAttributes,
+  type AttributeTagReadCache,
+} from "./attributeTagStore";
+import type { AttributeTagMap } from "./attributeTags";
 
 type Ctx = Pick<QueryCtx, "db">;
 type Row = Doc<"selectorOptions">;
@@ -117,11 +124,34 @@ export const variantRefValidator = v.object({
   baseCardCount: v.union(v.number(), v.null()),
 });
 
+/** NEO-743 — every chip is a feature; in step with `RULE_FEATURES` (`lib/collection/binder-rule.ts`). */
 export const cardFeatureValidator = v.union(
   v.literal("RC"),
   v.literal("AU"),
   v.literal("Relic"),
   v.literal("SP"),
+  v.literal("SSP"),
+  v.literal("PROSPECT"),
+  v.literal("MGR"),
+  v.literal("VAR"),
+  v.literal("ERR"),
+  v.literal("UER"),
+  v.literal("FY"),
+  v.literal("CASEHIT"),
+  v.literal("REPRINT"),
+  v.literal("TC"),
+  v.literal("CL"),
+  v.literal("LL"),
+  v.literal("AS"),
+  v.literal("HL"),
+  v.literal("RB"),
+  v.literal("PS"),
+  v.literal("AW"),
+  v.literal("CO"),
+  v.literal("DP"),
+  v.literal("IR"),
+  v.literal("PB"),
+  v.literal("1ST"),
 );
 
 export const cardPlayerValidator = v.object({
@@ -194,14 +224,43 @@ export type CardFeature = Infer<typeof cardFeatureValidator>;
  * The card's traits, read from its chips through the one shared reading
  * (NEO-693, `cardTraits`). The raw chips never leave; only these words do.
  */
-export function cardFeatures(card: CardRow): CardFeature[] {
-  const traits = cardTraits({ attributes: card.attributes, features: card.features });
-  const out: CardFeature[] = [];
-  if (traits.rookie) out.push("RC");
-  if (traits.autograph) out.push("AU");
-  if (traits.relic) out.push("Relic");
-  if (traits.shortPrint) out.push("SP");
-  return out;
+export function cardFeatures(card: CardRow, tags?: AttributeTagMap): CardFeature[] {
+  // NEO-743 — `tags` is the card-tag vocabulary (`CatalogReader.tagsFor`): a
+  // stored token mapped to a chip counts as that chip, so a smart-binder rule
+  // and the Features list read an "HC" mapped to CO as CO.
+  const traits = cardTraits({
+    attributes: card.attributes,
+    features: card.features,
+    cardVariation: card.cardVariation,
+    variationOfCardId: card.variationOfCardId,
+  }, tags);
+  const has = (feature: CardFeature): boolean => {
+    switch (feature) {
+      case "RC":
+        return traits.rookie;
+      case "AU":
+        return traits.autograph;
+      case "Relic":
+        return traits.relic;
+      // SP reads either mark (SP or SSP), as it always has.
+      case "SP":
+        return traits.shortPrint !== undefined;
+      case "SSP":
+        return traits.shortPrint === "SSP";
+      case "PROSPECT":
+        return traits.prospect;
+      case "VAR":
+        return traits.variation.isVariation;
+      case "CASEHIT":
+        return traits.caseHit;
+      case "REPRINT":
+        return traits.reprint;
+      // The remaining chips are present when the card carries the token.
+      default:
+        return hasAttribute(card.attributes, feature, tags);
+    }
+  };
+  return RULE_FEATURES.filter(has);
 }
 
 /** Order for a variant type's kind: Base, then Insert, then Parallel, then none. */
@@ -229,8 +288,18 @@ export class CatalogReader {
   private players = new Map<string, Doc<"players"> | null>();
   private teams = new Map<string, Doc<"teams"> | null>();
   private chains = new Map<string, Map<string, Row> | null>();
+  private tagCache: AttributeTagReadCache = newAttributeTagReadCache();
 
   constructor(private readonly ctx: Ctx) {}
+
+  /**
+   * NEO-743 — the card-tag vocabulary for `card`, read once per reader and
+   * only when the card carries a chip the code does not name (most cards cost
+   * no read). The one place the collection side gets the map.
+   */
+  async tagsFor(card: CardRow): Promise<AttributeTagMap | undefined> {
+    return await tagMapForAttributes(this.ctx, card.attributes, this.tagCache);
+  }
 
   async row(id: Id<"selectorOptions">): Promise<Row | null> {
     const key = id as string;
@@ -383,7 +452,7 @@ export class CatalogReader {
         ? { variationOfCardId: card.variationOfCardId }
         : {}),
       ...(card.notes ? { notes: card.notes } : {}),
-      features: cardFeatures(card),
+      features: cardFeatures(card, await this.tagsFor(card)),
       listingTitle: card.listingTitle,
       players,
       teams,

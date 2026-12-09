@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
 import { MemoryRouter } from "react-router";
 import SyncStatusScreen, { type SyncStatusScreenProps } from "./SyncStatusScreen";
@@ -372,7 +372,7 @@ describe("show all errors", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(toggle.textContent).toBe("Show fewer errors in 2024 Topps Chrome Base on eBay");
     expect(screen.getByRole("button", { name: "Show fewer errors in 2024 Topps Chrome Base on eBay" })).toBe(toggle);
-    expect(screen.getByRole("status").textContent).toBe("Showing all 3 errors in 2024 Topps Chrome Base on eBay.");
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Showing all 3 errors in 2024 Topps Chrome Base on eBay."));
     fireEvent.click(toggle);
     expect(screen.queryByRole("button", { name: /^#3 Third Player/ })).toBeNull();
     fireEvent.click(toggle);

@@ -60,8 +60,13 @@ needs a server confirmation; earlier ones land before it.
   `app/collection/final/data/convexStore.ts` (Have, Remove copy, move, trade,
   want, container update/delete, box quantity, box listed), Profile default
   condition, eBay setup card weight / Best Offer. Set-builder writes are not.
-- Binder/box delete is NOT optimistic-only: the confirm dialog closes only
-  after `await removeContainer`, so `confirm toBeHidden` is the server's answer.
+- Binder/box delete IS optimistic (corrected NEO-743, 2026-12-08, from a
+  trace): `removeContainer`'s optimistic update drops the binder from the list,
+  which unmounts the binder view and its confirm, so `confirm toBeHidden` and
+  the shelf's "New binder" pass ~0.5 s before the server answers. The answer
+  then runs `setDialog(null)` in `MyBindersTab.deleteContainer` and shuts any
+  dialog opened in that gap (a New binder dialog flashed open and closed).
+  Wait for the `<name> is off the shelf. …` status before the next press.
   Quantity "Pulled N of ..." is built from the server result, also an answer.
 - A settings radio: `"Saving…" toHaveCount(0)` is not a confirmation (passes on
   a failed save and on a dead page). Settle on the loaded group

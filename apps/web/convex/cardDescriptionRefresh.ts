@@ -203,7 +203,16 @@ function overlaidReader(db: StoredCardReader, overlay: DescriptionOverlay): {
     const before = overlay.get(String(doc._id));
     return before ? { ...doc, ...before } : doc;
   };
-  return { db: { get: get as StoredCardReader["get"] } };
+  // NEO-743 — the card-tag vocabulary is not renamed by the overlay, but the
+  // reader must still be able to read it (`tagMapForAttributes`), or a card
+  // with a defined tag would read as it did before the tag was defined.
+  const query = (db as { query?: unknown }).query;
+  return {
+    db: {
+      get: get as StoredCardReader["get"],
+      ...(typeof query === "function" ? { query: query.bind(db) } : {}),
+    } as StoredCardReader,
+  };
 }
 
 /** The two lookup caches of one fan-out page: the old reads and the new. */

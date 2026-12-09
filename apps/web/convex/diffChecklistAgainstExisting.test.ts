@@ -1053,6 +1053,10 @@ describe("diffChecklistAgainstExisting — a missing team is not a claim", () =>
             cardName: "Alex Gonzalez",
             bscRef: "bsc-91",
             slRef: "sl-91",
+            // NEO-743: a card with a team and no player is born with the TC chip
+            // (and then differs from an incoming card that says no chips); these
+            // tests are about a team, so the card has a player too.
+            players: ["Alex Gonzalez"],
             teams: ["Toronto Blue Jays"],
           }),
         ],

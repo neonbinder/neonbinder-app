@@ -199,6 +199,29 @@ describe("a smart binder's rule", () => {
   });
 });
 
+describe("a tag mapped to RC (NEO-743, Jason 2026-12-08)", () => {
+  test("the RC smart binder matches a card carrying the mapped tag, as it does a stored RC", async () => {
+    const s = await setup();
+    const id = await smartBinder(s, {
+      version: 1,
+      match: "all",
+      terms: [{ test: { kind: "feature", feature: "RC" } }],
+    });
+    await s.t.run((ctx) => ctx.db.patch(s.fx.strawberry2, { attributes: ["ROO"] }));
+    const ask = () =>
+      s.me.query(api.binderRules.matchingCards, {
+        containerId: id,
+        cardIds: [s.fx.gooden1, s.fx.strawberry2],
+      });
+    // Unknown tag: only the stored RC fits.
+    expect(await ask()).toEqual([s.fx.gooden1]);
+    await s.t.run((ctx) =>
+      ctx.db.insert("attributeTags", { token: "ROO", meaning: { kind: "chip", chip: "RC" }, lastUpdated: Date.now() }),
+    );
+    expect((await ask()).sort()).toEqual([s.fx.gooden1, s.fx.strawberry2].sort());
+  });
+});
+
 describe("Find cards", () => {
   test("lists copies that fit anywhere else, never moves them, and a decline can be taken back", async () => {
     const s = await setup();

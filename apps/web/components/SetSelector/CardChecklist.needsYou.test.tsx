@@ -27,6 +27,8 @@ vi.mock("../../convex/_generated/api", () => ({
     // NEO-681: the leaf settles its waiting names on first read (`useSettleLeafOnRead`).
     tidySettleTeamNames: { settleTeamNames: "tidySettleTeamNames.settleTeamNames" },
     careerCoverage: { careerGaps: "careerCoverage.careerGaps" },
+    // NEO-743: the card-tag vocabulary, read once by the checklist (`useKnownTags`).
+    attributeTags: { list: "attributeTags.list" },
     selectorOptions: {
       getCardChecklist: "getCardChecklist",
       getSelectorOptionById: "getSelectorOptionById",
@@ -84,6 +86,8 @@ const state: {
   cards: unknown;
   refs: Set<string>;
   leafFeatures?: Record<string, string>;
+  /** NEO-743: what `api.attributeTags.list` answers; undefined = not read yet. */
+  tagRows?: Array<{ token: string; meaning: { kind: "named"; name: string } | { kind: "dropped" }; lastUpdated: number }>;
   leafMetadata?: Record<string, unknown>;
 } = {
   cards: [],
@@ -94,6 +98,7 @@ vi.mock("convex/react", () => ({
   useQuery: (ref: string) => {
     state.refs.add(ref);
     if (ref === "getCardChecklist") return state.cards;
+    if (ref === "attributeTags.list") return state.tagRows;
     if (ref === "getSelectorOptionById") {
       return { value: "Base", features: state.leafFeatures, metadata: state.leafMetadata };
     }
@@ -187,6 +192,7 @@ describe("CardChecklist — the one 'N need you' control (NEO-335)", () => {
     vi.clearAllMocks();
     state.leafFeatures = undefined;
     state.leafMetadata = undefined;
+    state.tagRows = undefined;
     state.cards = [teamless(1), teamless(2), overLongTitle(3), unlinkedName(4), settled(5)];
   });
 
@@ -210,6 +216,25 @@ describe("CardChecklist — the one 'N need you' control (NEO-335)", () => {
     state.leafMetadata = { dropTeamWhenNecessary: true };
     view.rerender(ui());
     expect(pill("2 need you, 1 to fix")).toBeTruthy();
+  });
+
+  it("counts a card carrying an unknown tag as a check once the vocabulary is read, and drops it when the tag is named or dropped (NEO-743)", () => {
+    const tagged = (n: number) => ({ ...settled(n), playerIds: ["player-1"], attributes: ["BKS"] });
+    state.cards = [tagged(1), tagged(2), settled(3)];
+    // Unread: nothing is claimed.
+    const view = render(ui());
+    expect(queryPill()).toBeNull();
+    // Read, with no word for BKS: both tagged cards need a look, and none is to fix.
+    state.tagRows = [];
+    view.rerender(ui());
+    expect(pill("2 need you").textContent).toBe("2 need you");
+    // One definition settles every card carrying the token, with no per-card step.
+    state.tagRows = [{ token: "BKS", meaning: { kind: "named", name: "Black Star" }, lastUpdated: 1 }];
+    view.rerender(ui());
+    expect(queryPill()).toBeNull();
+    state.tagRows = [{ token: "BKS", meaning: { kind: "dropped" }, lastUpdated: 2 }];
+    view.rerender(ui());
+    expect(queryPill()).toBeNull();
   });
 
   it("counts a card whose print run differs from the leaf's default as a check, beside one to fix (NEO-710)", () => {

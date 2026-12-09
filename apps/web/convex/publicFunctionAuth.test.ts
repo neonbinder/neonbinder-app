@@ -646,6 +646,44 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
 });
 
 // ---------------------------------------------------------------------------
+// NEO-743 — the card-tag vocabulary's public surface
+// ---------------------------------------------------------------------------
+
+describe("NEO-743: the card-tag vocabulary is admin-gated", () => {
+  /**
+   * `attributeTags.list` and the four writers read and write GLOBAL
+   * vocabulary every listing's title, description and eBay Features read, so
+   * "admin" is the gate for all four. Called with valid but inert arguments:
+   * the gate runs before any of them is used.
+   */
+  const TAG_ADMIN_GATED: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
+    ["attributeTags.list", (t) => t.query(api.attributeTags.list, {})],
+    [
+      "attributeTags.define",
+      (t) => t.mutation(api.attributeTags.define, { token: "XYZ", name: "Cross Zone" }),
+    ],
+    ["attributeTags.drop", (t) => t.mutation(api.attributeTags.drop, { token: "XYZ" })],
+    ["attributeTags.mapToChip", (t) => t.mutation(api.attributeTags.mapToChip, { token: "XYZ", chip: "CO" })],
+    ["attributeTags.forget", (t) => t.mutation(api.attributeTags.forget, { token: "XYZ" })],
+  ];
+
+  test.each(TAG_ADMIN_GATED)("%s rejects an anonymous caller", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    await expect(call(t)).rejects.toThrow(/Not authenticated/);
+  });
+
+  test.each(TAG_ADMIN_GATED)("%s rejects a signed-in non-admin", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    await expect(call(t.withIdentity(SIGNED_IN))).rejects.toThrow(/Admin access required/);
+  });
+
+  test("retitleTagPage is internal, not public", () => {
+    const src = readFileSync(join(__dirname, "attributeTags.ts"), "utf8");
+    expect(src).toContain("export const retitleTagPage = internalMutation(");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // NEO-240 — the League Management public surface
 // ---------------------------------------------------------------------------
 
@@ -890,6 +928,8 @@ describe("NEO-214: the Set Builder admin panel and its client-callable functions
     "resetTeamAliasesBatch",
     "resetFranchisesBatch",
     "resetLeaguesBatch",
+    // NEO-743 — the card-tag vocabulary.
+    "resetAttributeTagsBatch",
     // NEO-306 / NEO-358 — in the loop, and pinned here so none can turn public
     // unnoticed: the pending SL set reviews, the sync notices, the derived
     // team index, and every collector's copies, binders and building sets.

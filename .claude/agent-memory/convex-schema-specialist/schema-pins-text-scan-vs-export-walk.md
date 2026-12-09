@@ -27,3 +27,10 @@ graph will not ask, so state in the plan why the ids are safe from a subtree
 wipe (e.g. sport/brand/set level, above the subtree) and that readers tolerate
 a dangling id. Inline `v.id(...)` fields in a table block hit both pins.
 Related: [[transient-side-table-checklist]].
+
+**A table with no ids escapes both pins.** A global vocabulary table (no
+sport, set or card key) is listed by neither test, so nothing forces a
+reset/seed decision: make it by hand. Default: not in the reference-seed
+bundle (prod vocabulary would make E2E behaviour depend on prod), drained by
+the set-builder reset in every scope (new `*Deleted` key = every `toEqual`
+block in resetSetBuilderData.test.ts), left alone by the per-user reset.

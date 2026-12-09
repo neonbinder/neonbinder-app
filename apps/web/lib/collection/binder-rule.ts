@@ -14,9 +14,70 @@
  * generated Convex types.
  */
 
-export type RuleFeature = "RC" | "AU" | "Relic" | "SP";
+export type RuleFeature =
+  | "RC"
+  | "AU"
+  | "Relic"
+  | "SP"
+  // NEO-743 — the chip tokens, in step with `collectionRuleValidator`'s
+  // `feature` union in `convex/schema.ts` and with `RULE_FEATURES` below.
+  | "SSP"
+  | "PROSPECT"
+  | "MGR"
+  | "VAR"
+  | "ERR"
+  | "UER"
+  | "FY"
+  | "CASEHIT"
+  | "REPRINT"
+  | "TC"
+  | "CL"
+  | "LL"
+  | "AS"
+  | "HL"
+  | "RB"
+  | "PS"
+  | "AW"
+  | "CO"
+  | "DP"
+  | "IR"
+  | "PB"
+  | "1ST";
 
-export const RULE_FEATURES: readonly RuleFeature[] = ["RC", "AU", "Relic", "SP"];
+/**
+ * Every feature a rule line can name, in the order the picker lists them and
+ * `cardFeatures` (`convex/lib/catalogView.ts`) reads them. NEO-743 — each
+ * chip is a feature (Jason: "any attributes a collector may be using to
+ * search or especially to build a smart binder").
+ */
+export const RULE_FEATURES: readonly RuleFeature[] = [
+  "RC",
+  "AU",
+  "Relic",
+  "SP",
+  "SSP",
+  "PROSPECT",
+  "MGR",
+  "VAR",
+  "ERR",
+  "UER",
+  "FY",
+  "CASEHIT",
+  "REPRINT",
+  "TC",
+  "CL",
+  "LL",
+  "AS",
+  "HL",
+  "RB",
+  "PS",
+  "AW",
+  "CO",
+  "DP",
+  "IR",
+  "PB",
+  "1ST",
+];
 
 export type StoredRuleLeaf =
   | { kind: "player"; playerIds: string[] }
@@ -125,6 +186,8 @@ export function leafMatches(leaf: StoredRuleLeaf, facts: CardFacts): boolean {
         (leaf.to === undefined || facts.year <= leaf.to)
       );
     case "feature":
+      // A short print is either mark: SP also holds a card marked SSP.
+      if (leaf.feature === "SP") return facts.features.has("SP") || facts.features.has("SSP");
       return facts.features.has(leaf.feature);
     case "printRun":
       return (
