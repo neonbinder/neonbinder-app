@@ -61,6 +61,14 @@ export const SERVER_ERROR_BODY = { detail: "A server error occurred." };
  */
 export const MINIMUM_OFFER_REQUIRED_BODY = { allow_offer: ["minimum_offer is required if allow_offer is set to True"] };
 
+/**
+ * The 400 of a graded card whose `grade` is above 10 (probed against the real
+ * API 2026-12-08 with grade 11, NEO-761; CONTRACT.md, "Fake MySlabs", slab
+ * writes). The `myslabsRefusal` fault answers it (NEO-770): a recorded refusal
+ * about the card itself, not about a setting of NB's.
+ */
+export const GRADE_TOO_HIGH_BODY = { grade: ["Ensure this value is less than or equal to 10.0."] };
+
 export function badParamBody(param: string): { detail: string } {
   return { detail: `Invalid ${param} param` };
 }
