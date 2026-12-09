@@ -24,7 +24,7 @@
 
 import { useConvex, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/convex/_generated/api";
 
 export type CompletionRaw = FunctionReturnType<typeof api.dashboard.justCompleted>[number];
@@ -38,6 +38,7 @@ export type SalesRaw = FunctionReturnType<typeof api.dashboard.sales>;
 export type NewSetRaw = FunctionReturnType<typeof api.dashboard.newSets>[number];
 export type NewListingsRaw = FunctionReturnType<typeof api.dashboard.newListings>;
 export type SyncAlertsRaw = FunctionReturnType<typeof api.dashboard.syncAlerts>;
+export type SetProblemsRaw = FunctionReturnType<typeof api.listingSync.syncSetProblems>;
 
 /**
  * Run `read` once per `key` (null: not yet), keep its answer, and drop an
@@ -116,6 +117,18 @@ const NO_SYNC_ALERTS: SyncAlertsRaw = { pending: [], sets: [], more: false };
 export function useSyncAlertsRaw(): SyncAlertsRaw | undefined {
   const convex = useConvex();
   return useReadOnce("sync-alerts", () => convex.query(api.dashboard.syncAlerts, {}), NO_SYNC_ALERTS);
+}
+
+/**
+ * Every held-back card of one set, read once when "Show all" opens it (a
+ * one-off `convex.query`, never a subscription: the set's list can be long).
+ */
+export function useSetProblemsReader(): (
+  variantId: SyncAlertsRaw["sets"][number]["variantId"],
+  platform: SyncAlertsRaw["sets"][number]["platform"],
+) => Promise<SetProblemsRaw> {
+  const convex = useConvex();
+  return useCallback((variantId, platform) => convex.query(api.listingSync.syncSetProblems, { variantId, platform }), [convex]);
 }
 
 /**

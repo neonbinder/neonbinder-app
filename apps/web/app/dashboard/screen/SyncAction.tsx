@@ -62,7 +62,11 @@ export function SyncActionHost() {
   useFloatingClearance(line.notice !== null);
   const toSyncStatus = params.get("tab") === "sync";
   useEffect(() => {
-    if (toSyncStatus) void navigate(sideHref(pathname, "inventory", { tab: "sync" }), { replace: true });
+    if (!toSyncStatus) return;
+    const target = sideHref(pathname, "inventory", { tab: "sync" });
+    // Already on Inventory's Sync status: stay put, so `detail=` and the open card panel survive.
+    if (pathname === target.split("?")[0]) return;
+    void navigate(target, { replace: true });
   }, [toSyncStatus, navigate, pathname]);
 
   const goToChecklists: PageApi["goToChecklists"] = (target = {}) => {

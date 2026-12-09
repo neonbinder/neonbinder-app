@@ -171,7 +171,8 @@ const TABS: Record<Side, TabDef[]> = {
     // NEO-370 — orders from the marketplaces the collector lists on.
     { key: "sales", label: "Sales", needs: "marketplaceListing" },
     // NEO-370 Rev 4 — what is syncing, what waits, and each set's last result.
-    { key: "sync", label: "Sync status", needs: "marketplaceListing" },
+    // NEO-759: the demo has no listing half, and shows the proposal on fake data.
+    { key: "sync", label: "Sync status", needs: "syncStatus" },
   ],
 };
 
@@ -271,6 +272,8 @@ function CollectionPage({ side, onExit, shell }: { side: Side; onExit?: () => vo
     return {
       ...storeCapabilities,
       marketplaceListing: listingOn,
+      // NEO-759: the Sync status tab is the real one where the store lists, the demo's proposal where it says so.
+      syncStatus: listingOn || storeCapabilities.syncStatus,
       pickList: storeCapabilities.pickList && (listingOn || !storeCapabilities.marketplaceListing),
     };
   }, [storeCapabilities, listing]);
@@ -718,7 +721,7 @@ function CollectionPage({ side, onExit, shell }: { side: Side; onExit?: () => vo
                       )}
                     </Suspense>
                   )}
-                  {!redirect && tab === "sync" && capabilities.marketplaceListing && (
+                  {!redirect && tab === "sync" && capabilities.syncStatus && (
                     <Suspense fallback={<SkeletonBars rows={4} />}>
                       <SyncStatusTab />
                     </Suspense>

@@ -38,6 +38,11 @@ import {
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true }) }));
 vi.mock("convex/react", () => ({}));
+// NEO-759 — the Sync status tab's report reads the collector's open reports from Convex; here there are none.
+vi.mock("@/app/dashboard/real/useCrewDesk", async (importOriginal) => {
+  const { STUB_CREW } = await import("./inventory/listing/stubListing");
+  return { ...(await importOriginal<typeof import("@/app/dashboard/real/useCrewDesk")>()), useRealCrew: () => STUB_CREW };
+});
 // NEO-536 — the real "Can't find it?" dialog reads Convex itself; here only
 // which tab it opens on and its close matter.
 vi.mock("./requests/RequestsDialog", () => ({
@@ -1567,11 +1572,46 @@ describe("the Sales tab (NEO-370)", () => {
   it("Sync status is deep-linkable (?tab=sync), and /collection?tab=sync goes there", async () => {
     renderAt("/collection?tab=sync", makeStore({ listing: LISTING }));
     await waitFor(() => expect(pageUrl()).toBe("/inventory?tab=sync"));
-    expect(await screen.findByText(/^No marketplaces hooked up yet\./)).toBeTruthy();
+    expect(await screen.findByText(/^Nothing has synced yet\./)).toBeTruthy();
     const link = within(screen.getByRole("navigation", { name: "Inventory sections" })).getByRole("link", {
       name: "Sync status",
     });
     expect(link.getAttribute("aria-current")).toBe("page");
+  });
+
+  it("an error's card link opens its panel over Sync status: detail= is pushed on the same URL (NEO-759)", async () => {
+    const listing: ListingExtension = {
+      ...LISTING,
+      useSyncStatus: () => ({
+        platforms: [
+          {
+            platform: "ebay",
+            connected: true,
+            listing: true,
+            needsReauth: false,
+            paused: false,
+            sellerConflict: false,
+            running: null,
+            queued: { cards: [], more: false },
+            sets: [
+              {
+                variantId: "v1",
+                setLabel: "2024 Topps Chrome Base",
+                status: "idle",
+                lastRunAt: Date.now() - 60_000,
+                counts: { listed: 3, pushed: 0, zeroed: 0, skipped: 0 },
+                problems: [{ reason: "rejected", cardId: "card-1", cardNo: "7", cardLabel: "Some Player" }],
+                problemsTotal: 1,
+              },
+            ],
+          },
+        ],
+      }),
+    };
+    renderAt("/inventory?tab=sync", makeStore({ listing }));
+    fireEvent.click(await screen.findByRole("button", { name: /^#7 Some Player ?, in 2024 Topps Chrome Base on eBay$/ }));
+    await waitFor(() => expect(pageUrl()).toContain("detail=card-1"));
+    expect(pageUrl()).toContain("tab=sync");
   });
 
   it("/collection?tab=sales goes to the inventory's Sales tab", async () => {

@@ -11,21 +11,24 @@
 //      rows: the listing spec uses the first three) in the box, a photo on each,
 //      a common price.
 //   3. eBay turns the cards' details down (`ebayError` 400 / 25717 on the bulk
-//      item write, every entry). Sync: the row reads "0 listed, 2 skipped", and
-//      each card is held back, named, with "eBay turned this one down." and
-//      the step's reason ("Its card details (title, photos or facts) didn't
-//      pass. Check the card, then press Sync.").
+//      item write, every entry). Sync. A refusal (`rejected`) is an ERROR on
+//      the Sync status tab (NEO-759): the set's eBay line under "Recent syncs"
+//      reads "0 listed, 2 errors" (", 2 errors" in pink; never "Synced"), each
+//      card is a button that opens its card, with "eBay turned this one down."
+//      and, after "Reason: ", the step's own text ("Its card details (title,
+//      photos or facts) didn't pass. Check the card, then press Sync."), and
+//      "Report to our crew" follows.
 //   4. eBay refuses to put them live (`ebayError` 400 / 25007 on publish). A
 //      box write on each card (a quick count up to 2) queues them again, newer
 //      than the last run, so the press within the minute is taken. Sync: still
-//      0 listed, each held back with "It didn't go live. Check eBay's Seller
-//      Hub for a selling limit, then press Sync."
+//      "0 listed, 2 errors", each card's error now "It didn't go live. Check
+//      eBay's Seller Hub for a selling limit, then press Sync."
 //   5. eBay's sign-in lapses once (`unauthorized`: one 401 on the next write
 //      of the cards' details, a request only a listing push makes). The quick
 //      counts back to 1 queue the cards again; Sync: the cards were never live
 //      (step 4 stopped them before going live), so the run writes their details
 //      again and meets the 401; NeonBinder renews the token and sends the write
-//      once more. The row reads "2 listed" with nothing held back, and Profile
+//      once more. The line reads "Synced, 2 listed" with no error, and Profile
 //      still reads connected (no sign-in asked). Without the renewal the write
 //      would fail signed out and the cards would not list, so "2 listed" is the
 //      proof the 401 was met and recovered from.
@@ -42,8 +45,8 @@
 // Two triggers (NEO-433). The 15-minute sales poll can run a set's sync before
 // a press does. The faults stay on until the step's result is read (no
 // `times`, except the one 401), so whichever run takes the cards meets the same
-// refusal and the row reads the same: the spec asserts the row and the held-back
-// reasons, never which run wrote them. Step 5's single 401 sits on the details
+// refusal and the line reads the same: the spec asserts the line and the cards'
+// errors, never which run wrote them. Step 5's single 401 sits on the details
 // write, which the poll's own sales read never makes, so whichever run lists the
 // cards (the press's or the poll's drain) is the one that meets it.
 //
@@ -53,6 +56,10 @@
 //
 // Waits. Every step gets the standard 7 s budget (GUIDE hard rule 3); the fake
 // answers at once. The longer waits are full page loads (`LAUNCH_GATE`).
+//
+// Pink. The error line's pink IS the feature ("in pink", NEO-759), so it is
+// read as painted: `notice-danger-ink` is `neon-pink-text` (app/theme.css),
+// #ff40a3 in the dark mode the suite runs in (`expectAccessible` ends dark).
 //
 // R7/R7a. 2024 Topps Chrome › Insert › Future Stars is a registered real set
 // (SET-REGISTRY.md): this spec writes copies of its 4th and 5th cards only and
@@ -84,17 +91,16 @@ const CREDENTIALS = /\/profile\/credentials\?platform=ebay$/;
 const TURNED_DOWN = "eBay turned this one down.";
 const ITEMS_REFUSED = "Its card details (title, photos or facts) didn't pass. Check the card, then press Sync.";
 const PUBLISH_REFUSED = "It didn't go live. Check eBay's Seller Hub for a selling limit, then press Sync.";
+/** `neon-pink-text` in dark mode (app/theme.css): the ink of an error line on Sync status. */
+const ERROR_PINK = "rgb(255, 64, 163)";
 const PHOTOS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake");
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** What the failing run needs undone, filled as the flow goes. */
 const written: { connected?: boolean; priced?: boolean } = {};
 
-function syncStatus(page: Page) {
-  const platform = page.getByRole("region", { name: EBAY, exact: true });
-  const row = platform.getByRole("list", { name: "Last sync by set" }).getByRole("listitem").filter({ hasText: SET_LABEL });
-  return { platform, row };
-}
+/** NEO-759: the set's eBay sync on the Sync status tab; its `line` holds the outcome, the cards' errors and the report under them. */
+const ebayRun = (page: Page) => syncRun(page, SET_LABEL, EBAY);
 
 // On a failure: the run under way ends, eBay is disconnected (taking down
 // anything up), and the common price is cleared. The eBay fault rules go with
@@ -107,8 +113,7 @@ test.afterEach(async ({ context }, testInfo) => {
       if (written.connected) {
         await clean.goto("/inventory?tab=sync");
         await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
-        const { platform } = syncStatus(clean);
-        await walkForCleanup(() => followRunToEnd(platform, syncRun(platform, SET_LABEL, EBAY)));
+        await walkForCleanup(() => followRunToEnd(clean, ebayRun(clean)));
         await removeEbayConnection(clean, { gate: LAUNCH_GATE });
         written.connected = false;
       }
@@ -127,7 +132,7 @@ test.afterEach(async ({ context }, testInfo) => {
 });
 
 test(
-  "eBay refusals: card details and going live turned down are held back with their reasons, a lapsed sign-in renews by itself, and Disconnect then another eBay account connects",
+  "eBay refusals: card details and going live turned down show on Sync status as errors with their reasons, a lapsed sign-in renews by itself, and Disconnect then another eBay account connects",
   { tag: ["@profile", "@collection"] },
   async ({ page, signIn, env, ebayFake }) => {
     written.connected = false;
@@ -217,19 +222,28 @@ test(
       await expect(drawer).toBeHidden();
     }
 
-    // One Sync and its result, read on Sync status after the walk to rest; Back returns to the checklist.
-    const { platform, row } = syncStatus(page);
-    const heldFor = (detail: string) =>
-      row.getByRole("listitem").filter({ hasText: TURNED_DOWN }).filter({ hasText: detail });
+    // One Sync and its result, read on the Sync status tab after the walk to rest; Back returns to the checklist.
+    // NEO-759: the set's eBay line under "Recent syncs" (`run.line`) holds "eBay", the outcome, then each
+    // card's error (the card's name as a button, then NB's sentence) and "Report to our crew" under them.
+    const run = ebayRun(page);
+    /** The set's errors on eBay: a list named for the set and marketplace. */
+    const errors = run.line.getByRole("list", { name: `Errors in ${SET_LABEL} on ${EBAY}`, exact: true });
+    /** A card's error: NB's sentence, then eBay's own refusal after "Reason: " (NEO-759). */
+    const errorFor = (detail: string) => errors.getByRole("listitem").filter({ hasText: `${TURNED_DOWN} Reason: ${detail}` });
+    /**
+     * A card's error names it "#<number> <card>", then, unseen, ", in <set> on eBay": the button, by the
+     * number read off the checklist's field and the set it says (Chrome may put a space before the comma).
+     */
+    const cardButtonName = (short: string) =>
+      new RegExp(`^${escapeRegExp(short.split(" ")[0])} .+, in ${escapeRegExp(SET_LABEL)} on ${EBAY}$`);
+    const report = run.line.getByRole("button", { name: `Report to our crew about ${SET_LABEL} on ${EBAY}`, exact: true });
     const syncAndRead = async () => {
       await sync.click();
       await expect(said(`Syncing ${TITLE} now. Watch it on Sync status.`)).toBeVisible();
       await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
       await expect(page).toHaveURL(/[?&]tab=sync/);
-      const run = syncRun(platform, SET_LABEL, EBAY);
-      await followRunToRest(platform, run, queueSettled(platform, SET_LABEL));
-      await expect(run.last).toBeVisible();
-      await expect(row.getByText(/^Synced /)).toBeVisible();
+      // Ends on the set idle on eBay, the press's queued cards gone and the set's line back (that run's).
+      await followRunToRest(page, run, queueSettled(page, SET_LABEL, EBAY));
     };
     const backToChecklist = async () => {
       await page.goBack();
@@ -246,26 +260,49 @@ test(
         await expect(said(new RegExp(`^(Boxed 1 more|Pulled 1) of ${escapeRegExp(short)}`))).toBeVisible();
       }
     };
-    const expectHeldBoth = async (detail: string) => {
-      await expect(row.getByText(/^0 listed(, \d+ updated)?, 2 skipped$/)).toBeVisible();
-      await expect(row.getByText("2 held back:", { exact: true })).toBeVisible();
-      await expect(heldFor(detail)).toHaveCount(2);
-      for (const short of cards) await expect(heldFor(detail).filter({ hasText: short.split(" ")[0] })).toHaveCount(1);
+    /**
+     * A refusal is an error (NEO-759): the line reads "0 listed, 2 errors"
+     * (anchored on "eBay0", so never the no-error "Synced, " line), ", 2 errors"
+     * in pink and "0 listed" in ink; each card's error names the card by a
+     * button, described by NB's sentence and eBay's `detail` after "Reason: ",
+     * and the report follows.
+     */
+    const expectErrorsBoth = async (detail: string) => {
+      await expect(run.line.filter({ hasText: new RegExp(`^${EBAY}0 listed, 2 errors`) })).toBeVisible();
+      await expect(run.line.getByText(/^, 2 errors$/)).toHaveCSS("color", ERROR_PINK);
+      await expect(run.line.getByText("0 listed", { exact: true })).not.toHaveCSS("color", ERROR_PINK);
+      await expect(errorFor(detail)).toHaveCount(2);
+      for (const short of cards) {
+        const card = errors.getByRole("button", { name: cardButtonName(short) });
+        await expect(errorFor(detail).filter({ has: page.getByRole("button", { name: cardButtonName(short) }) })).toHaveCount(1);
+        await expect(card).toHaveAccessibleDescription(`${TURNED_DOWN} Reason: ${detail}`);
+      }
+      await expect(report).toBeVisible();
     };
 
     // --- 3. eBay turns the cards' details down ------------------------------------------------------------
     await ebayFake.setFaults([ebayFault.error(EBAY_PATH.bulkItems, 400, [25717])]);
     await syncAndRead();
-    await expectHeldBoth(ITEMS_REFUSED);
+    await expectErrorsBoth(ITEMS_REFUSED);
     await expectAccessible(page, { label: "Inventory Sync status, eBay turned two cards' details down" });
+    // The card's name is a button: it opens that card over Sync status (a history entry
+    // of its own), and closing it returns there with the keyboard back on the button.
+    const firstCard = errorFor(ITEMS_REFUSED).getByRole("button", { name: cardButtonName(cards[0]) });
+    await firstCard.click();
+    const opened = page.getByRole("dialog", { name: new RegExp(`^${escapeRegExp(SET_LABEL)} ${escapeRegExp(cards[0])}`) });
+    await expect(opened).toBeVisible();
+    await opened.getByRole("button", { name: "Close card detail" }).click();
+    await expect(opened).toBeHidden();
+    await expect(page).toHaveURL(/[?&]tab=sync/);
+    await expect(firstCard).toBeFocused();
     await backToChecklist();
 
     // --- 4. eBay refuses to put them live ---------------------------------------------------------------------
     await ebayFake.setFaults([ebayFault.error(EBAY_PATH.publish, 400, [25007])]);
     await countBoth("2");
     await syncAndRead();
-    await expectHeldBoth(PUBLISH_REFUSED);
-    await expect(heldFor(ITEMS_REFUSED)).toHaveCount(0);
+    await expectErrorsBoth(PUBLISH_REFUSED);
+    await expect(errorFor(ITEMS_REFUSED)).toHaveCount(0);
     await backToChecklist();
 
     // --- 5. eBay's sign-in lapses once: renewed by itself, and the cards list ---------------------------------
@@ -278,8 +315,11 @@ test(
     await ebayFake.setFaults([ebayFault.unauthorized(EBAY_PATH.bulkItems, { times: 1 })]);
     await countBoth("1");
     await syncAndRead();
-    await expect(row.getByText(/^2 listed(, \d+ updated)?$/)).toBeVisible();
-    await expect(row.getByText(/held back/)).toHaveCount(0);
+    // "Synced, 2 listed": the line with no error. Then no card's error and no report
+    // under it (R2: the line above is the positive beside these two negatives).
+    await expect(run.listed(2)).toBeVisible();
+    await expect(run.line.getByRole("listitem")).toHaveCount(0);
+    await expect(report).toHaveCount(0);
     await ebayFake.setFaults([]);
     // Profile still reads connected: no sign-in was asked of the collector.
     await page.goto("/profile/ebay");

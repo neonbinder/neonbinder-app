@@ -408,7 +408,7 @@ function conditionWords(step: StepWords): string {
  * NEO-415 — a sync step in the collector's words, from its kind and NB's own
  * condition names (never a marketplace value): "Compare with your boxes",
  * "Read Near Mint", "Send changes to BuySportsCards", "Double-check Near
- * Mint"; eBay's "Upload photos" through "Take down cards at 0".
+ * Mint"; eBay's "Upload photos" through "Take down sold-out cards".
  */
 function stepLabel(step: StepWords, platform: ListingPlatform): string {
   const condition = conditionWords(step);
@@ -430,7 +430,7 @@ function stepLabel(step: StepWords, platform: ListingPlatform): string {
     case "publish":
       return "Go live";
     case "withdraw":
-      return "Take down cards at 0";
+      return "Take down sold-out cards";
   }
 }
 
@@ -512,6 +512,37 @@ export function runStepsName(setLabel: string | undefined, platform: ListingPlat
 /** A set row's ledger list name: "Last sync steps for 1990 Score Base on BuySportsCards". */
 export function lastStepsName(setLabel: string, platform: ListingPlatform): string {
   return `Last sync steps for ${setLabel} on ${PLATFORM_NAME[platform]}`;
+}
+
+/**
+ * NEO-759 — the unseen tail of Sync status's "Show all N errors" button: the
+ * visible words lead the name (WCAG 2.5.3) and this says which list. Shut:
+ * "Show all 3 errors" + " in 1993 Topps Finest Base on BuySportsCards". Open:
+ * "Show fewer" + " errors in ...".
+ */
+export function showAllErrorsWhere(open: boolean, setLabel: string, platform: ListingPlatform): string {
+  return `${open ? " errors" : ""} in ${setLabel} on ${PLATFORM_NAME[platform]}`;
+}
+
+/** NEO-759 — the name of one set-and-marketplace's list of errors. */
+export function errorsListName(setLabel: string, platform: ListingPlatform): string {
+  return `Errors in ${setLabel} on ${PLATFORM_NAME[platform]}`;
+}
+
+/** NEO-759 — the unseen tail of a card error's button, after the card's name: ", in 1993 Topps Finest Base on BuySportsCards". */
+export function cardErrorWhere(setLabel: string, platform: ListingPlatform): string {
+  return `, in ${setLabel} on ${PLATFORM_NAME[platform]}`;
+}
+
+/** What the polite line says while the whole list is read, once it lands, and when it can't be. */
+export function errorsLoadingLine(setLabel: string, platform: ListingPlatform): string {
+  return `Pulling every error in ${setLabel} on ${PLATFORM_NAME[platform]}…`;
+}
+export function errorsLoadedLine(shown: number, setLabel: string, platform: ListingPlatform): string {
+  return `Showing all ${shown} errors in ${setLabel} on ${PLATFORM_NAME[platform]}.`;
+}
+export function errorsLoadFailedLine(setLabel: string, platform: ListingPlatform): string {
+  return `Couldn't pull the full list for ${setLabel} on ${PLATFORM_NAME[platform]}.`;
 }
 
 /** "4 of 4 steps done.", or "1 of 1 step done." for a run with nothing to do. */

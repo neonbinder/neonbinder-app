@@ -1,6 +1,6 @@
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@/convex/_generated/api";
-import type { PlatformSyncStatus, SetProblems, SyncProblem, SyncStatus, SyncStep } from "./types";
+import type { PlatformSyncStatus, QueuedSyncSet, SetProblems, SyncProblem, SyncStatus, SyncStep } from "./types";
 
 /**
  * NEO-370 — the Sync status reads (`listingSync.syncStatus`, and the admin's
@@ -17,6 +17,46 @@ export type RawSyncStatus = FunctionReturnType<typeof api.listingSync.syncStatus
 type RawPlatform = RawSyncStatus["platforms"][number];
 type RawProblem = RawPlatform["sets"][number]["problems"][number];
 export type RawSetProblems = FunctionReturnType<typeof api.listingSync.syncSetProblems>;
+
+/**
+ * NEO-759 — what the status read adds for the Sync status screen: per
+ * marketplace the server's own queue by set and listed total, per set its
+ * errors and their count. Read as optional so an older read (or one that has
+ * not shipped them yet) maps clean; the screen falls back to what it has.
+ */
+type RawQueuedSet = {
+  variantId: string;
+  setLabel: string;
+  count: number;
+  oldestAt: number;
+  cards?: ReadonlyArray<RawQueuedCard>;
+};
+type RawQueuedCard = RawPlatform["queued"]["cards"][number];
+type RawExtras = {
+  platform: { listedTotal?: number; queuedSets?: ReadonlyArray<RawQueuedSet> };
+  set: { errors?: ReadonlyArray<RawProblem>; errorsTotal?: number };
+};
+
+function toQueuedCard(c: RawQueuedCard) {
+  return {
+    cardId: c.cardId,
+    ...(c.cardNo !== undefined ? { cardNo: c.cardNo } : {}),
+    ...(c.cardLabel !== undefined ? { cardLabel: c.cardLabel } : {}),
+    variantId: c.variantId,
+    setLabel: c.setLabel,
+    changedAt: c.changedAt,
+  };
+}
+
+function toQueuedSet(s: RawQueuedSet): QueuedSyncSet {
+  return {
+    variantId: s.variantId,
+    setLabel: s.setLabel,
+    count: s.count,
+    oldestAt: s.oldestAt,
+    ...(s.cards !== undefined ? { cards: s.cards.map(toQueuedCard) } : {}),
+  };
+}
 
 function toProblem(raw: RawProblem): SyncProblem {
   return {
@@ -47,7 +87,8 @@ function toSteps(steps: ReadonlyArray<RawStep>): SyncStep[] {
   }));
 }
 
-function toPlatform(raw: RawPlatform): PlatformSyncStatus {
+function toPlatform(rawPlatform: RawPlatform): PlatformSyncStatus {
+  const raw: RawPlatform & RawExtras["platform"] = rawPlatform;
   return {
     platform: raw.platform,
     connected: raw.connected,
@@ -70,28 +111,29 @@ function toPlatform(raw: RawPlatform): PlatformSyncStatus {
     ...(raw.awaitingSellerSince !== undefined ? { awaitingSellerSince: raw.awaitingSellerSince } : {}),
     ...(raw.sellerAccountStalled !== undefined ? { sellerAccountStalled: raw.sellerAccountStalled } : {}),
     queued: {
-      cards: raw.queued.cards.map((c) => ({
-        cardId: c.cardId,
-        ...(c.cardNo !== undefined ? { cardNo: c.cardNo } : {}),
-        ...(c.cardLabel !== undefined ? { cardLabel: c.cardLabel } : {}),
-        variantId: c.variantId,
-        setLabel: c.setLabel,
-        changedAt: c.changedAt,
-      })),
+      cards: raw.queued.cards.map(toQueuedCard),
       more: raw.queued.more,
     },
-    sets: raw.sets.map((s) => ({
-      variantId: s.variantId,
-      setLabel: s.setLabel,
-      status: s.status,
-      ...(s.lastRunAt !== undefined ? { lastRunAt: s.lastRunAt } : {}),
-      ...(s.lastSuccessAt !== undefined ? { lastSuccessAt: s.lastSuccessAt } : {}),
-      ...(s.lastError !== undefined ? { lastError: s.lastError } : {}),
-      ...(s.counts ? { counts: s.counts } : {}),
-      problems: s.problems.map(toProblem),
-      problemsTotal: Math.max(s.problemsTotal, s.problems.length),
-      steps: toSteps(s.steps),
-    })),
+    ...(raw.queuedSets !== undefined ? { queuedSets: raw.queuedSets.map(toQueuedSet) } : {}),
+    ...(raw.listedTotal !== undefined ? { listedTotal: raw.listedTotal } : {}),
+    sets: raw.sets.map((rawSet) => {
+      const s: typeof rawSet & RawExtras["set"] = rawSet;
+      return {
+        variantId: s.variantId,
+        setLabel: s.setLabel,
+        status: s.status,
+        ...(s.lastRunAt !== undefined ? { lastRunAt: s.lastRunAt } : {}),
+        ...(s.lastSuccessAt !== undefined ? { lastSuccessAt: s.lastSuccessAt } : {}),
+        ...(s.lastError !== undefined ? { lastError: s.lastError } : {}),
+        ...(s.counts ? { counts: s.counts } : {}),
+        problems: s.problems.map(toProblem),
+        problemsTotal: Math.max(s.problemsTotal, s.problems.length),
+        ...(s.errors !== undefined
+          ? { errors: s.errors.map(toProblem), errorsTotal: Math.max(s.errorsTotal ?? 0, s.errors.length) }
+          : {}),
+        steps: toSteps(s.steps),
+      };
+    }),
   };
 }
 

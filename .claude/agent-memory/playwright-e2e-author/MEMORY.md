@@ -118,7 +118,7 @@
 - [List overflow](patterns_prove_a_list_overflows_its_scroller.md) — last row in view, first not
 - [Scroll box outside the region](patterns_inner_scroll_box_outside_the_named_region.md) — `within` misses a wrapping scroller; heading-passes-block proof; Tab reach
 - [Hold a read](patterns_hold_a_read_to_prove_a_wait_line.md) — slow read = no dialog yet
-- [e2e-run in practice](patterns_e2e_run_tool_in_practice.md) — 180 s auto-background, plant re-seeds
+- [e2e-run in practice](patterns_e2e_run_tool_in_practice.md) — 180 s auto-background, plant re-seeds, PW_FAILURE_RESET for plants, no --setup on warm seed
 - [Pre-fix snapshot](patterns_pre_fix_snapshot_is_the_planted_break.md) — serve pre-fix for the red
 - [Teams chips, failed lookup](patterns_teams_step_chip_years_and_failed_lookup.md) — NEO-639 chip years
 - [Fixer preselect](patterns_fixer_preselect_on_a_custom_sport_set.md) — NEO-639 list/chip names
@@ -241,6 +241,11 @@
 - [User time vs storage wait](patterns_user_exec_time_splits_code_from_storage_wait.md) — same reads + user time as main, bigger exec = environment; heavy subscription stalls new ones
 - [MySlabs fake specs](patterns_myslabs_fake_specs.md) — NEO-749 hop helpers; pending shows on Sales; pulled paid order ships; Pick List order is text
 - [Switch and card-name locators](switch-and-card-name-locators.md) — sr-only Switch: click label text; form-minted cards have no player, a11y name is "#N" only; hasText string not \b
+- [Sync status by set](patterns_sync_status_tab_by_set_neo759.md) — NEO-759 tab handles; set line = finished; steps on Admin (2nd page)
+- [Sync status seeded errors](patterns_sync_status_tab_seeded_errors_neo759.md) — one set per seed call; noPrice then rejected; pink by toHaveCSS
+- [Sync status errors, Admin copy](patterns_sync_status_tab_errors_and_admin_copy_neo759.md) — error line + card button; seller-fix holds absent; Admin read-only reasons; killed flip
+- [Dashboard Sync status set](patterns_dashboard_sync_status_set_handles_neo759.md) — NEO-759 crew lead, pill on every pink tile, per-set status line, DemoReport focus
+- [BSC token reads/min](patterns_bsc_token_reads_per_minute_and_convex_log_stream.md) — "couldn't sign in to BSC" = browser-service 60/min per key; stream logs before the run
 - [dnd autoscroll hold](patterns_dnd_autoscroll_hold_and_box_gaps.md) — clock.runFor hold; over-nothing scrolls the active pane
 - [Parallel build per tick](patterns_parallel_build_followed_per_tick.md) — followParallelBuild: each k-of-N tick own 7 s + BSC; Stopping… first; end is plain 7 s
 - [Plant red leaves worker rows](patterns_plant_red_leaves_worker_rows_run_fresh.md) — mid-spec red leaves minted box/copies; final batch --fresh; Checklists tab re-drill

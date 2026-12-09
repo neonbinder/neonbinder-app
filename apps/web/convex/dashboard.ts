@@ -62,6 +62,7 @@ import { CatalogReader, setRefValidator, variantRefValidator, type SetRef, type 
 import { awaitingShipment } from "./listingSales";
 import { LISTING_PLATFORMS } from "./listingOutbox";
 import { ListingLabels, brandedSetLabel } from "./lib/listingLabels";
+import { isInformationalSyncReason, isReportableSyncReason, storedProblems } from "../lib/collection/sync-report";
 import { listingPlatformValidator, listingProblemReasonValidator, saleItemListedValidator } from "./schema";
 import { variantTypeKind } from "./variantRole";
 import { MAX_SORTED_LINES, type StoredRule } from "../lib/collection/binder-rule";
@@ -1249,7 +1250,13 @@ export const syncAlerts = query({
     const ownerId = await requireSignedIn(ctx);
     const now = Date.now();
     const pending = [];
-    const found: Array<{ record: Doc<"marketplaceListingSyncs">; failed: boolean; heldBack: number }> = [];
+    const found: Array<{
+      record: Doc<"marketplaceListingSyncs">;
+      failed: boolean;
+      heldBack: number;
+      /** A failed run, or a card only our crew can fix (NEO-759: these come first). */
+      error: boolean;
+    }> = [];
     let more = false;
     for (const platform of LISTING_PLATFORMS) {
       const queued = await ctx.db
@@ -1267,14 +1274,17 @@ export const syncAlerts = query({
       if (records.length > SYNC_RECORD_SCAN) more = true;
       for (const record of records.slice(0, SYNC_RECORD_SCAN)) {
         const outcome = syncOutcome(record, now);
-        if (outcome.failed || outcome.heldBack > 0) found.push({ record, ...outcome });
+        // NEO-759: a purely informational hold is not counted, so a set holding
+        // only those no longer appears.
+        const informational = record.problems.filter((p) => isInformationalSyncReason(p.reason)).length;
+        const heldBack = Math.max(0, outcome.heldBack - informational);
+        const error = outcome.failed || record.problems.some((p) => isReportableSyncReason(p.reason));
+        if (outcome.failed || heldBack > 0) found.push({ record, failed: outcome.failed, heldBack, error });
       }
     }
-    // Sets holding cards back come first (each card is something the collector can fix), then the newest run.
-    found.sort(
-      (a, b) =>
-        Number(b.heldBack > 0) - Number(a.heldBack > 0) || (b.record.lastRunAt ?? 0) - (a.record.lastRunAt ?? 0),
-    );
+    // NEO-759: sets with an error (a failed run, or a card only our crew can fix) first, then sets holding
+    // cards the seller can fix; the newest run first within each.
+    found.sort((a, b) => Number(b.error) - Number(a.error) || (b.record.lastRunAt ?? 0) - (a.record.lastRunAt ?? 0));
     if (found.length > SYNC_ALERTS_SHOWN) more = true;
     // The set named with its brand, as the cards' listing titles under it name it (NEO-464).
     const labels = new ListingLabels(ctx, { brand: true });
@@ -1288,13 +1298,15 @@ export const syncAlerts = query({
         ...(failed && record.lastError !== undefined ? { message: record.lastError } : {}),
         ...(record.lastRunAt !== undefined ? { lastRunAt: record.lastRunAt } : {}),
         heldBack,
-        cards: record.problems
-          .flatMap((p) =>
-            p.cardId === undefined
-              ? []
-              : [{ cardId: p.cardId, reason: p.reason, ...(p.detail !== undefined ? { detail: p.detail } : {}) }],
-          )
-          .slice(0, SYNC_CARDS_NAMED),
+        // NEO-759: informational holds are left out, and cards only our crew can fix are named first.
+        cards: storedProblems(
+          record.problems.filter((p) => p.cardId !== undefined && !isInformationalSyncReason(p.reason)),
+          SYNC_CARDS_NAMED,
+        ).flatMap((p) =>
+          p.cardId === undefined
+            ? []
+            : [{ cardId: p.cardId, reason: p.reason, ...(p.detail !== undefined ? { detail: p.detail } : {}) }],
+        ),
       });
     }
     return { pending, sets, more };
