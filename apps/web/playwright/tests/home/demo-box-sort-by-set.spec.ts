@@ -2,7 +2,8 @@
 // Ticking it shows the box's cards in the Pick List's walk order (sport A-Z,
 // year newest first, set name; inside a set Base, then parallels, then each
 // insert), with a card-size divider naming each set and each variant that has
-// cards, dealt evenly over the five rows; the row pickers and the "Not sorted
+// cards, dealt evenly over the five rows, each divider seen whole (the phone
+// is the narrow case); the row pickers and the "Not sorted
 // into a row yet" strip go, since nothing is moved by hand while it is on. A
 // sorted box's card still opens its drawer. Undo, and unticking, bring the
 // collector's own rows back. Display only: no card's row changes either way.
@@ -97,6 +98,22 @@ test(
     await expect(
       open.getByRole("group", { name: ROWS[2], exact: true }).getByRole("button", { name: /^2024 Score #301 / }),
     ).toBeVisible();
+    // Every divider can be seen whole: scrolled to, it sits inside the viewport, nothing
+    // clipping it. The phone (e2e-mobile) is the narrow case; the desktop must hold too.
+    const labels = WALK.flatMap((tile) => ("divider" in tile ? [tile.divider] : []));
+    await expect(dividers).toHaveCount(labels.length);
+    for (const [i, label] of labels.entries()) {
+      const one = dividers.nth(i);
+      await expect(one).toHaveAccessibleName(label);
+      // Scroll the divider's ROW into view, never the divider itself: scrolling to an element
+      // also scrolls a clipping (overflow: hidden) row sideways to it, which hides the very clip
+      // this proves absent (a planted nowrap + overflow: hidden row stayed green that way).
+      await open.getByRole("group", { name: /^Row \d, \d+ cards?$/ }).filter({ has: page.getByRole("listitem", { name: label, exact: true }) }).scrollIntoViewIfNeeded();
+      // 0.99, not 1: a scroll lands on whole pixels and a tile's edge on a fraction, so a tile
+      // flush to the viewport's edge reads ~0.998 (measured, NEO-765). A real clip of a
+      // 72px-wide divider is far more than that.
+      await expect(one, label).toBeInViewport({ ratio: 0.99 });
+    }
     // Nothing moves by hand while it is sorted: no row pickers, no strip (paired with the walk above).
     await expect(pickers).toHaveCount(0);
     await expect(strip).toHaveCount(0);
