@@ -17,13 +17,11 @@ export const PROJECT_IGNORE = {
   // `collection/inventory-sync-status-errors-report-and-panel` and
   // `collection/inventory-myslabs-listing-and-sale`, and the consent page, the
   // connection card and Disconnect through `profile/ebay-connect-and-setup`.
-  // The one screen state it alone reaches is NEO-762's "Open eBay settings"
-  // link shown (Sync status tab and dashboard): only eBay's 25007 refusal draws
-  // it, NB stores that sentence only from a live publish refusal, and no
-  // testing seed writes it (`seedMyTestSync`'s `rejected` carries its own
-  // marked sentence). The phone run of this spec would add that link's phone
-  // render and nothing else; the link's absence is read on the phone by
-  // `collection/inventory-sync-status-errors-report-and-panel`.
+  // NEO-762's "Open eBay settings" link (shown for eBay's 25007 refusal, on the
+  // tab and the dashboard, and absent for any other refusal) is read on the
+  // phone by `collection/inventory-sync-status-errors-report-and-panel` too,
+  // from a seeded 25007 refusal (`syncHeld=rejectedShipping`). The phone run
+  // adds no UI coverage.
   "e2e-mobile": ["profile/ebay-refusals-and-sign-out.spec.ts"],
 };
 

@@ -72,13 +72,10 @@
 // `collection/inventory-sync-status-errors-report-and-panel` (a seeded eBay
 // refusal) and `collection/inventory-myslabs-listing-and-sale` (a live
 // refusal from the MySlabs fake); the consent page, the connection card and
-// Disconnect by `profile/ebay-connect-and-setup`. One exception: NEO-762's
-// "Open eBay settings" link SHOWN (step 4, the tab and the dashboard) is read
-// on desktop only. Only eBay's 25007 refusal draws it, NB stores that sentence
-// only from a live publish refusal like step 4's, and no testing seed writes
-// it (`seedMyTestSync`'s `rejected` carries its own marked sentence), so no
-// two-project spec can reach it without this whole flow. Its ABSENCE is read on
-// the phone (`collection/inventory-sync-status-errors-report-and-panel`).
+// Disconnect by `profile/ebay-connect-and-setup`. NEO-762's "Open eBay
+// settings" link, shown and absent, on the tab and the dashboard, is read there
+// too (`collection/inventory-sync-status-errors-report-and-panel`, a seeded
+// 25007 refusal). The phone run adds no UI coverage.
 //
 // Waits. Every step gets the standard 7 s budget (GUIDE hard rule 3); the fake
 // answers at once. The longer waits are full page loads (`LAUNCH_GATE`).

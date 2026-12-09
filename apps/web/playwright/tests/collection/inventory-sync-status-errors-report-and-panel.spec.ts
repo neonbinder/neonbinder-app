@@ -7,13 +7,18 @@
 // a reason the seller fixes (no price) is no error and is not on the tab at all:
 // the set's line reads as synced, with no card and no Report. The tab also
 // shows what is listed on each marketplace and, card by card, what waits for
-// the next sync.
+// the next sync. NEO-762: when the refusal is eBay's 25007 (no shipping service
+// on the policy), its fix is in eBay's settings, so the set's errors carry one
+// "Open eBay settings" link (named "... for <set>") to Profile -> Credentials
+// with eBay's tab picked, on the tab and on the dashboard's Sync status alike;
+// any other refusal has none.
 //
 // A held-back set and a queued card are states only a real sync makes, so the
 // spec seeds NB's own records of them with /testing/seed-dashboard
 // (`seedMyTestSync`: `syncPending=1`, `syncHeld=noPrice`, then
 // `syncHeld=rejected`, which replaces the untouched noPrice record on the same
-// set; `clearMyTestDashboardSeeds`). The seeds touch the caller's own marked
+// set, then `syncHeld=rejectedShipping`, which rewrites the eBay record with
+// eBay's 25007 sentence as the card's detail; `clearMyTestDashboardSeeds`). The seeds touch the caller's own marked
 // rows only, are refused off testing deployments, and make NB call no
 // marketplace: a queued card goes only where NB does not list for this
 // account. The seed hangs on the caller's newest boxed copy, on every listing
@@ -35,7 +40,10 @@
 //
 // Phones (e2e-mobile, not left out in project-scope.mjs): the card's panel is
 // the same dialog there (the one CardDrawer every tab opens through Overlay),
-// so the same dialog assertions hold on both projects.
+// so the same dialog assertions hold on both projects. The "Open eBay settings"
+// link is read on both too: this is its phone coverage
+// (`profile/ebay-refusals-and-sign-out`, which reaches it from a live refusal,
+// is desktop only).
 //
 // R7/R7a: writes the set, its Insert > Base rows and one hand-added card (no
 // marketplace id anywhere beneath it; they stand after the run, per attempt),
@@ -89,6 +97,15 @@ const GREETING = "Welcome back, slugger.";
 const REPORTED = "Reported. Our crew's on it.";
 /** The seed page's forward to the tab (a nested `?` in `redirect` is encoded). */
 const TO_SYNC_TAB = `redirect=${encodeURIComponent("/inventory?tab=sync")}`;
+/** Profile -> Credentials with eBay's tab picked: where "Open eBay settings" goes (NEO-762). */
+const EBAY_SETTINGS = /\/profile\/credentials\?platform=ebay$/;
+/** NB's sentence for eBay's 25007 (EBAY_NO_SHIPPING_SERVICE_REFUSAL, lib/marketplace/listing-copy.ts), the seeded detail. */
+const NO_SHIPPING_SERVICE =
+  "No shipping service on the shipping policy this listing uses. Check your shipping policies in Profile → Credentials → eBay, then press Sync.";
+/** The set as the tab names it: season, set, then the Insert row's name (no brand). */
+const tabSetLabel = (setName: string) => `2024 ${setName} Base`;
+/** The set as the dashboard names it: the brand before the set's name, as a listing title has it. */
+const dashboardSetLabel = (setName: string) => `2024 Topps ${setName} Base`;
 /** NB's error ink, `--neon-pink-text`, as painted in dark and in light (`app/theme.css`). */
 const PINK = /^rgb\((?:255, 64, 163|196, 0, 104)\)$/;
 
@@ -181,7 +198,7 @@ test.afterEach(async ({ context }, testInfo) => {
 });
 
 test(
-  "Inventory Sync status: a card a marketplace turned down is a pink error whose card opens its panel over the tab and whose set reports to our crew; a card held for no price is not shown; listed counts and queued cards show",
+  "Inventory Sync status: a card a marketplace turned down is a pink error whose card opens its panel over the tab and whose set reports to our crew; a card held for no price is not shown; listed counts and queued cards show; eBay's no-shipping-service refusal links to eBay's settings",
   { tag: ["@collection"] },
   async ({ page, signIn, env }) => {
     const box = `SyncErr${env.ATTEMPT_TOKEN}`;
@@ -313,6 +330,36 @@ test(
     // The set offers Report again: the report is gone, not merely out of the list.
     await expect(ebaySetOnDashboard(page, setName).getByRole("button", { name: /^Report to our crew about .+ on eBay$/ })).toBeVisible();
     written.reported = false;
+
+    // --- NEO-762: eBay's 25007 refusal (no shipping service) puts a link to eBay's settings beside the errors ---
+    // `syncHeld=rejectedShipping` rewrites the same untouched eBay record with eBay's own sentence as the card's
+    // detail; BuySportsCards' record is left as it was. The link reads "Open eBay settings", then, unseen,
+    // " for <set>", and goes to Profile -> Credentials with eBay's tab picked.
+    await page.goto(`/testing/seed-dashboard?syncHeld=rejectedShipping&${TO_SYNC_TAB}`);
+    await expect(page).toHaveURL(/\/inventory\?(.*&)?tab=sync(&|$)/);
+    await expect(tab.drawn).toBeVisible();
+    await expect(errorCard).toHaveAccessibleDescription(`eBay turned this one down. Reason: ${NO_SHIPPING_SERVICE}`);
+    const tabSettings = ebayError.getByRole("link", { name: `Open eBay settings for ${tabSetLabel(setName)}`, exact: true });
+    await expect(tabSettings).toBeVisible();
+    await expect(ebayError.getByRole("link", { name: /^Open eBay settings/ })).toHaveCount(1);
+    await expect(tabSettings).toHaveAttribute("href", EBAY_SETTINGS);
+    await expectAccessible(page, { label: "Inventory Sync status, eBay refused a card for its shipping service" });
+    await tabSettings.click();
+    await expect(page).toHaveURL(EBAY_SETTINGS);
+    await expect(page.getByRole("tablist").getByRole("tab", { name: "eBay", exact: true, selected: true })).toBeVisible();
+    await expect(page.getByRole("tabpanel").getByRole("heading", { level: 2, name: "eBay", exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/inventory\?(.*&)?tab=sync(&|$)/);
+    await expect(tabSettings).toBeVisible();
+
+    // The dashboard's Sync status: the set's eBay article carries the same link, once.
+    await page.goto("/dashboard");
+    await expect(greeting).toBeVisible();
+    const dashboardSet = ebaySetOnDashboard(page, setName);
+    const dashboardSettings = dashboardSet.getByRole("link", { name: `Open eBay settings for ${dashboardSetLabel(setName)}`, exact: true });
+    await expect(dashboardSettings).toBeVisible();
+    await expect(dashboardSet.getByRole("link", { name: /^Open eBay settings/ })).toHaveCount(1);
+    await expect(dashboardSettings).toHaveAttribute("href", EBAY_SETTINGS);
 
     await page.goto(`/testing/seed-dashboard?clear=1&${TO_SYNC_TAB}`);
     await expect(page).toHaveURL(/\/inventory\?(.*&)?tab=sync(&|$)/);
