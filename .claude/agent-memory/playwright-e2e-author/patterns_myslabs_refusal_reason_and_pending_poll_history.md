@@ -1,29 +1,39 @@
 ---
 name: myslabs-refusal-reason-and-pending-poll-history
-description: NEO-762 MySlabs refusal on cue (myslabsFake.setFaults forbidden on PUT), the "Reason:" assert, and why the MySlabs spec's pending sale goes red on a re-used local seed
+description: NEO-762 MySlabs refusal of ONE card on cue (myslabsFault.refusal, card id read off the drawer URL), the "Reason:" assert, and why the MySlabs spec's pending sale goes red on a re-used local seed
 metadata:
   type: feedback
 ---
 
-**MySlabs refusal on cue (NEO-762).** `myslabsFake.setFaults([myslabsFault.forbidden(MYSLABS_PATH.slab, { method: "PUT" })])`
-makes the fake answer every slab update with its 403 "Must have a seller account to create a slab"
-(services/fake-bsc/src/myslabs/errors.ts `NOT_A_SELLER_BODY`). A PUT has no `asSeller`, so NB stores it
-as that card's `rejected` problem, detail = the line plus a full stop. Rules share bscFake's one list per
-worker (`setSiteFaults("myslabs", …)`), so `setFaults([])` drops only the MySlabs rules and bscFake's
-teardown drops them on a red. Trigger: re-save the MySlabs minimum offer (re-sends every live slab).
-A refused update leaves both slabs up, so the line reads "2 listed, 2 errors", not "0 listed".
-Assert each card button (`^#<n>( .+)?, in <set> on MySlabs$`, Chrome puts a space before the comma)
-with `toHaveAccessibleDescription("MySlabs turned this one down. Reason: <detail>")`.
-Plant: `refusalDetail(undefined, …)` in listingDrainMyslabs `reject` (keeps the import used).
+**One card refused on cue (NEO-762, NEO-770).** Jason, 2026-12-09: a NeonBinder decision not to
+list is never an error ("they would be flooded"), and an account-level refusal on every card is
+not the test he wants; he asked for "when we list xyz card then return error". So the spec targets
+one card: `myslabsFake.setFaults([myslabsFault.refusal(MYSLABS_PATH.slab, { method: "PUT", cardId })])`
+(`MYSLABS_PATH.slabs` + `POST` for a create). The fake answers that card's write with MySlabs'
+recorded 400 `{"grade": ["Ensure this value is less than or equal to 10.0."]}`, which NB stores as
+`grade: Ensure this value is less than or equal to 10.0.` (field-error join in
+`myslabsErrorDetail`, then `refusalDetail`). The `forbidden` kind is gone from the spec helpers.
 
-**Why:** the inventory-myslabs spec's step 5 ("Payment pending") went red twice on a re-used
-seed, and the cause was not timing. The fake sorts a pending slab (`soldAt` null → 0) LAST under
+**Getting the card id perceivably.** The collector card drawer rides on the URL as
+`detail=<cardId>` (`app/collection/final/drawerParams.ts`): open "Details for <card>", wait with
+`toHaveURL(/[?&]detail=[A-Za-z0-9_]+(&|$)/)`, then `new URL(page.url()).searchParams.get("detail")`.
+That is the cardChecklist id NB puts in the slab's `external_id`, so the rule matches.
+
+**What one refusal among two looks like.** The min-offer re-save re-sends both live slabs; A's PUT
+goes through, B's is refused and B's slab stays up: the set's line reads `2 listed, 1 error`
+(`, 1 error` pink), the errors list has exactly one item, B's button has the description
+"MySlabs turned this one down. Reason: <detail>", A has no button there (`toHaveCount(0)`), and the
+dashboard article has one tile link with the reason. Card buttons: `^#<n>( .+)?, in <set> on MySlabs$`.
+Plant: `refusalDetail(undefined, …)` in listingDrainMyslabs `reject`; it went red at the reason
+count while `2 listed, 1 error` still passed, which also shows the targeting held.
+
+**Why (pending sale):** the spec's step 5 ("Payment pending") went red twice on a re-used seed, and
+the cause was not timing. The fake sorts a pending slab (`soldAt` null → 0) LAST under
 `completion_date_desc`, and NB's poll (`pollMyslabsSteps`) stops at the first paid slab older than
 its cursor. With 2+ earlier paid sales on the worker's fake seller (each local run sells one), the
-poll breaks before it reaches the pending slab: logs show `ordersRead 2, ordersStored 1`, and nothing
-stored for it. CI reseeds every pass, so it never shows there.
+poll breaks before it reaches the pending slab: nothing stored for it. CI reseeds every pass.
 
 **How to apply:** after more than one local run of the MySlabs listing spec on one seed, rerun it
 with `--fresh`. Use `--fresh`, never `--setup`, on a warm seed (setup's cold-sync check fails). Plant
-with PW_FAILURE_RESET=1, or the planted red leaves copies behind ("Your copies (2 lines)") that redden
-the next unplanted run. Related: [[e2e-run-tool-in-practice]], [[listing-specs-race-the-sales-poll]].
+with PW_FAILURE_RESET=1, or the planted red leaves copies behind that redden the next unplanted run.
+Related: [[e2e-run-tool-in-practice]], [[listing-specs-race-the-sales-poll]].
