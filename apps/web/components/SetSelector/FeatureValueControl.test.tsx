@@ -63,21 +63,59 @@ describe("FeatureValueControl — unit-bearing numeric field", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("refuses '35pt' without calling onSave, saying why", async () => {
+  it.each(["35pt", "35 pt"])("saves a pasted '%s' as 35, and the box then shows 35", async (pasted) => {
     const { input, onSave } = renderThickness("20");
     fireEvent.focus(input);
-    input.value = "35pt";
-    fireEvent.blur(input);
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Card Thickness is a whole number, like 35.");
-    expect(onSave).not.toHaveBeenCalled();
-    const ids = (input.getAttribute("aria-describedby") ?? "").split(" ");
-    expect(ids).toContain(alert.id);
+    input.value = pasted;
+    // Enter keeps focus in the field, so the box is rewritten by the save itself, not the echo.
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith("35"));
+    await waitFor(() => expect(input.value).toBe("35"));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(input.getAttribute("aria-invalid")).toBeNull();
   });
 
-  it("refuses 0 and decimals without calling onSave", async () => {
+  it("refuses 0 with the points sentence, marks the field invalid and does not save", async () => {
     const { input, onSave } = renderThickness("20");
-    for (const bad of ["0", "3.5", "-5"]) {
+    fireEvent.focus(input);
+    input.value = "0";
+    fireEvent.blur(input);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Card Thickness is a whole number of points, like 35.");
+    expect(onSave).not.toHaveBeenCalled();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    const ids = (input.getAttribute("aria-describedby") ?? "").split(" ");
+    expect(ids).toContain(alert.id);
+    // The accessible name does not change with the error.
+    expect(screen.getByRole("textbox", { name: "Value for Card Thickness" })).toBe(input);
+  });
+
+  it("Escape on a refused value puts the saved value back and retires the error", async () => {
+    const { input, onSave } = renderThickness("20pt");
+    fireEvent.focus(input);
+    input.value = "thick";
+    fireEvent.blur(input);
+    await screen.findByRole("alert");
+    fireEvent.focus(input);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input.value).toBe("20");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("Escape with no error leaves what is typed alone", () => {
+    const { input } = renderThickness("20");
+    fireEvent.focus(input);
+    input.value = "3";
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input.value).toBe("3");
+  });
+
+  it("refuses decimals, negatives and words without calling onSave", async () => {
+    const { input, onSave } = renderThickness("20");
+    for (const bad of ["3.5", "-5", "thick"]) {
       fireEvent.focus(input);
       input.value = bad;
       fireEvent.blur(input);

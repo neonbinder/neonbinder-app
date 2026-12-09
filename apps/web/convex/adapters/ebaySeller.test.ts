@@ -640,6 +640,18 @@ describe("request shapes and headers", () => {
     expect(seen[0].headers.Authorization).toBe("Bearer tok-1");
   });
 
+  test("getInventoryItem: an aspect named __proto__ lands as an own key, never on the prototype", async () => {
+    // JSON.parse makes "__proto__" an own property of the parsed body, as eBay's would be.
+    answers.push(json(JSON.parse('{"sku":"S","product":{"aspects":{"__proto__":["x"],"Sport":["Baseball"]}}}')));
+    const r = await getInventoryItem(noCredentialCalls, session(), "S");
+    if (!r.ok || r.value === null) throw new Error("expected an item");
+    const { aspects } = r.value;
+    expect(Object.getPrototypeOf(aspects)).toBeNull();
+    expect(Object.keys(aspects).sort()).toEqual(["Sport", "__proto__"]);
+    expect(Object.getOwnPropertyDescriptor(aspects, "__proto__")?.value).toEqual(["x"]);
+    expect(aspects.Sport).toEqual(["Baseball"]);
+  });
+
   test("getInventoryItem: an item with no package or aspects reads as nulls; 404 is no item; an unreadable body fails", async () => {
     answers.push(json({ sku: "S" }), json({ errors: [{ errorId: 25710 }] }, 404), json(["not", "an", "object"]));
     expect(await getInventoryItem(noCredentialCalls, session(), "S")).toEqual({

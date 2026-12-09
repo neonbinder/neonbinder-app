@@ -1050,7 +1050,9 @@ export async function getInventoryItem(
   }
   const pkg = isRecord(body.packageWeightAndSize) ? body.packageWeightAndSize : {};
   const w = isRecord(pkg.weight) ? pkg.weight : null;
-  const aspects: Record<string, string[]> = {};
+  // Null-prototype: an aspect named "__proto__" (eBay's text, ours to hold)
+  // lands as an own key here, never as a write to the prototype.
+  const aspects = Object.create(null) as Record<string, string[]>;
   const product = isRecord(body.product) ? body.product : {};
   if (isRecord(product.aspects)) {
     for (const [name, values] of Object.entries(product.aspects).slice(0, ITEM_ASPECTS_MAX)) {

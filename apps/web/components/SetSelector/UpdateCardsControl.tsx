@@ -14,26 +14,29 @@ import {
 } from "../modules/RunLedger";
 
 /**
- * NEO-773 — "Copy to Cards", the Attributes panel's button that puts the
- * row's attributes on the cards already beneath it (Jason, 2026-12-09: "We
- * should update the attribute panel to add a button that says "Copy to Cards"
- * that copies all attributes to cards.").
+ * NEO-773 — "Update Cards", the Attributes panel's button that re-checks the
+ * cards already beneath the row (Jason, 2026-12-09: "What we really need to do
+ * is just trigger re-evaluation of all of the attributes on all of the cards
+ * under whatever we have set").
  *
  * An attribute set on a row reaches NEW cards on its own; the cards already
- * there change only through this run. Modelled on `NoTeamCardsControl`
- * (NEO-556), with the same shape:
+ * there change only through this run, and each takes what its own set, insert
+ * and parallel say (the server's rule, `cardFeaturesResolve`). Modelled on
+ * `NoTeamCardsControl` (NEO-556), with the same shape:
  *
  *   1. The button is always there while the panel is open, at a set and the
  *      parts of one. Pressing it reads `cardFeaturesResolve.updateCardsPlan` ONCE
- *      (it counts up to 2,000 cards, so never subscribed).
- *   2. Nothing to change (no cards, or every card already matched, and no row
- *      beneath to update) says so beside the button and opens no dialog.
- *      Otherwise a confirm names how many cards change ("at least" when the
- *      count hit its cap).
+ *      (it counts up to 2,000 cards, so never subscribed). It also clears a
+ *      finished run's ledger: the press starts a new answer.
+ *   2. Nothing to update (no cards, or every card already carrying what its
+ *      rows say) says so beside the button and opens no dialog, never an
+ *      "Update 0 cards?". Otherwise a confirm names how many cards change
+ *      ("at least" when the count hit its cap).
  *   3. Confirm → `updateCardsPage`, page by page, shown as the NEO-312 run
- *      ledger (`modules/RunLedger`): one line per checklist, the sleeve strip,
- *      one polite live line. Idempotent, so a stopped or failed run is
- *      finished by pressing again (cards already done are skipped).
+ *      ledger (`modules/RunLedger`): one line per checklist that had cards (a
+ *      checklist with none is not drawn), the sleeve strip, one polite live
+ *      line. Idempotent, so a stopped or failed run is finished by pressing
+ *      again (cards already done are skipped).
  *
  * The ledger stays on screen until dismissed, panel open or not.
  */
@@ -50,7 +53,6 @@ export type UpdateCardsPlanView = {
   }>;
   cardsToChange: number;
   cardsMatching: number;
-  rowsToChange: number;
   /** The walk stopped at its cap: the rows past it are not in `targets`, and the run never visits them. */
   walkTruncated: boolean;
   /** The count stopped at its cap: the card numbers are a floor ("at least"). */
@@ -63,13 +65,12 @@ export type UpdateCardsPageView = {
   targetIndex: number;
   targetCount: number;
   scanned: number;
-  copied: number;
+  updated: number;
   alreadyMatched: number;
-  rowUpdated: boolean;
   cursor: string | null;
 };
 
-export type UpdateLineCounts = { scanned: number; copied: number };
+export type UpdateLineCounts = { scanned: number; updated: number };
 
 export type UpdateLine = {
   id: string;
@@ -87,11 +88,11 @@ export type UpdateRun = {
   announcement: string;
 };
 
-const ZERO: UpdateLineCounts = { scanned: 0, copied: 0 };
+const ZERO: UpdateLineCounts = { scanned: 0, updated: 0 };
 
 /**
  * Where the button is offered: a set and the parts of one. The server refuses
- * the rest ("Copy to Cards works on a set or a part of one."); keep in step
+ * the rest ("Update Cards works on a set or a part of one."); keep in step
  * with `UPDATE_CARDS_LEVELS` in convex/cardFeaturesResolve.ts (a client cannot import it:
  * that module's graph is the server's).
  */
@@ -105,26 +106,28 @@ const count = (n: number) => n.toLocaleString();
 const cards = (n: number) => `${count(n)} card${n === 1 ? "" : "s"}`;
 
 /** The button's visible text, which is also its accessible name. */
-export const UPDATE_CARDS_LABEL = "Copy to Cards";
+export const UPDATE_CARDS_LABEL = "Update Cards";
 export const UPDATE_CARDS_COUNTING_TEXT = "Counting cards…";
-/** The count found no card here at all and no row to update. */
+/** The count found no card here at all. */
 export const UPDATE_CARDS_NO_CARDS_TEXT = "No cards here yet. New cards get these anyway.";
-/** Cards are here and every one carries the values already. */
-export const UPDATE_CARDS_ALL_MATCHED_TEXT = "Every card already matched. Nothing to copy.";
-export const UPDATE_CARDS_CONFIRM_LABEL = "Yes, copy";
-export const UPDATE_CARDS_STOP_LABEL = "Stop copying";
+/** Cards are here and every one already carries what its rows say. */
+export const UPDATE_CARDS_ALL_MATCHED_TEXT = "Every card already has these. Nothing to update.";
+export const UPDATE_CARDS_CONFIRM_LABEL = "Yes, update";
+export const UPDATE_CARDS_STOP_LABEL = "Stop updating";
 export const UPDATE_CARDS_STOPPING_LABEL = "Stopping…";
 /** The finished ledger's close: visible "Dismiss", named apart from the other runs' ledgers. */
-export const UPDATE_CARDS_DISMISS_LABEL = "Dismiss the copy run";
+export const UPDATE_CARDS_DISMISS_LABEL = "Dismiss the update run";
+/** The ledger's list, once it scrolls inside itself. */
+export const UPDATE_CARDS_LEDGER_GROUP_LABEL = "Checklists in the update run";
 /** The walk cap: checklists past the first 500 are not in this run at all. */
 export const UPDATE_CARDS_WALK_TRUNCATED_TEXT =
-  "Over 500 checklists here. This run covers only the first 500; copy the rest from their own set or insert.";
+  "Over 500 checklists here. This run covers only the first 500; update the rest from their own set or insert.";
 /** Anything the server didn't word for a person. */
 export const UPDATE_CARDS_SIDEWAYS_TEXT = "Something went sideways. Give it another go.";
 
 /** What the plan says when there is nothing to put a dialog in front of; null = open the confirm. */
 export function updateNothingToDoText(plan: UpdateCardsPlanView): string | null {
-  if (plan.cardsToChange > 0 || plan.rowsToChange > 0) return null;
+  if (plan.cardsToChange > 0) return null;
   return plan.cardsMatching > 0 ? UPDATE_CARDS_ALL_MATCHED_TEXT : UPDATE_CARDS_NO_CARDS_TEXT;
 }
 
@@ -133,15 +136,14 @@ export function updateConfirmCopy(plan: UpdateCardsPlanView, rowName: string): {
   const floor = plan.countTruncated ? "at least " : "";
   const cap = plan.walkTruncated ? ` ${UPDATE_CARDS_WALK_TRUNCATED_TEXT}` : "";
   return {
-    title: `Copy to ${floor}${cards(plan.cardsToChange)}?`,
-    description: `Every card under ${rowName} takes these attributes in place of its own. Anything not set here stays as it is.${cap}`,
+    title: `Update ${floor}${cards(plan.cardsToChange)}?`,
+    description: `Every card under ${rowName} is re-checked against its set, insert and parallel, and takes what they say in place of its own. Anything none of them set stays as it is.${cap}`,
   };
 }
 
-/** What a finished line says after its name. */
+/** What a finished line says after its name (a checklist with no cards is never drawn). */
 export function updateLineResult(c: UpdateLineCounts): string {
-  if (c.scanned === 0) return "no cards yet";
-  return c.copied > 0 ? `copied to ${cards(c.copied)}` : "already matched";
+  return c.updated > 0 ? `updated ${cards(c.updated)}` : "already set";
 }
 
 /** One ledger line as a single text node: "{checklist} — {state}". */
@@ -167,26 +169,35 @@ export function updateLineText(line: UpdateLine): string {
   }
 }
 
+/**
+ * The lines the ledger and its sleeve strip draw: a checklist that finished
+ * with no card in it (kind "skipped") has nothing to say, so it is not drawn.
+ * It stays in the run's state, which the server's `targetIndex` counts.
+ */
+export function drawnUpdateLines(run: UpdateRun): UpdateLine[] {
+  return run.lines.filter((l) => l.kind !== "skipped");
+}
+
 function totals(run: UpdateRun): UpdateLineCounts {
   return run.lines.reduce(
-    (sum, l) => ({ scanned: sum.scanned + l.counts.scanned, copied: sum.copied + l.counts.copied }),
+    (sum, l) => ({ scanned: sum.scanned + l.counts.scanned, updated: sum.updated + l.counts.updated }),
     ZERO,
   );
 }
 
 /** The ledger's heading: where the run is, then how it ended. */
 export function updateHeading(run: UpdateRun): string {
-  const { copied, scanned } = totals(run);
+  const { updated, scanned } = totals(run);
   const n = run.lines.length;
   const done = run.lines.filter((l) => l.kind === "built" || l.kind === "skipped").length;
   if (run.phase === "running") {
-    return `Copying to cards: checklist ${count(Math.min(done + 1, n))} of ${count(n)}`;
+    return `Updating cards: checklist ${count(Math.min(done + 1, n))} of ${count(n)}`;
   }
   if (run.phase === "done") {
-    if (copied > 0) return `Copied to ${cards(copied)}`;
+    if (updated > 0) return `Updated ${cards(updated)}`;
     return scanned === 0 ? UPDATE_CARDS_NO_CARDS_TEXT : UPDATE_CARDS_ALL_MATCHED_TEXT;
   }
-  const soFar = `copied to ${cards(copied)}`;
+  const soFar = `updated ${cards(updated)}`;
   if (run.phase === "stopped") {
     return `Stopped, like you asked. So far: ${soFar}. Run it again to finish; cards already done are skipped.`;
   }
@@ -213,7 +224,7 @@ export function startUpdateRun(plan: Pick<UpdateCardsPlanView, "targets" | "walk
     })),
     phase: "running",
     walkTruncated: plan.walkTruncated,
-    announcement: "Copying to cards.",
+    announcement: "Updating cards.",
   };
 }
 
@@ -233,7 +244,7 @@ export function applyUpdatePage(run: UpdateRun, page: UpdateCardsPageView): Upda
         : line;
     }
     if (i === page.targetIndex && page.targetId !== null) {
-      const counts = { scanned: line.counts.scanned + page.scanned, copied: line.counts.copied + page.copied };
+      const counts = { scanned: line.counts.scanned + page.scanned, updated: line.counts.updated + page.updated };
       return { ...line, counts, kind: last ? finished(counts) : "building" };
     }
     return last && (line.kind === "waiting" || line.kind === "building")
@@ -295,6 +306,7 @@ export default function UpdateCardsControl({
   level,
   rowName,
   expanded,
+  rowLastUpdated,
   onDismissedCollapsed,
 }: {
   /** The row the Attributes panel is on. */
@@ -305,6 +317,12 @@ export default function UpdateCardsControl({
   rowName: string;
   /** The panel is open: the button shows only then, a run's ledger always. */
   expanded: boolean;
+  /**
+   * The row's own `lastUpdated`. An edit to the row (a changed attribute)
+   * makes a standing note or refusal about the old values stale, so a change
+   * here clears them. Not on mount.
+   */
+  rowLastUpdated: number;
   /**
    * Dismiss pressed with the panel shut: the ledger, and the focus in it, are
    * about to go, and there is no button to take it. The panel puts focus on
@@ -318,7 +336,7 @@ export default function UpdateCardsControl({
   const offered = UPDATE_CARDS_LEVELS.has(level);
 
   const [counting, setCounting] = useState(false);
-  /** Said beside the button when there is nothing to copy; cleared by the next press. */
+  /** Said beside the button when there is nothing to update; cleared by the next press. */
   const [note, setNote] = useState<string | null>(null);
   /** The count was refused or failed: the server's sentence; the next press asks again. */
   const [readError, setReadError] = useState<string | null>(null);
@@ -332,6 +350,16 @@ export default function UpdateCardsControl({
   /** Where focus goes once the confirm or the ledger closes: the ledger, or back to the button. */
   const parkRef = useRef<"ledger" | "offer" | null>(null);
   const running = run?.phase === "running";
+
+  // An edit to the row retires a note or refusal about its old values. Held
+  // as "the last value seen" in state, so the first render (a mount) clears
+  // nothing and a change clears once, in the same render pass.
+  const [seenRowUpdated, setSeenRowUpdated] = useState(rowLastUpdated);
+  if (seenRowUpdated !== rowLastUpdated) {
+    setSeenRowUpdated(rowLastUpdated);
+    setNote(null);
+    setReadError(null);
+  }
 
   useEffect(() => {
     mountedRef.current = true;
@@ -378,6 +406,9 @@ export default function UpdateCardsControl({
     if (counting) return;
     setNote(null);
     setReadError(null);
+    // A finished run's ledger is the last answer; pressing asks a new one. A
+    // run in flight never reaches here (the button is hidden while it runs).
+    setRun((r) => (r && r.phase !== "running" ? null : r));
     setCounting(true);
     try {
       const plan = (await convex.query(api.cardFeaturesResolve.updateCardsPlan, {
@@ -440,9 +471,10 @@ export default function UpdateCardsControl({
   // whose own live line is speaking.
   const statusText = run ? "" : counting ? UPDATE_CARDS_COUNTING_TEXT : (note ?? "");
   const confirmCopy = asking ? updateConfirmCopy(asking, rowName) : null;
+  const drawn = run ? drawnUpdateLines(run) : [];
   const ledgerList = run && (
     <ul className="space-y-0.5">
-      {run.lines.map((line) => (
+      {drawn.map((line) => (
         <li key={line.id} className="leading-5">
           <div className="flex items-start gap-1.5 py-0.5">
             <RunGlyph kind={line.kind} />
@@ -472,11 +504,13 @@ export default function UpdateCardsControl({
               </NeonButton>
             </div>
           )}
-          {statusText && (
-            <span role="status" className="text-xs text-ink-2">
-              {statusText}
-            </span>
-          )}
+          {/* Always mounted while the panel is open, empty when idle: a live
+              region inserted with its text is not reliably announced, a text
+              change on a mounted node is. aria-live rather than role="status":
+              the panel's own save toast is its one `status` landmark. */}
+          <span aria-live="polite" aria-atomic="true" className={statusText ? "text-xs text-ink-2" : "sr-only"}>
+            {statusText}
+          </span>
           {readError && !counting && !run && (
             <p role="alert" className="min-w-0 text-xs text-notice-danger-ink">
               {readError}
@@ -549,12 +583,12 @@ export default function UpdateCardsControl({
               </button>
             )}
           </div>
-          <SleeveStrip items={run.lines.map((line) => ({ key: line.id, kind: line.kind, title: updateLineText(line) }))} />
+          <SleeveStrip items={drawn.map((line) => ({ key: line.id, kind: line.kind, title: updateLineText(line) }))} />
           <div className="mt-2 text-xs">
-            {run.lines.length > SCROLL_AFTER ? (
+            {drawn.length > SCROLL_AFTER ? (
               <div
                 role="group"
-                aria-label="Checklists in the copy run"
+                aria-label={UPDATE_CARDS_LEDGER_GROUP_LABEL}
                 tabIndex={0}
                 className="max-h-[70vh] overflow-y-auto pr-1 rounded-sm focus-outline"
               >

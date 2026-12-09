@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useReactiveField } from "../forms/useReactiveField";
 import type { ExpectedFeature } from "../../convex/features/expectedFeatures";
 import { Input } from "../primitives/Input";
@@ -135,7 +135,8 @@ function describedBy(
  * entered as a whole number with the unit printed beside it. The stored value
  * is plain digits; an older stored "20pt" still reads as 20, so the field
  * never shows the unit twice and never mistakes "20pt" vs a typed 20 for an
- * edit.
+ * edit. A pasted "35pt" or "35 pt" saves as 35 and the box shows 35 (the same
+ * `parseCardThickness` the server's `normalizeFeatureValue` reads).
  */
 function unitDisplay(value: string): string;
 function unitDisplay(value: string | undefined): string | undefined;
@@ -172,19 +173,31 @@ function TextValueControl({
   label: string;
   ariaDescribedBy?: string;
 }) {
-  const { inputProps, busy, error } = useReactiveField({
+  // `onSave` below needs the hook's own `setValue` once a save lands; the
+  // hook is not built yet, so it is handed over through a ref an effect fills.
+  const setValueRef = useRef<(next: string) => void>(() => {});
+  const { inputProps, busy, error, setValue } = useReactiveField({
     value: unit ? unitDisplay(value) : value,
     compareBaseline: unit ? unitDisplay(compareBaseline) : compareBaseline,
     onSave: (trimmed) => {
-      // The server refuses anything but plain digits; refuse here first so a
-      // "35pt" never leaves the field.
-      if (unit && (!/^\d+$/.test(trimmed) || parseCardThickness(trimmed) === undefined)) {
-        return Promise.reject(new Error(`${label} is a whole number, like 35.`));
+      if (!unit) return onSave(trimmed);
+      // "35pt" / "35 pt" is 35: save the digits and show them. Anything else
+      // the server would refuse (0, 3.5, words) is refused here first, so it
+      // never leaves the field.
+      const n = parseCardThickness(trimmed);
+      if (n === undefined) {
+        return Promise.reject(new Error(`${label} is a whole number of points, like 35.`));
       }
-      return onSave(trimmed);
+      const digits = String(n);
+      return Promise.resolve(onSave(digits)).then(() => {
+        setValueRef.current(digits);
+      });
     },
     onEmptyCommit,
   });
+  useEffect(() => {
+    setValueRef.current = setValue;
+  }, [setValue]);
   // On the error span, never on the input: an id on the field would replace
   // its aria-label as Maestro's resource-id (see useFieldTestClass).
   const errorId = useId();
@@ -194,7 +207,16 @@ function TextValueControl({
     <Input
       bare
       {...inputProps}
+      onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+        // Escape on a refused value puts the saved one back, in place.
+        if (e.key === "Escape" && unit && error) {
+          setValue(unitDisplay(value));
+          return;
+        }
+        inputProps.onKeyDown(e);
+      }}
       type="text"
+      aria-invalid={error ? true : undefined}
       inputMode={numeric ? "numeric" : undefined}
       data-feat-key={dataFeatKey}
       disabled={busy}
