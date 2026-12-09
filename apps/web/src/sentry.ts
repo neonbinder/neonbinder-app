@@ -59,7 +59,7 @@ if (import.meta.env.VITE_CLERK_TESTING_ENABLED !== "true") {
         // These links' hrefs are bearers for private photos, and rrweb records an
         // href even under masking, as raw DOM no hook here sees. `maskAttributes`
         // skips href, so only a block works. Images are blocked by default.
-        block: ['a[href*="/copy-photo/"]', 'a[href*="/api/storage/"]'],
+        block: ['a[href*="/copy-photo/"]', 'a[href*="/api/storage/"]', 'a[href*="/track/"]'],
       }),
     ],
 

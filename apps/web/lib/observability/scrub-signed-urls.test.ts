@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
 import { scrubSignedStorageUrls } from "./scrub-signed-urls";
 
+// A 22-character base64url token, the shape `newScanPageToken` mints (NEO-764).
+const SCAN_TOKEN = "Ab3_-Zq9Xw1Yt5Ur7Io2Pl";
+
 const SIGNED_URL =
   "https://storage.googleapis.com/neonbinder-placeholder-uploads-neonbinder-dev/placeholders/user_abc/job-1/input.zip" +
   "?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%40example.iam&X-Goog-Signature=deadbeef1234";
@@ -107,6 +110,21 @@ describe("scrubSignedStorageUrls", () => {
         "https://x.convex.site/copy-photo/<redacted>/thumb",
       ],
       ["an object key", `copy-photos/${TOKEN}/image.jpg`, "copy-photos/<redacted>/image.jpg"],
+      [
+        "a buyer scan page link (NEO-764)",
+        `https://neonbinder.io/track/${SCAN_TOKEN}`,
+        "https://neonbinder.io/track/<redacted>",
+      ],
+      [
+        "a buyer scan page link with a query and a hash",
+        `https://neonbinder.io/track/${SCAN_TOKEN}?x=1#top`,
+        "https://neonbinder.io/track/<redacted>?x=1#top",
+      ],
+      [
+        "an encoded buyer scan page link",
+        `https://a.test/?next=https%3A%2F%2Fneonbinder.io%2Ftrack%2F${SCAN_TOKEN}`,
+        "https://a.test/?next=https%3A%2F%2Fneonbinder.io%2Ftrack%2F<redacted>",
+      ],
     ])("%s", (_name, input, expected) => {
       expect(scrubSignedStorageUrls({ data: { url: input } })).toEqual({ data: { url: expected } });
     });
@@ -239,5 +257,38 @@ describe("scrubSignedStorageUrls", () => {
     const start = performance.now();
     expect(scrubSignedStorageUrls(value)).toBe(value);
     expect(performance.now() - start).toBeLessThan(2000);
+  });
+});
+
+describe("scrubSignedStorageUrls: the buyer scan page token (NEO-764)", () => {
+  test("is redacted inside a breadcrumb, a span and an rrweb navigation frame", () => {
+    const url = `https://neonbinder.io/track/${SCAN_TOKEN}`;
+    const shapes = [
+      { category: "navigation", data: { from: "/", to: `/track/${SCAN_TOKEN}` } },
+      { spans: [{ description: "navigation", data: { "http.url": url } }] },
+      { type: 4, data: { href: url, width: 1, height: 1 } },
+      { message: `opened ${url} and read it` },
+    ];
+    for (const shape of shapes) {
+      const scrubbed = JSON.stringify(scrubSignedStorageUrls(shape));
+      expect(scrubbed).not.toContain(SCAN_TOKEN);
+      expect(scrubbed).toContain("/track/<redacted>");
+    }
+  });
+
+  test("is redacted when the value is already a JSON string", () => {
+    const value = { extra: JSON.stringify({ href: `https://neonbinder.io/track/${SCAN_TOKEN}` }) };
+    const scrubbed = JSON.stringify(scrubSignedStorageUrls(value));
+    expect(scrubbed).not.toContain(SCAN_TOKEN);
+  });
+
+  test("leaves a 22-character string outside /track/ alone, returning the same object", () => {
+    const value = { url: `https://neonbinder.io/u/${SCAN_TOKEN}`, note: SCAN_TOKEN, track: "/tracking/Ab3_-Zq9Xw1Yt5Ur7Io2Pl" };
+    expect(scrubSignedStorageUrls(value)).toBe(value);
+  });
+
+  test("leaves a /track/ segment that is not exactly 22 characters alone", () => {
+    const value = { short: `/track/${SCAN_TOKEN.slice(1)}`, long: `/track/${SCAN_TOKEN}x` };
+    expect(scrubSignedStorageUrls(value)).toBe(value);
   });
 });

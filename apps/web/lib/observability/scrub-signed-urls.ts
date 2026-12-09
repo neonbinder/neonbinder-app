@@ -65,6 +65,9 @@ const R2_HOST = /r2\.cloudflarestorage\.com/i;
 const R2_HOST_RE = /(?<!\\(?:u[0-9a-fA-F]{0,3})?)(%2F)?(?:[a-z0-9-]{1,63}\.){1,4}?((?:(?:eu|fedramp)\.)?r2\.cloudflarestorage\.com)/gi;
 // `newToken` in `convex/copyPhotos.ts`: exactly 32 lowercase hex characters.
 const COPY_PHOTO_TOKEN_RE = /(copy-photos?(?:\/|%2[Ff]))[0-9a-f]{32}(?![0-9a-f])/g;
+// NEO-764: the buyer scan page, `/track/<token>`: exactly 22 base64url characters
+// (a bearer for one label's scans), bare or as the encoded `%2Ftrack%2F<token>`.
+const SCAN_PAGE_TOKEN_PATH_RE = /((?:\/|%2[Ff])track(?:\/|%2[Ff]))[A-Za-z0-9_-]{22}(?![A-Za-z0-9_-])/g;
 // `ctx.storage.getUrl`: `/api/storage/<id>`. The upload endpoint's own name stays,
 // since its bearer is the `?token=` above.
 const CONVEX_STORAGE_ID_RE = /((?:\/|%2[Ff])api(?:\/|%2[Ff])storage(?:\/|%2[Ff]))(?!upload(?![\w-]))[^\s"'\\/?#&%]+/gi;
@@ -79,6 +82,7 @@ export function scrubSignedStorageUrls<T>(value: T): T {
     .replace(PARAM_RE, `$1=${REDACTED}`)
     .replace(ENCODED_PARAM_RE, `$1$2%3D${REDACTED}`)
     .replace(COPY_PHOTO_TOKEN_RE, `$1${REDACTED}`)
+    .replace(SCAN_PAGE_TOKEN_PATH_RE, `$1${REDACTED}`)
     .replace(CONVEX_STORAGE_ID_RE, `$1${REDACTED}`);
   return scrubbed === json ? value : (JSON.parse(scrubbed) as T);
 }

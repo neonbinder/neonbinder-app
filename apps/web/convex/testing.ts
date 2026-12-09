@@ -61,6 +61,7 @@ import {
   pushesCounts,
 } from "./listingOutbox";
 import { VISIT_GAP_MS } from "./dashboard";
+import { newScanPageToken } from "./shipmentTracking";
 import type { ActionCtx } from "./_generated/server";
 import {
   applySaleLinesCore,
@@ -2785,6 +2786,11 @@ export const seedMyTestLabelScans = internalMutation({
       if (!row) {
         throw new Error("Scan fixture: purchase row was not written");
       }
+    }
+    // NEO-764: a fixture row filed before the buyer scan page existed has no
+    // token. A worker account lives as long as its deployment, so top it up.
+    if (row.scanPageToken === undefined) {
+      await ctx.db.patch(row._id, { scanPageToken: newScanPageToken() });
     }
 
     const scans = [

@@ -2081,9 +2081,20 @@ export default defineSchema({
     // EasyPost, so a click loop cannot burn the seller's key or 429 the buy
     // path. Distinct from `trackerUpdatedAt`, which is EasyPost's clock.
     lastRefreshAt: v.optional(v.number()),
+
+    // NEO-764 — the buyer's scan page, `/track/<token>`. A BEARER CREDENTIAL:
+    // anyone holding the token reads this row's status and scans, with no
+    // sign-in. 16 random bytes as 22 base64url characters, minted at purchase
+    // (`shipmentTracking.newScanPageToken`). Never a Convex id and never the
+    // tracking code. It must never reach a log, an error message or a
+    // returned row (`publicTracking.scanPage` reads it only as the index key).
+    // Optional for good: rows bought before this shipped are filled by
+    // `backfillScanPageTokens`, and a row with none simply has no link.
+    scanPageToken: v.optional(v.string()),
   })
     .index("by_user", ["userId"])
-    .index("by_shipment", ["easypostShipmentId"]),
+    .index("by_shipment", ["easypostShipmentId"])
+    .index("by_scan_page_token", ["scanPageToken"]),
 
   /**
    * NEO-121 — one row per seller, holding that seller's EasyPost webhook

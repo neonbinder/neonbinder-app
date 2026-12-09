@@ -1712,6 +1712,41 @@ describe("seedMyTestCredentials — label-scans fixture", () => {
     expect(row.lastScanAt).toBe(row.scans?.at(-1)?.at);
   });
 
+  test("the fixture row carries a buyer scan page token (NEO-764)", async () => {
+    const t = convexTest(schema, modules);
+    vi.stubGlobal("fetch", (async () => {
+      throw new Error("the scan fixture must not call out");
+    }) as unknown as typeof fetch);
+
+    await t
+      .withIdentity({ subject: USER_A })
+      .action(api.testing.seedMyTestCredentials, { sites: ["label-scans"] });
+
+    const [row] = await readFixtureRows(t, USER_A);
+    expect(row.scanPageToken).toMatch(/^[A-Za-z0-9_-]{22}$/);
+  });
+
+  test("a fixture row filed before tokens existed gets one, and keeps it on the next seed (NEO-764)", async () => {
+    const t = convexTest(schema, modules);
+    vi.stubGlobal("fetch", (async () => {
+      throw new Error("the scan fixture must not call out");
+    }) as unknown as typeof fetch);
+
+    const caller = t.withIdentity({ subject: USER_A });
+    await caller.action(api.testing.seedMyTestCredentials, { sites: ["label-scans"] });
+    const [seeded] = await readFixtureRows(t, USER_A);
+    // Make it look like a row from before this shipped.
+    await t.run(async (ctx) => ctx.db.patch(seeded._id, { scanPageToken: undefined }));
+    expect((await readFixtureRows(t, USER_A))[0].scanPageToken).toBeUndefined();
+
+    await caller.action(api.testing.seedMyTestCredentials, { sites: ["label-scans"] });
+    const [filled] = await readFixtureRows(t, USER_A);
+    expect(filled.scanPageToken).toMatch(/^[A-Za-z0-9_-]{22}$/);
+
+    await caller.action(api.testing.seedMyTestCredentials, { sites: ["label-scans"] });
+    expect((await readFixtureRows(t, USER_A))[0].scanPageToken).toBe(filled.scanPageToken);
+  });
+
   test("is idempotent: a second seed re-uses the row instead of filing another", async () => {
     const t = convexTest(schema, modules);
     vi.stubGlobal("fetch", (async () => {

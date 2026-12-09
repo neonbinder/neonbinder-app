@@ -2780,6 +2780,19 @@ describe("NEO-360: the public share-link reads are public by intent; the switche
   });
 });
 
+describe("NEO-764: the buyer scan page read is public by intent, and answers a stranger with nothing", () => {
+  test("publicTracking.scanPage answers an anonymous caller, and an unknown token reads as null", async () => {
+    const t = convexTest(schema, modules);
+    await expect(t.query(api.publicTracking.scanPage, { token: "Zz9_-Yy8Xx7Ww6Vv5Uu4Tt" })).resolves.toBeNull();
+    await expect(t.query(api.publicTracking.scanPage, { token: "" })).resolves.toBeNull();
+  });
+
+  test("publicTracking.ts holds no mutation or action", () => {
+    const src = readFileSync(join(__dirname, "publicTracking.ts"), "utf8");
+    expect(src).not.toMatch(/\b(mutation|action|internalMutation|internalAction)\(\{/);
+  });
+});
+
 describe("NEO-379: the intake run functions are signed-in, and the reads answer a stranger with nothing", () => {
   test("the writes reject an anonymous caller; the reads return null or empty", async () => {
     const t = convexTest(schema, modules);

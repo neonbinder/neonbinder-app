@@ -13,7 +13,10 @@ const COPY_PHOTO = `https://dep.example/copy-photo/${COPY_TOKEN}/full`;
 const STORAGE = "https://dep.example/api/storage/STORAGEIDSECRET";
 const LATE_COPY_TOKEN = "fedcba9876543210fedcba9876543210";
 const LATE_STORAGE = "https://dep.example/api/storage/LATESTORAGESECRET";
-const SECRETS = [COPY_TOKEN, "STORAGEIDSECRET", LATE_COPY_TOKEN, "LATESTORAGESECRET"];
+const SCAN_TOKEN = "Ab3_-Zq9Xw1Yt5Ur7Io2Pl";
+const SCAN_PAGE = `https://dep.example/track/${SCAN_TOKEN}`;
+const LATE_SCAN_TOKEN = "Zz9_-Yy8Xx7Ww6Vv5Uu4Tt";
+const SECRETS = [COPY_TOKEN, "STORAGEIDSECRET", LATE_COPY_TOKEN, "LATESTORAGESECRET", SCAN_TOKEN, LATE_SCAN_TOKEN];
 
 const decoder = new TextDecoder();
 const asText = (item: unknown) =>
@@ -46,6 +49,7 @@ beforeAll(async () => {
 
   link(COPY_PHOTO);
   link(STORAGE);
+  link(SCAN_PAGE);
   link("https://dep.example/control-link");
   const photo = document.createElement("img");
   photo.src = STORAGE;
@@ -63,9 +67,10 @@ afterAll(async () => {
   if (processTag) Object.assign(process, { [Symbol.toStringTag]: processTag.value });
 });
 
-it("a recording carries an ordinary link but neither bearer link, at load or added later", async () => {
+it("a recording carries an ordinary link but none of the bearer links, at load or added later", async () => {
   link(`https://dep.example/copy-photo/${LATE_COPY_TOKEN}/thumb`);
   link(LATE_STORAGE);
+  link(`https://dep.example/track/${LATE_SCAN_TOKEN}`);
   link("https://dep.example/control-late");
   await new Promise((resolve) => setTimeout(resolve, 50));
 
