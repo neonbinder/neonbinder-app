@@ -5,8 +5,8 @@
 // R1: the shelf stands, and a section with nothing behind it stays away: no
 // run to finish in the Hopper while nothing is in intake (only the stat of
 // runs sorted, NEO-539), and no Out the Door: the worker's
-// account has a saved marketplace sign-in (the bootstrap's) but no order (the
-// spec clears any test order other specs left), and
+// account has a saved marketplace sign-in (the bootstrap's) but no order of any
+// kind (the spec resets its account first, NEO-755), and
 // only a stored order puts the sales section up (Jason, 2026-11-10). New on
 // NeonBinder, the catalog's news, shows for everyone, and its tiles open real
 // checklists. It lists only the six newest uploads (`NEW_SETS_SHOWN`), so the spec
@@ -34,6 +34,7 @@ import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtu
 import { addCardViaForm } from "../../support/cards";
 import { customSport, drillToCustom, escapeRe, selectOrCreate, setBuilderReady } from "../../support/set-builder";
 import { discardIfStillOpen } from "../../support/placeholder-intake";
+import { expectWorkerReset, WORKER_RESET_REDIRECT } from "../../support/worker-reset";
 
 test.afterEach(async ({ page }, testInfo) => {
   await discardIfStillOpen(page, testInfo, { all: true });
@@ -48,13 +49,18 @@ test("Dashboard shows the collector's own binder shelf", { tag: ["@smoke", "@das
   const titleB = `2026 Topps ${setB}`;
   const sport = customSport(env);
 
-  // R7: no stored order, asked for, not assumed: other specs on this worker leave
-  // test orders behind (inventory-pick-list ships its orders and leaves them to the
-  // bootstrap's reset). The clear removes only the caller's marked test orders and
-  // forwards to the dashboard. The clears and the hopper seed come BEFORE the sets are
-  // built, so the last write before the dashboard is read is a card, not a hop.
-  await signIn("/testing/seed-dashboard?clear=1");
-  await expect(page.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible({ timeout: LAUNCH_GATE });
+  // R7: no stored order of any kind, asked for, not assumed (NEO-755). Other specs on
+  // this worker leave orders behind on purpose: inventory-bsc-listing-2024-topps-chrome-
+  // future-stars leaves a SHIPPED BuySportsCards order (a polled one, not a marked test
+  // order, so /testing/seed-dashboard?clear=1 never removed it), and inventory-pick-list
+  // ships its test orders. So the spec enters through the worker account's own reset, the
+  // one route the bootstrap and the failure reset run (support/worker-reset.ts): it
+  // deletes this account's orders whatever their source, re-seeds the bootstrap's
+  // marketplace sign-ins and lands on Credentials, signed in. The reset and the hopper
+  // seed come BEFORE the sets are built, so the last write before the dashboard is read
+  // is a card, not a hop.
+  await signIn(WORKER_RESET_REDIRECT);
+  await expectWorkerReset(page, env);
   // The hopper seed (one run with one open scan) and its clear are the same kind of hop, from
   // the signed-in page; the clear lands on the set builder.
   await page.goto("/testing/seed-placeholder-run?hopperScan=1");
