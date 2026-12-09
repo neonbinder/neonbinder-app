@@ -50,6 +50,7 @@ import PromoteToSetControl from "./PromoteToSetControl";
 import PublishedChecklistPanel from "./PublishedChecklistPanel";
 import TeamPicker, { type TeamPickerLabels } from "./TeamPicker";
 import { NO_TEAM_LABELS, NO_TEAM_TEXT } from "./team-picker-labels";
+import CopyToCardsControl from "./CopyToCardsControl";
 import EveryCardPlayerControl from "./EveryCardPlayerControl";
 import SetLeagueRow from "./SetLeagueRow";
 import NoTeamCardsControl from "./NoTeamCardsControl";
@@ -1496,6 +1497,25 @@ export default function SetAttributesPanel({
             ))}
           </div>
         </div>
+      )}
+
+      {/* NEO-773 — "Copy to Cards": puts this row's attributes on the cards
+          already beneath it (a row's attributes reach new cards on their own;
+          this is how the existing ones follow). Drawn only at a set and the
+          parts of one (TEAM_LEVELS, the same levels the control checks). Sits
+          after the attribute grid it copies, and outside the `expanded`
+          branch above for the reason NEO-556's control is: a run's ledger
+          stays on screen when the panel is collapsed, until dismissed. Keyed
+          on the row so a note or a finished run never carries over. */}
+      {showTeamRow && (
+        <CopyToCardsControl
+          key={`copy-to-cards-${selectorOptionId}`}
+          selectorOptionId={selectorOptionId}
+          level={leafLevel}
+          rowName={row.value}
+          expanded={expanded}
+          onDismissedCollapsed={() => expandToggleRef.current?.focus({ preventScroll: true })}
+        />
       )}
     </div>
   );
