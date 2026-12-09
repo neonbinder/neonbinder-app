@@ -258,7 +258,8 @@ export function createApp(deps: AppDeps): express.Express {
     // A BSC token names one namespace; without one, `x-nb-fake-ns` names a
     // namespace or a deployment prefix (card-scoped rules under it); with
     // neither, a card id meets every namespace's card-scoped rules. On eBay
-    // paths the fake eBay user token names the namespace.
+    // paths the fake eBay user token names the namespace. MySlabs never takes
+    // the card-id fallback: a call with no good token is the router's 401.
     const ebayNs = area === "ebay" ? (ebayUserOf(req, ebayTokens)?.ns ?? null) : null;
     const myslabsScoped = area === "myslabs" ? myslabsScope(req, myslabsTokens) : null;
     const ns = area === "ebay" ? ebayNs : area === "myslabs" ? (myslabsScoped !== null && "ns" in myslabsScoped ? myslabsScoped.ns : null) : tokenNs(req);
@@ -266,7 +267,7 @@ export function createApp(deps: AppDeps): express.Express {
     const rules: FaultRule[] =
       scope !== null && "ns" in scope
         ? state.faultsFor(scope.ns)
-        : target.cardId === null
+        : target.cardId === null || area === "myslabs"
           ? []
           : state.cardScopedFaults(scope?.prefix);
     const t = now();
