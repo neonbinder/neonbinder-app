@@ -37,10 +37,12 @@ import {
   deriveOwnLevelFeatures,
   inheritableFeatures,
   isTeamCardShape,
+  normalizeFeatureValue,
   RETIRED_FEATURE_KEYS,
   NODE_ONLY_FEATURE_KEYS,
   validateFeatureValue,
 } from "./features/deriveCardFeatures";
+import { resolvedCardKeys, resolvedTraitKeys } from "./features/cardFeatureResolution";
 import {
   assessListingTitle,
   generateListingDescription,
@@ -9017,12 +9019,15 @@ export async function materializeSelectorOptionFeature(
   };
 }
 
-// NEO-71-74: single-row patch, matching setCardFeature's shape exactly — an
-// edit updates only the row being edited, never children or cards. Every
-// row's `features` is already a complete, self-contained snapshot from its
-// own creation (copy-down); descendants/cards created AFTER this edit pick
-// it up naturally via that same copy-down, but rows that already existed
-// before the edit keep whatever they were seeded with.
+// NEO-71-74 / NEO-773: an edit patches the row being edited, then the rows
+// beneath it that still follow it (`followFeatureEditDown`): a row whose own
+// value for the key is absent, or is the value the edited row held before,
+// takes the new one, and its own children are checked the same way. A row
+// beneath that says something else is an override: it keeps its value and its
+// subtree is not walked. Cards are never touched here; a card changes only
+// through the operator's Update Cards run (`cardFeaturesResolve.ts`), which
+// reads each card's own row. Descendants and cards created AFTER an edit pick
+// it up through the same copy-down as ever.
 /**
  * NEO-217 — the single place that decides what one feature write MEANS,
  * shared verbatim by `setSelectorOptionFeature` (set/node level) and
@@ -9093,8 +9098,67 @@ function applyFeatureEdit(
     delete cleared[key];
     return cleared;
   }
-  validateFeatureValue(key, value);
-  return { ...(existing ?? {}), [key]: value };
+  // NEO-773: "35pt" is saved as "35", then validated as what will be stored.
+  const normalized = normalizeFeatureValue(key, value);
+  validateFeatureValue(key, normalized);
+  return { ...(existing ?? {}), [key]: normalized };
+}
+
+/** The rows an edit follows down from: a set and the parts cards hang from. */
+const FEATURE_FOLLOW_LEVELS: ReadonlySet<string> = new Set([
+  "setName",
+  "variantType",
+  "insert",
+  "parallel",
+]);
+/** Depth cutoff of the follow; the hierarchy is seven levels. */
+const FEATURE_FOLLOW_MAX_DEPTH = 16;
+
+/**
+ * NEO-773 (Jason, 2026-12-09: "if the Insert level set 20 but the specific
+ * insert variant set it to 130 then the card should resolve to 130") — rows
+ * beneath an edited row follow it, the way a team default does
+ * (`cascadeSelectorOptionTeams`): a child takes the new value when it holds
+ * none for the key or still holds the value the edited row held before; a
+ * child that holds anything else is an override, and neither it nor anything
+ * beneath it is touched. A child already at the new value ends its branch too.
+ * Only a row whose `parentId` is the row walked from is followed (a stale
+ * `children` entry is skipped). Cards are never written here.
+ *
+ * Returns the rows visited and the rows written, for the log line.
+ */
+async function followFeatureEditDown(
+  ctx: MutationCtx,
+  edited: Doc<"selectorOptions">,
+  key: string,
+  oldValue: string | undefined,
+  newValue: string,
+): Promise<{ visited: number; followed: number }> {
+  let visited = 0;
+  let followed = 0;
+  const now = Date.now();
+  const stack: Array<{ row: Doc<"selectorOptions">; depth: number }> = [
+    { row: edited, depth: 0 },
+  ];
+  while (stack.length > 0) {
+    const { row, depth } = stack.pop()!;
+    if (depth >= FEATURE_FOLLOW_MAX_DEPTH) continue;
+    for (const childId of row.children ?? []) {
+      const child = await ctx.db.get(childId);
+      if (!child || child.parentId !== row._id) continue;
+      visited++;
+      const own = child.features?.[key];
+      if (own !== undefined && own !== oldValue) continue; // an override
+      if (own === newValue) continue; // already there: nothing to carry on down
+      await ctx.db.patch(child._id, {
+        features: { ...(child.features ?? {}), [key]: newValue },
+        lastUpdated: now,
+      });
+      followed++;
+      stack.push({ row: child, depth: depth + 1 });
+    }
+  }
+  return { visited, followed };
 }
 
 export const setSelectorOptionFeature = mutation({
@@ -9124,11 +9188,42 @@ export const setSelectorOptionFeature = mutation({
       throw new ConvexError(DEFAULT_PRINT_RUN_ROW_REFUSAL);
     }
     if (args.onlyIfEmpty && (row.features?.[args.key] ?? "") !== "") return null;
+    // NEO-217: `""` removes the key rather than storing an empty value.
+    const features = applyFeatureEdit(row.features, args.key, args.value);
     await ctx.db.patch(args.selectorOptionId, {
-      // NEO-217: `""` removes the key rather than storing an empty value.
-      features: applyFeatureEdit(row.features, args.key, args.value),
+      features,
       lastUpdated: Date.now(),
     });
+    // NEO-773 — rows beneath that still follow this one take the new value.
+    // Never a clear, and only the keys Update Cards re-evaluates on a card.
+    const oldValue = row.features?.[args.key];
+    const newValue = features[args.key];
+    if (
+      args.value !== "" &&
+      newValue !== undefined &&
+      newValue !== oldValue &&
+      FEATURE_FOLLOW_LEVELS.has(row.level) &&
+      (resolvedCardKeys({ level: row.level }).includes(args.key) ||
+        resolvedTraitKeys({ level: row.level }).includes(args.key))
+    ) {
+      const { visited, followed } = await followFeatureEditDown(
+        ctx,
+        row,
+        args.key,
+        oldValue,
+        newValue,
+      );
+      // Ids and counts only.
+      console.log(
+        JSON.stringify({
+          msg: "selector_feature_follow",
+          selectorOptionId: args.selectorOptionId,
+          key: args.key,
+          visited,
+          followed,
+        }),
+      );
+    }
     return null;
   },
 });

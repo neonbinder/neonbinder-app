@@ -28,7 +28,6 @@ describe("resolvedCardKeys", () => {
       "vintage",
       "season",
       "releaseDate",
-      "totalCardCount",
       "autographed",
       "countryOfOrigin",
       "cardSize",

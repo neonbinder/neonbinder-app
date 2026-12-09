@@ -61,7 +61,7 @@ function panelShows(feature: (typeof EXPECTED_FEATURES)[number], sport: string |
  * The plain feature keys Copy to Cards copies: what the attributes panel shows
  * for the row (`SetAttributesPanel`'s `applicable`), without the node-only,
  * retired and trait keys. Today: era, vintage, season, releaseDate,
- * totalCardCount, autographed, countryOfOrigin, cardSize, cardMaterial,
+ * autographed, countryOfOrigin, cardSize, cardMaterial,
  * cardThickness, language, eventTournament, conventionEvent.
  *
  * `level` is the row's level; the panel shows the same list at every level, so
@@ -72,6 +72,7 @@ export function resolvedCardKeys(args: { level: string; sport?: string }): strin
   return EXPECTED_FEATURES.filter(
     (feature) =>
       panelShows(feature, args.sport) &&
+      feature.key !== "totalCardCount" &&
       !NODE_ONLY_FEATURE_KEYS.has(feature.key) &&
       !RETIRED_FEATURE_KEYS.has(feature.key) &&
       !CARD_TRAIT_FEATURE_KEYS.includes(feature.key),

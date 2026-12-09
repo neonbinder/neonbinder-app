@@ -15,6 +15,7 @@ import {
   inheritableFeatures,
   validateFeatureValue,
   parseCardThickness,
+  normalizeFeatureValue,
   ERA_BUCKET_OPTIONS,
   RETIRED_FEATURE_KEYS,
 } from "./features/deriveCardFeatures";
@@ -152,6 +153,32 @@ describe("parseCardThickness (NEO-773)", () => {
     [undefined, undefined],
   ])("%j -> %j", (input, expected) => {
     expect(parseCardThickness(input)).toBe(expected);
+  });
+});
+
+describe("normalizeFeatureValue (NEO-773)", () => {
+  test.each([
+    ["cardThickness", "35", "35"],
+    ["cardThickness", "35pt", "35"],
+    ["cardThickness", "35 pt", "35"],
+    ["cardThickness", " 35 PT ", "35"],
+    ["cardThickness", "035", "35"],
+    // Not a thickness: passed through, so `validateFeatureValue` refuses it.
+    ["cardThickness", "0", "0"],
+    ["cardThickness", "0pt", "0pt"],
+    ["cardThickness", "2.5", "2.5"],
+    ["cardThickness", "thick", "thick"],
+    // Every other key is left as typed.
+    ["cardSize", "35pt", "35pt"],
+    ["era", "Modern (1980-Now)", "Modern (1980-Now)"],
+    ["defaultPrintRun", "99", "99"],
+  ])("%s %j -> %j", (key, input, expected) => {
+    expect(normalizeFeatureValue(key, input)).toBe(expected);
+  });
+
+  test("what it passes through for a non-thickness is still refused by the validator", () => {
+    expect(() => validateFeatureValue("cardThickness", normalizeFeatureValue("cardThickness", "0"))).toThrow();
+    expect(() => validateFeatureValue("cardThickness", normalizeFeatureValue("cardThickness", "35pt"))).not.toThrow();
   });
 });
 

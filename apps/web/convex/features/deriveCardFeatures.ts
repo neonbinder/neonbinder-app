@@ -510,6 +510,20 @@ export function bornCardAttributes(args: {
 }
 
 /**
+ * NEO-773 — what a typed or pasted value is saved as, before it is validated:
+ * a Card Thickness written "35pt" or "35 pt" is saved as "35" (Jason,
+ * 2026-12-09: a pasted "35pt" is accepted and saved as 35). A value that does
+ * not read as a thickness ("0", "abc", "2.5") passes through unchanged so
+ * `validateFeatureValue` refuses it. Every other key passes through. Called
+ * first by `applyFeatureEdit`, for a value that is not a clear.
+ */
+export function normalizeFeatureValue(key: string, value: string): string {
+  if (key !== "cardThickness") return value;
+  const points = parseCardThickness(value);
+  return points === undefined ? value : String(points);
+}
+
+/**
  * Server-side guard for the constrained select-type features (NEO-72/73):
  * rejects an era write that doesn't match the fixed bucket set, in case a
  * caller bypasses the `<select>` UI. No-op for every other feature key.
