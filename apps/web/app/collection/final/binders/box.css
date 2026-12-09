@@ -196,6 +196,18 @@ button.nb-longbox {
 .nb-box--sorted .nb-box-face {
   cursor: pointer;
 }
+/*
+ * NEO-765: rows are as tall as a divider card, so a card shows whole, not its
+ * top. The face is the divider's own size (72px, 5:7); the art inside fills
+ * its width at 5:7 and draws its own corners, so the face rounds all four
+ * and lets the art lift past its edge without clipping. The quantity badge is
+ * pinned to the face's bottom corner, so it still sits on the card.
+ */
+.nb-box--sorted .nb-box-face {
+  height: calc(72px * 7 / 5);
+  overflow: visible;
+  border-radius: 4px;
+}
 
 /*
  * A divider card in a sorted box: a card's width (72px) and at least a card's
