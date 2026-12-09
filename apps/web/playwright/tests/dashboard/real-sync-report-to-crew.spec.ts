@@ -116,6 +116,8 @@ const drawerOf = (page: Page, card: HeldCard) =>
 const GREETING = "Welcome back, slugger.";
 const BSC = "BuySportsCards";
 const REPORTED = "Reported. Our crew's on it.";
+/** The held-back lead's tail when every card is ours to fix (`heldLead`, crewFix "all"); gone once the crew marks it fixed. */
+const CREW_LEAD = "Our crew has to fix this one, so give us a shout.";
 const WITHDRAW_ON_ROW = /^Withdraw report for /;
 const SYNC_TO_SEE = "Sync to see it land.";
 const STILL_HELD = "Still held back after your sync. Reply to tell the crew.";
@@ -324,7 +326,7 @@ test(
     await expect(greeting).toBeVisible();
     const set = bscSet(page, setName);
     await expect(set).toBeVisible();
-    await expect(set.getByText("On our crew, not you.")).toBeVisible();
+    await expect(set.getByText(CREW_LEAD)).toBeVisible();
     const reportButton = set.getByRole("button", { name: /^Report to our crew about .+ on BuySportsCards$/ });
     await expect(reportButton).toBeVisible();
     // "<set label>", read off the button's accessible name (its aria snapshot line) so the later rows are found by what they say.
@@ -591,7 +593,7 @@ test(
     await expect(set).toContainText(FIXED_ON_SYNC_STATUS);
     await expect(set.getByRole("button", { name: `Sync ${setLabel}`, exact: true })).toBeVisible();
     await expect(set.getByRole("link", { name: `Reported, see thread for ${setLabel} on ${BSC}`, exact: true })).toHaveCount(0);
-    await expect(set.getByText("On our crew, not you.")).toHaveCount(0);
+    await expect(set.getByText(CREW_LEAD)).toHaveCount(0);
     await expectAccessible(page, { label: "Dashboard, a fixed report waiting on a sync" });
 
     // A sync that still holds the card back (the hop runs in the crew's tab; the collector's dashboard follows live).

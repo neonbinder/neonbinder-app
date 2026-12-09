@@ -59,7 +59,8 @@ function draw(n: number, awaitingOf: Crew["awaitingOf"], url = "/dashboard") {
   return render(tree(n, awaitingOf, url));
 }
 
-const lines = () => screen.queryAllByRole("status");
+// The host's line sits above the sets; a set's own "Show all" line (NEO-759) lives in its article.
+const lines = () => screen.queryAllByRole("status").filter((el) => !el.closest("article"));
 
 describe("Sync on sets the crew fixed", () => {
   it("holds the button's room while it loads, so the line does not shift when it lands", async () => {
@@ -87,6 +88,15 @@ describe("Sync on sets the crew fixed", () => {
   it("the ?tab=sync redirect goes once, to Inventory's Sync status", async () => {
     draw(2, SYNC_TO_SEE, "/dashboard?tab=sync");
     await waitFor(() => expect(screen.getByRole("note", { name: "Page URL" }).textContent).toBe("/inventory?tab=sync"));
+  });
+
+  it("on Inventory's Sync status already, the host leaves the URL and its card panel alone", async () => {
+    draw(2, SYNC_TO_SEE, "/inventory?tab=sync&detail=x");
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(screen.getByRole("note", { name: "Page URL" }).textContent).toBe("/inventory?tab=sync&detail=x");
   });
 
   it("a set nobody fixed, or one still held after a sync, loads no status line", async () => {

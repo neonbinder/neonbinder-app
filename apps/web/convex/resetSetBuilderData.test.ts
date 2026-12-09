@@ -1270,6 +1270,8 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
     // NEO-370 — the listing outbox and per-variant sync records name a variant.
     "listingOutbox",
     "marketplaceListingSyncs",
+    // NEO-759 — a listed total's recount cursor names a variant (recount.afterVariantId).
+    "marketplaceListedTotals",
     // NEO-509 — a sale line's description names a sport row (listed.sportId).
     "marketplaceSales",
     "cardPlayerLinks",
@@ -1490,6 +1492,12 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
         conditionsPushed: [],
         lastUpdated: 0,
       });
+      await ctx.db.insert("marketplaceListedTotals", {
+        ownerId: "user",
+        platform: "bsc",
+        recount: { token: "t", afterVariantId: card.selectorOptionId, sum: 0, startedAt: 0 },
+        lastUpdated: 0,
+      });
       // NEO-536 / NEO-720 — a collector's report of that variant, naming the
       // card: a sync request, drained with the other requests.
       await ctx.db.insert("requests", {
@@ -1657,8 +1665,8 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       intakeRunsDeleted: 2,
       // NEO-427: the job, its image, its pair, and the pair the intake match names.
       placeholderJobsDeleted: 4,
-      // NEO-370: outbox, sync record, state, sale; NEO-415: the eBay link row.
-      marketplaceListingDeleted: 5,
+      // NEO-370: outbox, sync record, state, sale; NEO-415: the eBay link row; NEO-759: the listed total.
+      marketplaceListingDeleted: 6,
       publishedChecklistLinksDeleted: 12,
       publishedChecklistChunksDeleted: 25,
       publishedChecklistSectionsDeleted: 13,

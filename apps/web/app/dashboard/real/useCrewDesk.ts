@@ -170,10 +170,14 @@ function listingPlatform(platform: Marketplace): Platform | null {
   }
 }
 
-export function useRealCrew(): Crew {
+/**
+ * `desk: false` (the Sync status tab, which only reports and never shows the
+ * desk) skips the admin's `crewDesk.waiting` read; `mine` and the actions stay.
+ */
+export function useRealCrew({ desk = true }: { desk?: boolean } = {}): Crew {
   const { isAdmin } = useIsAdmin();
   const mine = useQuery(api.crewDesk.mine, {});
-  const waiting = useQuery(api.crewDesk.waiting, isAdmin ? {} : "skip");
+  const waiting = useQuery(api.crewDesk.waiting, isAdmin && desk ? {} : "skip");
   const sendReport = useMutation(api.syncReports.report);
   const sendWithdraw = useMutation(api.syncReports.withdraw);
 
@@ -181,7 +185,7 @@ export function useRealCrew(): Crew {
     const reported = reportedKeysOf(mine);
     const awaiting = awaitingKeysOf(mine);
     return {
-      desk: crewDeskOf(mine, isAdmin ? waiting : undefined),
+      desk: crewDeskOf(mine, isAdmin && desk ? waiting : undefined),
       openReportOf: (variantId, platform) => reported.get(reportKey(variantId, platform)) ?? null,
       awaitingOf: (variantId, platform) => awaiting.get(reportKey(variantId, platform)) ?? null,
       report: async ({ variantId, platform, note }) => {
@@ -212,5 +216,5 @@ export function useRealCrew(): Crew {
         }
       },
     };
-  }, [mine, waiting, isAdmin, sendReport, sendWithdraw]);
+  }, [mine, waiting, isAdmin, desk, sendReport, sendWithdraw]);
 }

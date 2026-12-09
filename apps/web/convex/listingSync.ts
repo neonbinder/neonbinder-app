@@ -35,6 +35,7 @@ import { requireAdmin, requireSignedIn } from "./auth";
 import { HomeSides, MAX_CONTAINERS, MAX_SYSTEM_CONTAINERS } from "./collection";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import { ListingLabels } from "./lib/listingLabels";
+import { QUEUE_SET_LINE_FROM, isReportableSyncReason } from "../lib/collection/sync-report";
 import { myslabsSettingsOf } from "./lib/myslabsSettings";
 import { isPlatformPaused } from "./marketplacePause";
 import { DRAIN_LEASE_MS, MAX_STORED_PROBLEMS, storedBscSellerId } from "./listingDrain";
@@ -90,19 +91,35 @@ export const STATUS_CAPS = {
   problemsPerSet: 5,
   /** Held-back cards read (card + players) across all sets of one platform. */
   problemCards: 60,
+  /** NEO-759: errors (reportable cards) named per set; `errorsTotal` counts the rest. */
+  errorsPerSet: 10,
 } as const;
 /**
  * The admin view across collectors (no owner picked): each owner's lists cut
  * to a glance (the latest few sets and queued cards), so 25 owners stay a few
  * hundred reads. Filtering to one collector shows `STATUS_CAPS`.
  */
-export const ADMIN_ALL_CAPS = { queued: 3, queuedLabelled: 3, sets: 3, problemsPerSet: 2, problemCards: 2 } as const;
+export const ADMIN_ALL_CAPS = {
+  queued: 3,
+  queuedLabelled: 3,
+  sets: 3,
+  problemsPerSet: 2,
+  problemCards: 2,
+  errorsPerSet: 2,
+} as const;
 /** Collectors the admin view shows at once with no owner picked. */
 export const ADMIN_STATUS_OWNERS = 25;
 /** Collectors the admin owner picker lists. */
 export const ADMIN_OWNER_LIST = 200;
 
-type StatusCaps = { queued: number; queuedLabelled: number; sets: number; problemsPerSet: number; problemCards: number };
+type StatusCaps = {
+  queued: number;
+  queuedLabelled: number;
+  sets: number;
+  problemsPerSet: number;
+  problemCards: number;
+  errorsPerSet: number;
+};
 
 // ───────────────────────────────────────────────────────────────────────────
 // Settings, and what a saved sign-in starts
@@ -978,6 +995,16 @@ const countsValidator = v.object({
   skipped: v.number(),
 });
 
+/** A card waiting for the next sync: NB's number and label, never a marketplace id. */
+const queuedCardValidator = v.object({
+  cardId: v.id("cardChecklist"),
+  cardNo: v.optional(v.string()),
+  cardLabel: v.optional(v.string()),
+  variantId: v.id("selectorOptions"),
+  setLabel: v.string(),
+  changedAt: v.number(),
+});
+
 const platformStatusValidator = v.object({
   platform: listingPlatformValidator,
   connected: v.boolean(),
@@ -1023,20 +1050,32 @@ const platformStatusValidator = v.object({
    * together with `awaitingSellerSince`.
    */
   sellerAccountStalled: v.optional(v.union(v.literal("gaveUp"), v.literal("noSellerProfile"))),
-  /** Cards waiting for the next sync, oldest first, `STATUS_CAPS.queued` at most. */
+  /**
+   * NEO-759: the total of this platform's listed cards (listings) across all of
+   * the owner's sets: the stored running total (`marketplaceListedTotals`), or
+   * the sum over the sets read here until the first recount lands.
+   */
+  listedTotal: v.number(),
+  /** Cards waiting for the next sync, oldest first, `STATUS_CAPS.queued` at most. Kept for the admin screen. */
   queued: v.object({
-    cards: v.array(
-      v.object({
-        cardId: v.id("cardChecklist"),
-        cardNo: v.optional(v.string()),
-        cardLabel: v.optional(v.string()),
-        variantId: v.id("selectorOptions"),
-        setLabel: v.string(),
-        changedAt: v.number(),
-      }),
-    ),
+    cards: v.array(queuedCardValidator),
     more: v.boolean(),
   }),
+  /**
+   * NEO-759: the same window grouped by set, oldest first. `cards` (labelled)
+   * only while the set has fewer than `QUEUE_SET_LINE_FROM` cards queued; from
+   * that many it is one line (`count`, `oldestAt`). When `queued.more`, counts
+   * are of the window, a floor.
+   */
+  queuedSets: v.array(
+    v.object({
+      variantId: v.id("selectorOptions"),
+      setLabel: v.string(),
+      count: v.number(),
+      oldestAt: v.number(),
+      cards: v.optional(v.array(queuedCardValidator)),
+    }),
+  ),
   /** Each set's last result, most recent run first, `STATUS_CAPS.sets` at most. */
   sets: v.array(
     v.object({
@@ -1050,6 +1089,10 @@ const platformStatusValidator = v.object({
       problemsTotal: v.number(),
       /** The first few only; the rest through `syncSetProblems`. */
       problems: v.array(syncProblemValidator),
+      /** NEO-759: this set's errors (reportable held-back cards), `STATUS_CAPS.errorsPerSet` at most. */
+      errors: v.array(syncProblemValidator),
+      /** NEO-759: every reportable held-back card the record kept (the stored 200 at most). */
+      errorsTotal: v.number(),
       /** NEO-415: this set's run, in order: the one running now, else the last one. */
       steps: v.array(syncStepValidator),
     }),
@@ -1098,6 +1141,16 @@ async function platformStatus(
     .withIndex("by_owner_platform_run", (q) => q.eq("ownerId", ownerId).eq("platform", platform))
     .order("desc")
     .take(caps.sets);
+  // NEO-759: the stored running total (one point read). Until the first recount
+  // lands, the sum of the sets read here.
+  const totalRow = await ctx.db
+    .query("marketplaceListedTotals")
+    .withIndex("by_owner_platform", (q) => q.eq("ownerId", ownerId).eq("platform", platform))
+    .unique();
+  const listedTotal =
+    totalRow?.listed !== undefined
+      ? Math.max(0, totalRow.listed)
+      : records.reduce((sum, r) => sum + (r.counts?.listed ?? 0), 0);
   const live = (r: Doc<"marketplaceListingSyncs">) => r.status === "running" && (r.leaseExpiresAt ?? 0) > now;
 
   // Running: the owner's drain lease, and the set its run holds now (a
@@ -1126,11 +1179,16 @@ async function platformStatus(
     .query("listingOutbox")
     .withIndex("by_owner_platform_changed", (q) => q.eq("ownerId", ownerId).eq("platform", platform))
     .take(caps.queued + 1);
+  const window = rows.slice(0, caps.queued);
   const cards: PlatformStatus["queued"]["cards"] = [];
-  for (const [i, row] of rows.slice(0, caps.queued).entries()) {
-    // Past the first `queuedLabelled`, no card (or player) is read: the row's
-    // own variant and a cached set label only.
+  // The cards named (card + players) on this platform, in this list and in
+  // `queuedSets` together, never more than `queuedLabelled`: a card past it
+  // carries its id, its set and its time only. A card is named once, however
+  // many lists carry it.
+  const labelledCards = new Set<string>();
+  for (const [i, row] of window.entries()) {
     const card = i < caps.queuedLabelled ? await labels.card(row.cardId) : null;
+    if (i < caps.queuedLabelled) labelledCards.add(row.cardId);
     const variantId = card?.variantId ?? row.variantId;
     cards.push({
       cardId: row.cardId,
@@ -1142,11 +1200,68 @@ async function platformStatus(
     });
   }
 
+  // NEO-759: the same window by set. The rows come oldest first, so a set's
+  // first row is its oldest and first-seen order is oldest-set-first. A set
+  // under `QUEUE_SET_LINE_FROM` cards names each while the label budget
+  // (`queuedLabelled`, shared with the list above) lasts; from that many it is
+  // one line, so no card is read for it.
+  const bySet = new Map<Id<"selectorOptions">, Doc<"listingOutbox">[]>();
+  for (const row of window) {
+    const group = bySet.get(row.variantId);
+    if (group) group.push(row);
+    else bySet.set(row.variantId, [row]);
+  }
+  const queuedSets: PlatformStatus["queuedSets"] = [];
+  for (const [variantId, group] of bySet) {
+    const setLabel = await labels.setLabel(variantId);
+    const entry: PlatformStatus["queuedSets"][number] = {
+      variantId,
+      setLabel,
+      count: group.length,
+      oldestAt: group[0].changedAt,
+    };
+    if (group.length < QUEUE_SET_LINE_FROM) {
+      entry.cards = [];
+      for (const row of group) {
+        // Named in the list above, or the budget has room: else its id, set and time only.
+        const card = labelledCards.has(row.cardId) || labelledCards.size < caps.queuedLabelled ? await labels.card(row.cardId) : null;
+        if (card !== null) labelledCards.add(row.cardId);
+        entry.cards.push({
+          cardId: row.cardId,
+          ...(card ? { cardNo: card.cardNo } : {}),
+          ...(card?.cardLabel !== undefined ? { cardLabel: card.cardLabel } : {}),
+          variantId,
+          setLabel,
+          changedAt: row.changedAt,
+        });
+      }
+    }
+    queuedSets.push(entry);
+  }
+
   const budget = { left: caps.problemCards };
+  // NEO-759: errors are named first, so a long list of fixable holds in an
+  // earlier set never leaves a later set's error unlabelled. A problem named
+  // here is reused below, never read twice.
+  const named = new Map<Doc<"marketplaceListingSyncs">["problems"][number], SyncProblem>();
+  const errorsOf = new Map<Id<"marketplaceListingSyncs">, { errors: SyncProblem[]; total: number }>();
+  for (const r of records) {
+    const reportable = r.problems.filter((p) => isReportableSyncReason(p.reason));
+    const errors: SyncProblem[] = [];
+    for (const p of reportable.slice(0, caps.errorsPerSet)) {
+      const shown = await publicProblem(labels, p, budget);
+      named.set(p, shown);
+      errors.push(shown);
+    }
+    errorsOf.set(r._id, { errors, total: reportable.length });
+  }
   const sets: PlatformStatus["sets"] = [];
   for (const r of records) {
     const problems: SyncProblem[] = [];
-    for (const p of r.problems.slice(0, caps.problemsPerSet)) problems.push(await publicProblem(labels, p, budget));
+    for (const p of r.problems.slice(0, caps.problemsPerSet)) {
+      problems.push(named.get(p) ?? (await publicProblem(labels, p, budget)));
+    }
+    const { errors, total: errorsTotal } = errorsOf.get(r._id) ?? { errors: [], total: 0 };
     sets.push({
       variantId: r.variantId,
       setLabel: await labels.setLabel(r.variantId),
@@ -1159,6 +1274,8 @@ async function platformStatus(
       ...(r.counts !== undefined ? { counts: r.counts } : {}),
       problemsTotal: r.problemsTotal ?? r.problems.length,
       problems,
+      errors,
+      errorsTotal,
       steps: stepsOf(r, r.status === "running" && !live(r)),
     });
   }
@@ -1193,7 +1310,9 @@ async function platformStatus(
     ...(state?.drainScheduledAt !== undefined ? { scheduledAt: state.drainScheduledAt } : {}),
     ...(state?.lastDrainAt !== undefined ? { lastDrainAt: state.lastDrainAt } : {}),
     ...wait,
+    listedTotal,
     queued: { cards, more: rows.length > caps.queued },
+    queuedSets,
     sets,
   };
 }

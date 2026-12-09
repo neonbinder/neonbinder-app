@@ -138,6 +138,7 @@ vi.mock("./useDashboardServer", () => ({
     return server.listings;
   },
   useSyncAlertsRaw: () => server.sync,
+  useSetProblemsReader: () => async () => ({ problems: [], problemsTotal: 0 }),
 }));
 
 vi.mock("@/app/collection/final/data/store", async (importOriginal) => {
@@ -1447,6 +1448,55 @@ describe("the sync status: syncStatusOf", () => {
       [cardA.id, "No price yet. Set one on the card, or a common price for the set."],
     ]);
     expect(syncCardIdsOf(raw)).toEqual([cardA.id, cardB.id]);
+  });
+
+  it("NEO-759: a card held back for an informational reason is dropped and counted out; a set left with nothing goes", () => {
+    const mixed = {
+      pending: [],
+      sets: [
+        {
+          platform: "ebay",
+          variantId: "v1",
+          setLabel: "Mixed",
+          failed: false,
+          heldBack: 4,
+          cards: [
+            { cardId: cardA.id, reason: "graded" },
+            { cardId: cardB.id, reason: "noPrice" },
+            { cardId: cardA.id, reason: "graderNotTaken" },
+          ],
+        },
+        { platform: "ebay", variantId: "v2", setLabel: "Only graded", failed: false, heldBack: 1, cards: [{ cardId: cardA.id, reason: "graded" }] },
+      ],
+      more: false,
+    } as unknown as SyncAlertsRaw;
+    const status = syncStatusOf(mixed, cards)!;
+    expect(status.problems.map((p) => [p.setLabel, p.heldBack])).toEqual([["Mixed", 2]]);
+    expect(syncCardIdsOf(mixed)).toEqual([cardB.id]);
+    const onlyGraded = { ...mixed, sets: [mixed.sets[1]] };
+    expect(syncStatusOf(onlyGraded, cards)).toBeNull();
+    // A failed set stays, however its cards read.
+    expect(syncStatusOf({ ...onlyGraded, sets: [{ ...mixed.sets[1], failed: true }] } as SyncAlertsRaw, cards)!.problems).toHaveLength(1);
+  });
+
+  it("NEO-759: Show all reads the set once through the reader: only cards with an id, none informational, each named by its label", async () => {
+    const readAll = vi.fn(async () => ({
+      problems: [
+        { cardId: "c1", cardNo: "12", cardLabel: "Ken Griffey Jr.", reason: "noPrice" },
+        { cardId: "c2", cardNo: "13", reason: "graded" },
+        { reason: "noLink" },
+        { cardId: "c3", cardNo: "14", cardLabel: "Frank Thomas", reason: "noLink" },
+      ],
+      problemsTotal: 4,
+    }));
+    const status = syncStatusOf(raw, cards, readAll as never)!;
+    const got = await status.problems[0].loadAll!();
+    expect(readAll).toHaveBeenCalledWith("v1", "ebay");
+    expect(got.map((c) => [c.cardId, c.title, c.code])).toEqual([
+      ["c1", "#12 Ken Griffey Jr.", "noPrice"],
+      ["c3", "#14 Frank Thomas", "noLink"],
+    ]);
+    expect(syncStatusOf(raw, cards)!.problems[0].loadAll).toBeUndefined();
   });
 
   it("a failed run with no message still says so", () => {

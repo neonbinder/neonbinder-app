@@ -43,6 +43,7 @@
 import { SCORE_1989_FOOTBALL_ID, SCORE_1989_LAST_CARD, SCORE_1989_TODAY } from "@/app/collection/final/data/sample";
 import { demoCard } from "@/app/collection/final/data/demoStore";
 import { initialCollectionState, MAIN_BINDER_ID } from "@/app/collection/final/store";
+import { problemSentence } from "@/app/collection/final/inventory/listing/copy";
 import { compareCardNumbers } from "@/app/collection/final/data/labels";
 import type { CardId, ListingProblemReason, SetId, VariantKind } from "@/app/collection/final/data/types";
 import { dashSetLabel, setRefLabel, toDash, type DashCard } from "./dash-card";
@@ -750,6 +751,19 @@ export interface HeldBackCard {
   code?: ListingProblemReason;
 }
 
+/**
+ * A held-back card named only by its label (`syncSetProblems`, read when
+ * "Show all" opens a set): not one of the cards the page hydrated, so it has
+ * no picture, but it opens its panel like the rest.
+ */
+export interface MoreHeldCard {
+  cardId: string;
+  /** "#12 Ken Griffey Jr." */
+  title: string;
+  reason: string;
+  code: ListingProblemReason;
+}
+
 /** A set whose last sync to a marketplace failed, or held cards back. */
 export interface SyncProblemSet {
   id: string;
@@ -769,6 +783,11 @@ export interface SyncProblemSet {
    * when the last sync failed (NB tries that again on its own).
    */
   crewFix?: "all" | "some";
+  /**
+   * Every card the set held back, read once when "Show all" opens a set that
+   * names fewer than it holds. Absent in the demo, which names them all.
+   */
+  loadAll?: () => Promise<MoreHeldCard[]>;
 }
 
 /**
@@ -797,6 +816,7 @@ function heldSetLabel(card: DashCard): string {
 const HELD_WORDS = {
   noPrice: "No price yet. Set one on the card, or a common price for the set.",
   noPhoto: "eBay listings need a photo. Add one to a copy of this card and it goes up.",
+  noLink: problemSentence({ reason: "noLink" }, false, "bsc", "dashboard"),
 } as const;
 
 function heldBackSet(id: string, marketplace: Marketplace, held: { card: DashCard; code: keyof typeof HELD_WORDS }[]): SyncProblemSet {
@@ -832,6 +852,8 @@ const SYNC_STATUS: SyncStatusData = {
       finestDupe(9, "noPrice"),
       finestDupe(10, "noPhoto"),
     ]),
+    // The one error the demo shows, pink and first: a card only our crew can fix.
+    { ...heldBackSet("sync-bsc-finest", "bsc", [finestDupe(2, "noLink")]), crewFix: "all" },
   ],
   more: false,
 };
