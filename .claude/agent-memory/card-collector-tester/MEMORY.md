@@ -37,3 +37,4 @@
 - [Request thread review checks](request-thread-review-checks.md) — clear needs listed not just synced; fan-out notes no numbers; Withdraw vs Close; re-report reopens; one inbox
 - [Fake BSC unrecorded = 'sign in' error](fake-bsc-unrecorded-reads-look-like-sign-in-failures.md) — 501 unrecorded shows as sign-in failure; verify filters via convex logs
 - [Status screen error checks](status-screen-error-review-checks.md) — tile vs tab agree; card panel from an error; focus after Report; one-colour status words; crew copy
+- [Collected state is mid-spec only](collected-state-is-mid-spec-only.md) — add-only/blocked UIs need a copy; add own Have, walk, remove via drawer

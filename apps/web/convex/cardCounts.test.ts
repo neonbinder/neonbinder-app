@@ -22,10 +22,10 @@ import {
   recountCards,
 } from "./cardCounts";
 import { insertCardRow } from "./cardRowCreate";
+import { BLOCKED_CHANGED_NOTHING_CLEARED } from "./parallelChecklistBuild";
 import { COLLECTOR_COUNT_LINES, countCollectors, removeCardRow } from "./cardRowDelete";
 import { moveBuildingSets, moveCards } from "./setShapeMove";
 import {
-  blockedCollectedReason,
   collectedCardRefusal,
   keptCollectedNote,
 } from "../lib/collection/collectors";
@@ -549,7 +549,7 @@ describe("the collector guard on every card delete", () => {
     expect(page).not.toHaveProperty("collectedCollectors");
   });
 
-  test("the parallel rebuild is BLOCKED by a collected card, and the page deletes nothing", async () => {
+  test("the delete page still refuses a collected card (a collector who arrived after the check), and deletes nothing", async () => {
     const t = convexTest(schema, modules);
     const s = await seed(t);
     await addCard(t, s.parallel, "1");
@@ -562,7 +562,7 @@ describe("the collector guard on every card delete", () => {
     expect(result).toMatchObject({
       deleted: 0,
       done: true,
-      blockedReason: blockedCollectedReason({ collectors: 1, atLeast: false }),
+      blockedReason: BLOCKED_CHANGED_NOTHING_CLEARED,
     });
     const left = await t.run((ctx) =>
       ctx.db
@@ -573,7 +573,7 @@ describe("the collector guard on every card delete", () => {
     expect(left).toHaveLength(2);
   });
 
-  test("the parallel's block check names the collected card's block too", async () => {
+  test("the parallel's block check reports a collected card as collected, not as a block (NEO-752)", async () => {
     const t = convexTest(schema, modules);
     const s = await seed(t);
     const owned = await addCard(t, s.parallel, "2");
@@ -582,8 +582,8 @@ describe("the collector guard on every card delete", () => {
       parallelId: s.parallel,
       cursor: null,
     });
-    // One collected card read; the page's others were not checked for theirs.
-    expect(check.blockedReason).toBe(blockedCollectedReason({ collectors: 1, atLeast: true }));
+    expect(check.collected).toBe(true);
+    expect(check.blockedReason).toBeUndefined();
   });
 
   test("the subtree wipe refuses a collected card, and its dry run counts it", async () => {
@@ -776,23 +776,6 @@ describe("a refusal says how many collectors are in the way", () => {
     await expect(
       t.withIdentity(ADMIN).mutation(api.selectorOptions.deleteCard, { id: card }),
     ).rejects.toThrow(`Hold up! ${COLLECTOR_COUNT_LINES}+ collectors have this card`);
-  });
-
-  test("the parallel rebuild's block counts the collectors across the collected cards it read", async () => {
-    const t = convexTest(schema, modules);
-    const s = await seed(t);
-    const one = await addCard(t, s.parallel, "1");
-    const two = await addCard(t, s.parallel, "2");
-    await addCopy(t, s, one, "collector_a");
-    await addCopy(t, s, two, "collector_b");
-    await addCopy(t, s, two, "collector_a");
-    const result = await t.mutation(internal.parallelChecklistBuild.deleteParallelCardsPage, {
-      parallelId: s.parallel,
-      sourceId: s.insert,
-    });
-    expect(result.blockedReason).toBe(
-      "2 collectors own copies of its cards, and a rebuild would pull those cards out from under them",
-    );
   });
 
   test("the subtree wipe's refusal names the collectors", async () => {

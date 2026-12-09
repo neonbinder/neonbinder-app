@@ -299,7 +299,7 @@ export default function CardRowGroup({
 
   const body = (summary: string | null, top: boolean) => (
     <>
-      <span className="w-12 shrink-0 text-right font-mono text-sm text-ink-3">#{card.cardNumber}</span>
+      <span className="min-w-12 shrink-0 whitespace-nowrap text-right font-mono text-sm text-ink-3">#{card.cardNumber}</span>
       <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-4rem)]">
         <div className="flex min-w-0 items-baseline gap-2 text-sm">
           <span className="min-w-0 sm:truncate">

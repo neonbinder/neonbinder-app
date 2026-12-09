@@ -67,3 +67,4 @@ Entity-review, Tidy Up and walk flows, team/player resolution, card titles and d
 - [One rule, two questions: derive per role](reference_one_rule_two_questions_derive_per_role.md) — call deriveCareerPairs twice with a swapped skip set; no client reads careerContext; Tidy remounts per card
 - [Pins a new card-player writer trips](reference_pins_that_a_new_card_player_writer_trips.md) — cameo-field text pin, link-delete helpers, teamYears read pin; routes around each
 - [Tidy walk steps off a settled forward card](pattern_tidy_walk_steps_off_a_settled_forward_card.md) — forward + touched tracking, one step effect, guards, effect-order trap (NEO-737)
+- [Born-card parity with commit closures](reference_born_card_parity_with_commit_closures.md) — lift commit closures into factories; test page deferral by wrapping createCardYearTeamCache; set-partitioned parents
