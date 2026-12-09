@@ -1,4 +1,4 @@
-import { query, mutation, internalMutation, internalQuery, action } from "./_generated/server";
+import { query, mutation, internalMutation, internalQuery } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { PaginationResult } from "convex/server";
 import { internal } from "./_generated/api";
@@ -1342,10 +1342,9 @@ export const findOrCreate = mutation({
      *
      * So this path used to schedule `wikidataPool.enqueueEnrichment` and no
      * longer does. The row leaves with exactly what the operator typed, and
-     * colours, ESPN location and Wikidata years are supplied — if anyone wants
-     * them — by the one operator-initiated remedy that survives:
-     * `teams.enrichFromWikidata` (Team Management's "Discover"), which is
-     * admin-gated and one team at a time.
+     * colours, location and years are entered by hand in Team Management (the
+     * "Discover" button was removed, Jason 2026-12-09: team data changes so
+     * infrequently that admins can just make updates manually).
      *
      * That is not merely a policy preference, it is what makes the cost sound.
      * `enrichTeam` ends in `teamColorSources.resolveTeamColors`, which reads
@@ -1689,111 +1688,6 @@ export const applyEnrichmentInternal = internalMutation({
 });
 
 /**
- * "Discover" — run every source for ONE team, on demand.
- *
- * ## NEO-254: this is now the ONLY way a team is ever enriched
- *
- * It used to be the manual counterpart to an automatic pipeline — every
- * creation path enqueued the row it had just inserted and
- * `adapters/wikidata.enrichTeam` filled in league, location, years and colours
- * in the background. Those enqueues are gone. Jason, 2026-09-10: "we do not
- * need to enrich anymore on team creation because all major teams are created
- * already; if at some point there is a rare case of needing to create a team
- * it will need to be manual."
- *
- * So a team acquires colours, an ESPN location or Wikidata years when — and
- * only when — an operator stands in Team Management and presses this. Which is
- * also what makes the cost honest: the colour leg reads teamcolorcodes.com's
- * sitemap live (~1.5MB), a price that module's header says is "affordable
- * precisely because this is a manual, one-team-at-a-time action". Keeping this
- * entry point working is therefore not optional — it is the whole remaining
- * feature.
- *
- * NEO-99: the Wikidata leg enqueues onto the shared pool
- * (convex/wikidataPool.ts) rather than running inline, so this entry point
- * spends the SAME deployment-wide 5-parallel SPARQL budget as the
- * review-wizard drain instead of adding an uncoordinated request. The pool
- * runs enrichTeam in the background and it persists its own result; an
- * unenriched team is a valid end state.
- *
- * NEO-156 folded the legacy league conversion in here. It was a bulk
- * "backfill legacy leagues" button, which is a control that becomes
- * permanently useless the moment it succeeds; doing it as a side effect of
- * work already happening means the migration finishes without anyone
- * remembering to run it.
- *
- * `force` re-runs the color search for a team that already has a resolved
- * source — otherwise that step is skipped as already done. The color search
- * (teamColorSources, not Wikidata) still runs inline, which is what lets
- * this return an outcome at all.
- *
- * Returns the color outcome so the UI can say what happened. Enrichment errors
- * stay swallowed: it is best-effort by design, and an unchanged row IS the
- * "found nothing" signal.
- *
- * ## THE ONLY SANCTIONED PATH TO ENRICH A TEAM AT ALL (NEO-203, NEO-254)
- *
- * Jason, 2026-09-02, on re-enrichment: "we should never be firing that on an
- * update. Team data generally doesn't change." NEO-254 extended that to
- * creation as well, so the rule no longer has an automatic half: it is
- * admin-gated, it is initiated by a human looking at the row, and it exists
- * for the case where the stored answer is MISSING or WRONG (a match against
- * the wrong franchise) — the one situation where running a source is the
- * remedy rather than churn.
- *
- * That is why it passes `force` down both legs. `enrichTeam` otherwise skips
- * any team already carrying enrichment markers, which is every team an operator
- * would want to fix. Nothing automatic may set `force`, and — since NEO-254 —
- * nothing automatic may enqueue a team for enrichment at all; see the contract
- * on `wikidataPool.enqueueEnrichment`.
- */
-export const enrichFromWikidata = action({
-  args: { id: v.id("teams"), force: v.optional(v.boolean()) },
-  returns: v.union(
-    v.literal("resolved"),
-    v.literal("ambiguous"),
-    v.literal("no-match"),
-    v.literal("skipped"),
-    v.literal("unreadable"),
-  ),
-  handler: async (ctx, args): Promise<
-    "resolved" | "ambiguous" | "no-match" | "skipped" | "unreadable"
-  > => {
-    await requireAdmin(ctx);
-
-    await ctx.runMutation(internal.teams.convertLegacyLeagueInternal, {
-      id: args.id,
-    });
-
-    try {
-      await ctx.runMutation(internal.wikidataPool.enqueueEnrichment, {
-        teamIds: [args.id],
-        // NEO-203: the operator exception. Without this the enqueued
-        // `enrichTeam` would skip the team as already-enriched, which is
-        // exactly the team this button exists to re-do.
-        force: true,
-      });
-    } catch (error) {
-      console.error("[teams.enrichFromWikidata] enqueue failed:", error);
-    }
-
-    // enrichTeam already attempts colors, but skips a team that has a resolved
-    // source. `force` is the whole reason this runs again: re-searching a bad
-    // match is the operator's remedy for a wrong franchise.
-    if (!args.force) return "skipped";
-    try {
-      return await ctx.runAction(internal.teamColorSources.resolveTeamColors, {
-        teamId: args.id,
-        force: true,
-      });
-    } catch (error) {
-      console.error("[teams.enrichFromWikidata] color lookup failed:", error);
-      return "unreadable";
-    }
-  },
-});
-
-/**
  * NEO-156: convert this one team's legacy free-text `league` into a real
  * league row, if it still has one.
  *
@@ -1836,9 +1730,9 @@ const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 /**
  * NEO-147: manual field entry for the team editor.
  *
- * The counterpart to Discover — for the teams no source will ever carry
- * (Estrellas Orientales, an Arizona League affiliate) and for correcting a
- * source that matched the wrong franchise.
+ * The way a team's data is entered and corrected — including the teams no
+ * source will ever carry (Estrellas Orientales, an Arizona League affiliate)
+ * and a source that matched the wrong franchise.
  *
  * Every field is optional-and-clearable: passing `null` erases it, omitting it
  * leaves it alone. That distinction matters because "" and "unset" are

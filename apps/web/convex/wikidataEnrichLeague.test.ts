@@ -326,8 +326,7 @@ describe("enrichLeague", () => {
   });
 
   test("force re-runs the lookup on a marked row, and still does not overwrite what is there", async () => {
-    // The operator remedy (`leagues.enrichFromWikidata`) is the only caller
-    // that sets `force`. It buys a fresh LOOKUP past the creation-only guard;
+    // `force` (formerly the operator's Re-enrich) buys a fresh LOOKUP past the creation-only guard;
     // it does not buy an overwrite, because gap-fill is a separate rule living
     // in the mutation. So a wrong stored id stays wrong until a human clears
     // it — which is the honest behaviour: nothing silently restamps a row.

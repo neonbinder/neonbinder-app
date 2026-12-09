@@ -22,8 +22,8 @@
  * which put this search behind exactly the bulk loop the paragraph above
  * forbids — dozens of 1.5MB reads occupying the shared 5-wide Wikidata lane
  * that the review wizard's own lookups queue on, so the wizard sat on "N still
- * looking up". Today `enrichTeam` is reached only from
- * `teams.enrichFromWikidata`, one operator click on one team.
+ * looking up". Today nothing enqueues `enrichTeam` (the one operator-click
+ * caller, Team Management's "Discover", was removed 2026-12-09).
  *
  * ## Ambiguity is still never guessed
  *

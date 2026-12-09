@@ -67,7 +67,6 @@ vi.mock("../../convex/_generated/api", () => ({
       createByAdmin: "leagues.createByAdmin",
       saveLeagueFields: "leagues.saveLeagueFields",
       teamsIn: "leagues.teamsIn",
-      enrichFromWikidata: "leagues.enrichFromWikidata",
     },
     selectorOptions: {
       getSelectorOptions: "selectorOptions.getSelectorOptions",
@@ -85,7 +84,6 @@ const lastArgs = (ref: string): Record<string, unknown> | undefined => {
 
 const mockCreateByAdmin = vi.fn();
 const mockSaveLeagueFields = vi.fn();
-const mockEnrich = vi.fn();
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string, args: Args) => {
@@ -98,10 +96,7 @@ vi.mock("convex/react", () => ({
     if (ref === "leagues.saveLeagueFields") return mockSaveLeagueFields;
     return vi.fn();
   },
-  useAction: (ref: string) => {
-    if (ref === "leagues.enrichFromWikidata") return mockEnrich;
-    return vi.fn();
-  },
+  useAction: () => vi.fn(),
 }));
 
 // ---------------------------------------------------------------------------
@@ -254,7 +249,6 @@ beforeEach(() => {
   teamsIn = AL_TEAMS;
   mockCreateByAdmin.mockResolvedValue({ id: "lg-al", created: true });
   mockSaveLeagueFields.mockResolvedValue(null);
-  mockEnrich.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -282,7 +276,7 @@ function openAddForm(container: HTMLElement) {
 }
 
 /**
- * The detail panel's status line must render BELOW the Save / Re-enrich row,
+ * The detail panel's status line must render BELOW the Save row,
  * not in the page-level line at the top of the screen. Asserted as document
  * order because position is the whole point: on a 1024x629 viewport the top
  * line is off-screen at the moment Save is pressed.
@@ -1101,33 +1095,12 @@ describe("LeagueManagement — the detail panel", () => {
     }
   });
 
-  it("prints Re-enrich's label in black on its blue fill", () => {
-    // NeonButton's `secondary` paints white on #00C2FF — 2.07:1, under SC
-    // 1.4.3's 4.5:1 floor. Black on the same blue is 10.1:1, and is what the
-    // Players screen's "Add stint" already does.
+  it("has no Re-enrich from Wikidata button (Jason, 2026-12-09)", () => {
     render(<LeagueManagement />);
     selectAL();
 
-    const button = screen.getByRole("button", {
-      name: "Re-enrich from Wikidata",
-    }) as HTMLElement;
-    // NEO-356: the role, black on every neon fill in both modes.
-    expect(button.style.getPropertyValue("--nb-ink")).toBe("var(--on-neon-blue)");
-  });
-
-  it("queues a re-enrichment and says it is coming", async () => {
-    render(<LeagueManagement />);
-    selectAL();
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Re-enrich from Wikidata" }),
-    );
-    await waitFor(() => expect(mockEnrich).toHaveBeenCalledWith({ id: "lg-al" }));
-    const said = await screen.findByText(
-      "Enrichment queued — it lands in a moment.",
-    );
-    expect(said.getAttribute("role")).toBe("status");
-    expectBelowTheActionRow(said);
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Re-enrich/ })).toBeNull();
   });
 
   it("confirms a save under the button that was pressed", async () => {

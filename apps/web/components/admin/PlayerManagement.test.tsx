@@ -79,7 +79,6 @@ vi.mock("../../convex/_generated/api", () => ({
       nameFragmentCheck: "players.nameFragmentCheck",
       createByAdmin: "players.createByAdmin",
       savePlayerFields: "players.savePlayerFields",
-      enrichFromWikidata: "players.enrichFromWikidata",
       // NEO-313: the multi-sport athlete's own sports field, and the
       // read-only list of every card that links the player.
       setAdditionalSports: "players.setAdditionalSports",
@@ -117,7 +116,6 @@ const lastArgs = (ref: string): Record<string, unknown> | undefined => {
 
 const mockCreateByAdmin = vi.fn();
 const mockSavePlayerFields = vi.fn();
-const mockEnrich = vi.fn();
 /** NEO-313 — the Sports field's own write, independent of Save. */
 const mockSetAdditionalSports = vi.fn();
 /** NEO-677 — MLB suggestions: the answers the screen's reads get, and the two writes. */
@@ -156,10 +154,7 @@ vi.mock("convex/react", () => ({
     if (ref === "mlbSyncSuggestions.removeSyncLinks") return mockRemoveSyncLinks;
     return vi.fn();
   },
-  useAction: (ref: string) => {
-    if (ref === "players.enrichFromWikidata") return mockEnrich;
-    return vi.fn();
-  },
+  useAction: () => vi.fn(),
 }));
 
 /**
@@ -560,7 +555,6 @@ beforeEach(() => {
   PLAYERS_BY_ID["p-gwynn"] = GWYNN;
   mockCreateByAdmin.mockResolvedValue({ id: "p-trout", created: true });
   mockSavePlayerFields.mockResolvedValue(null);
-  mockEnrich.mockResolvedValue(null);
   mockSetAdditionalSports.mockResolvedValue(null);
 });
 
@@ -585,7 +579,7 @@ function selectGriffey() {
 }
 
 /**
- * The detail panel's status line must render BELOW the Save / Re-enrich row,
+ * The detail panel's status line must render BELOW the Save row,
  * not in the page-level line at the top of the screen.
  *
  * Asserted as document order rather than "is inside the panel" because
@@ -2570,35 +2564,12 @@ describe("PlayerManagement — the detail panel", () => {
     expect(mockSavePlayerFields).not.toHaveBeenCalled();
   });
 
-  it("prints Re-enrich's label in black on its blue fill", () => {
-    // NeonButton's `secondary` paints white on #00C2FF — 2.07:1, under SC
-    // 1.4.3's 4.5:1 floor. Black on the same blue is 10.1:1, and is already
-    // what "Add stint" above it does.
+  it("has no Re-enrich from Wikidata button (Jason, 2026-12-09)", () => {
     render(<PlayerManagement />);
     selectGriffey();
 
-    const button = screen.getByRole("button", {
-      name: "Re-enrich from Wikidata",
-    }) as HTMLElement;
-    // NEO-356: the role, black on every neon fill in both modes.
-    expect(button.style.getPropertyValue("--nb-ink")).toBe("var(--on-neon-blue)");
-  });
-
-  it("queues a re-enrichment and says it is coming", async () => {
-    render(<PlayerManagement />);
-    selectGriffey();
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Re-enrich from Wikidata" }),
-    );
-    await waitFor(() =>
-      expect(mockEnrich).toHaveBeenCalledWith({ id: "p-griffey" }),
-    );
-    const said = await screen.findByText(
-      "Enrichment queued — it lands in a moment.",
-    );
-    expect(said.getAttribute("role")).toBe("status");
-    expectBelowTheActionRow(said);
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Re-enrich/ })).toBeNull();
   });
 
   it("confirms a save under the button that was pressed", async () => {

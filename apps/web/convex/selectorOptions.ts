@@ -21612,7 +21612,7 @@ export const commitCardChecklistPrelude = internalMutation({
        * Location + Name to be enqueued for background enrichment. No team is
        * enqueued automatically any more (see `teams.findOrCreate`), so the
        * flag had exactly one possible value and is gone. A bare team stays
-       * bare until an operator presses Discover on it.
+       * bare until an operator fills it in by hand.
        */
       opts: {
         extra?: Partial<Doc<"teams">>;
@@ -25549,8 +25549,8 @@ export const commitCardChecklistFinalize = internalMutation({
      *
      * A team created here therefore keeps whatever the wizard's own
      * `runEntityReviewLookup` put on its review row and nothing more. Team
-     * Management's "Discover" (`teams.enrichFromWikidata`) is the operator's
-     * remedy for the rest.
+     * Management's colour, location and years fields are entered by hand for
+     * the rest.
      */
 
     // NEO-90: same chained-queue shape, for BSC per-card team resolution.

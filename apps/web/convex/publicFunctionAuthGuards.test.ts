@@ -568,26 +568,6 @@ describe("NEO-240 — a refused write to a league persists nothing", () => {
     expect(doc?.nameNormalized).toBe("major league baseball");
   });
 
-  test("leagues.enrichFromWikidata refuses a non-admin without enqueueing a lookup", async () => {
-    // The COST one: this action spends an outbound SPARQL round-trip from the
-    // deployment's single egress IP, on the pool that Wikidata rate-limits us
-    // by. Ungated it is a free amplifier for anyone holding the deployment URL.
-    const t = convexTest(schema, modules);
-    const sportId = await seedSport(t);
-    const leagueId = await seedLeague(t, sportId);
-
-    await expect(
-      t.action(api.leagues.enrichFromWikidata, { id: leagueId }),
-    ).rejects.toThrow(/not authenticated/i);
-    await expect(
-      t.withIdentity(MEMBER).action(api.leagues.enrichFromWikidata, { id: leagueId }),
-    ).rejects.toThrow(/admin access required/i);
-
-    expect(
-      await t.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect()),
-    ).toHaveLength(0);
-  });
-
   test("leagues.getByIdParam refuses an anonymous caller rather than answering null", async () => {
     // Same property `players.getByIdParam` is pinned for above: `null` is this
     // function's answer for "no such league", so a signed-out caller must get

@@ -733,10 +733,6 @@ describe("NEO-240: the League Management surface is admin-gated", () => {
         t.mutation(api.leagues.saveLeagueFields, { id: leagueId, level: "minor" as const }),
     ],
     ["leagues.teamsIn", (t, _sportId, leagueId) => t.query(api.leagues.teamsIn, { leagueId })],
-    [
-      "leagues.enrichFromWikidata",
-      (t, _sportId, leagueId) => t.action(api.leagues.enrichFromWikidata, { id: leagueId }),
-    ],
   ];
 
   async function seedLeague(

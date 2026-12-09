@@ -1064,8 +1064,8 @@ const SPORTS_LEAGUE_QID = "Q623109";
  * The residual risk of the sport-less path is a same-named league in another
  * sport, and what contains it is downstream: `applyEnrichmentInternal` gap-fills
  * only and never touches `name`, so a wrong match can add an abbreviation and a
- * span to a bare row, never rewrite an operator's answer, and the admin
- * "Discover" button is the documented remedy.
+ * span to a bare row, never rewrite an operator's answer; an operator fixes a
+ * wrong match by hand.
  *
  * ## VERIFIED LIVE 2026-09-04 — this exact query, one call per sport
  *
@@ -1599,9 +1599,8 @@ ${hallOfFameSparqlBlocks(qid, hofQid)}
  *           "+ Create", MissingTeamFixer, Team Management). Both insert
  *           exactly `{name, location?, nameNormalized, sportId, leagueId,
  *           lastUpdated}`. Since NEO-254 neither enqueues `enrichTeam` at all,
- *           so for teams this guard is now read by the operator's Discover
- *           button rather than by a creation path — a bare team reaching it is
- *           one a human is asking about.
+ *           so for teams this guard has no caller today (the operator's
+ *           Discover button, its last, was removed 2026-12-09).
  *   players — the `selectorOptions` prelude create path, which is the only one
  *           that inserts a player row outside Team/Player Management, and
  *           which does still enqueue at creation.
@@ -2004,9 +2003,9 @@ export async function lookupTeamEnrichmentLive(
  * already; if at some point there is a rare case of needing to create a team
  * it will need to be manual."
  *
- * The remaining caller is `teams.enrichFromWikidata` — Team Management's
- * "Discover" button, admin-gated, one team per click. That is what makes the
- * colour leg at the bottom of this handler affordable: it reads
+ * It has no caller today: its last one, Team Management's "Discover" button
+ * (admin-gated, one team per click), was removed 2026-12-09. That is what made
+ * the colour leg at the bottom of this handler affordable: it reads
  * teamcolorcodes.com's sitemap live (~1.5MB), which that module's header
  * permits for a manual one-team action and forbids "from a loop, a background
  * queue, or a render path". Enqueued per created team it WAS such a loop, and
@@ -2029,7 +2028,7 @@ export const enrichTeam = internalAction({
     //
     // This began as the structural belt behind a convention four automatic
     // callers held. They are gone (see the docblock above), so today it guards
-    // the operator path: pressing Discover on a team that already has an
+    // the operator path (no UI reaches it today): a team that already has an
     // answer does nothing unless `force` says the answer is wrong. If the row
     // already carries an enrichment marker, the lookup does not run at all —
     // no SPARQL round-trip, no ESPN fetch, no colour sitemap read, no write.
@@ -2100,15 +2099,13 @@ export const enrichTeam = internalAction({
     //
     // NEO-156/254 note on cost: this reads the sitemap live (~1.5MB per team)
     // rather than consulting a cached index. That is affordable because the
-    // only way to get here is an operator pressing Discover on one team — see
-    // the docblock on this action. Nothing may call this in a loop or from a
+    // only way to get here was an operator pressing Discover on one team (the
+    // button is gone) — see the docblock on this action. Nothing may call this in a loop or from a
     // creation path.
     await ctx.runAction(internal.teamColorSources.resolveTeamColors, {
       teamId: args.teamId,
-      // Not `args.force`: the operator's force path calls `resolveTeamColors`
-      // itself, with force, from `teams.enrichFromWikidata` — which is what
-      // lets it return an outcome to the UI. Forcing here too would re-run the
-      // whole colour search twice for one operator click.
+      // Not `args.force`: the colour search is its own step and is never
+      // re-forced from here.
     });
     return null;
   },
@@ -2624,7 +2621,7 @@ function leagueEnrichmentMarkers(league: {
  * behind the convention, and it sits ABOVE the network calls so a mis-enqueued
  * existing league costs a single field check rather than two SPARQL round
  * trips. `force` is the operator exception, reachable only through the
- * admin-gated `leagues.enrichFromWikidata`.
+ * the operator Re-enrich button (removed 2026-12-09).
  *
  * Throws for exactly ONE reason (NEO-301): the lookup could not reach
  * Wikidata. That `WikidataUnavailableError` is the pool's retry signal, and it

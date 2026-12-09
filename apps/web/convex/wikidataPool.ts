@@ -285,14 +285,14 @@ export const onEnrichmentLookupComplete = wikidataPool.defineOnComplete({
  * lookups, so a checklist commit's worth of new teams starved the lookups the
  * operator was waiting on and the wizard sat on "N still looking up".
  *
- * `teamIds` therefore exists today for one caller: `teams.enrichFromWikidata`,
- * with `force`. Adding an automatic one puts that bulk loop back.
+ * `teamIds` therefore has NO caller today (the last one, Team Management's
+ * "Discover", was removed 2026-12-09). Adding an automatic one puts that bulk
+ * loop back.
  *
  * `force` is the ONE sanctioned exception to the creation-only rule and
- * belongs to human-initiated re-enrichment only:
- * `teams.enrichFromWikidata` / `players.enrichFromWikidata`, the admin-gated
- * operator remedy for a wrong franchise or a bad match. No automatic path may
- * set it.
+ * belongs to human-initiated re-enrichment only. The admin Re-enrich and
+ * Discover buttons that set it were removed 2026-12-09, so nothing sets it
+ * today. No automatic path may.
  *
  * NEO-301 — retried, and completed with a LOG, not a write. An un-enriched
  * row is still a valid end state (a genuine miss is final and never retried),

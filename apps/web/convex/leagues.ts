@@ -19,7 +19,6 @@ import { sportOfSelectorOption } from "./lib/selectorLeagues";
 import { minorLeagueClassesValidator } from "./lib/leagueClass";
 import { isMlbamId } from "./lib/mlbamId";
 import {
-  action,
   internalMutation,
   internalQuery,
   mutation,
@@ -191,8 +190,8 @@ export async function findLeagueByName(
  * Wikidata's per-IP budget with every other SPARQL caller instead of opening a
  * lane of its own.
  *
- * No `force`: that flag belongs to `enrichFromWikidata`, the human "this answer
- * is wrong, look again" remedy. Automatic callers never set it — see the
+ * No `force`: nothing sets it any more (the operator "Re-enrich" buttons were
+ * removed, Jason 2026-12-09), and automatic callers must never — see the
  * contract on `wikidataPool.enqueueEnrichment`.
  */
 async function scheduleLeagueEnrichment(
@@ -1489,47 +1488,6 @@ export const teamsIn = query({
         location: team.location,
         colors: team.colors,
       }));
-  },
-});
-
-/**
- * NEO-240: "Discover" for one league — the admin's explicit re-lookup.
- *
- * ## THE ONLY SANCTIONED PATH TO RE-LOOK-UP AN EXISTING LEAGUE
- *
- * Automatic enrichment is CREATION-ONLY: `scheduleLeagueEnrichment` is called
- * on the insert branch of `findOrCreateLeague` and nowhere else (Jason,
- * 2026-09-02, on the players/teams equivalents: "if the player is already
- * known we should not try to look up the data again"). This action is the
- * deliberate exception, exactly as its `players` and `teams` twins are: it is
- * admin-gated, human-initiated on a specific row, and its purpose is the one
- * case where the stored answer is wrong. It therefore passes `force`. No
- * automatic caller may — see the contract on `wikidataPool.enqueueEnrichment`.
- *
- * Fire-and-forget: the pool runs the work in the background and the enrichment
- * action persists its own result. An enqueue failure is logged rather than
- * thrown, because an un-enriched league is a perfectly valid end state and the
- * operator's click should not surface as a broken screen.
- *
- * The lookup itself is `adapters/wikidata.enrichLeague`: Wikidata EntitySearch
- * filtered to sports leagues, then P1813/P571/P576 for the short name and span.
- */
-export const enrichFromWikidata = action({
-  args: { id: v.id("leagues") },
-  returns: v.null(),
-  handler: async (ctx, args): Promise<null> => {
-    await requireAdmin(ctx);
-    try {
-      await ctx.runMutation(internal.wikidataPool.enqueueEnrichment, {
-        leagueIds: [args.id],
-        // The operator exception — see the note above. Automatic callers must
-        // never set this.
-        force: true,
-      });
-    } catch (error) {
-      console.error("[leagues.enrichFromWikidata] enqueue failed:", error);
-    }
-    return null;
   },
 });
 

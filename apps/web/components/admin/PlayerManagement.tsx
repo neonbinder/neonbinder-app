@@ -9,7 +9,7 @@ import {
   type RefObject,
 } from "react";
 import { useSearchParams } from "react-router";
-import { useAction, useMutation, useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
@@ -1444,7 +1444,6 @@ function PlayerDetail({
   onMerged: (merged: PlayerMerged) => void;
 }) {
   const savePlayerFields = useMutation(api.players.savePlayerFields);
-  const enrichFromWikidata = useAction(api.players.enrichFromWikidata);
   // NEO-771 — what a managing stint is called on this player's sport, read
   // off the sport row ("Head coach" on football; "Manager" when it has none).
   const stintLabel = managingStintLabel(sports.find((s) => s._id === player.sportId));
@@ -2033,25 +2032,6 @@ function PlayerDetail({
     }
   };
 
-  const reEnrich = async () => {
-    setBusy("enrich");
-    setStatus(null);
-    try {
-      await enrichFromWikidata({ id: player._id });
-      setStatus({
-        text: "Enrichment queued — it lands in a moment.",
-        isError: false,
-      });
-    } catch (e) {
-      setStatus({
-        text: userFacingMessage(e, "Could not queue enrichment."),
-        isError: true,
-      });
-    } finally {
-      setBusy(null);
-    }
-  };
-
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -2492,14 +2472,6 @@ function PlayerDetail({
       <div className="flex flex-wrap gap-2 border-t border-rule pt-4">
         <NeonButton type="button" onClick={() => void save()} disabled={!canSave}>
           {busy === "save" ? "Saving…" : "Save"}
-        </NeonButton>
-        <NeonButton
-          type="button"
-          variant="secondary"
-          onClick={() => void reEnrich()}
-          disabled={busy !== null}
-        >
-          {busy === "enrich" ? "Queueing…" : "Re-enrich from Wikidata"}
         </NeonButton>
         <NeonButton
           type="button"

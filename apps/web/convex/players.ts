@@ -1,4 +1,4 @@
-import { query, mutation, internalMutation, internalQuery, action } from "./_generated/server";
+import { query, mutation, internalMutation, internalQuery } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { PaginationResult } from "convex/server";
 import { internal } from "./_generated/api";
@@ -1507,8 +1507,9 @@ export const findOrCreate = mutation({
      * enqueued. Jason, 2026-09-02: "if the player is already known we should
      * not try to look up the data again."
      *
-     * No `force` — that flag belongs to `enrichFromWikidata`, the human "this
-     * answer is wrong, look again" remedy. Automatic callers never set it.
+     * No `force` — that flag belongs to the Team and League "Re-enrich"
+     * buttons, the human "this answer is wrong, look again" remedy. Automatic
+     * callers never set it.
      * Scheduled rather than awaited inline because enrichment is a network
      * round-trip and this is a mutation.
      */
@@ -3552,64 +3553,6 @@ export const applyEnrichmentInternal = internalMutation({
   },
 });
 
-/**
- * Wikidata enrichment kickoff — non-blocking. `enrichPlayer` runs the SPARQL
- * query and writes results back via applyEnrichmentInternal. Failures are
- * logged but never thrown; an unenriched player is still usable.
- *
- * NEO-99: enqueues onto the shared Wikidata pool (convex/wikidataPool.ts)
- * rather than running the enrichment inline, so this entry point spends the
- * SAME deployment-wide 5-parallel SPARQL budget as the review-wizard drain
- * instead of adding an uncoordinated request that could push Wikidata past its
- * per-IP ceiling. Still fire-and-forget — the pool runs the work in the
- * background and enrichPlayer persists its own result.
- *
- * ## THE ONLY SANCTIONED PATH TO RE-LOOK-UP AN EXISTING PLAYER (NEO-203)
- *
- * Jason, 2026-09-02: "if the player is already known we should not try to look
- * up the data again." Automatic enrichment is creation-only; `enrichPlayer`
- * enforces that structurally by skipping any player that already carries
- * career teams, a Hall-of-Fame answer, or a Wikidata id.
- *
- * This action is the deliberate exception, exactly as its `teams` twin is: it
- * is admin-gated, human-initiated on a specific row, and its purpose is the one
- * case where the stored answer is wrong. It therefore passes `force`. No
- * automatic caller may — see `wikidataPool.enqueueEnrichment`.
- *
- * Note what is NOT an exception: the Tidy Up name lookup.
- * That runs on unresolved NAMES before any row exists (`lookupTidyName`
- * writes nothing), and `resolveChecklistEntities`
- * raises a name only when `players.resolveNameForReview` reports a match count
- * other than exactly one — NEO-254 moved the gate off `findByNameAndSport`,
- * whose `player | null` answer could not distinguish "nothing matched" from
- * "several did". Neither outcome enriches an existing row. A "link" decision —
- * the operator pointing an unknown name at an existing player — likewise
- * triggers no lookup for that player: the commit prelude reads the linked row
- * once, to validate it and take its spelling, and enqueues nothing.
- */
-export const enrichFromWikidata = action({
-  args: { id: v.id("players") },
-  returns: v.null(),
-  handler: async (ctx, args): Promise<null> => {
-    // NEO-147: gated for the same reason as the `teams` twin, and it had the
-    // same shape — a public action with no authorization and no callers, which
-    // let any client spend an outbound Wikidata round-trip per call, for any
-    // player id, at any rate. Enrichment writes to globally-shared player rows.
-    await requireAdmin(ctx);
-    try {
-      await ctx.runMutation(internal.wikidataPool.enqueueEnrichment, {
-        playerIds: [args.id],
-        // NEO-203: the operator exception — see the note above. Automatic
-        // callers must never set this.
-        force: true,
-      });
-    } catch (error) {
-      console.error("[players.enrichFromWikidata] failed:", error);
-    }
-    return null;
-  },
-});
-
 // ===========================================================================
 // NEO-212 — Player Management (/admin/players)
 //
@@ -3872,9 +3815,9 @@ export const createByAdmin = mutation({
      * without being enqueued. Jason, 2026-09-02: "if the player is already
      * known we should not try to look up the data again."
      *
-     * No `force` — that flag belongs to `enrichFromWikidata`, the human "this
-     * answer is wrong, look again" remedy. This is an automatic caller and
-     * automatic callers never set it.
+     * No `force` — that flag belongs to the Team and League "Re-enrich"
+     * buttons, the human "this answer is wrong, look again" remedy. This is an
+     * automatic caller and automatic callers never set it.
      *
      * Scheduled rather than awaited inline because enrichment is a network
      * round-trip and this is a mutation — the same reason `teams.findOrCreate`
@@ -3903,10 +3846,10 @@ export const createByAdmin = mutation({
  * (NEO-203, pinned by convex/enrichmentCreationOnly.test.ts) means an
  * automatic lookup never fires for a player carrying career teams, a
  * Hall-of-Fame answer, or a Wikidata id — which is every player this function
- * has touched. The only path that still reaches `applyEnrichmentInternal` for
- * an edited row is `enrichFromWikidata`, the admin's own explicit "look this
- * up again", whose entire purpose is to replace the stored answer. Overwriting
- * on that path is the request, not a bug.
+ * has touched. No path reaches `applyEnrichmentInternal` for an edited row
+ * any more: the player panel's "Re-enrich from Wikidata" (the admin's own
+ * explicit "look this up again") was removed (Jason, 2026-12-09), so a
+ * player's stored answer is only ever replaced by the operator's own edit.
  *
  * ## Field semantics
  *

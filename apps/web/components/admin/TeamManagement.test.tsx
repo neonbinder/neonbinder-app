@@ -57,7 +57,6 @@ vi.mock("../../convex/_generated/api", () => ({
       searchForManagement: "teams.searchForManagement",
       getByIdParam: "teams.getByIdParam",
       saveTeamFields: "teams.saveTeamFields",
-      enrichFromWikidata: "teams.enrichFromWikidata",
       // NEO-284 — "who else in this sport already answers to one of these
       // names", queried live off the draft alias box.
       aliasesInUse: "teams.aliasesInUse",

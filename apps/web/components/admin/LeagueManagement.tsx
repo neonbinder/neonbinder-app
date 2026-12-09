@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { useAction, useMutation, useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { Input } from "@/components/primitives";
@@ -221,7 +221,6 @@ function LeagueDetail({
   onSelect: (id: Id<"leagues">) => void;
 }) {
   const saveLeagueFields = useMutation(api.leagues.saveLeagueFields);
-  const enrichFromWikidata = useAction(api.leagues.enrichFromWikidata);
   const { mode } = useTheme();
   const teamChipBg = surfaceHex(TEAM_CHIP_SURFACE, mode);
 
@@ -454,25 +453,6 @@ function LeagueDetail({
           isError: true,
         });
       }
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const reEnrich = async () => {
-    setBusy("enrich");
-    setStatus(null);
-    try {
-      await enrichFromWikidata({ id: league._id });
-      setStatus({
-        text: "Enrichment queued — it lands in a moment.",
-        isError: false,
-      });
-    } catch (e) {
-      setStatus({
-        text: userFacingMessage(e, "Could not queue enrichment."),
-        isError: true,
-      });
     } finally {
       setBusy(null);
     }
@@ -804,14 +784,6 @@ function LeagueDetail({
       <div className="flex flex-wrap gap-2 border-t border-rule pt-4">
         <NeonButton type="button" onClick={() => void save()} disabled={!canSave}>
           {busy === "save" ? "Saving…" : "Save"}
-        </NeonButton>
-        <NeonButton
-          type="button"
-          variant="secondary"
-          onClick={() => void reEnrich()}
-          disabled={busy !== null}
-        >
-          {busy === "enrich" ? "Queueing…" : "Re-enrich from Wikidata"}
         </NeonButton>
       </div>
 

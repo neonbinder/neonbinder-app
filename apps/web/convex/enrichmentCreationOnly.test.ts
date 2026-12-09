@@ -311,8 +311,9 @@ describe("enrichTeam — creation-only (NEO-203)", () => {
   });
 
   test("force re-enriches an already-enriched team — the operator remedy", async () => {
-    // `teams.enrichFromWikidata` is the ONLY sanctioned path here: admin-gated,
-    // human-initiated, and the remedy for a match against the wrong franchise.
+    // `force` is the operator exception to the creation-only guard. No UI or
+    // public function sets it any more (Jason, 2026-12-09 removed the Discover
+    // button), but the guard itself stays pinned here.
     const t = convexTest(schema, modules);
     const sportId = await seedSport(t);
     const teamId = await insertBareTeam(t, sportId, "Some Unresolvable Team");
@@ -405,9 +406,9 @@ describe("enrichLeague — creation-only (NEO-240)", () => {
   });
 
   test("force re-enriches an already-enriched league — the operator remedy", async () => {
-    // `leagues.enrichFromWikidata` is the ONLY sanctioned path here:
-    // admin-gated, human-initiated, and the remedy for a match against the
-    // wrong league.
+    // `force` is the operator exception to the creation-only guard. No UI or
+    // public function sets it any more (Jason, 2026-12-09 removed the
+    // Re-enrich button), but the guard itself stays pinned here.
     const t = convexTest(schema, modules);
     const sportId = await seedSport(t);
     const leagueId = await insertDefaultShapedLeague(t, sportId, "Some Unresolvable League");
@@ -867,7 +868,7 @@ describe("no team-creation path enqueues enrichment (NEO-254)", () => {
     logSpy.mockRestore();
   });
 
-  test("the ONLY remaining `teamIds` enqueue in the codebase is the operator's Discover", async () => {
+  test("no `teamIds` enqueue remains in teams.ts or the commit path", async () => {
     /*
      * Structural, and on purpose. The behavioural half cannot be asserted here
      * — `wikidataPool.enqueueEnrichment` reaches `Workpool.enqueueAction` and
@@ -877,8 +878,9 @@ describe("no team-creation path enqueues enrichment (NEO-254)", () => {
      *
      * What this pins is the invariant the counting tests above can only pin
      * one call site at a time: that `teams.findOrCreate` carries no enqueue,
-     * that `commitCardChecklistFinalize` carries no team enqueue, and that
-     * `teams.enrichFromWikidata` still does. A future creation path that
+     * and that `commitCardChecklistFinalize` carries no team enqueue. (Team
+     * Management's "Discover" was the last team enqueue; it was removed on
+     * Jason's word, 2026-12-09.) A future creation path that
      * enqueues would slip past a per-site count; it cannot slip past a scan of
      * both files.
      */
@@ -889,11 +891,7 @@ describe("no team-creation path enqueues enrichment (NEO-254)", () => {
     );
     expect(findOrCreate).not.toContain("internal.wikidataPool.enqueueEnrichment");
 
-    const discover = teamsSrc.slice(
-      teamsSrc.indexOf("export const enrichFromWikidata"),
-    );
-    expect(discover).toContain("teamIds: [args.id]");
-    expect(discover).toContain("force: true");
+    expect(teamsSrc).not.toContain("internal.wikidataPool.enqueueEnrichment");
 
     // The commit path: no `teamIds` enqueue and no list feeding one.
     const selectorSrc = readFileSync(
