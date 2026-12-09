@@ -1163,7 +1163,7 @@ export default function MyBindersTab({
     if (!card) return;
     if (over === undefined) {
       notify(
-        `Missed! Drop ${shortCardName(card)} on ${isBox ? "a row" : "an empty pocket"}, or press ${
+        `Missed! Drop ${shortCardName(card)} on ${isBox ? (boxSorted ? "the box" : "a row") : "an empty pocket"}, or press ${
           isWant ? "Want it" : moves(card) ? "Move here" : "Slot in"
         }.`,
       );
@@ -1616,6 +1616,7 @@ export default function MyBindersTab({
           <PackTray
             mode={trayMode}
             side={surface}
+            sortedBox={boxSorted}
             query={query}
             onQuery={setQuery}
             hits={trimmed ? trayHits : NO_CARDS}

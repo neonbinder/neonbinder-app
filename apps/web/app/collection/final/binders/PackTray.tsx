@@ -128,6 +128,8 @@ interface PackTrayProps {
   onSay: (text: string) => void;
   inputRef: RefObject<HTMLInputElement | null>;
   draggingId: string | null;
+  /** The open box is sorted by set: it has no rows, so hints say "the box". */
+  sortedBox?: boolean;
 }
 
 export const AIMED_TARGET = "aimed";
@@ -292,7 +294,7 @@ export default function PackTray(props: PackTrayProps) {
           ? `None of these are yours yet. Only cards you own can go up for trade.${more}`
           : `${mine.length} in ${yours}. Press Up for trade on the one you'd swap.${more}`;
     else if (mine.length === 0)
-      summary = `None in ${held} yet. ${others.length} in the catalog: drag one into a ${stock ? "row" : "pocket"}, or press Slot in.${more}`;
+      summary = `None in ${held} yet. ${others.length} in the catalog: drag one into ${props.sortedBox ? "the box" : `a ${stock ? "row" : "pocket"}`}, or press Slot in.${more}`;
     else
       summary = `${mine.length} in ${held}${
         others.length ? `, ${others.length} more in the catalog` : ""
