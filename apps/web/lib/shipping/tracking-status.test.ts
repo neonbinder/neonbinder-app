@@ -13,7 +13,7 @@ import {
   describeTrackingStatus,
   formatScanPlace,
   glossScanMessage,
-  isHttpsUrl,
+  formatScanTime,
 } from "./tracking-status";
 
 describe("describeTrackingStatus", () => {
@@ -119,29 +119,31 @@ describe("formatScanPlace", () => {
   });
 });
 
-describe("isHttpsUrl", () => {
-  it("accepts EasyPost's public tracking page", () => {
-    expect(
-      isHttpsUrl("https://track.easypost.com/djE6dHJrX2ZpeHR1cmVfMDAx"),
-    ).toBe(true);
+describe("describeTrackingStatus for a buyer (NEO-764)", () => {
+  it.each(["failure", "error", "cancelled"])("words %s as a problem the seller can look at", (status) => {
+    expect(describeTrackingStatus(status, "buyer")).toEqual({ label: "Problem — ask your seller", tone: "warn" });
+    expect(describeTrackingStatus(status, "seller").label).toBe("Problem — check USPS");
   });
 
-  /**
-   * The value reaches us through a webhook body a seller can forge, so the
-   * anchor re-checks what the backend already checked.
-   */
-  it.each([
-    "http://track.easypost.com/x",
-    "javascript:alert(1)",
-    "//track.easypost.com/x",
-    "not a url",
-    "",
-  ])("rejects %s", (url) => {
-    expect(isHttpsUrl(url)).toBe(false);
-  });
+  it.each(["unknown", "pre_transit", "in_transit", "out_for_delivery", "delivered", "available_for_pickup", "return_to_sender"])(
+    "words %s the same for a buyer as for a seller",
+    (status) => {
+      expect(describeTrackingStatus(status, "buyer")).toEqual(describeTrackingStatus(status));
+    },
+  );
 
-  it("rejects a missing url", () => {
-    expect(isHttpsUrl(undefined)).toBe(false);
-    expect(isHttpsUrl(null)).toBe(false);
+  it("leaves a missing status as it was", () => {
+    expect(describeTrackingStatus(undefined, "buyer")).toEqual(describeTrackingStatus(undefined));
+  });
+});
+
+describe("formatScanTime", () => {
+  it("is the medium date and short time", () => {
+    const at = Date.UTC(2026, 11, 4, 15, 0);
+    expect(formatScanTime(at)).toBe(
+      new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }),
+    );
+    // Not the full locale string, which carries seconds.
+    expect(formatScanTime(at)).not.toBe(new Date(at).toLocaleString());
   });
 });

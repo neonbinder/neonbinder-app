@@ -332,7 +332,9 @@ test(
 
     // --- 0b. A name the admin screen can show: the label of "this worker's collector" ---------------
     // Step 4b reads its run on Admin -> Sync Status, which names a collector by display name, else
-    // @username, else an opaque id; the per-user reset leaves no public profile, so the spec sets its own.
+    // @username, else an opaque id. The worker may or may not have a public profile already (another
+    // spec's seed fixture can leave one), so the spec sets its own name over whatever is there. The
+    // form mounts only once the saved profile has loaded (NEO-764), so `fill` waits for it.
     const collector = `Seller${env.ATTEMPT_TOKEN}`;
     await page.goto("/profile/public");
     await expect(page.getByRole("heading", { name: "Profile Settings" })).toBeVisible({ timeout: LAUNCH_GATE });
