@@ -312,7 +312,8 @@ const LIST_BLOCK_CARDS_PER_PARALLEL = 200;
  * NEO-756 — the list reads each parallel's per-card lookups in waves of
  * `STORAGE_BATCH_WIDTH`, so a wave may read up to 15 cards past the one the
  * sequential loop stops on. Those reads are never charged to the lookup budget
- * (the answers stay the sequential loop's); this caps them per transaction.
+ * (the answers stay the sequential loop's); this caps them per transaction, in
+ * cards (a cross-listing card is 2 index ranges, so at most ~540 extra ranges).
  * Past it the wave width drops to 1, which is the sequential loop.
  */
 export const LIST_BLOCK_OVERREAD_BUDGET = 256;
