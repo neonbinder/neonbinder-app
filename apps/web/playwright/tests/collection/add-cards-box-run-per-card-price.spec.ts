@@ -179,6 +179,9 @@ test(
       const boweTile = tile("#315 Dwayne Bowe");
       await expect(mcfaddenTile.getByText(/^Matched \d+%$/)).toBeVisible();
       await expect(boweTile.getByText(/^Matched \d+%$/)).toBeVisible();
+      // NEO-760: the cards arrived on an empty lane (focus was on the upload controls): focus
+      // is on the first card's Count, not on its photo button or anywhere else in the tile.
+      await expect(waiting.getByRole("textbox", { name: "Count", exact: true }).first()).toBeFocused();
 
       // --- No price anywhere: both cards wait ---------------------------------------------------
       const mcfaddenPrice = mcfaddenTile.getByRole("textbox", { name: "Price, #160 Darren McFadden", exact: true });

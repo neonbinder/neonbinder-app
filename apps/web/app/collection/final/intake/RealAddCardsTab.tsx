@@ -1986,21 +1986,52 @@ function RunWorkspace({
   const find = (id: Id<"placeholderPairs"> | null) => review.find((r) => r.pairId === id) ?? null;
   const open = find(openId);
 
+  /**
+   * NEO-760: focus on a tile. A card's Count when it has one; a card with none yet (no card
+   * picked, or a repeat not answered) gets its Review button, the way in to pick one, and
+   * focus moves on to the Count once it enables, if focus is still on that Review button or
+   * has fallen to the page (`awaitCount`). Only a tile with neither falls back to its first
+   * enabled button.
+   */
+  const awaitCount = useRef<{ pairId: Id<"placeholderPairs">; at: HTMLElement } | null>(null);
+  const landOnTile = (tile: HTMLElement, pairId: Id<"placeholderPairs">, preferCount: boolean) => {
+    awaitCount.current = null;
+    tile.scrollIntoView({ block: "nearest" });
+    const qty = tile.querySelector<HTMLInputElement>(`[${QTY_ATTR}]:not(:disabled)`);
+    if (preferCount && qty) return qty.focus({ preventScroll: true });
+    const review = preferCount ? tile.querySelector<HTMLElement>(REVIEW_BUTTON) : null;
+    const to = review ?? tile.querySelector<HTMLElement>("button:not(:disabled)");
+    to?.focus({ preventScroll: true });
+    if (review && to === review) awaitCount.current = { pairId, at: review };
+  };
   const focusTile = (id: Id<"placeholderPairs"> | null, preferCount: boolean) => {
     setSelected(id);
     if (!id) {
       // The last card is done: land on the lane, never on the page body.
+      awaitCount.current = null;
       requestAnimationFrame(() => document.getElementById(REVIEW_HEADING_ID)?.focus({ preventScroll: true }));
       return;
     }
     requestAnimationFrame(() => {
       const tile = document.querySelector<HTMLElement>(`[${TILE_ATTR}="${id}"]`);
-      if (!tile) return;
-      tile.scrollIntoView({ block: "nearest" });
-      const qty = tile.querySelector<HTMLInputElement>(`[${QTY_ATTR}]:not(:disabled)`);
-      ((preferCount && qty) || tile.querySelector<HTMLElement>("button:not(:disabled)"))?.focus({ preventScroll: true });
+      if (tile) landOnTile(tile, id, preferCount);
     });
   };
+  // The Count of the card focus waits on enabled (a card got picked): focus moves to it, but
+  // only from where we put it or from nowhere. Focus anywhere else is the collector's.
+  useEffect(() => {
+    const waiting = awaitCount.current;
+    if (!waiting) return;
+    const tile = document.querySelector<HTMLElement>(`[${TILE_ATTR}="${waiting.pairId}"]`);
+    if (!tile) {
+      awaitCount.current = null;
+      return;
+    }
+    const qty = tile.querySelector<HTMLInputElement>(`[${QTY_ATTR}]:not(:disabled)`);
+    if (!qty) return;
+    awaitCount.current = null;
+    if (document.activeElement === waiting.at || focusFell()) qty.focus({ preventScroll: true });
+  });
   /**
    * NEO-760: where focus lands when a card leaves the lane: the lane's first card
    * that is not the one just acted on (it may still be in `review` for a render),
@@ -2116,10 +2147,8 @@ function RunWorkspace({
     requestAnimationFrame(() => {
       if (holdsFocusAgainstArrival(document.activeElement)) return;
       const tile = document.querySelector<HTMLElement>(`[${TILE_ATTR}]`);
-      if (!tile) return;
-      tile.scrollIntoView({ block: "nearest" });
-      const qty = tile.querySelector<HTMLInputElement>(`[${QTY_ATTR}]:not(:disabled)`);
-      (qty ?? tile.querySelector<HTMLElement>("button:not(:disabled)"))?.focus({ preventScroll: true });
+      const id = tile?.getAttribute(TILE_ATTR) as Id<"placeholderPairs"> | null | undefined;
+      if (tile && id) landOnTile(tile, id, true);
     });
   }, [loading, waitingCount]);
 
@@ -2559,6 +2588,9 @@ const PHOTO_ACTION = `-my-1.5 block py-1.5 max-sm:relative max-sm:-mb-2 max-sm:-
  */
 const TILE_ROW = "flex flex-wrap items-center gap-2 rounded-md border-2 bg-surface p-1.5 text-xs";
 const TILE_WORDS = "min-w-0 flex-1 basis-[5.5rem]";
+
+/** A tile's Review button: where focus goes on a card that has no Count yet. */
+const REVIEW_BUTTON = 'button[aria-label^="Review "]:not(:disabled)';
 
 /** Focus has nowhere to be: it fell to the page with something that unmounted. */
 const focusFell = () => !document.activeElement || document.activeElement === document.body;

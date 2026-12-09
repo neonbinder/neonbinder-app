@@ -4679,6 +4679,96 @@ describe("NEO-760: focus lands on the first card's Count", () => {
   };
   const onCount = (n: number) => waitFor(() => expect(document.activeElement).toBe(count(n)));
 
+  describe("a first card with no card picked has no Count yet", () => {
+    /** Card `n` with nothing picked: its Count is disabled until a card is. */
+    const noCard = (n: number) => rowOf(n, { cardId: undefined, card: undefined, band: "none", reason: "noMatch", confidence: 0 });
+    const review = (n: number) => document.querySelector<HTMLElement>(`[data-intake-tile="pair${n}"] button[aria-label^="Review "]`);
+    const onReview = (n: number) => waitFor(() => expect(document.activeElement).toBe(review(n)));
+    /** A lane whose rows come from `rowFor`, repainted on demand. */
+    const showRows = (ns: number[], rowFor: (n: number) => Record<string, unknown>) => {
+      const runId = freshRunId();
+      setRun(runId, { images: imagesOf(ns) });
+      mocks.data.pairs = pairsOf(ns);
+      mocks.data.matches = ns.map(rowFor);
+      const view = render(<Tab runId={runId} />);
+      const repaint = (to: number[], next: (n: number) => Record<string, unknown>) => {
+        mocks.data.images = imagesOf(to);
+        mocks.data.pairs = pairsOf(to);
+        mocks.data.matches = to.map(next);
+        view.rerender(<Tab runId={runId} />);
+      };
+      return { runId, repaint };
+    };
+    /** Cards arrive on an empty lane: the first has nothing picked. */
+    const arrive = async (rowFor: (n: number) => Record<string, unknown>) => {
+      const shown = showRows([1], rowOf as never);
+      shown.repaint([], rowOf as never);
+      await act(async () => {});
+      shown.repaint([1, 2], rowFor);
+      return shown;
+    };
+
+    it("the cards arriving land on its Review button, not its photo, then on the Count once a card is picked", async () => {
+      const { repaint } = await arrive((n) => (n === 1 ? noCard(1) : rowOf(n)));
+      await onReview(1);
+      expect(count(1)!.disabled).toBe(true);
+      repaint([1, 2], rowOf as never);
+      await onCount(1);
+    });
+
+    it("a card picked after the collector put focus in a text field leaves focus there", async () => {
+      const { repaint } = await arrive((n) => (n === 1 ? noCard(1) : rowOf(n)));
+      await onReview(1);
+      const notes = document.createElement("input");
+      notes.type = "text";
+      notes.setAttribute("aria-label", "Notes");
+      document.body.append(notes);
+      try {
+        act(() => notes.focus());
+        repaint([1, 2], rowOf as never);
+        await pastFrames();
+        expect(document.activeElement).toBe(notes);
+        expect(count(1)!.disabled).toBe(false);
+      } finally {
+        notes.remove();
+      }
+    });
+
+    it("a card picked while focus has fallen to the page lands on the Count", async () => {
+      const { repaint } = await arrive((n) => (n === 1 ? noCard(1) : rowOf(n)));
+      await onReview(1);
+      act(() => (document.activeElement as HTMLElement | null)?.blur());
+      repaint([1, 2], rowOf as never);
+      await onCount(1);
+    });
+
+    it("a card picked long after is not chased by a later change", async () => {
+      const { repaint } = await arrive((n) => (n === 1 ? noCard(1) : rowOf(n)));
+      await onReview(1);
+      repaint([1, 2], rowOf as never);
+      await onCount(1);
+      const other = screen.getByRole("button", { name: "Save #2 Player 2" });
+      act(() => other.focus());
+      repaint([1, 2], (n) => rowOf(n, { haveHere: 1 }));
+      await pastFrames();
+      expect(document.activeElement).toBe(other);
+    });
+
+    it("d on the second card lands on the first card's Review button", async () => {
+      showRows([1, 2], (n) => (n === 1 ? noCard(1) : rowOf(n)));
+      const second = screen.getByRole("button", { name: "Save #2 Player 2" });
+      second.focus();
+      fireEvent.keyDown(second, { key: "d" });
+      await onReview(1);
+    });
+
+    it("Save N matched lands on the first card left's Review button", async () => {
+      showRows([1, 2], (n) => (n === 1 ? noCard(1) : rowOf(n)));
+      fireEvent.click(screen.getByRole("button", { name: "Save 1 matched" }));
+      await onReview(1);
+    });
+  });
+
   it("opening a lane that is already full takes no focus", async () => {
     show([1, 2]);
     await act(async () => {});
