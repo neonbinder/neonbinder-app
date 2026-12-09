@@ -525,7 +525,7 @@ function ErrorBlock({
       {shown.some(fixIsInEbaySettings) && (
         // NEO-762 (Jason: "include direct links to where the user can fix it"): a refused card's fix is in eBay's settings, not on the card. One link per set and platform, beside its errors, never inside a card button.
         <p>
-          <Link to={EBAY_PATH} className={`${LINK} text-sm`}>
+          <Link to={EBAY_PATH} className={`${LINK} inline-flex min-h-11 items-center text-sm sm:min-h-0`}>
             {EBAY_SETTINGS_LINK}
             <span className="sr-only"> for {set.setLabel}</span>
           </Link>
