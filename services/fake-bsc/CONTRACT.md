@@ -236,7 +236,8 @@ so the ones the recorder could replay are also kept in the recordings bucket.
 `POST /__fake/faults {ns, rules:[{match:{method, pathTemplate, cardId?},
 kind: "429"|"503"|"delay"|"hang"|"reset", delayMs?, retryAfterS?, times?,
 ttlS?}]}`. eBay templates and the eBay-only kinds `ebayError` and
-`unauthorized`: "Fake eBay", "Faults on eBay paths". Default TTL 10 minutes. Replaces
+`unauthorized`: "Fake eBay", "Faults on eBay paths"; MySlabs templates and the
+MySlabs kinds `forbidden` and `myslabsRefusal`: "Faults on MySlabs paths". Default TTL 10 minutes. Replaces
 `NEONBINDER_TEST_BSC_STALL_CARD_IDS`. A `hang` holds the request for at most
 2 minutes, then answers 503 (`Service Unavailable`); `reset` answers that 503
 at once. Neither drops the socket: on Cloud Run a container-side drop
@@ -1539,6 +1540,28 @@ The existing fault rules apply to a `myslabs/` template. `429` answers
 `retryAfterS`, default 30). `unauthorized` (also valid on `ebay/`) answers the
 401 body above. A new kind **`forbidden`** (MySlabs only) answers the 403
 non-seller body. A rule on the wrong marketplace's prefix is refused when set.
+
+**`myslabsRefusal`** (NEO-770, `myslabs/` templates only; refused on any other
+prefix) answers `400` with a refusal about the card itself, **recorded** from the
+real API (the 2026-12-08 probe of a graded card with `grade` 11, NEO-761; see
+"Fake MySlabs", slab writes): `{"grade": ["Ensure this value is less than or
+equal to 10.0."]}` (`GRADE_TOO_HIGH_BODY` in `src/myslabs/errors.ts`). It is
+the same on a POST and a PUT. A body about a setting of NB's own (the
+`minimum_offer` one) is deliberately not used. The fault makes no slab and
+changes nothing, and a retry gets the same answer until the rule's `times` or
+TTL runs out.
+
+*Targeting one card.* A `myslabs/` request names a card by the body's
+`external_id`, which NB mints as `NB3-<owner>-<cardId>-<listingKey>`: the rule's
+`match.cardId` is that third part (a Convex card id, `[A-Za-z0-9_]`, no dash).
+A POST and a PUT both carry the full body, so both match; a call with no body
+or `external_id` (reads, deletes, the token call) or a SKU not in that shape
+names no card and a card-scoped rule never matches it. Without `match.cardId`
+the rule answers every matching write. Example:
+
+```json
+{"ns": "<ns>", "rules": [{"match": {"method": "*", "pathTemplate": "myslabs/api/v2/slabs*", "cardId": "<cardId>"}, "kind": "myslabsRefusal", "times": 1}]}
+```
 
 ### Write and read captures
 

@@ -89,3 +89,17 @@ export function unknownTemplate(path: string): string {
   const safe = seg.slice(0, 4).map((s) => (/^[A-Za-z0-9_.-]{1,40}$/.test(s) ? s : ":x"));
   return `${safe.join("/")}${seg.length > 4 ? "/..." : ""}`;
 }
+
+/**
+ * The NB card id a slab write names, for a card-scoped fault rule
+ * (`match.cardId`): the third part of the body's `external_id`, which NB mints
+ * as `NB3-<owner>-<cardId>-<listingKey>`. A POST and a PUT both carry the full
+ * body, so both name their card. Anything else (no body, no `external_id`, a
+ * SKU not in that shape) names none, and a card-scoped rule never matches it.
+ */
+const SKU_CARD_ID_RE = /^NB3-[A-Za-z0-9_]{1,64}-([A-Za-z0-9_]{1,64})-[A-Za-z0-9._-]+$/;
+export function myslabsCardIdOf(body: unknown): string | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const sku = (body as { external_id?: unknown }).external_id;
+  return typeof sku === "string" && sku.length <= 255 ? (SKU_CARD_ID_RE.exec(sku)?.[1] ?? null) : null;
+}
