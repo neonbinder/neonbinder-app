@@ -865,6 +865,39 @@ describe("fake MySlabs: faults", () => {
     assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-forbidden-after" }) })).status, 201);
   });
 
+  it("myslabsRefusal on a card answers the recorded 400 for that card's POST and PUT only", async () => {
+    const sku = (card, key = "R-A") => `NB3-0a1b2c3d-${card}-${key}`;
+    const REFUSAL = { grade: ["Ensure this value is less than or equal to 10.0."] };
+    const made = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: sku("cardKept1") }) });
+    assert.equal(made.status, 201);
+    await faults([
+      { match: { method: "*", pathTemplate: "myslabs/api/v2/slabs*", cardId: "cardBad1" }, kind: "myslabsRefusal", times: 3 },
+    ]);
+    // Another card, and a call that names none, go through.
+    assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: sku("cardOther") }) })).status, 201);
+    assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-notasku" }) })).status, 201);
+    assert.equal((await ms(fake, "GET", `${V2}/my/slabs`, { token: tok })).status, 200);
+    // The targeted card: a POST (any listing key) and a PUT of the slab, the same body, no slab made.
+    const before = (await ms(fake, "GET", `${V2}/my/slabs`, { token: tok })).body.length;
+    const post = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: sku("cardBad1", "R-B") }) });
+    assert.equal(post.status, 400);
+    assert.deepEqual(post.body, REFUSAL);
+    const put = await ms(fake, "PUT", `${V2}/slabs/${made.body.id}`, { token: tok, body: raw({ external_id: sku("cardBad1") }) });
+    assert.equal(put.status, 400);
+    assert.deepEqual(put.body, REFUSAL);
+    assert.equal((await ms(fake, "GET", `${V2}/my/slabs`, { token: tok })).body.length, before);
+    // times: 3 leaves one; the rule never matched the other card's calls above.
+    assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: sku("cardBad1", "R-C") }) })).status, 400);
+    assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: sku("cardBad1", "R-D") }) })).status, 201);
+  });
+
+  it("myslabsRefusal without a card answers every matching write", async () => {
+    await faults([{ match: { method: "POST", pathTemplate: "myslabs/api/v2/slabs" }, kind: "myslabsRefusal", times: 1 }]);
+    const r = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-0a1b2c3d-anyCard-R-A" }) });
+    assert.equal(r.status, 400);
+    assert.deepEqual(r.body, { grade: ["Ensure this value is less than or equal to 10.0."] });
+  });
+
   it("a forbidden rule with times: 2 answers 403 twice, then expires", async () => {
     await faults([{ match: { method: "POST", pathTemplate: "myslabs/api/v2/slabs" }, kind: "forbidden", times: 2 }]);
     for (let i = 0; i < 2; i++) assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: `NB3-forbidden-${i}` }) })).status, 403);
@@ -893,6 +926,8 @@ describe("fake MySlabs: faults", () => {
     assert.equal((await faults([{ match: { method: "GET", pathTemplate: "marketplace/user/profile" }, kind: "unauthorized" }])).status, 400);
     assert.equal((await faults([{ match: { method: "GET", pathTemplate: "myslabs/api/v2/x" }, kind: "ebayError", status: 400, errorIds: [1] }])).status, 400);
     assert.equal((await faults([{ match: { method: "GET", pathTemplate: "myslabs/api/v2/x" }, kind: "unauthorized" }])).status, 200);
+    assert.equal((await faults([{ match: { method: "POST", pathTemplate: "marketplace/user/profile" }, kind: "myslabsRefusal" }])).status, 400);
+    assert.equal((await faults([{ match: { method: "POST", pathTemplate: "ebay/sell/inventory/v1/offer" }, kind: "myslabsRefusal" }])).status, 400);
   });
 });
 

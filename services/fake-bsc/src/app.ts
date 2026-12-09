@@ -21,8 +21,8 @@ import { notificationKey, type NotificationKey } from "./ebay/notificationKey";
 import { BULK_OPS, ebayTemplatesFor, matchEbayRoute } from "./ebay/paths";
 import { ebayBodyParser, ebayPathOf, ebayRouter, ebayScope, ebayUserOf } from "./ebay/router";
 import { createEbayTokens, type EbayTokens } from "./ebay/tokens";
-import { NOT_A_SELLER_BODY, NOT_AUTHENTICATED_BODY, throttledBody } from "./myslabs/errors";
-import { myslabsTemplatesFor } from "./myslabs/paths";
+import { GRADE_TOO_HIGH_BODY, NOT_A_SELLER_BODY, NOT_AUTHENTICATED_BODY, throttledBody } from "./myslabs/errors";
+import { myslabsCardIdOf, myslabsTemplatesFor } from "./myslabs/paths";
 import { myslabsBodyParser, myslabsPathOf, myslabsRouter, myslabsScope } from "./myslabs/router";
 import { createMyslabsTokens, type MyslabsTokens } from "./myslabs/tokens";
 
@@ -253,7 +253,7 @@ export function createApp(deps: AppDeps): express.Express {
     const target: FaultTarget = {
       method: req.method.toUpperCase(),
       templates: area === "api" ? templatesFor(path) : area === "ebay" ? ebayTemplatesFor(path) : area === "myslabs" ? myslabsTemplatesFor(path) : [`identity/${path}`],
-      cardId: area === "api" ? cardIdOf(path) : null,
+      cardId: area === "api" ? cardIdOf(path) : area === "myslabs" ? myslabsCardIdOf(req.body) : null,
     };
     // A BSC token names one namespace; without one, `x-nb-fake-ns` names a
     // namespace or a deployment prefix (card-scoped rules under it); with
@@ -325,6 +325,10 @@ export function createApp(deps: AppDeps): express.Express {
       case "forbidden":
         // MySlabs paths only (readFaultRules): an account that is not an approved seller.
         res.status(403).json(NOT_A_SELLER_BODY);
+        return;
+      case "myslabsRefusal":
+        // MySlabs paths only (readFaultRules): a slab write MySlabs refuses with a 400, a recorded body.
+        res.status(400).json(GRADE_TOO_HIGH_BODY);
         return;
       case "ebayError": {
         const status = rule.status ?? 500;
