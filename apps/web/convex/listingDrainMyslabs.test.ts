@@ -765,6 +765,29 @@ describe("MySlabs drain: withdraw, relist, and what is never touched", () => {
     expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "pending" });
     expect(await record(s, v.variantId)).toMatchObject({ status: "idle" });
   });
+
+  test("a DELETE refused 400 is that card's rejection with MySlabs' own sanitised line and a full stop", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    await drain(s);
+    await withdrawn(s, card, v.variantId, copy.copyId as string);
+    myslabs.fail("DELETE /slabs/{id}", 400, { detail: "slab cannot be removed", title: ["bad"] });
+    await drain(s);
+    const rec = await record(s, v.variantId);
+    expect(rec?.problems).toEqual([{ cardId: card, reason: "rejected", detail: "slab cannot be removed." }]);
+    expect(JSON.stringify(rec)).not.toContain("bad");
+  });
+
+  test("a DELETE refused 400 with no readable body keeps the withdraw step's own sentence", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    await drain(s);
+    await withdrawn(s, card, v.variantId, copy.copyId as string);
+    myslabs.fail("DELETE /slabs/{id}", 400, {});
+    await drain(s);
+    const rec = await record(s, v.variantId);
+    expect(rec?.problems).toEqual([{ cardId: card, reason: "rejected", detail: MYSLABS_CARD_REJECTED.withdraw }]);
+  });
 });
 
 describe("MySlabs drain: a crash between create and record", () => {

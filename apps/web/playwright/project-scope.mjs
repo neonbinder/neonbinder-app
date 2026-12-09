@@ -10,12 +10,14 @@
 export const PROJECT_IGNORE = {
   e2e: [],
   // NEO-555: desktop only. What it proves is server behaviour on the stand-in
-  // eBay (an ebayError fault becomes a held-back reason, a 401 forces one token
-  // refresh and a retry, a second eBay account connects after a Disconnect), and
-  // each shows on a screen the phone run already checks through
-  // `collection/inventory-ebay-listing-2024-topps-chrome-future-stars` (the Sync
-  // status row and its held-back list) and `profile/ebay-connect-and-setup` (the
-  // consent page, the connection card, Disconnect). The phone run adds no UI coverage.
+  // eBay (a refusal becomes an error on the Sync status tab, a 401 forces one
+  // token refresh and a retry, a second eBay account connects after a
+  // Disconnect), and each shows on a screen the phone run already checks: the
+  // Sync status error list through
+  // `collection/inventory-sync-status-errors-report-and-panel` and
+  // `collection/inventory-myslabs-listing-and-sale`, and the consent page, the
+  // connection card and Disconnect through `profile/ebay-connect-and-setup`.
+  // The phone run adds no UI coverage.
   "e2e-mobile": ["profile/ebay-refusals-and-sign-out.spec.ts"],
 };
 
