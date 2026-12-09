@@ -28,11 +28,11 @@ const EDGE_GLOW = "drop-shadow(0 0 16px rgb(0 213 88 / calc(0.35 * var(--glow)))
 
 function Stamp() {
   return (
-    <span aria-hidden="true" className="relative block h-[4.75rem] w-14 shrink-0 bg-neon-green sm:h-[5.5rem] sm:w-16">
+    <span aria-hidden="true" className="relative block h-[3.5625rem] w-[2.625rem] shrink-0 bg-neon-green sm:h-[4.125rem] sm:w-12">
       {/* The perforated edge: paper dots cut into the green. */}
-      <span className="absolute inset-0 border-4 border-dotted border-paper" />
-      <span className="absolute inset-2 flex items-center justify-center border border-on-neon-green/70">
-        <span className="brand-mark-mask block h-8 w-8 text-on-neon-green sm:h-9 sm:w-9" />
+      <span className="absolute inset-0 border-[3px] border-dotted border-paper" />
+      <span className="absolute inset-1.5 flex items-center justify-center border border-on-neon-green/70">
+        <span className="brand-mark-mask block h-6 w-6 text-on-neon-green sm:h-[1.6875rem] sm:w-[1.6875rem]" />
       </span>
     </span>
   );
@@ -50,7 +50,7 @@ function Postmark({ place, at }: { place: string; at: number }) {
     <svg
       aria-hidden="true"
       viewBox="0 0 170 100"
-      className="pointer-events-none absolute -left-[5.6rem] top-0 h-[6.2rem] w-[10.5rem] -rotate-6 text-on-paper/75 mix-blend-multiply sm:-left-[6.2rem] sm:h-[7rem] sm:w-[11.9rem]"
+      className="pointer-events-none absolute -left-[5.9rem] top-0 h-[6.2rem] w-[10.5rem] -rotate-6 text-on-paper/75 mix-blend-multiply sm:-left-[6.5rem] sm:h-[7rem] sm:w-[11.9rem]"
       fill="none"
       stroke="currentColor"
     >
