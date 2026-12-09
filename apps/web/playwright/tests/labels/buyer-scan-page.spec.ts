@@ -1,5 +1,6 @@
 // R1 (NEO-764): a buyer opens the seller's "Buyer's tracking page" link signed
-// out and sees the letter's USPS scans, and nothing of the seller's: no name,
+// out and sees the seller's public store name, the day the label was bought and
+// the letter's USPS scans, and nothing private of the seller's: no recipient,
 // address, zip, tracking number, cost or weight, no control and no EasyPost
 // link. A label with no scans says so; a wrong or unknown link is one
 // not-found screen.
@@ -8,6 +9,8 @@
 // that no UI can create") files two rows on this worker's main account:
 // "Scan Fixture Buyer", four scans ending "Delivery, OLYMPIA, WA"
 // (out_for_delivery), and "Scan Fixture Empty Buyer", no scans (pre_transit).
+// It also names this account's public profile "Dugout Card Shop" (no photo, so
+// the page shows an aria-hidden initial, never an image).
 // Each row's token is minted by the seed and read off its link here, so the
 // spec never builds one. Read-only after the seed (R7): the buyer page writes
 // nothing. labels/scan-visibility covers the seller's side of the link.
@@ -19,10 +22,18 @@ const SEED_TRACKING_CODES = /0004012345678901234567890123456|0004012345678901234
 const SEED_ZIPS = /53703|53203|98409|98501/;
 /** "Dec 4, 2026, 7:00 AM": medium date, short time (formatScanTime). `\s` takes ICU's narrow space before AM/PM. */
 const SCAN_TIME = /[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M/;
+/** The public store name the seed gives this account's profile (convex/testing.ts, ensureScanFixtureProfile). */
+const SEED_STORE_NAME = "Dugout Card Shop";
+/** "Label bought Dec 4, 2026": the medium date alone, no time (the buyer page's Envelope). */
+const LABEL_BOUGHT = /^Label bought [A-Z][a-z]{2} \d{1,2}, \d{4}$/;
 /** A token of the right shape that no label holds (22 base64url characters). */
 const UNKNOWN_TOKEN = "notARealEnvelopeToken0";
 
-/** What every buyer page must never show, whatever its state. Paired with a positive assert at each call (R2). */
+/**
+ * What every buyer page must never show, whatever its state: nothing private of
+ * the seller's (the public store name is the one thing it may show). Paired with
+ * a positive assert at each call (R2).
+ */
 async function expectNothingOfTheSeller(p: Page) {
   await expect(p.getByText(/Scan Fixture/)).toHaveCount(0);
   await expect(p.getByText(SEED_TRACKING_CODES)).toHaveCount(0);
@@ -31,6 +42,12 @@ async function expectNothingOfTheSeller(p: Page) {
   await expect(p.getByText(/\$\d|\boz\b/)).toHaveCount(0);
   await expect(p.getByText(/EasyPost/i)).toHaveCount(0);
   await expect(p.getByRole("button")).toHaveCount(0);
+}
+
+/** Which envelope this is: the seller's public store name and the day the label was bought, as plain text. */
+async function expectTheSellerAndBoughtDay(p: Page) {
+  await expect(p.getByText(SEED_STORE_NAME, { exact: true })).toBeVisible();
+  await expect(p.getByText(LABEL_BOUGHT)).toBeVisible();
 }
 
 /**
@@ -94,6 +111,7 @@ test(
       await expect(scans.last()).toContainText(SCAN_TIME);
       await expect(buyer.getByText(/^Heads up: USPS scans letters in their sorting machines/)).toBeVisible();
 
+      await expectTheSellerAndBoughtDay(buyer);
       await expectOnlyTheShellLinks(buyer);
       await expectNothingOfTheSeller(buyer);
       await expectAccessible(buyer, { label: "Buyer's tracking page, scans" });
@@ -111,6 +129,7 @@ test(
       await expect(buyer.getByRole("list", { name: "USPS scans" })).toHaveCount(0);
       await expect(buyer.getByRole("heading", { name: "Every scan" })).toHaveCount(0);
       await expect(buyer.getByText(/^Heads up: USPS scans letters/)).toBeVisible();
+      await expectTheSellerAndBoughtDay(buyer);
       await expectOnlyTheShellLinks(buyer);
       await expectNothingOfTheSeller(buyer);
       await expectAccessible(buyer, { label: "Buyer's tracking page, no scans yet" });
@@ -134,6 +153,8 @@ test(
         await expect(buyer.getByRole("link", { name: "Go to NeonBinder", exact: true })).toHaveAttribute("href", "/");
         await expect(buyer).toHaveTitle("Can't find that envelope · NeonBinder");
         await expect(inTheMail).toHaveCount(0);
+        await expect(buyer.getByText(SEED_STORE_NAME)).toHaveCount(0); // a dead link names no seller
+        await expect(buyer.getByText(/^Label bought/)).toHaveCount(0);
         await expect(buyer.getByRole("list", { name: "USPS scans" })).toHaveCount(0);
         await expect(buyer.getByRole("button")).toHaveCount(0);
       }
