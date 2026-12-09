@@ -29,7 +29,11 @@
 //      eBay, then press Sync." axe (light and dark) on that state. Under the
 //      errors, one "Open eBay settings" link (named "… for <set>", NEO-762)
 //      opens Profile -> Credentials with eBay's tab picked; Back returns.
-//      Step 3's 25717 has no such link: its fix is on the card.
+//      Step 3's 25717 has no such link: its fix is on the card. The dashboard's
+//      Sync status says it too: the set's article leads "2 cards held back from
+//      eBay. Fix what each one says ...", each card's tile carries the 25007
+//      sentence, and the set has one "Open eBay settings" link to Credentials
+//      (axe on the section). Then on from the checklist again.
 //   5. eBay's sign-in lapses once (`unauthorized`: one 401 on the next write
 //      of the cards' details, a request only a listing push makes). The quick
 //      counts back to 1 queue the cards again; Sync: the cards were never live
@@ -68,8 +72,13 @@
 // `collection/inventory-sync-status-errors-report-and-panel` (a seeded eBay
 // refusal) and `collection/inventory-myslabs-listing-and-sale` (a live
 // refusal from the MySlabs fake); the consent page, the connection card and
-// Disconnect by `profile/ebay-connect-and-setup`. The phone run would add no
-// UI coverage.
+// Disconnect by `profile/ebay-connect-and-setup`. One exception: NEO-762's
+// "Open eBay settings" link SHOWN (step 4, the tab and the dashboard) is read
+// on desktop only. Only eBay's 25007 refusal draws it, NB stores that sentence
+// only from a live publish refusal like step 4's, and no testing seed writes
+// it (`seedMyTestSync`'s `rejected` carries its own marked sentence), so no
+// two-project spec can reach it without this whole flow. Its ABSENCE is read on
+// the phone (`collection/inventory-sync-status-errors-report-and-panel`).
 //
 // Waits. Every step gets the standard 7 s budget (GUIDE hard rule 3); the fake
 // answers at once. The longer waits are full page loads (`LAUNCH_GATE`).
@@ -102,6 +111,8 @@ const TITLE = checklistTitle(FUTURE_STARS);
 /** An insert reads as part of the set's name on Sync status: the checklist's own title. */
 const SET_LABEL = TITLE;
 const COMMON_PRICE = "1.00";
+/** The dashboard's greeting: the page has loaded. */
+const GREETING = "Welcome back, slugger.";
 const PAUSED_LINE = "eBay is on a break. Your changes wait here and go up when it's back.";
 const CREDENTIALS = /\/profile\/credentials\?platform=ebay$/;
 /** problemCopy("ebay").rejected; the card's stored detail follows it after "Reason: " (NEO-762, convex/listingDrainEbay.ts `rejectedDetail`). */
@@ -347,7 +358,25 @@ test(
     await page.goBack();
     await expect(page).toHaveURL(/[?&]tab=sync/);
     await expect(ebaySettings).toBeVisible();
-    await backToChecklist();
+
+    // The dashboard's Sync status says the same: the set's article (by its heading, "<set> on eBay") leads with
+    // "Fix what each one says" (NEO-762: the fix is not always on the card), each card's pink tile carries NB's
+    // 25007 sentence, and the set has one "Open eBay settings" link to Credentials with eBay picked.
+    await page.goto("/dashboard");
+    await expect(page.getByRole("heading", { level: 1, name: GREETING })).toBeVisible({ timeout: LAUNCH_GATE });
+    const dashboardSync = page.getByRole("region", { name: "Sync status", exact: true });
+    const dashboardSet = dashboardSync.getByRole("article", { name: `${SET_LABEL} on ${EBAY}`, exact: true });
+    await expect(dashboardSet.getByText(`2 cards held back from ${EBAY}. Fix what each one says and it goes up next sync:`, { exact: true })).toBeVisible();
+    await expect(dashboardSet.getByText(`${TURNED_DOWN} Reason: ${PUBLISH_REFUSED}`, { exact: true })).toHaveCount(2);
+    const dashboardSettings = dashboardSet.getByRole("link", { name: `Open eBay settings for ${SET_LABEL}`, exact: true });
+    await expect(dashboardSettings).toBeVisible();
+    await expect(dashboardSet.getByRole("link", { name: /^Open eBay settings/ })).toHaveCount(1);
+    await expect(dashboardSettings).toHaveAttribute("href", /\/profile\/credentials\?platform=ebay$/);
+    await expectAccessible(page, { within: dashboardSync, label: "Dashboard Sync status, eBay wouldn't take the listing live" });
+    // On from the set's checklist, as step 5 needs it (a full load, so the drill again).
+    await page.goto("/inventory?tab=checklists");
+    await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await drillToCollectorChecklist(page, FUTURE_STARS);
 
     // --- 5. eBay's sign-in lapses once: renewed by itself, and the cards list ---------------------------------
     // The one 401 is on the details write (POST, bulk), which only a listing push
