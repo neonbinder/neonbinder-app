@@ -457,14 +457,15 @@ describe("MySlabs drain: the first list", () => {
     expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], reason: "noPrice" }]);
   });
 
-  test("TAG is held graderNotTaken", async () => {
+  test("TAG is listed with card_type OTHER (NEO-761)", async () => {
     const s = await setup();
     const v = await seedVariant(s.t, { cards: [{ number: "7" }] });
     await addWithPhoto(s, v.cardIds[0], { homeId: s.box, grading: { grader: "TAG", grade: "10" }, minPriceCents: 9000 });
     await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
     await drain(s);
-    expect(myslabs.callsTo("POST")).toEqual([]);
-    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "graderNotTaken" })]);
+    expect(myslabs.callsTo("POST")).toHaveLength(1);
+    expect(myslabs.callsTo("POST")[0].json).toMatchObject({ publish_type: "SLABBED_CARD", card_type: "OTHER", grade: 10 });
+    expect((await record(s, v.variantId))?.problems ?? []).toEqual([]);
   });
 
   test("a title over 150 characters is titleTooLong and nothing is sent", async () => {

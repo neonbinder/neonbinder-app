@@ -77,10 +77,10 @@ export type MyslabsGrader = "PSA" | "BGS" | "SGC" | "CGC" | "TAG";
 
 /**
  * NB's grader → MySlabs' `card_type` (PSA, BECKETT, SGC, CGC, BVG, CSG,
- * REDEMPTION). Jason (default taken): BGS→BECKETT. TAG is not in MySlabs' list:
- * null, and the copy is held `graderNotTaken`.
+ * OTHER). Jason (default taken): BGS→BECKETT. TAG is not in MySlabs' list, so
+ * it goes up as OTHER (Jason, 2026-12-08, NEO-761: "yes").
  */
-export function myslabsGraderWire(grader: MyslabsGrader): string | null {
+export function myslabsGraderWire(grader: MyslabsGrader): string {
   switch (grader) {
     case "PSA":
       return "PSA";
@@ -91,7 +91,7 @@ export function myslabsGraderWire(grader: MyslabsGrader): string | null {
     case "CGC":
       return "CGC";
     case "TAG":
-      return null;
+      return "OTHER";
   }
 }
 
@@ -222,7 +222,7 @@ export interface MyslabsTarget {
 
 /**
  * Why the drain held a copy or card back with a reason the Sync status tab
- * names. `graderNotTaken`: MySlabs does not take that grader (TAG).
+ * names. `graderNotTaken`: no longer produced (TAG now lists as OTHER, NEO-761); kept for stored records.
  * `noCondition` also covers a graded copy whose grade is not a number MySlabs
  * takes and one whose cert cannot be written into a SKU. `missingAspect`
  * (detail "Year") and `titleTooLong` are decided later, with the card's facts.
@@ -280,10 +280,6 @@ export function foldMyslabsTargets(input: {
       const grading = copy.grading;
       if (grading === undefined) {
         hold({ cardId: copy.cardId, reason: "noCondition" });
-        continue;
-      }
-      if (myslabsGraderWire(grading.grader) === null) {
-        hold({ cardId: copy.cardId, reason: "graderNotTaken", detail: grading.grader });
         continue;
       }
       const grade = myslabsGradeNumber(grading.grade);

@@ -82,12 +82,12 @@ describe("condition map (Jason J1)", () => {
 });
 
 describe("graders and grades", () => {
-  test("BGS goes as BECKETT, the others as themselves, and TAG is not taken", () => {
+  test("BGS goes as BECKETT, the others as themselves, and TAG goes as OTHER", () => {
     expect(myslabsGraderWire("PSA")).toBe("PSA");
     expect(myslabsGraderWire("BGS")).toBe("BECKETT");
     expect(myslabsGraderWire("SGC")).toBe("SGC");
     expect(myslabsGraderWire("CGC")).toBe("CGC");
-    expect(myslabsGraderWire("TAG")).toBeNull();
+    expect(myslabsGraderWire("TAG")).toBe("OTHER");
   });
 
   test("a grade is a number from 1 to 10; anything else is not a grade MySlabs takes", () => {
@@ -220,10 +220,11 @@ describe("the fold: one listing per (card, key)", () => {
     expect(f.holds).toEqual([{ cardId: card(1), reason: "noPrice", listingKey: "G-PSA-10" }]);
   });
 
-  test("TAG is held graderNotTaken and makes no target", () => {
+  test("TAG makes a graded target, listed as OTHER (NEO-761)", () => {
     const f = fold([copy({ graded: true, grading: { grader: "TAG", grade: "10" }, condition: undefined })]);
-    expect(f.targets).toEqual([]);
-    expect(f.holds).toEqual([{ cardId: card(1), reason: "graderNotTaken", detail: "TAG" }]);
+    expect(f.holds).toEqual([]);
+    expect(f.targets).toHaveLength(1);
+    expect(f.targets[0]).toMatchObject({ listingKey: "G-TAG-10", target: { kind: "graded", grader: "TAG", grade: "10" } });
   });
 
   test("a non-numeric grade, a cert that cannot be keyed and a raw copy with no condition are held noCondition", () => {
@@ -401,6 +402,13 @@ describe("the slab body", () => {
         grade: 9.5,
       });
       expect(buildMyslabsSlabBody(input(GRADED), method)).not.toHaveProperty("condition");
+    }
+  });
+
+  test("a TAG slab goes up with card_type OTHER (NEO-761)", () => {
+    const tag: MyslabsSlabContent = { ...RAW, target: { kind: "graded", grader: "TAG", grade: "10" } };
+    for (const method of ["POST", "PUT"] as const) {
+      expect(buildMyslabsSlabBody(input(tag), method)).toMatchObject({ publish_type: "SLABBED_CARD", card_type: "OTHER", grade: 10 });
     }
   });
 
