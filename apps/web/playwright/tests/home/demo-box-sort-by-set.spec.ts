@@ -8,11 +8,13 @@
 // sorted box's card still opens its drawer. Undo, and unticking, bring the
 // collector's own rows back. Display only: no card's row changes either way.
 //
-// The Show box's cards (the demo's seed and `final/data/sample`), as the walk
-// orders them: Baseball 2024 Topps Chrome (the Chrome Rookie Autographs insert
-// only), 1993 Finest (nine base dupes); Football 2024 Score (an Artist's Proof
-// parallel), 1989 Score (three base dupes, one a stack of 2); Hockey 1996-97
-// Upper Deck (a stack of 3). 18 cards and 7 dividers: 25 tiles, 5 a row.
+// The Show box's cards (the demo's seed and `final/data/sample`, NEO-759's
+// three Sync status dupes included), as the walk orders them: Baseball 2024
+// Topps Chrome (the Chrome Rookie Autographs insert only, #RA-JH and #RA-PS),
+// 1993 Finest (nine base dupes, then a Refractor #5); Football 2024 Score (two
+// #301 parallels, Artist's Proof before Gold Zone by name), 1989 Score (three
+// base dupes, one a stack of 2); Hockey 1996-97 Upper Deck (a stack of 3).
+// 18 tiles of cards (21 copies) and 9 dividers: 27 tiles, 30 units, 6 a row.
 //
 // The demo is hard-coded data in the browser's sessionStorage, never Convex,
 // so nothing here writes anywhere (R7); the spec still unticks the box at the
@@ -23,33 +25,52 @@ import type { Locator } from "@playwright/test";
 type Tile = { divider: string } | { card: RegExp };
 
 const divider = (label: string): Tile => ({ divider: label });
-/** A card tile, by how its button's name begins ("<set> [<insert>] #<number> <player>, ..."). */
-const card = (prefix: string): Tile => ({ card: new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} `) });
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The box's parallels: a card's name carries one after the team ("..., Gold Zone /50, ..."). */
+const PARALLELS = ["Refractor", "Artist's Proof", "Gold Zone"];
+const parallelPart = (names: string[]) => `, (${names.map(escape).join("|")})( /\\d+)?,`;
+/**
+ * A card tile, by how its button's name begins ("<set> [<insert>] #<number> <player>, ...")
+ * and which parallel it is, none for Base: Finest #5 and Score #301 each sit in the box twice.
+ */
+const card = (prefix: string, parallel?: string): Tile => ({
+  card: new RegExp(
+    `^${escape(prefix)} ` + (parallel ? `.*${parallelPart([parallel])}` : `(?!.*${parallelPart(PARALLELS)})`),
+  ),
+});
 
 // The whole box, front to back, in walk order.
 const WALK: Tile[] = [
   divider("Set divider: 2024 Topps Chrome"),
   divider("Insert divider: Chrome Rookie Autographs"),
+  card("2024 Topps Chrome Chrome Rookie Autographs #RA-JH"),
   card("2024 Topps Chrome Chrome Rookie Autographs #RA-PS"),
   divider("Set divider: 1993 Finest"),
   ...["1", "2", "4", "5", "6", "7", "8", "9", "10"].map((n) => card(`1993 Finest #${n}`)),
+  divider("Parallel divider: Refractor"),
+  card("1993 Finest #5", "Refractor"),
   divider("Set divider: 2024 Score"),
   divider("Parallel divider: Artist's Proof"),
-  card("2024 Score #301"),
+  card("2024 Score #301", "Artist's Proof"),
+  divider("Parallel divider: Gold Zone"),
+  card("2024 Score #301", "Gold Zone"),
   divider("Set divider: 1989 Score"),
   ...["211", "257", "270"].map((n) => card(`1989 Score #${n}`)),
   divider("Set divider: 1996-97 Upper Deck"),
   card("1996-97 Upper Deck #1"),
 ];
 
-// Split evenly (Jason, 2026-12-08): 25 units (a divider is 1, a stack its
-// quantity) at 5 a row, a divider dealt together with the card it heads (a
-// block); a row's name counts its cards only. The blocks, in units: Chrome
-// 3, Finest #1 2, Finest #2-#10 one each, 2024 Score 3, 1989 Score #211 3,
-// #257 and #270 one each, Upper Deck 4. Row 1 takes the first two blocks
-// (5), Row 2 five Finests, Row 3 three Finests and the 2024 Score block (6),
-// Row 4 the 1989 Score block with #257 and #270 (5), Row 5 Upper Deck.
-const ROWS = ["Row 1, 2 cards", "Row 2, 5 cards", "Row 3, 4 cards", "Row 4, 4 cards", "Row 5, 3 cards"];
+// Split evenly (Jason, 2026-12-08): 30 units (a divider is 1, a stack its
+// quantity), ceil(30 / 5) = 6 a row, a run of dividers dealt together with the
+// card it heads (a block); a block joins a row while it holds fewer than 6; a
+// row's name counts its copies only. The blocks, in units: Chrome #RA-JH 3,
+// #RA-PS 1, Finest #1 2, Finest #2-#10 one each, Refractor 2, 2024 Score
+// Artist's Proof 3, Gold Zone 2, 1989 Score #211 3, #257 and #270 one each,
+// Upper Deck 4. Row 1 takes the first three blocks (6: #RA-JH, #RA-PS, #1),
+// Row 2 Finest #2-#8 (6), Row 3 #9, #10, Refractor and Artist's Proof (7),
+// Row 4 Gold Zone, the 1989 Score block and #257 (6), Row 5 #270 and Upper
+// Deck (5).
+const ROWS = ["Row 1, 3 cards", "Row 2, 6 cards", "Row 3, 4 cards", "Row 4, 4 cards", "Row 5, 4 cards"];
 
 async function expectWalk(open: Locator): Promise<void> {
   const tiles = open.getByRole("listitem");
@@ -91,12 +112,20 @@ test(
     await expect(
       open.getByRole("group", { name: ROWS[0], exact: true }).getByRole("listitem", { name: "Set divider: 2024 Topps Chrome" }),
     ).toBeVisible();
-    // A divider stands in the same row as the card it heads, never at a row's end.
+    // A divider stands in the same row as the card it heads, never at a row's end: dealt
+    // tile by tile, Row 3 would end on the Artist's Proof divider (its 6th unit), and the
+    // Gold Zone divider would close Row 3 rather than open Row 4.
     await expect(
       open.getByRole("group", { name: ROWS[2], exact: true }).getByRole("listitem", { name: "Parallel divider: Artist's Proof" }),
     ).toBeVisible();
     await expect(
-      open.getByRole("group", { name: ROWS[2], exact: true }).getByRole("button", { name: /^2024 Score #301 / }),
+      open.getByRole("group", { name: ROWS[2], exact: true }).getByRole("button", { name: /^2024 Score #301 .*, Artist's Proof / }),
+    ).toBeVisible();
+    await expect(
+      open.getByRole("group", { name: ROWS[3], exact: true }).getByRole("listitem", { name: "Parallel divider: Gold Zone" }),
+    ).toBeVisible();
+    await expect(
+      open.getByRole("group", { name: ROWS[3], exact: true }).getByRole("button", { name: /^2024 Score #301 .*, Gold Zone / }),
     ).toBeVisible();
     // Every divider can be seen whole: scrolled to, it sits inside the viewport, nothing
     // clipping it. The phone (e2e-mobile) is the narrow case; the desktop must hold too.
@@ -128,7 +157,7 @@ test(
     await page.goBack();
     await expect(drawer).toBeHidden();
     await expect(sortBySet).toBeChecked();
-    await expect(dividers).toHaveCount(7);
+    await expect(dividers).toHaveCount(labels.length);
 
     // --- Undo: the rows the collector filed, pickers and strip back ------------------
     await page.getByRole("button", { name: "Undo", exact: true }).click();
@@ -140,7 +169,7 @@ test(
     // --- Tick again, then untick: "is back to your rows", and the rows are back ----------
     await sortBySet.check();
     await expect(said("Show box is sorted by set.")).toBeVisible();
-    await expect(dividers).toHaveCount(7);
+    await expect(dividers).toHaveCount(labels.length);
     await expect(pickers).toHaveCount(0);
     await sortBySet.uncheck();
     await expect(said("Show box is back to your rows.")).toBeVisible();
