@@ -599,6 +599,23 @@ describe("updateCardsPage: the listing description", () => {
     expect((await cardOf(t, edited)).listingDescription).toBe("Mint condition. Ships in a top loader.");
   });
 
+  test("NEO-773: a thickness of 130 reaches an unedited description as its own line; a hand-written one stays", async () => {
+    const t = harness();
+    const rows = await seed(t, { chrome: { cardThickness: "130" } });
+    const plain = await card(t, rows.chrome, { features: { cardThickness: "20" } });
+    const edited = await card(t, rows.chrome, { features: { cardThickness: "20" } });
+    await setDescription(t, plain, await builderDescription(t, plain));
+    await setDescription(t, edited, "Mint condition. Ships in a top loader.");
+    expect(await builderDescription(t, plain)).not.toContain("Card thickness");
+
+    await runAll(t, rows.chrome);
+
+    const after = (await cardOf(t, plain)).listingDescription!;
+    expect(after).toContain("\nCard thickness: 130pt.");
+    expect(after).toBe(await builderDescription(t, plain));
+    expect((await cardOf(t, edited)).listingDescription).toBe("Mint condition. Ships in a top loader.");
+  });
+
   test("the title is not regenerated and no listing is queued", async () => {
     const t = harness();
     const rows = await seed(t, { chrome: { isRelic: "true", defaultPrintRun: "99" } });

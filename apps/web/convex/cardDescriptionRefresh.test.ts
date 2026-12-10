@@ -234,6 +234,42 @@ describe("updateCard: a fact change rebuilds an unedited description", () => {
   });
 });
 
+describe("NEO-773: the card's Notes end its description", () => {
+  test("notes added, edited and cleared each rebuild an unedited description", async () => {
+    const { t, fx, asAdmin } = await setup();
+    const id = fx.strawberry2;
+    expect(await storedDescription(t, id)).not.toContain("Notes:");
+
+    await asAdmin.mutation(api.selectorOptions.updateCard, { id, notes: "Corner ding" });
+    expect((await storedDescription(t, id))!.endsWith("\nNotes:\nCorner ding")).toBe(true);
+    expect(await storedDescription(t, id)).toBe(await builderDescription(t, id));
+
+    await asAdmin.mutation(api.selectorOptions.updateCard, { id, notes: "Two\n\nlines" });
+    expect((await storedDescription(t, id))!.endsWith("\nNotes:\nTwo\n\nlines")).toBe(true);
+    expect(await storedDescription(t, id)).not.toContain("Corner ding");
+
+    await asAdmin.mutation(api.selectorOptions.updateCard, { id, notes: "" });
+    expect(await storedDescription(t, id)).not.toContain("Notes:");
+    expect(await storedDescription(t, id)).toBe(await builderDescription(t, id));
+  });
+
+  test("a patch naming notes the card already has costs no rewrite", async () => {
+    const { t, fx, asAdmin } = await setup();
+    const id = fx.strawberry2;
+    await asAdmin.mutation(api.selectorOptions.updateCard, { id, notes: "Corner ding" });
+    const before = await storedDescription(t, id);
+    await asAdmin.mutation(api.selectorOptions.updateCard, { id, notes: "Corner ding" });
+    expect(await storedDescription(t, id)).toBe(before);
+  });
+
+  test("a hand-edited description is kept through a notes edit", async () => {
+    const { t, fx, asAdmin } = await setup();
+    await setDescription(t, fx.strawberry2, HAND_WRITTEN);
+    await asAdmin.mutation(api.selectorOptions.updateCard, { id: fx.strawberry2, notes: "Corner ding" });
+    expect(await storedDescription(t, fx.strawberry2)).toBe(HAND_WRITTEN);
+  });
+});
+
 describe("updateCard regenerateDescription (the drawer's Regenerate)", () => {
   test("rebuilds a stale description that reads as the builder's", async () => {
     const { t, fx, asAdmin } = await setup();
