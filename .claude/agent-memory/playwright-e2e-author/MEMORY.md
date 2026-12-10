@@ -272,3 +272,4 @@
 - [Football no-match pool](patterns_record_a_football_no_match_pool.md) — §4a capture, resolveNamesForReview check, fuzzy Players filter
 - [Remove Sync Links specs](patterns_remove_sync_links_specs_and_staged_renames.md) — NEO-771 handles; button proves a stored link; git mv swept by a sibling
 - [fill races late hydration](patterns_fill_races_a_late_hydrating_form.md) — saved value prefixed to typed text = fill before load; fix = status + mount on answer
+- [NEO-772 CFBD specs](patterns_neo772_cfbd_suggestion_specs.md) — custom sport reads "manager"; note order sorted (CFBD and nflverse); reload/weeks plants
