@@ -22,6 +22,11 @@
 //      the card now reads 130 (its own row, Base, not the pressed Insert's
 //      25) and Print run 99;
 //   6. pressed again: "Every card already has these. Nothing to update."
+// The card's own description (the drawer's "Card description" box, what a
+// listing carries) follows the press (NEO-773 Addendum 3, Jason 2026-12-09:
+// "if thickness is >20 it belongs in description"): before it, no "Card
+// thickness:" line and no serial line; after "Updated 1 card", the lines
+// "Card thickness: 130pt." and "Serial numbered to 99 (/99).".
 // Axe (light and dark, R: expectAccessible) on the panel with the button, the
 // confirm, the finished ledger and the nothing-to-update line.
 // Desktop and mobile: the flow and layout are the same on both projects, so
@@ -32,7 +37,8 @@
 // rewrites an existing card, or one that does not carry to the row below that
 // held the old value; Print run not resolved; a confirm that miscounts; a run
 // that never reaches the card; a second press that finds work; a "130pt" the
-// panel does not read as 130.
+// panel does not read as 130; a description that does not carry the resolved
+// thickness and print run, or carries them before the press.
 //
 // R7a: a per-attempt hand-made set `thk<token>` under the REAL Baseball › 2024
 // › Topps, `Insert` › `Base`, no marketplace id anywhere beneath it (registered
@@ -88,11 +94,20 @@ function updateCards(page: Page): Locator {
   return page.getByRole("button", { name: "Update Cards", exact: true });
 }
 
-/** Open the card's drawer, read its Card Thickness and Print run, close it. */
-async function expectCard(page: Page, want: { thickness: string; printRun: string }): Promise<void> {
+/**
+ * Open the card's drawer, read its Card Thickness and Print run, close it.
+ * `description`, when given, reads the drawer's Card description box too.
+ */
+async function expectCard(
+  page: Page,
+  want: { thickness: string; printRun: string; description?: (box: Locator) => Promise<void> },
+): Promise<void> {
   await editCardButton(page, NUM).click();
   const drawer = cardDrawer(page);
   await expect(drawer.getByRole("textbox", { name: "Card name", exact: true })).toBeVisible();
+  if (want.description) {
+    await want.description(drawer.getByRole("textbox", { name: "Card description", exact: true }));
+  }
   await expect(drawer.getByRole("spinbutton", { name: "Print run", exact: true })).toHaveValue(want.printRun);
   await drawer.getByRole("button", { name: "Show features editor" }).click();
   await expect(drawer.getByLabel("Card features editor", { exact: true })).toBeVisible();
@@ -206,7 +221,18 @@ test(
     await thickness.press("Enter");
     await expect(savedToast(page, "Card Thickness")).toBeVisible();
     await expect(thickness).toHaveValue("130");
-    await expectCard(page, { thickness: "20", printRun: "" });
+    await expectCard(page, {
+      thickness: "20",
+      printRun: "",
+      // A row edit leaves the card's description alone too: at the default
+      // 20pt and no print run it has neither line. R2: the box holds the
+      // builder's text (its Sport line) before the lines are asserted absent.
+      description: async (box) => {
+        await expect(box).toHaveValue(/^Sport: Baseball\.$/m);
+        await expect(box).not.toHaveValue(/^Card thickness:/m);
+        await expect(box).not.toHaveValue(/^Serial numbered to /m);
+      },
+    });
 
     // ══ 5. Back to the Insert type; Update Cards there ══
     await page.goBack();
@@ -246,7 +272,16 @@ test(
 
     // The card resolved from its own row, Base: 130, Print run 99.
     await openBase(page);
-    await expectCard(page, { thickness: "130", printRun: "99" });
+    await expectCard(page, {
+      thickness: "130",
+      printRun: "99",
+      // NEO-773 Addendum 3: the press rebuilt the description with the
+      // resolved facts.
+      description: async (box) => {
+        await expect(box).toHaveValue(/^Card thickness: 130pt\.$/m);
+        await expect(box).toHaveValue(/^Serial numbered to 99 \(\/99\)\.$/m);
+      },
+    });
 
     // ══ 6. Pressed again: nothing left to update ══
     await page.goBack();
