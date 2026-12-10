@@ -269,3 +269,4 @@
 - [Remove Sync Links specs](patterns_remove_sync_links_specs_and_staged_renames.md) — NEO-771 handles; button proves a stored link; git mv swept by a sibling
 - [fill races late hydration](patterns_fill_races_a_late_hydrating_form.md) — saved value prefixed to typed text = fill before load; fix = status + mount on answer
 - [Sets to build, set deep link](patterns_sets_to_build_list_and_set_deep_link.md) — NEO-780: 50 newest of ~350 seed sets; never follow a row; ?set= on 2024 Topps Chrome
+- [Sync plants need a cold column](patterns_selector_sync_plants_need_a_cold_column.md) — warm/no-ids paths skip the fork; covering specs per branch; convex logs on macOS
