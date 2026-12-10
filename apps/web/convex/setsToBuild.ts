@@ -1,6 +1,6 @@
 /**
  * NEO-780 — "Sets to build": the live list of this year's sets that carry a BSC
- * id whose Base has no linked first card.
+ * id whose Base has no BSC-linked card.
  *
  * Jason, verbatim: "For every set that is already linked check to see if the
  * first card in Base is linked to BSC, if it is not then add it to the list."
@@ -16,14 +16,13 @@
  *   - Scope: `setName` rows under a `year` row of the CURRENT UTC year (the
  *     year row's value is read with `parseYear`, so "2026-27" counts as 2026),
  *     under a `sport` row that carries a BSC id.
- *   - A set is listed when it carries a BSC id AND the first card of its Base
- *     has no BSC link. "First" is the order the Set Builder's card list
- *     shows (`getCardChecklist`: `compareCardNumbers`); the stable first
- *     minimum wins, as a stable sort puts it first.
- *   - A Base with no cards has no linked first card, so it is listed. So is a
- *     set with no Base variant type yet (it has no linked first card either).
- *     A set with SEVERAL Base rows has no single Base to read and is not
- *     listed (nothing is guessed).
+ *   - A set is listed when it carries a BSC id AND the one Base card probed
+ *     has no BSC link. Jason, 2026-12-10: "any one card" from the Base is
+ *     enough, so the probe is whichever Base card `by_selector_option` returns
+ *     first (`.first()`); no ordering, no full Base read.
+ *   - A Base with no cards has no linked card, so it is listed. So is a set
+ *     with no Base variant type yet. A set with SEVERAL Base rows has no
+ *     single Base to read and is not listed (nothing is guessed).
  *   - `hasBaseCards` tells the UI which door to show: no cards, the Set Up
  *     wizard; cards, the Set Builder.
  *
@@ -33,13 +32,7 @@
  * `by_selector_option` (no new index). Rough shape per call: sports (a dozen)
  * + that sport's years (~30 each) + the current year's brands (~40 each) +
  * those brands' sets (a few hundred rows) + each BSC-carrying set's variant
- * types (~3-5) + one card probe per set. Then the only unbounded part, the
- * Base cards of sets that HAVE them (a set's first card by `compareCardNumbers`
- * needs the whole Base, ~100-500 cards), is spent from a shared budget of
- * `CARD_READ_BUDGET` cards, newest sets first. When the budget runs out the
- * rest are not examined and `capped` is true (the list is "at least this
- * long"). Sets with an empty Base cost nothing from the budget, so they are
- * all found before any card is read.
+ * types (~3-5) + one card probe per set. Nothing is unbounded.
  */
 import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
@@ -52,17 +45,9 @@ import {
   pickBaseVariantType,
 } from "./parallelChecklistBuild";
 import { slotIds } from "./platformSlots";
-import { compareCardNumbers } from "../lib/cards/card-number";
 
 /** The most sets the list returns. `total` still counts every set found. */
 export const SETS_TO_BUILD_CAP = 50;
-
-/**
- * Cards read across every Base with cards in one call. A card row is ~1-1.5 KB,
- * so this keeps the call well under the 8 MiB read limit, with room for the
- * tree walk above it.
- */
-export const CARD_READ_BUDGET = 4000;
 
 /** Years under one sport, brands under one year, sets under one brand. */
 const MAX_YEARS_PER_SPORT = 200;
@@ -82,19 +67,6 @@ type Listed = Candidate & { hasBaseCards: boolean };
 
 function carriesBscId(row: Row): boolean {
   return slotIds(row, "bsc").length > 0;
-}
-
-/** The first card of a Base in the Set Builder's order; ties keep the earlier read. */
-function firstInChecklistOrder(
-  cards: ReadonlyArray<Doc<"cardChecklist">>,
-): Doc<"cardChecklist"> | undefined {
-  let first: Doc<"cardChecklist"> | undefined;
-  for (const card of cards) {
-    if (first === undefined || compareCardNumbers(card.cardNumber, first.cardNumber) < 0) {
-      first = card;
-    }
-  }
-  return first;
 }
 
 function cardIsBscLinked(card: Doc<"cardChecklist">): boolean {
@@ -188,16 +160,9 @@ export const setsToBuild = query({
     const currentYear = new Date().getUTCFullYear();
     const { candidates, truncated } = await currentYearBscSets(ctx, currentYear);
 
-    // Newest set first: the order of the list, and the order the card budget
-    // is spent in.
-    candidates.sort((a, b) => b.set._creationTime - a.set._creationTime);
-
     const listed: Listed[] = [];
-    // A set whose Base has cards, waiting on the budgeted read below.
-    const withCards: Array<Candidate & { baseId: Row["_id"] }> = [];
 
-    // Pass 1: every set's Base, and whether it has any card at all. One card
-    // probe each; an empty or missing Base is listed without spending budget.
+    // One read per set: its Base's variant types, then one card probe.
     for (const candidate of candidates) {
       const variantTypes = await ctx.db
         .query("selectorOptions")
@@ -210,13 +175,14 @@ export const setsToBuild = query({
 
       const picked = pickBaseVariantType(variantTypes);
       if (!("base" in picked)) {
-        // No Base yet: no linked first card, so it is listed. Several Bases:
-        // no single Base to read, so it is not.
+        // No Base yet: no linked card, so it is listed. Several Bases: no
+        // single Base to read, so it is not.
         if (picked.blockedReason === BLOCKED_NO_BASE) {
           listed.push({ ...candidate, hasBaseCards: false });
         }
         continue;
       }
+      // Jason, 2026-12-10: any one card from the Base is enough.
       const probe = await ctx.db
         .query("cardChecklist")
         .withIndex("by_selector_option", (q) =>
@@ -225,35 +191,8 @@ export const setsToBuild = query({
         .first();
       if (probe === null) {
         listed.push({ ...candidate, hasBaseCards: false });
-      } else {
-        withCards.push({ ...candidate, baseId: picked.base._id });
-      }
-    }
-
-    // Pass 2: the first card of each Base that has cards, newest set first,
-    // out of one shared budget of card reads.
-    let budgetLeft = CARD_READ_BUDGET;
-    let unexamined = false;
-    for (const candidate of withCards) {
-      if (budgetLeft <= 0) {
-        unexamined = true;
-        break;
-      }
-      const cards = await ctx.db
-        .query("cardChecklist")
-        .withIndex("by_selector_option", (q) =>
-          q.eq("selectorOptionId", candidate.baseId),
-        )
-        .take(budgetLeft + 1);
-      if (cards.length > budgetLeft) {
-        // This Base does not fit in what is left: its first card is unknown.
-        unexamined = true;
-        break;
-      }
-      budgetLeft -= cards.length;
-      const first = firstInChecklistOrder(cards);
-      if (first === undefined || !cardIsBscLinked(first)) {
-        listed.push({ ...candidate, hasBaseCards: first !== undefined });
+      } else if (!cardIsBscLinked(probe)) {
+        listed.push({ ...candidate, hasBaseCards: true });
       }
     }
 
@@ -266,7 +205,7 @@ export const setsToBuild = query({
         hasBaseCards: entry.hasBaseCards,
       })),
       total: listed.length,
-      capped: listed.length > SETS_TO_BUILD_CAP || truncated || unexamined,
+      capped: listed.length > SETS_TO_BUILD_CAP || truncated,
     };
   },
 });

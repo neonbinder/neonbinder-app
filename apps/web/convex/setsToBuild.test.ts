@@ -1,6 +1,6 @@
 /**
  * NEO-780 — `setsToBuild`: this year's sets that carry a BSC id whose Base has
- * no linked first card. Live, nothing stored, admin only.
+ * no linked probed card. Live, nothing stored, admin only.
  */
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
@@ -8,7 +8,7 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
-import { CARD_READ_BUDGET, SETS_TO_BUILD_CAP } from "./setsToBuild";
+import { SETS_TO_BUILD_CAP } from "./setsToBuild";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -120,7 +120,7 @@ describe("setsToBuild: which sets are listed", () => {
     expect(out.sets).toEqual([]);
   });
 
-  test("a linked set whose first Base card has no BSC link is listed with hasBaseCards true", async () => {
+  test("a linked set whose probed Base card has no BSC link is listed with hasBaseCards true", async () => {
     const t = makeT();
     const { brand } = await world(t);
     const { setId } = await seedSet(t, brand, "Series One", {
@@ -131,7 +131,7 @@ describe("setsToBuild: which sets are listed", () => {
     expect(out.sets.map((s) => [s.setId, s.hasBaseCards])).toEqual([[setId, true]]);
   });
 
-  test("a linked set whose first Base card is BSC-linked is not listed", async () => {
+  test("a linked set whose probed Base card is BSC-linked is not listed", async () => {
     const t = makeT();
     const { brand } = await world(t);
     await seedSet(t, brand, "Series One", {
@@ -140,26 +140,6 @@ describe("setsToBuild: which sets are listed", () => {
 
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
     expect(out).toEqual({ sets: [], total: 0, capped: false });
-  });
-
-  test("first means the Set Builder's card order, not insert order or string order", async () => {
-    const t = makeT();
-    const { brand } = await world(t);
-    // Inserted 10, 2, 1: the natural-order first is "1" (unlinked), so the set
-    // is listed even though the first inserted and the string-smallest ("1"
-    // aside, "10" < "2") cards are linked.
-    const { setId } = await seedSet(t, brand, "Order", {
-      cards: [{ number: "10", bsc: "c10" }, { number: "2", bsc: "c2" }, { number: "1" }],
-    });
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
-    expect(out.sets.map((s) => s.setId)).toEqual([setId]);
-
-    const t2 = makeT();
-    const w2 = await world(t2);
-    await seedSet(t2, w2.brand, "Order", {
-      cards: [{ number: "10" }, { number: "2" }, { number: "1", bsc: "c1" }],
-    });
-    expect((await asAdmin(t2).query(api.setsToBuild.setsToBuild, {})).sets).toEqual([]);
   });
 
   test("a set with no BSC id is not listed, even with an empty Base", async () => {
@@ -231,7 +211,7 @@ describe("setsToBuild: which sets are listed", () => {
   });
 });
 
-describe("setsToBuild: the cap and the read budget", () => {
+describe("setsToBuild: the cap", () => {
   test("returns at most SETS_TO_BUILD_CAP sets, newest first, with the true total and capped", async () => {
     const t = makeT();
     const { brand } = await world(t);
@@ -256,30 +236,6 @@ describe("setsToBuild: the cap and the read budget", () => {
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
     expect(out.sets).toHaveLength(SETS_TO_BUILD_CAP);
     expect(out.capped).toBe(false);
-  });
-
-  test("a Base too big for the card budget is left unexamined and reported as capped", async () => {
-    const t = makeT();
-    const { brand } = await world(t);
-    // An empty-Base set is still found: it costs no card budget.
-    const empty = await seedSet(t, brand, "Empty", { cards: [] });
-    const big = await seedSet(t, brand, "Big", { cards: [] });
-    await t.run(async (ctx) => {
-      for (let i = 0; i < CARD_READ_BUDGET + 1; i++) {
-        await insertTestCard(ctx, {
-          selectorOptionId: big.baseId!,
-          cardNumber: String(i + 1),
-          cardName: `Player ${i + 1}`,
-          platformData: {},
-          sortOrder: i,
-          lastUpdated: NOW,
-        });
-      }
-    });
-
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
-    expect(out.sets.map((s) => s.setId)).toEqual([empty.setId]);
-    expect(out.capped).toBe(true);
   });
 });
 
