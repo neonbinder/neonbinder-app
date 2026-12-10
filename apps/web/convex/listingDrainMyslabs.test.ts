@@ -1115,10 +1115,10 @@ describe("MySlabs drain: MySlabs' answers", () => {
       expect(myslabs.calls).toEqual([]);
       vi.setSystemTime(NOW + 121_001);
       expect(await drain(s)).toMatchObject({ claimed: true, stoppedFor: "done" });
-      // NEO-774: the throttled POST left a `posting` link, and a for-sale miss never proves a slab absent,
-      // so the next run holds the card (mayBeListed) instead of posting again.
-      expect(myslabs.slabs.size).toBe(0);
-      expect(myslabs.callsTo("POST")).toEqual([]);
+      // NEO-774: MySlabs answered the 429, so the create is not lost; the link was ended and the run posts after the wait.
+      expect(myslabs.slabs.size).toBe(1);
+      expect(myslabs.callsTo("POST")).toHaveLength(1);
+      expect((await record(s, v.variantId))?.problems).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
@@ -1152,6 +1152,31 @@ describe("MySlabs drain: MySlabs' answers", () => {
     expect(JSON.stringify(rec)).not.toContain("bad");
     // The refused card has no link left posting.
     expect(await linkFor(s, v.cardIds[0], "R-A")).toMatchObject({ status: "ended" });
+  });
+
+  test("a 400 on a create is not a lost create: the posting intent is ended and the next run posts once, never holding the card (NEO-774)", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s);
+    myslabs.fail("POST /slabs", 400, { detail: "price is invalid" });
+    await drain(s);
+    expect(myslabs.slabs.size).toBe(0);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "ended" });
+    myslabs.calls = [];
+    // The refusal sits on the card's row; queue the card again as a Sync would.
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toHaveLength(1);
+    expect(myslabs.slabs.size).toBe(1);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
+    expect((await record(s, v.variantId))?.problems).toEqual([]);
+  });
+
+  test("a 403 on a create (not a seller) ends the posting intent too", async () => {
+    const s = await setup();
+    const { card } = await oneCard(s);
+    myslabs.fail("POST /slabs", 403, { detail: "Must have a seller account to create a slab" });
+    expect((await drain(s)).stoppedFor).toBe("notSeller");
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "ended" });
   });
 
   test("a refusal with no readable body keeps the step's own sentence", async () => {

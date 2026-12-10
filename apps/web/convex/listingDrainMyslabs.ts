@@ -993,6 +993,16 @@ async function syncMyslabsVariant(
   /** A refusal (4xx) of one card's call; everything else (busy, unreadable, unknown outcome) ends the variant. */
   const isRefusal = (f: MyslabsFailure): boolean =>
     f.kind === "http" && f.httpStatus !== undefined && f.httpStatus >= 400 && f.httpStatus < 500;
+  /**
+   * MySlabs answered a create with a refusal of its own (a 429, a 403 not-a-seller,
+   * a 401, any other 4xx): it made no slab. A timeout, a network failure, an
+   * unreadable answer or a 5xx is not that: the slab may exist (NEO-774).
+   */
+  const madeNoSlab = (f: MyslabsFailure): boolean =>
+    (f.kind === "throttled" || f.kind === "notSeller" || f.kind === "signed_out" || f.kind === "http") &&
+    f.httpStatus !== undefined &&
+    f.httpStatus >= 400 &&
+    f.httpStatus < 500;
   const landed = (plan: Plan, slabId: string): LinkWrite => ({
     cardId: plan.target.cardId,
     listingKey: plan.listingKey,
@@ -1125,13 +1135,15 @@ async function syncMyslabsVariant(
       pushedCount += 1;
       continue;
     }
+    // MySlabs answered and made no slab (429, 403, any 4xx): the intent is undone,
+    // so the next run posts normally instead of holding the card as maybe listed.
+    if (madeNoSlab(r.failure)) await write([{ ...base, status: "ended" }]);
     if (STOPPING.has(r.failure.kind)) {
       keepQueued.add(plan.target.cardId);
       return await fail(r.failure);
     }
     if (isRefusal(r.failure)) {
-      // MySlabs refused this card's slab: none was made. The intent is undone.
-      await write([{ ...base, status: "ended" }]);
+      // MySlabs refused this card's slab (the intent is ended above).
       reject(plan.target.cardId, "publish", r.failure);
       continue;
     }
