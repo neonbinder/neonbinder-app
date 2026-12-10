@@ -190,6 +190,7 @@ test(
     await expect(linkRemaining).toBeVisible();
     await expect(linkRemaining).toHaveAttribute("href", /[?&]step=fetch(&|$)/);
     await expect(page.getByRole("link", { name: "Set up this set", exact: true })).toHaveCount(0);
+    await expectAccessible(page, { label: "Set Builder: set row with Link remaining cards door" });
 
     // ══ 2. FETCH, Checklist skipped, no Back ══
     // Back steps through the URL: the linking run's Fetch step, where the relink went.
