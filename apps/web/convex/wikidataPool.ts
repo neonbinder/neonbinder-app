@@ -66,7 +66,7 @@ export const WIKIDATA_MAX_PARALLELISM = 5;
  * normally and is final, so a name Wikidata has never heard of costs one
  * lookup, never five. The review lookup's NEO-294 write failure is thrown as a
  * `NonRetryableError`, so it still settles at once. A thrown query or write
- * inside `enrichPlayer` / `enrichTeam` is also retried; those are transient
+ * inside `enrichPlayer` / `enrichLeague` is also retried; those are transient
  * platform failures the same ladder is right for, and the marker guard makes
  * a repeat harmless.
  *
@@ -214,12 +214,12 @@ export const enqueueTidyLookups = internalMutation({
 
 /**
  * NEO-301 — completion for a row-ENRICHMENT item (`enrichPlayer` /
- * `enrichTeam` / `enrichLeague`), run once after its final attempt.
+ * `enrichLeague`), run once after its final attempt.
  *
  * It writes nothing: an un-enriched row is a valid end state, and there is no
  * status to age. What it adds is the one signal that was missing — after the
  * retry ladder is spent without ever reaching Wikidata, the row is bare and
- * nobody knew. It now logs `wikidata_{player|team|league}_unavailable` with
+ * nobody knew. It now logs `wikidata_{player|league}_unavailable` with
  * the row's id, the transport reason and the attempt count (never a name), and
  * any other failure as `wikidata_enrichment_failed`. A success logs nothing.
  *
@@ -228,7 +228,6 @@ export const enqueueTidyLookups = internalMutation({
  */
 const enrichmentKindValidator = v.union(
   v.literal("player"),
-  v.literal("team"),
   v.literal("league"),
 );
 
@@ -251,7 +250,7 @@ export const onEnrichmentLookupComplete = wikidataPool.defineOnComplete({
 });
 
 /**
- * Enqueue id-based enrichment (post-creation `enrichPlayer` / `enrichTeam`)
+ * Enqueue id-based enrichment (post-creation `enrichPlayer` / `enrichLeague`)
  * onto the 5-wide lane, so this path stays inside Wikidata's IP budget.
  *
  * ## CONTRACT (NEO-203): pass ONLY ids you just inserted
@@ -266,33 +265,24 @@ export const onEnrichmentLookupComplete = wikidataPool.defineOnComplete({
  * them has to go looking up.
  *
  * A row that already exists must never be enqueued here. Passing one is not a
- * silent no-op — `enrichPlayer`/`enrichTeam` carry a structural guard that
+ * silent no-op — `enrichPlayer`/`enrichLeague` carry a structural guard that
  * skips and logs — but the guard is a belt, not the contract. Do not lean on it.
  *
- * ## AND `teamIds` HAS NO AUTOMATIC CALLER AT ALL (NEO-254)
+ * ## TEAMS ARE NOT ENRICHED HERE, AND THERE IS NO `teamIds` (NEO-254, NEO-771)
  *
- * Players and leagues still enqueue themselves at creation. Teams do not, and
- * the difference is not an oversight to be tidied up. Jason, 2026-09-10: "we
- * do not need to enrich anymore on team creation because all major teams are
- * created already; if at some point there is a rare case of needing to create
- * a team it will need to be manual."
- *
- * `enrichTeam` is also the expensive one: it finishes in
- * `teamColorSources.resolveTeamColors`, a live ~1.5MB read of
- * teamcolorcodes.com's sitemap whose own module header forbids "a loop, a
- * background queue, or a render path". Enqueued per created team it was
- * exactly that — and it shares THIS 5-wide lane with the review wizard's
- * lookups, so a checklist commit's worth of new teams starved the lookups the
- * operator was waiting on and the wizard sat on "N still looking up".
- *
- * `teamIds` therefore has NO caller today (the last one, Team Management's
- * "Discover", was removed 2026-12-09). Adding an automatic one puts that bulk
- * loop back.
+ * Players and leagues enqueue themselves at creation. Teams do not. Jason,
+ * 2026-09-10: "we do not need to enrich anymore on team creation because all
+ * major teams are created already; if at some point there is a rare case of
+ * needing to create a team it will need to be manual." And 2026-12-09, when the
+ * last operator trigger went: "we can remove the re-enrich buttons from league
+ * and teams as well. Those change so infrequently that admins can just make
+ * updates manually." The team work item (`enrichTeam`, which finished in a live
+ * ~1.5MB read of teamcolorcodes.com's sitemap) is deleted with it.
  *
  * `force` is the ONE sanctioned exception to the creation-only rule and
- * belongs to human-initiated re-enrichment only. The admin Re-enrich and
- * Discover buttons that set it were removed 2026-12-09, so nothing sets it
- * today. No automatic path may.
+ * belongs to human-initiated re-enrichment only. The admin Re-enrich buttons
+ * that set it were removed 2026-12-09, so nothing sets it today. No automatic
+ * path may.
  *
  * NEO-301 — retried, and completed with a LOG, not a write. An un-enriched
  * row is still a valid end state (a genuine miss is final and never retried),
@@ -304,15 +294,14 @@ export const onEnrichmentLookupComplete = wikidataPool.defineOnComplete({
  * The retry never re-enqueues, so the creation-only contract above is
  * untouched: it is the same work item, for the same just-created id.
  *
- * Players before teams so a card render gets HoF/career-team flags first, same
- * ordering intent the removed `processEnrichmentQueue` had.
+ * Players before leagues so a card render gets HoF/career-team flags first,
+ * same ordering intent the removed `processEnrichmentQueue` had.
  */
 export const enqueueEnrichment = internalMutation({
   args: {
     playerIds: v.optional(v.array(v.id("players"))),
-    teamIds: v.optional(v.array(v.id("teams"))),
     /**
-     * NEO-240: leagues share this lane for the same reason teams do — every
+     * NEO-240: leagues share this lane for the same reason players do — every
      * SPARQL caller in the deployment spends ONE 5-wide budget, and a league
      * lookup that opened its own would put the shared IP back over Wikidata's
      * ceiling. The same creation-only contract above applies unchanged.
@@ -334,21 +323,10 @@ export const enqueueEnrichment = internalMutation({
         },
       );
     }
-    for (const teamId of args.teamIds ?? []) {
-      await wikidataPool.enqueueAction(
-        ctx,
-        internal.adapters.wikidata.enrichTeam,
-        { teamId, force: args.force },
-        {
-          onComplete: internal.wikidataPool.onEnrichmentLookupComplete,
-          context: { kind: "team", id: teamId },
-        },
-      );
-    }
     // Leagues last: a card render needs the player's HoF/career-team flags
-    // first and the team's colours second, and a league's abbreviation and
-    // span are context an operator reads on the admin page rather than
-    // anything a collector-facing screen blocks on.
+    // first, and a league's abbreviation and span are context an operator
+    // reads on the admin page rather than anything a collector-facing screen
+    // blocks on.
     for (const leagueId of args.leagueIds ?? []) {
       await wikidataPool.enqueueAction(
         ctx,

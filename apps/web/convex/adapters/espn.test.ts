@@ -3,9 +3,9 @@
  *
  * Pure function, no Convex runtime involved — just a mocked global `fetch`,
  * so this does NOT need `convex-test`/`import.meta.glob` at all (unlike the
- * `enrichTeam` wiring tests in convex/wikidataEnrichTeam.test.ts, which DO
+ * action-harness tests such as convex/wikidataEnrichLeague.test.ts, which DO
  * need the real action harness and therefore live at convex/ root per
- * convex-test's module-glob constraint — see that file's header comment).
+ * convex-test's module-glob constraint).
  * Mocking follows this session's `vi.stubGlobal("fetch", ...)` convention
  * (convex/bscTeamEnrichmentQueue.test.ts et al.).
  */

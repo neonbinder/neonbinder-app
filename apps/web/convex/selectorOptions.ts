@@ -25540,7 +25540,7 @@ export const commitCardChecklistFinalize = internalMutation({
      * needing to create a team it will need to be manual."
      *
      * The list, the argument and the enqueue are all gone. What made keeping
-     * them actively harmful rather than merely unwanted: `enrichTeam` ends in
+     * them actively harmful rather than merely unwanted: `enrichTeam` (since deleted) ended in
      * a live ~1.5MB read of teamcolorcodes.com's sitemap, and a checklist
      * commit can create dozens of career teams at once — so this was a bulk
      * loop in front of the very 5-wide lane the review wizard's own lookups

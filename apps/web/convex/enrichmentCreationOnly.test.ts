@@ -8,30 +8,32 @@
  * doesn't change." And on players: "if the player is already known we should
  * not try to look up the data again."
  *
- * Note what that asks for. Not "do not overwrite" — `teams.applyEnrichmentInternal`
- * already fills gaps only (convex/teams.applyEnrichmentInternal.test.ts), and
- * that stays as defense-in-depth. This is stronger and cheaper: for a row that
- * already exists, the LOOKUP must not happen at all. No SPARQL query, no ESPN
- * request, no colour-sitemap read — nothing spent re-deriving an answer we hold.
+ * Note what that asks for. Not "do not overwrite", but stronger and cheaper:
+ * for a row that already exists, the LOOKUP must not happen at all. No SPARQL
+ * query, no ESPN request — nothing spent re-deriving an answer we hold.
  *
- * ## Why these tests drive `enrichPlayer` / `enrichTeam` directly
+ * NEO-771: the team half of this file went with `enrichTeam`, whose last
+ * caller (Team Management's Discover button) was removed on Jason's word,
+ * 2026-12-09. What is left for teams is the assertion that no creation path
+ * enqueues anything.
+ *
+ * ## Why these tests drive `enrichPlayer` / `enrichLeague` directly
  *
  * Because that is where the belt is. Every automatic caller already passes only
  * ids it just inserted (see the contract on `wikidataPool.enqueueEnrichment`,
  * and the `resolveTeamIdByName` early return that makes
- * `commitCardChecklistFinalize` honour it), but a convention spread across four
- * call sites is exactly what a guard is for. These assert the guard itself, so
+ * `commitCardChecklistFinalize` honour it), but a convention spread across
+ * several call sites is exactly what a guard is for. These assert the guard itself, so
  * a fifth caller added later cannot quietly re-introduce re-enrichment.
  *
  * ## The one way this design could fail, pinned below
  *
  * The guard skips a row carrying any "enrichment marker". If a marker were ever
- * chosen that a CREATION path also writes — `leagueId` and `lastUpdated` are
- * the two traps, since every insert sets both — the guard would skip every
- * brand-new row and silently switch enrichment off across the product. The
- * "bare newly-created team is NOT considered enriched" test is the regression
- * pin for that, and it builds its fixture to match what the real creation paths
- * insert.
+ * chosen that a CREATION path also writes, the guard would skip every brand-new
+ * row and silently switch enrichment off across the product. The "bare
+ * newly-created player/league is NOT considered enriched" tests are the
+ * regression pins for that, and they build their fixtures to match what the
+ * real creation paths insert.
  */
 
 import { readFileSync } from "node:fs";
@@ -153,8 +155,6 @@ async function insertBareTeam(
   });
 }
 
-const getTeam = (t: ReturnType<typeof convexTest>, id: Id<"teams">) =>
-  t.run(async (ctx) => ctx.db.get(id));
 const getPlayer = (t: ReturnType<typeof convexTest>, id: Id<"players">) =>
   t.run(async (ctx) => ctx.db.get(id));
 
@@ -168,169 +168,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   __resetEspnTeamListCache();
-});
-
-describe("enrichTeam — creation-only (NEO-203)", () => {
-  // Each marker is checked on its own: they are OR'd in the guard, and a
-  // team in the wild carries whichever one its source happened to answer.
-  const markerCases: Array<[string, Record<string, unknown>]> = [
-    // NOT `location` — NEO-236 made it a CREATION input, so it is asserted
-    // below to be a non-marker rather than listed here.
-    ["yearsActive", { yearsActive: { from: 1969 } }],
-    ["colors", { colors: { primary: "#ab0003" } }],
-    [
-      "colorSource",
-      {
-        colorSource: {
-          url: "operator:team-management",
-          matchedName: "Nationals",
-          resolvedAt: 1_700_000_000_000,
-        },
-      },
-    ],
-    ["externalIds.wikidataId", { externalIds: { wikidataId: "Q1421" } }],
-    ["externalIds.espnId", { externalIds: { espnId: "20" } }],
-  ];
-
-  for (const [marker, fields] of markerCases) {
-    test(`a team already carrying ${marker} is skipped without any lookup`, async () => {
-      const t = convexTest(schema, modules);
-      const sportId = await seedSport(t);
-      const teamId = await insertBareTeam(t, sportId, "Washington Nationals");
-      await t.run(async (ctx) => ctx.db.patch(teamId, fields));
-
-      const before = await getTeam(t, teamId);
-      vi.stubGlobal("fetch", forbiddenFetch());
-
-      // No throw means no request was attempted.
-      await t.action(internal.adapters.wikidata.enrichTeam, { teamId });
-
-      // And nothing was written — not even `lastUpdated`.
-      expect(await getTeam(t, teamId)).toEqual(before);
-    });
-  }
-
-  test("a BARE newly-created team is NOT treated as enriched — the lookup runs", async () => {
-    // The regression pin described in this file's header. `leagueId` and
-    // `lastUpdated` are set by every creation path; if either ever became a
-    // marker, this fails and the guard would otherwise have disabled
-    // enrichment for every new team in the product.
-    const t = convexTest(schema, modules);
-    const sportId = await seedSport(t);
-    const teamId = await insertBareTeam(t, sportId, "Some Unresolvable Team");
-
-    const stub = countingFetch();
-    vi.stubGlobal("fetch", stub.fetch);
-
-    await t.action(internal.adapters.wikidata.enrichTeam, { teamId });
-
-    expect(stub.calls()).toBeGreaterThan(0);
-  });
-
-  /**
-   * NEO-236 — `location` is a CREATION input, so it must not be a marker.
-   *
-   * The security review caught this as HIGH, and the failure it describes is
-   * the same one the header warns about, reached through the front door: an
-   * operator types "San Diego" + "Padres" into the create form, the row is
-   * born with a `location`, and the guard reads that as "already enriched".
-   * The team then never gets colours, years, `wikidataId` or `espnId` — with
-   * nothing on screen and nothing in the logs to say so. Every team created
-   * for a real franchise takes that path, so it would have been most of them.
-   *
-   * Sibling of the bare-team pin above, and it belongs beside it: `location`
-   * is now in the same category as `leagueId` and `lastUpdated`.
-   */
-  test("a team created WITH a location is still enriched — location is a creation input, not a marker", async () => {
-    const t = convexTest(schema, modules);
-    const sportId = await seedSport(t);
-    const teamId = await insertBareTeam(t, sportId, "Padres", "San Diego");
-
-    const stub = countingFetch();
-    vi.stubGlobal("fetch", stub.fetch);
-
-    await t.action(internal.adapters.wikidata.enrichTeam, { teamId });
-
-    expect(stub.calls()).toBeGreaterThan(0);
-  });
-
-  /**
-   * The other half of the trade. Dropping the marker means the LOOKUP runs for
-   * a team that has a location; it must not mean the lookup is allowed to
-   * overwrite the operator's answer. That guarantee lives in
-   * `applyEnrichmentInternal`'s gap-fill (and is pinned directly in
-   * `teams.applyEnrichmentInternal.test.ts`) — asserted here too, because the
-   * two halves are what make dropping the marker safe rather than a trade.
-   */
-  test("...and the operator's location survives the enrichment that now runs", async () => {
-    const t = convexTest(schema, modules);
-    const sportId = await seedSport(t);
-    const teamId = await insertBareTeam(t, sportId, "Angels", "Los Angeles");
-
-    // ESPN answers "Anaheim" for this franchise. The row already has a
-    // location, so the gap-fill declines it and the name is untouched.
-    vi.stubGlobal("fetch", (async (url: string | URL) => {
-      const u = String(url);
-      if (u.includes("site.web.api.espn.com")) {
-        return new Response(
-          JSON.stringify({
-            sports: [
-              {
-                leagues: [
-                  {
-                    teams: [
-                      {
-                        team: {
-                          id: "3",
-                          displayName: "Los Angeles Angels",
-                          location: "Anaheim",
-                          color: "ba0021",
-                        },
-                      },
-                    ],
-                  },
-                ],
-              },
-            ],
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response(JSON.stringify({ results: { bindings: [] } }), {
-        status: 200,
-      });
-    }) as unknown as typeof fetch);
-
-    await t.action(internal.adapters.wikidata.enrichTeam, { teamId });
-
-    const team = await getTeam(t, teamId);
-    expect(team!.location).toBe("Los Angeles");
-    expect(team!.name).toBe("Angels");
-    // But the enrichment that DID have something new to say still landed.
-    expect(team!.externalIds?.espnId).toBe("3");
-  });
-
-  test("force re-enriches an already-enriched team — the operator remedy", async () => {
-    // `force` is the operator exception to the creation-only guard. No UI or
-    // public function sets it any more (Jason, 2026-12-09 removed the Discover
-    // button), but the guard itself stays pinned here.
-    const t = convexTest(schema, modules);
-    const sportId = await seedSport(t);
-    const teamId = await insertBareTeam(t, sportId, "Some Unresolvable Team");
-    await t.run(async (ctx) =>
-      ctx.db.patch(teamId, { externalIds: { wikidataId: "Q-WRONG" } }),
-    );
-
-    const stub = countingFetch();
-    vi.stubGlobal("fetch", stub.fetch);
-
-    await t.action(internal.adapters.wikidata.enrichTeam, {
-      teamId,
-      force: true,
-    });
-
-    expect(stub.calls()).toBeGreaterThan(0);
-  });
 });
 
 describe("enrichLeague — creation-only (NEO-240)", () => {
@@ -476,7 +313,7 @@ describe("findOrCreateLeague enqueues enrichment on INSERT only (NEO-240)", () =
     // "No team lands under MLB without someone saying so"), so an unanswered
     // team creates no league row and there is nothing to enrich.
     //
-    // NEO-254: the `teamIds` counts stay pinned at 0 here deliberately — this
+    // NEO-254: the "any" count stays pinned at 0 here deliberately — this
     // is the team-creation mutation, the case that could most easily restore
     // a team enqueue by accident.
     const t = convexTest(schema, modules);
@@ -487,14 +324,14 @@ describe("findOrCreateLeague enqueues enrichment on INSERT only (NEO-240)", () =
       name: "New York Yankees",
       sportId,
     });
-    expect(await scheduledEnrichmentCount(t, "teamIds")).toBe(0);
+    expect(await scheduledEnrichmentCount(t, "any")).toBe(0);
     expect(await scheduledEnrichmentCount(t, "leagueIds")).toBe(0);
 
     await asAdmin.mutation(api.teams.findOrCreate, {
       name: "Boston Red Sox",
       sportId,
     });
-    expect(await scheduledEnrichmentCount(t, "teamIds")).toBe(0);
+    expect(await scheduledEnrichmentCount(t, "any")).toBe(0);
     expect(await scheduledEnrichmentCount(t, "leagueIds")).toBe(0);
     expect(await t.run(async (ctx) => ctx.db.query("leagues").collect())).toEqual([]);
   });
@@ -605,14 +442,15 @@ describe("enrichPlayer — creation-only (NEO-203)", () => {
  * behaviour the product deliberately dropped.
  *
  * What replaces them is stronger than a deletion, because the cost of
- * regressing is concrete rather than stylistic. `enrichTeam` ends in
+ * regressing is concrete rather than stylistic. `enrichTeam` (since deleted) ended in
  * `teamColorSources.resolveTeamColors`, a live ~1.5MB read of
  * teamcolorcodes.com's sitemap, and it shares one 5-wide lane
  * (`convex/wikidataPool.ts`) with the review wizard's own Wikidata lookups.
  * Put back behind a creation path it is a bulk loop in front of that lane —
  * which is what left the wizard sitting on "N still looking up" and cost eight
- * E2E flows. So every creation path is pinned at ZERO scheduled team
- * enrichments, and the operator's Discover button is pinned at one.
+ * E2E flows. So every creation path is pinned at ZERO scheduled enrichments.
+ * (NEO-771: `enrichTeam` itself is deleted, so a team enqueue is no longer
+ * even representable; the pin stays so a creation path cannot grow one.)
  */
 /**
  * How many `enqueueEnrichment` calls were scheduled FOR ONE KIND of row.
@@ -620,12 +458,12 @@ describe("enrichPlayer — creation-only (NEO-203)", () => {
  * NEO-240 made the kind matter. `leagues.findOrCreateLeague` schedules its
  * own enrichment on ITS insert branch, and until NEO-331 every team-creation
  * path ran through `resolveDefaultLeagueId` — so creating the first team of a
- * sport scheduled two enqueues, one carrying `teamIds` and one carrying
+ * sport scheduled two enqueues, one carrying team ids and one carrying
  * `leagueIds`, and a bare count could not say which contract it was measuring. Reading
  * the scheduled ARGS keeps each assertion about the path it names, and makes
  * the league cases below assertable in the same terms.
  */
-type EnrichmentKind = "playerIds" | "teamIds" | "leagueIds";
+type EnrichmentKind = "playerIds" | "leagueIds" | "any";
 
 async function scheduledEnrichmentCount(
   t: ReturnType<typeof convexTest>,
@@ -649,6 +487,9 @@ async function scheduledEnrichmentCount(
   return rows.filter((r) => {
     if (!r.name.includes("enqueueEnrichment")) return false;
     const arg = r.args[0] as Record<string, unknown> | undefined;
+    // "any": every enqueue counts, whatever it carries. A team-creation path
+    // has no kind of its own any more (NEO-771), so it is pinned at zero of all.
+    if (kind === "any") return true;
     return Array.isArray(arg?.[kind]) && (arg[kind] as unknown[]).length > 0;
   }).length;
 }
@@ -667,9 +508,10 @@ describe("no team-creation path enqueues enrichment (NEO-254)", () => {
       .mutation(api.teams.findOrCreate, { name: "New York Yankees", sportId });
 
     expect(teamId).toBeDefined();
-    expect(await scheduledEnrichmentCount(t, "teamIds")).toBe(0);
+    expect(await scheduledEnrichmentCount(t, "any")).toBe(0);
     // And it leaves BARE, which is the product decision made visible: colours,
-    // an ESPN location and Wikidata years now arrive only via Discover.
+    // an ESPN location and Wikidata years are entered by hand in Team
+    // Management.
     const created = await t.run(async (ctx) => ctx.db.get(teamId));
     expect(created?.colors).toBeUndefined();
     expect(created?.location).toBeUndefined();
@@ -690,7 +532,7 @@ describe("no team-creation path enqueues enrichment (NEO-254)", () => {
       .mutation(api.teams.findOrCreate, { name: "New York Yankees", sportId });
 
     expect(teamId).toBe(existingId);
-    expect(await scheduledEnrichmentCount(t, "teamIds")).toBe(0);
+    expect(await scheduledEnrichmentCount(t, "any")).toBe(0);
   });
 
   test("two calls for the same name still resolve to one row, and still enqueue nothing", async () => {
@@ -705,7 +547,7 @@ describe("no team-creation path enqueues enrichment (NEO-254)", () => {
       name: "New York Yankees",
       sportId,
     });
-    expect(await scheduledEnrichmentCount(t, "teamIds")).toBe(0);
+    expect(await scheduledEnrichmentCount(t, "any")).toBe(0);
 
     // The normalizer token-SORTS and strips punctuation, so this resolves to
     // the same row — proving the guard is the row lookup, not string equality.
@@ -715,7 +557,7 @@ describe("no team-creation path enqueues enrichment (NEO-254)", () => {
     });
 
     expect(second).toBe(first);
-    expect(await scheduledEnrichmentCount(t, "teamIds")).toBe(0);
+    expect(await scheduledEnrichmentCount(t, "any")).toBe(0);
   });
 
   test("findByFullNameInternal creates nothing, so there is nothing to enqueue", async () => {
@@ -730,7 +572,7 @@ describe("no team-creation path enqueues enrichment (NEO-254)", () => {
       sportId,
     });
 
-    expect(await scheduledEnrichmentCount(t, "teamIds")).toBe(0);
+    expect(await scheduledEnrichmentCount(t, "any")).toBe(0);
     expect(await t.run(async (ctx) => ctx.db.query("teams").collect())).toHaveLength(0);
   });
 
@@ -745,7 +587,7 @@ describe("no team-creation path enqueues enrichment (NEO-254)", () => {
       }),
     ).rejects.toThrow(/the limit is 120/);
 
-    expect(await scheduledEnrichmentCount(t, "teamIds")).toBe(0);
+    expect(await scheduledEnrichmentCount(t, "any")).toBe(0);
     expect(await t.run(async (ctx) => ctx.db.query("teams").collect())).toHaveLength(0);
   });
 
@@ -775,7 +617,7 @@ describe("no team-creation path enqueues enrichment (NEO-254)", () => {
       }),
     ).rejects.toThrow(/must be created under a sport/);
 
-    expect(await scheduledEnrichmentCount(t, "teamIds")).toBe(0);
+    expect(await scheduledEnrichmentCount(t, "any")).toBe(0);
     expect(await t.run(async (ctx) => ctx.db.query("teams").collect())).toHaveLength(0);
   });
 
@@ -841,7 +683,7 @@ describe("no team-creation path enqueues enrichment (NEO-254)", () => {
 
     expect(second).toBe(first);
     expect(await t.run(async (ctx) => ctx.db.query("teams").collect())).toHaveLength(1);
-    expect(await scheduledEnrichmentCount(t, "teamIds")).toBe(0);
+    expect(await scheduledEnrichmentCount(t, "any")).toBe(0);
   });
 
   test("team_created is logged as structured JSON, never string-concatenated with the name", async () => {
@@ -868,7 +710,7 @@ describe("no team-creation path enqueues enrichment (NEO-254)", () => {
     logSpy.mockRestore();
   });
 
-  test("no `teamIds` enqueue remains in teams.ts or the commit path", async () => {
+  test("no enqueue remains in teams.ts or the commit path", async () => {
     /*
      * Structural, and on purpose. The behavioural half cannot be asserted here
      * — `wikidataPool.enqueueEnrichment` reaches `Workpool.enqueueAction` and
@@ -879,8 +721,8 @@ describe("no team-creation path enqueues enrichment (NEO-254)", () => {
      * What this pins is the invariant the counting tests above can only pin
      * one call site at a time: that `teams.findOrCreate` carries no enqueue,
      * and that `commitCardChecklistFinalize` carries no team enqueue. (Team
-     * Management's "Discover" was the last team enqueue; it was removed on
-     * Jason's word, 2026-12-09.) A future creation path that
+     * Management's "Discover" was the last one and `enrichTeam` went with it,
+     * on Jason's word, 2026-12-09.) A future creation path that
      * enqueues would slip past a per-site count; it cannot slip past a scan of
      * both files.
      */
@@ -893,7 +735,7 @@ describe("no team-creation path enqueues enrichment (NEO-254)", () => {
 
     expect(teamsSrc).not.toContain("internal.wikidataPool.enqueueEnrichment");
 
-    // The commit path: no `teamIds` enqueue and no list feeding one.
+    // The commit path: no team enqueue and no list feeding one.
     const selectorSrc = readFileSync(
       join(__dirname, "selectorOptions.ts"),
       "utf8",

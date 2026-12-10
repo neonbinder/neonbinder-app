@@ -5,11 +5,10 @@
  * then one detail query for P1813 (short name), P571/P576 (span) and P17
  * (country).
  *
- * Lives at the convex/ ROOT rather than under convex/adapters/, for the reason
- * spelled out in the header of convex/wikidataEnrichTeam.test.ts: convex-test's
- * `import.meta.glob(...)` module registry breaks when the glob is invoked from
- * inside convex/adapters/, and `enrichLeague` is an `internalAction` that needs
- * the real action harness.
+ * Lives at the convex/ ROOT rather than under convex/adapters/ because
+ * convex-test's `import.meta.glob(...)` module registry breaks when the glob is
+ * invoked from inside convex/adapters/, and `enrichLeague` is an
+ * `internalAction` that needs the real action harness.
  *
  * ## The QIDs below are REAL, and that is deliberate
  *

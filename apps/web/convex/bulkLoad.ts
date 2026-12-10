@@ -738,7 +738,7 @@ function assertYears(
 
 /**
  * A Wikidata id is `Q<digits>` or it is refused — not dropped, as
- * `teams.applyEnrichmentInternal` drops one, because this value comes off a
+ * `players.applyEnrichmentInternal` drops one, because this value comes off a
  * curated dataset with an operator in the path and a bad one is a dataset bug
  * they should hear about.
  */

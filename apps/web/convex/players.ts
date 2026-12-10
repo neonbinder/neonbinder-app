@@ -3477,21 +3477,10 @@ export const getInternal = internalQuery({
  * Wikidata adapter action so this runs in a mutation context with no
  * external IO. Updates teamYears, isHallOfFame, externalIds.
  *
- * NEO-203 — deliberately a full write, unlike its `teams` twin, which fills
- * gaps only. The asymmetry is not an oversight:
- *
- *  - `teams.applyEnrichmentInternal` guards because `teams.saveTeamFields`
- *    lets an operator hand-edit location / yearsActive / colors, so a blind write
- *    there destroys human input. `players` has NO such editor — there is no
- *    mutation in this file that writes `teamYears` or `isHallOfFame` from a
- *    person — so there is nothing here for a gap-fill rule to protect.
- *  - The only two callers left are a player being CREATED (nothing to
- *    clobber) and the operator's own force path, whose entire purpose is to
- *    replace an answer that turned out to be wrong. A gap-fill rule would
- *    defeat that second one.
- *
- * If a player editor is ever added, this needs the `teams` treatment — and
- * `convex/teams.applyEnrichmentInternal.test.ts` is the shape to copy.
+ * NEO-203 — deliberately a full write, not a gap-fill. The only caller is
+ * `enrichPlayer`, whose creation-only guard means it reaches a player nobody
+ * has touched (nothing to clobber); `savePlayerFields` below explains why an
+ * edited row never gets here.
  */
 export const applyEnrichmentInternal = internalMutation({
   args: {

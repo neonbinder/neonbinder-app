@@ -22,8 +22,8 @@
  *      with ids only; the review-row completion (NEO-656) is kept one release
  *      and does nothing.
  *
- * Root-level for the convex-test module-registry reason in
- * convex/wikidataEnrichTeam.test.ts's header.
+ * Root-level because convex-test's `import.meta.glob(...)` module registry
+ * breaks when invoked from inside convex/adapters/.
  */
 
 import { convexTest } from "convex-test";
@@ -147,7 +147,7 @@ describe("the retry signal", () => {
     expect(error.message).toBe("wikidata_unavailable kind=team reason=http_502");
     // How the workpool may see it: prefixed and with a stack appended.
     expect(
-      parseWikidataUnavailable(`Uncaught WikidataUnavailableError: ${error.message}\n    at enrichTeam`),
+      parseWikidataUnavailable(`Uncaught WikidataUnavailableError: ${error.message}\n    at enrichPlayer`),
     ).toEqual({ kind: "team", reason: "http_502" });
     expect(parseWikidataUnavailable("Uncaught Error: something else")).toBeNull();
     expect(parseWikidataUnavailable(undefined)).toBeNull();
@@ -169,7 +169,7 @@ describe("the retry signal", () => {
 // ===========================================================================
 
 describe("enqueueEnrichment wires the final-attempt callback", () => {
-  test("player, team and league items each carry onEnrichmentLookupComplete with {kind, id}", async () => {
+  test("player and league items each carry onEnrichmentLookupComplete with {kind, id}", async () => {
     const t = convexTest(schema, modules);
     const ids = await t.run(async (ctx) => {
       const sportId = await ctx.db.insert("selectorOptions", {
@@ -185,12 +185,6 @@ describe("enqueueEnrichment wires the final-attempt callback", () => {
         sportId,
         lastUpdated: 1_700_000_000_000,
       });
-      const teamId = await ctx.db.insert("teams", {
-        name: "T",
-        nameNormalized: "t",
-        sportId,
-        lastUpdated: 1_700_000_000_000,
-      });
       const leagueId = await ctx.db.insert("leagues", {
         level: "other" as const,
         name: "L",
@@ -198,7 +192,7 @@ describe("enqueueEnrichment wires the final-attempt callback", () => {
         sportId,
         lastUpdated: 1_700_000_000_000,
       });
-      return { playerId, teamId, leagueId };
+      return { playerId, leagueId };
     });
     const spy = vi
       .spyOn(wikidataPool, "enqueueAction")
@@ -206,7 +200,6 @@ describe("enqueueEnrichment wires the final-attempt callback", () => {
 
     await t.mutation(internal.wikidataPool.enqueueEnrichment, {
       playerIds: [ids.playerId],
-      teamIds: [ids.teamId],
       leagueIds: [ids.leagueId],
     });
 
@@ -222,12 +215,6 @@ describe("enqueueEnrichment wires the final-attempt callback", () => {
         args: { playerId: ids.playerId, force: undefined },
         onComplete: "wikidataPool:onEnrichmentLookupComplete",
         context: { kind: "player", id: ids.playerId },
-      },
-      {
-        fn: "adapters/wikidata:enrichTeam",
-        args: { teamId: ids.teamId, force: undefined },
-        onComplete: "wikidataPool:onEnrichmentLookupComplete",
-        context: { kind: "team", id: ids.teamId },
       },
       {
         fn: "adapters/wikidata:enrichLeague",
@@ -256,7 +243,7 @@ function jsonLines(spy: ReturnType<typeof vi.spyOn>): Array<Record<string, unkno
 }
 
 describe("onEnrichmentLookupComplete — the row stays bare, and now someone knows", () => {
-  test.each(["player", "team", "league"] as const)(
+  test.each(["player", "league"] as const)(
     "a %s whose ladder never reached Wikidata logs wikidata_%s_unavailable, ids only",
     async (kind) => {
       const t = convexTest(schema, modules);
@@ -296,14 +283,14 @@ describe("onEnrichmentLookupComplete — the row stays bare, and now someone kno
     });
     await t.mutation(internal.wikidataPool.onEnrichmentLookupComplete, {
       workId: "work-3",
-      context: { kind: "team", id: "row_3" },
+      context: { kind: "league", id: "row_3" },
       result: { kind: "canceled" },
     });
 
     const lines = jsonLines(warn);
     expect(lines).toEqual([
       { msg: "wikidata_enrichment_failed", kind: "player", id: "row_2", resultKind: "failed" },
-      { msg: "wikidata_enrichment_failed", kind: "team", id: "row_3", resultKind: "canceled" },
+      { msg: "wikidata_enrichment_failed", kind: "league", id: "row_3", resultKind: "canceled" },
     ]);
     expect(JSON.stringify(lines)).not.toContain("Killebrew");
   });

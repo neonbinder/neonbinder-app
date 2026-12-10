@@ -255,14 +255,6 @@ export function foldNameForCompare(raw: string): string {
   return foldWith(dashesToSpaces(raw), "NFKD");
 }
 
-/**
- * Kept so the existing importer (`convex/adapters/teamColorCodes.ts`) keeps
- * working. It is `foldNameText` under its old name, so it now also lowercases
- * and deletes junk; that caller lowercased the result anyway, and turns every
- * non-alphanumeric run into a space itself, so a hyphen is already a space there.
- */
-export const foldDiacritics = foldNameText;
-
 /** One token that is a single letter — an initial once periods are gone. */
 const SINGLE_LETTER = /^[a-z]$/;
 

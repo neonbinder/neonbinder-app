@@ -1,5 +1,5 @@
 /**
- * NEO-301 — the row-enrichment work items (`enrichPlayer`, `enrichTeam`) tell
+ * NEO-301 — the row-enrichment work items (`enrichPlayer`) tell
  * "Wikidata could not be asked" from "Wikidata has no answer".
  *
  * Enrichment runs ONCE, at creation (NEO-203), so before this a lookup that
@@ -29,8 +29,8 @@
  * waiting: that is what a real timeout looks like to the adapter, and it is
  * not retried in-call, so no test here spends wall clock on backoff.
  *
- * Root-level for the convex-test module-registry reason given in
- * convex/wikidataEnrichTeam.test.ts's header.
+ * Root-level because convex-test's `import.meta.glob(...)` module registry
+ * breaks when invoked from inside convex/adapters/.
  */
 
 import { convexTest } from "convex-test";
@@ -39,7 +39,6 @@ import { internal } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { normalizePlayerName } from "./players";
-import { normalizeTeamName } from "./teams";
 import { __resetEspnTeamListCache } from "./adapters/espn";
 import { WIKIDATA_FETCH_TIMEOUT_MS } from "./adapters/wikidata";
 import {
@@ -108,21 +107,6 @@ async function insertPlayer(
   );
 }
 
-async function insertTeam(
-  t: ReturnType<typeof convexTest>,
-  sportId: Id<"selectorOptions">,
-  name: string,
-): Promise<Id<"teams">> {
-  return t.run(async (ctx) =>
-    ctx.db.insert("teams", {
-      name,
-      nameNormalized: normalizeTeamName(name),
-      sportId,
-      lastUpdated: 1_700_000_000_000,
-    }),
-  );
-}
-
 type Route = (decodedUrl: string) => Response | "timeout" | "network";
 
 /**
@@ -157,9 +141,6 @@ const isPlayerDetail = (decoded: string) => decoded.includes("p:P54");
 
 /** Everything the enrichment writes on a player row, for a before/after diff. */
 async function getPlayer(t: ReturnType<typeof convexTest>, id: Id<"players">) {
-  return t.run(async (ctx) => ctx.db.get(id));
-}
-async function getTeam(t: ReturnType<typeof convexTest>, id: Id<"teams">) {
   return t.run(async (ctx) => ctx.db.get(id));
 }
 
@@ -361,58 +342,5 @@ describe("enrichPlayer — unavailable throws retryable, no-match is final", () 
     ).resolves.toBeNull();
     expect(stub.calls()).toBe(0);
     expect(await getPlayer(t, playerId)).toEqual(before);
-  });
-});
-
-// ===========================================================================
-// enrichTeam — the partial-answer trap
-// ===========================================================================
-
-describe("enrichTeam — an ESPN answer does not get written ahead of an unavailable Wikidata", () => {
-  test("ESPN knows the team, Wikidata times out → throws, and neither half is written", async () => {
-    const t = convexTest(schema, modules);
-    const sportId = await seedSport(t);
-    const teamId = await insertTeam(t, sportId, "San Diego Padres");
-    const before = await getTeam(t, teamId);
-
-    const stub = routedFetch((d) => {
-      if (d.includes("site.web.api.espn.com")) {
-        return jsonResponse({
-          sports: [
-            {
-              leagues: [
-                {
-                  teams: [
-                    {
-                      team: {
-                        id: "25",
-                        displayName: "San Diego Padres",
-                        location: "San Diego",
-                        color: "2f241d",
-                        alternateColor: "ffc425",
-                      },
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        });
-      }
-      if (d.includes("query.wikidata.org")) return "timeout";
-      // teamcolorcodes.com must NOT be reached: the colour leg runs only on an
-      // attempt that got its Wikidata answer.
-      throw new Error(`unexpected fetch in unavailable-team test: ${d}`);
-    });
-
-    const outcome = await settle(t.action(internal.adapters.wikidata.enrichTeam, { teamId }));
-
-    // `espnId`, `colors` and `wikidataId` are all creation-only MARKERS; any
-    // one of them written here would make the pool's retry skip the row.
-    expect(await getTeam(t, teamId)).toEqual(before);
-    expect(String(outcome)).toContain("wikidata_unavailable kind=team reason=timeout");
-    expect(isNonRetryableError(outcome)).toBe(false);
-    // ESPN list + one Wikidata search; no colour sitemap read.
-    expect(stub.calls()).toBe(2);
   });
 });

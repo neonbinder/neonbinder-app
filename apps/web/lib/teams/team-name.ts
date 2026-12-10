@@ -128,7 +128,7 @@ function collapse(value: string): string {
  *   ("St Louis Blues", "St. Louis") → { location: "St Louis", name: "Blues" }
  *
  * ESPN writes "St. Louis" and our row says "St Louis"; the caller
- * (`teams.applyEnrichmentInternal`) patches `location` and `name` from this
+ * (`splitTeamLocations`) patches `location` and `name` from this
  * result, so echoing the argument would silently re-punctuate a name a human
  * may have typed. The same applies to case — "SAN DIEGO PADRES" split on
  * "san diego" yields "SAN DIEGO", not "san diego" — which would otherwise

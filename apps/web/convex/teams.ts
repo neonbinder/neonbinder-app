@@ -68,7 +68,7 @@ import {
   teamOptionLabel,
   type TeamEra,
 } from "../lib/teams/team-era";
-import { splitTeamName, teamFullName } from "../lib/teams/team-name";
+import { teamFullName } from "../lib/teams/team-name";
 // NEO-330: the one definition of "this team matches what was typed", shared
 // with Team Management's own one-character filter.
 import {
@@ -1345,17 +1345,6 @@ export const findOrCreate = mutation({
      * colours, location and years are entered by hand in Team Management (the
      * "Discover" button was removed, Jason 2026-12-09: team data changes so
      * infrequently that admins can just make updates manually).
-     *
-     * That is not merely a policy preference, it is what makes the cost sound.
-     * `enrichTeam` ends in `teamColorSources.resolveTeamColors`, which reads
-     * teamcolorcodes.com's sitemap live — ~1.5MB per team — and that module's
-     * own header says it "may not be called from a loop, a background queue,
-     * or a render path". Every automatic creation path fed exactly such a
-     * queue, five wide, in front of the review wizard's Wikidata lane
-     * (`convex/wikidataPool.ts`): the enrichment jobs starved the lookups the
-     * wizard is actually waiting on and the batch sat on "N still looking up"
-     * indefinitely. Removing the automatic enqueue is what gives that lane
-     * back to the lookups.
      */
 
     return id;
@@ -1533,157 +1522,6 @@ export const findByFullNameInternal = internalQuery({
       args.setYear,
     );
     return teamId;
-  },
-});
-
-export const applyEnrichmentInternal = internalMutation({
-  args: {
-    id: v.id("teams"),
-    league: v.optional(v.string()),
-    location: v.optional(v.string()),
-    yearsActive: v.optional(v.object({
-      from: v.number(),
-      to: v.optional(v.number()),
-    })),
-    // NEO-91: from ESPN (adapters/espn.ts) — see schema.ts's doc comment on
-    // `teams.colors` for why this doesn't come from Wikidata.
-    colors: v.optional(v.object({
-      primary: v.optional(v.string()),
-      secondary: v.optional(v.string()),
-    })),
-    wikidataId: v.optional(v.string()),
-    espnId: v.optional(v.string()),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const existing = await ctx.db.get(args.id);
-    if (!existing) return null;
-
-    const patch: {
-      leagueId?: Id<"leagues">;
-      location?: string;
-      // NEO-236: enrichment may move a location prefix OUT of `name`, which
-      // rewrites both. `nameNormalized` is recomputed rather than carried, and
-      // asserted unchanged — see the split block below.
-      name?: string;
-      nameNormalized?: string;
-      yearsActive?: { from: number; to?: number };
-      colors?: { primary?: string; secondary?: string };
-      externalIds?: { wikidataId?: string; espnId?: string; mlbamId?: number };
-      lastUpdated: number;
-    } = { lastUpdated: Date.now() };
-
-    // NEO-156: enrichment reports a league NAME (ESPN's full league name, or
-    // Wikidata's label). Resolve it to a row rather than storing the string —
-    // otherwise "Major League Baseball" from ESPN and "Major League Baseball"
-    // from Wikidata are two facts about the same league with nothing tying
-    // them together, which is exactly the drift NEO-96 fixed for sports.
-    //
-    // Only ever fills a GAP: a league an operator assigned by hand in Team
-    // Management outranks whatever a source guessed, so enrichment must not
-    // overwrite it.
-    //
-    // NEO-331: LINK ONLY, never create. A league row now carries a required
-    // `level`, and background enrichment cannot know one — a source's label
-    // says nothing about where the league sits in the pyramid. So an existing
-    // league (by name or alias) is attached, and a miss leaves the team
-    // without one for an operator to assign; it never mints a guessed row.
-    if (args.league !== undefined && !existing.leagueId) {
-      const found = await findLeagueByName(ctx, {
-        name: args.league,
-        sportId: existing.sportId,
-      });
-      if (found) patch.leagueId = found._id;
-    }
-    // NEO-203: fill-a-gap ONLY, on every field — same rule the `leagueId`
-    // branch above already followed, now applied to the three that did not.
-    //
-    // Background enrichment must never overwrite an operator-visible value it
-    // did not write. These three are all editable by hand in Team Management
-    // (`updateTeam` below), and every one of them was being blindly restamped
-    // on each re-enrichment: a corrected location, a hand-entered franchise span,
-    // or hand-picked spine-label colors survived only until the next time the
-    // team was enqueued — which, before NEO-254 retired automatic team
-    // enrichment, a checklist commit did routinely.
-    //
-    // Enrichment beating enrichment is still fine and still happens: a team
-    // with no colors takes ESPN's here, and `resolveTeamColors` may then
-    // supersede those with teamcolorcodes.com's better-covered answer — see
-    // the ordering note in adapters/wikidata.ts `enrichTeam`. What changed is
-    // that a value a HUMAN put there is no longer in that contest.
-    //
-    // NEO-236: `location` is not merely gap-filled, it is SPLIT OUT of the
-    // name the row already has. A row created before the split (or by any
-    // automatic path, which never has a location) stores the whole franchise
-    // name in `name`; ESPN's `location` is the only source that answers the
-    // place part exactly as it appears at the front of that name. So the
-    // patch moves the prefix rather than adding a second, redundant fact:
-    // "San Diego Padres" + "San Diego" becomes {location: "San Diego",
-    // name: "Padres"}.
-    //
-    // Three guards, and each of them is a way this could rewrite a name a
-    // human wrote:
-    //
-    //   1. Only when the row has NO location — the gap-fill rule, unchanged.
-    //   2. Only when `splitTeamName` says the location is a WHOLE-WORD PREFIX
-    //      with something left over. "Los Angeles Angels" + "Anaheim" is not,
-    //      so that row is left whole rather than acquiring a location it does
-    //      not read with. No first-token heuristic, ever — Jason: nothing may
-    //      guess a location without a source.
-    //   3. The recomputed dedup key must be IDENTICAL. It is, by construction
-    //      (`normalizeTeamName` token-sorts, so moving a leading word cannot
-    //      change it), which is exactly why a violation means the row's stored
-    //      key was not derived from its name — a hand-written key, or a
-    //      writer that bypassed `teamRowFields`. Patching that row would
-    //      strand it: every identity lookup would stop finding it. Refuse
-    //      loudly instead.
-    if (args.location !== undefined && !existing.location) {
-      const split = splitTeamName(teamFullName(existing), args.location);
-      if (split) {
-        const fields = teamRowFields({ name: split.name, location: split.location });
-        if (fields.nameNormalized !== existing.nameNormalized) {
-          // The id only: this message reaches Sentry and the browser console.
-          throw new Error(
-            `Team ${args.id}: refusing an enrichment split that would change the dedup key.`,
-          );
-        }
-        patch.location = fields.location;
-        patch.name = fields.name;
-        patch.nameNormalized = fields.nameNormalized;
-      }
-    }
-    if (args.yearsActive !== undefined && !existing.yearsActive) {
-      patch.yearsActive = args.yearsActive;
-    }
-    if (
-      args.colors !== undefined &&
-      !existing.colors?.primary &&
-      !existing.colors?.secondary
-    ) {
-      patch.colors = args.colors;
-    }
-    // NEO-212 security review: a `wikidataId` that is not `Q<digits>` is
-    // DROPPED rather than stored — same rule and same reasoning as
-    // `players.applyEnrichmentInternal`. The value arrives from
-    // query.wikidata.org with no operator in the path, and a stored id is what
-    // `enrichTeam`'s creation-only guard reads to decide the row is done.
-    const enrichedQid =
-      args.wikidataId !== undefined && isWikidataQid(args.wikidataId)
-        ? args.wikidataId
-        : undefined;
-    if (enrichedQid !== undefined || args.espnId !== undefined) {
-      patch.externalIds = {
-        ...(existing.externalIds ?? {}),
-        ...(enrichedQid !== undefined ? { wikidataId: enrichedQid } : {}),
-        ...(args.espnId !== undefined ? { espnId: args.espnId } : {}),
-      };
-    }
-    await ctx.db.patch(args.id, patch);
-    // NEO-569 — a league filled in here re-settles the cards showing the team.
-    if (patch.leagueId !== undefined && patch.leagueId !== existing.leagueId) {
-      await scheduleTeamLeagueRecompute(ctx, args.id, existing.leagueId);
-    }
-    return null;
   },
 });
 
@@ -2019,12 +1857,10 @@ export const saveTeamFields = mutation({
         }
       }
       patch.colors = args.colors ?? undefined;
-      // NEO-203: stamp PROVENANCE alongside the value. `resolveTeamColors`
-      // skips any team that already carries a `colorSource`, and hand-entered
-      // colors carried none — so the next background lookup (which a checklist
-      // commit schedules for every team it touches) overwrote them. Clearing
-      // the colors clears the marker too, which puts the team back in the
-      // automatic lane exactly as it was before anyone edited it.
+      // NEO-203: stamp PROVENANCE alongside the value, so a hand-entered
+      // colour is told apart from one read off a source page. Clearing the
+      // colors clears the marker too, which puts the team back exactly as it
+      // was before anyone edited it.
       patch.colorSource = args.colors
         ? {
             url: MANUAL_COLOR_SOURCE_URL,

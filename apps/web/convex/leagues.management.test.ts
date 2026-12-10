@@ -240,7 +240,7 @@ describe("NEO-240: findOrCreateLeague matches on aliases, not just the name", ()
   });
 
   test("a found row is gap-filled, never overwritten", async () => {
-    // Same rule as `teams.applyEnrichmentInternal` (NEO-203): a later caller
+    // The NEO-203 gap-fill rule: a later caller
     // may supply a fact the first did not, but may not replace one it did.
     const t = convexTest(schema, modules);
     const sportId = await seedSport(t);
