@@ -50,6 +50,7 @@ import PromoteToSetControl from "./PromoteToSetControl";
 import PublishedChecklistPanel from "./PublishedChecklistPanel";
 import TeamPicker, { type TeamPickerLabels } from "./TeamPicker";
 import { NO_TEAM_LABELS, NO_TEAM_TEXT } from "./team-picker-labels";
+import UpdateCardsControl from "./UpdateCardsControl";
 import EveryCardPlayerControl from "./EveryCardPlayerControl";
 import SetLeagueRow from "./SetLeagueRow";
 import NoTeamCardsControl from "./NoTeamCardsControl";
@@ -70,11 +71,13 @@ import {
  * the panel never vanishes when a variant (e.g. "Base") is selected.
  *
  * Renders one row per applicable `EXPECTED_FEATURES` entry — persisted via
- * `setSelectorOptionFeature`, a single-row patch on THIS node only
- * (NEO-71-74: write-once feature snapshots). A row's `features` is already
- * the complete resolved value — computed once via copy-down at the node's
- * own creation — so this panel reads it directly, with no client-side
- * ancestor-chain merge.
+ * `setSelectorOptionFeature`. A row's `features` is already the complete
+ * resolved value — copied down at the node's own creation (NEO-71-74) — so
+ * this panel reads it directly, with no client-side ancestor-chain merge. An
+ * edit patches THIS node, and the rows beneath it that never set the value
+ * (or still hold the one it replaces) follow it (NEO-773), so a row's panel
+ * shows what its cards will get. The cards already there change only when
+ * "Update Cards" is pressed.
  *
  * `releaseDate` / `block` / `totalCardCount` used to live in a separate
  * `setMetadata` object editable ONLY at the setName level (with every other
@@ -1496,6 +1499,27 @@ export default function SetAttributesPanel({
             ))}
           </div>
         </div>
+      )}
+
+      {/* NEO-773 — "Update Cards": re-checks the cards already beneath this
+          row against their set, insert and parallel (a row's attributes reach
+          new cards on their own; this is how the existing ones follow).
+          Drawn only at a set and the parts of one (TEAM_LEVELS, the same
+          levels the control checks). Sits after the attribute grid, and
+          outside the `expanded` branch above for the reason NEO-556's control
+          is: a run's ledger stays on screen when the panel is collapsed, until
+          dismissed. Keyed on the row so a note or a finished run never carries
+          over; `rowLastUpdated` retires a note once the row is edited. */}
+      {showTeamRow && (
+        <UpdateCardsControl
+          key={`update-cards-${selectorOptionId}`}
+          selectorOptionId={selectorOptionId}
+          level={leafLevel}
+          rowName={row.value}
+          rowLastUpdated={row.lastUpdated}
+          expanded={expanded}
+          onDismissedCollapsed={() => expandToggleRef.current?.focus({ preventScroll: true })}
+        />
       )}
     </div>
   );

@@ -473,11 +473,11 @@ export const ALL_CARD_DETAIL_SECTIONS: readonly CardDetailSection[] = [
   "name",
   "teams",
   "league",
+  "attributes",
   "features",
   "title",
   "description",
   "notes",
-  "attributes",
   "printRun",
   "variation",
   "variationOf",
@@ -497,10 +497,10 @@ export const ALL_CARD_DETAIL_SECTIONS: readonly CardDetailSection[] = [
 export const MORE_ABOUT_SECTIONS: readonly CardDetailSection[] = [
   "name",
   "league",
+  "attributes",
   "features",
   "description",
   "notes",
-  "attributes",
   "printRun",
   "variation",
   "variationOf",
@@ -1555,24 +1555,6 @@ export function CardDetailFields({
         />
       )}
 
-      {/* Per-card feature overrides (persists immediately via setCardFeature).
-          Kept directly under Teams — matching the old inline edit modal — so
-          the collapsed "Show features editor" toggle is above the fold and
-          reachable without scrolling the drawer body. */}
-      {has("features") && (
-        <div>
-          <CardFeaturesEditor
-            cardChecklistId={card._id}
-            cardFeatures={card.features}
-            ancestorSport={ancestorSport}
-            // a11y (audit fix, NEO-216/217): route into this drawer's own
-            // single toast region rather than adding a second one — see
-            // CardFeaturesEditor's `onFieldSaved` doc comment.
-            onFieldSaved={announce}
-          />
-        </div>
-      )}
-
       {/* NEO-693 — Attributes sit ABOVE the title on purpose. A chip toggle
           changes the title block under it (the "Left out to fit" line comes
           and goes, the "Title built from" chips re-wrap), so anything below
@@ -1693,6 +1675,23 @@ export function CardDetailFields({
               );
             })}
           </ul>
+        </div>
+      )}
+
+      {/* Per-card feature overrides (persists immediately via setCardFeature).
+          Kept directly under the attributes (Jason, 2026-12-09) so the
+          collapsed "Show features" link reads as their "more" link. */}
+      {has("features") && (
+        <div>
+          <CardFeaturesEditor
+            cardChecklistId={card._id}
+            cardFeatures={card.features}
+            ancestorSport={ancestorSport}
+            // a11y (audit fix, NEO-216/217): route into this drawer's own
+            // single toast region rather than adding a second one — see
+            // CardFeaturesEditor's `onFieldSaved` doc comment.
+            onFieldSaved={announce}
+          />
         </div>
       )}
 
@@ -1895,7 +1894,7 @@ export function CardDetailFields({
       )}
 
       {/* NEO-367 — Notes: NB's own facts about the card ("short print,
-          about 1:120 packs"). Not listing copy, and no sync writes it. */}
+          about 1:120 packs"). NEO-773: the listing description states them; no sync writes them. */}
       {has("notes") && (
         <div>
           <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wide text-ink-3 mb-1">
@@ -1926,7 +1925,7 @@ export function CardDetailFields({
             aria-label="Card notes"
           />
           <p id={notesHintId} className="mt-1 text-[10px] text-ink-3">
-            Facts about this card, shown to collectors. Not listing copy. Enter adds a line break. ⌘/Ctrl+Enter or leaving the field saves.
+            Facts about this card, shown to collectors and in the listing description. Enter adds a line break. ⌘/Ctrl+Enter or leaving the field saves.
           </p>
           <FieldFeedback
             busy={notesField.busy}

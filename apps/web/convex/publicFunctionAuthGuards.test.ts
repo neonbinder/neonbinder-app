@@ -2607,6 +2607,74 @@ describe("NEO-749 — a refused MySlabs setting or connect by another signed-in 
   });
 });
 
+// NEO-774 — "Not on MySlabs? List it" acts on the CALLER's own held card. An
+// anonymous call and another signed-in collector's call each leave the link
+// `posting`, the hold in place, and the outbox empty.
+describe("NEO-774 — a refused MySlabs release leaves the link posting, the hold in place and the outbox empty", () => {
+  const OWNER_ID = "myslabs_owner_774";
+  const OTHER = { subject: "myslabs_other_774", issuer: "https://clerk.example.com", tokenIdentifier: "clerk|myslabs_other_774" };
+
+  test("anonymous and another collector are refused, and nothing changes", async () => {
+    const t = convexTest(schema, modules);
+    const { cardId } = await t.run(async (ctx) => {
+      const sport = await ctx.db.insert("selectorOptions", { level: "sport", value: "Baseball", platformData: {}, children: [], lastUpdated: 1 });
+      const variant = await ctx.db.insert("selectorOptions", { level: "variantType", value: "Base", platformData: {}, children: [], lastUpdated: 1 });
+      const cardId = await ctx.db.insert("cardChecklist", {
+        selectorOptionId: variant,
+        cardNumber: "1",
+        cardName: "Player 1",
+        listingTitle: "2021 Topps #1",
+        features: { season: "2021" },
+        sportId: sport,
+        platformData: {},
+        isCustom: false,
+        sortOrder: 0,
+        lastUpdated: 1,
+      } as never);
+      await ctx.db.insert("myslabsListingLinks", {
+        ownerId: OWNER_ID,
+        cardId,
+        listingKey: "R-A",
+        target: { kind: "raw", condition: "A" },
+        sku: "NB3-owner-card-R-A",
+        status: "posting",
+        lastUpdated: 1,
+      } as never);
+      await ctx.db.insert("marketplaceListingSyncs", {
+        ownerId: OWNER_ID,
+        variantId: variant,
+        platform: "myslabs",
+        status: "idle",
+        conditionsPushed: [],
+        problems: [{ cardId, reason: "mayBeListed" }],
+        problemsTotal: 1,
+        counts: { listed: 0, pushed: 0, zeroed: 0, skipped: 1 },
+        lastUpdated: 1,
+      } as never);
+      return { cardId };
+    });
+    const snapshot = () =>
+      t.run(async (ctx) => ({
+        links: await ctx.db.query("myslabsListingLinks").collect(),
+        syncs: await ctx.db.query("marketplaceListingSyncs").collect(),
+        outbox: await ctx.db.query("listingOutbox").collect(),
+        scheduled: await ctx.db.system.query("_scheduled_functions").collect(),
+      }));
+    const before = await snapshot();
+    expect(before.links[0].status).toBe("posting");
+
+    expect(await t.mutation(api.listingDrainMyslabs.releaseMyslabsPosting, { cardId })).toMatchObject({ ok: false });
+    expect(await t.withIdentity(OTHER).mutation(api.listingDrainMyslabs.releaseMyslabsPosting, { cardId })).toMatchObject({ ok: false });
+
+    await drainScheduled(t);
+    const after = await snapshot();
+    expect(after).toEqual(before);
+    expect(after.outbox).toEqual([]);
+    expect(after.links[0].status).toBe("posting");
+    expect(after.syncs[0].problems).toEqual([{ cardId, reason: "mayBeListed" }]);
+  });
+});
+
 /**
  * NEO-771 — `teamColorSources.chooseColorSource` is the only public action in
  * its module and it spends our egress on a stored URL. Pinned beside

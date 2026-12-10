@@ -257,6 +257,20 @@ describe("listing copy, MySlabs (NEO-749)", () => {
     expect(problemCopyReadOnly("myslabs").graderNotTaken).toBe(problemCopy("myslabs").graderNotTaken);
   });
 
+  it("a card MySlabs may already have (NEO-774) says so, and the panel's line names what to check", () => {
+    const said =
+      "We may have already listed this card on MySlabs, but never heard back. Check your MySlabs listings before you list it again.";
+    expect(problemSentence({ reason: "mayBeListed" }, false, "myslabs")).toBe(said);
+    expect(problemCopy("myslabs").mayBeListed).toBe(said);
+    // The admin's read-only view is about the collector, not to them.
+    expect(problemCopyReadOnly("myslabs").mayBeListed).toBe(
+      "We may have already listed this card on MySlabs, but never heard back, so it's held back.",
+    );
+    expect(heldBackNotice("mayBeListed", "myslabs")).toBe(
+      "Held back from MySlabs: we may have already listed this card there, but never heard back. Check your MySlabs listings first.",
+    );
+  });
+
   it("its connection words are its own: a key, not a sign-in or a connection", () => {
     expect(reauthLineReadOnly("myslabs")).toBe(
       "The MySlabs key stopped working, so nothing goes up until the collector adds it again.",

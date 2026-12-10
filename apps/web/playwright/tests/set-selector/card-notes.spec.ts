@@ -5,6 +5,12 @@
 // edited note. Clearing it in the drawer takes the Notes row off the
 // collector's detail.
 //
+// NEO-773 Addendum 3 (Jason, 2026-12-09: "if Print Run is filled in it goes
+// there, same with variation and notes"): the card's listing description, read
+// in the drawer's "Card description" box, ends with a line "Notes:" and then
+// the note as typed. It is there from quick add, follows the drawer edit, and
+// the block goes when the note is cleared.
+//
 // SAFETY (R7/R7a): a hand-made card in a hand-made, per-attempt set
 // (`cnote-<worker key>-<attempt>`, SET-REGISTRY.md) under the real Baseball > 2024 >
 // Topps, with no marketplace id anywhere beneath it. Nothing is owned, so the
@@ -62,10 +68,16 @@ test(
     await editCardButton(page, number).click();
     const notes = page.getByRole("textbox", { name: "Card notes", exact: true });
     const cardNameBox = page.getByRole("textbox", { name: "Card name", exact: true });
+    const description = page.getByRole("textbox", { name: "Card description", exact: true });
     await expect(notes).toHaveValue(firstNote);
+    // NEO-773: the description quick add built ends with the note, under "Notes:".
+    await expect(description).toHaveValue(new RegExp(`\\nNotes:\\n${escapeRe(firstNote)}$`));
     await notes.fill(editedNote);
     await cardNameBox.click(); // leaving the field saves it
     await expect(page.getByText(/^Saved Notes$/)).toBeVisible();
+    // NEO-773: the description follows the edit; the first note is gone from it.
+    await expect(description).toHaveValue(new RegExp(`\\nNotes:\\n${escapeRe(editedNote)}$`));
+    await expect(description).not.toHaveValue(new RegExp(escapeRe(firstNote)));
     await expectAccessible(page, { within: page.getByRole("dialog"), label: "Card drawer with Notes" });
     await page.getByRole("button", { name: "Done editing card" }).click();
     await expect(cardNameBox).toBeHidden();
@@ -107,6 +119,11 @@ test(
     await notes.fill("");
     await cardNameBox.click();
     await expect(page.getByText(/^Cleared Notes$/)).toBeVisible();
+    // NEO-773: clearing the note takes the block off the description. R2: the
+    // box still holds the builder's text (its Sport line) when it is checked.
+    await expect(description).toHaveValue(/^Sport: Baseball\.$/m);
+    await expect(description).not.toHaveValue(/^Notes:$/m);
+    await expect(description).not.toHaveValue(new RegExp(escapeRe(editedNote)));
     await page.getByRole("button", { name: "Done editing card" }).click();
     await expect(cardNameBox).toBeHidden();
 

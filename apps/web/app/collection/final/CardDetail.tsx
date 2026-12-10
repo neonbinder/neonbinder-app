@@ -67,6 +67,7 @@ import { isReportableSyncReason } from "@/lib/collection/sync-report";
 import { binderText, lineNames, lineSummary, lineWhat, type NamedBinder } from "./lineItems";
 import { useLineKeys } from "./lineKeys";
 import OwnCardNote from "./OwnCardNote";
+import ReleaseMyslabsHold from "./ReleaseMyslabsHold";
 import CopyPhotosField, { HeldPhotosField, LineThumb, PHOTO_SIDES, type HeldPhotos } from "./CopyPhotosField";
 import { usePageApi } from "./pageApi";
 import { parsePrice } from "./inventory/CommonPrice";
@@ -293,6 +294,13 @@ export default function CardDetail({
   /** NEO-431 — the add form's photos, waiting for Add. */
   const photosExt = useCopyPhotos();
   const [heldPhotos, setHeldPhotos] = useState<HeldPhotos>({});
+  /**
+   * NEO-774: "Not on MySlabs? List it" went through. The release takes `held`
+   * off the URL (so Back and a reload don't bring the line back), which would
+   * unmount the line that says "Queued"; this keeps it up. The panel is keyed
+   * by card, so it never carries to another.
+   */
+  const [queuedMyslabs, setQueuedMyslabs] = useState(false);
   /**
    * NEO-466: a photo starts resizing the moment it is held, so the Add press
    * finds it ready. A photo replaced or dropped first is never used: `addPhoto`
@@ -693,19 +701,31 @@ export default function CardDetail({
         </div>
       </div>
 
-      {held && (
+      {(held || queuedMyslabs) && (
         <div>
-          <p className="flex items-start gap-2 rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 text-sm text-notice-warn-ink">
-            <ExclamationTriangleIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            {/* "Report it" only beside a Report button; with no crew, where it is. */}
-            <span>{heldBackNotice(held.reason, held.platform, crew !== null)}</span>
-          </p>
+          {queuedMyslabs || (held?.platform === "myslabs" && held.reason === "mayBeListed") ? (
+            // NEO-774: the one held line with its own button; it swaps itself for "Queued" once released.
+            <ReleaseMyslabsHold
+              key={card.id}
+              cardId={card.id}
+              notice={held ? heldBackNotice(held.reason, held.platform) : ""}
+              onReleased={() => setQueuedMyslabs(true)}
+            />
+          ) : (
+            held && (
+              <p className="flex items-start gap-2 rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 text-sm text-notice-warn-ink">
+                <ExclamationTriangleIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                {/* "Report it" only beside a Report button; with no crew, where it is. */}
+                <span>{heldBackNotice(held.reason, held.platform, crew !== null)}</span>
+              </p>
+            )
+          )}
           {/* NEO-569: a reason only the crew can fix (a missing league, a
               link, a sheet row) is reported from here too, with the same
               form and the same "Reported" line as Sync status, about this
               card's set. Never an inline fix: a card's league is set by an
               admin in the set builder's card panel. */}
-          {crew && isReportableSyncReason(held.reason) && (
+          {crew && held && isReportableSyncReason(held.reason) && (
             <ReportToCrew
               crew={crew}
               set={{ setLabel: setLabel(card.set), marketplace: held.platform }}

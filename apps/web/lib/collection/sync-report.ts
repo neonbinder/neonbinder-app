@@ -70,6 +70,50 @@ export function isInformationalSyncReason(reason: string): boolean {
   return INFORMATIONAL.has(reason);
 }
 
+/**
+ * NEO-774 — reasons that are NB's own decision not to list a card: no price,
+ * a price outside what the marketplace takes, no condition, no photo, setup
+ * unfinished. The dashboard tells the seller to fix these; Inventory's Sync
+ * status tab never shows them (Jason, 2026-12-10: "The same rules as
+ * everything else. If it is an NB decision, ie missing price, price to low,
+ * etc then it does not show up. However if it is an error of any sort,
+ * including May be on MySlabs then it does"; NEO-759/NEO-762: NB holds are not
+ * errors). The graded holds (`INFORMATIONAL_SYNC_REASONS`) are NB decisions too.
+ */
+export const NB_DECISION_SYNC_REASONS = ["noPrice", "priceTooHigh", "noCondition", "noPhoto", "setupIncomplete"] as const;
+
+const NB_DECISION: ReadonlySet<string> = new Set(NB_DECISION_SYNC_REASONS);
+
+/** True for a held-back reason that is NB's own decision not to list (informational ones included). */
+export function isNbDecisionSyncReason(reason: string): boolean {
+  return NB_DECISION.has(reason) || isInformationalSyncReason(reason);
+}
+
+/**
+ * NEO-774 — a held-back reason the Sync status tab shows as "held back": an
+ * error of some sort that is not a reportable one (those are the pink errors),
+ * today only MySlabs' `mayBeListed`. Everything that is neither an NB decision
+ * nor reportable lands here, so a reason added later shows rather than hides.
+ */
+export function isTabHeldSyncReason(reason: string): boolean {
+  return !isReportableSyncReason(reason) && !isNbDecisionSyncReason(reason);
+}
+
+/** How many of a record's kept problems the Sync status tab counts as held back (`isTabHeldSyncReason`). */
+export function tabHeldBackOf(problems: ReadonlyArray<{ reason: string }>): number {
+  return problems.filter((p) => isTabHeldSyncReason(p.reason)).length;
+}
+
+/**
+ * How many cards a sync run holds back that the collector is told about: the
+ * record's own total, less the purely informational holds among the problems
+ * it kept (`INFORMATIONAL_SYNC_REASONS`). The dashboard's Sync status count;
+ * the Sync status tab counts with `tabHeldBackOf`.
+ */
+export function heldBackOf(total: number, problems: ReadonlyArray<{ reason: string }>): number {
+  return Math.max(0, total - problems.filter((p) => isInformationalSyncReason(p.reason)).length);
+}
+
 /** Does any of these held-back cards carry a reason worth reporting? */
 export function hasReportableCard(cards: ReadonlyArray<{ reason: string }>): boolean {
   return cards.some((c) => isReportableSyncReason(c.reason));
@@ -91,14 +135,18 @@ export const QUEUE_SET_LINE_FROM = 5;
 /**
  * NEO-759 — what a sync record keeps when its held-back list is cut at `max`
  * (`MAX_STORED_PROBLEMS`). A list that fits is kept as it is; a longer one
- * keeps the reportable reasons first (stable within each group), so a cut never
- * drops an error the seller can report in favour of a hold they can fix.
+ * keeps the reportable reasons first, then the ones the Sync status tab shows
+ * as held back (`isTabHeldSyncReason`, e.g. MySlabs' `mayBeListed`), then the
+ * rest (stable within each group), so a cut never drops an error the seller can
+ * report, or a hold the tab and `releaseMyslabsPosting` need, in favour of an NB
+ * decision hold.
  */
 export function storedProblems<P extends { reason: string }>(problems: readonly P[], max: number): P[] {
   if (problems.length <= max) return problems.slice();
   const errors = problems.filter((p) => isReportableSyncReason(p.reason));
-  const rest = problems.filter((p) => !isReportableSyncReason(p.reason));
-  return [...errors, ...rest].slice(0, max);
+  const tabHeld = problems.filter((p) => isTabHeldSyncReason(p.reason));
+  const rest = problems.filter((p) => !isReportableSyncReason(p.reason) && !isTabHeldSyncReason(p.reason));
+  return [...errors, ...tabHeld, ...rest].slice(0, max);
 }
 
 /** Held-back cards one report keeps (the rest still count in its `heldBack`). */
@@ -136,7 +184,8 @@ export type HeldBackReason =
   | "setupIncomplete"
   | "noLeague"
   | "titleTooLong"
-  | "graderNotTaken";
+  | "graderNotTaken"
+  | "mayBeListed";
 
 /**
  * NEO-720 — the sentence a held-back card carries in a request's Sync status
@@ -201,6 +250,7 @@ export function heldBackSentence(
         : `${name} listings need a league, and this card doesn't have one yet. Report it and our crew sets it.`,
     titleTooLong: `Its title is ${titleCap}, and we won't chop it. Once we shorten it on our end, it goes up on the next sync.`,
     graderNotTaken: `${name} doesn't take this grading company, so this graded copy is held back.`,
+    mayBeListed: `We may have already listed this card on ${name}, but never heard back. Check your ${name} listings before you list it again.`,
   };
   const sentence = base[problem.reason];
   if (problem.reason === "rejected" && detail) return `${sentence} Reason: ${/[.!?]$/.test(detail) ? detail : `${detail}.`}`;

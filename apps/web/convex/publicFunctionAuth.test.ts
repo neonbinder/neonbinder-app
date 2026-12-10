@@ -3340,6 +3340,35 @@ describe("NEO-415: eBay connection surface", () => {
   });
 });
 
+describe("NEO-774: listingDrainMyslabs' one public function", () => {
+  const src = readFileSync(join(__dirname, "listingDrainMyslabs.ts"), "utf8");
+
+  test.each([["listingDrainMyslabs.ts", "releaseMyslabsPosting", "mutation"]])(
+    "%s :: %s is declared %s",
+    (file, fn, kind) => {
+      expect(readFileSync(join(__dirname, file), "utf8")).toContain(`export const ${fn} = ${kind}({`);
+    },
+  );
+
+  test("the public surface of listingDrainMyslabs.ts is exactly releaseMyslabsPosting", () => {
+    const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
+    expect(publicFns).toEqual(["releaseMyslabsPosting"]);
+  });
+
+  test("releaseMyslabsPosting resolves the caller before any read, write or schedule", () => {
+    const at = src.indexOf("export const releaseMyslabsPosting = ");
+    const handler = src.indexOf("handler: async (ctx", at);
+    const body = src.slice(handler, src.indexOf("\n});\n", handler));
+    const gateAt = body.indexOf("await getCurrentUserId(ctx)");
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+    // A refusal for no caller comes before anything else touches the context.
+    const refusalAt = body.indexOf("if (!ownerId) return");
+    expect(refusalAt).toBeGreaterThan(gateAt);
+    expect(body.slice(gateAt, refusalAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+  });
+});
+
 describe("NEO-749: MySlabs connection surface", () => {
   test("the connection query, the settings mutations and both actions refuse an anonymous caller", async () => {
     const t = convexTest(schema, modules);
@@ -4490,7 +4519,8 @@ describe("NEO-574: the career check reads are admin-gated; the writer is interna
 
 /**
  * NEO-555 — the fake eBay test controls (`testing.fakeEbayConsent`,
- * `testing.setMyEbaySeller`, `testing.addMyEbayOrder`) and the poll-now
+ * `testing.setMyEbaySeller`, `testing.addMyEbayOrder`), the read of a listed
+ * item (`testing.readMyEbayItem`, NEO-773) and the poll-now
  * control (`testing.pollMySalesNow`). Public because the stand-in consent page
  * and the E2E hops call them as the signed-in suite account, so they carry the
  * testing seeds' locks: refused to an anonymous caller, refused where
@@ -4511,6 +4541,8 @@ describe("NEO-555: the fake eBay test controls are locked like the other testing
       (t) => t.action(api.testing.addMyEbayOrder, { order: { lines: [{ listedCardNumber: "1", quantity: 1 }] } }),
     ],
     ["testing.pollMySalesNow", (t) => t.action(api.testing.pollMySalesNow, { platform: "ebay" })],
+    // NEO-773: the read-only look at what NB sent eBay for one of the caller's listed cards.
+    ["testing.readMyEbayItem", (t) => t.action(api.testing.readMyEbayItem, { cardNumber: "1" })],
   ];
 
   afterEach(() => {
@@ -4537,7 +4569,7 @@ describe("NEO-555: the fake eBay test controls are locked like the other testing
 /**
  * NEO-749 — the fake MySlabs test controls (`testing.getMyFakeMyslabsKey`,
  * `testing.connectMyFakeMyslabsSeller`, `testing.markMyMyslabsSlab`,
- * `testing.listMyMyslabsSlabs`) and `testing.pollMySalesNow` for MySlabs.
+ * `testing.listMyMyslabsSlabs`, `testing.endMyMyslabsSlab`) and `testing.pollMySalesNow` for MySlabs.
  * Public because the E2E hop (`/testing/myslabs-fake`) calls them as the
  * signed-in suite account, so they carry the same locks as the fake eBay's:
  * refused to an anonymous caller, refused where `TESTING_RESET_SECRET` is unset
@@ -4551,6 +4583,7 @@ describe("NEO-749: the fake MySlabs test controls are locked like the other test
     ["testing.connectMyFakeMyslabsSeller", (t) => t.action(api.testing.connectMyFakeMyslabsSeller, {})],
     ["testing.markMyMyslabsSlab", (t) => t.action(api.testing.markMyMyslabsSlab, { slabId: "1", event: "PAYMENT_COMPLETE" })],
     ["testing.listMyMyslabsSlabs", (t) => t.action(api.testing.listMyMyslabsSlabs, {})],
+    ["testing.endMyMyslabsSlab", (t) => t.action(api.testing.endMyMyslabsSlab, { slabId: "1" })],
     ["testing.pollMySalesNow (myslabs)", (t) => t.action(api.testing.pollMySalesNow, { platform: "myslabs" })],
   ];
 
@@ -5192,6 +5225,182 @@ describe("NEO-381: catalog stock photos", () => {
     const save = edits.indexOf("export const saveCatalogPhotoEdit = ");
     const handler = edits.indexOf("handler: async (ctx", save);
     expect(edits.slice(handler, handler + 200)).toMatch(/const adminId = await requireAdmin\(ctx\);/);
+  });
+});
+
+/**
+ * NEO-773 — "Update Cards" is operator tooling (`requireAdmin`): it rewrites
+ * the attributes of every card under a row. A refused call must not have
+ * written a card or a row. The pressed row is the set; the insert beneath it
+ * holds the value, so an admin's page really changes the card (the refusals are
+ * not vacuous).
+ */
+describe("NEO-773: Update Cards is admin-gated", () => {
+  async function seedTree(t: ReturnType<typeof convexTest>) {
+    return t.run(async (ctx) => {
+      const mk = (level: "sport" | "year" | "setName" | "insert", value: string, parentId?: Id<"selectorOptions">) =>
+        ctx.db.insert("selectorOptions", {
+          level,
+          value,
+          ...(parentId ? { parentId } : {}),
+          platformData: {},
+          children: [],
+          lastUpdated: 1_700_000_000_000,
+          ...(level === "insert" ? { features: { cardThickness: "35" } } : {}),
+        });
+      const sport = await mk("sport", "Baseball");
+      const year = await mk("year", "2024", sport);
+      const setId = await mk("setName", "Topps", year);
+      const insertId = await mk("insert", "Chrome", setId);
+      await ctx.db.patch(setId, { children: [insertId] });
+      const cardId = await insertTestCard(ctx, {
+        selectorOptionId: insertId,
+        cardNumber: "1",
+        cardName: "Card",
+        platformData: {},
+        sortOrder: 0,
+        lastUpdated: 1_700_000_000_000,
+        features: { cardThickness: "20" },
+      });
+      return { setId, insertId, cardId };
+    });
+  }
+  const thickness = (t: ReturnType<typeof convexTest>, cardId: Id<"cardChecklist">) =>
+    t.run(async (ctx) => (await ctx.db.get(cardId))?.features?.cardThickness ?? null);
+  const CALLS: Array<
+    [string, (t: ReturnType<typeof convexTest>, rowId: Id<"selectorOptions">) => Promise<unknown>]
+  > = [
+    ["cardFeaturesResolve.updateCardsPlan", (t, rowId) => t.query(api.cardFeaturesResolve.updateCardsPlan, { selectorOptionId: rowId })],
+    [
+      "cardFeaturesResolve.updateCardsPage",
+      (t, rowId) => t.mutation(api.cardFeaturesResolve.updateCardsPage, { selectorOptionId: rowId, cursor: null }),
+    ],
+  ];
+
+  test.each(CALLS)("%s rejects an anonymous caller and updates nothing", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    const ids = await seedTree(t);
+    await expect(call(t, ids.setId)).rejects.toThrow(/not authenticated/i);
+    expect(await thickness(t, ids.cardId)).toBe("20");
+  });
+
+  test.each(CALLS)("%s rejects a signed-in non-admin and updates nothing", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    const ids = await seedTree(t);
+    await expect(call(t.withIdentity({ subject: "member", role: "member" }) as never, ids.setId)).rejects.toThrow(
+      /admin access required/i,
+    );
+    expect(await thickness(t, ids.cardId)).toBe("20");
+  });
+
+  test("an admin's page updates the card from its own row", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seedTree(t);
+    const page = await t
+      .withIdentity(ADMIN)
+      .mutation(api.cardFeaturesResolve.updateCardsPage, { selectorOptionId: ids.setId, cursor: null });
+    expect(page.updated).toBe(1);
+    expect(page.cursor).toBeNull();
+    expect(await thickness(t, ids.cardId)).toBe("35");
+  });
+
+  test("an admin's plan counts it without writing", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seedTree(t);
+    const plan = await t
+      .withIdentity(ADMIN)
+      .query(api.cardFeaturesResolve.updateCardsPlan, { selectorOptionId: ids.setId });
+    expect(plan.cardsToChange).toBe(1);
+    expect(await thickness(t, ids.cardId)).toBe("20");
+  });
+
+  test("both calls the admin gate before any read or write", () => {
+    const src = readFileSync(join(__dirname, "cardFeaturesResolve.ts"), "utf8");
+    for (const name of ["updateCardsPlan", "updateCardsPage"]) {
+      const at = src.indexOf(`export const ${name} = `);
+      const handler = src.indexOf("handler: async (ctx", at);
+      const body = src.slice(handler, handler + 300);
+      const gateAt = body.indexOf("await requireAdmin(ctx)");
+      expect(gateAt, name).toBeGreaterThan(-1);
+      expect(body.slice(0, gateAt), name).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+    }
+  });
+});
+
+/**
+ * NEO-773 — `selectorOptions.setSelectorOptionFeature` follows an edit down the
+ * set (`followFeatureEditDown` patches the rows beneath that hold the old
+ * value). It stays `requireAdmin`; a refused call must write neither the row
+ * pressed nor the one beneath it. The admin call proves the follow really runs,
+ * so the refusals are not vacuous.
+ */
+describe("NEO-773: setSelectorOptionFeature follow-down is admin-gated", () => {
+  async function seedSet(t: ReturnType<typeof convexTest>) {
+    return t.run(async (ctx) => {
+      const mk = (level: "setName" | "variantType", value: string, parentId?: Id<"selectorOptions">) =>
+        ctx.db.insert("selectorOptions", {
+          level,
+          value,
+          ...(parentId ? { parentId } : {}),
+          platformData: {},
+          children: [],
+          lastUpdated: 1_700_000_000_000,
+          features: { cardThickness: "20" },
+        });
+      const setId = await mk("setName", "Topps");
+      const typeId = await mk("variantType", "Insert", setId);
+      await ctx.db.patch(setId, { children: [typeId] });
+      return { setId, typeId };
+    });
+  }
+  const thicknesses = (t: ReturnType<typeof convexTest>, ids: { setId: Id<"selectorOptions">; typeId: Id<"selectorOptions"> }) =>
+    t.run(async (ctx) => [
+      (await ctx.db.get(ids.setId))?.features?.cardThickness ?? null,
+      (await ctx.db.get(ids.typeId))?.features?.cardThickness ?? null,
+    ]);
+  const args = (setId: Id<"selectorOptions">) => ({
+    selectorOptionId: setId,
+    key: "cardThickness",
+    value: "35",
+  });
+
+  test("rejects an anonymous caller and writes neither row", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seedSet(t);
+    await expect(t.mutation(api.selectorOptions.setSelectorOptionFeature, args(ids.setId))).rejects.toThrow(
+      /not authenticated/i,
+    );
+    expect(await thicknesses(t, ids)).toEqual(["20", "20"]);
+  });
+
+  test("rejects a signed-in non-admin and writes neither row", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seedSet(t);
+    await expect(
+      t
+        .withIdentity({ subject: "member", role: "member" })
+        .mutation(api.selectorOptions.setSelectorOptionFeature, args(ids.setId)),
+    ).rejects.toThrow(/admin access required/i);
+    expect(await thicknesses(t, ids)).toEqual(["20", "20"]);
+  });
+
+  test("an admin's edit reaches the set and the type beneath it", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seedSet(t);
+    await t.withIdentity(ADMIN).mutation(api.selectorOptions.setSelectorOptionFeature, args(ids.setId));
+    expect(await thicknesses(t, ids)).toEqual(["35", "35"]);
+  });
+
+  test("the handler gates on admin before the follow-down", () => {
+    const src = readFileSync(join(__dirname, "selectorOptions.ts"), "utf8");
+    const at = src.indexOf("export const setSelectorOptionFeature = ");
+    const handler = src.indexOf("handler: async (ctx", at);
+    const body = src.slice(handler, handler + 3000);
+    const gateAt = body.indexOf("await requireAdmin(ctx)");
+    const followAt = body.indexOf("followFeatureEditDown(");
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(followAt).toBeGreaterThan(gateAt);
+    expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
   });
 });
 

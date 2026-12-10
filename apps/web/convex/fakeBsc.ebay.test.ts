@@ -368,6 +368,17 @@ describe("setFaults for eBay paths", () => {
     expect(bodyOf(spy).rules).toMatchObject([{ kind: "myslabsRefusal", match: { cardId: "card1" } }]);
   });
 
+  test("a myslabsLostCreate rule on the MySlabs slab create goes through (NEO-774)", async () => {
+    armFake();
+    const spy = stubFetch(() => Response.json({ ok: true }));
+    expect(
+      await set([
+        rule({ kind: "myslabsLostCreate", status: undefined, errorIds: undefined, times: 1, match: { method: "POST", pathTemplate: "myslabs/api/v2/slabs", cardId: "card1" } }),
+      ]),
+    ).toEqual({ ok: true, skipped: false });
+    expect(bodyOf(spy).rules).toMatchObject([{ kind: "myslabsLostCreate", times: 1, match: { cardId: "card1" } }]);
+  });
+
   test("a trailing /* is accepted on an eBay template, and the existing kinds still work on it", async () => {
     armFake();
     const spy = stubFetch(() => Response.json({ ok: true }));
@@ -414,6 +425,9 @@ describe("setFaults for eBay paths", () => {
     ["unauthorized on a BSC template", { kind: "unauthorized", status: undefined, errorIds: undefined, match: { method: "GET", pathTemplate: "seller/order/:id" } }],
     ["myslabsRefusal on a BSC template", { kind: "myslabsRefusal", status: undefined, errorIds: undefined, match: { method: "POST", pathTemplate: "seller/order/:id" } }],
     ["myslabsRefusal on an eBay template", { kind: "myslabsRefusal", status: undefined, errorIds: undefined }],
+    ["myslabsLostCreate on a BSC template", { kind: "myslabsLostCreate", status: undefined, errorIds: undefined, match: { method: "POST", pathTemplate: "seller/order/:id" } }],
+    ["myslabsLostCreate on an eBay template", { kind: "myslabsLostCreate", status: undefined, errorIds: undefined }],
+    ["status on a myslabsLostCreate rule", { kind: "myslabsLostCreate", errorIds: undefined, match: { method: "POST", pathTemplate: "myslabs/api/v2/slabs" } }],
     ["status on a myslabsRefusal rule", { kind: "myslabsRefusal", errorIds: undefined, match: { method: "POST", pathTemplate: "myslabs/api/v2/slabs" } }],
     ["ebayError on a MySlabs template", { match: { method: "PUT", pathTemplate: "myslabs/api/v2/slabs/:slabId" } }],
     ["status on a 429 rule", { kind: "429", errorIds: undefined }],

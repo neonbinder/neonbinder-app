@@ -264,6 +264,9 @@ test(
     await expect(ebayClean).toBeVisible();
     await expect(seeded.getByRole("button")).toHaveCount(0);
     await expect(seeded.getByText(/\berrors?\b/)).toHaveCount(0);
+    // Nor is it "held back": Jason, "If it is an NB decision, ie missing price, price to low, etc then it does
+    // not show up." (NEO-762; the positive line above keeps this negative from passing on a dead page.)
+    await expect(seeded.getByText(/held back/)).toHaveCount(0);
     await expectAccessible(page, { label: "Inventory Sync status, a set held only for no price and a queued card" });
 
     // --- Now the marketplace turned the card down: the same set's record, rewritten ---

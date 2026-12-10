@@ -9,11 +9,12 @@ import { api } from "@/convex/_generated/api";
 //   /testing/myslabs-fake?slabs=1                   list the slabs NeonBinder listed on the caller's fake seller
 //   /testing/myslabs-fake?sell=<slabId>[&as=<how>]  move one slab through a sale; <how> is
 //                                                   pending (sold, not yet paid), paid (the default) or nonpayment
+//   /testing/myslabs-fake?end=<slabId>              end one slab as the collector would on MySlabs (their own seller session, DELETE)
 //   /testing/myslabs-fake?poll=1                    run the caller's MySlabs sales poll now and wait for it
 // This page waits for the Convex client to pick up the Clerk session, calls the
 // matching auth-scoped testing action (the caller's own fake MySlabs seller
 // only), prints the outcome and STAYS: the spec reads the status line, then goes
-// on. Exactly one of seller / slabs / sell / poll per visit (`as` only beside
+// on. Exactly one of seller / slabs / sell / end / poll per visit (`as` only beside
 // `sell`). It mirrors /testing/ebay-fake.
 //
 // It exists because a spec has no other way to reach a Convex action, and the
@@ -44,14 +45,15 @@ type Op =
   | { kind: "key" }
   | { kind: "slabs" }
   | { kind: "sell"; slabId: string; as: SaleWord }
+  | { kind: "end"; slabId: string }
   | { kind: "poll" };
 
 const isSaleWord = (v: string): v is SaleWord => Object.prototype.hasOwnProperty.call(SALE_EVENTS, v);
 
 /** The one operation the URL asks for, or the reason it is malformed. */
 function readOp(params: URLSearchParams): Op | string {
-  const asked = (["seller", "slabs", "sell", "poll"] as const).filter((k) => params.has(k));
-  if (asked.length !== 1) return "Give exactly one of ?seller=, ?slabs=1, ?sell= or ?poll=1.";
+  const asked = (["seller", "slabs", "sell", "end", "poll"] as const).filter((k) => params.has(k));
+  if (asked.length !== 1) return "Give exactly one of ?seller=, ?slabs=1, ?sell=, ?end= or ?poll=1.";
   const [which] = asked;
   if (which !== "sell" && params.has("as")) return "?as= goes only beside ?sell=.";
   if (which === "poll") return params.get("poll") === "1" ? { kind: "poll" } : "Give exactly ?poll=1.";
@@ -61,6 +63,10 @@ function readOp(params: URLSearchParams): Op | string {
     if (seller === "1") return { kind: "connect" };
     if (seller === "key") return { kind: "key" };
     return "?seller= wants 1 (connect) or key.";
+  }
+  if (which === "end") {
+    const endId = params.get("end") ?? "";
+    return /^[1-9][0-9]{0,15}$/.test(endId) ? { kind: "end", slabId: endId } : "?end= wants a slab id (a whole number).";
   }
   const slabId = params.get("sell") ?? "";
   if (!/^[1-9][0-9]{0,15}$/.test(slabId)) return "?sell= wants a slab id (a whole number).";
@@ -75,6 +81,7 @@ function TestingMyslabsFakeContent() {
   const connect = useAction(api.testing.connectMyFakeMyslabsSeller);
   const listSlabs = useAction(api.testing.listMyMyslabsSlabs);
   const markSlab = useAction(api.testing.markMyMyslabsSlab);
+  const endSlab = useAction(api.testing.endMyMyslabsSlab);
   const pollNow = useAction(api.testing.pollMySalesNow);
   const [searchParams] = useSearchParams();
   const query = searchParams.toString();
@@ -113,13 +120,17 @@ function TestingMyslabsFakeContent() {
         } else if (op.kind === "slabs") {
           setStatus("Reading the slabs...");
           const done = await listSlabs({});
-          const shown = done.slabs.map((s) => `slab ${s.id} ${s.status} ${usd(s.priceCents)} ship ${usd(s.shippingCents)} "${s.title}"`).join("; ");
+          const shown = done.slabs.map((s) => `slab ${s.id} ${s.status} ${usd(s.priceCents)} ship ${usd(s.shippingCents)}${s.minimumOfferCents === undefined ? "" : ` min ${usd(s.minimumOfferCents)}`} "${s.title}"`).join("; ");
           const count = done.total > done.slabs.length ? `${done.total} (showing ${done.slabs.length})` : String(done.total);
           setStatus(`Slabs: ${count}.${shown.length > 0 ? ` ${shown}.` : ""}`);
         } else if (op.kind === "sell") {
           setStatus("Marking the slab...");
           await markSlab({ slabId: op.slabId, event: SALE_EVENTS[op.as] });
           setStatus(`Slab ${op.slabId} marked ${op.as}.`);
+        } else if (op.kind === "end") {
+          setStatus("Ending the slab...");
+          await endSlab({ slabId: op.slabId });
+          setStatus(`Slab ${op.slabId} ended.`);
         } else {
           setStatus("Polling...");
           const done = await pollNow({ platform: "myslabs" });
@@ -130,7 +141,7 @@ function TestingMyslabsFakeContent() {
         setStatus(`Error: ${msg}`);
       }
     })();
-  }, [isAuthenticated, isLoading, query, getKey, connect, listSlabs, markSlab, pollNow]);
+  }, [isAuthenticated, isLoading, query, getKey, connect, listSlabs, markSlab, endSlab, pollNow]);
 
   return (
     <main className="flex items-center justify-center min-h-screen bg-surface">

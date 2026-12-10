@@ -30,7 +30,13 @@
  * spies. This component does not call useQuery.
  */
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -230,7 +236,7 @@ describe("CardFeaturesEditor — clearing a per-card feature (NEO-217)", () => {
     vi.restoreAllMocks();
   });
 
-  it("emptying a text feature calls setCardFeature with \"\"", async () => {
+  it('emptying a text feature calls setCardFeature with ""', async () => {
     renderEditor({ cardFeatures: { signedBy: "Mike Trout" } });
 
     const signedByInput = screen.getByLabelText(
@@ -289,5 +295,125 @@ describe("CardFeaturesEditor — clearing a per-card feature (NEO-217)", () => {
     });
 
     expect(mockSetCardFeature).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * NEO-773 a11y — show and hide are ONE mounted button: `aria-expanded` and
+ * `aria-controls` on it, focus stays on it across a toggle, and its hit area is
+ * padded to WCAG 2.5.8's 24px without moving it (`p-2 -m-2`, the house pattern).
+ */
+describe("CardFeaturesEditor — the features toggle is one button (NEO-773)", () => {
+  function renderCollapsed() {
+    return render(
+      <CardFeaturesEditor
+        cardChecklistId={CARD_CHECKLIST_ID}
+        cardFeatures={{}}
+        ancestorSport="Baseball"
+      />,
+    );
+  }
+
+  it("reports aria-expanded false while collapsed and true once open, under the same two names", () => {
+    renderCollapsed();
+    const toggle = screen.getByRole("button", { name: "Show features editor" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toBe("Show features ▾");
+
+    fireEvent.click(toggle);
+
+    const hide = screen.getByRole("button", { name: "Hide features editor" });
+    expect(hide.getAttribute("aria-expanded")).toBe("true");
+    expect(hide.textContent).toBe("Hide ▴");
+    expect(
+      screen.queryByRole("button", { name: "Show features editor" }),
+    ).toBeNull();
+  });
+
+  it("keeps the same button element mounted across show and hide", () => {
+    renderCollapsed();
+    const toggle = screen.getByRole("button", { name: "Show features editor" });
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Hide features editor" })).toBe(
+      toggle,
+    );
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Show features editor" })).toBe(
+      toggle,
+    );
+    expect(screen.queryByLabelText("Card features editor")).toBeNull();
+  });
+
+  it("aria-controls names the panel's id, collapsed and open", () => {
+    renderCollapsed();
+    const toggle = screen.getByRole("button", { name: "Show features editor" });
+    const controls = toggle.getAttribute("aria-controls");
+    expect(controls).toBeTruthy();
+    // Collapsed: the panel is not rendered yet, so the id points at nothing.
+    expect(document.getElementById(controls!)).toBeNull();
+
+    fireEvent.click(toggle);
+
+    expect(toggle.getAttribute("aria-controls")).toBe(controls);
+    const panel = screen.getByLabelText("Card features editor");
+    expect(panel.id).toBe(controls);
+    expect(document.getElementById(controls!)).toBe(panel);
+  });
+
+  it("the open panel is a named group, so its label is announced", () => {
+    renderCollapsed();
+    fireEvent.click(screen.getByRole("button", { name: "Show features editor" }));
+    const panel = screen.getByRole("group", { name: "Card features editor" });
+    expect(panel).toBe(screen.getByLabelText("Card features editor"));
+  });
+
+  it("two editors on one page get distinct panel ids", () => {
+    render(
+      <>
+        <CardFeaturesEditor
+          cardChecklistId={CARD_CHECKLIST_ID}
+          cardFeatures={{}}
+        />
+        <CardFeaturesEditor
+          cardChecklistId={CARD_CHECKLIST_ID}
+          cardFeatures={{}}
+        />
+      </>,
+    );
+    const [a, b] = screen.getAllByRole("button", {
+      name: "Show features editor",
+    });
+    expect(a.getAttribute("aria-controls")).not.toBe(
+      b.getAttribute("aria-controls"),
+    );
+  });
+
+  it("focus stays on the button after a keyboard toggle, both ways", () => {
+    renderCollapsed();
+    const toggle = screen.getByRole("button", { name: "Show features editor" });
+
+    // happy-dom does not turn Enter / Space on a button into a click, as a
+    // browser does (Enter on keydown, Space on keyup), so the click is sent
+    // by hand between the real key events.
+    toggle.focus();
+    expect(document.activeElement).toBe(toggle);
+
+    fireEvent.keyDown(toggle, { key: "Enter" });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(toggle);
+
+    fireEvent.keyDown(toggle, { key: " " });
+    fireEvent.keyUp(toggle, { key: " " });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("pads the hit area to 24px without moving the button (p-2 -m-2)", () => {
+    renderCollapsed();
+    const toggle = screen.getByRole("button", { name: "Show features editor" });
+    expect(toggle.className).toContain("p-2");
+    expect(toggle.className).toContain("-m-2");
   });
 });

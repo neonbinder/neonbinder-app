@@ -22,7 +22,7 @@
  * the owner only (`connectionState`). The route itself is `http.ts`.
  */
 import { ConvexError, v } from "convex/values";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import { action, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -30,6 +30,7 @@ import { requireSignedIn } from "./auth";
 import { isPlatformPaused } from "./marketplacePause";
 import { kickListingDrain, listingStateOf, pushesCounts, stopListingForSite } from "./listingOutbox";
 import { platformSettings } from "./listingSync";
+import { dropMyslabsHold, hasMyslabsHold } from "./lib/myslabsHold";
 import { myslabsConfig, myslabsConfigured } from "./lib/myslabsEnv";
 import { waitForMyslabsDrainToStandDown } from "./lib/myslabsDrainWait";
 import {
@@ -469,6 +470,23 @@ export const markMyslabsLinksEnded = internalMutation({
   },
 });
 
+/** Drops the card's `mayBeListed` problem from the owner's MySlabs sync record for its set, when it carries one. */
+async function dropHeldProblem(ctx: MutationCtx, ownerId: string, cardId: Id<"cardChecklist">, now: number): Promise<void> {
+  const card = await ctx.db.get(cardId);
+  if (!card) return;
+  // `.take(2)`, not `.unique()`: a duplicate row must never fail a Disconnect, and
+  // each row that carries the hold drops it.
+  const syncs = await ctx.db
+    .query("marketplaceListingSyncs")
+    .withIndex("by_owner_variant_platform", (q) =>
+      q.eq("ownerId", ownerId).eq("variantId", card.selectorOptionId).eq("platform", "myslabs"),
+    )
+    .take(2);
+  for (const sync of syncs) {
+    if (hasMyslabsHold(sync, cardId)) await dropMyslabsHold(ctx, sync, cardId, now);
+  }
+}
+
 /**
  * One page of the owner's MySlabs link rows, deleted (Disconnect, after the
  * stored session is gone). A row still `live` (a slab MySlabs would not end) or
@@ -489,10 +507,18 @@ export const purgeMyslabsLinksPage = internalMutation({
       .withIndex("by_owner_card_key", (q) => q.eq("ownerId", args.ownerId))
       .paginate({ numItems: PURGE_PAGE, cursor: args.cursor });
     let keptLive = 0;
+    const now = Date.now();
     for (const row of page.page) {
-      if (args.dropHeld === true) await ctx.db.delete(row._id);
-      else if (row.status === "live") keptLive += 1;
-      else if (row.status !== "pending") await ctx.db.delete(row._id);
+      const gone = args.dropHeld === true || (row.status !== "live" && row.status !== "pending");
+      if (!gone) {
+        if (row.status === "live") keptLive += 1;
+        continue;
+      }
+      await ctx.db.delete(row._id);
+      // A `posting` link with no slab id is the lost-create hold's other half
+      // (`releaseMyslabsPosting` needs both): with the link gone the card is
+      // no longer held, so its `mayBeListed` problem leaves the sync record too.
+      if (row.status === "posting" && row.slabId === undefined) await dropHeldProblem(ctx, args.ownerId, row.cardId, now);
     }
     return { cursor: page.continueCursor, isDone: page.isDone, keptLive };
   },

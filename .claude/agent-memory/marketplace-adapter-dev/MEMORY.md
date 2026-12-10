@@ -127,4 +127,5 @@
 - [New MySlabs capture variant touch list](reference_new_myslabs_capture_variant_touch_list.md) — variant const + sample answer + endpoint list; text to findings, never a capture; API vs webhook wire forms
 - [Fake built from a spec gets error shapes wrong](reference_fake_built_from_spec_gets_error_shapes_wrong.md) — probe real refusals; DRF {field:[msg]} not spec {error}; 500 on long title is last
 - [Set Up fetchLine hop is structural](reference_set_up_fetch_line_node_hop_is_structural.md) — V8 fetchLine -> "use node" adapters needs runAction; MAX_IN_FLIGHT_PER_SIDE is browser-only
+- [Unconfirmed lookup = every unanswered POST is a hold](reference_unconfirmed_lookup_turns_every_unanswered_post_into_a_hold.md) — found/unconfirmed lookup: 429/503 `posting` links hold mayBeListed; 429 is the case to decide
 - [Fault after the router via res.locals](reference_fault_after_the_router_via_res_locals.md) — lost-create style fault: flag + next(), router swaps the answer; spend-at-match; count via control route

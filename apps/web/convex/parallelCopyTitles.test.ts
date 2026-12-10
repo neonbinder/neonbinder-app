@@ -387,6 +387,34 @@ describe("failingTitles", () => {
     await drainScheduled(t);
   });
 
+  // NEO-773 — `inputs.describedFeatures` and `inputs.notes` ride the returns
+  // validator; convex-test enforces `returns`, so a validator that lacks either
+  // throws `ReturnsValidationError: Object contains extra field`.
+  test("NEO-773: a failing copy that carries notes and a thickness over 20 is listed, those facts riding along", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seed(t);
+    await addSourceCard(t, ids.anime, {
+      cardNumber: "3",
+      cardName: "Mike Trout",
+      playerIds: [ids.trout],
+    });
+    expect((await build(t, ids.parallel)).titlesToFix).toBe(1);
+    // The copy is the card the dialog lists, so notes and thickness go on it.
+    const copy = (await byNumber(t, ids.parallel)).get("3")!;
+    await t.run(async (ctx) =>
+      ctx.db.patch(copy._id, {
+        notes: "Sharp corners.",
+        features: { ...copy.features, cardThickness: "35" },
+      }),
+    );
+
+    const page = await failingTitles(t, ids.parallel);
+
+    expect(page.cards.map((c) => c.cardNumber)).toEqual(["3"]);
+    expect(page.cards[0].inputs.notes).toBe("Sharp corners.");
+    expect(page.cards[0].inputs.describedFeatures).toEqual({ cardThicknessPt: 35 });
+  });
+
   test(`returns at most ${MAX_TITLE_FIXES} cards and counts the rest`, async () => {
     const t = convexTest(schema, modules);
     const ids = await seed(t);

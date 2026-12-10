@@ -146,6 +146,21 @@ describe("ebayCardFacts — the card's traits come from its chips (NEO-693)", ()
     );
   });
 
+  test("the card's own Card Thickness reaches the facts and the aspect as <n>pt (NEO-773)", async () => {
+    const t = convexTest(schema, modules);
+    const s = await seed(t, { on: false });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(s.onInsert, { features: { cardThickness: "35" } });
+    });
+    const facts = await factsOf(t, s.onInsert);
+    expect(facts.cardThickness).toBe("35");
+    expect(buildEbayAspects(facts as EbayAspectFacts)["Card Thickness"]).toEqual(["35pt"]);
+    // A card with none carries no fact and no aspect.
+    const none = await factsOf(t, s.onGold);
+    expect(none.cardThickness).toBeUndefined();
+    expect(buildEbayAspects(none as EbayAspectFacts)["Card Thickness"]).toBeUndefined();
+  });
+
   test("a card with no chips has no Features and is not autographed", async () => {
     const t = convexTest(schema, modules);
     const s = await seed(t, { on: false });

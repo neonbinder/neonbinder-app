@@ -110,7 +110,7 @@ describe("addCustomCard inherits the write-once feature snapshot (NEO-71-74)", (
     // the same way at setName creation and copy down identically.
     expect(f.cardSize).toBe("Standard");
     expect(f.cardMaterial).toBe("Card Stock");
-    expect(f.cardThickness).toBe("20pt");
+    expect(f.cardThickness).toBe("20");
     expect(f.language).toBe("English");
     expect(f.countryOfOrigin).toBe("USA");
     // season defaults from the year node and copies down through

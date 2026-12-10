@@ -2487,6 +2487,20 @@ describe("SetAttributesPanel — Saving until the write lands (NEO-412)", () => 
     expect(screen.getByRole("alert").textContent).toBe("");
   });
 
+  it("Update Cards adds a polite span, not a second status landmark; the toast stays the one role=status", () => {
+    currentRow = makeRow({ level: "insert", value: "Gold Foil", features: {} });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    const button = screen.getByRole("button", { name: "Update Cards" });
+    const span = button.parentElement?.parentElement?.querySelector<HTMLElement>('span[aria-live="polite"]');
+    expect(span?.getAttribute("aria-atomic")).toBe("true");
+    expect(span?.getAttribute("role")).toBeNull();
+    expect(span?.textContent).toBe("");
+    // getByRole throws on more than one match.
+    expect(screen.getByRole("status").getAttribute("aria-live")).toBe("polite");
+    expect(span).not.toBe(screen.getByRole("status"));
+  });
+
   it("Saving and Saved change the text of the status region that was already there", async () => {
     renderPanel();
     const status = screen.getByRole("status");

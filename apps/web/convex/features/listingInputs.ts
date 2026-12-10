@@ -40,6 +40,7 @@ import {
   bornCardAttributes,
   bornCardPrintRun,
   deriveCardObservedFeatures,
+  describedFeatureFacts,
   NODE_ONLY_FEATURE_KEYS,
   RETIRED_FEATURE_KEYS,
   stripCardTraitFeatures,
@@ -196,6 +197,12 @@ export type ListingCardFacts = {
   variationOfCardId?: string | null;
   /** NEO-693 — `cardChecklist.cardError`: ERR / UER detail. */
   cardError?: string;
+  /**
+   * NEO-773 — `cardChecklist.notes`: the card's own Notes, stated at the end
+   * of its description. A stored card passes its own; a new card the ones it is
+   * born with.
+   */
+  notes?: string;
   printRun?: number;
   /**
    * NEO-714 — `cardChecklist.unnumberedPrintRun`: a print run that is not
@@ -333,6 +340,7 @@ export function listingInputsForCard(
   // NEO-743 — `traits.other` already reads a token the vocabulary maps to a
   // chip AS that chip, so `tagsOnCard` holds only named / dropped entries.
   const tagsOnCard = tagMapForTokens(set.attributeTags, traits.other);
+  const describedFeatures = describedFeatureFacts(mergedFeatures, names.playerNames);
   return {
     cardNumber: card.cardNumber,
     playerNames: names.playerNames,
@@ -369,6 +377,11 @@ export function listingInputsForCard(
     // the inputs it did before.
     ...(tagsOnCard.length > 0 ? { attributeTags: tagsOnCard } : {}),
     ...(traits.error?.detail ? { cardError: traits.error.detail } : {}),
+    // NEO-773 — the physical and event facts off the card's features, and its
+    // Notes; each absent when there is none, so a card with neither builds
+    // exactly the inputs it did before.
+    ...(describedFeatures ? { describedFeatures } : {}),
+    ...(card.notes?.trim() ? { notes: card.notes } : {}),
     teamNames: names.teamNames,
     // NEO-606 — absent when no team on the card has a split, so a card without
     // one builds exactly the inputs it did before.
