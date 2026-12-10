@@ -51,7 +51,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { blocksParallelBuild } from "../SetSelector/card-attention";
 import type { PairingResult } from "../SetSelector/CardPairingModal";
 import type { FetchSource } from "../SetSelector/match-cards-needed";
-import { useSetUpJobStatuses, type SetUpJobView } from "./setUpApi";
+import { useSetUpJobStatuses, useSetUpLinking, type SetUpJobView } from "./setUpApi";
 import {
   buildChecklistLeaf,
   buildParallelLeaf,
@@ -309,6 +309,11 @@ export function useSetUpRunner(setId: SetId, options: { enabled?: boolean } = {}
   const convex = useConvex();
   const jobs = useSetUpJobStatuses(setId);
   const deps = useMemo(() => convexLeafBuildDeps(convex), [convex]);
+  // NEO-779: a linking run adds to a parallel that holds cards, never rebuilds
+  // it. Read through a ref so a change of the flag never restarts the engine.
+  const linking = useSetUpLinking(setId);
+  const linkingRef = useRef(linking);
+  linkingRef.current = linking;
   const [inFlight, setInFlight] = useState<ReadonlySet<JobId>>(() => new Set());
   const engineRef = useRef<RunnerEngine | null>(null);
 
@@ -324,7 +329,7 @@ export function useSetUpRunner(setId: SetId, options: { enabled?: boolean } = {}
           outcome,
         }),
       runChecklist: (leafId, abandoned) => buildChecklistLeaf(deps, leafId, { abandoned }),
-      runParallel: (leafId) => buildParallelLeaf(deps, leafId),
+      runParallel: (leafId) => buildParallelLeaf(deps, leafId, { linking: linkingRef.current }),
       watchHold: (sourceLeafId, onBlocking) => {
         const watch = convex.watchQuery(api.selectorOptions.getCardChecklist, {
           selectorOptionId: sourceLeafId,

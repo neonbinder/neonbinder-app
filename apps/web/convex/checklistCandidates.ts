@@ -13,6 +13,7 @@ import {
   sourceNumbersValidator,
   checklistPairedRowValidator,
   marketplacePairViaValidator,
+  publishedChecklistStoredRowValidator,
 } from "./schema";
 import { cardNumberStem } from "../lib/cards/variations";
 // NEO-251 security review: the same two bounds the write path enforces, applied
@@ -32,6 +33,8 @@ import {
   TEAM_ERA_SCAN_LIMIT,
 } from "./lib/teamRow";
 import { pickPlaceTeam, placeTextOrNull } from "./lib/placeTeam";
+import { nbCardChecklistRow } from "./lib/nbCardChecklistRow";
+import { LEAF_READ_MAX_ROWS } from "./lib/publishedChecklistSections";
 
 /**
  * NEO-591 — the longest number a candidate's `sourceNumbers` may carry per
@@ -1637,5 +1640,96 @@ export const discardCandidates = mutation({
       );
     }
     return { deleted: cleared, hasMore };
+  },
+});
+
+/**
+ * NEO-779 — link mode: the leaf's OWN cards as the checklist rows a fetch
+ * pairs the marketplaces' cards against (`fetchCardChecklist` with
+ * `fromNbCards`). One entry per card: its id, its number and name as stored,
+ * and the row it stands for (`nbCardChecklistRow`, which reads only the card's
+ * own fields).
+ *
+ * `none` when the leaf holds no card (the fetch then reads its stored
+ * checklist, as a build does). `tooBig` past `LEAF_READ_MAX_ROWS`, the same
+ * ceiling a stored checklist is read under: the caller refuses the run rather
+ * than pair against a part of the leaf, because a card left out would be added
+ * a second time.
+ */
+export const nbCardRowsForLeaf = internalQuery({
+  args: { selectorOptionId: v.id("selectorOptions") },
+  returns: v.union(
+    v.object({ kind: v.literal("none") }),
+    v.object({ kind: v.literal("tooBig"), rowCount: v.number() }),
+    v.object({
+      kind: v.literal("cards"),
+      cards: v.array(
+        v.object({
+          id: v.id("cardChecklist"),
+          cardNumber: v.string(),
+          cardName: v.string(),
+          /** The marketplace refs the card already holds, for the fetch's ref tier. */
+          bscRef: v.optional(v.string()),
+          slRef: v.optional(v.string()),
+          row: publishedChecklistStoredRowValidator,
+        }),
+      ),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const rows = await ctx.db
+      .query("cardChecklist")
+      .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", args.selectorOptionId))
+      .take(LEAF_READ_MAX_ROWS + 1);
+    if (rows.length === 0) return { kind: "none" as const };
+    if (rows.length > LEAF_READ_MAX_ROWS) {
+      return { kind: "tooBig" as const, rowCount: rows.length };
+    }
+    const teamNameById = new Map<Id<"teams">, string>();
+    for (const card of rows) {
+      for (const teamId of card.teamOnCardIds ?? []) {
+        if (teamNameById.has(teamId)) continue;
+        const team = await ctx.db.get(teamId);
+        if (team) teamNameById.set(teamId, teamFullName(team));
+      }
+    }
+    return {
+      kind: "cards" as const,
+      cards: rows.map((card) => ({
+        id: card._id,
+        cardNumber: card.cardNumber,
+        cardName: card.cardName,
+        ...(card.platformData?.bsc?.ref ? { bscRef: card.platformData.bsc.ref } : {}),
+        ...(card.platformData?.sportlots?.ref ? { slRef: card.platformData.sportlots.ref } : {}),
+        row: nbCardChecklistRow(
+          card,
+          (card.teamOnCardIds ?? []).flatMap((id) => {
+            const name = teamNameById.get(id);
+            return name ? [name] : [];
+          }),
+        ),
+      })),
+    };
+  },
+});
+
+/**
+ * NEO-779 — link mode's commit guard: which of these card ids are rows of this
+ * leaf. A card id the client sent is a hint; the commit keeps only the ones
+ * this answers with (a row of another leaf, or one that is gone, is not in it).
+ */
+export const leafRowIdsAmong = internalQuery({
+  args: {
+    selectorOptionId: v.id("selectorOptions"),
+    ids: v.array(v.id("cardChecklist")),
+  },
+  returns: v.array(v.id("cardChecklist")),
+  handler: async (ctx, args) => {
+    const out: Array<Id<"cardChecklist">> = [];
+    for (const id of new Set(args.ids)) {
+      const row = await ctx.db.get(id);
+      if (row && row.selectorOptionId === args.selectorOptionId) out.push(id);
+    }
+    return out;
   },
 });

@@ -21,6 +21,7 @@ import {
   type ServerPairedRow,
   type ServerPairRevert,
 } from "./checklist-match-apply";
+import type { Id } from "@/convex/_generated/dataModel";
 import type { PairingCard } from "./CardPairingModal";
 import type { ChecklistConflict, TeamLookupOutcome } from "./checklist-conflict";
 
@@ -731,5 +732,59 @@ describe("NEO-591 — names first, numbers confirm", () => {
       sportlots: "2",
     });
     expect(withoutChecklistNumber(undefined)).toBeUndefined();
+  });
+});
+
+describe("an NB card as the checklist row (NEO-779)", () => {
+  const NB = "nb-card-1" as unknown as Id<"cardChecklist">;
+  const bscCard = (key: string, cardNumber: string): Card => ({
+    key,
+    cardNumber,
+    platformData: { bsc: { ref: `bsc-${key}` } },
+  });
+
+  test("the fold carries the NB id and the NB number, and raises no conflict or minted flag", () => {
+    const conflict = { kind: "players" } as unknown as ChecklistConflict;
+    const [out] = applyChecklistAnswers(
+      [bscCard("a", "OV-9")],
+      [{ cardKey: "a", checklistConflict: conflict }],
+      keyOf,
+      new Map([["a", "1"]]),
+      undefined,
+      new Map([["a", NB]]),
+    );
+    expect(out).toHaveProperty("nbCardId", NB);
+    expect(out.cardNumber).toBe("1");
+    expect(out).not.toHaveProperty("checklistConflict");
+    expect(out).not.toHaveProperty("numberMinted");
+  });
+
+  test("a card the NB id map does not name folds as before", () => {
+    const [out] = applyChecklistAnswers([bscCard("a", "38")], [{ cardKey: "a" }], keyOf, new Map([["a", "38a"]]));
+    expect(out).not.toHaveProperty("nbCardId");
+    expect(out.cardNumber).toBe("38a");
+  });
+
+  test("an Unlinked row goes back as that NB card", () => {
+    const row = { number: "1", players: ["Elly De La Cruz"], teams: [], cardName: "Elly De La Cruz" };
+    expect(pairedRowCard(row, "row-1", NB)).toMatchObject({ nbCardId: NB, cardNumber: "1", checklistRowId: "row-1" });
+    expect(pairedRowCard(row, "row-1")).not.toHaveProperty("nbCardId");
+  });
+
+  test("undoing a server pair lets go of the NB card", () => {
+    const out = revertServerChecklistPair({
+      cardNumber: "1",
+      cardName: "Elly De La Cruz",
+      platformData: { bsc: { ref: "bsc-1", setId: "s" } },
+      unmatched: "sl",
+      nbCardId: NB,
+      checklistLink: {
+        via: "number",
+        row: { number: "1", players: ["Elly De La Cruz"], teams: [], cardName: "Elly De La Cruz" },
+        revert: { teamsFromRow: false },
+      },
+    } as PairingCard);
+    expect(out).not.toBeNull();
+    expect(out).not.toHaveProperty("nbCardId");
   });
 });

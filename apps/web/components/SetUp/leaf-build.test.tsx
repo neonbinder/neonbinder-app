@@ -14,6 +14,7 @@ import {
   buildChecklistLeaf,
   buildParallelLeaf,
   commitConfirmedCards,
+  convexLeafBuildDeps,
   HELD_REFUSALS,
   NO_SPORT_ON_SAVE,
   NO_SPORT_ON_SYNC,
@@ -377,5 +378,34 @@ describe("a parallel job (the call ParallelBuildPanel makes)", () => {
   test("a throw fails with production's failedText", async () => {
     const deps = { buildParallel: vi.fn(async () => Promise.reject(new Error("boom"))) };
     expect(await buildParallelLeaf(deps as never, LEAF)).toEqual({ kind: "failed", failure: "Failed — boom" });
+  });
+});
+
+describe("link mode (NEO-779)", () => {
+  const call = () => ({
+    buildParallel: vi.fn(async (_args: { parallelId: string; waitKey: string; linkExisting?: true }) =>
+      ({ status: "built", mode: "addNew" }) as never,
+    ),
+  });
+
+  test("a linking run sends linkExisting; a plain run sends no such key", async () => {
+    const linking = call();
+    await buildParallelLeaf(linking, LEAF, { linking: true });
+    expect(linking.buildParallel.mock.calls[0][0]).toMatchObject({ parallelId: LEAF, linkExisting: true });
+
+    const plain = call();
+    await buildParallelLeaf(plain, LEAF);
+    expect(plain.buildParallel.mock.calls[0][0]).not.toHaveProperty("linkExisting");
+    const off = call();
+    await buildParallelLeaf(off, LEAF, { linking: false });
+    expect(off.buildParallel.mock.calls[0][0]).not.toHaveProperty("linkExisting");
+  });
+
+  test("the wizard's fetch always asks for the leaf's own cards", async () => {
+    const action = vi.fn(async (_ref: unknown, _args: Record<string, unknown>) => ({ success: true }));
+    const deps = convexLeafBuildDeps({ action } as never);
+    await deps.fetchChecklist({ selectorOptionId: LEAF } as never);
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(action.mock.calls[0][1]).toMatchObject({ selectorOptionId: LEAF, fromNbCards: true });
   });
 });
