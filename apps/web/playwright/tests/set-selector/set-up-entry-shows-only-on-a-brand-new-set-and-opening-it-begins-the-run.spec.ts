@@ -1,7 +1,9 @@
-// NEO-681, NEO-691 (R1): the Set Builder's door to the Set Up wizard, on a set's own row, says what
-// the set needs. "Set up this set" shows once the set has its one Base and no cards; the moment the
-// set gains a card (added in another tab) the door is gone from the row, live, and it comes back when
-// the card goes. The door opens the wizard on its first step (no Back, Next held until the set has a
+// NEO-681, NEO-691, NEO-779 (R1): the Set Builder's door to the Set Up wizard, on a set's own row,
+// says what the set needs. "Set up this set" shows once the set has its one Base and no cards; the
+// moment the set gains a card that no marketplace could link (added in another tab) the door is gone
+// from the row, live, and it comes back when the card goes. (NEO-779: a set with cards keeps the door
+// while some part holds cards none of which carries a ref on an unpaused marketplace that lists the
+// set; this set has no BuySportsCards set id, so only SportLots, by sport and year, could list it.) The door opens the wizard on its first step (no Back, Next held until the set has a
 // checklist), and opening it begins the set's run: the wizard starts its marketplace fetch as it
 // opens (NEO-691), so after "Back to the Set Builder" (or browser Back) the set's own row reads
 // "Continue set up" (Jason, 2026-11-29: accepted). The run's door reopens the wizard, whose Fetch
@@ -31,7 +33,7 @@ import {
 import { addCardViaForm, confirmDeleteCardButton, deleteCardButton, editCardButton } from "../../support/cards";
 
 test(
-  "Set Up entry — the door shows on a set with a Base and no cards, a card closes it live, and opening the wizard begins the run, so leaving it reads Continue set up (NEO-681, NEO-691)",
+  "Set Up entry — the door shows on a set with a Base and no cards, a card nothing can link closes it live, and opening the wizard begins the run, so leaving it reads Continue set up (NEO-681, NEO-691)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env, isMobile }) => {
     const SET = `sue${env.ATTEMPT_TOKEN}`;
@@ -60,17 +62,22 @@ test(
     await expect(setUp).toBeVisible();
     await expect(continueSetUp).toHaveCount(0);
 
-    // ══ 3. A CARD CLOSES THE DOOR, LIVE; IT REOPENS WHEN THE CARD GOES ══
+    // ══ 3. A CARD NOTHING CAN LINK CLOSES THE DOOR, LIVE; IT REOPENS WHEN THE CARD GOES ══
     // Before the wizard is first opened: once a run has begun its door stays whatever the set holds.
+    // NEO-779: BuySportsCards never lists this set (no set id). SportLots lists it by sport and year
+    // (Baseball › 2024 carry its ids): paused, the card leaves nothing to link and the door goes;
+    // live, the card is SportLots' to link, so "Set up this set" stays (that branch is unproven while
+    // SportLots is paused).
+    const doorWithACard = env.SL_PAUSED ? 0 : 1;
     const other = await page.context().newPage();
     try {
       await drillToCustom(other, target);
       await columnOption(other, "Variant Types", "Base").click();
       await expect(columnSelection(other, "Variant Types", "Base")).toBeVisible();
       await addCardViaForm(other, CARD);
-      // This tab never moved: the set's row, its Base, and no door.
+      // This tab never moved: the set's row, its Base, and no door (SportLots paused).
       await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
-      await expect(setUp).toHaveCount(0);
+      await expect(setUp).toHaveCount(doorWithACard);
       await expect(continueSetUp).toHaveCount(0);
 
       await deleteCardButton(other, CARD.cardNumber).click();
