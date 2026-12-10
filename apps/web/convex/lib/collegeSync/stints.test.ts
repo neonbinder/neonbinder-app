@@ -39,6 +39,21 @@ describe("planUndatedFill (D16)", () => {
     expect(planUndatedFill([{ teamId: TEAM, fromYear: 2022, toYear: 2023 }], { teamId: TEAM, season: S })).toBeNull();
   });
 
+  test("a dated stint of the team and role that already covers S: the undated one is not filled (the season is present)", () => {
+    const covered: StoredStint[] = [{ teamId: TEAM, fromYear: 2024, toYear: 2026 }, { teamId: TEAM }];
+    expect(planUndatedFill(covered, { teamId: TEAM, season: S })).toBeNull();
+    // Exactly S, and an open stint that started by S, also cover it.
+    expect(planUndatedFill([{ teamId: TEAM, fromYear: S, toYear: S }, { teamId: TEAM }], { teamId: TEAM, season: S })).toBeNull();
+    expect(planUndatedFill([{ teamId: TEAM, fromYear: 2020 }, { teamId: TEAM }], { teamId: TEAM, season: S })).toBeNull();
+    // A stint that ends before S, or starts after it, does not.
+    expect(planUndatedFill([{ teamId: TEAM, fromYear: 2026 }, { teamId: TEAM }], { teamId: TEAM, season: S })).not.toBeNull();
+    // Another team's or another role's covering stint does not.
+    expect(planUndatedFill([{ teamId: OTHER, fromYear: 2024, toYear: 2026 }, { teamId: TEAM }], { teamId: TEAM, season: S })).not.toBeNull();
+    expect(
+      planUndatedFill([{ teamId: TEAM, fromYear: 2024, toYear: 2026, role: "manager" }, { teamId: TEAM }], { teamId: TEAM, season: S }),
+    ).not.toBeNull();
+  });
+
   test("two undated stints of the team and role: neither is filled", () => {
     expect(planUndatedFill([{ teamId: TEAM }, { teamId: TEAM }], { teamId: TEAM, season: S })).toBeNull();
   });

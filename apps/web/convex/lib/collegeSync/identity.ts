@@ -31,8 +31,8 @@
  * Pure and env-free.
  */
 import type { Id } from "../../_generated/dataModel";
-import { normalizePlayerName } from "../../players";
 import type { PlayerSourceSlot, SyncSource } from "../sourceSlots";
+import { namesAgree } from "../../footballSyncWrites";
 import { planPlayerLinks } from "../mlbSync/identity";
 import {
   nflIdentityDrafts,
@@ -72,41 +72,14 @@ export function planCollegePlayerLinks(
 /** What a draft needs of an incoming college person: `sourceId` is `{ slot: "cfbdAthleteId", value: cfbdId }`. */
 export type CollegeIncomingPerson = Omit<NflIncomingPerson, "weeks">;
 
-/** `nflIdentityDrafts`, each draft stamped `syncSource: "cfbd"`. */
+/** `nflIdentityDrafts`, each draft stamped `syncSource: "cfbd"` at birth. */
 export function collegeIdentityDrafts(
   plan: LinkPlan,
   incomingByKey: ReadonlyMap<string, CollegeIncomingPerson>,
   season: number,
   facts: IdentityFacts = {},
 ): Array<IdentityDraft | HolderBirthDateDraft> {
-  return nflIdentityDrafts(plan, incomingByKey, season, facts).map((d) => ({
-    ...d,
-    syncSource: CFBD_SOURCE,
-  }));
-}
-
-/**
- * Normalised-name agreement, as `suggestionStillHolds`' `nameDiffers` reads it:
- * the name or an alias. Port of `footballSyncWrites.namesAgree` (122-137).
- */
-export function namesAgree(
-  incoming: string,
-  player: { nameNormalized: string; aliases?: ReadonlyArray<string> },
-): boolean {
-  let key: string;
-  try {
-    key = normalizePlayerName(incoming);
-  } catch {
-    return false;
-  }
-  if (key === player.nameNormalized) return true;
-  return (player.aliases ?? []).some((a) => {
-    try {
-      return normalizePlayerName(a) === key;
-    } catch {
-      return false;
-    }
-  });
+  return nflIdentityDrafts(plan, incomingByKey, season, facts, CFBD_SOURCE);
 }
 
 /** An NB player holding `espnAthleteId` = the CFBD id, as the bridge reads him. */

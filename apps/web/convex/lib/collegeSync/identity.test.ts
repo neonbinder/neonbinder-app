@@ -5,12 +5,12 @@
  */
 import { describe, expect, test } from "vitest";
 import type { Id } from "../../_generated/dataModel";
+import { namesAgree } from "../../footballSyncWrites";
 import { normalizePlayerName } from "../../players";
 import { isStorableSuggestion } from "../mlbSyncSuggestion";
 import {
   collegeIdentityDrafts,
   decideCollegeBridge,
-  namesAgree,
   planCollegePlayerLinks,
   type CollegeBridgeHolder,
   type CollegeIncomingPerson,

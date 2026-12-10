@@ -17,6 +17,9 @@
  * and dates it `{S, S}`. A stint with any year set is never touched; with two
  * undated stints of that team and role, neither is filled (exactly-one
  * guard), and `classifyStint` then says `present`, so nothing is added.
+ * A fill is also skipped when a dated stint of that team and role already
+ * covers S: the season is already on the career, and dating the undated stint
+ * would duplicate it (coordinator reading of D16, NEO-772 Status).
  *
  * Where it runs (P7): (a) for a player held by his slot, before
  * `classifyStint` (`planCollegeStint`); (b) for a player the loader adopted in
@@ -42,16 +45,31 @@ export {
 /** D16: the one undated stint of the team and role, and the years it gets. */
 export type UndatedFill = { kind: "fill"; index: number; fromYear: number; toYear: number };
 
+/** A dated stint of the team and role that already covers `season` (an open stint runs on). */
+function datedStintCovers(
+  career: ReadonlyArray<StoredStint>,
+  where: { teamId: Id<"teams">; season: number; role?: "manager" },
+): boolean {
+  return career.some((s) => {
+    if (s.teamId !== where.teamId || s.role !== where.role) return false;
+    if (s.fromYear === undefined && s.toYear === undefined) return false;
+    const from = s.fromYear ?? (s.toYear as number);
+    return from <= where.season && (s.toYear === undefined || s.toYear >= where.season);
+  });
+}
+
 /**
  * The undated stint a CFBD season dates (D16). `role` is the stint's role
  * (absent for a playing stint, `"manager"` for a head coach). Only a stint
  * with neither year counts as undated; exactly one of them is filled, two or
- * more are left alone, and none is `null`.
+ * more are left alone, and none is `null`. A dated stint of that team and role
+ * already covering the season also gives `null`.
  */
 export function planUndatedFill(
   career: ReadonlyArray<StoredStint>,
   where: { teamId: Id<"teams">; season: number; role?: "manager" },
 ): UndatedFill | null {
+  if (datedStintCovers(career, where)) return null;
   const undated: number[] = [];
   career.forEach((s, i) => {
     if (

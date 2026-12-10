@@ -102,16 +102,20 @@ const PASS_OF: Record<StepKind, FootballNightPass> = {
   end: "nflCoaches",
 };
 
-type Failure = { pass: FootballNightPass; message: string };
+type Failure<P extends string = FootballNightPass> = { pass: P; message: string };
 export type FootballRunCounts = Record<FootballNightPass, SyncCounts>;
 
-/** `mlbSync.Carry`, keyed by source text (gsis ids, coach keys). */
-export type FootballCarry = {
+/**
+ * `mlbSync.Carry`, keyed by source text (gsis ids, coach keys). NEO-772: the
+ * pass names are a parameter so the college night (its own passes) reuses
+ * `writeChunks`, `makeTally` and the halt rule; `FootballCarry` is the NFL's.
+ */
+export type NightCarry<P extends string> = {
   phase: Phase;
   /** The season S the night reads (absent: the read failed, nothing runs). */
   season?: number;
-  counts: FootballRunCounts;
-  failures: Failure[];
+  counts: Record<P, SyncCounts>;
+  failures: Failure<P>[];
   /** Plan only: people a plan chunk counted as created (at most `CARRY_CAPS.planned`). */
   planned: string[];
   /** Plan only: people a plan chunk raised an identity question for. */
@@ -121,33 +125,38 @@ export type FootballCarry = {
   /** Apply only: NB players two or more people aimed at over the plan. */
   nightShared?: Id<"players">[];
   /** Set by the plan phase once it has run. */
-  planCounts?: FootballRunCounts;
+  planCounts?: Record<P, SyncCounts>;
   /** Set once the night stopped itself (a cap, or an apply past its plan). */
   halted?: string;
   /** Codes whose rows waited (no NB team, or no single era for the season), per pass. */
-  waiting?: Partial<Record<FootballNightPass, string[]>>;
+  waiting?: Partial<Record<P, string[]>>;
 };
+export type FootballCarry = NightCarry<FootballNightPass>;
 
-const emptyRunCounts = (): FootballRunCounts => ({
-  nflRosters: emptyCounts(),
-  nflCoaches: emptyCounts(),
+/** Every pass's counts added up (the run's passes are the record's keys). */
+export const sumRun = <P extends string>(run: Record<P, SyncCounts>): SyncCounts =>
+  (Object.values(run) as SyncCounts[]).reduce((acc, c) => addCounts(acc, c), emptyCounts());
+
+/** A new carry for any set of passes (NEO-772: the college night's). */
+export const freshNightCarry = <P extends string>(
+  passes: ReadonlyArray<P>,
+  phase: Phase,
+  planCounts?: Record<P, SyncCounts>,
+  nightShared?: Id<"players">[],
+): NightCarry<P> => ({
+  phase,
+  planned: [],
+  counts: Object.fromEntries(passes.map((p) => [p, emptyCounts()])) as Record<P, SyncCounts>,
+  failures: [],
+  ...(planCounts ? { planCounts } : {}),
+  ...(nightShared && nightShared.length > 0 ? { nightShared } : {}),
 });
-
-const sumRun = (run: FootballRunCounts): SyncCounts =>
-  FOOTBALL_NIGHT_PASSES.reduce((acc, pass) => addCounts(acc, run[pass]), emptyCounts());
 
 export const freshCarry = (
   phase: Phase,
   planCounts?: FootballRunCounts,
   nightShared?: Id<"players">[],
-): FootballCarry => ({
-  phase,
-  planned: [],
-  counts: emptyRunCounts(),
-  failures: [],
-  ...(planCounts ? { planCounts } : {}),
-  ...(nightShared && nightShared.length > 0 ? { nightShared } : {}),
-});
+): FootballCarry => freshNightCarry(FOOTBALL_NIGHT_PASSES, phase, planCounts, nightShared);
 
 /** `mlbSync.sharedTargetsOf` over source keys. */
 export const sharedTargetsOf = (
@@ -170,7 +179,7 @@ export const sharedTargetsOf = (
 };
 
 /** `mlbSync.haltPlan`. */
-export const haltPlan = (carry: FootballCarry, message: string, pass: FootballNightPass): void => {
+export const haltPlan = <P extends string>(carry: NightCarry<P>, message: string, pass: P): void => {
   if (carry.halted) return;
   const tail =
     carry.phase === "plan"
@@ -191,10 +200,16 @@ type Run = { runId: string; startedAt: number; dryRun: boolean; override: boolea
 
 const stepValidator = v.object({ kind: v.string() });
 
-export type Tally = (pass: FootballNightPass, counts: Partial<Record<string, number>>) => void;
+export type Tally<P extends string = FootballNightPass> = (
+  pass: P,
+  counts: Partial<Record<string, number>>,
+) => void;
 
 /** `mlbSync.makeTally`: folds a chunk's counts in; past the plan's count the apply stops (N1). */
-export function makeTally(carry: FootballCarry, override: boolean): Tally {
+export function makeTally<P extends string = FootballNightPass>(
+  carry: NightCarry<P>,
+  override: boolean,
+): Tally<P> {
   return (pass, counts) => {
     carry.counts = { ...carry.counts, [pass]: addCounts(carry.counts[pass], counts) };
     if (carry.phase === "apply" && carry.planCounts && !carry.halted) {
@@ -209,7 +224,11 @@ export function makeTally(carry: FootballCarry, override: boolean): Tally {
   };
 }
 
-/** `mlbSync.callChunk`: a plan chunk rolls back and carries its result in the thrown error. */
+/**
+ * `mlbSync.callChunk`: a plan chunk rolls back and carries its result in the
+ * thrown error (the football night's `footballSyncPlan`, the college night's
+ * `collegeSyncPlan`).
+ */
 async function callChunk(
   plan: boolean,
   call: () => Promise<FootballChunkResult>,
@@ -220,15 +239,18 @@ async function callChunk(
     return out;
   } catch (e) {
     if (plan && e instanceof ConvexError) {
-      const data = e.data as { footballSyncPlan?: FootballChunkResult } | string;
-      if (typeof data === "object" && data !== null && data.footballSyncPlan) return data.footballSyncPlan;
+      const data = e.data as { footballSyncPlan?: FootballChunkResult; collegeSyncPlan?: FootballChunkResult } | string;
+      if (typeof data === "object" && data !== null) {
+        const carried = data.footballSyncPlan ?? data.collegeSyncPlan;
+        if (carried) return carried;
+      }
     }
     throw e;
   }
 }
 
 /** What a plan chunk carries from the earlier chunks, or what an apply chunk is told about the night. */
-function planCarryArgs(carry: FootballCarry, plan: boolean) {
+export function planCarryArgs<P extends string>(carry: NightCarry<P>, plan: boolean) {
   return plan
     ? {
         plannedKeys: carry.planned,
@@ -243,14 +265,14 @@ function planCarryArgs(carry: FootballCarry, plan: boolean) {
  * chunk's creates, questions and targets into the carry and its counts into
  * the pass. `leading` says the first call has work even with no rows (cuts).
  */
-export async function writeChunks<R>(
-  carry: FootballCarry,
-  tally: Tally,
+export async function writeChunks<R, P extends string = FootballNightPass>(
+  carry: NightCarry<P>,
+  tally: Tally<P>,
   plan: boolean,
   rows: ReadonlyArray<R>,
   leading: boolean,
   seenPairs: Set<string>,
-  pass: FootballNightPass,
+  pass: P,
   call: (part: R[], first: boolean) => Promise<FootballChunkResult>,
 ): Promise<void> {
   let offset = 0;

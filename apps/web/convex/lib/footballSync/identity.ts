@@ -19,7 +19,7 @@
  *
  * Pure and env-free.
  */
-import type { PlayerSourceSlot } from "../sourceSlots";
+import type { PlayerSourceSlot, SyncSource } from "../sourceSlots";
 import {
   identityDrafts,
   planPlayerLinks,
@@ -67,16 +67,20 @@ export type NflIncomingPerson = Omit<IncomingPerson, "mlbamId"> & {
 };
 
 /**
- * `identityDrafts` for nflverse people: the same groups, reasons, anchor and
- * candidate cap, each draft stamped `syncSource: "nflverse"` and keyed by
+ * `identityDrafts` for another source's people: the same groups, reasons,
+ * anchor and candidate cap, each draft stamped `syncSource` and keyed by
  * `sourceId`. `facts.holders` / `holdsOtherId` are read from the person's slot
- * (`playerSourceIds`) by the writer.
+ * (`playerSourceIds`) by the writer. `source` is `"nflverse"` unless a caller
+ * says otherwise (NEO-772: the college night passes `"cfbd"`, so its drafts are
+ * stamped at birth and never restamped). `weeks` is optional on a person: only
+ * a draft whose person carries it shows weeks.
  */
 export function nflIdentityDrafts(
   plan: LinkPlan,
   incomingByKey: ReadonlyMap<string, NflIncomingPerson>,
   season: number,
   facts: IdentityFacts = {},
+  source: SyncSource = NFLVERSE_SOURCE,
 ): Array<IdentityDraft | HolderBirthDateDraft> {
   // Each person gets a placeholder `mlbamId` (its position, from 1) so a
   // draft can be traced back to its person; the mapping below drops it.
@@ -91,7 +95,7 @@ export function nflIdentityDrafts(
   const out: Array<IdentityDraft | HolderBirthDateDraft> = [];
   for (const d of identityDrafts(plan, asMlb, season, facts)) {
     if (d.kind === "playerBirthDate") {
-      out.push({ ...d, syncSource: NFLVERSE_SOURCE });
+      out.push({ ...d, syncSource: source });
       continue;
     }
     const { mlbamId: placeholder, ...rest } = d;
@@ -99,7 +103,7 @@ export function nflIdentityDrafts(
     if (!person) continue;
     out.push({
       ...rest,
-      syncSource: NFLVERSE_SOURCE,
+      syncSource: source,
       sourceId: person.sourceId,
       ...(person.weeks !== undefined ? { weeks: person.weeks } : {}),
     });

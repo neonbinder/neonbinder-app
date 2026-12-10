@@ -46,6 +46,20 @@ describe("crons: football nightly sync", () => {
   });
 });
 
+// NEO-772: the nightly college football sync is its own run (its own lease and
+// flag), an hour after the NFL night so that night's espnAthleteId links exist.
+describe("crons: college football nightly sync", () => {
+  test("runs daily at 12:00 UTC through collegeSync.nightly", () => {
+    const job = crons.crons["sync college football rosters and coaches"];
+    expect(job).toBeDefined();
+    expect(job.schedule).toEqual({ type: "daily", hourUTC: 12, minuteUTC: 0 });
+    expect(getFunctionName(job.name)).toBe(
+      getFunctionName(internal.collegeSync.nightly),
+    );
+    expect(job.args).toEqual([{}]);
+  });
+});
+
 // NEO-656: nothing about a name lookup is stored any more, so neither tidy
 // cron (aging a stranded lookup, forgetting a day-old one) exists.
 describe("crons: tidy name lookups", () => {

@@ -13,12 +13,9 @@
  *     person"), never an automatic link (`/coaches` has no birth date);
  *  3. no candidate: create (the caller creates only on an FBS or FCS team,
  *     `classification.ts`).
- * That function is NFL-shaped: its entry keys on the coach's name and carries
- * first/last played weeks, which a CFBD season row does not have, so the call
- * below hands it the name as the key and a placeholder week pair, and the
- * question it builds is then restamped: the `cfbdCoachId` key, `syncSource:
- * "cfbd"`, and no weeks (a CFBD coach question shows team and season only,
- * P13).
+ * It is called with the coach id's text as the key, his name for the question,
+ * no weeks (a CFBD season row has none, so a question shows team and season
+ * only, P13) and the college slot and source.
  *
  * The stint is production's `classifyStint` with the manager role
  * (`planCoachStint`, coaches.ts 170-176): a manager stint extends only from a
@@ -60,26 +57,10 @@ export function decideCollegeCoachIdentity(
   season: number,
   rosterTeamId?: Id<"teams">,
 ): CollegeCoachIdentity {
-  const decided = decideCoachIdentity(
-    {
-      coach: entry.name,
-      team: String(entry.cfbdTeamId),
-      season,
-      firstWeek: 1,
-      lastWeek: 1,
-      games: entry.games,
-    },
+  return decideCoachIdentity(
+    { coach: entry.coachKey, name: entry.name, season, team: String(entry.cfbdTeamId), games: entry.games },
     facts,
     rosterTeamId,
+    { slot: COLLEGE_COACH_SLOT, syncSource: CFBD_SOURCE },
   );
-  if (decided.kind !== "ask") return decided;
-  const { weeks: _weeks, sourceId: _sourceId, ...rest } = decided.draft;
-  return {
-    kind: "ask",
-    draft: {
-      ...rest,
-      syncSource: CFBD_SOURCE,
-      sourceId: { slot: COLLEGE_COACH_SLOT, value: entry.coachKey },
-    },
-  };
 }
