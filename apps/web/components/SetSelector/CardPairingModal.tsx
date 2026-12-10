@@ -46,6 +46,7 @@ import {
   type PlayersDisagreement,
 } from "@/lib/cards/card-name";
 import { isEditableTarget } from "../../lib/dom/is-editable-target";
+import type { Id } from "@/convex/_generated/dataModel";
 // NEO-251 security review — the two bounds the server enforces on every path a
 // player name can take, applied here as well so the operator finds out while
 // the field is still in front of them rather than at the end of a 900-card
@@ -355,6 +356,14 @@ export type PairingCard = {
    * by it, so it must reach the commit untouched.
    */
   variationGroup?: string;
+  /**
+   * NEO-779 — Set Up link mode: the NB card this one pairs with, or (on a row
+   * of the third column) is. A hint the commit re-verifies. It rides to the
+   * commit on a paired card; the card's number is then the NB card's own, which
+   * the commit never changes, so Match Cards offers no number choice for it, no
+   * "Checklist says otherwise" disagreement, and no Keep for the row.
+   */
+  nbCardId?: Id<"cardChecklist">;
 };
 
 /**
@@ -1102,6 +1111,8 @@ function compareCards(
 
 /** NEO-591 — the number a Matched row is ordered and named by: the rule's pick, never the operator's. */
 function stableNumberOf(c: PairingCard, minted?: ReadonlyMap<string, string>): string {
+  // NEO-779: an NB card's number is its own, whatever the sources printed.
+  if (c.nbCardId) return c.cardNumber;
   return c.sourceNumbers && numbersDifferInText(c.sourceNumbers)
     ? pickedNumber(c.sourceNumbers)
     : (minted?.get(candidateKey(c)) ?? c.cardNumber);
@@ -1411,6 +1422,8 @@ export function checklistRowOf(card: PairingCard): ChecklistLinkRow {
     number: card.cardNumber,
     players: card.players ?? [],
     teams,
+    // NEO-779: the row is one of the set's own cards; a hand link carries it.
+    ...(card.nbCardId ? { nbCardId: card.nbCardId } : {}),
     ...(isNoNumber(card.cardNumber) ? { noNumber: true as const } : {}),
     ...(card.teamLookup === "checklist" && teams.length === 0 ? { noTeam: true as const } : {}),
     // NEO-591: the Prospect claim travels with the row, so an operator link
@@ -1588,6 +1601,7 @@ function checklistEdits(state: State): number {
   // NEO-591: a number picked off the rule's choice is the operator's too.
   const numberPicked = state.matched.filter(
     (m) =>
+      !m.card.nbCardId &&
       m.card.sourceNumbers &&
       numbersDifferInText(m.card.sourceNumbers) &&
       m.card.cardNumber.trim() !== pickedNumber(m.card.sourceNumbers),
@@ -1667,7 +1681,8 @@ function unlinkServerChecklist(state: State, cardKey: string): State {
     return {
       checklistCards: [
         ...state.checklistCards,
-        pairedRowCard(row, `${UNLINKED_ROW_ID_PREFIX}${cardKey}`),
+        // NEO-779: the NB card the pair held goes back on its row.
+        pairedRowCard(row, `${UNLINKED_ROW_ID_PREFIX}${cardKey}`, card.nbCardId),
       ],
       checklistRows: [...(state.checklistRows ?? []), pairedRowOf(row)],
       checklistUnused: [...state.checklistUnused, rowIndex],
@@ -2692,10 +2707,12 @@ function baseReducer(state: State, action: Action): State {
       return linkChecklist(state, action.rowIndex, action.cardKey);
     case "KEEP_CHECKLIST": {
       if (!openChecklistRows(state).includes(action.rowIndex)) return state;
+      // NEO-779 (D8): a card the set already has is never kept (never added).
+      if (state.checklistCards[action.rowIndex]?.nbCardId) return state;
       return { ...state, checklistKept: [...state.checklistKept, action.rowIndex] };
     }
     case "KEEP_ALL_CHECKLIST": {
-      const open = openChecklistRows(state);
+      const open = openChecklistRows(state).filter((i) => !state.checklistCards[i]?.nbCardId);
       if (open.length === 0) return state;
       return { ...state, checklistKept: [...state.checklistKept, ...open] };
     }
@@ -3355,9 +3372,19 @@ export const CHECKLIST_LINK_HINT =
  * "BSC only (N)": the rows on the checklist alone, still waiting on a link
  * or a Keep.
  */
-export function checklistColumnHeading(open: number): string {
-  return `Checklist only (${open.toLocaleString("en-US")})`;
+export function checklistColumnHeading(open: number, setCards = false): string {
+  return setCards
+    ? `Set cards only (${open.toLocaleString("en-US")})`
+    : `Checklist only (${open.toLocaleString("en-US")})`;
 }
+
+/**
+ * NEO-779 — the third column in Set Up link mode holds the set's own cards,
+ * not an uploaded checklist: its hint and its empty state say so.
+ */
+export const SET_CARDS_LINK_HINT =
+  "Pick one of this set's cards, then hit Link on its marketplace card (or drag it onto it).";
+export const SET_CARDS_ALL_FOUND = "Every card in this set found its marketplace match.";
 
 /** NEO-496 — the checklist column when every row found its card. */
 export const CHECKLIST_ALL_FOUND = "Every checklist row found its card.";
@@ -3500,8 +3527,8 @@ function serverChecklistChip(
  * NEO-490 a11y — what the checklist status region says. Kept as plain
  * functions so the words are one place for the dialog and its tests.
  */
-export function checklistSelectedAnnouncement(rowNumber: string): string {
-  return `Checklist row ${rowNumber} selected. Press Link on a card.`;
+export function checklistSelectedAnnouncement(rowNumber: string, setCards = false): string {
+  return `${setCards ? "Set card" : "Checklist row"} ${rowNumber} selected. Press Link on a card.`;
 }
 export const CHECKLIST_SELECTION_CLEARED = "Selection cleared.";
 /**
@@ -3518,12 +3545,16 @@ export function checklistLinkedAnnouncement(
   rowsLeft: number,
   /** NEO-591: the card left its list and now sits in Matched. */
   movedToMatched = false,
+  /** NEO-779: the third column holds the set's own cards, which are never kept. */
+  setCards = false,
 ): string {
   const left =
     rowsLeft === 0
-      ? "Every checklist row is linked or kept."
+      ? setCards
+        ? "Every set card is linked."
+        : "Every checklist row is linked or kept."
       : `${plural(rowsLeft, "row")} left to link.`;
-  return `Linked checklist row ${rowNumber} to ${cardLabel}.${
+  return `Linked ${setCards ? "set card" : "checklist row"} ${rowNumber} to ${cardLabel}.${
     movedToMatched ? " Moved to Matched." : ""
   } ${left}`;
 }
@@ -3531,8 +3562,12 @@ export function checklistLinkedAnnouncement(
  * NEO-591 — said when Unlink sends a hand-linked card back to its list (BSC
  * only, SportLots only or Keeping); its row is back in Checklist only.
  */
-export function checklistUnlinkedMovedAnnouncement(cardLabel: string, list: string): string {
-  return `Unlinked from ${cardLabel}. Moved back to ${list} and Checklist only.`;
+export function checklistUnlinkedMovedAnnouncement(
+  cardLabel: string,
+  list: string,
+  setCards = false,
+): string {
+  return `Unlinked from ${cardLabel}. Moved back to ${list} and ${setCards ? "Set cards only" : "Checklist only"}.`;
 }
 export const CHECKLIST_UNLINKED = "Unlinked.";
 /**
@@ -3555,10 +3590,14 @@ export function checklistUnlinkedSharedAnnouncement(
  * A-N1 — said when the operator's own Unlink drops a checklist link: which
  * card it left, and that the row can be picked again.
  */
-export function checklistUnlinkedAnnouncement(cardLabel: string | undefined): string {
+export function checklistUnlinkedAnnouncement(
+  cardLabel: string | undefined,
+  setCards = false,
+): string {
+  const back = setCards ? "Set card's back on the list." : "Checklist row's back on the list.";
   return cardLabel
-    ? `Unlinked from ${cardLabel}. Checklist row's back on the list.`
-    : `${CHECKLIST_UNLINKED} Checklist row's back on the list.`;
+    ? `Unlinked from ${cardLabel}. ${back}`
+    : `${CHECKLIST_UNLINKED} ${back}`;
 }
 
 /** A-N3 — the card after `card` in `list`, else the one before; by key. */
@@ -3586,8 +3625,8 @@ export function radioStep(key: string, at: number, count: number): number | null
 }
 
 /** A marketplace Unlink or Remove took a checklist link with it. */
-export function checklistLinkDroppedAnnouncement(rowNumber: string): string {
-  return `Checklist row ${rowNumber} unlinked too.`;
+export function checklistLinkDroppedAnnouncement(rowNumber: string, setCards = false): string {
+  return `${setCards ? "Set card" : "Checklist row"} ${rowNumber} unlinked too.`;
 }
 
 /** How long the done announcement stays in the region before it is cleared. */
@@ -3923,6 +3962,14 @@ export default function CardPairingModal({
    *   removed  — "Unlinked." for the row's own Unlink; "Checklist row 17
    *              unlinked too." when a marketplace Unlink or Remove took it
    */
+  /**
+   * NEO-779 — Set Up link mode: the third column holds the set's own cards.
+   * Read off the cards themselves (a fetch is all of one kind), so a build's
+   * dialog is exactly as it was.
+   */
+  const setCardsMode =
+    state.checklistCards.some((c) => c.nbCardId !== undefined) ||
+    state.matched.some((m) => m.card.nbCardId !== undefined);
   const prevLinksRef = useRef(state.checklistLinks);
   useEffect(() => {
     const prev = prevLinksRef.current;
@@ -3954,7 +4001,7 @@ export default function CardPairingModal({
       const row = rows[rowIndex];
       if (!card || !row) continue;
       const moved = state.matched.some((m) => candidateKey(m.card) === key && m.linkedFrom);
-      messages.push(checklistLinkedAnnouncement(row.number, label(card), left, moved));
+      messages.push(checklistLinkedAnnouncement(row.number, label(card), left, moved, setCardsMode));
     }
     for (const [key, rowIndex] of prev) {
       if (next.has(key)) continue;
@@ -3964,16 +4011,16 @@ export default function CardPairingModal({
         const list = listOf(key);
         messages.push(
           card && list
-            ? checklistUnlinkedMovedAnnouncement(label(card), list)
-            : checklistUnlinkedAnnouncement(card ? label(card) : undefined),
+            ? checklistUnlinkedMovedAnnouncement(label(card), list, setCardsMode)
+            : checklistUnlinkedAnnouncement(card ? label(card) : undefined, setCardsMode),
         );
         continue;
       }
       const row = rows[rowIndex];
-      if (row) messages.push(checklistLinkDroppedAnnouncement(row.number));
+      if (row) messages.push(checklistLinkDroppedAnnouncement(row.number, setCardsMode));
     }
     if (messages.length > 0) announceChecklist(messages.join(" "));
-  }, [state, announceChecklist]);
+  }, [state, announceChecklist, setCardsMode]);
   // Everything paired and nothing set aside: the columns and keep shelf have
   // nothing to show and only add noise. Derived from CURRENT state, not the
   // initial snapshot, so unlinking a pair brings the columns straight back.
@@ -4567,6 +4614,14 @@ export default function CardPairingModal({
             // linked row's, so the row's number has to reach the fold.
             new Map(pairs.map((p) => [p.cardKey, p.row.number])),
             state.numberPicks,
+            // NEO-779: a card hand-linked to one of the set's own cards
+            // takes that card's id (and, with it, its number).
+            new Map(
+              [...state.checklistLinks].flatMap(([cardKey, rowIndex]) => {
+                const nbCardId = state.checklistCards[rowIndex]?.nbCardId;
+                return nbCardId ? [[cardKey, nbCardId] as const] : [];
+              }),
+            ),
           );
         }
       }
@@ -4821,6 +4876,9 @@ export default function CardPairingModal({
    * minted single card has no pair to sit in).
    */
   const numberPicker = (card: PairingCard, scope: string) => {
+    // NEO-779 (D8): an NB card keeps its own number; a picker would be a
+    // control that does nothing. The "Numbers differ" note still says so.
+    if (card.nbCardId) return null;
     const choice = numberChoiceOf(state, card);
     if (!choice) return null;
     const key = candidateKey(card);
@@ -4926,11 +4984,11 @@ export default function CardPairingModal({
             focusUnlinkedCard(domKey(card));
             return;
           }
-          announceChecklist(checklistUnlinkedAnnouncement(label(card)) + movedNote);
+          announceChecklist(checklistUnlinkedAnnouncement(label(card), setCardsMode) + movedNote);
           revealChecklistRow(checklistRowLine(pairedRowOf(card.checklistLink.row)));
           focusChecklistRow(rowIndex);
         }}
-        aria-label={`Unlink card ${label(card)} from checklist row ${checklistRowLine(
+        aria-label={`Unlink card ${label(card)} from ${setCardsMode ? "set card" : "checklist row"} ${checklistRowLine(
           pairedRowOf(card.checklistLink.row),
         )}`}
       >
@@ -4985,7 +5043,7 @@ export default function CardPairingModal({
               kind === "bsc" ? bscFilterRef.current : slFilterRef.current,
             );
           }}
-          aria-label={`Unlink card ${cardLabel} from checklist row ${checklistRowLine(row)}`}
+          aria-label={`Unlink card ${cardLabel} from ${setCardsMode ? "set card" : "checklist row"} ${checklistRowLine(row)}`}
         >
           Unlink
         </button>
@@ -5005,7 +5063,7 @@ export default function CardPairingModal({
         size="1"
         className="shrink-0 min-h-8 min-w-11"
         onClick={() => performChecklistLink(activeRow, key)}
-        aria-label={`Link selected checklist row to ${label(c)}`}
+        aria-label={`Link selected ${setCardsMode ? "set card" : "checklist row"} to ${label(c)}`}
       >
         Link
       </NeonButton>
@@ -5360,7 +5418,7 @@ export default function CardPairingModal({
                           {shelf && (
                             // Which list Remove sends it back to.
                             <span className="text-xs text-ink-2 shrink-0">
-                              {shelf.kind === "bsc" ? "BSC" : shelf.kind === "sl" ? "SL" : "Checklist row"}
+                              {shelf.kind === "bsc" ? "BSC" : shelf.kind === "sl" ? "SL" : setCardsMode ? "Set card" : "Checklist row"}
                             </span>
                           )}
                           {checklistChip(m.card, amberShown ? `${Math.round(shown * 100)}%` : undefined)}
@@ -5904,7 +5962,7 @@ export default function CardPairingModal({
                   announceChecklist(CHECKLIST_SELECTION_CLEARED);
                   focusChecklistRow(rowIndex);
                 }}
-                aria-label="Clear selected checklist row"
+                aria-label={setCardsMode ? "Clear selected set card" : "Clear selected checklist row"}
               >
                 Clear
               </button>
@@ -6037,7 +6095,9 @@ export default function CardPairingModal({
                   path; drops land on a card in a column (the Matched list
                   and the keep shelf take the Link button). */}
               {showChecklistColumn && openRowCount > 0 && (
-                <p className="text-xs text-ink-3 mb-2">{CHECKLIST_LINK_HINT}</p>
+                <p className="text-xs text-ink-3 mb-2">
+                  {setCardsMode ? SET_CARDS_LINK_HINT : CHECKLIST_LINK_HINT}
+                </p>
               )}
               <div
                 className={
@@ -6289,8 +6349,11 @@ export default function CardPairingModal({
                 <section>
                   <div className="flex items-center justify-between mb-2">
                     <h3 className="text-sm font-semibold text-ink-2">
-                      {checklistColumnHeading(openRowCount)}
+                      {checklistColumnHeading(openRowCount, setCardsMode)}
                     </h3>
+                    {/* NEO-779 (D8): the set's own cards are never kept, so
+                        there is nothing to keep all of. */}
+                    {!setCardsMode && (
                     <NeonButton
                       type="button"
                       variant="primary"
@@ -6307,9 +6370,12 @@ export default function CardPairingModal({
                     >
                       Keep all
                     </NeonButton>
+                    )}
                   </div>
                   {state.checklistCards.length === 0 && (
-                    <p className="text-xs text-ink-3 mb-2">{CHECKLIST_ALL_FOUND}</p>
+                    <p className="text-xs text-ink-3 mb-2">
+                      {setCardsMode ? SET_CARDS_ALL_FOUND : CHECKLIST_ALL_FOUND}
+                    </p>
                   )}
                   <Input
                     bare
@@ -6345,8 +6411,8 @@ export default function CardPairingModal({
                       e.stopPropagation();
                       setChecklistFilter("");
                     }}
-                    placeholder="Filter checklist rows"
-                    aria-label="Filter checklist rows"
+                    placeholder={setCardsMode ? "Filter set cards" : "Filter checklist rows"}
+                    aria-label={setCardsMode ? "Filter set cards" : "Filter checklist rows"}
                   />
                   {/* N3: named apart from "Filter checklist rows" (a label
                       query for one would otherwise find both). "Leftover":
@@ -6357,7 +6423,7 @@ export default function CardPairingModal({
                       (NEO-591), so every row here has its radio. */}
                   <div
                     role="radiogroup"
-                    aria-label="Pick a checklist row to link"
+                    aria-label={setCardsMode ? "Pick a set card to link" : "Pick a checklist row to link"}
                     onKeyDown={(e) => {
                       const target = e.target as HTMLElement;
                       if (target.getAttribute("role") !== "radio") return;
@@ -6372,12 +6438,15 @@ export default function CardPairingModal({
                       const rowIndex = pickableRows[next];
                       setSelectedRow(rowIndex);
                       announceChecklist(
-                        checklistSelectedAnnouncement(checklistRows[rowIndex].number),
+                        checklistSelectedAnnouncement(checklistRows[rowIndex].number, setCardsMode),
                       );
                       focusPickRadio(e.currentTarget, keys[next]);
                     }}
                   >
-                  <ul aria-label="Leftover checklist rows" className="flex flex-col gap-1 mt-2">
+                  <ul
+                    aria-label={setCardsMode ? "Leftover set cards" : "Leftover checklist rows"}
+                    className="flex flex-col gap-1 mt-2"
+                  >
                     {visibleRows.map((rowIndex) => {
                       const row = checklistRows[rowIndex];
                       const line = checklistRowLine(row);
@@ -6406,7 +6475,7 @@ export default function CardPairingModal({
                                 return;
                               }
                               setSelectedRow(rowIndex);
-                              announceChecklist(checklistSelectedAnnouncement(row.number));
+                              announceChecklist(checklistSelectedAnnouncement(row.number, setCardsMode));
                             }}
                             aria-checked={picked}
                             aria-label={`Select ${named}`}
@@ -6414,6 +6483,7 @@ export default function CardPairingModal({
                             <RadioMark checked={picked} />
                             {line}
                           </button>
+                          {!state.checklistCards[rowIndex]?.nbCardId && (
                           <NeonButton
                             type="button"
                             variant="primary"
@@ -6436,6 +6506,7 @@ export default function CardPairingModal({
                           >
                             Keep
                           </NeonButton>
+                          )}
                         </ChecklistRowItem>
                       );
                     })}

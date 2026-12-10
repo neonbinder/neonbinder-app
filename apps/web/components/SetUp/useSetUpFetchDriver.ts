@@ -43,6 +43,14 @@ export interface SetUpFetchDriver {
   /** Ask the marketplaces for their lists again. */
   askAgain: () => void;
   /**
+   * NEO-779: which lists asks there have been. The on-open ask is number 0; each `askAgain` (the Fetch
+   * step's arrival, Try again, Retry all, Link remaining cards) is the next number. `asks` is the number
+   * of the latest one started and `settledAsk` the highest number that has answered (-1: none), so a
+   * caller can tell "an ask started after moment X has settled" without a timestamp.
+   */
+  asks: number;
+  settledAsk: number;
+  /**
    * The Fetch step opened: as on every arrival at it before NEO-691, ask the lists again and
    * forget which lines threw, so those are asked again and Base lines Map Base declared appear.
    * An arrival while the lists call is still running (the opening pass included) is remembered
@@ -72,21 +80,29 @@ export function useSetUpFetchDriver({
 
   // The marketplaces' lists are asked for the moment the wizard opens, once.
   const [listsState, setListsState] = useState<"running" | "done" | "failed">("running");
+  const [asks, setAsks] = useState(0);
+  const [settledAsk, setSettledAsk] = useState(-1);
+  const asksRef = useRef(0);
+  const askLists = (n: number) =>
+    fetchOptions().then(
+      () => {
+        setListsState("done");
+        setSettledAsk((prev) => Math.max(prev, n));
+      },
+      () => setListsState("failed"),
+    );
   const started = useRef(false);
   useEffect(() => {
     if (!enabled || started.current) return;
     started.current = true;
-    fetchOptions().then(
-      () => setListsState("done"),
-      () => setListsState("failed"),
-    );
+    void askLists(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- askLists is fresh each render; opening the wizard is the trigger
   }, [enabled, fetchOptions]);
   const askAgain = () => {
+    asksRef.current += 1;
+    setAsks(asksRef.current);
     setListsState("running");
-    fetchOptions().then(
-      () => setListsState("done"),
-      () => setListsState("failed"),
-    );
+    void askLists(asksRef.current);
   };
 
   // Up to FETCH_LINES_IN_FLIGHT requests at a time, started in the order the server wrote them.
@@ -186,5 +202,5 @@ export function useSetUpFetchDriver({
     })();
   };
 
-  return { listsState, retryingAll, askAgain, enter, retry, retryAll, shown };
+  return { listsState, retryingAll, askAgain, asks, settledAsk, enter, retry, retryAll, shown };
 }

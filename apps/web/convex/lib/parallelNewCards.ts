@@ -18,7 +18,8 @@
  *      build links the parallel's own cards). A match is ALREADY HERE and
  *      untouched. A card the linker left claimed but unlinked (a rival, an
  *      ambiguity) is a TIE, never given to the first candidate. A card nobody
- *      claimed is NEW.
+ *      claimed is NEW. (NEO-779: the linker's `linked` pairs are also returned
+ *      as `attach`, for the link mode to put the fetched ref on that card.)
  *   3. The NEW cards go to `linkCardsToSide` against the insert's source cards
  *      (the build's own source linking, `buildParallelChecklist` step 4, with
  *      the source's prefix on the NB end and the parallel's on the fetched
@@ -114,6 +115,21 @@ export type NewParallelCardsPlan = {
    * cards holds, or a card the linker pairs with one that holds none.
    */
   alreadyHere: Record<PlatformSide, FetchedParallelCard[]>;
+  /**
+   * NEO-779 — step 2's pairs: a fetched card that pairs exactly once (the
+   * linker's own `linked`) with a parallel card holding NO ref on that side.
+   * Read by the link mode, which attaches the ref to that card; the add-only
+   * build (NEO-752) never reads it. A tie is never here. In fetch order per
+   * side, BSC first.
+   */
+  attach: PlannedAttach[];
+};
+
+/** One existing parallel card and the fetched card whose ref it is to hold. */
+export type PlannedAttach = {
+  cardId: string;
+  side: PlatformSide;
+  card: FetchedParallelCard;
 };
 
 const refOn = (card: ExistingParallelCard, side: PlatformSide): string | undefined =>
@@ -148,6 +164,10 @@ export function planNewParallelCards(
     bsc: new Set(),
     sportlots: new Set(),
   };
+  const attachBySide: Record<PlatformSide, Map<FetchedParallelCard, string>> = {
+    bsc: new Map(),
+    sportlots: new Map(),
+  };
   const copiesBySource = new Map<string, PlannedCopy>();
   /** Per source card, the parallel's own number a side paired it by, prefix tier only (NEO-616). */
   const prefixNumbers = new Map<string, Partial<Record<PlatformSide, string>>>();
@@ -180,8 +200,10 @@ export function planNewParallelCards(
       fetched: prefixes.parallel,
     });
     const taken = new Set<FetchedParallelCard>();
-    for (const outcome of own.outcomes.values()) {
-      if (outcome.kind === "linked") taken.add(outcome.card);
+    for (const [cardId, outcome] of own.outcomes) {
+      if (outcome.kind !== "linked") continue;
+      taken.add(outcome.card);
+      attachBySide[side].set(outcome.card, cardId);
     }
     const unclaimed = new Set(own.unclaimed);
     const fresh: FetchedParallelCard[] = [];
@@ -292,9 +314,16 @@ export function planNewParallelCards(
     side: PlatformSide,
     set: Set<FetchedParallelCard>,
   ): FetchedParallelCard[] => (fetched[side] ?? []).filter((f) => set.has(f));
+  const attach: PlannedAttach[] = SIDES.flatMap((side) =>
+    (fetched[side] ?? []).flatMap((f) => {
+      const cardId = attachBySide[side].get(f);
+      return cardId === undefined ? [] : [{ cardId, side, card: f }];
+    }),
+  );
   return {
     copies,
     born,
+    attach,
     ties: {
       bsc: inFetchOrder("bsc", ties.bsc),
       sportlots: inFetchOrder("sportlots", ties.sportlots),

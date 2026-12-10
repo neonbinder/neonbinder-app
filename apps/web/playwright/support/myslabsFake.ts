@@ -14,12 +14,14 @@
  *     const slabs = await myslabsFake.slabs();
  *     await myslabsFake.sell(slabs[0].id, "paid");
  *     await myslabsFake.pollNow();
+ *     await myslabsFake.end(slabs[1].id); // NEO-774: the seller takes a slab down on MySlabs itself
  *   });
  *
  * HOW. A spec cannot call a Convex action, so the helpers open the signed-in
  * worker's second page on `/testing/myslabs-fake?...` (the NEO-749 hop, which
  * calls `api.testing.getMyFakeMyslabsKey` / `connectMyFakeMyslabsSeller` /
- * `listMyMyslabsSlabs` / `markMyMyslabsSlab` / `pollMySalesNow` as that
+ * `listMyMyslabsSlabs` / `markMyMyslabsSlab` / `pollMySalesNow` (and, for
+ * `end`, the NEO-774 `?end=<slabId>` hop op) as that
  * worker), read its one status line and close it. The spec's own page is never
  * moved. It mirrors ./ebayFake.ts.
  *
@@ -30,6 +32,7 @@
  * answer again before its end calls `setFaults([])`.
  *
  *   await myslabsFake.setFaults([myslabsFault.refusal(MYSLABS_PATH.slabs, { method: "POST", cardId })]);
+ *   await myslabsFake.setFaults([myslabsFault.lostCreate({ cardId, times: 1 })]); // NEO-774
  *
  * TEARDOWN. Only the faults (above): the fake keeps a seller's slabs and sales
  * in memory for the namespace until the scripted reset (a pass's seed) or a
@@ -73,6 +76,20 @@ export const myslabsFault = {
     ...(o.times !== undefined ? { times: o.times } : {}),
     ...(o.ttlS !== undefined ? { ttlS: o.ttlS } : {}),
   }),
+  /**
+   * NEO-774: lose the answer to a slab create. The fake MAKES the slab (it is
+   * live on the seller, with the `external_id` NB sent), then answers the POST
+   * 503, so NB never learns its id (`myslabsLostCreate`, services/fake-bsc/
+   * CONTRACT.md "Fake MySlabs"). It rides the create only (POST on
+   * MYSLABS_PATH.slabs). `cardId` targets one card; `times` (1 is the usual)
+   * lets the card's next create through.
+   */
+  lostCreate: (o: { cardId?: string; times?: number; ttlS?: number } = {}): FakeFaultRule => ({
+    match: { method: "POST", pathTemplate: MYSLABS_PATH.slabs, ...(o.cardId !== undefined ? { cardId: o.cardId } : {}) },
+    kind: "myslabsLostCreate",
+    ...(o.times !== undefined ? { times: o.times } : {}),
+    ...(o.ttlS !== undefined ? { ttlS: o.ttlS } : {}),
+  }),
 };
 
 /** One slab on the worker's fake seller, as the hop prints it. */
@@ -87,16 +104,25 @@ export interface FakeSlab {
   priceCents: number;
   /** The shipping NeonBinder sent, in whole cents. */
   shippingCents: number;
+  /**
+   * NEO-774: the minimum offer NeonBinder sent, in whole cents (whole dollars
+   * since NEO-774, so always a multiple of 100); undefined when the hop prints
+   * none (offers off, or a slab with no minimum).
+   */
+  minimumOfferCents?: number;
 }
 
 /** The sale moves the hop's `?as=` takes, in NB's words for MySlabs' webhook events. */
 export type SlabSale = "pending" | "paid" | "nonpayment";
 
 const STATUS = /^\[testing-myslabs-fake\] /;
-const DONE = /^\[testing-myslabs-fake\] (Seller connected\.|Seller key: |Slabs: |Slab \d+ marked |Polled: )/;
-const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|as)=|Testing mode)/;
-/** One slab in the hop's list: `slab <id> <status> $<price> ship $<shipping> "<title>"`. */
-const SLAB = /slab (\d+) (\S+) \$(\d+)\.(\d{2}) ship \$(\d+)\.(\d{2}) "([^"]*)"/g;
+const DONE = /^\[testing-myslabs-fake\] (Seller connected\.|Seller key: |Slabs: |Slab \d+ marked |Slab \d+ ended\.|Polled: )/;
+const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|as|end)=|Testing mode)/;
+/**
+ * One slab in the hop's list: `slab <id> <status> $<price> ship $<shipping>[ min $<minimum offer>] "<title>"`
+ * (the `min` part since NEO-774, only when the slab carries a minimum offer).
+ */
+const SLAB = /slab (\d+) (\S+) \$(\d+)\.(\d{2}) ship \$(\d+)\.(\d{2})(?: min \$(\d+)\.(\d{2}))? "([^"]*)"/g;
 
 /**
  * The control a spec drives through the `myslabsFake` fixture. One per test,
@@ -153,7 +179,8 @@ export class MyslabsFake {
       status: m[2],
       priceCents: Number(m[3]) * 100 + Number(m[4]),
       shippingCents: Number(m[5]) * 100 + Number(m[6]),
-      title: m[7],
+      ...(m[7] !== undefined ? { minimumOfferCents: Number(m[7]) * 100 + Number(m[8]) } : {}),
+      title: m[9],
     }));
   }
 
@@ -161,6 +188,20 @@ export class MyslabsFake {
   async sell(slabId: string, as: SlabSale = "paid"): Promise<void> {
     if (!/^[1-9][0-9]*$/.test(slabId)) throw new Error(`Not a slab id: ${slabId}`);
     await this.hop(`sell=${slabId}&as=${as}`, `Slab ${slabId} marked ${as}.`);
+  }
+
+  /**
+   * NEO-774: end one of the worker's slabs on MySlabs' side, as the seller
+   * would on MySlabs itself (the slab is deleted there; NB is not told). The
+   * spec's stand-in for "I checked my MySlabs listings and took that one down"
+   * before it presses "Not on MySlabs? List it".
+   *
+   * Contract: ENTRY the worker is signed in; the slab is the worker's and not
+   * sold. EXIT the fake no longer holds the slab (`slabs()` leaves it out).
+   */
+  async end(slabId: string): Promise<void> {
+    if (!/^[1-9][0-9]*$/.test(slabId)) throw new Error(`Not a slab id: ${slabId}`);
+    await this.hop(`end=${slabId}`, `Slab ${slabId} ended.`);
   }
 
   /**

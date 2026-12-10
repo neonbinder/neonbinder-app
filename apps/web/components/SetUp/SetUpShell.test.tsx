@@ -88,6 +88,37 @@ describe("Set Up shell card height (NEO-724)", () => {
   });
 });
 
+describe("Set Up shell Back (NEO-779)", () => {
+  function renderFooter(current: StepKey, skipped: Record<string, string>) {
+    return render(
+      <MemoryRouter>
+        <SetUpShell
+          title="Set up Chrome"
+          current={current}
+          index={1}
+          go={{ next: () => {}, back: () => {}, to: () => {} }}
+          searchFor={(key) => `?step=${key}`}
+          done={new Set()}
+          skipped={skipped}
+        >
+          <StepFooter nextLabel="Next" onNext={() => {}} />
+        </SetUpShell>
+      </MemoryRouter>,
+    );
+  }
+
+  it("has no Back on Fetch when a linking run skips Checklist", () => {
+    renderFooter("fetch", { checklist: "Not needed" });
+    expect(screen.getByRole("button", { name: "Next" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  });
+
+  it("keeps Back on Fetch when Checklist is a step", () => {
+    renderFooter("fetch", {});
+    expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+  });
+});
+
 describe("Set Up shell structure", () => {
   it("is page content: the title is an h2 under the Admin h1, and the shell adds no main of its own", () => {
     renderShell(<h2>Now</h2>);
@@ -119,6 +150,32 @@ describe("Set Up shell structure", () => {
     renderShell(<h2>Now</h2>, <a href="/admin/set-builder">Back to the Set Builder</a>);
     expect(screen.getByRole("link", { name: "Back to the Set Builder" })).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Set up steps" })).toBeTruthy();
+  });
+
+  it("names a rail step with no stray space: the label shows aria-hidden, one sr-only line says label, state (NEO-779)", () => {
+    render(
+      <MemoryRouter>
+        <SetUpShell
+          title="Set up Chrome"
+          current="fetch"
+          index={1}
+          go={{ next: () => {}, back: () => {}, to: () => {} }}
+          searchFor={(key) => `?step=${key}`}
+          done={new Set<StepKey>(["fetch"])}
+          skipped={{ checklist: "Uses this set's cards" }}
+        >
+          <h2>Now</h2>
+        </SetUpShell>
+      </MemoryRouter>,
+    );
+    const nav = screen.getByRole("navigation", { name: "Set up steps" });
+    expect(screen.getByRole("link", { name: /^Checklist, skipped/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Fetch from marketplaces, done" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Map Base, not done" })).toBeTruthy();
+    const label = Array.from(nav.querySelectorAll("[aria-hidden='true']")).find((el) => el.textContent === "Checklist");
+    expect(label).toBeTruthy();
+    expect(label?.nextElementSibling?.className).toContain("sr-only");
+    expect(label?.nextElementSibling?.textContent).toBe("Checklist, skipped");
   });
 
   it("lets the phone step list grow to its content instead of clipping it", () => {

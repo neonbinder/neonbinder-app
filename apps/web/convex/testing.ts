@@ -43,6 +43,8 @@ import { CLERK_USER_ID_RE, placeholderJobPrefix } from "./lib/placeholderObjects
 import { isPlatformPaused } from "./marketplacePause";
 import { ebayConfig, ebayConfigured } from "./lib/ebayEnv";
 import { myslabsConfig } from "./lib/myslabsEnv";
+import { buildMyslabsSku, myslabsConditionOf, myslabsListingKey, myslabsSkuOwnerPart } from "./lib/myslabsListing";
+import { deleteSlab, openMyslabsSellerSession } from "./adapters/myslabsSeller";
 import type { Doc, Id } from "./_generated/dataModel";
 import { dropOwnerPhotos } from "./copyPhotos";
 import { dropUserSuggestions } from "./lib/catalogPhotoRows";
@@ -563,6 +565,8 @@ export const fakeBscFaultRuleValidator = v.object({
     v.literal("unauthorized"),
     // NEO-770 — answers MySlabs' recorded 400 grade refusal; its template must start `myslabs/`.
     v.literal("myslabsRefusal"),
+    // NEO-774 — the slab is made and the answer is lost (503); its template must start `myslabs/`.
+    v.literal("myslabsLostCreate"),
   ),
   delayMs: v.optional(v.number()),
   retryAfterS: v.optional(v.number()),
@@ -647,8 +651,8 @@ export function checkFakeBscFaultRules(rules: FakeBscFaultRule[]): void {
     if (ebayKind && !template.startsWith("ebay/")) {
       throw new Error(`A ${rule.kind} fault's pathTemplate must start with ebay/`);
     }
-    if (rule.kind === "myslabsRefusal" && !template.startsWith("myslabs/")) {
-      throw new Error("A myslabsRefusal fault's pathTemplate must start with myslabs/");
+    if ((rule.kind === "myslabsRefusal" || rule.kind === "myslabsLostCreate") && !template.startsWith("myslabs/")) {
+      throw new Error(`A ${rule.kind} fault's pathTemplate must start with myslabs/`);
     }
     if (rule.kind === "ebayError") {
       if (!isWholeIn(rule.status, 400, 599) || rule.status === undefined) {
@@ -1464,6 +1468,7 @@ export const listMyMyslabsSlabs = action({
         externalId: v.string(),
         priceCents: v.number(),
         shippingCents: v.number(),
+        minimumOfferCents: v.optional(v.number()),
       }),
     ),
   }),
@@ -1471,13 +1476,46 @@ export const listMyMyslabsSlabs = action({
     ctx,
   ): Promise<{
     total: number;
-    slabs: Array<{ id: string; title: string; status: string; externalId: string; priceCents: number; shippingCents: number }>;
+    slabs: Array<{
+      id: string;
+      title: string;
+      status: string;
+      externalId: string;
+      priceCents: number;
+      shippingCents: number;
+      minimumOfferCents?: number;
+    }>;
   }> => {
     const { ns } = await callerFakeMyslabsNamespace(ctx);
     const done = await ctx.runAction(internal.fakeBsc.myslabsSlabs, { ns });
     requireFakeMyslabsDone(done, "list the slabs");
     if (!done.ok) throw new Error("Fake MySlabs did not list the slabs: no answer");
     return { total: done.total, slabs: done.slabs.map((s) => ({ ...s, id: String(s.id) })) };
+  },
+});
+
+/**
+ * End one of the caller's slabs the way the collector would on MySlabs: the
+ * adapter's own `DELETE /slabs/{id}` through the caller's own MySlabs seller
+ * session (the one the listing drain uses), so the fake scopes it to the
+ * caller's account and answers 404 for a slab that is not theirs (an
+ * already-gone slab counts as ended). Throws when there is no connected
+ * seller session or MySlabs refuses (403: sold or being paid for).
+ */
+export const endMyMyslabsSlab = action({
+  args: { slabId: v.string() },
+  returns: v.object({ slabId: v.string(), alreadyGone: v.boolean() }),
+  handler: async (ctx, args): Promise<{ slabId: string; alreadyGone: boolean }> => {
+    const { userId } = await callerFakeMyslabsNamespace(ctx);
+    if (!FAKE_MYSLABS_SLAB_ID.test(args.slabId)) throw new Error("slabId must be a whole number");
+    const opened = await openMyslabsSellerSession(ctx, userId);
+    if (!opened.ok) throw new Error(`Fake MySlabs did not end the slab: ${opened.failure.kind}`);
+    const ended = await deleteSlab(ctx, opened.value, args.slabId);
+    if (!ended.ok) {
+      const { kind, httpStatus, detail } = ended.failure;
+      throw new Error(`Fake MySlabs did not end the slab: ${detail ?? kind}${httpStatus !== undefined ? ` (${httpStatus})` : ""}`);
+    }
+    return { slabId: args.slabId, alreadyGone: ended.value.alreadyGone };
   },
 });
 
@@ -3328,10 +3366,15 @@ function isUntouchedTestSyncRecord(record: Doc<"marketplaceListingSyncs">): bool
  * The caller's copy the dashboard seeds name: the most recently touched line
  * of a catalog card in a box, else in any home, else null. A private card is
  * never one (it has no listing and no variant). Bounded: 200 lines.
+ *
+ * `variantFree` (the sync seed only): when given, the newest boxed copy whose
+ * variant it accepts wins; with none among the 200 read, the pick is the one
+ * made without it. A variant is asked once however many copies share it.
  */
 async function seedCopyOf(
   ctx: MutationCtx,
   userId: string,
+  variantFree?: (variantId: Id<"selectorOptions">) => Promise<boolean>,
 ): Promise<{ cardId: Id<"cardChecklist">; variantId: Id<"selectorOptions">; boxed: boolean } | null> {
   const rows = await ctx.db
     .query("collectionCopies")
@@ -3339,14 +3382,27 @@ async function seedCopyOf(
     .order("desc")
     .take(200);
   let fallback: { cardId: Id<"cardChecklist">; variantId: Id<"selectorOptions">; boxed: boolean } | null = null;
+  let firstBoxed: { cardId: Id<"cardChecklist">; variantId: Id<"selectorOptions">; boxed: boolean } | null = null;
+  const asked = new Map<Id<"selectorOptions">, boolean>();
   for (const row of rows) {
     const cardId = ctx.db.normalizeId("cardChecklist", row.cardId);
     if (!cardId || row.variantId === undefined) continue;
     const home = await ctx.db.get(row.homeId);
-    if (home?.kind === "box") return { cardId, variantId: row.variantId, boxed: true };
+    if (home?.kind === "box") {
+      const boxed = { cardId, variantId: row.variantId, boxed: true };
+      if (!variantFree) return boxed;
+      firstBoxed ??= boxed;
+      let free = asked.get(row.variantId);
+      if (free === undefined) {
+        free = await variantFree(row.variantId);
+        asked.set(row.variantId, free);
+      }
+      if (free) return boxed;
+      continue;
+    }
     fallback ??= { cardId, variantId: row.variantId, boxed: false };
   }
-  return fallback;
+  return firstBoxed ?? fallback;
 }
 
 /**
@@ -3381,6 +3437,28 @@ function seededSaleStatus(platform: "bsc" | "ebay" | "myslabs"): string {
     case "myslabs":
       return "PAID";
   }
+}
+
+/**
+ * NEO-774: a MySlabs link exactly as `seedMyTestSync` wrote it for a
+ * `mayBeListed` hold, and never touched by the drain since: no slab id, status
+ * `posting` (until the collector releases the hold) or `ended` (after), no
+ * `lastPushedAt` or `pushed`, and `previousSlabIds` exactly `[TEST_SYNC_MARK]`
+ * (no real slab has that id, so sale routing never matches it). The drain's
+ * `recordMyslabsLinks` patches a row and keeps `previousSlabIds`, so the mark
+ * alone does not show the row is still the seed's: any one of the other fields
+ * set means the drain wrote it, and it is then a real link.
+ */
+function isSeededMyslabsLink(link: Doc<"myslabsListingLinks">): boolean {
+  const previous = link.previousSlabIds ?? [];
+  return (
+    link.slabId === undefined &&
+    (link.status === "posting" || link.status === "ended") &&
+    link.lastPushedAt === undefined &&
+    link.pushed === undefined &&
+    previous.length === 1 &&
+    previous[0] === TEST_SYNC_MARK
+  );
 }
 
 /**
@@ -3491,7 +3569,7 @@ export const seedMyTestSale = mutation({
  * carry a marked detail. Replaced and left alone, and cleared, as the others.
  * `noLeague` (NEO-569) is written on eBay only: no other platform holds a
  * card back for its league, so the others get a note instead. Likewise
- * `graderNotTaken` (NEO-749) on MySlabs only.
+ * `graderNotTaken` (NEO-749) and `mayBeListed` (NEO-774) on MySlabs only.
  *
  * `noShippingService` (NEO-762, only with `held: "rejected"`): the rejected
  * card's `detail` is eBay's no-shipping-service sentence exactly
@@ -3538,7 +3616,31 @@ export const seedMyTestSync = mutation({
     if (args.noShippingService && args.held !== "rejected") {
       throw new Error("A no-shipping-service refusal is a rejected card: ask for held: rejected with it.");
     }
-    const copy = await seedCopyOf(ctx, userId);
+    // `mayBeListed` is the one seed that also writes a link row, and the set it
+    // names must be one with no real MySlabs record: every other seed keeps the
+    // newest-copy pick it always had.
+    const writesRecord = args.held === "mayBeListed";
+    const recordPlatforms = SEEDED_PLATFORMS.filter((platform) => platform === "myslabs" && platformOnStatusScreens(platform));
+    // A set that already has a real record is left alone, so this seed names the
+    // newest boxed copy whose set has none; else the newest copy.
+    const copy = await seedCopyOf(
+      ctx,
+      userId,
+      writesRecord
+        ? async (variantId) => {
+            for (const platform of recordPlatforms) {
+              const existing = await ctx.db
+                .query("marketplaceListingSyncs")
+                .withIndex("by_owner_variant_platform", (q) =>
+                  q.eq("ownerId", userId).eq("variantId", variantId).eq("platform", platform),
+                )
+                .first();
+              if (existing && !isUntouchedTestSyncRecord(existing)) return false;
+            }
+            return true;
+          }
+        : undefined,
+    );
     if (!copy) {
       throw new Error("Add a card to a box first: the test sync names one of your cards.");
     }
@@ -3570,17 +3672,20 @@ export const seedMyTestSync = mutation({
       }
       let recovered = false;
       let held = false;
-      // `graderNotTaken` is MySlabs' hold, as `noLeague` is eBay's.
-      const graderHold = args.held === "graderNotTaken";
+      // `graderNotTaken` and `mayBeListed` are MySlabs' holds, as `noLeague` is eBay's.
+      const graderHold = args.held === "graderNotTaken" || args.held === "mayBeListed";
+      const lostCreateHold = args.held === "mayBeListed";
       const heldElsewhere =
         ((args.held === "noLeague" || args.noShippingService) && platform !== "ebay") || (graderHold && platform !== "myslabs");
       if (heldElsewhere) {
         notes.push(
-          graderHold
-            ? "no held set: only MySlabs holds a graded card back for its grader"
-            : args.noShippingService
-              ? "no held set: only eBay refuses a card for its shipping service"
-              : "no held set: only eBay holds a card back for its league",
+          lostCreateHold
+            ? "no held set: only MySlabs holds a card back for a lost create"
+            : graderHold
+              ? "no held set: only MySlabs holds a graded card back for its grader"
+              : args.noShippingService
+                ? "no held set: only eBay refuses a card for its shipping service"
+                : "no held set: only eBay holds a card back for its league",
         );
       }
       if (!heldElsewhere && (args.error || args.recovered || args.held !== undefined)) {
@@ -3649,11 +3754,51 @@ export const seedMyTestSync = mutation({
                     conditionsPushed: [],
                     lastUpdated: now,
                   };
-          if (existing) await ctx.db.replace(existing._id, record);
-          else await ctx.db.insert("marketplaceListingSyncs", record);
-          if (args.held !== undefined) held = true;
-          else if (args.recovered) recovered = true;
-          else error = true;
+          // The hold's other half (`releaseMyslabsPosting` needs both): the
+          // `posting` link the drain leaves when a create is never heard back,
+          // built with the drain's own helpers. A link of the card's already
+          // standing there that the seed did not write is a real one: left
+          // alone, and no hold is written without it.
+          let linkOk = true;
+          if (lostCreateHold) {
+            const target = { kind: "raw" as const, condition: myslabsConditionOf("Near Mint") };
+            const listingKey = myslabsListingKey(target);
+            const sku = listingKey === null ? null : buildMyslabsSku(await myslabsSkuOwnerPart(userId), copy.cardId, listingKey);
+            const link =
+              listingKey === null
+                ? null
+                : await ctx.db
+                    .query("myslabsListingLinks")
+                    .withIndex("by_owner_card_key", (q) => q.eq("ownerId", userId).eq("cardId", copy.cardId).eq("listingKey", listingKey))
+                    .first();
+            if (listingKey === null || sku === null) {
+              linkOk = false;
+              notes.push("no held set: NB could not build a SKU for the test link");
+            } else if (link !== null && !isSeededMyslabsLink(link)) {
+              linkOk = false;
+              notes.push("no held set: that card already has a real MySlabs link");
+            } else {
+              const fresh = {
+                ownerId: userId,
+                cardId: copy.cardId,
+                listingKey,
+                target,
+                sku,
+                status: "posting" as const,
+                previousSlabIds: [TEST_SYNC_MARK],
+                lastUpdated: now,
+              };
+              if (link) await ctx.db.replace(link._id, fresh);
+              else await ctx.db.insert("myslabsListingLinks", fresh);
+            }
+          }
+          if (linkOk) {
+            if (existing) await ctx.db.replace(existing._id, record);
+            else await ctx.db.insert("marketplaceListingSyncs", record);
+            if (args.held !== undefined) held = true;
+            else if (args.recovered) recovered = true;
+            else error = true;
+          }
         }
       }
       platforms.push({
@@ -3816,6 +3961,16 @@ export const clearMyTestDashboardSeeds = mutation({
         await ctx.db.delete(record._id);
         out.records += 1;
       }
+    }
+    // NEO-774: the links `seedMyTestSync` wrote beside a `mayBeListed` hold
+    // (`isSeededMyslabsLink`). A real link, or one the drain has written since,
+    // stays. The caller's first 200 links.
+    const links = await ctx.db
+      .query("myslabsListingLinks")
+      .withIndex("by_owner_card_key", (q) => q.eq("ownerId", userId))
+      .take(200);
+    for (const link of links) {
+      if (isSeededMyslabsLink(link)) await ctx.db.delete(link._id);
     }
     return out;
   },

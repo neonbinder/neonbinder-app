@@ -623,31 +623,48 @@ export async function listMySlabsPage(
 }
 
 /**
+ * What `findSlabByExternalId` knows. `unconfirmed` is for the for-sale list only:
+ * `GET /my/slabs` answers an empty list for slabs that are live (NEO-774 probe,
+ * 2026-12-09) and no other call finds a slab by `external_id`, so a for-sale
+ * miss proves nothing and is never `absent`. Only the sold list, which MySlabs
+ * does answer, may say `absent`.
+ */
+export type MyslabsSlabLookup =
+  | { kind: "found"; slab: MyslabsSlab }
+  | { kind: "absent" }
+  | { kind: "unconfirmed" };
+
+/**
  * The crash-safe look before a re-POST: the owner's slab whose `external_id`
  * is `sku` on one list (`for-sale`, or NEO-749 B3 `sold`: a slab that sold in
- * the crash window is no longer on the for-sale list), or null when the whole
- * list was read and none has it.
+ * the crash window is no longer on the for-sale list).
  * Asks MySlabs' own search for the SKU first (whether it searches
- * `external_id` is unconfirmed, so a miss proves nothing), then reads the list
- * page by page. A scan that cannot finish (a failure, or more than
- * `MYSLABS_MAX_SCAN_PAGES` pages) is a failure: "absent" is never guessed.
+ * `external_id` is unconfirmed), then reads the list page by page.
+ *
+ * - A hit is `found`.
+ * - A sold list read to its end without one is `absent`.
+ * - A for-sale list read to its end without one is `unconfirmed` (see
+ *   `MyslabsSlabLookup`): the caller must never post, nor mark a link ended, on it.
+ * - A scan that cannot finish (a failure, or more than `MYSLABS_MAX_SCAN_PAGES`
+ *   pages) is a failure: "absent" is never guessed.
  */
 export async function findSlabByExternalId(
   ctx: SessionCtx,
   session: MyslabsSellerSession,
   sku: string,
   status: "for-sale" | "sold" = "for-sale",
-): Promise<MyslabsResult<MyslabsSlab | null>> {
+): Promise<MyslabsResult<MyslabsSlabLookup>> {
+  const miss: MyslabsSlabLookup = status === "sold" ? { kind: "absent" } : { kind: "unconfirmed" };
   const hinted = await listMySlabsPage(ctx, session, { status, page: 1, query: sku });
   if (!hinted.ok) return hinted;
   const hit = hinted.value.find((s) => s.externalId === sku);
-  if (hit) return { ok: true, value: hit };
+  if (hit) return { ok: true, value: { kind: "found", slab: hit } };
   for (let page = 1; page <= MYSLABS_MAX_SCAN_PAGES; page += 1) {
     const r = await listMySlabsPage(ctx, session, { status, page });
     if (!r.ok) return r;
     const found = r.value.find((s) => s.externalId === sku);
-    if (found) return { ok: true, value: found };
-    if (r.value.length < MYSLABS_PAGE_COUNT) return { ok: true, value: null };
+    if (found) return { ok: true, value: { kind: "found", slab: found } };
+    if (r.value.length < MYSLABS_PAGE_COUNT) return { ok: true, value: miss };
   }
   return { ok: false, failure: failure("bad_response", MYSLABS_SAYS.unreadable) };
 }

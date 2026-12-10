@@ -625,6 +625,102 @@ describe("disconnect", () => {
     await drainScheduled(s.t);
   });
 
+  /** The card the seeded links sit on, a second card in its set, and the set's MySlabs sync record naming both. */
+  async function seedHold(s: S, problems: "holdOnly" | "holdAndOwn") {
+    return await s.t.run(async (ctx) => {
+      const link = (await ctx.db.query("myslabsListingLinks").first())!;
+      const card = (await ctx.db.get(link.cardId))!;
+      const other = await ctx.db.insert("cardChecklist", { ...(card as Record<string, unknown>), _id: undefined, _creationTime: undefined, cardNumber: "2" } as never);
+      const record = await ctx.db.insert("marketplaceListingSyncs", {
+        ownerId: OWNER,
+        variantId: card.selectorOptionId,
+        platform: "myslabs",
+        status: "idle",
+        counts: { listed: 3, pushed: 0, zeroed: 0, skipped: 2 },
+        problems: [
+          { cardId: link.cardId, reason: "mayBeListed" },
+          ...(problems === "holdAndOwn" ? [{ cardId: link.cardId, reason: "noPrice" as const }] : []),
+          { cardId: other, reason: "noPrice" },
+        ],
+        problemsTotal: problems === "holdAndOwn" ? 3 : 2,
+        conditionsPushed: [],
+        lastUpdated: 0,
+      });
+      return { record, card: link.cardId, other };
+    });
+  }
+
+  test("a purged posting link takes its mayBeListed hold off the sync record and recounts (NEO-774)", async () => {
+    const s = await setup({ settings: {} });
+    await seedLinks(s, [{ listingKey: "R-A", status: "posting" }]);
+    const held = await seedHold(s, "holdOnly");
+    expect(await s.me.action(api.myslabsConnect.disconnect, {})).toEqual({ ok: true, notEnded: 0 });
+    expect(await linkStatuses(s)).toEqual([]);
+    expect(await s.t.run((ctx) => ctx.db.get(held.record))).toMatchObject({
+      problems: [{ cardId: held.other, reason: "noPrice" }],
+      problemsTotal: 1,
+      counts: { skipped: 1 },
+    });
+    // The collector has nothing left to press.
+    expect(await s.me.mutation(api.listingDrainMyslabs.releaseMyslabsPosting, { cardId: held.card })).toMatchObject({ ok: false });
+    await drainScheduled(s.t);
+  });
+
+  test("a duplicate sync record for the set never fails Disconnect, and each drops the hold (NEO-774)", async () => {
+    const s = await setup({ settings: {} });
+    await seedLinks(s, [{ listingKey: "R-A", status: "posting" }]);
+    const held = await seedHold(s, "holdOnly");
+    const twin = await s.t.run(async (ctx) => {
+      const { _id, _creationTime, ...rest } = (await ctx.db.get(held.record))!;
+      return await ctx.db.insert("marketplaceListingSyncs", rest);
+    });
+    expect(await s.me.action(api.myslabsConnect.disconnect, {})).toEqual({ ok: true, notEnded: 0 });
+    expect(await linkStatuses(s)).toEqual([]);
+    for (const id of [held.record, twin]) {
+      expect(await s.t.run((ctx) => ctx.db.get(id))).toMatchObject({
+        problems: [{ cardId: held.other, reason: "noPrice" }],
+        problemsTotal: 1,
+      });
+    }
+    await drainScheduled(s.t);
+  });
+
+  test("the card stays counted skipped while another of its problems is still on the record (NEO-774)", async () => {
+    const s = await setup({ settings: {} });
+    await seedLinks(s, [{ listingKey: "R-A", status: "posting" }]);
+    const held = await seedHold(s, "holdAndOwn");
+    await s.me.action(api.myslabsConnect.disconnect, {});
+    expect(await s.t.run((ctx) => ctx.db.get(held.record))).toMatchObject({
+      problems: [
+        { cardId: held.card, reason: "noPrice" },
+        { cardId: held.other, reason: "noPrice" },
+      ],
+      problemsTotal: 2,
+      counts: { skipped: 2 },
+    });
+    await drainScheduled(s.t);
+  });
+
+  test("a link Disconnect keeps (live) keeps its card's hold: only a purged posting link drops one (NEO-774)", async () => {
+    const s = await setup({ settings: {} });
+    await seedLinks(s, [{ listingKey: "R-A", status: "live", slabId: "701" }]);
+    world.slabStatus.set("701", 500);
+    const held = await seedHold(s, "holdOnly");
+    await s.me.action(api.myslabsConnect.disconnect, {});
+    expect(await linkStatuses(s)).toEqual(["R-A:live"]);
+    expect((await s.t.run((ctx) => ctx.db.get(held.record)))?.problems).toHaveLength(2);
+    await drainScheduled(s.t);
+  });
+
+  test("a connect to another account, which drops every kept row, drops a posting link's hold too (NEO-774)", async () => {
+    const s = await setup({ settings: {} });
+    await seedLinks(s, [{ listingKey: "R-A", status: "posting" }]);
+    const held = await seedHold(s, "holdOnly");
+    await s.t.mutation(internal.myslabsConnect.purgeMyslabsLinksPage, { ownerId: OWNER, cursor: null, dropHeld: true });
+    expect(await linkStatuses(s)).toEqual([]);
+    expect(await s.t.run((ctx) => ctx.db.get(held.record))).toMatchObject({ problemsTotal: 1, counts: { skipped: 1 } });
+  });
+
   test("a slab MySlabs no longer has (404) counts as taken down", async () => {
     const s = await setup({ settings: { webhookToken: "Y".repeat(43) } });
     await seedLinks(s, [{ listingKey: "R-A", status: "live", slabId: "201" }]);

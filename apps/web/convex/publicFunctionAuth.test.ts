@@ -3340,6 +3340,35 @@ describe("NEO-415: eBay connection surface", () => {
   });
 });
 
+describe("NEO-774: listingDrainMyslabs' one public function", () => {
+  const src = readFileSync(join(__dirname, "listingDrainMyslabs.ts"), "utf8");
+
+  test.each([["listingDrainMyslabs.ts", "releaseMyslabsPosting", "mutation"]])(
+    "%s :: %s is declared %s",
+    (file, fn, kind) => {
+      expect(readFileSync(join(__dirname, file), "utf8")).toContain(`export const ${fn} = ${kind}({`);
+    },
+  );
+
+  test("the public surface of listingDrainMyslabs.ts is exactly releaseMyslabsPosting", () => {
+    const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
+    expect(publicFns).toEqual(["releaseMyslabsPosting"]);
+  });
+
+  test("releaseMyslabsPosting resolves the caller before any read, write or schedule", () => {
+    const at = src.indexOf("export const releaseMyslabsPosting = ");
+    const handler = src.indexOf("handler: async (ctx", at);
+    const body = src.slice(handler, src.indexOf("\n});\n", handler));
+    const gateAt = body.indexOf("await getCurrentUserId(ctx)");
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+    // A refusal for no caller comes before anything else touches the context.
+    const refusalAt = body.indexOf("if (!ownerId) return");
+    expect(refusalAt).toBeGreaterThan(gateAt);
+    expect(body.slice(gateAt, refusalAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+  });
+});
+
 describe("NEO-749: MySlabs connection surface", () => {
   test("the connection query, the settings mutations and both actions refuse an anonymous caller", async () => {
     const t = convexTest(schema, modules);
@@ -4540,7 +4569,7 @@ describe("NEO-555: the fake eBay test controls are locked like the other testing
 /**
  * NEO-749 — the fake MySlabs test controls (`testing.getMyFakeMyslabsKey`,
  * `testing.connectMyFakeMyslabsSeller`, `testing.markMyMyslabsSlab`,
- * `testing.listMyMyslabsSlabs`) and `testing.pollMySalesNow` for MySlabs.
+ * `testing.listMyMyslabsSlabs`, `testing.endMyMyslabsSlab`) and `testing.pollMySalesNow` for MySlabs.
  * Public because the E2E hop (`/testing/myslabs-fake`) calls them as the
  * signed-in suite account, so they carry the same locks as the fake eBay's:
  * refused to an anonymous caller, refused where `TESTING_RESET_SECRET` is unset
@@ -4554,6 +4583,7 @@ describe("NEO-749: the fake MySlabs test controls are locked like the other test
     ["testing.connectMyFakeMyslabsSeller", (t) => t.action(api.testing.connectMyFakeMyslabsSeller, {})],
     ["testing.markMyMyslabsSlab", (t) => t.action(api.testing.markMyMyslabsSlab, { slabId: "1", event: "PAYMENT_COMPLETE" })],
     ["testing.listMyMyslabsSlabs", (t) => t.action(api.testing.listMyMyslabsSlabs, {})],
+    ["testing.endMyMyslabsSlab", (t) => t.action(api.testing.endMyMyslabsSlab, { slabId: "1" })],
     ["testing.pollMySalesNow (myslabs)", (t) => t.action(api.testing.pollMySalesNow, { platform: "myslabs" })],
   ];
 
@@ -5434,5 +5464,30 @@ describe("NEO-771: chooseColorSource (the Team Management colour pick) is admin-
     expect(body.indexOf("await requireAdmin(ctx)")).toBeGreaterThan(-1);
     expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("ctx.runQuery"));
     expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("fetchTeamColors("));
+  });
+});
+
+/**
+ * NEO-780 — `setsToBuild.setsToBuild`, the admin screens' "Sets to build" list,
+ * and `setsToBuild.setsToBuildDoor`, one row's door.
+ * A public `query` over the catalogue tree and a Base's cards; admin only.
+ * (Its behaviour and the refusal for no identity / a non-admin are covered in
+ * setsToBuild.test.ts.)
+ */
+describe("NEO-780: setsToBuild is admin-gated", () => {
+  test("the gate is requireAdmin ahead of any read", () => {
+    const src = readFileSync(join(__dirname, "setsToBuild.ts"), "utf8");
+    const body = src.slice(src.indexOf("export const setsToBuild = query("));
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeGreaterThan(-1);
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("ctx.db"));
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("currentYearBscSets("));
+  });
+
+  test("setsToBuildDoor gates with requireAdmin ahead of any read", () => {
+    const src = readFileSync(join(__dirname, "setsToBuild.ts"), "utf8");
+    const body = src.slice(src.indexOf("export const setsToBuildDoor = query("));
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeGreaterThan(-1);
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("ctx.db"));
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("setUpStateOf("));
   });
 });

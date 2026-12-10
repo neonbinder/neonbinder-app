@@ -1,9 +1,12 @@
 import { useQuery } from "convex/react";
+import { useState } from "react";
+import { useSearchParams } from "react-router";
 import { api } from "@/convex/_generated/api";
 import SetSelector from "@/components/modules/SetSelector";
 import MissingCredentialsBanner from "@/components/SetSelector/MissingCredentialsBanner";
 import ReauthNotice from "@/components/SetSelector/ReauthNotice";
 import PausedNotice from "@/components/SetSelector/PausedNotice";
+import SetDeepLinkResolver, { bareSetParam } from "@/components/SetSelector/SetDeepLinkResolver";
 import { usePausedPlatforms } from "@/src/hooks/usePausedPlatforms";
 
 /**
@@ -27,6 +30,16 @@ export default function AdminSetBuilderPage() {
   // the builder opens would gate the tool on a sign-in the server refuses.
   // Syncs run on the remaining side and the strip below says so.
   const paused = usePausedPlatforms();
+  // NEO-780: `?set=<id>` alone (a link from the admin hub) names a set without
+  // its chain; it is resolved to the full drill before the cascade mounts.
+  const [searchParams] = useSearchParams();
+  const bareSet = bareSetParam(searchParams);
+  // The one live region for the deep link. It mounts empty with the first bare
+  // `?set=` and stays through the cascade, so the resolver's line and the
+  // not-found line are text added to a region that already exists.
+  const [armed, setArmed] = useState(false);
+  if (bareSet && !armed) setArmed(true);
+  const [missed, setMissed] = useState(false);
 
   if (profile === undefined) {
     return (
@@ -97,7 +110,16 @@ export default function AdminSetBuilderPage() {
         </p>
       </div>
 
-      <SetSelector />
+      {(armed || bareSet) && (
+        <div role="status">
+          {bareSet ? (
+            <SetDeepLinkResolver setId={bareSet} onResult={(found) => setMissed(!found)} />
+          ) : missed ? (
+            <p className="text-sm text-ink-3">That set isn&apos;t around anymore. Pick one below.</p>
+          ) : null}
+        </div>
+      )}
+      {bareSet ? null : <SetSelector />}
     </div>
   );
 }

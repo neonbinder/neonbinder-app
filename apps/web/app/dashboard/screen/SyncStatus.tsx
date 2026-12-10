@@ -12,7 +12,7 @@ import { CardTitle, count, MarketBadge, sideHref, Thumb } from "./bits";
 import { useCrew } from "./crew";
 import { FixedByCrew, fixedOf, SyncActionHost, type FixedLatch } from "./CrewFixed";
 import DemoReport from "./DemoReport";
-import { heldOf, PanelLink } from "./panelLink";
+import { heldOf, PanelLink, type HeldReason } from "./panelLink";
 import ReportToCrew from "./ReportToCrew";
 import { useOpen } from "./useOpen";
 
@@ -182,7 +182,7 @@ export function heldOrder<C extends Pick<HeldBackCard, "code">>(cards: readonly 
 }
 
 /** A held-back card as a tile draws it: one the page hydrated has a picture, one read on "Show all" only its label. */
-interface HeldTile {
+export interface HeldTile {
   id: CardId;
   card?: HeldBackCard["card"];
   title: string;
@@ -206,6 +206,65 @@ const tileOfMore = (m: MoreHeldCard): HeldTile => ({
   code: m.code,
   inEbaySettings: m.inEbaySettings,
 });
+
+/**
+ * One held-back card as a tile: a link that opens its card panel with why it was held back
+ * (`held=<platform>.<reason>`). The dashboard's Sync status and Inventory's Sync status tab both
+ * draw it, so the reason line, the colour and the link are the same on both.
+ */
+export function HeldTileLink({
+  t,
+  marketplace,
+  heldIds,
+  heldList,
+}: {
+  t: HeldTile;
+  marketplace: SyncProblemSet["marketplace"];
+  /** The cards ↑ ↓ in the panel walk, in the order they show. */
+  heldIds: readonly CardId[];
+  /** Each of those cards' own reason. */
+  heldList: ReadonlyMap<CardId, HeldReason>;
+}) {
+  const error = isErrorCard(t);
+  const onCrew = isCrewCard(t);
+  return (
+    <li className="min-w-0">
+      <PanelLink
+        cardId={t.id}
+        side="inventory"
+        list={heldIds}
+        held={heldOf(marketplace, t.code)}
+        heldList={heldList}
+        // An error is pink, a fix the collector makes is yellow; the tint stays under the pointer: the rule darkens and the title underlines.
+        className={`group flex h-full min-w-0 items-start gap-2.5 rounded-md border p-2 focus-outline ${
+          error
+            ? "border-notice-danger-rule bg-notice-danger-bg hover:border-notice-danger-ink"
+            : "border-notice-warn-rule bg-notice-warn-bg hover:border-notice-warn-ink"
+        }`}
+      >
+        {t.card && <Thumb card={t.card} className="w-10" />}
+        <span className="min-w-0 flex-1 text-xs leading-snug">
+          {t.card ? (
+            <CardTitle card={t.card} className="font-semibold text-ink underline-offset-2 group-hover:underline" />
+          ) : (
+            <span title={t.title} className="block min-w-0 break-words font-semibold text-ink underline-offset-2 group-hover:underline">
+              {t.title}
+            </span>
+          )}
+          <span className={`mt-1 block ${error ? "text-notice-danger-ink" : "text-notice-warn-ink"}`}>{t.reason}</span>
+          {onCrew && (
+            // Words, not only a colour (a pink tile the crew fixes always has them): the crew's blue, on the card's own ground, off the tint.
+            <span className="mt-1.5 block">
+              <span className="inline-flex items-center rounded-full border border-neon-blue/60 bg-raised px-2 py-0.5 font-semibold text-neon-blue-text">
+                On our crew
+              </span>
+            </span>
+          )}
+        </span>
+      </PanelLink>
+    </li>
+  );
+}
 
 /** What the polite line says about "Show all": the read going, the cards shown, the read failing. */
 export function pullingLine(setLabel: string, market: string): string {
@@ -285,47 +344,9 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
       return held ? [[c.id, held] as const] : [];
     }),
   );
-  const tile = (t: HeldTile) => {
-    const error = isErrorCard(t);
-    const onCrew = isCrewCard(t);
-    return (
-      <li key={t.id} className="min-w-0">
-        <PanelLink
-          cardId={t.id}
-          side="inventory"
-          list={heldIds}
-          held={heldOf(set.marketplace, t.code)}
-          heldList={heldList}
-          // An error is pink, a fix the collector makes is yellow; the tint stays under the pointer: the rule darkens and the title underlines.
-          className={`group flex h-full min-w-0 items-start gap-2.5 rounded-md border p-2 focus-outline ${
-            error
-              ? "border-notice-danger-rule bg-notice-danger-bg hover:border-notice-danger-ink"
-              : "border-notice-warn-rule bg-notice-warn-bg hover:border-notice-warn-ink"
-          }`}
-        >
-          {t.card && <Thumb card={t.card} className="w-10" />}
-          <span className="min-w-0 flex-1 text-xs leading-snug">
-            {t.card ? (
-              <CardTitle card={t.card} className="font-semibold text-ink underline-offset-2 group-hover:underline" />
-            ) : (
-              <span title={t.title} className="block min-w-0 break-words font-semibold text-ink underline-offset-2 group-hover:underline">
-                {t.title}
-              </span>
-            )}
-            <span className={`mt-1 block ${error ? "text-notice-danger-ink" : "text-notice-warn-ink"}`}>{t.reason}</span>
-            {onCrew && (
-              // Words, not only a colour (a pink tile the crew fixes always has them): the crew's blue, on the card's own ground, off the tint.
-              <span className="mt-1.5 block">
-                <span className="inline-flex items-center rounded-full border border-neon-blue/60 bg-raised px-2 py-0.5 font-semibold text-neon-blue-text">
-                  On our crew
-                </span>
-              </span>
-            )}
-          </span>
-        </PanelLink>
-      </li>
-    );
-  };
+  const tile = (t: HeldTile) => (
+    <HeldTileLink key={t.id} t={t} marketplace={set.marketplace} heldIds={heldIds} heldList={heldList} />
+  );
   // Where the page has a crew, the real Report; the logged-out demo has none and draws one that sends nothing (`DemoReport`).
   const inEbaySettings = cards.some((c) => c.inEbaySettings);
   const needsReport = Boolean(set.crewFix || set.reportable || set.failure);

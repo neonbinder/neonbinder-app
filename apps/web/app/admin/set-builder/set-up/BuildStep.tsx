@@ -11,7 +11,7 @@ import { MatchCardsDialog } from "@/components/SetUp/BuildDialogs";
 import { StepFooter } from "@/components/SetUp/footer-host";
 import { BuildTidyHosts, useBuildTidyAll } from "@/components/SetUp/useBuildTidyAll";
 import { TIDY_ALL_KEY, TIDY_ALL_PARAM, nowhereToFocus } from "@/components/SetUp/useTidyAll";
-import { useRetryJob, useSetUpJobStatuses, useSkipJob, useStartBuild } from "@/components/SetUp/setUpApi";
+import { useRetryJob, useSetUpEligibility, useSetUpJobStatuses, useSkipJob, useStartBuild } from "@/components/SetUp/setUpApi";
 import { useSetUpRunner } from "@/components/SetUp/useSetUpRunner";
 import type { SetUpStepProps } from "./step-types";
 
@@ -32,9 +32,16 @@ import type { SetUpStepProps } from "./step-types";
  * The rows are the server's queue (`setUp.jobs`); this open tab is what runs
  * it (`useSetUpRunner`). A parallel reads "Waiting on <parent>" until its
  * parent is built and tidy, then starts on its own.
+ *
+ * NEO-779: when every row is built or skipped and the set still has cards a marketplace could
+ * link (`eligible`), the footer offers the build again. A finished run purges the fetch cache, so
+ * until Fetch has run and settled since it reads "Link remaining cards" and goes back through Fetch
+ * (`onRelink`); after that it reads "Build it", which puts the rows back in the queue.
  */
 
 const NOTHING_BUILDING_TEXT = "Nothing is building yet. Press Build it to start.";
+const CARDS_STILL_NEED_LINKING_TEXT = "Some cards still need linking.";
+const LINK_REMAINING_LABEL = "Link remaining cards";
 const COULDNT_START_TEXT = "The build didn't start. Press Build it to try again.";
 
 /**
@@ -81,9 +88,19 @@ function PlannedLedger({ facts }: { facts: SetUpStepProps["facts"] }) {
   return <BuildLedger rows={rows} />;
 }
 
-export default function BuildStep({ setId, facts }: SetUpStepProps) {
+export default function BuildStep({
+  setId,
+  facts,
+  onRelink,
+  fetchSettled,
+}: SetUpStepProps & {
+  onRelink: () => void;
+  /** The Fetch step has run and settled since the run finished (the wizard's `relinked` + driver). */
+  fetchSettled: boolean;
+}) {
   const navigate = useNavigate();
   const jobs = useSetUpJobStatuses(setId);
+  const eligibility = useSetUpEligibility(setId);
   const runner = useSetUpRunner(setId, { enabled: (jobs?.length ?? 0) > 0 });
   const retry = useRetryJob();
   const skip = useSkipJob();
@@ -245,6 +262,17 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
   // One footer at one position in the tree, so focus stays on its button when the jobs arrive
   // and "Build it" becomes "Done".
   const noRun = jobs !== undefined && jobs.length === 0;
+  // NEO-779 (D5): a finished run on a set that still has cards to link is built again from here.
+  const rearm =
+    eligibility?.eligible === true &&
+    jobs !== undefined &&
+    jobs.length > 0 &&
+    jobs.every((job) => job.status === "built" || job.status === "skipped");
+  const offersBuild = noRun || rearm;
+  // A finished run purges the fetch cache, so a re-armed build goes back through Fetch first, which
+  // re-asks and links the Base. Once Fetch has run and settled since the run finished (even with
+  // nothing to fetch: a Base-only set has no checklist line), it reads "Build it".
+  const relink = rearm && !fetchSettled;
 
   return (
     <div className="space-y-4">
@@ -278,19 +306,22 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
         restoreFocusRef={restoreRef}
       />
 
+      {/* NEO-779: a finished run with cards left to link says why Build it is offered again. */}
+      {rearm && <p className="text-sm text-ink-2">{CARDS_STILL_NEED_LINKING_TEXT}</p>}
+
       <StepFooter
-        nextLabel={noRun ? "Build it" : "Done"}
-        onNext={noRun ? () => void buildIt() : () => navigate(facts.builderPath)}
-        held={noRun ? starting : !summary.finished}
+        nextLabel={relink ? LINK_REMAINING_LABEL : offersBuild ? "Build it" : "Done"}
+        onNext={relink ? onRelink : offersBuild ? () => void buildIt() : () => navigate(facts.builderPath)}
+        held={relink ? false : offersBuild ? starting : !summary.finished}
         reason={
-          noRun
+          offersBuild
             ? "Starting…"
             : summary.needYou > 0
               ? `${summary.needYou} still ${summary.needYou === 1 ? "needs" : "need"} you.`
               : "Still building."
         }
       >
-        {noRun && startError && (
+        {offersBuild && startError && (
           <p role="alert" className="text-neon-pink-text">
             {startError}
           </p>

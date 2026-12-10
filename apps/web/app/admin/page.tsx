@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import {
   ArrowPathIcon,
   BuildingOffice2Icon,
+  ClipboardDocumentListIcon,
   InboxArrowDownIcon,
   SignalIcon,
   SquaresPlusIcon,
@@ -38,6 +39,12 @@ const TOOL_DETAILS: Record<
       "Build set parameters from marketplace data, map them to NeonBinder sets, and reconcile card checklists.",
     icon: SquaresPlusIcon,
     accent: "text-neon-orange-text group-hover:border-neon-orange/50",
+  },
+  "/admin/sets-to-build": {
+    description:
+      "This year's sets that still need building, each with a link to set it up or sync it.",
+    icon: ClipboardDocumentListIcon,
+    accent: "text-neon-green-text group-hover:border-neon-green/50",
   },
   "/admin/players": {
     description:
@@ -93,28 +100,30 @@ const TOOL_DETAILS: Record<
 
 export default function AdminHubPage() {
   return (
-    <ul className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      {SECTIONS.map((section) => {
-        const detail = TOOL_DETAILS[section.path];
-        if (!detail) return null;
-        const Icon = detail.icon;
-        return (
-          <li key={section.path}>
-            <Link
-              to={section.path}
-              className={`group flex h-full gap-4 rounded-lg border border-rule bg-raised-deep/40 shadow-offset p-5 transition-colors hover:bg-raised-deep focus-outline ${detail.accent}`}
-            >
-              <Icon className="w-8 h-8 shrink-0" aria-hidden="true" />
-              <div>
-                <h2 className="text-lg font-semibold text-foreground mb-1">
-                  {section.label}
-                </h2>
-                <p className="text-sm text-ink-3">{detail.description}</p>
-              </div>
-            </Link>
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      <ul className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {SECTIONS.map((section) => {
+          const detail = TOOL_DETAILS[section.path];
+          if (!detail) return null;
+          const Icon = detail.icon;
+          return (
+            <li key={section.path}>
+              <Link
+                to={section.path}
+                className={`group flex h-full gap-4 rounded-lg border border-rule bg-raised-deep/40 shadow-offset p-5 transition-colors hover:bg-raised-deep focus-outline ${detail.accent}`}
+              >
+                <Icon className="w-8 h-8 shrink-0" aria-hidden="true" />
+                <div>
+                  <h2 className="text-lg font-semibold text-foreground mb-1">
+                    {section.label}
+                  </h2>
+                  <p className="text-sm text-ink-3">{detail.description}</p>
+                </div>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }

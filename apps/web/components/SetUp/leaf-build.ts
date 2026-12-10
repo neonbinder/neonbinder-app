@@ -29,8 +29,11 @@
  *     batch first (step 4 runs before the park/commit decision, also when the
  *     sides disagree); Match Cards then opens on a settled batch.
  *   - The content diff (`diffChecklistAgainstExisting` / `needsSyncReview`)
- *     is not called (D7): a job exists only for a leaf with no cards, and a
- *     commit with no `applyFields` never overwrites.
+ *     is not called (D7): a commit with no `applyFields` never overwrites.
+ *     NEO-779: a leaf that already holds cards is read as the checklist
+ *     (`fetchCardChecklist` with `fromNbCards`), each pair carries the NB
+ *     card's id, and the commit attaches the marketplace ids to that card
+ *     only (never adds a second copy, renames or renumbers it).
  *   - A pasted publisher checklist is the Checklist step's: the job passes
  *     none, so the sources are the marketplace sides plus whatever stored
  *     checklist the fetch itself reports.
@@ -64,7 +67,7 @@ import {
   BLOCKED_SOURCE_NOT_TIDY,
 } from "@/convex/lib/parallelBuildRefusals";
 import { candidatesToPairingCards } from "../SetSelector/pairing-cards";
-import { matchCardsNeeded, type FetchSource } from "../SetSelector/match-cards-needed";
+import { matchCardsNeeded, sourcesWithCards, type FetchSource } from "../SetSelector/match-cards-needed";
 import type { PairingCard, PairingResult } from "../SetSelector/CardPairingModal";
 import { blockedText, failedText } from "../SetSelector/ParallelBuildPanel";
 import { SOLO_STREAM_TIMEOUT_MESSAGE } from "../SetSelector/CardChecklist";
@@ -139,7 +142,12 @@ export interface LeafBuildDeps {
 }
 
 export interface ParallelBuildDeps {
-  buildParallel(args: { parallelId: LeafId; waitKey: string }): Promise<BuildResult>;
+  buildParallel(args: {
+    parallelId: LeafId;
+    waitKey: string;
+    /** NEO-779: a linking run adds to a parallel that holds cards, never rebuilds it. */
+    linkExisting?: true;
+  }): Promise<BuildResult>;
 }
 
 /** The deps over a live Convex client: the same references CardChecklist's hooks use. */
@@ -148,7 +156,11 @@ export function convexLeafBuildDeps(convex: ConvexReactClient): LeafBuildDeps & 
     ancestorChain: (leafId) => convex.query(api.selectorOptions.getAncestorChain, { id: leafId }),
     pausedSites: async () =>
       new Set<string>(await convex.query(api.marketplacePause.getPausedPlatforms, {})),
-    fetchChecklist: (args) => convex.action(api.selectorOptions.fetchCardChecklist, args),
+    // NEO-779 (D6): the wizard's fetch always reads the leaf's own cards as the
+    // checklist when it has any (an empty leaf reads its stored checklist, as
+    // before); the Set Builder's screen never sends the flag.
+    fetchChecklist: (args) =>
+      convex.action(api.selectorOptions.fetchCardChecklist, { ...args, fromNbCards: true }),
     watchCandidates: (leafId) => {
       const watch = convex.watchQuery(api.checklistCandidates.getReadyCandidates, {
         selectorOptionId: leafId,
@@ -317,7 +329,7 @@ export async function buildChecklistLeaf(
       await deps.discard(leafId);
       return { kind: "failed", failure: result.message };
     }
-    const serverSources: FetchSource[] = result.sources;
+    let serverSources: FetchSource[] = result.sources;
     if (result.candidateCount === 0) {
       return await resolveAndCommit(deps, leafId, sportId, []);
     }
@@ -343,14 +355,26 @@ export async function buildChecklistLeaf(
       return { kind: "failed", failure: SOLO_STREAM_TIMEOUT_MESSAGE };
     }
     const { live } = streamed;
+    // NEO-779 (Jason: "We shouldn't need to run match when there is only one
+    // input, all should be auto accepted as a 'keep'"): `sources` is what was
+    // asked, so a side that answered with no cards is still in it. When only
+    // one source put cards in the batch, the one-source rule below is the
+    // question. A parked job still carries the sources as asked.
+    const askedSources = serverSources;
+    if (mayKeep) serverSources = sourcesWithCards(live.cards, serverSources);
     if (!mayKeep || matchCardsNeeded(live.cards, serverSources)) {
       return {
         kind: "parked",
         batchId: fence.batchId ?? live.batchId ?? "",
-        sources: serverSources,
+        sources: askedSources,
       };
     }
-    const cards = candidatesToPairingCards(live.cards);
+    // NEO-779: a row of the set's own cards that no marketplace card paired
+    // with has nothing to write: it exists already, and is never kept as a
+    // new card.
+    const cards = candidatesToPairingCards(live.cards).filter(
+      (card) => !(card.nbCardId && !card.platformData.bsc && !card.platformData.sportlots),
+    );
     return await resolveAndCommit(deps, leafId, sportId, cards);
   } catch (error) {
     if (abandoned()) return { kind: "aborted" };
@@ -388,9 +412,13 @@ export const HELD_REFUSALS: readonly string[] = [
 export async function buildParallelLeaf(
   deps: ParallelBuildDeps,
   leafId: LeafId,
+  /** NEO-779: the run links an existing set's cards (`setUpRuns.linking`). */
+  options: { linking?: boolean } = {},
 ): Promise<JobOutcome> {
   try {
-    const result = await deps.buildParallel({ parallelId: leafId, waitKey: mintWaitKey() });
+    const result = options.linking
+      ? await deps.buildParallel({ parallelId: leafId, waitKey: mintWaitKey(), linkExisting: true })
+      : await deps.buildParallel({ parallelId: leafId, waitKey: mintWaitKey() });
     if (result.status !== "blocked") return { kind: "built" };
     if (result.blockedReason !== undefined && HELD_REFUSALS.includes(result.blockedReason)) {
       return { kind: "held" };

@@ -75,7 +75,7 @@ import type {
   SetRef,
   Want,
 } from "@/app/collection/final/data/types";
-import { fixIsInEbaySettings, problemCardName, problemSentence } from "@/app/collection/final/inventory/listing/copy";
+import { fixIsInEbaySettings, heldBackReason, problemCardName } from "@/app/collection/final/inventory/listing/copy";
 import { listedTitle, toListedCard } from "@/app/collection/final/pick/model";
 import { hasCrewFixCard, hasReportableCard, isCrewFixSyncReason } from "@/lib/collection/sync-report";
 import { dashSetLabel, setRefLabel, toDash, type DashCard } from "../dash-card";
@@ -504,14 +504,9 @@ export function newListingIds(lines: NewListingsRaw["lines"] | undefined): CardI
 // Sync status
 // ---------------------------------------------------------------------------
 
-/** Why a card was held back, as the dashboard says it (the Sync status tab's words, minus its "above"). */
-export function heldBackReason(
-  problem: { reason: SyncAlertsRaw["sets"][number]["cards"][number]["reason"]; detail?: string },
-  platform: SyncAlertsRaw["sets"][number]["platform"],
-): string {
-  if (problem.reason === "noPrice") return "No price yet. Set one on the card, or a common price for the set.";
-  return problemSentence(problem, false, platform, "dashboard");
-}
+// `heldBackReason` (why a card was held back, as the dashboard says it) lives in the listing copy, where
+// the Inventory Sync status tab reads it too; re-exported here for the dashboard's own callers.
+export { heldBackReason };
 
 /**
  * NEO-536: who has to fix a set's held-back cards. "all" when every card the

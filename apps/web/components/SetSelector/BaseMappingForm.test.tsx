@@ -502,7 +502,7 @@ describe("BaseMappingForm — cancel-recovery fix (NEO-71-74)", () => {
       platformData: { bsc: { b0: "bsc-only" } },
       primaryPlatformId: { bsc: "b0" },
     };
-    currentCounts = { bsc: { b0: 0 }, sportlots: {}, total: 0 };
+    currentCounts = { bsc: { b0: 0 }, sportlots: {}, total: 0, linked: 0 };
     mockFetchRawOptions.mockResolvedValue({
       success: true,
       bscOptions: [],
@@ -537,7 +537,7 @@ describe("BaseMappingForm — cancel-recovery fix (NEO-71-74)", () => {
       platformLabels: { bsc: { b0: "Old BSC Set" } },
       primaryPlatformId: { bsc: "b0" },
     };
-    currentCounts = { bsc: { b0: 110 }, sportlots: {}, total: 110 };
+    currentCounts = { bsc: { b0: 110 }, sportlots: {}, total: 110, linked: 110 };
     mockFetchRawOptions.mockResolvedValue({
       success: true,
       bscOptions: [],
@@ -567,7 +567,7 @@ describe("BaseMappingForm — cancel-recovery fix (NEO-71-74)", () => {
       lastUpdated: 777,
       platformData: {},
     };
-    currentCounts = { bsc: {}, sportlots: {}, total: 0 };
+    currentCounts = { bsc: {}, sportlots: {}, total: 0, linked: 0 };
     mockFetchRawOptions.mockResolvedValue({
       success: true,
       bscOptions: [],
@@ -578,6 +578,30 @@ describe("BaseMappingForm — cancel-recovery fix (NEO-71-74)", () => {
 
     await waitForPickerLoaded();
     expect(screen.queryByText(/linked through the current mapping/)).toBeNull();
+  });
+
+  it("stays silent in INITIAL mode when the Base holds cards but none is linked (total 19, linked 0) (NEO-779)", async () => {
+    currentRow = {
+      _id: "vt-id",
+      level: "variantType",
+      value: "Base",
+      lastUpdated: 777,
+      platformData: { bsc: { b0: "2024-bowman" } },
+      platformLabels: { bsc: { b0: "Old BSC Set" } },
+      primaryPlatformId: { bsc: "b0" },
+    };
+    // Built with no marketplace refs: the row has cards, no `src` anywhere.
+    currentCounts = { bsc: {}, sportlots: {}, total: 19, linked: 0 };
+    mockFetchRawOptions.mockResolvedValue({
+      success: true,
+      bscOptions: [],
+      slOptions: [{ value: "2024 Topps Chrome", platformValue: "tc2024" }],
+    });
+
+    renderForm({ mode: "initial" });
+
+    await waitForPickerLoaded();
+    expect(screen.queryByText(/cards are linked through the current mapping/)).toBeNull();
   });
 
   it("states how many cards the current mapping holds, and re-labels the confirm", async () => {
@@ -592,7 +616,7 @@ describe("BaseMappingForm — cancel-recovery fix (NEO-71-74)", () => {
     };
     // `total` is the ROW's distinct card count — deliberately NOT the sum of
     // the two side maps, which double-count a card sourced from both.
-    currentCounts = { bsc: { b0: 110 }, sportlots: { s0: 110 }, total: 110 };
+    currentCounts = { bsc: { b0: 110 }, sportlots: { s0: 110 }, total: 110, linked: 110 };
     mockFetchRawOptions.mockResolvedValue({
       success: true,
       bscOptions: [],
@@ -625,7 +649,7 @@ describe("BaseMappingForm — cancel-recovery fix (NEO-71-74)", () => {
       platformLabels: { sportlots: { s0: "2024 Topps Chrome" } },
       primaryPlatformId: { sportlots: "s0" },
     };
-    currentCounts = { bsc: {}, sportlots: { s0: 3 }, total: 3 };
+    currentCounts = { bsc: {}, sportlots: { s0: 3 }, total: 3, linked: 3 };
     mockFetchRawOptions.mockResolvedValue({
       success: true,
       bscOptions: [],
@@ -663,7 +687,7 @@ describe("BaseMappingForm — cancel-recovery fix (NEO-71-74)", () => {
       platformData: { sportlots: { s0: "old-sl" } },
       primaryPlatformId: { sportlots: "s0" },
     };
-    currentCounts = { bsc: {}, sportlots: { s0: 3 }, total: 3 };
+    currentCounts = { bsc: {}, sportlots: { s0: 3 }, total: 3, linked: 3 };
     mockFetchRawOptions.mockResolvedValue({
       success: true,
       bscOptions: [],
@@ -819,7 +843,7 @@ describe("BaseMappingForm — re-map with unchanged picks (NEO-708)", () => {
   /** Re-map a BSC-only Base: the one BSC candidate is picked, then confirmed. */
   async function remapBscPick(row: Record<string, unknown>) {
     currentRow = baseRow(row);
-    currentCounts = { bsc: {}, sportlots: {}, total: 0 };
+    currentCounts = { bsc: {}, sportlots: {}, total: 0, linked: 0 };
     mockFetchRawOptions.mockResolvedValue({
       success: true,
       bscOptions: [BSC_OPTION],
@@ -870,7 +894,7 @@ describe("BaseMappingForm — re-map with unchanged picks (NEO-708)", () => {
       platformData: { sportlots: { s0: "tc2024" } },
       primaryPlatformId: { sportlots: "s0" },
     });
-    currentCounts = { bsc: {}, sportlots: { s0: 3 }, total: 3 };
+    currentCounts = { bsc: {}, sportlots: { s0: 3 }, total: 3, linked: 3 };
     mockFetchRawOptions.mockResolvedValue({
       success: true,
       bscOptions: [],
@@ -895,7 +919,7 @@ describe("BaseMappingForm — re-map with unchanged picks (NEO-708)", () => {
       platformData: { sportlots: { s0: "old-sl" } },
       primaryPlatformId: { sportlots: "s0" },
     });
-    currentCounts = { bsc: {}, sportlots: { s0: 3 }, total: 3 };
+    currentCounts = { bsc: {}, sportlots: { s0: 3 }, total: 3, linked: 3 };
     mockFetchRawOptions.mockResolvedValue({
       success: true,
       bscOptions: [],
@@ -914,7 +938,7 @@ describe("BaseMappingForm — re-map with unchanged picks (NEO-708)", () => {
       platformData: { sportlots: { s0: "tc2024" } },
       primaryPlatformId: { sportlots: "s0" },
     });
-    currentCounts = { bsc: {}, sportlots: { s0: 3 }, total: 3 };
+    currentCounts = { bsc: {}, sportlots: { s0: 3 }, total: 3, linked: 3 };
     mockFetchRawOptions.mockResolvedValue({
       success: true,
       bscOptions: [],
@@ -952,7 +976,7 @@ describe("BaseMappingForm — autoConfirm, the wizard's Next landing on an unmap
     vi.clearAllMocks();
     currentChain = makeChain();
     currentRow = ROW;
-    currentCounts = { bsc: {}, sportlots: {}, total: 0 };
+    currentCounts = { bsc: {}, sportlots: {}, total: 0, linked: 0 };
     mockSetPlatformData.mockResolvedValue(undefined);
   });
 

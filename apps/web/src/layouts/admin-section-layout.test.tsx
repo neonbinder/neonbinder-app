@@ -22,7 +22,11 @@ vi.mock("convex/react", () => ({
   useQuery: () => undefined,
   useMutation: () => vi.fn(),
   useAction: () => vi.fn(),
+  // The hub's "Sets to build" reads once through the client; here it never answers.
+  useConvex: () => ({ query: () => new Promise(() => {}) }),
 }));
+
+vi.mock("@/src/hooks/useIsAdmin", () => ({ useIsAdmin: () => ({ isAdmin: true, isLoaded: true }) }));
 
 import AdminSectionLayout from "./admin-section-layout";
 import AdminHub from "@/app/admin/page";
@@ -34,6 +38,7 @@ function renderAt(path: string) {
         <Route path="/admin" element={<AdminSectionLayout />}>
           <Route index element={<AdminHub />} />
           <Route path="set-builder" element={<div>set builder tool</div>} />
+          <Route path="sets-to-build" element={<div>sets to build tool</div>} />
           <Route path="players" element={<div>players tool</div>} />
           <Route path="teams" element={<div>teams tool</div>} />
           <Route path="leagues" element={<div>leagues tool</div>} />
@@ -57,6 +62,8 @@ describe("AdminSectionLayout", () => {
         a.getAttribute("href"),
       ]),
     ).toEqual([
+      // NEO-780 — first, with the Set Builder it leads to right after it.
+      ["Sets to Build", "/admin/sets-to-build"],
       ["Set Builder", "/admin/set-builder"],
       ["Players", "/admin/players"],
       ["Teams", "/admin/teams"],
@@ -76,6 +83,7 @@ describe("AdminSectionLayout", () => {
 
   it.each([
     ["/admin/set-builder", "Set Builder"],
+    ["/admin/sets-to-build", "Sets to Build"],
     ["/admin/players", "Players"],
     ["/admin/teams", "Teams"],
     ["/admin/leagues", "Leagues"],
@@ -125,11 +133,22 @@ describe("AdminHub", () => {
     expect(cardLabels).toEqual(navLabels);
   });
 
+  it("no longer carries the sets list itself (NEO-780 moved it to its own tab)", () => {
+    renderAt("/admin");
+    // Only the card's own h2, never the page's heading with a count.
+    expect(screen.getAllByRole("heading", { name: /^Sets to Build/, level: 2 })).toHaveLength(1);
+    expect(screen.queryByText(/Nothing to build/)).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Set up / })).toBeNull();
+  });
+
   it("describes what each tool does", () => {
     renderAt("/admin");
     // The reason the hub exists rather than redirecting to the first tool: the
     // sub-tab strip is names only, with no room to say what a tool is for.
     expect(screen.getByText(/Build set parameters/i)).toBeTruthy();
+    // NEO-780. Shares no words with the Set Builder card, so no link on the
+    // hub has "Set Builder" in its name twice.
+    expect(screen.getByText(/still need building/i)).toBeTruthy();
     expect(screen.getByText(/Search every player we know/i)).toBeTruthy();
     expect(screen.getByText(/Resolve team colors/i)).toBeTruthy();
     // NEO-240. Its own sentence, deliberately sharing no opening words with

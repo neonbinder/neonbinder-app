@@ -105,6 +105,32 @@ export function matchCardsNeeded(
 }
 
 /**
+ * NEO-779 — which of the asked sources actually put a card in this batch.
+ *
+ * `fetchCardChecklist`'s `sources` is what was ASKED (the attached sides that
+ * are not paused, plus a checklist when one exists), not what answered: a side
+ * that returned no cards is still in it. Two asked sources with only one
+ * answering is the one-source case ("we shouldn't need to run match when there
+ * is only one input", Jason, NEO-779), and `matchCardsNeeded`'s own one-source
+ * rule already settles it, so this only narrows the list it is given. A source
+ * "has cards" when a card carries its marketplace slot, or, for the checklist,
+ * is a checklist-only row or links to one. Anything but exactly one answering
+ * source returns the list unchanged (two answering sources are matched as
+ * before; none is no claim, so nothing is narrowed).
+ */
+export function sourcesWithCards(
+  cards: readonly MatchCandidate[],
+  sources: readonly FetchSource[],
+): FetchSource[] {
+  const present = sources.filter((source) =>
+    source === "checklist"
+      ? cards.some((c) => c.bucket === "checklistOnly" || !!c.checklistLink)
+      : cards.some((c) => !!c.platformData?.[source]),
+  );
+  return present.length === 1 ? present : [...sources];
+}
+
+/**
  * NEO-717 — the per-card form of `matchCardsNeeded`: does THIS card need the
  * operator? `matchCardsNeeded` is "does any card", so the skip and Match
  * Cards' "only cards that need you" filter cannot disagree about a row. The

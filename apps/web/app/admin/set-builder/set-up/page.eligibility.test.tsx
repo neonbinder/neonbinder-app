@@ -3,13 +3,14 @@
  * opens. A set that already has cards and no run shows the refusal and the way
  * back instead of the steps; a set with a run under way keeps working.
  */
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, useNavigate } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SetUpPage from "./page";
 
 const state = vi.hoisted(() => ({
-  eligibility: undefined as { eligible: boolean; hasRun: boolean } | undefined,
+  eligibility: undefined as { eligible: boolean; hasRun: boolean; linking?: boolean } | undefined,
+  jobs: undefined as Array<{ status: string }> | undefined,
   status: undefined as unknown,
   fetchOptions: vi.fn(() => Promise.resolve()),
   fetchLine: vi.fn((_cacheId: string) => Promise.resolve()),
@@ -27,7 +28,7 @@ vi.mock("@/components/SetUp/SetUpCredentialsGate", () => ({
 vi.mock("@/components/SetUp/setUpApi", () => ({
   useFetchStatus: () => state.status,
   useFetchActions: () => ({ fetchOptions: state.fetchOptions, fetchLine: state.fetchLine }),
-  useSetUpJobStatuses: () => undefined,
+  useSetUpJobStatuses: () => state.jobs,
   useSetUpEligibility: () => state.eligibility,
 }));
 vi.mock("./set-up-facts", () => ({
@@ -44,13 +45,21 @@ vi.mock("./set-up-facts", () => ({
     builderPath: "/admin/set-builder?set=set1",
   }),
 }));
-vi.mock("./ChecklistStep", () => ({ default: () => <h2>Checklist step</h2> }));
+vi.mock("./ChecklistStep", () => ({
+  default: ({ linking }: { linking?: boolean }) => <h2>{linking ? "Checklist step (linking)" : "Checklist step"}</h2>,
+}));
 vi.mock("./FetchStep", () => ({ default: () => null }));
 vi.mock("./BaseStep", () => ({ default: () => null }));
 vi.mock("./ReconcileStep", () => ({ default: () => null }));
 vi.mock("./GroupStep", () => ({ default: () => null }));
 vi.mock("./AttributesStep", () => ({ default: () => null }));
-vi.mock("./BuildStep", () => ({ default: () => null }));
+vi.mock("./BuildStep", () => ({
+  default: ({ fetchSettled, onRelink }: { fetchSettled: boolean; onRelink: () => void }) => (
+    <button onClick={onRelink}>{fetchSettled ? "Build it" : "Link remaining cards"}</button>
+  ),
+}));
+
+const NOTHING_TO_SET_UP = "Nothing to set up here: this set's cards are already linked wherever they can be.";
 
 function renderWizard() {
   return render(
@@ -62,6 +71,7 @@ function renderWizard() {
 
 beforeEach(() => {
   state.eligibility = undefined;
+  state.jobs = undefined;
   state.status = undefined;
   state.fetchOptions.mockClear();
   state.fetchLine.mockClear();
@@ -77,7 +87,7 @@ describe("Set Up page, brand new sets only", () => {
   it("shows the refusal and the way back for a set with cards and no run, and no steps", () => {
     state.eligibility = { eligible: false, hasRun: false };
     renderWizard();
-    expect(screen.getByText("Set Up is for a set with no cards yet.")).toBeTruthy();
+    expect(screen.getByText(NOTHING_TO_SET_UP)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Back to the Set Builder" }).getAttribute("href")).toBe("/admin/set-builder");
     expect(screen.queryByRole("navigation", { name: "Set up steps" })).toBeNull();
   });
@@ -93,7 +103,38 @@ describe("Set Up page, brand new sets only", () => {
     state.eligibility = { eligible: false, hasRun: true };
     renderWizard();
     expect(screen.getByRole("heading", { level: 2, name: "Set up 2026 Chrome" })).toBeTruthy();
-    expect(screen.queryByText("Set Up is for a set with no cards yet.")).toBeNull();
+    expect(screen.queryByText(NOTHING_TO_SET_UP)).toBeNull();
+  });
+});
+
+describe("Set Up page, a set with cards to link (NEO-779)", () => {
+  const railItem = (name: string) => screen.getByRole("link", { name: new RegExp(`^${name}`) });
+
+  it("opens the steps on an eligible set that has cards, with the Checklist step skipped and told so", () => {
+    state.eligibility = { eligible: true, hasRun: false, linking: true };
+    renderWizard();
+    expect(screen.getByRole("heading", { level: 2, name: "Set up 2026 Chrome" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Checklist step (linking)" })).toBeTruthy();
+    expect(railItem("Checklist, skipped").textContent).toContain("Uses this set's cards");
+    expect(state.fetchOptions).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not skip the Checklist step on a brand-new set", () => {
+    state.eligibility = { eligible: true, hasRun: false, linking: false };
+    renderWizard();
+    expect(screen.getByRole("heading", { name: "Checklist step" })).toBeTruthy();
+    expect(railItem("Checklist, not done")).toBeTruthy();
+  });
+
+  it("keeps a finished run's Build unchecked while the set is eligible, and checked once it is not", () => {
+    state.jobs = [{ status: "built" }, { status: "skipped" }];
+    state.eligibility = { eligible: true, hasRun: true, linking: true };
+    const { unmount } = renderWizard();
+    expect(railItem("Build, not done")).toBeTruthy();
+    unmount();
+    state.eligibility = { eligible: false, hasRun: true, linking: true };
+    renderWizard();
+    expect(railItem("Build, done")).toBeTruthy();
   });
 });
 
@@ -133,5 +174,75 @@ describe("Set Up page, the marketplace fetch starts when the wizard opens (NEO-6
     expect(screen.getByRole("heading", { name: "Checklist step" })).toBeTruthy();
     await waitFor(() => expect(state.fetchLine).toHaveBeenCalledWith("line1"));
     expect(state.fetchLine).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Set Up page, Build after a finished run (NEO-779)", () => {
+  const BUILD = "/admin/set-builder/set-up?set=set1&step=build";
+  const FETCH = "/admin/set-builder/set-up?set=set1&step=fetch";
+  function Forward() {
+    const navigate = useNavigate();
+    return <button onClick={() => void navigate(1)}>Go to Build</button>;
+  }
+
+  beforeEach(() => {
+    state.eligibility = { eligible: true, hasRun: true, linking: true };
+    state.jobs = [{ status: "built" }, { status: "skipped" }];
+  });
+
+  it("a reload on Build asks once on open, and once that has answered reads Build it (no lines: Nothing to fetch)", async () => {
+    render(
+      <MemoryRouter initialEntries={[BUILD]}>
+        <SetUpPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("button", { name: "Build it" })).toBeTruthy();
+    expect(state.fetchOptions).toHaveBeenCalledTimes(1);
+  });
+
+  it("the door path (open at Fetch, let it settle, go on to Build) reads Build it", async () => {
+    render(
+      <MemoryRouter initialEntries={[FETCH, BUILD]} initialIndex={0}>
+        <SetUpPage />
+        <Forward />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(state.fetchOptions).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Go to Build" }));
+    expect(await screen.findByRole("button", { name: "Build it" })).toBeTruthy();
+  });
+
+  it("while the ask is still out, Build still reads Link remaining cards", async () => {
+    let answer: () => void = () => undefined;
+    state.fetchOptions.mockImplementationOnce(() => new Promise<void>((resolve) => (answer = resolve)));
+    render(
+      <MemoryRouter initialEntries={[BUILD]}>
+        <SetUpPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("button", { name: "Link remaining cards" })).toBeTruthy();
+    await act(async () => answer());
+    expect(await screen.findByRole("button", { name: "Build it" })).toBeTruthy();
+  });
+
+  it("a run seen to finish while the wizard is open needs a newer ask: Link remaining cards, and pressing it asks again", async () => {
+    state.jobs = [{ status: "building" }];
+    const view = render(
+      <MemoryRouter initialEntries={[BUILD]}>
+        <SetUpPage />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(state.fetchOptions).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    state.jobs = [{ status: "built" }];
+    view.rerender(
+      <MemoryRouter initialEntries={[BUILD]}>
+        <SetUpPage />
+      </MemoryRouter>,
+    );
+    const button = await screen.findByRole("button", { name: "Link remaining cards" });
+    fireEvent.click(button);
+    await waitFor(() => expect(state.fetchOptions).toHaveBeenCalledTimes(2));
   });
 });

@@ -2607,6 +2607,74 @@ describe("NEO-749 — a refused MySlabs setting or connect by another signed-in 
   });
 });
 
+// NEO-774 — "Not on MySlabs? List it" acts on the CALLER's own held card. An
+// anonymous call and another signed-in collector's call each leave the link
+// `posting`, the hold in place, and the outbox empty.
+describe("NEO-774 — a refused MySlabs release leaves the link posting, the hold in place and the outbox empty", () => {
+  const OWNER_ID = "myslabs_owner_774";
+  const OTHER = { subject: "myslabs_other_774", issuer: "https://clerk.example.com", tokenIdentifier: "clerk|myslabs_other_774" };
+
+  test("anonymous and another collector are refused, and nothing changes", async () => {
+    const t = convexTest(schema, modules);
+    const { cardId } = await t.run(async (ctx) => {
+      const sport = await ctx.db.insert("selectorOptions", { level: "sport", value: "Baseball", platformData: {}, children: [], lastUpdated: 1 });
+      const variant = await ctx.db.insert("selectorOptions", { level: "variantType", value: "Base", platformData: {}, children: [], lastUpdated: 1 });
+      const cardId = await ctx.db.insert("cardChecklist", {
+        selectorOptionId: variant,
+        cardNumber: "1",
+        cardName: "Player 1",
+        listingTitle: "2021 Topps #1",
+        features: { season: "2021" },
+        sportId: sport,
+        platformData: {},
+        isCustom: false,
+        sortOrder: 0,
+        lastUpdated: 1,
+      } as never);
+      await ctx.db.insert("myslabsListingLinks", {
+        ownerId: OWNER_ID,
+        cardId,
+        listingKey: "R-A",
+        target: { kind: "raw", condition: "A" },
+        sku: "NB3-owner-card-R-A",
+        status: "posting",
+        lastUpdated: 1,
+      } as never);
+      await ctx.db.insert("marketplaceListingSyncs", {
+        ownerId: OWNER_ID,
+        variantId: variant,
+        platform: "myslabs",
+        status: "idle",
+        conditionsPushed: [],
+        problems: [{ cardId, reason: "mayBeListed" }],
+        problemsTotal: 1,
+        counts: { listed: 0, pushed: 0, zeroed: 0, skipped: 1 },
+        lastUpdated: 1,
+      } as never);
+      return { cardId };
+    });
+    const snapshot = () =>
+      t.run(async (ctx) => ({
+        links: await ctx.db.query("myslabsListingLinks").collect(),
+        syncs: await ctx.db.query("marketplaceListingSyncs").collect(),
+        outbox: await ctx.db.query("listingOutbox").collect(),
+        scheduled: await ctx.db.system.query("_scheduled_functions").collect(),
+      }));
+    const before = await snapshot();
+    expect(before.links[0].status).toBe("posting");
+
+    expect(await t.mutation(api.listingDrainMyslabs.releaseMyslabsPosting, { cardId })).toMatchObject({ ok: false });
+    expect(await t.withIdentity(OTHER).mutation(api.listingDrainMyslabs.releaseMyslabsPosting, { cardId })).toMatchObject({ ok: false });
+
+    await drainScheduled(t);
+    const after = await snapshot();
+    expect(after).toEqual(before);
+    expect(after.outbox).toEqual([]);
+    expect(after.links[0].status).toBe("posting");
+    expect(after.syncs[0].problems).toEqual([{ cardId, reason: "mayBeListed" }]);
+  });
+});
+
 /**
  * NEO-771 — `teamColorSources.chooseColorSource` is the only public action in
  * its module and it spends our egress on a stored URL. Pinned beside
@@ -2851,5 +2919,150 @@ describe("NEO-764 — publicTracking.scanPage never ships a label's private fiel
     ]) {
       expect(text, `value ${value}`).not.toContain(value);
     }
+  });
+});
+
+/**
+ * NEO-779 (S5) — Set Up's link-mode inputs do not move an admin gate. A
+ * `fromNbCards` fetch, a `linkExisting` parallel build and a commit that claims
+ * an NB card (`nbCardId`) are refused for no identity and for a signed-in
+ * non-admin, and nothing is written, scheduled or attached.
+ */
+describe("NEO-779 — the link-mode inputs are admin-only; a refused call writes nothing", () => {
+  async function seedLinkWorld(t: ReturnType<typeof convexTest>) {
+    return t.run(async (ctx) => {
+      const sportId = await ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Baseball",
+        platformData: {},
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      });
+      const setId = await ctx.db.insert("selectorOptions", {
+        level: "setName",
+        value: "Link Set",
+        platformData: {},
+        parentId: sportId,
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      });
+      await ctx.db.insert("setUpRuns", {
+        setId,
+        startedByUserId: "someone",
+        startedAt: 1_700_000_000_000,
+        lastActivityAt: 1_700_000_000_000,
+        linking: true,
+      });
+      const insertId = await ctx.db.insert("selectorOptions", {
+        level: "insert",
+        value: "Anime",
+        parentId: setId,
+        platformData: { bsc: { b0: "anime" } },
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      });
+      const parallelId = await ctx.db.insert("selectorOptions", {
+        level: "parallel",
+        value: "Anime Kanji",
+        parentId: insertId,
+        platformData: { bsc: { b0: "anime-kanji" } },
+        platformFacets: { bsc: { b0: "variantName" } },
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      });
+      const cardId = await insertTestCard(ctx, {
+        selectorOptionId: setId,
+        cardNumber: "1",
+        cardName: "Elly De La Cruz",
+        platformData: {},
+        sortOrder: 0,
+        lastUpdated: 1_700_000_000_000,
+      });
+      const parallelCardId = await insertTestCard(ctx, {
+        selectorOptionId: parallelId,
+        cardNumber: "1",
+        cardName: "Elly De La Cruz",
+        platformData: {},
+        sortOrder: 0,
+        lastUpdated: 1_700_000_000_000,
+      });
+      return { sportId, setId, parallelId, cardId, parallelCardId };
+    });
+  }
+
+  const identities = (t: ReturnType<typeof convexTest>) =>
+    [
+      [t, /not authenticated/i],
+      [t.withIdentity(MEMBER), /admin access required/i],
+    ] as const;
+
+  test("fetchCardChecklist with fromNbCards writes no candidate", async () => {
+    const t = convexTest(schema, modules);
+    const { setId } = await seedLinkWorld(t);
+    for (const [caller, message] of identities(t)) {
+      await expect(
+        caller.action(api.selectorOptions.fetchCardChecklist, {
+          selectorOptionId: setId,
+          fromNbCards: true,
+        }),
+      ).rejects.toThrow(message);
+    }
+    expect(await t.run((ctx) => ctx.db.query("checklistCandidates").collect())).toHaveLength(0);
+  });
+
+  test("buildParallelChecklist with linkExisting deletes, adds and attaches nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, parallelCardId } = await seedLinkWorld(t);
+    for (const [caller, message] of identities(t)) {
+      await expect(
+        caller.action(api.parallelChecklistBuild.buildParallelChecklist, {
+          parallelId,
+          linkExisting: true,
+        }),
+      ).rejects.toThrow(message);
+    }
+    const cards = await t.run((ctx) =>
+      ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", parallelId))
+        .collect(),
+    );
+    expect(cards.map((c) => c._id)).toEqual([parallelCardId]);
+    expect(cards[0].platformData).toEqual({});
+  });
+
+  test("commitCardChecklist with an nbCardId card links, renames and inserts nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, setId, cardId } = await seedLinkWorld(t);
+    const before = await t.run((ctx) => ctx.db.get(cardId));
+    for (const [caller, message] of identities(t)) {
+      await expect(
+        caller.action(api.selectorOptions.commitCardChecklist, {
+          selectorOptionId: setId,
+          sportId,
+          cards: [
+            {
+              cardNumber: "1",
+              cardName: "Renamed By Attacker",
+              teams: [],
+              players: [],
+              attributes: [],
+              platformData: { bsc: { ref: "bsc-1", setId: "s" } },
+              nbCardId: cardId,
+              applyFields: ["cardName"],
+              baseVersion: before!.lastUpdated,
+            },
+          ],
+        }),
+      ).rejects.toThrow(message);
+    }
+    const rows = await t.run((ctx) =>
+      ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", setId))
+        .collect(),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual(before);
   });
 });

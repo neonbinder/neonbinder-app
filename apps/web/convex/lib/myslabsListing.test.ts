@@ -370,7 +370,7 @@ describe("the slab body", () => {
       category: "BASEBALL",
       for_sale: true,
       allow_offer: true,
-      minimum_offer: "17.85",
+      minimum_offer: "17.00",
       external_id: "NB3-card1abc-X",
       publish_type: "RAW_CARD_SINGLE",
       condition: "MYSLABS_B",
@@ -382,10 +382,10 @@ describe("the slab body", () => {
   // MySlabs refuses allow_offer without minimum_offer (400, 2026-12-08).
   test("offers on send minimum_offer as the owner's percent of the price, on a POST and a PUT, raw and graded", () => {
     for (const method of ["POST", "PUT"] as const) {
-      expect(buildMyslabsSlabBody(input(RAW), method).minimum_offer).toBe("17.85");
-      expect(buildMyslabsSlabBody(input(GRADED), method).minimum_offer).toBe("17.85");
-      expect(buildMyslabsSlabBody({ ...input(RAW), minimumOfferPercent: 100 }, method).minimum_offer).toBe("25.50");
-      expect(buildMyslabsSlabBody({ ...input(RAW), minimumOfferPercent: 1 }, method).minimum_offer).toBe("0.26");
+      expect(buildMyslabsSlabBody(input(RAW), method).minimum_offer).toBe("17.00");
+      expect(buildMyslabsSlabBody(input(GRADED), method).minimum_offer).toBe("17.00");
+      expect(buildMyslabsSlabBody({ ...input(RAW), minimumOfferPercent: 100 }, method).minimum_offer).toBe("25.00");
+      expect(buildMyslabsSlabBody({ ...input(RAW), minimumOfferPercent: 1 }, method).minimum_offer).toBe("0.00");
     }
   });
 
@@ -396,12 +396,18 @@ describe("the slab body", () => {
     }
   });
 
-  test("the minimum offer rounds to the whole cent (half rounds up)", () => {
+  test("the minimum offer rounds DOWN to whole dollars (Jason, 2026-12-09)", () => {
+    expect(myslabsMinimumOfferCents(99_999, 70)).toBe(69_900); // $999.99 at 70% -> $699
     expect(myslabsMinimumOfferCents(1000, 70)).toBe(700);
-    expect(myslabsMinimumOfferCents(1005, 70)).toBe(704); // 703.5
-    expect(myslabsMinimumOfferCents(1001, 70)).toBe(701); // 700.7
-    expect(myslabsMinimumOfferCents(1002, 70)).toBe(701); // 701.4
-    expect(myslabsMinimumOfferCents(2550, 1)).toBe(26); // 25.5
+    expect(myslabsMinimumOfferCents(1200, 70)).toBe(800); // 8.40
+    expect(myslabsMinimumOfferCents(1200, 80)).toBe(900); // 9.60
+    expect(myslabsMinimumOfferCents(1005, 70)).toBe(700); // 7.035
+    expect(myslabsMinimumOfferCents(2550, 1)).toBe(0); // 0.255
+    expect(myslabsMinimumOfferCents(2550, 100)).toBe(2500);
+  });
+
+  test("the whole-dollar minimum is sent as dollars with two zeros ($999.99 at 70% is 699.00)", () => {
+    expect(buildMyslabsSlabBody({ ...input(RAW), priceCents: 99_999 }, "POST").minimum_offer).toBe("699.00");
   });
 
   test("a graded body: SLABBED_CARD with the wire grader (BGS is BECKETT) and a numeric grade, on POST and PUT", () => {

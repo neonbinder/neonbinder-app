@@ -1115,7 +1115,11 @@ export type ListingProblemReason =
   | "titleTooLong"
   // NEO-749, MySlabs: a graded copy whose grading company MySlabs doesn't
   // take (TAG); NB's own hold, a live listing is left alone.
-  | "graderNotTaken";
+  | "graderNotTaken"
+  // NEO-774, MySlabs: NB sent the card's listing, never got the answer, and cannot
+  // confirm whether it is live, so it holds the card rather than post a second
+  // one. The collector checks MySlabs, then releases it from the card's panel.
+  | "mayBeListed";
 
 /** One card a sync held back, named as the collector reads it. */
 export interface SyncProblem {
@@ -1212,6 +1216,14 @@ export interface SyncSetResult {
    */
   errors?: SyncProblem[];
   errorsTotal?: number;
+  /**
+   * NEO-774: how many cards the last run held back that the tab shows as held
+   * back (an error of some sort that is not a reportable one, `isTabHeldSyncReason`;
+   * an NB decision such as no price is never counted), and a few of them. Absent
+   * from a server that doesn't send them: the screen reads `problems`.
+   */
+  heldBack?: number;
+  held?: SyncProblem[];
   /** NEO-415 — the last run's steps (the run going now while `running`); absent from an older server. */
   steps?: SyncStep[];
 }

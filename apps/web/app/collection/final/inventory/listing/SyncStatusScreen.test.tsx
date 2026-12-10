@@ -14,9 +14,10 @@ import type { PlatformSyncStatus, QueuedSyncCard, QueuedSyncSet, SyncProblem, Sy
 /**
  * NEO-759 — the Sync status screen: active and queued syncs on top,
  * then what is listed, then the recent syncs by set with each platform's
- * count or its errors. Steps only on a sync going now; a card that doesn't
- * qualify for listing never shows; an error is pink-and-worded and can be
- * reported.
+ * count or its errors. Steps only on a sync going now; a card NB decided not
+ * to list never shows; an error is pink-and-worded and can be reported; a hold
+ * that is an error but no reportable one (MySlabs' "may be listed") shows as
+ * held back (NEO-774).
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_1" }) }));
 
@@ -355,6 +356,178 @@ describe("a refusal whose fix is in eBay's settings (NEO-762)", () => {
   });
 });
 
+/**
+ * Jason, 2026-12-10: "sync status should show the status of the sync right? Right now the sync status
+ * page shows green checkmarks but the sync wasn't successful." A set whose last sync held cards back is no
+ * clean success: it says how many, and each card is the dashboard's own tile.
+ */
+describe("a set that held cards back", () => {
+  const mayBeListed: SyncProblem = { reason: "mayBeListed", cardId: "c1", cardNo: "5", cardLabel: "Held Player" };
+  const heldSet = (over: Partial<SyncSetResult> = {}) =>
+    set({
+      counts: { listed: 1, pushed: 0, zeroed: 0, skipped: 1 },
+      problems: [mayBeListed],
+      problemsTotal: 1,
+      ...over,
+    });
+  const heldStatus = (over: Partial<SyncSetResult> = {}): SyncStatus => ({
+    platforms: [platform({ platform: "myslabs", sets: [heldSet(over)] })],
+  });
+  const article = () => screen.getByRole("heading", { level: 3, name: "2024 Topps Chrome Base" }).closest("article") as HTMLElement;
+
+  it("is not a clean success: the count says held back, in the dashboard's yellow, with no 'Synced' and no green check", () => {
+    draw(heldStatus());
+    const section = article();
+    expect(within(section).getByText("1 listed")).toBeTruthy();
+    expect(within(section).getByText(", 1 held back").className).toMatch(/text-notice-warn-ink/);
+    expect(section.textContent).not.toMatch(/Synced/);
+    expect(section.querySelector("svg.text-neon-green-text")).toBeNull();
+    expect(section.querySelector("svg.text-notice-warn-ink")).not.toBeNull();
+    // Held back is not an error: no pink, no Report.
+    expect(within(section).queryByText(/error/)).toBeNull();
+    expect(within(section).queryByRole("button", { name: /Report to our crew/ })).toBeNull();
+  });
+
+  it("leads with the dashboard's own sentence and names each card with its reason, opening the card's panel with why", () => {
+    draw(heldStatus());
+    const section = article();
+    expect(within(section).getByText("1 card held back from MySlabs. Fix what it says and it goes up next sync:")).toBeTruthy();
+    const tile = within(section).getByRole("link", { name: /#5 Held Player/ });
+    expect(tile.textContent).toContain(
+      "We may have already listed this card on MySlabs, but never heard back. Check your MySlabs listings before you list it again.",
+    );
+    const href = new URL(tile.getAttribute("href")!, "http://nb.test");
+    expect(href.searchParams.get("detail")).toBe("c1");
+    expect(href.searchParams.get("side")).toBe("inventory");
+    expect(href.searchParams.get("held")).toBe("myslabs.mayBeListed");
+  });
+
+  // Jason, 2026-12-10: "The same rules as everything else. If it is an NB decision, ie missing price, price to low,
+  // etc then it does not show up. However if it is an error of any sort, including May be on MySlabs then it does".
+  const nbDecisions: SyncProblem[] = [
+    { reason: "noPrice", cardId: "c2", cardNo: "6", cardLabel: "Unpriced Player" },
+    { reason: "priceTooHigh", cardId: "c7", cardNo: "10", cardLabel: "Dear Player" },
+    { reason: "noCondition", cardId: "c8", cardNo: "11", cardLabel: "Ungraded Player" },
+    { reason: "noPhoto", cardId: "c3", cardNo: "7", cardLabel: "Plain Player" },
+    { reason: "setupIncomplete", cardId: "c9", cardNo: "12", cardLabel: "Setup Player" },
+    { reason: "graded", cardId: "c4", cardNo: "8", cardLabel: "Graded Player" },
+    { reason: "graderNotTaken", cardId: "c5", cardNo: "9", cardLabel: "Other Graded Player" },
+  ];
+
+  it("a set held back only by NB's own decisions keeps its green check and shows no held-back cards", () => {
+    // The server counts and names only the error-type holds, so it sends none for this set.
+    draw(heldStatus({ problems: nbDecisions, problemsTotal: 7, heldBack: 0, held: [] }));
+    const section = article();
+    expect(section.textContent).toMatch(/Synced, 1 listed/);
+    expect(section.textContent).not.toMatch(/held back|Player/);
+    expect(section.querySelector("svg.text-neon-green-text")).not.toBeNull();
+    expect(section.querySelector("svg.text-notice-warn-ink")).toBeNull();
+    expect(within(section).queryByRole("link")).toBeNull();
+  });
+
+  it("reads the same off `problems` from a server that sends no held-back fields", () => {
+    draw(heldStatus({ problems: nbDecisions, problemsTotal: 7 }));
+    const section = article();
+    expect(section.textContent).toMatch(/Synced, 1 listed/);
+    expect(section.textContent).not.toMatch(/held back/);
+    expect(within(section).queryByRole("link")).toBeNull();
+  });
+
+  it("a mixed set shows only the may-be-listed card, and counts only it", () => {
+    draw(heldStatus({ problems: [...nbDecisions, mayBeListed], problemsTotal: 8, heldBack: 1, held: [mayBeListed] }));
+    const section = article();
+    expect(within(section).getByText(", 1 held back")).toBeTruthy();
+    expect(within(section).getByText("1 card held back from MySlabs. Fix what it says and it goes up next sync:")).toBeTruthy();
+    expect(within(section).getAllByRole("link")).toHaveLength(1);
+    expect(within(section).getByRole("link", { name: /#5 Held Player/ })).toBeTruthy();
+    expect(section.textContent).not.toMatch(/Unpriced Player|Plain Player|Graded Player|No price/);
+    // And without the server's own fields the same set reads the same.
+    cleanup();
+    draw(heldStatus({ problems: [...nbDecisions, mayBeListed], problemsTotal: 8 }));
+    expect(within(article()).getByText(", 1 held back")).toBeTruthy();
+    expect(within(article()).getAllByRole("link")).toHaveLength(1);
+  });
+
+  it("keeps the green check, and says Synced to a screen reader, for a set that held nothing back", () => {
+    draw({ platforms: [platform({ sets: [set()] })] });
+    const section = article();
+    expect(section.textContent).toMatch(/Synced, 7 listed/);
+    expect(section.querySelector("svg.text-neon-green-text")).not.toBeNull();
+    expect(section.querySelector("svg.text-notice-warn-ink")).toBeNull();
+    expect(within(section).queryByRole("link")).toBeNull();
+  });
+
+  it("draws the held-back cards beside an error, the error's own card staying with its Report", () => {
+    draw(
+      heldStatus({
+        problems: [{ reason: "rejected", cardId: "c6", cardNo: "1", cardLabel: "Refused Player" }, mayBeListed],
+        problemsTotal: 2,
+      }),
+    );
+    const section = article();
+    expect(within(section).getByText(", 1 error")).toBeTruthy();
+    expect(within(section).getByText(", 1 held back")).toBeTruthy();
+    expect(within(section).getAllByRole("link")).toHaveLength(1);
+    expect(within(section).getByRole("button", { name: /^#1 Refused Player/ })).toBeTruthy();
+    expect(within(section).getByRole("button", { name: /Report to our crew/ })).toBeTruthy();
+  });
+
+  it("reads the set's whole list once on 'Show all', keeping only the cards that show as held back", async () => {
+    const second: SyncProblem = { reason: "mayBeListed", cardId: "c10", cardNo: "13", cardLabel: "Second Held Player" };
+    const full: SyncProblem[] = [
+      mayBeListed,
+      second,
+      { reason: "noPrice", cardId: "c2", cardNo: "6", cardLabel: "Unpriced Player" },
+      { reason: "graded", cardId: "c4", cardNo: "8", cardLabel: "Graded Player" },
+      { reason: "rejected", cardId: "c6", cardNo: "1", cardLabel: "Refused Player" },
+    ];
+    const load = vi.fn(async () => ({ problems: full, problemsTotal: 5 }));
+    draw(heldStatus({ heldBack: 2, held: [mayBeListed], problemsTotal: 5 }), { loadProblems: load });
+    const toggle = screen.getByRole("button", { name: "Show all 2 held back in 2024 Topps Chrome Base on MySlabs" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(await screen.findByRole("link", { name: /Second Held Player/ })).toBeTruthy();
+    expect(screen.queryByText(/Unpriced Player|Graded Player|Refused Player/)).toBeNull();
+    expect(load).toHaveBeenCalledWith("v1", "myslabs");
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Showing all 2 held back in 2024 Topps Chrome Base on MySlabs."));
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer held back in 2024 Topps Chrome Base on MySlabs" }));
+    expect(screen.queryByRole("link", { name: /Second Held Player/ })).toBeNull();
+  });
+
+  it("'Try again' hands focus to the toggle before it goes, and the toggle is never aria-busy", async () => {
+    let calls = 0;
+    const load = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("nope");
+      return { problems: [mayBeListed], problemsTotal: 2 };
+    });
+    draw(heldStatus({ heldBack: 2, held: [mayBeListed], problemsTotal: 2 }), { loadProblems: load });
+    fireEvent.click(screen.getByRole("button", { name: "Show all 2 held back in 2024 Topps Chrome Base on MySlabs" }));
+    const retry = await screen.findByRole("button", { name: /^Try again/ });
+    act(() => retry.focus());
+    expect(document.activeElement).toBe(retry);
+    fireEvent.click(retry);
+    // The retry button has gone with the read starting; focus sits on the toggle, not on the body.
+    expect(screen.queryByRole("button", { name: /^Try again/ })).toBeNull();
+    const toggle = screen.getByRole("button", { name: "Show fewer held back in 2024 Topps Chrome Base on MySlabs" });
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute("aria-busy")).toBeNull();
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("offers no 'Show all' when every held-back card is named, or nothing can load more", () => {
+    draw(heldStatus(), { loadProblems: async () => ({ problems: [], problemsTotal: 0 }) });
+    expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
+  });
+
+  it("passes axe in both modes", async () => {
+    const { container } = draw(heldStatus());
+    await expectAccessibleInBothModes(container, { label: "a set that held cards back" });
+  });
+});
+
 describe("show all errors", () => {
   const named: SyncProblem[] = [
     { reason: "rejected", cardId: "c1", cardNo: "1", cardLabel: "First Player" },
@@ -365,7 +538,7 @@ describe("show all errors", () => {
     { reason: "noLeague", cardId: "c3", cardNo: "3", cardLabel: "Third Player" },
     { reason: "noPrice", cardId: "c4", cardNo: "4", cardLabel: "Unpriced Player" },
   ];
-  const status = () => ({ platforms: [platform({ sets: [set({ errors: named, errorsTotal: 3, problems: named, problemsTotal: 4 })] })] });
+  const status = () => ({ platforms: [platform({ sets: [set({ errors: named, errorsTotal: 3, problems: named, problemsTotal: 3 })] })] });
 
   it("says the set's whole count and offers the rest only when the server named fewer", () => {
     draw(status(), { loadProblems: async () => ({ problems: full(), problemsTotal: 4 }) });
