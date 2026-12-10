@@ -8,7 +8,7 @@ import SetUpCredentialsGate from "@/components/SetUp/SetUpCredentialsGate";
 import { useFetchStatus, useSetUpEligibility, useSetUpJobStatuses } from "@/components/SetUp/setUpApi";
 import { usePassedSteps } from "@/components/SetUp/usePassedSteps";
 import { useSetUpFetchDriver } from "@/components/SetUp/useSetUpFetchDriver";
-import { setUpDocumentTitle, type SkippedSteps, type StepKey } from "@/components/SetUp/steps";
+import { LINKING_CHECKLIST_SKIP, setUpDocumentTitle, type SkippedSteps, type StepKey } from "@/components/SetUp/steps";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import AttributesStep from "./AttributesStep";
 import BaseStep from "./BaseStep";
@@ -24,7 +24,9 @@ import type { SetUpStepProps } from "./step-types";
  * /admin/set-builder/set-up?set=<setId>&step=<key> — the Set Up wizard.
  *
  * NEO-681: a brand-new set, from its checklist to its built cards, in one
- * sitting. Eight steps, each the production component the Set Builder already
+ * sitting. NEO-779: a set that already has cards a marketplace has not linked runs the same
+ * steps, but reads the set's own cards where it would read the uploaded checklist, so its
+ * Checklist step is skipped. Eight steps, each the production component the Set Builder already
  * uses, shown inline under one footer (Back left, Next right, Enter presses
  * Next). The step is in the URL, so Back walks the steps one at a time and a
  * refresh or a pasted link reopens the same one; a set the admin has not
@@ -39,8 +41,8 @@ import type { SetUpStepProps } from "./step-types";
 
 const KEEP: readonly string[] = ["set"];
 
-/** The server's own sentence for a set that already has cards (`setUp.go`'s refusal). */
-const NOT_NEW_TEXT = "Set Up is for a set with no cards yet.";
+/** The server's own sentence for a set that has cards and nothing left to link (`setUp.go`'s refusal). */
+const NOT_NEW_TEXT = "Nothing to set up here: this set's cards are already linked wherever they can be.";
 
 export default function SetUpPage() {
   const [params] = useSearchParams();
@@ -77,10 +79,12 @@ interface MarksInputs {
   insertRows: readonly unknown[] | undefined;
   parallelRows: readonly unknown[] | undefined;
   jobs: readonly { status: string }[] | undefined;
+  /** The set still has cards a marketplace could link (`setUp.eligibility`): a finished run is not done. */
+  eligible: boolean;
 }
 
 function deriveMarks(inputs: MarksInputs, pending: ReconcilePending | undefined): Set<StepKey> {
-  const { passed, checklist, fetchStatus, baseMapped, insertRows, parallelRows, jobs } = inputs;
+  const { passed, checklist, fetchStatus, baseMapped, insertRows, parallelRows, jobs, eligible } = inputs;
   const marks = new Set<StepKey>(passed);
   if (checklist) marks.add("checklist");
   const lines = (fetchStatus?.lines ?? []).filter((line) => line.kind === "checklist");
@@ -92,7 +96,11 @@ function deriveMarks(inputs: MarksInputs, pending: ReconcilePending | undefined)
   marks.delete("parallels");
   if ((passed.has("inserts") || (insertRows && insertRows.length > 0)) && pending?.inserts === 0) marks.add("inserts");
   if ((passed.has("parallels") || (parallelRows && parallelRows.length > 0)) && pending?.parallels === 0) marks.add("parallels");
-  if (jobs && jobs.length > 0 && jobs.every((job) => job.status === "built" || job.status === "skipped")) marks.add("build");
+  // NEO-779 (D5): while the set is still eligible and nothing is open, Build is not done (Build it again), or
+  // NEO-724's Next would skip past it.
+  if (!eligible && jobs && jobs.length > 0 && jobs.every((job) => job.status === "built" || job.status === "skipped")) {
+    marks.add("build");
+  }
   return marks;
 }
 
@@ -157,20 +165,23 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
 
   const hasInsertType = !!facts.insertType;
   const hasParallelType = !!facts.parallelType;
+  const linking = eligibility?.linking === true;
+  const eligible = eligibility?.eligible === true;
   const skipped = useMemo<SkippedSteps>(
     () => ({
+      ...(linking ? { checklist: LINKING_CHECKLIST_SKIP } : {}),
       ...(hasInsertType ? {} : { inserts: "Not in this set", group: "Not in this set" }),
       ...(hasParallelType ? {} : { parallels: "Not in this set" }),
     }),
-    [hasInsertType, hasParallelType],
+    [linking, hasInsertType, hasParallelType],
   );
 
   const { passed, markPassed } = usePassedSteps(setId);
 
   // Marks read live from the set's own rows, on top of where the admin has been.
   const marksInputs = useMemo<MarksInputs>(
-    () => ({ passed, checklist, fetchStatus, baseMapped: facts.baseMapped, insertRows, parallelRows, jobs }),
-    [passed, checklist, fetchStatus, facts.baseMapped, insertRows, parallelRows, jobs],
+    () => ({ passed, checklist, fetchStatus, baseMapped: facts.baseMapped, insertRows, parallelRows, jobs, eligible }),
+    [passed, checklist, fetchStatus, facts.baseMapped, insertRows, parallelRows, jobs, eligible],
   );
   const done = useMemo(() => deriveMarks(marksInputs, pending), [marksInputs, pending]);
 
@@ -196,7 +207,7 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
   if (facts.set === null || facts.set === undefined) {
     return <Notice>That set wasn't found.</Notice>;
   }
-  // Brand new sets only: a set that has cards and no run is the Set Builder's. A run under way keeps working.
+  // A set with cards and nothing left to link is the Set Builder's. A run under way keeps working.
   if (!eligibility.eligible && !eligibility.hasRun) {
     return <Notice>{NOT_NEW_TEXT}</Notice>;
   }
@@ -222,7 +233,7 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
         </Link>
       }
     >
-      {current === "checklist" && <ChecklistStep {...stepProps} />}
+      {current === "checklist" && <ChecklistStep {...stepProps} linking={linking} />}
       {current === "fetch" && <FetchStep {...stepProps} driver={fetchDriver} />}
       {current === "base" && <BaseStep {...stepProps} driver={fetchDriver} />}
       {current === "inserts" && <ReconcileStep {...stepProps} which="inserts" />}

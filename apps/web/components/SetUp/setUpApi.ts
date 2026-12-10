@@ -44,10 +44,18 @@ export interface FetchStatusView {
   lines: FetchLine[];
 }
 
-/** `setUp.eligibility`: may this set be set up, and has a run already started. */
+/**
+ * `setUp.eligibility`: may this set be set up, and has a run already started.
+ *
+ * `linking` (NEO-779): the run links the set's OWN cards instead of building from an uploaded
+ * checklist. It is the run's `linking` latch, and before one exists, what the run would be: true for a
+ * set that has cards, or a finished run that `go` would put back in the queue. The wizard skips its
+ * Checklist step on it, and the build reads the set's cards where it would read the checklist.
+ */
 export interface EligibilityView {
   eligible: boolean;
   hasRun: boolean;
+  linking: boolean;
 }
 
 /**
@@ -78,6 +86,11 @@ export interface SetUpJobView {
 /** Whether a set may be set up, and whether a run is already under way. Undefined while loading. */
 export function useSetUpEligibility(setId: SetId | undefined): EligibilityView | undefined {
   return useQuery(api.setUp.eligibility, setId ? { setId } : "skip");
+}
+
+/** Whether this set's run links the set's own cards (`EligibilityView.linking`). False while loading. */
+export function useSetUpLinking(setId: SetId | undefined): boolean {
+  return useSetUpEligibility(setId)?.linking === true;
 }
 
 /** The Fetch step's lines. Undefined while loading. */
@@ -121,8 +134,9 @@ export function useFetchActions(setId: SetId): FetchActions {
 
 /**
  * Build it: turns the set into its queue of build jobs (`setUp.go`). Safe to
- * press twice (a leaf that has a job is left alone), so the Attributes step and
- * an empty Build step share it. Throws the server's own sentence when the set
+ * press twice (a leaf that has a job is left alone, and a run with jobs still open
+ * is not re-armed), so the Attributes step and an empty Build step share it. On a
+ * finished run whose set still has cards to link, it puts the jobs back in the queue. Throws the server's own sentence when the set
  * cannot be set up.
  */
 export function useStartBuild(setId: SetId): () => Promise<void> {

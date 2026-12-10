@@ -26,7 +26,10 @@
  * The cache is marketplace INPUT only (invariant 2a): no line, count or label
  * here is NB data, and `marketplaceFetchCache.statusForSet` is the only thing a
  * client reads. The cache is written only while the set has a run
- * (`ensureRun`); a set with cards and no run is refused like `go` refuses it.
+ * (`ensureRun`); a set with cards and no run is refused like `go` refuses it,
+ * unless a marketplace still has a part of it to link (NEO-779): then the run is
+ * a linking run and the lines are the same ones, read for the set's own cards
+ * (the Checklist step is skipped; the cache is still marketplace INPUT only).
  */
 
 import { ConvexError, v } from "convex/values";
@@ -109,7 +112,12 @@ export function bscRequestOfKey(requestKey: string): Record<string, string[]> | 
 // Internal pieces
 // ---------------------------------------------------------------------------
 
-/** Start the set's run (or keep it alive): the cache is written only under one. */
+/**
+ * Start the set's run (or keep it alive): the cache is written only under one.
+ * On a set with cards a marketplace could still link, the run it starts is latched
+ * `linking` (and a finished run on such a set is latched too), so the wizard reads
+ * the set's own cards where it would read an uploaded checklist (NEO-779).
+ */
 export const startRun = internalMutation({
   args: { setId: v.id("selectorOptions"), userId: v.string() },
   returns: v.null(),

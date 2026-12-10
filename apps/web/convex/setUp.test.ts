@@ -162,6 +162,7 @@ describe("eligibility", () => {
     expect(await asAdmin(t).query(api.setUp.eligibility, { setId: w.set })).toEqual({
       eligible: true,
       hasRun: false,
+      linking: false,
     });
   });
 
@@ -192,6 +193,7 @@ describe("eligibility", () => {
     expect(await asAdmin(t).query(api.setUp.eligibility, { setId: w.aces })).toEqual({
       eligible: false,
       hasRun: false,
+      linking: false,
     });
   });
 
@@ -200,6 +202,259 @@ describe("eligibility", () => {
     const w = await seedWorld(t);
     await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
     expect((await asAdmin(t).query(api.setUp.eligibility, { setId: w.set })).hasRun).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-779: a set that already has cards, linked
+// ---------------------------------------------------------------------------
+
+/**
+ * Hands a seeded set the shape of a set a marketplace has: BSC ids on the sport, year and set, a
+ * mapped Base (its `variant` tag), and cards counted on the Base and on Aces (an insert with no id
+ * of its own, so its fetch would skip BSC).
+ */
+async function seedLinkable(t: T, opts: { bscOnSet?: boolean; slOnSportYear?: boolean } = {}) {
+  const w = await seedWorld(t, { subtreeCardCount: 7 });
+  await t.run(async (ctx) => {
+    await ctx.db.patch(w.sport, {
+      platformData: { bsc: { b0: "baseball" }, ...(opts.slOnSportYear ? { sportlots: { s0: "BB" } } : {}) },
+    });
+    await ctx.db.patch(w.year, {
+      platformData: { bsc: { b0: "2024" }, ...(opts.slOnSportYear ? { sportlots: { s0: "2024" } } : {}) },
+    });
+    if (opts.bscOnSet !== false) await ctx.db.patch(w.set, { platformData: { bsc: { b0: "chrome" } } });
+    await ctx.db.patch(w.inserts, {
+      platformData: { bsc: { b0: "inserts" } },
+      platformFacets: { bsc: { b0: "variant" } },
+      subtreeCardCount: 3,
+    });
+    await ctx.db.patch(w.base, { cardCount: 4, subtreeCardCount: 4 });
+    await ctx.db.patch(w.aces, { cardCount: 3, subtreeCardCount: 3 });
+  });
+  return w;
+}
+const eligibilityOf = (t: T, w: World) => asAdmin(t).query(api.setUp.eligibility, { setId: w.set });
+const runOf = (t: T, w: World) =>
+  t.run(async (ctx) => ctx.db.query("setUpRuns").withIndex("by_set", (q) => q.eq("setId", w.set)).first());
+const jobStatuses = (t: T) =>
+  t.run(async (ctx) => (await ctx.db.query("setUpJobs").collect()).map((j) => j.status).sort());
+
+describe("a set with cards a marketplace has not linked (NEO-779)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test("is eligible and linking when a part holds cards its own fetch would skip", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedLinkable(t);
+    expect(await eligibilityOf(t, w)).toEqual({ eligible: true, hasRun: false, linking: true });
+  });
+
+  test("a brand-new set is eligible but does not link", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    expect(await eligibilityOf(t, w)).toEqual({ eligible: true, hasRun: false, linking: false });
+  });
+
+  test("a set with cards and no marketplace ids on it is not eligible (a hand-made set keeps its refusal)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t, { subtreeCardCount: 7 });
+    await t.run(async (ctx) => ctx.db.patch(w.aces, { cardCount: 3, subtreeCardCount: 3 }));
+    expect((await eligibilityOf(t, w)).eligible).toBe(false);
+  });
+
+  test("a set with no BSC set id gets no BSC eligibility", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedLinkable(t, { bscOnSet: false });
+    expect((await eligibilityOf(t, w)).eligible).toBe(false);
+  });
+
+  test("a set with no Base, or two, gets none", async () => {
+    const t = convexTest(schema, modules);
+    const noBase = await seedLinkable(t);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(noBase.base, { value: "Core" });
+    });
+    expect((await eligibilityOf(t, noBase)).eligible).toBe(false);
+    const twoBases = await seedLinkable(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("selectorOptions", {
+        level: "variantType",
+        value: "Bases",
+        parentId: twoBases.set,
+        platformData: {},
+        children: [],
+        lastUpdated: SENTINEL,
+      });
+    });
+    expect((await eligibilityOf(t, twoBases)).eligible).toBe(false);
+  });
+
+  test("SportLots counts on its own when unpaused, and a paused SportLots is ignored", async () => {
+    const t = convexTest(schema, modules);
+    // BSC is fully linked here (the Base is mapped and Aces has its own id), so only SportLots is open.
+    const w = await seedLinkable(t, { slOnSportYear: true });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(w.base, {
+        platformData: { bsc: { b0: "base" } },
+        platformFacets: { bsc: { b0: "variant" } },
+      });
+      await ctx.db.patch(w.aces, { platformData: { bsc: { b0: "aces" } } });
+    });
+    expect((await eligibilityOf(t, w)).eligible).toBe(true);
+    vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "sportlots");
+    expect((await eligibilityOf(t, w)).eligible).toBe(false);
+    vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "");
+    expect((await eligibilityOf(t, w)).eligible).toBe(true);
+  });
+
+  test("a part that is fully linked leaves nothing to set up", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedLinkable(t);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(w.base, {
+        platformData: { bsc: { b0: "base" } },
+        platformFacets: { bsc: { b0: "variant" } },
+      });
+      await ctx.db.patch(w.aces, { platformData: { bsc: { b0: "aces" } } });
+    });
+    expect((await eligibilityOf(t, w)).eligible).toBe(false);
+  });
+
+  test("go makes a linking run with a job for every leaf; a refused set writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedLinkable(t);
+    const res = await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    expect(res).toMatchObject({ created: 6, hasMore: false });
+    expect((await runOf(t, w))?.linking).toBe(true);
+    expect(await eligibilityOf(t, w)).toEqual({ eligible: true, hasRun: true, linking: true });
+
+    const bare = await seedWorld(t, { subtreeCardCount: 7 });
+    await expect(asAdmin(t).mutation(api.setUp.go, { setId: bare.set })).rejects.toThrow(NOT_A_NEW_SET);
+    expect(await runOf(t, bare)).toBeNull();
+  });
+
+  test("a brand-new run is not stamped linking", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    expect((await runOf(t, w))?.linking).toBeUndefined();
+  });
+
+  test("a finished run on an eligible set is read as linking and re-armed by go: every job back in the queue, rows kept", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedLinkable(t);
+    // A run that began on a brand-new set (no latch) and built everything.
+    const runId = await t.run(async (ctx) =>
+      ctx.db.insert("setUpRuns", { setId: w.set, startedByUserId: ADMIN.subject, startedAt: SENTINEL, lastActivityAt: SENTINEL }),
+    );
+    const leaves = [w.base, w.aces, w.zeds, w.gold, w.silver, w.bronze];
+    const ids = await t.run(async (ctx) => {
+      const out: Id<"setUpJobs">[] = [];
+      for (const [i, leafId] of leaves.entries()) {
+        out.push(
+          await ctx.db.insert("setUpJobs", {
+            runId,
+            setId: w.set,
+            leafId,
+            kind: leafId === w.gold || leafId === w.silver || leafId === w.bronze ? "parallel" : "checklist",
+            status: i === 5 ? "skipped" : "built",
+            attempts: 1,
+            updatedAt: SENTINEL,
+          }),
+        );
+      }
+      return out;
+    });
+    expect(await eligibilityOf(t, w)).toEqual({ eligible: true, hasRun: true, linking: true });
+
+    const res = await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    expect(res).toEqual({ runId, created: 0, hasMore: false });
+    expect((await runOf(t, w))?.linking).toBe(true);
+    expect(await jobStatuses(t)).toEqual(Array(6).fill("queued"));
+    // The same rows, not new ones.
+    expect(await t.run(async (ctx) => (await ctx.db.query("setUpJobs").collect()).map((j) => j._id).sort())).toEqual(
+      [...ids].sort(),
+    );
+  });
+
+  test("a second go while the jobs are queued does not requeue anything", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedLinkable(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    const some = await t.run(async (ctx) => (await ctx.db.query("setUpJobs").first())!._id);
+    await markBuilt(t, some);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    expect((await jobStatuses(t)).filter((s) => s === "built")).toHaveLength(1);
+  });
+
+  test("a finished run on a set with nothing left to link is left alone", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedLinkable(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    await t.run(async (ctx) => {
+      for (const job of await ctx.db.query("setUpJobs").collect()) await ctx.db.patch(job._id, { status: "built" });
+      await ctx.db.patch(w.base, {
+        platformData: { bsc: { b0: "base" } },
+        platformFacets: { bsc: { b0: "variant" } },
+      });
+      await ctx.db.patch(w.aces, { platformData: { bsc: { b0: "aces" } } });
+    });
+    expect(await eligibilityOf(t, w)).toEqual({ eligible: false, hasRun: true, linking: true });
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    expect(await jobStatuses(t)).toEqual(Array(6).fill("built"));
+  });
+
+  test("the Fetch step's first call latches a finished run, without queueing its jobs", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedLinkable(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    await t.run(async (ctx) => {
+      const run = (await ctx.db.query("setUpRuns").first())!;
+      await ctx.db.patch(run._id, { linking: undefined });
+      for (const job of await ctx.db.query("setUpJobs").collect()) await ctx.db.patch(job._id, { status: "built" });
+    });
+    await t.mutation(internal.setUpFetch.startRun, { setId: w.set, userId: ADMIN.subject });
+    expect((await runOf(t, w))?.linking).toBe(true);
+    expect(await jobStatuses(t)).toEqual(Array(6).fill("built"));
+  });
+
+  test("a big re-arm is paged: the first page requeues GO_JOBS_PER_PAGE jobs and schedules the rest", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedLinkable(t);
+    const total = GO_JOBS_PER_PAGE + 20;
+    const runId = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("setUpRuns", {
+        setId: w.set,
+        startedByUserId: ADMIN.subject,
+        startedAt: SENTINEL,
+        lastActivityAt: SENTINEL,
+      });
+      for (let i = 0; i < total; i++) {
+        await ctx.db.insert("setUpJobs", {
+          runId: id,
+          setId: w.set,
+          leafId: w.aces,
+          kind: "checklist",
+          status: "built",
+          attempts: 1,
+          updatedAt: SENTINEL,
+        });
+      }
+      return id;
+    });
+    const first = await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    expect(first.hasMore).toBe(true);
+    expect((await jobStatuses(t)).filter((s) => s === "queued").length).toBeGreaterThanOrEqual(GO_JOBS_PER_PAGE);
+    expect((await jobStatuses(t)).filter((s) => s === "queued").length).toBeLessThan(total);
+    const next = (await scheduled(t)).find((j) => j.name === "setUp:continueGo");
+    const [nextArgs] = next!.args as [{ runId: Id<"setUpRuns">; rearmedAt?: number }];
+    expect(nextArgs.runId).toBe(runId);
+    expect(nextArgs.rearmedAt).toBeTypeOf("number");
+
+    await t.mutation(internal.setUp.continueGo, nextArgs);
+    expect((await jobStatuses(t)).filter((s) => s === "queued").length).toBe(total + 5);
   });
 });
 

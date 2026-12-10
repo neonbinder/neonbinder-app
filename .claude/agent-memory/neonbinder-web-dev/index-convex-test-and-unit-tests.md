@@ -68,3 +68,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [Classify every read with a pin test](pattern_classify_every_read_of_a_field_with_a_pin_test.md) — general technique: one pure filter at rule reads + text-scan allowlist pin; NEO-678 example, reversed by NEO-738
 - [Credential lock leaves a false entry](reference_credential_lock_leaves_a_false_entry.md) — a refused connect still leaves `{site, hasCredentials:false}`; assert not-true, never a null entry
 - [Third platform in a seed loop](reference_third_platform_in_a_seed_loop_gate_on_status_screens.md) — gate new platform on platformOnStatusScreens or every dashboard seed test sees it; hop pages refuse unknown ?platform=
+- [Row-count predicates: seed counts](reference_row_count_predicates_seed_counts_not_cards.md) — patch cardCount/subtreeCardCount to test a rows-only query; a skipped wizard step still renders

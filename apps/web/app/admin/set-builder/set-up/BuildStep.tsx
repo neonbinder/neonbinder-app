@@ -11,7 +11,7 @@ import { MatchCardsDialog } from "@/components/SetUp/BuildDialogs";
 import { StepFooter } from "@/components/SetUp/footer-host";
 import { BuildTidyHosts, useBuildTidyAll } from "@/components/SetUp/useBuildTidyAll";
 import { TIDY_ALL_KEY, TIDY_ALL_PARAM, nowhereToFocus } from "@/components/SetUp/useTidyAll";
-import { useRetryJob, useSetUpJobStatuses, useSkipJob, useStartBuild } from "@/components/SetUp/setUpApi";
+import { useRetryJob, useSetUpEligibility, useSetUpJobStatuses, useSkipJob, useStartBuild } from "@/components/SetUp/setUpApi";
 import { useSetUpRunner } from "@/components/SetUp/useSetUpRunner";
 import type { SetUpStepProps } from "./step-types";
 
@@ -32,6 +32,9 @@ import type { SetUpStepProps } from "./step-types";
  * The rows are the server's queue (`setUp.jobs`); this open tab is what runs
  * it (`useSetUpRunner`). A parallel reads "Waiting on <parent>" until its
  * parent is built and tidy, then starts on its own.
+ *
+ * NEO-779: when every row is built or skipped and the set still has cards a marketplace could
+ * link (`eligible`), the footer offers Build it again, which puts the rows back in the queue.
  */
 
 const NOTHING_BUILDING_TEXT = "Nothing is building yet. Press Build it to start.";
@@ -84,6 +87,7 @@ function PlannedLedger({ facts }: { facts: SetUpStepProps["facts"] }) {
 export default function BuildStep({ setId, facts }: SetUpStepProps) {
   const navigate = useNavigate();
   const jobs = useSetUpJobStatuses(setId);
+  const eligibility = useSetUpEligibility(setId);
   const runner = useSetUpRunner(setId, { enabled: (jobs?.length ?? 0) > 0 });
   const retry = useRetryJob();
   const skip = useSkipJob();
@@ -245,6 +249,13 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
   // One footer at one position in the tree, so focus stays on its button when the jobs arrive
   // and "Build it" becomes "Done".
   const noRun = jobs !== undefined && jobs.length === 0;
+  // NEO-779 (D5): a finished run on a set that still has cards to link is built again from here.
+  const rearm =
+    eligibility?.eligible === true &&
+    jobs !== undefined &&
+    jobs.length > 0 &&
+    jobs.every((job) => job.status === "built" || job.status === "skipped");
+  const offersBuild = noRun || rearm;
 
   return (
     <div className="space-y-4">
@@ -279,18 +290,18 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
       />
 
       <StepFooter
-        nextLabel={noRun ? "Build it" : "Done"}
-        onNext={noRun ? () => void buildIt() : () => navigate(facts.builderPath)}
-        held={noRun ? starting : !summary.finished}
+        nextLabel={offersBuild ? "Build it" : "Done"}
+        onNext={offersBuild ? () => void buildIt() : () => navigate(facts.builderPath)}
+        held={offersBuild ? starting : !summary.finished}
         reason={
-          noRun
+          offersBuild
             ? "Starting…"
             : summary.needYou > 0
               ? `${summary.needYou} still ${summary.needYou === 1 ? "needs" : "need"} you.`
               : "Still building."
         }
       >
-        {noRun && startError && (
+        {offersBuild && startError && (
           <p role="alert" className="text-neon-pink-text">
             {startError}
           </p>

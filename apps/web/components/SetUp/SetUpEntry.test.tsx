@@ -10,7 +10,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import SetUpEntry from "./SetUpEntry";
 
 const hoisted = vi.hoisted(() => ({
-  eligibility: undefined as undefined | { eligible: boolean; hasRun: boolean },
+  eligibility: undefined as undefined | { eligible: boolean; hasRun: boolean; linking?: boolean },
   jobs: undefined as undefined | Array<{ status: string; leafId?: string }>,
   attention: {} as Record<string, { total: number; attention: number; blocking: boolean }>,
   jobsArg: undefined as unknown,
@@ -111,6 +111,52 @@ describe("SetUpEntry", () => {
     hoisted.jobs = [];
     renderEntry();
     expect(screen.getByRole("link", { name: "Continue set up" })).toBeTruthy();
+  });
+
+  describe("a set with cards to link (NEO-779)", () => {
+    it("offers Set up this set, opening on Fetch (the Checklist step is skipped), when no run has started", () => {
+      hoisted.eligibility = { eligible: true, hasRun: false, linking: true };
+      renderEntry();
+      expect(screen.getByRole("link", { name: "Set up this set" }).getAttribute("href")).toBe(
+        "/admin/set-builder/set-up?set=set1&step=fetch",
+      );
+      expect(hoisted.jobsArg).toBeUndefined();
+    });
+
+    it("keeps the plain address for a brand-new set", () => {
+      hoisted.eligibility = { eligible: true, hasRun: false, linking: false };
+      renderEntry();
+      expect(screen.getByRole("link", { name: "Set up this set" }).getAttribute("href")).toBe(
+        "/admin/set-builder/set-up?set=set1",
+      );
+    });
+
+    it("brings the door back on a finished run whose set still has cards to link", () => {
+      hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
+      hoisted.jobs = [{ status: "built" }, { status: "skipped" }];
+      renderEntry();
+      expect(screen.getByRole("link", { name: "Set up this set" }).getAttribute("href")).toBe(
+        "/admin/set-builder/set-up?set=set1&step=fetch",
+      );
+      expect(screen.queryByRole("link", { name: "Continue set up" })).toBeNull();
+    });
+
+    it("carries Tidy Up All and the door together on a finished run that also needs tidying", async () => {
+      hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
+      hoisted.jobs = [{ status: "built", leafId: "i1" }];
+      hoisted.attention = { i1: { total: 10, attention: 2, blocking: false } };
+      renderEntry();
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Tidy Up All" })).not.toBeNull());
+      expect(screen.getByRole("link", { name: "Set up this set" })).toBeTruthy();
+    });
+
+    it("keeps Continue set up while a job is open, even on an eligible set", () => {
+      hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
+      hoisted.jobs = [{ status: "built" }, { status: "queued" }];
+      renderEntry();
+      expect(screen.getByRole("link", { name: "Continue set up" })).toBeTruthy();
+      expect(screen.queryByRole("link", { name: "Set up this set" })).toBeNull();
+    });
   });
 
   describe("Tidy Up All (NEO-739)", () => {

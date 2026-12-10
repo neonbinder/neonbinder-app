@@ -78,4 +78,16 @@ describe("Checklist step Skip", () => {
     render(<ChecklistStep setId={setId} facts={facts} go={go} />);
     expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
   });
+
+  it("on a run that links the set's own cards, has nothing to upload or skip: Next goes straight on (NEO-779)", () => {
+    hoisted.stored = null;
+    render(<ChecklistStep setId={setId} facts={facts} go={go} linking />);
+    expect(screen.getByRole("heading", { name: "Checklist" })).toBeTruthy();
+    expect(screen.getByText("Uses this set's cards")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
+    const next = screen.getByRole("button", { name: "Next" });
+    expect(next.getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(next);
+    expect(go.next).toHaveBeenCalledTimes(1);
+  });
 });

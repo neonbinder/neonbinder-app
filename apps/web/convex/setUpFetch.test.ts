@@ -317,7 +317,7 @@ describe("fetchOptions", () => {
     const t = convexTest(schema, modules);
     const { set } = await seedSet(t, { subtreeCardCount: 12 });
 
-    await expect(fetchOptions(t, set)).rejects.toThrow(/no cards yet/);
+    await expect(fetchOptions(t, set)).rejects.toThrow(/nothing to set up/i);
     expect(wire.options).toHaveLength(0);
     expect(await headers(t)).toHaveLength(0);
   });

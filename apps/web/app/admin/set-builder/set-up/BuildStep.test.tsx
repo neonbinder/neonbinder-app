@@ -32,6 +32,7 @@ const hoisted = vi.hoisted(() => ({
   retry: vi.fn(async () => undefined),
   skip: vi.fn(async () => true),
   start: vi.fn(async () => undefined),
+  eligibility: { eligible: false, hasRun: true, linking: false } as { eligible: boolean; hasRun: boolean; linking: boolean },
   runnerArgs: [] as unknown[],
   walkInstances: 0,
 }));
@@ -55,6 +56,7 @@ vi.mock("convex/react", async () => {
 });
 
 vi.mock("@/components/SetUp/setUpApi", () => ({
+  useSetUpEligibility: () => hoisted.eligibility,
   useSetUpJobStatuses: () => hoisted.jobs,
   useRetryJob: () => hoisted.retry,
   useSkipJob: () => hoisted.skip,
@@ -193,6 +195,7 @@ beforeEach(() => {
   hoisted.retry.mockClear();
   hoisted.skip.mockClear();
   hoisted.start.mockClear();
+  hoisted.eligibility = { eligible: false, hasRun: true, linking: false };
   hoisted.runnerArgs = [];
 });
 
@@ -365,6 +368,43 @@ describe("Build step", () => {
     renderStep();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getByLabelText("where").textContent).toBe(BUILDER_PATH);
+  });
+
+  describe("a finished run on a set that still has cards to link (NEO-779)", () => {
+    it("offers Build it, not Done, and presses go again", async () => {
+      hoisted.jobs = [ROOKIES, { ...ROOKIES, jobId: "job-skipped" as Id<"setUpJobs">, status: "skipped" }];
+      hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
+      renderStep();
+      expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+      // The finished ledger stays: the built rows are still there to tidy.
+      expect(screen.getByRole("region")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Build it" }));
+      await waitFor(() => expect(hoisted.start).toHaveBeenCalledTimes(1));
+    });
+
+    it("keeps Done once the set has nothing left to link", () => {
+      hoisted.jobs = [ROOKIES];
+      hoisted.eligibility = { eligible: false, hasRun: true, linking: true };
+      renderStep();
+      expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Build it" })).toBeNull();
+    });
+
+    it("keeps Done, held, while a row is still open even though the set is eligible", () => {
+      hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
+      renderStep();
+      expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Build it" })).toBeNull();
+    });
+
+    it("shows the server's refusal beside Build it", async () => {
+      hoisted.jobs = [ROOKIES];
+      hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
+      hoisted.start.mockRejectedValueOnce(new ConvexError("Nothing to set up here."));
+      renderStep();
+      fireEvent.click(screen.getByRole("button", { name: "Build it" }));
+      expect((await screen.findByRole("alert")).textContent).toBe("Nothing to set up here.");
+    });
   });
 
   it("offers Build it when no run has started, and shows the server's own refusal", async () => {
