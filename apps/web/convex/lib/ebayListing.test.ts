@@ -789,6 +789,36 @@ describe("money helpers (NEO-415)", () => {
     expect(ebayListingText({ listingTitle: ` ${"t".repeat(80)} ` })).toMatchObject({ ok: true });
   });
 
+  test("NEO-773: the description goes as HTML — escaped, one fact per line as <br>", () => {
+    const out = ebayListingText({
+      listingTitle: "T",
+      listingDescription: `Card of Mays & Mantle.\nPrint run: <100\nNotes:\n"Rare" it's\r\nfine`,
+    });
+    expect(out).toEqual({
+      ok: true,
+      text: {
+        title: "T",
+        description:
+          "Card of Mays &amp; Mantle.<br>Print run: &lt;100<br>Notes:<br>&quot;Rare&quot; it&#39;s<br>fine",
+      },
+    });
+    // The title is plain text and goes as it is; the blank-description fallback is HTML like any other.
+    expect(ebayListingText({ listingTitle: "Mays & Mantle" })).toEqual({
+      ok: true,
+      text: { title: "Mays & Mantle", description: "Mays &amp; Mantle" },
+    });
+  });
+
+  test("NEO-773: the cap is on the escaped text and never cuts an entity or a tag", () => {
+    for (const unit of ["&", "<", "\n", '"']) {
+      const out = ebayListingText({ listingTitle: "T", listingDescription: `a${unit.repeat(EBAY_DESCRIPTION_MAX)}` });
+      const sent = out.ok ? out.text.description : "";
+      expect(sent.length).toBeLessThanOrEqual(EBAY_DESCRIPTION_MAX);
+      // Whole units only: stripping every complete one leaves nothing behind.
+      expect(sent.replace(/&amp;|&lt;|&quot;|<br>/g, "")).toBe("a");
+    }
+  });
+
   test("the description is still capped to eBay's limit", () => {
     const out = ebayListingText({ listingTitle: "T", listingDescription: "d".repeat(EBAY_DESCRIPTION_MAX + 10) });
     expect(out.ok && out.text.description).toHaveLength(EBAY_DESCRIPTION_MAX);

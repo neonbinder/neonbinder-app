@@ -19,6 +19,7 @@
 import type { Id } from "../_generated/dataModel";
 import type { NbCondition } from "./bscConditions";
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
+import { descriptionAsHtml } from "./listingDescriptionHtml";
 import { hasListingCondition } from "./listingReadiness";
 import type { myslabsConditionValidator, myslabsListingTargetValidator } from "../schema";
 
@@ -389,7 +390,9 @@ export function myslabsListingText(
   const title = grading === undefined ? base : `${base} ${grading.grader} ${grading.grade}`;
   if (title.length > MYSLABS_TITLE_MAX) return { ok: false, reason: "titleTooLong", titleLength: title.length };
   const described = card.listingDescription?.trim();
-  const description = (described && described.length > 0 ? described : base).slice(0, MYSLABS_DESCRIPTION_MAX);
+  // NEO-773 — as HTML, like eBay's (`descriptionAsHtml`): escaped, line breaks
+  // as <br>, the cap counted on what is sent.
+  const description = descriptionAsHtml(described && described.length > 0 ? described : base, MYSLABS_DESCRIPTION_MAX);
   return { ok: true, text: { title, description } };
 }
 

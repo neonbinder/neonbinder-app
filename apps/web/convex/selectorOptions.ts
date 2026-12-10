@@ -9096,6 +9096,16 @@ function refuseKeyWithItsOwnDoor(key: string): void {
   if (message) throw new ConvexError(message);
 }
 
+/**
+ * NEO-773 (security) — the longest free-text feature value, in characters.
+ * Every set feature becomes a line of a card's listing description, so a value
+ * is one short line: no line breaks, at most this long. DRAFT copy, pending
+ * sign-off.
+ */
+export const FEATURE_TEXT_MAX = 200;
+export const FEATURE_TEXT_TOO_LONG_REFUSAL = `Keep this to ${FEATURE_TEXT_MAX} characters or fewer.`;
+export const FEATURE_TEXT_LINE_BREAK_REFUSAL = "Keep this to one line: take out the line breaks.";
+
 function applyFeatureEdit(
   existing: Record<string, string> | undefined,
   key: string,
@@ -9109,6 +9119,9 @@ function applyFeatureEdit(
   // NEO-773: "35pt" is saved as "35", then validated as what will be stored.
   const normalized = normalizeFeatureValue(key, value);
   validateFeatureValue(key, normalized);
+  // A ConvexError, so the operator reads the sentence, not "Server Error".
+  if (/[\r\n]/.test(normalized)) throw new ConvexError(FEATURE_TEXT_LINE_BREAK_REFUSAL);
+  if (normalized.length > FEATURE_TEXT_MAX) throw new ConvexError(FEATURE_TEXT_TOO_LONG_REFUSAL);
   return { ...(existing ?? {}), [key]: normalized };
 }
 

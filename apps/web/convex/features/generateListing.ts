@@ -3085,8 +3085,15 @@ const DESCRIPTION_OPENING_LINE = /^(?:.+ card|Card)(?:\.| #.+\.| of .+\.)$/;
  * since, say) and leaves one an operator wrote alone. The NB-owned write paths
  * use the stricter test instead (`cardDescriptionRefresh`): the stored text
  * must equal what the builder made from the card's facts before the change.
+ *
+ * NEO-773 (security) — the Notes block is the card's own text, so a block that
+ * is not the card's current notes is an operator's: pass `cardNotes` (the
+ * card's `notes`, or "" for none) and a Notes block reads as generated only
+ * when it equals them, trimmed. "2023 Topps card of Mike Trout, #1.\nNotes:\n
+ * Great condition, see photos." is a hand-written description, not the
+ * builder's. Left out, the block is not checked (shape-only callers).
  */
-export function readsAsGeneratedDescription(text: string): boolean {
+export function readsAsGeneratedDescription(text: string, cardNotes?: string): boolean {
   // Longer than any description a door accepts: not the builder's, and the
   // regexes below never run over unbounded text.
   if (text.length > LISTING_DESCRIPTION_MAX) return false;
@@ -3098,6 +3105,13 @@ export function readsAsGeneratedDescription(text: string): boolean {
   const notesAt = lines.indexOf(DESCRIPTION_NOTES_HEADER);
   const facts = notesAt === -1 ? lines.slice(1) : lines.slice(1, notesAt);
   if (notesAt !== -1 && lines.slice(notesAt + 1).every((line) => line.trim() === "")) {
+    return false;
+  }
+  if (
+    notesAt !== -1 &&
+    cardNotes !== undefined &&
+    lines.slice(notesAt + 1).join("\n").trim() !== cardNotes.trim()
+  ) {
     return false;
   }
   return facts.every((line) => DESCRIPTION_FACT_LINES.some((shape) => shape.test(line)));

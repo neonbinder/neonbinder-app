@@ -2015,3 +2015,56 @@ describe("commitCardChecklist wires up BSC per-card team enrichment (NEO-90)", (
     expect(bscFetchCalled).toBe(false);
   });
 });
+
+// ===========================================================================
+// NEO-773 (security): a feature value is one short line
+// ===========================================================================
+
+describe("a free-text feature value is one line of at most 200 characters (NEO-773)", () => {
+  const TOO_LONG = "Keep this to 200 characters or fewer.";
+  const LINE_BREAK = "Keep this to one line: take out the line breaks.";
+
+  test("setSelectorOptionFeature: 201 characters or a line break is refused and nothing is written", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const subtree = await seedSubtree(t);
+    const write = (value: string) =>
+      asAdmin.mutation(api.selectorOptions.setSelectorOptionFeature, {
+        selectorOptionId: subtree.setNameId,
+        key: "signedBy",
+        value,
+      });
+
+    await expect(write("x".repeat(201))).rejects.toThrow(TOO_LONG);
+    for (const value of ["one\ntwo", "one\r\ntwo", "one\rtwo"]) {
+      await expect(write(value)).rejects.toThrow(LINE_BREAK);
+    }
+    const row = await t.run(async (ctx) => ctx.db.get(subtree.setNameId));
+    expect(row!.features?.signedBy).toBeUndefined();
+
+    // Exactly 200 goes through, as does a clear.
+    await write("y".repeat(200));
+    expect((await t.run(async (ctx) => ctx.db.get(subtree.setNameId)))!.features?.signedBy).toBe("y".repeat(200));
+    await write("");
+    expect((await t.run(async (ctx) => ctx.db.get(subtree.setNameId)))!.features).not.toHaveProperty("signedBy");
+  });
+
+  test("setCardFeature: the same two refusals; a normal value is saved", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const subtree = await seedSubtree(t);
+    const write = (value: string) =>
+      asAdmin.mutation(api.selectorOptions.setCardFeature, {
+        cardChecklistId: subtree.cardIds[0],
+        key: "language",
+        value,
+      });
+
+    await expect(write("x".repeat(201))).rejects.toThrow(TOO_LONG);
+    await expect(write("Spanish\nEnglish")).rejects.toThrow(LINE_BREAK);
+    expect((await t.run(async (ctx) => ctx.db.get(subtree.cardIds[0])))!.features?.language).toBeUndefined();
+
+    await write("Spanish");
+    expect((await t.run(async (ctx) => ctx.db.get(subtree.cardIds[0])))!.features?.language).toBe("Spanish");
+  });
+});

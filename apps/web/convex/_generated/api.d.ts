@@ -163,6 +163,7 @@ import type * as lib_imageDimensions from "../lib/imageDimensions.js";
 import type * as lib_intakeMatch from "../lib/intakeMatch.js";
 import type * as lib_leagueClass from "../lib/leagueClass.js";
 import type * as lib_listingCopyOrder from "../lib/listingCopyOrder.js";
+import type * as lib_listingDescriptionHtml from "../lib/listingDescriptionHtml.js";
 import type * as lib_listingLabels from "../lib/listingLabels.js";
 import type * as lib_listingReadiness from "../lib/listingReadiness.js";
 import type * as lib_listingSku from "../lib/listingSku.js";
@@ -497,6 +498,7 @@ declare const fullApi: ApiFromModules<{
   "lib/intakeMatch": typeof lib_intakeMatch;
   "lib/leagueClass": typeof lib_leagueClass;
   "lib/listingCopyOrder": typeof lib_listingCopyOrder;
+  "lib/listingDescriptionHtml": typeof lib_listingDescriptionHtml;
   "lib/listingLabels": typeof lib_listingLabels;
   "lib/listingReadiness": typeof lib_listingReadiness;
   "lib/listingSku": typeof lib_listingSku;

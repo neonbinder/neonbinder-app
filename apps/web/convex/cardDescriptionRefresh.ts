@@ -175,7 +175,8 @@ export async function regeneratedDescription(
   card: CardDoc,
 ): Promise<string | undefined> {
   const stored = card.listingDescription?.trim() ?? "";
-  if (stored && !readsAsGeneratedDescription(stored)) return undefined;
+  // NEO-773 — a Notes block counts only when it is the card's own notes.
+  if (stored && !readsAsGeneratedDescription(stored, card.notes ?? "")) return undefined;
   const next = await descriptionFor(ctx, card, newStoredCardReadCache());
   if (!next.resolved || next.description === stored) return undefined;
   return next.description;

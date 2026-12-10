@@ -19,6 +19,7 @@ import type { NbCondition } from "./bscConditions";
 import { tableNumberOf } from "./convexIdCodec";
 import { bscListedText } from "./bscOrders";
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
+import { descriptionAsHtml } from "./listingDescriptionHtml";
 import { hasListingCondition, listingFloorCents } from "./listingReadiness";
 import { attributeLongForm, attributeShownText, cardTraits, type CardTraits } from "./cardAttributes";
 import { tagMeaningOf, type AttributeTagEntry } from "./attributeTags";
@@ -513,8 +514,9 @@ export interface EbayListingText {
  * would chop the end off it, which is where the print run (`/5`) sits. Such
  * a card is refused here and held back by the drain instead.
  *
- * The description is NB's own text (the title when blank), capped to eBay's
- * limit; it is not where the card's identity lives.
+ * The description is NB's own text (the title when blank), as HTML (escaped,
+ * line breaks as <br>) and capped to eBay's limit; it is not where the card's
+ * identity lives.
  */
 export type EbayListingTextResult =
   | { ok: true; text: EbayListingText }
@@ -524,7 +526,9 @@ export function ebayListingText(card: { listingTitle: string; listingDescription
   const title = card.listingTitle.trim();
   if (title.length > EBAY_TITLE_MAX) return { ok: false, reason: "titleTooLong", titleLength: title.length };
   const described = card.listingDescription?.trim();
-  const description = (described && described.length > 0 ? described : title).slice(0, EBAY_DESCRIPTION_MAX);
+  // NEO-773 — eBay's description is HTML: escaped, line breaks as <br>, and the
+  // cap counted on what is sent (`descriptionAsHtml`).
+  const description = descriptionAsHtml(described && described.length > 0 ? described : title, EBAY_DESCRIPTION_MAX);
   return { ok: true, text: { title, description } };
 }
 

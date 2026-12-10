@@ -323,6 +323,37 @@ describe("updateCard regenerateDescription (the drawer's Regenerate)", () => {
     });
     expect(await storedDescription(t, fx.strawberry2)).toBe(edited);
   });
+
+  test("NEO-773 security: a hand-written Notes block is kept; the card's own notes still regenerate", async () => {
+    const { t, fx, asAdmin } = await setup();
+    const opening = (await builderDescription(t, fx.strawberry2)).split("\n")[0];
+    const handWritten = `${opening}\nNotes:\nGreat condition, see photos.`;
+    await setDescription(t, fx.strawberry2, handWritten);
+    await asAdmin.mutation(api.selectorOptions.updateCard, {
+      id: fx.strawberry2,
+      regenerateDescription: true,
+    });
+    expect(await storedDescription(t, fx.strawberry2)).toBe(handWritten);
+
+    // The same block, once it is the card's notes, is the builder's again.
+    await asAdmin.mutation(api.selectorOptions.updateCard, {
+      id: fx.strawberry2,
+      notes: "Great condition, see photos.",
+    });
+    const stale = (await builderDescription(t, fx.strawberry2)).replace(
+      "New York Mets",
+      "Brooklyn Dodgers",
+    );
+    expect(stale).toContain("Notes:\nGreat condition, see photos.");
+    await setDescription(t, fx.strawberry2, stale);
+    await asAdmin.mutation(api.selectorOptions.updateCard, {
+      id: fx.strawberry2,
+      regenerateDescription: true,
+    });
+    expect(await storedDescription(t, fx.strawberry2)).toBe(
+      await builderDescription(t, fx.strawberry2),
+    );
+  });
 });
 
 describe("the other fact writers", () => {

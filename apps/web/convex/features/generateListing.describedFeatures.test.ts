@@ -165,6 +165,16 @@ describe("readsAsGeneratedDescription with the new lines", () => {
     expect(readsAsGeneratedDescription(text)).toBe(true);
   });
 
+  test("NEO-773 security: given the card's notes, a Notes block must equal them (trimmed)", () => {
+    const text = generateListingDescription({ ...CARD, notes: "Corner ding\n\nSecond" });
+    expect(readsAsGeneratedDescription(text, "Corner ding\n\nSecond")).toBe(true);
+    expect(readsAsGeneratedDescription(text, "  Corner ding\n\nSecond \n")).toBe(true);
+    expect(readsAsGeneratedDescription(text, "Something else")).toBe(false);
+    expect(readsAsGeneratedDescription(text, "")).toBe(false);
+    // No notes on the card: a description without a Notes block is unaffected.
+    expect(readsAsGeneratedDescription(generateListingDescription(CARD), "")).toBe(true);
+  });
+
   test("Notes: followed by nothing, or only blanks, is not", () => {
     const base = generateListingDescription(CARD);
     expect(readsAsGeneratedDescription(`${base}\nNotes:`)).toBe(false);
