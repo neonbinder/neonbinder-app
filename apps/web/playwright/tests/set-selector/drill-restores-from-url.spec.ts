@@ -3,6 +3,10 @@
 // back to the page restores the drill from the address with keyboard focus in
 // the deepest open column. Typing here goes to whatever holds focus, never to
 // a field the test clicked first: that IS the feature.
+// NEO-781 (Jason, 2026-12-10): the restored deepest column opens with nothing
+// highlighted (no aria-activedescendant), so Enter on its empty box picks
+// nothing and the operator stays on the level they chose; the column is
+// scrolled into view, on a phone too.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
   columnHeading,
@@ -14,7 +18,7 @@ import {
 } from "../../support/set-builder";
 
 test(
-  "Set Builder drill lives in the URL — Back undoes the last pick, and coming back to the page restores the drill from the address with focus in the deepest open column (NEO-224)",
+  "Set Builder drill lives in the URL — Back undoes the last pick, and coming back to the page restores the drill from the address with focus in the deepest open column, nothing highlighted, so Enter there stays put (NEO-224, NEO-781)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
     await signIn("/set-selector");
@@ -60,7 +64,21 @@ test(
     await expect(vtSearch).toHaveValue("");
     await expect(vtSearch).toHaveAttribute("placeholder", "Search variant types...");
     await expect(vtSearch).toBeFocused();
+    // The deepest column is on screen (a phone's row scrolls sideways) ...
+    await expect(vtSearch).toBeInViewport();
+    // ... and opens with no row highlighted: nothing for Enter to take.
+    await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+    await expect(vtSearch).not.toHaveAttribute("aria-activedescendant");
     await expectAccessible(page, { label: "Drill restored from the address" });
+
+    // Enter on the empty box picks nothing: the set stays the pick, the column
+    // stays open on its rows with none chosen, and focus stays in its box.
+    await page.keyboard.press("Enter");
+    await expect(columnSelection(page, "Sets", "Topps Chrome")).toBeVisible();
+    await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+    await expect(columnSelection(page, "Variant Types", "Base")).toHaveCount(0);
+    await expect(vtSearch).toBeFocused();
+    await expect(vtSearch).not.toHaveAttribute("aria-activedescendant");
 
     await page.keyboard.type("Base");
     await expect(vtSearch).toHaveValue("Base");
