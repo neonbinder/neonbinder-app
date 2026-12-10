@@ -205,22 +205,11 @@ function insertColumnCard(row: HTMLElement): HTMLElement | null {
 /**
  * NEO-224 — where the cascade puts focus when the deepest open column
  * changes: that column's search box, the last combobox in the row (every open
- * column renders exactly one). NEO-425, the one exception (Jason,
- * 2026-11-03): when the column that opened is an insert's Sub-Variants column
- * with nothing picked in it, focus stays on the insert the operator just
- * picked, i.e. the Inserts column's card. When that card is not on the page
- * (the Inserts column is open, or a stall banner's Retry leads it), the
- * exception has nowhere to land, so the NEO-224 rule applies instead: focus
- * goes into the new column's box rather than being left on `<body>`.
+ * column renders exactly one). NEO-781 (Jason, 2026-12-10): this includes an
+ * insert's Sub-Variants column, opened with nothing highlighted, so a second
+ * Enter stays on the insert. (NEO-425 used to leave focus on the insert's card.)
  */
-function cascadeLandingSpot(
-  row: HTMLElement,
-  stayOnInsert: boolean,
-): HTMLElement | null {
-  if (stayOnInsert) {
-    const card = insertColumnCard(row);
-    if (card) return card;
-  }
+function cascadeLandingSpot(row: HTMLElement): HTMLElement | null {
   const boxes = row.querySelectorAll<HTMLElement>('[role="combobox"]');
   return boxes[boxes.length - 1] ?? null;
 }
@@ -646,9 +635,10 @@ export default function SetSelector() {
       : null;
   /**
    * NEO-425 — the deepest open column is an insert's Sub-Variants column with
-   * nothing picked in it, so the cascade's focus stays on the insert (see
-   * `cascadeLandingSpot`). Not when the operator re-opened a sub-variant's
-   * card: that column has a selection, and focus is already in its box.
+   * nothing picked in it. A column that opens like this on a selection already
+   * settled (its first rows landed later) moves no focus. Not when the operator
+   * re-opened a sub-variant's card: that column has a selection, and focus is
+   * already in its box.
    */
   const stayOnInsert =
     deepestOpenColumn?.level === "parallel" && !deepestOpenColumn.selected;
@@ -1211,10 +1201,9 @@ export default function SetSelector() {
    * set. Keyed on that column, so a re-render that opens nothing new moves
    * nothing.
    *
-   * NEO-425, the one exception: an insert whose pick opens its Sub-Variants
-   * column keeps focus on the insert's own card (`cascadeLandingSpot`), and a
-   * Sub-Variants column that opens without a pick (Group Parallels made the
-   * insert's first rows) moves nothing at all.
+   * NEO-425: a Sub-Variants column that opens without a pick (Group Parallels
+   * made the insert's first rows) moves nothing at all. A pick on an insert
+   * that has parallels moves focus into that column (NEO-781).
    *
    * Only ever moves focus the cascade already owns — `<body>` (the row the
    * operator picked just unmounted) or somewhere inside the column row — and
@@ -1244,7 +1233,7 @@ export default function SetSelector() {
   useEffect(() => {
     if (!truncatedOnLoad || openColumnKey === null) return;
     const row = columnRowRef.current;
-    const box = row ? cascadeLandingSpot(row, stayOnInsert) : null;
+    const box = row ? cascadeLandingSpot(row) : null;
     if (!box) return;
     box.setAttribute("aria-describedby", truncatedNoticeId);
     return () => {
@@ -1275,7 +1264,7 @@ export default function SetSelector() {
     if (!row || !cascadeOwnsFocus(row)) return;
     if (isCollapsedCard(row, document.activeElement)) return;
     if (stayOnInsert && settledSelectionRef.current === selectionKey) return;
-    cascadeLandingSpot(row, stayOnInsert)?.focus({ preventScroll: true });
+    cascadeLandingSpot(row)?.focus({ preventScroll: true });
   }, [openColumnKey, stayOnInsert, selectionKey]);
 
   useEffect(() => {

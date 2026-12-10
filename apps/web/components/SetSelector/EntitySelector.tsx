@@ -404,9 +404,10 @@ function EntitySelector({
     if (listVisible) setShownCount((n) => n + 1);
   }
 
-  // Where the highlight rests before any arrow press:
-  //  - an empty box: the committed selection if it is listed, else the first
-  //    row — opening a column puts Enter on what is already chosen;
+  // Where the highlight rests before any arrow press (NEO-781):
+  //  - an empty box: the committed selection if it is listed, else nothing —
+  //    a column opened under a pick never has a row Enter would take, so the
+  //    operator can stay on the level they chose (Down lands on the first row);
   //  - typed text: the first row that matches, pinned entries included;
   //  - nothing matches: null, and Enter does nothing (D2: "+ Custom" is one
   //    Tab away and is never opened for the operator).
@@ -414,7 +415,7 @@ function EntitySelector({
     ? (rows.find(matches)?._id ?? null)
     : rowKeys.includes(selectedId ?? "")
       ? selectedId
-      : (rowKeys[0] ?? null);
+      : null;
   const { highlighted, move } = useComboboxHighlight({
     keys: rowKeys,
     seed,

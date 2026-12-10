@@ -72,6 +72,8 @@ export default function Cascade({
   onDrill,
   label,
   onReachedChecklist,
+  inPanel = false,
+  onStop,
 }: {
   state: DrillState;
   onDrill: (next: Drill) => void;
@@ -79,6 +81,14 @@ export default function Cascade({
   label: string;
   /** Called after a pick lands on a checklist, to move focus to it; true once it took. */
   onReachedChecklist: () => boolean;
+  /**
+   * NEO-781 — the cascade sits in a panel that opens on the collector's
+   * current pick: it scrolls fully right and puts the caret in the deepest
+   * column once the drill has settled, and scrolls right again after each pick.
+   */
+  inPanel?: boolean;
+  /** Enter on an empty box with nothing highlighted: the collector stays where they are. */
+  onStop?: () => void;
 }) {
   const { kind } = useCollectionStore();
   // Only what the collector toggled is held; otherwise a column with a pick
@@ -121,6 +131,35 @@ export default function Cascade({
     return () => cancelAnimationFrame(frame);
   });
 
+  // NEO-781 (inPanel): once nothing is loading, open scrolled right with the
+  // caret in the deepest column - the last box, else the last summary card.
+  // Once only; a frame that is cancelled by a re-render does not count.
+  const settledRef = useRef(false);
+  useEffect(() => {
+    if (!inPanel || settledRef.current) return;
+    if (state.pending || state.columns.length === 0 || state.columns.some((c) => c.items === undefined)) return;
+    const frame = requestAnimationFrame(() => {
+      const row = rowRef.current;
+      if (!row) return;
+      settledRef.current = true;
+      row.scrollLeft = row.scrollWidth;
+      const boxes = row.querySelectorAll<HTMLElement>('[role="combobox"]');
+      const cards = row.querySelectorAll<HTMLElement>("[data-level] button");
+      (boxes[boxes.length - 1] ?? cards[cards.length - 1])?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
+  // After each pick the row follows the drill to its new right edge.
+  useEffect(() => {
+    if (!inPanel || !settledRef.current) return;
+    const frame = requestAnimationFrame(() => {
+      const row = rowRef.current;
+      if (row) row.scrollLeft = row.scrollWidth;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [inPanel, state.columns.length, focusStep]);
+
   const choose = (step: DrillStep, item: DrillItem) => {
     // NEO-527: a set listed in the brand column picks its (unseen) brand and itself.
     onDrill(step === "brand" ? pickInBrandColumn(state.drill, item) : pick(state.drill, step, item.id));
@@ -141,7 +180,9 @@ export default function Cascade({
     };
     // A set picked in the brand column goes straight on to its variant types.
     const after = step === "brand" && item.brandId ? "type" : next[step];
-    setFocusStep({ picked: step, next: item.variantId || !item.hasChildren || !after ? "checklist" : after });
+    // NEO-781: a pick that opens a checklist but has rows under it (an insert
+    // with parallels) goes on to the next column; the collector may stop there.
+    setFocusStep({ picked: step, next: !item.hasChildren || !after ? "checklist" : after });
   };
 
   // The brand column's skeleton is titled "Brands" (the common answer), but
@@ -189,6 +230,7 @@ export default function Cascade({
               setExpanded={(value) => setExpanded((prev) => ({ ...prev, [column.step]: value }))}
               selectedColor={SELECTED_FOR[column.step]}
               keepOrder={keepOrder}
+              onEnterEmpty={onStop}
             />
           </div>
         );
