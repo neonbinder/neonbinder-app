@@ -77,3 +77,5 @@ metadata:
   manager with a NEW id + `reason: "holdsOtherId"` and Dismiss it; after a link that carried
   `mlbBirthDate`, his radio is named `<name>, born YYYY (this player)` and its description starts
   "Born <date>". The aria-hidden `dt` ("Manager"/"Draft"/"Season") is `group.getByText(x, {exact})`.
+
+**Seeded rows are filtered by the live predicate (NEO-771).** The list only shows a suggestion `suggestionStillHolds` says still holds. A `playerIdentity` row with reason `holdsOtherId` stands only while the target holds a *different* id in that slot (and nobody holds the asked one): seed the target's own id first (`seedFootballLinks` in `support/football-suggestions.ts` for gsis; the MLB field seed for mlbam), else the row is silently absent and the review-row click times out. Seed hops for football: `seedFootballSuggestion`, `seedFootballLinks`, ids from `syntheticGsisId`.

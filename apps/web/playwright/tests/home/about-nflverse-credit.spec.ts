@@ -1,0 +1,45 @@
+// R1 (NEO-771, D14): the public, signed-out About page credits where our football
+// player data comes from, as nflverse's CC BY 4.0 licence asks: a "Where Our
+// Player Data Comes From" section naming nflverse with a link to its data, a link
+// to the Creative Commons Attribution 4.0 licence, and a word that we change what
+// comes in. Both links open in a new tab and are read, never followed (an outside
+// site is never visited); the page passes axe in light and dark.
+//
+// No fixtures and no writes: a public page (R4: `page.goto`, signed out).
+import { test, expect, expectAccessible } from "../../support/fixtures";
+
+test(
+  "About: the player data credit names nflverse and links its data and the Creative Commons Attribution 4.0 licence",
+  { tag: ["@home"] },
+  async ({ page }) => {
+    // Signed out: every test starts in a fresh browser context (R4).
+    await page.goto("/about");
+    await expect(page.getByRole("heading", { level: 1, name: "About Neon Binder", exact: true })).toBeVisible();
+
+    const credit = page.getByRole("heading", { level: 2, name: "Where Our Player Data Comes From", exact: true });
+    await expect(credit).toBeVisible();
+    // The changes note the licence asks for.
+    await expect(
+      page.getByText("We check what comes in and shape it to fit Neon Binder, so our records can differ from theirs."),
+    ).toBeVisible();
+
+    // The two outside links, by their whole names (the sr-only new-tab note included).
+    const links = [
+      { name: "nflverse (opens in new tab)", href: "https://github.com/nflverse/nflverse-data" },
+      {
+        name: "Creative Commons Attribution 4.0 license (opens in new tab)",
+        href: "https://creativecommons.org/licenses/by/4.0/",
+      },
+    ];
+    for (const { name, href } of links) {
+      const link = page.getByRole("link", { name, exact: true });
+      await expect(link).toBeVisible();
+      await expect(link).toHaveAttribute("href", href);
+      await expect(link).toHaveAttribute("target", "_blank");
+      await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    }
+
+    // The whole About page passes WCAG 2.2 A/AA, light and dark.
+    await expectAccessible(page, { label: "About, with the player data credit" });
+  },
+);

@@ -599,6 +599,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       checklistCandidatesDeleted: 8,
       checklistNameResolutionsDeleted: 1,
       playerSportsDeleted: 0,
+      playerSourceIdsDeleted: 0,
       mlbSyncSuggestionsDeleted: 7,
       attributeTagsDeleted: 2,
       playersDeleted: 4,
@@ -740,6 +741,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       checklistCandidatesDeleted: 0,
       checklistNameResolutionsDeleted: 0,
       playerSportsDeleted: 0,
+      playerSourceIdsDeleted: 0,
       mlbSyncSuggestionsDeleted: 0,
       attributeTagsDeleted: 0,
       playersDeleted: 0,
@@ -828,6 +830,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       checklistCandidatesDeleted: 0,
       checklistNameResolutionsDeleted: 0,
       playerSportsDeleted: 0,
+      playerSourceIdsDeleted: 0,
       mlbSyncSuggestionsDeleted: 0,
       attributeTagsDeleted: 0,
       playersDeleted: 0,
@@ -881,6 +884,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       checklistCandidatesDeleted: 8,
       checklistNameResolutionsDeleted: 1,
       playerSportsDeleted: 0,
+      playerSourceIdsDeleted: 0,
       mlbSyncSuggestionsDeleted: 7,
       attributeTagsDeleted: 2,
       playersDeleted: 4,
@@ -1248,6 +1252,60 @@ describe("NEO-313: the reset also drains cardPlayerLinks and playerSports", () =
       playerSports: (await ctx.db.query("playerSports").collect()).length,
     }));
     expect(after).toEqual({ cardPlayerLinks: 0, playerSports: 0 });
+  });
+});
+
+/**
+ * NEO-771 — `playerSourceIds` (a player's outside-source ids) drains before
+ * the players it points at, in both scopes: the reference-seed bundle does not
+ * carry it, so the scoped reset must empty it before the import replaces the
+ * players.
+ */
+describe("NEO-771: the reset drains playerSourceIds before the players", () => {
+  async function seedSourceIds(t: ReturnType<typeof convexTest>) {
+    const { sportId } = await seedEveryDrainedTable(t);
+    await t.run(async (ctx) => {
+      const playerId = await ctx.db.insert("players", {
+        name: "Linked Player",
+        nameNormalized: "linked player",
+        sportId,
+        lastUpdated: NOW,
+      });
+      await ctx.db.insert("playerSourceIds", { playerId, slot: "gsisId", value: "00-0091234" });
+      await ctx.db.insert("playerSourceIds", { playerId, slot: "nflverseCoach", value: "Coach Name" });
+    });
+  }
+  const sideRows = (t: ReturnType<typeof convexTest>) =>
+    t.run(async (ctx) => (await ctx.db.query("playerSourceIds").collect()).length);
+
+  test("the unscoped reset deletes every row and reports the count", async () => {
+    vi.stubEnv("ALLOW_RESET_SET_BUILDER_DATA", "true");
+    const t = convexTest(schema, modules);
+    await seedSourceIds(t);
+    expect(await sideRows(t)).toBe(2);
+
+    const result = await runReset(t);
+
+    expect(result.complete).toBe(true);
+    expect(result.playerSourceIdsDeleted).toBe(2);
+    expect(await sideRows(t)).toBe(0);
+    expect(await t.run(async (ctx) => (await ctx.db.query("players").collect()).length)).toBe(0);
+  });
+
+  test("the scoped reset drains it too, leaving the players for the import", async () => {
+    vi.stubEnv("ALLOW_RESET_SET_BUILDER_DATA", "true");
+    const t = convexTest(schema, modules);
+    await seedSourceIds(t);
+
+    const result = await t.action(internal.selectorOptions.resetSetBuilderDataFromCli, {
+      confirm: "RESET" as const,
+      scope: "exceptReferenceSeed",
+    });
+
+    expect(result.complete).toBe(true);
+    expect(result.playerSourceIdsDeleted).toBe(2);
+    expect(result.playersDeleted).toBe(0);
+    expect(await sideRows(t)).toBe(0);
   });
 });
 
@@ -1706,6 +1764,7 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       checklistCandidatesDeleted: 8,
       checklistNameResolutionsDeleted: 1,
       playerSportsDeleted: 0,
+      playerSourceIdsDeleted: 0,
       mlbSyncSuggestionsDeleted: 7,
       attributeTagsDeleted: 2,
       playersDeleted: 0,

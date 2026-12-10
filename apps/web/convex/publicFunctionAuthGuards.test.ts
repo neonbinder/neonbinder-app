@@ -568,26 +568,6 @@ describe("NEO-240 — a refused write to a league persists nothing", () => {
     expect(doc?.nameNormalized).toBe("major league baseball");
   });
 
-  test("leagues.enrichFromWikidata refuses a non-admin without enqueueing a lookup", async () => {
-    // The COST one: this action spends an outbound SPARQL round-trip from the
-    // deployment's single egress IP, on the pool that Wikidata rate-limits us
-    // by. Ungated it is a free amplifier for anyone holding the deployment URL.
-    const t = convexTest(schema, modules);
-    const sportId = await seedSport(t);
-    const leagueId = await seedLeague(t, sportId);
-
-    await expect(
-      t.action(api.leagues.enrichFromWikidata, { id: leagueId }),
-    ).rejects.toThrow(/not authenticated/i);
-    await expect(
-      t.withIdentity(MEMBER).action(api.leagues.enrichFromWikidata, { id: leagueId }),
-    ).rejects.toThrow(/admin access required/i);
-
-    expect(
-      await t.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect()),
-    ).toHaveLength(0);
-  });
-
   test("leagues.getByIdParam refuses an anonymous caller rather than answering null", async () => {
     // Same property `players.getByIdParam` is pinned for above: `null` is this
     // function's answer for "no such league", so a signed-out caller must get
@@ -1527,6 +1507,17 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
     candidate: 900622,
     identity: 900777,
   } as const;
+  // NEO-771: synthetic gsis ids (00-009…), the link and the question's person.
+  const FOOTBALL_SEEDED = { link: "00-0090001", identity: "00-0090009" } as const;
+  /** Nothing an admin read may carry: the server-only key, any slot, any value. */
+  const FOOTBALL_SECRETS = [
+    "sourceId",
+    "gsisId",
+    "espnAthleteId",
+    "nflverseCoach",
+    FOOTBALL_SEEDED.link,
+    FOOTBALL_SEEDED.identity,
+  ];
 
   async function world() {
     const t = convexTest(schema, modules);
@@ -1583,7 +1574,34 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
         otherPlayerIds: [candidateId],
         rosterTeamId,
       });
-      return { parentTeamId, targetTeamId, rosterTeamId, targetPlayerId, candidateId, teamNameId, playerNameId, identityId };
+      // NEO-771: the football link the undo would take off, and an nflverse
+      // identity question, each carrying a synthetic gsis id.
+      await ctx.db.insert("playerSourceIds", {
+        playerId: targetPlayerId,
+        slot: "gsisId",
+        value: FOOTBALL_SEEDED.link,
+      });
+      const nflverseIdentityId = await suggest({
+        kind: "playerIdentity",
+        targetId: candidateId,
+        syncSource: "nflverse",
+        reason: "nameTie",
+        sourceId: { slot: "gsisId", value: FOOTBALL_SEEDED.identity },
+        mlbName: "Quill Ferrant",
+        otherPlayerIds: [targetPlayerId],
+        rosterTeamId,
+      });
+      return {
+        parentTeamId,
+        targetTeamId,
+        rosterTeamId,
+        targetPlayerId,
+        candidateId,
+        teamNameId,
+        playerNameId,
+        identityId,
+        nflverseIdentityId,
+      };
     });
     return { t, sportId, ...ids };
   }
@@ -1598,6 +1616,7 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
       suggestions: await ctx.db.query("mlbSyncSuggestions").collect(),
       teamAliases: await ctx.db.query("teamAliases").collect(),
       playerAliases: await ctx.db.query("playerAliases").collect(),
+      playerSourceIds: await ctx.db.query("playerSourceIds").collect(),
     }));
 
   const writes: Array<[string, (w: World, t: World["t"]) => Promise<unknown>]> = [
@@ -1614,6 +1633,10 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
       (w, t) => t.mutation(api.mlbSyncSuggestions.approve, { suggestionId: w.identityId, choice: "new" }),
     ],
     [
+      "approve (an nflverse identity, a new player) (NEO-771)",
+      (w, t) => t.mutation(api.mlbSyncSuggestions.approve, { suggestionId: w.nflverseIdentityId, choice: "new" }),
+    ],
+    [
       "dismiss (a player name)",
       (w, t) => t.mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: w.playerNameId }),
     ],
@@ -1622,11 +1645,29 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
       (w, t) => t.mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: w.teamNameId }),
     ],
     [
-      "undoMlbLink (NEO-701)",
-      (w, t) => t.mutation(api.mlbSyncSuggestions.undoMlbLink, {
+      "removeSyncLinks (NEO-701, NEO-771)",
+      (w, t) => t.mutation(api.mlbSyncSuggestions.removeSyncLinks, {
         playerId: w.targetPlayerId,
         expect: { stints: [] },
       }),
+    ],
+    [
+      "seedMyTestFootballSuggestion (NEO-771)",
+      (_w, t) =>
+        t.mutation(api.testing.seedMyTestFootballSuggestion, {
+          kind: "playerName",
+          targetName: "Quill Ferrent",
+          season: 2026,
+          sourceName: "Someone Else",
+        }),
+    ],
+    [
+      "seedMyTestFootballLinks (NEO-771)",
+      (_w, t) =>
+        t.mutation(api.testing.seedMyTestFootballLinks, {
+          player: { name: "Quill Ferrent", espnAthleteId: "9000001" },
+          team: { name: "Lakeside Hounds", nflverseTeam: "ZZH" },
+        }),
     ],
     [
       "seedMyTestMlbSuggestion",
@@ -1651,7 +1692,7 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
     vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
     const w = await world();
     const before = await snapshotOf(w);
-    expect(before.suggestions).toHaveLength(4);
+    expect(before.suggestions).toHaveLength(5);
     await w.t
       .withIdentity(ADMIN)
       .mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: w.playerNameId });
@@ -1667,7 +1708,13 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
       const w = await world();
       const before = await snapshotOf(w);
       // Not vacuous: the seeded row and its targets exist, each carrying an MLB id.
-      expect(before.suggestions).toHaveLength(4);
+      expect(before.suggestions).toHaveLength(5);
+      // NEO-771: the gsis link the football undo would take off, and the
+      // nflverse question the approve would settle.
+      expect(before.playerSourceIds).toEqual([
+        expect.objectContaining({ playerId: w.targetPlayerId, slot: "gsisId", value: FOOTBALL_SEEDED.link }),
+      ]);
+      expect(before.suggestions.filter((s) => s.syncSource === "nflverse")).toHaveLength(1);
       expect(before.teams.every((x) => x.externalIds?.mlbamId !== undefined)).toBe(true);
 
       const caller = (identity ? w.t.withIdentity(identity) : w.t) as World["t"];
@@ -1699,7 +1746,24 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
     for (const value of Object.values(SEEDED)) expect(everything).not.toContain(String(value));
   });
 
-  test("NEO-701: the undo preview and the candidate careers carry no MLB id either, and the preview is not vacuous", async () => {
+  test("NEO-771: an admin's football reads carry no source id key, slot or value", async () => {
+    const w = await world();
+    const admin = w.t.withIdentity(ADMIN);
+    const preview = await admin.query(api.mlbSyncSuggestions.removeSyncLinksPreview, {
+      playerId: w.targetPlayerId,
+    });
+    const pending = await admin.query(api.mlbSyncSuggestions.listPending, { screen: "players" });
+    const forTarget = await admin.query(api.mlbSyncSuggestions.forTarget, { targetId: w.candidateId });
+    // Not vacuous: the player holds a link, so the preview answers (it says
+    // nothing of which one), and both reads show the nflverse question.
+    expect(preview).not.toBeNull();
+    expect(pending.rows.some((r) => r.targetId === w.candidateId)).toBe(true);
+    expect(forTarget.length).toBeGreaterThan(0);
+    const everything = [JSON.stringify(preview), JSON.stringify(pending), JSON.stringify(forTarget)].join("\n");
+    for (const secret of FOOTBALL_SECRETS) expect(everything).not.toContain(secret);
+  });
+
+  test("NEO-701: the removal preview and the candidate careers carry no MLB id either, and the preview is not vacuous", async () => {
     const w = await world();
     const season = new Date().getUTCFullYear();
     await w.t.run(async (ctx) => {
@@ -1711,7 +1775,7 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
       await ctx.db.patch(w.candidateId, { teamYears: [{ teamId: w.rosterTeamId, fromYear: 2020, toYear: 2021 }] });
     });
     const admin = w.t.withIdentity(ADMIN);
-    const preview = await admin.query(api.mlbSyncSuggestions.undoMlbLinkPreview, { playerId: w.targetPlayerId });
+    const preview = await admin.query(api.mlbSyncSuggestions.removeSyncLinksPreview, { playerId: w.targetPlayerId });
     expect(preview).toMatchObject({ birthDate: "1991-03-04", stints: [{ team: { name: "Hounds" } }] });
     const careers = await admin.query(api.mlbSyncSuggestions.forTarget, { targetId: w.targetPlayerId });
     // Not vacuous: the identity view carries the stints the pin must cover.
@@ -2608,6 +2672,78 @@ describe("NEO-774 — a refused MySlabs release leaves the link posting, the hol
     expect(after.outbox).toEqual([]);
     expect(after.links[0].status).toBe("posting");
     expect(after.syncs[0].problems).toEqual([{ cardId, reason: "mayBeListed" }]);
+  });
+});
+
+/**
+ * NEO-771 — `teamColorSources.chooseColorSource` is the only public action in
+ * its module and it spends our egress on a stored URL. Pinned beside
+ * `fetchCardChecklist`: refused with no identity and for a signed-in non-admin,
+ * and the refusal persists nothing. The admin control proves the pin is not
+ * vacuous (the same call, passing the gate, is the thing being refused).
+ */
+describe("NEO-771 — chooseColorSource requires an admin identity", () => {
+  async function seedTeam(t: ReturnType<typeof convexTest>) {
+    return t.run(async (ctx) => {
+      const sportId = await ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Baseball",
+        platformData: {},
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      });
+      return ctx.db.insert("teams", {
+        name: "Huskies",
+        nameNormalized: "huskies",
+        sportId,
+        colorCandidates: [{ name: "huskies", url: "https://teamcolorcodes.com/huskies-colors/" }],
+        lastUpdated: 1_700_000_000_000,
+      });
+    });
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("rejects a caller with no identity, before any fetch", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const t = convexTest(schema, modules);
+    const teamId = await seedTeam(t);
+
+    await expect(
+      t.action(api.teamColorSources.chooseColorSource, { teamId, candidateIndex: 0 }),
+    ).rejects.toThrow(/not authenticated/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await t.run(async (ctx) => ctx.db.get(teamId)))!.colors).toBeUndefined();
+  });
+
+  test("rejects a signed-in caller who is not an admin, before any fetch", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const t = convexTest(schema, modules);
+    const teamId = await seedTeam(t);
+
+    await expect(
+      t
+        .withIdentity(MEMBER)
+        .action(api.teamColorSources.chooseColorSource, { teamId, candidateIndex: 0 }),
+    ).rejects.toThrow(/admin access required/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await t.run(async (ctx) => ctx.db.get(teamId)))!.colors).toBeUndefined();
+  });
+
+  test("an admin passes the gate and reaches the fetch", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: false, status: 404, text: async () => "" }) as unknown as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    const t = convexTest(schema, modules);
+    const teamId = await seedTeam(t);
+
+    await expect(
+      t.withIdentity(ADMIN).action(api.teamColorSources.chooseColorSource, { teamId, candidateIndex: 0 }),
+    ).resolves.toBe("unreadable");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

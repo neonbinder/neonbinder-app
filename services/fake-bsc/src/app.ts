@@ -21,7 +21,7 @@ import { notificationKey, type NotificationKey } from "./ebay/notificationKey";
 import { BULK_OPS, ebayTemplatesFor, matchEbayRoute } from "./ebay/paths";
 import { ebayBodyParser, ebayPathOf, ebayRouter, ebayScope, ebayUserOf } from "./ebay/router";
 import { createEbayTokens, type EbayTokens } from "./ebay/tokens";
-import { GRADE_TOO_HIGH_BODY, NOT_A_SELLER_BODY, NOT_AUTHENTICATED_BODY, throttledBody } from "./myslabs/errors";
+import { GRADE_TOO_HIGH_BODY, LOST_CREATE_LOCAL, NOT_A_SELLER_BODY, NOT_AUTHENTICATED_BODY, throttledBody } from "./myslabs/errors";
 import { myslabsCardIdOf, myslabsTemplatesFor } from "./myslabs/paths";
 import { myslabsBodyParser, myslabsPathOf, myslabsRouter, myslabsScope } from "./myslabs/router";
 import { createMyslabsTokens, type MyslabsTokens } from "./myslabs/tokens";
@@ -330,6 +330,11 @@ export function createApp(deps: AppDeps): express.Express {
       case "myslabsRefusal":
         // MySlabs paths only (readFaultRules): a slab write MySlabs refuses with a 400, a recorded body.
         res.status(400).json(GRADE_TOO_HIGH_BODY);
+        return;
+      case "myslabsLostCreate":
+        // MySlabs POST /slabs only (readFaultRules): the router makes the slab, then answers 503 (NEO-774).
+        res.locals[LOST_CREATE_LOCAL] = true;
+        next();
         return;
       case "ebayError": {
         const status = rule.status ?? 500;

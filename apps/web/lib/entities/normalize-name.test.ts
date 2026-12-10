@@ -23,7 +23,6 @@ import {
   entityNameCompareTokens,
   entityNameQueryReadings,
   entityNameTokens,
-  foldDiacritics,
   foldNameForCompare,
   foldNameText,
   normalizeEntityName,
@@ -33,36 +32,32 @@ import {
   rosterKey,
 } from "./normalize-name";
 
-describe("foldDiacritics", () => {
-  test("is foldNameText under its old name", () => {
-    expect(foldDiacritics).toBe(foldNameText);
-  });
-
+describe("foldNameText", () => {
   test("strips combining marks and lowercases, nothing else", () => {
-    expect(foldDiacritics("José Ramírez")).toBe("jose ramirez");
-    expect(foldDiacritics("Montréal Expos")).toBe("montreal expos");
+    expect(foldNameText("José Ramírez")).toBe("jose ramirez");
+    expect(foldNameText("Montréal Expos")).toBe("montreal expos");
     // Spacing and punctuation are somebody else's job.
-    expect(foldDiacritics("  St. Ástor's  ")).toBe("  st. astor's  ");
+    expect(foldNameText("  St. Ástor's  ")).toBe("  st. astor's  ");
   });
 
   test("is the identity on lowercase ASCII", () => {
     // The property that lets the fold be inserted ahead of the old chain
     // without changing a single existing unaccented key.
     for (const s of ["mike trout", "o'neal, shaquille", "wilkes barre", "..."]) {
-      expect(foldDiacritics(s)).toBe(s);
+      expect(foldNameText(s)).toBe(s);
     }
   });
 
   test("NEO-643: the character fold keeps the ASCII hyphen-minus; every other dash is a separator", () => {
     // The stored keys keep a hyphen inside its token, so the one fold they all
     // start from must not touch it.
-    expect(foldDiacritics("Wilkes-Barre")).toBe("wilkes-barre");
+    expect(foldNameText("Wilkes-Barre")).toBe("wilkes-barre");
     // Hyphen, non-breaking hyphen, figure dash, en and em dash, horizontal bar,
     // minus sign, and the small and full-width forms were always separators in
     // the key. NFKD would turn the last two into a hyphen-minus, so the fold
     // spaces them first.
     for (const dash of ["\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015", "\u2212", "\uFE58", "\uFE63", "\uFF0D"]) {
-      expect(foldDiacritics(`Wilkes${dash}Barre`)).toBe("wilkes barre");
+      expect(foldNameText(`Wilkes${dash}Barre`)).toBe("wilkes barre");
     }
   });
 
@@ -84,10 +79,10 @@ describe("foldDiacritics", () => {
     // for the same reason but in different scripts' worth of Unicode, and a
     // future "let us just add a small transliteration table" would plausibly
     // catch one and miss the others.
-    expect(foldDiacritics("Bjørn Nielsen")).toBe("bjørn nielsen");
-    expect(foldDiacritics("Weiß")).toBe("weiß");
-    expect(foldDiacritics("Ægir Hansen")).toBe("ægir hansen");
-    expect(foldDiacritics("Łukasz Nowak")).toBe("łukasz nowak");
+    expect(foldNameText("Bjørn Nielsen")).toBe("bjørn nielsen");
+    expect(foldNameText("Weiß")).toBe("weiß");
+    expect(foldNameText("Ægir Hansen")).toBe("ægir hansen");
+    expect(foldNameText("Łukasz Nowak")).toBe("łukasz nowak");
   });
 });
 

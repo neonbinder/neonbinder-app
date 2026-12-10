@@ -35,12 +35,15 @@ import {
   bornCardPrintRun,
   deriveCardObservedFeatures,
   deriveOwnLevelFeatures,
+  describedFeatureFactsValidator,
   inheritableFeatures,
   isTeamCardShape,
+  normalizeFeatureValue,
   RETIRED_FEATURE_KEYS,
   NODE_ONLY_FEATURE_KEYS,
   validateFeatureValue,
 } from "./features/deriveCardFeatures";
+import { resolvedCardKeys, resolvedTraitKeys } from "./features/cardFeatureResolution";
 import {
   assessListingTitle,
   generateListingDescription,
@@ -7434,6 +7437,8 @@ export const addCustomCard = mutation({
         attributes: storedAttributes,
         printRun: bornPrintRun,
         cardVariation: undefined,
+        // NEO-773 — the note it is born with ends its description.
+        notes,
       },
       {
         sportValue: sportValue ?? "",
@@ -7773,11 +7778,11 @@ export const updateCard = mutation({
     // NEO-367 — NB's own note about the card. "" clears it, like every other
     // string here; see `normalizeCardNotes`.
     notes: v.optional(v.string()),
-    // NEO-24: full-replacement features patch. Callers pass the entire
-    // desired map (or omit). Per-key edits should go through
-    // `setCardFeature` so the propagation-engine semantics around the
-    // "matches old set-level value" rule stay consistent.
-    features: featuresValidator,
+    // NEO-773 (security): there is no `features` argument. A card's features
+    // are edited one key at a time through `setCardFeature`, the one door that
+    // normalises, bounds (one line, 200 characters) and validates a value. A
+    // full-replacement map here skipped all three, so it was removed: nothing
+    // sent it, and a caller that does is refused by the argument validator.
     /**
      * NEO-556 — "No Team": the operator says this card carries no team.
      *
@@ -8487,6 +8492,11 @@ export const previewListingTitle = query({
         ),
       ),
       sport: v.optional(v.string()),
+      // NEO-773 — the description's non-default attribute lines and the card's
+      // Notes (`ListingCardInputs.describedFeatures` / `.notes`). Not in the
+      // title, but the client re-assesses these inputs, so they ride along.
+      describedFeatures: v.optional(describedFeatureFactsValidator),
+      notes: v.optional(v.string()),
     }),
   }),
   handler: async (ctx, args) => {
@@ -9017,12 +9027,15 @@ export async function materializeSelectorOptionFeature(
   };
 }
 
-// NEO-71-74: single-row patch, matching setCardFeature's shape exactly — an
-// edit updates only the row being edited, never children or cards. Every
-// row's `features` is already a complete, self-contained snapshot from its
-// own creation (copy-down); descendants/cards created AFTER this edit pick
-// it up naturally via that same copy-down, but rows that already existed
-// before the edit keep whatever they were seeded with.
+// NEO-71-74 / NEO-773: an edit patches the row being edited, then the rows
+// beneath it that still follow it (`followFeatureEditDown`): a row whose own
+// value for the key is absent, or is the value the edited row held before,
+// takes the new one, and its own children are checked the same way. A row
+// beneath that says something else is an override: it keeps its value and its
+// subtree is not walked. Cards are never touched here; a card changes only
+// through the operator's Update Cards run (`cardFeaturesResolve.ts`), which
+// reads each card's own row. Descendants and cards created AFTER an edit pick
+// it up through the same copy-down as ever.
 /**
  * NEO-217 — the single place that decides what one feature write MEANS,
  * shared verbatim by `setSelectorOptionFeature` (set/node level) and
@@ -9083,6 +9096,15 @@ function refuseKeyWithItsOwnDoor(key: string): void {
   if (message) throw new ConvexError(message);
 }
 
+/**
+ * NEO-773 (security) — the longest free-text feature value, in characters.
+ * Every set feature becomes a line of a card's listing description, so a value
+ * is one short line: no line breaks, at most this long.
+ */
+export const FEATURE_TEXT_MAX = 200;
+export const FEATURE_TEXT_TOO_LONG_REFUSAL = `Keep this to ${FEATURE_TEXT_MAX} characters or fewer.`;
+export const FEATURE_TEXT_LINE_BREAK_REFUSAL = "Keep this to one line: take out the line breaks.";
+
 function applyFeatureEdit(
   existing: Record<string, string> | undefined,
   key: string,
@@ -9093,8 +9115,73 @@ function applyFeatureEdit(
     delete cleared[key];
     return cleared;
   }
-  validateFeatureValue(key, value);
-  return { ...(existing ?? {}), [key]: value };
+  // NEO-773 (security): the length and line-break refusals run FIRST, on the
+  // raw value. `normalizeFeatureValue` and `validateFeatureValue` echo the
+  // value in their errors, and an oversized one must not reach logs. A
+  // ConvexError, so the operator reads the sentence, not "Server Error".
+  if (/[\r\n]/.test(value)) throw new ConvexError(FEATURE_TEXT_LINE_BREAK_REFUSAL);
+  if (value.length > FEATURE_TEXT_MAX) throw new ConvexError(FEATURE_TEXT_TOO_LONG_REFUSAL);
+  // NEO-773: "35pt" is saved as "35", then validated as what will be stored.
+  const normalized = normalizeFeatureValue(key, value);
+  validateFeatureValue(key, normalized);
+  return { ...(existing ?? {}), [key]: normalized };
+}
+
+/** The rows an edit follows down from: a set and the parts cards hang from. */
+const FEATURE_FOLLOW_LEVELS: ReadonlySet<string> = new Set([
+  "setName",
+  "variantType",
+  "insert",
+  "parallel",
+]);
+/** Depth cutoff of the follow; the hierarchy is seven levels. */
+const FEATURE_FOLLOW_MAX_DEPTH = 16;
+
+/**
+ * NEO-773 (Jason, 2026-12-09: "if the Insert level set 20 but the specific
+ * insert variant set it to 130 then the card should resolve to 130") — rows
+ * beneath an edited row follow it, the way a team default does
+ * (`cascadeSelectorOptionTeams`): a child takes the new value when it holds
+ * none for the key or still holds the value the edited row held before; a
+ * child that holds anything else is an override, and neither it nor anything
+ * beneath it is touched. A child already at the new value ends its branch too.
+ * Only a row whose `parentId` is the row walked from is followed (a stale
+ * `children` entry is skipped). Cards are never written here.
+ *
+ * Returns the rows visited and the rows written, for the log line.
+ */
+async function followFeatureEditDown(
+  ctx: MutationCtx,
+  edited: Doc<"selectorOptions">,
+  key: string,
+  oldValue: string | undefined,
+  newValue: string,
+): Promise<{ visited: number; followed: number }> {
+  let visited = 0;
+  let followed = 0;
+  const now = Date.now();
+  const stack: Array<{ row: Doc<"selectorOptions">; depth: number }> = [
+    { row: edited, depth: 0 },
+  ];
+  while (stack.length > 0) {
+    const { row, depth } = stack.pop()!;
+    if (depth >= FEATURE_FOLLOW_MAX_DEPTH) continue;
+    for (const childId of row.children ?? []) {
+      const child = await ctx.db.get(childId);
+      if (!child || child.parentId !== row._id) continue;
+      visited++;
+      const own = child.features?.[key];
+      if (own !== undefined && own !== oldValue) continue; // an override
+      if (own === newValue) continue; // already there: nothing to carry on down
+      await ctx.db.patch(child._id, {
+        features: { ...(child.features ?? {}), [key]: newValue },
+        lastUpdated: now,
+      });
+      followed++;
+      stack.push({ row: child, depth: depth + 1 });
+    }
+  }
+  return { visited, followed };
 }
 
 export const setSelectorOptionFeature = mutation({
@@ -9124,11 +9211,42 @@ export const setSelectorOptionFeature = mutation({
       throw new ConvexError(DEFAULT_PRINT_RUN_ROW_REFUSAL);
     }
     if (args.onlyIfEmpty && (row.features?.[args.key] ?? "") !== "") return null;
+    // NEO-217: `""` removes the key rather than storing an empty value.
+    const features = applyFeatureEdit(row.features, args.key, args.value);
     await ctx.db.patch(args.selectorOptionId, {
-      // NEO-217: `""` removes the key rather than storing an empty value.
-      features: applyFeatureEdit(row.features, args.key, args.value),
+      features,
       lastUpdated: Date.now(),
     });
+    // NEO-773 — rows beneath that still follow this one take the new value.
+    // Never a clear, and only the keys Update Cards re-evaluates on a card.
+    const oldValue = row.features?.[args.key];
+    const newValue = features[args.key];
+    if (
+      args.value !== "" &&
+      newValue !== undefined &&
+      newValue !== oldValue &&
+      FEATURE_FOLLOW_LEVELS.has(row.level) &&
+      (resolvedCardKeys({ level: row.level }).includes(args.key) ||
+        resolvedTraitKeys({ level: row.level }).includes(args.key))
+    ) {
+      const { visited, followed } = await followFeatureEditDown(
+        ctx,
+        row,
+        args.key,
+        oldValue,
+        newValue,
+      );
+      // Ids and counts only.
+      console.log(
+        JSON.stringify({
+          msg: "selector_feature_follow",
+          selectorOptionId: args.selectorOptionId,
+          key: args.key,
+          visited,
+          followed,
+        }),
+      );
+    }
     return null;
   },
 });
@@ -9928,6 +10046,38 @@ export const cascadeSelectorOptionTeams = internalMutation({
   },
 });
 
+/**
+ * Autographed flipping from blank/None to a real format: default Signed By to
+ * the player(s) already attached to the card. Multiple players (e.g. a
+ * dual/triple relic-auto) are all included, comma-separated. An operator can
+ * still edit Signed By afterward — this only seeds it. `features` is the
+ * card's features as the write leaves them (a cleared `autographed` is absent
+ * from it); `signedBy` is written into it and nothing else.
+ * Shared by `setCardFeature` and Update Cards (NEO-773).
+ */
+export async function seedSignedByOnAutograph(
+  ctx: { db: QueryCtx["db"] },
+  card: Doc<"cardChecklist">,
+  features: Record<string, string>,
+): Promise<void> {
+  const autographed = features.autographed ?? "";
+  const wasBlank = (card.features?.autographed ?? "None") === "None";
+  // NEO-217: `""` is a CLEAR, which is the opposite of "just became an
+  // autograph" — it must not seed Signed By any more than "None" does.
+  const isNowSet = autographed !== "None" && autographed !== "";
+  if (wasBlank && isNowSet && card.playerIds && card.playerIds.length > 0) {
+    const players = await Promise.all(
+      card.playerIds.map((id) => ctx.db.get(id)),
+    );
+    const names = players
+      .filter((p): p is NonNullable<typeof p> => p !== null)
+      .map((p) => p.name);
+    if (names.length > 0) {
+      features.signedBy = names.join(", ");
+    }
+  }
+}
+
 export const setCardFeature = mutation({
   args: {
     cardChecklistId: v.id("cardChecklist"),
@@ -9962,25 +10112,10 @@ export const setCardFeature = mutation({
     const features = applyFeatureEdit(card.features, args.key, args.value);
 
     // Autographed flipping from blank/None to a real format: default Signed
-    // By to the player(s) already attached to this card. Multiple players
-    // (e.g. a dual/triple relic-auto) are all included, comma-separated.
-    // An operator can still edit Signed By afterward — this only seeds it.
+    // By to the player(s) already attached to this card (see
+    // `seedSignedByOnAutograph`).
     if (args.key === "autographed") {
-      const wasBlank = (card.features?.autographed ?? "None") === "None";
-      // NEO-217: `""` is a CLEAR, which is the opposite of "just became an
-      // autograph" — it must not seed Signed By any more than "None" does.
-      const isNowSet = args.value !== "None" && args.value !== "";
-      if (wasBlank && isNowSet && card.playerIds && card.playerIds.length > 0) {
-        const players = await Promise.all(
-          card.playerIds.map((id) => ctx.db.get(id)),
-        );
-        const names = players
-          .filter((p): p is NonNullable<typeof p> => p !== null)
-          .map((p) => p.name);
-        if (names.length > 0) {
-          features.signedBy = names.join(", ");
-        }
-      }
+      await seedSignedByOnAutograph(ctx, card, features);
     }
 
     // NEO-535 — an autograph, short print or parallel the description carries
@@ -11101,6 +11236,11 @@ type SetBuilderResetResult = {
   attributeTagsDeleted: number;
   /** NEO-313 — a player's additional sports, drained before the players. */
   playerSportsDeleted: number;
+  /**
+   * NEO-771 — a player's outside-source ids, drained before the players; not
+   * a reference-seed table, so the scoped reset drains it too.
+   */
+  playerSourceIdsDeleted: number;
   playersDeleted: number;
   playerAliasesDeleted: number;
   teamsDeleted: number;
@@ -11231,6 +11371,7 @@ async function runSetBuilderReset(
     mlbSyncSuggestionsDeleted: 0,
     attributeTagsDeleted: 0,
     playerSportsDeleted: 0,
+    playerSourceIdsDeleted: 0,
     playersDeleted: 0,
     playerAliasesDeleted: 0,
     teamsDeleted: 0,
@@ -11457,6 +11598,10 @@ async function runSetBuilderReset(
     // NEO-313 — a player's additional sports, BEFORE the players they belong
     // to, for the reason the index above goes before the cards.
     ["playerSportsDeleted", internal.selectorOptions.resetPlayerSportsBatch],
+    // NEO-771 — a player's outside-source ids, BEFORE the players they point
+    // at. Not in REFERENCE_SEED_TABLES: the reference import does not carry
+    // them, so the scoped reset must drain them before it replaces players.
+    ["playerSourceIdsDeleted", internal.selectorOptions.resetPlayerSourceIdsBatch],
     ["playersDeleted", internal.selectorOptions.resetPlayersBatch],
     // NEO-254 — the alias index, drained with the players it describes. A row
     // here that outlived its player keeps answering the alias lookup forever.
@@ -11675,6 +11820,8 @@ export const resetSetBuilderDataFromCli = internalAction({
     attributeTagsDeleted: v.number(),
     // NEO-313 — a player's additional sports.
     playerSportsDeleted: v.number(),
+    // NEO-771 — a player's outside-source ids.
+    playerSourceIdsDeleted: v.number(),
     playersDeleted: v.number(),
     // NEO-254 — reported alongside the players, so a run that drained one and
     // not the other is visible in the operator's own output.
@@ -12614,6 +12761,28 @@ export const resetPlayerSportsBatch = internalMutation({
   handler: async (ctx) => {
     assertResetArmed();
     const rows = await ctx.db.query("playerSports").take(RESET_BATCH_SIZE);
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
+    }
+    return { deleted: rows.length, hasMore: rows.length === RESET_BATCH_SIZE };
+  },
+});
+
+/**
+ * Internal: drain `playerSourceIds`, looped by `runSetBuilderReset` BEFORE the
+ * players. NEO-771. The one sanctioned reader of the table outside its owner
+ * (`convex/lib/playerSourceIds.ts`); `playerSourceIds.pin.test.ts` checks it
+ * by name and position.
+ */
+export const resetPlayerSourceIdsBatch = internalMutation({
+  args: {},
+  returns: v.object({
+    deleted: v.number(),
+    hasMore: v.boolean(),
+  }),
+  handler: async (ctx) => {
+    assertResetArmed();
+    const rows = await ctx.db.query("playerSourceIds").take(RESET_BATCH_SIZE);
     for (const row of rows) {
       await ctx.db.delete(row._id);
     }
@@ -21578,7 +21747,7 @@ export const commitCardChecklistPrelude = internalMutation({
        * Location + Name to be enqueued for background enrichment. No team is
        * enqueued automatically any more (see `teams.findOrCreate`), so the
        * flag had exactly one possible value and is gone. A bare team stays
-       * bare until an operator presses Discover on it.
+       * bare until an operator fills it in by hand.
        */
       opts: {
         extra?: Partial<Doc<"teams">>;
@@ -25506,7 +25675,7 @@ export const commitCardChecklistFinalize = internalMutation({
      * needing to create a team it will need to be manual."
      *
      * The list, the argument and the enqueue are all gone. What made keeping
-     * them actively harmful rather than merely unwanted: `enrichTeam` ends in
+     * them actively harmful rather than merely unwanted: `enrichTeam` (since deleted) ended in
      * a live ~1.5MB read of teamcolorcodes.com's sitemap, and a checklist
      * commit can create dozens of career teams at once — so this was a bulk
      * loop in front of the very 5-wide lane the review wizard's own lookups
@@ -25515,8 +25684,8 @@ export const commitCardChecklistFinalize = internalMutation({
      *
      * A team created here therefore keeps whatever the wizard's own
      * `runEntityReviewLookup` put on its review row and nothing more. Team
-     * Management's "Discover" (`teams.enrichFromWikidata`) is the operator's
-     * remedy for the rest.
+     * Management's colour, location and years fields are entered by hand for
+     * the rest.
      */
 
     // NEO-90: same chained-queue shape, for BSC per-card team resolution.

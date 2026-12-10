@@ -12,7 +12,7 @@ import express, { type Request, type RequestHandler, type Response, type Router 
 import { normalisePath } from "../requestKey";
 import type { MissOwner, StateStore } from "../state";
 import { UNRECORDED_HEADER, bearerToken, headerScope } from "../routes/api";
-import { NOT_AUTHENTICATED_BODY } from "./errors";
+import { LOST_CREATE_LOCAL, NOT_AUTHENTICATED_BODY } from "./errors";
 import { tokenAnswer, userOfBasic, type MyslabsAnswer } from "./oauth";
 import { matchMyslabsRoute, myslabsTemplatesFor } from "./paths";
 import { accountOf } from "./state";
@@ -92,17 +92,20 @@ export function myslabsRouter(deps: MyslabsRouterDeps): Router {
     }
     const seller = user.role === "seller";
     const account = seller ? accountOf(state.get(user.ns)) : null;
-    send(
-      res,
-      answerSlabs(account, {
-        op: route.op,
-        params: route.params,
-        query: new URLSearchParams(req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?") + 1) : ""),
-        body: req.body,
-        now: now(),
-        seller,
-      }),
-    );
+    const answer = answerSlabs(account, {
+      op: route.op,
+      params: route.params,
+      query: new URLSearchParams(req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?") + 1) : ""),
+      body: req.body,
+      now: now(),
+      seller,
+    });
+    // `myslabsLostCreate`: the slab above was made; only its 201 is lost.
+    if (res.locals[LOST_CREATE_LOCAL] === true && route.op === "createSlab" && answer.status === 201) {
+      send(res, { status: 503, body: { message: "Service Unavailable" } });
+      return;
+    }
+    send(res, answer);
   });
 
   return router;

@@ -9,7 +9,10 @@ import { RadioButton } from "@/components/primitives/RadioButton";
 import NeonButton from "@/components/modules/NeonButton";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { reviewCountOf } from "@/lib/mlb-sync/review-count";
+import { pendingGlyphTitle, type PendingSource } from "@/lib/mlb-sync/pending-note";
+import { MLB_WORDS, SOURCE_WORDS, type SourceWords } from "@/lib/mlb-sync/source-words";
 import { formatBirthDate } from "@/lib/players/birth-date";
+import { DEFAULT_MANAGING_STINT_LABEL, aOrAn, inSentence } from "@/lib/players/managing-stint-label";
 import { stintRange } from "@/lib/players/stint-range";
 import { teamFullName } from "@/lib/teams/team-name";
 import { teamTextColor } from "@/lib/teams/team-text-color";
@@ -33,6 +36,11 @@ import { surfaceHex } from "@/src/theme/tokens";
  *
  * Admin screens may name MLB (CLAUDE.md, "Admin copy"). No MLB id ever reaches
  * the client: the view rows carry names, dates and NB ids only.
+ *
+ * NEO-771 — every source's questions share the block. Each row says which sync
+ * raised it (`syncSource`, absent on MLB's), and its copy names that source:
+ * "nflverse:" where an MLB row reads "MLB:" (`sourceOf`). A coach question
+ * also says which weeks he coached that season.
  */
 
 type Screen = "teams" | "players";
@@ -51,6 +59,23 @@ const KIND_LABEL: Record<Kind, string> = {
   playerIdentity: "Which player",
   managerPlayingOverlap: "Playing and managing",
 };
+
+/** NEO-771: the source that raised this row; a row with no `syncSource` is MLB's. */
+const sourceOf = (row: View): SourceWords =>
+  row.syncSource === undefined ? MLB_WORDS : SOURCE_WORDS[row.syncSource];
+
+/**
+ * NEO-771: the sport row's label ("Head coach") names football's stint only;
+ * an MLB row (no `syncSource`) reads "Manager", as it always has.
+ */
+const stintLabelOf = (row: View, managingStintLabel: string): string =>
+  row.syncSource === undefined ? DEFAULT_MANAGING_STINT_LABEL : managingStintLabel;
+
+/** NEO-771 (D18): a coach's first and last played week, as "weeks 6–17" or "week 6". */
+function weeksText(weeks: View["weeks"]): string | null {
+  if (weeks === undefined) return null;
+  return weeks.first === weeks.last ? `week ${weeks.first}` : `weeks ${weeks.first}–${weeks.last}`;
+}
 
 /** A birth-date row with no MLB date is the admin's own question; its note lives on the player. */
 const isActionable = (row: View): boolean =>
@@ -108,7 +133,21 @@ export function useMlbReview(screen: Screen) {
     () => new Set<string>((targets?.targetIds ?? []) as string[]),
     [targets],
   );
-  return { on, setOn, count, targetIds, list };
+  // NEO-771: which source asks about each target (`syncSource` absent is MLB).
+  const sourcesByTarget = useMemo(() => {
+    const out = new Map<string, PendingSource[]>();
+    for (const { targetId, syncSource } of targets?.targetSources ?? []) {
+      const found = out.get(targetId);
+      if (found) found.push(syncSource);
+      else out.set(targetId, [syncSource]);
+    }
+    return out;
+  }, [targets]);
+  const sourcesOf = useCallback(
+    (id: string): PendingSource[] => sourcesByTarget.get(id) ?? [],
+    [sourcesByTarget],
+  );
+  return { on, setOn, count, targetIds, sourcesOf, list };
 }
 
 // ---------------------------------------------------------------------------
@@ -171,21 +210,22 @@ export function MlbReviewToggle({
   );
 }
 
-/** The mark on a list row that has a suggestion. Decorative: say it with `MlbPendingNote`. */
-export function MlbPendingGlyph() {
+/**
+ * The mark on a list row that has a suggestion. Decorative: say it with
+ * `pendingNote(sources)` in an `sr-only` span the row's `aria-describedby`
+ * points at. `sources` names who is asking (NEO-771; `undefined` is MLB).
+ */
+export function MlbPendingGlyph({ sources }: { sources: ReadonlyArray<PendingSource> }) {
   return (
     <span
       aria-hidden="true"
       className="shrink-0 text-xs text-neon-blue-text"
-      title="MLB has a suggestion"
+      title={pendingGlyphTitle(sources)}
     >
       ●
     </span>
   );
 }
-
-/** The sentence the glyph stands for. `sr-only`; point `aria-describedby` at it. */
-export const MLB_PENDING_NOTE = "MLB has a suggestion.";
 
 /**
  * The "Needs review" list: one row per target, however many suggestions it has.
@@ -350,7 +390,12 @@ function needsYears(ours: MlbOurs | undefined): boolean {
 }
 
 /** The sentence the status line reads once a suggestion is settled. */
-function settledText(row: View, outcome: "approved" | "dismissed", choice?: string): string {
+function settledText(
+  row: View,
+  outcome: "approved" | "dismissed",
+  choice: string | undefined,
+  stintLabel: string,
+): string {
   const born = row.mlbBirthDate ? (formatBirthDate(row.mlbBirthDate) ?? row.mlbBirthDate) : "";
   switch (row.kind) {
     case "teamName":
@@ -370,7 +415,11 @@ function settledText(row: View, outcome: "approved" | "dismissed", choice?: stri
         ? `Birth date set to ${born}.`
         : "Left the birth date as it was.";
     case "playerIdentity":
-      if (outcome === "dismissed") return `Dismissed ${nameOf(row)}.`;
+      if (outcome === "dismissed") {
+        return row.source === "manager"
+          ? `Dismissed the ${row.season} ${inSentence(stintLabel)} question.`
+          : `Dismissed ${nameOf(row)}.`;
+      }
       return choice === "new"
         ? `Added ${nameOf(row)} as a new player.`
         : `Linked ${nameOf(row)}.`;
@@ -507,17 +556,34 @@ export function useMlbBirthDateOpen(targetId: TargetId): boolean {
   return (found ?? []).some((r) => r.kind === "playerBirthDate" && isActionable(r));
 }
 
-/** "Ours" and "MLB" on two lines, so every difference reads the same way. */
-function Compare({ ours, mlb }: { ours?: ReactNode; mlb: ReactNode }) {
+/**
+ * One line that leads with the field and then says what each side holds, so
+ * every difference reads the same way: "Birth date: ours none, nflverse April
+ * 12, 1991". `ours` is left out when the caller has not supplied our data.
+ */
+function Compare({
+  field,
+  ours,
+  source,
+}: {
+  field: string;
+  ours?: { label: string; value: ReactNode };
+  source: { label: string; value: ReactNode };
+}) {
   return (
-    <div className="space-y-0.5">
-      {ours !== undefined && <p className="text-sm text-ink-2">{ours}</p>}
-      <p className="text-sm text-ink-2">{mlb}</p>
-    </div>
+    <p className="text-sm text-ink-2">
+      <Label>{field}:</Label>{" "}
+      {ours !== undefined && (
+        <>
+          {ours.label} {ours.value},{" "}
+        </>
+      )}
+      {source.label} {source.value}
+    </p>
   );
 }
 
-/** A "Ours:" / "MLB:" label that stays part of the line's text. */
+/** The field name that leads a comparison line, part of the line's text. */
 function Label({ children }: { children: ReactNode }) {
   return <span className="font-medium text-ink">{children}</span>;
 }
@@ -572,12 +638,18 @@ export function MlbSuggestionBlock({
   onOpenPlayer,
   ours,
   birthDateNote,
+  managingStintLabel = DEFAULT_MANAGING_STINT_LABEL,
 }: {
   targetId: TargetId;
   onOpenPlayer?: (id: Id<"players">, notice?: string) => void;
   ours?: MlbOurs;
   /** The panel's birth-year note, rendered under an open birth-date question. */
   birthDateNote?: ReactNode;
+  /**
+   * NEO-771 — what a managing stint is called on the player's sport (the sport
+   * row's label, "Head coach" on football). Absent reads "Manager".
+   */
+  managingStintLabel?: string;
 }) {
   const found = useQuery(api.mlbSyncSuggestions.forTarget, { targetId });
   const approve = useMutation(api.mlbSyncSuggestions.approve);
@@ -613,7 +685,7 @@ export function MlbSuggestionBlock({
     try {
       const result = await run();
       const text =
-        result.status === "stale" ? "Already settled." : settledText(row, outcome, choice);
+        result.status === "stale" ? "Already settled." : settledText(row, outcome, choice, stintLabelOf(row, managingStintLabel));
       setNotice(text);
       setOpened(
         result.status === "approved" && result.teamId !== undefined && row.kind === "teamName"
@@ -705,6 +777,7 @@ export function MlbSuggestionBlock({
             busy={busy}
             problem={problem?.rowId === row._id ? problem : null}
             choice={choices[row._id]}
+            managingStintLabel={managingStintLabel}
             onChoice={(value) => setChoices((c) => ({ ...c, [row._id]: value }))}
             onApprove={() => void doApprove(row)}
             onDismiss={() => void doDismiss(row)}
@@ -722,6 +795,7 @@ function Suggestion({
   busy,
   problem,
   choice,
+  managingStintLabel,
   onChoice,
   onApprove,
   onDismiss,
@@ -731,11 +805,15 @@ function Suggestion({
   busy: boolean;
   problem: Problem | null;
   choice: string | undefined;
+  managingStintLabel: string;
   onChoice: (value: string) => void;
   onApprove: () => void;
   onDismiss: () => void;
 }) {
-  const groupName = `MLB suggestion: ${KIND_LABEL[row.kind].toLowerCase()}${
+  const src = sourceOf(row);
+  const stintLabel = stintLabelOf(row, managingStintLabel);
+  const managing = inSentence(stintLabel);
+  const groupName = `${src.name} suggestion: ${KIND_LABEL[row.kind].toLowerCase()}${
     row.kind === "playerIdentity" && row.mlbName ? ` for ${row.mlbName}` : ""
   }${row.kind === "managerPlayingOverlap" ? ` with ${overlapTeamName(row)}` : ""}`;
   const frame =
@@ -747,17 +825,12 @@ function Suggestion({
       return (
         <div role="group" aria-label={groupName} aria-busy={busy} className={frame}>
           <Compare
-            ours={
-              <>
-                <Label>Ours:</Label>{" "}
-                {teamFullName({ name: row.targetName, location: row.targetLocation })}
-              </>
-            }
-            mlb={
-              <>
-                <Label>MLB from {row.season}:</Label> {nameOf(row)}
-              </>
-            }
+            field={KIND_LABEL[row.kind]}
+            ours={{
+              label: "ours",
+              value: teamFullName({ name: row.targetName, location: row.targetLocation }),
+            }}
+            source={{ label: `${src.name} from ${row.season}`, value: nameOf(row) }}
           />
           {needsYears(ours) ? (
             <p className={line}>Fill in Active from to add the new name.</p>
@@ -784,20 +857,19 @@ function Suggestion({
       return (
         <div role="group" aria-label={groupName} aria-busy={busy} className={frame}>
           <Compare
+            field={KIND_LABEL[row.kind]}
             ours={
-              ours !== undefined ? (
-                <>
-                  <Label>Ours for {row.season}:</Label>{" "}
-                  <OurParentClub parentClubs={ours.parentClubs} season={row.season} />
-                </>
-              ) : undefined
+              ours !== undefined
+                ? {
+                    label: `ours for ${row.season}`,
+                    value: <OurParentClub parentClubs={ours.parentClubs} season={row.season} />,
+                  }
+                : undefined
             }
-            mlb={
-              <>
-                <Label>MLB:</Label>{" "}
-                {row.mlbParentTeam ? <Chip team={row.mlbParentTeam} /> : "no parent club"}
-              </>
-            }
+            source={{
+              label: src.name,
+              value: row.mlbParentTeam ? <Chip team={row.mlbParentTeam} /> : "no parent club",
+            }}
           />
           <Actions
             approveLabel="Approve"
@@ -815,19 +887,12 @@ function Suggestion({
       return (
         <div role="group" aria-label={groupName} aria-busy={busy} className={frame}>
           <Compare
-            ours={
-              <>
-                <Label>Ours:</Label> {row.targetName}
-              </>
-            }
-            mlb={
-              <>
-                <Label>MLB:</Label> {nameOf(row)}
-              </>
-            }
+            field={KIND_LABEL[row.kind]}
+            ours={{ label: "ours", value: row.targetName }}
+            source={{ label: src.name, value: nameOf(row) }}
           />
           <Actions
-            approveLabel="Use MLB's name"
+            approveLabel={`Use ${src.name}'s name`}
             dismissLabel="Keep ours"
             busy={busy}
             onApprove={onApprove}
@@ -840,20 +905,21 @@ function Suggestion({
       return (
         <div role="group" aria-label={groupName} aria-busy={busy} className={frame}>
           <Compare
+            field={KIND_LABEL[row.kind]}
             ours={
-              ours !== undefined ? (
-                <>
-                  <Label>Ours:</Label>{" "}
-                  {ours.birthDate ? (formatBirthDate(ours.birthDate) ?? ours.birthDate) : "none"}
-                </>
-              ) : undefined
+              ours !== undefined
+                ? {
+                    label: "ours",
+                    value: ours.birthDate
+                      ? (formatBirthDate(ours.birthDate) ?? ours.birthDate)
+                      : "none",
+                  }
+                : undefined
             }
-            mlb={
-              <>
-                <Label>MLB:</Label>{" "}
-                {formatBirthDate(row.mlbBirthDate ?? "") ?? row.mlbBirthDate}
-              </>
-            }
+            source={{
+              label: src.name,
+              value: formatBirthDate(row.mlbBirthDate ?? "") ?? row.mlbBirthDate,
+            }}
           />
           <Actions
             approveLabel="Approve"
@@ -874,37 +940,39 @@ function Suggestion({
       // The one player holding MLB's id is outside baseball: one choice (he is
       // him) or dismiss; "A new player" would mint a second row for his id.
       const outsideSport = row.reason === "holderOutsideSport";
+      // NEO-771 (D18): a coach question says which weeks he coached.
+      const weeks = row.source === "manager" ? weeksText(row.weeks) : null;
       return (
         <fieldset aria-busy={busy} className={frame}>
           <legend className="sr-only">{groupName}</legend>
           {outsideSport ? (
             <p className={line}>
-              MLB lists {row.mlbName} in baseball; {row.targetName} isn&apos;t in baseball
-              here yet.
+              {src.name} lists {row.mlbName} in {src.sport}; {row.targetName} isn&apos;t in{" "}
+              {src.sport} here yet.
             </p>
           ) : row.source === "manager" ? (
             // NEO-678: a coach roster's manager. The club is the one he manages.
             <p className={line}>
-              MLB lists {row.mlbName}
+              {src.name} lists {row.mlbName}
               {born ? ` (born ${born})` : ""}{" "}
               {row.rosterTeam ? (
                 <>
-                  as the {row.season} manager of the <Chip team={row.rosterTeam} />
+                  as the {row.season} {managing} of the <Chip team={row.rosterTeam} />
                 </>
               ) : (
-                <>as a {row.season} manager</>
+                <>as {aOrAn(`${row.season} ${managing}`)} {row.season} {managing}</>
               )}
-              . Who is this?
+              {weeks ? `, ${weeks}` : ""}. Who is this?
             </p>
           ) : row.source === "draft" ? (
             // NEO-678: a draft pick has no club yet.
             <p className={line}>
-              MLB lists {row.mlbName}
+              {src.name} lists {row.mlbName}
               {born ? ` (born ${born})` : ""} as a {row.season} draft pick. Who is this?
             </p>
           ) : (
             <p className={line}>
-              MLB&apos;s {row.season} roster has {row.mlbName}
+              {src.name}&apos;s {row.season} roster has {row.mlbName}
               {born ? ` (born ${born})` : ""}
               {row.rosterTeam && (
                 <>
@@ -916,7 +984,7 @@ function Suggestion({
             </p>
           )}
           <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,15rem)]">
-            {/* MLB's side of the question: first in the source so a screen
+            {/* The source's side of the question: first in the source so a screen
                 reader hears what is being matched before the choices, and
                 beside them from md up. */}
             <dl
@@ -924,7 +992,7 @@ function Suggestion({
               className="space-y-1 rounded-md border border-rule px-3 py-2 text-sm md:col-start-2 md:row-start-1 md:self-start"
             >
               <div>
-                <dt className="text-xs text-ink-3">MLB name</dt>
+                <dt className="text-xs text-ink-3">{src.name} name</dt>
                 <dd className="text-ink wrap-anywhere">{row.mlbName}</dd>
               </div>
               {born && (
@@ -936,7 +1004,7 @@ function Suggestion({
               <div>
                 <dt className="text-xs text-ink-3">
                   {row.source === "manager"
-                    ? "Manager"
+                    ? stintLabel
                     : row.source === "draft"
                       ? "Draft"
                       : row.rosterTeam
@@ -950,6 +1018,7 @@ function Suggestion({
                     </>
                   )}
                   {row.season}
+                  {weeks ? `, ${weeks}` : ""}
                 </dd>
               </div>
             </dl>
@@ -970,6 +1039,7 @@ function Suggestion({
                 birthDate={ours?.birthDate}
                 stints={row.targetStints}
                 moreStints={row.targetMoreStints}
+                managingStintLabel={stintLabel}
               />
               {(row.otherPlayers ?? []).map((other) => (
                 <Option
@@ -983,6 +1053,7 @@ function Suggestion({
                   birthDate={other.birthDate}
                   stints={other.stints}
                   moreStints={other.moreStints}
+                  managingStintLabel={stintLabel}
                 />
               ))}
               {!outsideSport && (
@@ -1028,7 +1099,7 @@ function Suggestion({
             ) : (
               team
             )}
-            {years ? ` (${years})` : ""}, and MLB lists them as the {row.season} manager.
+            {years ? ` (${years})` : ""}, and {src.name} lists them as the {row.season} {managing}.
           </p>
           <Actions
             approveLabel="Remove playing stint"
@@ -1058,6 +1129,7 @@ function Option({
   birthDate,
   stints,
   moreStints,
+  managingStintLabel = DEFAULT_MANAGING_STINT_LABEL,
 }: {
   group: string;
   value: string;
@@ -1069,6 +1141,8 @@ function Option({
   birthDate?: string;
   stints?: StintView[];
   moreStints?: number;
+  /** NEO-771: the managing-stint label of the player's sport. */
+  managingStintLabel?: string;
 }) {
   // What the option adds to its name (`aria-describedby`): the full birth date
   // and the career. The label stays the name alone, so the radio's accessible
@@ -1098,7 +1172,7 @@ function Option({
           {(stints ?? []).map((stint, i) => (
             <li key={i}>
               <Chip team={stint.team} /> {stintRange(stint)}
-              {stint.role === "manager" ? " · Manager" : ""}
+              {stint.role === "manager" ? ` · ${managingStintLabel}` : ""}
             </li>
           ))}
           {moreStints !== undefined && moreStints > 0 && <li>+{moreStints} more</li>}

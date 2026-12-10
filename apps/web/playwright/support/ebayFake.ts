@@ -144,6 +144,16 @@ export type EbayOrderLine =
   | { title: string; quantity: number; priceCents?: number }
   | { listedCardNumber: string; quantity: number; priceCents?: number };
 
+/** What `EbayFake.item` reads back of one listed card's eBay item (NEO-773). */
+export interface EbayItemRead {
+  /** eBay's package type ("LETTER", "PACKAGE_THICK_ENVELOPE"...). */
+  packageType: string | null;
+  /** The package weight in ounces. */
+  weightOz: number | null;
+  /** The first value of the item's "Card Thickness" aspect ("35pt"). */
+  cardThickness: string | null;
+}
+
 /** An order a buyer places on eBay (`api.testing.addMyEbayOrder`). Paid and not yet shipped by default. */
 export interface EbayOrder {
   orderId?: string;
@@ -157,8 +167,13 @@ export interface EbayOrder {
 }
 
 const STATUS = /^\[testing-ebay-fake\] /;
-const DONE = /^\[testing-ebay-fake\] (Seller set|Order added|Polled)/;
-const FAILED = /^\[testing-ebay-fake\] (Error:|Give exactly|\?(seller|order|poll)=|Testing mode)/;
+const DONE = /^\[testing-ebay-fake\] (Seller set|Order added|Polled|Item read)/;
+const FAILED = /^\[testing-ebay-fake\] (Error:|Give exactly|\?(seller|order|poll|item)=|Testing mode)/;
+/**
+ * NEO-773: the hop's line for `?item=`, "none" where eBay's item has nothing
+ * ("Item read: package LETTER, weight 3 oz, card thickness 35pt.").
+ */
+const ITEM_READ = /^\[testing-ebay-fake\] Item read: package (\S+), weight (none|\d+(?:\.\d+)? oz), card thickness (.+)\.$/;
 /**
  * The fake's answer to a shipping policy name the seller already holds, and
  * nothing else: `requireFakeEbayDone` names the fake's own reason, so any
@@ -209,12 +224,39 @@ export class EbayFake {
     await this.hop("poll=1", "Polled");
   }
 
+  /**
+   * NEO-773: what NeonBinder sent eBay for the worker's ONE live listing of the
+   * card printed `cardNumber` (`api.testing.readMyEbayItem`, read back from the
+   * fake through the same eBay client NB lists with): the item's package type,
+   * its weight in ounces and its "Card Thickness" aspect, null where eBay's item
+   * has none. The hop refuses a number that names no live listing, or more than
+   * one (card numbers are not unique, CLAUDE.md invariant 7).
+   *
+   * Contract: ENTRY the card is listed and live on the worker's main fake seller.
+   * EXIT nothing changed; the read is returned for the spec to assert.
+   */
+  async item(cardNumber: string): Promise<EbayItemRead> {
+    const said = await this.hop(`item=${encodeURIComponent(cardNumber)}`, "Item read");
+    const m = ITEM_READ.exec(said);
+    if (!m) throw new Error(`The fake eBay control's item line did not read as expected: ${said}`);
+    const none = (v: string) => (v === "none" ? null : v);
+    return {
+      packageType: none(m[1]),
+      weightOz: m[2] === "none" ? null : Number(m[2].replace(/ oz$/, "")),
+      cardThickness: none(m[3]),
+    };
+  }
+
   /** Replace the worker's eBay fault rules (any BuySportsCards rules stay); `[]` drops them. */
   async setFaults(rules: readonly FakeFaultRule[]): Promise<void> {
     await this.faults.setSiteFaults("ebay", rules);
   }
 
-  private async hop(query: string, expected: string, alsoDone?: RegExp): Promise<void> {
+  /**
+   * Visits the hop and returns its status line once it reads `expected` (the whole
+   * line, "[testing-ebay-fake] " included), or the refusal `alsoDone` accepts (prefix stripped).
+   */
+  private async hop(query: string, expected: string, alsoDone?: RegExp): Promise<string> {
     const control: Page = await this.context.newPage();
     try {
       await control.goto(`/testing/ebay-fake?${query}`, { waitUntil: "domcontentloaded" });
@@ -225,10 +267,12 @@ export class EbayFake {
       await expect(done.or(failed).first()).toBeVisible({ timeout: this.arrivalMs });
       if (await failed.isVisible()) {
         const said = (await failed.innerText()).replace(STATUS, "");
-        if (alsoDone?.test(said)) return;
+        if (alsoDone?.test(said)) return said;
         throw new Error(`The fake eBay control refused (${expected}): ${said}`);
       }
-      await expect(line.filter({ hasText: new RegExp(`^\\[testing-ebay-fake\\] ${expected}`) })).toBeVisible();
+      const answered = line.filter({ hasText: new RegExp(`^\\[testing-ebay-fake\\] ${expected}`) });
+      await expect(answered).toBeVisible();
+      return (await answered.innerText()).trim();
     } finally {
       await control.close();
     }

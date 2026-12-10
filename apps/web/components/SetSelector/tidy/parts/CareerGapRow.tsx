@@ -11,6 +11,8 @@ import type { TidyCardContext, TidyRow } from "../tile-types";
 import CareerStintEntry from "./CareerStintEntry";
 import { careerSwapOptions } from "./career-swap";
 import { NO_CAREER_TEXT, careerLineText, noStintText } from "./copy";
+import { aOrAn, inSentence } from "../../../../lib/players/managing-stint-label";
+import { useManagingStintLabel } from "./use-sport-value";
 import type { TidyWrite } from "./tidy-write";
 
 type Ctx = NonNullable<TidyCardContext>;
@@ -54,12 +56,15 @@ export default function CareerGapRow({
   const defaultHintId = useId();
   const player = context.players.find((p) => p.playerId === playerId);
   const team = context.teams.find((t) => t.teamId === teamId);
+  // NEO-771: a managing stint is called what the player's sport calls it.
+  const managerLabel = useManagingStintLabel(player?.sportId);
   if (!player) return null;
 
   const noCareer = player.stints.length === 0 && !player.stintsMore;
   // NEO-738 — `player.stints` is the whole career, a managing stint counting
   // like a playing one (every rule here reads it). The chips label a managing
-  // stint "Manager", in career order as admin Career history lists them.
+  // stint with the sport's word for it ("Manager", "Head coach"), in career
+  // order as admin Career history lists them.
   const chips = sortTeamYears(player.stints);
   const suffix = multi ? ` for ${player.name}` : "";
   const disabled = write.busy ? true : undefined;
@@ -98,7 +103,7 @@ export default function CareerGapRow({
               className="rounded-full border border-control bg-raised px-2 py-0.5 text-xs text-ink-2 wrap-anywhere"
             >
               {careerLineText(s.teamName, s.fromYear, s.toYear)}
-              {s.role === "manager" ? " · Manager" : ""}
+              {s.role === "manager" ? ` · ${managerLabel}` : ""}
             </li>
           ))}
           {player.stintsMore && <li className="text-xs text-ink-3">and more</li>}
@@ -106,7 +111,9 @@ export default function CareerGapRow({
       )}
       {setYear !== undefined && (
         <p id={defaultHintId} className="text-xs text-ink-2">
-          {managerCard ? "Save & next adds it to the career as a manager." : "Save & next adds it to the career."}
+          {managerCard
+            ? `Save & next adds it to the career as ${aOrAn(managerLabel)} ${inSentence(managerLabel)}.`
+            : "Save & next adds it to the career."}
         </p>
       )}
       {offersSwap && <p className="text-xs text-ink-2">Or swap the card&apos;s team below.</p>}

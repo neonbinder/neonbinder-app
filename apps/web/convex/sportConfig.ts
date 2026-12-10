@@ -66,6 +66,12 @@ export interface SportConfig {
      */
     hallOfFameQid?: string;
   };
+  /**
+   * NEO-771 — what a stint with `role: "manager"` is called on this sport's
+   * careers. Absent reads "Manager". NB data on the sport row, read by role,
+   * never keyed on the sport's name at read time.
+   */
+  managingStintLabel?: string;
 }
 
 /**
@@ -116,6 +122,8 @@ const SPORT_CONFIG_DEFAULTS: Record<string, SportConfig> = {
     // Q41323 = American football (our domain — no soccer cards).
     // Q778412 = Pro Football Hall of Fame, Canton.
     wikidata: { sportQid: "Q41323", hallOfFameQid: "Q778412" },
+    // NEO-771: Jason, 2026-12-09, picked "Head coach" for football's managing stint.
+    managingStintLabel: "Head coach",
   },
   basketball: {
     skuCode: "BK",

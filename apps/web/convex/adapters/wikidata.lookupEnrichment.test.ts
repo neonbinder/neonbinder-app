@@ -57,7 +57,7 @@ beforeAll(() => __setEmptySearchReaskBackoffForTests(0));
 afterAll(() => __setEmptySearchReaskBackoffForTests(undefined));
 
 // ---------------------------------------------------------------------------
-// Fixture builders — mirrors convex/wikidataEnrichTeam.test.ts's binding
+// Fixture builders — mirrors convex/adapters/wikidata.lookupTeamMerge.test.ts's binding
 // helpers, extended with a player detail-query shape (team/teamLabel/
 // start/end/award bindings for the P54/P166 SPARQL query).
 // ---------------------------------------------------------------------------
@@ -1357,8 +1357,7 @@ describe("both enrichment paths agree on a Gwynn-shaped fixture (NEO-235)", () =
 // ===========================================================================
 // lookupTeamEnrichment — already side-effect-free; smoke-test it's still
 // reachable/exported correctly from the same module. Full multi-source merge
-// coverage already exists in convex/wikidataEnrichTeam.test.ts (via
-// enrichTeam, which is a thin wrapper over this same function).
+// coverage lives in convex/adapters/wikidata.lookupTeamMerge.test.ts.
 // ===========================================================================
 
 
@@ -1389,7 +1388,7 @@ describe("lookupTeamEnrichment: knownQid (NEO-236)", () => {
    * Routes the three calls `lookupTeamEnrichment` can make. Wikidata's search
    * and detail queries share a host, so they are told apart by a predicate
    * only the detail query carries — the same technique
-   * convex/wikidataEnrichTeam.test.ts uses.
+   * convex/adapters/wikidata.lookupTeamMerge.test.ts uses.
    *
    * ESPN answers with an EMPTY team list on purpose: a club side is exactly
    * the team ESPN has never heard of, which is the case this whole argument

@@ -10,6 +10,12 @@ import {
   mlbSyncSuggestionValidator,
 } from "./lib/mlbSyncSuggestion";
 import { parentClubsValidator } from "./lib/parentClubs";
+import { playerSourceSlotValidator } from "./lib/sourceSlots";
+import {
+  footballCoachHistoryValidator,
+  footballSyncPassValidator,
+  syncLastRunValidator,
+} from "./lib/footballSync/state";
 import { tidyLookupEnrichmentValidator } from "./lib/tidyLookupEnrichment";
 
 /**
@@ -538,6 +544,10 @@ export const selectorOptionFields = {
       sportQid: v.string(),               // e.g. "Q5369" (baseball)
       hallOfFameQid: v.optional(v.string()),
     })),
+    // NEO-771: what a stint with `role: "manager"` is called on this sport's
+    // careers ("Head coach" on football). NB data on the sport row; absent
+    // reads "Manager". Never keyed on the sport's name at read time.
+    managingStintLabel: v.optional(v.string()),
   })),
   // NEO-211 — a marketplace label this row's operator has already said NO to.
   //
@@ -3545,6 +3555,11 @@ export default defineSchema({
       // unique: one MLB club spans several NB era rows (renames, moves), so
       // `by_mlbam_id` can return more than one and the caller picks by year.
       mlbamId: v.optional(v.number()),
+      // NEO-771: nflverse's team code ("CHI"), a link only (guard:
+      // lib/sourceSlots.ts isNflverseTeamCode). NOT unique: one code spans NB
+      // era rows, so `by_nflverse_team` can return several and the caller
+      // picks by season, exactly as with `mlbamId`.
+      nflverseTeam: v.optional(v.string()),
     })),
     lastUpdated: v.number(),
   })
@@ -3564,6 +3579,9 @@ export default defineSchema({
     .index("by_franchise_id", ["franchiseId"])
     // NEO-676: every NB era row carrying one MLB club id.
     .index("by_mlbam_id", ["externalIds.mlbamId"])
+    // NEO-771: every NB era row carrying one nflverse team code (roster and
+    // coach rows find their team by code + season; the link pass fills it).
+    .index("by_nflverse_team", ["externalIds.nflverseTeam"])
     // NEO-212: mirrors players.search_name. The entity-review wizard's team
     // pickers (and the team editor's) were the same 500-row fetch + client-side
     // `.includes()` filter that NEO-147 removed from the player typeahead —
@@ -3782,6 +3800,33 @@ export default defineSchema({
     .index("by_sport_id", ["sportId"]),
 
   /**
+   * NEO-771 — a player's link to an outside source's own id, one row per
+   * (player, slot). THE home of these slots (not a copy): `players` carries
+   * only `externalIds.mlbamId`/`wikidataId`; every later source id lives here,
+   * because a new index on `players` (100k+ docs) blocks the production deploy
+   * and a staged one cannot be queried. Linkage only (invariant 2b): nothing
+   * user-facing reads a value, no public function returns one, and no NB
+   * behaviour keys on one. Not unique by index; the owner checks with
+   * `.take(2)` before every insert. Every read and write goes through
+   * `convex/lib/playerSourceIds.ts` (`playerSourceIds.pin.test.ts`); the E2E
+   * reset drains it before `players`. Not in the reference-seed bundle.
+   */
+  playerSourceIds: defineTable({
+    playerId: v.id("players"),
+    slot: playerSourceSlotValidator,
+    /** Canonical text, checked by the slot's guard in lib/sourceSlots.ts. */
+    value: v.string(),
+  })
+    // value → player: the gsis match (nightly step 1, link-pass duplicate
+    // check), the coach slot (D18 step 1), PR 2's espnAthleteId bridge (D8
+    // step 2) and cfbd slots. `.take(2)`: a second holder is a question.
+    .index("by_slot_and_value", ["slot", "value"])
+    // player → his ids: "candidate holds another id" (D5/D8 step 3), the fill
+    // check before an insert, merge, and the delete sweep. Prefix `playerId`
+    // alone reads every slot.
+    .index("by_player_and_slot", ["playerId", "slot"]),
+
+  /**
    * NEO-677 — what the nightly MLB sync found that an operator should look at:
    * a renamed club, a parent club that differs, a renamed player, a birth date
    * that disagrees with the stored year, a roster person NB cannot place with
@@ -3797,17 +3842,23 @@ export default defineSchema({
    * that reset write it (`mlbSyncSuggestions.pin.test.ts`).
    */
   mlbSyncSuggestions: defineTable(mlbSyncSuggestionValidator)
-    // The nightly upsert key (one row per target and kind, so a rerun updates
-    // in place and writes nothing when MLB's value is unchanged), the per-row
-    // "Needs review" badge and detail panel (every kind for one team or
-    // player), and the clear-on-resolve delete.
-    .index("by_target_and_kind", ["targetId", "kind"])
+    // The nightly upsert key, per SOURCE (NEO-771): one row per (target, kind,
+    // source), so a rerun updates in place and writes nothing when the
+    // source's value is unchanged, and an MLB question and an nflverse
+    // question about one multi-sport player never overwrite each other.
+    // Prefix (targetId) = every kind for one target (the per-row "Needs
+    // review" badge and detail panel); prefix (targetId, kind) = every
+    // source's row of a kind. MLB rows match `.eq("syncSource", undefined)`.
+    .index("by_target_kind_and_source", ["targetId", "kind", "syncSource"])
     // The count per kind for the admin screens' "N to review" and the
     // re-verify sweep's page-through of one kind at a time.
     .index("by_kind", ["kind"])
     // One open identity question per MLB person: the raise replaces an earlier
     // night's row, and the roster pass leaves a person with an open row alone.
-    .index("by_kind_and_mlbam_id", ["kind", "mlbamId"]),
+    .index("by_kind_and_mlbam_id", ["kind", "mlbamId"])
+    // NEO-771: one open identity question per source person (gsis id or coach
+    // key), wherever its target is: the twin of by_kind_and_mlbam_id.
+    .index("by_kind_and_source_id", ["kind", "sourceId.slot", "sourceId.value"]),
 
   /**
    * NEO-677 — one row per nightly pass (teams, rosters, people): where it last
@@ -3831,6 +3882,25 @@ export default defineSchema({
   })
     // The one read: a pass's row, at the start of a run (cursor + lease) and
     // when it finishes.
+    .index("by_pass", ["pass"]),
+
+  /**
+   * NEO-771 — the football sync's ops state, one row per pass, each with its
+   * own lease (D11). A sibling of `mlbSyncState`, not a sport discriminator on
+   * it, so the MLB pass union, its lease and its history row stay untouched.
+   * Internal only, never shown to a collector, NOT drained by the set-builder
+   * reset, and holding no NB-catalogue id.
+   */
+  footballSyncState: defineTable({
+    pass: footballSyncPassValidator,
+    lastSuccessStartedAt: v.optional(v.number()),
+    // Source-neutral already: the same validator as mlbSyncState.lastRun.
+    lastRun: v.optional(syncLastRunValidator),
+    // D18: only the nflCoachHistory row has it.
+    coachHistory: v.optional(footballCoachHistoryValidator),
+    lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
+  })
+    // The one read: a pass's row at the start of a run (cursor + lease) and at the end.
     .index("by_pass", ["pass"]),
 
   // NEO-402 — a checklist fetch's player names that matched exactly one NB

@@ -44,9 +44,6 @@ import { isWikidataQid } from "../../lib/players/wikidata-id";
 // NEO-643 — a label Wikidata hands back is cleansed before it is written into
 // enrichment. QIDs, IRIs and page titles are keys and never pass through it.
 import { cleanseExternalName } from "../../lib/entities/cleanse-name";
-// NEO-236: every outward-facing lookup (ESPN's displayName, Wikidata's label)
-// is keyed on the COMPOSED full name, never on the stored nickname.
-import { teamFullName } from "../../lib/teams/team-name";
 // NEO-289: recorded lookup answers for dev/preview. The three exported lookup
 // functions consult `readFixture` first and fall through to their `*Live`
 // bodies on a miss; production is inert (see that module's header).
@@ -68,7 +65,7 @@ import {
  * key required.
  *
  * Concurrency model (NEO-99): every SPARQL caller — the review-wizard
- * drain and the id-based `enrichPlayer`/`enrichTeam` alike — is enqueued
+ * drain and the id-based `enrichPlayer`/`enrichLeague` alike — is enqueued
  * onto the deployment-wide `wikidataPool` (convex/wikidataPool.ts, pinned
  * to `maxParallelism: 5`). That pool is the ONLY thing rate-limiting
  * Wikidata now, and it does so across the whole deployment: Wikidata's
@@ -1064,8 +1061,8 @@ const SPORTS_LEAGUE_QID = "Q623109";
  * The residual risk of the sport-less path is a same-named league in another
  * sport, and what contains it is downstream: `applyEnrichmentInternal` gap-fills
  * only and never touches `name`, so a wrong match can add an abbreviation and a
- * span to a bare row, never rewrite an operator's answer, and the admin
- * "Discover" button is the documented remedy.
+ * span to a bare row, never rewrite an operator's answer; an operator fixes a
+ * wrong match by hand.
  *
  * ## VERIFIED LIVE 2026-09-04 — this exact query, one call per sport
  *
@@ -1585,74 +1582,15 @@ ${hallOfFameSparqlBlocks(qid, hofQid)}
 }
 
 /**
- * NEO-203 — "has this row already been enriched?", for the already-enriched
- * guard on `enrichPlayer` / `enrichTeam` below.
+ * NEO-203 — "has this player already been enriched?", for the creation-only
+ * guard on `enrichPlayer` below.
  *
- * ## Choosing markers that cannot mis-fire on a legitimately bare new row
- *
- * The guard must never suppress enrichment for a team or player that has
- * nothing yet. So the marker set is exactly the fields that NO creation path
- * writes, checked against every path that can insert a row:
- *
- *   teams — `selectorOptions` prelude `createTeamFromOperatorInput`, and
- *           `teams.findOrCreate` (the operator surfaces: TeamPicker's
- *           "+ Create", MissingTeamFixer, Team Management). Both insert
- *           exactly `{name, location?, nameNormalized, sportId, leagueId,
- *           lastUpdated}`. Since NEO-254 neither enqueues `enrichTeam` at all,
- *           so for teams this guard is now read by the operator's Discover
- *           button rather than by a creation path — a bare team reaching it is
- *           one a human is asking about.
- *   players — the `selectorOptions` prelude create path, which is the only one
- *           that inserts a player row outside Team/Player Management, and
- *           which does still enqueue at creation.
- *
- * `leagueId`, `lastUpdated` and — since NEO-236 — `location` are therefore NOT
- * markers, and must never become ones: every creation path can set all three,
- * so any of them would make the guard skip a brand-new row and silently
- * disable enrichment for it. That is the one failure mode this design has, and
- * it is why the markers are listed explicitly here rather than derived from
- * "any enrichment field".
- *
- * ## Why `location` had to be dropped (NEO-236)
- *
- * It was a valid marker for exactly as long as `teams.location` was something
- * only enrichment could produce. NEO-236 made Location the FIRST HALF OF THE
- * CREATION FORM — Jason: "Location & Team Name should be the input" — so every
- * team an operator creates for a real franchise arrives carrying one. Leaving
- * it in the marker set meant those teams were skipped here before any lookup
- * ran: no colours, no years, no `wikidataId`, no `espnId`, and no error
- * anywhere. Precisely the "silently disable enrichment" failure this docblock
- * warns about, reached through the front door.
- *
- * Nothing is lost by dropping it. An operator's location is still protected —
- * `teams.applyEnrichmentInternal` gap-fills `location` only when the row has
- * none, so enrichment cannot overwrite what they typed. The marker was
- * guarding the LOOKUP; the gap-fill guards the VALUE, and only the second one
- * was ever load-bearing for "never overwrite a human".
- *
- * Everything below IS a marker: no insert path writes any of them, and each is
- * something enrichment (or an operator, through Team Management's editor) put
- * there. A row carrying even one has already been answered.
+ * The marker set is exactly the fields NO creation path writes, so the guard
+ * can never suppress enrichment for a brand-new bare row: the `selectorOptions`
+ * prelude create path is the only one that inserts a player row outside Player
+ * Management, and it does still enqueue at creation. A row carrying any of
+ * these has already been answered.
  */
-function teamEnrichmentMarkers(team: {
-  yearsActive?: unknown;
-  colors?: { primary?: string; secondary?: string };
-  colorSource?: unknown;
-  colorCandidates?: unknown[];
-  externalIds?: { wikidataId?: string; espnId?: string };
-}): string[] {
-  const markers: string[] = [];
-  // NOT `location` — it is a creation input since NEO-236. See the docblock.
-  if (team.yearsActive) markers.push("yearsActive");
-  if (team.colors?.primary || team.colors?.secondary) markers.push("colors");
-  if (team.colorSource) markers.push("colorSource");
-  if ((team.colorCandidates?.length ?? 0) > 0) markers.push("colorCandidates");
-  if (team.externalIds?.wikidataId) markers.push("wikidataId");
-  if (team.externalIds?.espnId) markers.push("espnId");
-  return markers;
-}
-
-/** The player twin of `teamEnrichmentMarkers` — same contract, same reasoning. */
 function playerEnrichmentMarkers(player: {
   teamYears?: unknown[];
   isHallOfFame?: boolean;
@@ -1687,7 +1625,7 @@ function playerEnrichmentMarkers(player: {
 const MAX_LOGGED_TEAM_NAME_LENGTH = 120;
 
 export const enrichPlayer = internalAction({
-  args: { playerId: v.id("players"), force: v.optional(v.boolean()) },
+  args: { playerId: v.id("players") },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     const player = await ctx.runQuery(internal.players.getInternal, { id: args.playerId });
@@ -1697,14 +1635,14 @@ export const enrichPlayer = internalAction({
     //
     // Jason, 2026-09-02: "if the player is already known we should not try to
     // look up the data again." Same rule and same structural belt as
-    // `enrichTeam` below — see `playerEnrichmentMarkers` for why these
+    // `enrichLeague` below — see `playerEnrichmentMarkers` for why these
     // particular fields cannot mis-fire on a bare newly-created player.
     //
     // Above the network call deliberately: the point is that no LOOKUP happens
     // for a known player, not merely that no write does. This one is the most
     // expensive enrichment we run (one entity lookup plus N team resolutions).
     const alreadyEnriched = playerEnrichmentMarkers(player);
-    if (alreadyEnriched.length > 0 && !args.force) {
+    if (alreadyEnriched.length > 0) {
       console.log(
         JSON.stringify({
           msg: "enrich_player_skipped_existing",
@@ -1897,11 +1835,8 @@ export async function lookupTeamEnrichment(
  *
  * NEO-301: when a Wikidata call is unavailable this still returns whatever it
  * has (ESPN's answer, or a QID without its detail) — the adapter answers, the
- * trace records. `enrichTeam` discards such a partial and retries the whole
- * lookup: on a `teams` row a written `wikidataId` or `espnId` is an
- * enrichment MARKER, and would make the retry skip the row as already
- * enriched. A team REVIEW row is the opposite case — it writes the partial as
- * "ready" and then retries (see `runEntityReviewLookupImpl`).
+ * trace records. A Tidy Up team lookup writes the partial as "ready" and then
+ * retries (see `runTidyLookup`).
  */
 export async function lookupTeamEnrichmentLive(
   name: string,
@@ -1990,129 +1925,6 @@ export async function lookupTeamEnrichmentLive(
     espnId: espnInfo?.espnId,
   };
 }
-
-/**
- * Resolve one team's league, location, years and colours from ESPN, Wikidata
- * and teamcolorcodes.com, and write what is found.
- *
- * ## NEO-254 — OPERATOR-INITIATED ONLY. There is no automatic caller.
- *
- * Team creation used to enqueue this: `teams.findOrCreate` for a team born in
- * a picker, and `commitCardChecklistFinalize` for the career teams a checklist
- * commit invented. Both enqueues are gone. Jason, 2026-09-10: "we do not need
- * to enrich anymore on team creation because all major teams are created
- * already; if at some point there is a rare case of needing to create a team
- * it will need to be manual."
- *
- * The remaining caller is `teams.enrichFromWikidata` — Team Management's
- * "Discover" button, admin-gated, one team per click. That is what makes the
- * colour leg at the bottom of this handler affordable: it reads
- * teamcolorcodes.com's sitemap live (~1.5MB), which that module's header
- * permits for a manual one-team action and forbids "from a loop, a background
- * queue, or a render path". Enqueued per created team it WAS such a loop, and
- * because it shares one 5-wide lane with the review wizard's own lookups
- * (`convex/wikidataPool.ts`) it starved them: the wizard sat on "N still
- * looking up" while the lane worked through colour searches nobody asked for.
- */
-export const enrichTeam = internalAction({
-  args: { teamId: v.id("teams"), force: v.optional(v.boolean()) },
-  returns: v.null(),
-  handler: async (ctx, args): Promise<null> => {
-    const team = await ctx.runQuery(internal.teams.getInternal, { id: args.teamId });
-    if (!team) return null;
-
-    // ── NEO-203: enrichment never overwrites an answer already on the row ───
-    //
-    // Jason, 2026-09-02: "the enrichment writes should only fire if the team is
-    // new. We should never be firing that on an update. Team data generally
-    // doesn't change."
-    //
-    // This began as the structural belt behind a convention four automatic
-    // callers held. They are gone (see the docblock above), so today it guards
-    // the operator path: pressing Discover on a team that already has an
-    // answer does nothing unless `force` says the answer is wrong. If the row
-    // already carries an enrichment marker, the lookup does not run at all —
-    // no SPARQL round-trip, no ESPN fetch, no colour sitemap read, no write.
-    //
-    // Cheap by design: it is a field check on a row this handler already read,
-    // and it sits ABOVE the network calls, so a skipped team costs nothing
-    // rather than three outbound requests.
-    const alreadyEnriched = teamEnrichmentMarkers(team);
-    if (alreadyEnriched.length > 0 && !args.force) {
-      console.log(
-        JSON.stringify({
-          msg: "enrich_team_skipped_existing",
-          teamId: args.teamId,
-          markers: alreadyEnriched,
-        }),
-      );
-      return null;
-    }
-
-    const sportCtx = await ctx.runQuery(
-      internal.selectorOptions.getSportEnrichmentContext,
-      { sportId: team.sportId },
-    );
-
-    // NEO-147: this block used to `return null` when the sport had no
-    // enrichment context, or when neither ESPN nor Wikidata matched. Colors
-    // now run regardless, because those early returns excluded exactly the
-    // population that needs colors most: every NPB, MiLB and Dominican winter
-    // league row misses on both sources, and a survey of all 58 prod teams
-    // found espnId on 0 of them.
-    if (sportCtx) {
-      // NEO-236: the FULL name. ESPN matches on `displayName` and Wikidata on
-      // the entity label, both of which are "San Diego Padres" — a split row's
-      // `name` alone ("Padres") matches neither.
-      //
-      // NEO-301: an unavailable Wikidata call throws for the pool's retry
-      // ladder BEFORE anything is written, ESPN's half included, and before
-      // the colour leg below — a partial write would stamp a marker
-      // (`espnId`, `wikidataId`) that makes every retry skip the row, and the
-      // colour read is the expensive leg this action must not repeat for
-      // nothing. The retry redoes the whole lookup.
-      const trace = newLookupTrace();
-      const result = await lookupTeamEnrichment(
-        teamFullName(team),
-        sportCtx,
-        undefined,
-        trace,
-      );
-      throwIfUnavailable("team", args.teamId, trace);
-      if (result) {
-        await ctx.runMutation(internal.teams.applyEnrichmentInternal, {
-          id: args.teamId,
-          league: result.league,
-          location: result.location,
-          yearsActive: result.yearsActive,
-          colors: result.colors,
-          wikidataId: result.wikidataId,
-          espnId: result.espnId,
-        });
-      }
-    }
-
-    // NEO-147: teamcolorcodes.com, deliberately LAST so it wins over ESPN's
-    // colors when it resolves — it is the better-covered source, and where both
-    // answer they agree. A no-op for a team already carrying `colorSource`, and
-    // it writes nothing at all when the name is ambiguous (that parks in
-    // `colorCandidates` for a human instead).
-    //
-    // NEO-156/254 note on cost: this reads the sitemap live (~1.5MB per team)
-    // rather than consulting a cached index. That is affordable because the
-    // only way to get here is an operator pressing Discover on one team — see
-    // the docblock on this action. Nothing may call this in a loop or from a
-    // creation path.
-    await ctx.runAction(internal.teamColorSources.resolveTeamColors, {
-      teamId: args.teamId,
-      // Not `args.force`: the operator's force path calls `resolveTeamColors`
-      // itself, with force, from `teams.enrichFromWikidata` — which is what
-      // lets it return an outcome to the UI. Forcing here too would re-run the
-      // whole colour search twice for one operator click.
-    });
-    return null;
-  },
-});
 
 /**
  * NEO-656 (D3) — one name's Wikidata lookup, ON DEMAND, for the walk.
@@ -2576,14 +2388,14 @@ export async function lookupLeagueEnrichmentLive(
 }
 
 /**
- * NEO-240 — the league twin of `teamEnrichmentMarkers`: "has this row already
+ * NEO-240 — the league twin of `playerEnrichmentMarkers`: "has this row already
  * been enriched?", for the creation-only guard on `enrichLeague`.
  *
  * ## `abbreviation` and `level` are NOT markers, and must never become ones
  *
- * This is the trap `teamEnrichmentMarkers` documents (`leagueId` and
- * `lastUpdated` there), and for leagues it is sharper, because the fields that
- * LOOK like enrichment output are the ones creation already writes:
+ * This is the trap `playerEnrichmentMarkers` documents, and for leagues it is
+ * sharper, because the fields that LOOK like enrichment output are the ones
+ * creation already writes:
  *
  *   `resolveDefaultLeagueId` builds the sport's default row from the sport's
  *   own `sportConfig` — `league` is the abbreviation ("MLB") and
@@ -2611,10 +2423,9 @@ function leagueEnrichmentMarkers(league: {
 }
 
 /**
- * NEO-240 — enrich ONE league row. The third sibling of `enrichPlayer` /
- * `enrichTeam`, with the same three-part shape: read the row, refuse to look
- * anything up for a row that already has an answer, then write back through a
- * gap-fill-only mutation.
+ * NEO-240 — enrich ONE league row. The twin of `enrichPlayer`, with the same
+ * three-part shape: read the row, refuse to look anything up for a row that
+ * already has an answer, then write back through a gap-fill-only mutation.
  *
  * CREATION-ONLY (NEO-203). Jason, 2026-09-02, on the twins: "the enrichment
  * writes should only fire if the team is new. We should never be firing that
@@ -2623,8 +2434,8 @@ function leagueEnrichmentMarkers(league: {
  * automatic path already honours that; the guard below is the structural belt
  * behind the convention, and it sits ABOVE the network calls so a mis-enqueued
  * existing league costs a single field check rather than two SPARQL round
- * trips. `force` is the operator exception, reachable only through the
- * admin-gated `leagues.enrichFromWikidata`.
+ * trips. There is no override: the operator Re-enrich button that once
+ * bought a re-lookup was removed 2026-12-09, with its `force` arg.
  *
  * Throws for exactly ONE reason (NEO-301): the lookup could not reach
  * Wikidata. That `WikidataUnavailableError` is the pool's retry signal, and it
@@ -2635,7 +2446,7 @@ function leagueEnrichmentMarkers(league: {
  * here: the league keeps the fields the operator can already see.
  */
 export const enrichLeague = internalAction({
-  args: { leagueId: v.id("leagues"), force: v.optional(v.boolean()) },
+  args: { leagueId: v.id("leagues") },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     const league = await ctx.runQuery(internal.leagues.getInternal, {
@@ -2644,7 +2455,7 @@ export const enrichLeague = internalAction({
     if (!league) return null;
 
     const alreadyEnriched = leagueEnrichmentMarkers(league);
-    if (alreadyEnriched.length > 0 && !args.force) {
+    if (alreadyEnriched.length > 0) {
       console.log(
         JSON.stringify({
           msg: "enrich_league_skipped_existing",
@@ -2659,7 +2470,7 @@ export const enrichLeague = internalAction({
     // query and write failures, and must not swallow the retry signal.
     const trace = newLookupTrace();
     try {
-      // The sport's Wikidata context, resolved the same way `enrichTeam` does
+      // The sport's Wikidata context, resolved the same way the Tidy Up team lookup does
       // it — from the sport ROW's `sportConfig`, never from a name-keyed map
       // (NEO-96). Absent for a custom sport, and `lookupLeagueEnrichment`
       // degrades to a class-only search rather than refusing; see the note on

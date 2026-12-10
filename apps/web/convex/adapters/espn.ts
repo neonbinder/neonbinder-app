@@ -6,7 +6,7 @@
  * `alternateColor` and `location` (the place part of the team name) for every
  * CURRENT team in one call
  * per league. It has no historical/defunct-franchise coverage at all — that
- * gap is why `adapters/wikidata.ts`'s `enrichTeam` still falls back to
+ * gap is why `adapters/wikidata.ts`'s `lookupTeamEnrichment` still falls back to
  * Wikidata rather than replacing it.
  */
 

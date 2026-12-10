@@ -1,7 +1,7 @@
 /**
  * NEO-555 — the hop a spec uses to set up and read its fake eBay seller
  * (`/testing/ebay-fake`). It must take exactly one of ?seller= / ?order= /
- * ?poll=1, call nothing on a malformed ask, and print a status line the
+ * ?poll=1 / ?item=<number>, call nothing on a malformed ask, and print a status line the
  * Playwright helper classifies. Every success line starts `[testing-ebay-fake]`
  * and every refusal starts `Error:`, `Give exactly`, a `?param=` or `Testing
  * mode`, as the BSC hop's do.
@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   setSeller: vi.fn(),
   addOrder: vi.fn(),
   pollNow: vi.fn(),
+  readItem: vi.fn(),
 }));
 
 vi.mock("@/convex/_generated/api", () => ({
@@ -25,6 +26,7 @@ vi.mock("@/convex/_generated/api", () => ({
       setMyEbaySeller: "testing:setMyEbaySeller",
       addMyEbayOrder: "testing:addMyEbayOrder",
       pollMySalesNow: "testing:pollMySalesNow",
+      readMyEbayItem: "testing:readMyEbayItem",
     },
   },
 }));
@@ -36,13 +38,14 @@ vi.mock("convex/react", () => ({
       "testing:setMyEbaySeller": mocks.setSeller,
       "testing:addMyEbayOrder": mocks.addOrder,
       "testing:pollMySalesNow": mocks.pollNow,
+      "testing:readMyEbayItem": mocks.readItem,
     })[ref],
 }));
 
 import TestingEbayFakePage from "./page";
 
-const DONE = /^\[testing-ebay-fake\] (Seller set|Order added|Polled)/;
-const FAILED = /^\[testing-ebay-fake\] (Error:|Give exactly|\?(seller|order|poll)=|Testing mode)/;
+const DONE = /^\[testing-ebay-fake\] (Seller set|Order added|Polled|Item read)/;
+const FAILED = /^\[testing-ebay-fake\] (Error:|Give exactly|\?(seller|order|poll|item)=|Testing mode)/;
 const enc = (v: unknown) => encodeURIComponent(JSON.stringify(v));
 
 function renderPage(query: string) {
@@ -64,6 +67,7 @@ const noAction = () => {
   expect(mocks.setSeller).not.toHaveBeenCalled();
   expect(mocks.addOrder).not.toHaveBeenCalled();
   expect(mocks.pollNow).not.toHaveBeenCalled();
+  expect(mocks.readItem).not.toHaveBeenCalled();
 };
 
 describe("TestingEbayFakePage", () => {
@@ -73,6 +77,7 @@ describe("TestingEbayFakePage", () => {
     mocks.setSeller = vi.fn(async (a: { fulfillmentPolicies?: unknown[] }) => ({ policies: a.fulfillmentPolicies?.length ?? 0 }));
     mocks.addOrder = vi.fn(async (a: { order: { lines: unknown[] } }) => ({ lines: a.order.lines.length }));
     mocks.pollNow = vi.fn(async () => ({ ordersRead: 2, ordersStored: 1, linesApplied: 3 }));
+    mocks.readItem = vi.fn(async () => ({ packageType: "LETTER", weightOz: 3, cardThickness: "35pt" }));
     vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "true");
   });
 
@@ -119,6 +124,22 @@ describe("TestingEbayFakePage", () => {
       expect(mocks.setSeller).not.toHaveBeenCalled();
       expect(mocks.addOrder).not.toHaveBeenCalled();
     });
+
+    it("?item= reads the listed card by number and prints package, weight and thickness", async () => {
+      renderPage(`?item=${encodeURIComponent("TC 1/2")}`);
+      const line = await statusText();
+      expect(line).toBe("[testing-ebay-fake] Item read: package LETTER, weight 3 oz, card thickness 35pt.");
+      expect(DONE.test(line)).toBe(true);
+      expect(FAILED.test(line)).toBe(false);
+      expect(mocks.readItem).toHaveBeenCalledWith({ cardNumber: "TC 1/2" });
+      expect(mocks.pollNow).not.toHaveBeenCalled();
+    });
+
+    it("?item= says none for what the item does not carry", async () => {
+      mocks.readItem = vi.fn(async () => ({ packageType: null, weightOz: null, cardThickness: null }));
+      renderPage("?item=7");
+      expect(await statusText()).toBe("[testing-ebay-fake] Item read: package none, weight none, card thickness none.");
+    });
   });
 
   describe("a malformed ask prints a FAILED line and calls nothing", () => {
@@ -127,10 +148,11 @@ describe("TestingEbayFakePage", () => {
       ["seller and order together", `?seller=${enc({})}&order=${enc({})}`],
       ["seller and poll together", `?seller=${enc({})}&poll=1`],
       ["order and poll together", `?order=${enc({})}&poll=1`],
-    ])("%s: exactly one of seller, order or poll", async (_name, query) => {
+      ["item and poll together", "?item=1&poll=1"],
+    ])("%s: exactly one of seller, order, poll or item", async (_name, query) => {
       renderPage(query);
       const line = await statusText();
-      expect(line).toBe("[testing-ebay-fake] Give exactly one of ?seller=, ?order= or ?poll=1.");
+      expect(line).toBe("[testing-ebay-fake] Give exactly one of ?seller=, ?order=, ?poll=1 or ?item=.");
       expect(FAILED.test(line)).toBe(true);
       expect(DONE.test(line)).toBe(false);
       noAction();
@@ -166,6 +188,14 @@ describe("TestingEbayFakePage", () => {
       expect(FAILED.test(line)).toBe(true);
       noAction();
     });
+  });
+
+  it.each(["", "   "])("?item=%j names no card and is refused", async (value) => {
+    renderPage(`?item=${encodeURIComponent(value)}`);
+    const line = await statusText();
+    expect(line).toBe("[testing-ebay-fake] Give exactly ?item=<card number>.");
+    expect(FAILED.test(line)).toBe(true);
+    noAction();
   });
 
   it("outside testing mode, prints the FAILED 'Testing mode' line and calls nothing", async () => {

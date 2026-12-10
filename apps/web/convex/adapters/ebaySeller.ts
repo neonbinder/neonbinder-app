@@ -1029,6 +1029,73 @@ export async function bulkCreateOrReplaceInventoryItems(
   return await bulk(ctx, session, "bulkCreateOrReplaceInventoryItem", "/sell/inventory/v1/bulk_create_or_replace_inventory_item", items);
 }
 
+/** What one inventory item shows of its package and aspects: the narrowed read of `getInventoryItem`. */
+export interface EbayInventoryItemView {
+  packageType: string | null;
+  weight: { value: number; unit: string } | null;
+  /** `product.aspects`: each name's values, strings only, capped. */
+  aspects: Record<string, string[]>;
+}
+
+const ITEM_ASPECTS_MAX = 60;
+const ITEM_ASPECT_VALUES_MAX = 20;
+const ITEM_TEXT_MAX = 80;
+
+/**
+ * `GET /sell/inventory/v1/inventory_item/{sku}` -> the item's package type and
+ * weight and its aspects, or null when eBay has no item for the SKU (404, the
+ * spec's answer). Read-only; the testing read of a listed item uses it. The
+ * SKU is URL-encoded and never logged.
+ */
+export async function getInventoryItem(
+  ctx: SessionCtx,
+  session: EbaySellerSession,
+  sku: string,
+): Promise<EbayResult<EbayInventoryItemView | null>> {
+  const r = await send(ctx, session, {
+    operation: "getInventoryItem",
+    method: "GET",
+    path: `/sell/inventory/v1/inventory_item/${encodeURIComponent(sku)}`,
+    timeoutMs: EBAY_TIMEOUTS_MS.read,
+    maxBytes: EBAY_MAX_BYTES.small,
+  });
+  if (!r.ok) {
+    if (r.failure.httpStatus === 404) return { ok: true, value: null };
+    return r;
+  }
+  const body = r.value.body;
+  if (!isRecord(body)) {
+    logFailure("getInventoryItem", r.value.status, { reason: "body_not_object" });
+    return { ok: false, failure: failure("bad_response", EBAY_SAYS.unreadable, { httpStatus: r.value.status }) };
+  }
+  const pkg = isRecord(body.packageWeightAndSize) ? body.packageWeightAndSize : {};
+  const w = isRecord(pkg.weight) ? pkg.weight : null;
+  // Null-prototype: an aspect named "__proto__" (eBay's text, ours to hold)
+  // lands as an own key here, never as a write to the prototype.
+  const aspects = Object.create(null) as Record<string, string[]>;
+  const product = isRecord(body.product) ? body.product : {};
+  if (isRecord(product.aspects)) {
+    for (const [name, values] of Object.entries(product.aspects).slice(0, ITEM_ASPECTS_MAX)) {
+      if (!Array.isArray(values)) continue;
+      aspects[name.slice(0, ITEM_TEXT_MAX)] = values
+        .filter((x): x is string => typeof x === "string")
+        .slice(0, ITEM_ASPECT_VALUES_MAX)
+        .map((x) => x.slice(0, ITEM_TEXT_MAX));
+    }
+  }
+  return {
+    ok: true,
+    value: {
+      packageType: typeof pkg.packageType === "string" ? pkg.packageType.slice(0, ITEM_TEXT_MAX) : null,
+      weight:
+        w !== null && typeof w.value === "number" && Number.isFinite(w.value) && typeof w.unit === "string"
+          ? { value: w.value, unit: w.unit.slice(0, ITEM_TEXT_MAX) }
+          : null,
+      aspects,
+    },
+  };
+}
+
 /** `POST /sell/inventory/v1/bulk_create_offer` (≤25). */
 export async function bulkCreateOffers(
   ctx: SessionCtx,

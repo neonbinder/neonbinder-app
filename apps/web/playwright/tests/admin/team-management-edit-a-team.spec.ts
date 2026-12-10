@@ -3,7 +3,8 @@
 // no "add a team"). Its Location and colour are then typed in Team Management,
 // must survive a reload, and the FULL composed name must find the team again in
 // the typeahead (so an operator typing "San Diego Padres" never makes a second
-// Padres). "Discover" is never pressed: it is a live fetch of a third party.
+// Padres). There is no "Discover" button: Jason, 2026-12-09, removed it, team
+// data is filled in by hand.
 // The player is scaffolding: a REAL person whose Baseball lookup the
 // enrichment recording holds as a no-match (support/recorded-names.ts), so the
 // add makes no live Wikidata call. Fresh-only: re-seed before re-running.
@@ -67,7 +68,7 @@ test(
     await expect(colourBox).toHaveValue("");
     await locationBox.fill(location);
     await colourBox.fill("#132448");
-    await expect(page.getByRole("button", { name: "Discover" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Discover" })).toHaveCount(0);
     await expectAccessible(page, { label: "Team Management, team selected" });
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText(new RegExp(`Saved ${fullName}`))).toBeVisible({ timeout: 15_000 });

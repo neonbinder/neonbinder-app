@@ -59,6 +59,7 @@ import { minorLeagueClassesValidator } from "./lib/leagueClass";
 import {
   mlbSyncLastRunValidator,
   mlbSyncHistoryValidator,
+  mlbIdentityId,
   mlbSyncPassValidator,
   overlappingPlayingStints,
   truncateSyncError,
@@ -100,6 +101,7 @@ import { sortTeamYears } from "../lib/players/team-tenure";
 import { teamFullName } from "../lib/teams/team-name";
 import { playerBelongsToSport, sameNamePlayers } from "./players";
 import { baseballSportId, MLB_SYNC_SPORT } from "./lib/mlbSync/sportRow";
+import type { SyncSource } from "./lib/sourceSlots";
 
 /** How long a run holds the lease; each step renews it. */
 export const MLB_SYNC_LEASE_MS = 2 * 60 * 60 * 1000;
@@ -137,8 +139,8 @@ export const chunkResultValidator = v.object({
 });
 type ChunkResult = Infer<typeof chunkResultValidator>;
 
-type Counter = Record<string, number>;
-const bump = (counts: Counter, key: string, by = 1): void => {
+export type Counter = Record<string, number>;
+export const bump = (counts: Counter, key: string, by = 1): void => {
   if (by !== 0) counts[key] = (counts[key] ?? 0) + by;
 };
 
@@ -161,7 +163,7 @@ async function planOrApply(
 }
 
 /** The raise path: `inserted` is the only outcome that is a NEW suggestion. */
-async function raise(
+export async function raise(
   ctx: MutationCtx,
   counts: Counter,
   draft: Parameters<typeof upsertSuggestion>[1],
@@ -181,13 +183,17 @@ async function raise(
  * manager stint is already present, so "Keep both" is not re-asked each night.
  * `player` is read before or after the manager write: playing stints are the
  * same either way.
+ *
+ * NEO-771: `syncSource` is the sync that wrote the manager stint (absent =
+ * MLB), so a football head-coach stint raises its question as nflverse's.
  */
-async function raiseManagerOverlap(
+export async function raiseManagerOverlap(
   ctx: MutationCtx,
   counts: Counter,
   player: Doc<"players">,
   teamId: Id<"teams">,
   season: number,
+  syncSource?: SyncSource,
 ): Promise<void> {
   const playing = overlappingPlayingStints(player.teamYears ?? [], teamId, season);
   if (playing.length === 0) return;
@@ -195,6 +201,7 @@ async function raiseManagerOverlap(
     kind: "managerPlayingOverlap",
     targetId: player._id,
     season,
+    ...(syncSource !== undefined ? { syncSource } : {}),
     teamId,
     playingStints: playing.map((s) => (s.fromYear !== undefined ? { fromYear: s.fromYear } : {})),
   });
@@ -712,7 +719,7 @@ export const rosterNameIsUsable = (name: string): boolean =>
   name.trim().length > 0 && name.length <= MAX_PLAYER_NAME_LENGTH;
 
 /** The birth year a roster row's date gives the loader: a well-formed date in a believable year. */
-function datableBirthYear(birthDate: string | undefined): number | undefined {
+export function datableBirthYear(birthDate: string | undefined): number | undefined {
   if (birthDate === undefined || !isBirthDate(birthDate)) return undefined;
   const year = Number(birthDate.slice(0, 4));
   return year >= MIN_BIRTH_YEAR ? year : undefined;
@@ -1013,8 +1020,10 @@ async function identifyAndLoad(
     const facts = await identityFacts(ctx, link, incoming, sportId);
     for (const draft of identityDrafts(link, incoming, season, facts)) {
       const outcome = await raise(ctx, counts, draft);
-      if (draft.kind === "playerIdentity" && outcome !== "invalid")
-        askedIds.push(draft.mlbamId);
+      if (draft.kind === "playerIdentity" && outcome !== "invalid") {
+        const asked = mlbIdentityId(draft);
+        if (asked !== undefined) askedIds.push(asked);
+      }
     }
 
     const adoptBy = new Map(link.send.map((s) => [s.key, s] as const));

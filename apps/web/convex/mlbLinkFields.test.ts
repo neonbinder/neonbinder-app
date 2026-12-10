@@ -354,17 +354,6 @@ describe("NEO-676: a manager stint is kept by the existing writers", () => {
 });
 
 describe("NEO-676: saves keep the fields they do not own", () => {
-  test("clearing a player's wikidataId keeps mlbamId", async () => {
-    const t = convexTest(schema, modules);
-    const w = await seedWorld(t);
-    await t.withIdentity(ADMIN).mutation(api.players.savePlayerFields, {
-      id: w.playerId,
-      wikidataId: null,
-    });
-    const row = await t.run(async (ctx) => ctx.db.get(w.playerId));
-    expect(row?.externalIds).toEqual({ mlbamId: 121311 });
-  });
-
   test("clearing a league's wikidataId keeps mlbamId", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);

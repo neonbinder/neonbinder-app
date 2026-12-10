@@ -6,7 +6,7 @@
  * Diego Padres"). After it, `name` is the nickname ("Padres") and `location`
  * is the optional place part ("San Diego"). Every row that existed before the
  * split still holds the whole string, and nothing in the app rewrites it —
- * `applyEnrichmentInternal` gap-fills only, and no creation path touches an
+ * no enrichment path rewrites a team's name, and no creation path touches an
  * existing row. This task is what walks the table once and applies the split.
  *
  * ## Operator commands

@@ -3,6 +3,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import NeonButton from "../../../modules/NeonButton";
 import CareerTeamEntry, { type CareerTeamAdded } from "../../CareerTeamEntry";
 import { useInlinePart } from "../inline-stack";
+import { useManagingStintLabel } from "./use-sport-value";
 
 /**
  * NEO-645 — "+ Add stint": the career entry form (team search, years), opened
@@ -47,6 +48,8 @@ export default function AddStintEntry({
   onDraft?: (draft: (CareerTeamAdded & { teamId: Id<"teams"> }) | null) => void;
 }) {
   const [open, setOpen] = useState(prefill !== undefined);
+  // NEO-771: the Manager box reads the player's sport's own word for it.
+  const managerLabel = useManagingStintLabel(sportId);
   /** The form is the one opened with the prefill and nothing has closed it. */
   const [prefilled, setPrefilled] = useState(prefill !== undefined);
   // One instance for the row's life: the form follows the prefill prop rather
@@ -108,6 +111,7 @@ export default function AddStintEntry({
           stagedNames={[]}
           knownTeamsOnly
           label={playerName}
+          managerLabel={managerLabel}
           disabled={disabled}
           onDone={close}
           {...(asPrefilled

@@ -27,7 +27,7 @@
  * Every row this writes is an NB row with an NB id, created from an operator's
  * own curated dataset. No marketplace value seeds anything here, no marketplace
  * id is written, and nothing downstream keys on one. `externalIds.wikidataId`
- * is linkage for Team Management's "Discover", never resolution. Sources are an
+ * is linkage only, never resolution. Sources are an
  * INITIAL INPUT and this is the input step; after it, these rows are NB's.
  *
  * ## The rules, and why each exists
@@ -162,6 +162,14 @@
  *
  * Runbook: `docs/operations/neo676-mlb-pass.md`.
  *
+ * NEO-771 — the same pass for any id slot (`ID_SLOTS`). A player row may carry
+ * `sourceId: { slot, value }` (gsisId, espnAthleteId, nflverseCoach, stored in
+ * `playerSourceIds` through its owner module) and a team row
+ * `sourceId: { slot: "nflverseTeam", value }` (on `teams.externalIds`); each
+ * runs every step above in place of `mlbamId`, which stays as the MLB slot's
+ * synonym. `sourceTeamIds` is `mlbTeamIds` in the nflverseTeam slot. One id and
+ * one team list per row.
+ *
  * ## Chunking — TWO bounds, because a row is not a unit of cost
  *
  * Each mutation is one Convex transaction, so the caller loops in chunks of at
@@ -257,11 +265,28 @@ import {
 // NEO-676 — the MLB link pass: the id guard, the birth date guard and the
 // league class / parent club shapes the pass's new inputs go through.
 import { isMlbamId } from "./lib/mlbamId";
+// NEO-771 — the other outside-source slots, their guards, and the one module
+// that may read or write the player side table.
+import {
+  isEspnAthleteId,
+  isGsisId,
+  isNflverseCoachKey,
+  isNflverseTeamCode,
+  playerSourceSlotValidator,
+  type PlayerSourceSlot,
+} from "./lib/sourceSlots";
+import {
+  linkPlayerSourceId,
+  playerIdsBySourceId,
+  sourceIdsOfPlayer,
+} from "./lib/playerSourceIds";
 import {
   pickByTeams,
   stintsFitCareer,
   type StintTeamFacts,
 } from "./lib/mlbSync/adoptTeams";
+// NEO-771 — the same team test for an nflverse person, keyed on the team code.
+import { nflStintsFitCareer } from "./lib/footballSync/nflWorld";
 import { isBirthDate } from "./lib/birthDate";
 import {
   MAX_MINOR_LEAGUE_CLASSES,
@@ -449,6 +474,17 @@ const yearsValidator = v.object({ from: v.number(), to: v.optional(v.number()) }
  * parses them. A result omits the list when it is empty, so a row that is not
  * part of the MLB pass reports exactly what it always did.
  */
+/** NEO-771 — a row's `sourceId` for a player: one side-table slot and its value. */
+const playerSourceIdValidator = v.object({
+  slot: playerSourceSlotValidator,
+  value: v.string(),
+});
+/** A row's `sourceId` for a team: a `teams.externalIds` slot beside `mlbamId`. */
+const teamSourceIdValidator = v.object({
+  slot: v.literal("nflverseTeam"),
+  value: v.string(),
+});
+
 const disagreementValidator = v.object({
   field: v.string(),
   nb: v.string(),
@@ -503,6 +539,11 @@ const teamRowValidator = v.object({
   wikidataId: v.optional(v.string()),
   /** NEO-676 — MLB's club id; matched first, era-narrowed. A link, never a name. */
   mlbamId: v.optional(v.number()),
+  /**
+   * NEO-771 — another source's team id (`nflverseTeam`), handled exactly as
+   * `mlbamId` is. One id per row: never sent beside `mlbamId`.
+   */
+  sourceId: v.optional(teamSourceIdValidator),
   /** NEO-676 — which NB MLB era row this minor-league team's parent was, by season. */
   parentClubs: v.optional(parentClubsValidator),
   decision: v.optional(teamDecisionValidator),
@@ -536,6 +577,8 @@ const teamResultValidator = v.object({
       v.literal("alias"),
       v.literal("decision"),
       v.literal("mlbamId"),
+      // NEO-771 — found by the row's `sourceId` slot.
+      v.literal("nflverseTeam"),
     ),
   ),
   /** The incoming string that matched, when `matchedBy` is `alias`. */
@@ -695,7 +738,7 @@ function assertYears(
 
 /**
  * A Wikidata id is `Q<digits>` or it is refused — not dropped, as
- * `teams.applyEnrichmentInternal` drops one, because this value comes off a
+ * `players.applyEnrichmentInternal` drops one, because this value comes off a
  * curated dataset with an operator in the path and a bad one is a dataset bug
  * they should hear about.
  */
@@ -746,25 +789,247 @@ function boundedMlbTeamIds(raw: ReadonlyArray<number>, key: string): number[] {
   return [...raw];
 }
 
+// ---------------------------------------------------------------------------
+// NEO-771 — the id slot registry
+// ---------------------------------------------------------------------------
+
 /**
- * One MLB id on two rows of one call is the driver's bug (two MLB people never
- * share an id): the second row would find the first's new row by that id and
- * the pair would report as one. Refused up front, naming both rows. Not used
- * for teams: one club id spans every era row of the franchise.
+ * Every outside-source id slot a loader row may carry: its guard, what a
+ * refusal calls it, and where it lives. `mlbamId` stays in the row's
+ * `externalIds` (players and teams); the newer player slots live in the
+ * `playerSourceIds` side table, reached only through its owner module; the
+ * team slots are `teams.externalIds` fields. The loaders read and write a slot
+ * only through the helpers below, so a slot behaves the way `mlbamId` always
+ * has wherever it is stored: matched first, refused when repeated in a call,
+ * held on a conflict, gap-filled on an adopt, attached on a create.
  */
-function assertNoRepeatedMlbamIds(
-  rows: ReadonlyArray<{ label: string; mlbamId: number | undefined }>,
-): void {
-  const seen = new Map<number, string>();
-  for (const { label, mlbamId } of rows) {
-    if (mlbamId === undefined) continue;
-    const first = seen.get(mlbamId);
-    if (first !== undefined) {
+const ID_SLOTS = {
+  mlbamId: { label: "MLB id", guard: isMlbamId, storage: "externalIds" },
+  gsisId: { label: "NFL player id", guard: isGsisId, storage: "playerSourceIds" },
+  espnAthleteId: { label: "ESPN athlete id", guard: isEspnAthleteId, storage: "playerSourceIds" },
+  nflverseCoach: { label: "nflverse coach key", guard: isNflverseCoachKey, storage: "playerSourceIds" },
+  nflverseTeam: { label: "nflverse team code", guard: isNflverseTeamCode, storage: "externalIds" },
+} as const satisfies Record<
+  string,
+  { label: string; guard: (x: unknown) => boolean; storage: "externalIds" | "playerSourceIds" }
+>;
+
+/** A player's id on a loader row. `mlbamId` is a number; the side-table slots are canonical text. */
+type PlayerLink = { slot: "mlbamId"; value: number } | { slot: PlayerSourceSlot; value: string };
+/** A team's id on a loader row. Both live in `teams.externalIds`. */
+type TeamLink = { slot: "mlbamId"; value: number } | { slot: "nflverseTeam"; value: string };
+type PlayerLinkSlot = PlayerLink["slot"];
+type TeamLinkSlot = TeamLink["slot"];
+
+/** A side-table or team slot value, or the call is refused naming the row and slot, never the value. */
+function boundedSourceValue(
+  slot: Exclude<keyof typeof ID_SLOTS, "mlbamId">,
+  raw: string,
+  key: string,
+): string {
+  if (!ID_SLOTS[slot].guard(raw)) {
+    throw new ConvexError(`The ${ID_SLOTS[slot].label} for "${key}" is not valid.`);
+  }
+  return raw;
+}
+
+/** Two ids on one row would be two answers to "who is this"; one slot per row. */
+function assertOneLink(row: { mlbamId?: number; sourceId?: unknown }, key: string): void {
+  if (row.mlbamId !== undefined && row.sourceId !== undefined) {
+    throw new ConvexError(`"${key}" carries both mlbamId and sourceId; send one id per row.`);
+  }
+}
+
+/** The row's player id, bounded. `mlbamId` is the synonym for the MLB slot. */
+function rowPlayerLink(
+  row: { mlbamId?: number; sourceId?: { slot: PlayerSourceSlot; value: string } },
+  key: string,
+): PlayerLink | undefined {
+  assertOneLink(row, key);
+  if (row.mlbamId !== undefined) {
+    return { slot: "mlbamId", value: boundedMlbamId(row.mlbamId, key) };
+  }
+  if (row.sourceId !== undefined) {
+    return {
+      slot: row.sourceId.slot,
+      value: boundedSourceValue(row.sourceId.slot, row.sourceId.value, key),
+    };
+  }
+  return undefined;
+}
+
+/** The row's team id, bounded. `mlbamId` is the synonym for the MLB slot. */
+function rowTeamLink(
+  row: { mlbamId?: number; sourceId?: { slot: "nflverseTeam"; value: string } },
+  key: string,
+): TeamLink | undefined {
+  assertOneLink(row, key);
+  if (row.mlbamId !== undefined) {
+    return { slot: "mlbamId", value: boundedMlbamId(row.mlbamId, key) };
+  }
+  if (row.sourceId !== undefined) {
+    return {
+      slot: row.sourceId.slot,
+      value: boundedSourceValue(row.sourceId.slot, row.sourceId.value, key),
+    };
+  }
+  return undefined;
+}
+
+/** The value a team holds in a slot, read off the row in hand (no read). */
+function heldTeamLink(team: Doc<"teams">, slot: TeamLinkSlot): number | string | undefined {
+  return team.externalIds?.[slot];
+}
+
+/**
+ * The value a player holds in a slot. `externalIds.mlbamId` is read off the
+ * row in hand; a side-table slot costs one indexed read (`onRead`).
+ */
+async function heldPlayerLink(
+  ctx: QueryCtx | MutationCtx,
+  player: Doc<"players">,
+  slot: PlayerLinkSlot,
+  onRead: () => void,
+): Promise<number | string | undefined> {
+  if (slot === "mlbamId") return player.externalIds?.mlbamId;
+  onRead();
+  return (await sourceIdsOfPlayer(ctx, player._id))[slot];
+}
+
+/**
+ * Attach a side-table slot to a player the loader has already cleared: step 0
+ * found no other live holder and the player holds nothing in the slot. Any
+ * other answer from the owner means that check was wrong, so the transaction
+ * is rolled back rather than a link being lost or doubled.
+ */
+async function attachSourceId(
+  ctx: MutationCtx,
+  playerId: Id<"players">,
+  link: { slot: PlayerSourceSlot; value: string },
+): Promise<void> {
+  const outcome = await linkPlayerSourceId(ctx, playerId, link.slot, link.value);
+  if (outcome !== "linked" && outcome !== "alreadyLinked") {
+    throw new Error(`bulkLoad: attaching ${link.slot} returned ${outcome} after the holder check.`);
+  }
+}
+
+/**
+ * The live players holding a link, `.take(2)` so a second holder is seen and
+ * becomes a tie. `onRead` counts each read.
+ */
+async function playersHoldingLink(
+  ctx: QueryCtx | MutationCtx,
+  link: PlayerLink,
+  onRead: (n: number) => void,
+): Promise<Doc<"players">[]> {
+  if (link.slot === "mlbamId") {
+    const mlbamId = link.value;
+    const rows = await ctx.db
+      .query("players")
+      .withIndex("by_mlbam_id", (q) => q.eq("externalIds.mlbamId", mlbamId))
+      .take(2);
+    onRead(1);
+    return rows;
+  }
+  const ids = await playerIdsBySourceId(ctx, link.slot, link.value, 2);
+  const rows: Doc<"players">[] = [];
+  for (const id of ids) {
+    const player = await ctx.db.get(id);
+    if (player) rows.push(player);
+  }
+  // The index read, the owner's liveness get per hit, and this get per hit.
+  onRead(1 + 2 * ids.length);
+  return rows;
+}
+
+/** Every team row holding a team link (one code or club id spans era rows). */
+async function teamsHoldingLink(
+  ctx: QueryCtx | MutationCtx,
+  link: TeamLink,
+  limit: number,
+): Promise<Doc<"teams">[]> {
+  if (link.slot === "mlbamId") {
+    const mlbamId = link.value;
+    return await ctx.db
+      .query("teams")
+      .withIndex("by_mlbam_id", (q) => q.eq("externalIds.mlbamId", mlbamId))
+      .take(limit);
+  }
+  const code = link.value;
+  return await ctx.db
+    .query("teams")
+    .withIndex("by_nflverse_team", (q) => q.eq("externalIds.nflverseTeam", code))
+    .take(limit);
+}
+
+/** A person's career teams in one team slot: the input to the NEO-701 team test. */
+type TeamCareer =
+  | { slot: "mlbamId"; ids: ReadonlySet<number> }
+  | { slot: "nflverseTeam"; ids: ReadonlySet<string> };
+
+/** The row's career team ids, bounded. `mlbTeamIds` is the synonym for the MLB slot. */
+function rowTeamCareer(
+  row: {
+    mlbTeamIds?: ReadonlyArray<number>;
+    sourceTeamIds?: { slot: "nflverseTeam"; values: ReadonlyArray<string> };
+  },
+  key: string,
+): TeamCareer | undefined {
+  if (row.mlbTeamIds !== undefined && row.sourceTeamIds !== undefined) {
+    throw new ConvexError(
+      `"${key}" carries both mlbTeamIds and sourceTeamIds; send one team list per row.`,
+    );
+  }
+  if (row.mlbTeamIds !== undefined) {
+    return { slot: "mlbamId", ids: new Set(boundedMlbTeamIds(row.mlbTeamIds, key)) };
+  }
+  if (row.sourceTeamIds !== undefined) {
+    const { slot, values } = row.sourceTeamIds;
+    if (values.length > MAX_ROSTER_MLB_TEAM_IDS) {
       throw new ConvexError(
-        `The MLB id ${mlbamId} is on both "${first}" and "${label}" in this call.`,
+        `"${key}" has ${values.length} team ids; the limit is ${MAX_ROSTER_MLB_TEAM_IDS}.`,
       );
     }
-    seen.set(mlbamId, label);
+    for (const value of values) boundedSourceValue(slot, value, key);
+    return { slot, ids: new Set(values) };
+  }
+  return undefined;
+}
+
+/** NEO-701's team test, in the career's slot: every in-world stint sits on one of its teams. */
+function stintsFitTeamCareer(
+  facts: ReadonlyArray<ReadStintTeamFacts | null>,
+  career: TeamCareer,
+): boolean {
+  return career.slot === "mlbamId"
+    ? stintsFitCareer(facts, career.ids)
+    : nflStintsFitCareer(facts, career.ids);
+}
+
+/**
+ * One id on two rows of one call is the driver's bug (two people never share
+ * an id): the second row would find the first's new row by that id and the
+ * pair would report as one. Refused up front, naming both rows. Not used for
+ * teams: one club id spans every era row of the franchise. Keyed by slot, so
+ * one value in two different slots is not a repeat. An MLB id is echoed (as
+ * it always was); a side-table value is not.
+ */
+function assertNoRepeatedIds(
+  rows: ReadonlyArray<{ label: string; slot: PlayerLinkSlot; value: number | string | undefined }>,
+): void {
+  const seen = new Map<string, string>();
+  for (const { label, slot, value } of rows) {
+    if (value === undefined) continue;
+    const seenKey = `${slot}\u0000${String(value)}`;
+    const first = seen.get(seenKey);
+    if (first !== undefined) {
+      throw new ConvexError(
+        slot === "mlbamId"
+          ? `The MLB id ${value} is on both "${first}" and "${label}" in this call.`
+          : `The same ${ID_SLOTS[slot].label} is on both "${first}" and "${label}" in this call.`,
+      );
+    }
+    seen.set(seenKey, label);
   }
 }
 
@@ -987,8 +1252,8 @@ export async function loadLeagues(
   write: boolean,
 ) {
   assertChunkSize(args.leagues.length, MAX_LEAGUES_PER_CALL, "leagues");
-  assertNoRepeatedMlbamIds(
-    args.leagues.map((l) => ({ label: l.name, mlbamId: l.mlbamId })),
+  assertNoRepeatedIds(
+    args.leagues.map((l) => ({ label: l.name, slot: "mlbamId" as const, value: l.mlbamId })),
   );
   const sportId = await requireSportId(ctx, args.sport);
   const mutationCtx = write ? (ctx as MutationCtx) : null;
@@ -1356,6 +1621,8 @@ type TeamRowInput = {
   yearsActive?: { from: number; to?: number };
   wikidataId?: string;
   mlbamId?: number;
+  /** NEO-771 — another source's team id, as `mlbamId`; never both. */
+  sourceId?: { slot: "nflverseTeam"; value: string };
   parentClubs?: ParentClubEntry[];
   decision?: { adopt: Id<"teams"> } | { create: true };
 };
@@ -1368,7 +1635,7 @@ type TeamResult = {
   key: string;
   id: Id<"teams"> | null;
   status: TeamStatus;
-  matchedBy?: "name" | "alias" | "decision" | "mlbamId";
+  matchedBy?: "name" | "alias" | "decision" | TeamLinkSlot;
   matchedOn?: string;
   suggestion?: { location?: string; name: string };
   filled?: string[];
@@ -1578,8 +1845,9 @@ export async function loadTeams(
     }
     if (row.yearsActive) assertYears(row.yearsActive, "A team span", key);
     const wikidataId = row.wikidataId ? boundedQid(row.wikidataId, key) : undefined;
-    const mlbamId =
-      row.mlbamId === undefined ? undefined : boundedMlbamId(row.mlbamId, key);
+    // NEO-771 — the row's id, in whichever team slot it came (`mlbamId` is
+    // the MLB slot). Every NEO-676 step below reads it through the slot.
+    const teamLink = rowTeamLink(row, key);
     const parentClubs = row.parentClubs
       ? await boundedParentClubs(row.parentClubs, key)
       : undefined;
@@ -1590,7 +1858,7 @@ export async function loadTeams(
     // answering to the name hold the row (nothing written); one is resolved
     // here so the adopt can compare it with the league the team already has.
     let resolvedLeagueId: Id<"leagues"> | undefined;
-    if (mlbamId !== undefined && row.league) {
+    if (teamLink !== undefined && row.league) {
       const tied = await leagueTie(row.league, key);
       if (tied.length > 0) {
         results.push({
@@ -1650,7 +1918,7 @@ export async function loadTeams(
 
     const adopt = async (
       existing: Doc<"teams">,
-      how: { matchedBy: "name" | "alias" | "decision" | "mlbamId"; matchedOn?: string },
+      how: { matchedBy: "name" | "alias" | "decision" | TeamLinkSlot; matchedOn?: string },
       skippedIn: AliasOwner[],
     ): Promise<TeamResult> => {
       /*
@@ -1658,15 +1926,15 @@ export async function loadTeams(
        * already carries a different MLB id, so it is not this club. Nothing is
        * written; a replayed `adopt` decision is the operator's answer.
        */
-      const heldMlbamId = existing.externalIds?.mlbamId;
-      if (mlbamId !== undefined && heldMlbamId !== undefined && heldMlbamId !== mlbamId) {
+      const heldId = teamLink !== undefined ? heldTeamLink(existing, teamLink.slot) : undefined;
+      if (teamLink !== undefined && heldId !== undefined && heldId !== teamLink.value) {
         return {
           key,
           id: null,
           status: "ambiguous",
           candidates: [candidateOf(existing)],
           disagreements: [
-            { field: "mlbamId", nb: String(heldMlbamId), mlb: String(mlbamId) },
+            { field: teamLink.slot, nb: String(heldId), mlb: String(teamLink.value) },
           ],
         };
       }
@@ -1699,15 +1967,15 @@ export async function loadTeams(
         }
       }
 
-      if (mlbamId !== undefined) {
+      if (teamLink !== undefined) {
         // NEO-676 — the link, only where the row has none (always spread: the
         // Wikidata id may sit beside it, or be written just above).
-        if (heldMlbamId === undefined) {
+        if (heldId === undefined) {
           patch.externalIds = {
             ...((patch.externalIds as object | undefined) ?? existing.externalIds ?? {}),
-            mlbamId,
+            [teamLink.slot]: teamLink.value,
           };
-          filled.push("mlbamId");
+          filled.push(teamLink.slot);
         }
         // A league the row already has outranks MLB's; the difference is
         // reported, never written.
@@ -1974,7 +2242,7 @@ export async function loadTeams(
        * filters to no-id rows with overlapping years and ranks them with the
        * same ranker, independent of the informational `nearExisting` cut.
        */
-      if (mlbamId !== undefined && !decided && leagueId) {
+      if (teamLink !== undefined && !decided && leagueId) {
         let leagueHits: Doc<"teams">[] = [];
         if (term) {
           leagueHits = await ctx.db
@@ -1990,7 +2258,7 @@ export async function loadTeams(
         }
         const noIdHits = leagueHits.filter(
           (hit) =>
-            hit.externalIds?.mlbamId === undefined &&
+            heldTeamLink(hit, teamLink.slot) === undefined &&
             erasOverlap(hit.yearsActive, row.yearsActive),
         );
         const namedNoId = noIdHits.map((hit) => ({ hit, name: teamFullName(hit) }));
@@ -2025,11 +2293,11 @@ export async function loadTeams(
           ...(leagueId ? { leagueId } : {}),
           ...(row.yearsActive ? { yearsActive: row.yearsActive } : {}),
           ...(safeAliases.length > 0 ? { aliases: safeAliases } : {}),
-          ...(wikidataId || mlbamId !== undefined
+          ...(wikidataId || teamLink !== undefined
             ? {
                 externalIds: {
                   ...(wikidataId ? { wikidataId } : {}),
-                  ...(mlbamId !== undefined ? { mlbamId } : {}),
+                  ...(teamLink !== undefined ? { [teamLink.slot]: teamLink.value } : {}),
                 },
               }
             : {}),
@@ -2075,11 +2343,8 @@ export async function loadTeams(
     // The single id-holder step 0 set aside because an exact-name row of its
     // own overlaps; a replayed `create` must still hold on it.
     let downgradedHolder: Doc<"teams"> | undefined;
-    if (mlbamId !== undefined) {
-      const scanned = await ctx.db
-        .query("teams")
-        .withIndex("by_mlbam_id", (q) => q.eq("externalIds.mlbamId", mlbamId))
-        .take(TEAM_ERA_SCAN_LIMIT);
+    if (teamLink !== undefined) {
+      const scanned = await teamsHoldingLink(ctx, teamLink, TEAM_ERA_SCAN_LIMIT);
       ops += 1;
       idScanFull = scanned.length >= TEAM_ERA_SCAN_LIMIT;
       const byId = scanned.filter((team) => team.sportId === sportId);
@@ -2144,15 +2409,14 @@ export async function loadTeams(
           ops += 1;
           // An exact-name row carrying a different MLB id is another club's
           // row, not this team's: it never displaces the id match.
-          const ownRow = exact.some(
-            (team) =>
+          const ownRow = exact.some((team) => {
+            const held = heldTeamLink(team, teamLink.slot);
+            return (
               team._id !== holder._id &&
-              !(
-                team.externalIds?.mlbamId !== undefined &&
-                team.externalIds.mlbamId !== mlbamId
-              ) &&
-              erasOverlap(team.yearsActive, row.yearsActive),
-          );
+              !(held !== undefined && held !== teamLink.value) &&
+              erasOverlap(team.yearsActive, row.yearsActive)
+            );
+          });
           if (ownRow) {
             downgradedHolder = holder;
             idMatch = { kind: "none" };
@@ -2167,13 +2431,14 @@ export async function loadTeams(
       candidates: teamsOnId.map(candidateOf),
       disagreements: [
         {
-          field: "mlbamId",
+          // `heldOnId` is reached only when the row carries an id.
+          field: teamLink?.slot ?? "mlbamId",
           nb: idScanFull
             ? `${TEAM_ERA_SCAN_LIMIT} or more teams hold this id`
             : teamsOnId
                 .map((t) => `${teamFullName(t)} ${describeYears(t.yearsActive)}`)
                 .join("; "),
-          mlb: `${mlbamId} ${describeYears(row.yearsActive)}`,
+          mlb: `${teamLink?.value} ${describeYears(row.yearsActive)}`,
         },
       ],
     });
@@ -2251,7 +2516,7 @@ export async function loadTeams(
 
     // ---- 1b. NEO-676: by MLB id (read in step 0) --------------------------
 
-    if (mlbamId !== undefined) {
+    if (teamLink !== undefined) {
       if (idMatch.kind === "several") {
         results.push(heldOnId(idMatch.teams));
         continue;
@@ -2264,7 +2529,7 @@ export async function loadTeams(
           );
           continue;
         }
-        results.push(await adopt(idMatch.team, { matchedBy: "mlbamId" }, []));
+        results.push(await adopt(idMatch.team, { matchedBy: teamLink.slot }, []));
         continue;
       }
     }
@@ -2340,7 +2605,7 @@ export async function loadTeams(
               },
             }
           : null;
-    if (found && mlbamId !== undefined && found.how.matchedBy === "alias") {
+    if (found && teamLink !== undefined && found.how.matchedBy === "alias") {
       // NEO-676 — found only under another label: NB calls this club something
       // else. Held; the operator's `adopt` answer settles it.
       results.push({
@@ -2939,6 +3204,9 @@ function cachedTeamReader(
   };
 }
 
+/** What `readStintTeamFacts` reads of a team: the MLB facts plus each team slot's id. */
+export type ReadStintTeamFacts = StintTeamFacts & { nflverseTeam?: string };
+
 /** The reads `readStintTeamFacts` shares across one call: teams, and their leagues' levels. */
 export type StintFactCaches = {
   teams: Map<string, Doc<"teams"> | null>;
@@ -2957,9 +3225,9 @@ export async function readStintTeamFacts(
   sportId: Id<"selectorOptions">,
   caches: StintFactCaches,
   onRead: () => void,
-): Promise<Array<StintTeamFacts | null>> {
+): Promise<Array<ReadStintTeamFacts | null>> {
   const readTeam = cachedTeamReader(ctx, caches.teams, onRead);
-  const out: Array<StintTeamFacts | null> = [];
+  const out: Array<ReadStintTeamFacts | null> = [];
   const seen = new Set<string>();
   for (const stint of player.teamYears ?? []) {
     if (seen.has(stint.teamId)) continue;
@@ -2985,6 +3253,10 @@ export async function readStintTeamFacts(
       hasParentClub: (team.parentClubs?.length ?? 0) > 0,
       ...(team.externalIds?.mlbamId !== undefined
         ? { mlbamId: team.externalIds.mlbamId }
+        : {}),
+      // NEO-771 — the team's nflverse code, for the same test in that slot.
+      ...(team.externalIds?.nflverseTeam !== undefined
+        ? { nflverseTeam: team.externalIds.nflverseTeam }
         : {}),
     });
   }
@@ -3463,11 +3735,25 @@ const rosterPlayerRowValidator = v.object({
   /** NEO-676 — MLB's person id: matched first, and filled onto an adopted row. */
   mlbamId: v.optional(v.number()),
   /**
+   * NEO-771 — another source's person id (`gsisId`, `espnAthleteId`,
+   * `nflverseCoach`), handled exactly as `mlbamId` is: matched first, refused
+   * when repeated in the call, held on a conflict, filled onto an adopted or
+   * created row. One id per row: never sent beside `mlbamId`.
+   */
+  sourceId: v.optional(playerSourceIdValidator),
+  /**
    * NEO-701 — the MLB club ids MLB lists for this person (his career, plus the
    * roster he was read from). When present, a name match is also tested
    * against the teams NB holds for the candidate (`lib/mlbSync/adoptTeams.ts`).
    */
   mlbTeamIds: v.optional(v.array(v.number())),
+  /**
+   * NEO-771 — the same list in another team slot (`nflverseTeam` codes),
+   * tested the same way against that slot's world. Never beside `mlbTeamIds`.
+   */
+  sourceTeamIds: v.optional(
+    v.object({ slot: v.literal("nflverseTeam"), values: v.array(v.string()) }),
+  ),
   aliases: v.optional(v.array(v.string())),
   stints: v.array(rosterStintValidator),
   decision: v.optional(rosterDecisionValidator),
@@ -3492,6 +3778,10 @@ const rosterBirthYearCheckValidator = v.union(
   v.literal("decision"),
   // NEO-676 — the player was found by MLB id, not by name and year.
   v.literal("mlbamId"),
+  // NEO-771 — found by the row's `sourceId` slot, the same way.
+  v.literal("gsisId"),
+  v.literal("espnAthleteId"),
+  v.literal("nflverseCoach"),
 );
 
 const rosterPlayerResultValidator = v.object({
@@ -3517,6 +3807,10 @@ const rosterPlayerResultValidator = v.object({
       v.literal("alias"),
       v.literal("decision"),
       v.literal("mlbamId"),
+      // NEO-771 — found by the row's `sourceId` slot.
+      v.literal("gsisId"),
+      v.literal("espnAthleteId"),
+      v.literal("nflverseCoach"),
     ),
   ),
   /** Adopt and `held`: what, if anything, confirmed the player by birth year. */
@@ -3805,8 +4099,13 @@ export async function loadRosterPlayers(
     }
     keysSeen.add(key);
   }
-  assertNoRepeatedMlbamIds(
-    args.players.map((p) => ({ label: p.key, mlbamId: p.mlbamId })),
+  // NEO-771 — every slot, keyed by slot; `mlbamId` is the MLB slot's synonym.
+  assertNoRepeatedIds(
+    args.players.map((p) =>
+      p.mlbamId === undefined && p.sourceId !== undefined
+        ? { label: p.key, slot: p.sourceId.slot, value: p.sourceId.value }
+        : { label: p.key, slot: "mlbamId" as const, value: p.mlbamId },
+    ),
   );
 
   let ops = 0;
@@ -3842,15 +4141,21 @@ export async function loadRosterPlayers(
     const aliasesIn = boundedAliasList(row.aliases, key);
     const decision = row.decision;
     // NEO-676 — the MLB link pass inputs, and where this row and NB disagree.
-    const mlbamId =
-      row.mlbamId === undefined ? undefined : boundedMlbamId(row.mlbamId, key);
+    // NEO-771 — the row's id, in whichever player slot it came (`mlbamId` is
+    // the MLB slot). Every NEO-676 step below reads it through the slot.
+    const idLink = rowPlayerLink(row, key);
+    /** What this player holds in the row's slot; a side-table slot costs a read. */
+    const heldId = (p: Doc<"players">) =>
+      heldPlayerLink(ctx, p, idLink!.slot, () => {
+        ops += 1;
+      });
     const birthDate =
       row.birthDate === undefined
         ? undefined
         : boundedBirthDate(row.birthDate, row.birthYear, key);
     // NEO-701 — the clubs MLB lists for this person: present only on the MLB link pass.
-    const mlbTeamIds =
-      row.mlbTeamIds === undefined ? undefined : boundedMlbTeamIds(row.mlbTeamIds, key);
+    // NEO-771 — or another source's teams, in that team slot.
+    const teamCareer = rowTeamCareer(row, key);
     const dis: Disagreement[] = [];
     /** Hold the row: nothing is written, the operator gets the candidates and `dis`. */
     const hold = (candidates: ReadonlyArray<Doc<"players">>) =>
@@ -3874,7 +4179,7 @@ export async function loadRosterPlayers(
 
     // ---- who is this row? --------------------------------------------------
     let player: Doc<"players"> | null = null;
-    let matchedBy: "name" | "alias" | "decision" | "mlbamId" = "name";
+    let matchedBy: "name" | "alias" | "decision" | PlayerLinkSlot = "name";
     let birthYearCheck: RosterBirthYearCheck = "match";
     let forked = false;
 
@@ -3884,17 +4189,15 @@ export async function loadRosterPlayers(
      * `.first()`), and the writers below never add a second.
      */
     let idRow: Doc<"players"> | null = null;
-    if (mlbamId !== undefined) {
-      const idRows = await ctx.db
-        .query("players")
-        .withIndex("by_mlbam_id", (q) => q.eq("externalIds.mlbamId", mlbamId))
-        .take(2);
-      ops += 1;
+    if (idLink !== undefined) {
+      const idRows = await playersHoldingLink(ctx, idLink, (n) => {
+        ops += n;
+      });
       if (idRows.length > 1) {
         dis.push({
-          field: "mlbamId",
+          field: idLink.slot,
           nb: idRows.map((p) => `${p.name} (${p._id})`).join("; "),
-          mlb: String(mlbamId),
+          mlb: String(idLink.value),
         });
         hold(idRows);
         continue;
@@ -3904,9 +4207,9 @@ export async function loadRosterPlayers(
         ops += 1;
         if (!(await playerBelongsToSport(ctx, idRow, sportId))) {
           dis.push({
-            field: "mlbamId",
+            field: idLink.slot,
             nb: `held by ${idRow.name} (${idRow._id}), outside this sport`,
-            mlb: String(mlbamId),
+            mlb: String(idLink.value),
           });
           hold([idRow]);
           continue;
@@ -3930,18 +4233,20 @@ export async function loadRosterPlayers(
             `can only pick between players that answer to the name being loaded.`,
         );
       }
-      if (mlbamId !== undefined) {
+      if (idLink !== undefined) {
         // NEO-676 — an identity conflict holds the row instead of failing the
         // chunk: the id is another player's, or this player carries another id.
-        const heldId = chosen.externalIds?.mlbamId;
         if (idRow && idRow._id !== chosen._id) {
           dis.push({
-            field: "mlbamId",
+            field: idLink.slot,
             nb: `held by ${idRow.name} (${idRow._id})`,
-            mlb: String(mlbamId),
+            mlb: String(idLink.value),
           });
-        } else if (heldId !== undefined && heldId !== mlbamId) {
-          dis.push({ field: "mlbamId", nb: String(heldId), mlb: String(mlbamId) });
+        } else {
+          const chosenId = await heldId(chosen);
+          if (chosenId !== undefined && chosenId !== idLink.value) {
+            dis.push({ field: idLink.slot, nb: String(chosenId), mlb: String(idLink.value) });
+          }
         }
         if (
           chosen.birthYear !== undefined &&
@@ -3993,8 +4298,8 @@ export async function loadRosterPlayers(
         continue;
       }
       player = idRow;
-      matchedBy = "mlbamId";
-      birthYearCheck = "mlbamId";
+      matchedBy = idLink!.slot;
+      birthYearCheck = idLink!.slot;
     } else if (!decision) {
       const found = await sameNamePlayers(ctx, nameNormalized, sportId);
       ops += 3 + found.length;
@@ -4022,12 +4327,11 @@ export async function loadRosterPlayers(
       // NEO-701 — the team test: a candidate fits when every MLB-world team in
       // its stints is a club MLB lists for him. One holding another MLB id is
       // flagged instead (main's hold path raises it).
-      if (mlbTeamIds !== undefined) {
-        const career = new Set(mlbTeamIds);
+      if (teamCareer !== undefined) {
         for (const c of candidates) {
           if (!c.player) continue;
-          const otherId = c.player.externalIds?.mlbamId;
-          if (mlbamId !== undefined && otherId !== undefined && otherId !== mlbamId) {
+          const otherId = idLink !== undefined ? await heldId(c.player) : undefined;
+          if (idLink !== undefined && otherId !== undefined && otherId !== idLink.value) {
             c.holdsOtherId = true;
             continue;
           }
@@ -4040,14 +4344,14 @@ export async function loadRosterPlayers(
               ops += 1;
             },
           );
-          c.fits = stintsFitCareer(facts, career);
+          c.fits = stintsFitTeamCareer(facts, teamCareer);
         }
       }
       const verdict = decideRosterIdentity(
         candidates,
         row.birthYear,
         found.length >= PLAYER_AMBIGUITY_SCAN_LIMIT,
-        mlbTeamIds !== undefined,
+        teamCareer !== undefined,
       );
 
       if (verdict.kind === "ambiguous") {
@@ -4077,11 +4381,12 @@ export async function loadRosterPlayers(
           continue;
         }
         const check = rosterBirthYearCheck(row.birthYear, c.birthYear);
-        const otherId = c.player?.externalIds?.mlbamId;
-        if (mlbamId !== undefined && otherId !== undefined && otherId !== mlbamId) {
+        const otherId =
+          idLink !== undefined && c.player ? await heldId(c.player) : undefined;
+        if (idLink !== undefined && otherId !== undefined && otherId !== idLink.value) {
           // NEO-676 — the player the name found is already linked to another
           // MLB person: two people, or a wrong link. Held, never relinked.
-          dis.push({ field: "mlbamId", nb: String(otherId), mlb: String(mlbamId) });
+          dis.push({ field: idLink.slot, nb: String(otherId), mlb: String(idLink.value) });
           hold([c.player!]);
           continue;
         }
@@ -4108,9 +4413,9 @@ export async function loadRosterPlayers(
     // player says one is. The answer cannot mint a second holder of the id.
     if (decision && "create" in decision && idRow) {
       dis.push({
-        field: "mlbamId",
+        field: idLink!.slot,
         nb: `held by ${idRow.name} (${idRow._id})`,
-        mlb: String(mlbamId),
+        mlb: String(idLink!.value),
       });
       hold([idRow]);
       continue;
@@ -4152,10 +4457,17 @@ export async function loadRosterPlayers(
         birthYear?: number;
         externalIds?: { wikidataId?: string; mlbamId?: number };
       } = {};
-      if (mlbamId !== undefined) {
-        if (player.externalIds?.mlbamId === undefined) {
-          link.externalIds = { ...(player.externalIds ?? {}), mlbamId };
-          filled.push("mlbamId");
+      // NEO-771 — a side-table slot to attach after the player write.
+      let fillSourceId: { slot: PlayerSourceSlot; value: string } | null = null;
+      if (idLink !== undefined) {
+        if (idLink.slot === "mlbamId") {
+          if (player.externalIds?.mlbamId === undefined) {
+            link.externalIds = { ...(player.externalIds ?? {}), mlbamId: idLink.value };
+            filled.push("mlbamId");
+          }
+        } else if ((await heldId(player)) === undefined) {
+          fillSourceId = { slot: idLink.slot, value: idLink.value };
+          filled.push(idLink.slot);
         }
         if (birthDate !== undefined) {
           const dateYear = Number(birthDate.slice(0, 4));
@@ -4190,6 +4502,13 @@ export async function loadRosterPlayers(
         if (aliasesChanged) {
           await syncPlayerAliases(mutationCtx, { playerId: player._id, aliases: merged.next });
           ops += 3 + merged.added;
+        }
+      }
+      if (fillSourceId) {
+        // The holder check and the insert.
+        ops += 2;
+        if (mutationCtx) {
+          await attachSourceId(mutationCtx, player._id, fillSourceId);
         }
       }
       results.push({
@@ -4245,7 +4564,7 @@ export async function loadRosterPlayers(
      * may well be him. Held, nothing written; `{ create: true }` is the
      * operator's "no, a different man" and skips it.
      */
-    if (mlbamId !== undefined && decision === undefined) {
+    if (idLink !== undefined && decision === undefined) {
       const likely = nearExisting.filter(
         (n) =>
           n.confidence === "close" &&
@@ -4287,12 +4606,16 @@ export async function loadRosterPlayers(
         sportId,
         ...(createBirthYear !== undefined ? { birthYear: createBirthYear } : {}),
         ...(birthDate !== undefined ? { birthDate } : {}),
-        ...(mlbamId !== undefined ? { externalIds: { mlbamId } } : {}),
+        ...(idLink?.slot === "mlbamId" ? { externalIds: { mlbamId: idLink.value } } : {}),
         ...(aliases.length ? { aliases } : {}),
         ...(career.length ? { teamYears: sortTeamYears(career) } : {}),
         lastUpdated: Date.now(),
       });
       ops += 1;
+      if (idLink !== undefined && idLink.slot !== "mlbamId") {
+        await attachSourceId(mutationCtx, createdId, idLink);
+        ops += 2;
+      }
       if (aliases.length) {
         await syncPlayerAliases(mutationCtx, { playerId: createdId, aliases });
         ops += 3 + aliases.length;

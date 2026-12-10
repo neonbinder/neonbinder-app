@@ -90,7 +90,7 @@
 - [Team Management eras](patterns_team_management_era_alias_specs.md) — re-filter after reload
 - [Copy absence](patterns_copy_absence_keys_on_the_refusal_clause.md) — key a count-0 on the refusal clause
 - [Same-name eras](patterns_same_name_team_eras_unprovable_on_a_card.md) — alias holder makes the drawer the proof
-- [Stuck lookup validators](patterns_stuck_looking_up_check_returns_validators.md) — read Convex logs first
+- [Stuck lookup validators](patterns_stuck_looking_up_check_returns_validators.md) — spinner or "An error occurred" page: ReturnsValidationError first
 - [Pick List bands](patterns_pick_list_title_bands_and_probing_a_query.md) — NEO-590 band rowheaders
 - [Pick List Condensed columns](patterns_pick_list_condensed_columns_and_variant_rule.md) — NEO-753 header array, Variant cell by index, rule colour via toHaveCSS; no chip: sr-only kind measured, regex keeps trailing space
 - [Seed review state](patterns_seeding_a_review_state_for_screenshots.md) — scratchpad script over /testing hops
@@ -263,5 +263,13 @@
 - [Prove not clipped](patterns_prove_an_element_is_not_clipped.md) — scroll the row, not the tile; ratio 0.99; wide plant passes on mobile
 - [Stale effect eats focus ref](patterns_pending_focus_ref_eaten_by_a_stale_effect.md) — intermittent toBeFocused after an action; no-act createRoot repro
 - [Parallel build re-run reds](patterns_parallel_build_rerun_on_one_seed_reds_at_first_tick.md) — 2nd run per seed deletes 2x303 cards, tick 1 > 7 s; before/after log timing
+- [eBay item read-back](patterns_ebay_item_read_back_from_the_fake.md) — NEO-773 ebayFake.item: package/oz/thickness; minted number; 1 oz precondition
+- [Update Cards specs](patterns_copy_to_cards_specs.md) — NEO-773 (was Copy to Cards) cells, live note, confirm, ledger region, own-row proof, plant
+- [Parent row panel + save toast](patterns_parent_row_panel_and_shared_save_toast.md) — repick never clears child; drill w/o variant, Back proof; 6 s toast outlives row
+- [Row edits follow down (NEO-773)](patterns_row_attribute_edits_follow_down_neo773.md) — parent save carries to rows holding old/none; cards never; drift-grep recipe
+- [Football take-off](patterns_football_link_take_off_spec.md) — NEO-771 seed hop, ESPN first, ZZ codes, Dismiss settles
+- [Sport-row label spec](patterns_sport_row_label_spec_on_a_read_only_catalogue_player.md) — NEO-771: restore seen value; Football needs recorded name, read Dan Marino
+- [Football no-match pool](patterns_record_a_football_no_match_pool.md) — §4a capture, resolveNamesForReview check, fuzzy Players filter
+- [Remove Sync Links specs](patterns_remove_sync_links_specs_and_staged_renames.md) — NEO-771 handles; button proves a stored link; git mv swept by a sibling
 - [fill races late hydration](patterns_fill_races_a_late_hydrating_form.md) — saved value prefixed to typed text = fill before load; fix = status + mount on answer
 - [NEO-774 lost create](patterns_neo774_myslabs_lost_create_and_held_panel.md) — fault before listable, run-1 gate, held line only via dashboard tile

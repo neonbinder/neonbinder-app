@@ -9,7 +9,7 @@ import {
   type RefObject,
 } from "react";
 import { useSearchParams } from "react-router";
-import { useAction, useMutation, useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
@@ -49,7 +49,6 @@ import { stintRange } from "@/lib/players/stint-range";
 // every screen that does it.
 import { teamTextColor } from "@/lib/teams/team-text-color";
 import {
-  MLB_PENDING_NOTE,
   MlbPendingGlyph,
   MlbReviewList,
   MlbReviewToggle,
@@ -58,12 +57,10 @@ import {
   useMlbBirthDateOpen,
   useMlbReview,
 } from "./MlbSuggestionBlock";
-// NEO-212 security review: `WIKIDATA_QID` used to be re-declared here. It now
-// comes from the one module that also gates the href — see
-// lib/players/wikidata-id.ts.
-import { WIKIDATA_QID, wikidataUrl } from "@/lib/players/wikidata-id";
 import { filterReviewRows } from "@/lib/mlb-sync/review-filter";
-import { MlbUndoLink, MlbUndoneNote } from "./MlbUndoLink";
+import { pendingNote } from "@/lib/mlb-sync/pending-note";
+import { RemoveSyncLinks, SyncLinksRemovedNote } from "./RemoveSyncLinks";
+import { aOrAn, inSentence, managingStintLabel } from "@/lib/players/managing-stint-label";
 import PlayerMergeDialog, { type PlayerMerged } from "./PlayerMergeDialog";
 import { useTheme } from "@/src/theme/ThemeProvider";
 import { surfaceHex } from "@/src/theme/tokens";
@@ -269,7 +266,6 @@ function rowBackgrounds(mode: ThemeMode): { idle: string; selected: string } {
 function fieldSignature(fields: {
   name: string;
   isHallOfFame: boolean;
-  wikidataId: string;
   /** NEO-254: the raw comma-separated box, compared as typed. */
   aliases: string;
   // NEO-254: the draft holds it as a STRING (it is an input), so the signature
@@ -281,7 +277,6 @@ function fieldSignature(fields: {
   return JSON.stringify([
     fields.name.trim(),
     fields.isHallOfFame,
-    fields.wikidataId.trim(),
     fields.aliases.trim(),
     fields.birthYear.trim(),
     sortStints(fields.stints).map((s) => [
@@ -298,7 +293,6 @@ function rowSignature(row: Player): string {
   return fieldSignature({
     name: row.name,
     isHallOfFame: row.isHallOfFame ?? false,
-    wikidataId: row.externalIds?.wikidataId ?? "",
     aliases: (row.aliases ?? []).join(", "),
     birthYear: row.birthYear === undefined ? "" : String(row.birthYear),
     stints: row.teamYears ?? [],
@@ -1450,7 +1444,9 @@ function PlayerDetail({
   onMerged: (merged: PlayerMerged) => void;
 }) {
   const savePlayerFields = useMutation(api.players.savePlayerFields);
-  const enrichFromWikidata = useAction(api.players.enrichFromWikidata);
+  // NEO-771 — what a managing stint is called on this player's sport, read
+  // off the sport row ("Head coach" on football; "Manager" when it has none).
+  const stintLabel = managingStintLabel(sports.find((s) => s._id === player.sportId));
 
   /**
    * NEO-319 — the panel's own heading takes focus whenever the player it is
@@ -1509,9 +1505,6 @@ function PlayerDetail({
   const [name, setName] = useState(player.name);
   const [isHallOfFame, setIsHallOfFame] = useState(
     player.isHallOfFame ?? false,
-  );
-  const [wikidataId, setWikidataId] = useState(
-    player.externalIds?.wikidataId ?? "",
   );
   /**
    * NEO-254 — held as a string, like every other field here.
@@ -1616,7 +1609,6 @@ function PlayerDetail({
   const seedFrom = (row: Player) => {
     setName(row.name);
     setIsHallOfFame(row.isHallOfFame ?? false);
-    setWikidataId(row.externalIds?.wikidataId ?? "");
     setBirthYear(row.birthYear === undefined ? "" : String(row.birthYear));
     setAliases((row.aliases ?? []).join(", "));
     setStints(sortStints(row.teamYears ?? []));
@@ -1637,7 +1629,6 @@ function PlayerDetail({
   const draftSignature = fieldSignature({
     name,
     isHallOfFame,
-    wikidataId,
     birthYear,
     aliases,
     stints,
@@ -1682,11 +1673,6 @@ function PlayerDetail({
     setNameTakenId(null);
   };
 
-  /** Caption under the Wikidata field. Its own row in the grid (see the render)
-   *  rather than the primitive's `helperText`, so the field boxes above it stay
-   *  on one line; the association it would have lost is passed back by hand. */
-  const qidCaptionId = useId();
-
   // One batched lookup for every team named anywhere in this panel — the drafted
   // stints plus whatever the picker currently holds, so the duplicate refusal
   // below can name the team rather than saying "that team".
@@ -1708,12 +1694,9 @@ function PlayerDetail({
   const teamName = (id: Id<"teams">) => teamNameById.get(id as string) ?? "…";
 
   const trimmedName = name.trim();
-  const trimmedQid = wikidataId.trim();
-  const qidValid = trimmedQid.length === 0 || WIKIDATA_QID.test(trimmedQid);
 
   const nameChanged = trimmedName !== player.name;
   const hofChanged = isHallOfFame !== (player.isHallOfFame ?? false);
-  const qidChanged = trimmedQid !== (player.externalIds?.wikidataId ?? "");
   const stintsChanged = !stintsEqual(stints, player.teamYears ?? []);
 
   // NEO-254 — same client-side mirror of `assertBirthYear` as the add form.
@@ -1758,12 +1741,11 @@ function PlayerDetail({
   const dirty =
     nameChanged ||
     hofChanged ||
-    qidChanged ||
     birthYearChanged ||
     aliasesChanged ||
     stintsChanged;
   const canSave =
-    dirty && trimmedName.length > 0 && qidValid && birthYearValid && busy === null;
+    dirty && trimmedName.length > 0 && birthYearValid && busy === null;
 
   /**
    * The pending stint, checked: either the stint "Add stint" would append (or
@@ -1801,8 +1783,9 @@ function PlayerDetail({
           s.role === role,
       )
     ) {
+      const kind = role ? `${inSentence(stintLabel)} stint` : "stint";
       return {
-        problem: `${teamName(pendingTeam)} already has a ${role ? "manager " : ""}stint starting in ${from}.`,
+        problem: `${teamName(pendingTeam)} already has ${aOrAn(kind)} ${kind} starting in ${from}.`,
       };
     }
     return {
@@ -1929,11 +1912,9 @@ function PlayerDetail({
     null,
   );
   const birthDateRef = useRef<HTMLParagraphElement>(null);
-  // NEO-699 — set by a finished Undo link; `n` re-mounts the note (and so
-  // re-focuses it) when a player is linked and undone more than once.
-  const [undone, setUndone] = useState<{ asked: boolean; n: number } | null>(
-    null,
-  );
+  // NEO-699 / NEO-771 — set by a finished Remove Sync Links; `n` re-mounts the
+  // note (and so re-focuses it) when a player is linked and unlinked more than once.
+  const [undone, setUndone] = useState<{ asked: boolean; n: number } | null>(null);
   const birthYearFixErrorRef = useRef<HTMLParagraphElement>(null);
   const birthYearNoteId = useId();
   // While MLB's birth-date question is open the note moves under it, worded as
@@ -2015,10 +1996,9 @@ function PlayerDetail({
         id: player._id,
         ...(nameChanged ? { name: trimmedName } : {}),
         ...(hofChanged ? { isHallOfFame } : {}),
-        ...(qidChanged ? { wikidataId: trimmedQid || null } : {}),
-        // NEO-254: `null` CLEARS, matching `wikidataId` above — an empty field
-        // is the operator saying they do not know, which is a different and
-        // more useful answer than leaving a wrong year on the row.
+        // NEO-254: `null` CLEARS — an empty field is the operator saying they
+        // do not know, which is a different and more useful answer than
+        // leaving a wrong year on the row.
         ...(birthYearChanged
           ? { birthYear: birthYearNum === undefined ? null : birthYearNum }
           : {}),
@@ -2052,28 +2032,6 @@ function PlayerDetail({
     }
   };
 
-  const reEnrich = async () => {
-    setBusy("enrich");
-    setStatus(null);
-    try {
-      await enrichFromWikidata({ id: player._id });
-      setStatus({
-        text: "Enrichment queued — it lands in a moment.",
-        isError: false,
-      });
-    } catch (e) {
-      setStatus({
-        text: userFacingMessage(e, "Could not queue enrichment."),
-        isError: true,
-      });
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const qid = player.externalIds?.wikidataId;
-  const qidUrl = wikidataUrl(qid);
-
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -2091,43 +2049,25 @@ function PlayerDetail({
         <h3
           ref={headingRef}
           tabIndex={-1}
-          className="scroll-mt-20 text-lg font-semibold leading-tight focus-outline focus-visible:rounded-sm"
+          className="scroll-mt-20 min-w-0 wrap-anywhere text-lg font-semibold leading-tight focus-outline focus-visible:rounded-sm"
         >
           {player.name}
         </h3>
         <CopyButton value={player.name} label="player name" />
-        {qid &&
-          (qidUrl ? (
-            <a
-              href={qidUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-6 items-center text-sm text-neon-blue-text underline underline-offset-2 focus-outline rounded-sm"
-            >
-              Wikidata {qid}
-              <span className="sr-only"> (opens in new tab)</span>
-            </a>
-          ) : (
-            // A stored id that is not `Q<digits>` — a legacy row, or one
-            // written before this field was validated. Shown as text so the
-            // operator can see the bad value and fix it in the editor below;
-            // never as a link, because the id would be interpolated into the
-            // href verbatim.
-            <span className="text-sm text-ink-3">Wikidata {qid}</span>
-          ))}
-        {/* NEO-699 — every linked player can take the link back (the server says who). */}
-        <MlbUndoLink
+        {/* NEO-771 — one button takes every sync link off the player (the
+            server says whether there is one to take). */}
+        <RemoveSyncLinks
           playerId={player._id}
           playerName={player.name}
-          onUndone={(asked) =>
+          onRemoved={(asked) =>
             setUndone((prev) => ({ asked, n: (prev?.n ?? 0) + 1 }))
           }
         />
       </div>
 
-      {/* NEO-699 — what the undo did, right above the question it raised. */}
+      {/* NEO-699 — what the removal did, right above the question it raised. */}
       {undone && (
-        <MlbUndoneNote
+        <SyncLinksRemovedNote
           key={undone.n}
           playerId={player._id}
           asked={undone.asked}
@@ -2147,6 +2087,7 @@ function PlayerDetail({
         targetId={player._id}
         onOpenPlayer={onSelect}
         ours={{ birthDate: player.birthDate, birthYear: player.birthYear }}
+        managingStintLabel={stintLabel}
         birthDateNote={
           birthYearFix ? (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -2209,7 +2150,7 @@ function PlayerDetail({
           </p>
         </div>
 
-        {/* NEO-254 — its own row above the Wikidata/HoF pair, and captioned
+        {/* NEO-254 — its own row above the Hall of Fame box, and captioned
             with what it is FOR. It is the field that tells two players with
             one name apart, so it is what the review wizard's candidate list
             renders and what `findOrCreate`'s tiebreaker reads; an operator
@@ -2280,42 +2221,14 @@ function PlayerDetail({
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 sm:items-end">
-          <Input
-            label="Wikidata id"
-            value={wikidataId}
-            placeholder="Q…"
-            onChange={(e) => setWikidataId(e.target.value)}
-            // The caption is rendered as its own grid row below so the boxes
-            // stay on one line; `helperText`/`error` would have put it inside
-            // this cell and pushed the box up off the checkbox's line. The
-            // association the primitive would have made is made by hand.
-            aria-describedby={qidCaptionId}
-            aria-invalid={qidValid ? undefined : true}
-          />
-
-          <div className={`flex items-center ${FIELD_BOX_HEIGHT}`}>
-            <Checkbox
-              className="text-sm text-ink-2"
-              checked={isHallOfFame}
-              onChange={(e) => setIsHallOfFame(e.target.checked)}
-            >
-              Hall of Fame
-            </Checkbox>
-          </div>
-        </div>
-
-        {/* The caption row. One line, always in the same place, whether it is
-            saying how to clear the field or why the id is refused. */}
-        <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
-          <p
-            id={qidCaptionId}
-            className={`text-sm ${qidValid ? "text-ink-3" : "text-neon-pink-text"}`}
+        <div className={`flex items-center ${FIELD_BOX_HEIGHT}`}>
+          <Checkbox
+            className="text-sm text-ink-2"
+            checked={isHallOfFame}
+            onChange={(e) => setIsHallOfFame(e.target.checked)}
           >
-            {qidValid
-              ? "Leave empty to clear it."
-              : "A Wikidata id looks like Q12345."}
-          </p>
+            Hall of Fame
+          </Checkbox>
         </div>
       </div>
 
@@ -2413,15 +2326,15 @@ function PlayerDetail({
                   className="inline-flex min-h-6 min-w-0 items-center justify-self-start rounded-sm text-left text-neon-blue-text underline underline-offset-2 transition-colors wrap-anywhere hover:decoration-2 focus-outline"
                 >
                   {teamName(stint.teamId)} · {stintRange(stint)}
-                  {stint.role === "manager" ? " · Manager" : ""}
+                  {stint.role === "manager" ? ` · ${stintLabel}` : ""}
                 </button>
                 <button
                   type="button"
                   onClick={() => removeStint(index)}
                   aria-label={
                     stint.fromYear === undefined
-                      ? `Remove ${teamName(stint.teamId)} undated ${stint.role === "manager" ? "manager " : ""}stint`
-                      : `Remove ${teamName(stint.teamId)} ${stint.fromYear} ${stint.role === "manager" ? "manager " : ""}stint`
+                      ? `Remove ${teamName(stint.teamId)} undated ${stint.role === "manager" ? `${inSentence(stintLabel)} ` : ""}stint`
+                      : `Remove ${teamName(stint.teamId)} ${stint.fromYear} ${stint.role === "manager" ? `${inSentence(stintLabel)} ` : ""}stint`
                   }
                   className="min-h-6 shrink-0 rounded px-2 py-1 text-xs text-neon-pink-text transition-colors hover:bg-neon-pink/10 focus-outline"
                 >
@@ -2515,7 +2428,7 @@ function PlayerDetail({
                 setPendingManager(e.target.checked);
               }}
             >
-              Manager
+              {stintLabel}
             </Checkbox>
 
             <NeonButton
@@ -2559,14 +2472,6 @@ function PlayerDetail({
       <div className="flex flex-wrap gap-2 border-t border-rule pt-4">
         <NeonButton type="button" onClick={() => void save()} disabled={!canSave}>
           {busy === "save" ? "Saving…" : "Save"}
-        </NeonButton>
-        <NeonButton
-          type="button"
-          variant="secondary"
-          onClick={() => void reEnrich()}
-          disabled={busy !== null}
-        >
-          {busy === "enrich" ? "Queueing…" : "Re-enrich from Wikidata"}
         </NeonButton>
         <NeonButton
           type="button"
@@ -3214,6 +3119,7 @@ export default function PlayerManagement() {
               {visible.map((player) => {
                 const isSelected = player._id === selectedId;
                 const hasSuggestion = review.targetIds.has(player._id);
+                const suggestionSources = review.sourcesOf(player._id);
                 const sportLabel =
                   sportNameById.get(player.sportId as string) ?? "";
                 const alsoLabel = ((player as Player).alsoSportIds ?? [])
@@ -3282,7 +3188,7 @@ export default function PlayerManagement() {
                           <span className="min-w-0 flex-1 wrap-anywhere">
                             {player.name}
                           </span>
-                          <MlbPendingGlyph />
+                          <MlbPendingGlyph sources={suggestionSources} />
                         </span>
                       ) : (
                         <span className="w-full truncate" title={player.name}>
@@ -3354,7 +3260,7 @@ export default function PlayerManagement() {
                     </button>
                     {hasSuggestion && (
                       <span id={`mlb-row-${player._id}`} className="sr-only">
-                        {MLB_PENDING_NOTE}
+                        {pendingNote(suggestionSources)}
                       </span>
                     )}
                   </li>

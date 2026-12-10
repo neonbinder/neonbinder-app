@@ -80,6 +80,9 @@ const TestEbayFake = lazy(() => import("@/app/testing/ebay-fake/page"));
 const TestMyslabsFake = lazy(() => import("@/app/testing/myslabs-fake/page"));
 const TestSeedMlbSuggestion = lazy(() => import("@/app/testing/seed-mlb-suggestion/page"));
 const TestSeedMlbFields = lazy(() => import("@/app/testing/seed-mlb-fields/page"));
+const TestSeedFootballSuggestion = lazy(() => import("@/app/testing/seed-football-suggestion/page"));
+const TestSeedFootballStintLabel = lazy(() => import("@/app/testing/seed-football-stint-label/page"));
+const TestSeedFootballLinks = lazy(() => import("@/app/testing/seed-football-links/page"));
 const TestFakeEbayAuthorize = lazy(() => import("@/app/testing/fake-ebay/authorize/page"));
 const Dashboard = lazy(loadDashboard);
 const ProfilePublic = lazy(loadProfilePublic);
@@ -260,6 +263,10 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
           {/* NEO-677: plants one MLB sync suggestion on a player or team the spec made. */}
           <Route path="/testing/seed-mlb-suggestion" element={<Deferred><TestSeedMlbSuggestion /></Deferred>} />
           <Route path="/testing/seed-mlb-fields" element={<Deferred><TestSeedMlbFields /></Deferred>} />
+          {/* NEO-771: the football twins — an nflverse suggestion, the head-coach label, fixture source links. */}
+          <Route path="/testing/seed-football-suggestion" element={<Deferred><TestSeedFootballSuggestion /></Deferred>} />
+          <Route path="/testing/seed-football-stint-label" element={<Deferred><TestSeedFootballStintLabel /></Deferred>} />
+          <Route path="/testing/seed-football-links" element={<Deferred><TestSeedFootballLinks /></Deferred>} />
           {/* NEO-555: the fake eBay's consent screen; Connect lands here on a deployment wired to the fake. */}
           <Route path="/testing/fake-ebay/authorize" element={<Deferred><TestFakeEbayAuthorize /></Deferred>} />
 

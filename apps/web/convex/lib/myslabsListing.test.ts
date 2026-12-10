@@ -13,6 +13,7 @@ import {
   MYSLABS_SKU_MAX,
   buildMyslabsSku,
   buildMyslabsSlabBody,
+  MYSLABS_DESCRIPTION_MAX,
   myslabsMinimumOfferCents,
   centsToMyslabsValue,
   copyPhotoTokenOfKey,
@@ -303,6 +304,15 @@ describe("the title (Jason Q2): NB's title, plus grader and grade on a slab, wit
     expect(r).toEqual({ ok: true, text: { title: "2021 Topps #1 Mike Trout PSA 10", description: "Fresh pull" } });
     const bgs = myslabsListingText({ listingTitle: "T" }, { grader: "BGS", grade: "9.5" });
     expect(bgs).toMatchObject({ ok: true, text: { title: "T BGS 9.5" } });
+  });
+
+  test("NEO-773: the description goes as HTML — escaped, one fact per line as <br>, cap on the escaped text", () => {
+    const r = myslabsListingText({ listingTitle: "T", listingDescription: "Mays & Mantle.\nPrint run: <100" });
+    expect(r).toMatchObject({ ok: true, text: { description: "Mays &amp; Mantle.<br>Print run: &lt;100" } });
+    const capped = myslabsListingText({ listingTitle: "T", listingDescription: "&".repeat(MYSLABS_DESCRIPTION_MAX) });
+    const sent = capped.ok ? capped.text.description : "";
+    expect(sent.length).toBeLessThanOrEqual(MYSLABS_DESCRIPTION_MAX);
+    expect(sent.replace(/&amp;/g, "")).toBe("");
   });
 
   test("exactly 150 characters passes; one more is titleTooLong, and the grade counts", () => {

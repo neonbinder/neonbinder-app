@@ -58,6 +58,8 @@ export type ExpectedFeature = {
   toggleLabels?: ReadonlyArray<string>;
   /** Hints the UI to use a numeric input mode. Value is still stored/edited as a string. */
   numeric?: boolean;
+  /** NEO-773: unit shown beside a numeric input (the stored value is digits only). */
+  unit?: "pt";
   /** Optional tooltip explaining what belongs in this field (shown on hover over the label). */
   hint?: string;
   /** Levels at which this row shouldn't render at all (no typed target / not meaningful there). */
@@ -173,7 +175,7 @@ export const EXPECTED_FEATURES: ReadonlyArray<ExpectedFeature> = [
   { key: "countryOfOrigin", label: "Country of Origin" },
   { key: "cardSize", label: "Card Size" },
   { key: "cardMaterial", label: "Material" },
-  { key: "cardThickness", label: "Card Thickness" },
+  { key: "cardThickness", label: "Card Thickness", numeric: true, unit: "pt" },
   { key: "language", label: "Language" },
 
   // ---- Special distribution context — eBay's two distinct aspects, kept

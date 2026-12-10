@@ -11,32 +11,40 @@ import { stintRange } from "@/lib/players/stint-range";
 import { useMlbIdentityOpen } from "./MlbSuggestionBlock";
 
 /**
- * NEO-699 — "Linked to MLB" and its Undo link, in the player panel's header
- * row. Shown for every player the server's `undoMlbLinkPreview` answers for
- * (it answers `null` for a player with no MLB link), so the client never reads
- * the id itself (NEO-676's pin). The one subscription is small (the player and
- * the teams of its removable stints) and lives only as long as the panel.
+ * NEO-771 — "Remove Sync Links", the one control that takes every outside-source
+ * link off a player, in the player panel's heading row beside the name.
+ * NeonBinder owns the player; the links only help the syncs refresh it, so an
+ * admin never sees or picks between them (NEO-699's MLB Undo link and NEO-771's
+ * football take-offs became this one button).
  *
- * Undo link opens the house `ConfirmDialog`, which lists exactly what goes
- * from that same answer. Confirming runs `undoMlbLink`, which takes back what the link added and
- * raises MLB's "Who is this?" question on the player at once.
+ * Shown for every player the server's `removeSyncLinksPreview` answers for (it
+ * answers `null` for a player holding no link of any kind), so the client never
+ * reads an id or a slot (NEO-676's pin). The one subscription is small (the
+ * player and the teams of its removable stints) and lives only as long as the
+ * panel.
+ *
+ * The button opens the house `ConfirmDialog`, which lists exactly what comes
+ * off the player's own data from that same answer: the birth date, the birth
+ * year and the link season's stints. Confirming runs `removeSyncLinks` with
+ * what the dialog listed, and the server refuses if the player has moved on.
  *
  * The dialog's own button is the shared "Cancel" (the primitive owns that
- * word); the confirm is named by what it does now, never "Undo link", so the
- * trigger (inert behind the dialog but still in the document) and the confirm
- * never share a name.
+ * word); the confirm is named by what it does, never "Remove Sync Links", so
+ * the trigger (inert behind the dialog but still in the document) and the
+ * confirm never share a name.
  *
  * A refusal lands in the dialog's `error`, where the question was asked. A
- * finished undo hands `asked` to the panel, which mounts `MlbUndoneNote`.
+ * finished removal hands `asked` to the panel, which mounts
+ * `SyncLinksRemovedNote`.
  */
-export function MlbUndoLink({
+export function RemoveSyncLinks({
   playerId,
   playerName,
-  onUndone,
+  onRemoved,
 }: {
   playerId: Id<"players">;
   playerName: string;
-  onUndone: (asked: boolean) => void;
+  onRemoved: (asked: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -44,14 +52,12 @@ export function MlbUndoLink({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const wasOpenRef = useRef(false);
 
-  const undoMlbLink = useMutation(api.mlbSyncSuggestions.undoMlbLink);
-  const preview = useQuery(api.mlbSyncSuggestions.undoMlbLinkPreview, {
-    playerId,
-  });
+  const removeSyncLinks = useMutation(api.mlbSyncSuggestions.removeSyncLinks);
+  const preview = useQuery(api.mlbSyncSuggestions.removeSyncLinksPreview, { playerId });
 
   // The trigger goes `inert` while the dialog is up, which blurs it to <body>;
   // cancelling lifts `inert`, and this effect (after that commit) puts focus
-  // back. A finished undo removes the trigger, so there is nothing to focus
+  // back. A finished removal removes the trigger, so there is nothing to focus
   // and the panel's note takes focus instead.
   useEffect(() => {
     if (wasOpenRef.current && !open) triggerRef.current?.focus();
@@ -69,7 +75,7 @@ export function MlbUndoLink({
     setError(null);
     try {
       // What this dialog listed; the server refuses if the player has moved on.
-      const result = await undoMlbLink({
+      const result = await removeSyncLinks({
         playerId,
         expect: {
           ...(preview.birthDate !== undefined ? { birthDate: preview.birthDate } : {}),
@@ -81,71 +87,70 @@ export function MlbUndoLink({
         },
       });
       if (result.status === "notLinked") {
-        setError("This player is not linked to MLB any more.");
+        setError("This player has no sync links any more.");
         return;
       }
-      onUndone(result.asked);
+      onRemoved(result.asked);
       close();
     } catch (e) {
-      setError(userFacingMessage(e, "Could not undo the link."));
+      setError(userFacingMessage(e, "Could not remove the sync links."));
     } finally {
       setBusy(false);
     }
   };
 
-  // Not linked (null) or still loading (undefined): no trigger. An open dialog
-  // stays up through either, so a finished undo can close it itself.
+  // No links (null) or still loading (undefined): no trigger. An open dialog
+  // stays up through either, so a finished removal can close it itself.
   if (!open && (preview === undefined || preview === null)) return null;
 
   const birthDate =
     preview?.birthDate === undefined
       ? null
       : (formatBirthDate(preview.birthDate) ?? preview.birthDate);
+  const hasDetails =
+    preview !== undefined &&
+    preview !== null &&
+    (birthDate !== null || preview.birthYear !== undefined || preview.stints.length > 0);
 
   return (
     <>
-      <span
-        className="inline-flex flex-wrap items-center gap-x-3 gap-y-2"
-        inert={open}
-      >
-        <span className="text-sm text-ink-2">Linked to MLB</span>
+      <span className="inline-flex" inert={open}>
         <NeonButton
           ref={triggerRef}
           type="button"
-          variant="negative"
+          variant="secondary"
           outline
           onClick={() => {
             setError(null);
             setOpen(true);
           }}
         >
-          Undo link
+          Remove Sync Links
         </NeonButton>
       </span>
       {open && (
         <ConfirmDialog
-          title={`Undo ${playerName}'s MLB link?`}
-          description="The link comes off, along with the details it filled in, and MLB asks who this is again. No cards change."
-          confirmLabel="Yes, take it back"
-          busyLabel="Undoing…"
+          title={`Remove sync links from ${playerName}?`}
+          description={
+            hasDetails
+              ? "The links come off, along with the details they filled in. No cards change."
+              : "The links come off. No cards or player details change."
+          }
+          confirmLabel="Yes, remove them"
+          busyLabel="Removing…"
           busy={busy}
           error={error}
-          childrenLabel="What goes with the link"
+          childrenLabel="What goes with the links"
           onConfirm={() => void confirm()}
           onCancel={close}
         >
           {preview === undefined ? (
-            <p className="p-3 text-sm text-ink-2">Checking what the link added…</p>
+            <p className="p-3 text-sm text-ink-2">Checking what the links added…</p>
           ) : preview === null ? (
-            <p className="p-3 text-sm text-ink-2">
-              There is nothing left to take back.
-            </p>
-          ) : (
+            <p className="p-3 text-sm text-ink-2">There is nothing left to remove.</p>
+          ) : hasDetails ? (
             <ul className="divide-y divide-rule text-sm text-foreground">
-              <li className="p-3">The link to MLB</li>
-              {birthDate !== null && (
-                <li className="p-3">Birth date: {birthDate}</li>
-              )}
+              {birthDate !== null && <li className="p-3">Birth date: {birthDate}</li>}
               {preview.birthYear !== undefined && (
                 <li className="p-3">Birth year: {preview.birthYear}</li>
               )}
@@ -158,7 +163,7 @@ export function MlbUndoLink({
                 </li>
               ))}
             </ul>
-          )}
+          ) : null}
         </ConfirmDialog>
       )}
     </>
@@ -166,14 +171,15 @@ export function MlbUndoLink({
 }
 
 /**
- * The line that follows a finished undo, mounted by the panel above MLB's
- * re-raised question. It takes focus when it mounts, because the Undo link
- * that had focus is gone. It points at that question, so it goes (`onSettled`)
- * once the question has been open and is open no more: answered, dismissed or
- * no longer holding. `onSettled` says whether the note still had focus, so
- * the panel can park it on its heading instead of letting it drop to `<body>`.
+ * The line that follows a finished removal, mounted by the panel above the
+ * "Who is this?" question it may have raised. It takes focus when it mounts,
+ * because the button that had focus is gone. When a question was asked it
+ * points at it, and goes (`onSettled`) once the question has been open and is
+ * open no more: answered, dismissed or no longer holding. `onSettled` says
+ * whether the note still had focus, so the panel can park it on its heading
+ * instead of letting it drop to `<body>`.
  */
-export function MlbUndoneNote({
+export function SyncLinksRemovedNote({
   playerId,
   asked,
   onSettled,
@@ -202,8 +208,8 @@ export function MlbUndoneNote({
       className="rounded-sm text-sm text-ink-2 focus-outline"
     >
       {asked
-        ? "Link undone. MLB's question about who this is appears below."
-        : "Link undone. MLB has nothing to ask about this player right now."}
+        ? "Sync links removed. The question about who this is appears below."
+        : "Sync links removed."}
     </p>
   );
 }
