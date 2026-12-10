@@ -138,6 +138,8 @@ describe("fakeMyslabsMode", () => {
 function lockedLikeTheOtherTestingControls(
   name: string,
   call: (t: ReturnType<typeof convexTest>, user?: string | null) => Promise<unknown>,
+  /** Extra assertion run after each refused call, for controls that reach MySlabs by another door than the fake's. */
+  alsoUntouched: () => void = () => {},
 ) {
   describe(`${name} locks`, () => {
     test("throws where TESTING_RESET_SECRET is unset, before anything else", async () => {
@@ -145,12 +147,14 @@ function lockedLikeTheOtherTestingControls(
       vi.stubEnv("TESTING_RESET_SECRET", "");
       await expect(call(convexTest(schema, modules))).rejects.toThrow(/not enabled/);
       expect(calls).toEqual([]);
+      alsoUntouched();
     });
 
     test("refuses an anonymous caller", async () => {
       useFakeEnv();
       await expect(call(convexTest(schema, modules), null)).rejects.toThrow(/Not authenticated/);
       expect(calls).toEqual([]);
+      alsoUntouched();
     });
 
     test("refuses a deployment whose MySlabs is not the fake", async () => {
@@ -160,6 +164,7 @@ function lockedLikeTheOtherTestingControls(
       vi.stubEnv("MYSLABS_ENVIRONMENT", "");
       await expect(call(convexTest(schema, modules))).rejects.toThrow(/does not talk to the fake MySlabs/);
       expect(calls).toEqual([]);
+      alsoUntouched();
     });
   });
 }
@@ -305,8 +310,14 @@ describe("listMyMyslabsSlabs", () => {
 
 describe("endMyMyslabsSlab", () => {
   const SESSION = { ownerId: USER_A, token: "t", config: {}, reauthAttempted: false, dead: false };
-  lockedLikeTheOtherTestingControls("endMyMyslabsSlab", (t, user) =>
-    callAs(t, user).action(api.testing.endMyMyslabsSlab, { slabId: "7" }),
+  lockedLikeTheOtherTestingControls(
+    "endMyMyslabsSlab",
+    (t, user) => callAs(t, user).action(api.testing.endMyMyslabsSlab, { slabId: "7" }),
+    // This control goes through the seller adapter, not the fake's routes: no session opened, nothing deleted.
+    () => {
+      expect(adapter.open).not.toHaveBeenCalled();
+      expect(adapter.del).not.toHaveBeenCalled();
+    },
   );
 
   test("ends the slab through the caller's own seller session, never another user's", async () => {
