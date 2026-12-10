@@ -16937,6 +16937,8 @@ interface ReconciledCard {
   numberMinted?: true;
   /** NEO-591 (variations) — NB-side token tying a row-paired card to its sibling-row variations. */
   variationGroup?: string;
+  /** NEO-779 — link mode: the existing NB card this card pairs with; see `previewCardFields.nbCardId`. */
+  nbCardId?: Id<"cardChecklist">;
   /** PR 451 (NEO-478) — the publisher checklist disagrees on this card. */
   checklistConflict?: {
     players?: { marketplace: string[]; checklist: string[] };
@@ -17577,6 +17579,12 @@ const previewCardFields = {
     // the commit links them without searching by number. Never a marketplace
     // value; held to 32 characters by the commit.
   variationGroup: v.optional(v.string()),
+  // NEO-779 — Set Up link mode: the existing NB card this card pairs with
+  // (`checklistCandidates.nbCardId`). A client-sent hint: the commit re-checks
+  // it against the leaf's own rows, updates linkage only, and refuses (never
+  // inserts) a card whose id misses. Optional, so an older bundle's payload
+  // commits as before; `diffChecklistAgainstExisting` accepts and ignores it.
+  nbCardId: v.optional(v.id("cardChecklist")),
   unmatched: v.optional(v.union(v.literal("bsc"), v.literal("sl"))),
   // ── NEO-335: the card's team, answered before save ────────────────────────
   //
@@ -23640,6 +23648,9 @@ const commitChunkCardValidator = v.object({
   pendingTeamNames: v.optional(v.array(v.string())),
   // The pre-commit row this card upserts into, or absent to insert a new row.
   existingId: v.optional(v.id("cardChecklist")),
+  // NEO-779 — the card claimed an existing NB card (`previewCardFields.nbCardId`).
+  // When present, a miss in `rowsById` must refuse the card, never insert it.
+  nbCardId: v.optional(v.id("cardChecklist")),
   // NEO-203 — which NB-owned content fields the operator accepted for THIS
   // card. Absent or empty means linkage-only: the row's `platformData` is
   // refreshed and nothing it says about the card is touched.

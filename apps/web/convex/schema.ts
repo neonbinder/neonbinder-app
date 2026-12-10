@@ -4050,6 +4050,13 @@ export default defineSchema({
     // the commit links them without searching by number. Never a marketplace
     // value; held to 32 characters by the commit.
     variationGroup: v.optional(v.string()),
+    // NEO-779 — Set Up link mode: the existing NB card (this leaf's own row)
+    // this candidate pairs with; a `checklistOnly` row carrying it IS that NB
+    // card, unpaired. The commit attaches linkage to it (never inserts, never
+    // renames or renumbers) and refuses a miss. A hint, re-verified against the
+    // leaf's snapshot at commit. Optional; absent outside link mode. No index:
+    // the table is drained at commit, so nothing to backfill.
+    nbCardId: v.optional(v.id("cardChecklist")),
     // NEO-496 — how a card paired with a publisher-checklist row, for Match
     // Cards' badge. Optional; absent on every existing row.
     checklistLink: v.optional(
@@ -6599,6 +6606,7 @@ export default defineSchema({
     startedAt: v.number(),
     lastActivityAt: v.number(), // touched only when older than ACTIVITY_TOUCH_MS (1 h)
     purgeCheckId: v.optional(v.id("_scheduled_functions")), // self-re-arming 7-day idle check
+    linking: v.optional(v.literal(true)), // NEO-779: run links an existing set's NB cards (stamped by ensureRun); absent = build
   })
     .index("by_set", ["setId"]),
 

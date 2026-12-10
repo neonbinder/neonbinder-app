@@ -221,6 +221,9 @@ const candidateInputValidator = v.object({
   // NEO-591 — see the schema fields.
   numberMinted: v.optional(v.literal(true)),
   variationGroup: v.optional(v.string()),
+  // NEO-779 — link mode: the existing NB card this candidate pairs with (see
+  // the schema note). Stored by the insert's spread.
+  nbCardId: v.optional(v.id("cardChecklist")),
   confidence: v.optional(v.number()),
   // NEO-640 — see the schema note.
   pairedBy: v.optional(marketplacePairViaValidator),
@@ -1388,6 +1391,8 @@ export const getReadyCandidates = query({
         preKept: v.optional(v.literal(true)),
         numberMinted: v.optional(v.literal(true)),
         variationGroup: v.optional(v.string()),
+        // NEO-779 — see the schema note.
+        nbCardId: v.optional(v.id("cardChecklist")),
         confidence: v.optional(v.number()),
         // NEO-640 — see the schema note.
         pairedBy: v.optional(marketplacePairViaValidator),
@@ -1459,6 +1464,7 @@ export const getReadyCandidates = query({
         preKept: r.preKept,
         numberMinted: r.numberMinted,
         variationGroup: r.variationGroup,
+        nbCardId: r.nbCardId,
         confidence: r.confidence,
         pairedBy: r.pairedBy,
         stem: r.stem,
