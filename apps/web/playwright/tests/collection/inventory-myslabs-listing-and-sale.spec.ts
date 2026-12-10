@@ -560,7 +560,8 @@ test(
     await myslabsFake.end(lostA.id);
     expect(slabsFor(await myslabsFake.slabs(), players.a), "card A's lost slab is gone from MySlabs").toHaveLength(0);
     await listIt.click();
-    const queuedLine = panelA.getByRole("status").filter({ hasText: QUEUED_FOR_MYSLABS });
+    // A focus target, not a live region: the focus move is its one announcement (ReleaseMyslabsHold).
+    const queuedLine = panelA.getByRole("paragraph").filter({ hasText: QUEUED_FOR_MYSLABS });
     await expect(queuedLine).toBeVisible();
     // The button it was on is gone, so the keyboard goes to the line that says what happens next.
     await expect(queuedLine).toBeFocused();
