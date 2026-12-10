@@ -19,8 +19,8 @@ metadata:
 - Bad id: `getByRole("status").filter({ hasText: "That set isn't around anymore. Pick one below." })`; URL
   is bare `/admin/set-builder`. --expect with that apostrophe text did not match the error; use the line number.
 - Non-admin: `signIn("/admin", { account: "new-profile" })` redirects to /dashboard (no admin role).
-- Since f1df2a86 the list is its own tab, `/admin/sets-to-build` (nav "Admin sections", 2nd link after Set
-  Builder; order proved by `nth(i)` + `toHaveAccessibleName`, aria-current="page" on it). The hub card's link
+- Since f1df2a86 the list is its own tab, `/admin/sets-to-build` (nav "Admin sections"; since be8ef1ac it is
+  the 1st link, then Set Builder, then Players; order proved by `nth(i)` + `toHaveAccessibleName`, aria-current="page" on it). The hub card's link
   name starts "Sets to Build This year's sets"; the tab's is exactly "Sets to Build" (use exact: true).
   Dashboard tile: "N sets to build Open Sets to Build", href /admin/sets-to-build. Wizard/Set Builder Back
   returns to the tab. A tab-order plant reds early (before the build), so the seed stays usable for the

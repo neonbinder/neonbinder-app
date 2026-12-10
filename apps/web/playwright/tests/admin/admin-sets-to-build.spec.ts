@@ -1,5 +1,5 @@
 // NEO-780 (R1) — an admin's way to this year's sets still to build: the "Sets to Build" admin tab
-// (`/admin/sets-to-build`, right after Set Builder in the Admin sections strip; also the hub's card
+// (`/admin/sets-to-build`, the first tab in the Admin sections strip, before Set Builder; also the hub's card
 // and the dashboard's "N sets to build" tile) lists each of this year's BuySportsCards sets whose
 // Base has no BSC-linked card, each with one door that follows the set's own data, and the row
 // leaves the list once the Base holds a BSC-linked card. The /admin hub no longer draws the list.
@@ -100,9 +100,9 @@ test(
     const tabs = page.getByRole("navigation", { name: "Admin sections" });
     const tab = tabs.getByRole("link", { name: "Sets to Build", exact: true });
     const setBuilderTab = tabs.getByRole("link", { name: "Set Builder", exact: true });
-    // The tab sits right after Set Builder, before Players.
-    await expect(tabs.getByRole("link").nth(0)).toHaveAccessibleName("Set Builder");
-    await expect(tabs.getByRole("link").nth(1)).toHaveAccessibleName("Sets to Build");
+    // The tab comes first, then Set Builder, then Players.
+    await expect(tabs.getByRole("link").nth(0)).toHaveAccessibleName("Sets to Build");
+    await expect(tabs.getByRole("link").nth(1)).toHaveAccessibleName("Set Builder");
     await expect(tabs.getByRole("link").nth(2)).toHaveAccessibleName("Players");
     await expect(tab).not.toHaveAttribute("aria-current", "page");
     await tab.click();
