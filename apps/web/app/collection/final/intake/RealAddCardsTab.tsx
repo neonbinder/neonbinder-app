@@ -42,6 +42,7 @@ import Overlay from "../../prototypes/p1/Overlay";
 import Cascade from "../catalog/Cascade";
 import { EMPTY_DRILL, type Drill } from "../catalog/drill";
 import { useDrillState } from "../catalog/useDrillState";
+import { useSettledPick } from "../catalog/useSettledPick";
 import {
   homesOnSide,
   useCollectionActions,
@@ -968,11 +969,10 @@ function AddCardsScreen({
         onOpenChange={(o) => setPanel(o ? "set" : null)}
         current={targetTitle}
         buttonRef={setButton}
+        currentVariantId={targetVariantId}
         onPick={(pick) => {
           setVariant(pick);
           if (!pick) return;
-          expectOpen({ via: "pick", variantId: pick.variantId });
-          setTrayQuiet(true);
           if (run) {
             setRunVariant({ runId: run._id, variantId: pick.variantId }).catch((e: unknown) => {
               if (pendingOpen.current?.variantId === pick.variantId) pendingOpen.current = null;
@@ -980,6 +980,10 @@ function AddCardsScreen({
               notify(writeErrorMessage(e));
             });
           }
+        }}
+        onFold={(pick) => {
+          expectOpen({ via: "pick", variantId: pick.variantId });
+          setTrayQuiet(true);
         }}
       />
       <NeonButton
@@ -1326,18 +1330,56 @@ function RealSetButton({
   open,
   onOpenChange,
   current,
+  currentVariantId,
   onPick,
+  onFold,
   buttonRef,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   current: string | null;
+  /** The variant the run (or the setup) is pinned to now. */
+  currentVariantId: string | null;
+  /** A variant the screen below should follow now (live, before the panel folds). */
   onPick: (pick: VariantPick | null) => void;
+  /** The panel folded after `onPick` took a new variant while it was open. */
+  onFold: (pick: VariantPick) => void;
   buttonRef: RefObject<HTMLButtonElement | null>;
 }) {
   const [drill, setDrill] = useState<Drill>(EMPTY_DRILL);
+  const [announce, setAnnounce] = useState("");
   const state = useDrillState(drill, open);
+  /** The last variant `onPick` took while the panel was open; cleared by the fold. */
+  const landed = useRef<VariantPick | null>(null);
+  const folding = useRef(false);
+  const { set: settleLater, flush } = useSettledPick<VariantPick>((pick) => {
+    landed.current = pick;
+    onPick(pick);
+    // A live commit says so; a fold says nothing (the Set button names it).
+    if (!folding.current) setAnnounce(`Cards are matched in ${pick.title}.`);
+  });
+  const checklistId = state.checklist?.variantId ?? null;
+  const checklistTitle = state.checklist ? (state.checklistTitle ?? state.checklist.name) : null;
+  useEffect(() => {
+    if (!open || !checklistId || checklistTitle === null || checklistId === currentVariantId) return;
+    settleLater({ variantId: checklistId as Id<"selectorOptions">, title: checklistTitle });
+  }, [open, checklistId, checklistTitle, currentVariantId, settleLater]);
+  /** Commit what is pending at once, and tell the screen the panel folded if a variant landed. */
+  const settle = () => {
+    folding.current = true;
+    flush();
+    folding.current = false;
+    const pick = landed.current;
+    landed.current = null;
+    if (pick) onFold(pick);
+  };
+  const settleOnClose = useEffectEvent(settle);
+  useEffect(() => {
+    // The panel closed some other way (the Set button, another panel): what was picked still counts.
+    if (!open) settleOnClose();
+  }, [open]);
   const close = () => {
+    settle();
     onOpenChange(false);
     requestAnimationFrame(() => buttonRef.current?.focus());
   };
@@ -1362,17 +1404,29 @@ function RealSetButton({
             state={state}
             onDrill={setDrill}
             label="Sport, year, brand, set and variant"
+            inPanel
+            onStop={() => {
+              if (checklistId) close();
+            }}
             onReachedChecklist={() => {
-              const variantId = state.checklist?.variantId;
-              if (!state.checklist || !variantId) return false;
-              onPick({
-                variantId: variantId as Id<"selectorOptions">,
-                title: state.checklistTitle ?? state.checklist.name,
-              });
+              if (!state.checklist || !checklistId || checklistTitle === null) return false;
+              if (checklistId !== currentVariantId) {
+                settleLater({ variantId: checklistId as Id<"selectorOptions">, title: checklistTitle });
+              }
               close();
               return true;
             }}
           />
+          {checklistId && state.checklistName && (
+            <div className="flex">
+              <NeonButton variant="primary" onClick={close}>
+                Use {state.checklistName}
+              </NeonButton>
+            </div>
+          )}
+          <p role="status" aria-live="polite" className="sr-only">
+            {announce}
+          </p>
         </div>
       )}
     </>

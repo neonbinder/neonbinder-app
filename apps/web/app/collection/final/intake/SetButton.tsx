@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import Cascade from "../catalog/Cascade";
 import { drillToCard, EMPTY_DRILL, type Drill } from "../catalog/drill";
 import { useDrillState } from "../catalog/useDrillState";
+import { useSettledPick } from "../catalog/useSettledPick";
 import { useCard } from "../data/store";
 import { SEED_CARD_ID, SET_LABEL } from "./sim";
 import { RING } from "./ui";
@@ -43,7 +44,37 @@ export default function SetButton({
   const button = useRef<HTMLButtonElement>(null);
   const label = skipped ? "Set: from the photos" : `Set: ${state.checklistTitle ?? (state.pending ? SET_LABEL : "pick one")}`;
 
+  // NEO-781: whatever the drill points at is followed live, 800 ms after the
+  // last pick; Use, Enter on an empty box and closing the panel commit it at once.
+  const [announce, setAnnounce] = useState("");
+  /** The variant the run was last given (nothing is stored; the demo has no server). */
+  const committed = useRef<string | null>(null);
+  const folding = useRef(false);
+  const { set: settleLater, flush } = useSettledPick<{ id: string; pick: SetPick }>(({ id, pick }) => {
+    committed.current = id;
+    onPick(pick);
+    if (!folding.current) setAnnounce(`Cards are matched in ${pick.title}.`);
+  });
+  const checklistId = state.checklist?.id ?? null;
+  const checklistTitle = state.checklist ? (state.checklistTitle ?? state.checklist.name) : null;
+  const variantName = state.checklist?.name ?? null;
+  useEffect(() => {
+    if (!open || !checklistId || checklistTitle === null || variantName === null || checklistId === committed.current) return;
+    settleLater({ id: checklistId, pick: { title: checklistTitle, variant: variantName } });
+  }, [open, checklistId, checklistTitle, variantName, settleLater]);
+  const settle = () => {
+    folding.current = true;
+    flush();
+    folding.current = false;
+  };
+  const settleOnClose = useEffectEvent(settle);
+  useEffect(() => {
+    // The panel closed some other way (the Set button): what was picked still counts.
+    if (!open) settleOnClose();
+  }, [open]);
+
   const close = () => {
+    settle();
     onOpenChange(false);
     requestAnimationFrame(() => button.current?.focus());
   };
@@ -72,15 +103,31 @@ export default function SetButton({
               setSkipped(false);
             }}
             label="Sport, year, brand, set and variant"
+            inPanel
+            onStop={() => {
+              if (checklistId) close();
+            }}
             onReachedChecklist={() => {
               // A variant picked: the run takes it and the panel folds back
               // into the button, which takes the caret.
-              if (!state.checklist) return false;
-              onPick({ title: state.checklistTitle ?? state.checklist.name, variant: state.checklist.name });
+              if (!state.checklist || !checklistId || checklistTitle === null || variantName === null) return false;
+              if (checklistId !== committed.current) {
+                settleLater({ id: checklistId, pick: { title: checklistTitle, variant: variantName } });
+              }
               close();
               return true;
             }}
           />
+          {checklistId && state.checklistName && (
+            <div className="flex">
+              <NeonButton variant="primary" onClick={close}>
+                Use {state.checklistName}
+              </NeonButton>
+            </div>
+          )}
+          <p role="status" aria-live="polite" className="sr-only">
+            {announce}
+          </p>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
