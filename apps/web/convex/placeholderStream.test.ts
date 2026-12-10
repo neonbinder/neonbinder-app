@@ -64,6 +64,16 @@ vi.mock("./placeholderPool", async (importOriginal) => {
   };
 });
 
+import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
+
+// NEO-787: the scheduled capture is read from the queue; never sent.
+vi.mock("posthog-node", () => ({
+  PostHog: class {
+    capture() {}
+    async shutdown() {}
+  },
+}));
+
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
 }).glob("./**/*.*s");
@@ -1186,5 +1196,22 @@ describe("getPlaceholderJob exposes the streaming fields", () => {
     expect(images).toHaveLength(1);
     expect(images[0].status).toBe("awaiting_upload");
     expect(images[0].originalName).toBe("front.jpg");
+  });
+});
+
+describe("usage events (NEO-787)", () => {
+  beforeEach(usageEventEnvOn);
+  afterEach(usageEventEnvOff);
+
+  test("opening a stream sends one photo_job_started; a refused open sends none", async () => {
+    const t = convexTest(schema, modules);
+    await t.withIdentity(USER_A).mutation(api.placeholderStream.startPlaceholderStream, { source: "scanner" });
+    const sent = await scheduledUsageEvents(t, "photo_job_started");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ distinctId: USER_A.subject, properties: { kind: "stream", source: "scanner" } });
+    await expect(
+      t.mutation(api.placeholderStream.startPlaceholderStream, {}),
+    ).rejects.toThrow();
+    expect(await scheduledUsageEvents(t, "photo_job_started")).toHaveLength(1);
   });
 });

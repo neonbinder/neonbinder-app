@@ -77,6 +77,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalMutation, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { cardAddedEvents } from "./usageEvents";
 import { noteArrivals } from "./binderFits";
 import { enqueueListingCards, listsOnMarketplaces } from "./listingOutbox";
 import { ListingGate, type GatedCopy } from "./listingGate";
@@ -2535,6 +2536,7 @@ export const addHave = mutation({
       await defaultConditionOf(ctx, ownerId),
     );
     await applyCopyChanges(ctx, ownerId, [change]);
+    await cardAddedEvents(ctx, ownerId, [change], "have");
     return result;
   },
 });
@@ -2569,6 +2571,7 @@ export const addHaves = mutation({
       changes.push(added.change);
     }
     await applyCopyChanges(ctx, ownerId, changes);
+    await cardAddedEvents(ctx, ownerId, changes, "pasted_range");
     return out;
   },
 });
@@ -2594,6 +2597,7 @@ export const addLineItem = mutation({
       { keepsOwnLine: args.keepsOwnLine },
     );
     await applyCopyChanges(ctx, ownerId, [change]);
+    await cardAddedEvents(ctx, ownerId, [change], "details");
     return result;
   },
 });

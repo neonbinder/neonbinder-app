@@ -228,4 +228,20 @@ crons.daily(
   {},
 );
 
+/**
+ * NEO-787 — the admin dashboard's usage counts (users, cards in collections,
+ * cards in inventory, each with the last 7 days), counted once a night into
+ * one `usageSnapshots` row (Jason: "cache the numbers nightly rather than
+ * calculating every time the page opens"). Daily at 06:00 UTC (midnight CST).
+ * A failure (Clerk down, the key missing) throws and the last row stays. The
+ * first value after a deploy: `npx convex run adminUsage:compute`. See
+ * `adminUsage.ts`.
+ */
+crons.daily(
+  "count usage for the admin dashboard",
+  { hourUTC: 6, minuteUTC: 0 },
+  internal.adminUsage.compute,
+  {},
+);
+
 export default crons;

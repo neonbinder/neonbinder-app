@@ -1,4 +1,8 @@
 import { verifyToken } from "@clerk/backend";
+import { isAdminRole, isSuperAdminRole } from "../lib/auth/roles";
+
+/** NEO-787 — the role checks live in one pure module (`lib/auth/roles.ts`) so the client reads the same ones. */
+export { isAdminRole, isSuperAdminRole };
 
 /**
  * Get the current user's Clerk identity from the Convex context
@@ -35,14 +39,15 @@ export async function getCurrentUserIdentity(
 }
 
 /**
- * Throws if the caller is not signed in or not an admin. Use on every
+ * Throws if the caller is not signed in or not an admin (`admin` or
+ * `superadmin`, NEO-787). Use on every
  * admin-only query/mutation/action. Returns the admin's userId so callers
  * can chain without a second identity lookup.
  */
 export async function requireAdmin(ctx: any): Promise<string> {
   const id = await getCurrentUserIdentity(ctx);
   if (!id) throw new Error("Not authenticated");
-  if (id.role !== "admin") throw new Error("Admin access required");
+  if (!isAdminRole(id.role)) throw new Error("Admin access required");
   return id.userId;
 }
 
@@ -113,4 +118,14 @@ export async function requireSignedIn(ctx: any): Promise<string> {
   const userId = await getCurrentUserId(ctx);
   if (!userId) throw new Error("Not authenticated");
   return userId;
+}
+
+/**
+ * NEO-787 — whether the caller is a superadmin: the owner-only views (the
+ * usage counts' "Without admins" toggle). False for anonymous, an admin and
+ * everyone else; never throws.
+ */
+export async function isSuperAdmin(ctx: any): Promise<boolean> {
+  const id = await getCurrentUserIdentity(ctx);
+  return id !== null && isSuperAdminRole(id.role);
 }

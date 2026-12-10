@@ -3,7 +3,7 @@ import { internalMutation, internalQuery, mutation, query } from "./_generated/s
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
-import { requireAdmin, getCurrentUserIdentity } from "./auth";
+import { requireAdmin, getCurrentUserIdentity, isAdminRole } from "./auth";
 import { clearRecord } from "./checklistNameResolutions";
 import {
   cardPlatformWireDataValidator,
@@ -1414,7 +1414,7 @@ export const getReadyCandidates = query({
   }),
   handler: async (ctx, args) => {
     const identity = await getCurrentUserIdentity(ctx);
-    if (!identity || identity.role !== "admin") {
+    if (!identity || !isAdminRole(identity.role)) {
       return { batchId: undefined, total: 0, ready: 0, cards: [] };
     }
     const userId = identity.userId;

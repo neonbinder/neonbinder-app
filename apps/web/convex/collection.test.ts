@@ -8,7 +8,7 @@
  */
 
 import { convexTest } from "convex-test";
-import { beforeAll, describe, expect, test } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import {
@@ -22,6 +22,16 @@ import {
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import type { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
+
+import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
+
+// NEO-787: the scheduled capture is read from the queue; never sent.
+vi.mock("posthog-node", () => ({
+  PostHog: class {
+    capture() {}
+    async shutdown() {}
+  },
+}));
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -923,3 +933,42 @@ async function insertManyOwned(
     return ids;
   });
 }
+
+describe("usage events (NEO-787)", () => {
+  beforeEach(usageEventEnvOn);
+  afterEach(usageEventEnvOff);
+
+  test("addHave sends one card_added for the collection side", async () => {
+    const { t, fx, me } = await setup();
+    await me.mutation(api.collection.addHave, { cardId: fx.gooden1 });
+    const sent = await scheduledUsageEvents(t, "card_added");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      distinctId: ME.subject,
+      properties: { copies: 1, side: "collection", source: "have" },
+      set: { is_admin: false },
+    });
+  });
+
+  test("addHaves of 3 cards sends ONE event with copies 3", async () => {
+    const { t, fx, me } = await setup();
+    await me.mutation(api.collection.addHaves, { cardIds: [fx.gooden1, fx.strawberry2, fx.gooden1] });
+    const sent = await scheduledUsageEvents(t, "card_added");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].properties).toMatchObject({ copies: 3, side: "collection", source: "pasted_range" });
+  });
+
+  test("addLineItem sends source details with its quantity", async () => {
+    const { t, fx, me } = await setup();
+    await me.mutation(api.collection.addLineItem, { cardId: fx.gooden1, details: { quantity: 2 } });
+    const sent = await scheduledUsageEvents(t, "card_added");
+    expect(sent[0].properties).toMatchObject({ copies: 2, source: "details" });
+  });
+
+  test("sends nothing on a testing deployment", async () => {
+    const { t, fx, me } = await setup();
+    process.env.TESTING_RESET_SECRET = "x";
+    await me.mutation(api.collection.addHave, { cardId: fx.gooden1 });
+    expect(await scheduledUsageEvents(t)).toEqual([]);
+  });
+});

@@ -5,9 +5,11 @@ import DashboardScreen from "./screen/DashboardScreen";
 import { CrewProvider } from "./screen/crew";
 import { MlbReviewProvider } from "./screen/mlbReview";
 import { SetsToBuildProvider } from "./screen/setsToBuild";
+import { UsageProvider } from "./screen/usage";
 import { useRealCrew } from "./real/useCrewDesk";
 import { useRealMlbReviewCounts } from "./real/useMlbReviewCounts";
 import { useRealSetsToBuildCount } from "./real/useSetsToBuildCount";
+import { useRealUsageSnapshot } from "./real/useUsageSnapshot";
 import { useRealDashboard } from "./real/useRealDashboard";
 
 /**
@@ -32,6 +34,8 @@ function RealDashboardPage() {
   const mlbReview = useRealMlbReviewCounts();
   // An admin's count of sets still to build (NEO-780). The demo has none.
   const setsToBuild = useRealSetsToBuildCount();
+  // An admin's nightly usage counts (NEO-787). The demo has none.
+  const usage = useRealUsageSnapshot();
   // Loading shows once, on the way in. After that a read that starts over (a
   // want starred in the card panel re-reads the chase's cards) keeps the last
   // screen up until it answers: the screen, and the card panel open over it,
@@ -44,7 +48,9 @@ function RealDashboardPage() {
     <CrewProvider value={crew}>
       <MlbReviewProvider value={mlbReview}>
         <SetsToBuildProvider value={setsToBuild}>
-          <DashboardScreen data={screen} />
+          <UsageProvider value={usage}>
+            <DashboardScreen data={screen} />
+          </UsageProvider>
         </SetsToBuildProvider>
       </MlbReviewProvider>
     </CrewProvider>

@@ -69,3 +69,18 @@ describe("crons: tidy name lookups", () => {
     expect(crons.crons["forget expired name lookup output"]).toBeUndefined();
   });
 });
+
+// NEO-787: the admin dashboard's usage counts are cached nightly; a dropped
+// registration would leave the block saying "Counts arrive after tonight's run."
+// forever.
+describe("crons: usage counts", () => {
+  test("runs daily at 06:00 UTC through adminUsage.compute", () => {
+    const job = crons.crons["count usage for the admin dashboard"];
+    expect(job).toBeDefined();
+    expect(job.schedule).toEqual({ type: "daily", hourUTC: 6, minuteUTC: 0 });
+    expect(getFunctionName(job.name)).toBe(
+      getFunctionName(internal.adminUsage.compute),
+    );
+    expect(job.args).toEqual([{}]);
+  });
+});

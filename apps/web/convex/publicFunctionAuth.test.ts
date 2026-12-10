@@ -5491,3 +5491,29 @@ describe("NEO-780: setsToBuild is admin-gated", () => {
     expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("setUpStateOf("));
   });
 });
+
+/**
+ * NEO-787 — `adminUsage.latest`, the admin dashboard's nightly usage counts.
+ * A public `query` over one document; admin only (`admin` or `superadmin`),
+ * and only a superadmin is sent the `withoutAdmins` view. `compute` and the
+ * reads under it stay internal: nothing public reaches Clerk.
+ * (Behaviour and the refusals are covered in adminUsage.test.ts.)
+ */
+describe("NEO-787: adminUsage is admin-gated, and its counting is internal", () => {
+  test("latest gates with requireAdmin ahead of any read", () => {
+    const src = readFileSync(join(__dirname, "adminUsage.ts"), "utf8");
+    const body = src.slice(src.indexOf("export const latest = query("));
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeGreaterThan(-1);
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("ctx.db"));
+  });
+
+  test.each([
+    ["compute", "internalAction"],
+    ["containerCountsPage", "internalQuery"],
+    ["newSinceForOwners", "internalQuery"],
+    ["saveSnapshot", "internalMutation"],
+  ])("%s stays %s", (fn, kind) => {
+    const src = readFileSync(join(__dirname, "adminUsage.ts"), "utf8");
+    expect(src).toContain(`export const ${fn} = ${kind}({`);
+  });
+});

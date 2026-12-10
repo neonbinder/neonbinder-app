@@ -877,7 +877,7 @@ export const freshPulls = query({
  * open under the stamps, newest first, that `legacyStampOf` dates, on
  * `side`. At most `LEGACY_SCAN` read. Nothing before that first open.
  */
-async function legacyLines(
+export async function legacyLines(
   ctx: Ctx,
   ownerId: string,
   index: "by_owner_and_addedAt" | "by_owner_and_listedAt",

@@ -16,6 +16,7 @@ import Shelf from "./Shelf";
 import CrewDesk from "./CrewDesk";
 import MlbReviewTiles from "./MlbReviewTiles";
 import SetsToBuildTile from "./SetsToBuildTile";
+import UsageCounts from "./UsageCounts";
 import { CollectionStarter, InventoryStarter } from "./Starters";
 import SyncStatus from "./SyncStatus";
 import { pageCount, shelfOrder, type ShelfBinder } from "./shelf-model";
@@ -39,7 +40,9 @@ import "./combined.css";
  *      that admin screen in review. A tile with nothing to review is not
  *      drawn; the signed-in page only. Beside them, an admin's "N sets to
  *      build" tile (`SetsToBuildTile`, NEO-780), opening /admin; not drawn
- *      at none.
+ *      at none. Right under them, an admin's usage counts (`UsageCounts`,
+ *      NEO-787): users and cards in collections and inventory, the nightly
+ *      count; a superadmin alone has the Everyone / Without admins toggle.
  *   2. The top band: a lead section with a side column beside it.
  *      - Side: In the Hopper (any scans in intake, or a run sorted this
  *        week), then Needs a Look (a problem order, or a box with cards
@@ -255,6 +258,8 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
       <MlbReviewTiles />
       {/* An admin's count of sets still to build (NEO-780): the signed-in page's only. */}
       <SetsToBuildTile />
+      {/* An admin's usage counts (NEO-787), right under every action tile: the signed-in page's only. */}
+      <UsageCounts />
       {newsLeads && news}
 
       {(lead || side) && (

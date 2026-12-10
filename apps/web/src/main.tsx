@@ -16,6 +16,7 @@ import ConvexClientProvider from "@/components/modules/ConvexClientProvider";
 import { ProfileThemeSync } from "@/src/theme/ProfileThemeSync";
 import { HeldIntakeOwner } from "@/app/collection/final/intake/HeldIntakeOwner";
 import { PreviewOwner } from "@/components/modules/CardPhotoViewer/PreviewOwner";
+import SignUpReporter from "@/components/modules/SignUpReporter";
 import * as Sentry from "@sentry/react";
 
 import ProtectedLayout from "@/src/layouts/ProtectedLayout";
@@ -439,6 +440,7 @@ function ThemedApp() {
             <HeldIntakeOwner />
             <PreviewOwner />
             <ProfileThemeSync />
+            <SignUpReporter />
             <SentryErrorBoundary />
           </ConvexClientProvider>
         </PostHogProvider>
