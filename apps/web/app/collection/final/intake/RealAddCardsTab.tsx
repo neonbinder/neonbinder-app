@@ -1351,7 +1351,11 @@ function RealSetButton({
 }) {
   const [drill, setDrill] = useState<Drill>(EMPTY_DRILL);
   const { message: announce, say: setAnnounce, clear: clearAnnounce } = useTransientMessage(open);
-  const state = useDrillState(drill, open);
+  // NEO-781: subscribed while the tab is mounted, not just while the panel is open. Closing
+  // would skip the queries, and a reopen inside one round trip would paint the cached
+  // columns, focus the deepest box, then see the server's answer drop them and rebuild
+  // them unfocused. Each column read is capped (MAX_DRILL_ITEMS) and holds counts it stored.
+  const state = useDrillState(drill, true);
   /** The drill as the panel opened: only a pick made after that drives the update. */
   const drillAtOpen = useRef(drill);
   const noteOpen = useEffectEvent(() => {

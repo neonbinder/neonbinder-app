@@ -40,6 +40,8 @@ const mocks = vi.hoisted(() => {
   return {
     mutations,
     uploading: false,
+    /** NEO-781 — the `enabled` argument of each `useDrillState` call, newest last. */
+    drillEnabled: [] as (boolean | undefined)[],
     mutation(name: string) {
       let fn = mutations.get(name);
       if (!fn) {
@@ -267,11 +269,14 @@ vi.mock("../catalog/Cascade", () => ({
   ),
 }));
 vi.mock("../catalog/useDrillState", () => ({
-  useDrillState: () => ({
+  useDrillState: (_url: unknown, enabled?: boolean) => {
+    mocks.drillEnabled.push(enabled);
+    return {
     checklist: mocks.data.checklistOn ? { variantId: mocks.data.pick.variantId, name: mocks.data.pick.name } : null,
     checklistTitle: mocks.data.checklistOn ? mocks.data.pick.title : null,
     checklistName: mocks.data.checklistOn ? mocks.data.pick.name : null,
-  }),
+    };
+  },
 }));
 // A dialog in place, without the portal and focus trap (the Overlay's own tests): the
 // tab's keys tell the card drawer's dialog from any other (the photo viewer's) by it.
@@ -368,6 +373,7 @@ beforeEach(() => {
   // happy-dom has no window.confirm: put one in place for each test.
   Object.defineProperty(window, "confirm", { value: confirm, configurable: true, writable: true });
   landed = vi.fn();
+  mocks.drillEnabled.length = 0;
   mocks.mutations.clear();
   mocks.guardOptions.length = 0;
   mocks.dropzone.length = 0;
@@ -5108,6 +5114,20 @@ describe("RealAddCardsTab set pick settles live (NEO-781)", () => {
 
   beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
   afterEach(() => vi.useRealTimers());
+
+  it("the drill stays subscribed while the panel is closed, so a quick reopen keeps its focus", () => {
+    setRun(RUN_ID);
+    render(<Tab runId={RUN_ID} />);
+    fireEvent.click(setButton());
+    expect(panelOpen()).toBe(true);
+    fireEvent.click(setButton());
+    expect(panelOpen()).toBe(false);
+    fireEvent.click(setButton());
+    expect(panelOpen()).toBe(true);
+    // Closed or open, the drill is never switched off.
+    expect(mocks.drillEnabled.length).toBeGreaterThan(0);
+    expect(mocks.drillEnabled.every((enabled) => enabled === true)).toBe(true);
+  });
 
   it("a checklist pick commits after 800 ms with the panel still open, and the status says so", () => {
     openOnNext();
