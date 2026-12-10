@@ -5175,3 +5175,66 @@ describe("NEO-381: catalog stock photos", () => {
     expect(edits.slice(handler, handler + 200)).toMatch(/const adminId = await requireAdmin\(ctx\);/);
   });
 });
+
+/**
+ * NEO-771 — `teamColorSources.chooseColorSource`, the one public action left
+ * in teamColorSources.ts after the Discover button went. Public because Team
+ * Management's colour picker calls it; admin-only because it fetches a stored
+ * candidate URL from our backend and writes team colours. Refused for a caller
+ * with no identity and for a signed-in non-admin, and a refusal fetches nothing
+ * and writes nothing. (Its behaviour is covered in teamColorSourcesResolve.test.ts.)
+ */
+describe("NEO-771: chooseColorSource (the Team Management colour pick) is admin-gated", () => {
+  const CANDIDATE = { name: "huskies", url: "https://teamcolorcodes.com/huskies-colors/" };
+
+  async function seedTeamWithCandidate(t: ReturnType<typeof convexTest>) {
+    return t.run(async (ctx) => {
+      const sportId = await ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Baseball",
+        platformData: {},
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      });
+      return ctx.db.insert("teams", {
+        name: "Huskies",
+        nameNormalized: "huskies",
+        sportId,
+        colorCandidates: [CANDIDATE],
+        lastUpdated: 1_700_000_000_000,
+      });
+    });
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test.each([
+    ["no identity", undefined, /Not authenticated/],
+    ["a signed-in non-admin", SIGNED_IN, /Admin access required/],
+  ])("refuses %s, fetches nothing and writes nothing", async (_who, identity, message) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const t = convexTest(schema, modules);
+    const teamId = await seedTeamWithCandidate(t);
+    const caller = identity ? t.withIdentity(identity) : t;
+
+    await expect(
+      caller.action(api.teamColorSources.chooseColorSource, { teamId, candidateIndex: 0 }),
+    ).rejects.toThrow(message);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    const team = await t.run(async (ctx) => ctx.db.get(teamId));
+    expect(team!.colors).toBeUndefined();
+    expect(team!.colorSource).toBeUndefined();
+  });
+
+  test("the gate is requireAdmin ahead of any read or fetch", () => {
+    const src = readFileSync(join(__dirname, "teamColorSources.ts"), "utf8");
+    const body = src.slice(src.indexOf("export const chooseColorSource = action("));
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeGreaterThan(-1);
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("ctx.runQuery"));
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("fetchTeamColors("));
+  });
+});

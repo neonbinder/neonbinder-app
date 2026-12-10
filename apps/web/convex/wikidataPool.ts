@@ -279,10 +279,9 @@ export const onEnrichmentLookupComplete = wikidataPool.defineOnComplete({
  * updates manually." The team work item (`enrichTeam`, which finished in a live
  * ~1.5MB read of teamcolorcodes.com's sitemap) is deleted with it.
  *
- * `force` is the ONE sanctioned exception to the creation-only rule and
- * belongs to human-initiated re-enrichment only. The admin Re-enrich buttons
- * that set it were removed 2026-12-09, so nothing sets it today. No automatic
- * path may.
+ * There is no `force` argument: the creation-only rule holds by construction.
+ * The admin Re-enrich buttons that set it were removed 2026-12-09, and the
+ * arg went with them, so no caller can buy a re-lookup of a known row.
  *
  * NEO-301 — retried, and completed with a LOG, not a write. An un-enriched
  * row is still a valid end state (a genuine miss is final and never retried),
@@ -307,8 +306,6 @@ export const enqueueEnrichment = internalMutation({
      * ceiling. The same creation-only contract above applies unchanged.
      */
     leagueIds: v.optional(v.array(v.id("leagues"))),
-    /** Operator re-enrichment only — see the contract note above. */
-    force: v.optional(v.boolean()),
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
@@ -316,7 +313,7 @@ export const enqueueEnrichment = internalMutation({
       await wikidataPool.enqueueAction(
         ctx,
         internal.adapters.wikidata.enrichPlayer,
-        { playerId, force: args.force },
+        { playerId },
         {
           onComplete: internal.wikidataPool.onEnrichmentLookupComplete,
           context: { kind: "player", id: playerId },
@@ -331,7 +328,7 @@ export const enqueueEnrichment = internalMutation({
       await wikidataPool.enqueueAction(
         ctx,
         internal.adapters.wikidata.enrichLeague,
-        { leagueId, force: args.force },
+        { leagueId },
         {
           onComplete: internal.wikidataPool.onEnrichmentLookupComplete,
           context: { kind: "league", id: leagueId },

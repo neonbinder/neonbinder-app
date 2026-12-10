@@ -1625,7 +1625,7 @@ function playerEnrichmentMarkers(player: {
 const MAX_LOGGED_TEAM_NAME_LENGTH = 120;
 
 export const enrichPlayer = internalAction({
-  args: { playerId: v.id("players"), force: v.optional(v.boolean()) },
+  args: { playerId: v.id("players") },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     const player = await ctx.runQuery(internal.players.getInternal, { id: args.playerId });
@@ -1642,7 +1642,7 @@ export const enrichPlayer = internalAction({
     // for a known player, not merely that no write does. This one is the most
     // expensive enrichment we run (one entity lookup plus N team resolutions).
     const alreadyEnriched = playerEnrichmentMarkers(player);
-    if (alreadyEnriched.length > 0 && !args.force) {
+    if (alreadyEnriched.length > 0) {
       console.log(
         JSON.stringify({
           msg: "enrich_player_skipped_existing",
@@ -2434,8 +2434,8 @@ function leagueEnrichmentMarkers(league: {
  * automatic path already honours that; the guard below is the structural belt
  * behind the convention, and it sits ABOVE the network calls so a mis-enqueued
  * existing league costs a single field check rather than two SPARQL round
- * trips. `force` is the operator exception, reachable only through the
- * the operator Re-enrich button (removed 2026-12-09).
+ * trips. There is no override: the operator Re-enrich button that once
+ * bought a re-lookup was removed 2026-12-09, with its `force` arg.
  *
  * Throws for exactly ONE reason (NEO-301): the lookup could not reach
  * Wikidata. That `WikidataUnavailableError` is the pool's retry signal, and it
@@ -2446,7 +2446,7 @@ function leagueEnrichmentMarkers(league: {
  * here: the league keeps the fields the operator can already see.
  */
 export const enrichLeague = internalAction({
-  args: { leagueId: v.id("leagues"), force: v.optional(v.boolean()) },
+  args: { leagueId: v.id("leagues") },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     const league = await ctx.runQuery(internal.leagues.getInternal, {
@@ -2455,7 +2455,7 @@ export const enrichLeague = internalAction({
     if (!league) return null;
 
     const alreadyEnriched = leagueEnrichmentMarkers(league);
-    if (alreadyEnriched.length > 0 && !args.force) {
+    if (alreadyEnriched.length > 0) {
       console.log(
         JSON.stringify({
           msg: "enrich_league_skipped_existing",

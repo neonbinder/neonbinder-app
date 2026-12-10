@@ -212,13 +212,13 @@ describe("enqueueEnrichment wires the final-attempt callback", () => {
     expect(calls).toEqual([
       {
         fn: "adapters/wikidata:enrichPlayer",
-        args: { playerId: ids.playerId, force: undefined },
+        args: { playerId: ids.playerId },
         onComplete: "wikidataPool:onEnrichmentLookupComplete",
         context: { kind: "player", id: ids.playerId },
       },
       {
         fn: "adapters/wikidata:enrichLeague",
-        args: { leagueId: ids.leagueId, force: undefined },
+        args: { leagueId: ids.leagueId },
         onComplete: "wikidataPool:onEnrichmentLookupComplete",
         context: { kind: "league", id: ids.leagueId },
       },

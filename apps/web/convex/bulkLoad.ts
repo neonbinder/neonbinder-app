@@ -27,7 +27,7 @@
  * Every row this writes is an NB row with an NB id, created from an operator's
  * own curated dataset. No marketplace value seeds anything here, no marketplace
  * id is written, and nothing downstream keys on one. `externalIds.wikidataId`
- * is linkage for Team Management's "Discover", never resolution. Sources are an
+ * is linkage only, never resolution. Sources are an
  * INITIAL INPUT and this is the input step; after it, these rows are NB's.
  *
  * ## The rules, and why each exists

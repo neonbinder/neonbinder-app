@@ -323,8 +323,8 @@ describe("NEO-240: the creation-only enrichment hook", () => {
     );
     expect(hook).toContain("internal.wikidataPool.enqueueEnrichment");
     expect(hook).toContain("leagueIds: [id]");
-    // Nothing sets `force` any more (the operator Re-enrich buttons were removed).
-    // An automatic caller setting it would defeat the creation-only guard in
+    // `force` no longer exists (the operator Re-enrich buttons were removed).
+    // A caller passing it would defeat the creation-only guard in
     // `adapters/wikidata.enrichLeague` for every league in the product.
     expect(hook).not.toContain("force");
   });

@@ -2606,3 +2606,75 @@ describe("NEO-749 — a refused MySlabs setting or connect by another signed-in 
     expect(fetched).toEqual([]);
   });
 });
+
+/**
+ * NEO-771 — `teamColorSources.chooseColorSource` is the only public action in
+ * its module and it spends our egress on a stored URL. Pinned beside
+ * `fetchCardChecklist`: refused with no identity and for a signed-in non-admin,
+ * and the refusal persists nothing. The admin control proves the pin is not
+ * vacuous (the same call, passing the gate, is the thing being refused).
+ */
+describe("NEO-771 — chooseColorSource requires an admin identity", () => {
+  async function seedTeam(t: ReturnType<typeof convexTest>) {
+    return t.run(async (ctx) => {
+      const sportId = await ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Baseball",
+        platformData: {},
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      });
+      return ctx.db.insert("teams", {
+        name: "Huskies",
+        nameNormalized: "huskies",
+        sportId,
+        colorCandidates: [{ name: "huskies", url: "https://teamcolorcodes.com/huskies-colors/" }],
+        lastUpdated: 1_700_000_000_000,
+      });
+    });
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("rejects a caller with no identity, before any fetch", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const t = convexTest(schema, modules);
+    const teamId = await seedTeam(t);
+
+    await expect(
+      t.action(api.teamColorSources.chooseColorSource, { teamId, candidateIndex: 0 }),
+    ).rejects.toThrow(/not authenticated/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await t.run(async (ctx) => ctx.db.get(teamId)))!.colors).toBeUndefined();
+  });
+
+  test("rejects a signed-in caller who is not an admin, before any fetch", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const t = convexTest(schema, modules);
+    const teamId = await seedTeam(t);
+
+    await expect(
+      t
+        .withIdentity(MEMBER)
+        .action(api.teamColorSources.chooseColorSource, { teamId, candidateIndex: 0 }),
+    ).rejects.toThrow(/admin access required/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await t.run(async (ctx) => ctx.db.get(teamId)))!.colors).toBeUndefined();
+  });
+
+  test("an admin passes the gate and reaches the fetch", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: false, status: 404, text: async () => "" }) as unknown as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    const t = convexTest(schema, modules);
+    const teamId = await seedTeam(t);
+
+    await expect(
+      t.withIdentity(ADMIN).action(api.teamColorSources.chooseColorSource, { teamId, candidateIndex: 0 }),
+    ).resolves.toBe("unreadable");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

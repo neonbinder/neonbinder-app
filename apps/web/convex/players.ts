@@ -1494,8 +1494,9 @@ export const findOrCreate = mutation({
      * This was the last player-creation path in the product with no enrichment
      * at all, and the quick-add form is what made that matter: a player born
      * from this picker stayed BARE forever — no career teams, no Hall of Fame
-     * flag, no Wikidata id — because enrichment fires only at creation and an
-     * explicit admin force is the sole re-enrich path. Every other route
+     * flag, no Wikidata id — because enrichment fires only at creation and
+     * nothing re-enriches a known player (the admin Re-enrich button was
+     * removed 2026-12-09). Every other route
      * already covers itself: the review wizard enriches before its insert
      * (`processEntityReviewQueue` → `lookupPlayerEnrichment`), the commit
      * prelude inserts already-enriched rows, and `createByAdmin` enqueues.
@@ -1507,9 +1508,8 @@ export const findOrCreate = mutation({
      * enqueued. Jason, 2026-09-02: "if the player is already known we should
      * not try to look up the data again."
      *
-     * No `force` — that flag belongs to the Team and League "Re-enrich"
-     * buttons, the human "this answer is wrong, look again" remedy. Automatic
-     * callers never set it.
+     * There is no `force` arg: the Re-enrich buttons that set it were removed
+     * (Jason, 2026-12-09), so nothing can re-enrich a known player.
      * Scheduled rather than awaited inline because enrichment is a network
      * round-trip and this is a mutation.
      */
@@ -3804,9 +3804,8 @@ export const createByAdmin = mutation({
      * without being enqueued. Jason, 2026-09-02: "if the player is already
      * known we should not try to look up the data again."
      *
-     * No `force` — that flag belongs to the Team and League "Re-enrich"
-     * buttons, the human "this answer is wrong, look again" remedy. This is an
-     * automatic caller and automatic callers never set it.
+     * There is no `force` arg: the Re-enrich buttons that set it were removed
+     * (Jason, 2026-12-09), so nothing can re-enrich a known player.
      *
      * Scheduled rather than awaited inline because enrichment is a network
      * round-trip and this is a mutation — the same reason `teams.findOrCreate`
@@ -3836,8 +3835,8 @@ export const createByAdmin = mutation({
  * automatic lookup never fires for a player carrying career teams, a
  * Hall-of-Fame answer, or a Wikidata id — which is every player this function
  * has touched. No path reaches `applyEnrichmentInternal` for an edited row
- * any more: the player panel's "Re-enrich from Wikidata" (the admin's own
- * explicit "look this up again") was removed (Jason, 2026-12-09), so a
+ * any more: the player panel's "Re-enrich from Wikidata" button was
+ * removed (Jason, 2026-12-09), so a
  * player's stored answer is only ever replaced by the operator's own edit.
  *
  * ## Field semantics

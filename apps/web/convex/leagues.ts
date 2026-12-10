@@ -190,9 +190,9 @@ export async function findLeagueByName(
  * Wikidata's per-IP budget with every other SPARQL caller instead of opening a
  * lane of its own.
  *
- * No `force`: nothing sets it any more (the operator "Re-enrich" buttons were
- * removed, Jason 2026-12-09), and automatic callers must never — see the
- * contract on `wikidataPool.enqueueEnrichment`.
+ * There is no `force` arg on the enqueue (the operator "Re-enrich" buttons
+ * were removed, Jason 2026-12-09) — see the contract on
+ * `wikidataPool.enqueueEnrichment`.
  */
 async function scheduleLeagueEnrichment(
   ctx: MutationCtx,
@@ -244,8 +244,7 @@ export async function findOrCreateLeague(
      * network work as a side effect of a bulk write makes the run's cost
      * depend on `wikidataPool`'s depth and on Wikidata being up, neither of
      * which the operator asked for. Anything a preloaded league is missing is
-     * still reachable through League Management's "Re-enrich from Wikidata",
-     * which is the deliberate, human version of the same lookup.
+     * still fillable by hand in League Management.
      *
      * NOT a way to skip enrichment generally: an automatic caller that wants
      * this is almost certainly the wrong shape. Adding a second `true` needs

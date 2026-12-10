@@ -241,28 +241,6 @@ describe("enrichLeague — creation-only (NEO-240)", () => {
 
     expect(stub.calls()).toBeGreaterThan(0);
   });
-
-  test("force re-enriches an already-enriched league — the operator remedy", async () => {
-    // `force` is the operator exception to the creation-only guard. No UI or
-    // public function sets it any more (Jason, 2026-12-09 removed the
-    // Re-enrich button), but the guard itself stays pinned here.
-    const t = convexTest(schema, modules);
-    const sportId = await seedSport(t);
-    const leagueId = await insertDefaultShapedLeague(t, sportId, "Some Unresolvable League");
-    await t.run(async (ctx) =>
-      ctx.db.patch(leagueId, { externalIds: { wikidataId: "Q-WRONG" } }),
-    );
-
-    const stub = countingFetch();
-    vi.stubGlobal("fetch", stub.fetch);
-
-    await t.action(internal.adapters.wikidata.enrichLeague, {
-      leagueId,
-      force: true,
-    });
-
-    expect(stub.calls()).toBeGreaterThan(0);
-  });
 });
 
 describe("findOrCreateLeague enqueues enrichment on INSERT only (NEO-240)", () => {
@@ -401,25 +379,6 @@ describe("enrichPlayer — creation-only (NEO-203)", () => {
     vi.stubGlobal("fetch", stub.fetch);
 
     await t.action(internal.adapters.wikidata.enrichPlayer, { playerId });
-
-    expect(stub.calls()).toBeGreaterThan(0);
-  });
-
-  test("force re-looks-up an already-known player — the operator remedy", async () => {
-    const t = convexTest(schema, modules);
-    const sportId = await seedSport(t);
-    const playerId = await insertBarePlayer(t, sportId, "Known Player");
-    await t.run(async (ctx) =>
-      ctx.db.patch(playerId, { externalIds: { wikidataId: "Q-WRONG" } }),
-    );
-
-    const stub = countingFetch();
-    vi.stubGlobal("fetch", stub.fetch);
-
-    await t.action(internal.adapters.wikidata.enrichPlayer, {
-      playerId,
-      force: true,
-    });
 
     expect(stub.calls()).toBeGreaterThan(0);
   });
@@ -715,8 +674,8 @@ describe("no team-creation path enqueues enrichment (NEO-254)", () => {
      * Structural, and on purpose. The behavioural half cannot be asserted here
      * — `wikidataPool.enqueueEnrichment` reaches `Workpool.enqueueAction` and
      * convex-test cannot register the workpool component, the same reason
-     * convex/leagues.management.test.ts reads source for its own force
-     * assertion.
+     * convex/leagues.management.test.ts reads source for its own
+     * no-force assertion.
      *
      * What this pins is the invariant the counting tests above can only pin
      * one call site at a time: that `teams.findOrCreate` carries no enqueue,
@@ -774,8 +733,8 @@ describe("no team-creation path enqueues enrichment (NEO-254)", () => {
  * and `createByAdmin` enqueues. A player born in `PlayerPicker` — the card
  * drawer, the attention walker's fixer, and since NEO-220 the quick-add form —
  * stayed bare forever: no career teams, no Hall of Fame flag, no Wikidata id,
- * and no route back, because enrichment fires only at creation and an explicit
- * admin force is the sole re-enrich path.
+ * and no route back, because enrichment fires only at creation and nothing
+ * re-enriches a known player.
  *
  * The CONTRACT half, again: the insert branch schedules exactly one enrichment
  * and the FOUND branch schedules none. `enrichPlayer`'s own creation-only
