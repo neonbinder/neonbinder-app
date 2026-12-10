@@ -204,3 +204,88 @@ describe("collegeCoachesByTeam", () => {
     ]);
   });
 });
+
+describe("rows adversarial (NEO-772)", () => {
+  const row = (cfbdId: string, name: string, cfbdTeamId: number): CollegeRosterRow => ({
+    cfbdId,
+    name,
+    cfbdTeamId,
+    classification: "fbs",
+  });
+  const linked = new Map<number, Id<"teams">>([
+    [1, t(1)],
+    [2, t(2)],
+  ]);
+
+  test("one CFBD id on two teams is one row, on the first team: never two people", () => {
+    const out = collegeRosterByTeam([row("77", "Zed Yarrow", 1), row("77", "Zed Yarrow", 2)], linked);
+    expect(out.teams.flatMap((g) => g.rows)).toHaveLength(1);
+    expect(out.teams).toHaveLength(1);
+    expect(out.teams[0].cfbdTeamId).toBe(1);
+  });
+
+  test("the same id with a different name is still one row (the first)", () => {
+    const out = collegeRosterByTeam([row("77", "Zed Yarrow", 1), row("77", "Someone Else", 1)], linked);
+    expect(out.teams[0].rows.map((r) => r.name)).toEqual(["Zed Yarrow"]);
+  });
+
+  test("an id whose first row has a refused name is never rescued by a later, usable row", () => {
+    const out = collegeRosterByTeam([row("77", "", 1), row("77", "Zed Yarrow", 1)], linked);
+    expect(out.teams.flatMap((g) => g.rows)).toEqual([]);
+    expect(out.held).toBe(1);
+  });
+
+  test("a row carrying a class `year` or any extra field never changes the loader row's season", () => {
+    const withYear = { ...row("77", "Zed Yarrow", 1), year: 2031 } as CollegeRosterRow;
+    const wire = collegeLoaderRow(withYear, t(1), 2025);
+    expect(wire.stints).toEqual([{ teamId: t(1), fromYear: 2025, toYear: 2025 }]);
+    expect(JSON.stringify(wire)).not.toContain("2031");
+  });
+
+  test("an unlinked 'ii' or 'iii' team is counted, never waiting; an unlinked 'fbs' waits", () => {
+    const rows = [
+      { ...row("1", "A One", 10), classification: "ii" },
+      { ...row("2", "B Two", 11), classification: "iii" },
+      { ...row("3", "C Three", 12), classification: "ii/iii" },
+      { ...row("4", "D Four", 13), classification: "fbs" },
+    ];
+    const out = collegeRosterByTeam(rows, new Map());
+    expect(out.skipped.map((s) => s.cfbdTeamId)).toEqual([10, 11, 12]);
+    expect(out.waiting.map((s) => s.cfbdTeamId)).toEqual([13]);
+  });
+
+  test("classification is exact: 'FBS' (capitals) or ' fbs' is not an FBS team and creates no one", () => {
+    const out = collegeRosterByTeam(
+      [{ ...row("1", "A One", 1), classification: "FBS" }, { ...row("2", "B Two", 2), classification: " fbs" }],
+      linked,
+    );
+    expect(out.teams.map((g) => g.route)).toEqual(["extendOnly", "extendOnly"]);
+  });
+
+  test("coach seasons that are NaN, negative or zero games never count; an unstorable id is skipped", () => {
+    const base = { name: "C Coach", teamId: 5 };
+    const out = collegeCoachEntries([
+      { ...base, coachId: 1, games: Number.NaN },
+      { ...base, coachId: 2, games: -3 },
+      { ...base, coachId: 3, games: 0 },
+      { ...base, coachId: 0, games: 5 },
+      { ...base, coachId: 1.5, games: 5 },
+      { ...base, coachId: 4, games: 5 },
+    ]);
+    expect(out.entries.map((e) => e.coachId)).toEqual([4]);
+    expect(out.zeroGames).toBe(3);
+    expect(out.skipped).toBe(2);
+  });
+
+  test("a coach's two season rows on one team are one entry; on two teams, two", () => {
+    const out = collegeCoachEntries([
+      { coachId: 9, name: "C Coach", teamId: 5, games: 6 },
+      { coachId: 9, name: "C Coach", teamId: 5, games: 7 },
+      { coachId: 9, name: "C Coach", teamId: 6, games: 1 },
+    ]);
+    expect(out.entries.map((e) => [e.cfbdTeamId, e.games])).toEqual([
+      [5, 13],
+      [6, 1],
+    ]);
+  });
+});

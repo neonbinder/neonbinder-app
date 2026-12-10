@@ -124,3 +124,58 @@ describe("planCollegeStint (P7a)", () => {
     ]);
   });
 });
+
+describe("D16 adversarial (NEO-772)", () => {
+  const fill = (career: StoredStint[], role?: "manager") =>
+    planUndatedFill(career, { teamId: TEAM, season: S, ...(role ? { role } : {}) });
+
+  test("an open stint (fromYear only) already running at S covers the season: no fill", () => {
+    expect(fill([{ teamId: TEAM, fromYear: 2023 }, { teamId: TEAM }])).toBeNull();
+  });
+
+  test("a stint with only toYear = S covers the season: no fill", () => {
+    expect(fill([{ teamId: TEAM, toYear: S }, { teamId: TEAM }])).toBeNull();
+  });
+
+  test("a stint with only toYear is dated: it is never the stint that gets filled", () => {
+    expect(fill([{ teamId: TEAM, toYear: 2020 }])).toBeNull();
+  });
+
+  test("a dated stint that ended before S, or starts after S, does not cover it: the undated one is filled", () => {
+    expect(fill([{ teamId: TEAM, fromYear: 2018, toYear: S - 1 }, { teamId: TEAM }])).toMatchObject({ index: 1 });
+    expect(fill([{ teamId: TEAM, fromYear: S + 2 }, { teamId: TEAM }])).toMatchObject({ index: 1 });
+  });
+
+  test("a dated PLAYING stint covering S does not stop a manager fill, nor the reverse", () => {
+    expect(fill([{ teamId: TEAM, fromYear: 2020, toYear: S }, { teamId: TEAM, role: "manager" }], "manager")).toMatchObject({
+      index: 1,
+    });
+    expect(fill([{ teamId: TEAM, fromYear: 2020, toYear: S, role: "manager" }, { teamId: TEAM }])).toMatchObject({ index: 1 });
+  });
+
+  test("another team's undated stint is never the one filled", () => {
+    expect(fill([{ teamId: OTHER }])).toBeNull();
+  });
+
+  test("a fill never mutates the career it reads, and leaves every other stint as it was", () => {
+    const career: StoredStint[] = [{ teamId: OTHER, fromYear: 2019, toYear: 2020 }, { teamId: TEAM }];
+    const frozen = career.map((s) => Object.freeze({ ...s }));
+    const plan = fill(frozen as StoredStint[]);
+    expect(plan).not.toBeNull();
+    const next = applyUndatedFill(frozen as StoredStint[], plan!, { teamId: TEAM });
+    expect(next).toEqual([{ teamId: OTHER, fromYear: 2019, toYear: 2020 }, { teamId: TEAM, fromYear: S, toYear: S }]);
+    expect(career[1]).toEqual({ teamId: TEAM });
+  });
+
+  test("an index that now points at a dated or other-team stint writes nothing", () => {
+    const f = { kind: "fill" as const, index: 0, fromYear: S, toYear: S };
+    expect(applyUndatedFill([{ teamId: TEAM, toYear: 2020 }], f, { teamId: TEAM })).toBeNull();
+    expect(applyUndatedFill([{ teamId: OTHER }], f, { teamId: TEAM })).toBeNull();
+    expect(applyUndatedFill([{ teamId: TEAM, role: "manager" }], f, { teamId: TEAM })).toBeNull();
+  });
+
+  test("planCollegeStint: an undated stint beside a covering dated one is `present`, not a fill and not a new stint", () => {
+    const got = planCollegeStint([{ teamId: TEAM, fromYear: 2023, toYear: S }, { teamId: TEAM }], TEAM, S);
+    expect(got.kind).toBe("present");
+  });
+});

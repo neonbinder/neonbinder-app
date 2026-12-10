@@ -176,4 +176,24 @@ describe("decideCollegeBridge (D8 step 2)", () => {
     expect(decide([])).toEqual({ kind: "none" });
     expect(decide([holder("Dexter Quillfeather"), holder("Dexter Quillfeather")])).toEqual({ kind: "none" });
   });
+
+  test("a name that cannot be normalised never adopts on the id alone: the holder is asked about", () => {
+    const d = decide([holder("Dexter Quillfeather")], "   ");
+    expect(d.kind).toBe("ask");
+  });
+
+  test("an alias that agrees adopts; an alias that does not, asks", () => {
+    const aliased: CollegeBridgeHolder = {
+      id: p("h"),
+      nameNormalized: normalizePlayerName("Dex Quill"),
+      aliases: ["Dexter Quillfeather"],
+      outsideFootball: false,
+    };
+    expect(decide([aliased])).toEqual({ kind: "adopt", playerId: "h" });
+    expect(decide([{ ...aliased, aliases: ["Someone Else"] }]).kind).toBe("ask");
+  });
+
+  test("a different first name on the same id is a question, whatever the surname", () => {
+    expect(decide([holder("Dexter Quillfeather")], "Dexton Quillfeather").kind).toBe("ask");
+  });
 });

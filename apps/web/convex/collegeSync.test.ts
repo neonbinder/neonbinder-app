@@ -689,3 +689,104 @@ describe("collegeSync: the carry cap", () => {
     }
   });
 });
+
+describe("collegeSync: adversarial (NEO-772)", () => {
+  const rosterPath = `/roster?year=${S}`;
+  const teamsPath = `/teams?year=${S}`;
+  const person = (id: string, first: string, last: string, team: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    firstName: first,
+    lastName: last,
+    team,
+    ...extra,
+  });
+  const playerRows = (t: T) => t.run(async (ctx) => ctx.db.query("players").collect());
+
+  test("a roster row's class `year` is never the season: the stint is the night's season", async () => {
+    const t = convexTest(schema, modules);
+    const { teamOf } = await seedWorld(t);
+    installCfbd({
+      bodies: { [rosterPath]: [person("9500001", "Zed", "Yarrowby", "Northern Plinth", { year: 2031 })] },
+    });
+    await night(t, { override: true });
+    const zed = await holderOf(t, "cfbdAthleteId", "9500001");
+    expect(zed?.teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S }]);
+  });
+
+  test("one CFBD id listed on two teams creates one person with one stint", async () => {
+    const t = convexTest(schema, modules);
+    const { teamOf } = await seedWorld(t);
+    installCfbd({
+      bodies: {
+        [rosterPath]: [
+          person("9500002", "Zed", "Yarrowby", "Northern Plinth"),
+          person("9500002", "Zed", "Yarrowby", "Pemberly Mesa"),
+          person("9500002", "Zedd", "Yarrowby", "Mossgate"),
+        ],
+      },
+    });
+    await night(t, { override: true });
+    const made = (await playerRows(t)).filter((p) => p.name.startsWith("Zed"));
+    expect(made).toHaveLength(1);
+    expect(made[0].teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S }]);
+    const ids = await t.run(async (ctx) => ctx.db.query("playerSourceIds").collect());
+    expect(ids.filter((r) => r.slot === "cfbdAthleteId" && r.value === "9500002")).toHaveLength(1);
+  });
+
+  test("a school string two /teams rows share matches neither: no person, no stint, no guess", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const teams = fixture("teams_2025.json") as Array<Record<string, unknown>>;
+    const twin = { ...teams.find((x) => x.school === "Northern Plinth")!, id: 9000199 };
+    installCfbd({
+      bodies: {
+        [teamsPath]: [...teams, twin],
+        [rosterPath]: [
+          person("9500003", "Zed", "Yarrowby", "Northern Plinth"),
+          person("9500004", "Yvonne", "Marlowe", "Pemberly Mesa"),
+        ],
+      },
+    });
+    await night(t, { override: true });
+    expect(await holderOf(t, "cfbdAthleteId", "9500003")).toBeNull();
+    expect(await playersNamed(t, "Zed Yarrowby")).toHaveLength(0);
+    // the unambiguous school beside it still works
+    expect((await holderOf(t, "cfbdAthleteId", "9500004"))?.name).toBe("Yvonne Marlowe");
+  });
+
+  test("the key is in no state row, summary, suggestion or error when the host fails with it in the text", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const p = String(input instanceof Request ? input.url : input).slice(CFBD_BASE.length);
+        if (p === "/info") return json({ remainingCalls: 900 });
+        throw new Error(`socket hang up (Authorization: Bearer ${KEY}) for ${p}`);
+      }),
+    );
+    await night(t, { override: true });
+    const s = await state(t);
+    expect(s.collegeRosters.lastRun?.outcome).toBe("failed");
+    const everything = JSON.stringify([
+      s,
+      await t.run(async (ctx) => ctx.db.query("mlbSyncSuggestions").collect()),
+      await t.run(async (ctx) => ctx.db.query("footballSyncState").collect()),
+    ]);
+    expect(everything).not.toContain(KEY);
+  });
+
+  test("a bridge holder whose name agrees but who already holds another CFBD id is not given a second one", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedWorld(t);
+    const dexter = await seedPlayer(t, sportId, "Dexter Quillfeather", {
+      slots: { espnAthleteId: "9000001", cfbdAthleteId: "9199999" },
+    });
+    installCfbd();
+    await night(t, { override: true });
+    const mine = await t.run(async (ctx) =>
+      (await ctx.db.query("playerSourceIds").collect()).filter((r) => r.playerId === dexter && r.slot === "cfbdAthleteId"),
+    );
+    expect(mine.map((r) => r.value)).toEqual(["9199999"]);
+  });
+});

@@ -143,3 +143,68 @@ describe("the staged blob record", () => {
     expect(n).toBe(0);
   });
 });
+
+describe("the budget adversarial (NEO-772)", () => {
+  test("a thousand reserves in one month grant exactly 800 and never move the count past it", () => {
+    let calls: { month: string; calls: number } | undefined;
+    let granted = 0;
+    for (let i = 0; i < 1000; i++) {
+      const got = reserveCall(calls, JAN);
+      if (got.ok) {
+        granted += 1;
+        calls = got.next;
+      }
+    }
+    expect(granted).toBe(800);
+    expect(calls).toEqual({ month: "2027-01", calls: 800 });
+  });
+
+  test("the month turns at the UTC instant, not the local one", () => {
+    const lastMs = Date.UTC(2026, 11, 31, 23, 59, 59, 999);
+    const prev = { month: "2026-12", calls: 800 };
+    expect(reserveCall(prev, lastMs)).toEqual({ ok: false, calls: 800 });
+    expect(reserveCall(prev, lastMs + 1)).toEqual({ ok: true, next: { month: "2027-01", calls: 1 } });
+  });
+
+  test("a month-old count at the budget does not block the new month, a full count in the same month does", () => {
+    expect(reserveCall({ month: "2026-02", calls: 800 }, JAN).ok).toBe(true);
+    expect(reserveCall({ month: "2027-01", calls: 800 }, JAN).ok).toBe(false);
+  });
+
+  test("a stricter budget argument is honoured (the cap is a parameter, 800 only the default)", () => {
+    expect(reserveCall({ month: "2027-01", calls: 3 }, JAN, 3)).toEqual({ ok: false, calls: 3 });
+  });
+
+  test("concurrent reserves from 798 hand out exactly two, whatever the interleaving", async () => {
+    const t = makeT();
+    await t.run((ctx) =>
+      ctx.db.insert("footballSyncState", { pass: "collegeRosters", cfbdCalls: { month: "2027-01", calls: 798 } }),
+    );
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () => t.mutation(internal.cfbdBudget.reserveCfbdCall, { now: JAN })),
+    );
+    expect(results.filter((r) => r.ok)).toHaveLength(2);
+    const row = await t.run((ctx) =>
+      ctx.db.query("footballSyncState").withIndex("by_pass", (q) => q.eq("pass", "collegeRosters")).first(),
+    );
+    expect(row?.cfbdCalls).toEqual({ month: "2027-01", calls: 800 });
+  });
+
+  test("concurrent first-ever reserves create one college row, not several", async () => {
+    const t = makeT();
+    await Promise.all(Array.from({ length: 4 }, () => t.mutation(internal.cfbdBudget.reserveCfbdCall, { now: JAN })));
+    const rows = await t.run((ctx) =>
+      ctx.db.query("footballSyncState").withIndex("by_pass", (q) => q.eq("pass", "collegeRosters")).collect(),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].cfbdCalls?.calls).toBe(4);
+  });
+
+  // Known gap, reported not fixed: a reserve whose `now` is from an EARLIER month than the stored count
+  // (an action that read its clock just before midnight UTC, committing after another run's January
+  // reserve) restarts the count and forgets January's. Low odds; it can only over-spend January.
+  test.fails("a reserve stamped with an earlier month than the stored count does not erase that count", () => {
+    const got = reserveCall({ month: "2027-01", calls: 500 }, Date.UTC(2026, 11, 31, 23, 59, 59));
+    expect(got.ok && got.next.calls).not.toBe(1);
+  });
+});
