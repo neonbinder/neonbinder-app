@@ -20,10 +20,19 @@
 //   Builder synced the set's Variant Types there, so it has one Base and no cards: back on the tab
 //   its door, read again, is "Set up" (the door follows the set's own data).
 // - Leaves the list: the Base's checklist fetched from BSC (with the set's checklist pasted first,
-//   GUIDE "Checklist first") saves BSC-linked cards, and the tab reloaded lists the set no more. The
-//   absence is paired with the row that sat right after it (older; the list is newest first), still
-//   listed, so it cannot pass on a list cut short by its 50-row cap.
+//   GUIDE "Checklist first") saves BSC-linked cards, and the tab reloaded lists the set no more.
 // - A `?set=` link to something that is not a set opens the plain Set Builder with a line saying so.
+//
+// THE LIST IS SHARED, NEWEST FIRST AND CUT AT 50 ROWS (NEO-788). It holds every sport's sets, so
+// another shard's year-wide sync (CI saw Football 2026's, hundreds of sets) can land newer sets at
+// any moment and push this spec's rows past the cut. Each row this spec reads is therefore judged
+// against a snapshot taken BEFORE its own sync (`before`): every set listed then is older than this
+// spec's sets, so while one of them is still shown, or the heading's count equals the rows shown,
+// a row of this spec's that is listed is on the page and its absence is real. A read where neither
+// holds is crowded: it can say nothing about this spec's rows, so the row checks of that read are
+// skipped and the run is annotated "crowded" (the list itself still asserted: cut at its cap). A
+// row that IS shown is always checked, and a built set's row on the page is always a red. Rows are
+// keyed by label AND sport: another sport can list the same "2026 Panini Panini Instant".
 //
 // FIXTURE (SET-REGISTRY.md -> "Tennis -> 2026 — the NEO-780 Sets to build fixture"; rule 1, served
 // by the fake BSC): Tennis carries a BSC id only, so the whole path is BSC-only, paused or live.
@@ -39,6 +48,7 @@
 // at its first assert, by name, until a 2027 set is picked, recorded and registered.
 //
 // Every wait is 7 s (R5) except the marketplace steps, which use the helpers' own BSC rule.
+import type { Locator, Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
   columnHeading,
@@ -73,6 +83,61 @@ const LINKING_LINE = "Uses this set's cards";
 /** BSC's four Base cards (measured on the fake's recording): Jannik Sinner, #1 to #4. */
 const BASE_CARDS = ["1", "2", "3", "4"].map((number) => ({ number, player: "Jannik Sinner" }));
 
+/** A row's key: its label and its sport, the row's first two lines (two sports can list one label). */
+function rowKey(label: string, sport: string): string {
+  return `${label} · ${sport}`;
+}
+const OWN_KEY = rowKey(LABEL, FIXTURE.sport);
+const NO_BASE_KEY = rowKey(NO_BASE_LABEL, FIXTURE.sport);
+
+/** One row by what it says: its label and its sport line. */
+function listRow(page: Page, section: Locator, label: string, sport: string): Locator {
+  // A `has` locator is relative to the listitem, so it starts from `page`, not from the section.
+  return section
+    .getByRole("listitem")
+    .filter({ has: page.getByText(label, { exact: true }) })
+    .filter({ has: page.getByText(sport, { exact: true }) });
+}
+
+interface ListRead {
+  /** The heading's count: every set listed, shown or not. */
+  total: number;
+  /** Each shown row's key, top to bottom. */
+  keys: string[];
+}
+
+/**
+ * The tab's list as it landed. The list is read once on mount and the h2 carries its count only once
+ * it has landed (rows in the same render), so the rows read after the heading are the whole answer.
+ */
+async function readList(section: Locator): Promise<ListRead> {
+  const heading = section.getByRole("heading", { level: 2, name: SECTION_NAME });
+  await expect(heading).toBeVisible();
+  const count = /(\d[\d,]*)\+?\s*$/.exec((await heading.textContent()) ?? "");
+  expect(count, "the heading carries the list's count").not.toBeNull();
+  const keys = (await section.getByRole("listitem").allInnerTexts()).map((text) => {
+    const [label = "", sport = ""] = text.split("\n").map((line) => line.trim()).filter(Boolean);
+    return rowKey(label, sport);
+  });
+  return { total: Number(count![1].replace(/,/g, "")), keys };
+}
+
+/**
+ * Whether this read can judge this spec's rows (header, "THE LIST IS SHARED"): every listed set is
+ * shown, or a set listed before this spec's sync is. When neither, newer sets have pushed this spec's
+ * rows past the cut: the read is annotated and the caller skips its row checks.
+ */
+function judges(list: ListRead, before: ReadonlySet<string>, what: string): boolean {
+  if (list.keys.length === list.total || list.keys.some((key) => before.has(key))) return true;
+  // The crowded branch's own hard assert: the list is cut (more listed than shown).
+  expect(list.keys.length, "crowded: the list is cut at its cap").toBeLessThan(list.total);
+  test.info().annotations.push({
+    type: "crowded",
+    description: `${what}: ${list.total} sets listed, ${list.keys.length} shown, none listed before this spec's sync; newer sets pushed this spec's rows past the cut, so this read's row checks were skipped`,
+  });
+  return false;
+}
+
 test(
   "Admin: Sets to build lists a set by its Base, its door opens the wizard or the Set Builder on it, and it leaves once its Base is built",
   { tag: ["@admin"] },
@@ -83,12 +148,8 @@ test(
     ).toBe(Number(FIXTURE.year));
     const HAND_CARD = { cardNumber: "99", playerName: `stb${env.ATTEMPT_TOKEN}` };
 
-    // ══ The set: Tennis 2026's sets synced, Panini Instant's Variant Types with them ══
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
-    await openOneMarketplaceSetBase(page, env, FIXTURE);
-    // R2 precondition: the Base holds no card (a second run on this seed fails here or below: fresh-only).
-    await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
 
     // ══ The dashboard tile: at least one set to build, a link to the tab ══
     await page.goto("/dashboard");
@@ -99,12 +160,20 @@ test(
     await tile.click();
     await expect(page).toHaveURL(ON_THE_TAB);
     const section = page.getByRole("region", { name: SECTION_NAME });
-    // The list is read once on mount: the h2 carries the count once it has landed.
-    await expect(section.getByRole("heading", { level: 2, name: SECTION_NAME })).toBeVisible();
+    // The list before this spec's sync: every set on it is older than the sets the sync makes.
+    const before = new Set((await readList(section)).keys);
+    expect(before.size, "the seed lists sets to build before this spec's sync").toBeGreaterThan(0);
+    // R2 precondition: Tennis › 2026 is not synced yet (sole writer, fresh-only).
+    expect([...before].filter((key) => key.endsWith(` · ${FIXTURE.sport}`)), "no Tennis set listed before the sync").toEqual([]);
     // Navigation lives in the URL: Back is the dashboard and its tile again.
     await page.goBack();
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(tile).toBeVisible();
+
+    // ══ The set: Tennis 2026's sets synced, Panini Instant's Variant Types with them ══
+    await openOneMarketplaceSetBase(page, env, FIXTURE);
+    // R2 precondition: the Base holds no card (a second run on this seed fails here or below: fresh-only).
+    await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
 
     // ══ The hub: no list any more; its card and the section tab lead to Sets to Build ══
     await page.goto("/admin");
@@ -128,64 +197,75 @@ test(
     await expect(setBuilderTab).not.toHaveAttribute("aria-current", "page");
 
     // ══ The tab: the section, and the set's row with its Set up door ══
-    await expect(section.getByRole("heading", { level: 2, name: SECTION_NAME })).toBeVisible();
-    const setUpDoor = section.getByRole("link", { name: `Set up ${LABEL}`, exact: true });
-    const syncDoor = section.getByRole("link", { name: `Sync ${LABEL}`, exact: true });
-    // The row by its label, not its link: a row shows its label before its own door read lands, so a
-    // link-keyed row would read as absent while the door is still on its way.
-    // A `has` locator is relative to the listitem, so it starts from `page`, not from the section.
-    const ownRow = section.getByRole("listitem").filter({ has: page.getByText(LABEL, { exact: true }) });
-    await expect(setUpDoor).toBeVisible();
-    await expect(syncDoor).toHaveCount(0);
-    // The row says the set and its sport; its one door goes to the wizard on that set.
-    await expect(ownRow.getByText(LABEL, { exact: true })).toBeVisible();
-    await expect(ownRow.getByText(FIXTURE.sport, { exact: true })).toBeVisible();
-    await expect(ownRow.getByRole("link")).toHaveCount(1);
-    await expect(setUpDoor).toHaveAttribute("href", /^\/admin\/set-builder\/set-up\?set=[^&]+$/);
-    if (isMobile) {
-      // The door sits inside the phone's width: nothing runs off the right edge.
-      await setUpDoor.scrollIntoViewIfNeeded();
-      await expect(setUpDoor).toBeInViewport();
-      const box = await setUpDoor.boundingBox();
-      const viewport = page.viewportSize();
-      expect(box, "the row's door has a box").not.toBeNull();
-      expect(viewport, "the phone viewport").not.toBeNull();
-      expect(box!.x).toBeGreaterThanOrEqual(0);
-      expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width);
+    // The row by its label and sport, not its link: a row shows its label before its own door read
+    // lands, so a link-keyed row would read as absent while the door is still on its way.
+    const ownRow = listRow(page, section, LABEL, FIXTURE.sport);
+    const setUpDoor = ownRow.getByRole("link", { name: `Set up ${LABEL}`, exact: true });
+    const syncDoor = ownRow.getByRole("link", { name: `Sync ${LABEL}`, exact: true });
+    /** This read shows the set's row, or can say it is missing (a red), or is crowded (skipped). */
+    const ownRowJudged = async (what: string) => {
+      const list = await readList(section);
+      return list.keys.includes(OWN_KEY) || judges(list, before, what);
+    };
+    // The wizard's set, read off its URL when the door opens it (the hand-card visit compares to it).
+    let setId: string | null = null;
+    const firstRead = await ownRowJudged("the set's first row read");
+    if (firstRead) {
+      await expect(setUpDoor).toBeVisible();
+      await expect(syncDoor).toHaveCount(0);
+      // The row says the set and its sport; its one door goes to the wizard on that set.
+      await expect(ownRow.getByRole("link")).toHaveCount(1);
+      await expect(setUpDoor).toHaveAttribute("href", /^\/admin\/set-builder\/set-up\?set=[^&]+$/);
+      if (isMobile) {
+        // The door sits inside the phone's width: nothing runs off the right edge.
+        await setUpDoor.scrollIntoViewIfNeeded();
+        await expect(setUpDoor).toBeInViewport();
+        const box = await setUpDoor.boundingBox();
+        const viewport = page.viewportSize();
+        expect(box, "the row's door has a box").not.toBeNull();
+        expect(viewport, "the phone viewport").not.toBeNull();
+        expect(box!.x).toBeGreaterThanOrEqual(0);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width);
+      }
     }
     await expectAccessible(page, { label: "Sets to Build with rows" });
 
     // ══ Set up: the wizard on the set, Back to the tab ══
-    await setUpDoor.click();
-    await expect(page).toHaveURL(/\/admin\/set-builder\/set-up\?set=[^&]+(&step=checklist)?$/);
-    const setId = new URL(page.url()).searchParams.get("set");
-    expect(setId, "the wizard's URL names the set").toBeTruthy();
-    await expect(page.getByRole("region", { name: `Set up ${FIXTURE.year} ${FIXTURE.set}`, exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { level: 2, name: "Checklist", exact: true })).toBeVisible();
-    await page.goBack();
-    await expect(page).toHaveURL(ON_THE_TAB);
-    await expect(tab).toHaveAttribute("aria-current", "page");
-    await expect(setUpDoor).toBeVisible();
+    if (firstRead) {
+      await setUpDoor.click();
+      await expect(page).toHaveURL(/\/admin\/set-builder\/set-up\?set=[^&]+(&step=checklist)?$/);
+      setId = new URL(page.url()).searchParams.get("set");
+      expect(setId, "the wizard's URL names the set").toBeTruthy();
+      await expect(page.getByRole("region", { name: `Set up ${FIXTURE.year} ${FIXTURE.set}`, exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 2, name: "Checklist", exact: true })).toBeVisible();
+      await page.goBack();
+      await expect(page).toHaveURL(ON_THE_TAB);
+      await expect(tab).toHaveAttribute("aria-current", "page");
+      if (await ownRowJudged("the row after Back from the wizard")) await expect(setUpDoor).toBeVisible();
+    }
 
     // ══ A hand-added Base card (no BSC link): the wizard still takes the set, the door stays Set up ══
     await openOneMarketplaceSetBase(page, env, FIXTURE);
     await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
     await addCardViaForm(page, HAND_CARD);
     await page.goto(SETS_TO_BUILD);
-    await expect(setUpDoor).toBeVisible();
-    await expect(syncDoor).toHaveCount(0);
-    await expect(setUpDoor).toHaveAttribute("href", `/admin/set-builder/set-up?set=${setId}`);
-    await setUpDoor.click();
-    await expect(page).toHaveURL(new RegExp(`/admin/set-builder/set-up\\?set=${setId}(&step=checklist)?$`));
-    await expect(page.getByRole("region", { name: `Set up ${FIXTURE.year} ${FIXTURE.set}`, exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { level: 2, name: "Checklist", exact: true })).toBeVisible();
-    // The run the first visit started builds (the Base was empty then): its Checklist step offers the
-    // upload, not the linking run's "Uses this set's cards".
-    await expect(page.getByLabel("Upload checklist", { exact: true })).toBeVisible();
-    await expect(page.getByText(LINKING_LINE, { exact: true })).toHaveCount(0);
-    await page.goBack();
-    await expect(page).toHaveURL(ON_THE_TAB);
-    await expect(setUpDoor).toBeVisible();
+    // The second wizard visit proves the first visit's run: it is only made after a first visit.
+    if (setId && (await ownRowJudged("the row with a hand-added card"))) {
+      await expect(setUpDoor).toBeVisible();
+      await expect(syncDoor).toHaveCount(0);
+      await expect(setUpDoor).toHaveAttribute("href", `/admin/set-builder/set-up?set=${setId}`);
+      await setUpDoor.click();
+      await expect(page).toHaveURL(new RegExp(`/admin/set-builder/set-up\\?set=${setId}(&step=checklist)?$`));
+      await expect(page.getByRole("region", { name: `Set up ${FIXTURE.year} ${FIXTURE.set}`, exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 2, name: "Checklist", exact: true })).toBeVisible();
+      // The run the first visit started builds (the Base was empty then): its Checklist step offers the
+      // upload, not the linking run's "Uses this set's cards".
+      await expect(page.getByLabel("Upload checklist", { exact: true })).toBeVisible();
+      await expect(page.getByText(LINKING_LINE, { exact: true })).toHaveCount(0);
+      await page.goBack();
+      await expect(page).toHaveURL(ON_THE_TAB);
+      if (await ownRowJudged("the row after Back from the wizard with a card")) await expect(setUpDoor).toBeVisible();
+    }
 
     // The card deleted, the Base is empty again (the BSC fetch below starts from it); still Set up.
     await openOneMarketplaceSetBase(page, env, FIXTURE);
@@ -193,47 +273,49 @@ test(
     await confirmDeleteCardButton(page, HAND_CARD.cardNumber).click();
     await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
     await page.goto(SETS_TO_BUILD);
-    await expect(setUpDoor).toBeVisible();
-    await expect(syncDoor).toHaveCount(0);
-    // The row right after this one is older (newest first): the pair for the absence below.
-    const rowTexts = await section.getByRole("listitem").allInnerTexts();
-    const ownIndex = rowTexts.findIndex((text) => text.split("\n")[0].trim() === LABEL);
-    expect(ownIndex, "the set's row is in the list's text").toBeGreaterThanOrEqual(0);
-    expect(ownIndex, "an older row follows the set's row").toBeLessThan(rowTexts.length - 1);
-    const olderLabel = rowTexts[ownIndex + 1].split("\n")[0].trim();
-    const olderRow = section.getByRole("listitem").filter({ has: page.getByText(olderLabel, { exact: true }) });
-    await expect(olderRow).toBeVisible();
+    const afterDelete = await readList(section);
+    if (afterDelete.keys.includes(OWN_KEY) || judges(afterDelete, before, "the row after the card was deleted")) {
+      await expect(setUpDoor).toBeVisible();
+      await expect(syncDoor).toHaveCount(0);
+    }
 
     // ══ Sync: a set of the year with no Base type, which the wizard refuses, opens the Set Builder ══
-    const noBaseSync = section.getByRole("link", { name: `Sync ${NO_BASE_LABEL}`, exact: true });
-    const noBaseSetUp = section.getByRole("link", { name: `Set up ${NO_BASE_LABEL}`, exact: true });
-    await expect(noBaseSync).toBeVisible();
-    await expect(noBaseSetUp).toHaveCount(0);
-    await expect(noBaseSync).toHaveAttribute("href", /^\/admin\/set-builder\?set=[^&]+$/);
-    const noBaseId = new URLSearchParams((await noBaseSync.getAttribute("href"))!.split("?")[1]).get("set");
-    expect(noBaseId, "the Sync link names the set").toBeTruthy();
-    await noBaseSync.click();
-    // The bare `?set=<id>` opens the Set Builder on the set, the drill written into the URL.
-    await expect(page).toHaveURL(new RegExp(`/admin/set-builder\\?sport=[^&]+&year=[^&]+&brand=[^&]+&set=${noBaseId}$`));
-    await expect(setBuilderReady(page)).toBeVisible();
-    await expect(columnSelection(page, "Sports", FIXTURE.sport)).toBeVisible();
-    await expect(columnSelection(page, "Years", FIXTURE.year)).toBeVisible();
-    await expect(columnSelection(page, "Manufacturers", NO_BASE.brand)).toBeVisible();
-    await expect(page.getByRole("button", { name: new RegExp(`^Sets: ${escapeRe(NO_BASE.set)}( .*)? — change$`) })).toBeVisible();
-    await expect(page.getByText(GONE_LINE)).toHaveCount(0);
-    // Opened on the set, the Set Builder syncs its Variant Types (BSC: Base, Insert, Parallel); the
-    // marketplace rule, as the Set Builder helpers wait on the same column.
-    await expectStepWithSportLots(page, columnOption(page, "Variant Types", "Base"), env, {
-      liveMs: VARIANT_TYPES_SYNC,
-      what: `${NO_BASE.set}'s Variant Types row Base`,
-    });
-    await expectAccessible(page, { label: "Set Builder opened from a set link" });
-    // The bare link was replaced, not stacked: Back leaves the Set Builder for the tab. The set now
-    // has one Base and no cards, so the wizard takes it: its door, read again, is Set up.
-    await page.goBack();
-    await expect(page).toHaveURL(ON_THE_TAB);
-    await expect(noBaseSetUp).toBeVisible();
-    await expect(noBaseSync).toHaveCount(0);
+    const noBaseRow = listRow(page, section, NO_BASE_LABEL, FIXTURE.sport);
+    const noBaseSync = noBaseRow.getByRole("link", { name: `Sync ${NO_BASE_LABEL}`, exact: true });
+    const noBaseSetUp = noBaseRow.getByRole("link", { name: `Set up ${NO_BASE_LABEL}`, exact: true });
+    // The same landed list: Topps Graphite's row is judged on it like the set's own.
+    if (afterDelete.keys.includes(NO_BASE_KEY) || judges(afterDelete, before, "the no-Base set's row")) {
+      await expect(noBaseSync).toBeVisible();
+      await expect(noBaseSetUp).toHaveCount(0);
+      await expect(noBaseSync).toHaveAttribute("href", /^\/admin\/set-builder\?set=[^&]+$/);
+      const noBaseId = new URLSearchParams((await noBaseSync.getAttribute("href"))!.split("?")[1]).get("set");
+      expect(noBaseId, "the Sync link names the set").toBeTruthy();
+      await noBaseSync.click();
+      // The bare `?set=<id>` opens the Set Builder on the set, the drill written into the URL.
+      await expect(page).toHaveURL(new RegExp(`/admin/set-builder\\?sport=[^&]+&year=[^&]+&brand=[^&]+&set=${noBaseId}$`));
+      await expect(setBuilderReady(page)).toBeVisible();
+      await expect(columnSelection(page, "Sports", FIXTURE.sport)).toBeVisible();
+      await expect(columnSelection(page, "Years", FIXTURE.year)).toBeVisible();
+      await expect(columnSelection(page, "Manufacturers", NO_BASE.brand)).toBeVisible();
+      await expect(page.getByRole("button", { name: new RegExp(`^Sets: ${escapeRe(NO_BASE.set)}( .*)? — change$`) })).toBeVisible();
+      await expect(page.getByText(GONE_LINE)).toHaveCount(0);
+      // Opened on the set, the Set Builder syncs its Variant Types (BSC: Base, Insert, Parallel); the
+      // marketplace rule, as the Set Builder helpers wait on the same column.
+      await expectStepWithSportLots(page, columnOption(page, "Variant Types", "Base"), env, {
+        liveMs: VARIANT_TYPES_SYNC,
+        what: `${NO_BASE.set}'s Variant Types row Base`,
+      });
+      await expectAccessible(page, { label: "Set Builder opened from a set link" });
+      // The bare link was replaced, not stacked: Back leaves the Set Builder for the tab. The set now
+      // has one Base and no cards, so the wizard takes it: its door, read again, is Set up.
+      await page.goBack();
+      await expect(page).toHaveURL(ON_THE_TAB);
+      const backFromSync = await readList(section);
+      if (backFromSync.keys.includes(NO_BASE_KEY) || judges(backFromSync, before, "the no-Base set's row after its sync")) {
+        await expect(noBaseSetUp).toBeVisible();
+        await expect(noBaseSync).toHaveCount(0);
+      }
+    }
 
     // ══ The Base built from BSC: its cards carry BSC links, and the row leaves the list ══
     await openOneMarketplaceSetBase(page, env, FIXTURE);
@@ -252,9 +334,20 @@ test(
     await saveForLater(page);
 
     await page.goto(SETS_TO_BUILD);
-    await expect(section.getByRole("heading", { level: 2, name: SECTION_NAME })).toBeVisible();
-    await expect(olderRow).toBeVisible();
+    const built = await readList(section);
+    // A built set's row on the page is a red, crowded or not.
     await expect(ownRow).toHaveCount(0);
+    if (judges(built, before, "the built set's absence")) {
+      // R2: the absence paired with what makes it real: a set listed before the sync (older than this
+      // one, so below it) still shown, or every listed set shown.
+      const anchor = built.keys.find((key) => before.has(key));
+      if (anchor) {
+        const [label, sport] = anchor.split(" · ");
+        await expect(listRow(page, section, label, sport)).toBeVisible();
+      } else {
+        await expect(section.getByRole("listitem")).toHaveCount(built.total);
+      }
+    }
 
     // ══ A link to something that is not a set: the plain Set Builder, `set` dropped, a line ══
     await page.goto("/admin/set-builder?set=notAnId");
