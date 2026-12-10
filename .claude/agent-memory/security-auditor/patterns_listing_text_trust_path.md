@@ -56,3 +56,15 @@ lets Regenerate overwrite a hand-written description. Tighten on what the
 generator guarantees (here: the bracketed token is upper-cased, so
 `[^a-z()\n]`). The leaf fan-out uses the strict `generatedTextForms` test and
 is unaffected.
+
+**NEO-773 addendum:** card Notes (`cardChecklist.notes`, admin-only via
+`addCustomCard`/`updateCard`, `normalizeCardNotes` cap 1000) and non-default
+card feature values (free text, `setCardFeature` behind `requireAdmin`, NO
+length cap) now reach the description. Same admin class. BSC receives no
+description (only eBay and MySlabs read `listingDescription`, both slice to
+their cap). The recogniser now skips everything after an exact `Notes:` line,
+so any prose under a typed "Notes:" reads as generated: probe
+"<opening line>\nNotes:\n<prose>" → true, and Regenerate overwrites it. Regex
+cost is a non-issue: the 4000-char check runs before any split or match.
+Check whether a new free-text input can contain "\n" (feature values can),
+since a line break inside a value splits a generated line.
