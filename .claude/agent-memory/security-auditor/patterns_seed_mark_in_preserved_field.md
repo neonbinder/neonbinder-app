@@ -21,3 +21,8 @@ does (here `lastPushedAt`, set on every drain write) plus an exact-shape check (
 Also check whether the sentinel lands in a field another path treats as truth (sale routing reads
 `previousSlabIds` as slab ids; harmless only because real ids are decimal). Related:
 [[testing-seed-fixture-audit-pattern]], [[patterns_testing_endpoint_gate]].
+
+**Fix shape that held (delta audit):** predicate = writer-only fields absent (`lastPushedAt`, `pushed`; the
+link writer sets `lastPushedAt` on BOTH its insert and patch branches, verify both) + exact `[MARK]` list +
+seed-shaped status. Status-only patchers (release, unconfirmed sweep to `ended`) leave it seed-shaped, which
+is correct: the row is still the seed's. Test it by driving the real writer through posting, live, posting.
