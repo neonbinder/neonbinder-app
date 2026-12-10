@@ -67,7 +67,7 @@ import {
   BLOCKED_SOURCE_NOT_TIDY,
 } from "@/convex/lib/parallelBuildRefusals";
 import { candidatesToPairingCards } from "../SetSelector/pairing-cards";
-import { matchCardsNeeded, type FetchSource } from "../SetSelector/match-cards-needed";
+import { matchCardsNeeded, sourcesWithCards, type FetchSource } from "../SetSelector/match-cards-needed";
 import type { PairingCard, PairingResult } from "../SetSelector/CardPairingModal";
 import { blockedText, failedText } from "../SetSelector/ParallelBuildPanel";
 import { SOLO_STREAM_TIMEOUT_MESSAGE } from "../SetSelector/CardChecklist";
@@ -329,7 +329,7 @@ export async function buildChecklistLeaf(
       await deps.discard(leafId);
       return { kind: "failed", failure: result.message };
     }
-    const serverSources: FetchSource[] = result.sources;
+    let serverSources: FetchSource[] = result.sources;
     if (result.candidateCount === 0) {
       return await resolveAndCommit(deps, leafId, sportId, []);
     }
@@ -355,14 +355,26 @@ export async function buildChecklistLeaf(
       return { kind: "failed", failure: SOLO_STREAM_TIMEOUT_MESSAGE };
     }
     const { live } = streamed;
+    // NEO-779 (Jason: "We shouldn't need to run match when there is only one
+    // input, all should be auto accepted as a 'keep'"): `sources` is what was
+    // asked, so a side that answered with no cards is still in it. When only
+    // one source put cards in the batch, the one-source rule below is the
+    // question. A parked job still carries the sources as asked.
+    const askedSources = serverSources;
+    if (mayKeep) serverSources = sourcesWithCards(live.cards, serverSources);
     if (!mayKeep || matchCardsNeeded(live.cards, serverSources)) {
       return {
         kind: "parked",
         batchId: fence.batchId ?? live.batchId ?? "",
-        sources: serverSources,
+        sources: askedSources,
       };
     }
-    const cards = candidatesToPairingCards(live.cards);
+    // NEO-779: a row of the set's own cards that no marketplace card paired
+    // with has nothing to write: it exists already, and is never kept as a
+    // new card.
+    const cards = candidatesToPairingCards(live.cards).filter(
+      (card) => !(card.nbCardId && !card.platformData.bsc && !card.platformData.sportlots),
+    );
     return await resolveAndCommit(deps, leafId, sportId, cards);
   } catch (error) {
     if (abandoned()) return { kind: "aborted" };

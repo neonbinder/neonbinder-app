@@ -1948,6 +1948,29 @@ describe("CardChecklist — one attached marketplace skips the dialog (NEO-255)"
         await act(async () => finishCommit({ count: 2 }));
       });
 
+      it("a marketplace asked that returned no cards, beside a checklist: one source, so every row is kept with no dialog (NEO-779)", async () => {
+        const rowsOnly = {
+          ...arrivedBatch,
+          cards: [rowCandidate("1", "Solo One"), rowCandidate("2", "Solo Two")],
+        };
+        let finishCommit: (value: unknown) => void = () => {};
+        mockCommitChecklist.mockImplementation(
+          () => new Promise((resolve) => (finishCommit = resolve)),
+        );
+        const { rerender } = renderChecklist();
+        // A stored checklist: the client learns the second source from the fetch.
+        await syncWith(rerender, rowsOnly, { sources: ["sportlots", "checklist"] });
+
+        await waitFor(() => expect(mockCommitChecklist).toHaveBeenCalledTimes(1));
+        expect(screen.queryByText(/Match Cards/)).toBeNull();
+        const saved = mockCommitChecklist.mock.calls[0][0].cards;
+        expect(saved.map((c: { cardNumber: string }) => c.cardNumber)).toEqual(["1", "2"]);
+        expect(liveRegionText()).toContain(
+          "Kept all 2 cards from your checklist. Nothing to match, the other source had no cards.",
+        );
+        await act(async () => finishCommit({ count: 2 }));
+      });
+
       it("Confirm asks the server about the hand links, saves the linked and kept cards, and recounts the teams line from the answers", async () => {
         mockApplyChecklistPairs.mockResolvedValue([
           { teams: ["Solo Team"], teamLookup: "checklist" },

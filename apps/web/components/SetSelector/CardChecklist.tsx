@@ -100,7 +100,7 @@ import {
   candidateToPairingCard,
   candidatesToPairingCards,
 } from "./pairing-cards";
-import { matchCardsNeeded, type FetchSource } from "./match-cards-needed";
+import { matchCardsNeeded, sourcesWithCards, type FetchSource } from "./match-cards-needed";
 import ParallelBuildPanel, {
   ParallelBuildButton,
   ParallelBuildPlaceholder,
@@ -325,6 +325,14 @@ const joinSourceNames = (sources: readonly FetchSource[]): string => {
     ? (names[0] ?? "")
     : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 };
+
+/**
+ * NEO-779 — what a sync says when it asked more than one source and only one
+ * had cards: nothing to line up, so every card is kept and the run carries on.
+ */
+export const soloOnlyAnsweredMessage = (source: FetchSource, count: number): string =>
+  `Kept all ${count} ${count === 1 ? "card" : "cards"} from ${sourceName(source)}. ` +
+  `Nothing to match, the other source had no cards.`;
 
 /**
  * NEO-640 — what a sync says when it fetched from two or more sources and
@@ -1787,7 +1795,7 @@ export default function CardChecklist({
       // marketplace sides it fetched, plus the checklist when one was in play
       // (pasted, or this row's sections of the set's stored checklist). Its
       // rows no card paired arrive as checklist-only candidates.
-      const serverSources = result.sources;
+      let serverSources = result.sources;
       setPairingSources(serverSources);
       if (result.candidateCount === 0) {
         // A custom subtree has no marketplace cards at all, so there is
@@ -1898,6 +1906,13 @@ export default function CardChecklist({
          * screen: the operator may be mid-pairing in it, and a skip must not
          * commit under them.
          */
+        // NEO-779 (Jason: "We shouldn't need to run match when there is only
+        // one input, all should be auto accepted as a 'keep'"): `sources` is
+        // what was ASKED, so a side that came back with no cards is still in
+        // it. With one source answering, the one-source rule is the question.
+        const askedSources = serverSources;
+        serverSources = sourcesWithCards(live.cards, serverSources);
+        const answeredNarrower = serverSources.length < askedSources.length;
         if (
           matchCardsNeeded(live.cards, serverSources) ||
           pairingPhaseRef.current !== "closed"
@@ -1920,8 +1935,9 @@ export default function CardChecklist({
         setSoloFetch(null);
         // With no dialog, this line is the only place the operator (and the E2E
         // flow) learns how many cards the fetch kept, until the walk opens.
-        const keptSentence =
-          serverSources.length === 1
+        const keptSentence = answeredNarrower
+          ? soloOnlyAnsweredMessage(serverSources[0], cards.length)
+          : serverSources.length === 1
             ? soloKeptMessage(
                 serverSides[0] ?? "checklist",
                 cards.length,
