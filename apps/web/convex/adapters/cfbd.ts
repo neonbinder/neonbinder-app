@@ -506,6 +506,9 @@ export type FetchSeasonOptions = CfbdOptions & {
 export const callsNeeded = (season: number | undefined): number =>
   season === undefined ? NIGHTLY_CALLS : SEASON_CALLS;
 
+/** The longest roster `team` text kept in the unmatched list. */
+export const UNMATCHED_TEAM_MAX = 80;
+
 /**
  * Joins roster `team` strings to the same run's `/teams` schools, EXACT match.
  * A school string two teams share is ambiguous and matches nothing: it is
@@ -523,7 +526,9 @@ export function joinRosterToTeams(
   for (const row of rows) {
     const team = bySchool.get(row.team);
     if (!team) {
-      unmatched.set(row.team, (unmatched.get(row.team) ?? 0) + 1);
+      // CFBD's text is cut once here, so every reader of the list sees a bounded name.
+      const listed = row.team.slice(0, UNMATCHED_TEAM_MAX);
+      unmatched.set(listed, (unmatched.get(listed) ?? 0) + 1);
       unmatchedRows += 1;
       continue;
     }

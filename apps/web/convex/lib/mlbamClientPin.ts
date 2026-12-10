@@ -3,7 +3,7 @@
  * NEO-771 widened it from the MLB id to every outside-source id slot and the
  * table that holds the player ones. Not a bare "nflverse": the data credit and
  * the "nflverse:" label are client text. NEO-772 added the CFBD slots by name,
-not a bare "cfbd": the "CFBD:" label and the data credit are client text too.
+ * not a bare "cfbd": the "CFBD:" label and the data credit are client text too.
  *
  * Pure (the file system is injected) so the pin can be shown to FAIL on a
  * planted file as well as pass on the real tree; a pin that has never been seen

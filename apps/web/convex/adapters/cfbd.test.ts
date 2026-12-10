@@ -414,6 +414,17 @@ describe("the team join", () => {
     expect(j.unmatchedTeams).toEqual([{ team: "Twin", rows: 1 }]);
   });
 
+  test("a roster team string is cut to 80 characters once, before it is counted", () => {
+    const long = "L".repeat(10_000);
+    const j = joinRosterToTeams([row(long), row(`${long}tail`, "2"), row("Short Ghost", "3")], teams);
+    // The two long strings differ only past the cut, so they count as one name.
+    expect(j.unmatchedTeams).toEqual([
+      { team: "L".repeat(80), rows: 2 },
+      { team: "Short Ghost", rows: 1 },
+    ]);
+    expect(j.unmatchedRows).toBe(3);
+  });
+
   test("the unmatched list is capped, the row count is not", () => {
     const rows = Array.from({ length: 400 }, (_, i) => row(`Ghost ${i}`, String(i + 1)));
     const j = joinRosterToTeams(rows, teams);

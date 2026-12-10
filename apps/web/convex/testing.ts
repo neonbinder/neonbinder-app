@@ -4595,6 +4595,10 @@ export const seedMyTestFootballSuggestion = mutation({
         if (heldCfbd !== undefined && !isFixtureCfbdAthleteId(heldCfbd)) {
           throw new Error("The football suggestion fixture never writes to a player with a real CFBD athlete id");
         }
+        const heldCfbdCoach = heldIds.cfbdCoachId;
+        if (heldCfbdCoach !== undefined && !isFixtureCfbdCoachId(heldCfbdCoach)) {
+          throw new Error("The football suggestion fixture never writes to a player with a real CFBD coach id");
+        }
         if (!args.rosterTeamName) throw new Error("The football suggestion fixture needs the coached team");
         const team = await teamNamed(args.rosterTeamName);
         const career = player.teamYears ?? [];

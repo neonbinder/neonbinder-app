@@ -577,6 +577,38 @@ describe("collegeSync: what fails", () => {
     expect(s.collegeRosters.leaseHeldUntil).toBeUndefined();
   });
 
+  test("a failed fetch on a real run still sweeps a resolved CFBD suggestion; a dry run does not", async () => {
+    const seedResolved = async (t: T) => {
+      const { sportId } = await seedWorld(t);
+      const rowan = await seedPlayer(t, sportId, "Rowan Pettibone", { slots: { cfbdAthleteId: "9100010" } });
+      // The suggested name is the player's own: nothing differs, so the question has resolved.
+      await t.run((ctx) =>
+        ctx.db.insert("mlbSyncSuggestions", {
+          kind: "playerName",
+          targetId: rowan,
+          syncSource: "cfbd",
+          season: S,
+          mlbName: "Rowan Pettibone",
+          updatedAt: 1_700_000_000_000,
+        }),
+      );
+      return rowan;
+    };
+    const real = convexTest(schema, modules);
+    const rowanReal = await seedResolved(real);
+    installCfbd({ remaining: 10 });
+    expect(await suggestionsOf(real, rowanReal)).toHaveLength(1);
+    await night(real);
+    expect((await state(real)).collegeRosters.lastRun?.outcome).toBe("failed");
+    expect(await suggestionsOf(real, rowanReal)).toHaveLength(0);
+
+    const dry = convexTest(schema, modules);
+    const rowanDry = await seedResolved(dry);
+    installCfbd({ remaining: 10 });
+    await night(dry, { dryRun: true });
+    expect(await suggestionsOf(dry, rowanDry)).toHaveLength(1);
+  });
+
   test("a missing key fails the night without a fetch", async () => {
     vi.stubEnv("CFBD_API_KEY", "");
     const t = convexTest(schema, modules);

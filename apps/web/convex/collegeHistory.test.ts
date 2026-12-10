@@ -224,6 +224,28 @@ describe("collegeHistory: a run", () => {
     expect(paths.filter((p) => p.startsWith("/roster"))).toEqual(["/roster?year=2024", "/roster?year=2025"].map((p) => expect.stringContaining(p)));
   });
 
+  test("a roster team string of any length is kept at 80 characters, and two seasons with the same long name merge in the record", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const long = `Ghost ${"x".repeat(10_000)}`;
+    const withGhost = (file: string, id: string) => [
+      ...fixture(file),
+      { id, firstName: "Gus", lastName: "Hollowell", team: long, year: 2025, position: "QB" },
+    ];
+    installCfbd({
+      bodies: {
+        "/roster?year=2024": withGhost("roster_2024.json", "9400001"),
+        "/roster?year=2025": withGhost("roster_2025.json", "9400002"),
+      },
+    });
+    await history(t, { fromSeason: 2024, toSeason: 2025, dryRun: true });
+    const r = await record(t);
+    const ghosts = (r?.history?.unmatched ?? []).filter((u) => u.team.startsWith("Ghost "));
+    expect(ghosts).toHaveLength(1);
+    expect(ghosts[0].team).toBe(long.slice(0, 80));
+    expect(ghosts[0]).toMatchObject({ firstSeason: 2024, lastSeason: 2025, rows: 2 });
+  });
+
   test("per-team phases: each linked team is planned and applied in turn; the record keeps the unlinked schools", async () => {
     const t = convexTest(schema, modules);
     const { teamOf } = await seedWorld(t);

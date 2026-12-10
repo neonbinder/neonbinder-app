@@ -54,7 +54,9 @@ npx convex env remove COLLEGE_SYNC_ENABLED
 
 # the key: on the worktree's own deployment and on production only
 # (never CI, a PR preview, or the shared dev deployment)
-npx convex env set CFBD_API_KEY <key>
+# (read from Bitwarden into an unexported variable in a subshell, so the key
+# stays out of shell history and the environment)
+( K="$(bw get password CFBD_API_KEY)"; npx convex env set CFBD_API_KEY "$K" >/dev/null )
 
 # a dry run: plans only, needs no flag, writes nothing but its summary
 npx convex run collegeSync:runNow '{"dryRun": true}'
@@ -125,6 +127,9 @@ npx convex run collegeHistory:start \
 # read it
 npx convex run collegeSyncWrites:readHistory '{}'
 ```
+
+A production history dry run needs no `confirmProd`, but it is not free: it
+fetches every season, 3 CFBD calls per season from the shared pool.
 
 The first season is 2004. Each season is fetched once (three calls), then walked
 team by team: each linked team's roster and coaches are planned and written

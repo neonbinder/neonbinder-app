@@ -28,15 +28,18 @@ export const CFBD_MONTHLY_BUDGET = 800;
 const COLLEGE_PASS = "collegeRosters" as const;
 
 /**
- * Pure: the count after one more reserve, or a refusal. A count from another
- * month (or none) restarts at 0. A refusal does not change the count.
+ * Pure: the count after one more reserve, or a refusal. A count from an
+ * OLDER month (or none) restarts at 0; a newer stored month is never erased.
+ * A refusal does not change the count.
  */
 export function reserveCall(
   prev: CfbdCalls | undefined,
   now: number,
   budget: number = CFBD_MONTHLY_BUDGET,
 ): { ok: true; next: CfbdCalls } | { ok: false; calls: number } {
-  const month = cfbdMonthKey(now);
+  // `YYYY-MM` keys order as text. A stored month newer than `now`'s (a clock read just before
+  // midnight UTC, committed after another run's reserve) keeps its count and its month.
+  const month = prev && prev.month > cfbdMonthKey(now) ? prev.month : cfbdMonthKey(now);
   const used = prev && prev.month === month ? prev.calls : 0;
   if (used >= budget) return { ok: false, calls: used };
   return { ok: true, next: { month, calls: used + 1 } };
@@ -81,7 +84,8 @@ export const reserveCfbdCall = internalMutation({
 /**
  * Record the run's staged blob on the state row (P2). An entry from another
  * run (or another file) is an orphan: its file is deleted first, so a crashed
- * run's blob does not outlive the next run's.
+ * run's blob does not outlive the next run's. When the lease belongs to ANOTHER
+ * run, nothing of that run's is deleted or overwritten (the caller is stale).
  */
 export const recordStagedBlob = internalMutation({
   args: { runId: v.string(), storageId: v.id("_storage") },
@@ -89,6 +93,12 @@ export const recordStagedBlob = internalMutation({
   handler: async (ctx, args) => {
     const row = await collegeRow(ctx);
     const prev = row.cfbdStagedBlob;
+    if (row.lease && row.lease.runId !== args.runId) {
+      // A live lease for another run: this caller is the stale one. Its file goes, and the
+      // other run's blob and record stay as they are.
+      await deleteFile(ctx, args.storageId);
+      return null;
+    }
     if (prev && prev.storageId !== args.storageId) {
       await deleteFile(ctx, prev.storageId);
     }

@@ -413,7 +413,7 @@ function recordUnlinked(
       seen.lastSeason = Math.max(seen.lastSeason, season);
       seen.rows += u.rows;
     } else if (state.unmatched.length < STATE_LIST_MAX) {
-      state.unmatched.push({ team: u.team.slice(0, 80), firstSeason: season, lastSeason: season, rows: u.rows });
+      state.unmatched.push({ team: u.team, firstSeason: season, lastSeason: season, rows: u.rows });
     }
   }
 }

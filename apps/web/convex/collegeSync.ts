@@ -543,6 +543,8 @@ async function endStep(ctx: ActionCtx, run: Run, carry: CollegeCarry): Promise<v
   }
   if (carry.storageId === undefined) {
     // The fetch failed: there is nothing to apply, and a second read would only spend CFBD calls.
+    // The sweep reads NB rows only, so a real run still clears what has resolved (as the NFL night does).
+    if (!run.dryRun) await sweepStep(ctx, carry, makeCollegeTally(carry, run.override));
     await finish(ctx, run, carry);
     return;
   }

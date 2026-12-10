@@ -110,6 +110,29 @@ describe("the staged blob record", () => {
     expect(await exists(t, second)).toBe(true);
   });
 
+  test("a stale caller (the lease is another run's) deletes only its own file and leaves the other run's blob and record", async () => {
+    const t = convexTest(schema, modules);
+    const mine = await store(t, "one");
+    await t.mutation(internal.cfbdBudget.recordStagedBlob, { runId: "r2", storageId: mine });
+    await t.run(async (ctx) => {
+      const row = await ctx.db
+        .query("footballSyncState")
+        .withIndex("by_pass", (q) => q.eq("pass", "collegeRosters"))
+        .first();
+      await ctx.db.patch(row!._id, { lease: { runId: "r2", expiresAt: Date.now() + 60_000 } });
+    });
+    const stale = await store(t, "two");
+    await t.mutation(internal.cfbdBudget.recordStagedBlob, { runId: "r1", storageId: stale });
+    expect(await stagedOf(t)).toEqual({ runId: "r2", storageId: mine });
+    expect(await exists(t, mine)).toBe(true);
+    expect(await exists(t, stale)).toBe(false);
+    // the lease holder itself still records and replaces its own earlier file
+    const again = await store(t, "three");
+    await t.mutation(internal.cfbdBudget.recordStagedBlob, { runId: "r2", storageId: again });
+    expect(await stagedOf(t)).toEqual({ runId: "r2", storageId: again });
+    expect(await exists(t, mine)).toBe(false);
+  });
+
   test("recording the same file again keeps it", async () => {
     const t = convexTest(schema, modules);
     const id = await store(t, "one");
@@ -200,11 +223,15 @@ describe("the budget adversarial (NEO-772)", () => {
     expect(rows[0].cfbdCalls?.calls).toBe(4);
   });
 
-  // Known gap, reported not fixed: a reserve whose `now` is from an EARLIER month than the stored count
-  // (an action that read its clock just before midnight UTC, committing after another run's January
-  // reserve) restarts the count and forgets January's. Low odds; it can only over-spend January.
-  test.fails("a reserve stamped with an earlier month than the stored count does not erase that count", () => {
+  // A reserve whose `now` is from an EARLIER month than the stored count (an action that read its
+  // clock just before midnight UTC, committing after another run's January reserve) never erases it.
+  test("a reserve stamped with an earlier month than the stored count does not erase that count", () => {
     const got = reserveCall({ month: "2027-01", calls: 500 }, Date.UTC(2026, 11, 31, 23, 59, 59));
-    expect(got.ok && got.next.calls).not.toBe(1);
+    expect(got).toEqual({ ok: true, next: { month: "2027-01", calls: 501 } });
+    // and the budget still binds on the newer month's count
+    expect(reserveCall({ month: "2027-01", calls: 800 }, Date.UTC(2026, 11, 31, 23, 59, 59))).toEqual({
+      ok: false,
+      calls: 800,
+    });
   });
 });

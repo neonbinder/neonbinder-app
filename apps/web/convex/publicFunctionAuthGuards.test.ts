@@ -1509,6 +1509,8 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
   } as const;
   // NEO-771: synthetic gsis ids (00-009…), the link and the question's person.
   const FOOTBALL_SEEDED = { link: "00-0090001", identity: "00-0090009" } as const;
+  // NEO-772: a CFBD athlete link in the fixture range (9000000 and up), so the college undo path has a row.
+  const COLLEGE_LINK = "9000011";
   /** Nothing an admin read may carry: the server-only key, any slot, any value. */
   const FOOTBALL_SECRETS = [
     "sourceId",
@@ -1517,6 +1519,8 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
     "nflverseCoach",
     FOOTBALL_SEEDED.link,
     FOOTBALL_SEEDED.identity,
+    "cfbdAthleteId",
+    COLLEGE_LINK,
   ];
 
   async function world() {
@@ -1580,6 +1584,11 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
         playerId: targetPlayerId,
         slot: "gsisId",
         value: FOOTBALL_SEEDED.link,
+      });
+      await ctx.db.insert("playerSourceIds", {
+        playerId: targetPlayerId,
+        slot: "cfbdAthleteId",
+        value: COLLEGE_LINK,
       });
       const nflverseIdentityId = await suggest({
         kind: "playerIdentity",
@@ -1713,6 +1722,7 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
       // nflverse question the approve would settle.
       expect(before.playerSourceIds).toEqual([
         expect.objectContaining({ playerId: w.targetPlayerId, slot: "gsisId", value: FOOTBALL_SEEDED.link }),
+        expect.objectContaining({ playerId: w.targetPlayerId, slot: "cfbdAthleteId", value: COLLEGE_LINK }),
       ]);
       expect(before.suggestions.filter((s) => s.syncSource === "nflverse")).toHaveLength(1);
       expect(before.teams.every((x) => x.externalIds?.mlbamId !== undefined)).toBe(true);
