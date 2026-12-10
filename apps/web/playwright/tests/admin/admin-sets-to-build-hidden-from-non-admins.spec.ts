@@ -1,0 +1,25 @@
+// NEO-780 — "Sets to build" is an admin's alone: a signed-in account without the admin role gets
+// no "N sets to build" tile on its dashboard, and /admin (where the list lives) sends it back to
+// the dashboard, so the section is never drawn for it.
+//
+// The account is the isolated `new-profile` one (no admin role). The seed leaves current-year sets
+// to build on every run (its year-wide Sets sync), so an admin on this same seed sees the tile
+// (`admin-sets-to-build.spec.ts`): the tile's absence here is the role, not an empty list.
+//
+// Every wait is 7 s (R5) after the sign-in gate (R4).
+import { test, expect, LAUNCH_GATE } from "../../support/fixtures";
+
+test(
+  "Admin: a non-admin sees no sets-to-build tile and no Sets to build section",
+  { tag: ["@admin"] },
+  async ({ page, signIn }) => {
+    await signIn("/admin", { account: "new-profile" });
+    // /admin turns a non-admin away to the dashboard (R2: the positive beside the negatives below).
+    await expect(page.getByRole("heading", { level: 1, name: /^Welcome back/ })).toBeVisible({
+      timeout: LAUNCH_GATE,
+    });
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.getByRole("heading", { name: /^Sets to build/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /sets? to build/ })).toHaveCount(0);
+  },
+);
