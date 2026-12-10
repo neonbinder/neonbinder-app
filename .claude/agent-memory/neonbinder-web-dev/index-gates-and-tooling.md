@@ -36,3 +36,4 @@ Typecheck, lint, worktree, node/shell and macOS tooling gotchas that make gates 
 - [Corpus snapshot proof via probe copy](reference_corpus_snapshot_proof_via_probe_copy.md) — diff the new corpus output vs origin/main before -u; __proto__ key trap in strip helpers
 - [Split a mixed file into part commits](split-a-mixed-file-into-part-commits-by-reverse-edits.md) — reverse-replace each part's blocks from a scratchpad copy; commit states in order
 - [Real tab reusing a dashboard hook needs a test mock](reference_real_tab_hook_into_dashboard_needs_test_mock.md) — mock useRealCrew, stub PageApi; grep every test that draws the tab
+- [Client pin forbids source slot names](reference_client_pin_forbids_source_slot_names.md) — mlbam/gsisId/espnAthleteId/nflverseCoach in any client file (tests too) fails the pin; slots stay opaque, tests destructure PLAYER_SOURCE_SLOTS

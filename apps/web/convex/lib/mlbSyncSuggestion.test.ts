@@ -8,6 +8,7 @@ import {
   capIdentityCandidates,
   isStorableSuggestion,
   managesTeamInSeason,
+  mlbIdentityId,
   overlappingPlayingStints,
   suggestionStillHolds,
   truncateSyncError,
@@ -255,6 +256,82 @@ describe("isStorableSuggestion", () => {
     expect(isStorableSuggestion(row)).toBe(false);
     expect(capIdentityCandidates(ids)).toHaveLength(MAX_IDENTITY_CANDIDATES);
     expect(isStorableSuggestion({ ...row, otherPlayerIds: capIdentityCandidates(ids) })).toBe(true);
+  });
+});
+
+describe("NEO-771: an identity row's source key", () => {
+  const mlbRow: MlbSyncSuggestion = {
+    kind: "playerIdentity",
+    targetId: player1,
+    ...common,
+    reason: "nameTie",
+    mlbamId: 900001,
+    mlbName: "Zed Quillfeather",
+    otherPlayerIds: [],
+  };
+  const { mlbamId: _mlb, ...noKey } = mlbRow;
+  const footballRow: MlbSyncSuggestion = {
+    ...noKey,
+    syncSource: "nflverse",
+    sourceId: { slot: "gsisId", value: "00-0091234" },
+  };
+
+  test("an MLB row is unchanged: mlbamId, no syncSource", () => {
+    expect(isStorableSuggestion(mlbRow)).toBe(true);
+    expect(mlbIdentityId(mlbRow)).toBe(900001);
+  });
+
+  test("a football row holds a sourceId and no mlbamId", () => {
+    expect(isStorableSuggestion(footballRow)).toBe(true);
+    expect(mlbIdentityId(footballRow)).toBeUndefined();
+  });
+
+  test("both keys present is refused", () => {
+    expect(isStorableSuggestion({ ...footballRow, mlbamId: 900001 })).toBe(false);
+    expect(isStorableSuggestion({ ...mlbRow, sourceId: { slot: "gsisId", value: "00-0091234" } })).toBe(
+      false,
+    );
+  });
+
+  test("neither key present is refused", () => {
+    expect(isStorableSuggestion(noKey as MlbSyncSuggestion)).toBe(false);
+    const { sourceId: _s, ...footballNoKey } = footballRow as Extract<
+      MlbSyncSuggestion,
+      { kind: "playerIdentity" }
+    >;
+    expect(isStorableSuggestion(footballNoKey)).toBe(false);
+  });
+
+  test("syncSource without sourceId is refused, even with an mlbamId", () => {
+    expect(isStorableSuggestion({ ...mlbRow, syncSource: "nflverse" })).toBe(false);
+  });
+
+  test("a value that fails its slot's guard is refused", () => {
+    expect(
+      isStorableSuggestion({ ...footballRow, sourceId: { slot: "gsisId", value: "0033873" } }),
+    ).toBe(false);
+    expect(
+      isStorableSuggestion({ ...footballRow, sourceId: { slot: "nflverseCoach", value: " Bill Callahan" } }),
+    ).toBe(false);
+    expect(
+      isStorableSuggestion({ ...footballRow, sourceId: { slot: "nflverseCoach", value: "Bill Callahan" } }),
+    ).toBe(true);
+  });
+
+  test("weeks only on a manager row, 1 <= first <= last <= 30", () => {
+    const coach: MlbSyncSuggestion = {
+      ...footballRow,
+      sourceId: { slot: "nflverseCoach", value: "Bill Callahan" },
+      source: "manager",
+      weeks: { first: 1, last: 17 },
+    };
+    expect(isStorableSuggestion(coach)).toBe(true);
+    expect(isStorableSuggestion({ ...coach, weeks: { first: 1, last: 30 } })).toBe(true);
+    expect(isStorableSuggestion({ ...coach, weeks: { first: 0, last: 3 } })).toBe(false);
+    expect(isStorableSuggestion({ ...coach, weeks: { first: 5, last: 4 } })).toBe(false);
+    expect(isStorableSuggestion({ ...coach, weeks: { first: 1, last: 31 } })).toBe(false);
+    expect(isStorableSuggestion({ ...coach, source: undefined })).toBe(false);
+    expect(isStorableSuggestion({ ...coach, source: "draft" })).toBe(false);
   });
 });
 

@@ -5,22 +5,27 @@
  * NEONBINDER_TEST_BSC_STALL_CARD_IDS. Default TTL 10 minutes.
  */
 
-export type FaultKind = "429" | "503" | "delay" | "hang" | "reset" | "ebayError" | "unauthorized" | "forbidden" | "myslabsRefusal";
-const KINDS: readonly FaultKind[] = ["429", "503", "delay", "hang", "reset", "ebayError", "unauthorized", "forbidden", "myslabsRefusal"];
+export type FaultKind = "429" | "503" | "delay" | "hang" | "reset" | "ebayError" | "unauthorized" | "forbidden" | "myslabsRefusal" | "myslabsLostCreate";
+const KINDS: readonly FaultKind[] = ["429", "503", "delay", "hang", "reset", "ebayError", "unauthorized", "forbidden", "myslabsRefusal", "myslabsLostCreate"];
 /** Kinds that answer in eBay's own bodies, so only an eBay template may carry them (CONTRACT.md, "Faults on eBay paths"). */
 const EBAY_ONLY_KINDS: ReadonlySet<FaultKind> = new Set<FaultKind>(["ebayError"]);
 /**
  * Kinds that answer a marketplace's own 401 or 403 body (CONTRACT.md, "Faults
  * on eBay paths", "Faults on MySlabs paths"): `unauthorized` on an `ebay/` or
- * a `myslabs/` template, `forbidden` on a `myslabs/` template only. (Not an
- * auth answer, `myslabsRefusal` rides the same prefix check: MySlabs' 400 for
- * a slab write it refuses, `myslabs/` only.)
+ * a `myslabs/` template, `forbidden` on a `myslabs/` template only. (Not auth
+ * answers, `myslabsRefusal` (MySlabs' 400 for a slab write it refuses) and
+ * `myslabsLostCreate` (the create is made, then answers 503; NEO-774) ride the
+ * same prefix check, `myslabs/` only.)
  */
 const MARKETPLACE_AUTH_PREFIXES: Readonly<Record<string, readonly string[]>> = {
   unauthorized: ["ebay/", "myslabs/"],
   forbidden: ["myslabs/"],
   myslabsRefusal: ["myslabs/"],
+  myslabsLostCreate: ["myslabs/"],
 };
+/** `myslabsLostCreate` (NEO-774) rides one request only: the slab create. */
+export const LOST_CREATE_METHOD = "POST";
+export const LOST_CREATE_TEMPLATE = "myslabs/api/v2/slabs";
 export const MAX_EBAY_ERROR_IDS = 10;
 
 export interface FaultRule {
@@ -100,6 +105,9 @@ export function readFaultRules(input: unknown, now: number = Date.now()): FaultR
     if (EBAY_ONLY_KINDS.has(kind) && !pathTemplate.startsWith("ebay/")) return bad(`${kind} needs an ebay/ template`);
     const authPrefixes = Object.hasOwn(MARKETPLACE_AUTH_PREFIXES, kind) ? MARKETPLACE_AUTH_PREFIXES[kind] : undefined;
     if (authPrefixes && !authPrefixes.some((p) => pathTemplate.startsWith(p))) return bad(`${kind} needs a ${authPrefixes.join(" or ")} template`);
+    if (kind === "myslabsLostCreate" && (method !== LOST_CREATE_METHOD || pathTemplate !== LOST_CREATE_TEMPLATE)) {
+      return bad(`myslabsLostCreate needs method ${LOST_CREATE_METHOD} and the ${LOST_CREATE_TEMPLATE} template`);
+    }
     let status: number | undefined;
     let errorIds: number[] | undefined;
     if (kind === "ebayError") {

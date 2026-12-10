@@ -148,7 +148,7 @@ describe("pendingTargets (NEO-695)", () => {
       { kind: "playerBirthDate", targetId: mixed, mlbBirthDate: "1990-01-02" },
     ]);
     const result = await targetsOf(t);
-    expect(result).toEqual({ targetIds: [mixed], capped: false });
+    expect(result).toEqual({ targetIds: [mixed], targetSources: [{ targetId: mixed }], capped: false });
   });
 
   test("a target's several live rows count it once", async () => {
@@ -167,7 +167,40 @@ describe("pendingTargets (NEO-695)", () => {
         otherPlayerIds: [],
       },
     ]);
-    expect(await targetsOf(t)).toEqual({ targetIds: [p], capped: false });
+    expect(await targetsOf(t)).toEqual({ targetIds: [p], targetSources: [{ targetId: p }], capped: false });
+  });
+
+  test("each target names every source with a live row, once each (NEO-771)", async () => {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const mlbOnly = await seedPlayer(t, sportId, "Quill Mlbonly");
+    const nflOnly = await seedPlayer(t, sportId, "Quill Nflonly");
+    const both = await seedPlayer(t, sportId, "Quill Bothsources");
+    const deadNfl = await seedPlayer(t, sportId, "Quill Deadnfl");
+    await insertRows(t, [
+      { kind: "playerName", targetId: mlbOnly, mlbName: "Quill Renamed1" },
+      { kind: "playerName", targetId: nflOnly, syncSource: "nflverse", mlbName: "Quill Renamed2" },
+      { kind: "playerName", targetId: both, mlbName: "Quill Renamed3" },
+      { kind: "playerName", targetId: both, syncSource: "nflverse", mlbName: "Quill Renamed4" },
+      // A second nflverse row on the same target names nflverse once.
+      { kind: "playerBirthDate", targetId: both, syncSource: "nflverse", mlbBirthDate: "1990-01-02" },
+      // MLB's row is live; nflverse spells the name as NB does, so its row is not.
+      { kind: "playerName", targetId: deadNfl, mlbName: "Quill Renamed5" },
+      { kind: "playerName", targetId: deadNfl, syncSource: "nflverse", mlbName: "Quill Deadnfl" },
+    ]);
+    const result = await targetsOf(t);
+    expect(new Set(result.targetIds)).toEqual(new Set([mlbOnly, nflOnly, both, deadNfl]));
+    const sourcesOf = (id: Id<"players">) =>
+      result.targetSources
+        .filter((s) => s.targetId === id)
+        .map((s) => s.syncSource ?? "mlb")
+        .sort();
+    expect(sourcesOf(mlbOnly)).toEqual(["mlb"]);
+    expect(sourcesOf(nflOnly)).toEqual(["nflverse"]);
+    expect(sourcesOf(both)).toEqual(["mlb", "nflverse"]);
+    expect(sourcesOf(deadNfl)).toEqual(["mlb"]);
+    // An MLB entry carries no `syncSource` key at all, as its row does not.
+    expect(result.targetSources.find((s) => s.targetId === mlbOnly)).toEqual({ targetId: mlbOnly });
   });
 
   test("rows of a counted target cost no target read, and a dead target is read once", async () => {
@@ -193,7 +226,11 @@ describe("pendingTargets (NEO-695)", () => {
     await t.run(async (ctx) => ctx.db.patch(dead, { birthDate: "1990-01-02", birthYear: 1990 }));
 
     const handler = (pendingTargets as unknown as {
-      _handler: (c: unknown, a: { screen: "players" }) => Promise<{ targetIds: string[]; capped: boolean }>;
+      _handler: (c: unknown, a: { screen: "players" }) => Promise<{
+        targetIds: string[];
+        targetSources: Array<{ targetId: string; syncSource?: string }>;
+        capped: boolean;
+      }>;
     })._handler;
     const reads: string[] = [];
     const result = await t.withIdentity(ADMIN).run(async (ctx) => {
@@ -210,7 +247,7 @@ describe("pendingTargets (NEO-695)", () => {
       });
       return handler({ ...ctx, db, auth: ctx.auth }, { screen: "players" });
     });
-    expect(result).toEqual({ targetIds: [live], capped: false });
+    expect(result).toEqual({ targetIds: [live], targetSources: [{ targetId: live }], capped: false });
     // One read for `live` (its two later rows are skipped), one for `dead` (cached for its second row).
     expect(reads.filter((id) => id === live)).toHaveLength(1);
     expect(reads.filter((id) => id === dead)).toHaveLength(1);
@@ -235,10 +272,10 @@ describe("pendingTargets (NEO-695)", () => {
     await dead("playerName", 200, "Alpha");
     await dead("playerBirthDate", 50, "Beta");
     // Exactly the budget: everything was examined, so it is not a floor.
-    expect(await targetsOf(t)).toEqual({ targetIds: [], capped: false });
+    expect(await targetsOf(t)).toEqual({ targetIds: [], targetSources: [], capped: false });
     // One row past it, in the second kind: unexamined rows are left.
     await dead("playerBirthDate", 1, "Gamma");
-    expect(await targetsOf(t)).toEqual({ targetIds: [], capped: true });
+    expect(await targetsOf(t)).toEqual({ targetIds: [], targetSources: [], capped: true });
   });
 
   test("the budget is spent by the first kind: rows past it in a later kind are not examined", async () => {
@@ -252,7 +289,7 @@ describe("pendingTargets (NEO-695)", () => {
     const late = await seedPlayer(t, sportId, "Quill Latecomer");
     rows.push({ kind: "playerBirthDate", targetId: late, mlbBirthDate: "1990-01-02" }); // live, unexamined
     await insertRows(t, rows);
-    expect(await targetsOf(t)).toEqual({ targetIds: [], capped: true });
+    expect(await targetsOf(t)).toEqual({ targetIds: [], targetSources: [], capped: true });
   });
 
   test("a non-admin is refused", async () => {
@@ -267,7 +304,7 @@ describe("pendingTargets (NEO-695)", () => {
 // NEO-699: undo link
 // ---------------------------------------------------------------------------
 
-describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
+describe("removeSyncLinks and removeSyncLinksPreview (NEO-699, NEO-771)", () => {
   /** Henry Williams, linked to MLB: his date, year and one-season stint came with the link. */
   async function henry(opts: { twoRemovable?: boolean; sameNameOtherSport?: boolean } = {}) {
     const t = convexTest(schema, modules);
@@ -301,7 +338,7 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
   async function undoArgs(w: { t: T; henryId: Id<"players"> }) {
     const preview = await w.t
       .withIdentity(ADMIN)
-      .query(api.mlbSyncSuggestions.undoMlbLinkPreview, { playerId: w.henryId });
+      .query(api.mlbSyncSuggestions.removeSyncLinksPreview, { playerId: w.henryId });
     return {
       playerId: w.henryId,
       expect: {
@@ -329,7 +366,7 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
     await change(w);
     const before = await playerOf(w.t, w.henryId);
     await expect(
-      w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, args),
+      w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, args),
     ).rejects.toThrow(/The player changed since you opened this/);
     expect(await playerOf(w.t, w.henryId)).toEqual(before);
     expect(await rowsOf(w.t)).toEqual([]);
@@ -351,7 +388,7 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
     );
     const before = await playerOf(w.t, w.henryId);
     await expect(
-      w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, args),
+      w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, args),
     ).rejects.toThrow(/The player changed since you opened this/);
     expect(await playerOf(w.t, w.henryId)).toEqual(before);
     expect(await rowsOf(w.t)).toEqual([]);
@@ -362,19 +399,19 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
     // Henry sits in a non-baseball sport row; the namesake stays in baseball.
     const other = await seedSport(w.t, "Football");
     await w.t.run(async (ctx) => ctx.db.patch(w.henryId, { sportId: other }));
-    await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, await undoArgs(w));
+    await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, await undoArgs(w));
     const [question] = await identityRowsOf(w.t);
     expect(question.otherPlayerIds).toEqual([w.namesake]);
   });
 
-  test("clears the MLB id, date, year and the one-season MLB stint; keeps the rest", async () => {
+  test("clears the MLB id, the Wikidata id, date, year and the one-season MLB stint; keeps the rest", async () => {
     const w = await henry();
     const before = await playerOf(w.t, w.henryId);
-    const result = await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, await undoArgs(w));
-    expect(result.status).toBe("undone");
+    const result = await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, await undoArgs(w));
+    expect(result.status).toBe("removed");
 
     const after = await playerOf(w.t, w.henryId);
-    expect(after?.externalIds).toEqual({ wikidataId: "Q42" });
+    expect(after?.externalIds).toBeUndefined();
     expect(after?.birthDate).toBeUndefined();
     expect(after?.birthYear).toBeUndefined();
     expect(after?.teamYears).toEqual([
@@ -390,7 +427,7 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
   test("drops externalIds altogether when the MLB id was the only one", async () => {
     const w = await henry();
     await w.t.run(async (ctx) => ctx.db.patch(w.henryId, { externalIds: { mlbamId: 900201 } }));
-    await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, await undoArgs(w));
+    await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, await undoArgs(w));
     expect((await playerOf(w.t, w.henryId))?.externalIds).toBeUndefined();
   });
 
@@ -399,7 +436,7 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
     await w.t.run(async (ctx) =>
       ctx.db.patch(w.henryId, { birthYear: 2000, teamYears: [{ teamId: w.indie, fromYear: S, toYear: S }] }),
     );
-    await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, await undoArgs(w));
+    await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, await undoArgs(w));
     const after = await playerOf(w.t, w.henryId);
     expect(after?.birthDate).toBeUndefined();
     expect(after?.birthYear).toBe(2000);
@@ -409,14 +446,14 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
   test("removing the only stint leaves the player with no career", async () => {
     const w = await henry();
     await w.t.run(async (ctx) => ctx.db.patch(w.henryId, { teamYears: [{ teamId: w.omaha, fromYear: S, toYear: S }] }));
-    await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, await undoArgs(w));
+    await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, await undoArgs(w));
     expect((await playerOf(w.t, w.henryId))?.teamYears).toBeUndefined();
   });
 
   test("raises a nameTie question on him, with the same-name players of his sport and the cleared date", async () => {
     const w = await henry({ sameNameOtherSport: true });
-    const result = await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, await undoArgs(w));
-    expect(result).toEqual({ status: "undone", asked: true });
+    const result = await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, await undoArgs(w));
+    expect(result).toEqual({ status: "removed", asked: true });
 
     const asks = await identityRowsOf(w.t);
     expect(asks).toHaveLength(1);
@@ -434,7 +471,7 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
 
   test("two removed stints raise the question without a roster team", async () => {
     const w = await henry({ twoRemovable: true });
-    await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, await undoArgs(w));
+    await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, await undoArgs(w));
     const [ask] = await identityRowsOf(w.t);
     expect(ask.rosterTeamId).toBeUndefined();
     const after = await playerOf(w.t, w.henryId);
@@ -446,7 +483,7 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
     await w.t.run(async (ctx) =>
       ctx.db.patch(w.henryId, { birthDate: undefined, birthYear: undefined, teamYears: [] }),
     );
-    await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, await undoArgs(w));
+    await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, await undoArgs(w));
     const [ask] = await identityRowsOf(w.t);
     expect(ask.rosterTeamId).toBeUndefined();
     expect(ask.mlbBirthDate).toBeUndefined();
@@ -466,7 +503,7 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
         kind: "playerName", targetId: other, season: S, updatedAt: 1, mlbName: "Other Persona",
       });
     });
-    await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, await undoArgs(w));
+    await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, await undoArgs(w));
     const rows = await rowsOf(w.t);
     expect(rows.filter((r) => r.targetId === w.henryId).map((r) => r.kind)).toEqual(["playerIdentity"]);
     expect(rows.filter((r) => r.targetId === other)).toHaveLength(1);
@@ -481,27 +518,48 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
         kind: "playerBirthDate", targetId: w.henryId, season: S, updatedAt: 1,
       });
     });
-    await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, await undoArgs(w));
+    await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, await undoArgs(w));
     const rows = await rowsOf(w.t);
     expect(rows.filter((r) => r.kind === "playerBirthDate")).toEqual([]);
   });
 
-  test("notLinked when he holds no MLB id, and nothing is written", async () => {
+  test("notLinked when he holds no link of any kind, and nothing is written", async () => {
     const w = await henry();
     await w.t.run(async (ctx) => ctx.db.patch(w.henryId, { externalIds: undefined }));
     const before = await playerOf(w.t, w.henryId);
-    const result = await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, await undoArgs(w));
+    const result = await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, await undoArgs(w));
     expect(result).toEqual({ status: "notLinked", asked: false });
     expect(await playerOf(w.t, w.henryId)).toEqual(before);
+    expect(await rowsOf(w.t)).toEqual([]);
+  });
+
+  test("a Wikidata id alone is a link: the preview is empty, the id comes off and no question is raised", async () => {
+    const w = await henry();
+    await w.t.run(async (ctx) =>
+      ctx.db.patch(w.henryId, {
+        externalIds: { wikidataId: "Q42" },
+        birthDate: undefined,
+        birthYear: undefined,
+        teamYears: [{ teamId: w.oldClub, fromYear: 1939, toYear: 1939 }],
+      }),
+    );
+    const admin = w.t.withIdentity(ADMIN);
+    const preview = await admin.query(api.mlbSyncSuggestions.removeSyncLinksPreview, { playerId: w.henryId });
+    expect(preview).toEqual({ stints: [] });
+    const result = await admin.mutation(api.mlbSyncSuggestions.removeSyncLinks, await undoArgs(w));
+    expect(result).toEqual({ status: "removed", asked: false });
+    const after = await playerOf(w.t, w.henryId);
+    expect(after?.externalIds).toBeUndefined();
+    expect(after?.teamYears).toEqual([{ teamId: w.oldClub, fromYear: 1939, toYear: 1939 }]);
     expect(await rowsOf(w.t)).toEqual([]);
   });
 
   test("asked is false when another player still holds the id (the question is stored, but it does not stand)", async () => {
     const w = await henry();
     await seedPlayer(w.t, w.sportId, "Henry Williamson", { externalIds: { mlbamId: 900201 } });
-    const result = await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, await undoArgs(w));
-    expect(result).toEqual({ status: "undone", asked: false });
-    expect((await playerOf(w.t, w.henryId))?.externalIds).toEqual({ wikidataId: "Q42" });
+    const result = await w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, await undoArgs(w));
+    expect(result).toEqual({ status: "removed", asked: false });
+    expect((await playerOf(w.t, w.henryId))?.externalIds).toBeUndefined();
   });
 
   test.each([
@@ -511,8 +569,8 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
     const w = await henry();
     const before = await playerOf(w.t, w.henryId);
     const caller = identity ? w.t.withIdentity(identity) : w.t;
-    await expect(caller.mutation(api.mlbSyncSuggestions.undoMlbLink, await undoArgs(w))).rejects.toThrow(error);
-    await expect(caller.query(api.mlbSyncSuggestions.undoMlbLinkPreview, { playerId: w.henryId })).rejects.toThrow(error);
+    await expect(caller.mutation(api.mlbSyncSuggestions.removeSyncLinks, await undoArgs(w))).rejects.toThrow(error);
+    await expect(caller.query(api.mlbSyncSuggestions.removeSyncLinksPreview, { playerId: w.henryId })).rejects.toThrow(error);
     expect(await playerOf(w.t, w.henryId)).toEqual(before);
     expect(await rowsOf(w.t)).toEqual([]);
   });
@@ -520,7 +578,7 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
   test("the preview lists what the mutation then takes, and carries no MLB id", async () => {
     const w = await henry();
     const admin = w.t.withIdentity(ADMIN);
-    const preview = await admin.query(api.mlbSyncSuggestions.undoMlbLinkPreview, { playerId: w.henryId });
+    const preview = await admin.query(api.mlbSyncSuggestions.removeSyncLinksPreview, { playerId: w.henryId });
     expect(preview).toMatchObject({
       birthDate: "2001-09-18",
       birthYear: 2001,
@@ -530,7 +588,7 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
     expect(JSON.stringify(preview)).not.toContain("mlbamId");
 
     const before = await playerOf(w.t, w.henryId);
-    await admin.mutation(api.mlbSyncSuggestions.undoMlbLink, await undoArgs(w));
+    await admin.mutation(api.mlbSyncSuggestions.removeSyncLinks, await undoArgs(w));
     const after = await playerOf(w.t, w.henryId);
     // Agreement: exactly the previewed date, year and stints are gone, nothing more.
     expect(before?.birthDate).toBe(preview!.birthDate);
@@ -549,21 +607,21 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
     await w.t.run(async (ctx) =>
       ctx.db.patch(w.henryId, { birthYear: 2000, teamYears: [{ teamId: w.indie, fromYear: S, toYear: S }] }),
     );
-    const preview = await w.t.withIdentity(ADMIN).query(api.mlbSyncSuggestions.undoMlbLinkPreview, { playerId: w.henryId });
+    const preview = await w.t.withIdentity(ADMIN).query(api.mlbSyncSuggestions.removeSyncLinksPreview, { playerId: w.henryId });
     expect(preview).toEqual({ birthDate: "2001-09-18", stints: [] });
   });
 
-  test("the preview is null when he holds no MLB id, and writes nothing", async () => {
+  test("the preview is null when he holds no link, and writes nothing", async () => {
     const w = await henry();
     expect(
-      await w.t.withIdentity(ADMIN).query(api.mlbSyncSuggestions.undoMlbLinkPreview, { playerId: w.namesake }),
+      await w.t.withIdentity(ADMIN).query(api.mlbSyncSuggestions.removeSyncLinksPreview, { playerId: w.namesake }),
     ).toBeNull();
   });
 
   test("nothing in the undo's returns carries the MLB id", async () => {
     const w = await henry();
     const admin = w.t.withIdentity(ADMIN);
-    const result = await admin.mutation(api.mlbSyncSuggestions.undoMlbLink, await undoArgs(w));
+    const result = await admin.mutation(api.mlbSyncSuggestions.removeSyncLinks, await undoArgs(w));
     expect(JSON.stringify(result)).not.toContain("900201");
     const list = await admin.query(api.mlbSyncSuggestions.forTarget, { targetId: w.henryId });
     expect(JSON.stringify(list)).not.toContain("900201");

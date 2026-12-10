@@ -65,6 +65,9 @@ const raw = (over = {}) => ({
   ...over,
 });
 
+/** How many slabs the fake holds for a namespace: the control route, since neither API list shows an API slab (captured 2026-12-09). */
+const slabsHeld = async (fake, ns) => (await fake.call("GET", `/__fake/myslabs/slabs?ns=${ns}`)).body.total;
+
 const graded = (over = {}) => ({ ...raw(), publish_type: "SLABBED_CARD", card_type: "PSA", grade: 9.5, condition: undefined, allow_offer: true, minimum_offer: 40, ...over });
 
 describe("fake MySlabs: tokens", () => {
@@ -204,9 +207,23 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
       isNums((await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body, wantPrice, wantShip, "GET");
       const put = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: raw({ price: "20.25", shipping_cost: "1.5" }) });
       isNums(put.body, 20.25, 1.5, "PUT");
-      const mine = (await ms(fake, "GET", `${V2}/my/slabs?page_count=100`, { token: tok })).body.find((x) => x.id === id);
+      // The for-sale list is blind (captured 2026-12-09): a slab shows on the sold list once a buyer is committed.
+      await fake.call("POST", "/__fake/myslabs/mark", { body: { ns: "slab-ns-w0", slabId: id, event: "SOLD_PAYMENT_PENDING" } });
+      const mine = (await ms(fake, "GET", `${V2}/my/slabs?status=sold&page_count=100`, { token: tok })).body.find((x) => x.id === id);
       isNums(mine, 20.25, 1.5, "my/slabs");
     }
+  });
+
+  // Captured 2026-12-09 (NEO-774): external_id is not unique.
+  it("a POST with an external_id another live slab holds is accepted: 201 and a new slab", async () => {
+    const one = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-dup-live" }) });
+    const two = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-dup-live" }) });
+    assert.equal(one.status, 201);
+    assert.equal(two.status, 201);
+    assert.notEqual(two.body.id, one.body.id);
+    assert.equal(two.body.external_id, "NB3-dup-live");
+    assert.equal((await ms(fake, "GET", `${V2}/slabs/${one.body.id}`, { token: tok })).status, 200);
+    assert.equal((await ms(fake, "GET", `${V2}/slabs/${two.body.id}`, { token: tok })).status, 200);
   });
 
   it("a GET of a slab reads back numbers and never a payment key before the buyer pays", async () => {
@@ -233,7 +250,7 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
   const MINIMUM_NULL = { minimum_offer: ["This field may not be null."] };
 
   it("a create with allow_offer true and no minimum_offer is the real 400, and makes no slab", async () => {
-    const before = (await ms(fake, "GET", `${V2}/my/slabs?status=for-sale&page=1&page_count=100`, { token: tok })).body.length;
+    const before = await slabsHeld(fake, "slab-ns-w0");
     for (const [over, want] of [
       [{ allow_offer: true }, NO_MINIMUM],
       [{ allow_offer: true, minimum_offer: null }, MINIMUM_NULL],
@@ -242,8 +259,7 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
       assert.equal(r.status, 400, JSON.stringify(over));
       assert.deepEqual(r.body, want);
     }
-    const after = (await ms(fake, "GET", `${V2}/my/slabs?status=for-sale&page=1&page_count=100`, { token: tok })).body.length;
-    assert.equal(after, before);
+    assert.equal(await slabsHeld(fake, "slab-ns-w0"), before);
   });
 
   it("a create with allow_offer true and a minimum_offer is accepted, and the answer carries the minimum as a number", async () => {
@@ -426,11 +442,10 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
       assert.deepEqual(r.body, { grade: ["Ensure this value is less than or equal to 10.0."] });
     });
     it("j. a title over 150 characters is a 500, and makes no slab", async () => {
-      const before = (await ms(fake, "GET", `${V2}/my/slabs?status=for-sale&page=1&page_count=100`, { token: tok })).body.length;
+      const before = await slabsHeld(fake, "slab-ns-w0");
       const r = await post(probeRaw({ title: "x".repeat(151), external_id: "NB-probe-j" }));
       assert.equal(r.status, 500);
-      const after = (await ms(fake, "GET", `${V2}/my/slabs?status=for-sale&page=1&page_count=100`, { token: tok })).body.length;
-      assert.equal(after, before);
+      assert.equal(await slabsHeld(fake, "slab-ns-w0"), before);
       assert.equal((await post(probeRaw({ title: "x".repeat(150), external_id: "NB-probe-j2" }))).status, 201);
     });
     it("k. a minimum_offer above the price is accepted and stored", async () => {
@@ -589,9 +604,8 @@ describe("fake MySlabs: namespaces stay apart, non-sellers get 403", () => {
     assert.equal((await ms(fake, "DELETE", `${V2}/slabs/${id}`, { token: b })).status, 404);
     assert.equal((await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: b, body: raw() })).status, 404);
     assert.deepEqual((await ms(fake, "GET", `${V2}/my/slabs?page_count=10`, { token: b })).body, []);
-    assert.equal((await ms(fake, "GET", `${V2}/my/slabs?page_count=10`, { token: a })).body.length, 1);
-    const list = await fake.call("GET", "/__fake/myslabs/slabs?ns=iso-b");
-    assert.equal(list.body.total, 0);
+    assert.equal(await slabsHeld(fake, "iso-a"), 1);
+    assert.equal(await slabsHeld(fake, "iso-b"), 0);
   });
 
   it("a non-seller's slab writes answer the spec's 403; its reads work and are empty", async () => {
@@ -631,12 +645,28 @@ describe("fake MySlabs: the seller's lists", () => {
   const list = (qs) => ms(fake, "GET", `${V2}/my/slabs${qs}`, { token: tok });
   const titles = (r) => r.body.map((s) => s.title.replace(/^Slab /, ""));
 
-  it("for-sale (the default) lists slabs on sale, price_desc by default, not for_sale:false or sold ones", async () => {
-    assert.deepEqual(titles(await list("?page_count=10")), ["alpha", "Gamma Judge rookie", "beta"]);
-    assert.deepEqual(titles(await list("?status=for-sale&page_count=10&sort=price_asc")), ["beta", "Gamma Judge rookie", "alpha"]);
+  // Captured 2026-12-09 (NEO-774): the real for-sale list is empty whatever the account holds.
+  it("the for-sale list, with a status or without one, answers [] whatever slabs the account holds and whatever the query or sort", async () => {
+    assert.equal(await slabsHeld(fake, NS), 5);
+    for (const qs of [
+      "",
+      "?page_count=10",
+      "?status=for-sale",
+      "?status=for-sale&page_count=10&sort=price_asc",
+      "?status=for-sale&page_count=50&sort=created_date_desc",
+      "?status=for-sale&sort=updated_date_asc&page=1&page_count=100",
+      "?status=for-sale&query=alpha",
+      "?query=NB3-alpha&page_count=100",
+      "?query=judge%20ROOKIE&page_count=10",
+      "?query=Slab&status=for-sale&page=2&page_count=2",
+    ]) {
+      const r = await list(qs);
+      assert.equal(r.status, 200, qs);
+      assert.deepEqual(r.body, [], qs);
+    }
   });
 
-  it("sold lists a sale from payment pending on", async () => {
+  it("the sold list is unchanged: a sale from payment pending on", async () => {
     const r = await list("?status=sold&page_count=10&sort=completion_date_desc");
     assert.deepEqual(titles(r), ["sold"]);
     assert.equal(r.body[0].status, "Payment Pending");
@@ -645,15 +675,19 @@ describe("fake MySlabs: the seller's lists", () => {
     assert.ok(!("payment" in r.body[0]), "no payment key until the buyer has paid");
     assert.equal(typeof r.body[0].price, "number");
     assert.equal(typeof r.body[0].shipping_cost, "number");
+    assert.deepEqual(titles(await list("?status=sold&query=SOLD")), ["sold"]);
+    assert.deepEqual((await list("?status=sold&query=alpha")).body, []);
   });
 
-  it("pages with page and page_count (page_count defaults to 1), and filters on query words", async () => {
-    assert.equal((await list("")).body.length, 1);
-    assert.deepEqual(titles(await list("?page=2&page_count=1")), ["Gamma Judge rookie"]);
-    assert.deepEqual(titles(await list("?page=2&page_count=2")), ["beta"]);
-    assert.deepEqual(await list("?page=9&page_count=2").then((r) => r.body), []);
-    assert.deepEqual(titles(await list("?query=judge%20ROOKIE&page_count=10")), ["Gamma Judge rookie"]);
-    assert.deepEqual((await list("?query=nothing&page_count=10")).body, []);
+  it("the sold list pages with page and page_count (page_count defaults to 1) and sorts", async () => {
+    for (const [name, price] of [["s1", "10"], ["s2", "30"], ["s3", "20"]]) {
+      const r = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ title: `Slab ${name}`, external_id: `NB3-${name}`, price }) });
+      await fake.call("POST", "/__fake/myslabs/mark", { body: { ns: NS, slabId: r.body.id, event: "SOLD_PAYMENT_PENDING" } });
+    }
+    assert.equal((await list("?status=sold")).body.length, 1);
+    assert.deepEqual(titles(await list("?status=sold&page_count=2&page=1&sort=price_desc")), ["sold", "s2"]);
+    assert.deepEqual(titles(await list("?status=sold&page_count=2&page=2&sort=price_desc")), ["s3", "s1"]);
+    assert.deepEqual((await list("?status=sold&page=9&page_count=2")).body, []);
   });
 
   it("refuses a bad status, sort, page or page_count with 400 and a detail", async () => {
@@ -664,10 +698,27 @@ describe("fake MySlabs: the seller's lists", () => {
     }
   });
 
-  it("GET /slabs answers the same lists", async () => {
-    const r = await ms(fake, "GET", `${V2}/slabs?page_count=10`, { token: tok });
-    assert.equal(r.status, 200);
-    assert.deepEqual(titles(r), ["alpha", "Gamma Judge rookie", "beta"]);
+  it("an unknown status answers 400 Invalid status param, on both lists, whatever else the query says", async () => {
+    for (const qs of ["?status=archived", "?status=", "?status=FOR-SALE", "?status=on-sale&query=alpha", "?status=all&page_count=10"]) {
+      for (const path of ["my/slabs", "slabs"]) {
+        const r = await ms(fake, "GET", `${V2}/${path}${qs}`, { token: tok });
+        assert.equal(r.status, 400, `${path}${qs}`);
+        assert.deepEqual(r.body, { detail: "Invalid status param" }, `${path}${qs}`);
+      }
+    }
+  });
+
+  // Captured 2026-12-09 (NEO-774): the public search never returns a slab made through the API.
+  it("GET /slabs (the public search) never returns a slab made through the API, for any query, sold or for sale", async () => {
+    for (const qs of ["", "?page_count=10", "?status=for-sale&query=alpha", "?query=NB3-alpha", "?query=Gamma%20Judge%20rookie&page_count=100", "?status=sold&page_count=10", "?status=sold&query=sold"]) {
+      const r = await ms(fake, "GET", `${V2}/slabs${qs}`, { token: tok });
+      assert.equal(r.status, 200, qs);
+      assert.deepEqual(r.body, [], qs);
+    }
+  });
+
+  it("a slab still reads by id while no list shows it", async () => {
+    assert.equal((await ms(fake, "GET", `${V2}/slabs/${ids.alpha}`, { token: tok })).status, 200);
   });
 });
 
@@ -775,7 +826,8 @@ describe("fake MySlabs: sales (test controls)", () => {
     assert.equal(s.payment.buyer_shipping_address, null);
     const got = (await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body;
     assert.ok(!("payment" in got));
-    assert.ok((await ms(fake, "GET", `${V2}/my/slabs?page_count=50`, { token: tok })).body.some((x) => x.id === id));
+    assert.equal((await fake.call("GET", `/__fake/myslabs/slabs?ns=${NS}`)).body.slabs.find((x) => x.id === id).internal.status, "ON_SALE");
+    assert.ok(!(await ms(fake, "GET", `${V2}/my/slabs?status=sold&page_count=50`, { token: tok })).body.some((x) => x.id === id), "back on sale: not on the sold list");
     // and it can be sold again, with a new payment
     const again = await mark(id, "SOLD_PAYMENT_PENDING");
     assert.equal(again.status, 200);
@@ -879,14 +931,14 @@ describe("fake MySlabs: faults", () => {
     assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-notasku" }) })).status, 201);
     assert.equal((await ms(fake, "GET", `${V2}/my/slabs`, { token: tok })).status, 200);
     // The targeted card: a POST (any listing key) and a PUT of the slab, the same body, no slab made.
-    const before = (await ms(fake, "GET", `${V2}/my/slabs`, { token: tok })).body.length;
+    const before = await slabsHeld(fake, NS);
     const post = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: sku("cardBad1", "R-B") }) });
     assert.equal(post.status, 400);
     assert.deepEqual(post.body, REFUSAL);
     const put = await ms(fake, "PUT", `${V2}/slabs/${made.body.id}`, { token: tok, body: raw({ external_id: sku("cardBad1") }) });
     assert.equal(put.status, 400);
     assert.deepEqual(put.body, REFUSAL);
-    assert.equal((await ms(fake, "GET", `${V2}/my/slabs`, { token: tok })).body.length, before);
+    assert.equal(await slabsHeld(fake, NS), before);
     // times: 3 leaves one; the rule never matched the other card's calls above.
     assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: sku("cardBad1", "R-C") }) })).status, 400);
     assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: sku("cardBad1", "R-D") }) })).status, 201);
@@ -950,6 +1002,61 @@ describe("fake MySlabs: faults", () => {
     assert.equal((await faults([{ match: { method: "GET", pathTemplate: "myslabs/api/v2/x" }, kind: "unauthorized" }])).status, 200);
     assert.equal((await faults([{ match: { method: "POST", pathTemplate: "marketplace/user/profile" }, kind: "myslabsRefusal" }])).status, 400);
     assert.equal((await faults([{ match: { method: "POST", pathTemplate: "ebay/sell/inventory/v1/offer" }, kind: "myslabsRefusal" }])).status, 400);
+    assert.equal((await faults([{ match: { method: "POST", pathTemplate: "marketplace/user/profile" }, kind: "myslabsLostCreate" }])).status, 400);
+    assert.equal((await faults([{ match: { method: "POST", pathTemplate: "ebay/sell/inventory/v1/offer" }, kind: "myslabsLostCreate" }])).status, 400);
+  });
+
+  // NEO-774: the create is made, then the answer is 503, so the caller never learns the id.
+  it("myslabsLostCreate makes the slab, answers 503 in its place, and spends one of its times", async () => {
+    const LOST = "mfault-ns-lost";
+    const lostTok = await seller(fake, LOST);
+    const set = (rules) => fake.call("POST", "/__fake/faults", { body: { ns: LOST, rules } });
+    assert.equal((await set([{ match: { method: "POST", pathTemplate: "myslabs/api/v2/slabs" }, kind: "myslabsLostCreate", times: 1 }])).status, 200);
+    // A read does not spend it: the rule is for POST /slabs only.
+    assert.equal((await ms(fake, "GET", `${V2}/my/slabs`, { token: lostTok })).status, 200);
+    assert.equal(await slabsHeld(fake, LOST), 0);
+    const lost = await ms(fake, "POST", `${V2}/slabs`, { token: lostTok, body: raw({ external_id: "NB3-lost-1" }) });
+    assert.equal(lost.status, 503);
+    assert.deepEqual(lost.body, { message: "Service Unavailable" });
+    assert.ok(!JSON.stringify(lost.body).includes("NB3-lost-1"), "the caller learns nothing of the slab");
+    assert.equal(await slabsHeld(fake, LOST), 1);
+    const held = (await fake.call("GET", `/__fake/myslabs/slabs?ns=${LOST}`)).body.slabs[0];
+    assert.equal(held.external_id, "NB3-lost-1");
+    // The next create is a normal 201, a second slab (nothing found the first one).
+    const again = await ms(fake, "POST", `${V2}/slabs`, { token: lostTok, body: raw({ external_id: "NB3-lost-1" }) });
+    assert.equal(again.status, 201);
+    assert.notEqual(again.body.id, held.id);
+    assert.equal(await slabsHeld(fake, LOST), 2);
+  });
+
+  it("myslabsLostCreate stays in its own namespace: another namespace's seller still gets 201", async () => {
+    const LOST = "mfault-ns-lost-own";
+    const OTHER = "mfault-ns-lost-other";
+    const otherTok = await seller(fake, OTHER);
+    assert.equal((await fake.call("POST", "/__fake/faults", { body: { ns: LOST, rules: [{ match: { method: "POST", pathTemplate: "myslabs/api/v2/slabs" }, kind: "myslabsLostCreate" }] } })).status, 200);
+    const r = await ms(fake, "POST", `${V2}/slabs`, { token: otherTok, body: raw({ external_id: "NB3-lost-other" }) });
+    assert.equal(r.status, 201);
+    assert.equal(await slabsHeld(fake, OTHER), 1);
+    assert.equal(await slabsHeld(fake, LOST), 0);
+  });
+
+  it("myslabsLostCreate is for POST slabs only: another method or template is refused when set, and a card-scoped rule loses only that card's create", async () => {
+    for (const match of [
+      { method: "*", pathTemplate: "myslabs/api/v2/slabs" },
+      { method: "PUT", pathTemplate: "myslabs/api/v2/slabs/:slabId" },
+      { method: "POST", pathTemplate: "myslabs/api/v2/slabs*" },
+      { method: "POST", pathTemplate: "myslabs/*" },
+      { method: "POST", pathTemplate: "myslabs/api/v2/oauth2/token" },
+    ]) {
+      assert.equal((await faults([{ match, kind: "myslabsLostCreate" }])).status, 400, JSON.stringify(match));
+    }
+    const sku = (card) => `NB3-0a1b2c3d-${card}-R-A`;
+    const before = await slabsHeld(fake, NS);
+    assert.equal((await faults([{ match: { method: "POST", pathTemplate: "myslabs/api/v2/slabs", cardId: "cardLost1" }, kind: "myslabsLostCreate", times: 1 }])).status, 200);
+    assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: sku("cardOther") }) })).status, 201);
+    assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: sku("cardLost1") }) })).status, 503);
+    assert.equal(await slabsHeld(fake, NS), before + 2);
+    assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: sku("cardLost1") }) })).status, 201);
   });
 });
 

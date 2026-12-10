@@ -332,7 +332,7 @@ export function findingsLines(f: Findings): string[] {
       ? "  U7 non-seller 403: no 403 seen (this account is an approved seller)"
       : `  U7 403 seen: HTTP ${f.u7.status}${f.u7.text ? ` "${f.u7.text}"` : ""}`,
   );
-  lines.push(`  U8 a for_sale:false slab in the for-sale list: ${f.u8.hiddenFromForSale === null ? "not read" : f.u8.hiddenFromForSale ? "hidden (not listed)" : "VISIBLE (listed)"}`);
+  lines.push(`  U8 a for_sale:false slab in the for-sale list: ${f.u8.hiddenFromForSale === null ? "not read" : f.u8.hiddenFromForSale ? "hidden (not listed)" : "VISIBLE (listed)"} (VOID: the real for-sale list answers [] for every slab made through the API, captured 2026-12-09, so this says nothing about for_sale:false)`);
   const label = (v: PutVariant) => PUT_VARIANT_LABEL[v];
   const tried = f.u9.tried.map((t) => `${label(t.variant)} -> HTTP ${t.status}${t.text ? ` (${t.text})` : ""}`).join("; ");
   lines.push(
@@ -752,7 +752,7 @@ export async function runMyslabsUndo(api: MyslabsApi, slabIds: number[]): Promis
   if (found.size === 0 && slabIds.length === 0) {
     // The capture slab is not for sale, so the for-sale sweep cannot see it: finding nothing is not "nothing there".
     ok = false;
-    lines.push("this does NOT mean nothing is left: the undo only sees slabs for sale and the capture slab is not for sale. Check your listings on myslabs.com for a title starting \"NB CAPTURE\" and delete it there, or pass --slab-id if you know it.");
+    lines.push("this does NOT mean nothing is left: the undo only sees slabs for sale and the capture slab is not for sale (and MySlabs' for-sale list answered [] for every slab made through the API when captured 2026-12-09, so the sweep may see none at all). Pass --slab-id <id> (a failed run prints it), or check your listings on myslabs.com for a title starting \"NB CAPTURE\" and delete it there.");
   }
   for (const id of found.keys()) {
     const d = await api.call(C.del(id));

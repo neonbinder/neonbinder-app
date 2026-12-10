@@ -267,4 +267,8 @@
 - [Update Cards specs](patterns_copy_to_cards_specs.md) — NEO-773 (was Copy to Cards) cells, live note, confirm, ledger region, own-row proof, plant
 - [Parent row panel + save toast](patterns_parent_row_panel_and_shared_save_toast.md) — repick never clears child; drill w/o variant, Back proof; 6 s toast outlives row
 - [Row edits follow down (NEO-773)](patterns_row_attribute_edits_follow_down_neo773.md) — parent save carries to rows holding old/none; cards never; drift-grep recipe
+- [Football take-off](patterns_football_link_take_off_spec.md) — NEO-771 seed hop, ESPN first, ZZ codes, Dismiss settles
+- [Sport-row label spec](patterns_sport_row_label_spec_on_a_read_only_catalogue_player.md) — NEO-771: restore seen value; Football needs recorded name, read Dan Marino
+- [Football no-match pool](patterns_record_a_football_no_match_pool.md) — §4a capture, resolveNamesForReview check, fuzzy Players filter
+- [Remove Sync Links specs](patterns_remove_sync_links_specs_and_staged_renames.md) — NEO-771 handles; button proves a stored link; git mv swept by a sibling
 - [fill races late hydration](patterns_fill_races_a_late_hydrating_form.md) — saved value prefixed to typed text = fill before load; fix = status + mount on answer

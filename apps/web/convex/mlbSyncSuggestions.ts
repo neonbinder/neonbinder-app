@@ -35,6 +35,7 @@ import {
   capIdentityCandidates,
   isStorableSuggestion,
   MAX_IDENTITY_CANDIDATES,
+  mlbIdentityId,
   overlappingPlayingStints,
   PLAYER_SUGGESTION_KINDS,
   suggestionStillHolds,
@@ -42,6 +43,21 @@ import {
   type MlbSyncSuggestion,
   type MlbSyncSuggestionKind,
 } from "./lib/mlbSyncSuggestion";
+import {
+  isPlayerSourceValue,
+  PLAYER_SOURCE_SLOTS,
+  syncSourceValidator,
+  SYNC_SOURCES,
+  type PlayerSourceSlot,
+  type SyncSource,
+} from "./lib/sourceSlots";
+import {
+  linkPlayerSourceId,
+  playerIdsBySourceId,
+  sourceIdsOfPlayer,
+  unlinkPlayerSourceId,
+} from "./lib/playerSourceIds";
+import { findFootballSportId, footballSportId } from "./lib/footballSync/sportRow";
 import { assertBirthDate, isBirthDate } from "./lib/birthDate";
 import { isMlbamId } from "./lib/mlbamId";
 import { planBirthDate } from "./lib/mlbSync/people";
@@ -162,6 +178,11 @@ const suggestionViewValidator = v.object({
   targetLocation: v.optional(v.string()),
   targetColors: v.optional(colorsValidator),
   season: v.number(),
+  /**
+   * NEO-771: which sync raised the row ("nflverse"); absent = MLB. The panel
+   * labels the row with it. Never the source's id (`sourceId` stays server-side).
+   */
+  syncSource: v.optional(syncSourceValidator),
   mlbLocation: v.optional(v.string()),
   mlbName: v.optional(v.string()),
   mlbBirthDate: v.optional(v.string()),
@@ -192,6 +213,11 @@ const suggestionViewValidator = v.object({
    * pick (no team). Absent = a roster entry.
    */
   source: v.optional(v.union(v.literal("manager"), v.literal("draft"))),
+  /**
+   * NEO-771 (D18), a coach's `playerIdentity`: his first and last played week
+   * on `rosterTeam` in `season`. Shown, never stored as a stint.
+   */
+  weeks: v.optional(v.object({ first: v.number(), last: v.number() })),
   /**
    * NEO-678, `managerPlayingOverlap`: the team the player manages in `season`,
    * and his PLAYING stints on it that overlap that season, read live.
@@ -254,7 +280,12 @@ async function holdsLive(
 ): Promise<boolean> {
   if (target === null) return false;
   if (row.kind === "playerIdentity") {
-    const holders = await mlbamHolders(ctx, row.mlbamId);
+    // NEO-771 (S5): a row another source raised is judged against that
+    // source's own key (`sourceId`), by the same predicate.
+    if (row.syncSource !== undefined) return await sourceIdentityHolds(ctx, row, target as Doc<"players">);
+    const mlbamId = mlbIdentityId(row);
+    if (mlbamId === undefined) return false;
+    const holders = await mlbamHolders(ctx, mlbamId);
     // The sport is read for this reason alone (one more read, only here).
     let holderInSport: boolean | undefined;
     if (row.reason === "holderOutsideSport") {
@@ -270,6 +301,50 @@ async function holdsLive(
     });
   }
   return suggestionStillHolds(row, target as Doc<"teams"> | Doc<"players">);
+}
+
+/** NEO-771 — the NB sport a non-MLB source's people belong to (`null` when the deployment has none). */
+async function findSourceSportId(
+  ctx: QueryCtx | MutationCtx,
+  syncSource: SyncSource,
+): Promise<Id<"selectorOptions"> | null> {
+  switch (syncSource) {
+    case "nflverse":
+      return await findFootballSportId(ctx);
+  }
+}
+
+/**
+ * NEO-771 (S5) — `holdsLive` for a `playerIdentity` row another source raised.
+ * Production's predicate (`suggestionStillHolds`) runs unchanged over the
+ * row's own key: the source slot's holders (`playerIdsBySourceId`) stand in
+ * for the `by_mlbam_id` holders, and the target's value in that slot stands in
+ * for its `externalIds.mlbamId` (placeholder 1 = the row's value, 2 = any
+ * other), so every reason reads exactly as it does for an MLB row.
+ */
+async function sourceIdentityHolds(
+  ctx: QueryCtx | MutationCtx,
+  row: Extract<SuggestionRow, { kind: "playerIdentity" }>,
+  target: Doc<"players">,
+): Promise<boolean> {
+  const key = row.sourceId;
+  if (row.syncSource === undefined || key === undefined) return false;
+  const holders = await playerIdsBySourceId(ctx, key.slot, key.value);
+  let holderInSport: boolean | undefined;
+  if (row.reason === "holderOutsideSport") {
+    const sportId = await findSourceSportId(ctx, row.syncSource);
+    holderInSport = sportId === null ? undefined : await playerBelongsToSport(ctx, target, sportId);
+  }
+  const held = (await sourceIdsOfPlayer(ctx, target._id))[key.slot];
+  return suggestionStillHolds(
+    { ...row, mlbamId: 1 },
+    {
+      nameNormalized: target.nameNormalized,
+      ...(target.aliases !== undefined ? { aliases: target.aliases } : {}),
+      ...(held !== undefined ? { externalIds: { mlbamId: held === key.value ? 1 : 2 } } : {}),
+    },
+    { mlbamHolderIds: holders, ...(holderInSport !== undefined ? { holderInSport } : {}) },
+  );
 }
 
 /** The rows of a screen's kinds that still hold, each with its target. */
@@ -307,19 +382,39 @@ async function livePending(
 }
 
 /**
+ * One (target, source) pair with a live row: `syncSource` absent is MLB
+ * (NEO-771), the same reading the row itself carries.
+ */
+type PendingTargetSource = {
+  targetId: Id<"teams"> | Id<"players">;
+  syncSource?: SyncSource;
+};
+
+/**
  * NEO-695 — the distinct targets with a row that still holds, for the badge
  * read. Walks each kind's rows in turn under one shared row budget
- * (`TARGET_ROW_SCAN`): a row whose target is already counted costs no target
- * read, any other reads its target once (a target is cached, dead or alive) and
- * counts when the row still holds. Stops at `PENDING_CAP` live targets. `capped`
- * means the count is a floor: that many targets, or rows left unexamined.
+ * (`TARGET_ROW_SCAN`): a row whose target is already counted for the row's
+ * source costs no read, any other reads its target once (a target is cached,
+ * dead or alive) and counts when the row still holds. Stops at `PENDING_CAP`
+ * live targets. `capped` means the count is a floor: that many targets, or rows
+ * left unexamined.
+ *
+ * NEO-771 — `targetSources` names every source with a live row on a counted
+ * target, one entry per (target, source), so the badge can say which source is
+ * asking. A floor (`capped`) can leave a counted target's later source unseen.
  */
 async function pendingTargetIds(
   ctx: QueryCtx,
   screen: Screen,
-): Promise<{ targetIds: Array<Id<"teams"> | Id<"players">>; capped: boolean }> {
+): Promise<{
+  targetIds: Array<Id<"teams"> | Id<"players">>;
+  targetSources: PendingTargetSource[];
+  capped: boolean;
+}> {
   const live: Array<Id<"teams"> | Id<"players">> = [];
+  const targetSources: PendingTargetSource[] = [];
   const counted = new Set<string>();
+  const sourcesCounted = new Set<string>();
   const targets = new Map<string, Doc<"teams"> | Doc<"players"> | null>();
   let budget = TARGET_ROW_SCAN;
   let capped = false;
@@ -332,20 +427,27 @@ async function pendingTargetIds(
     const examined = found.slice(0, budget);
     budget -= examined.length;
     for (const row of examined) {
-      if (counted.has(row.targetId)) continue;
+      const pairKey = `${row.targetId}|${row.syncSource ?? ""}`;
+      if (sourcesCounted.has(pairKey)) continue;
       let target = targets.get(row.targetId);
       if (target === undefined) {
         target = await readTarget(ctx, row);
         targets.set(row.targetId, target);
       }
       if (target !== null && (await holdsLive(ctx, row, target))) {
+        sourcesCounted.add(pairKey);
+        targetSources.push({
+          targetId: row.targetId,
+          ...(row.syncSource !== undefined ? { syncSource: row.syncSource } : {}),
+        });
+        if (counted.has(row.targetId)) continue;
         counted.add(row.targetId);
         live.push(row.targetId);
-        if (live.length >= PENDING_CAP) return { targetIds: live, capped: true };
+        if (live.length >= PENDING_CAP) return { targetIds: live, targetSources, capped: true };
       }
     }
   }
-  return { targetIds: live, capped };
+  return { targetIds: live, targetSources, capped };
 }
 
 // ---------------------------------------------------------------------------
@@ -427,6 +529,7 @@ async function project(
     targetName: target.name,
     targetNameNormalized: target.nameNormalized,
     season: row.season,
+    ...(row.syncSource !== undefined ? { syncSource: row.syncSource } : {}),
   };
   const teamFilterFields = (team: Doc<"teams">) => ({
     ...(team.leagueId !== undefined ? { targetLeagueId: team.leagueId } : {}),
@@ -504,6 +607,7 @@ async function project(
         otherPlayers: others,
         ...(rosterTeam ? { rosterTeam } : {}),
         ...(row.source !== undefined ? { source: row.source } : {}),
+        ...(row.weeks !== undefined ? { weeks: { first: row.weeks.first, last: row.weeks.last } } : {}),
         ...(own ? { targetStints: own.stints } : {}),
         ...(own?.moreStints !== undefined ? { targetMoreStints: own.moreStints } : {}),
       };
@@ -561,6 +665,29 @@ async function identityRowsOf(
 }
 
 /**
+ * NEO-771 — the rows that ask about one source person (a gsis id or a coach
+ * key), whatever their target: the twin of `identityRowsOf`.
+ */
+async function identityRowsBySourceId(
+  ctx: QueryCtx | MutationCtx,
+  sourceId: { slot: PlayerSourceSlot; value: string },
+): Promise<Array<Extract<SuggestionRow, { kind: "playerIdentity" }>>> {
+  const found = await ctx.db
+    .query("mlbSyncSuggestions")
+    .withIndex("by_kind_and_source_id", (q) =>
+      q
+        .eq("kind", "playerIdentity")
+        .eq("sourceId.slot", sourceId.slot)
+        .eq("sourceId.value", sourceId.value),
+    )
+    .take(IDENTITY_ROWS_PER_TARGET);
+  return found.filter(
+    (r): r is Extract<SuggestionRow, { kind: "playerIdentity" }> =>
+      r.kind === "playerIdentity",
+  );
+}
+
+/**
  * Of these MLB person ids, the ones with an OPEN identity question: a stored
  * `playerIdentity` row that still holds against the live rows. The nightly
  * leaves such a person alone (no create, no adopt, no stint, no birth-date
@@ -584,9 +711,31 @@ export async function openIdentityIds(
 }
 
 /**
- * Raise or refresh one suggestion. One row per (targetId, kind); a
- * `playerIdentity` row is one per MLB person (`mlbamId`), wherever its target
- * is: a new raise for a person replaces the row an earlier night raised (its
+ * NEO-771 (S5) — `openIdentityIds` for a source slot: of these source values
+ * (gsis ids, coach keys), the ones with an OPEN identity question. The
+ * football nightly leaves such a person alone until an admin answers (R2).
+ */
+export async function openSourceIdentityKeys(
+  ctx: QueryCtx | MutationCtx,
+  slot: PlayerSourceSlot,
+  values: ReadonlyArray<string>,
+): Promise<Set<string>> {
+  const open = new Set<string>();
+  for (const value of new Set(values)) {
+    for (const row of await identityRowsBySourceId(ctx, { slot, value })) {
+      if (await holdsLive(ctx, row, await readTarget(ctx, row))) {
+        open.add(value);
+        break;
+      }
+    }
+  }
+  return open;
+}
+
+/**
+ * Raise or refresh one suggestion. One row per (targetId, kind, syncSource); a
+ * `playerIdentity` row is one per MLB person (`mlbamId`), or per source person
+ * (`sourceId`, NEO-771), wherever its target is: a new raise for a person replaces the row an earlier night raised (its
  * target or reason may have moved), so one person never has two open rows. A
  * replacement is `"updated"`, never a new raise. A draft that is not fit to
  * store (`isStorableSuggestion`) is refused as `"invalid"` and nothing is
@@ -603,15 +752,22 @@ export async function upsertSuggestion(
   const sameTarget = async () =>
     await ctx.db
       .query("mlbSyncSuggestions")
-      .withIndex("by_target_and_kind", (q) =>
-        q.eq("targetId", draft.targetId).eq("kind", draft.kind),
+      .withIndex("by_target_kind_and_source", (q) =>
+        q
+          .eq("targetId", draft.targetId)
+          .eq("kind", draft.kind)
+          .eq("syncSource", draft.syncSource),
       )
       .take(IDENTITY_ROWS_PER_TARGET);
   // NEO-678: an overlap question is one row per player AND team; another
   // team's row on the same player is a different question and is left alone.
   const same: SuggestionRow[] =
     draft.kind === "playerIdentity"
-      ? await identityRowsOf(ctx, draft.mlbamId)
+      ? draft.sourceId !== undefined
+        ? await identityRowsBySourceId(ctx, draft.sourceId)
+        : draft.mlbamId !== undefined
+          ? await identityRowsOf(ctx, draft.mlbamId)
+          : []
       : draft.kind === "managerPlayingOverlap"
         ? (await sameTarget()).filter(
             (r) => r.kind === "managerPlayingOverlap" && r.teamId === draft.teamId,
@@ -638,18 +794,23 @@ export async function upsertSuggestion(
 }
 
 /**
- * Delete a target's rows of one kind; for `playerIdentity`, `mlbamId` narrows it
- * to that roster person's rows. Returns how many rows went.
+ * Delete a target's rows of one kind raised by one source (`syncSource`;
+ * absent = MLB, so an MLB clear never deletes another source's row); for
+ * `playerIdentity`, `mlbamId` narrows it to that roster person's rows. Returns
+ * how many rows went.
  */
 export async function clearSuggestion(
   ctx: MutationCtx,
   targetId: Id<"teams"> | Id<"players">,
   kind: MlbSyncSuggestionKind,
   mlbamId?: number,
+  syncSource?: SyncSource,
 ): Promise<number> {
   const found = await ctx.db
     .query("mlbSyncSuggestions")
-    .withIndex("by_target_and_kind", (q) => q.eq("targetId", targetId).eq("kind", kind))
+    .withIndex("by_target_kind_and_source", (q) =>
+      q.eq("targetId", targetId).eq("kind", kind).eq("syncSource", syncSource),
+    )
     .take(IDENTITY_ROWS_PER_TARGET);
   let deleted = 0;
   for (const row of found) {
@@ -663,8 +824,8 @@ export async function clearSuggestion(
 }
 
 /**
- * NEO-726 — a merged-away player's own open questions (all four player kinds)
- * deleted. Returns how many rows went.
+ * NEO-726 — a merged-away player's own open questions (all four player kinds,
+ * every source's: NEO-771) deleted. Returns how many rows went.
  */
 export async function clearSuggestionsForPlayer(
   ctx: MutationCtx,
@@ -672,7 +833,9 @@ export async function clearSuggestionsForPlayer(
 ): Promise<number> {
   let deleted = 0;
   for (const kind of PLAYER_SUGGESTION_KINDS) {
-    deleted += await clearSuggestion(ctx, playerId, kind);
+    for (const syncSource of [undefined, ...SYNC_SOURCES]) {
+      deleted += await clearSuggestion(ctx, playerId, kind, undefined, syncSource);
+    }
   }
   return deleted;
 }
@@ -715,7 +878,15 @@ export async function retargetIdentityCandidatesPage(
  * Page through with the returned cursor until `isDone`.
  */
 export const sweepResolved = internalMutation({
-  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  args: {
+    cursor: v.optional(v.union(v.string(), v.null())),
+    /**
+     * NEO-771 (S5): whose rows this sweep judges. Absent = MLB's (the MLB
+     * nightly, as before); "nflverse" = the football nightly's. Each sync
+     * sweeps only its own rows, under its own flag.
+     */
+    syncSource: v.optional(syncSourceValidator),
+  },
   returns: v.object({
     cleared: v.number(),
     isDone: v.boolean(),
@@ -723,14 +894,19 @@ export const sweepResolved = internalMutation({
   }),
   handler: async (ctx, args) => {
     // A write, so it asserts the flag like every other apply chunk (N3).
-    if (process.env.MLB_SYNC_ENABLED !== "true") {
+    if (args.syncSource === undefined && process.env.MLB_SYNC_ENABLED !== "true") {
       throw new ConvexError("The MLB sync is off (MLB_SYNC_ENABLED is not true).");
+    }
+    if (args.syncSource === "nflverse" && process.env.FOOTBALL_SYNC_ENABLED !== "true") {
+      throw new ConvexError("The football sync is off (FOOTBALL_SYNC_ENABLED is not true).");
     }
     const page = await ctx.db
       .query("mlbSyncSuggestions")
       .paginate({ cursor: args.cursor ?? null, numItems: SWEEP_PAGE_SIZE });
     let cleared = 0;
     for (const row of page.page) {
+      // NEO-771: each source's sweep judges its own rows only.
+      if (row.syncSource !== args.syncSource) continue;
       const target = await readTarget(ctx, row);
       if (!(await holdsLive(ctx, row, target))) {
         await ctx.db.delete(row._id);
@@ -756,7 +932,7 @@ export async function raiseBirthYearEdit(
   const player = await ctx.db.get(playerId);
   const existing = await ctx.db
     .query("mlbSyncSuggestions")
-    .withIndex("by_target_and_kind", (q) =>
+    .withIndex("by_target_kind_and_source", (q) =>
       q.eq("targetId", playerId).eq("kind", "playerBirthDate"),
     )
     .take(IDENTITY_ROWS_PER_TARGET);
@@ -796,11 +972,20 @@ export const countPending = query({
   },
 });
 
-/** The targets with a pending row, for the list's row badges. */
+/**
+ * The targets with a pending row, for the list's row badges. `targetSources`
+ * says which source asks about each (NEO-771; `syncSource` absent is MLB).
+ */
 export const pendingTargets = query({
   args: { screen: screenValidator },
   returns: v.object({
     targetIds: v.array(v.union(v.id("teams"), v.id("players"))),
+    targetSources: v.array(
+      v.object({
+        targetId: v.union(v.id("teams"), v.id("players")),
+        syncSource: v.optional(syncSourceValidator),
+      }),
+    ),
     capped: v.boolean(),
   }),
   handler: async (ctx, args) => {
@@ -836,7 +1021,7 @@ export const forTarget = query({
     for (const kind of [...TEAM_SUGGESTION_KINDS, ...PLAYER_SUGGESTION_KINDS]) {
       const rows = await ctx.db
         .query("mlbSyncSuggestions")
-        .withIndex("by_target_and_kind", (q) =>
+        .withIndex("by_target_kind_and_source", (q) =>
           q.eq("targetId", args.targetId).eq("kind", kind),
         )
         .take(IDENTITY_ROWS_PER_TARGET);
@@ -872,6 +1057,16 @@ async function deleteIdentityRows(
   extraTargets: ReadonlyArray<Id<"players">> = [],
 ): Promise<void> {
   const targets = new Set<Id<"players">>([row.targetId, ...row.otherPlayerIds, ...extraTargets]);
+  // NEO-771: another source's row is keyed by `sourceId`, not `mlbamId`.
+  if (row.syncSource !== undefined) {
+    if (row.sourceId === undefined) return;
+    for (const other of await identityRowsBySourceId(ctx, row.sourceId)) {
+      if (other.syncSource === row.syncSource && targets.has(other.targetId)) {
+        await ctx.db.delete(other._id);
+      }
+    }
+    return;
+  }
   for (const targetId of targets) {
     await clearSuggestion(ctx, targetId, "playerIdentity", row.mlbamId);
   }
@@ -1089,8 +1284,8 @@ export const AGE_RULE_NAMESAKE_BOUND = 200;
  * plus every player answering to MLB's name now) is dated and was born less
  * than `MIN_AGE_AT_STINT` years before the row's season. An undated candidate
  * is never ruled out (unknown is not a claim), so it keeps the row asked.
- * `sportId` is the baseball sport row; a caller scanning many rows passes it
- * to read it once.
+ * `sportId` is the row's sport (baseball for MLB's, the source's own for
+ * another source's); a caller scanning many rows passes it to read it once.
  */
 export async function ageRuleVerdict(
   ctx: QueryCtx | MutationCtx,
@@ -1098,19 +1293,36 @@ export async function ageRuleVerdict(
   target: Doc<"teams"> | Doc<"players"> | null,
   sportId?: Id<"selectorOptions">,
 ): Promise<AgeRuleVerdict> {
-  if (target === null || !(await holdsLive(ctx, row, target))) return skipped("stale");
+  // NEO-771 (M3): another source's row is judged by its own key (`sourceId`)
+  // and its own sport, by the same rule.
+  const mlbamId = mlbIdentityId(row);
+  const sourceKey = row.syncSource !== undefined ? row.sourceId : undefined;
+  if (
+    target === null ||
+    (mlbamId === undefined && sourceKey === undefined) ||
+    !(await holdsLive(ctx, row, target))
+  ) {
+    return skipped("stale");
+  }
   if (row.reason !== "nameTie" && row.reason !== "holdsOtherId") return skipped(row.reason);
   // "A new player" writes a stint only for a roster row (`approvePlayerIdentity`).
   if (row.rosterTeamId === undefined || row.source === "draft") return skipped("noStint");
   if (row.otherPlayerIds.length >= MAX_IDENTITY_CANDIDATES) return skipped("listFull");
-  if ((await mlbamHolders(ctx, row.mlbamId)).length > 0) return skipped("idNowHeld");
+  const idHolders =
+    sourceKey !== undefined
+      ? (await playerIdsBySourceId(ctx, sourceKey.slot, sourceKey.value)).length
+      : (await mlbamHolders(ctx, mlbamId as number)).length;
+  if (idHolders > 0) return skipped("idNowHeld");
 
   // NEO-725 (Jason, 2026-12-03: "Check every namesake"): the whole set, not
   // `sameNamePlayers`' first 8. A leg at the bound means the set is unknown.
+  const namesakeSportId = sportId ?? (await ageRuleSportId(ctx, row));
+  // A source whose sport this deployment has no row for has nobody to check.
+  if (namesakeSportId === null) return skipped("stale");
   const { players: namesake, full } = await allNamesakePlayers(
     ctx,
     normalizePlayerName(row.mlbName),
-    sportId ?? (await baseballSportId(ctx)),
+    namesakeSportId,
     AGE_RULE_NAMESAKE_BOUND,
   );
   if (full) return skipped("listFull");
@@ -1135,6 +1347,18 @@ export async function ageRuleVerdict(
     return skipped("candidatePossible");
   }
   return { kind: "eligible", candidateBirthYears };
+}
+
+/**
+ * NEO-771 (M3) — the sport whose namesakes the age rule reads for a row: the
+ * source's own (football for nflverse), baseball for MLB's.
+ */
+async function ageRuleSportId(
+  ctx: QueryCtx | MutationCtx,
+  row: IdentityRow,
+): Promise<Id<"selectorOptions"> | null> {
+  if (row.syncSource === undefined) return await baseballSportId(ctx);
+  return await findSourceSportId(ctx, row.syncSource);
 }
 
 /** The most rows one dry-run/apply page reads (each reads about 40 documents). */
@@ -1190,9 +1414,13 @@ export const identityAgeRulePage = internalQuery({
       .paginate({ cursor: args.cursor, numItems: args.numItems });
     const eligible: AgeRuleEligible[] = [];
     const counts: Record<string, number> = {};
-    const sportId = page.page.length > 0 ? await baseballSportId(ctx) : undefined;
+    // Each source's sport row is read once per page (MLB's is baseball).
+    const sportIds = new Map<string, Id<"selectorOptions"> | null>();
     for (const row of page.page) {
       if (row.kind !== "playerIdentity") continue;
+      const sportKey = row.syncSource ?? "";
+      if (!sportIds.has(sportKey)) sportIds.set(sportKey, await ageRuleSportId(ctx, row));
+      const sportId = sportIds.get(sportKey) ?? undefined;
       const verdict = await ageRuleVerdict(ctx, row, await readTarget(ctx, row), sportId);
       if (verdict.kind === "eligible") {
         eligible.push({
@@ -1575,14 +1803,23 @@ async function approvePlayerIdentity(
   if (choice === undefined) {
     throw new ConvexError("Choose which player this is, or add a new one.");
   }
-  if (!isMlbamId(row.mlbamId)) {
+  // NEO-771 (S5): another source's row carries its person's key in `sourceId`
+  // (a gsis id, a coach key); the same answer fills that slot instead of
+  // `externalIds.mlbamId`. Every rule below is the MLB one.
+  const sourceKey = row.syncSource !== undefined ? row.sourceId : undefined;
+  const label = row.syncSource === "nflverse" ? "nflverse" : "MLB";
+  if (row.syncSource !== undefined) {
+    if (sourceKey === undefined || !isPlayerSourceValue(sourceKey.slot, sourceKey.value)) {
+      throw new ConvexError(`That ${label} person has no usable id.`);
+    }
+  } else if (!isMlbamId(row.mlbamId)) {
     throw new ConvexError("That MLB person has no usable id.");
   }
 
   if (choice === "new") {
     if (row.reason === "holderOutsideSport") {
       // He is already a player here, only outside baseball: no second row for his id.
-      throw new ConvexError("That MLB person is already a player here. Link him, or dismiss it.");
+      throw new ConvexError(`That ${label} person is already a player here. Link him, or dismiss it.`);
     }
     const sport = await sportNameOf(ctx, target.sportId);
     const loaded = await loadRosterPlayers(
@@ -1595,7 +1832,7 @@ async function approvePlayerIdentity(
             key: `mlb-${row._id}`,
             name: row.mlbName,
             ...(row.mlbBirthDate !== undefined ? { birthDate: row.mlbBirthDate } : {}),
-            mlbamId: row.mlbamId,
+            ...(sourceKey !== undefined ? { sourceId: sourceKey } : { mlbamId: row.mlbamId }),
             // NEO-678: a draft pick has no stint; a manager's is a manager stint.
             stints:
               row.rosterTeamId !== undefined && row.source !== "draft"
@@ -1617,7 +1854,7 @@ async function approvePlayerIdentity(
     const result = loaded.results[0];
     if (!result || result.status !== "created" || result.playerId === null) {
       throw new ConvexError(
-        "The new player couldn't be added. Another player may already hold this MLB id.",
+        `The new player couldn't be added. Another player may already hold this ${label} id.`,
       );
     }
     await deleteIdentityRows(ctx, row);
@@ -1625,20 +1862,23 @@ async function approvePlayerIdentity(
   }
 
   if (choice !== row.targetId && !row.otherPlayerIds.includes(choice)) {
-    throw new ConvexError("That player isn't one of the choices for this MLB person.");
+    throw new ConvexError(`That player isn't one of the choices for this ${label} person.`);
   }
   const chosen = await ctx.db.get(choice);
   if (!chosen) throw new ConvexError("That player no longer exists.");
 
-  const holders = await mlbamHolders(ctx, row.mlbamId);
-  if (holders.some((h) => h._id !== chosen._id)) {
-    throw new ConvexError("Another player already holds this MLB id.");
+  const holderIds =
+    sourceKey !== undefined
+      ? await playerIdsBySourceId(ctx, sourceKey.slot, sourceKey.value)
+      : (await mlbamHolders(ctx, row.mlbamId as number)).map((h) => h._id);
+  if (holderIds.some((id) => id !== chosen._id)) {
+    throw new ConvexError(`Another player already holds this ${label} id.`);
   }
   // The holder is outside baseball: the operator's "same as this player" adds
   // the sport through the one additional-sports writer, then the normal body
   // below (the stint, the birth date, the alias) runs as for any adopt.
   if (row.reason === "holderOutsideSport") {
-    const sportId = await baseballSportId(ctx);
+    const sportId = sourceKey !== undefined ? await footballSportId(ctx) : await baseballSportId(ctx);
     if (!(await playerBelongsToSport(ctx, chosen, sportId))) {
       await syncPlayerSports(ctx, chosen._id, [
         ...(await additionalSportIds(ctx, chosen._id)),
@@ -1646,9 +1886,13 @@ async function approvePlayerIdentity(
       ]);
     }
   }
-  const held = chosen.externalIds?.mlbamId;
-  if (held !== undefined && held !== row.mlbamId) {
-    throw new ConvexError("That player is already linked to a different MLB person.");
+  const held =
+    sourceKey !== undefined
+      ? (await sourceIdsOfPlayer(ctx, chosen._id))[sourceKey.slot]
+      : chosen.externalIds?.mlbamId;
+  const incoming = sourceKey !== undefined ? sourceKey.value : row.mlbamId;
+  if (held !== undefined && held !== incoming) {
+    throw new ConvexError(`That player is already linked to a different ${label} person.`);
   }
   // The loader's adopt rules (bulkLoad `loadRosterPlayers`): an answer cannot
   // override a birth year MLB contradicts, neither year is echoed.
@@ -1664,8 +1908,8 @@ async function approvePlayerIdentity(
   ) {
     throw new ConvexError(
       row.reason === "holderOutsideSport"
-        ? "That player's birth year contradicts MLB's. Settle the birth date first."
-        : "That player's birth year contradicts MLB's. Correct the player, or choose another.",
+        ? `That player's birth year contradicts ${label}'s. Settle the birth date first.`
+        : `That player's birth year contradicts ${label}'s. Correct the player, or choose another.`,
     );
   }
 
@@ -1677,7 +1921,7 @@ async function approvePlayerIdentity(
     teamYears?: NonNullable<Doc<"players">["teamYears"]>;
     lastUpdated: number;
   } = { lastUpdated: Date.now() };
-  if (held === undefined) {
+  if (held === undefined && sourceKey === undefined) {
     patch.externalIds = { ...(chosen.externalIds ?? {}), mlbamId: row.mlbamId };
   }
   // The birth date is filled where the player has none (the people pass's rule).
@@ -1736,12 +1980,19 @@ async function approvePlayerIdentity(
   if (patch.aliases) {
     await syncPlayerAliases(ctx, { playerId: chosen._id, aliases: patch.aliases });
   }
+  // NEO-771: the answer fills the source's slot (a coach is asked once, D18).
+  if (sourceKey !== undefined && held === undefined) {
+    const linked = await linkPlayerSourceId(ctx, chosen._id, sourceKey.slot, sourceKey.value);
+    if (linked !== "linked" && linked !== "alreadyLinked") {
+      throw new ConvexError(`Another player already holds this ${label} id.`);
+    }
+  }
   await deleteIdentityRows(ctx, row, [chosen._id]);
   return chosen._id;
 }
 
 // ---------------------------------------------------------------------------
-// Undo link (NEO-699)
+// Remove Sync Links (NEO-699 undo link, NEO-771 football links, NEO-771 one button)
 // ---------------------------------------------------------------------------
 
 /**
@@ -1767,10 +2018,127 @@ async function mlbTeamIdsOf(
 }
 
 /**
- * What undoing the link takes from this player, for the confirm dialog; `null`
- * when he holds no MLB id (nothing to undo). Nothing here carries the MLB id.
+ * Of a player's one-season stints in `season`, the teams that carry an
+ * nflverse code: `mlbTeamIdsOf` for the nflverse team slot.
  */
-export const undoMlbLinkPreview = query({
+async function nflverseTeamIdsOf(
+  ctx: QueryCtx | MutationCtx,
+  player: Doc<"players">,
+  season: number,
+): Promise<Set<Id<"teams">>> {
+  const candidates = new Set<Id<"teams">>();
+  for (const stint of player.teamYears ?? []) {
+    if (isLinkSeasonStint(stint, season)) candidates.add(stint.teamId);
+  }
+  const out = new Set<Id<"teams">>();
+  for (const teamId of candidates) {
+    const team = await ctx.db.get(teamId);
+    if (team?.externalIds?.nflverseTeam !== undefined) out.add(teamId);
+  }
+  return out;
+}
+
+/**
+ * F3 — the season a football take-off undoes: the one the night last read
+ * (`footballSyncState` nflRosters `lastRun.season`). Before any night has read
+ * one, the adapter's latest-season rule's first choice, the calendar year
+ * (`adapters/nflverse.getLatestRosterSeason`; its 404 check needs a fetch,
+ * which a query cannot make).
+ */
+async function footballUndoSeason(ctx: QueryCtx | MutationCtx): Promise<number> {
+  const row = await ctx.db
+    .query("footballSyncState")
+    .withIndex("by_pass", (q) => q.eq("pass", "nflRosters"))
+    .first();
+  return row?.lastRun?.season ?? new Date().getUTCFullYear();
+}
+
+type UndoPlan = ReturnType<typeof planUndoLink>;
+
+/**
+ * Every sync link a player holds, and what taking each back would take from the
+ * player's own data. `mlb` is the MLB side (`planUndoLink` read for MLB club
+ * ids, the season the link wrote); `football` is the roster person's own id
+ * (`gsisId`) side, the same rule read for the nflverse team slot, in the
+ * season the night last read. The ESPN id is a link only, and a coach key's
+ * stints are manager stints, which that rule always keeps, so neither
+ * contributes a plan.
+ */
+type HeldLinks = {
+  held: Partial<Record<PlayerSourceSlot, string>>;
+  mlbamId?: number;
+  hasWikidata: boolean;
+  mlb?: { season: number; plan: UndoPlan };
+  football?: { season: number; plan: UndoPlan };
+};
+
+/** `null` when the player holds no sync link of any kind. */
+async function readHeldLinks(
+  ctx: QueryCtx | MutationCtx,
+  player: Doc<"players">,
+): Promise<HeldLinks | null> {
+  const held = await sourceIdsOfPlayer(ctx, player._id);
+  const mlbamId = player.externalIds?.mlbamId;
+  const hasWikidata = player.externalIds?.wikidataId !== undefined;
+  const hasFootball = PLAYER_SOURCE_SLOTS.some((slot) => held[slot] !== undefined);
+  if (mlbamId === undefined && !hasWikidata && !hasFootball) return null;
+
+  const links: HeldLinks = { held, hasWikidata };
+  if (mlbamId !== undefined) {
+    const season = new Date().getUTCFullYear();
+    links.mlbamId = mlbamId;
+    links.mlb = {
+      season,
+      plan: planUndoLink({ player, season, mlbTeamIds: await mlbTeamIdsOf(ctx, player, season) }),
+    };
+  }
+  if (held.gsisId !== undefined) {
+    const season = await footballUndoSeason(ctx);
+    links.football = {
+      season,
+      plan: planUndoLink({
+        player,
+        season,
+        mlbTeamIds: await nflverseTeamIdsOf(ctx, player, season),
+      }),
+    };
+  }
+  return links;
+}
+
+/**
+ * What all the plans take together. Each plan reads the same player, so the
+ * birth date and year go if any plan says so, and the stints are the union of
+ * the plans' (by index into `player.teamYears`).
+ */
+function combinedTakeBack(links: HeldLinks): {
+  clearBirthDate: boolean;
+  clearBirthYear: boolean;
+  removeStintIndexes: number[];
+  removedStints: UndoPlan["removedStints"];
+} {
+  const plans = [links.mlb?.plan, links.football?.plan].filter(
+    (plan): plan is UndoPlan => plan !== undefined,
+  );
+  const byIndex = new Map<number, UndoPlan["removedStints"][number]>();
+  for (const plan of plans) {
+    plan.removeStintIndexes.forEach((index, i) => byIndex.set(index, plan.removedStints[i]));
+  }
+  const removeStintIndexes = [...byIndex.keys()].sort((a, b) => a - b);
+  return {
+    clearBirthDate: plans.some((plan) => plan.clearBirthDate),
+    clearBirthYear: plans.some((plan) => plan.clearBirthYear),
+    removeStintIndexes,
+    removedStints: removeStintIndexes.map((index) => byIndex.get(index)!),
+  };
+}
+
+/**
+ * What removing the links takes from this player, for the confirm dialog;
+ * `null` when he holds no link at all. Nothing here carries an id or says
+ * which link a thing came from.
+ */
+export const removeSyncLinksPreview = query({
   args: { playerId: v.id("players") },
   returns: v.union(
     v.null(),
@@ -1789,30 +2157,27 @@ export const undoMlbLinkPreview = query({
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const player = await ctx.db.get(args.playerId);
-    if (!player || player.externalIds?.mlbamId === undefined) return null;
-    const season = new Date().getUTCFullYear();
-    const plan = planUndoLink({
-      player,
-      season,
-      mlbTeamIds: await mlbTeamIdsOf(ctx, player, season),
-    });
+    if (!player) return null;
+    const links = await readHeldLinks(ctx, player);
+    if (links === null) return null;
+    const taken = combinedTakeBack(links);
     const cache: TeamLabelCache = new Map();
     const stints: Array<{
       team: typeof teamLabelValidator.type;
       fromYear: number;
       toYear: number;
     }> = [];
-    for (const stint of plan.removedStints) {
+    for (const stint of taken.removedStints) {
       const team = await teamLabel(ctx, stint.teamId, cache);
       if (team && stint.fromYear !== undefined && stint.toYear !== undefined) {
         stints.push({ team, fromYear: stint.fromYear, toYear: stint.toYear });
       }
     }
     return {
-      ...(plan.clearBirthDate && player.birthDate !== undefined
+      ...(taken.clearBirthDate && player.birthDate !== undefined
         ? { birthDate: player.birthDate }
         : {}),
-      ...(plan.clearBirthYear && player.birthYear !== undefined
+      ...(taken.clearBirthYear && player.birthYear !== undefined
         ? { birthYear: player.birthYear }
         : {}),
       stints,
@@ -1821,22 +2186,130 @@ export const undoMlbLinkPreview = query({
 });
 
 /**
- * Take back what an MLB link added, and ask "Who is this?" again at once.
- * Nothing is stored about the link, so this is the rule in `planUndoLink` (the
- * same one the preview shows), in one transaction:
- *  - the MLB id goes (the Wikidata id stays), then the birth date, the birth
- *    year when it is the date's, and the link season's one-season stints on
- *    MLB clubs; aliases are left as they are;
- *  - the player's `playerName` questions and the `playerBirthDate` questions
- *    that carry an MLB date go, and the birth-year question is re-read;
- *  - a `playerIdentity` `nameTie` question is raised for the person who was
- *    linked, on this player, with the other same-name players of his sport as
- *    choices. An open question marks him asked, so the nightly leaves him alone
- *    until an operator answers it.
- * `asked` says whether that question now stands (false when it could not be
- * stored, or another player still holds the id).
+ * The questions MLB's link data answered go, and "Who is this?" is raised for
+ * the person who was linked, on this player, with the other same-name players
+ * of his sport as choices. An open question marks him asked, so the nightly
+ * leaves him alone until an operator answers it. `asked` says whether that
+ * question now stands (false when it could not be stored, or another player
+ * still holds the id). `player` is the row as it stood before the write.
  */
-export const undoMlbLink = mutation({
+async function raiseMlbQuestion(
+  ctx: MutationCtx,
+  player: Doc<"players">,
+  mlbamId: number,
+  mlb: { season: number; plan: UndoPlan },
+): Promise<boolean> {
+  const { season, plan } = mlb;
+  // The questions the link's data answered: MLB's name, MLB's birth date.
+  for (const kind of ["playerName", "playerBirthDate"] as const) {
+    const rows = await ctx.db
+      .query("mlbSyncSuggestions")
+      .withIndex("by_target_kind_and_source", (q) =>
+        q.eq("targetId", player._id).eq("kind", kind).eq("syncSource", undefined),
+      )
+      .take(IDENTITY_ROWS_PER_TARGET);
+    for (const row of rows) {
+      if (row.kind === "playerBirthDate" && row.mlbBirthDate === undefined) continue;
+      await ctx.db.delete(row._id);
+    }
+  }
+  await raiseBirthYearEdit(ctx, player._id);
+
+  // The candidates come from the baseball sport, as the nightly's do.
+  const candidateSportId = (await findBaseballSportId(ctx)) ?? player.sportId;
+  const others = (await sameNamePlayers(ctx, player.nameNormalized, candidateSportId))
+    .filter((p) => p._id !== player._id)
+    .map((p) => p._id);
+  const clearedDate =
+    plan.clearBirthDate && player.birthDate !== undefined && isBirthDate(player.birthDate)
+      ? player.birthDate
+      : undefined;
+  const outcome = await upsertSuggestion(ctx, {
+    kind: "playerIdentity",
+    targetId: player._id,
+    season,
+    reason: "nameTie",
+    mlbamId,
+    mlbName: player.name,
+    ...(clearedDate !== undefined ? { mlbBirthDate: clearedDate } : {}),
+    otherPlayerIds: capIdentityCandidates(others),
+    ...(plan.removedStints.length === 1 ? { rosterTeamId: plan.removedStints[0].teamId } : {}),
+  });
+  return outcome !== "invalid" && (await mlbamHolders(ctx, mlbamId)).length === 0;
+}
+
+/**
+ * `raiseMlbQuestion` for nflverse and the roster person's own id (`gsisId`):
+ * nflverse's `playerName` and dated `playerBirthDate` questions on him go, the
+ * birth-year question is re-read, and a `nameTie` "Who is this?" is raised so
+ * the nightly leaves him alone until an operator answers.
+ */
+async function raiseFootballQuestion(
+  ctx: MutationCtx,
+  player: Doc<"players">,
+  gsisId: string,
+  football: { season: number; plan: UndoPlan },
+): Promise<boolean> {
+  const { season, plan } = football;
+  // The questions the link's data answered: nflverse's name and birth date.
+  for (const kind of ["playerName", "playerBirthDate"] as const) {
+    const rows = await ctx.db
+      .query("mlbSyncSuggestions")
+      .withIndex("by_target_kind_and_source", (q) =>
+        q.eq("targetId", player._id).eq("kind", kind).eq("syncSource", "nflverse"),
+      )
+      .take(IDENTITY_ROWS_PER_TARGET);
+    for (const row of rows) {
+      if (row.kind === "playerBirthDate" && row.mlbBirthDate === undefined) continue;
+      await ctx.db.delete(row._id);
+    }
+  }
+  await raiseBirthYearEdit(ctx, player._id);
+
+  // The candidates come from the football sport, as the nightly's do.
+  const candidateSportId = (await findFootballSportId(ctx)) ?? player.sportId;
+  const others = (await sameNamePlayers(ctx, player.nameNormalized, candidateSportId))
+    .filter((p) => p._id !== player._id)
+    .map((p) => p._id);
+  const clearedDate =
+    plan.clearBirthDate && player.birthDate !== undefined && isBirthDate(player.birthDate)
+      ? player.birthDate
+      : undefined;
+  const outcome = await upsertSuggestion(ctx, {
+    kind: "playerIdentity",
+    targetId: player._id,
+    season,
+    syncSource: "nflverse",
+    reason: "nameTie",
+    sourceId: { slot: "gsisId", value: gsisId },
+    mlbName: player.name,
+    ...(clearedDate !== undefined ? { mlbBirthDate: clearedDate } : {}),
+    otherPlayerIds: capIdentityCandidates(others),
+    ...(plan.removedStints.length === 1 ? { rosterTeamId: plan.removedStints[0].teamId } : {}),
+  });
+  return outcome !== "invalid" && (await playerIdsBySourceId(ctx, "gsisId", gsisId)).length === 0;
+}
+
+/**
+ * Take every sync link off a player, in one transaction: what the MLB Undo
+ * link did (NEO-699), what each football take-off did (NEO-771), and the
+ * Wikidata id, as one operation. Nothing is stored about what a link added, so
+ * this is the rule in `planUndoLink` (the same one the preview shows), once
+ * per side that holds an id:
+ *  - the MLB id and the Wikidata id come off `externalIds`; the football ids
+ *    (the NFL player id with the ESPN id written beside it, then any NFL coach
+ *    link) are unlinked;
+ *  - the birth date, the birth year when it is the date's, and the link
+ *    season's one-season playing stints on clubs with an MLB or nflverse id go;
+ *    aliases are left as they are;
+ *  - each source's `playerName` and dated `playerBirthDate` questions on the
+ *    player go, the birth-year question is re-read, and a `playerIdentity`
+ *    `nameTie` question is raised for the MLB id and for the NFL player id,
+ *    the ones that were linked. An open question marks him asked, so the
+ *    nightly leaves him alone until an operator answers it.
+ * `asked` says whether any of those questions now stands.
+ */
+export const removeSyncLinks = mutation({
   args: {
     playerId: v.id("players"),
     /**
@@ -1852,27 +2325,22 @@ export const undoMlbLink = mutation({
     }),
   },
   returns: v.object({
-    status: v.union(v.literal("undone"), v.literal("notLinked")),
+    status: v.union(v.literal("removed"), v.literal("notLinked")),
     asked: v.boolean(),
   }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const player = await ctx.db.get(args.playerId);
-    const mlbamId = player?.externalIds?.mlbamId;
-    if (!player || mlbamId === undefined) return { status: "notLinked" as const, asked: false };
+    if (!player) return { status: "notLinked" as const, asked: false };
+    const links = await readHeldLinks(ctx, player);
+    if (links === null) return { status: "notLinked" as const, asked: false };
 
-    const season = new Date().getUTCFullYear();
-    const plan = planUndoLink({
-      player,
-      season,
-      mlbTeamIds: await mlbTeamIdsOf(ctx, player, season),
-    });
-
-    const plannedBirthDate = plan.clearBirthDate ? player.birthDate : undefined;
+    const taken = combinedTakeBack(links);
+    const plannedBirthDate = taken.clearBirthDate ? player.birthDate : undefined;
     // The stints compare as a set: the same team and years, in any order.
     const stintKey = (stint: { teamId: Id<"teams">; fromYear?: number; toYear?: number }) =>
       `${stint.teamId}:${stint.fromYear}:${stint.toYear}`;
-    const plannedStints = plan.removedStints.map(stintKey).sort();
+    const plannedStints = taken.removedStints.map(stintKey).sort();
     const expectedStints = args.expect.stints.map(stintKey).sort();
     if (
       plannedBirthDate !== args.expect.birthDate ||
@@ -1882,51 +2350,36 @@ export const undoMlbLink = mutation({
       throw new ConvexError("The player changed since you opened this. Close and try again.");
     }
 
-    const removed = new Set(plan.removeStintIndexes);
+    const removed = new Set(taken.removeStintIndexes);
     const kept = (player.teamYears ?? []).filter((_, index) => !removed.has(index));
-    const { mlbamId: _drop, ...restIds } = player.externalIds ?? {};
-    await ctx.db.patch(player._id, {
-      externalIds: Object.keys(restIds).length > 0 ? restIds : undefined,
-      ...(plan.clearBirthDate ? { birthDate: undefined } : {}),
-      ...(plan.clearBirthYear ? { birthYear: undefined } : {}),
-      ...(removed.size > 0 ? { teamYears: kept.length > 0 ? kept : undefined } : {}),
-      lastUpdated: Date.now(),
-    });
-
-    // The questions the link's data answered: MLB's name, MLB's birth date.
-    for (const kind of ["playerName", "playerBirthDate"] as const) {
-      const rows = await ctx.db
-        .query("mlbSyncSuggestions")
-        .withIndex("by_target_and_kind", (q) => q.eq("targetId", player._id).eq("kind", kind))
-        .take(IDENTITY_ROWS_PER_TARGET);
-      for (const row of rows) {
-        if (row.kind === "playerBirthDate" && row.mlbBirthDate === undefined) continue;
-        await ctx.db.delete(row._id);
-      }
+    const { mlbamId: _mlbamId, wikidataId: _wikidataId, ...restIds } = player.externalIds ?? {};
+    const idsChanged = links.mlbamId !== undefined || links.hasWikidata;
+    if (idsChanged || taken.clearBirthDate || taken.clearBirthYear || removed.size > 0) {
+      await ctx.db.patch(player._id, {
+        ...(idsChanged
+          ? { externalIds: Object.keys(restIds).length > 0 ? restIds : undefined }
+          : {}),
+        ...(taken.clearBirthDate ? { birthDate: undefined } : {}),
+        ...(taken.clearBirthYear ? { birthYear: undefined } : {}),
+        ...(removed.size > 0 ? { teamYears: kept.length > 0 ? kept : undefined } : {}),
+        lastUpdated: Date.now(),
+      });
     }
-    await raiseBirthYearEdit(ctx, player._id);
 
-    // The candidates come from the baseball sport, as the nightly's do.
-    const candidateSportId = (await findBaseballSportId(ctx)) ?? player.sportId;
-    const others = (await sameNamePlayers(ctx, player.nameNormalized, candidateSportId))
-      .filter((p) => p._id !== player._id)
-      .map((p) => p._id);
-    const clearedDate =
-      plan.clearBirthDate && player.birthDate !== undefined && isBirthDate(player.birthDate)
-        ? player.birthDate
-        : undefined;
-    const outcome = await upsertSuggestion(ctx, {
-      kind: "playerIdentity",
-      targetId: player._id,
-      season,
-      reason: "nameTie",
-      mlbamId,
-      mlbName: player.name,
-      ...(clearedDate !== undefined ? { mlbBirthDate: clearedDate } : {}),
-      otherPlayerIds: capIdentityCandidates(others),
-      ...(plan.removedStints.length === 1 ? { rosterTeamId: plan.removedStints[0].teamId } : {}),
-    });
-    const asked = outcome !== "invalid" && (await mlbamHolders(ctx, mlbamId)).length === 0;
-    return { status: "undone" as const, asked };
+    // The football ids, the NFL player id first (it is the first slot) and the
+    // ESPN id written beside it with it.
+    const footballValue = links.held.gsisId;
+    for (const slot of PLAYER_SOURCE_SLOTS) {
+      if (links.held[slot] !== undefined) await unlinkPlayerSourceId(ctx, player._id, slot);
+    }
+
+    let asked = false;
+    if (links.mlb && links.mlbamId !== undefined) {
+      if (await raiseMlbQuestion(ctx, player, links.mlbamId, links.mlb)) asked = true;
+    }
+    if (links.football && footballValue !== undefined) {
+      if (await raiseFootballQuestion(ctx, player, footballValue, links.football)) asked = true;
+    }
+    return { status: "removed" as const, asked };
   },
 });

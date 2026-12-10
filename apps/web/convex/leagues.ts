@@ -19,7 +19,6 @@ import { sportOfSelectorOption } from "./lib/selectorLeagues";
 import { minorLeagueClassesValidator } from "./lib/leagueClass";
 import { isMlbamId } from "./lib/mlbamId";
 import {
-  action,
   internalMutation,
   internalQuery,
   mutation,
@@ -191,9 +190,9 @@ export async function findLeagueByName(
  * Wikidata's per-IP budget with every other SPARQL caller instead of opening a
  * lane of its own.
  *
- * No `force`: that flag belongs to `enrichFromWikidata`, the human "this answer
- * is wrong, look again" remedy. Automatic callers never set it — see the
- * contract on `wikidataPool.enqueueEnrichment`.
+ * There is no `force` arg on the enqueue (the operator "Re-enrich" buttons
+ * were removed, Jason 2026-12-09) — see the contract on
+ * `wikidataPool.enqueueEnrichment`.
  */
 async function scheduleLeagueEnrichment(
   ctx: MutationCtx,
@@ -245,8 +244,7 @@ export async function findOrCreateLeague(
      * network work as a side effect of a bulk write makes the run's cost
      * depend on `wikidataPool`'s depth and on Wikidata being up, neither of
      * which the operator asked for. Anything a preloaded league is missing is
-     * still reachable through League Management's "Re-enrich from Wikidata",
-     * which is the deliberate, human version of the same lookup.
+     * still fillable by hand in League Management.
      *
      * NOT a way to skip enrichment generally: an automatic caller that wants
      * this is almost certainly the wrong shape. Adding a second `true` needs
@@ -278,8 +276,8 @@ export async function findOrCreateLeague(
   if (existing) {
     // Fill in facts a later caller knows and the first did not, rather than
     // creating a second row for the same league. GAP-FILL ONLY: a value
-    // already on the row outranks whatever this caller guessed, exactly as in
-    // `teams.applyEnrichmentInternal` (NEO-203). Aliases are deliberately NOT
+    // already on the row outranks whatever this caller guessed (NEO-203).
+    // Aliases are deliberately NOT
     // merged here — silently widening what an existing row answers to is an
     // operator decision, and `saveLeagueFields` is where it is made.
     //
@@ -1155,7 +1153,7 @@ export const createByAdmin = mutation({
     if (args.yearsActive) validateLeagueYears(args.yearsActive);
     const aliases = args.aliases ? normalizeAliasList(args.aliases, name) : [];
     // A malformed QID is DROPPED, not thrown on — the same call
-    // `applyEnrichmentInternal` makes, and for the same reason: a stored bad id
+    // `players.applyEnrichmentInternal` makes, and for the same reason: a stored bad id
     // is later interpolated into an outbound link.
     const wikidataId =
       args.wikidataId && isWikidataQid(args.wikidataId.trim())
@@ -1493,47 +1491,6 @@ export const teamsIn = query({
 });
 
 /**
- * NEO-240: "Discover" for one league — the admin's explicit re-lookup.
- *
- * ## THE ONLY SANCTIONED PATH TO RE-LOOK-UP AN EXISTING LEAGUE
- *
- * Automatic enrichment is CREATION-ONLY: `scheduleLeagueEnrichment` is called
- * on the insert branch of `findOrCreateLeague` and nowhere else (Jason,
- * 2026-09-02, on the players/teams equivalents: "if the player is already
- * known we should not try to look up the data again"). This action is the
- * deliberate exception, exactly as its `players` and `teams` twins are: it is
- * admin-gated, human-initiated on a specific row, and its purpose is the one
- * case where the stored answer is wrong. It therefore passes `force`. No
- * automatic caller may — see the contract on `wikidataPool.enqueueEnrichment`.
- *
- * Fire-and-forget: the pool runs the work in the background and the enrichment
- * action persists its own result. An enqueue failure is logged rather than
- * thrown, because an un-enriched league is a perfectly valid end state and the
- * operator's click should not surface as a broken screen.
- *
- * The lookup itself is `adapters/wikidata.enrichLeague`: Wikidata EntitySearch
- * filtered to sports leagues, then P1813/P571/P576 for the short name and span.
- */
-export const enrichFromWikidata = action({
-  args: { id: v.id("leagues") },
-  returns: v.null(),
-  handler: async (ctx, args): Promise<null> => {
-    await requireAdmin(ctx);
-    try {
-      await ctx.runMutation(internal.wikidataPool.enqueueEnrichment, {
-        leagueIds: [args.id],
-        // The operator exception — see the note above. Automatic callers must
-        // never set this.
-        force: true,
-      });
-    } catch (error) {
-      console.error("[leagues.enrichFromWikidata] enqueue failed:", error);
-    }
-    return null;
-  },
-});
-
-/**
  * NEO-240: internal `get`, for actions that run outside user auth — the twin of
  * `teams.getInternal`. `adapters/wikidata.enrichLeague` reads the row through
  * this before deciding whether it needs a lookup at all.
@@ -1547,9 +1504,8 @@ export const getInternal = internalQuery({
 /**
  * NEO-240: write enrichment results back onto a league row.
  *
- * GAP-FILL ONLY, on every field — the rule `teams.applyEnrichmentInternal`
- * arrived at in NEO-203 and the reason it exists: background enrichment must
- * never overwrite an operator-visible value it did not write. Every field here
+ * GAP-FILL ONLY, on every field — the NEO-203 rule and the reason it exists:
+ * background enrichment must never overwrite an operator-visible value it did not write. Every field here
  * is editable by hand in `saveLeagueFields`, and a corrected abbreviation or a
  * hand-entered span that survives only until the next lookup is worse than one
  * that was never applied.

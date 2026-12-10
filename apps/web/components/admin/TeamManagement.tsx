@@ -26,7 +26,6 @@ import { teamFullName, teamShortName } from "@/lib/teams/team-name";
 import { eraLabel, teamOptionLabel } from "@/lib/teams/team-era";
 import { useFollowedParam } from "@/src/hooks/use-followed-param";
 import {
-  MLB_PENDING_NOTE,
   MlbPendingGlyph,
   MlbReviewList,
   MlbReviewToggle,
@@ -38,6 +37,7 @@ import { useTheme } from "@/src/theme/ThemeProvider";
 import { surfaceHex } from "@/src/theme/tokens";
 import { teamFilterReadings, teamMatchesFilter, teamSearchReadings } from "@/lib/teams/team-filter";
 import { filterReviewRows } from "@/lib/mlb-sync/review-filter";
+import { pendingNote } from "@/lib/mlb-sync/pending-note";
 
 /**
  * NEO-236 security review — the browser-side half of `teams.saveTeamFields`'s
@@ -321,7 +321,6 @@ function TeamDetail({
 }) {
   const saveTeamFields = useMutation(api.teams.saveTeamFields);
   const findOrCreateFranchise = useMutation(api.franchises.findOrCreate);
-  const enrichFromWikidata = useAction(api.teams.enrichFromWikidata);
   const chooseColorSource = useAction(api.teamColorSources.chooseColorSource);
 
   // Local draft state, re-seeded when the selected team changes. Binding
@@ -426,7 +425,7 @@ function TeamDetail({
    * has no other way to know finished.
    *
    * NEO-260 widened it from `Saved <name>` to EVERY message this panel makes.
-   * Discover, "pick the right source page" and "Started the <name> franchise.
+   * "Pick the right source page" and "Started the <name> franchise.
    * Save the team to put it on there." were all still being hoisted through
    * `onStatus` to that same screen-level line, for exactly the reason NEO-236
    * and NEO-254 had already rejected twice. The last one is the clearest case:
@@ -794,58 +793,6 @@ function TeamDetail({
           userFacingMessage(e, "Could not save this team. Try again."),
         );
       }
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  /**
-   * Re-run every source for this one team.
-   *
-   * A new team already gets this automatically when it is created; this is the
-   * manual re-run for a team that predates the pipeline, whose sources had
-   * nothing at the time, or whose colors matched the wrong franchise. It
-   * always forces the color search — "search again" is the entire point of
-   * pressing it, so skipping an already-resolved team would make the button
-   * appear to do nothing.
-   *
-   * The outcome is reported rather than left to "watch the row and see",
-   * because a live sitemap search takes a few seconds and three of its five
-   * outcomes change nothing visible on the row.
-   */
-  const discover = async () => {
-    setBusy("discover");
-    setPanelStatus(null);
-    try {
-      const outcome = await enrichFromWikidata({ id: team._id, force: true });
-      const message: Record<
-        typeof outcome,
-        { text: string; isError: boolean }
-      > = {
-        resolved: { text: `Found colors for ${fullName}.`, isError: false },
-        ambiguous: {
-          text: `Several source pages match “${fullName}”. Pick the right one above.`,
-          isError: false,
-        },
-        "no-match": {
-          text: `No color source lists ${fullName}. Enter colors by hand below.`,
-          isError: false,
-        },
-        unreadable: {
-          text: `Found a page for ${fullName} but could not read colors from it.`,
-          isError: true,
-        },
-        skipped: {
-          text: `Nothing to look up for ${fullName}.`,
-          isError: false,
-        },
-      };
-      setPanelStatus(message[outcome]);
-    } catch (e) {
-      setPanelStatus({
-        text: e instanceof Error ? e.message : "Discovery failed",
-        isError: true,
-      });
     } finally {
       setBusy(null);
     }
@@ -1260,14 +1207,6 @@ function TeamDetail({
         >
           {busy === "save" ? "Saving…" : "Save"}
         </NeonButton>
-        <NeonButton
-          type="button"
-          variant="secondary"
-          onClick={discover}
-          disabled={busy !== null}
-        >
-          {busy === "discover" ? "Searching…" : "Discover"}
-        </NeonButton>
         {panelStatus && (
           /* IN the button row, not under it. The row already exists and is on
              screen whenever Save is, so the confirmation costs no extra height
@@ -1277,7 +1216,7 @@ function TeamDetail({
              reason the screen-level line did. It wraps to its own line only
              when the panel is too narrow to hold it beside the buttons.
 
-             Both buttons in this row report here (NEO-260), and so does the
+             Save reports here (NEO-260), and so does the
              inline franchise box above — see `panelStatus`. */
           <p
             role={panelStatus.isError ? "alert" : "status"}
@@ -2081,6 +2020,7 @@ export default function TeamManagement() {
                 const era = eraLabel(team.yearsActive);
                 const isSelected = team._id === selectedId;
                 const hasSuggestion = review.targetIds.has(team._id);
+                const suggestionSources = review.sourcesOf(team._id);
                 return (
                   <li key={team._id}>
                     <button
@@ -2239,7 +2179,7 @@ export default function TeamManagement() {
                           {attention === "choice" ? "?" : "—"}
                         </span>
                       )}
-                      {hasSuggestion && <MlbPendingGlyph />}
+                      {hasSuggestion && <MlbPendingGlyph sources={suggestionSources} />}
                       {(attention || league || hasSuggestion) && (
                         <span id={`team-row-${team._id}`} className="sr-only">
                           {league
@@ -2250,7 +2190,7 @@ export default function TeamManagement() {
                             : attention === "colors"
                               ? "No colors yet."
                               : ""}
-                          {hasSuggestion ? ` ${MLB_PENDING_NOTE}` : ""}
+                          {hasSuggestion ? ` ${pendingNote(suggestionSources)}` : ""}
                         </span>
                       )}
                     </button>

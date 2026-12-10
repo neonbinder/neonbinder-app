@@ -26,6 +26,11 @@ import { normalizeEntityName } from "../../lib/entities/normalize-name";
 import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
 import { teamFullName } from "../../lib/teams/team-name";
 import { isBirthDate } from "./birthDate";
+import {
+  isPlayerSourceValue,
+  playerSourceSlotValidator,
+  syncSourceValidator,
+} from "./sourceSlots";
 
 /** The most players one `playerIdentity` row may list as the other candidates. */
 export const MAX_IDENTITY_CANDIDATES = 16;
@@ -40,7 +45,15 @@ export const MLB_SYNC_ERROR_MAX = 500;
  */
 export const MAX_SUGGESTION_TEAM_NAME_LENGTH = 120;
 
-const common = { season: v.number(), updatedAt: v.number() };
+const common = {
+  season: v.number(),
+  updatedAt: v.number(),
+  // NEO-771: which sync raised it. Absent = MLB (every row before NEO-771).
+  // On a non-MLB row the `mlb*` value fields (`mlbName`, `mlbLocation`,
+  // `mlbBirthDate`) hold that SOURCE's value: they are named for the first
+  // source, and a rename would be a field removal.
+  syncSource: v.optional(syncSourceValidator),
+};
 
 const teamName = v.object({
   kind: v.literal("teamName"),
@@ -84,8 +97,14 @@ const playerIdentity = v.object({
     // The one player holding the MLB id is outside the sport: asked about, never moved.
     v.literal("holderOutsideSport"),
   ),
-  // SERVER-ONLY: never projected into a public return.
-  mlbamId: v.number(),
+  // SERVER-ONLY: never projected into a public return. MLB rows: required in
+  // practice (`isStorableSuggestion`). NEO-771: optional in the validator
+  // because a non-MLB row has none.
+  mlbamId: v.optional(v.number()),
+  // NEO-771, SERVER-ONLY, never projected: the source person's key for a
+  // non-MLB row: { slot: "gsisId", value: "00-0033873" } for a roster person,
+  // { slot: "nflverseCoach", value: "Bill Callahan" } for a coach.
+  sourceId: v.optional(v.object({ slot: playerSourceSlotValidator, value: v.string() })),
   mlbName: v.string(),
   mlbBirthDate: v.optional(v.string()),
   otherPlayerIds: v.array(v.id("players")),
@@ -94,6 +113,9 @@ const playerIdentity = v.object({
   // NEO-678). `manager` = a coach roster's manager (approving writes a manager
   // stint); `draft` = a draft pick (approving writes no stint).
   source: v.optional(v.union(v.literal("manager"), v.literal("draft"))),
+  // NEO-771 (D18): a coach question's first and last PLAYED week in `season`
+  // on `rosterTeamId`. Shown, never stored as a stint (stints are seasons).
+  weeks: v.optional(v.object({ first: v.number(), last: v.number() })),
 });
 
 /**
@@ -241,6 +263,18 @@ export const mlbSyncLastRunValidator = v.object({
   ),
 });
 
+/**
+ * NEO-771 — the MLB person id a `playerIdentity` row asks about, or
+ * `undefined` for a row another source raised. Every MLB path skips a row
+ * without one: it is not MLB's question.
+ */
+export function mlbIdentityId(row: {
+  mlbamId?: number;
+  syncSource?: string;
+}): number | undefined {
+  return row.syncSource === undefined ? row.mlbamId : undefined;
+}
+
 /** Truncate a run's error text to what `mlbSyncState.lastRun.error` keeps. */
 export function truncateSyncError(message: string): string {
   return message.length <= MLB_SYNC_ERROR_MAX
@@ -278,13 +312,30 @@ export function isStorableSuggestion(row: MlbSyncSuggestion): boolean {
       );
     case "playerBirthDate":
       return row.mlbBirthDate === undefined || isBirthDate(row.mlbBirthDate);
-    case "playerIdentity":
+    case "playerIdentity": {
+      // NEO-771: exactly one person key: `mlbamId` on an MLB row (no
+      // `syncSource`), `sourceId` on any other source's row.
+      const keyFits =
+        row.syncSource === undefined
+          ? row.mlbamId !== undefined && row.sourceId === undefined
+          : row.sourceId !== undefined &&
+            row.mlbamId === undefined &&
+            isPlayerSourceValue(row.sourceId.slot, row.sourceId.value);
+      const weeksFit =
+        row.weeks === undefined ||
+        (row.source === "manager" &&
+          1 <= row.weeks.first &&
+          row.weeks.first <= row.weeks.last &&
+          row.weeks.last <= 30);
       return (
+        keyFits &&
+        weeksFit &&
         row.mlbName.trim().length > 0 &&
         row.mlbName.length <= MAX_PLAYER_NAME_LENGTH &&
         (row.mlbBirthDate === undefined || isBirthDate(row.mlbBirthDate)) &&
         row.otherPlayerIds.length <= MAX_IDENTITY_CANDIDATES
       );
+    }
     case "managerPlayingOverlap":
       return row.playingStints.length > 0;
   }

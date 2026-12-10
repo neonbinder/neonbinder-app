@@ -19,6 +19,10 @@
  *     extras, minus the kept home sport.
  *   - aliases: the kept row's, the merged-away row's, and the merged-away
  *     row's name, through `normalizePlayerAliasList` against the kept name.
+ *   - outside-source ids (NEO-771, `playerSourceIds`): the caller moves the
+ *     merged-away row's onto the kept row; two different values in one slot
+ *     are two people, refused like two MLB ids. Values never reach the plan's
+ *     lines, only the slot names.
  *
  * Limits the writers enforce (stints, extra sports, aliases) are checked here
  * so a merge that would overflow one is refused in the preview, before any
@@ -34,6 +38,10 @@ import {
   normalizePlayerName,
 } from "../players";
 import { sortTeamYears } from "../../lib/players/team-tenure";
+import { PLAYER_SOURCE_SLOTS, SOURCE_SLOT_WORDS, type PlayerSourceSlot } from "./sourceSlots";
+
+/** One player's outside-source ids, slot → value (`sourceIdsOfPlayer`). SERVER-ONLY. */
+export type MergeSourceIds = Partial<Record<PlayerSourceSlot, string>>;
 
 /** The fields of a player row the plan reads. */
 export type MergePlayer = Pick<
@@ -97,9 +105,13 @@ export type PlayerMergePlan = {
 
 /** The merged-away name and sport copy are worded for an operator who just picked both rows. */
 export const MERGE_DIFFERENT_MLB =
-  "These two are linked to different MLB players, so they're two people. If one link is wrong, Undo link on that player first, then merge.";
+  "These two are linked to different MLB players, so they're two people. If one link is wrong, Remove Sync Links on that player first, then merge.";
 export const MERGE_DIFFERENT_WIKIDATA =
-  "These two have different Wikidata ids, so they're two people. If one is wrong, clear it on that player first, then merge.";
+  "These two have different Wikidata ids, so they're two people. If one link is wrong, Remove Sync Links on that player first, then merge.";
+
+/** NEO-771 — the refusal when both rows hold a different value in one source slot. */
+export const mergeDifferentSourceId = (slot: PlayerSourceSlot): string =>
+  `These two have different ${SOURCE_SLOT_WORDS[slot]}s, so they're two people. If one link is wrong, Remove Sync Links on that player first, then merge.`;
 
 export const MERGE_PLAYER_CHANGED = "That player changed since you opened this. Close and try again.";
 
@@ -119,8 +131,12 @@ function pick<T>(kept: T | undefined, dropped: T | undefined): { value: T | unde
   return { value: dropped, moved: dropped !== undefined };
 }
 
-/** A stable text of one row's mergeable facts (the MLB link as a yes/no). */
-function factsOf(row: MergePlayer, extraSportIds: ReadonlyArray<Id<"selectorOptions">>) {
+/** A stable text of one row's mergeable facts (the MLB link as a yes/no, source slots by name). */
+function factsOf(
+  row: MergePlayer,
+  extraSportIds: ReadonlyArray<Id<"selectorOptions">>,
+  sourceIds: MergeSourceIds,
+) {
   return {
     id: row._id as string,
     name: row.name,
@@ -130,6 +146,10 @@ function factsOf(row: MergePlayer, extraSportIds: ReadonlyArray<Id<"selectorOpti
     isHallOfFame: row.isHallOfFame ?? null,
     wikidataId: row.externalIds?.wikidataId ?? null,
     linkedToMlb: row.externalIds?.mlbamId !== undefined,
+    // NEO-771: slot names only, never values.
+    linkedSlots: (Object.keys(sourceIds) as PlayerSourceSlot[])
+      .filter((slot) => sourceIds[slot] !== undefined)
+      .sort(),
     aliases: row.aliases ?? [],
     teamYears: (row.teamYears ?? []).map((s) => [
       s.teamId as string,
@@ -183,6 +203,7 @@ export function planPlayerMerge(
   merge: MergePlayer,
   keepExtraSports: ReadonlyArray<Id<"selectorOptions">>,
   mergeExtraSports: ReadonlyArray<Id<"selectorOptions">>,
+  sourceIds: { keep: MergeSourceIds; merge: MergeSourceIds } = { keep: {}, merge: {} },
 ): PlayerMergePlan {
   const conflicts: MergeConflict[] = [];
   let refusal: string | undefined;
@@ -223,6 +244,13 @@ export function planPlayerMerge(
   const droppedQid = merge.externalIds?.wikidataId;
   if (keptQid !== undefined && droppedQid !== undefined && keptQid !== droppedQid) {
     differentIds.push(MERGE_DIFFERENT_WIKIDATA);
+  }
+  for (const slot of PLAYER_SOURCE_SLOTS) {
+    const kept = sourceIds.keep[slot];
+    const dropped = sourceIds.merge[slot];
+    if (kept !== undefined && dropped !== undefined && kept !== dropped) {
+      differentIds.push(mergeDifferentSourceId(slot));
+    }
   }
   if (differentIds.length > 0) refusal = differentIds.join(" ");
 
@@ -269,8 +297,8 @@ export function planPlayerMerge(
   const addedAliases = aliases.filter((a) => !heldAliases.has(normalizePlayerName(a)));
 
   const fingerprint = JSON.stringify([
-    factsOf(keep, keepExtraSports),
-    factsOf(merge, mergeExtraSports),
+    factsOf(keep, keepExtraSports, sourceIds.keep),
+    factsOf(merge, mergeExtraSports, sourceIds.merge),
   ]);
 
   return {

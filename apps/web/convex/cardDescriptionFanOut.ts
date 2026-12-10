@@ -45,9 +45,9 @@
  *    the kind is refused while rows sit beneath it (NEO-334), so the cards'
  *    descriptions cannot change;
  *  - legacy and backfill-only writers (`backfillTeamToOnCardIds`,
- *    `materializeSelectorOptionFeature`), and enrichment's location split
- *    (`teams.applyEnrichmentInternal`, `splitTeamLocations`), which moves a
- *    leading word between two fields without changing the full name.
+ *    `materializeSelectorOptionFeature`), and the location split
+ *    (`splitTeamLocations`), which moves a leading word between two fields
+ *    without changing the full name.
  */
 
 import { v, type Infer } from "convex/values";

@@ -72,3 +72,11 @@ export const GRADE_TOO_HIGH_BODY = { grade: ["Ensure this value is less than or 
 export function badParamBody(param: string): { detail: string } {
   return { detail: `Invalid ${param} param` };
 }
+
+/**
+ * `res.locals` key the `myslabsLostCreate` fault sets (NEO-774): the router
+ * makes the slab, then answers 503 in place of the 201, so the caller never
+ * learns the slab's id. Captured 2026-12-09 as the wire fact behind it: a
+ * create NB cannot see afterwards (the lists never show an API slab).
+ */
+export const LOST_CREATE_LOCAL = "myslabsLostCreate";

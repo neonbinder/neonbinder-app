@@ -57,7 +57,6 @@ vi.mock("../../convex/_generated/api", () => ({
       searchForManagement: "teams.searchForManagement",
       getByIdParam: "teams.getByIdParam",
       saveTeamFields: "teams.saveTeamFields",
-      enrichFromWikidata: "teams.enrichFromWikidata",
       // NEO-284 — "who else in this sport already answers to one of these
       // names", queried live off the draft alias box.
       aliasesInUse: "teams.aliasesInUse",
@@ -2597,8 +2596,7 @@ describe("NEO-677: MLB suggestions", () => {
     fireEvent.click(screen.getByRole("button", { name: "New York Yankees" }));
     expect(screen.getByTestId("search").textContent).toBe("?team=t-yankees&review=1");
     const group = screen.getByRole("group", { name: "MLB suggestion: new name" });
-    expect(group.textContent).toContain("Ours: New York Yankees");
-    expect(group.textContent).toContain("MLB from 2027: Brooklyn Yankees");
+    expect(group.textContent).toContain("New name: ours New York Yankees, MLB from 2027 Brooklyn Yankees");
     // The Yankees row has no years active, so approving would be refused: the
     // block says so up front instead of claiming the add.
     expect(group.textContent).toContain("Fill in Active from to add the new name.");
@@ -2675,6 +2673,20 @@ describe("NEO-677: MLB suggestions", () => {
     expect(note.textContent).toContain("MLB has a suggestion.");
     // The league tag the description already carried is still there.
     expect(note.textContent).toContain("MLB");
+  });
+
+  it("NEO-771: passes the row's own sources to the glyph, so it names every source asking", () => {
+    mlbTargets = {
+      targetIds: ["t-yankees"],
+      capped: false,
+      targetSources: [
+        { targetId: "t-yankees", syncSource: "nflverse" },
+        { targetId: "t-yankees" },
+      ],
+    } as typeof mlbTargets;
+    renderAt("/admin/teams");
+    const glyph = [...row("Yankees").querySelectorAll("span")].find((el) => el.textContent === "●");
+    expect(glyph?.getAttribute("title")).toBe("MLB and nflverse have a suggestion");
   });
 });
 

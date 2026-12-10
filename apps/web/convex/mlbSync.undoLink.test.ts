@@ -178,8 +178,8 @@ async function night(t: T) {
 // What the client sends: the preview it showed.
 const undo = async (t: T, playerId: Id<"players">) => {
   const admin = t.withIdentity(ADMIN);
-  const preview = await admin.query(api.mlbSyncSuggestions.undoMlbLinkPreview, { playerId });
-  return admin.mutation(api.mlbSyncSuggestions.undoMlbLink, {
+  const preview = await admin.query(api.mlbSyncSuggestions.removeSyncLinksPreview, { playerId });
+  return admin.mutation(api.mlbSyncSuggestions.removeSyncLinks, {
     playerId,
     expect: {
       ...(preview?.birthDate !== undefined ? { birthDate: preview.birthDate } : {}),
@@ -194,7 +194,7 @@ const dismissIdentity = async (t: T) => {
 
 // ---------------------------------------------------------------------------
 
-describe("the nightly after Undo link", () => {
+describe("the nightly after Remove Sync Links", () => {
   test("two same-name candidates: the person is left alone while the question is open", async () => {
     const t = convexTest(schema, modules);
     const { sportId } = await seedWorld(t);
