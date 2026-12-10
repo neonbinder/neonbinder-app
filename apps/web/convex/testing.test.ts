@@ -2566,6 +2566,70 @@ describe("dashboard seeds: a test sale and test sync records (NEO-464)", () => {
       }
     });
 
+    test("NEO-774: a seeded mayBeListed hold carries the posting link, so the collector can release it", async () => {
+      vi.stubEnv("MYSLABS_ENVIRONMENT", "production");
+      try {
+        const { t, fx, me } = await withBoxedCard();
+        const held = await me.mutation(api.testing.seedMyTestSync, { pending: false, error: false, held: "mayBeListed" });
+        expect(held.platforms.find((p) => p.platform === "myslabs")).toMatchObject({ held: true });
+        const links = await t.run((ctx) => ctx.db.query("myslabsListingLinks").collect());
+        expect(links).toHaveLength(1);
+        expect(links[0]).toMatchObject({ ownerId: USER_A, cardId: fx.gooden1, status: "posting", target: { kind: "raw" } });
+        expect(links[0].slabId).toBeUndefined();
+        expect(links[0].sku).toMatch(/^NB3-[0-9a-f]{8}-/);
+        expect(await me.mutation(api.listingDrainMyslabs.releaseMyslabsPosting, { cardId: fx.gooden1 })).toEqual({ ok: true });
+        expect(await t.run((ctx) => ctx.db.get(links[0]._id))).toMatchObject({ status: "ended" });
+        // Pressed twice, the second finds nothing held.
+        expect(await me.mutation(api.listingDrainMyslabs.releaseMyslabsPosting, { cardId: fx.gooden1 })).toMatchObject({ ok: false });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    test("NEO-774: the clear removes the seeded link and leaves a real link alone; a real link also stops the seed", async () => {
+      vi.stubEnv("MYSLABS_ENVIRONMENT", "production");
+      try {
+        const { t, fx, me } = await withBoxedCard();
+        await me.mutation(api.testing.seedMyTestSync, { pending: false, error: false, held: "mayBeListed" });
+        const seededLink = (await t.run((ctx) => ctx.db.query("myslabsListingLinks").collect()))[0];
+        // A real link of the caller's, on another card, and one of another collector's.
+        const realLink = {
+          ownerId: USER_A,
+          cardId: fx.gold1,
+          listingKey: "R-A",
+          target: { kind: "raw" as const, condition: "A" as const },
+          sku: "NB3-00000000-real-R-A",
+          status: "posting" as const,
+          lastUpdated: 1,
+        };
+        const [real, theirs] = await t.run(async (ctx) => [
+          await ctx.db.insert("myslabsListingLinks", realLink),
+          await ctx.db.insert("myslabsListingLinks", { ...realLink, ownerId: "user_other" }),
+        ]);
+        await me.mutation(api.testing.clearMyTestDashboardSeeds, {});
+        expect(await t.run((ctx) => ctx.db.get(seededLink._id))).toBeNull();
+        expect(await t.run((ctx) => ctx.db.get(real))).not.toBeNull();
+        expect(await t.run((ctx) => ctx.db.get(theirs))).not.toBeNull();
+        expect(await t.run((ctx) => ctx.db.query("marketplaceListingSyncs").collect())).toEqual([]);
+
+        // A real link on the card the seed would name: the seed writes no hold and does not touch it.
+        const same = await t.run((ctx) =>
+          ctx.db.insert("myslabsListingLinks", { ...realLink, cardId: fx.gooden1, listingKey: seededLink.listingKey, sku: seededLink.sku }),
+        );
+        const again = await me.mutation(api.testing.seedMyTestSync, { pending: false, error: false, held: "mayBeListed" });
+        expect(again.platforms.find((p) => p.platform === "myslabs")).toMatchObject({
+          held: false,
+          note: "no held set: that card already has a real MySlabs link",
+        });
+        expect(await t.run((ctx) => ctx.db.get(same))).toMatchObject({ sku: seededLink.sku, status: "posting" });
+        expect(await t.run((ctx) => ctx.db.query("marketplaceListingSyncs").collect())).toEqual([]);
+        await me.mutation(api.testing.clearMyTestDashboardSeeds, {});
+        expect(await t.run((ctx) => ctx.db.get(same))).not.toBeNull();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     test("asking for a held set with a failed or recovered one is refused, and nothing is written", async () => {
       const { t, me } = await withBoxedCard();
       await expect(me.mutation(api.testing.seedMyTestSync, { pending: false, error: true, held: "noLink" })).rejects.toThrow(

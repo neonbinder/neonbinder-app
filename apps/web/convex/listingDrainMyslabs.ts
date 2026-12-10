@@ -79,6 +79,7 @@ import {
 } from "./lib/myslabsListing";
 import { storedProblems } from "../lib/collection/sync-report";
 import { myslabsSettingsOf } from "./lib/myslabsSettings";
+import { dropMyslabsHold, hasMyslabsHold } from "./lib/myslabsHold";
 import { refusalDetail } from "./lib/refusalDetail";
 import {
   createSlab,
@@ -368,24 +369,10 @@ export const releaseMyslabsPosting = mutation({
         q.eq("ownerId", ownerId).eq("variantId", card.selectorOptionId).eq("platform", "myslabs"),
       )
       .unique();
-    const isHold = (p: { cardId?: Id<"cardChecklist">; reason: string }) =>
-      p.cardId === args.cardId && p.reason === "mayBeListed";
-    if (!sync || !sync.problems.some(isHold)) return refuse;
+    if (!sync || !hasMyslabsHold(sync, args.cardId)) return refuse;
     const now = Date.now();
     for (const link of unconfirmed) await ctx.db.patch(link._id, { status: "ended", lastUpdated: now });
-    const kept = sync.problems.filter((p) => !isHold(p));
-    const dropped = sync.problems.length - kept.length;
-    await ctx.db.patch(sync._id, {
-      problems: kept,
-      ...(sync.problemsTotal !== undefined ? { problemsTotal: Math.max(0, sync.problemsTotal - dropped) } : {}),
-      // The drain counts skipped as distinct cards with a problem, but the
-      // stored list is capped, so recount from the stored count: the card
-      // leaves it only when none of its other problems is in what is kept.
-      ...(sync.counts
-        ? { counts: { ...sync.counts, skipped: Math.max(0, sync.counts.skipped - (kept.some((p) => p.cardId === args.cardId) ? 0 : 1)) } }
-        : {}),
-      lastUpdated: now,
-    });
+    await dropMyslabsHold(ctx, sync, args.cardId, now);
     await enqueueListingCards(ctx, { ownerId, cardIds: [args.cardId], platforms: ["myslabs"] });
     return { ok: true as const };
   },

@@ -43,6 +43,7 @@ import { CLERK_USER_ID_RE, placeholderJobPrefix } from "./lib/placeholderObjects
 import { isPlatformPaused } from "./marketplacePause";
 import { ebayConfig, ebayConfigured } from "./lib/ebayEnv";
 import { myslabsConfig } from "./lib/myslabsEnv";
+import { buildMyslabsSku, myslabsConditionOf, myslabsListingKey, myslabsSkuOwnerPart } from "./lib/myslabsListing";
 import { deleteSlab, openMyslabsSellerSession } from "./adapters/myslabsSeller";
 import type { Doc, Id } from "./_generated/dataModel";
 import { dropOwnerPhotos } from "./copyPhotos";
@@ -3377,6 +3378,21 @@ function seededSaleStatus(platform: "bsc" | "ebay" | "myslabs"): string {
 }
 
 /**
+ * NEO-774: a MySlabs link exactly as `seedMyTestSync` wrote it for a
+ * `mayBeListed` hold: no slab id, and `previousSlabIds` carrying
+ * `TEST_SYNC_MARK` (no real slab has that id, so sale routing never matches
+ * it; a real drain write replaces the list, which makes the link the drain's).
+ * `posting` until the collector releases the hold, `ended` after.
+ */
+function isSeededMyslabsLink(link: Doc<"myslabsListingLinks">): boolean {
+  return (
+    link.slabId === undefined &&
+    (link.status === "posting" || link.status === "ended") &&
+    (link.previousSlabIds ?? []).includes(TEST_SYNC_MARK)
+  );
+}
+
+/**
  * NEO-464: what a sale looks like on the dashboard, for the CALLER only.
  * Writes one paid order waiting to ship (`marketplaceSales`, status
  * READY_TO_SHIP on BuySportsCards; PAID on eBay and MySlabs) for the caller's most
@@ -3676,11 +3692,51 @@ export const seedMyTestSync = mutation({
                     conditionsPushed: [],
                     lastUpdated: now,
                   };
-          if (existing) await ctx.db.replace(existing._id, record);
-          else await ctx.db.insert("marketplaceListingSyncs", record);
-          if (args.held !== undefined) held = true;
-          else if (args.recovered) recovered = true;
-          else error = true;
+          // The hold's other half (`releaseMyslabsPosting` needs both): the
+          // `posting` link the drain leaves when a create is never heard back,
+          // built with the drain's own helpers. A link of the card's already
+          // standing there that the seed did not write is a real one: left
+          // alone, and no hold is written without it.
+          let linkOk = true;
+          if (lostCreateHold) {
+            const target = { kind: "raw" as const, condition: myslabsConditionOf("Near Mint") };
+            const listingKey = myslabsListingKey(target);
+            const sku = listingKey === null ? null : buildMyslabsSku(await myslabsSkuOwnerPart(userId), copy.cardId, listingKey);
+            const link =
+              listingKey === null
+                ? null
+                : await ctx.db
+                    .query("myslabsListingLinks")
+                    .withIndex("by_owner_card_key", (q) => q.eq("ownerId", userId).eq("cardId", copy.cardId).eq("listingKey", listingKey))
+                    .first();
+            if (listingKey === null || sku === null) {
+              linkOk = false;
+              notes.push("no held set: NB could not build a SKU for the test link");
+            } else if (link !== null && !isSeededMyslabsLink(link)) {
+              linkOk = false;
+              notes.push("no held set: that card already has a real MySlabs link");
+            } else {
+              const fresh = {
+                ownerId: userId,
+                cardId: copy.cardId,
+                listingKey,
+                target,
+                sku,
+                status: "posting" as const,
+                previousSlabIds: [TEST_SYNC_MARK],
+                lastUpdated: now,
+              };
+              if (link) await ctx.db.replace(link._id, fresh);
+              else await ctx.db.insert("myslabsListingLinks", fresh);
+            }
+          }
+          if (linkOk) {
+            if (existing) await ctx.db.replace(existing._id, record);
+            else await ctx.db.insert("marketplaceListingSyncs", record);
+            if (args.held !== undefined) held = true;
+            else if (args.recovered) recovered = true;
+            else error = true;
+          }
         }
       }
       platforms.push({
@@ -3843,6 +3899,16 @@ export const clearMyTestDashboardSeeds = mutation({
         await ctx.db.delete(record._id);
         out.records += 1;
       }
+    }
+    // NEO-774: the `posting` links `seedMyTestSync` wrote beside a `mayBeListed`
+    // hold (marked, and never a slab id). A real link, or one the drain has
+    // written since, is not marked and stays. The caller's first 200 links.
+    const links = await ctx.db
+      .query("myslabsListingLinks")
+      .withIndex("by_owner_card_key", (q) => q.eq("ownerId", userId))
+      .take(200);
+    for (const link of links) {
+      if (isSeededMyslabsLink(link)) await ctx.db.delete(link._id);
     }
     return out;
   },
