@@ -185,6 +185,18 @@ function isCollapsedCard(row: HTMLElement, el: Element | null): boolean {
 }
 
 /**
+ * NEO-781 — whether `next` is `from` with its deepest picks cut away: every
+ * level of `next` is empty or the same pick as in `from`, and the two differ.
+ * Both are `selectionKey`s (ids joined with "/", an empty slot for none).
+ */
+function isCutOf(next: string, from: string): boolean {
+  if (next === from) return false;
+  const kept = next.split("/");
+  const was = from.split("/");
+  return kept.every((id, i) => id === "" || id === was[i]);
+}
+
+/**
  * NEO-425 — the Inserts column's collapsed card ("Inserts: Anime — change"),
  * where focus stays when picking an insert opens its Sub-Variants column.
  * The column is found by the level its wrapper names
@@ -205,22 +217,11 @@ function insertColumnCard(row: HTMLElement): HTMLElement | null {
 /**
  * NEO-224 — where the cascade puts focus when the deepest open column
  * changes: that column's search box, the last combobox in the row (every open
- * column renders exactly one). NEO-425, the one exception (Jason,
- * 2026-11-03): when the column that opened is an insert's Sub-Variants column
- * with nothing picked in it, focus stays on the insert the operator just
- * picked, i.e. the Inserts column's card. When that card is not on the page
- * (the Inserts column is open, or a stall banner's Retry leads it), the
- * exception has nowhere to land, so the NEO-224 rule applies instead: focus
- * goes into the new column's box rather than being left on `<body>`.
+ * column renders exactly one). NEO-781 (Jason, 2026-12-10): this includes an
+ * insert's Sub-Variants column, opened with nothing highlighted, so a second
+ * Enter stays on the insert. (NEO-425 used to leave focus on the insert's card.)
  */
-function cascadeLandingSpot(
-  row: HTMLElement,
-  stayOnInsert: boolean,
-): HTMLElement | null {
-  if (stayOnInsert) {
-    const card = insertColumnCard(row);
-    if (card) return card;
-  }
+function cascadeLandingSpot(row: HTMLElement): HTMLElement | null {
   const boxes = row.querySelectorAll<HTMLElement>('[role="combobox"]');
   return boxes[boxes.length - 1] ?? null;
 }
@@ -298,7 +299,7 @@ export default function SetSelector() {
   // dismissal and the dialogs stay local below.
   const drill = useDrillUrlState();
   const {
-    select: drillSelect,
+    select: hookSelect,
     selectSetUnder: drillSelectSetUnder,
     drillTo,
     clearFrom: drillClearFrom,
@@ -646,9 +647,10 @@ export default function SetSelector() {
       : null;
   /**
    * NEO-425 — the deepest open column is an insert's Sub-Variants column with
-   * nothing picked in it, so the cascade's focus stays on the insert (see
-   * `cascadeLandingSpot`). Not when the operator re-opened a sub-variant's
-   * card: that column has a selection, and focus is already in its box.
+   * nothing picked in it. A column that opens like this on a selection already
+   * settled (its first rows landed later) moves no focus. Not when the operator
+   * re-opened a sub-variant's card: that column has a selection, and focus is
+   * already in its box.
    */
   const stayOnInsert =
     deepestOpenColumn?.level === "parallel" && !deepestOpenColumn.selected;
@@ -754,10 +756,43 @@ export default function SetSelector() {
   // Parallel-grouping modal trigger for the Variants column.
   const [groupingOpen, setGroupingOpen] = useState(false);
 
+  /**
+   * NEO-781 — set when a re-pick of the selected row cut the drill below it:
+   * the selection the cut started from, and whether the cut's own selection
+   * has committed yet. The column that opens after the cut takes focus as it
+   * does after a first pick, even though the re-picked column left focus on
+   * its own card. It is held until that column opens, which can be a render
+   * after the selection changes (the cascade resolving, rows still loading),
+   * and dropped by the focus effect once the selection is anything but a cut
+   * of `from` (another pick, Back to `from`). Any other pick through the
+   * handlers below drops it at once, so a write the router refused cannot
+   * leave it behind.
+   */
+  const repickCutRef = useRef<{ from: string; seen: boolean } | null>(null);
+  /** The last selection the focus effect saw commit. */
+  const seenSelectionRef = useRef(selectionKey);
+  const drillSelect = useCallback(
+    (level: SelectorLevel, value: string) => {
+      repickCutRef.current = hookSelect(level, value)
+        ? { from: seenSelectionRef.current, seen: false }
+        : null;
+    },
+    [hookSelect],
+  );
+
+  const drillSelectSetUnderCut = useCallback(
+    (brandId: string, setId: string) => {
+      repickCutRef.current = drillSelectSetUnder(brandId, setId)
+        ? { from: seenSelectionRef.current, seen: false }
+        : null;
+    },
+    [drillSelectSetUnder],
+  );
+
   // NEO-224: each pick is ONE push to the URL — the level and everything it
   // clears below it in a single write, so Back undoes exactly that pick.
-  // Re-picking the row that is already selected is a no-op in the hook: it
-  // closes the list and leaves the drill below it alone.
+  // Re-picking the row that is already selected cuts the drill to that level
+  // in the hook (one push); with nothing below it, it only closes the list.
   const handleSportSelect = (id: GenericId<"selectorOptions">) => {
     drillSelect("sport", id);
     if (id !== selectedSportId) resetBaseMappingDismissals();
@@ -787,7 +822,7 @@ export default function SetSelector() {
     id: GenericId<"selectorOptions">,
     parentId?: GenericId<"selectorOptions">,
   ) => {
-    if (inAllBrandsView && parentId) drillSelectSetUnder(parentId, id);
+    if (inAllBrandsView && parentId) drillSelectSetUnderCut(parentId, id);
     else drillSelect("setName", id);
     if (id !== selectedSetId) resetBaseMappingDismissals();
   };
@@ -800,8 +835,8 @@ export default function SetSelector() {
       // Selecting a variant type re-arms the auto-open prompt (NEO-255):
       // closing the panel is a decision about the row the operator was
       // looking at, and tapping a row — including tapping Base again — asks
-      // the question afresh. Local state only: re-picking the selected row
-      // makes no URL write and clears nothing below it (NEO-224).
+      // the question afresh. Local state only; the hook decides whether a
+      // re-pick of the selected row cuts the drill below it (NEO-781).
       resetBaseMappingDismissals();
     },
     [drillSelect, resetBaseMappingDismissals],
@@ -1211,10 +1246,9 @@ export default function SetSelector() {
    * set. Keyed on that column, so a re-render that opens nothing new moves
    * nothing.
    *
-   * NEO-425, the one exception: an insert whose pick opens its Sub-Variants
-   * column keeps focus on the insert's own card (`cascadeLandingSpot`), and a
-   * Sub-Variants column that opens without a pick (Group Parallels made the
-   * insert's first rows) moves nothing at all.
+   * NEO-425: a Sub-Variants column that opens without a pick (Group Parallels
+   * made the insert's first rows) moves nothing at all. A pick on an insert
+   * that has parallels moves focus into that column (NEO-781).
    *
    * Only ever moves focus the cascade already owns — `<body>` (the row the
    * operator picked just unmounted) or somewhere inside the column row — and
@@ -1244,7 +1278,7 @@ export default function SetSelector() {
   useEffect(() => {
     if (!truncatedOnLoad || openColumnKey === null) return;
     const row = columnRowRef.current;
-    const box = row ? cascadeLandingSpot(row, stayOnInsert) : null;
+    const box = row ? cascadeLandingSpot(row) : null;
     if (!box) return;
     box.setAttribute("aria-describedby", truncatedNoticeId);
     return () => {
@@ -1270,12 +1304,37 @@ export default function SetSelector() {
   useEffect(() => {
     const previous = focusedForColumnRef.current;
     focusedForColumnRef.current = openColumnKey;
+    seenSelectionRef.current = selectionKey;
+    // NEO-781: a re-pick that cut the drill. Once the column it opened is
+    // open (it may be a later commit than the selection change) it takes
+    // focus as after a first pick, though the re-picked column's own card
+    // holds it now and that column may be the one that was open before.
+    const cut = repickCutRef.current;
+    if (cut !== null) {
+      if (selectionKey === cut.from) {
+        // Still the selection the cut started from: the write has not landed
+        // yet, unless it already has and the operator is back on it.
+        if (cut.seen) repickCutRef.current = null;
+      } else if (!isCutOf(selectionKey, cut.from)) {
+        repickCutRef.current = null;
+      } else {
+        cut.seen = true;
+        if (openColumnKey !== null) {
+          repickCutRef.current = null;
+          const cutRow = columnRowRef.current;
+          if (cutRow && cascadeOwnsFocus(cutRow)) {
+            cascadeLandingSpot(cutRow)?.focus({ preventScroll: true });
+          }
+          return;
+        }
+      }
+    }
     if (openColumnKey === null || openColumnKey === previous) return;
     const row = columnRowRef.current;
     if (!row || !cascadeOwnsFocus(row)) return;
     if (isCollapsedCard(row, document.activeElement)) return;
     if (stayOnInsert && settledSelectionRef.current === selectionKey) return;
-    cascadeLandingSpot(row, stayOnInsert)?.focus({ preventScroll: true });
+    cascadeLandingSpot(row)?.focus({ preventScroll: true });
   }, [openColumnKey, stayOnInsert, selectionKey]);
 
   useEffect(() => {

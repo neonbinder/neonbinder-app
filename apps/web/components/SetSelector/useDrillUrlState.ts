@@ -313,14 +313,19 @@ export type DrillUrlState = {
   truncatedOnLoad: boolean;
   /**
    * An operator's pick at `level`: that level set, everything deeper cleared.
-   * Push. Re-picking the selected row is a no-op.
+   * Push. Re-picking the selected row with picks below it cuts the drill to
+   * that level (one push, so Back undoes it); with nothing below it, it is a
+   * no-op. Returns true when it was such a cut, so the caller can send focus
+   * on to the column that opened.
    */
-  select: (level: SelectorLevel, value: string) => void;
+  select: (level: SelectorLevel, value: string) => boolean;
   /**
    * A set picked in the All Brands view: the brand back-filled from the set's
-   * own parent, in the same write. Push.
+   * own parent, in the same write. Push. Re-picking the selected set with picks
+   * below it cuts the drill to that set (one push), as `select` does; with
+   * nothing below it, it is a no-op. Returns true when it was such a cut.
    */
-  selectSetUnder: (brandId: string, setId: string) => void;
+  selectSetUnder: (brandId: string, setId: string) => boolean;
   /**
    * Replay a server-supplied path, root first, the way the level handlers
    * would one after another: each step sets its level and clears below it.
@@ -452,12 +457,18 @@ export function useDrillUrlState(): DrillUrlState {
     (level: SelectorLevel, value: string) => {
       const depth = levelDepth(level);
       const current = latest.current.path;
-      if (current.length < depth - 1) return;
-      // Re-picking the row that is already selected (Enter or a click on
-      // it) only closes the list, which the column does itself. It is not a
-      // new pick: no push, and the drill below it stays exactly as it was.
-      if (current[depth - 1] === tokenOf(value)) return;
+      if (current.length < depth - 1) return false;
+      // NEO-781: re-picking the row that is already selected (Enter or a
+      // click on it) with picks below it cuts the drill to that level: one
+      // push, so Back undoes it. With nothing below it, it only closes the
+      // list, which the column does itself: no push.
+      if (current[depth - 1] === tokenOf(value)) {
+        if (current.length <= depth) return false;
+        write(current.slice(0, depth), "push");
+        return true;
+      }
       write([...current.slice(0, depth - 1), tokenOf(value)], "push");
+      return false;
     },
     [write],
   );
@@ -465,9 +476,13 @@ export function useDrillUrlState(): DrillUrlState {
   const selectSetUnder = useCallback(
     (brandId: string, setId: string) => {
       const current = latest.current.path;
-      if (current.length < BRAND_INDEX) return;
-      if (current[BRAND_INDEX + 1] === setId) return;
+      if (current.length < BRAND_INDEX) return false;
+      // NEO-781: the same rule as `select`: a re-pick of the selected set cuts
+      // the drill below it when there is one, and is otherwise a no-op.
+      const repick = current[BRAND_INDEX + 1] === setId;
+      if (repick && current.length <= BRAND_INDEX + 2) return false;
       write([...current.slice(0, BRAND_INDEX), brandId, setId], "push");
+      return repick;
     },
     [write],
   );

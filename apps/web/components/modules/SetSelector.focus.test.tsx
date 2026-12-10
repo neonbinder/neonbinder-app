@@ -157,6 +157,15 @@ function Stub({ level, ...props }: { level: string } & Record<string, unknown>) 
   const expanded = props.expanded as boolean;
   const setExpanded = props.setExpanded as ((v: boolean) => void) | undefined;
   const open = !selected || expanded;
+  // As the real EntitySelector does: re-picking the selected row leaves focus on its own card.
+  const focusCardNext = React.useRef(false);
+  const card = React.useRef<HTMLButtonElement | null>(null);
+  React.useLayoutEffect(() => {
+    if (focusCardNext.current && !open) {
+      focusCardNext.current = false;
+      card.current?.focus();
+    }
+  });
   return (
     <div>
       {world.stallLead === level ? <button>{`retry-${level}`}</button> : null}
@@ -172,13 +181,15 @@ function Stub({ level, ...props }: { level: string } & Record<string, unknown>) 
           }}
         />
       ) : (
-        <button aria-expanded="false" onClick={() => setExpanded?.(true)}>
+        <button ref={card} aria-expanded="false" onClick={() => setExpanded?.(true)}>
           {`${level} chip`}
         </button>
       )}
       <button
         onClick={() => {
-          onSelect?.(world.picks[level] ?? `${level}-1`);
+          const id = world.picks[level] ?? `${level}-1`;
+          if (id === selected) focusCardNext.current = true;
+          onSelect?.(id);
           setExpanded?.(false);
         }}
       >
@@ -390,6 +401,36 @@ describe("SetSelector focus — the cascade (NEO-224)", () => {
     expect(focused()).toBe(combobox("set"));
   });
 
+  it("re-picking the selected row with picks below it cuts the drill and lands in the next column's box (NEO-781)", async () => {
+    mount("/?sport=sport-1&year=year-1&brand=manufacturer-1");
+    expect(focused()).toBe(combobox("set"));
+
+    await pick("sport");
+
+    expect(screen.queryByRole("combobox", { name: "manufacturer search" })).toBeNull();
+    expect(focused()).toBe(combobox("year"));
+    expect(screen.getByRole("button", { name: "sport chip" })).toBeTruthy();
+  });
+
+  it("the same cut when the next column was the one already open (NEO-781)", async () => {
+    mount("/?sport=sport-1&year=year-1");
+    expect(focused()).toBe(combobox("manufacturer"));
+    // Year chip, then back to the sport: the year column is cut open.
+    await pick("sport");
+    expect(focused()).toBe(combobox("year"));
+  });
+
+  it("re-picking the selected row with nothing below it leaves focus on its card (NEO-781)", async () => {
+    mount("/?sport=sport-1");
+    expect(focused()).toBe(combobox("year"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "sport chip" }));
+    });
+    await pick("sport");
+    expect(focused()).toBe(screen.getByRole("button", { name: "sport chip" }));
+    expect(focused()).not.toBe(combobox("year"));
+  });
+
   it("a restored deep link lands in the deepest open column", async () => {
     mount("/?sport=sp&year=yr&brand=br");
     expect(focused()).toBe(combobox("set"));
@@ -579,6 +620,63 @@ describe("SetSelector focus — a terminal selection (D3)", () => {
     combobox("parallel").focus();
     await pick("parallel");
   }
+
+  it("a re-pick cut whose column opens a commit after the selection changes still lands in its box (NEO-781)", async () => {
+    const { rerender } = mount();
+    await drillToLeafParallel();
+    // The insert's Sub-Variants rows have not answered when the cut lands, so
+    // no column is open at that commit.
+    world.subVariants = undefined;
+    await pick("insert");
+    expect(screen.queryByRole("combobox", { name: "parallel search" })).toBeNull();
+    expect(focused()).toBe(screen.getByRole("button", { name: "insert chip" }));
+
+    world.subVariants = [{ _id: "parallel-1", value: "Gold" }];
+    await act(async () => {
+      rerender(<SetSelector />);
+    });
+    expect(focused()).toBe(combobox("parallel"));
+  });
+
+  it("a cut still waiting on its column does not steal focus on a later, unrelated selection change (NEO-781)", async () => {
+    const { rerender } = mount();
+    await drillToLeafParallel();
+    world.subVariants = undefined;
+    await pick("insert");
+
+    // Back to the selection the cut started from: not a cut of it.
+    await goBack();
+    world.subVariants = [{ _id: "parallel-1", value: "Gold" }];
+    await act(async () => {
+      rerender(<SetSelector />);
+    });
+    const chip = screen.getByRole("button", { name: "insert chip" });
+    chip.focus();
+
+    // Forward is the cut's own selection again, and its column opens. The
+    // cut's focus was spent on the Back, so focus stays on the card.
+    await act(async () => navigateRef!(1));
+    expect(combobox("parallel")).toBeTruthy();
+    expect(focused()).toBe(chip);
+  });
+
+  it("another pick drops a cut that was still waiting on its column (NEO-781)", async () => {
+    const { rerender } = mount();
+    await drillToLeafParallel();
+    world.subVariants = undefined;
+    await pick("insert");
+
+    world.picks.insert = "insert-2";
+    await pick("insert");
+    world.subVariants = [{ _id: "parallel-1", value: "Gold" }];
+    const chip = screen.getByRole("button", { name: "insert chip" });
+    chip.focus();
+    await act(async () => {
+      rerender(<SetSelector />);
+    });
+    expect(combobox("parallel")).toBeTruthy();
+    expect(focused()).toBe(chip);
+  });
 
   it("a leaf parallel with no cards focuses its Build from <insert> button (Jason, 2026-10-04)", async () => {
     world.cards = [];
@@ -947,26 +1045,26 @@ describe("SetSelector focus — an insert and its Sub-Variants column (NEO-425)"
     expect(focused()).toBe(combobox("insert"));
   }
 
-  it("picking an insert WITH sub-variants opens the column and leaves focus on the insert's card", async () => {
+  it("picking an insert WITH sub-variants opens the column and focuses its box", async () => {
     mount();
     await drillToInsertType();
     await pick("insert");
 
     // The column is open (its box is on the page) ...
     expect(combobox("parallel")).toBeTruthy();
-    // ... and focus stayed on the insert, not in that box (Jason, 2026-11-03).
-    expect(focused()).toBe(insertChip());
+    // ... and focus moved into it, nothing highlighted, so a second Enter stays
+    // on the insert (NEO-781, Jason, 2026-12-10; NEO-425 kept it on the card).
+    expect(focused()).toBe(combobox("parallel"));
   });
 
-  it("an Enter pick in the Inserts box lands on the insert's card too", async () => {
+  it("an Enter pick in the Inserts box focuses the Parallels box too", async () => {
     mount();
     await drillToInsertType();
     await act(async () => {
       fireEvent.keyDown(combobox("insert"), { key: "Enter" });
     });
 
-    expect(combobox("parallel")).toBeTruthy();
-    expect(focused()).toBe(insertChip());
+    expect(focused()).toBe(combobox("parallel"));
   });
 
   it("with no insert card to stay on (a stall's Retry leads the column), focus goes into the new column's box, never <body>", async () => {
@@ -1000,7 +1098,7 @@ describe("SetSelector focus — an insert and its Sub-Variants column (NEO-425)"
     expect(focused()).toBe(screen.getByRole("button", { name: "Edit attributes" }));
   });
 
-  it("while the sub-variants load, the insert is not treated as a leaf; rows then open the column on the card", async () => {
+  it("while the sub-variants load, the insert is not treated as a leaf; rows then open the column and focus its box", async () => {
     world.subVariants = undefined;
     world.cards = [];
     const view = mount();
@@ -1012,7 +1110,7 @@ describe("SetSelector focus — an insert and its Sub-Variants column (NEO-425)"
     world.subVariants = [{ _id: "parallel-1", value: "Gold" }];
     await act(async () => view.rerender(<SetSelector />));
     expect(combobox("parallel")).toBeTruthy();
-    expect(focused()).toBe(insertChip());
+    expect(focused()).toBe(combobox("parallel"));
   });
 
   it("while the sub-variants load, then none: focus goes to Fetch once the answer is in", async () => {
@@ -1072,7 +1170,7 @@ describe("SetSelector focus — an insert and its Sub-Variants column (NEO-425)"
     await act(async () => {
       fireEvent.keyDown(combobox("insert"), { key: "Enter" });
     });
-    expect(focused()).toBe(insertChip());
+    expect(focused()).toBe(combobox("parallel"));
     combobox("parallel").focus();
     expect(focused()).toBe(combobox("parallel"));
     return view;
@@ -1192,11 +1290,11 @@ describe("SetSelector focus — an insert and its Sub-Variants column (NEO-425)"
     expect(focused()).toBe(combobox("parallel"));
   });
 
-  it("a restored link to an insert with sub-variants lands on the insert's card", async () => {
+  it("a restored link to an insert with sub-variants lands in the Parallels box", async () => {
     mount(INSERT_LINK);
     await act(async () => {});
     expect(combobox("parallel")).toBeTruthy();
-    expect(focused()).toBe(insertChip());
+    expect(focused()).toBe(combobox("parallel"));
   });
 
   it("a restored link to an insert with none lands on Fetch", async () => {

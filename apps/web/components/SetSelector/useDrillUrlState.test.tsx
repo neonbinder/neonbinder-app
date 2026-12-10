@@ -478,6 +478,51 @@ describe("useDrillUrlState — brand=all", () => {
     expect(h.state().selection.manufacturer).toBe("br");
     expect(resolverCalls).toHaveLength(0);
   });
+
+  it("re-picking the selected set with a variant type below it cuts to that set in one push (NEO-781)", async () => {
+    const h = mount("/");
+    for (const [level, id] of [
+      ["sport", "sp"],
+      ["year", "yr"],
+      ["manufacturer", ALL_BRANDS_VIEW],
+    ] as const) {
+      await act(async () => h.state().select(level, id));
+    }
+    await act(async () => h.state().selectSetUnder("br", "s1"));
+    await act(async () => h.state().select("variantType", "vt"));
+    expect(h.search()).toBe("?sport=sp&year=yr&brand=br&set=s1&type=vt");
+
+    let cut: boolean | undefined;
+    const n = await navigationsDuring(h, () => {
+      cut = h.state().selectSetUnder("br", "s1");
+    });
+
+    expect(cut).toBe(true);
+    expect(n).toBe(1);
+    expect(h.visits.at(-1)!.type).toBe("PUSH");
+    expect(h.search()).toBe("?sport=sp&year=yr&brand=br&set=s1");
+  });
+
+  it("re-picking the selected set with nothing below it is a no-op that returns false (NEO-781)", async () => {
+    const h = mount("/");
+    for (const [level, id] of [
+      ["sport", "sp"],
+      ["year", "yr"],
+      ["manufacturer", ALL_BRANDS_VIEW],
+    ] as const) {
+      await act(async () => h.state().select(level, id));
+    }
+    await act(async () => h.state().selectSetUnder("br", "s1"));
+
+    let cut: boolean | undefined;
+    const n = await navigationsDuring(h, () => {
+      cut = h.state().selectSetUnder("br", "s1");
+    });
+
+    expect(cut).toBe(false);
+    expect(n).toBe(0);
+    expect(h.search()).toBe("?sport=sp&year=yr&brand=br&set=s1");
+  });
 });
 
 describe("useDrillUrlState — push for picks, replace for corrections", () => {
@@ -608,7 +653,7 @@ describe("useDrillUrlState — push for picks, replace for corrections", () => {
 });
 
 describe("useDrillUrlState — re-picking the selected row", () => {
-  it("is a no-op: no navigation, and the drill below survives", async () => {
+  async function drillToSet() {
     const h = mount("/");
     for (const [level, id] of [
       ["sport", "sp"],
@@ -618,21 +663,64 @@ describe("useDrillUrlState — re-picking the selected row", () => {
     ] as const) {
       await act(async () => h.state().select(level, id));
     }
+    return h;
+  }
+
+  it("with picks below it, cuts the drill to that level in one push (NEO-781)", async () => {
+    const h = await drillToSet();
+
+    const n = await navigationsDuring(h, () => h.state().select("year", "yr"));
+
+    expect(n).toBe(1);
+    expect(h.search()).toBe("?sport=sp&year=yr");
+    expect(h.state().selection).toMatchObject({ sportId: "sp", yearId: "yr", manufacturer: null, setId: null });
+  });
+
+  it("returns true for the cut and false for every other call (NEO-781)", async () => {
+    const h = await drillToSet();
+    let cut: boolean | undefined;
+    await act(async () => {
+      cut = h.state().select("sport", "sp");
+    });
+    expect(cut).toBe(true);
+    await act(async () => {
+      cut = h.state().select("sport", "sp");
+    });
+    expect(cut).toBe(false);
+    await act(async () => {
+      cut = h.state().select("sport", "sp2");
+    });
+    expect(cut).toBe(false);
+  });
+
+  it("with nothing below it, is a no-op: no navigation (NEO-781)", async () => {
+    const h = await drillToSet();
+    await act(async () => h.state().select("year", "yr"));
     const before = h.search();
 
     const n = await navigationsDuring(h, () => h.state().select("year", "yr"));
 
     expect(n).toBe(0);
     expect(h.search()).toBe(before);
-    expect(h.state().selection).toMatchObject({ yearId: "yr", manufacturer: "br", setId: "s1" });
+    expect(h.state().selection).toMatchObject({ sportId: "sp", yearId: "yr" });
   });
 
-  it("re-picking the All Brands view while it is selected is a no-op too", async () => {
+  it("Back undoes the cut and restores the drill below it (NEO-781)", async () => {
+    const h = await drillToSet();
+    const before = h.search();
+    await act(async () => h.state().select("sport", "sp"));
+    expect(h.search()).toBe("?sport=sp");
+
+    await act(async () => h.navigate(-1));
+
+    expect(h.search()).toBe(before);
+  });
+
+  it("re-picking the All Brands view while it is selected, with nothing below it, is a no-op", async () => {
     const h = mount("/");
     await act(async () => h.state().select("sport", "sp"));
     await act(async () => h.state().select("year", "yr"));
     await act(async () => h.state().select("manufacturer", ALL_BRANDS_VIEW));
-
     const n = await navigationsDuring(h, () =>
       h.state().select("manufacturer", ALL_BRANDS_VIEW),
     );

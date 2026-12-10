@@ -404,9 +404,10 @@ function EntitySelector({
     if (listVisible) setShownCount((n) => n + 1);
   }
 
-  // Where the highlight rests before any arrow press:
-  //  - an empty box: the committed selection if it is listed, else the first
-  //    row — opening a column puts Enter on what is already chosen;
+  // Where the highlight rests before any arrow press (NEO-781):
+  //  - an empty box: the committed selection if it is listed, else nothing —
+  //    a column opened under a pick never has a row Enter would take, so the
+  //    operator can stay on the level they chose (Down lands on the first row);
   //  - typed text: the first row that matches, pinned entries included;
   //  - nothing matches: null, and Enter does nothing (D2: "+ Custom" is one
   //    Tab away and is never opened for the operator).
@@ -414,7 +415,7 @@ function EntitySelector({
     ? (rows.find(matches)?._id ?? null)
     : rowKeys.includes(selectedId ?? "")
       ? selectedId
-      : (rowKeys[0] ?? null);
+      : null;
   const { highlighted, move } = useComboboxHighlight({
     keys: rowKeys,
     seed,
@@ -561,10 +562,11 @@ function EntitySelector({
   });
 
   const select = (id: string) => {
-    // Re-picking the row that is already selected opens no new column, so the
-    // cascade has nowhere to send focus and the row it was on unmounts. It
-    // lands on this column's chip instead, as a collapse does. `onSelect`
-    // still runs: re-picking Base re-arms its mapping prompt.
+    // Re-picking the row that is already selected leaves this column on its
+    // selection, and the row it was on unmounts. Focus lands on this column's
+    // chip, as a collapse does; when the re-pick cuts the drill below it
+    // (NEO-781), the cascade then moves focus on into the column that opens.
+    // `onSelect` still runs: re-picking Base re-arms its mapping prompt.
     const repick = id === selectedId;
     onSelect(id);
     if (repick) collapseToCard();
