@@ -18,11 +18,12 @@
  *
  * Every answer is narrowed here or in `lib/ebayListing.ts` before anything
  * else reads it; failures carry an NB-written sentence plus eBay's numeric
- * error ids (never eBay's message text, which can echo the request). Logs
+ * error ids. A 4xx refusal also carries eBay's error text, redacted and
+ * capped (`errors`, from `ebayErrorDetailsOf`), so the drain can show the
+ * collector why eBay turned a card down (`ebayRefusalLine`; NEO-762). Logs
  * carry platform, operation, status and timing, never a token or a body;
  * a refusal's log line also carries eBay's error text and parameters,
- * redacted and capped (`ebayErrorDetailsOf`), so a red live run names the
- * field eBay objected to.
+ * redacted and capped, so a red live run names the field eBay objected to.
  *
  * Shapes are from eBay's published OpenAPI documents, read 2026-11-01:
  *   Sell Inventory v1   https://developer.ebay.com/api-docs/sell/inventory/resources/methods
@@ -39,6 +40,7 @@ import { isPlatformPaused } from "../marketplacePause";
 import { ebayConfig, type EbayConfig } from "../lib/ebayEnv";
 import { actionBscIdTokenSource, resolveBscTarget } from "../lib/bscHttp";
 import { signForFake } from "../lib/fakeMarketplace";
+import { redactMarketplaceText } from "../lib/redactMarketplaceText";
 import {
   EBAY_CARD_CATEGORY_ID,
   EBAY_CATEGORY_TREE_ID,
@@ -115,6 +117,13 @@ export interface EbayFailure {
   httpStatus?: number;
   /** eBay's numeric error ids from an error body, when it sent any. */
   errorIds?: number[];
+  /**
+   * eBay's error text on a 4xx refusal, redacted and capped
+   * (`ebayErrorDetailsOf`). The drain shows one sanitised line of it
+   * (`ebayRefusalLine`); parameters and inputRefIds are for the log only.
+   * Absent on 401, 429, 5xx and transport failures.
+   */
+  errors?: EbayErrorDetail[];
   /** NB-written; safe for logs and the sync record. */
   message: string;
 }
@@ -190,12 +199,17 @@ function logFailure(
   console.log(JSON.stringify({ msg: "ebay_seller_error", platform: "ebay", operation, httpStatus, ...extra }));
 }
 
-function failure(kind: EbayFailureKind, message: string, extra: { httpStatus?: number; errorIds?: number[] } = {}): EbayFailure {
+function failure(
+  kind: EbayFailureKind,
+  message: string,
+  extra: { httpStatus?: number; errorIds?: number[]; errors?: EbayErrorDetail[] } = {},
+): EbayFailure {
   return {
     kind,
     message,
     ...(extra.httpStatus !== undefined ? { httpStatus: extra.httpStatus } : {}),
     ...(extra.errorIds && extra.errorIds.length > 0 ? { errorIds: extra.errorIds } : {}),
+    ...(extra.errors && extra.errors.length > 0 ? { errors: extra.errors } : {}),
   };
 }
 
@@ -230,9 +244,10 @@ export function errorIdsOf(body: unknown): number[] {
 }
 
 /**
- * What one eBay error says, for the log line only (never the UI, never the
- * sync record): eBay's message, longMessage, parameters (name/value) and
- * inputRefIds. eBay's Account errors are templates ("Invalid {fieldName}.
+ * What one eBay error says: eBay's message, longMessage, parameters
+ * (name/value) and inputRefIds. The log line carries all of it; the sync
+ * record may carry one line, `message` else `longMessage`, through
+ * `ebayRefusalLine` (NEO-762), never the parameters or inputRefIds. eBay's Account errors are templates ("Invalid {fieldName}.
  * {additionalInfo}", e.g. 20403), so the field eBay objected to is in this
  * text or in a parameter, never in the id alone.
  */
@@ -250,14 +265,11 @@ const DETAIL_REFS_MAX = 8;
 const DETAIL_TEXT_MAX = 300;
 const DETAIL_VALUE_MAX = 120;
 const DETAIL_NAME_MAX = 60;
-const REDACTED = "[redacted]";
-/** A dotted field path, optionally indexed: `A[0].b.c`. */
-const FIELD_PATH = /^[A-Za-z0-9_.[\]]+$/;
-const LONG_WORD = /[A-Za-z0-9_]{33,}/;
 
 /**
  * eBay's text with what could be the seller's data or a credential taken
- * out: an email address, any unbroken run of 33+ characters that is not a
+ * out, by the floor both marketplaces share (`lib/redactMarketplaceText`): an
+ * email address, a bare 32-hex token, a lone surrogate, any unbroken run of 33+ characters that is not a
  * dotted field path (a token, a URL, base64), any run of 33+ letters and
  * digits even inside a path, and any run of 5+ digits (a ZIP, a phone
  * number, an order or item id). Whitespace collapsed; capped. Null when
@@ -265,16 +277,20 @@ const LONG_WORD = /[A-Za-z0-9_]{33,}/;
  * `DomesticItemShippingService[0].shippingService` pass through.
  */
 export function redactEbayText(raw: unknown, max: number = DETAIL_TEXT_MAX): string | null {
-  if (typeof raw !== "string") return null;
-  const text = raw
-    .slice(0, 4 * max)
-    .replace(/\S+@\S+/g, REDACTED)
-    .replace(/\S{33,}/g, (run) => (FIELD_PATH.test(run) && !LONG_WORD.test(run) ? run : REDACTED))
-    .replace(/\d{5,}/g, REDACTED)
-    .replace(/\s+/g, " ")
-    .trim();
-  if (text === "") return null;
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  return redactMarketplaceText(raw, max);
+}
+
+/**
+ * The one line of eBay's own words the sync record may carry for a refusal
+ * (NEO-762): the first entry's `message`, else its `longMessage`, both
+ * already redacted and capped by `ebayErrorDetailsOf`. Never `parameters` or
+ * `inputRefIds`. Null when eBay said nothing readable. The caller finishes
+ * the line with `refusalDetail`.
+ */
+export function ebayRefusalLine(errors: readonly EbayErrorDetail[] | undefined): string | null {
+  const first = errors?.[0];
+  if (!first) return null;
+  return first.message ?? first.longMessage ?? null;
 }
 
 /** eBay's error text and parameters out of an `{ errors: [...] }` body, redacted and capped; [] when none says anything. */
@@ -503,15 +519,19 @@ async function send(ctx: SessionCtx, session: EbaySellerSession, opts: SendOptio
   if (!res.ok && !bodyAnswer) {
     const errorIds = errorIdsOf(body);
     // eBay's ids, plus its text and parameters redacted (`ebayErrorDetailsOf`):
-    // what a red live run needs to name the refusal and the field. The text
-    // goes to this log line only; the failure carries NB's sentence.
+    // what a red live run needs to name the refusal and the field. The log
+    // line gets all of it; a 4xx refusal's failure carries it too, so the
+    // drain can show one sanitised line (NEO-762). A busy answer (429, 5xx)
+    // is not a refusal and carries only the ids.
     const errors = ebayErrorDetailsOf(body);
     logFailure(opts.operation, res.status, { errorIds, ...(errors.length > 0 ? { errors } : {}), ...attemptOf(opts) });
+    const refusal = res.status >= 400 && res.status < 500 && res.status !== 429;
     return {
       ok: false,
       failure: failure("http", httpSays(res.status), {
         httpStatus: res.status,
         errorIds,
+        ...(refusal ? { errors } : {}),
       }),
     };
   }
@@ -946,7 +966,7 @@ export interface EbayBulkEntry {
   offerId: string | null;
   listingId: string | null;
   errorIds: number[];
-  /** eBay's text and parameters for this entry, redacted and capped (`ebayErrorDetailsOf`): the log line only. */
+  /** eBay's text and parameters for this entry, redacted and capped (`ebayErrorDetailsOf`); the log line, and one line of it (`ebayRefusalLine`) for the sync record. */
   errors: EbayErrorDetail[];
 }
 
@@ -1023,7 +1043,7 @@ export interface EbayPublishAnswer {
   statusCode: number;
   listingId: string | null;
   errorIds: number[];
-  /** eBay's text and parameters, redacted and capped (`ebayErrorDetailsOf`): the log line only. */
+  /** eBay's text and parameters, redacted and capped (`ebayErrorDetailsOf`); the log line, and one line of it (`ebayRefusalLine`) for the sync record. */
   errors: EbayErrorDetail[];
 }
 

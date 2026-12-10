@@ -28,6 +28,8 @@
 - [Checklist total, drawer](patterns_collection_checklist_total_and_drawer.md) — NEO-358 totals
 - [Optimistic writes](patterns_collection_optimistic_writes_wait_for_the_notice.md) — confirm the last write by its notice
 - [Listing spec shape](patterns_marketplace_listing_spec_shape.md) — "N listed" proof, fake eBay faults
+- [MySlabs refusal reason](patterns_myslabs_refusal_reason_and_pending_poll_history.md) — card-targeted myslabsRefusal (id from drawer URL detail=), Reason: assert; pending sale missed after 2+ local sales: --fresh
+- [Open eBay settings link](patterns_neo762_ebay_settings_link_and_refusal_spec_rerun.md) — NEO-762 tab + dashboard handles, plants, rejectedShipping seed (both projects); rerun needs --fresh
 - [Sales poll race](listing-specs-race-the-sales-poll.md) — press within 60 s of a drain; pressSync
 - [page.clock](patterns_page_clock_for_client_timeouts.md) — install before signIn (NEO-431)
 - [Add cards caps](patterns_add_cards_run_start_caps.md) — 2 active batches, 12 per hour
@@ -250,10 +252,13 @@
 - [Sync status by set](patterns_sync_status_tab_by_set_neo759.md) — NEO-759 tab handles; set line = finished; steps on Admin (2nd page)
 - [Sync status seeded errors](patterns_sync_status_tab_seeded_errors_neo759.md) — one set per seed call; noPrice then rejected; pink by toHaveCSS
 - [Sync status errors, Admin copy](patterns_sync_status_tab_errors_and_admin_copy_neo759.md) — error line + card button; seller-fix holds absent; Admin read-only reasons; killed flip
-- [Dashboard Sync status set](patterns_dashboard_sync_status_set_handles_neo759.md) — NEO-759 crew lead, pill on every pink tile, per-set status line, DemoReport focus
+- [Dashboard Sync status set](patterns_dashboard_sync_status_set_handles_neo759.md) — crew lead, pill on crew-fix tiles only (not refused, NEO-762), branded label, DemoReport
 - [BSC token reads/min](patterns_bsc_token_reads_per_minute_and_convex_log_stream.md) — "couldn't sign in to BSC" = browser-service 60/min per key; stream logs before the run
 - [dnd autoscroll hold](patterns_dnd_autoscroll_hold_and_box_gaps.md) — clock.runFor hold; over-nothing scrolls the active pane
 - [Parallel build per tick](patterns_parallel_build_followed_per_tick.md) — followParallelBuild: each k-of-N tick own 7 s + BSC; Stopping… first; end is plain 7 s
+- [Clipboard by paste, Vercel-only specs](patterns_clipboard_by_paste_and_vercel_only_request_specs.md) — paste into setContent field; previews always noindex
+- [Seed hours span variable days](patterns_seed_relative_hours_span_variable_days.md) — now-minus-hours fixtures: day groups vary by clock; derive days from items
+- [Phone-fit rail, aria-hidden marker plants](patterns_phone_fit_rail_and_aria_hidden_marker_plants.md) — scroll list in, toBeInViewport ratio 1 per stop; aria-hidden "!" plant stays green, plant the h1/words
 - [Plant red leaves worker rows](patterns_plant_red_leaves_worker_rows_run_fresh.md) — mid-spec red leaves minted box/copies; final batch --fresh; Checklists tab re-drill
 - [Prove not clipped](patterns_prove_an_element_is_not_clipped.md) — scroll the row, not the tile; ratio 0.99; wide plant passes on mobile
 - [Stale effect eats focus ref](patterns_pending_focus_ref_eaten_by_a_stale_effect.md) — intermittent toBeFocused after an action; no-act createRoot repro
@@ -262,3 +267,4 @@
 - [Sport-row label spec](patterns_sport_row_label_spec_on_a_read_only_catalogue_player.md) — NEO-771: restore seen value; Football needs recorded name, read Dan Marino
 - [Football no-match pool](patterns_record_a_football_no_match_pool.md) — §4a capture, resolveNamesForReview check, fuzzy Players filter
 - [Remove Sync Links specs](patterns_remove_sync_links_specs_and_staged_renames.md) — NEO-771 handles; button proves a stored link; git mv swept by a sibling
+- [fill races late hydration](patterns_fill_races_a_late_hydrating_form.md) — saved value prefixed to typed text = fill before load; fix = status + mount on answer

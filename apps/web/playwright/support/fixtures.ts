@@ -15,13 +15,14 @@
  *
  *   bscFake — the worker's fake BuySportsCards account (NEO-552, ./bscFake.ts):
  *            `setFaults` / `addOrder` / `pollNow` / `clear`. Teardown clears the
- *            rules, both sites' (and the worker's own BSC call gate when a rule
+ *            rules, every site's (and the worker's own BSC call gate when a rule
  *            could have opened it).
  *   ebayFake — the worker's fake eBay seller (NEO-555, ./ebayFake.ts):
  *            `holdShippingPolicy` / `addOrder` / `pollNow` / `setFaults`. Its
  *            faults share `bscFake`'s list (one per worker) and its teardown.
  *   myslabsFake — the worker's fake MySlabs seller (NEO-749, ./myslabsFake.ts):
- *            `key` / `connect` / `slabs` / `sell` / `pollNow`. No teardown.
+ *            `key` / `connect` / `slabs` / `sell` / `pollNow` / `setFaults`. Its
+ *            faults share `bscFake`'s list and its teardown (NEO-762).
  *
  * Harness fixtures no spec names (NEO-592):
  *   resetAfterFailure — automatic. After a test on `e2e` or `e2e-mobile` ends
@@ -158,11 +159,12 @@ export const test = base.extend<{
   ebayFake: async ({ context, bscFake }, use) => {
     await use(new EbayFake(context, bscFake, LAUNCH_GATE));
   },
-  // NEO-749: the worker's own fake MySlabs seller (./myslabsFake.ts). No faults
-  // and no teardown: its slabs and sales stay on the fake until the pass's reset,
-  // and a spec that connects ends disconnected through the product.
-  myslabsFake: async ({ context }, use) => {
-    await use(new MyslabsFake(context, LAUNCH_GATE));
+  // NEO-749: the worker's own fake MySlabs seller (./myslabsFake.ts). Its fault
+  // rules (NEO-762) live on `bscFake`'s list, so `bscFake`'s teardown drops them;
+  // no teardown of its own: its slabs and sales stay on the fake until the pass's
+  // reset, and a spec that connects ends disconnected through the product.
+  myslabsFake: async ({ context, bscFake }, use) => {
+    await use(new MyslabsFake(context, bscFake, LAUNCH_GATE));
   },
   // NEO-592 (Jason, 2026-11-18): after a red test the worker's account is reset by
   // the bootstrap's own route, so the worker's next test, or the CI retry, starts

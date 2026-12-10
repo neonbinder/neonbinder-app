@@ -11,6 +11,7 @@ import {
   bulkUpdatePriceQuantity,
   createPolicy,
   ebayErrorDetailsOf,
+  ebayRefusalLine,
   errorIdsOf,
   getCardCategoryAspects,
   getOfferBySku,
@@ -421,7 +422,7 @@ describe("request shapes and headers", () => {
     expect(lines.join("\n")).not.toContain("SECRET-BODY");
   });
 
-  test("a refusal logs eBay's ids, its text and the field it names; the failure itself still says only NB's words", async () => {
+  test("a refusal logs eBay's ids, its text and the field it names; the failure's own sentence is NB's, with eBay's redacted text beside it", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     // The shape of the sandbox's answer to an eSE fulfillment policy (20403).
     answers.push(
@@ -463,7 +464,12 @@ describe("request shapes and headers", () => {
       ],
     });
     expect(r).toMatchObject({ ok: false, failure: { kind: "http", errorIds: [20403], message: "eBay turned that one down. Try again in a bit." } });
-    expect(JSON.stringify(r)).not.toMatch(/shipping service|XPATH/);
+    // The 4xx refusal carries eBay's redacted entries (NEO-762); the sentence stays NB's.
+    expect(r).toMatchObject({
+      ok: false,
+      failure: { errors: [{ errorId: 20403, message: "Invalid .", longMessage: "Please select a valid shipping service." }] },
+    });
+    expect(r.ok ? "" : r.failure.message).not.toMatch(/shipping service|XPATH/);
   });
 
   test("the logged eBay text never carries the token, the request body or what looks like the seller's data", async () => {
@@ -935,15 +941,77 @@ describe("error handling", () => {
     expect(ebayErrorDetailsOf({ warnings: [{ message: "w" }] })).toEqual([]);
   });
 
+  test("ebayRefusalLine reads the first entry's message, else its longMessage, else null; never parameters or inputRefIds", () => {
+    expect(ebayRefusalLine([{ errorId: 1, message: "the message", longMessage: "the long one" }])).toBe("the message");
+    expect(ebayRefusalLine([{ errorId: 1, longMessage: "the long one" }])).toBe("the long one");
+    // Only the first entry speaks, even when it is silent and a later one is not.
+    expect(ebayRefusalLine([{ errorId: 1 }, { errorId: 2, message: "second" }])).toBeNull();
+    expect(
+      ebayRefusalLine([{ errorId: 1, parameters: [{ name: "field", value: "Fulfillment.costType" }], inputRefIds: ["$.offers[0]"] }]),
+    ).toBeNull();
+    expect(ebayRefusalLine([])).toBeNull();
+    expect(ebayRefusalLine(undefined)).toBeNull();
+  });
+
+  test("a 4xx refusal's failure carries eBay's redacted errors; 401, 429 and 5xx carry only the ids", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const body = { errors: [{ errorId: 2004, message: "Invalid thing", longMessage: "Invalid thing, really" }] };
+    for (const status of [400, 403, 404, 409]) {
+      answers.push(json(body, status));
+      const r = await getPolicies(noCredentialCalls, session(), "payment_policy");
+      expect(r).toMatchObject({ ok: false, failure: { httpStatus: status, errorIds: [2004], errors: [{ errorId: 2004, message: "Invalid thing" }] } });
+    }
+    for (const status of [429, 500, 503]) {
+      answers.push(json(body, status));
+      const r = await getPolicies(noCredentialCalls, session(), "payment_policy");
+      expect(r).toMatchObject({ ok: false, failure: { httpStatus: status, errorIds: [2004] } });
+      if (!r.ok) expect(r.failure).not.toHaveProperty("errors");
+    }
+    vi.restoreAllMocks();
+  });
+
+  test("a 401 that the refresh cannot cure carries no errors", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const body = { errors: [{ errorId: 1001, message: "Invalid access token" }] };
+    answers.push(json(body, 401), json(body, 401), json(body, 401));
+    const r = await getPolicies(noCredentialCalls, session(), "payment_policy");
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.failure).not.toHaveProperty("errors");
+    vi.restoreAllMocks();
+  });
+
+  test("a 4xx whose body says nothing readable carries no errors key", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    answers.push(json({ errors: [{ errorId: 2004 }] }, 400));
+    const r = await getPolicies(noCredentialCalls, session(), "payment_policy");
+    expect(r).toMatchObject({ ok: false, failure: { errorIds: [2004] } });
+    if (!r.ok) expect(r.failure).not.toHaveProperty("errors");
+    vi.restoreAllMocks();
+  });
+
   test("redactEbayText keeps eBay's words and field paths, and takes out long runs, emails and long digit runs", () => {
     expect(redactEbayText("Invalid  shippingServiceCode.\n Please check.")).toBe("Invalid shippingServiceCode. Please check.");
     expect(redactEbayText("DomesticItemShippingService[0].shippingService")).toBe("DomesticItemShippingService[0].shippingService");
     expect(redactEbayText("a.ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefgh.b")).toBe("[redacted]");
     expect(redactEbayText("mail a@b.co now")).toBe("mail [redacted] now");
     expect(redactEbayText("zip 1234 and 12345")).toBe("zip 1234 and [redacted]");
+    expect(redactEbayText("token 0123456789abcdef0123456789ABCDEF here")).toBe("token [redacted] here");
+    expect(redactEbayText("imageUrls cannot be null or empty.")).toBe("imageUrls cannot be null or empty.");
     expect(redactEbayText("   ")).toBeNull();
     expect(redactEbayText(42)).toBeNull();
     expect(redactEbayText("word ".repeat(100), 20)).toHaveLength(20);
+  });
+
+  test("redactEbayText never stores a lone surrogate, at the pre-cut or the cap", () => {
+    const valid = (v: string) => expect(v).toBe(v.toWellFormed());
+    // 4 * max = 40: the pre-cut lands between the two halves of the emoji at 39.
+    const preCut = redactEbayText(`${"a ".repeat(19)}a😀 tail`, 10) as string;
+    valid(preCut);
+    const atCap = redactEbayText(`${"a".repeat(7)}😀😀 more words`, 10) as string;
+    valid(atCap);
+    expect(Array.from(atCap)).toHaveLength(10);
+    valid(redactEbayText("\ud83d lone \ude00 halves") as string);
+    expect(redactEbayText("\ud83d lone \ude00 halves")).toBe("lone halves");
   });
 
   test("errorIdsOf reads integer ids only, capped at 20", () => {

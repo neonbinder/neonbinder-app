@@ -21,10 +21,11 @@
  * an NB-written sentence plus the HTTP status; the sentence is never MySlabs'
  * own text (which can echo the request). A refusal (a 4xx other than 401 and
  * 429) also carries `detail`, a short sanitised line from MySlabs' error body
- * (`myslabsErrorDetail`), for the log and the operator's eyes in the log only:
- * nothing user-facing reads it. Logs carry platform, operation, status, timing
- * and that detail: never a token or a request body we send; the detail is
- * MySlabs' own reason text, sanitised. A 429 names when to come back
+ * (`myslabsErrorDetail`). The drain stores it on the card's sync problem and
+ * the collector reads it after "MySlabs turned this one down. Reason:"
+ * (NEO-762). Logs carry platform, operation, status, timing and that detail:
+ * never a token or a request body we send; the detail is MySlabs' own reason
+ * text, sanitised. A 429 names when to come back
  * (`retryAfterMs`, parsed by `lib/myslabsListing.myslabsThrottleWaitMs`); the
  * adapter does not retry it, the drain parks the owner until then.
  *
@@ -38,6 +39,7 @@ import { isPlatformPaused } from "../marketplacePause";
 import { myslabsConfig, type MyslabsConfig } from "../lib/myslabsEnv";
 import { actionBscIdTokenSource, resolveBscTarget } from "../lib/bscHttp";
 import { signForFake } from "../lib/fakeMarketplace";
+import { COPY_PHOTO_TOKEN_PLACEHOLDER, redactSensitive } from "../lib/redactMarketplaceText";
 import { MYSLABS_PAGE_COUNT, myslabsThrottleWaitMs, myslabsValueToCents } from "../lib/myslabsListing";
 import { readCappedText } from "./bscSeller";
 
@@ -79,7 +81,7 @@ export interface MyslabsFailure {
   retryAfterMs?: number;
   /** NB-written; safe for logs and the sync record. */
   message: string;
-  /** MySlabs' own reason for a refusal, one sanitised line (`myslabsErrorDetail`). Log-only: never shown to a user or stored. */
+  /** MySlabs' own reason for a refusal, one sanitised line (`myslabsErrorDetail`). Stored on the card's sync problem and shown to the collector (NEO-762), so it stays sanitised and short. */
   detail?: string;
 }
 
@@ -163,6 +165,8 @@ const DETAIL_MAX = 200;
 const DETAIL_MAX_FIELDS = 5;
 const DETAIL_MAX_MESSAGES = 3;
 
+const COPY_PHOTO_PATH_TOKEN = /\/copy-photo\/[0-9a-f]{32}(?=\/|$)/gi;
+
 /**
  * Every URL cut to its origin and path: a field error can echo an image URL,
  * and a query can hold a signature. A copy-photo path carries a 32-hex
@@ -172,9 +176,9 @@ function trimUrls(v: string): string {
   return v.replace(/https?:\/\/[^\s"'<>)\]]+/gi, (m) => {
     try {
       const u = new URL(m);
-      return `${u.origin}${u.pathname.replace(/\/copy-photo\/[0-9a-f]{32}(?=\/|$)/gi, "/copy-photo/<token>")}`;
+      return `${u.origin}${u.pathname.replace(COPY_PHOTO_PATH_TOKEN, `/copy-photo/${COPY_PHOTO_TOKEN_PLACEHOLDER}`)}`;
     } catch {
-      return m.split(/[?#]/)[0].replace(/\/\/[^/@]*@/, "//");
+      return m.split(/[?#]/)[0].replace(/\/\/[^/@]*@/, "//").replace(COPY_PHOTO_PATH_TOKEN, `/copy-photo/${COPY_PHOTO_TOKEN_PLACEHOLDER}`);
     }
   });
 }
@@ -184,8 +188,9 @@ function trimUrls(v: string): string {
  * `{error: "..."}`, or Django REST framework's field errors
  * (`{allow_offer: ["minimum_offer is required ..."]}` reads
  * `allow_offer: minimum_offer is required ...`). URLs are cut to origin and
- * path, anything outside printable ASCII becomes `?`, and the line is at most
- * 200 characters. Null for any other body.
+ * path, anything outside printable ASCII becomes `?`, the shared redaction
+ * floor takes out emails, long runs, digit runs and tokens, and the line is at
+ * most 200 characters. Null for any other body.
  */
 export function myslabsErrorDetail(body: unknown): string | null {
   if (!isRecord(body)) return null;
@@ -203,7 +208,8 @@ export function myslabsErrorDetail(body: unknown): string | null {
     if (parts.length > 0) line = parts.join("; ");
   }
   if (line === null) return null;
-  const clean = trimUrls(line).replace(/[^\x20-\x7e]/g, "?").slice(0, DETAIL_MAX).trim();
+  // The floor both marketplaces share (`lib/redactMarketplaceText`): emails, long runs, digit runs, 32-hex tokens, scheme-less copy-photo paths.
+  const clean = redactSensitive(trimUrls(line).replace(/[^\x20-\x7e]/g, "?")).slice(0, DETAIL_MAX).trim();
   return clean === "" ? null : clean;
 }
 

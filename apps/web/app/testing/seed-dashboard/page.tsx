@@ -15,6 +15,8 @@ import { api } from "@/convex/_generated/api";
 //                                            any other reason is a fix the collector makes), per marketplace;
 //                                            noLeague on eBay only (NEO-569: BuySportsCards never holds a card
 //                                            for its league)
+//   /testing/seed-dashboard?syncHeld=rejectedShipping  the rejected set with eBay's no-shipping-service refusal
+//                                            as its detail (NEO-762), on eBay only
 //   /testing/seed-dashboard?syncFinish=clean  finish every seeded set's pending sync on every marketplace
 //                                            (NEO-720): clean, held or failed; seeds nothing else
 //   /testing/seed-dashboard?clear=1         take every seed above back off
@@ -55,6 +57,9 @@ export const SYNC_HELD_REASONS = [
 ] as const;
 export type SyncHeldReason = (typeof SYNC_HELD_REASONS)[number];
 
+/** `syncHeld=rejectedShipping`: a rejected card whose detail is eBay's no-shipping-service sentence (NEO-762). */
+const SYNC_HELD_REJECTED_SHIPPING = "rejectedShipping";
+
 /** How a seeded set's pending sync can finish (`seedMyTestSyncFinish`, NEO-720). */
 export const SYNC_FINISH_OUTCOMES = ["clean", "held", "failed"] as const;
 export type SyncFinishOutcome = (typeof SYNC_FINISH_OUTCOMES)[number];
@@ -80,6 +85,8 @@ export function seedsAsked(params: URLSearchParams): {
   syncError: boolean;
   syncRecovered: boolean;
   syncHeld?: SyncHeldReason;
+  /** `syncHeld=rejectedShipping` (NEO-762): the rejected card carries eBay's no-shipping-service sentence. */
+  noShippingService?: true;
   syncFinish?: SyncFinishOutcome;
 } {
   const on = (key: string) => params.get(key) === "1";
@@ -87,7 +94,9 @@ export function seedsAsked(params: URLSearchParams): {
   const syncPending = on("syncPending");
   const syncError = on("syncError");
   const syncRecovered = on("syncRecovered") && !syncError;
-  const syncHeld = syncError || syncRecovered ? undefined : heldReasonOf(params.get("syncHeld"));
+  const noShippingService = params.get("syncHeld") === SYNC_HELD_REJECTED_SHIPPING;
+  const syncHeld =
+    syncError || syncRecovered ? undefined : noShippingService ? "rejected" : heldReasonOf(params.get("syncHeld"));
   const syncFinish = finishOutcomeOf(params.get("syncFinish"));
   const sale =
     on("sale") || (!clear && !syncPending && !syncError && !syncRecovered && syncHeld === undefined && syncFinish === undefined);
@@ -98,6 +107,7 @@ export function seedsAsked(params: URLSearchParams): {
     syncError: !clear && syncError,
     syncRecovered: !clear && syncRecovered,
     ...(!clear && syncHeld !== undefined ? { syncHeld } : {}),
+    ...(!clear && syncHeld !== undefined && noShippingService ? { noShippingService: true as const } : {}),
     ...(!clear && syncFinish !== undefined ? { syncFinish } : {}),
   };
 }
@@ -180,6 +190,7 @@ function TestingSeedDashboardContent() {
             error: asked.syncError,
             recovered: asked.syncRecovered,
             ...(asked.syncHeld !== undefined ? { held: asked.syncHeld } : {}),
+            ...(asked.noShippingService ? { noShippingService: true } : {}),
           });
           done.push(...syncReadout(r.platforms));
         }

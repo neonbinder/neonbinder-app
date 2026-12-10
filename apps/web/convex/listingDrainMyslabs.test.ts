@@ -765,6 +765,29 @@ describe("MySlabs drain: withdraw, relist, and what is never touched", () => {
     expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "pending" });
     expect(await record(s, v.variantId)).toMatchObject({ status: "idle" });
   });
+
+  test("a DELETE refused 400 is that card's rejection with MySlabs' own sanitised line and a full stop", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    await drain(s);
+    await withdrawn(s, card, v.variantId, copy.copyId as string);
+    myslabs.fail("DELETE /slabs/{id}", 400, { detail: "slab cannot be removed", title: ["bad"] });
+    await drain(s);
+    const rec = await record(s, v.variantId);
+    expect(rec?.problems).toEqual([{ cardId: card, reason: "rejected", detail: "slab cannot be removed." }]);
+    expect(JSON.stringify(rec)).not.toContain("bad");
+  });
+
+  test("a DELETE refused 400 with no readable body keeps the withdraw step's own sentence", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    await drain(s);
+    await withdrawn(s, card, v.variantId, copy.copyId as string);
+    myslabs.fail("DELETE /slabs/{id}", 400, {});
+    await drain(s);
+    const rec = await record(s, v.variantId);
+    expect(rec?.problems).toEqual([{ cardId: card, reason: "rejected", detail: MYSLABS_CARD_REJECTED.withdraw }]);
+  });
 });
 
 describe("MySlabs drain: a crash between create and record", () => {
@@ -956,7 +979,7 @@ describe("MySlabs drain: MySlabs' answers", () => {
     }
   });
 
-  test("a 400 on one card is that card's rejection in NB's words; the others still go up", async () => {
+  test("a 400 on one card is that card's rejection with MySlabs' own line; the others still go up", async () => {
     const s = await setup();
     const v = await seedVariant(s.t, { cards: [{ number: "1" }, { number: "2" }] });
     for (const cardId of v.cardIds) await addWithPhoto(s, cardId, { homeId: s.box, condition: "Near Mint", minPriceCents: 2500 });
@@ -965,10 +988,46 @@ describe("MySlabs drain: MySlabs' answers", () => {
     await drain(s);
     expect(myslabs.slabs.size).toBe(1);
     const rec = await record(s, v.variantId);
-    expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], reason: "rejected", detail: MYSLABS_CARD_REJECTED.publish }]);
-    expect(JSON.stringify(rec)).not.toContain("price is invalid");
+    expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], reason: "rejected", detail: "price is invalid." }]);
+    // Only the one sanitised line: the other field's text never rides along.
+    expect(JSON.stringify(rec)).not.toContain("bad");
     // The refused card has no link left posting.
     expect(await linkFor(s, v.cardIds[0], "R-A")).toMatchObject({ status: "ended" });
+  });
+
+  test("a refusal with no readable body keeps the step's own sentence", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", minPriceCents: 2500 });
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    myslabs.fail("POST /slabs", 400, {});
+    await drain(s);
+    const rec = await record(s, v.variantId);
+    expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], reason: "rejected", detail: MYSLABS_CARD_REJECTED.publish }]);
+  });
+
+  test("a long refusal reason is capped at the stored detail's limit, ending in an ellipsis", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", minPriceCents: 2500 });
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    myslabs.fail("POST /slabs", 400, { detail: "word ".repeat(60) });
+    await drain(s);
+    const detail = (await record(s, v.variantId))?.problems[0]?.detail as string;
+    expect(detail).toHaveLength(160);
+    expect(detail.endsWith("…")).toBe(true);
+  });
+
+  test("a URL in the refusal reason is stored trimmed of its query and credentials", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", minPriceCents: 2500 });
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    myslabs.fail("POST /slabs", 400, { detail: "Could not fetch https://cdn.example.com/a/b.jpg?sig=SECRET&x=1 now" });
+    await drain(s);
+    const detail = (await record(s, v.variantId))?.problems[0]?.detail as string;
+    expect(detail).toBe("Could not fetch https://cdn.example.com/a/b.jpg now.");
+    expect(detail).not.toContain("SECRET");
   });
 
   test("a 403 on the first POST is notSeller: the drain stops and says so in NB's words", async () => {
@@ -1022,7 +1081,7 @@ describe("MySlabs drain: MySlabs' answers", () => {
     await drain(s);
     expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
     expect((await record(s, v.variantId))?.problems).toEqual([
-      { cardId: card, reason: "rejected", detail: MYSLABS_CARD_REJECTED.offers },
+      { cardId: card, reason: "rejected", detail: "sold." },
     ]);
   });
 });

@@ -22,6 +22,7 @@ import {
   whenSynced,
 } from "./copy";
 import { expectAccessibleInBothModes } from "@/lib/testing/axe";
+import { EBAY_NO_SHIPPING_SERVICE_REFUSAL } from "@/lib/marketplace/listing-copy";
 import { PageApiContext } from "../../pageApi";
 import { CollectionStoreContext, type CollectionData, type CollectionStoreValue } from "../../data/store";
 import {
@@ -354,7 +355,7 @@ describe("the Sync status screen", () => {
     expect(rows[1].textContent).toContain("7 held back:");
     expect(rows[1].textContent).toContain(`#1 Nolan Ryan ${PROBLEM_COPY.noPrice}`);
     expect(rows[1].textContent).toContain(
-      "BuySportsCards turned this one down. NeonBinder sent 2 for Near Mint, but the listing didn't take it.",
+      "BuySportsCards turned this one down. Reason: NeonBinder sent 2 for Near Mint, but the listing didn't take it.",
     );
     expect(rows[1].textContent).not.toContain("They said");
     expect(rows[1].textContent).toContain("A BuySportsCards card we can't match");
@@ -520,6 +521,25 @@ describe("the Sync status screen", () => {
     for (const reason of Object.keys(PROBLEM_COPY) as (keyof typeof PROBLEM_COPY)[]) {
       expect(problemSentence({ reason, detail: "duplicate" }, true)).not.toMatch(TO_THE_COLLECTOR);
     }
+  });
+
+  it("a refusal reads \"Reason: ...\" to the collector, and eBay's 25007 reads as the collector's to the admin (NEO-762)", () => {
+    const refused = set({
+      problemsTotal: 1,
+      problems: [{ reason: "rejected", cardNo: "9", cardLabel: "Nolan Ryan", detail: EBAY_NO_SHIPPING_SERVICE_REFUSAL }],
+    });
+    draw({ platforms: [bsc({ platform: "ebay", sets: [refused] })] });
+    expect(
+      screen.getByText(`eBay turned this one down. Reason: ${EBAY_NO_SHIPPING_SERVICE_REFUSAL}`, { exact: false }),
+    ).toBeTruthy();
+    cleanup();
+    draw({ platforms: [bsc({ platform: "ebay", sets: [refused] })] }, { readOnly: true });
+    expect(
+      screen.getByText("eBay turned this one down. Reason: No shipping service on the shipping policy the collector's listing uses.", {
+        exact: false,
+      }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/press Sync|Check your shipping/)).toBeNull();
   });
 
   it("the pure helpers: glyph, line and counts", () => {

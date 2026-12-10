@@ -18,6 +18,8 @@ import {
   type LedgerLine,
 } from "./SyncStatusView";
 import {
+  EBAY_PATH,
+  EBAY_SETTINGS_LINK,
   EBAY_SETUP_LINE,
   PLATFORM_NAME,
   PLATFORM_PROFILE_PATH,
@@ -27,6 +29,7 @@ import {
   errorsLoadedLine,
   cardErrorWhere,
   errorsListName,
+  fixIsInEbaySettings,
   pausedLine,
   problemCardName,
   problemSentence,
@@ -519,6 +522,15 @@ function ErrorBlock({
           </ErrorItem>
         ))}
       </ul>
+      {shown.some(fixIsInEbaySettings) && (
+        // NEO-762 (Jason: "include direct links to where the user can fix it"): a refused card's fix is in eBay's settings, not on the card. One link per set and platform, beside its errors, never inside a card button.
+        <p>
+          <Link to={EBAY_PATH} className={`${LINK} inline-flex min-h-11 items-center text-sm sm:min-h-0`}>
+            {EBAY_SETTINGS_LINK}
+            <span className="sr-only"> for {set.setLabel}</span>
+          </Link>
+        </p>
+      )}
       {hasMore && (
         <button
           type="button"
@@ -570,11 +582,9 @@ function CardError({
 }) {
   const reasonId = useId();
   const label = problemCardName(problem, platform);
-  const detail = problem.detail?.trim();
   // On this screen the report is right below, so the sentence says "Report it" (the dashboard's wording).
-  // A refusal's own text follows it as "Reason: ..." (the sentence alone, so the text is not said twice).
-  const refused = problem.reason === "rejected" && !!detail;
-  const sentence = problemSentence(refused ? { reason: problem.reason } : problem, false, platform, "dashboard");
+  // A refusal's own text follows it as "Reason: ..." (`problemSentence` joins it, the same everywhere).
+  const sentence = problemSentence(problem, false, platform, "dashboard");
   const { cardId } = problem;
   return (
     <>
@@ -592,10 +602,7 @@ function CardError({
       ) : (
         <span className="font-semibold text-ink">{label}</span>
       )}{" "}
-      <span id={reasonId}>
-        {sentence}
-        {refused && ` Reason: ${detail}`}
-      </span>
+      <span id={reasonId}>{sentence}</span>
     </>
   );
 }

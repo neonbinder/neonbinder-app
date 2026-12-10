@@ -19,6 +19,7 @@ import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
+import { SCAN_PAGE_TOKEN_RE } from "../lib/shipping/scan-page-link";
 
 // convex-test requires import.meta.glob to discover all modules.
 const modules = (
@@ -370,6 +371,52 @@ describe("recordLabelPurchase", () => {
     expect(row.trackingStatus).toBe("in_transit");
     expect(row.publicTrackingUrl).toBeUndefined();
     expect(row.scans?.[0].message).toHaveLength(200);
+  });
+});
+
+// NEO-764 — the buyer's scan page token is minted at purchase and read back.
+describe("recordLabelPurchase — scan page token", () => {
+  test("a purchase gets a 22-character base64url token, and two purchases differ", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.shipping.recordLabelPurchase, purchaseArgs({ trackingCode: "one" }));
+    await t.mutation(internal.shipping.recordLabelPurchase, purchaseArgs({ trackingCode: "two" }));
+
+    const rows = await t.run(async (ctx) => ctx.db.query("labelPurchases").collect());
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.scanPageToken).toMatch(SCAN_PAGE_TOKEN_RE);
+    expect(rows[0].scanPageToken).not.toBe(rows[1].scanPageToken);
+  });
+
+  test("the token is not the tracking code, the shipment id or the row id", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.shipping.recordLabelPurchase, purchaseArgs());
+
+    const [row] = await t.run(async (ctx) => ctx.db.query("labelPurchases").collect());
+    expect([row.trackingCode, row.easypostShipmentId, row._id]).not.toContain(row.scanPageToken);
+  });
+
+  // The doc validator is hand-kept: leave the field out and the query throws a
+  // return-validation error for every seller with a token.
+  test("listMyLabelPurchases returns a row that has a token", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.shipping.recordLabelPurchase, purchaseArgs());
+
+    const rows = await t
+      .withIdentity({ subject: USER })
+      .query(api.shipping.listMyLabelPurchases, {});
+    expect(rows).toHaveLength(1);
+    expect(rows[0].scanPageToken).toMatch(SCAN_PAGE_TOKEN_RE);
+  });
+
+  test("listMyLabelPurchases still returns a row bought before tokens existed", async () => {
+    const t = convexTest(schema, modules);
+    await seedPurchase(t, USER, "old");
+
+    const rows = await t
+      .withIdentity({ subject: USER })
+      .query(api.shipping.listMyLabelPurchases, {});
+    expect(rows).toHaveLength(1);
+    expect(rows[0].scanPageToken).toBeUndefined();
   });
 });
 

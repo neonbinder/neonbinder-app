@@ -5,16 +5,22 @@
  * NEONBINDER_TEST_BSC_STALL_CARD_IDS. Default TTL 10 minutes.
  */
 
-export type FaultKind = "429" | "503" | "delay" | "hang" | "reset" | "ebayError" | "unauthorized" | "forbidden";
-const KINDS: readonly FaultKind[] = ["429", "503", "delay", "hang", "reset", "ebayError", "unauthorized", "forbidden"];
+export type FaultKind = "429" | "503" | "delay" | "hang" | "reset" | "ebayError" | "unauthorized" | "forbidden" | "myslabsRefusal";
+const KINDS: readonly FaultKind[] = ["429", "503", "delay", "hang", "reset", "ebayError", "unauthorized", "forbidden", "myslabsRefusal"];
 /** Kinds that answer in eBay's own bodies, so only an eBay template may carry them (CONTRACT.md, "Faults on eBay paths"). */
 const EBAY_ONLY_KINDS: ReadonlySet<FaultKind> = new Set<FaultKind>(["ebayError"]);
 /**
  * Kinds that answer a marketplace's own 401 or 403 body (CONTRACT.md, "Faults
  * on eBay paths", "Faults on MySlabs paths"): `unauthorized` on an `ebay/` or
- * a `myslabs/` template, `forbidden` on a `myslabs/` template only.
+ * a `myslabs/` template, `forbidden` on a `myslabs/` template only. (Not an
+ * auth answer, `myslabsRefusal` rides the same prefix check: MySlabs' 400 for
+ * a slab write it refuses, `myslabs/` only.)
  */
-const MARKETPLACE_AUTH_PREFIXES: Readonly<Record<string, readonly string[]>> = { unauthorized: ["ebay/", "myslabs/"], forbidden: ["myslabs/"] };
+const MARKETPLACE_AUTH_PREFIXES: Readonly<Record<string, readonly string[]>> = {
+  unauthorized: ["ebay/", "myslabs/"],
+  forbidden: ["myslabs/"],
+  myslabsRefusal: ["myslabs/"],
+};
 export const MAX_EBAY_ERROR_IDS = 10;
 
 export interface FaultRule {

@@ -20,7 +20,7 @@ import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { drainOwnerImpl, type DrainCtx, type DrainReport } from "./listingDrain";
 import { EBAY_SETUP_INCOMPLETE_ERROR } from "./listingDrain";
-import { EBAY_CARD_REJECTED, EBAY_PUBLISH_CONCURRENCY, EBAY_STEP_SAYS, inPool } from "./listingDrainEbay";
+import { EBAY_CARD_REJECTED, EBAY_OBSERVED_REFUSALS, EBAY_PUBLISH_CONCURRENCY, EBAY_STEP_SAYS, inPool } from "./listingDrainEbay";
 import { EBAY_SANDBOX_TEST_PICTURE_URL } from "./lib/ebayEnv";
 import { EBAY_PUBLISH_RETRY_PAUSE_MS } from "./adapters/ebaySeller";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
@@ -1389,7 +1389,7 @@ describe("eBay drain: the setup gate and configuration", () => {
 });
 
 describe("eBay drain: eBay's answers", () => {
-  test("an item eBay refuses is rejected in NB's words (its error id only in the log), and the other card still lists", async () => {
+  test("an item eBay refuses is rejected with eBay's own line (its error id only in the log), and the other card still lists", async () => {
     const s = await setup();
     const v = await seedVariant(s.t, { cards: [{ number: "1" }, { number: "2" }] });
     await addWithPhoto(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", minPriceCents: 500 }, "a");
@@ -1402,8 +1402,7 @@ describe("eBay drain: eBay's answers", () => {
     await drain(s);
 
     const rec = await record(s, v.variantId);
-    expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], reason: "rejected", detail: EBAY_CARD_REJECTED.items }]);
-    expect(JSON.stringify(rec)).not.toContain("RAW-EBAY-TEXT");
+    expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], reason: "rejected", detail: "RAW-EBAY-TEXT." }]);
     expect(JSON.stringify(rec)).not.toContain("25709");
     // eBay's id goes to the structured log line, with the step it hit.
     const rejected = logs.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("ebay_listing_rejected"));
@@ -1422,7 +1421,7 @@ describe("eBay drain: eBay's answers", () => {
     expect(rec?.counts).toMatchObject({ listed: 1, skipped: 1 });
   });
 
-  test("a bulk item call eBay answers 400 logs each entry's message and parameters, and the record keeps NB's words", async () => {
+  test("a bulk item call eBay answers 400 logs each entry's message and parameters, and the record keeps only eBay's message line", async () => {
     const s = await setup();
     const { v, card } = await oneCard(s);
     const sku = `NB2-${card}-NM`;
@@ -1464,8 +1463,11 @@ describe("eBay drain: eBay's answers", () => {
       },
     ]);
     const rec = await record(s, v.variantId);
-    expect(rec?.problems).toEqual([{ cardId: card, reason: "rejected", detail: EBAY_CARD_REJECTED.items }]);
-    expect(JSON.stringify(rec)).not.toContain("RAW-EBAY");
+    // The first entry's message, finished as a sentence: never the long message, parameters or ids.
+    expect(rec?.problems).toEqual([{ cardId: card, reason: "rejected", detail: "RAW-EBAY-TEXT about an aspect." }]);
+    expect(JSON.stringify(rec)).not.toContain("RAW-EBAY-LONG");
+    expect(JSON.stringify(rec)).not.toContain("aspectName");
+    expect(JSON.stringify(rec)).not.toContain("Card Number");
     expect(JSON.stringify(rec)).not.toContain("25717");
   });
 
@@ -1541,7 +1543,10 @@ describe("eBay drain: eBay's answers", () => {
     expect(await linkOf(s, fine, "NM")).toMatchObject({ status: "live", listingId: expect.any(String) });
     const rec = await record(s, v.variantId);
     expect(rec?.status).not.toBe("error");
-    expect(rec?.problems).toEqual([expect.objectContaining({ cardId: refused, reason: "rejected", detail: EBAY_CARD_REJECTED.publish })]);
+    // 25007 on publish is a refusal eBay has been seen to return: NB's sentence, not eBay's text.
+    expect(rec?.problems).toEqual([
+      expect.objectContaining({ cardId: refused, reason: "rejected", detail: EBAY_OBSERVED_REFUSALS.publish?.[25007] }),
+    ]);
     expect(JSON.stringify(rec)).not.toContain("RAW-EBAY-TEXT");
   });
 
@@ -1657,7 +1662,10 @@ describe("eBay drain: eBay's answers", () => {
     ]);
     expect(await linkOf(s, card, "NM")).toMatchObject({ status: "draft" });
     expect((await linkOf(s, card, "NM"))?.listingId).toBeUndefined();
-    expect((await record(s, v.variantId))?.problems[0]).toMatchObject({ reason: "rejected", detail: EBAY_CARD_REJECTED.publish });
+    expect((await record(s, v.variantId))?.problems[0]).toMatchObject({
+      reason: "rejected",
+      detail: EBAY_OBSERVED_REFUSALS.publish?.[25007],
+    });
     expect((await record(s, v.variantId))?.counts.listed).toBe(0);
   });
 });
@@ -1752,7 +1760,7 @@ describe("eBay drain: a busy publish is tried once more", () => {
     expect(order).toHaveLength(1);
     expect(pauses).toEqual([]);
     expect(await linkOf(s, card, "NM")).toMatchObject({ status: "draft" });
-    expect((await record(s, v.variantId))?.problems[0]).toMatchObject({ reason: "rejected", detail: EBAY_CARD_REJECTED.publish });
+    expect((await record(s, v.variantId))?.problems[0]).toMatchObject({ reason: "rejected", detail: "RAW-EBAY-TEXT." });
   });
 
   test("eBay refusing the seller (403) is not retried: the run stops", async () => {
@@ -2103,6 +2111,30 @@ describe("eBay drain: the run's steps (NEO-415)", () => {
     expect(ebay.writes()).toHaveLength(0);
   });
 
+  test("NB's 25007 sentence is the one Jason set (NEO-762), and it fits the stored detail whole", () => {
+    const sentence = EBAY_OBSERVED_REFUSALS.publish?.[25007] as string;
+    expect(sentence).toBe(
+      "No shipping service on the shipping policy this listing uses. Check your shipping policies in Profile → Credentials → eBay, then press Sync.",
+    );
+    // Stored at most 160 characters: a cut would drop the end of the instruction.
+    expect(sentence.length).toBeLessThanOrEqual(160);
+    // It no longer opens with the marketplace's name (the line reads "eBay turned this one down. Reason: ...").
+    expect(sentence).not.toMatch(/^eBay/);
+  });
+
+  test("25007 is NB's sentence only on publish: refusing an item with 25007 shows eBay's own line", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s);
+    ebay.rejectItemSkus.add(`NB2-${card}-NM`);
+    ebay.itemRejection = { errorId: 25007, message: "RAW-EBAY-TEXT" };
+
+    await drain(s);
+
+    const rec = await record(s, v.variantId);
+    expect(rec?.problems).toEqual([{ cardId: card, reason: "rejected", detail: "RAW-EBAY-TEXT." }]);
+    expect(JSON.stringify(rec)).not.toContain(EBAY_OBSERVED_REFUSALS.publish?.[25007] as string);
+  });
+
   test("eBay refusing the items marks that step failed, drops the later steps, and says so in NB words", async () => {
     const s = await setup();
     const { v } = await oneCard(s);
@@ -2149,7 +2181,7 @@ describe("eBay drain: the run's steps (NEO-415)", () => {
     expect(await stepsOf(s, v.variantId)).toEqual(["check: failed"]);
   });
 
-  test("a withdraw eBay refuses: the step finishes (the run goes on), the card says so in NB words", async () => {
+  test("a withdraw eBay refuses: the step finishes (the run goes on), the card shows eBay's line", async () => {
     const s = await setup();
     const { v, card, copy } = await oneCard(s);
     await drain(s);
@@ -2160,7 +2192,7 @@ describe("eBay drain: the run's steps (NEO-415)", () => {
     failPath("/withdraw", 400, 25013);
     await drain(s);
     const rec = await record(s, v.variantId);
-    expect(rec?.problems).toEqual([expect.objectContaining({ reason: "rejected", detail: EBAY_CARD_REJECTED.withdraw })]);
+    expect(rec?.problems).toEqual([expect.objectContaining({ reason: "rejected", detail: "RAW-EBAY-TEXT." })]);
     expect(JSON.stringify(rec)).not.toContain("25013");
     expect(await stepsOf(s, v.variantId)).toEqual(["check: done", "withdraw: done"]);
   });
@@ -2283,7 +2315,7 @@ describe("eBay drain: photo uploads eBay will not take", () => {
     expect(await stepsOf(s, v.variantId)).toEqual(["check: done", "photos: failed", "items: done", "offers: done", "publish: done"]);
   });
 
-  test("a picture eBay refuses (400) is that card's problem in NB words; the other card lists and the run is ok", async () => {
+  test("a picture eBay refuses (400) is that card's problem with eBay's line; the other card lists and the run is ok", async () => {
     const s = await setup();
     const v = await twoCards(s);
     const media = mediaAnswers([{ status: 400, errorId: 190203 }]);
@@ -2293,7 +2325,7 @@ describe("eBay drain: photo uploads eBay will not take", () => {
     expect(media.uploads).toBe(2);
     const rec = await record(s, v.variantId);
     expect(rec?.status).toBe("idle");
-    expect(rec?.problems).toEqual([expect.objectContaining({ reason: "rejected", detail: EBAY_CARD_REJECTED.photos })]);
+    expect(rec?.problems).toEqual([expect.objectContaining({ reason: "rejected", detail: "RAW-EBAY-TEXT." })]);
     const refusedCard = rec?.problems[0].cardId;
     const other = v.cardIds.find((cardId) => cardId !== refusedCard);
     expect(ebay.offerFor(`NB2-${other}-NM`)?.status).toBe("PUBLISHED");

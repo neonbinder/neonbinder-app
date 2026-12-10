@@ -1316,7 +1316,10 @@ export const myslabsListingTargetValidator = v.union(
  *   noCondition    a copy with no condition NB can map to the platform's
  *   graded         a graded copy (raw only, NEO-373 does slabs)
  *   notOnSheet     the platform's sheet for this variant has no row for it
- *   rejected       the platform refused the row; `detail` says what it said
+ *   rejected       the platform refused the row; `detail` is NB's sentence
+ *                  for a refusal NB has seen the platform return, else the
+ *                  platform's own one-line reason, sanitised and capped
+ *                  (NEO-762), else NB's sentence for the step
  *   missingAspect  (eBay) a field eBay requires for the card category is not
  *                  one NB can fill for this card; `detail` is eBay's aspect
  *                  name as eBay sent it: it describes eBay's requirement,
@@ -2156,9 +2159,20 @@ export default defineSchema({
     // EasyPost, so a click loop cannot burn the seller's key or 429 the buy
     // path. Distinct from `trackerUpdatedAt`, which is EasyPost's clock.
     lastRefreshAt: v.optional(v.number()),
+
+    // NEO-764 — the buyer's scan page, `/track/<token>`. A BEARER CREDENTIAL:
+    // anyone holding the token reads this row's status and scans, with no
+    // sign-in. 16 random bytes as 22 base64url characters, minted at purchase
+    // (`shipmentTracking.newScanPageToken`). Never a Convex id and never the
+    // tracking code. It must never reach a log, an error message or a
+    // returned row (`publicTracking.scanPage` reads it only as the index key).
+    // Optional for good: rows bought before this shipped are filled by
+    // `backfillScanPageTokens`, and a row with none simply has no link.
+    scanPageToken: v.optional(v.string()),
   })
     .index("by_user", ["userId"])
-    .index("by_shipment", ["easypostShipmentId"]),
+    .index("by_shipment", ["easypostShipmentId"])
+    .index("by_scan_page_token", ["scanPageToken"]),
 
   /**
    * NEO-121 — one row per seller, holding that seller's EasyPost webhook
@@ -5785,7 +5799,9 @@ export default defineSchema({
      * At most 200 (the writer caps; `problemsTotal` holds the true count).
      * `cardId` is absent only for a platform row NB cannot tie to a card
      * (then `platformCardId` names it, server-side only: no public reader
-     * returns it). `detail` is a short NB-written sentence, never a
+     * returns it). `detail` is a short NB-written sentence or, on a
+     * `rejected` card, the marketplace's own one-line reason, sanitised and
+     * capped at 160 (`lib/refusalDetail`; NEO-762); never a raw
      * marketplace value.
      */
     problems: v.array(

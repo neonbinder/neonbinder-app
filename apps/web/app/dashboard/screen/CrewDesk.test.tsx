@@ -57,10 +57,10 @@ const ask = (over: Partial<CrewAsk> & Pick<CrewAsk, "id" | "kind">): CrewAsk => 
 
 describe("the lead over a set's held-back cards says who fixes them", () => {
   const base = { marketplace: "ebay" as const };
-  it("the collector: each card's own fix (unchanged)", () => {
-    expect(heldLead({ ...base, heldBack: 1 })).toBe("1 card held back from eBay. Fix it on the card and it goes up next sync:");
+  it("the collector: fix what each card says, wherever the fix is (NEO-762)", () => {
+    expect(heldLead({ ...base, heldBack: 1 })).toBe("1 card held back from eBay. Fix what it says and it goes up next sync:");
     expect(heldLead({ ...base, heldBack: 3 })).toBe(
-      "3 cards held back from eBay. Fix each one on its card and it goes up next sync:",
+      "3 cards held back from eBay. Fix what each one says and it goes up next sync:",
     );
   });
 
@@ -71,6 +71,10 @@ describe("the lead over a set's held-back cards says who fixes them", () => {
     expect(heldLead({ ...base, heldBack: 4, crewFix: "all" })).toBe(
       "4 cards held back from eBay. Our crew has to fix these, so give us a shout.",
     );
+  });
+
+  it("a set holding only refused cards has no crew lead (NEO-762: they are reportable, not the crew's to fix)", () => {
+    expect(heldLead({ ...base, heldBack: 2 })).not.toMatch(/crew/i);
   });
 
   it("a report the crew marked fixed drops the shout: the line under the tiles says where it stands", () => {
@@ -196,7 +200,7 @@ describe("a mixed set's tiles say which cards are the crew's", () => {
     const data = getDashboard();
     const status = data.syncStatus!;
     const finest = status.problems[1];
-    const cards = finest.cards.slice(0, size).map((c, i) => (i < crew ? { ...c, code: i % 2 ? ("rejected" as const) : ("noLink" as const) } : c));
+    const cards = finest.cards.slice(0, size).map((c, i) => (i < crew ? { ...c, code: i % 2 ? ("notOnSheet" as const) : ("noLink" as const) } : c));
     const set: SyncProblemSet = { ...finest, cards, heldBack: size, variantId: "variant-2", crewFix: crew === size ? "all" : "some" };
     return { data: { ...data, syncStatus: { ...status, problems: [status.problems[0], set] } }, set };
   }
@@ -252,6 +256,45 @@ describe("a mixed set's tiles say which cards are the crew's", () => {
     draw(data, crewOf());
     expect(set.crewFix).toBe("all");
     expect(screen.queryAllByText("On our crew")).toHaveLength(3);
+  });
+
+  it("a refused card is pink and sorts first but has no \"On our crew\" pill, and its set keeps the Report (NEO-762)", () => {
+    const { data, set } = mixedSet(3, 0);
+    const cards = set.cards.map((c, i) => (i === 0 ? { ...c, code: "rejected" as const, reason: "eBay turned this one down. Reason: It didn't go live." } : c));
+    const refused: SyncProblemSet = { ...set, cards, crewFix: undefined, reportable: true };
+    draw({ ...data, syncStatus: { ...data.syncStatus!, problems: [data.syncStatus!.problems[0], refused] } }, crewOf());
+    const items = tiles(refused);
+    expect(items).toHaveLength(3);
+    expect(within(items[0]).getByText("eBay turned this one down. Reason: It didn't go live.")).toBeTruthy();
+    expect(within(items[0]).getByRole("link").className).toContain("border-notice-danger-rule");
+    expect(within(items[1]).getByRole("link").className).toContain("border-notice-warn-rule");
+    expect(within(items[0]).queryByText("On our crew")).toBeNull();
+    expect(screen.queryAllByText("On our crew")).toHaveLength(0);
+    expect(screen.queryByText(/Our crew has to fix/)).toBeNull();
+    // The Report stays, so they can still ask the crew.
+    expect(reportButton(refused)).not.toBeNull();
+  });
+
+  it("a set with a card that needs eBay's settings links there once, beside the Report, outside every tile (NEO-762)", () => {
+    const { data, set } = mixedSet(3, 0);
+    const cards = set.cards.map((c, i) =>
+      i < 2 ? { ...c, code: "rejected" as const, reason: "eBay turned this one down.", inEbaySettings: true as const } : c,
+    );
+    const refused: SyncProblemSet = { ...set, cards, crewFix: undefined, reportable: true };
+    draw({ ...data, syncStatus: { ...data.syncStatus!, problems: [data.syncStatus!.problems[0], refused] } }, crewOf());
+    const links = screen.getAllByRole("link", { name: `Open eBay settings for ${refused.setLabel}` });
+    expect(links).toHaveLength(1);
+    expect(links[0].getAttribute("href")).toBe("/profile/credentials?platform=ebay");
+    // Never nested in a tile: a tile is already a link.
+    expect(links[0].parentElement?.closest("a")).toBeNull();
+    expect(links[0].parentElement?.tagName).toBe("P");
+    expect(reportButton(refused)).not.toBeNull();
+  });
+
+  it("no link when no card in the set needs eBay's settings (the card fixes it)", () => {
+    const { data } = mixedSet(3, 0);
+    draw(data, crewOf());
+    expect(screen.queryByRole("link", { name: /Open eBay settings/ })).toBeNull();
   });
 
   it("the demo's one pink tile wears the words too, and its fix tiles carry none", () => {

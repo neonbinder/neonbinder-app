@@ -61,6 +61,7 @@ import {
   pushesCounts,
 } from "./listingOutbox";
 import { VISIT_GAP_MS } from "./dashboard";
+import { newScanPageToken } from "./shipmentTracking";
 import type { ActionCtx } from "./_generated/server";
 import {
   applySaleLinesCore,
@@ -73,6 +74,7 @@ import {
 } from "./listingSales";
 import { ebayLineTitle, projectEbayOrder } from "./lib/ebayListing";
 import { TEST_OUTBOX_SEQ, TEST_SALE_ORDER_PREFIX, TEST_SYNC_MARK } from "./lib/testSeedMarks";
+import { EBAY_NO_SHIPPING_SERVICE_REFUSAL } from "../lib/marketplace/listing-copy";
 import { bscConditionFor, type BscEra } from "./lib/bscConditions";
 import { buildListingSku } from "./lib/listingSku";
 import { foldBscTargets, type ListingCopy } from "./lib/bscSheetPlan";
@@ -121,6 +123,12 @@ import { MAX_MINOR_LEAGUE_CLASSES, minorLeagueClassesValidator } from "./lib/lea
 type ScanFixtureResult = {
   purchaseId: Id<"labelPurchases">;
   scans: number;
+  applied: boolean;
+};
+
+/** What {@link seedMyTestProblemLabels} hands back; named for the same inference-cycle reason as {@link ScanFixtureResult}. */
+type ProblemScanFixtureResult = {
+  purchaseIds: Id<"labelPurchases">[];
   applied: boolean;
 };
 
@@ -552,6 +560,8 @@ export const fakeBscFaultRuleValidator = v.object({
     // NEO-555 — the two kinds that answer in eBay's own bodies; their template must start `ebay/`.
     v.literal("ebayError"),
     v.literal("unauthorized"),
+    // NEO-770 — answers MySlabs' recorded 400 grade refusal; its template must start `myslabs/`.
+    v.literal("myslabsRefusal"),
   ),
   delayMs: v.optional(v.number()),
   retryAfterS: v.optional(v.number()),
@@ -635,6 +645,9 @@ export function checkFakeBscFaultRules(rules: FakeBscFaultRule[]): void {
     const ebayKind = rule.kind === "ebayError" || rule.kind === "unauthorized";
     if (ebayKind && !template.startsWith("ebay/")) {
       throw new Error(`A ${rule.kind} fault's pathTemplate must start with ebay/`);
+    }
+    if (rule.kind === "myslabsRefusal" && !template.startsWith("myslabs/")) {
+      throw new Error("A myslabsRefusal fault's pathTemplate must start with myslabs/");
     }
     if (rule.kind === "ebayError") {
       if (!isWholeIn(rule.status, 400, 599) || rule.status === undefined) {
@@ -2383,7 +2396,14 @@ export const seedMyTestCredentials = action({
     // flow that asks only for it pays for no marketplace logins.
     const requested = args.sites ?? ["buysportscards", "sportlots"];
     const wantsScanFixture = requested.includes(SCAN_FIXTURE_SELECTOR);
-    const sites = requested.filter((site) => site !== SCAN_FIXTURE_SELECTOR);
+    const wantsEmptyScanFixture = requested.includes(EMPTY_SCAN_FIXTURE_SELECTOR);
+    const wantsProblemScanFixture = requested.includes(PROBLEM_SCAN_FIXTURE_SELECTOR);
+    const sites = requested.filter(
+      (site) =>
+        site !== SCAN_FIXTURE_SELECTOR &&
+        site !== EMPTY_SCAN_FIXTURE_SELECTOR &&
+        site !== PROBLEM_SCAN_FIXTURE_SELECTOR,
+    );
     const seeded: SeededSite[] = [];
 
     if (wantsScanFixture) {
@@ -2392,6 +2412,22 @@ export const seedMyTestCredentials = action({
         { userId },
       );
       seeded.push({ site: SCAN_FIXTURE_SELECTOR, stored: fixture.scans > 0 });
+    }
+
+    if (wantsEmptyScanFixture) {
+      const emptyFixture: ScanFixtureResult = await ctx.runMutation(
+        internal.testing.seedMyTestEmptyLabel,
+        { userId },
+      );
+      seeded.push({ site: EMPTY_SCAN_FIXTURE_SELECTOR, stored: emptyFixture.applied });
+    }
+
+    if (wantsProblemScanFixture) {
+      const problemFixture: ProblemScanFixtureResult = await ctx.runMutation(
+        internal.testing.seedMyTestProblemLabels,
+        { userId },
+      );
+      seeded.push({ site: PROBLEM_SCAN_FIXTURE_SELECTOR, stored: problemFixture.applied });
     }
 
     for (const site of sites) {
@@ -2699,12 +2735,93 @@ export const seedMyTestCredentials = action({
 // EasyPost object, so no flow can accidentally act on one.
 
 /**
+ * NEO-764 — the seller identity the buyer page shows. Gives the test user a
+ * public profile with a fixed display name (no photo, so the page shows the
+ * initial), so a spec can assert the store name. An existing profile keeps its
+ * username and everything else; only its display name is set. A new profile's
+ * username carries a short random suffix (never the Clerk user id), checked
+ * against `by_username` and redrawn on a clash.
+ */
+const SCAN_FIXTURE_STORE_NAME = "Dugout Card Shop";
+
+async function ensureScanFixtureProfile(ctx: MutationCtx, userId: string): Promise<void> {
+  const existing = await ctx.db
+    .query("publicProfiles")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .first();
+  const now = Date.now();
+  if (existing) {
+    if (existing.displayName !== SCAN_FIXTURE_STORE_NAME) {
+      await ctx.db.patch(existing._id, { displayName: SCAN_FIXTURE_STORE_NAME, updatedAt: now });
+    }
+    return;
+  }
+  const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+  let username = "";
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    let suffix = "";
+    for (let i = 0; i < 8; i += 1) suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+    const candidate = `dugout-shop-${suffix}`;
+    const taken = await ctx.db
+      .query("publicProfiles")
+      .withIndex("by_username", (q) => q.eq("username", candidate))
+      .first();
+    if (!taken) {
+      username = candidate;
+      break;
+    }
+  }
+  if (username === "") throw new Error("could not find a free username for the scan fixture profile");
+  await ctx.db.insert("publicProfiles", {
+    userId,
+    username,
+    displayName: SCAN_FIXTURE_STORE_NAME,
+    createdAt: now,
+    updatedAt: now,
+  });
+}
+
+/**
  * The name a flow passes in `sites` to ask for the scan fixture.
  *
  * Deliberately hyphenated and not a marketplace name, so it can never collide
  * with a real entry in {@link SEED_SITE_ENV}.
  */
 const SCAN_FIXTURE_SELECTOR = "label-scans";
+
+/**
+ * NEO-764 — an option on the scan fixture: a SECOND label row with a buyer
+ * link and no scans (status `pre_transit`), so a spec can reach the buyer
+ * page's no-scans state. `sites=label-scans,label-scans-empty` files both rows;
+ * `sites=label-scans-empty` alone files only this one. Like the main selector
+ * it is not a site and never triggers a marketplace login.
+ */
+const EMPTY_SCAN_FIXTURE_SELECTOR = "label-scans-empty";
+const EMPTY_SCAN_FIXTURE_SHIPMENT_ID = "shp_e2escanfixture0000000000000002";
+const EMPTY_SCAN_FIXTURE_TRACKER_ID = "trk_e2escanfixture0000000000000002";
+/** 31 digits, distinct from the main fixture's so the two rows' tracking suffixes differ. */
+const EMPTY_SCAN_FIXTURE_TRACKING_CODE = "0004012345678901234567890123499";
+/** Distinct from {@link SCAN_FIXTURE_RECIPIENT} so a spec can tell the rows apart by heading. */
+const EMPTY_SCAN_FIXTURE_RECIPIENT = "Scan Fixture Empty Buyer";
+
+/**
+ * NEO-764 — a third option on the scan fixture: TWO more label rows in a
+ * problem state, so a spec can reach the buyer page's problem copy. One was
+ * returned to sender (two scans), one failed (no scans).
+ * `sites=label-scans-problem` files both, alone or beside the other selectors.
+ * Not a site; never triggers a marketplace login. A spec reads each row's
+ * buyer link off the seller's Label History, by recipient heading, exactly as
+ * it does for the other two.
+ */
+const PROBLEM_SCAN_FIXTURE_SELECTOR = "label-scans-problem";
+const RETURNED_SCAN_FIXTURE_SHIPMENT_ID = "shp_e2escanfixture0000000000000003";
+const RETURNED_SCAN_FIXTURE_TRACKER_ID = "trk_e2escanfixture0000000000000003";
+const RETURNED_SCAN_FIXTURE_TRACKING_CODE = "0004012345678901234567890123488";
+const RETURNED_SCAN_FIXTURE_RECIPIENT = "Scan Fixture Returned Buyer";
+const FAILED_SCAN_FIXTURE_SHIPMENT_ID = "shp_e2escanfixture0000000000000004";
+const FAILED_SCAN_FIXTURE_TRACKER_ID = "trk_e2escanfixture0000000000000004";
+const FAILED_SCAN_FIXTURE_TRACKING_CODE = "0004012345678901234567890123477";
+const FAILED_SCAN_FIXTURE_RECIPIENT = "Scan Fixture Failed Buyer";
 
 /**
  * Synthetic EasyPost identifiers. `by_shipment` on this id is what makes the
@@ -2809,6 +2926,12 @@ export const seedMyTestLabelScans = internalMutation({
         throw new Error("Scan fixture: purchase row was not written");
       }
     }
+    // NEO-764: a fixture row filed before the buyer scan page existed has no
+    // token. A worker account lives as long as its deployment, so top it up.
+    if (row.scanPageToken === undefined) {
+      await ctx.db.patch(row._id, { scanPageToken: newScanPageToken() });
+    }
+    await ensureScanFixtureProfile(ctx, args.userId);
 
     const scans = [
       {
@@ -2876,6 +2999,209 @@ export const seedMyTestLabelScans = internalMutation({
       purchaseId: row._id,
       scans: scans.length,
       applied: result.applied,
+    };
+  },
+});
+
+/**
+ * NEO-764: file the second scan fixture, a label bought and not yet scanned:
+ * a buyer link, status `pre_transit`, no scans. Same safety as
+ * {@link seedMyTestLabelScans} (internal, fails closed in production, writes
+ * only through the product's own purchase writer, idempotent, never deletes).
+ * `applied` is true once the row exists.
+ */
+export const seedMyTestEmptyLabel = internalMutation({
+  args: { userId: v.string() },
+  returns: v.object({
+    purchaseId: v.id("labelPurchases"),
+    scans: v.number(),
+    applied: v.boolean(),
+  }),
+  handler: async (ctx, args): Promise<ScanFixtureResult> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test scan seeding is not enabled on this deployment");
+    }
+
+    const findRow = async () =>
+      await ctx.db
+        .query("labelPurchases")
+        .withIndex("by_shipment", (q) => q.eq("easypostShipmentId", EMPTY_SCAN_FIXTURE_SHIPMENT_ID))
+        .filter((q) => q.eq(q.field("userId"), args.userId))
+        .first();
+
+    let row = await findRow();
+    if (!row) {
+      await ctx.runMutation(internal.shipping.recordLabelPurchase, {
+        userId: args.userId,
+        easypostShipmentId: EMPTY_SCAN_FIXTURE_SHIPMENT_ID,
+        trackingCode: EMPTY_SCAN_FIXTURE_TRACKING_CODE,
+        costCents: 78,
+        weightOz: 1,
+        toAddress: {
+          name: EMPTY_SCAN_FIXTURE_RECIPIENT,
+          line1: "1 Capitol Way N",
+          city: "Olympia",
+          state: "WA",
+          postalCode: "98501",
+          country: "US",
+        },
+        labelUrl: "https://easypost-files.invalid/e2e-scan-fixture-empty-label.png",
+        // The tracker EasyPost returns with a label nobody has scanned yet.
+        tracker: {
+          trackerId: EMPTY_SCAN_FIXTURE_TRACKER_ID,
+          status: "pre_transit",
+          updatedAt: Date.now(),
+          scans: [],
+        },
+      });
+      row = await findRow();
+      if (!row) {
+        throw new Error("Empty scan fixture: purchase row was not written");
+      }
+    }
+    if (row.scanPageToken === undefined) {
+      await ctx.db.patch(row._id, { scanPageToken: newScanPageToken() });
+    }
+    await ensureScanFixtureProfile(ctx, args.userId);
+    return { purchaseId: row._id, scans: 0, applied: true };
+  },
+});
+
+/**
+ * NEO-764: file the problem-state scan fixtures: a letter returned to sender
+ * (two scans: the Madison postmark, then the return scan) and a label whose
+ * tracker failed (no scans). Same safety as {@link seedMyTestLabelScans}
+ * (internal, fails closed in production, writes only through the product's own
+ * purchase and tracker writers, idempotent, never deletes). Each row gets a
+ * buyer link and the fixture seller's public profile. The returned row is
+ * filed and then given its snapshot through the webhook's own mutation, like
+ * the main fixture, so a re-seed re-applies it with fresh times; the failed
+ * row carries its tracker at purchase, like the empty fixture. `applied` is
+ * true once both rows exist.
+ */
+export const seedMyTestProblemLabels = internalMutation({
+  args: { userId: v.string() },
+  returns: v.object({
+    purchaseIds: v.array(v.id("labelPurchases")),
+    applied: v.boolean(),
+  }),
+  handler: async (ctx, args): Promise<ProblemScanFixtureResult> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test scan seeding is not enabled on this deployment");
+    }
+
+    const now = Date.now();
+
+    const findRow = async (shipmentId: string) =>
+      await ctx.db
+        .query("labelPurchases")
+        .withIndex("by_shipment", (q) => q.eq("easypostShipmentId", shipmentId))
+        .filter((q) => q.eq(q.field("userId"), args.userId))
+        .first();
+
+    // --- returned to sender: the postmark, then the return scan ---------------
+    let returned = await findRow(RETURNED_SCAN_FIXTURE_SHIPMENT_ID);
+    if (!returned) {
+      await ctx.runMutation(internal.shipping.recordLabelPurchase, {
+        userId: args.userId,
+        easypostShipmentId: RETURNED_SCAN_FIXTURE_SHIPMENT_ID,
+        trackingCode: RETURNED_SCAN_FIXTURE_TRACKING_CODE,
+        costCents: 78,
+        weightOz: 1,
+        toAddress: {
+          name: RETURNED_SCAN_FIXTURE_RECIPIENT,
+          line1: "1 Capitol Way N",
+          city: "Olympia",
+          state: "WA",
+          postalCode: "98501",
+          country: "US",
+        },
+        labelUrl: "https://easypost-files.invalid/e2e-scan-fixture-returned-label.png",
+      });
+      returned = await findRow(RETURNED_SCAN_FIXTURE_SHIPMENT_ID);
+      if (!returned) {
+        throw new Error("Returned scan fixture: purchase row was not written");
+      }
+    }
+    if (returned.scanPageToken === undefined) {
+      await ctx.db.patch(returned._id, { scanPageToken: newScanPageToken() });
+    }
+
+    const returnedScans = [
+      {
+        at: now - 72 * HOUR_MS,
+        status: "pre_transit",
+        message: "Origin Processing Cancellation of Postage",
+        city: "MADISON",
+        state: "WI",
+        zip: "53703",
+        country: "US",
+      },
+      {
+        at: now - 24 * HOUR_MS,
+        status: "return_to_sender",
+        message: "Return to Sender",
+        city: "OLYMPIA",
+        state: "WA",
+        zip: "98501",
+        country: "US",
+      },
+    ];
+    await ctx.runMutation(
+      internal.shipmentTracking.applyTrackerSnapshot,
+      {
+        purchaseId: returned._id,
+        userId: args.userId,
+        snapshot: {
+          trackerId: RETURNED_SCAN_FIXTURE_TRACKER_ID,
+          status: "return_to_sender",
+          statusDetail: "return_to_sender",
+          updatedAt: now,
+          lastScanAt: returnedScans[returnedScans.length - 1].at,
+          publicTrackingUrl: SCAN_FIXTURE_PUBLIC_URL,
+          scans: returnedScans,
+        },
+      },
+    );
+
+    // --- failed: a tracker that never scanned and is dead ---------------------
+    let failed = await findRow(FAILED_SCAN_FIXTURE_SHIPMENT_ID);
+    if (!failed) {
+      await ctx.runMutation(internal.shipping.recordLabelPurchase, {
+        userId: args.userId,
+        easypostShipmentId: FAILED_SCAN_FIXTURE_SHIPMENT_ID,
+        trackingCode: FAILED_SCAN_FIXTURE_TRACKING_CODE,
+        costCents: 78,
+        weightOz: 1,
+        toAddress: {
+          name: FAILED_SCAN_FIXTURE_RECIPIENT,
+          line1: "1 Capitol Way N",
+          city: "Olympia",
+          state: "WA",
+          postalCode: "98501",
+          country: "US",
+        },
+        labelUrl: "https://easypost-files.invalid/e2e-scan-fixture-failed-label.png",
+        tracker: {
+          trackerId: FAILED_SCAN_FIXTURE_TRACKER_ID,
+          status: "failure",
+          updatedAt: Date.now(),
+          scans: [],
+        },
+      });
+      failed = await findRow(FAILED_SCAN_FIXTURE_SHIPMENT_ID);
+      if (!failed) {
+        throw new Error("Failed scan fixture: purchase row was not written");
+      }
+    }
+    if (failed.scanPageToken === undefined) {
+      await ctx.db.patch(failed._id, { scanPageToken: newScanPageToken() });
+    }
+
+    await ensureScanFixtureProfile(ctx, args.userId);
+    return {
+      purchaseIds: [returned._id, failed._id],
+      applied: true,
     };
   },
 });
@@ -3120,6 +3446,12 @@ export const seedMyTestSale = mutation({
  * card back for its league, so the others get a note instead. Likewise
  * `graderNotTaken` (NEO-749) on MySlabs only.
  *
+ * `noShippingService` (NEO-762, only with `held: "rejected"`): the rejected
+ * card's `detail` is eBay's no-shipping-service sentence exactly
+ * (`EBAY_NO_SHIPPING_SERVICE_REFUSAL`, unmarked: the record's `lastError`
+ * carries the mark the clear reads), so the collector sees what a real
+ * refusal says. eBay only, as the sentence is eBay's; the others get a note.
+ *
  * Safety as `seedMyTestSale`: production refuses it; caller only.
  */
 export const seedMyTestSync = mutation({
@@ -3128,6 +3460,7 @@ export const seedMyTestSync = mutation({
     error: v.boolean(),
     recovered: v.optional(v.boolean()),
     held: v.optional(listingProblemReasonValidator),
+    noShippingService: v.optional(v.boolean()),
   },
   returns: v.object({
     platforms: v.array(
@@ -3154,6 +3487,9 @@ export const seedMyTestSync = mutation({
     }
     if (args.held !== undefined && (args.error || args.recovered)) {
       throw new Error("Ask for a held set on its own: it is one set's last sync, and so is a failed or recovered one.");
+    }
+    if (args.noShippingService && args.held !== "rejected") {
+      throw new Error("A no-shipping-service refusal is a rejected card: ask for held: rejected with it.");
     }
     const copy = await seedCopyOf(ctx, userId);
     if (!copy) {
@@ -3190,12 +3526,14 @@ export const seedMyTestSync = mutation({
       // `graderNotTaken` is MySlabs' hold, as `noLeague` is eBay's.
       const graderHold = args.held === "graderNotTaken";
       const heldElsewhere =
-        (args.held === "noLeague" && platform !== "ebay") || (graderHold && platform !== "myslabs");
+        ((args.held === "noLeague" || args.noShippingService) && platform !== "ebay") || (graderHold && platform !== "myslabs");
       if (heldElsewhere) {
         notes.push(
           graderHold
             ? "no held set: only MySlabs holds a graded card back for its grader"
-            : "no held set: only eBay holds a card back for its league",
+            : args.noShippingService
+              ? "no held set: only eBay refuses a card for its shipping service"
+              : "no held set: only eBay holds a card back for its league",
         );
       }
       if (!heldElsewhere && (args.error || args.recovered || args.held !== undefined)) {
@@ -3215,7 +3553,9 @@ export const seedMyTestSync = mutation({
         } else {
           const heldDetail =
             args.held === "rejected"
-              ? `${TEST_SYNC_MARK}The marketplace turned this card down.`
+              ? args.noShippingService
+                ? EBAY_NO_SHIPPING_SERVICE_REFUSAL
+                : `${TEST_SYNC_MARK}The marketplace turned this card down.`
               : args.held === "missingAspect"
                 ? `${TEST_SYNC_MARK}Year Manufactured`
                 : undefined;
