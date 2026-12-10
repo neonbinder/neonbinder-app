@@ -1249,3 +1249,71 @@ describe("every public function is admin-only", () => {
     expect(await t.run(async (ctx) => (await ctx.db.query("setUpJobs").collect()).map((j) => [j._id, j.status]))).toEqual(before);
   });
 });
+
+// ---------------------------------------------------------------------------
+// NEO-779 adversarial pass: the door and the re-arm against a paused side, an
+// unfinished run, and a re-arm page whose jobs were all rebuilt since.
+// ---------------------------------------------------------------------------
+
+describe("NEO-779 adversarial: door and re-arm", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test("a set whose only open side is paused is not eligible, and go refuses it without a run", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedLinkable(t);
+    vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "buysportscards");
+    expect((await eligibilityOf(t, w)).eligible).toBe(false);
+    await expect(asAdmin(t).mutation(api.setUp.go, { setId: w.set })).rejects.toThrow(NOT_A_NEW_SET);
+    expect(await runOf(t, w)).toBeNull();
+  });
+
+  test("a run with a failed job is not finished: go leaves every job as it stands", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedLinkable(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    await t.run(async (ctx) => {
+      const jobs = await ctx.db.query("setUpJobs").collect();
+      for (const [i, job] of jobs.entries()) {
+        await ctx.db.patch(job._id, { status: i === 0 ? "failed" : "built" });
+      }
+    });
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    expect(await jobStatuses(t)).toEqual(["built", "built", "built", "built", "built", "failed"]);
+  });
+
+  test("a re-arm page whose built jobs were all rebuilt since stops: it does not reschedule itself forever", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedLinkable(t);
+    const rearmedAt = 1_000;
+    const runId = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("setUpRuns", {
+        setId: w.set,
+        startedByUserId: ADMIN.subject,
+        startedAt: SENTINEL,
+        lastActivityAt: SENTINEL,
+        linking: true,
+      });
+      for (const leafId of [w.base, w.aces, w.zeds, w.gold, w.silver, w.bronze]) {
+        await ctx.db.insert("setUpJobs", {
+          runId: id, setId: w.set, leafId, kind: "checklist", status: "built", attempts: 1, updatedAt: rearmedAt + 1,
+        });
+      }
+      // More than a page of jobs a runner rebuilt after this re-arm began.
+      for (let i = 0; i < GO_JOBS_PER_PAGE + 1; i++) {
+        await ctx.db.insert("setUpJobs", {
+          runId: id, setId: w.set, leafId: w.aces, kind: "checklist", status: "built", attempts: 2, updatedAt: rearmedAt + 1,
+        });
+      }
+      return id;
+    });
+
+    await t.mutation(internal.setUp.continueGo, { runId, rearmedAt });
+
+    // Nothing was requeued (every job is newer than the re-arm), so there is no next page to run:
+    // a next page here would read the same jobs, requeue none, and schedule itself again.
+    expect((await jobStatuses(t)).filter((s) => s === "queued")).toHaveLength(0);
+    expect((await scheduled(t)).filter((j) => j.name === "setUp:continueGo")).toEqual([]);
+  });
+});

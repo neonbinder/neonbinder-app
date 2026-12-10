@@ -74,6 +74,8 @@ vi.mock("./adapters/buysportscards", async (importOriginal) => {
         platformFilters: v.optional(v.record(v.string(), v.array(v.string()))),
         facetFilters: v.optional(v.record(v.string(), v.array(v.string()))),
         sourceFacet: v.optional(v.string()),
+        cacheSetId: v.optional(v.id("selectorOptions")),
+        waitKey: v.optional(v.string()),
       },
       returns: v.any(),
       handler: async (_ctx, args) => {
@@ -101,6 +103,8 @@ vi.mock("./adapters/sportlots", async (importOriginal) => {
       args: {
         parentFilters: v.record(v.string(), v.string()),
         platformFilters: v.optional(v.record(v.string(), v.string())),
+        cacheSetId: v.optional(v.id("selectorOptions")),
+        waitKey: v.optional(v.string()),
       },
       returns: v.any(),
       handler: async (_ctx, args) => {
@@ -141,7 +145,7 @@ afterEach(() => {
 const makeT = () => convexTest(schema, modules);
 type T = ReturnType<typeof makeT>;
 
-async function seedTree(t: T) {
+async function seedTree(t: T, run: "linking" | "build" | "none" = "none") {
   return t.run(async (ctx) => {
     const sport = await ctx.db.insert("selectorOptions", {
       level: "sport",
@@ -186,6 +190,16 @@ async function seedTree(t: T) {
       lastUpdated: SENTINEL,
     });
     await ctx.db.patch(variantType, { children: [insert] });
+    // NEO-779 (S1, P-A): the server honours `linkExisting` only under a run latched `linking`.
+    if (run !== "none") {
+      await ctx.db.insert("setUpRuns", {
+        setId: setName,
+        startedByUserId: ADMIN.subject,
+        startedAt: SENTINEL,
+        lastActivityAt: SENTINEL,
+        ...(run === "linking" ? { linking: true as const } : {}),
+      });
+    }
     return { sport, year, setName, variantType, insert };
   });
 }
@@ -280,8 +294,8 @@ const build = async (
 const rowOf = (t: T, id: Id<"cardChecklist">) => t.run((ctx) => ctx.db.get(id));
 
 /** Source (insert) cards #1 Griffey and #3 Bichette; the parallel holds only Griffey, with no refs. */
-async function parallelWithUnlinkedGriffey(t: T) {
-  const { insert } = await seedTree(t);
+async function parallelWithUnlinkedGriffey(t: T, run: "linking" | "build" | "none" = "linking") {
+  const { insert } = await seedTree(t, run);
   const parallelId = await seedParallel(t, insert);
   await insertCard(t, insert, { cardNumber: "1", cardName: "Ken Griffey Jr." });
   await insertCard(t, insert, { cardNumber: "3", cardName: "Bo Bichette", sortOrder: 3 });
@@ -442,7 +456,7 @@ describe("linkExisting — a parallel that holds cards is linked, never rebuilt"
 
   test("an empty parallel builds as today: copies of the source, a rebuild-mode result", async () => {
     const t = convexTest(schema, modules);
-    const { insert } = await seedTree(t);
+    const { insert } = await seedTree(t, "linking");
     const parallelId = await seedParallel(t, insert);
     await insertCard(t, insert, { cardNumber: "1", cardName: "Ken Griffey Jr." });
     bscState.cards = [gr("bsc-1")];
@@ -462,7 +476,7 @@ describe("linkExisting — a parallel that holds cards is linked, never rebuilt"
 describe("without linkExisting an uncollected parallel is unchanged", () => {
   test("the cards are replaced, as before, and the old row is gone", async () => {
     const t = convexTest(schema, modules);
-    const { parallelId, griffey } = await parallelWithUnlinkedGriffey(t);
+    const { parallelId, griffey } = await parallelWithUnlinkedGriffey(t, "none");
     bscState.cards = [gr("bsc-1")];
     slState.bySlId["SL-PARALLEL-1"] = [gr("sl-1")];
 
@@ -476,7 +490,7 @@ describe("without linkExisting an uncollected parallel is unchanged", () => {
 
   test("scans still block an uncollected parallel", async () => {
     const t = convexTest(schema, modules);
-    const { parallelId, griffey } = await parallelWithUnlinkedGriffey(t);
+    const { parallelId, griffey } = await parallelWithUnlinkedGriffey(t, "none");
     await t.run((ctx) =>
       ctx.db.patch(griffey, { imageUrls: { front: "https://example.invalid/front.jpg" } }),
     );
@@ -484,6 +498,131 @@ describe("without linkExisting an uncollected parallel is unchanged", () => {
 
     const result = await build(t, parallelId);
 
+    expect(result.status).toBe("blocked");
+    expect(result.blockedReason).toBe(BLOCKED_SCANS);
+    expect(await rowOf(t, griffey)).not.toBeNull();
+  });
+});
+
+/*
+ * NEO-779 adversarial pass — the link mode's attach against a card that is
+ * already linked, a ref another card holds, and a second run.
+ */
+describe("linkExisting — adversarial (NEO-779)", () => {
+  test("a linked card whose ref the fetch no longer lists keeps it and is not copied a second time", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, griffey } = await parallelWithUnlinkedGriffey(t);
+    await t.run((ctx) =>
+      ctx.db.patch(griffey, { platformData: { bsc: { ref: "bsc-OLD", src: "b0" } } }),
+    );
+    bscState.cards = [gr("bsc-NEW")];
+    slState.bySlId["SL-PARALLEL-1"] = [];
+
+    const result = await build(t, parallelId, { linkExisting: true });
+
+    expect(result.status).toBe("built");
+    expect((await rowOf(t, griffey))!.platformData.bsc).toEqual({ ref: "bsc-OLD", src: "b0" });
+    const cards = await cardsOn(t, parallelId);
+    expect(cards.filter((c) => c.cardName === "Ken Griffey Jr.")).toHaveLength(1);
+  });
+
+  test("a ref another parallel card already holds is not attached to a second card", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, griffey } = await parallelWithUnlinkedGriffey(t);
+    const holder = await insertCard(t, parallelId, {
+      cardNumber: "1A",
+      cardName: "Ken Griffey Jr.",
+      platformData: { bsc: { ref: "bsc-1", src: "b0" } },
+    });
+    bscState.cards = [gr("bsc-1")];
+    slState.bySlId["SL-PARALLEL-1"] = [];
+
+    await build(t, parallelId, { linkExisting: true });
+
+    expect((await rowOf(t, holder))!.platformData.bsc).toEqual({ ref: "bsc-1", src: "b0" });
+    expect((await rowOf(t, griffey))!.platformData.bsc).toBeUndefined();
+    const cards = await cardsOn(t, parallelId);
+    expect(cards.filter((c) => c.platformData.bsc?.ref === "bsc-1")).toHaveLength(1);
+  });
+
+  test("a second link run is idempotent: no new card, the same refs", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, griffey } = await parallelWithUnlinkedGriffey(t);
+    bscState.cards = [gr("bsc-1")];
+    slState.bySlId["SL-PARALLEL-1"] = [gr("sl-1")];
+
+    await build(t, parallelId, { linkExisting: true });
+    const first = await cardsOn(t, parallelId);
+    await build(t, parallelId, { linkExisting: true });
+    const second = await cardsOn(t, parallelId);
+
+    expect(second.map((c) => c._id).sort()).toEqual(first.map((c) => c._id).sort());
+    expect((await rowOf(t, griffey))!.platformData).toMatchObject({
+      bsc: { ref: "bsc-1" },
+      sportlots: { ref: "sl-1" },
+    });
+  });
+});
+
+/*
+ * NEO-779 (S1, P-A) — the SERVER's latch decides. The wizard sends the flag on
+ * every call as "this is a wizard call"; a run that is not latched `linking`
+ * is a build, and a latched run never rebuilds a parallel that holds cards.
+ */
+describe("linkExisting — the set's run decides, not the caller (NEO-779 S1)", () => {
+  test("a linking run, flag omitted (the Set Builder): production behaviour, the parallel is rebuilt", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, griffey } = await parallelWithUnlinkedGriffey(t, "linking");
+    bscState.cards = [gr("bsc-1")];
+    slState.bySlId["SL-PARALLEL-1"] = [gr("sl-1")];
+
+    const result = await build(t, parallelId);
+
+    expect(result.status).toBe("built");
+    expect(result.mode).toBe("rebuild");
+    expect(result.rebuilt).toBe(true);
+    expect(await rowOf(t, griffey)).toBeNull();
+  });
+
+  test("a linking run, flag sent (the wizard), a parallel with cards: refs attach and nothing is deleted", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, griffey } = await parallelWithUnlinkedGriffey(t, "linking");
+    bscState.cards = [gr("bsc-1")];
+
+    const result = await build(t, parallelId, { linkExisting: true });
+
+    expect(result.mode).toBe("addNew");
+    expect(result.deletedCount).toBeUndefined();
+    expect((await rowOf(t, griffey))!.platformData.bsc).toEqual({ ref: "bsc-1", src: "b0" });
+  });
+
+  test.each([["a brand-new build run", "build"], ["no run at all", "none"]] as const)(
+    "%s with the flag sent: the parallel is rebuilt as production does, nothing is attached",
+    async (_label, run) => {
+      const t = convexTest(schema, modules);
+      const { parallelId, griffey } = await parallelWithUnlinkedGriffey(t, run);
+      bscState.cards = [gr("bsc-1")];
+      slState.bySlId["SL-PARALLEL-1"] = [gr("sl-1")];
+
+      const result = await build(t, parallelId, { linkExisting: true });
+
+      expect(result.mode).toBe("rebuild");
+      expect(result.rebuilt).toBe(true);
+      expect(await rowOf(t, griffey)).toBeNull();
+    },
+  );
+
+  test("a linking run, flag omitted: scans block exactly as in production", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, griffey } = await parallelWithUnlinkedGriffey(t, "linking");
+    await t.run((ctx) =>
+      ctx.db.patch(griffey, { imageUrls: { front: "https://example.invalid/front.jpg" } }),
+    );
+    bscState.cards = [gr("bsc-1")];
+
+    const result = await build(t, parallelId);
+
+    // No flag: production's block.
     expect(result.status).toBe("blocked");
     expect(result.blockedReason).toBe(BLOCKED_SCANS);
     expect(await rowOf(t, griffey)).not.toBeNull();

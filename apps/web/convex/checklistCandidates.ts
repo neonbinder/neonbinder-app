@@ -51,7 +51,7 @@ export const MAX_SOURCE_NUMBER_LENGTH = 64;
  */
 export const MAX_TEAM_CELL_LENGTH = MAX_CARD_TEAMS * (MAX_PLAYER_NAME_LENGTH + 3) + 16;
 import { teamFullName } from "../lib/teams/team-name";
-import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
+import { findSetForSelectorOption, findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import { findSportForSelectorOption } from "./cardChecklist";
 
 /**
@@ -1644,14 +1644,40 @@ export const discardCandidates = mutation({
 });
 
 /**
+ * NEO-779 (S1, P-A) — does the set this row sits under have a Set Up run that
+ * is latched `linking`? The server's own answer, read from `setUpRuns`: a flag
+ * the client sends (`fromNbCards`, `linkExisting`) is honoured only where this
+ * is true, so a build's retry or a stale tab never reads or links a set's cards.
+ */
+async function setRunIsLinking(
+  ctx: QueryCtx,
+  selectorOptionId: Id<"selectorOptions">,
+): Promise<boolean> {
+  const setId = await findSetForSelectorOption(ctx, selectorOptionId);
+  if (!setId) return false;
+  const run = await ctx.db
+    .query("setUpRuns")
+    .withIndex("by_set", (q) => q.eq("setId", setId))
+    .first();
+  return run?.linking === true;
+}
+
+/** NEO-779 (S1) — `setRunIsLinking` for an action to ask (the parallel build). */
+export const setRunIsLinkingForRow = internalQuery({
+  args: { selectorOptionId: v.id("selectorOptions") },
+  returns: v.boolean(),
+  handler: async (ctx, args) => await setRunIsLinking(ctx, args.selectorOptionId),
+});
+
+/**
  * NEO-779 — link mode: the leaf's OWN cards as the checklist rows a fetch
  * pairs the marketplaces' cards against (`fetchCardChecklist` with
  * `fromNbCards`). One entry per card: its id, its number and name as stored,
  * and the row it stands for (`nbCardChecklistRow`, which reads only the card's
  * own fields).
  *
- * `none` when the leaf holds no card (the fetch then reads its stored
- * checklist, as a build does). `tooBig` past `LEAF_READ_MAX_ROWS`, the same
+ * `none` when the leaf holds no card, or when its set's run is not latched
+ * `linking` (the fetch then reads its stored checklist, as a build does). `tooBig` past `LEAF_READ_MAX_ROWS`, the same
  * ceiling a stored checklist is read under: the caller refuses the run rather
  * than pair against a part of the leaf, because a card left out would be added
  * a second time.
@@ -1677,6 +1703,7 @@ export const nbCardRowsForLeaf = internalQuery({
     }),
   ),
   handler: async (ctx, args) => {
+    if (!(await setRunIsLinking(ctx, args.selectorOptionId))) return { kind: "none" as const };
     const rows = await ctx.db
       .query("cardChecklist")
       .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", args.selectorOptionId))
@@ -1716,19 +1743,33 @@ export const nbCardRowsForLeaf = internalQuery({
 /**
  * NEO-779 — link mode's commit guard: which of these card ids are rows of this
  * leaf. A card id the client sent is a hint; the commit keeps only the ones
- * this answers with (a row of another leaf, or one that is gone, is not in it).
+ * this answers with (a row of another leaf, or one that is gone, is not in it),
+ * each with the marketplace refs it already holds.
  */
 export const leafRowIdsAmong = internalQuery({
   args: {
     selectorOptionId: v.id("selectorOptions"),
     ids: v.array(v.id("cardChecklist")),
   },
-  returns: v.array(v.id("cardChecklist")),
+  returns: v.array(
+    v.object({
+      id: v.id("cardChecklist"),
+      /** The refs the row already holds (NEO-779 S2): the commit never replaces one. */
+      bscRef: v.optional(v.string()),
+      slRef: v.optional(v.string()),
+    }),
+  ),
   handler: async (ctx, args) => {
-    const out: Array<Id<"cardChecklist">> = [];
+    const out: Array<{ id: Id<"cardChecklist">; bscRef?: string; slRef?: string }> = [];
     for (const id of new Set(args.ids)) {
       const row = await ctx.db.get(id);
-      if (row && row.selectorOptionId === args.selectorOptionId) out.push(id);
+      if (row && row.selectorOptionId === args.selectorOptionId) {
+        out.push({
+          id,
+          ...(row.platformData?.bsc?.ref ? { bscRef: row.platformData.bsc.ref } : {}),
+          ...(row.platformData?.sportlots?.ref ? { slRef: row.platformData.sportlots.ref } : {}),
+        });
+      }
     }
     return out;
   },

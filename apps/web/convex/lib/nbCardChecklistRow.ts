@@ -107,7 +107,9 @@ export type NbRowRefs = { bsc?: string; sportlots?: string };
  * `matchPublishedChecklist`, unchanged, over what the ref tier left.
  *
  * Returns the matcher's own result shape (indices into `cards` and `rows`
- * as given) and which cards the ref tier paired.
+ * as given) and which cards the ref tier paired. An NB card the matcher gave
+ * to several fetched cards (a stem link) is a tie: those cards and the row are
+ * left unmatched, for the operator.
  */
 export function matchAgainstNbCards(
   cards: readonly (ChecklistCardInput & { platformData?: { bsc?: { ref?: string }; sportlots?: { ref?: string } } })[],
@@ -159,7 +161,7 @@ export function matchAgainstNbCards(
   const cardAt = (i: number) => restCards[i];
   const rowAt = (i: number) => restRows[i];
 
-  const matches: ChecklistCardMatch[] = [
+  const matchedAll: ChecklistCardMatch[] = [
     ...refPairs.map(({ cardIndex, rowIndex }): ChecklistCardMatch => ({
       cardIndex,
       rowIndex,
@@ -168,10 +170,43 @@ export function matchAgainstNbCards(
     })),
     ...sub.matches.map((m) => ({ ...m, cardIndex: cardAt(m.cardIndex), rowIndex: rowAt(m.rowIndex) })),
   ].sort((a, b) => a.cardIndex - b.cardIndex);
-  const unmatchedCardIndices = sub.unmatchedCardIndices.map(cardAt);
-  const unusedRowIndices = sub.unusedRowIndices.map(rowAt);
+  // NEO-779 (P-B) — a stem link gives one NB card to several marketplace cards
+  // (NB "38" against BSC "38a" and "38b"). An NB card takes one marketplace
+  // card, so every match whose row is held by more than one card is a tie: the
+  // cards and the row go to the operator (Match Cards), never to the commit,
+  // which would refuse them.
+  // NEO-779 (S2) — an NB card that already holds a DIFFERENT ref on a side the
+  // fetched card also carries is left alone: attaching would replace the link
+  // (invariant 5). Both stay unmatched for the operator; the commit refuses it
+  // too, as a backstop.
+  const holdsOtherRef = (m: ChecklistCardMatch): boolean => {
+    const card = cards[m.cardIndex].platformData;
+    const row = rowRefs[m.rowIndex];
+    if (!row) return false;
+    const bsc = card?.bsc?.ref;
+    const sl = card?.sportlots?.ref;
+    return (!!bsc && !!row.bsc && bsc !== row.bsc) || (!!sl && !!row.sportlots && sl !== row.sportlots);
+  };
+  const stale = matchedAll.filter(holdsOtherRef);
+  const allMatches = matchedAll.filter((m) => !holdsOtherRef(m));
+  const matchesPerRow = new Map<number, number>();
+  for (const m of allMatches) matchesPerRow.set(m.rowIndex, (matchesPerRow.get(m.rowIndex) ?? 0) + 1);
+  const heldRows = new Set([...matchesPerRow].filter(([, n]) => n > 1).map(([row]) => row));
+  const matches = allMatches.filter((m) => !heldRows.has(m.rowIndex));
+  const movedCards = allMatches.filter((m) => heldRows.has(m.rowIndex)).map((m) => m.cardIndex);
+  const ascending = (list: number[]) => [...new Set(list)].sort((a, b) => a - b);
+  const unmatchedCardIndices = ascending([
+    ...sub.unmatchedCardIndices.map(cardAt),
+    ...movedCards,
+    ...stale.map((m) => m.cardIndex),
+  ]);
+  const unusedRowIndices = ascending([
+    ...sub.unusedRowIndices.map(rowAt),
+    ...heldRows,
+    ...stale.map((m) => m.rowIndex),
+  ]);
   return {
-    refPaired: pairedCards,
+    refPaired: new Set(matches.map((m) => m.cardIndex).filter((i) => pairedCards.has(i))),
     result: {
       matches,
       unmatchedCardIndices,
@@ -179,8 +214,8 @@ export function matchAgainstNbCards(
       misreadCount: sub.misreadCount,
       needsOperator: unmatchedCardIndices.length > 0 && unusedRowIndices.length > 0,
       unusedRowIndices,
-      tiedCardIndices: sub.tiedCardIndices.map(cardAt),
-      tiedRowIndices: sub.tiedRowIndices.map(rowAt),
+      tiedCardIndices: ascending([...sub.tiedCardIndices.map(cardAt), ...movedCards]),
+      tiedRowIndices: ascending([...sub.tiedRowIndices.map(rowAt), ...heldRows]),
       siblingRows: sub.siblingRows.map((s) => ({
         rowIndex: rowAt(s.rowIndex),
         parentCardIndex: cardAt(s.parentCardIndex),

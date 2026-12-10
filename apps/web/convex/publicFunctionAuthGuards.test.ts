@@ -2853,3 +2853,148 @@ describe("NEO-764 — publicTracking.scanPage never ships a label's private fiel
     }
   });
 });
+
+/**
+ * NEO-779 (S5) — Set Up's link-mode inputs do not move an admin gate. A
+ * `fromNbCards` fetch, a `linkExisting` parallel build and a commit that claims
+ * an NB card (`nbCardId`) are refused for no identity and for a signed-in
+ * non-admin, and nothing is written, scheduled or attached.
+ */
+describe("NEO-779 — the link-mode inputs are admin-only; a refused call writes nothing", () => {
+  async function seedLinkWorld(t: ReturnType<typeof convexTest>) {
+    return t.run(async (ctx) => {
+      const sportId = await ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Baseball",
+        platformData: {},
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      });
+      const setId = await ctx.db.insert("selectorOptions", {
+        level: "setName",
+        value: "Link Set",
+        platformData: {},
+        parentId: sportId,
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      });
+      await ctx.db.insert("setUpRuns", {
+        setId,
+        startedByUserId: "someone",
+        startedAt: 1_700_000_000_000,
+        lastActivityAt: 1_700_000_000_000,
+        linking: true,
+      });
+      const insertId = await ctx.db.insert("selectorOptions", {
+        level: "insert",
+        value: "Anime",
+        parentId: setId,
+        platformData: { bsc: { b0: "anime" } },
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      });
+      const parallelId = await ctx.db.insert("selectorOptions", {
+        level: "parallel",
+        value: "Anime Kanji",
+        parentId: insertId,
+        platformData: { bsc: { b0: "anime-kanji" } },
+        platformFacets: { bsc: { b0: "variantName" } },
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      });
+      const cardId = await insertTestCard(ctx, {
+        selectorOptionId: setId,
+        cardNumber: "1",
+        cardName: "Elly De La Cruz",
+        platformData: {},
+        sortOrder: 0,
+        lastUpdated: 1_700_000_000_000,
+      });
+      const parallelCardId = await insertTestCard(ctx, {
+        selectorOptionId: parallelId,
+        cardNumber: "1",
+        cardName: "Elly De La Cruz",
+        platformData: {},
+        sortOrder: 0,
+        lastUpdated: 1_700_000_000_000,
+      });
+      return { sportId, setId, parallelId, cardId, parallelCardId };
+    });
+  }
+
+  const identities = (t: ReturnType<typeof convexTest>) =>
+    [
+      [t, /not authenticated/i],
+      [t.withIdentity(MEMBER), /admin access required/i],
+    ] as const;
+
+  test("fetchCardChecklist with fromNbCards writes no candidate", async () => {
+    const t = convexTest(schema, modules);
+    const { setId } = await seedLinkWorld(t);
+    for (const [caller, message] of identities(t)) {
+      await expect(
+        caller.action(api.selectorOptions.fetchCardChecklist, {
+          selectorOptionId: setId,
+          fromNbCards: true,
+        }),
+      ).rejects.toThrow(message);
+    }
+    expect(await t.run((ctx) => ctx.db.query("checklistCandidates").collect())).toHaveLength(0);
+  });
+
+  test("buildParallelChecklist with linkExisting deletes, adds and attaches nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, parallelCardId } = await seedLinkWorld(t);
+    for (const [caller, message] of identities(t)) {
+      await expect(
+        caller.action(api.parallelChecklistBuild.buildParallelChecklist, {
+          parallelId,
+          linkExisting: true,
+        }),
+      ).rejects.toThrow(message);
+    }
+    const cards = await t.run((ctx) =>
+      ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", parallelId))
+        .collect(),
+    );
+    expect(cards.map((c) => c._id)).toEqual([parallelCardId]);
+    expect(cards[0].platformData).toEqual({});
+  });
+
+  test("commitCardChecklist with an nbCardId card links, renames and inserts nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, setId, cardId } = await seedLinkWorld(t);
+    const before = await t.run((ctx) => ctx.db.get(cardId));
+    for (const [caller, message] of identities(t)) {
+      await expect(
+        caller.action(api.selectorOptions.commitCardChecklist, {
+          selectorOptionId: setId,
+          sportId,
+          cards: [
+            {
+              cardNumber: "1",
+              cardName: "Renamed By Attacker",
+              teams: [],
+              players: [],
+              attributes: [],
+              platformData: { bsc: { ref: "bsc-1", setId: "s" } },
+              nbCardId: cardId,
+              applyFields: ["cardName"],
+              baseVersion: before!.lastUpdated,
+            },
+          ],
+        }),
+      ).rejects.toThrow(message);
+    }
+    const rows = await t.run((ctx) =>
+      ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", setId))
+        .collect(),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual(before);
+  });
+});

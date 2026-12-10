@@ -24247,7 +24247,8 @@ export const commitCardChecklistChunk = internalMutation({
         //
         // Fail closed at every step. `applyFields` absent or empty is the
         // default and means linkage-only.
-        const requested = card.applyFields ?? [];
+        // NEO-779 (S3): a card that claimed its NB card writes linkage only.
+        const requested = card.nbCardId ? [] : (card.applyFields ?? []);
         // The decision has to have been made against the row as it stands.
         // Re-checked HERE, inside the transaction that writes, exactly as
         // `cardChecklist.applyBscTeamResolution` re-reads before applying a
@@ -25894,7 +25895,7 @@ function resolveExistingIds(
    * already names a different row, and a card with no marketplace linkage to
    * attach. Absent (the review, an older payload), `nbCardId` is ignored.
    */
-  leafRowIds?: ReadonlySet<string>,
+  leafRowIds?: ReadonlyMap<string, { bscRef?: string; slRef?: string }>,
 ): MatchResolution {
   const byBscRef = new Map(
     prelude.existingIdByBscRef.map(({ ref, id }) => [ref, id] as const),
@@ -26003,7 +26004,10 @@ function resolveExistingIds(
     return false;
   };
 
-  cards.forEach((card, index) => {
+  // NEO-779 — tier 0 runs for every claiming card BEFORE any other card is
+  // matched, so a claim always wins its row and the outcome never depends on
+  // the order the cards arrive in. Indices are assigned, not pushed.
+  const matchOne = (card: IncomingMatchCard, index: number) => {
     const bscRef = card.platformData?.bsc?.ref;
     const slRef = card.platformData?.sportlots?.ref;
     const bscRowId = bscRef ? byBscRef.get(bscRef) : undefined;
@@ -26017,23 +26021,32 @@ function resolveExistingIds(
       const id = card.nbCardId;
       const refused = (reason: MatchResolution["nbRefused"][number]["reason"]) => {
         nbRefused.push({ index, reason });
-        existingIdByIndex.push(undefined);
+        existingIdByIndex[index] = undefined;
       };
       if (!bscRef && !slRef) return refused("noLinkage");
-      if (!leafRowIds.has(id)) return refused("foreign");
+      const leafRow = leafRowIds.get(id);
+      if (!leafRow) return refused("foreign");
       if ((nbClaimCount.get(id) ?? 0) !== 1 || claimed.has(id)) return refused("tie");
       if ((bscRowId && bscRowId !== id) || (slRowId && slRowId !== id)) {
         return refused("refConflict");
       }
+      // NEO-779 (S2) — the row already holds a different ref on a side this
+      // card carries: attaching would replace it (invariant 5).
+      if (
+        (bscRef && leafRow.bscRef && leafRow.bscRef !== bscRef) ||
+        (slRef && leafRow.slRef && leafRow.slRef !== slRef)
+      ) {
+        return refused("refConflict");
+      }
       claimed.add(id);
       nbMatched++;
-      existingIdByIndex.push(id);
+      existingIdByIndex[index] = id;
       return;
     }
 
     if (bscRowId && slRowId && bscRowId !== slRowId) {
       conflicts.push({ index, cardNumber: card.cardNumber, bscRowId, slRowId });
-      existingIdByIndex.push(undefined);
+      existingIdByIndex[index] = undefined;
       return;
     }
 
@@ -26045,7 +26058,7 @@ function resolveExistingIds(
     } else if (slRowId) {
       matched = slRowId;
       tier = "slRef";
-    } else if (card.numberMinted !== true) {
+    } else if (card.numberMinted !== true && !leafRowIds) {
       for (const side of MATCH_SIDES) {
         const key = incomingSlotKey(card, side);
         if (!key) continue;
@@ -26068,7 +26081,7 @@ function resolveExistingIds(
 
     if (matched && claimed.has(matched)) {
       collisions.push({ index, cardNumber: card.cardNumber, existingId: matched });
-      existingIdByIndex.push(undefined);
+      existingIdByIndex[index] = undefined;
       return;
     }
     if (matched) {
@@ -26079,7 +26092,20 @@ function resolveExistingIds(
       // ref does not care that some fallback key it never consulted repeats.
       ambiguityBlocked.push(index);
     }
-    existingIdByIndex.push(matched);
+    existingIdByIndex[index] = matched;
+  };
+  // NEO-779 (P-gap) — a payload that carries an NB claim is a link run: a card
+  // with no claim matches a stored row only by a marketplace ref it already
+  // holds, never by number (a ref-less NB row is not a number match for it).
+  existingIdByIndex.length = cards.length;
+  if (leafRowIds) {
+    cards.forEach((card, index) => {
+      if (card.nbCardId) matchOne(card, index);
+    });
+  }
+  cards.forEach((card, index) => {
+    if (leafRowIds && card.nbCardId) return;
+    matchOne(card, index);
   });
 
   return {
@@ -28551,15 +28577,15 @@ export const commitCardChecklist = action({
     const claimedNbIds = [
       ...new Set(args.cards.flatMap((c) => (c.nbCardId ? [c.nbCardId] : []))),
     ];
-    let leafRowIds: Set<string> | undefined;
+    let leafRowIds: Map<string, { bscRef?: string; slRef?: string }> | undefined;
     if (claimedNbIds.length > 0) {
-      leafRowIds = new Set<string>();
+      leafRowIds = new Map();
       for (let i = 0; i < claimedNbIds.length; i += 500) {
         const found = await ctx.runQuery(internal.checklistCandidates.leafRowIdsAmong, {
           selectorOptionId: args.selectorOptionId,
           ids: claimedNbIds.slice(i, i + 500),
         });
-        for (const id of found) leafRowIds.add(id);
+        for (const row of found) leafRowIds.set(row.id, { bscRef: row.bscRef, slRef: row.slRef });
       }
     }
     const match = resolveExistingIds(args.cards, prelude, undefined, leafRowIds);
@@ -28567,6 +28593,9 @@ export const commitCardChecklist = action({
       ...match.conflicts.map((c) => c.index),
       // NEO-779: a refused card is excluded like a conflicted one, never inserted.
       ...match.nbRefused.map((r) => r.index),
+      // NEO-779: in a payload that carries NB claims a ref collision is
+      // excluded too, never inserted as a second copy of a linked card.
+      ...(leafRowIds ? match.collisions.map((c) => c.index) : []),
     ]);
     if (match.nbRefused.length > 0) {
       // Counts only, never a name.
@@ -28887,8 +28916,10 @@ export const commitCardChecklist = action({
           // The chunk validates the names, re-checks `baseVersion` against the
           // row inside its own transaction, and re-diffs before writing — so
           // nothing here is trusted, it is only proposed.
-          applyFields: c.applyFields,
-          baseVersion: c.baseVersion,
+          // NEO-779 (S3) — a card that names its NB card is linkage only: the
+          // client's field decision is never carried for it.
+          applyFields: c.nbCardId ? undefined : c.applyFields,
+          baseVersion: c.nbCardId ? undefined : c.baseVersion,
           // NEO-335 — see `commitChunkCardValidator`. Spread only when present
           // so a card nobody answered is byte-identical to before.
           ...(operatorTeamIds.length > 0 ? { operatorTeamIds } : {}),

@@ -434,7 +434,7 @@ describe("the beforeunload warning", () => {
     vi.doMock("convex/react", () => ({
       useConvex: () => convexStub,
     }));
-    vi.doMock("./setUpApi", () => ({ useSetUpJobStatuses: () => jobs, useSetUpLinking: () => false }));
+    vi.doMock("./setUpApi", () => ({ useSetUpJobStatuses: () => jobs }));
     vi.doMock("./leaf-build", async (original) => ({
       ...(await original<typeof import("./leaf-build")>()),
       convexLeafBuildDeps: () => ({}),

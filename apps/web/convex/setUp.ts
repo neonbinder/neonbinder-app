@@ -571,9 +571,16 @@ async function requeueFinishedJobs(
   rearmedAt: number,
 ): Promise<{ hasMore: boolean }> {
   let requeued = 0;
+  // NEO-779 (S4) — a next page is asked for only when this one requeued
+  // something. A job rebuilt since the re-arm began stays `built` and is read
+  // again by every page, so a page that moves nothing would only repeat itself.
+  let more = false;
   for (const status of ["built", "skipped"] as const) {
     const room = GO_JOBS_PER_PAGE - requeued;
-    if (room <= 0) return { hasMore: true };
+    if (room <= 0) {
+      more = true;
+      break;
+    }
     const rows = await ctx.db
       .query("setUpJobs")
       .withIndex("by_run_and_status", (q) => q.eq("runId", run._id).eq("status", status))
@@ -590,9 +597,9 @@ async function requeueFinishedJobs(
       });
       requeued++;
     }
-    if (rows.length > room) return { hasMore: true };
+    if (rows.length > room) more = true;
   }
-  return { hasMore: false };
+  return { hasMore: more && requeued > 0 };
 }
 
 export const go = mutation({

@@ -44,6 +44,7 @@ vi.mock("./adapters/buysportscards", async (importOriginal) => {
         facetFilters: v.optional(v.record(v.string(), v.array(v.string()))),
         sourceFacet: v.optional(v.union(v.literal("setName"), v.literal("variantName"))),
         waitKey: v.optional(v.string()),
+        cacheSetId: v.optional(v.id("selectorOptions")),
       },
       returns: v.object({
         success: v.boolean(),
@@ -91,6 +92,8 @@ vi.mock("./adapters/sportlots", async (importOriginal) => {
       args: {
         parentFilters: v.record(v.string(), v.string()),
         platformFilters: v.optional(v.record(v.string(), v.string())),
+        cacheSetId: v.optional(v.id("selectorOptions")),
+        waitKey: v.optional(v.string()),
       },
       returns: v.object({
         success: v.boolean(),
@@ -127,7 +130,10 @@ beforeEach(() => {
 });
 
 /** sport → year → set → Base (BSC ids, or none) and Insert (no ids). */
-async function seedTree(t: T, opts: { baseHasIds: boolean }) {
+async function seedTree(
+  t: T,
+  opts: { baseHasIds: boolean; /** The set's Set Up run: latched linking (default), a plain build run, or none. */ run?: "linking" | "build" | "none" },
+) {
   return t.run(async (ctx) => {
     const sportId = await ctx.db.insert("selectorOptions", {
       level: "sport",
@@ -163,6 +169,16 @@ async function seedTree(t: T, opts: { baseHasIds: boolean }) {
       lastUpdated: Date.now(),
     });
     await ctx.db.patch(yearId, { children: [setId] });
+    // NEO-779 (S1, P-A): the server honours `fromNbCards` only under a run latched `linking`.
+    if ((opts.run ?? "linking") !== "none") {
+      await ctx.db.insert("setUpRuns", {
+        setId,
+        startedByUserId: "admin_nbcards_779",
+        startedAt: Date.now(),
+        lastActivityAt: Date.now(),
+        ...((opts.run ?? "linking") === "linking" ? { linking: true as const } : {}),
+      });
+    }
     const baseId = await ctx.db.insert("selectorOptions", {
       level: "variantType",
       value: "Base",
@@ -350,6 +366,24 @@ describe("fetchCardChecklist fromNbCards (NEO-779)", () => {
     expect(rows[0].nbCardId).toBeUndefined();
   });
 
+  test.each([["a brand-new build run", "build"], ["no run at all", "none"]] as const)(
+    "the flag is a request: %s never reads the leaf's cards (its stored checklist is used)",
+    async (_label, run) => {
+      const t = convexTest(schema, modules);
+      const { baseId } = await seedTree(t, { baseHasIds: true, run });
+      await nbCard(t, baseId, { number: "1", player: "Elly De La Cruz" });
+      mockState.bscCards = [bsc("1", "Elly De La Cruz", "bsc-1")];
+
+      const result = await fetchFor(t, baseId);
+
+      expect(result.sources).toEqual(["bsc"]);
+      expect(result.checklist).toBeUndefined();
+      const rows = await candidateRows(t);
+      expect(rows.map((c) => c.bucket)).toEqual(["bscOnly"]);
+      expect(rows.every((c) => c.nbCardId === undefined)).toBe(true);
+    },
+  );
+
   test("without the flag the leaf's cards are not read (the Set Builder's fetch)", async () => {
     const t = convexTest(schema, modules);
     const { baseId } = await seedTree(t, { baseHasIds: true });
@@ -362,5 +396,126 @@ describe("fetchCardChecklist fromNbCards (NEO-779)", () => {
 
     expect(result.sources).toEqual(["bsc"]);
     expect((await candidateRows(t)).every((c) => c.nbCardId === undefined)).toBe(true);
+  });
+});
+
+/*
+ * NEO-779 adversarial pass — the ref pre-pass and names-first against the
+ * shapes the cases above leave out (rule 7: names first, ties left unmatched).
+ */
+describe("fetchCardChecklist fromNbCards — adversarial (NEO-779)", () => {
+  test("an NB card numbered NNO pairs by name with a numbered card and keeps NNO; the note names both", async () => {
+    const t = convexTest(schema, modules);
+    const { baseId } = await seedTree(t, { baseHasIds: true });
+    const id = await nbCard(t, baseId, { number: "NNO", player: "Rhett Lowder" });
+    mockState.bscCards = [bsc("12", "Rhett Lowder", "bsc-12")];
+
+    await fetchFor(t, baseId);
+
+    const rows = await candidateRows(t);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ nbCardId: id, cardNumber: "NNO" });
+    expect(rows[0].numberMinted).toBeUndefined();
+    expect(rows[0].sourceNumbers?.bsc).toBe("12");
+  });
+
+  test("a ref pair takes its NB card out of names-first: a same-named card with another ref gets no id", async () => {
+    const t = convexTest(schema, modules);
+    const { baseId } = await seedTree(t, { baseHasIds: true });
+    const id = await nbCard(t, baseId, { number: "1", player: "Elly De La Cruz", bscRef: "bsc-1" });
+    mockState.bscCards = [bsc("1", "Someone Else", "bsc-1"), bsc("1", "Elly De La Cruz", "bsc-9")];
+
+    await fetchFor(t, baseId);
+
+    const rows = await candidateRows(t);
+    expect(rows.find((c) => c.platformData?.bsc?.ref === "bsc-1")?.nbCardId).toBe(id);
+    expect(rows.find((c) => c.platformData?.bsc?.ref === "bsc-9")?.nbCardId).toBeUndefined();
+  });
+
+  test("a player with two NB cards: the one already holding the fetched ref pairs by ref, the other stays listed", async () => {
+    const t = convexTest(schema, modules);
+    const { baseId } = await seedTree(t, { baseHasIds: true });
+    const linked = await nbCard(t, baseId, { number: "5", player: "Noelvi Marte", bscRef: "bsc-5" });
+    const other = await nbCard(t, baseId, { number: "9", player: "Noelvi Marte", sort: 1 });
+    mockState.bscCards = [bsc("5", "Noelvi Marte", "bsc-5")];
+
+    await fetchFor(t, baseId);
+
+    const rows = await candidateRows(t);
+    expect(rows.find((c) => c.bucket === "bscOnly")?.nbCardId).toBe(linked);
+    expect(rows.filter((c) => c.bucket === "checklistOnly").map((c) => c.nbCardId)).toEqual([other]);
+  });
+
+  test("two marketplace cards for one NB player are a tie: neither takes the NB card's id", async () => {
+    const t = convexTest(schema, modules);
+    const { baseId } = await seedTree(t, { baseHasIds: true });
+    const id = await nbCard(t, baseId, { number: "3", player: "Matt McLain" });
+    mockState.bscCards = [bsc("3", "Matt McLain", "bsc-3a"), bsc("30", "Matt McLain", "bsc-3b")];
+
+    await fetchFor(t, baseId);
+
+    const rows = await candidateRows(t);
+    const market = rows.filter((c) => c.bucket === "bscOnly");
+    // A number may confirm one of them; it never gives the NB card to both.
+    expect(market.filter((c) => c.nbCardId === id).length).toBeLessThanOrEqual(1);
+  });
+
+  test("two NB cards holding one ref (bad data) are no identity: the ref pre-pass pairs neither by ref", async () => {
+    const t = convexTest(schema, modules);
+    const { baseId } = await seedTree(t, { baseHasIds: true });
+    await nbCard(t, baseId, { number: "1", player: "Spencer Steer", bscRef: "bsc-dup" });
+    await nbCard(t, baseId, { number: "2", player: "Tyler Stephenson", bscRef: "bsc-dup", sort: 1 });
+    mockState.bscCards = [bsc("77", "Nobody Here", "bsc-dup")];
+
+    await fetchFor(t, baseId);
+
+    const market = (await candidateRows(t)).find((c) => c.bucket === "bscOnly");
+    expect(market?.nbCardId).toBeUndefined();
+  });
+
+  test("an NB card linked on BSC to a ref the fetch no longer returns is not name-paired to a different BSC card", async () => {
+    const t = convexTest(schema, modules);
+    const { baseId } = await seedTree(t, { baseHasIds: true });
+    await nbCard(t, baseId, { number: "1", player: "Elly De La Cruz", bscRef: "bsc-original" });
+    mockState.bscCards = [bsc("1", "Elly De La Cruz", "bsc-other")];
+
+    await fetchFor(t, baseId);
+
+    // Paired, the commit's per-side merge replaces bsc-original with bsc-other
+    // (see commitCardChecklist.nbCardId.test.ts, "already holds a BSC ref").
+    const market = (await candidateRows(t)).find((c) => c.bucket === "bscOnly");
+    expect(market?.nbCardId).toBeUndefined();
+  });
+
+  // NEO-779 (P-B) — a stem link would hand one NB card to two marketplace cards.
+  test("NB 38 against BSC 38a and 38b: neither takes the NB card; it is listed on its own; the commit refuses nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { baseId } = await seedTree(t, { baseHasIds: true });
+    const id = await nbCard(t, baseId, { number: "38", player: "Pete Alonso" });
+    mockState.bscCards = [bsc("38a", "Pete Alonso", "bsc-a"), bsc("38b", "Pete Alonso", "bsc-b")];
+    const warn = vi.spyOn(console, "warn");
+
+    await fetchFor(t, baseId);
+
+    const rows = await candidateRows(t);
+    const market = rows.filter((c) => c.bucket === "bscOnly");
+    expect(market).toHaveLength(2);
+    expect(market.every((c) => c.nbCardId === undefined)).toBe(true);
+    expect(rows.filter((c) => c.bucket === "checklistOnly").map((c) => c.nbCardId)).toEqual([id]);
+
+    // The two marketplace cards, unclaimed, go to the commit: nothing is refused.
+    await t.withIdentity(ADMIN_IDENTITY).action(api.selectorOptions.commitCardChecklist, {
+      selectorOptionId: baseId,
+      sportId: (await t.run((ctx) => ctx.db.query("selectorOptions").collect())).find((r) => r.level === "sport")!._id,
+      cards: market.map((c) => ({
+        cardNumber: c.cardNumber,
+        cardName: c.cardName,
+        teams: [],
+        players: [],
+        attributes: [],
+        platformData: { bsc: { ref: c.platformData.bsc!.ref, setId: "2025-donruss" } },
+      })),
+    });
+    expect(warn.mock.calls.some(([line]) => String(line).includes("commit_nb_cards_refused"))).toBe(false);
   });
 });

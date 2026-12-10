@@ -3692,7 +3692,16 @@ export const buildParallelChecklist = action({
     // NEO-779 — link mode over a parallel that holds cards only adds and links
     // (nothing is deleted), so a scan or a cross-listing beside its cards is no
     // block, as beside a collected card (NEO-752). A live review still blocks.
-    const linkMode = args.linkExisting === true && existing.cards > 0;
+    // NEO-779 (S1, P-A) — the client's flag is a request; the SERVER's latch
+    // decides. Link mode is the wizard's flag AND a Set Up run latched
+    // `linking` AND a parallel that holds cards. Without the flag (the Set
+    // Builder) the build is exactly production's, even on a latched set.
+    const linkMode =
+      args.linkExisting === true &&
+      existing.cards > 0 &&
+      (await ctx.runQuery(internal.checklistCandidates.setRunIsLinkingForRow, {
+        selectorOptionId: args.parallelId,
+      }));
     if (
       existing.blockedReason &&
       !(linkMode && existing.blockedReason !== BLOCKED_REVIEW_OPEN)
@@ -4044,7 +4053,7 @@ export const buildParallelChecklist = action({
 
       // NEO-779 — link mode: the refs step 2 paired exactly once onto cards that
       // hold none on that side. Nothing else about those cards is written.
-      if (args.linkExisting === true && planned.attach.length > 0) {
+      if (linkMode && planned.attach.length > 0) {
         const byCard = new Map<
           string,
           { cardId: Id<"cardChecklist">; bsc?: { ref: string; setId?: string }; sportlots?: { ref: string; setId?: string } }

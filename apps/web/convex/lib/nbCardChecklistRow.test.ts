@@ -89,4 +89,46 @@ describe("matchAgainstNbCards", () => {
     expect(result.matches[0]).toMatchObject({ cardIndex: 0, rowIndex: 0 });
     expect(result.unusedRowIndices).toEqual([1]);
   });
+
+  // NEO-779 (P-B) — a stem link gives one NB card to several marketplace cards.
+  test("NB 38 against BSC 38a and 38b: both cards unmatched, the NB card is left over (a tie for the operator)", () => {
+    const stemRows = [
+      { number: "38", players: ["Pete Alonso"], teams: [] },
+      { number: "40", players: ["Spencer Steer"], teams: [] },
+    ];
+    const { result, refPaired } = matchAgainstNbCards(
+      [fetched("38a", "Pete Alonso", "bsc-a"), fetched("38b", "Pete Alonso", "bsc-b")],
+      stemRows,
+      [{}, {}],
+    );
+    expect(result.matches).toEqual([]);
+    expect(result.unmatchedCardIndices).toEqual([0, 1]);
+    expect(result.unusedRowIndices).toContain(0);
+    expect(result.tiedCardIndices).toEqual([0, 1]);
+    expect(result.tiedRowIndices).toEqual([0]);
+    expect(result.needsOperator).toBe(true);
+    expect(refPaired.size).toBe(0);
+  });
+
+  test("an NB card that already holds a different ref on a side the fetched card carries is left alone", () => {
+    const { result, refPaired } = matchAgainstNbCards(
+      [fetched("1", "Elly De La Cruz", "bsc-other")],
+      rows,
+      [{ bsc: "bsc-original" }, {}],
+    );
+    expect(result.matches).toEqual([]);
+    expect(result.unmatchedCardIndices).toEqual([0]);
+    expect(result.unusedRowIndices).toEqual([0, 1]);
+    expect(refPaired.size).toBe(0);
+  });
+
+  test("an NB card holding a ref on one side still takes a fetched card that carries only the other side", () => {
+    const { result } = matchAgainstNbCards(
+      [{ cardNumber: "1", cardName: "Elly De La Cruz", players: ["Elly De La Cruz"], platformData: { sportlots: { ref: "sl-1" } } }],
+      rows,
+      [{ bsc: "bsc-1" }, {}],
+    );
+    expect(result.matches).toHaveLength(1);
+    expect(result.matches[0]).toMatchObject({ cardIndex: 0, rowIndex: 0 });
+  });
 });
