@@ -3,7 +3,7 @@
  * no linked probed card. Live, nothing stored, admin only.
  */
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
@@ -249,5 +249,134 @@ describe("setsToBuild: access", () => {
     await seedSet(t, brand, "Chrome", { cards: [] });
     const caller = identity ? t.withIdentity(identity) : t;
     await expect(caller.query(api.setsToBuild.setsToBuild, {})).rejects.toThrow(message);
+  });
+});
+
+// The walk's bounds (private in setsToBuild.ts, mirrored here). A walk that hits
+// one stops reading, so the list may be short: `capped` says so even when fewer
+// than SETS_TO_BUILD_CAP sets are listed.
+const WALK_BOUNDS = { sports: 100, yearsPerSport: 200, brandsPerYear: 500, setsPerBrand: 1000 };
+
+async function insertMany(
+  t: T,
+  count: number,
+  make: (i: number) => { level: Level; value: string; parentId?: Id<"selectorOptions"> },
+) {
+  await t.run(async (ctx) => {
+    for (let i = 0; i < count; i++) {
+      await ctx.db.insert("selectorOptions", {
+        ...make(i),
+        platformData: {},
+        children: [],
+        lastUpdated: NOW,
+      });
+    }
+  });
+}
+
+describe("setsToBuild: capped when a walk bound truncates", () => {
+  // Filler rows carry no BSC id, so nothing is listed: `capped` can only come
+  // from the truncation branch.
+  test.each([
+    {
+      bound: "MAX_SPORTS",
+      fill: async (t: T, n: number) => {
+        await world(t);
+        await insertMany(t, n - 1, (i) => ({ level: "sport", value: `Sport ${i}` }));
+      },
+      limit: WALK_BOUNDS.sports,
+    },
+    {
+      bound: "MAX_YEARS_PER_SPORT",
+      fill: async (t: T, n: number) => {
+        const { sport } = await world(t);
+        await insertMany(t, n - 1, (i) => ({ level: "year", value: `${1900 + i}`, parentId: sport }));
+      },
+      limit: WALK_BOUNDS.yearsPerSport,
+    },
+    {
+      bound: "MAX_BRANDS_PER_YEAR",
+      fill: async (t: T, n: number) => {
+        const { year } = await world(t);
+        await insertMany(t, n - 1, (i) => ({ level: "manufacturer", value: `Brand ${i}`, parentId: year }));
+      },
+      limit: WALK_BOUNDS.brandsPerYear,
+    },
+    {
+      bound: "MAX_SETS_PER_BRAND",
+      fill: async (t: T, n: number) => {
+        const { brand } = await world(t);
+        await insertMany(t, n, (i) => ({ level: "setName", value: `Set ${i}`, parentId: brand }));
+      },
+      limit: WALK_BOUNDS.setsPerBrand,
+    },
+  ])("$bound: one over the bound is capped, exactly at it is not", async ({ fill, limit }) => {
+    // The sports, years and brands cases seed `world` (one row each) plus n-1
+    // fillers, so n rows sit at that level; sets seed n set rows.
+    const atBound = makeT();
+    await fill(atBound, limit);
+    const at = await asAdmin(atBound).query(api.setsToBuild.setsToBuild, {});
+    expect(at).toEqual({ sets: [], total: 0, capped: false });
+
+    const over = makeT();
+    await fill(over, limit + 1);
+    const out = await asAdmin(over).query(api.setsToBuild.setsToBuild, {});
+    expect(out.sets).toEqual([]);
+    expect(out.total).toBe(0);
+    expect(out.capped).toBe(true);
+  });
+});
+
+describe("setsToBuild: a Base with two cards probes the index-first one", () => {
+  // Jason, 2026-12-10: "any one card" from the Base is enough; the probe is
+  // whichever card `by_selector_option` returns first (insertion order).
+  test("first-inserted card unlinked, second linked: listed", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { setId } = await seedSet(t, brand, "Chrome", {
+      cards: [{ number: "1" }, { number: "2", bsc: "c2" }],
+    });
+    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    expect(out.sets.map((s) => [s.setId, s.hasBaseCards])).toEqual([[setId, true]]);
+  });
+
+  test("first-inserted card linked, second unlinked: not listed", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    await seedSet(t, brand, "Chrome", {
+      cards: [{ number: "1", bsc: "c1" }, { number: "2" }],
+    });
+    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    expect(out).toEqual({ sets: [], total: 0, capped: false });
+  });
+});
+
+describe("setsToBuild: the year boundary is UTC", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function twoYears(t: T) {
+    const sport = await row(t, "sport", "Baseball", undefined, "baseball-bsc");
+    const out: Record<string, Id<"selectorOptions">> = {};
+    for (const y of ["2026", "2027"]) {
+      const year = await row(t, "year", y, sport);
+      const brand = await row(t, "manufacturer", "Topps", year);
+      out[y] = (await seedSet(t, brand, `Set ${y}`, { cards: [] })).setId;
+    }
+    return out;
+  }
+
+  test.each([
+    ["2026-12-31T23:59:59Z", "2026"],
+    ["2027-01-01T00:00:00Z", "2027"],
+  ])("at %s only the %s sets are listed", async (instant, year) => {
+    const t = makeT();
+    const sets = await twoYears(t);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(instant));
+
+    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    expect(out.sets.map((s) => s.setId)).toEqual([sets[year]]);
   });
 });

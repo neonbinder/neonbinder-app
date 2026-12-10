@@ -268,6 +268,74 @@ describe("ensureSelectorOptionsAs(setName, bscOnly) — no signed-in user", () =
   });
 });
 
+describe("ensureSelectorOptionsAs(variantType, bscOnly) — no signed-in user", () => {
+  test("fetches a BSC-linked set's variant types with the full scope, as the owner, and files them under the set", async () => {
+    const t = convexTest(schema, modules);
+    const { toppsId } = await seedYearWithBrand(t);
+    const setId = await t.run(async (ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "setName",
+        value: "Topps Series 1",
+        platformData: { bsc: { b0: "topps-series-1" } },
+        platformSlotSeq: { bsc: 1 },
+        parentId: toppsId,
+        children: [],
+        lastUpdated: Date.now(),
+      }),
+    );
+    const bscBodies: Array<{ filters: Record<string, string[]> }> = [];
+    stubFetch(async (url, init) => {
+      const href = String(url);
+      if (isTokenUrl(href, "buysportscards")) return jsonResponse({ token: "bsc-stub" });
+      if (href.includes("api-prod.buysportscards.com")) {
+        bscBodies.push(JSON.parse(String(init?.body)));
+        return jsonResponse({
+          aggregations: {
+            variant: [{ label: "Base", slug: "base", count: 400, active: true }],
+          },
+        });
+      }
+      throw new Error(`unexpected fetch: ${href}`);
+    });
+
+    const result = await t.action(internal.selectorOptions.ensureSelectorOptionsAs, {
+      ownerId: OWNER,
+      level: "variantType",
+      parentId: setId,
+      force: true,
+      bscOnly: true,
+    });
+
+    expect(result.ran).toBe(true);
+    expect(result.reason).toBe("synced");
+    // The BSC request carried the whole chain's ids, read from the slots.
+    expect(bscBodies.length).toBeGreaterThan(0);
+    for (const body of bscBodies) {
+      expect(body.filters).toMatchObject({
+        sport: ["hockey"],
+        year: ["1997"],
+        setName: ["topps-series-1"],
+      });
+    }
+    // The credential read was the OWNER's, and SportLots was never asked.
+    const bscTokenReads = fetched.filter((u) => isTokenUrl(u, "buysportscards"));
+    expect(bscTokenReads.length).toBeGreaterThan(0);
+    for (const u of bscTokenReads) expect(u).toContain(OWNER);
+    expect(sportlotsContacted()).toBe(false);
+    // The variant types are stored under the set.
+    const types = await t.run(async (ctx) =>
+      ctx.db
+        .query("selectorOptions")
+        .withIndex("by_level_and_parent", (q) =>
+          q.eq("level", "variantType").eq("parentId", setId),
+        )
+        .collect(),
+    );
+    expect(types.map((r) => r.value)).toEqual(["Base"]);
+    expect(types[0].platformData.bsc).toBeDefined();
+  });
+});
+
 describe("the public ensureSelectorOptions is unchanged", () => {
   const ADMIN = {
     subject: "admin_neo780_public",
