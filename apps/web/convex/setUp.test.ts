@@ -234,6 +234,12 @@ async function seedLinkable(t: T, opts: { bscOnSet?: boolean; slOnSportYear?: bo
   });
   return w;
 }
+/** A card holding a BSC ref and the slot it came from, on each part: the part has been linked. */
+async function linkParts(t: T, w: World, parts: SO[] = [w.base, w.aces]) {
+  for (const part of parts) {
+    await addCard(t, w, part, { platformData: { bsc: { ref: `ref-${part}`, src: "b0" } } });
+  }
+}
 const eligibilityOf = (t: T, w: World) => asAdmin(t).query(api.setUp.eligibility, { setId: w.set });
 const runOf = (t: T, w: World) =>
   t.run(async (ctx) => ctx.db.query("setUpRuns").withIndex("by_set", (q) => q.eq("setId", w.set)).first());
@@ -245,7 +251,7 @@ describe("a set with cards a marketplace has not linked (NEO-779)", () => {
     vi.unstubAllEnvs();
   });
 
-  test("is eligible and linking when a part holds cards its own fetch would skip", async () => {
+  test("is eligible and linking when a part holds cards none of which is linked", async () => {
     const t = convexTest(schema, modules);
     const w = await seedLinkable(t);
     expect(await eligibilityOf(t, w)).toEqual({ eligible: true, hasRun: false, linking: true });
@@ -302,11 +308,32 @@ describe("a set with cards a marketplace has not linked (NEO-779)", () => {
       });
       await ctx.db.patch(w.aces, { platformData: { bsc: { b0: "aces" } } });
     });
+    await linkParts(t, w);
     expect((await eligibilityOf(t, w)).eligible).toBe(true);
     vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "sportlots");
     expect((await eligibilityOf(t, w)).eligible).toBe(false);
     vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "");
     expect((await eligibilityOf(t, w)).eligible).toBe(true);
+  });
+
+  test("a Base that holds the variant slot but ref-less cards stays eligible; one ref ends it", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedLinkable(t);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(w.base, {
+        platformData: { bsc: { b0: "base" } },
+        platformFacets: { bsc: { b0: "variant" } },
+      });
+      await ctx.db.patch(w.aces, { platformData: { bsc: { b0: "aces" } } });
+    });
+    await linkParts(t, w, [w.aces]);
+    // The Base's cards were never linked, though a sync gave the Base its slot.
+    await addCard(t, w, w.base, { cardNumber: "1" });
+    await addCard(t, w, w.base, { cardNumber: "2" });
+    expect((await eligibilityOf(t, w)).eligible).toBe(true);
+    // One card with a BSC ref and the part counts as linked.
+    await addCard(t, w, w.base, { cardNumber: "3", platformData: { bsc: { ref: "r3", src: "b0" } } });
+    expect((await eligibilityOf(t, w)).eligible).toBe(false);
   });
 
   test("a part that is fully linked leaves nothing to set up", async () => {
@@ -319,6 +346,7 @@ describe("a set with cards a marketplace has not linked (NEO-779)", () => {
       });
       await ctx.db.patch(w.aces, { platformData: { bsc: { b0: "aces" } } });
     });
+    await linkParts(t, w);
     expect((await eligibilityOf(t, w)).eligible).toBe(false);
   });
 
@@ -401,6 +429,7 @@ describe("a set with cards a marketplace has not linked (NEO-779)", () => {
       });
       await ctx.db.patch(w.aces, { platformData: { bsc: { b0: "aces" } } });
     });
+    await linkParts(t, w);
     expect(await eligibilityOf(t, w)).toEqual({ eligible: false, hasRun: true, linking: true });
     await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
     expect(await jobStatuses(t)).toEqual(Array(6).fill("built"));

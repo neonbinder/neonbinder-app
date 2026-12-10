@@ -33,6 +33,9 @@ const hoisted = vi.hoisted(() => ({
   skip: vi.fn(async () => true),
   start: vi.fn(async () => undefined),
   eligibility: { eligible: false, hasRun: true, linking: false } as { eligible: boolean; hasRun: boolean; linking: boolean },
+  /** The fetch cache's lines: a finished run purges them. */
+  fetchLines: [] as Array<{ kind: "checklist" | "options"; status: string }>,
+  onRelink: vi.fn(),
   runnerArgs: [] as unknown[],
   walkInstances: 0,
 }));
@@ -56,6 +59,7 @@ vi.mock("convex/react", async () => {
 });
 
 vi.mock("@/components/SetUp/setUpApi", () => ({
+  useFetchStatus: () => ({ lines: hoisted.fetchLines }),
   useSetUpEligibility: () => hoisted.eligibility,
   useSetUpJobStatuses: () => hoisted.jobs,
   useRetryJob: () => hoisted.retry,
@@ -169,6 +173,7 @@ const props = {
     parallelType: { _id: "par1" },
   } as never,
   go: {} as never,
+  onRelink: () => hoisted.onRelink(),
 };
 
 function Where() {
@@ -195,6 +200,8 @@ beforeEach(() => {
   hoisted.retry.mockClear();
   hoisted.skip.mockClear();
   hoisted.start.mockClear();
+  hoisted.onRelink.mockClear();
+  hoisted.fetchLines = [];
   hoisted.eligibility = { eligible: false, hasRun: true, linking: false };
   hoisted.runnerArgs = [];
 });
@@ -371,16 +378,42 @@ describe("Build step", () => {
   });
 
   describe("a finished run on a set that still has cards to link (NEO-779)", () => {
-    it("offers Build it, not Done, and presses go again", async () => {
+    it("with the fetch cache purged, offers Link remaining cards, not Done, and sends the admin back through Fetch", async () => {
       hoisted.jobs = [ROOKIES, { ...ROOKIES, jobId: "job-skipped" as Id<"setUpJobs">, status: "skipped" }];
       hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
       renderStep();
       expect(screen.getByText("Some cards still need linking.")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Build it" })).toBeNull();
       // The finished ledger stays: the built rows are still there to tidy.
       expect(screen.getByRole("region")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Link remaining cards" }));
+      expect(hoisted.onRelink).toHaveBeenCalledTimes(1);
+      expect(hoisted.start).not.toHaveBeenCalled();
+    });
+
+    it("an options line or one still fetching is not a settled checklist line", () => {
+      hoisted.jobs = [ROOKIES];
+      hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
+      hoisted.fetchLines = [
+        { kind: "options", status: "ok" },
+        { kind: "checklist", status: "fetching" },
+      ];
+      renderStep();
+      expect(screen.getByRole("button", { name: "Link remaining cards" })).toBeTruthy();
+    });
+
+    it("with the checklist lines settled, offers Build it and presses go again", async () => {
+      hoisted.jobs = [ROOKIES, { ...ROOKIES, jobId: "job-skipped" as Id<"setUpJobs">, status: "skipped" }];
+      hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
+      hoisted.fetchLines = [{ kind: "checklist", status: "ok" }];
+      renderStep();
+      expect(screen.getByText("Some cards still need linking.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Link remaining cards" })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Build it" }));
       await waitFor(() => expect(hoisted.start).toHaveBeenCalledTimes(1));
+      expect(hoisted.onRelink).not.toHaveBeenCalled();
     });
 
     it("keeps Done once the set has nothing left to link", () => {
@@ -389,6 +422,7 @@ describe("Build step", () => {
       renderStep();
       expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Build it" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Link remaining cards" })).toBeNull();
       expect(screen.queryByText("Some cards still need linking.")).toBeNull();
     });
 
@@ -402,6 +436,7 @@ describe("Build step", () => {
     it("shows the server's refusal beside Build it", async () => {
       hoisted.jobs = [ROOKIES];
       hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
+      hoisted.fetchLines = [{ kind: "checklist", status: "ok" }];
       hoisted.start.mockRejectedValueOnce(new ConvexError("Nothing to set up here."));
       renderStep();
       fireEvent.click(screen.getByRole("button", { name: "Build it" }));

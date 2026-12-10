@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { useConvex, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -119,6 +119,7 @@ function Notice({ children }: { children: string }) {
 }
 
 function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
+  const navigate = useNavigate();
   const facts = useSetUpFacts(setId);
   const checklist = useQuery(api.publishedChecklists.getForSet, { setId });
   const fetchStatus = useFetchStatus(setId);
@@ -213,6 +214,12 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
   }
 
   const stepProps: SetUpStepProps = { setId, facts, go };
+  // NEO-779: a finished run's cache is gone, so "Link remaining cards" asks the marketplaces again
+  // and walks back through Fetch (a push, so Back returns to Build).
+  const relink = () => {
+    fetchDriver.askAgain();
+    navigate({ search: searchFor("fetch") }, { state: { from: "build" } });
+  };
 
   return (
     <SetUpShell
@@ -240,7 +247,7 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
       {current === "parallels" && <ReconcileStep {...stepProps} which="parallels" />}
       {current === "group" && <GroupStep {...stepProps} />}
       {current === "attributes" && <AttributesStep {...stepProps} />}
-      {current === "build" && <BuildStep {...stepProps} />}
+      {current === "build" && <BuildStep {...stepProps} onRelink={relink} />}
     </SetUpShell>
   );
 }

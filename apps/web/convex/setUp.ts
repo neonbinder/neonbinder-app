@@ -87,7 +87,7 @@ import { pausedSides } from "./marketplacePause";
 import type { PlatformSide } from "./platformSlots";
 import type { ResolvableRow } from "./marketplaceResolvability";
 import type { FacetBearingRow } from "./bscFacets";
-import { linkableSides, type LinkableLeaf } from "./lib/setUpLinkable";
+import { linkableSides, type LinkableLeaf, type LinkProbe } from "./lib/setUpLinkable";
 import {
   setUpFetchSourceValidator,
   setUpJobKindValidator,
@@ -243,9 +243,11 @@ async function setChainOf(ctx: QueryCtx, set: Doc<"selectorOptions">): Promise<C
 }
 
 /**
- * NEO-779 — the sides a set WITH cards could still be linked on (`linkableSides`, D2a).
- * Reads rows only, from the set down: the Base, each insert, each parallel. A row whose subtree is
- * a known zero is not walked; it holds no cards.
+ * NEO-779 — the sides a set WITH cards could still be linked on (`linkableSides`, Jason's door
+ * rule: some part has cards and none of them holds a ref on the side).
+ * Reads rows from the set down (the Base, each insert, each parallel; a row whose subtree is a
+ * known zero is not walked), then, per part with a slot on the side, its cards through
+ * `by_selector_option` until one holds a ref there, within `LINK_PROBE_CARD_BUDGET` reads.
  */
 async function linkableSidesOf(
   ctx: QueryCtx,
@@ -255,11 +257,11 @@ async function linkableSidesOf(
   const paused = pausedSides();
   if (paused.has("bsc") && paused.has("sportlots")) return [];
   const setChain = await setChainOf(ctx, set);
-  const leaves: LinkableLeaf[] = [];
+  const leaves: LinkableLeaf<Id<"selectorOptions">>[] = [];
   for (const type of types) {
     const typeChain = [...setChain, chainRowOf(type)];
     if (variantTypeKind(type) === "base") {
-      leaves.push({ chain: typeChain, hasCards: (type.cardCount ?? 0) > 0, isBase: true });
+      leaves.push({ id: type._id, chain: typeChain, hasCards: (type.cardCount ?? 0) > 0, isBase: true });
       continue;
     }
     if (type.subtreeCardCount === 0) continue;
@@ -269,18 +271,35 @@ async function linkableSidesOf(
       .take(MAX_INSERTS_PER_TYPE);
     for (const insert of inserts) {
       const insertChain = [...typeChain, chainRowOf(insert)];
-      leaves.push({ chain: insertChain, hasCards: (insert.cardCount ?? 0) > 0 });
+      leaves.push({ id: insert._id, chain: insertChain, hasCards: (insert.cardCount ?? 0) > 0 });
       if (insert.subtreeCardCount === 0) continue;
       const parallels = await ctx.db
         .query("selectorOptions")
         .withIndex("by_level_and_parent", (q) => q.eq("level", "parallel").eq("parentId", insert._id))
         .take(MAX_PARALLELS_PER_INSERT);
       for (const parallel of parallels) {
-        leaves.push({ chain: [...insertChain, chainRowOf(parallel)], hasCards: (parallel.cardCount ?? 0) > 0 });
+        leaves.push({
+          id: parallel._id,
+          chain: [...insertChain, chainRowOf(parallel)],
+          hasCards: (parallel.cardCount ?? 0) > 0,
+        });
       }
     }
   }
-  return linkableSides(setChain, leaves, paused);
+  const probe: LinkProbe<Id<"selectorOptions">> = async (leafId, sides, limit) => {
+    const linked = new Set<PlatformSide>();
+    let read = 0;
+    for await (const card of ctx.db
+      .query("cardChecklist")
+      .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", leafId))) {
+      read += 1;
+      for (const side of sides) if (card.platformData?.[side]?.ref) linked.add(side);
+      if (sides.every((side) => linked.has(side))) return { linked: [...linked], read, complete: true };
+      if (read >= limit) return { linked: [...linked], read, complete: false };
+    }
+    return { linked: [...linked], read, complete: true };
+  };
+  return linkableSides(setChain, leaves, paused, probe);
 }
 
 /**
@@ -289,9 +308,9 @@ async function linkableSidesOf(
  *   - Brand new (NEO-681): a set row whose subtree holds exactly zero cards (an absent count is
  *     unknown, so not new) and which has exactly one Base (`pickBaseVariantType`, the production
  *     reader). Built from its checklist: `linking` is false.
- *   - With cards (NEO-779, D2a): exactly one Base, and a marketplace side that is not paused where
- *     the set resolves at set level and some part holds cards its own fetch would skip
- *     (`linkableSides`). `linking` is true.
+ *   - With cards (NEO-779): exactly one Base, and a marketplace side that is not paused where
+ *     the set resolves at set level and some part holds cards, none of which holds a ref on that
+ *     side (`linkableSides`). `linking` is true.
  */
 async function setUpStateOf(
   ctx: QueryCtx,

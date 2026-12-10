@@ -2,28 +2,32 @@
  * NEO-779 — which marketplace sides the Set Up wizard could still LINK for a set
  * that already has cards.
  *
- * Jason: "the wizard should function anytime 1 or more marketplaces (that are
- * not paused) have cards that are not yet listed." Chosen reading (D2, option a):
- * side S counts when all three hold:
+ * Jason (Q1, option a): "some part of it (Base, an insert or a parallel) has cards but has
+ * never been linked to that marketplace." Side S counts when all of these hold:
  *
  *   1. S is not paused;
  *   2. the set resolves on S at set level: its chain carries the ids S needs
  *      (BSC: sport, year and the set, the set's id sitting on the set row or, as
  *      the NEO-189 split has it, on the Base; SportLots: sport and year);
- *   3. some leaf (the Base, an insert or a parallel) holds cards while its OWN
- *      checklist fetch would skip S (`resolvableSides` with `bscScope:
- *      "checklist"` and `leafGate`, the gate `fetchCardChecklist` reads).
+ *   3. some part (the Base, an insert or a parallel) holds cards and none of its cards
+ *      holds a ref on S.
  *
- * Rows only: a card's `src` names a slot on its own parent row, so a leaf that
- * holds cards and no id of its own on S has cards that were never linked to S.
- * No card is read.
+ * "Never linked" reads the cards, not the row's slots: a sync may give a row a slot (the
+ * Base's `variant` tag) while its cards still hold no ref. A card's `src` names a slot on its
+ * own parent row, so a part whose row has no slot at all on S cannot hold a card with a ref on
+ * S, and counts without reading a card. Otherwise the injected `probe` reads the part's cards
+ * (the `by_selector_option` index) and stops at the first card holding a ref on S: that part is
+ * linked, and the next is probed. Reaching the end of a part's cards means it was never linked
+ * and S counts. The Base is probed first. Every probe draws on one budget of
+ * `LINK_PROBE_CARD_BUDGET` card reads; when it runs out S counts (a false door costs a link run
+ * that writes nothing new, a false "no door" would strand cards) and a warning is logged.
  *
- * Pure and env-free (no `_generated/server`, no `process.env`): the pause is an
- * argument, so the client may import this module. The one predicate behind
- * `setUp.eligibility`, `ensureRun` and the entry tab.
+ * Env-free (no `_generated/server`, no `process.env`): the pause and the probe are arguments, so
+ * the client may import this module. The one predicate behind `setUp.eligibility`, `ensureRun`
+ * and the entry tab.
  */
 
-import type { PlatformSide } from "../platformSlots";
+import { slotEntries, type PlatformSide } from "../platformSlots";
 import { resolvableSides, type ResolvableRow } from "../marketplaceResolvability";
 import {
   missingBscChecklistScope,
@@ -34,12 +38,37 @@ import {
 type ChainRow = ResolvableRow & FacetBearingRow;
 
 /** One card-bearing level of the set: its ancestor chain (root first, the leaf last) and whether it holds cards. */
-export type LinkableLeaf = {
+export type LinkableLeaf<Id extends string = string> = {
+  /** The leaf row's id: what the probe reads its cards by. */
+  id: Id;
   chain: readonly ChainRow[];
   hasCards: boolean;
   /** The set's Base. It is passed whether or not it holds cards: the BSC set-level check reads its chain. */
   isBase?: boolean;
 };
+
+/** What one probe of a leaf's cards found. */
+export type LinkProbeResult = {
+  /** The asked sides on which a card of the leaf holds a ref. */
+  linked: readonly PlatformSide[];
+  /** Cards read. */
+  read: number;
+  /** True when every asked side not in `linked` was scanned to the end of the leaf's cards. */
+  complete: boolean;
+};
+
+/**
+ * Reads a leaf's cards until each asked side has met a card holding a ref, or the end, or `limit`
+ * cards. `sides` is never empty.
+ */
+export type LinkProbe<Id extends string = string> = (
+  leafId: Id,
+  sides: readonly PlatformSide[],
+  limit: number,
+) => Promise<LinkProbeResult>;
+
+/** Card reads one `linkableSides` call may spend probing; past it every undecided side counts. */
+export const LINK_PROBE_CARD_BUDGET = 1000;
 
 /** The sides, in the stable `["bsc", "sportlots"]` order. */
 const SIDES: readonly PlatformSide[] = ["bsc", "sportlots"];
@@ -54,11 +83,13 @@ const SL_SET_LEVEL_SCOPE: ReadonlySet<string> = new Set(["sport", "year"]);
  * holds every leaf that holds cards plus the Base (flagged `isBase`); a set
  * with no Base has none to link (production sets up a set with exactly one).
  */
-export function linkableSides(
+export async function linkableSides<Id extends string>(
   setChain: readonly ChainRow[],
-  leaves: readonly LinkableLeaf[],
+  leaves: readonly LinkableLeaf<Id>[],
   paused: ReadonlySet<PlatformSide>,
-): PlatformSide[] {
+  probe: LinkProbe<Id>,
+  budget: number = LINK_PROBE_CARD_BUDGET,
+): Promise<PlatformSide[]> {
   const base = leaves.find((leaf) => leaf.isBase);
   if (!base) return [];
   const baseRow = base.chain[base.chain.length - 1];
@@ -78,14 +109,41 @@ export function linkableSides(
     sportlots: resolvableSides(setChain, { slRequired: SL_SET_LEVEL_SCOPE }).sportlots.resolvable,
   };
 
-  const out: PlatformSide[] = [];
-  for (const side of SIDES) {
-    if (paused.has(side) || !resolvesAtSetLevel[side]) continue;
-    const skipped = withCards.some(
-      (leaf) =>
-        !resolvableSides(leaf.chain, { bscScope: "checklist", leafGate: true })[side].resolvable,
-    );
-    if (skipped) out.push(side);
+  const counts = new Set<PlatformSide>();
+  let undecided = SIDES.filter((side) => !paused.has(side) && resolvesAtSetLevel[side]);
+
+  // A part whose own row has no slot at all on S holds no card with a ref on S: it counts unread.
+  for (const side of undecided) {
+    if (withCards.some((leaf) => slotEntries(leaf.chain[leaf.chain.length - 1], side).length === 0)) {
+      counts.add(side);
+    }
   }
-  return out;
+  undecided = undecided.filter((side) => !counts.has(side));
+
+  // Otherwise read the part's cards, the Base first.
+  const probed = [...withCards.filter((leaf) => leaf.isBase), ...withCards.filter((leaf) => !leaf.isBase)];
+  let remaining = budget;
+  let ranOut = false;
+  for (const leaf of probed) {
+    if (undecided.length === 0) break;
+    if (remaining <= 0) {
+      for (const side of undecided) counts.add(side);
+      ranOut = true;
+      break;
+    }
+    const found = await probe(leaf.id, undecided, remaining);
+    remaining -= found.read;
+    for (const side of undecided) {
+      if (found.linked.includes(side)) continue;
+      counts.add(side);
+      if (!found.complete) ranOut = true;
+    }
+    undecided = undecided.filter((side) => !counts.has(side));
+  }
+  if (ranOut) {
+    console.warn(
+      `[setUp] linkableSides: the ${budget}-card probe budget ran out; the unread sides count as linkable.`,
+    );
+  }
+  return SIDES.filter((side) => counts.has(side));
 }
