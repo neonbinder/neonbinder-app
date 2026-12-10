@@ -324,7 +324,10 @@ export function useSetUpRunner(setId: SetId, options: { enabled?: boolean } = {}
           outcome,
         }),
       runChecklist: (leafId, abandoned) => buildChecklistLeaf(deps, leafId, { abandoned }),
-      runParallel: (leafId) => buildParallelLeaf(deps, leafId),
+      // NEO-779: the wizard always says "this is a wizard call"; the server
+      // honours it only for a run it has latched `linking`, so no client state
+      // decides whether a parallel's cards are safe.
+      runParallel: (leafId) => buildParallelLeaf(deps, leafId, { linking: true }),
       watchHold: (sourceLeafId, onBlocking) => {
         const watch = convex.watchQuery(api.selectorOptions.getCardChecklist, {
           selectorOptionId: sourceLeafId,

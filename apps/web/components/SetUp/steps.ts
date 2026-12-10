@@ -35,6 +35,9 @@ export function stepLabel(key: StepKey): string {
   return STEPS.find((s) => s.key === key)!.label;
 }
 
+/** The Checklist step's rail line on a run that links the set's own cards instead of reading a checklist (NEO-779). */
+export const LINKING_CHECKLIST_SKIP = "Uses this set's cards";
+
 /** The steps that are skipped over, each with what the rail says about it. */
 export type SkippedSteps = Partial<Record<StepKey, string>>;
 

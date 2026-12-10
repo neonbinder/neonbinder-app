@@ -12,8 +12,9 @@
  *
  * ## The calls
  *
- *   eligibility  may this set be set up, and has a run started
- *   go           make the run and a job for every leaf without one
+ *   eligibility  may this set be set up, does the run link its cards, has a run started
+ *   go           make the run and a job for every leaf without one (a finished run on a
+ *                set with unlinked cards is put back in the queue first)
  *   claim        take one queued job (lease, throttle, a parallel's holds)
  *   renew        the runner's heartbeat: extend the claim's lease
  *   report       the claimed job's outcome: built | parked | held | failed
@@ -30,8 +31,12 @@
  *     waiting on its team lookup; pink wins). The same function the build's own
  *     refusal reads (`BLOCKED_SOURCE_NOT_TIDY` / `_LOOKING_UP_TEAMS`), so the
  *     claim and the build cannot disagree.
- *   - A job is only ever a leaf that has no cards (a brand-new set), so a commit
- *     never overwrites; `go` refuses a set with cards unless it already has a run.
+ *   - A brand-new set (no cards) is built from its checklist. A set WITH cards is
+ *     set up only to link them (NEO-779, Jason: "the wizard should function anytime
+ *     1 or more marketplaces (that are not paused) have cards that are not yet
+ *     listed"): the run is latched `linking` and its jobs attach marketplace ids to
+ *     the set's own cards. `go` refuses a set with cards unless a marketplace still
+ *     has a part of it to link (`linkableSides`) or it already has a run.
  *
  * ## Limits
  *
@@ -78,6 +83,11 @@ import {
 } from "./parallelChecklistBuild";
 import { parallelBuildHold } from "./features/cardAttention";
 import { variantTypeKind } from "./variantRole";
+import { pausedSides } from "./marketplacePause";
+import type { PlatformSide } from "./platformSlots";
+import type { ResolvableRow } from "./marketplaceResolvability";
+import type { FacetBearingRow } from "./bscFacets";
+import { linkableSides, type LinkableLeaf, type LinkProbe } from "./lib/setUpLinkable";
 import {
   setUpFetchSourceValidator,
   setUpJobKindValidator,
@@ -119,8 +129,8 @@ export const MAX_JOBS_PER_RUN = 5_000;
  */
 export const MAX_JOB_ROWS = 1_000;
 
-/** Why a set may not be set up (the refusal `go` throws). */
-export const NOT_A_NEW_SET = "Set Up is for a set with no cards yet.";
+/** Why a set may not be set up (the refusal `go` throws): it has cards and no marketplace has a part of it left to link. */
+export const NOT_A_NEW_SET = "Nothing to set up here: this set's cards are already linked wherever they can be.";
 
 /** Longest batch id a parked report may carry (a minted id is a UUID, 36). */
 export const MAX_BATCH_ID_CHARS = 128;
@@ -209,34 +219,134 @@ async function runOfSet(ctx: QueryCtx, setId: Id<"selectorOptions">) {
     .first();
 }
 
-/**
- * Pure: whether a set row with its variant-type rows is brand new (see
- * `isBrandNewSet`). Shared with the "Sets to build" list so its Set Up door
- * opens exactly the sets the wizard accepts.
- */
-export function isBrandNewSetShape(
-  set: Doc<"selectorOptions">,
-  types: readonly Doc<"selectorOptions">[],
-): boolean {
-  if (set.level !== "setName") return false;
-  if (set.subtreeCardCount !== 0) return false;
-  if (types.length > MAX_VARIANT_TYPES_PER_SET) return false;
-  return "base" in pickBaseVariantType(types);
+type ChainRow = ResolvableRow & FacetBearingRow;
+
+/** A row as the resolvability gate reads it: its level, value and marketplace slots. */
+function chainRowOf(row: Doc<"selectorOptions">): ChainRow {
+  return {
+    level: row.level,
+    value: row.value,
+    platformData: row.platformData ?? {},
+    platformFacets: row.platformFacets,
+  };
+}
+
+/** The set's ancestors and the set itself, sport first. */
+async function setChainOf(ctx: QueryCtx, set: Doc<"selectorOptions">): Promise<ChainRow[]> {
+  const chain: ChainRow[] = [];
+  let current: Doc<"selectorOptions"> | null = set;
+  while (current) {
+    chain.unshift(chainRowOf(current));
+    current = current.parentId ? await ctx.db.get(current.parentId) : null;
+  }
+  return chain;
 }
 
 /**
- * A brand-new set: a set row whose subtree holds exactly zero cards (an absent
- * count is unknown, so not new) and which has exactly one Base
- * (`pickBaseVariantType`, the production reader).
+ * NEO-779 — the sides a set WITH cards could still be linked on (`linkableSides`, Jason's door
+ * rule: some part has cards and none of them holds a ref on the side).
+ * Reads rows from the set down (the Base, each insert, each parallel; a row whose subtree is a
+ * known zero is not walked), then, per part with a slot on the side, its cards through
+ * `by_selector_option` until one holds a ref there, within `LINK_PROBE_CARD_BUDGET` reads.
  */
-async function isBrandNewSet(ctx: QueryCtx, set: Doc<"selectorOptions"> | null): Promise<boolean> {
-  if (!set || set.level !== "setName") return false;
-  if (set.subtreeCardCount !== 0) return false;
+async function linkableSidesOf(
+  ctx: QueryCtx,
+  set: Doc<"selectorOptions">,
+  types: readonly Doc<"selectorOptions">[],
+): Promise<PlatformSide[]> {
+  const paused = pausedSides();
+  if (paused.has("bsc") && paused.has("sportlots")) return [];
+  const setChain = await setChainOf(ctx, set);
+  const leaves: LinkableLeaf<Id<"selectorOptions">>[] = [];
+  for (const type of types) {
+    const typeChain = [...setChain, chainRowOf(type)];
+    if (variantTypeKind(type) === "base") {
+      leaves.push({ id: type._id, chain: typeChain, hasCards: (type.cardCount ?? 0) > 0, isBase: true });
+      continue;
+    }
+    if (type.subtreeCardCount === 0) continue;
+    const inserts = await ctx.db
+      .query("selectorOptions")
+      .withIndex("by_level_and_parent", (q) => q.eq("level", "insert").eq("parentId", type._id))
+      .take(MAX_INSERTS_PER_TYPE);
+    for (const insert of inserts) {
+      const insertChain = [...typeChain, chainRowOf(insert)];
+      leaves.push({ id: insert._id, chain: insertChain, hasCards: (insert.cardCount ?? 0) > 0 });
+      if (insert.subtreeCardCount === 0) continue;
+      const parallels = await ctx.db
+        .query("selectorOptions")
+        .withIndex("by_level_and_parent", (q) => q.eq("level", "parallel").eq("parentId", insert._id))
+        .take(MAX_PARALLELS_PER_INSERT);
+      for (const parallel of parallels) {
+        leaves.push({
+          id: parallel._id,
+          chain: [...insertChain, chainRowOf(parallel)],
+          hasCards: (parallel.cardCount ?? 0) > 0,
+        });
+      }
+    }
+  }
+  const probe: LinkProbe<Id<"selectorOptions">> = async (leafId, sides, limit) => {
+    const linked = new Set<PlatformSide>();
+    let read = 0;
+    for await (const card of ctx.db
+      .query("cardChecklist")
+      .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", leafId))) {
+      read += 1;
+      for (const side of sides) if (card.platformData?.[side]?.ref) linked.add(side);
+      if (sides.every((side) => linked.has(side))) return { linked: [...linked], read, complete: true };
+      if (read >= limit) return { linked: [...linked], read, complete: false };
+    }
+    return { linked: [...linked], read, complete: true };
+  };
+  return linkableSides(setChain, leaves, paused, probe);
+}
+
+/**
+ * May this set be set up, and does setting it up link its own cards?
+ *
+ *   - Brand new (NEO-681): a set row whose subtree holds exactly zero cards (an absent count is
+ *     unknown, so not new) and which has exactly one Base (`pickBaseVariantType`, the production
+ *     reader). Built from its checklist: `linking` is false.
+ *   - With cards (NEO-779): exactly one Base, and a marketplace side that is not paused where
+ *     the set resolves at set level and some part holds cards, none of which holds a ref on that
+ *     side (`linkableSides`). `linking` is true.
+ */
+async function setUpStateOf(
+  ctx: QueryCtx,
+  set: Doc<"selectorOptions"> | null,
+): Promise<{ eligible: boolean; linking: boolean }> {
+  const no = { eligible: false, linking: false };
+  if (!set || set.level !== "setName") return no;
   const types = await ctx.db
     .query("selectorOptions")
     .withIndex("by_level_and_parent", (q) => q.eq("level", "variantType").eq("parentId", set._id))
     .take(MAX_VARIANT_TYPES_PER_SET + 1);
-  return isBrandNewSetShape(set, types);
+  if (types.length > MAX_VARIANT_TYPES_PER_SET) return no;
+  if (!("base" in pickBaseVariantType(types))) return no;
+  if (set.subtreeCardCount === 0) return { eligible: true, linking: false };
+  const sides = await linkableSidesOf(ctx, set, types);
+  return sides.length > 0 ? { eligible: true, linking: true } : no;
+}
+
+/**
+ * A finished run: it has jobs, and none is queued, building, parked or failed (every job built or
+ * skipped, the moment the Set Builder's Continue set up tab goes away).
+ */
+async function runIsFinished(ctx: QueryCtx, run: Doc<"setUpRuns">): Promise<boolean> {
+  const anyJob = await ctx.db
+    .query("setUpJobs")
+    .withIndex("by_run_and_status", (q) => q.eq("runId", run._id))
+    .first();
+  if (!anyJob) return false;
+  for (const status of ["queued", "building", "parked", "failed"] as const) {
+    const open = await ctx.db
+      .query("setUpJobs")
+      .withIndex("by_run_and_status", (q) => q.eq("runId", run._id).eq("status", status))
+      .first();
+    if (open) return false;
+  }
+  return true;
 }
 
 /**
@@ -268,13 +378,27 @@ async function purgeIfRunFinished(
 
 export const eligibility = query({
   args: { setId: v.id("selectorOptions") },
-  returns: v.object({ eligible: v.boolean(), hasRun: v.boolean() }),
+  returns: v.object({
+    eligible: v.boolean(),
+    hasRun: v.boolean(),
+    /**
+     * NEO-779: the run links the set's own cards instead of building from a checklist, so the
+     * wizard skips its Checklist step. True for a run stamped `linking`; for a set with no run, one
+     * that would start linking; for a finished run, one that `go` would put back in the queue.
+     */
+    linking: v.boolean(),
+  }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const set = await ctx.db.get(args.setId);
-    if (!set || set.level !== "setName") return { eligible: false, hasRun: false };
+    if (!set || set.level !== "setName") return { eligible: false, hasRun: false, linking: false };
     const run = await runOfSet(ctx, args.setId);
-    return { eligible: await isBrandNewSet(ctx, set), hasRun: run !== null };
+    const state = await setUpStateOf(ctx, set);
+    const linking =
+      run === null
+        ? state.linking
+        : run.linking === true || (state.linking && (await runIsFinished(ctx, run)));
+    return { eligible: state.eligible, hasRun: run !== null, linking };
   },
 });
 
@@ -408,30 +532,93 @@ export async function enqueueLeaves(
  * The set's run, made when it has none (and touched when it has one): the one
  * place a run starts, shared by `go` and by the Fetch step's first call
  * (`setUpFetch.startRun`), since the fetch cache is written only while a run
- * exists. A set that already has cards and no run is refused (brand-new sets
- * only).
+ * exists. A set that already has cards and no run is refused unless a marketplace
+ * has a part of it left to link (NEO-779); the run it makes is stamped `linking`.
+ *
+ * A FINISHED run (every job built or skipped) on a set that has cards a marketplace
+ * could still link is latched `linking` too (D4) and reported as `rearm`: `go` puts
+ * its jobs back in the queue. A run in flight is only touched, as before.
  */
+export async function ensureRunState(
+  ctx: MutationCtx,
+  set: Doc<"selectorOptions">,
+  userId: string,
+  now: number,
+): Promise<{ run: Doc<"setUpRuns">; rearm: boolean }> {
+  const existing = await runOfSet(ctx, set._id);
+  if (existing) {
+    await touchRunActivity(ctx, existing, now);
+    if (!(await runIsFinished(ctx, existing))) return { run: existing, rearm: false };
+    const state = await setUpStateOf(ctx, set);
+    if (!state.linking) return { run: existing, rearm: false };
+    if (existing.linking !== true) await ctx.db.patch(existing._id, { linking: true });
+    return { run: (await ctx.db.get(existing._id))!, rearm: true };
+  }
+  const state = await setUpStateOf(ctx, set);
+  if (!state.eligible) throw new ConvexError(NOT_A_NEW_SET);
+  const runId = await ctx.db.insert("setUpRuns", {
+    setId: set._id,
+    startedByUserId: userId,
+    startedAt: now,
+    lastActivityAt: now,
+    ...(state.linking ? { linking: true as const } : {}),
+  });
+  const run = (await ctx.db.get(runId))!;
+  await armIdleCheck(ctx, run);
+  return { run, rearm: false };
+}
+
 export async function ensureRun(
   ctx: MutationCtx,
   set: Doc<"selectorOptions">,
   userId: string,
   now: number,
 ): Promise<Doc<"setUpRuns">> {
-  const existing = await runOfSet(ctx, set._id);
-  if (existing) {
-    await touchRunActivity(ctx, existing, now);
-    return existing;
+  return (await ensureRunState(ctx, set, userId, now)).run;
+}
+
+/**
+ * Puts a finished run's jobs back in the queue (D5): every built or skipped job becomes `queued`
+ * again, its row kept (Tidy Up All still has its rows). At most `GO_JOBS_PER_PAGE` per call; a job
+ * that changed after `rearmedAt` (rebuilt since this re-arm began) is left alone, so a later page
+ * never queues the same job twice.
+ */
+async function requeueFinishedJobs(
+  ctx: MutationCtx,
+  run: Doc<"setUpRuns">,
+  now: number,
+  rearmedAt: number,
+): Promise<{ hasMore: boolean }> {
+  let requeued = 0;
+  // NEO-779 (S4) — a next page is asked for only when this one requeued
+  // something. A job rebuilt since the re-arm began stays `built` and is read
+  // again by every page, so a page that moves nothing would only repeat itself.
+  let more = false;
+  for (const status of ["built", "skipped"] as const) {
+    const room = GO_JOBS_PER_PAGE - requeued;
+    if (room <= 0) {
+      more = true;
+      break;
+    }
+    const rows = await ctx.db
+      .query("setUpJobs")
+      .withIndex("by_run_and_status", (q) => q.eq("runId", run._id).eq("status", status))
+      .take(room + 1);
+    for (const job of rows.slice(0, room)) {
+      if (job.updatedAt > rearmedAt) continue;
+      await ctx.db.patch(job._id, {
+        status: "queued",
+        leaseExpiresAt: undefined,
+        candidateBatchId: undefined,
+        sources: undefined,
+        failure: undefined,
+        updatedAt: now,
+      });
+      requeued++;
+    }
+    if (rows.length > room) more = true;
   }
-  if (!(await isBrandNewSet(ctx, set))) throw new ConvexError(NOT_A_NEW_SET);
-  const runId = await ctx.db.insert("setUpRuns", {
-    setId: set._id,
-    startedByUserId: userId,
-    startedAt: now,
-    lastActivityAt: now,
-  });
-  const run = (await ctx.db.get(runId))!;
-  await armIdleCheck(ctx, run);
-  return run;
+  return { hasMore: more && requeued > 0 };
 }
 
 export const go = mutation({
@@ -449,26 +636,42 @@ export const go = mutation({
     if (!set || set.level !== "setName") throw new ConvexError(NOT_A_NEW_SET);
     const now = Date.now();
 
-    const run = await ensureRun(ctx, set, userId, now);
+    const { run, rearm } = await ensureRunState(ctx, set, userId, now);
 
+    const requeue = rearm ? await requeueFinishedJobs(ctx, run, now, now) : { hasMore: false };
     const { created, hasMore, capped } = await enqueueLeaves(ctx, run, now);
     // Refused whole: the page's jobs go with the throw, so a set too big for the
     // queue is never half-queued by this call.
     if (capped) throw new ConvexError(TOO_MANY_JOBS);
-    if (hasMore) await ctx.scheduler.runAfter(0, internal.setUp.continueGo, { runId: run._id });
-    return { runId: run._id, created, hasMore };
+    if (hasMore || requeue.hasMore) {
+      await ctx.scheduler.runAfter(0, internal.setUp.continueGo, {
+        runId: run._id,
+        ...(requeue.hasMore ? { rearmedAt: now } : {}),
+      });
+    }
+    return { runId: run._id, created, hasMore: hasMore || requeue.hasMore };
   },
 });
 
 /** The next page of `go`: the same convergent walk, no identity needed. */
 export const continueGo = internalMutation({
-  args: { runId: v.id("setUpRuns") },
+  args: { runId: v.id("setUpRuns"), rearmedAt: v.optional(v.number()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const run = await ctx.db.get(args.runId);
     if (!run) return null;
-    const { hasMore } = await enqueueLeaves(ctx, run, Date.now());
-    if (hasMore) await ctx.scheduler.runAfter(0, internal.setUp.continueGo, { runId: run._id });
+    const now = Date.now();
+    const requeue =
+      args.rearmedAt !== undefined
+        ? await requeueFinishedJobs(ctx, run, now, args.rearmedAt)
+        : { hasMore: false };
+    const { hasMore } = await enqueueLeaves(ctx, run, now);
+    if (hasMore || requeue.hasMore) {
+      await ctx.scheduler.runAfter(0, internal.setUp.continueGo, {
+        runId: run._id,
+        ...(requeue.hasMore ? { rearmedAt: args.rearmedAt } : {}),
+      });
+    }
     return null;
   },
 });

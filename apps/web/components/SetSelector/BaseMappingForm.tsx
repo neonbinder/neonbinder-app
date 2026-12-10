@@ -158,6 +158,8 @@ type SlotCardCounts = {
   bsc?: Record<string, number>;
   sportlots?: Record<string, number>;
   total?: number;
+  /** Distinct cards with a `src` on either side (NEO-779); `total` also counts ref-less cards. */
+  linked?: number;
 };
 
 type BaseMappingFormProps = {
@@ -306,7 +308,7 @@ export default function BaseMappingForm({
   // this dialog. The picker decides what to say from the counts.
   const remapNotice: BaseRemapNotice | undefined = slotCounts
     ? {
-        totalCards: typeof slotCounts.total === "number" ? slotCounts.total : 0,
+        totalCards: typeof slotCounts.linked === "number" ? slotCounts.linked : 0,
         slCards: primarySlotCards(
           slotCounts.sportlots,
           variantTypeRow
