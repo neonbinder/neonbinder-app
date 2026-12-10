@@ -187,3 +187,4 @@
 - [Testing seed fixture audit](testing-seed-fixture-audit-pattern.md) — selectors on seedMyTestCredentials; env gate + identity + internal writers checklist
 - [Fake card-scoped fault fallthrough](patterns_fake_card_scoped_fault_fallthrough.md) — fake-bsc: no-ns scope + cardId reads every ns's rules; new cardId source reopens it
 - [Neo779 link mode existing set](patterns_neo779_link_mode_existing_set.md) — re-armed queue meets destructive default; tier-0 ref overwrite; skip-paging loop
+- [Server-side sync drops unlink notice](patterns_server_side_sync_drops_unlink_notice.md) — only ensureSelectorOptions persists `unlinked`; a direct caller must surface it

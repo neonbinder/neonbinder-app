@@ -236,20 +236,16 @@ export const fetchOptions = action({
     if (linking && !paused.has("bsc")) {
       const before = await ctx.runQuery(internal.setUpFetch.lineContext, { setId: args.setId });
       if (before.baseId !== undefined && before.baseHasBscVariant !== true) {
-        const setChain = await ctx.runQuery(api.selectorOptions.getAncestorChain, {
-          id: args.setId,
+        // Production's own door: it runs the same variant-type sync and stores
+        // its outcome in the column's sync status, so a link the sync detaches
+        // (that side fetched fine, no longer returns it) leaves the notice the
+        // Variant Types column shows (invariant 5: the operator is told).
+        const synced = await ctx.runAction(api.selectorOptions.ensureSelectorOptions, {
+          level: "variantType",
+          parentId: args.setId,
+          force: true,
         });
-        const sport = setChain.find((row) => row.level === "sport")?.value;
-        const year = setChain.find((row) => row.level === "year")?.value;
-        const setName = setChain.find((row) => row.level === "setName")?.value;
-        if (sport && year && setName) {
-          const synced = await ctx.runAction(api.selectorOptions.fetchAggregatedOptions, {
-            level: "variantType",
-            parentId: args.setId,
-            parentFilters: { sport, year, setName },
-          });
-          if (!synced.success || synced.failedPlatforms.includes("bsc")) unanswered = true;
-        }
+        if (synced.reason === "error") unanswered = true;
       }
     }
     // NEO-718: a checklist that became ready after the variant types were

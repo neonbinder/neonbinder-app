@@ -491,6 +491,33 @@ describe("fetchOptions: the Base's BSC variant in a linking run (NEO-779)", () =
     expect((await rowOf(t, base))?.platformFacets?.bsc).toEqual({ b0: "setName" });
   });
 
+  test("a link the sync detaches leaves the Variant Types column's notice (the operator is told)", async () => {
+    const t = convexTest(schema, modules);
+    const { set, base } = await seedSet(t);
+    await mapBaseOnly(t, base);
+    await startLinkingRun(t, set);
+    // A type linked to a BSC variant the fetched list no longer returns.
+    const promo = await insertRow(t, {
+      level: "variantType",
+      value: "Promo",
+      parentId: set,
+      platformData: { bsc: { b0: "promo" } },
+      platformFacets: { bsc: { b0: "variant" } },
+      platformSlotSeq: { bsc: 1 },
+    });
+
+    await fetchOptions(t, set);
+
+    expect((await rowOf(t, promo))?.platformData.bsc ?? {}).toEqual({});
+    const notice = await asAdmin(t).query(api.selectorOptions.getSelectorSyncStatus, {
+      level: "variantType",
+      parentId: set,
+    });
+    // The list answered with only Base, so the seeded Insert, Parallel and Promo links all go.
+    expect(notice).toMatchObject({ status: "done", unlinkedTotal: 3 });
+    expect(notice?.unlinked?.map((entry) => entry.value).sort()).toEqual(["Insert", "Parallel", "Promo"]);
+  });
+
   test("a sync that returns no Base never unlinks the setName slot", async () => {
     const t = convexTest(schema, modules);
     const { set, base } = await seedSet(t);
