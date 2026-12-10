@@ -87,8 +87,11 @@ test(
     const summary = (column: string, name: string) =>
       cascade.getByRole("button", { name: `${column}: ${name}, change`, exact: true });
 
-    /** The column's box holds the caret with no row highlighted; typing highlights the match; Enter takes it. */
-    async function typeAndEnter(column: string, text: string) {
+    /**
+     * The column's box holds the caret with no row highlighted; typing highlights the match; Enter takes it.
+     * The panel then scrolls right: the next column's box is on screen (on a phone too).
+     */
+    async function typeAndEnter(column: string, text: string, next: string) {
       const search = box(column);
       await expect(search).toBeFocused();
       await expect(search).not.toHaveAttribute("aria-activedescendant");
@@ -97,14 +100,15 @@ test(
       await expect(search).toHaveAttribute("aria-activedescendant", /.+/);
       await page.keyboard.press("Enter");
       await expect(summary(column, text)).toBeVisible();
+      await expect(box(next)).toBeInViewport();
     }
 
     await expect(box("Sports")).toBeFocused();
     await expectAccessible(page, { label: "Add cards Set panel open on Sports, nothing highlighted" });
-    await typeAndEnter("Sports", SPORT);
-    await typeAndEnter("Years", YEAR);
-    await typeAndEnter("Brands", "Topps");
-    await typeAndEnter("Sets", SET);
+    await typeAndEnter("Sports", SPORT, "Years");
+    await typeAndEnter("Years", YEAR, "Brands");
+    await typeAndEnter("Brands", "Topps", "Sets");
+    await typeAndEnter("Sets", SET, "Variant Types");
 
     // ── Enter on an empty box above the variant level: the panel stays, nothing changes ──
     const types = box("Variant Types");
@@ -116,11 +120,12 @@ test(
     await expect(summary("Variant Types", "Insert")).toHaveCount(0);
     await expect(setButton).toHaveAttribute("aria-expanded", "true");
     await expect(setButton).toHaveText(before);
+    await expectAccessible(page, { label: "Add cards Set panel after Enter on an empty Variant Types box" });
 
     // ── Picking the insert: the caret moves into its Parallels column, the run follows live ──
-    await typeAndEnter("Variant Types", "Insert");
-    await typeAndEnter("Insert", INSERT);
     const parallels = box(`${INSERT} parallels`);
+    await typeAndEnter("Variant Types", "Insert", "Insert");
+    await typeAndEnter("Insert", INSERT, `${INSERT} parallels`);
     await expect(parallels).toBeFocused();
     await expect(parallels).not.toHaveAttribute("aria-activedescendant");
     // The Set button names the insert while the panel is still open (800 ms after the pick).
@@ -144,7 +149,9 @@ test(
     await expect(parallels).toBeFocused();
     await expect(parallels).toBeInViewport();
     await expect(parallels).not.toHaveAttribute("aria-activedescendant");
+    await expectAccessible(page, { label: "Add cards Set panel reopened on the insert's Parallels column" });
     // Enter on that empty box folds the panel and keeps the insert.
+    await expect(parallels).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(cascade).toBeHidden();
     await expect(insertSet).toHaveAttribute("aria-expanded", "false");
