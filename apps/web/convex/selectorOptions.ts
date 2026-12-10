@@ -14,6 +14,7 @@ import { ConvexError, v, type Infer } from "convex/values";
 import { api, internal } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUserId, requireAdmin } from "./auth";
+import { CALLER_ACTOR, type SyncActor } from "./lib/syncActor";
 import { assertResetArmed } from "./resetArming";
 import {
   recordAdapterCall,
@@ -959,6 +960,34 @@ type Level =
 
 // ===== QUERIES =====
 
+/**
+ * The body of `getSelectorOptions`, minus the admin gate (NEO-780): the
+ * nightly new-set check reads the same rows through
+ * `getSelectorOptionsInternal`, with no signed-in caller.
+ */
+async function readSelectorOptionRows(
+  ctx: QueryCtx,
+  args: { level: (typeof levelValidator)["type"]; parentId?: Id<"selectorOptions"> },
+): Promise<Doc<"selectorOptions">[]> {
+  const { level, parentId } = args;
+
+  if (parentId) {
+    return await ctx.db
+      .query("selectorOptions")
+      .withIndex("by_level_and_parent", (q) =>
+        q.eq("level", level).eq("parentId", parentId),
+      )
+      .collect();
+  } else {
+    return await ctx.db
+      .query("selectorOptions")
+      .withIndex("by_level_and_parent", (q) =>
+        q.eq("level", level).eq("parentId", undefined),
+      )
+      .collect();
+  }
+}
+
 export const getSelectorOptions = query({
   args: {
     level: levelValidator,
@@ -967,23 +996,22 @@ export const getSelectorOptions = query({
   returns: v.array(selectorOptionDocValidator),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const { level, parentId } = args;
+    return await readSelectorOptionRows(ctx, args);
+  },
+});
 
-    if (parentId) {
-      return await ctx.db
-        .query("selectorOptions")
-        .withIndex("by_level_and_parent", (q) =>
-          q.eq("level", level).eq("parentId", parentId),
-        )
-        .collect();
-    } else {
-      return await ctx.db
-        .query("selectorOptions")
-        .withIndex("by_level_and_parent", (q) =>
-          q.eq("level", level).eq("parentId", undefined),
-        )
-        .collect();
-    }
+/**
+ * NEO-780 — `getSelectorOptions` for a sync that runs as a NAMED owner with no
+ * signed-in caller (`SyncActor` `owner`). Internal: unreachable from a client.
+ */
+export const getSelectorOptionsInternal = internalQuery({
+  args: {
+    level: levelValidator,
+    parentId: v.optional(v.id("selectorOptions")),
+  },
+  returns: v.array(selectorOptionDocValidator),
+  handler: async (ctx, args) => {
+    return await readSelectorOptionRows(ctx, args);
   },
 });
 
@@ -1128,6 +1156,15 @@ export const getSelectorOptionById = query({
   },
 });
 
+/** NEO-780 — `getSelectorOptionById` for an owner-run sync; internal, no gate. */
+export const getSelectorOptionByIdInternal = internalQuery({
+  args: { id: v.id("selectorOptions") },
+  returns: v.union(v.null(), selectorOptionDocValidator),
+  handler: async (ctx, args) => {
+    return await ctx.db.get(args.id);
+  },
+});
+
 /**
  * NEO-96: the enrichment adapters (Wikidata/ESPN) are actions and cannot read
  * the db, so they resolve a sport row's config through this. Returns the
@@ -1164,82 +1201,106 @@ export const getSportEnrichmentContext = internalQuery({
   },
 });
 
+/** What `getAncestorChain` answers: one entry per ancestor, root first. */
+const ancestorChainValidator = v.array(
+  v.object({
+    _id: v.id("selectorOptions"),
+    level: levelValidator,
+    value: v.string(),
+    platformData: selectorOptionFields.platformData,
+    platformLabels: selectorOptionFields.platformLabels,
+    // NEO-189: without this the checklist fetch cannot tell a BSC setName
+    // slug from a variantName slug and falls back to guessing from the NB
+    // level — which is the bug. Derived from the schema, not re-listed, so
+    // it cannot drift from the table.
+    platformFacets: selectorOptionFields.platformFacets,
+    metadata: metadataValidator,
+    // NEO-24: surface ancestor features so callers (commitCardChecklist
+    // inheritance merge, SetFeaturesPanel) can resolve effective values
+    // without a second round-trip.
+    features: featuresValidator,
+    // NEO-277: the set-level team, so a caller holding the chain can show
+    // where a card's default team comes from. Derived from the schema.
+    teamIds: selectorOptionFields.teamIds,
+    // NEO-556: and the set-level "No Team", its third state, as a flag.
+    // True exactly when the server reads the row as No Team
+    // (`teamDefaultOf`: a row that somehow carries teams too reads as its
+    // teams). Never the stored `noTeamDefault` object: who set it and when
+    // stay on the server.
+    noTeam: v.boolean(),
+  }),
+);
+
+/**
+ * The body of `getAncestorChain`, minus the admin gate (NEO-780): the nightly
+ * new-set check reads the same chain through `getAncestorChainInternal`, with
+ * no signed-in caller.
+ */
+async function readAncestorChain(
+  ctx: QueryCtx,
+  args: { id: Id<"selectorOptions"> },
+): Promise<Infer<typeof ancestorChainValidator>> {
+  const chain: Array<{
+    _id: Id<"selectorOptions">;
+    level: Level;
+    value: string;
+    platformData: {
+      bsc?: Record<string, string>;
+      sportlots?: Record<string, string>;
+    };
+    platformLabels?: {
+      bsc?: Record<string, string>;
+      sportlots?: Record<string, string>;
+    };
+    platformFacets?: {
+      bsc?: Record<string, "setName" | "variantName" | "variant">;
+    };
+    // NEO-237 — derived from the table, not re-listed: the hand-typed
+    // four-key object that stood here was the same drift the `returns`
+    // validator above was rebuilt to prevent, one layer down.
+    metadata?: Doc<"selectorOptions">["metadata"];
+    features?: Record<string, string>;
+    teamIds?: Array<Id<"teams">>;
+    noTeam: boolean;
+  }> = [];
+  let currentId: Id<"selectorOptions"> | undefined = args.id;
+
+  while (currentId) {
+    const option: any = await ctx.db.get(currentId);
+    if (!option) break;
+    chain.unshift({
+      _id: option._id,
+      level: option.level,
+      value: option.value,
+      platformData: option.platformData || {},
+      platformLabels: option.platformLabels,
+      platformFacets: option.platformFacets,
+      metadata: option.metadata,
+      features: option.features,
+      teamIds: option.teamIds,
+      noTeam: teamDefaultOf(option).kind === "noTeam",
+    });
+    currentId = option.parentId;
+  }
+
+  return chain;
+}
+
 export const getAncestorChain = query({
   args: { id: v.id("selectorOptions") },
-  returns: v.array(
-    v.object({
-      _id: v.id("selectorOptions"),
-      level: levelValidator,
-      value: v.string(),
-      platformData: selectorOptionFields.platformData,
-      platformLabels: selectorOptionFields.platformLabels,
-      // NEO-189: without this the checklist fetch cannot tell a BSC setName
-      // slug from a variantName slug and falls back to guessing from the NB
-      // level — which is the bug. Derived from the schema, not re-listed, so
-      // it cannot drift from the table.
-      platformFacets: selectorOptionFields.platformFacets,
-      metadata: metadataValidator,
-      // NEO-24: surface ancestor features so callers (commitCardChecklist
-      // inheritance merge, SetFeaturesPanel) can resolve effective values
-      // without a second round-trip.
-      features: featuresValidator,
-      // NEO-277: the set-level team, so a caller holding the chain can show
-      // where a card's default team comes from. Derived from the schema.
-      teamIds: selectorOptionFields.teamIds,
-      // NEO-556: and the set-level "No Team", its third state, as a flag.
-      // True exactly when the server reads the row as No Team
-      // (`teamDefaultOf`: a row that somehow carries teams too reads as its
-      // teams). Never the stored `noTeamDefault` object: who set it and when
-      // stay on the server.
-      noTeam: v.boolean(),
-    }),
-  ),
+  returns: ancestorChainValidator,
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const chain: Array<{
-      _id: Id<"selectorOptions">;
-      level: Level;
-      value: string;
-      platformData: {
-        bsc?: Record<string, string>;
-        sportlots?: Record<string, string>;
-      };
-      platformLabels?: {
-        bsc?: Record<string, string>;
-        sportlots?: Record<string, string>;
-      };
-      platformFacets?: {
-        bsc?: Record<string, "setName" | "variantName" | "variant">;
-      };
-      // NEO-237 — derived from the table, not re-listed: the hand-typed
-      // four-key object that stood here was the same drift the `returns`
-      // validator above was rebuilt to prevent, one layer down.
-      metadata?: Doc<"selectorOptions">["metadata"];
-      features?: Record<string, string>;
-      teamIds?: Array<Id<"teams">>;
-      noTeam: boolean;
-    }> = [];
-    let currentId: Id<"selectorOptions"> | undefined = args.id;
+    return await readAncestorChain(ctx, args);
+  },
+});
 
-    while (currentId) {
-      const option: any = await ctx.db.get(currentId);
-      if (!option) break;
-      chain.unshift({
-        _id: option._id,
-        level: option.level,
-        value: option.value,
-        platformData: option.platformData || {},
-        platformLabels: option.platformLabels,
-        platformFacets: option.platformFacets,
-        metadata: option.metadata,
-        features: option.features,
-        teamIds: option.teamIds,
-        noTeam: teamDefaultOf(option).kind === "noTeam",
-      });
-      currentId = option.parentId;
-    }
-
-    return chain;
+/** NEO-780 — `getAncestorChain` for an owner-run sync; internal, no gate. */
+export const getAncestorChainInternal = internalQuery({
+  args: { id: v.id("selectorOptions") },
+  returns: ancestorChainValidator,
+  handler: async (ctx, args) => {
+    return await readAncestorChain(ctx, args);
   },
 });
 
@@ -3406,6 +3467,8 @@ async function storeSelectorOptionsUntilDone(
     coveredSides?: PlatformSide[];
     returnedIds?: { bsc?: string[]; sportlots?: string[] };
   },
+  // NEO-780 — `owner` stores through the internal twin (no signed-in caller).
+  actor: SyncActor = CALLER_ACTOR,
 ): Promise<StoreSelectorOptionsResult> {
   let last: StoreSelectorOptionsResult | undefined;
   const unlinked: UnlinkedEntry[] = [];
@@ -3415,10 +3478,10 @@ async function storeSelectorOptionsUntilDone(
   let linkedFromPlaceholder = 0;
   let writeOps = 0;
   for (let page = 1; ; page++) {
-    const result: StoreSelectorOptionsResult = await ctx.runMutation(
-      api.selectorOptions.storeSelectorOptions,
-      args,
-    );
+    const result: StoreSelectorOptionsResult =
+      actor.kind === "owner"
+        ? await ctx.runMutation(internal.selectorOptions.storeSelectorOptionsInternal, args)
+        : await ctx.runMutation(api.selectorOptions.storeSelectorOptions, args);
     last = result;
     unlinked.push(...result.unlinked);
     relinked.push(...result.relinked);
@@ -3569,34 +3632,51 @@ const storeSelectorOptionsResultValidator = v.object({
   subtreeWalkSkipped: v.boolean(),
 });
 
+/** The arguments `storeSelectorOptions` takes; shared with its internal twin. */
+const storeSelectorOptionsArgs = {
+  level: levelValidator,
+  options: storeSelectorOptionsInputValidator,
+  parentId: v.optional(v.id("selectorOptions")),
+  /**
+   * The sides this call fetched SUCCESSFULLY. Absent = "I am not telling
+   * you", which means nothing is unlinked.
+   *
+   * A Convex deploy is a hard cutover and old SPA bundles stay live for
+   * minutes afterwards. An old bundle has no way to say "SportLots was
+   * down", so silence has to mean silence — inferring coverage from the
+   * items would let that bundle strip SL linkage off every row it touched
+   * during an outage. Coverage is then narrowed further to sides that
+   * actually carry an id in this batch (see `effectiveCoveredSides`).
+   */
+  coveredSides: v.optional(v.array(platformSideValidator)),
+  /**
+   * NEO-211 F1 — the ids the FETCH returned, per side. On the reconciler
+   * path this is NOT the same list as `options`; see the validator's note.
+   * Absent → derived from the options, which is correct for the aggregator
+   * path (there the options ARE the fetch) and for old SPA bundles.
+   */
+  returnedIds: v.optional(returnedIdsValidator),
+};
+
 export const storeSelectorOptions = mutation({
-  args: {
-    level: levelValidator,
-    options: storeSelectorOptionsInputValidator,
-    parentId: v.optional(v.id("selectorOptions")),
-    /**
-     * The sides this call fetched SUCCESSFULLY. Absent = "I am not telling
-     * you", which means nothing is unlinked.
-     *
-     * A Convex deploy is a hard cutover and old SPA bundles stay live for
-     * minutes afterwards. An old bundle has no way to say "SportLots was
-     * down", so silence has to mean silence — inferring coverage from the
-     * items would let that bundle strip SL linkage off every row it touched
-     * during an outage. Coverage is then narrowed further to sides that
-     * actually carry an id in this batch (see `effectiveCoveredSides`).
-     */
-    coveredSides: v.optional(v.array(platformSideValidator)),
-    /**
-     * NEO-211 F1 — the ids the FETCH returned, per side. On the reconciler
-     * path this is NOT the same list as `options`; see the validator's note.
-     * Absent → derived from the options, which is correct for the aggregator
-     * path (there the options ARE the fetch) and for old SPA bundles.
-     */
-    returnedIds: v.optional(returnedIdsValidator),
-  },
+  args: storeSelectorOptionsArgs,
   returns: storeSelectorOptionsResultValidator,
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
+    return await storeSelectorOptionsInTx(ctx, args, SELECTOR_STORE_WRITE_BUDGET);
+  },
+});
+
+/**
+ * NEO-780 — `storeSelectorOptions` for a sync that runs as a NAMED owner with
+ * no signed-in caller (the nightly new-set check). The same store, the same
+ * write budget; only the admin gate is absent, because nothing a client can
+ * call reaches it.
+ */
+export const storeSelectorOptionsInternal = internalMutation({
+  args: storeSelectorOptionsArgs,
+  returns: storeSelectorOptionsResultValidator,
+  handler: async (ctx, args) => {
     return await storeSelectorOptionsInTx(ctx, args, SELECTOR_STORE_WRITE_BUDGET);
   },
 });
@@ -13429,6 +13509,121 @@ export const applySelectorSyncSuggestions = mutation({
   },
 });
 
+// ===== NEO-780: who a level sync runs as =====
+//
+// `ensureSelectorOptions`, `fetchAggregatedOptions` and
+// `syncSetsAcrossManufacturers` are admin actions: every read, every store and
+// the BSC fetch run as the signed-in admin on `ctx.auth`. The nightly new-set
+// check has no signed-in user. It runs the SAME bodies as a NAMED owner (the
+// `SyncActor` `owner`), through the internal twins of the admin functions the
+// bodies call, with the owner's BSC sign-in and the owner's call-gate domain.
+// `{ kind: "caller" }` is every public entry and does exactly what it did
+// before; an owner is built only inside an internal action.
+
+/** One run of a level sync: whose it is, and whether SportLots is left out. */
+type SyncRun = {
+  actor: SyncActor;
+  /**
+   * BuySportsCards only: SportLots is never asked. It is the pause's own
+   * mechanism (`syncPaused`), so it is skipped, never covered and never
+   * unlinked, exactly as a paused SportLots is.
+   */
+  bscOnly?: boolean;
+};
+
+/** The one run every public action does. */
+const CALLER_RUN: SyncRun = { actor: CALLER_ACTOR };
+
+/**
+ * Is SportLots left out of this run? Always for an owner run: SportLots has no
+ * owner-keyed path (its adapter actions need a signed-in admin), so an owner
+ * run that asked it would only fail. Never for a public run.
+ */
+function leavesOutSportLots(run: SyncRun): boolean {
+  return run.bscOnly === true || run.actor.kind === "owner";
+}
+
+/**
+ * The paused sides this run honours: the operator's pause, plus SportLots when
+ * the run leaves it out. For a public run this IS `pausedSides()`.
+ */
+function syncPaused(run: SyncRun): ReadonlySet<PlatformSide> {
+  const paused = pausedSides();
+  if (!leavesOutSportLots(run)) return paused;
+  return new Set<PlatformSide>([...paused, "sportlots"]);
+}
+
+/** A side this run leaves out by design, so it is never worth a notice. */
+function leftOutByDesign(run: SyncRun, side: PlatformSide): boolean {
+  return side === "sportlots" && leavesOutSportLots(run);
+}
+
+function readOptionsList(
+  ctx: Pick<ActionCtx, "runQuery">,
+  actor: SyncActor,
+  args: { level: (typeof levelValidator)["type"]; parentId?: Id<"selectorOptions"> },
+): Promise<Doc<"selectorOptions">[]> {
+  return actor.kind === "owner"
+    ? ctx.runQuery(internal.selectorOptions.getSelectorOptionsInternal, args)
+    : ctx.runQuery(api.selectorOptions.getSelectorOptions, args);
+}
+
+function readOptionById(
+  ctx: Pick<ActionCtx, "runQuery">,
+  actor: SyncActor,
+  args: { id: Id<"selectorOptions"> },
+): Promise<Doc<"selectorOptions"> | null> {
+  return actor.kind === "owner"
+    ? ctx.runQuery(internal.selectorOptions.getSelectorOptionByIdInternal, args)
+    : ctx.runQuery(api.selectorOptions.getSelectorOptionById, args);
+}
+
+function readChain(
+  ctx: Pick<ActionCtx, "runQuery">,
+  actor: SyncActor,
+  args: { id: Id<"selectorOptions"> },
+): Promise<Infer<typeof ancestorChainValidator>> {
+  return actor.kind === "owner"
+    ? ctx.runQuery(internal.selectorOptions.getAncestorChainInternal, args)
+    : ctx.runQuery(api.selectorOptions.getAncestorChain, args);
+}
+
+/** What the BSC selector fetch takes, as the two entry points share it. */
+type BscSelectorOptionsRequest = {
+  level: string;
+  parentFilters: {
+    sport?: string;
+    year?: string;
+    manufacturer?: string;
+    setName?: string;
+    variantType?: string;
+  };
+  platformFilters?: Record<string, string[]>;
+  requestId: string;
+  waitKey?: string;
+};
+
+/** The BSC selector fetch, as the admin who is signed in or as the owner. */
+function runBscSelectorOptions(
+  ctx: Pick<ActionCtx, "runAction">,
+  actor: SyncActor,
+  args: BscSelectorOptionsRequest,
+): Promise<{
+  success: boolean;
+  options: Array<{ value: string; platformValue: string }>;
+  message?: string;
+}> {
+  if (actor.kind === "owner") {
+    // The owner's fetch carries no `waitKey`: nobody is waiting on a screen.
+    const { waitKey: _waitKey, ...rest } = args;
+    return ctx.runAction(internal.adapters.buysportscards.fetchBscSelectorOptionsAs, {
+      ownerId: actor.ownerId,
+      ...rest,
+    });
+  }
+  return ctx.runAction(api.adapters.buysportscards.fetchBscSelectorOptions, args);
+}
+
 // User-safe error surfaced via the reactive selectorSyncStatus.message — the
 // raw sync/exception detail goes to console.error only, never into reactive
 // state (security audit, NEO-47).
@@ -13441,6 +13636,448 @@ const SYNC_ERROR_MESSAGE = "Couldn't sync options — please try again.";
  * `partialSyncMessage` was already part of this module's surface.
  */
 export { partialSyncMessage };
+
+/** What `ensureSelectorOptions` answers; the owner twin answers the same. */
+type EnsureSelectorOptionsResult = {
+  ran: boolean;
+  reason: string;
+  skippedSides: Array<"bsc" | "sportlots">;
+  pausedSides: Array<"bsc" | "sportlots">;
+};
+
+const ensureSelectorOptionsReturns = v.object({
+  ran: v.boolean(),
+  reason: v.string(),
+  /**
+   * NEO-239 — sides the underlying sync never asked, because the chain
+   * carries no ids to scope them with. Empty on a normal sync, both sides on
+   * a path with no marketplace behind it at all. The FE reads it
+   * structurally (`skippedSidesOf`), so the shape matches
+   * `fetchAggregatedOptions` and `fetchRawOptions`.
+   */
+  skippedSides: v.array(platformSideValidator),
+  /**
+   * NEO-287 — the subset of `skippedSides` the operator PAUSED
+   * (`NEONBINDER_PAUSED_PLATFORMS`). Same shape as `skippedSides`; a paused
+   * side appears in both, because it is a skipped side with a different
+   * reason and coverage subtracts it the same way.
+   */
+  pausedSides: v.array(platformSideValidator),
+});
+
+/** The arguments of `ensureSelectorOptions` less the validator. */
+type EnsureSelectorOptionsArgs = {
+  level: (typeof levelValidator)["type"];
+  parentId?: Id<"selectorOptions">;
+  force?: boolean;
+  waitKey?: string;
+};
+
+/**
+ * The body of `ensureSelectorOptions` and `ensureSelectorOptionsAs` (NEO-780).
+ * The admin gate and the `waitKey` check stay with the public action; `run`
+ * says whose token, gate and reads this is, and whether SportLots is left out.
+ * `CALLER_RUN` is the public action exactly as it was.
+ */
+async function ensureSelectorOptionsFor(
+  ctx: ActionCtx,
+  args: EnsureSelectorOptionsArgs,
+  run: SyncRun,
+): Promise<EnsureSelectorOptionsResult> {
+  const { actor } = run;
+  const { level, parentId, force } = args;
+  const waitKeyArg = args.waitKey !== undefined ? { waitKey: args.waitKey } : {};
+
+  // NEO-237 — the Sets column may be opened from the All Brands VIEW, in
+  // which case its parent is the YEAR, not a manufacturer. Read once; it
+  // decides the populated check and which scope the set sync runs at.
+  const parentRow = parentId
+    ? await readOptionById(ctx, actor, {
+        id: parentId,
+      })
+    : null;
+  const setsUnderYear = level === "setName" && parentRow?.level === "year";
+
+  // Already populated? (skip unless a forced refresh)
+  if (!force) {
+    // From the view, "populated" means "some manufacturer under the year
+    // has a set" — no setName row is ever parented by a year.
+    const populated = setsUnderYear
+      ? await ctx.runQuery(internal.selectorOptions.yearHasAnySet, {
+          yearId: parentId!,
+        })
+      : (
+          await readOptionsList(ctx, actor, {
+            level,
+            parentId,
+          })
+        ).length > 0;
+    if (populated)
+      return {
+        ran: false,
+        reason: "already_populated",
+        skippedSides: [],
+        pausedSides: [],
+      };
+  }
+
+  // Derive the chain once: per-side resolvability + parentFilters + the
+  // year id (setName syncs at the year level — BSC has no manufacturer facet).
+  const parentFilters: {
+    sport?: string;
+    year?: string;
+    manufacturer?: string;
+    setName?: string;
+  } = {};
+  let yearId: Id<"selectorOptions"> | undefined;
+  if (parentId) {
+    const chain = await readChain(ctx, actor, {
+      id: parentId,
+    });
+    // NEO-239 — nothing below a path with no marketplace ids can sync,
+    // because there is no marketplace to ask. This is the SAME instant skip
+    // the `isCustom` gate gave (a hand-typed sport carries no ids on either
+    // side), reached by asking what the rows carry instead of who made them
+    // — so a hand-typed MANUFACTURER, which BSC has no facet for anyway, no
+    // longer poisons the sets and cards beneath it.
+    //
+    // Only the both-sides case short-circuits here. One resolvable side is a
+    // real sync, and `fetchAggregatedOptions` runs it and reports the skip.
+    //
+    // NEO-287 — a paused side is unresolvable too, so a column whose only
+    // reachable marketplace is paused lands here as well. THAT case is not
+    // silent: the hand-made-subtree silence below is right when the operator
+    // never involved a marketplace, and wrong when they did (the side's ids
+    // are all there) and we chose not to ask it. The column gets a "done"
+    // notice carrying the paused sentence, exactly what a one-sided sync
+    // would have said. A path with no ids for the paused side is NOT that
+    // case — `resolvableSides` reports `paused` only where the pause changed
+    // behaviour — so a hand-made subtree stays silent under a pause,
+    // byte-for-byte as without one (invariant 6; PR #265 push 2).
+    let resolution = resolvableSides(chain, { level, paused: syncPaused(run) });
+    if (level === "setName") {
+      // NEO-237 (D14a) — `level: "setName"` judges SportLots by a level it
+      // does not serve, so a year with SportLots ids and no BSC id never
+      // reached the action and its SportLots-only sets were never found.
+      // Sync Sets is two-sided now: its SportLots phase runs the ATTACH
+      // rule per brand (sport + year + brand), or sport + year when the
+      // column is opened from the view and the brands are enumerated
+      // inside the action. Short-circuit only when BOTH are false.
+      const slResolution = resolvableSides(chain, {
+        slRequired: setsUnderYear
+          ? new Set(["sport", "year"])
+          : SL_ATTACH_REQUIRED_LEVELS,
+        paused: syncPaused(run),
+      });
+      resolution = { bsc: resolution.bsc, sportlots: slResolution.sportlots };
+    }
+    if (!resolution.bsc.resolvable && !resolution.sportlots.resolvable) {
+      const paused = pausedSideList(resolution).filter((side) => !leftOutByDesign(run, side));
+      console.log(
+        `[ensureSelectorOptions] no marketplace ids on this path — ` +
+          `level=${level} bsc_missing=${missingSummary(resolution.bsc)} ` +
+          `sl_missing=${missingSummary(resolution.sportlots)}`,
+      );
+      const pausedNotice =
+        paused.length > 0
+          ? unaskedSidesNotice(paused, notifiableSkippedSides(resolution))
+          : undefined;
+      await ctx.runMutation(internal.selectorOptions.setSelectorSyncStatus, {
+        level,
+        parentId,
+        ...(pausedNotice
+          ? { status: "done" as const, message: pausedNotice }
+          : {}),
+      });
+      return {
+        ran: false,
+        reason: paused.length > 0 ? "paused" : "no_marketplace_ids",
+        skippedSides: ["bsc", "sportlots"] as Array<"bsc" | "sportlots">,
+        pausedSides: paused,
+      };
+    }
+    // NEO-306 — BACKSTOP: no SportLots-only auto-sync of the rows under a
+    // variant type that has NO kind (NEO-334: its title is not Base,
+    // Insert(s) or Parallel(s)).
+    //
+    // SportLots has no notion of "the variants of this set": asked at
+    // `insert`, it answers with every set the brand has that year. Under a
+    // variant type NB knows is an Insert or Parallel type that flat list is
+    // the candidate pool the column is for; under a type with no role it
+    // is just junk rows, and their SL ids then count as "covered" and hide
+    // real sets from Sync Sets and the review. That is exactly what a Base
+    // that lost its flag did (the retired "Clear base set"), and a legacy
+    // row can still be in that state.
+    //
+    // Deliberately narrow:
+    //   - drill only (`!force`): an explicit Sync is the operator's call;
+    //   - only when BSC was not asked FOR WANT OF IDS. A role-less type
+    //     with a `variant`-tagged BSC id (an "Autographs" type, say) syncs
+    //     its rows from BSC exactly as before, SportLots alongside; and a
+    //     BSC side that is merely PAUSED keeps the pause's own notice
+    //     rather than a silent skip;
+    //   - the kind is the row's title (`variantTypeKind`, NEO-334), never
+    //     a marketplace id.
+    // The column goes idle, the same instant state a hand-made subtree
+    // gets, so rows can still be added by hand.
+    if (
+      !force &&
+      level === "insert" &&
+      parentRow?.level === "variantType" &&
+      variantTypeKind(parentRow) === undefined &&
+      !resolution.bsc.resolvable &&
+      !resolution.bsc.paused &&
+      resolution.sportlots.resolvable
+    ) {
+      console.log(
+        `[ensureSelectorOptions] SportLots-only insert sync under a ` +
+          `variant type with no role — not run on drill (parentId=${parentId})`,
+      );
+      await ctx.runMutation(internal.selectorOptions.setSelectorSyncStatus, {
+        level,
+        parentId,
+      });
+      return {
+        ran: false,
+        reason: "no_variant_role",
+        skippedSides: ["bsc", "sportlots"] as Array<"bsc" | "sportlots">,
+        pausedSides: [],
+      };
+    }
+    for (const a of chain) {
+      if (a.level === "year") yearId = a._id;
+      if (
+        a.level === "sport" ||
+        a.level === "year" ||
+        a.level === "manufacturer" ||
+        a.level === "setName"
+      ) {
+        parentFilters[a.level] = a.value;
+      }
+    }
+  }
+
+  const requestId = newRequestId();
+  await ctx.runMutation(internal.selectorOptions.setSelectorSyncStatus, {
+    level,
+    parentId,
+    status: "syncing",
+    requestId,
+  });
+  try {
+    // Dispatch by level. setName syncs at the year level via
+    // syncSetsAcrossManufacturers (BSC-only, manufacturer derived by
+    // prefix-match — all that taxonomy-stitching stays inside that action,
+    // below this door). Aggregator levels go through fetchAggregatedOptions.
+    let res: {
+      success: boolean;
+      message: string;
+      unlinked: UnlinkedEntry[];
+      unlinkedTotal: number;
+      failedPlatforms: string[];
+      skippedSides: Array<"bsc" | "sportlots">;
+      pausedSides: Array<"bsc" | "sportlots">;
+      twinsLeft: TwinLeftEntry[];
+      twinsLeftTotal: number;
+    };
+    if (level === "setName") {
+      if (!yearId) {
+        await ctx.runMutation(
+          internal.selectorOptions.setSelectorSyncStatus,
+          {
+            level,
+            parentId,
+            status: "error",
+            message: "Cannot sync sets — no year ancestor.",
+          },
+        );
+        return { ran: true, reason: "error", skippedSides: [], pausedSides: [] };
+      }
+      // NEO-237 — scoped to the brand whose column fired it; from the
+      // view (year parent) the action enumerates the year's brands itself.
+      res =
+        actor.kind === "owner"
+          ? await ctx.runAction(
+              internal.selectorOptions.syncSetsAcrossManufacturersAs,
+              {
+                ownerId: actor.ownerId,
+                bscOnly: true,
+                yearId,
+                ...(parentRow?.level === "manufacturer"
+                  ? { manufacturerId: parentRow._id }
+                  : {}),
+              },
+            )
+          : await ctx.runAction(
+              api.selectorOptions.syncSetsAcrossManufacturers,
+              {
+                yearId,
+                ...(parentRow?.level === "manufacturer"
+                  ? { manufacturerId: parentRow._id }
+                  : {}),
+                ...waitKeyArg,
+              },
+            );
+    } else {
+      res =
+        actor.kind === "owner"
+          ? await ctx.runAction(
+              internal.selectorOptions.fetchAggregatedOptionsAs,
+              {
+                ownerId: actor.ownerId,
+                bscOnly: true,
+                level,
+                parentId,
+                parentFilters,
+              },
+            )
+          : await ctx.runAction(
+              api.selectorOptions.fetchAggregatedOptions,
+              { level, parentId, parentFilters, ...waitKeyArg },
+            );
+    }
+    if (!res.success) {
+      // Raw sync detail → logs only; the persisted/reactive `message` stays
+      // a user-safe string (security audit, NEO-47).
+      console.error(
+        `[ensureSelectorOptions] sync error (${level}):`,
+        res.message,
+      );
+    }
+    // NEO-211: three terminal states, not two.
+    //
+    //   error → the whole sync failed; the column shows Retry (unchanged).
+    //   done  → it SUCCEEDED but left a notice: marketplace links removed
+    //           because upstream stopped listing them, one platform
+    //           unreachable while the other stored fine, and/or (NEO-239) one
+    //           platform never asked because this path carries no ids for it.
+    //           Not an error — data was written, and offering Retry would
+    //           imply it was not.
+    //   clear → success with nothing to say (today's behaviour).
+    //
+    // NEO-239 — A ONE-SIDED SKIP IS A NOTICE; A TWO-SIDED ONE IS NOT.
+    //
+    // Half a column populated with no explanation is the worst of the three
+    // outcomes: it looks like the marketplace had nothing, when in fact
+    // nobody asked, and the fix (attach an id) is an action the operator
+    // will never think to take. So it gets the same "done" treatment a
+    // partial failure gets — deliberately NOT the same sentence, because
+    // "could not be reached" invites a Retry that would fail identically
+    // forever.
+    //
+    // Both sides skipped stays SILENT, and that is load-bearing rather than
+    // an oversight: it is the hand-made subtree, where every column down the
+    // tree would carry the same notice about a marketplace the operator
+    // never involved. That path returns `ran: false` above and clears the
+    // status so the column goes idle instantly — which 37 Maestro flows and
+    // every "+ Custom" drill depend on.
+    // NEO-216 + NEO-239 — only a side that MODELS this level can be worth a
+    // notice. `res.skippedSides` deliberately carries both reasons (the FE
+    // subtracts every one of them from coverage), so the structural ones are
+    // filtered out here, where the question is what to TELL the operator.
+    //
+    // Without this the Manufacturers column carried "BuySportsCards skipped:
+    // no BuySportsCards ids on this path" after every healthy sync — BSC has
+    // no manufacturer axis — which is both false and, being a "done" notice,
+    // tall enough to push the next column's controls below the fold.
+    //
+    // NEO-287 — a PAUSED side is described by the paused sentence, never by
+    // the "no ids" one (its ids may well be there), so it is taken out of
+    // the skipped list before the served-level filter and put back in front
+    // as its own sentence. One paused + one skipped reads as two sentences.
+    //
+    // NEO-237 (D14b) — at `setName` the served-level table would file a
+    // SportLots skip as structural (SportLots has no setName level), but
+    // the set sync's SportLots phase is real and its own `skippedSides` is
+    // the authority: "this brand has no SportLots id" is worth the notice.
+    const notifiableSkipped = res.skippedSides.filter(
+      (side) =>
+        (level === "setName" || platformServesLevel(side, level)) &&
+        !res.pausedSides.includes(side) &&
+        !leftOutByDesign(run, side),
+    );
+    const skippedNotice =
+      notifiableSkipped.length > 0 && notifiableSkipped.length < 2
+        ? skippedSyncMessage(notifiableSkipped)
+        : undefined;
+    // NEO-780 — a side this run left out by design is not "paused".
+    const pausedForNotice = res.pausedSides.filter(
+      (side) => !leftOutByDesign(run, side),
+    );
+    const pausedNotice =
+      pausedForNotice.length > 0 ? pausedSyncMessage(pausedForNotice) : undefined;
+    const failedNotice =
+      res.failedPlatforms.length > 0
+        ? partialSyncMessage(res.failedPlatforms)
+        : undefined;
+    // NEO-237 (D13) added a third sentence here — "<N> sets added from
+    // SportLots." — whenever the set sync's SportLots phase minted rows.
+    // Jason, 2026-09-22: "We don't do it for other marketplaces we
+    // shouldn't do it here." A clean sync that happened to mint SportLots
+    // sets now reads exactly like a clean BSC-only one: nothing. The
+    // count itself survives as telemetry in `syncSetsAcrossManufacturers`'
+    // return and in its log-only `message` summary — it is simply never
+    // composed into the operator-visible done row.
+    //
+    // A side cannot be both skipped and failed (a skipped side is never
+    // called), so at most one of these is set. Failure wins if that ever
+    // stops being true: it is the one that warrants a Retry. The paused
+    // sentence is independent of both — it describes the OTHER side — and
+    // leads, so the operator reads the operator's own decision first.
+    const message = [pausedNotice, failedNotice ?? skippedNotice]
+      .filter((part): part is string => part !== undefined)
+      .join(" ") || undefined;
+    // NEO-325 — names twinned on a marketplace that this sync LEFT for the
+    // operator are a notice too: no row was created or paired for them, and
+    // without this the column would read as complete. Data only — the
+    // sentence is the web's (copy to Jason), not composed into `message`.
+    const hasNotice =
+      res.unlinkedTotal > 0 || res.twinsLeftTotal > 0 || message !== undefined;
+    await ctx.runMutation(internal.selectorOptions.setSelectorSyncStatus, {
+      level,
+      parentId,
+      ...(res.success
+        ? hasNotice
+          ? {
+              status: "done" as const,
+              ...(message ? { message } : {}),
+              ...(res.unlinkedTotal > 0
+                ? {
+                    unlinked: res.unlinked,
+                    unlinkedTotal: res.unlinkedTotal,
+                  }
+                : {}),
+              ...(res.twinsLeftTotal > 0
+                ? {
+                    twinsLeft: res.twinsLeft,
+                    twinsLeftTotal: res.twinsLeftTotal,
+                  }
+                : {}),
+            }
+          : {}
+        : { status: "error" as const, message: SYNC_ERROR_MESSAGE }),
+    });
+    return {
+      ran: true,
+      reason: res.success ? "synced" : "error",
+      skippedSides: res.skippedSides,
+      pausedSides: res.pausedSides,
+    };
+  } catch (e) {
+    // Raw exception detail → logs only; reactive `message` stays generic.
+    console.error(
+      `[ensureSelectorOptions] sync threw (${level}):`,
+      e instanceof Error ? e.message : e,
+    );
+    await ctx.runMutation(internal.selectorOptions.setSelectorSyncStatus, {
+      level,
+      parentId,
+      status: "error",
+      message: SYNC_ERROR_MESSAGE,
+    });
+    return { ran: true, reason: "error", skippedSides: [], pausedSides: [] };
+  }
+}
 
 /**
  * The single FE entry point to populate a column (NEO-47). An ACTION, not a
@@ -13463,400 +14100,42 @@ export const ensureSelectorOptions = action({
     // fetch. Shape-checked after the admin gate; never sent to BSC.
     waitKey: v.optional(v.string()),
   },
-  returns: v.object({
-    ran: v.boolean(),
-    reason: v.string(),
-    /**
-     * NEO-239 — sides the underlying sync never asked, because the chain
-     * carries no ids to scope them with. Empty on a normal sync, both sides on
-     * a path with no marketplace behind it at all. The FE reads it
-     * structurally (`skippedSidesOf`), so the shape matches
-     * `fetchAggregatedOptions` and `fetchRawOptions`.
-     */
-    skippedSides: v.array(platformSideValidator),
-    /**
-     * NEO-287 — the subset of `skippedSides` the operator PAUSED
-     * (`NEONBINDER_PAUSED_PLATFORMS`). Same shape as `skippedSides`; a paused
-     * side appears in both, because it is a skipped side with a different
-     * reason and coverage subtracts it the same way.
-     */
-    pausedSides: v.array(platformSideValidator),
-  }),
-  handler: async (
-    ctx,
-    args,
-  ): Promise<{
-    ran: boolean;
-    reason: string;
-    skippedSides: Array<"bsc" | "sportlots">;
-    pausedSides: Array<"bsc" | "sportlots">;
-  }> => {
+  returns: ensureSelectorOptionsReturns,
+  handler: async (ctx, args): Promise<EnsureSelectorOptionsResult> => {
     await requireAdmin(ctx);
-    const { level, parentId, force } = args;
     if (args.waitKey !== undefined && !isValidWaitKey(args.waitKey)) {
       throw new ConvexError("ensureSelectorOptions: waitKey must be 1-64 letters, digits, _ or -.");
     }
-    const waitKeyArg = args.waitKey !== undefined ? { waitKey: args.waitKey } : {};
+    return await ensureSelectorOptionsFor(ctx, args, CALLER_RUN);
+  },
+});
 
-    // NEO-237 — the Sets column may be opened from the All Brands VIEW, in
-    // which case its parent is the YEAR, not a manufacturer. Read once; it
-    // decides the populated check and which scope the set sync runs at.
-    const parentRow = parentId
-      ? await ctx.runQuery(api.selectorOptions.getSelectorOptionById, {
-          id: parentId,
-        })
-      : null;
-    const setsUnderYear = level === "setName" && parentRow?.level === "year";
-
-    // Already populated? (skip unless a forced refresh)
-    if (!force) {
-      // From the view, "populated" means "some manufacturer under the year
-      // has a set" — no setName row is ever parented by a year.
-      const populated = setsUnderYear
-        ? await ctx.runQuery(internal.selectorOptions.yearHasAnySet, {
-            yearId: parentId!,
-          })
-        : (
-            await ctx.runQuery(api.selectorOptions.getSelectorOptions, {
-              level,
-              parentId,
-            })
-          ).length > 0;
-      if (populated)
-        return {
-          ran: false,
-          reason: "already_populated",
-          skippedSides: [],
-          pausedSides: [],
-        };
-    }
-
-    // Derive the chain once: per-side resolvability + parentFilters + the
-    // year id (setName syncs at the year level — BSC has no manufacturer facet).
-    const parentFilters: {
-      sport?: string;
-      year?: string;
-      manufacturer?: string;
-      setName?: string;
-    } = {};
-    let yearId: Id<"selectorOptions"> | undefined;
-    if (parentId) {
-      const chain = await ctx.runQuery(api.selectorOptions.getAncestorChain, {
-        id: parentId,
-      });
-      // NEO-239 — nothing below a path with no marketplace ids can sync,
-      // because there is no marketplace to ask. This is the SAME instant skip
-      // the `isCustom` gate gave (a hand-typed sport carries no ids on either
-      // side), reached by asking what the rows carry instead of who made them
-      // — so a hand-typed MANUFACTURER, which BSC has no facet for anyway, no
-      // longer poisons the sets and cards beneath it.
-      //
-      // Only the both-sides case short-circuits here. One resolvable side is a
-      // real sync, and `fetchAggregatedOptions` runs it and reports the skip.
-      //
-      // NEO-287 — a paused side is unresolvable too, so a column whose only
-      // reachable marketplace is paused lands here as well. THAT case is not
-      // silent: the hand-made-subtree silence below is right when the operator
-      // never involved a marketplace, and wrong when they did (the side's ids
-      // are all there) and we chose not to ask it. The column gets a "done"
-      // notice carrying the paused sentence, exactly what a one-sided sync
-      // would have said. A path with no ids for the paused side is NOT that
-      // case — `resolvableSides` reports `paused` only where the pause changed
-      // behaviour — so a hand-made subtree stays silent under a pause,
-      // byte-for-byte as without one (invariant 6; PR #265 push 2).
-      let resolution = resolvableSides(chain, { level, paused: pausedSides() });
-      if (level === "setName") {
-        // NEO-237 (D14a) — `level: "setName"` judges SportLots by a level it
-        // does not serve, so a year with SportLots ids and no BSC id never
-        // reached the action and its SportLots-only sets were never found.
-        // Sync Sets is two-sided now: its SportLots phase runs the ATTACH
-        // rule per brand (sport + year + brand), or sport + year when the
-        // column is opened from the view and the brands are enumerated
-        // inside the action. Short-circuit only when BOTH are false.
-        const slResolution = resolvableSides(chain, {
-          slRequired: setsUnderYear
-            ? new Set(["sport", "year"])
-            : SL_ATTACH_REQUIRED_LEVELS,
-          paused: pausedSides(),
-        });
-        resolution = { bsc: resolution.bsc, sportlots: slResolution.sportlots };
-      }
-      if (!resolution.bsc.resolvable && !resolution.sportlots.resolvable) {
-        const paused = pausedSideList(resolution);
-        console.log(
-          `[ensureSelectorOptions] no marketplace ids on this path — ` +
-            `level=${level} bsc_missing=${missingSummary(resolution.bsc)} ` +
-            `sl_missing=${missingSummary(resolution.sportlots)}`,
-        );
-        const pausedNotice =
-          paused.length > 0
-            ? unaskedSidesNotice(paused, notifiableSkippedSides(resolution))
-            : undefined;
-        await ctx.runMutation(internal.selectorOptions.setSelectorSyncStatus, {
-          level,
-          parentId,
-          ...(pausedNotice
-            ? { status: "done" as const, message: pausedNotice }
-            : {}),
-        });
-        return {
-          ran: false,
-          reason: paused.length > 0 ? "paused" : "no_marketplace_ids",
-          skippedSides: ["bsc", "sportlots"] as Array<"bsc" | "sportlots">,
-          pausedSides: paused,
-        };
-      }
-      // NEO-306 — BACKSTOP: no SportLots-only auto-sync of the rows under a
-      // variant type that has NO kind (NEO-334: its title is not Base,
-      // Insert(s) or Parallel(s)).
-      //
-      // SportLots has no notion of "the variants of this set": asked at
-      // `insert`, it answers with every set the brand has that year. Under a
-      // variant type NB knows is an Insert or Parallel type that flat list is
-      // the candidate pool the column is for; under a type with no role it
-      // is just junk rows, and their SL ids then count as "covered" and hide
-      // real sets from Sync Sets and the review. That is exactly what a Base
-      // that lost its flag did (the retired "Clear base set"), and a legacy
-      // row can still be in that state.
-      //
-      // Deliberately narrow:
-      //   - drill only (`!force`): an explicit Sync is the operator's call;
-      //   - only when BSC was not asked FOR WANT OF IDS. A role-less type
-      //     with a `variant`-tagged BSC id (an "Autographs" type, say) syncs
-      //     its rows from BSC exactly as before, SportLots alongside; and a
-      //     BSC side that is merely PAUSED keeps the pause's own notice
-      //     rather than a silent skip;
-      //   - the kind is the row's title (`variantTypeKind`, NEO-334), never
-      //     a marketplace id.
-      // The column goes idle, the same instant state a hand-made subtree
-      // gets, so rows can still be added by hand.
-      if (
-        !force &&
-        level === "insert" &&
-        parentRow?.level === "variantType" &&
-        variantTypeKind(parentRow) === undefined &&
-        !resolution.bsc.resolvable &&
-        !resolution.bsc.paused &&
-        resolution.sportlots.resolvable
-      ) {
-        console.log(
-          `[ensureSelectorOptions] SportLots-only insert sync under a ` +
-            `variant type with no role — not run on drill (parentId=${parentId})`,
-        );
-        await ctx.runMutation(internal.selectorOptions.setSelectorSyncStatus, {
-          level,
-          parentId,
-        });
-        return {
-          ran: false,
-          reason: "no_variant_role",
-          skippedSides: ["bsc", "sportlots"] as Array<"bsc" | "sportlots">,
-          pausedSides: [],
-        };
-      }
-      for (const a of chain) {
-        if (a.level === "year") yearId = a._id;
-        if (
-          a.level === "sport" ||
-          a.level === "year" ||
-          a.level === "manufacturer" ||
-          a.level === "setName"
-        ) {
-          parentFilters[a.level] = a.value;
-        }
-      }
-    }
-
-    const requestId = newRequestId();
-    await ctx.runMutation(internal.selectorOptions.setSelectorSyncStatus, {
-      level,
-      parentId,
-      status: "syncing",
-      requestId,
+/**
+ * NEO-780 — `ensureSelectorOptions` for the nightly new-set check: no
+ * signed-in user, a NAMED owner (a Clerk user id from the deployment's env),
+ * that owner's saved BSC sign-in and BSC call-gate domain, and SportLots
+ * never asked (an owner run is BSC-only whether or not `bscOnly` is passed:
+ * SportLots' adapter actions need a signed-in admin). The same body as the
+ * public action; no admin gate, because nothing a client can call reaches
+ * this. `waitKey` is not offered: no screen is waiting on a nightly run.
+ *
+ * Internal. The caller must pass the configured owner, never a client value.
+ */
+export const ensureSelectorOptionsAs = internalAction({
+  args: {
+    ownerId: v.string(),
+    level: levelValidator,
+    parentId: v.optional(v.id("selectorOptions")),
+    force: v.optional(v.boolean()),
+    bscOnly: v.optional(v.boolean()),
+  },
+  returns: ensureSelectorOptionsReturns,
+  handler: async (ctx, args): Promise<EnsureSelectorOptionsResult> => {
+    const { ownerId, bscOnly, ...rest } = args;
+    return await ensureSelectorOptionsFor(ctx, rest, {
+      actor: { kind: "owner", ownerId },
+      ...(bscOnly ? { bscOnly } : {}),
     });
-    try {
-      // Dispatch by level. setName syncs at the year level via
-      // syncSetsAcrossManufacturers (BSC-only, manufacturer derived by
-      // prefix-match — all that taxonomy-stitching stays inside that action,
-      // below this door). Aggregator levels go through fetchAggregatedOptions.
-      let res: {
-        success: boolean;
-        message: string;
-        unlinked: UnlinkedEntry[];
-        unlinkedTotal: number;
-        failedPlatforms: string[];
-        skippedSides: Array<"bsc" | "sportlots">;
-        pausedSides: Array<"bsc" | "sportlots">;
-        twinsLeft: TwinLeftEntry[];
-        twinsLeftTotal: number;
-      };
-      if (level === "setName") {
-        if (!yearId) {
-          await ctx.runMutation(
-            internal.selectorOptions.setSelectorSyncStatus,
-            {
-              level,
-              parentId,
-              status: "error",
-              message: "Cannot sync sets — no year ancestor.",
-            },
-          );
-          return { ran: true, reason: "error", skippedSides: [], pausedSides: [] };
-        }
-        // NEO-237 — scoped to the brand whose column fired it; from the
-        // view (year parent) the action enumerates the year's brands itself.
-        res = await ctx.runAction(
-          api.selectorOptions.syncSetsAcrossManufacturers,
-          {
-            yearId,
-            ...(parentRow?.level === "manufacturer"
-              ? { manufacturerId: parentRow._id }
-              : {}),
-            ...waitKeyArg,
-          },
-        );
-      } else {
-        res = await ctx.runAction(
-          api.selectorOptions.fetchAggregatedOptions,
-          { level, parentId, parentFilters, ...waitKeyArg },
-        );
-      }
-      if (!res.success) {
-        // Raw sync detail → logs only; the persisted/reactive `message` stays
-        // a user-safe string (security audit, NEO-47).
-        console.error(
-          `[ensureSelectorOptions] sync error (${level}):`,
-          res.message,
-        );
-      }
-      // NEO-211: three terminal states, not two.
-      //
-      //   error → the whole sync failed; the column shows Retry (unchanged).
-      //   done  → it SUCCEEDED but left a notice: marketplace links removed
-      //           because upstream stopped listing them, one platform
-      //           unreachable while the other stored fine, and/or (NEO-239) one
-      //           platform never asked because this path carries no ids for it.
-      //           Not an error — data was written, and offering Retry would
-      //           imply it was not.
-      //   clear → success with nothing to say (today's behaviour).
-      //
-      // NEO-239 — A ONE-SIDED SKIP IS A NOTICE; A TWO-SIDED ONE IS NOT.
-      //
-      // Half a column populated with no explanation is the worst of the three
-      // outcomes: it looks like the marketplace had nothing, when in fact
-      // nobody asked, and the fix (attach an id) is an action the operator
-      // will never think to take. So it gets the same "done" treatment a
-      // partial failure gets — deliberately NOT the same sentence, because
-      // "could not be reached" invites a Retry that would fail identically
-      // forever.
-      //
-      // Both sides skipped stays SILENT, and that is load-bearing rather than
-      // an oversight: it is the hand-made subtree, where every column down the
-      // tree would carry the same notice about a marketplace the operator
-      // never involved. That path returns `ran: false` above and clears the
-      // status so the column goes idle instantly — which 37 Maestro flows and
-      // every "+ Custom" drill depend on.
-      // NEO-216 + NEO-239 — only a side that MODELS this level can be worth a
-      // notice. `res.skippedSides` deliberately carries both reasons (the FE
-      // subtracts every one of them from coverage), so the structural ones are
-      // filtered out here, where the question is what to TELL the operator.
-      //
-      // Without this the Manufacturers column carried "BuySportsCards skipped:
-      // no BuySportsCards ids on this path" after every healthy sync — BSC has
-      // no manufacturer axis — which is both false and, being a "done" notice,
-      // tall enough to push the next column's controls below the fold.
-      //
-      // NEO-287 — a PAUSED side is described by the paused sentence, never by
-      // the "no ids" one (its ids may well be there), so it is taken out of
-      // the skipped list before the served-level filter and put back in front
-      // as its own sentence. One paused + one skipped reads as two sentences.
-      //
-      // NEO-237 (D14b) — at `setName` the served-level table would file a
-      // SportLots skip as structural (SportLots has no setName level), but
-      // the set sync's SportLots phase is real and its own `skippedSides` is
-      // the authority: "this brand has no SportLots id" is worth the notice.
-      const notifiableSkipped = res.skippedSides.filter(
-        (side) =>
-          (level === "setName" || platformServesLevel(side, level)) &&
-          !res.pausedSides.includes(side),
-      );
-      const skippedNotice =
-        notifiableSkipped.length > 0 && notifiableSkipped.length < 2
-          ? skippedSyncMessage(notifiableSkipped)
-          : undefined;
-      const pausedNotice =
-        res.pausedSides.length > 0 ? pausedSyncMessage(res.pausedSides) : undefined;
-      const failedNotice =
-        res.failedPlatforms.length > 0
-          ? partialSyncMessage(res.failedPlatforms)
-          : undefined;
-      // NEO-237 (D13) added a third sentence here — "<N> sets added from
-      // SportLots." — whenever the set sync's SportLots phase minted rows.
-      // Jason, 2026-09-22: "We don't do it for other marketplaces we
-      // shouldn't do it here." A clean sync that happened to mint SportLots
-      // sets now reads exactly like a clean BSC-only one: nothing. The
-      // count itself survives as telemetry in `syncSetsAcrossManufacturers`'
-      // return and in its log-only `message` summary — it is simply never
-      // composed into the operator-visible done row.
-      //
-      // A side cannot be both skipped and failed (a skipped side is never
-      // called), so at most one of these is set. Failure wins if that ever
-      // stops being true: it is the one that warrants a Retry. The paused
-      // sentence is independent of both — it describes the OTHER side — and
-      // leads, so the operator reads the operator's own decision first.
-      const message = [pausedNotice, failedNotice ?? skippedNotice]
-        .filter((part): part is string => part !== undefined)
-        .join(" ") || undefined;
-      // NEO-325 — names twinned on a marketplace that this sync LEFT for the
-      // operator are a notice too: no row was created or paired for them, and
-      // without this the column would read as complete. Data only — the
-      // sentence is the web's (copy to Jason), not composed into `message`.
-      const hasNotice =
-        res.unlinkedTotal > 0 || res.twinsLeftTotal > 0 || message !== undefined;
-      await ctx.runMutation(internal.selectorOptions.setSelectorSyncStatus, {
-        level,
-        parentId,
-        ...(res.success
-          ? hasNotice
-            ? {
-                status: "done" as const,
-                ...(message ? { message } : {}),
-                ...(res.unlinkedTotal > 0
-                  ? {
-                      unlinked: res.unlinked,
-                      unlinkedTotal: res.unlinkedTotal,
-                    }
-                  : {}),
-                ...(res.twinsLeftTotal > 0
-                  ? {
-                      twinsLeft: res.twinsLeft,
-                      twinsLeftTotal: res.twinsLeftTotal,
-                    }
-                  : {}),
-              }
-            : {}
-          : { status: "error" as const, message: SYNC_ERROR_MESSAGE }),
-      });
-      return {
-        ran: true,
-        reason: res.success ? "synced" : "error",
-        skippedSides: res.skippedSides,
-        pausedSides: res.pausedSides,
-      };
-    } catch (e) {
-      // Raw exception detail → logs only; reactive `message` stays generic.
-      console.error(
-        `[ensureSelectorOptions] sync threw (${level}):`,
-        e instanceof Error ? e.message : e,
-      );
-      await ctx.runMutation(internal.selectorOptions.setSelectorSyncStatus, {
-        level,
-        parentId,
-        status: "error",
-        message: SYNC_ERROR_MESSAGE,
-      });
-      return { ran: true, reason: "error", skippedSides: [], pausedSides: [] };
-    }
   },
 });
 
@@ -13938,6 +14217,7 @@ async function checklistVariantTypeOptions(
   setId: Id<"selectorOptions">,
   setNames: string[],
   incomingTitles: readonly string[],
+  actor: SyncActor = CALLER_ACTOR,
 ): Promise<Array<{ value: string; platformData: Record<string, never> }>> {
   const stored = await ctx.runQuery(internal.publishedChecklists.sectionsForSet, { setId });
   if (!stored || stored.sections.length === 0) return [];
@@ -13950,7 +14230,7 @@ async function checklistVariantTypeOptions(
   if (sections.some((s) => s.kind === "base-child")) wanted.add("parallel");
   if (wanted.size === 0) return [];
 
-  const siblings = await ctx.runQuery(api.selectorOptions.getSelectorOptions, {
+  const siblings = await readOptionsList(ctx, actor, {
     level: "variantType",
     parentId: setId,
   });
@@ -14000,6 +14280,914 @@ export async function addChecklistVariantTypes(
   return stored.optionsCount;
 }
 
+const fetchAggregatedOptionsReturns = v.object({
+  success: v.boolean(),
+  message: v.string(),
+  optionsCount: v.number(),
+  /** NEO-211 D — rows whose marketplace link the store removed. */
+  unlinked: v.array(unlinkedEntryValidator),
+  unlinkedTotal: v.number(),
+  /**
+   * NEO-211 B — which sides came back with an error. Names only; the caller
+   * turns these into fixed user-safe text (`partialSyncMessage`). The raw
+   * adapter text never leaves the log.
+   */
+  failedPlatforms: v.array(v.string()),
+  /**
+   * NEO-239 — sides that were never asked for want of marketplace ids. The
+   * caller MUST subtract these from `coveredSides`; `storeSelectorOptions`
+   * re-derives the same answer server-side and subtracts again, because an
+   * old SPA bundle does not know this field exists.
+   */
+  skippedSides: v.array(platformSideValidator),
+  /**
+   * NEO-287 — the paused subset of `skippedSides`. The FE renders the
+   * paused sentence from it; coverage needs nothing extra because every
+   * paused side is already in `skippedSides`.
+   */
+  pausedSides: v.array(platformSideValidator),
+  /** NEO-325 — see `AggregatedSyncResult.twinsLeft`. */
+  twinsLeft: v.array(twinLeftEntryValidator),
+  twinsLeftTotal: v.number(),
+});
+
+/** The arguments of `fetchAggregatedOptions` less the validator. */
+type FetchAggregatedOptionsArgs = {
+  level: (typeof levelValidator)["type"];
+  parentId?: Id<"selectorOptions">;
+  parentFilters?: {
+    sport?: string;
+    year?: string;
+    manufacturer?: string;
+    setName?: string;
+    variantType?: string;
+  };
+  waitKey?: string;
+};
+
+/**
+ * The body of `fetchAggregatedOptions` and `fetchAggregatedOptionsAs`
+ * (NEO-780). The admin gate and the `waitKey` check stay with the public
+ * action; `run` says whose token, gate and reads this is, and whether
+ * SportLots is left out. `CALLER_RUN` is the public action exactly as it was.
+ */
+async function fetchAggregatedOptionsFor(
+  ctx: ActionCtx,
+  args: FetchAggregatedOptionsArgs,
+  run: SyncRun,
+): Promise<AggregatedSyncResult> {
+  const { actor } = run;
+  // Correlation id for the adapter-perf dashboard. Generated here at the
+  // outermost aggregator so child BSC/SL calls can tag their own
+  // adapter_sync_call events with the same id, letting us reconstruct the
+  // total/branch breakdown for a single user-facing request.
+  const requestId = newRequestId();
+  const aggregatorStart = Date.now();
+
+  try {
+    const { level, parentId, parentFilters } = args;
+
+    console.log(
+      `[fetchAggregatedOptions] Fetching ${level} options with filters:`,
+      parentFilters,
+      `requestId=${requestId}`,
+    );
+
+    // NEO-216 — WHO SERVES THIS LEVEL. Decided FIRST, because it governs
+    // every step below including the BSC-slug precondition.
+    //
+    // A marketplace either models a level or it does not, and that is a fact
+    // about its taxonomy rather than about this call's luck. BSC has no
+    // manufacturer axis and SportLots has no setName/variantType split, so
+    // asking either one there returns "no such level" — which this
+    // aggregator used to file under `platformErrors`, putting the platform in
+    // `failedPlatforms` and painting NEO-211's partial-failure notice on a
+    // column that had just synced perfectly. See convex/platformLevels.ts.
+    //
+    // A non-serving side is not fetched, not covered, contributes no returned
+    // ids, is not preconditioned on, and cannot appear in `failedPlatforms`.
+    const bscServesLevel = platformServesLevel("bsc", level);
+    const slServesLevel = platformServesLevel("sportlots", level);
+    // Named through the shared mapping (`selectorSyncStore`) rather than a
+    // local copy, so this notice cannot drift from `partialSyncMessage` /
+    // `skippedSyncMessage` or lose their no-adapter-text guarantee.
+    const servingPlatformNames = platformNames(platformsServingLevel(level));
+
+    if (!bscServesLevel && !slServesLevel) {
+      // No marketplace models this level at all (`parallel` today). Nothing
+      // to fetch is a SUCCESS with nothing to say — reporting it as a failure
+      // would put a Retry button on an action that can never work, and a
+      // notice on a column nobody broke.
+      console.log(
+        `[fetchAggregatedOptions] no marketplace serves level=${level} — skipping both adapters`,
+      );
+      await recordAdapterCall(ctx, {
+        requestId,
+        operation: "fetchAggregatedOptions",
+        platform: "aggregator",
+        level,
+        parentSport: parentFilters?.sport,
+        parentYear: parentFilters?.year,
+        parentSetName: parentFilters?.setName,
+        duration_ms: Date.now() - aggregatorStart,
+        success: true,
+        result_count: 0,
+        stage: "aggregator",
+        error_class: "unsupported_level",
+      });
+      return {
+        ...EMPTY_SYNC_RESULT,
+        success: true,
+        message: `No marketplace lists ${level} options — nothing to sync.`,
+      };
+    }
+
+    // Build platform-specific filters from the ancestor chain so each
+    // adapter receives its own ids instead of display labels. Both sides
+    // read ids ONLY from the chain's platform slots, and `resolvableSides`
+    // below gates each side on the ids its request needs at this level. SL
+    // has no name lookup behind it (NEO-256): its adapter refuses any
+    // request whose named scope has no id here rather than guess one.
+    let slPlatformFilters: Record<string, string> | undefined;
+    let bscPlatformFilters: Record<string, string[]> | undefined;
+    let slBrandScope: { setNamePrefix: string } | undefined;
+    // NEO-239 — with no parent there is nothing to scope by and nothing to
+    // be missing: the top-level sport sync asks both marketplaces for their
+    // whole facet list, which is the query it means to send. NEO-287 — a
+    // paused marketplace is the one exception, at the root as everywhere.
+    const paused = syncPaused(run);
+    let resolution: ChainResolution = unscopedResolution({ paused });
+
+    if (parentId) {
+      const chain = await readChain(ctx, actor, { id: parentId });
+
+      // NEO-239 — PER-SIDE resolvability replaces the custom-subtree gate.
+      //
+      // The old rule skipped BOTH marketplaces whenever any ancestor was
+      // user-created, forever ("once custom, always custom"). That made a
+      // row's behaviour depend on who made it rather than on what it
+      // carries, and it was too coarse in both directions: a hand-added
+      // manufacturer blocked BSC even though BSC has no manufacturer facet
+      // to be blocked on, and a synced row with a missing slug fell through
+      // to a display-value query instead.
+      //
+      // Now each side is asked only when every ancestor it needs an id from
+      // has one. A side that cannot be scoped is SKIPPED — not queried by
+      // name, not failed — and reported in `skippedSides` so nothing
+      // downstream reads its silence as "upstream dropped everything".
+      //
+      // NEO-287 — and a paused side is skipped whatever the chain carries.
+      resolution = resolvableSides(chain, { level, paused });
+
+      slPlatformFilters = {};
+      bscPlatformFilters = {};
+
+      for (const ancestor of chain) {
+        const lvl = ancestor.level;
+        // NEO-137: adapters filter on marketplace IDs and know nothing about
+        // slots, so read the ids out of the slot map.
+        //
+        // NEO-239: and ONLY out of the slot map. The `else if (ancestor.value)`
+        // display-value fallback that used to sit here sent NB's own text as
+        // a BSC filter for every non-required level — `variant=["e2e test
+        // sport 3"]` and the like — which the custom-subtree gate was the
+        // only thing preventing.
+        const slIds = slotIds(ancestor, "sportlots");
+        const bscIdsForLevel = slotIds(ancestor, "bsc");
+        if (slIds.length > 0) {
+          slPlatformFilters[lvl] = slIds[0];
+        }
+        // NEO-237 — the brand's own set-name prefix, for the SportLots
+        // all-brands narrowing at the insert level. Off `metadata`, never
+        // off `value`; a row without one narrows nothing.
+        if (lvl === "manufacturer" && ancestor.metadata?.setNamePrefix) {
+          slBrandScope = { setNamePrefix: ancestor.metadata.setNamePrefix };
+        }
+        if (bscIdsForLevel.length > 0) {
+          bscPlatformFilters[lvl] = bscIdsForLevel;
+          // NEO-239 — no `else`. Both branches that used to be here are gone:
+          // the display-value fallback (an NB name as a BSC filter) and the
+          // `aggMissingBsc` precondition, which `resolvableSides` replaced.
+          // NEO-216's refinement of that precondition — "only a precondition
+          // for a call we are going to MAKE", so a missing slug at a level
+          // BSC does not serve cannot fail the sync — is carried by the same
+          // helper, which now reads `platformServesLevel`.
+        }
+      }
+
+      console.log(
+        `[fetchAggregatedOptions] Resolved platform filters — SL:`,
+        slPlatformFilters,
+        `BSC:`,
+        bscPlatformFilters,
+        `skipped:`,
+        [
+          ...(resolution.bsc.resolvable
+            ? []
+            : [`bsc=${missingSummary(resolution.bsc)}`]),
+          ...(resolution.sportlots.resolvable
+            ? []
+            : [`sportlots=${missingSummary(resolution.sportlots)}`]),
+        ].join(" "),
+      );
+    }
+
+    const skippedSides = skippedSideList(resolution);
+    const pausedList = pausedSideList(resolution);
+
+    // Neither side can be asked: this is a level of NB's own taxonomy with no
+    // marketplace behind it. Not an error — the column simply has nothing to
+    // populate and the operator adds entries by hand.
+    //
+    // NEO-287 — unless a side is PAUSED, in which case that is not what
+    // happened and `NO_MARKETPLACE_IDS_MESSAGE` would send the operator to
+    // attach an id they may already have. The paused sentence leads, and the
+    // other side gets the no-ids sentence only if it models this level.
+    // NEO-496 (D16) — a set's checklist names its variant types with no
+    // marketplace behind it: those kinds are stored even when neither side
+    // can be asked (no coverage, so nothing is unlinked).
+    if (skippedSides.length === 2 && level === "variantType" && parentId) {
+      const kindOptions = await checklistVariantTypeOptions(
+        ctx,
+        parentId,
+        checklistSetNames(parentFilters),
+        [],
+        actor,
+      );
+      if (kindOptions.length > 0) {
+        const stored = await storeSelectorOptionsUntilDone(
+          ctx,
+          {
+            level,
+            options: kindOptions,
+            parentId,
+            coveredSides: [],
+          },
+          actor,
+        );
+        return {
+          ...EMPTY_SYNC_RESULT,
+          success: true,
+          message: `Added ${stored.optionsCount} variant type${stored.optionsCount === 1 ? "" : "s"} from your checklist.`,
+          optionsCount: stored.optionsCount,
+          skippedSides,
+          pausedSides: pausedList,
+        };
+      }
+    }
+    if (skippedSides.length === 2) {
+      await recordAdapterCall(ctx, {
+        requestId,
+        operation: "fetchAggregatedOptions",
+        platform: "aggregator",
+        level,
+        parentSport: parentFilters?.sport,
+        parentYear: parentFilters?.year,
+        parentSetName: parentFilters?.setName,
+        duration_ms: Date.now() - aggregatorStart,
+        success: true,
+        result_count: 0,
+        error_class:
+          pausedList.length > 0 ? "paused" : "skipped_no_marketplace_ids",
+      });
+      return {
+        ...EMPTY_SYNC_RESULT,
+        success: true,
+        message:
+          pausedList.length > 0
+            ? (unaskedSidesNotice(
+                pausedList,
+                notifiableSkippedSides(resolution),
+              ) ?? NO_MARKETPLACE_IDS_MESSAGE)
+            : NO_MARKETPLACE_IDS_MESSAGE,
+        skippedSides,
+        pausedSides: pausedList,
+      };
+    }
+
+    const allOptions: Array<{
+      value: string;
+      platformData: {
+        bsc?: string | string[];
+        sportlots?: string;
+      };
+    }> = [];
+
+    const platformErrors: Record<string, string> = {};
+
+    // Fetch SportLots and BSC in parallel. Sequential awaits gave a worst-
+    // case latency of SL_TIMEOUT + BSC_TIMEOUT (~60s) and overran the
+    // 10s UI budget on cold Cloud Run revisions of the browser service.
+    // Promise.allSettled keeps one slow/failing platform from blocking
+    // the other; per-platform errors are still captured into
+    // platformErrors for the PostHog event + warning suffix.
+    //
+    // Each branch is wrapped in a Date.now() pair so we can attribute
+    // total_ms to the SL branch vs the BSC branch on the adapter-perf
+    // dashboard. Per-branch adapter_sync_call events are also fired by
+    // the child actions themselves (see fetchBscSelectorOptions /
+    // fetchSportLotsSelectorOptions) — this aggregator-level event is
+    // what tells us how the two compose under Promise.allSettled.
+    const slStart = Date.now();
+    const bscStart = Date.now();
+    // Each child is raced against a hard deadline (withChildDeadline) so a
+    // hang upstream of the marketplace fetch (e.g. a stuck cold-login) can
+    // never wedge the aggregator — Promise.all here always resolves within
+    // max(SL, BSC) deadline, guaranteeing we reach recordAdapterCall.
+    //
+    // NEO-216 + NEO-239: an unresolvable side is not called at all —
+    // "unresolvable" now covering both "this marketplace has no such level"
+    // (`platformServesLevel`) and "the chain carries none of the ids this
+    // side's request body needs". The call was never free: each adapter
+    // resolved a marketplace session token before it could discover it had
+    // nothing to do, so this removes a real credential round-trip per sync as
+    // well as the false failure notice. `Promise.all` still shapes the pair
+    // so the branches below stay symmetrical.
+    const [slOutcome, bscOutcome] = await Promise.all([
+      resolution.sportlots.resolvable
+        ? withChildDeadline(
+            ctx.runAction(
+              api.adapters.sportlots.fetchSportLotsSelectorOptions,
+              {
+                level,
+                parentFilters: parentFilters || {},
+                ...(slPlatformFilters
+                  ? { platformFilters: slPlatformFilters }
+                  : {}),
+                // NEO-239 — LABEL CLEANUP ONLY. SportLots prefixes its set
+                // names with the brand; a fresh NB row seeds its display
+                // value from what comes back, so without this every synced
+                // set is named "Topps Series 1" under a "Topps" row — and on
+                // a re-sync the stored SL label then disagrees with every NB
+                // value and NEO-211 nags a rename on the whole year. Never a
+                // filter: the request body is built from `platformFilters`
+                // slot ids alone.
+                ...(parentFilters?.manufacturer
+                  ? { labelContext: { manufacturer: parentFilters.manufacturer } }
+                  : {}),
+                // NEO-237 — RESPONSE narrowing for a brand linked through
+                // SportLots' all-brands option; inert for a real brand id.
+                ...(slBrandScope ? { brandScope: slBrandScope } : {}),
+                requestId,
+              },
+            ),
+            SL_CHILD_DEADLINE_MS,
+          )
+        : Promise.resolve({ kind: "skipped" as const }),
+      resolution.bsc.resolvable
+        ? withChildDeadline(
+            runBscSelectorOptions(ctx, actor, {
+              level,
+              parentFilters: parentFilters || {},
+              ...(bscPlatformFilters
+                ? { platformFilters: bscPlatformFilters }
+                : {}),
+              requestId,
+              ...(args.waitKey !== undefined ? { waitKey: args.waitKey } : {}),
+            }),
+            BSC_CHILD_DEADLINE_MS,
+          )
+        : Promise.resolve({ kind: "skipped" as const }),
+    ]);
+    const slDurationMs = Date.now() - slStart;
+    const bscDurationMs = Date.now() - bscStart;
+
+    let slSuccess = false;
+    let bscSuccess = false;
+    // When a child blows its aggregator deadline (rather than returning an
+    // error), we tag the record with which platform stalled so PostHog can
+    // distinguish "the marketplace answered with an error" from "the adapter
+    // never came back at all". Set to "both" if both stalled.
+    let timedOutPlatform: string | undefined;
+
+    if (slOutcome.kind === "skipped") {
+      // Never asked: no error, no success, no coverage, and nothing said
+      // about SportLots at all — see `skippedSides`.
+    } else if (slOutcome.kind === "settled") {
+      const sportlotsOptions = slOutcome.value;
+      if (sportlotsOptions.success && sportlotsOptions.options) {
+        slSuccess = true;
+        allOptions.push(
+          ...sportlotsOptions.options.map((o: { value: string; platformValue: string }) => ({
+            value: o.value,
+            platformData: { sportlots: o.platformValue },
+          })),
+        );
+      } else if (!sportlotsOptions.success) {
+        platformErrors.sportlots = sportlotsOptions.message || "Unknown error";
+      }
+    } else if (slOutcome.kind === "timeout") {
+      timedOutPlatform = "sportlots";
+      // NEO-198: say only what a fired deadline actually knows. A deadline
+      // that wins the race gets NO return value from the child, so the
+      // aggregator never sees its token_ms / filters_call_ms and cannot tell
+      // an auth stall from a marketplace stall — the old wording asserted
+      // "stalled before/within the marketplace fetch" and was guessing. The
+      // child's adapter_phase(token_ready) breadcrumb, joined on requestId,
+      // is what answers that; see recordAdapterPhase in observability.ts.
+      platformErrors.sportlots = childDeadlineMessage(
+        "SportLots",
+        slOutcome.ms,
+        requestId,
+      );
+      console.error(
+        `[fetchAggregatedOptions] SportLots child did not return within ${slOutcome.ms}ms deadline (requestId=${requestId}); join adapter_phase on this requestId to attribute auth vs fetch`,
+      );
+    } else {
+      const msg = slOutcome.reason instanceof Error ? slOutcome.reason.message : "Unknown error";
+      platformErrors.sportlots = msg;
+      console.error(`[fetchAggregatedOptions] SportLots error:`, slOutcome.reason);
+    }
+
+    if (bscOutcome.kind === "skipped") {
+      // Never asked: no error, no success, no coverage, and nothing said
+      // about BSC at all — see `skippedSides`.
+    } else if (bscOutcome.kind === "settled") {
+      const bscOptions = bscOutcome.value;
+      if (bscOptions.success && bscOptions.options) {
+        bscSuccess = true;
+        allOptions.push(
+          ...bscOptions.options.map((o: { value: string; platformValue: string }) => ({
+            value: o.value,
+            platformData: { bsc: o.platformValue },
+          })),
+        );
+      } else if (!bscOptions.success) {
+        platformErrors.bsc = bscOptions.message || "Unknown error";
+      }
+    } else if (bscOutcome.kind === "timeout") {
+      timedOutPlatform = timedOutPlatform ? "both" : "bsc";
+      // Same correction as the SportLots branch above — see the note there.
+      platformErrors.bsc = childDeadlineMessage(
+        "BSC",
+        bscOutcome.ms,
+        requestId,
+      );
+      console.error(
+        `[fetchAggregatedOptions] BSC child did not return within ${bscOutcome.ms}ms deadline (requestId=${requestId}); join adapter_phase on this requestId to attribute auth vs fetch`,
+      );
+    } else {
+      const msg = bscOutcome.reason instanceof Error ? bscOutcome.reason.message : "Unknown error";
+      platformErrors.bsc = msg;
+      console.error(`[fetchAggregatedOptions] BSC error:`, bscOutcome.reason);
+    }
+
+    // Debug: log platform errors and result counts
+    if (Object.keys(platformErrors).length > 0) {
+      console.error(`[fetchAggregatedOptions] Platform errors for ${level}:`, JSON.stringify(platformErrors));
+    }
+
+    // NEO-237 (D6) — SportLots' ALL-BRANDS option is ROUTED, not stored.
+    //
+    // SportLots' brand list carries its no-filter option ("show every set
+    // from every brand") as an ordinary `<option>`, and until this ticket
+    // the store inserted it as a manufacturer row named after it. It is
+    // not a brand: the year's brand-unknown row (`isBrandUnknown`) is where
+    // it belongs, so the option goes to `ensureBrandUnknownRow` — which
+    // mints that row as "Unknown" or adopts the flagged one, and attaches
+    // this id to it if it holds none — and never enters `planSelectorSync`.
+    // Tier 2 can therefore never insert a row wearing the view's name, and
+    // the "id held by N siblings → withheld" tier never sees it.
+    //
+    // Its id STAYS in the fetch's returned ids: the NEO-211 unlink pass
+    // below keeps every holder of an id upstream still returns, and this
+    // one is held by the Unknown row AND every brand linked through it
+    // (NEO-137 M:1). If SportLots ever stops listing the option for a year,
+    // every holder is unlinked and reported — invariant 5, not an accident.
+    let slAllBrandsOption: { id: string; label: string } | undefined;
+    if (level === "manufacturer") {
+      const kept: typeof allOptions = [];
+      for (const option of allOptions) {
+        const slId = option.platformData.sportlots;
+        if (slId && isSlAllBrandsBrandId(slId) && !option.platformData.bsc) {
+          slAllBrandsOption ??= { id: slId, label: option.value };
+          continue;
+        }
+        kept.push(option);
+      }
+      allOptions.length = 0;
+      allOptions.push(...kept);
+      if (slAllBrandsOption && parentId) {
+        await ctx.runMutation(internal.selectorOptions.ensureBrandUnknownRow, {
+          yearId: parentId,
+          sl: slAllBrandsOption,
+        });
+      }
+    }
+
+    // 3. Deduplicate by normalized value — the BSC↔SportLots pairing BY
+    // NAME for this column, so it carries the NEO-325 exactly-one guard
+    // (CLAUDE.md invariant 7). The old merge kept whichever id came LAST on
+    // each side and paired it with the other side's, so two sets sharing a
+    // name on one marketplace ("frequently the same insert set lives in
+    // both Bowman and Bowman Chrome", Jason) collapsed into one row linked
+    // to a coin flip.
+    //
+    // A name that maps to exactly ONE id on each side it appears on syncs
+    // and pairs as before. A name with TWO OR MORE ids on EITHER side (name
+    // twins) is the operator's to reconcile, never this sync's: "anytime we
+    // see situations like this the user should be reconciling as we cannot
+    // automate that" (Jason, NEO-325). So a twinned name contributes NO
+    // item at all — no NB row is created for any twin, and the other
+    // side's lone same-named id is not paired either ("leave them unlinked
+    // and let the user use the linking dialog to match them").
+    //
+    // Nothing already linked is disturbed:
+    //   • every twin id, and the lone other-side id, stays in
+    //     `returnedIds` (built from the RAW options below), so the unlink
+    //     pass reads none of them as dropped;
+    //   • a row an earlier sync (or the operator) already linked to one
+    //     twin keeps that link and its name untouched — the store never
+    //     sees the twinned name, so it can neither re-pair nor rename it,
+    //     and re-sync is stable.
+    // The operator meets the twins, with their ids, where linking happens
+    // (Attach sets / the reconcile dialog / the Base picker).
+    const valueGroups = new Map<
+      string,
+      {
+        value: string;
+        bsc: Map<string, string | string[]>;
+        sportlots: Set<string>;
+      }
+    >();
+
+    for (const option of allOptions) {
+      // The store's own fold, so "twinned here" and "folds to one name in
+      // `planSelectorSync`" can never disagree.
+      const normalizedValue = selectorValueKey(option.value);
+      let group = valueGroups.get(normalizedValue);
+      if (!group) {
+        group = { value: option.value, bsc: new Map(), sportlots: new Set() };
+        valueGroups.set(normalizedValue, group);
+      }
+      const bsc = option.platformData.bsc;
+      if (bsc !== undefined && (Array.isArray(bsc) ? bsc.length > 0 : bsc)) {
+        // Identity of a BSC side = its id set, order-free.
+        const bscKey = Array.isArray(bsc)
+          ? JSON.stringify([...bsc].sort())
+          : JSON.stringify([bsc]);
+        if (!group.bsc.has(bscKey)) group.bsc.set(bscKey, bsc);
+      }
+      if (option.platformData.sportlots) {
+        group.sportlots.add(option.platformData.sportlots);
+      }
+    }
+
+    const deduped: Array<{
+      value: string;
+      platformData: { bsc?: string | string[]; sportlots?: string };
+    }> = [];
+    const nameTwins: string[] = [];
+    // NEO-325 — every twinned name with ALL its ids, for the operator's
+    // notice (`twinsLeft`), which keeps only the ids no row holds yet.
+    const twinGroups: Array<{
+      name: string;
+      key: string;
+      bsc: string[];
+      sportlots: string[];
+    }> = [];
+    for (const [key, group] of valueGroups) {
+      if (group.bsc.size > 1 || group.sportlots.size > 1) {
+        nameTwins.push(`bsc=${group.bsc.size},sl=${group.sportlots.size}`);
+        twinGroups.push({
+          name: group.value,
+          key,
+          bsc: [...group.bsc.values()].flatMap((b) => (Array.isArray(b) ? b : [b])),
+          sportlots: [...group.sportlots],
+        });
+        continue;
+      }
+      const platformData: { bsc?: string | string[]; sportlots?: string } = {};
+      if (group.bsc.size === 1) platformData.bsc = [...group.bsc.values()][0];
+      if (group.sportlots.size === 1) {
+        platformData.sportlots = [...group.sportlots][0];
+      }
+      deduped.push({ value: group.value, platformData });
+    }
+    if (nameTwins.length > 0) {
+      // Counts only, never the names: a log line carries platform,
+      // operation and shape.
+      console.warn(
+        `[fetchAggregatedOptions] ${nameTwins.length} name(s) matched more ` +
+          `than one id on a side; no row created or paired for them, left ` +
+          `for the operator to link (level=${level}; ` +
+          `${nameTwins.slice(0, 10).join(" ")})`,
+      );
+    }
+
+    // 4. Log adapter errors to PostHog if any adapter failed
+    if (Object.keys(platformErrors).length > 0) {
+      let userId = "anonymous";
+      try {
+        userId =
+          actor.kind === "owner"
+            ? actor.ownerId
+            : await getCurrentUserId(ctx) || "anonymous";
+      } catch {
+        // auth context may not be available
+      }
+      await ctx.runAction(internal.posthog.captureEvent, {
+        distinctId: userId,
+        event: "selector_sync_failed",
+        properties: {
+          level,
+          platformErrors,
+          parentFilters: parentFilters || {},
+          totalOptionsReturned: deduped.length,
+        },
+      }).catch((err: unknown) => {
+        console.error("[fetchAggregatedOptions] Failed to send PostHog event:", err);
+      });
+    }
+
+    // 5. If no options were fetched from any platform, report failure.
+    // NEO-237 — a routed all-brands option counts as something fetched: a
+    // year whose SportLots brand list is ONLY that option has still synced.
+    // Judged on `allOptions`, not `deduped`: a list whose every name is
+    // twinned (NEO-325) leaves `deduped` empty, but the marketplace DID
+    // answer — that is a successful sync with nothing to create, and its
+    // ids must still reach the unlink pass as returned.
+    if (allOptions.length === 0 && !slAllBrandsOption) {
+      await recordAdapterCall(ctx, {
+        requestId,
+        operation: "fetchAggregatedOptions",
+        platform: "aggregator",
+        level,
+        parentSport: parentFilters?.sport,
+        parentYear: parentFilters?.year,
+        parentSetName: parentFilters?.setName,
+        duration_ms: Date.now() - aggregatorStart,
+        success: false,
+        sl_ms: slDurationMs,
+        bsc_ms: bscDurationMs,
+        ...(slServesLevel ? { sl_success: slSuccess } : {}),
+        ...(bscServesLevel ? { bsc_success: bscSuccess } : {}),
+        result_count: 0,
+        stage: "aggregator",
+        timed_out_platform: timedOutPlatform,
+        error_class: classifyAdapterError(
+          platformErrors.bsc || platformErrors.sportlots,
+        ),
+      });
+      return {
+        ...EMPTY_SYNC_RESULT,
+        success: false,
+        // NEO-216: name only the platforms that were actually asked. Telling
+        // an operator to check BSC credentials for a level BSC does not have
+        // sends them to fix something that is not broken.
+        message:
+          `No ${level} options returned from any platform. Check that ` +
+          `credentials are configured for ${servingPlatformNames}.`,
+        failedPlatforms: Object.keys(platformErrors),
+        skippedSides,
+        pausedSides: pausedList,
+      };
+    }
+
+    // 5. Store via mutation.
+    //
+    // NEO-211 B: `coveredSides` is the sides that actually FETCHED. When
+    // SportLots errors and BSC does not, the BSC results are still stored
+    // additively — but SL linkage is left alone on every row, because a side
+    // that did not answer cannot be evidence that it dropped anything. When
+    // both answered, both are covered and a genuinely delisted set has its
+    // link removed and reported.
+    //
+    // NEO-216 + NEO-239 (audit F1/R1): AND the side was actually ASKED.
+    // `coveredSides` is positive evidence that a marketplace was asked and
+    // had nothing, which is what licenses detaching its links. Neither "there
+    // is no such level on that marketplace" nor "the chain carries no ids for
+    // it" is that evidence, and both raise no error — so the error-only rule
+    // above would have marked such a side covered with an empty
+    // `returnedIds`, and the unlink pass would then detach the primary slot
+    // of every child row on a side nobody queried. `skippedSides` carries
+    // both reasons, and `storeSelectorOptions` re-derives the id half from
+    // the chain itself because an old SPA bundle sends the old shape.
+    const coveredSides: Array<"bsc" | "sportlots"> = [];
+    if (!platformErrors.bsc && !skippedSides.includes("bsc")) {
+      coveredSides.push("bsc");
+    }
+    if (!platformErrors.sportlots && !skippedSides.includes("sportlots")) {
+      coveredSides.push("sportlots");
+    }
+
+    // …and `returnedIds` comes from the RAW adapter results, not from
+    // `deduped`. The dedupe above folds options with the same normalised
+    // name into one entry, and (NEO-325) leaves a twinned name out
+    // entirely — every twin and its lone other-side namesake — so an id the
+    // marketplace really did return can be absent from the list the store
+    // sees.
+    // Deriving the unlink universe from `deduped` would then read that as
+    // "upstream dropped it" and detach a live link.
+    const fetchedIds: { bsc: string[]; sportlots: string[] } = {
+      bsc: [],
+      sportlots: [],
+    };
+    for (const option of allOptions) {
+      const bsc = option.platformData.bsc;
+      if (Array.isArray(bsc)) fetchedIds.bsc.push(...bsc);
+      else if (bsc) fetchedIds.bsc.push(bsc);
+      if (option.platformData.sportlots) {
+        fetchedIds.sportlots.push(option.platformData.sportlots);
+      }
+    }
+    // NEO-237 — the routed all-brands option was returned by the fetch,
+    // so its id is part of the unlink universe (see D6 above).
+    if (slAllBrandsOption) fetchedIds.sportlots.push(slAllBrandsOption.id);
+
+    // NEO-296 — replayed until the store has the whole list; see
+    // `storeSelectorOptionsUntilDone`. A year-level SportLots list runs to
+    // thousands of sets, which is past what one transaction may write.
+    // NEO-496 (D16) — and the kinds the set's checklist calls for that
+    // neither the set nor this fetch has (`checklistVariantTypeOptions`).
+    const checklistKinds =
+      level === "variantType" && parentId
+        ? await checklistVariantTypeOptions(
+            ctx,
+            parentId,
+            checklistSetNames(parentFilters),
+            deduped.map((option) => option.value),
+            actor,
+          )
+        : [];
+    const result = await storeSelectorOptionsUntilDone(
+      ctx,
+      {
+        level,
+        options: checklistKinds.length > 0 ? [...deduped, ...checklistKinds] : deduped,
+        parentId,
+        coveredSides,
+        // A non-serving side's key is OMITTED, not sent as `[]`. `[]` is the
+        // statement "this marketplace was asked and returned nothing", which
+        // is exactly what the unlink pass acts on; absent means "no
+        // information about this side", which is the truth here.
+        returnedIds: {
+          ...(bscServesLevel ? { bsc: [...new Set(fetchedIds.bsc)] } : {}),
+          ...(slServesLevel
+            ? { sportlots: [...new Set(fetchedIds.sportlots)] }
+            : {}),
+        },
+      },
+      actor,
+    );
+
+    // Surface partial-failure warnings in the user-visible message.
+    // Without this, a platform that silently returns zero options looks
+    // indistinguishable from "platform disabled" and regressions go
+    // unnoticed until someone reads the PostHog dashboard.
+    const warningSuffix =
+      Object.keys(platformErrors).length > 0
+        ? ` (Warnings: ${Object.entries(platformErrors)
+            .map(([plat, err]) => `${plat}: ${err}`)
+            .join("; ")})`
+        : "";
+
+    await recordAdapterCall(ctx, {
+      requestId,
+      operation: "fetchAggregatedOptions",
+      platform: "aggregator",
+      level,
+      parentSport: parentFilters?.sport,
+      parentYear: parentFilters?.year,
+      parentSetName: parentFilters?.setName,
+      duration_ms: Date.now() - aggregatorStart,
+      success: result.success,
+      sl_ms: slDurationMs,
+      bsc_ms: bscDurationMs,
+      // Omitted rather than `false` for a side that was never asked — a
+      // dashboard reading `bsc_success: false` on every manufacturer sync is
+      // the same lie in a different surface.
+      ...(slServesLevel ? { sl_success: slSuccess } : {}),
+      ...(bscServesLevel ? { bsc_success: bscSuccess } : {}),
+      result_count: result.optionsCount,
+      stage: "aggregator",
+      timed_out_platform: timedOutPlatform,
+      error_class:
+        Object.keys(platformErrors).length > 0
+          ? classifyAdapterError(
+              platformErrors.bsc || platformErrors.sportlots,
+            )
+          : undefined,
+    });
+
+    // NEO-325 — the twins this sync left for the operator, less every id an
+    // NB row already holds (an earlier sync's, or the operator's, link). The
+    // holder read is bounded; past its bound every twin id is reported.
+    let twinNotice: { twinsLeft: TwinLeftEntry[]; twinsLeftTotal: number } = {
+      twinsLeft: [],
+      twinsLeftTotal: 0,
+    };
+    if (twinGroups.length > 0) {
+      // NEO-325 (security re-audit) — BEST EFFORT. The store above has
+      // already committed this sync's rows, so a throw here must not turn
+      // a sync that wrote its data into a reported failure (the catch below
+      // would). A failed read falls back to `held: null`, which reports
+      // every twin id: naming a twin the operator already linked is
+      // recoverable, hiding one is not. Only ids the notice could keep are
+      // sent (`twinNoticeIdOk`).
+      let held: { bsc: string[]; sportlots: string[] } | null = null;
+      try {
+        held = await ctx.runQuery(
+          internal.selectorOptions.heldIdsForTwinNotice,
+          {
+            level,
+            ...(parentId ? { parentId } : {}),
+            bsc: [
+              ...new Set(
+                twinGroups
+                  .flatMap((g) => g.bsc)
+                  .filter((id) => twinNoticeIdOk("bsc", id)),
+              ),
+            ],
+            sportlots: [
+              ...new Set(
+                twinGroups
+                  .flatMap((g) => g.sportlots)
+                  .filter((id) => twinNoticeIdOk("sportlots", id)),
+              ),
+            ],
+          },
+        );
+      } catch (error) {
+        // Platform, operation and the error class only — no ids, no names.
+        console.warn(
+          JSON.stringify({
+            msg: "selector_sync_twin_holders_failed",
+            fn: "fetchAggregatedOptions",
+            level,
+            requestId,
+            twinNames: twinGroups.length,
+            error_class: classifyAdapterError(
+              error instanceof Error ? error.message : String(error),
+            ),
+            effect: "every twin id reported",
+          }),
+        );
+        held = null;
+      }
+      twinNotice = buildTwinsLeft(
+        twinGroups,
+        held
+          ? { bsc: new Set(held.bsc), sportlots: new Set(held.sportlots) }
+          : null,
+      );
+    }
+
+    // A skipped side is worth saying out loud — the column looks
+    // half-populated and the operator is owed the reason. Built from the
+    // platform NAME only (NEO-47): `selectorSyncStatus.message` is reactive
+    // state, and `ensureSelectorOptions` surfaces the same sentence there.
+    //
+    // ONLY sides that could have been asked. A side that does not model this
+    // level was never going to be, and saying so on every healthy sync is
+    // the false-outage noise NEO-216 removed — see `notifiableSkippedSides`.
+    //
+    // NEO-287 — a paused side gets the paused sentence instead (it is
+    // excluded from `notifiableSkippedSides`); `unaskedSidesNotice` orders
+    // the two.
+    const unaskedNotice = unaskedSidesNotice(
+      pausedList,
+      notifiableSkippedSides(resolution),
+    );
+    const skipSuffix = unaskedNotice ? ` ${unaskedNotice}` : "";
+
+    return {
+      success: result.success,
+      message: result.message + warningSuffix + skipSuffix,
+      optionsCount: result.optionsCount,
+      unlinked: result.unlinked,
+      unlinkedTotal: result.unlinkedTotal,
+      failedPlatforms: Object.keys(platformErrors),
+      skippedSides,
+      pausedSides: pausedList,
+      ...twinNotice,
+    };
+  } catch (error) {
+    console.error(`[fetchAggregatedOptions] Error:`, error);
+    await recordAdapterCall(ctx, {
+      requestId,
+      operation: "fetchAggregatedOptions",
+      platform: "aggregator",
+      level: args.level,
+      parentSport: args.parentFilters?.sport,
+      parentYear: args.parentFilters?.year,
+      parentSetName: args.parentFilters?.setName,
+      duration_ms: Date.now() - aggregatorStart,
+      success: false,
+      result_count: 0,
+      stage: "aggregator",
+      error_class: classifyAdapterError(
+        error instanceof Error ? error.message : String(error),
+      ),
+    });
+    return {
+      ...EMPTY_SYNC_RESULT,
+      success: false,
+      message: `Failed to fetch options: ${error instanceof Error ? error.message : "Unknown error"}`,
+    };
+  }
+}
+
 export const fetchAggregatedOptions = action({
   args: {
     level: levelValidator,
@@ -14016,36 +15204,7 @@ export const fetchAggregatedOptions = action({
     // PR 451 (NEO-487) — see `ensureSelectorOptions.waitKey`.
     waitKey: v.optional(v.string()),
   },
-  returns: v.object({
-    success: v.boolean(),
-    message: v.string(),
-    optionsCount: v.number(),
-    /** NEO-211 D — rows whose marketplace link the store removed. */
-    unlinked: v.array(unlinkedEntryValidator),
-    unlinkedTotal: v.number(),
-    /**
-     * NEO-211 B — which sides came back with an error. Names only; the caller
-     * turns these into fixed user-safe text (`partialSyncMessage`). The raw
-     * adapter text never leaves the log.
-     */
-    failedPlatforms: v.array(v.string()),
-    /**
-     * NEO-239 — sides that were never asked for want of marketplace ids. The
-     * caller MUST subtract these from `coveredSides`; `storeSelectorOptions`
-     * re-derives the same answer server-side and subtracts again, because an
-     * old SPA bundle does not know this field exists.
-     */
-    skippedSides: v.array(platformSideValidator),
-    /**
-     * NEO-287 — the paused subset of `skippedSides`. The FE renders the
-     * paused sentence from it; coverage needs nothing extra because every
-     * paused side is already in `skippedSides`.
-     */
-    pausedSides: v.array(platformSideValidator),
-    /** NEO-325 — see `AggregatedSyncResult.twinsLeft`. */
-    twinsLeft: v.array(twinLeftEntryValidator),
-    twinsLeftTotal: v.number(),
-  }),
+  returns: fetchAggregatedOptionsReturns,
   handler: async (ctx, args): Promise<AggregatedSyncResult> => {
     // Admin check is outside the try/catch so authorization errors surface
     // cleanly to the client instead of being rewritten as "Failed to fetch
@@ -14055,849 +15214,38 @@ export const fetchAggregatedOptions = action({
     if (args.waitKey !== undefined && !isValidWaitKey(args.waitKey)) {
       throw new ConvexError("fetchAggregatedOptions: waitKey must be 1-64 letters, digits, _ or -.");
     }
+    return await fetchAggregatedOptionsFor(ctx, args, CALLER_RUN);
+  },
+});
 
-    // Correlation id for the adapter-perf dashboard. Generated here at the
-    // outermost aggregator so child BSC/SL calls can tag their own
-    // adapter_sync_call events with the same id, letting us reconstruct the
-    // total/branch breakdown for a single user-facing request.
-    const requestId = newRequestId();
-    const aggregatorStart = Date.now();
-
-    try {
-      const { level, parentId, parentFilters } = args;
-
-      console.log(
-        `[fetchAggregatedOptions] Fetching ${level} options with filters:`,
-        parentFilters,
-        `requestId=${requestId}`,
-      );
-
-      // NEO-216 — WHO SERVES THIS LEVEL. Decided FIRST, because it governs
-      // every step below including the BSC-slug precondition.
-      //
-      // A marketplace either models a level or it does not, and that is a fact
-      // about its taxonomy rather than about this call's luck. BSC has no
-      // manufacturer axis and SportLots has no setName/variantType split, so
-      // asking either one there returns "no such level" — which this
-      // aggregator used to file under `platformErrors`, putting the platform in
-      // `failedPlatforms` and painting NEO-211's partial-failure notice on a
-      // column that had just synced perfectly. See convex/platformLevels.ts.
-      //
-      // A non-serving side is not fetched, not covered, contributes no returned
-      // ids, is not preconditioned on, and cannot appear in `failedPlatforms`.
-      const bscServesLevel = platformServesLevel("bsc", level);
-      const slServesLevel = platformServesLevel("sportlots", level);
-      // Named through the shared mapping (`selectorSyncStore`) rather than a
-      // local copy, so this notice cannot drift from `partialSyncMessage` /
-      // `skippedSyncMessage` or lose their no-adapter-text guarantee.
-      const servingPlatformNames = platformNames(platformsServingLevel(level));
-
-      if (!bscServesLevel && !slServesLevel) {
-        // No marketplace models this level at all (`parallel` today). Nothing
-        // to fetch is a SUCCESS with nothing to say — reporting it as a failure
-        // would put a Retry button on an action that can never work, and a
-        // notice on a column nobody broke.
-        console.log(
-          `[fetchAggregatedOptions] no marketplace serves level=${level} — skipping both adapters`,
-        );
-        await recordAdapterCall(ctx, {
-          requestId,
-          operation: "fetchAggregatedOptions",
-          platform: "aggregator",
-          level,
-          parentSport: parentFilters?.sport,
-          parentYear: parentFilters?.year,
-          parentSetName: parentFilters?.setName,
-          duration_ms: Date.now() - aggregatorStart,
-          success: true,
-          result_count: 0,
-          stage: "aggregator",
-          error_class: "unsupported_level",
-        });
-        return {
-          ...EMPTY_SYNC_RESULT,
-          success: true,
-          message: `No marketplace lists ${level} options — nothing to sync.`,
-        };
-      }
-
-      // Build platform-specific filters from the ancestor chain so each
-      // adapter receives its own ids instead of display labels. Both sides
-      // read ids ONLY from the chain's platform slots, and `resolvableSides`
-      // below gates each side on the ids its request needs at this level. SL
-      // has no name lookup behind it (NEO-256): its adapter refuses any
-      // request whose named scope has no id here rather than guess one.
-      let slPlatformFilters: Record<string, string> | undefined;
-      let bscPlatformFilters: Record<string, string[]> | undefined;
-      let slBrandScope: { setNamePrefix: string } | undefined;
-      // NEO-239 — with no parent there is nothing to scope by and nothing to
-      // be missing: the top-level sport sync asks both marketplaces for their
-      // whole facet list, which is the query it means to send. NEO-287 — a
-      // paused marketplace is the one exception, at the root as everywhere.
-      const paused = pausedSides();
-      let resolution: ChainResolution = unscopedResolution({ paused });
-
-      if (parentId) {
-        const chain = await ctx.runQuery(
-          api.selectorOptions.getAncestorChain,
-          { id: parentId },
-        );
-
-        // NEO-239 — PER-SIDE resolvability replaces the custom-subtree gate.
-        //
-        // The old rule skipped BOTH marketplaces whenever any ancestor was
-        // user-created, forever ("once custom, always custom"). That made a
-        // row's behaviour depend on who made it rather than on what it
-        // carries, and it was too coarse in both directions: a hand-added
-        // manufacturer blocked BSC even though BSC has no manufacturer facet
-        // to be blocked on, and a synced row with a missing slug fell through
-        // to a display-value query instead.
-        //
-        // Now each side is asked only when every ancestor it needs an id from
-        // has one. A side that cannot be scoped is SKIPPED — not queried by
-        // name, not failed — and reported in `skippedSides` so nothing
-        // downstream reads its silence as "upstream dropped everything".
-        //
-        // NEO-287 — and a paused side is skipped whatever the chain carries.
-        resolution = resolvableSides(chain, { level, paused });
-
-        slPlatformFilters = {};
-        bscPlatformFilters = {};
-
-        for (const ancestor of chain) {
-          const lvl = ancestor.level;
-          // NEO-137: adapters filter on marketplace IDs and know nothing about
-          // slots, so read the ids out of the slot map.
-          //
-          // NEO-239: and ONLY out of the slot map. The `else if (ancestor.value)`
-          // display-value fallback that used to sit here sent NB's own text as
-          // a BSC filter for every non-required level — `variant=["e2e test
-          // sport 3"]` and the like — which the custom-subtree gate was the
-          // only thing preventing.
-          const slIds = slotIds(ancestor, "sportlots");
-          const bscIdsForLevel = slotIds(ancestor, "bsc");
-          if (slIds.length > 0) {
-            slPlatformFilters[lvl] = slIds[0];
-          }
-          // NEO-237 — the brand's own set-name prefix, for the SportLots
-          // all-brands narrowing at the insert level. Off `metadata`, never
-          // off `value`; a row without one narrows nothing.
-          if (lvl === "manufacturer" && ancestor.metadata?.setNamePrefix) {
-            slBrandScope = { setNamePrefix: ancestor.metadata.setNamePrefix };
-          }
-          if (bscIdsForLevel.length > 0) {
-            bscPlatformFilters[lvl] = bscIdsForLevel;
-            // NEO-239 — no `else`. Both branches that used to be here are gone:
-            // the display-value fallback (an NB name as a BSC filter) and the
-            // `aggMissingBsc` precondition, which `resolvableSides` replaced.
-            // NEO-216's refinement of that precondition — "only a precondition
-            // for a call we are going to MAKE", so a missing slug at a level
-            // BSC does not serve cannot fail the sync — is carried by the same
-            // helper, which now reads `platformServesLevel`.
-          }
-        }
-
-        console.log(
-          `[fetchAggregatedOptions] Resolved platform filters — SL:`,
-          slPlatformFilters,
-          `BSC:`,
-          bscPlatformFilters,
-          `skipped:`,
-          [
-            ...(resolution.bsc.resolvable
-              ? []
-              : [`bsc=${missingSummary(resolution.bsc)}`]),
-            ...(resolution.sportlots.resolvable
-              ? []
-              : [`sportlots=${missingSummary(resolution.sportlots)}`]),
-          ].join(" "),
-        );
-      }
-
-      const skippedSides = skippedSideList(resolution);
-      const pausedList = pausedSideList(resolution);
-
-      // Neither side can be asked: this is a level of NB's own taxonomy with no
-      // marketplace behind it. Not an error — the column simply has nothing to
-      // populate and the operator adds entries by hand.
-      //
-      // NEO-287 — unless a side is PAUSED, in which case that is not what
-      // happened and `NO_MARKETPLACE_IDS_MESSAGE` would send the operator to
-      // attach an id they may already have. The paused sentence leads, and the
-      // other side gets the no-ids sentence only if it models this level.
-      // NEO-496 (D16) — a set's checklist names its variant types with no
-      // marketplace behind it: those kinds are stored even when neither side
-      // can be asked (no coverage, so nothing is unlinked).
-      if (skippedSides.length === 2 && level === "variantType" && parentId) {
-        const kindOptions = await checklistVariantTypeOptions(
-          ctx,
-          parentId,
-          checklistSetNames(parentFilters),
-          [],
-        );
-        if (kindOptions.length > 0) {
-          const stored = await storeSelectorOptionsUntilDone(ctx, {
-            level,
-            options: kindOptions,
-            parentId,
-            coveredSides: [],
-          });
-          return {
-            ...EMPTY_SYNC_RESULT,
-            success: true,
-            message: `Added ${stored.optionsCount} variant type${stored.optionsCount === 1 ? "" : "s"} from your checklist.`,
-            optionsCount: stored.optionsCount,
-            skippedSides,
-            pausedSides: pausedList,
-          };
-        }
-      }
-      if (skippedSides.length === 2) {
-        await recordAdapterCall(ctx, {
-          requestId,
-          operation: "fetchAggregatedOptions",
-          platform: "aggregator",
-          level,
-          parentSport: parentFilters?.sport,
-          parentYear: parentFilters?.year,
-          parentSetName: parentFilters?.setName,
-          duration_ms: Date.now() - aggregatorStart,
-          success: true,
-          result_count: 0,
-          error_class:
-            pausedList.length > 0 ? "paused" : "skipped_no_marketplace_ids",
-        });
-        return {
-          ...EMPTY_SYNC_RESULT,
-          success: true,
-          message:
-            pausedList.length > 0
-              ? (unaskedSidesNotice(
-                  pausedList,
-                  notifiableSkippedSides(resolution),
-                ) ?? NO_MARKETPLACE_IDS_MESSAGE)
-              : NO_MARKETPLACE_IDS_MESSAGE,
-          skippedSides,
-          pausedSides: pausedList,
-        };
-      }
-
-      const allOptions: Array<{
-        value: string;
-        platformData: {
-          bsc?: string | string[];
-          sportlots?: string;
-        };
-      }> = [];
-
-      const platformErrors: Record<string, string> = {};
-
-      // Fetch SportLots and BSC in parallel. Sequential awaits gave a worst-
-      // case latency of SL_TIMEOUT + BSC_TIMEOUT (~60s) and overran the
-      // 10s UI budget on cold Cloud Run revisions of the browser service.
-      // Promise.allSettled keeps one slow/failing platform from blocking
-      // the other; per-platform errors are still captured into
-      // platformErrors for the PostHog event + warning suffix.
-      //
-      // Each branch is wrapped in a Date.now() pair so we can attribute
-      // total_ms to the SL branch vs the BSC branch on the adapter-perf
-      // dashboard. Per-branch adapter_sync_call events are also fired by
-      // the child actions themselves (see fetchBscSelectorOptions /
-      // fetchSportLotsSelectorOptions) — this aggregator-level event is
-      // what tells us how the two compose under Promise.allSettled.
-      const slStart = Date.now();
-      const bscStart = Date.now();
-      // Each child is raced against a hard deadline (withChildDeadline) so a
-      // hang upstream of the marketplace fetch (e.g. a stuck cold-login) can
-      // never wedge the aggregator — Promise.all here always resolves within
-      // max(SL, BSC) deadline, guaranteeing we reach recordAdapterCall.
-      //
-      // NEO-216 + NEO-239: an unresolvable side is not called at all —
-      // "unresolvable" now covering both "this marketplace has no such level"
-      // (`platformServesLevel`) and "the chain carries none of the ids this
-      // side's request body needs". The call was never free: each adapter
-      // resolved a marketplace session token before it could discover it had
-      // nothing to do, so this removes a real credential round-trip per sync as
-      // well as the false failure notice. `Promise.all` still shapes the pair
-      // so the branches below stay symmetrical.
-      const [slOutcome, bscOutcome] = await Promise.all([
-        resolution.sportlots.resolvable
-          ? withChildDeadline(
-              ctx.runAction(
-                api.adapters.sportlots.fetchSportLotsSelectorOptions,
-                {
-                  level,
-                  parentFilters: parentFilters || {},
-                  ...(slPlatformFilters
-                    ? { platformFilters: slPlatformFilters }
-                    : {}),
-                  // NEO-239 — LABEL CLEANUP ONLY. SportLots prefixes its set
-                  // names with the brand; a fresh NB row seeds its display
-                  // value from what comes back, so without this every synced
-                  // set is named "Topps Series 1" under a "Topps" row — and on
-                  // a re-sync the stored SL label then disagrees with every NB
-                  // value and NEO-211 nags a rename on the whole year. Never a
-                  // filter: the request body is built from `platformFilters`
-                  // slot ids alone.
-                  ...(parentFilters?.manufacturer
-                    ? { labelContext: { manufacturer: parentFilters.manufacturer } }
-                    : {}),
-                  // NEO-237 — RESPONSE narrowing for a brand linked through
-                  // SportLots' all-brands option; inert for a real brand id.
-                  ...(slBrandScope ? { brandScope: slBrandScope } : {}),
-                  requestId,
-                },
-              ),
-              SL_CHILD_DEADLINE_MS,
-            )
-          : Promise.resolve({ kind: "skipped" as const }),
-        resolution.bsc.resolvable
-          ? withChildDeadline(
-              ctx.runAction(api.adapters.buysportscards.fetchBscSelectorOptions, {
-                level,
-                parentFilters: parentFilters || {},
-                ...(bscPlatformFilters
-                  ? { platformFilters: bscPlatformFilters }
-                  : {}),
-                requestId,
-                ...(args.waitKey !== undefined ? { waitKey: args.waitKey } : {}),
-              }),
-              BSC_CHILD_DEADLINE_MS,
-            )
-          : Promise.resolve({ kind: "skipped" as const }),
-      ]);
-      const slDurationMs = Date.now() - slStart;
-      const bscDurationMs = Date.now() - bscStart;
-
-      let slSuccess = false;
-      let bscSuccess = false;
-      // When a child blows its aggregator deadline (rather than returning an
-      // error), we tag the record with which platform stalled so PostHog can
-      // distinguish "the marketplace answered with an error" from "the adapter
-      // never came back at all". Set to "both" if both stalled.
-      let timedOutPlatform: string | undefined;
-
-      if (slOutcome.kind === "skipped") {
-        // Never asked: no error, no success, no coverage, and nothing said
-        // about SportLots at all — see `skippedSides`.
-      } else if (slOutcome.kind === "settled") {
-        const sportlotsOptions = slOutcome.value;
-        if (sportlotsOptions.success && sportlotsOptions.options) {
-          slSuccess = true;
-          allOptions.push(
-            ...sportlotsOptions.options.map((o: { value: string; platformValue: string }) => ({
-              value: o.value,
-              platformData: { sportlots: o.platformValue },
-            })),
-          );
-        } else if (!sportlotsOptions.success) {
-          platformErrors.sportlots = sportlotsOptions.message || "Unknown error";
-        }
-      } else if (slOutcome.kind === "timeout") {
-        timedOutPlatform = "sportlots";
-        // NEO-198: say only what a fired deadline actually knows. A deadline
-        // that wins the race gets NO return value from the child, so the
-        // aggregator never sees its token_ms / filters_call_ms and cannot tell
-        // an auth stall from a marketplace stall — the old wording asserted
-        // "stalled before/within the marketplace fetch" and was guessing. The
-        // child's adapter_phase(token_ready) breadcrumb, joined on requestId,
-        // is what answers that; see recordAdapterPhase in observability.ts.
-        platformErrors.sportlots = childDeadlineMessage(
-          "SportLots",
-          slOutcome.ms,
-          requestId,
-        );
-        console.error(
-          `[fetchAggregatedOptions] SportLots child did not return within ${slOutcome.ms}ms deadline (requestId=${requestId}); join adapter_phase on this requestId to attribute auth vs fetch`,
-        );
-      } else {
-        const msg = slOutcome.reason instanceof Error ? slOutcome.reason.message : "Unknown error";
-        platformErrors.sportlots = msg;
-        console.error(`[fetchAggregatedOptions] SportLots error:`, slOutcome.reason);
-      }
-
-      if (bscOutcome.kind === "skipped") {
-        // Never asked: no error, no success, no coverage, and nothing said
-        // about BSC at all — see `skippedSides`.
-      } else if (bscOutcome.kind === "settled") {
-        const bscOptions = bscOutcome.value;
-        if (bscOptions.success && bscOptions.options) {
-          bscSuccess = true;
-          allOptions.push(
-            ...bscOptions.options.map((o: { value: string; platformValue: string }) => ({
-              value: o.value,
-              platformData: { bsc: o.platformValue },
-            })),
-          );
-        } else if (!bscOptions.success) {
-          platformErrors.bsc = bscOptions.message || "Unknown error";
-        }
-      } else if (bscOutcome.kind === "timeout") {
-        timedOutPlatform = timedOutPlatform ? "both" : "bsc";
-        // Same correction as the SportLots branch above — see the note there.
-        platformErrors.bsc = childDeadlineMessage(
-          "BSC",
-          bscOutcome.ms,
-          requestId,
-        );
-        console.error(
-          `[fetchAggregatedOptions] BSC child did not return within ${bscOutcome.ms}ms deadline (requestId=${requestId}); join adapter_phase on this requestId to attribute auth vs fetch`,
-        );
-      } else {
-        const msg = bscOutcome.reason instanceof Error ? bscOutcome.reason.message : "Unknown error";
-        platformErrors.bsc = msg;
-        console.error(`[fetchAggregatedOptions] BSC error:`, bscOutcome.reason);
-      }
-
-      // Debug: log platform errors and result counts
-      if (Object.keys(platformErrors).length > 0) {
-        console.error(`[fetchAggregatedOptions] Platform errors for ${level}:`, JSON.stringify(platformErrors));
-      }
-
-      // NEO-237 (D6) — SportLots' ALL-BRANDS option is ROUTED, not stored.
-      //
-      // SportLots' brand list carries its no-filter option ("show every set
-      // from every brand") as an ordinary `<option>`, and until this ticket
-      // the store inserted it as a manufacturer row named after it. It is
-      // not a brand: the year's brand-unknown row (`isBrandUnknown`) is where
-      // it belongs, so the option goes to `ensureBrandUnknownRow` — which
-      // mints that row as "Unknown" or adopts the flagged one, and attaches
-      // this id to it if it holds none — and never enters `planSelectorSync`.
-      // Tier 2 can therefore never insert a row wearing the view's name, and
-      // the "id held by N siblings → withheld" tier never sees it.
-      //
-      // Its id STAYS in the fetch's returned ids: the NEO-211 unlink pass
-      // below keeps every holder of an id upstream still returns, and this
-      // one is held by the Unknown row AND every brand linked through it
-      // (NEO-137 M:1). If SportLots ever stops listing the option for a year,
-      // every holder is unlinked and reported — invariant 5, not an accident.
-      let slAllBrandsOption: { id: string; label: string } | undefined;
-      if (level === "manufacturer") {
-        const kept: typeof allOptions = [];
-        for (const option of allOptions) {
-          const slId = option.platformData.sportlots;
-          if (slId && isSlAllBrandsBrandId(slId) && !option.platformData.bsc) {
-            slAllBrandsOption ??= { id: slId, label: option.value };
-            continue;
-          }
-          kept.push(option);
-        }
-        allOptions.length = 0;
-        allOptions.push(...kept);
-        if (slAllBrandsOption && parentId) {
-          await ctx.runMutation(internal.selectorOptions.ensureBrandUnknownRow, {
-            yearId: parentId,
-            sl: slAllBrandsOption,
-          });
-        }
-      }
-
-      // 3. Deduplicate by normalized value — the BSC↔SportLots pairing BY
-      // NAME for this column, so it carries the NEO-325 exactly-one guard
-      // (CLAUDE.md invariant 7). The old merge kept whichever id came LAST on
-      // each side and paired it with the other side's, so two sets sharing a
-      // name on one marketplace ("frequently the same insert set lives in
-      // both Bowman and Bowman Chrome", Jason) collapsed into one row linked
-      // to a coin flip.
-      //
-      // A name that maps to exactly ONE id on each side it appears on syncs
-      // and pairs as before. A name with TWO OR MORE ids on EITHER side (name
-      // twins) is the operator's to reconcile, never this sync's: "anytime we
-      // see situations like this the user should be reconciling as we cannot
-      // automate that" (Jason, NEO-325). So a twinned name contributes NO
-      // item at all — no NB row is created for any twin, and the other
-      // side's lone same-named id is not paired either ("leave them unlinked
-      // and let the user use the linking dialog to match them").
-      //
-      // Nothing already linked is disturbed:
-      //   • every twin id, and the lone other-side id, stays in
-      //     `returnedIds` (built from the RAW options below), so the unlink
-      //     pass reads none of them as dropped;
-      //   • a row an earlier sync (or the operator) already linked to one
-      //     twin keeps that link and its name untouched — the store never
-      //     sees the twinned name, so it can neither re-pair nor rename it,
-      //     and re-sync is stable.
-      // The operator meets the twins, with their ids, where linking happens
-      // (Attach sets / the reconcile dialog / the Base picker).
-      const valueGroups = new Map<
-        string,
-        {
-          value: string;
-          bsc: Map<string, string | string[]>;
-          sportlots: Set<string>;
-        }
-      >();
-
-      for (const option of allOptions) {
-        // The store's own fold, so "twinned here" and "folds to one name in
-        // `planSelectorSync`" can never disagree.
-        const normalizedValue = selectorValueKey(option.value);
-        let group = valueGroups.get(normalizedValue);
-        if (!group) {
-          group = { value: option.value, bsc: new Map(), sportlots: new Set() };
-          valueGroups.set(normalizedValue, group);
-        }
-        const bsc = option.platformData.bsc;
-        if (bsc !== undefined && (Array.isArray(bsc) ? bsc.length > 0 : bsc)) {
-          // Identity of a BSC side = its id set, order-free.
-          const bscKey = Array.isArray(bsc)
-            ? JSON.stringify([...bsc].sort())
-            : JSON.stringify([bsc]);
-          if (!group.bsc.has(bscKey)) group.bsc.set(bscKey, bsc);
-        }
-        if (option.platformData.sportlots) {
-          group.sportlots.add(option.platformData.sportlots);
-        }
-      }
-
-      const deduped: Array<{
-        value: string;
-        platformData: { bsc?: string | string[]; sportlots?: string };
-      }> = [];
-      const nameTwins: string[] = [];
-      // NEO-325 — every twinned name with ALL its ids, for the operator's
-      // notice (`twinsLeft`), which keeps only the ids no row holds yet.
-      const twinGroups: Array<{
-        name: string;
-        key: string;
-        bsc: string[];
-        sportlots: string[];
-      }> = [];
-      for (const [key, group] of valueGroups) {
-        if (group.bsc.size > 1 || group.sportlots.size > 1) {
-          nameTwins.push(`bsc=${group.bsc.size},sl=${group.sportlots.size}`);
-          twinGroups.push({
-            name: group.value,
-            key,
-            bsc: [...group.bsc.values()].flatMap((b) => (Array.isArray(b) ? b : [b])),
-            sportlots: [...group.sportlots],
-          });
-          continue;
-        }
-        const platformData: { bsc?: string | string[]; sportlots?: string } = {};
-        if (group.bsc.size === 1) platformData.bsc = [...group.bsc.values()][0];
-        if (group.sportlots.size === 1) {
-          platformData.sportlots = [...group.sportlots][0];
-        }
-        deduped.push({ value: group.value, platformData });
-      }
-      if (nameTwins.length > 0) {
-        // Counts only, never the names: a log line carries platform,
-        // operation and shape.
-        console.warn(
-          `[fetchAggregatedOptions] ${nameTwins.length} name(s) matched more ` +
-            `than one id on a side; no row created or paired for them, left ` +
-            `for the operator to link (level=${level}; ` +
-            `${nameTwins.slice(0, 10).join(" ")})`,
-        );
-      }
-
-      // 4. Log adapter errors to PostHog if any adapter failed
-      if (Object.keys(platformErrors).length > 0) {
-        let userId = "anonymous";
-        try {
-          userId = await getCurrentUserId(ctx) || "anonymous";
-        } catch {
-          // auth context may not be available
-        }
-        await ctx.runAction(internal.posthog.captureEvent, {
-          distinctId: userId,
-          event: "selector_sync_failed",
-          properties: {
-            level,
-            platformErrors,
-            parentFilters: parentFilters || {},
-            totalOptionsReturned: deduped.length,
-          },
-        }).catch((err: unknown) => {
-          console.error("[fetchAggregatedOptions] Failed to send PostHog event:", err);
-        });
-      }
-
-      // 5. If no options were fetched from any platform, report failure.
-      // NEO-237 — a routed all-brands option counts as something fetched: a
-      // year whose SportLots brand list is ONLY that option has still synced.
-      // Judged on `allOptions`, not `deduped`: a list whose every name is
-      // twinned (NEO-325) leaves `deduped` empty, but the marketplace DID
-      // answer — that is a successful sync with nothing to create, and its
-      // ids must still reach the unlink pass as returned.
-      if (allOptions.length === 0 && !slAllBrandsOption) {
-        await recordAdapterCall(ctx, {
-          requestId,
-          operation: "fetchAggregatedOptions",
-          platform: "aggregator",
-          level,
-          parentSport: parentFilters?.sport,
-          parentYear: parentFilters?.year,
-          parentSetName: parentFilters?.setName,
-          duration_ms: Date.now() - aggregatorStart,
-          success: false,
-          sl_ms: slDurationMs,
-          bsc_ms: bscDurationMs,
-          ...(slServesLevel ? { sl_success: slSuccess } : {}),
-          ...(bscServesLevel ? { bsc_success: bscSuccess } : {}),
-          result_count: 0,
-          stage: "aggregator",
-          timed_out_platform: timedOutPlatform,
-          error_class: classifyAdapterError(
-            platformErrors.bsc || platformErrors.sportlots,
-          ),
-        });
-        return {
-          ...EMPTY_SYNC_RESULT,
-          success: false,
-          // NEO-216: name only the platforms that were actually asked. Telling
-          // an operator to check BSC credentials for a level BSC does not have
-          // sends them to fix something that is not broken.
-          message:
-            `No ${level} options returned from any platform. Check that ` +
-            `credentials are configured for ${servingPlatformNames}.`,
-          failedPlatforms: Object.keys(platformErrors),
-          skippedSides,
-          pausedSides: pausedList,
-        };
-      }
-
-      // 5. Store via mutation.
-      //
-      // NEO-211 B: `coveredSides` is the sides that actually FETCHED. When
-      // SportLots errors and BSC does not, the BSC results are still stored
-      // additively — but SL linkage is left alone on every row, because a side
-      // that did not answer cannot be evidence that it dropped anything. When
-      // both answered, both are covered and a genuinely delisted set has its
-      // link removed and reported.
-      //
-      // NEO-216 + NEO-239 (audit F1/R1): AND the side was actually ASKED.
-      // `coveredSides` is positive evidence that a marketplace was asked and
-      // had nothing, which is what licenses detaching its links. Neither "there
-      // is no such level on that marketplace" nor "the chain carries no ids for
-      // it" is that evidence, and both raise no error — so the error-only rule
-      // above would have marked such a side covered with an empty
-      // `returnedIds`, and the unlink pass would then detach the primary slot
-      // of every child row on a side nobody queried. `skippedSides` carries
-      // both reasons, and `storeSelectorOptions` re-derives the id half from
-      // the chain itself because an old SPA bundle sends the old shape.
-      const coveredSides: Array<"bsc" | "sportlots"> = [];
-      if (!platformErrors.bsc && !skippedSides.includes("bsc")) {
-        coveredSides.push("bsc");
-      }
-      if (!platformErrors.sportlots && !skippedSides.includes("sportlots")) {
-        coveredSides.push("sportlots");
-      }
-
-      // …and `returnedIds` comes from the RAW adapter results, not from
-      // `deduped`. The dedupe above folds options with the same normalised
-      // name into one entry, and (NEO-325) leaves a twinned name out
-      // entirely — every twin and its lone other-side namesake — so an id the
-      // marketplace really did return can be absent from the list the store
-      // sees.
-      // Deriving the unlink universe from `deduped` would then read that as
-      // "upstream dropped it" and detach a live link.
-      const fetchedIds: { bsc: string[]; sportlots: string[] } = {
-        bsc: [],
-        sportlots: [],
-      };
-      for (const option of allOptions) {
-        const bsc = option.platformData.bsc;
-        if (Array.isArray(bsc)) fetchedIds.bsc.push(...bsc);
-        else if (bsc) fetchedIds.bsc.push(bsc);
-        if (option.platformData.sportlots) {
-          fetchedIds.sportlots.push(option.platformData.sportlots);
-        }
-      }
-      // NEO-237 — the routed all-brands option was returned by the fetch,
-      // so its id is part of the unlink universe (see D6 above).
-      if (slAllBrandsOption) fetchedIds.sportlots.push(slAllBrandsOption.id);
-
-      // NEO-296 — replayed until the store has the whole list; see
-      // `storeSelectorOptionsUntilDone`. A year-level SportLots list runs to
-      // thousands of sets, which is past what one transaction may write.
-      // NEO-496 (D16) — and the kinds the set's checklist calls for that
-      // neither the set nor this fetch has (`checklistVariantTypeOptions`).
-      const checklistKinds =
-        level === "variantType" && parentId
-          ? await checklistVariantTypeOptions(
-              ctx,
-              parentId,
-              checklistSetNames(parentFilters),
-              deduped.map((option) => option.value),
-            )
-          : [];
-      const result = await storeSelectorOptionsUntilDone(
-        ctx,
-        {
-          level,
-          options: checklistKinds.length > 0 ? [...deduped, ...checklistKinds] : deduped,
-          parentId,
-          coveredSides,
-          // A non-serving side's key is OMITTED, not sent as `[]`. `[]` is the
-          // statement "this marketplace was asked and returned nothing", which
-          // is exactly what the unlink pass acts on; absent means "no
-          // information about this side", which is the truth here.
-          returnedIds: {
-            ...(bscServesLevel ? { bsc: [...new Set(fetchedIds.bsc)] } : {}),
-            ...(slServesLevel
-              ? { sportlots: [...new Set(fetchedIds.sportlots)] }
-              : {}),
-          },
-        },
-      );
-
-      // Surface partial-failure warnings in the user-visible message.
-      // Without this, a platform that silently returns zero options looks
-      // indistinguishable from "platform disabled" and regressions go
-      // unnoticed until someone reads the PostHog dashboard.
-      const warningSuffix =
-        Object.keys(platformErrors).length > 0
-          ? ` (Warnings: ${Object.entries(platformErrors)
-              .map(([plat, err]) => `${plat}: ${err}`)
-              .join("; ")})`
-          : "";
-
-      await recordAdapterCall(ctx, {
-        requestId,
-        operation: "fetchAggregatedOptions",
-        platform: "aggregator",
-        level,
-        parentSport: parentFilters?.sport,
-        parentYear: parentFilters?.year,
-        parentSetName: parentFilters?.setName,
-        duration_ms: Date.now() - aggregatorStart,
-        success: result.success,
-        sl_ms: slDurationMs,
-        bsc_ms: bscDurationMs,
-        // Omitted rather than `false` for a side that was never asked — a
-        // dashboard reading `bsc_success: false` on every manufacturer sync is
-        // the same lie in a different surface.
-        ...(slServesLevel ? { sl_success: slSuccess } : {}),
-        ...(bscServesLevel ? { bsc_success: bscSuccess } : {}),
-        result_count: result.optionsCount,
-        stage: "aggregator",
-        timed_out_platform: timedOutPlatform,
-        error_class:
-          Object.keys(platformErrors).length > 0
-            ? classifyAdapterError(
-                platformErrors.bsc || platformErrors.sportlots,
-              )
-            : undefined,
-      });
-
-      // NEO-325 — the twins this sync left for the operator, less every id an
-      // NB row already holds (an earlier sync's, or the operator's, link). The
-      // holder read is bounded; past its bound every twin id is reported.
-      let twinNotice: { twinsLeft: TwinLeftEntry[]; twinsLeftTotal: number } = {
-        twinsLeft: [],
-        twinsLeftTotal: 0,
-      };
-      if (twinGroups.length > 0) {
-        // NEO-325 (security re-audit) — BEST EFFORT. The store above has
-        // already committed this sync's rows, so a throw here must not turn
-        // a sync that wrote its data into a reported failure (the catch below
-        // would). A failed read falls back to `held: null`, which reports
-        // every twin id: naming a twin the operator already linked is
-        // recoverable, hiding one is not. Only ids the notice could keep are
-        // sent (`twinNoticeIdOk`).
-        let held: { bsc: string[]; sportlots: string[] } | null = null;
-        try {
-          held = await ctx.runQuery(
-            internal.selectorOptions.heldIdsForTwinNotice,
-            {
-              level,
-              ...(parentId ? { parentId } : {}),
-              bsc: [
-                ...new Set(
-                  twinGroups
-                    .flatMap((g) => g.bsc)
-                    .filter((id) => twinNoticeIdOk("bsc", id)),
-                ),
-              ],
-              sportlots: [
-                ...new Set(
-                  twinGroups
-                    .flatMap((g) => g.sportlots)
-                    .filter((id) => twinNoticeIdOk("sportlots", id)),
-                ),
-              ],
-            },
-          );
-        } catch (error) {
-          // Platform, operation and the error class only — no ids, no names.
-          console.warn(
-            JSON.stringify({
-              msg: "selector_sync_twin_holders_failed",
-              fn: "fetchAggregatedOptions",
-              level,
-              requestId,
-              twinNames: twinGroups.length,
-              error_class: classifyAdapterError(
-                error instanceof Error ? error.message : String(error),
-              ),
-              effect: "every twin id reported",
-            }),
-          );
-          held = null;
-        }
-        twinNotice = buildTwinsLeft(
-          twinGroups,
-          held
-            ? { bsc: new Set(held.bsc), sportlots: new Set(held.sportlots) }
-            : null,
-        );
-      }
-
-      // A skipped side is worth saying out loud — the column looks
-      // half-populated and the operator is owed the reason. Built from the
-      // platform NAME only (NEO-47): `selectorSyncStatus.message` is reactive
-      // state, and `ensureSelectorOptions` surfaces the same sentence there.
-      //
-      // ONLY sides that could have been asked. A side that does not model this
-      // level was never going to be, and saying so on every healthy sync is
-      // the false-outage noise NEO-216 removed — see `notifiableSkippedSides`.
-      //
-      // NEO-287 — a paused side gets the paused sentence instead (it is
-      // excluded from `notifiableSkippedSides`); `unaskedSidesNotice` orders
-      // the two.
-      const unaskedNotice = unaskedSidesNotice(
-        pausedList,
-        notifiableSkippedSides(resolution),
-      );
-      const skipSuffix = unaskedNotice ? ` ${unaskedNotice}` : "";
-
-      return {
-        success: result.success,
-        message: result.message + warningSuffix + skipSuffix,
-        optionsCount: result.optionsCount,
-        unlinked: result.unlinked,
-        unlinkedTotal: result.unlinkedTotal,
-        failedPlatforms: Object.keys(platformErrors),
-        skippedSides,
-        pausedSides: pausedList,
-        ...twinNotice,
-      };
-    } catch (error) {
-      console.error(`[fetchAggregatedOptions] Error:`, error);
-      await recordAdapterCall(ctx, {
-        requestId,
-        operation: "fetchAggregatedOptions",
-        platform: "aggregator",
-        level: args.level,
-        parentSport: args.parentFilters?.sport,
-        parentYear: args.parentFilters?.year,
-        parentSetName: args.parentFilters?.setName,
-        duration_ms: Date.now() - aggregatorStart,
-        success: false,
-        result_count: 0,
-        stage: "aggregator",
-        error_class: classifyAdapterError(
-          error instanceof Error ? error.message : String(error),
-        ),
-      });
-      return {
-        ...EMPTY_SYNC_RESULT,
-        success: false,
-        message: `Failed to fetch options: ${error instanceof Error ? error.message : "Unknown error"}`,
-      };
-    }
+/**
+ * NEO-780 — `fetchAggregatedOptions` as the nightly new-set check runs it: a
+ * NAMED owner, no signed-in user, the owner's BSC sign-in and call-gate
+ * domain, SportLots never asked. Internal; no `waitKey`.
+ */
+export const fetchAggregatedOptionsAs = internalAction({
+  args: {
+    ownerId: v.string(),
+    bscOnly: v.optional(v.boolean()),
+    level: levelValidator,
+    parentId: v.optional(v.id("selectorOptions")),
+    parentFilters: v.optional(
+      v.object({
+        sport: v.optional(v.string()),
+        year: v.optional(v.string()),
+        manufacturer: v.optional(v.string()),
+        setName: v.optional(v.string()),
+        variantType: v.optional(v.string()),
+      }),
+    ),
+  },
+  returns: fetchAggregatedOptionsReturns,
+  handler: async (ctx, args): Promise<AggregatedSyncResult> => {
+    const { ownerId, bscOnly, ...rest } = args;
+    return await fetchAggregatedOptionsFor(ctx, rest, {
+      actor: { kind: "owner", ownerId },
+      ...(bscOnly ? { bscOnly } : {}),
+    });
   },
 });
 
@@ -15842,6 +16190,820 @@ type SlSetListOutcome =
   | { kind: "ok"; entries: Array<{ id: string; label: string }> }
   | { kind: "failed"; message: string };
 
+const syncSetsAcrossManufacturersReturns = v.object({
+  success: v.boolean(),
+  message: v.string(),
+  totalSets: v.number(),
+  // Same trailing shape as fetchAggregatedOptions so ensureSelectorOptions
+  // can drive the column's status from either without a branch.
+  optionsCount: v.number(),
+  unlinked: v.array(unlinkedEntryValidator),
+  unlinkedTotal: v.number(),
+  failedPlatforms: v.array(v.string()),
+  /** NEO-239 / NEO-237 — see `fetchAggregatedOptions`. Either side may appear. */
+  skippedSides: v.array(platformSideValidator),
+  /** NEO-287 — see `fetchAggregatedOptions`. Either side may appear. */
+  pausedSides: v.array(platformSideValidator),
+  /**
+   * NEO-325 — BSC set names two or more BSC sets share in the year's list
+   * that this run left for the operator (no NB row holds those ids), for
+   * the brand that asked (every brand, from the All Brands view). The
+   * SportLots side's twins go to the review instead (`slSetReviews`, each
+   * entry flagged `twin`). Same shape as `fetchAggregatedOptions`.
+   */
+  twinsLeft: v.array(twinLeftEntryValidator),
+  twinsLeftTotal: v.number(),
+  /**
+   * NEO-306 — SportLots-only names this run wrote into the brands' reviews
+   * (`slSetReviews`), summed across every brand scope it classified. The
+   * SportLots phase mints nothing (NEO-237's roots-become-sets and
+   * NEO-305's flagship absorb are both gone); the operator files each name
+   * in the review. Telemetry only: the column's pill reads the review doc.
+   */
+  slPendingReview: v.number(),
+});
+
+/** What `syncSetsAcrossManufacturers` answers. */
+type SyncSetsResult = AggregatedSyncResult & {
+  totalSets: number;
+  slPendingReview: number;
+};
+
+/** The arguments of `syncSetsAcrossManufacturers` less the validator. */
+type SyncSetsArgs = {
+  yearId: Id<"selectorOptions">;
+  manufacturerId?: Id<"selectorOptions">;
+  waitKey?: string;
+};
+
+/**
+ * The body of `syncSetsAcrossManufacturers` and
+ * `syncSetsAcrossManufacturersAs` (NEO-780). The admin gate and the `waitKey`
+ * check stay with the public action; `run` says whose token, gate and reads
+ * this is, and whether SportLots is left out. `CALLER_RUN` is the public
+ * action exactly as it was.
+ */
+async function syncSetsAcrossManufacturersFor(
+  ctx: ActionCtx,
+  args: SyncSetsArgs,
+  run: SyncRun,
+): Promise<SyncSetsResult> {
+  const { actor } = run;
+  const requestId = newRequestId();
+  try {
+    // 1. Build ancestor chain from yearId to get sport/year values + slugs
+    const chain = await readChain(ctx, actor, {
+      id: args.yearId,
+    });
+    const sportAncestor = chain.find((a) => a.level === "sport");
+    const yearAncestor = chain.find((a) => a.level === "year");
+    if (!sportAncestor || !yearAncestor || yearAncestor._id !== args.yearId) {
+      return {
+        ...EMPTY_SYNC_RESULT,
+        success: false,
+        message: "Could not resolve sport/year ancestors",
+        totalSets: 0,
+        slPendingReview: 0,
+      };
+    }
+
+    const paused = syncPaused(run);
+    const skippedSides: Array<"bsc" | "sportlots"> = [];
+    const pausedList: Array<"bsc" | "sportlots"> = [];
+    const failedPlatforms: string[] = [];
+    const summary: string[] = [];
+    const unlinkedAll: UnlinkedEntry[] = [];
+    let totalStored = 0;
+    // NEO-306 — SportLots-only names written into the brands' reviews.
+    let slPendingReviewTotal = 0;
+    // NEO-294 — brands minted from the KNOWN BRANDS list this run, and the
+    // sets filed under them. Both phases add to these and the summary says
+    // them once, so the operator reads one number per fact.
+    let knownBrandsAdded = 0;
+    let knownBrandSetsFiled = 0;
+    // NEO-325 — BSC set names twinned in the year's list that this run left
+    // for the operator (no NB row holds the id), scoped to the column that
+    // asked. See the twin filter in the BSC phase.
+    let bscTwinNotice: { twinsLeft: TwinLeftEntry[]; twinsLeftTotal: number } = {
+      twinsLeft: [],
+      twinsLeftTotal: 0,
+    };
+
+    // ── BSC phase ─────────────────────────────────────────────────────
+    //
+    // NEO-239 — BSC resolvability decides THIS PHASE. A sport or year with
+    // no BSC id has no BSC analogue to fetch sets from; the display-value
+    // fallback that used to stand in for the missing id is gone, because a
+    // name BSC does not know scopes nothing and BSC reports that as a
+    // successful empty answer. NEO-287 — or the operator has paused BSC.
+    // NEO-237 — a skip, not a return: the SportLots phase still runs.
+    const bscResolution = resolvableSides(chain, { level: "setName", paused });
+    if (!bscResolution.bsc.resolvable) {
+      console.log(
+        `[syncSetsAcrossManufacturers] ` +
+          (bscResolution.bsc.paused
+            ? "BSC is paused"
+            : "no BSC ids on this path") +
+          ` — missing=${missingSummary(bscResolution.bsc)}`,
+      );
+      skippedSides.push("bsc");
+      if (bscResolution.bsc.paused) pausedList.push("bsc");
+    } else {
+      // Slot ids only — resolvability above already guaranteed both.
+      const bscResult: {
+        success: boolean;
+        options: MarketplaceSetEntry[];
+        message?: string;
+      } = await runBscSelectorOptions(
+        ctx,
+        actor,
+        {
+          level: "setName",
+          parentFilters: {
+            sport: sportAncestor.value,
+            year: yearAncestor.value,
+          },
+          platformFilters: {
+            sport: slotIds(sportAncestor, "bsc"),
+            year: slotIds(yearAncestor, "bsc"),
+          },
+          requestId,
+          ...(args.waitKey !== undefined ? { waitKey: args.waitKey } : {}),
+        },
+      );
+
+      if (!bscResult.success || bscResult.options.length === 0) {
+        console.error(
+          `[syncSetsAcrossManufacturers] BSC phase failed: ` +
+            `${bscResult.message || "No sets returned from BSC"}`,
+        );
+        failedPlatforms.push("bsc");
+      } else {
+        console.log(
+          `[syncSetsAcrossManufacturers] BSC returned ${bscResult.options.length} sets`,
+        );
+
+        // 2. The year-wide holder index: every set row under every
+        // manufacturer, keyed by the BSC ids it holds (D8, id first).
+        const index = await ctx.runQuery(
+          internal.selectorOptions.listYearSetRows,
+          { yearId: args.yearId },
+        );
+        // NEO-296 (audit condition 3) — A TRUNCATED INDEX SKIPS THE WHOLE
+        // BSC BUCKETING PHASE, not just the moves.
+        //
+        // The index is what says "NB already has a row for this BSC set"
+        // (rung 1 of `routeBscSets`), and rung 1 is what keeps this legal:
+        // a set NB owns a row for is routed by THAT ROW'S OWN NB NAME.
+        // Past `MAX_YEAR_SET_ROWS` the holder map is missing rows, so a set
+        // whose NB row the read never reached looks like a set NB has no
+        // row for — and falls to rung 2, which routes by the MARKETPLACE's
+        // name for it. That is the forward dependency the product invariant
+        // forbids (CLAUDE.md, rule 4: NB behaviour is never keyed on a
+        // marketplace value), and it would re-home or re-file an operator's
+        // row on the strength of a name NB does not use.
+        //
+        // Suppressing only the `moves` — which is all this did — left the
+        // BUCKETING running on the same partial map, so the misrouting
+        // still happened, one store call later.
+        //
+        // Skipping the phase costs this run's BSC sets; they are stored by
+        // the next sync, or by a sync of the brand whose column asked. A
+        // phase that did not run is recoverable and visible. A set filed
+        // under a brand a marketplace name chose is neither.
+        if (index.truncated) {
+          console.warn(
+            JSON.stringify({
+              msg: "bsc_phase_skipped_truncated_index",
+              yearId: args.yearId,
+              cap: MAX_YEAR_SET_ROWS,
+              indexedSets: index.sets.length,
+              bscSets: bscResult.options.length,
+            }),
+          );
+          summary.push(
+            "too many sets this year to file BSC's list — none were filed",
+          );
+        } else {
+          const holdersByBscId = new Map<
+            string,
+            Array<BscSetHolder<Id<"selectorOptions">>>
+          >();
+          for (const row of index.sets) {
+            for (const bscId of row.bscIds) {
+              const list = holdersByBscId.get(bscId);
+              const holder = {
+                rowId: row._id,
+                parentId: row.parentId,
+                // NEO-294 — the NB row's OWN name, which is the only one
+                // allowed to re-home it; BSC's name for the same set routes
+                // only sets NB has no row for. See `routeBscSets`.
+                value: row.value,
+                // NEO-294 — an operator's placement; this row never moves.
+                ...(row.setByOperator !== undefined
+                  ? { setByOperator: row.setByOperator }
+                  : {}),
+              };
+              if (list) list.push(holder);
+              else holdersByBscId.set(bscId, [holder]);
+            }
+          }
+          // The routing input, which the known-brand pre-pass may GROW.
+          let routeManufacturers: Array<{
+            _id: Id<"selectorOptions">;
+            value: string;
+            setNamePrefix?: string;
+            isBrandUnknown?: boolean;
+          }> = index.manufacturers;
+          // NEO-325 — NAME TWINS ARE NOT FILED. Two or more BSC sets sharing
+          // a name in the year's list are the operator's to reconcile ("the
+          // user should be reconciling as we cannot automate that", Jason),
+          // so a twin no NB row holds is left out before routing: no set
+          // row is auto-created for it, and it cannot mint a brand row or
+          // the Unknown row either. A twin an NB row already holds by id is
+          // routed and stored as before and matches that row by id (tier
+          // 1), so re-sync is stable. Decided year-wide on the raw list, so
+          // twins routed to different brands or split across store calls
+          // are caught too. The operator reaches the left-out twins, with
+          // their ids, in Attach sets (its BSC pane lists the year's sets).
+          const bscTwinKeys = nameTwinKeys(bscResult.options);
+          const bscSetsToFile =
+            bscTwinKeys.size === 0
+              ? bscResult.options
+              : bscResult.options.filter(
+                  (s) =>
+                    !bscTwinKeys.has(selectorValueKey(s.value)) ||
+                    holdersByBscId.has(s.platformValue),
+                );
+          if (bscTwinKeys.size > 0) {
+            // Counts only, never names (platform, operation, shape).
+            console.warn(
+              `[syncSetsAcrossManufacturers] ${bscTwinKeys.size} BSC set ` +
+                `name(s) shared by more than one set; ` +
+                `${bscResult.options.length - bscSetsToFile.length} ` +
+                `unlinked twin(s) left for the operator to link`,
+            );
+          }
+          const route = () =>
+            routeBscSets<Id<"selectorOptions">>({
+              sets: bscSetsToFile,
+              manufacturers: routeManufacturers,
+              holdersByBscId,
+              // NEO-294 — consulted ONLY for a set that would land in
+              // Unknown; an NB brand, by id or by prefix, always wins first.
+              matchKnownBrand,
+            });
+          let plan = route();
+
+          // 2b. NEO-294 — the known-brand pre-pass. `routeBscSets` is pure
+          // and cannot create a row, so it named the brands this year would
+          // need; mint them here (idempotent, one row per year per brand)
+          // and route again with them in hand. The second pass is what
+          // FILES the sets — one function decides placement, once — and it
+          // turns the Unknown holders of those sets into ordinary prefix
+          // moves, which step 3 applies.
+          if (plan.knownBrandRequests.length > 0) {
+            const minted: typeof routeManufacturers = [];
+            let brandsAdded = 0;
+            // NEO-608 — one round trip for every brand the year needs, not
+            // one per brand. Answers come back in request order.
+            const ensuredAll = await ctx.runMutation(
+              internal.selectorOptions.ensureBrandRows,
+              {
+                yearId: args.yearId,
+                names: plan.knownBrandRequests.map((r) => r.brand),
+              },
+            );
+            for (const [r, request] of plan.knownBrandRequests.entries()) {
+              const ensured = ensuredAll[r];
+              // `null` = the year's flagged Unknown row already wears this
+              // name (an operator's rename). Nothing was created and these
+              // sets stay where they are.
+              if (ensured.id === null) continue;
+              if (ensured.created) brandsAdded++;
+              minted.push({
+                _id: ensured.id,
+                value: request.brand,
+                ...(ensured.setNamePrefix !== undefined
+                  ? { setNamePrefix: ensured.setNamePrefix }
+                  : {}),
+              });
+            }
+            if (minted.length > 0) {
+              routeManufacturers = [...routeManufacturers, ...minted];
+              plan = route();
+            }
+            // Counted from the FINAL plan, so the number is what was filed
+            // rather than what was hoped for: a brand row adopted from
+            // before NEO-237 may carry no prefix and claim nothing.
+            const filed = minted.reduce(
+              (n, m) => n + (plan.buckets.get(m._id)?.length ?? 0),
+              0,
+            );
+            knownBrandsAdded += brandsAdded;
+            knownBrandSetsFiled += filed;
+          }
+
+          // 2c. NEO-325 — the twin notice. The left-out twins are routed
+          // (pure, nothing minted, no known-brand list) only to say WHICH
+          // column's notice lists them: a brand's Sets column hears about its
+          // own, the All Brands view about all of them. Every id here is
+          // unheld by construction (a held twin was filed above).
+          if (bscTwinKeys.size > 0) {
+            const leftTwins = bscResult.options.filter(
+              (s) =>
+                bscTwinKeys.has(selectorValueKey(s.value)) &&
+                !holdersByBscId.has(s.platformValue),
+            );
+            const twinPlan = routeBscSets<Id<"selectorOptions">>({
+              sets: leftTwins,
+              manufacturers: routeManufacturers,
+              holdersByBscId,
+            });
+            const scopedRow = args.manufacturerId
+              ? routeManufacturers.find((m) => m._id === args.manufacturerId)
+              : undefined;
+            const inScope: MarketplaceSetEntry[] = args.manufacturerId
+              ? [
+                  ...(twinPlan.buckets.get(args.manufacturerId) ?? []),
+                  ...(scopedRow?.isBrandUnknown === true ? twinPlan.unknown : []),
+                ]
+              : [...[...twinPlan.buckets.values()].flat(), ...twinPlan.unknown];
+            const byKey = new Map<
+              string,
+              { name: string; key: string; bsc: string[]; sportlots: string[] }
+            >();
+            for (const entry of inScope) {
+              const key = selectorValueKey(entry.value);
+              const group = byKey.get(key);
+              if (group) group.bsc.push(entry.platformValue);
+              else {
+                byKey.set(key, {
+                  name: entry.value,
+                  key,
+                  bsc: [entry.platformValue],
+                  sportlots: [],
+                });
+              }
+            }
+            bscTwinNotice = buildTwinsLeft([...byKey.values()], null);
+          }
+
+          // 3. Re-home Unknown → brand BEFORE storing, so the brand's bucket
+          // matches the moved row by id (D9).
+          //
+          // The truncated-index guard that used to sit HERE has moved up to
+          // the index read: a holder the read did not reach is a placement
+          // this run cannot see, and that is true of the bucketing as much
+          // as of the moves. Suppressing only the moves left the same
+          // partial map deciding where each set was FILED.
+          if (plan.moves.length > 0) {
+            // NEO-296 — sliced to transaction size; see
+            // `REHOME_MOVES_PER_CALL`. A whole year's worth of moves in one
+            // transaction was ~5,600+ operations.
+            const moved = await rehomeSetRowsForSyncInSlices(
+              ctx,
+              plan.moves.map((m) => ({ rowId: m.rowId, toId: m.toId })),
+            );
+            if (moved.rehomed > 0) summary.push(rehomedNotice(moved.rehomed));
+            if (moved.clashes > 0) {
+              summary.push(
+                `${countNoun(moved.clashes, "set")} stayed under Unknown — ` +
+                  `the brand already has a set by that name`,
+              );
+            }
+          }
+
+          // 4. The brand-unknown bucket — minted only when something needs it.
+          const buckets = new Map<Id<"selectorOptions">, MarketplaceSetEntry[]>(
+            plan.buckets,
+          );
+          if (plan.unknown.length > 0) {
+            let unknownId = routeManufacturers.find(
+              (m) => m.isBrandUnknown === true,
+            )?._id;
+            if (!unknownId) {
+              const ensured = await ctx.runMutation(
+                internal.selectorOptions.ensureBrandUnknownRow,
+                { yearId: args.yearId },
+              );
+              unknownId = ensured.id;
+            }
+            buckets.set(unknownId, [
+              ...(buckets.get(unknownId) ?? []),
+              ...plan.unknown,
+            ]);
+          }
+
+          // 5. Store sets under each manufacturer.
+          //
+          // NEO-211 condition 6: NO `coveredSides` here, deliberately. BSC
+          // returns one flat set list which this action then BUCKETS by
+          // manufacturer, so each per-bucket store call sees only a slice of
+          // what the fetch returned. Declaring BSC covered on a slice would
+          // make every set filed under a different manufacturer look delisted
+          // and strip its slug. The whole-year unlink belongs to a store call
+          // that sees the whole year, which this is not.
+          //
+          // NEO-608 — every slice of every bucket goes in one batch
+          // (`storeSetBuckets`, one shared write budget, replayed until
+          // done) instead of one round trip per bucket.
+          const slices: Array<{
+            parentId: Id<"selectorOptions">;
+            options: StoreSelectorOptionsArgs["options"];
+          }> = [];
+          for (const [parentId, sets] of buckets) {
+            for (let i = 0; i < sets.length; i += MAX_SYNC_ITEMS) {
+              // NEO-296 — the `MAX_SYNC_ITEMS` slice is the ARGUMENT cap; the
+              // store's own write budget is what bounds the transaction.
+              slices.push({
+                parentId,
+                options: sets.slice(i, i + MAX_SYNC_ITEMS).map((s) => ({
+                  value: s.value,
+                  platformData: { bsc: s.platformValue },
+                })),
+              });
+            }
+          }
+          const stored = await storeSetBucketsUntilDone(ctx, slices);
+          let sliceIdx = 0;
+          for (const [parentId, sets] of buckets) {
+            for (let i = 0; i < sets.length; i += MAX_SYNC_ITEMS) {
+              const result = stored[sliceIdx++];
+              totalStored += result.optionsCount;
+              unlinkedAll.push(...result.unlinked);
+            }
+            // An internal LOG string, not a card title. Counts per bucket.
+            const name =
+              routeManufacturers.find((m) => m._id === parentId)?.value ??
+              BRAND_UNKNOWN_VALUE;
+            summary.push(`${name}: ${sets.length}`);
+          }
+        }
+      }
+    }
+
+    // ── SportLots phase ───────────────────────────────────────────────
+    //
+    // Re-read after the BSC phase: it may have minted the Unknown row and
+    // has stored sets the variant test must know about.
+    const manufacturers = await readOptionsList(
+      ctx,
+      actor,
+      { level: "manufacturer", parentId: args.yearId },
+    );
+    const scopes = args.manufacturerId
+      ? manufacturers.filter((m) => m._id === args.manufacturerId)
+      : manufacturers;
+    if (args.manufacturerId && scopes.length === 0) {
+      return {
+        ...EMPTY_SYNC_RESULT,
+        success: false,
+        message: "The manufacturer is not under this year",
+        totalSets: totalStored,
+        failedPlatforms,
+        skippedSides,
+        pausedSides: pausedList,
+        slPendingReview: 0,
+      };
+    }
+
+    // Per-brand gate: the ATTACH rule (sport + year + the brand's own
+    // SportLots id). Unresolvable → skipped, never a name query.
+    const allBrandsScopes: typeof scopes = [];
+    const realScopes: typeof scopes = [];
+    let slUnresolvable = 0;
+    let slPaused = 0;
+    for (const scope of scopes) {
+      const resolution = resolvableSides([...chain, scope], {
+        slRequired: SL_ATTACH_REQUIRED_LEVELS,
+        paused,
+      });
+      if (!resolution.sportlots.resolvable) {
+        slUnresolvable++;
+        if (resolution.sportlots.paused) slPaused++;
+        continue;
+      }
+      const slId = primaryId(scope, "sportlots");
+      if (slId !== undefined && isSlAllBrandsBrandId(slId)) {
+        allBrandsScopes.push(scope);
+      } else {
+        realScopes.push(scope);
+      }
+    }
+
+    if (allBrandsScopes.length === 0 && realScopes.length === 0) {
+      console.log(
+        `[syncSetsAcrossManufacturers] SportLots phase skipped — ` +
+          `${slPaused > 0 ? "SportLots is paused" : "no brand on this path carries the SportLots ids to scope it"} ` +
+          `(scopes=${scopes.length})`,
+      );
+      skippedSides.push("sportlots");
+      if (slPaused > 0) pausedList.push("sportlots");
+    } else {
+      // Year-wide name index for the variant test (D11), read AFTER the BSC
+      // phase stored this run's sets.
+      const index = await ctx.runQuery(
+        internal.selectorOptions.listYearSetRows,
+        { yearId: args.yearId },
+      );
+      const prefixByMfr = new Map(
+        index.manufacturers.map((m) => [m._id, m.setNamePrefix] as const),
+      );
+      const known = knownSetNameKeys(
+        index.sets.map((row) => ({
+          value: row.value,
+          brandPrefix: prefixByMfr.get(row.parentId),
+        })),
+      );
+      if (index.truncated) {
+        summary.push("too many sets this year to sort SportLots' list");
+      }
+
+      const slSport = slotIds(sportAncestor, "sportlots")[0];
+      const slYear = slotIds(yearAncestor, "sportlots")[0];
+      const fetchSlList = async (
+        scope: (typeof scopes)[number],
+        opts: { labelContext: boolean },
+      ): Promise<SlSetListOutcome> => {
+        const brd = primaryId(scope, "sportlots");
+        const outcome = await withChildDeadline(
+          ctx.runAction(api.adapters.sportlots.fetchSportLotsSelectorOptions, {
+            // SL's flat set list lives at NB level "insert" — fetchSetNames.
+            level: "insert",
+            parentFilters: {
+              sport: sportAncestor.value,
+              year: yearAncestor.value,
+              manufacturer: scope.value,
+            },
+            platformFilters: {
+              ...(slSport ? { sport: slSport } : {}),
+              ...(slYear ? { year: slYear } : {}),
+              ...(brd ? { manufacturer: brd } : {}),
+            },
+            // NEO-239 — label cleanup only, for a REAL brand's own list.
+            // The all-brands list is fetched raw and narrowed per brand
+            // below; nothing is stripped that a brand did not claim.
+            ...(opts.labelContext
+              ? { labelContext: { manufacturer: scope.value } }
+              : {}),
+            requestId,
+          }),
+          SL_CHILD_DEADLINE_MS,
+        );
+        if (outcome.kind === "settled") {
+          if (outcome.value.success) {
+            return {
+              kind: "ok",
+              entries: outcome.value.options.map((o) => ({
+                id: o.platformValue,
+                label: o.value,
+              })),
+            };
+          }
+          return { kind: "failed", message: outcome.value.message ?? "Unknown error" };
+        }
+        if (outcome.kind === "timeout") {
+          return {
+            kind: "failed",
+            message: childDeadlineMessage("SportLots", outcome.ms, requestId),
+          };
+        }
+        if (outcome.kind === "rejected") {
+          return {
+            kind: "failed",
+            message:
+              outcome.reason instanceof Error
+                ? outcome.reason.message
+                : "Unknown error",
+          };
+        }
+        return { kind: "failed", message: "SportLots was not asked" };
+      };
+
+      // ONE fetch of the all-brands list, shared by every brand linked
+      // through it and by Unknown (D10) — N identical POSTs otherwise.
+      let allBrandsList: SlSetListOutcome | undefined;
+      if (allBrandsScopes.length > 0) {
+        allBrandsList = await fetchSlList(allBrandsScopes[0], {
+          labelContext: false,
+        });
+      }
+      // Real brands: one POST each, bounded.
+      const realToFetch = realScopes.slice(0, MAX_SL_BRANDS_PER_SYNC);
+      if (realScopes.length > realToFetch.length) {
+        summary.push(
+          `${countNoun(realScopes.length - realToFetch.length, "brand")} not ` +
+            `asked on SportLots this time — sync again`,
+        );
+      }
+      const realLists = await mapWithConcurrency(
+        realToFetch,
+        SL_BRAND_FETCH_CONCURRENCY,
+        (scope) => fetchSlList(scope, { labelContext: true }),
+      );
+
+      let slFailed = 0;
+      // NEO-306 — SportLots-only names written into the brands' reviews
+      // this run (`slSetReviews`), summed across scopes. Nothing is minted
+      // here any more: the operator files each name in the review.
+      let slPendingReview = 0;
+      // Names past the per-sync cap: not lost, they are the first thing
+      // the next sync reaches once this one's are covered.
+      let slRootsTruncated = 0;
+      // Entries whose label no slot can carry (`MAX_SLOT_LABEL_LENGTH`).
+      let slUnnameable = 0;
+      // Entries whose SportLots id is empty or not an id (`MAX_SL_ID_LENGTH`).
+      let slBadIds = 0;
+      // Entries hidden as a variant of a set NB already has. Not offered,
+      // but not invisible either: the operator reaches them from that
+      // set's Base picker / attach pane, and the summary says how many
+      // there are.
+      let slVariantsOfKnown = 0;
+      /**
+       * NEO-306 — classify one brand scope's SportLots list and REPLACE its
+       * review doc with what is left. Called only for a scope whose list
+       * came back ok; a scope whose covered-id read was truncated keeps its
+       * previous doc (a truncated covered set would re-offer names NB
+       * already links). The NEO-294 known-brand split for the Unknown
+       * scope is a placement, applied by the review's save to the names
+       * filed as sets (`applySlSetReview`), not here.
+       */
+      const classify = async (
+        scope: (typeof scopes)[number],
+        entries: Array<{ id: string; label: string }>,
+      ) => {
+        const covered = await ctx.runQuery(
+          internal.selectorOptions.listBrandSubtreeSlIds,
+          { manufacturerId: scope._id },
+        );
+        if (covered.truncated) {
+          console.warn(
+            `[syncSetsAcrossManufacturers] SportLots classification skipped ` +
+              `for one brand — its subtree exceeds ${MAX_SYNC_ITEMS} rows`,
+          );
+          summary.push("one brand's SportLots list was too long to sort");
+          return;
+        }
+        const routed = routeSlSets({
+          entries,
+          coveredSlIds: new Set(covered.ids),
+          knownSetNameKeys: known,
+          scopePrefix: scope.metadata?.setNamePrefix,
+        });
+        slVariantsOfKnown += routed.variants;
+        slRootsTruncated += routed.truncated;
+        slUnnameable += routed.unnameable;
+        slBadIds += routed.badIds;
+        if (routed.truncated > 0) {
+          console.warn(
+            `[syncSetsAcrossManufacturers] SportLots list truncated for one ` +
+              `brand (entries +${routed.truncated})`,
+          );
+        }
+        await ctx.runMutation(internal.slSetReview.replaceScope, {
+          yearId: args.yearId,
+          manufacturerId: scope._id,
+          entries: routed.entries.map((e) => ({
+            slId: e.id,
+            label: e.label,
+            ...(e.twin ? { twin: true } : {}),
+          })),
+          rootsTruncated: routed.truncated,
+        });
+        slPendingReview += routed.entries.length;
+        slPendingReviewTotal += routed.entries.length;
+      };
+
+      // Every brand's prefix, for the Unknown scope: Unknown holds what
+      // matches NO brand, on this side exactly as on the BSC side (D8).
+      const brandPrefixes = index.manufacturers
+        .filter((m) => m.isBrandUnknown !== true)
+        .map((m) => m.setNamePrefix?.trim())
+        .filter((p): p is string => !!p);
+      for (const scope of allBrandsScopes) {
+        if (!allBrandsList || allBrandsList.kind !== "ok") {
+          slFailed++;
+          continue;
+        }
+        const prefix = scope.metadata?.setNamePrefix?.trim();
+        const isUnknown = scope.metadata?.isBrandUnknown === true;
+        // The Unknown row gets the year list MINUS every set a brand's
+        // prefix claims, unstripped; a brand linked through All Brands
+        // gets the sets that start with ITS prefix, stripped — the same
+        // narrowing the adapter applies when that brand's Inserts column
+        // asks (`fetchSetNames`). A via-All-Brands brand with no prefix
+        // claims nothing (schema.ts).
+        let entries = allBrandsList.entries;
+        if (isUnknown) {
+          entries = entries.filter(
+            (e) => !brandPrefixes.some((p) => matchesBrandPrefix(e.label, p)),
+          );
+        } else {
+          if (!prefix) continue;
+          entries = entries
+            .filter((e) => matchesBrandPrefix(e.label, prefix))
+            .map((e) => ({ id: e.id, label: stripMatchedBrandPrefix(e.label, prefix) }));
+        }
+        await classify(scope, entries);
+      }
+      for (let i = 0; i < realToFetch.length; i++) {
+        const list = realLists[i];
+        if (list.kind !== "ok") {
+          slFailed++;
+          console.error(
+            `[syncSetsAcrossManufacturers] SportLots list failed for one brand: ${list.message}`,
+          );
+          continue;
+        }
+        await classify(realToFetch[i], list.entries);
+      }
+
+      if (slFailed > 0) failedPlatforms.push("sportlots");
+      if (slUnresolvable > 0 && !args.manufacturerId) {
+        summary.push(
+          `${countNoun(slUnresolvable, "brand")} ` +
+            `${slUnresolvable === 1 ? "has" : "have"} no SportLots link`,
+        );
+      }
+      // NEO-306 — draft copy (accepted for now; Jason reviews on local
+      // Vite). Log-only: `message` never reaches a surface (the column's
+      // pill reads the review doc itself).
+      summary.push(`${countNoun(slPendingReview, "SportLots set")} to sort`);
+      if (slRootsTruncated > 0) {
+        summary.push(
+          `${countNoun(slRootsTruncated, "more SportLots set")} to sort ` +
+            `on the next sync`,
+        );
+      }
+      if (slUnnameable > 0) {
+        summary.push(
+          `${countNoun(slUnnameable, "SportLots set")} skipped — name too long`,
+        );
+      }
+      if (slBadIds > 0) {
+        summary.push(
+          `${countNoun(slBadIds, "SportLots set")} skipped — not a usable id`,
+        );
+      }
+      if (slVariantsOfKnown > 0) {
+        summary.push(
+          `${slVariantsOfKnown} more ${slVariantsOfKnown === 1 ? "matches" : "match"} ` +
+            `sets you already have`,
+        );
+      }
+    }
+
+    // NEO-294 — said once for both phases.
+    if (knownBrandsAdded > 0) {
+      summary.push(
+        `${countNoun(knownBrandsAdded, "brand")} added from the known list`,
+      );
+    }
+    if (knownBrandSetsFiled > 0) {
+      summary.push(
+        `${countNoun(knownBrandSetsFiled, "set")} filed under a known brand`,
+      );
+    }
+
+    // Success means "something was asked and answered": the same rule
+    // `fetchAggregatedOptions` applies. One failed side beside one that
+    // stored fine is a partial (NEO-211 B notice, data kept); every asked
+    // side failing is the error the column offers Retry for; nothing asked
+    // at all is a quiet success, exactly as the two-sided skip is upstream.
+    const askedSides = 2 - skippedSides.length;
+    const success = askedSides === 0 || failedPlatforms.length < askedSides;
+    const message = success
+      ? askedSides === 0
+        ? NO_MARKETPLACE_IDS_MESSAGE
+        : `Synced sets (${summary.join(", ")})`
+      : `${platformNames(failedPlatforms)} could not be reached` +
+        (summary.length > 0 ? ` (${summary.join(", ")})` : "");
+    return {
+      success,
+      message,
+      totalSets: totalStored,
+      optionsCount: totalStored,
+      unlinked: unlinkedAll.slice(0, UNLINK_NOTICE_LIMIT),
+      unlinkedTotal: unlinkedAll.length,
+      failedPlatforms,
+      skippedSides,
+      pausedSides: pausedList,
+      slPendingReview: slPendingReviewTotal,
+      ...bscTwinNotice,
+    };
+  } catch (error) {
+    console.error("[syncSetsAcrossManufacturers] Error:", error);
+    return {
+      ...EMPTY_SYNC_RESULT,
+      success: false,
+      message: `Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      totalSets: 0,
+      slPendingReview: 0,
+    };
+  }
+}
+
 /**
  * Sync the sets of one year, two-sided.
  *
@@ -15894,47 +17056,8 @@ export const syncSetsAcrossManufacturers = action({
     // PR 451 (NEO-487) — see `ensureSelectorOptions.waitKey`.
     waitKey: v.optional(v.string()),
   },
-  returns: v.object({
-    success: v.boolean(),
-    message: v.string(),
-    totalSets: v.number(),
-    // Same trailing shape as fetchAggregatedOptions so ensureSelectorOptions
-    // can drive the column's status from either without a branch.
-    optionsCount: v.number(),
-    unlinked: v.array(unlinkedEntryValidator),
-    unlinkedTotal: v.number(),
-    failedPlatforms: v.array(v.string()),
-    /** NEO-239 / NEO-237 — see `fetchAggregatedOptions`. Either side may appear. */
-    skippedSides: v.array(platformSideValidator),
-    /** NEO-287 — see `fetchAggregatedOptions`. Either side may appear. */
-    pausedSides: v.array(platformSideValidator),
-    /**
-     * NEO-325 — BSC set names two or more BSC sets share in the year's list
-     * that this run left for the operator (no NB row holds those ids), for
-     * the brand that asked (every brand, from the All Brands view). The
-     * SportLots side's twins go to the review instead (`slSetReviews`, each
-     * entry flagged `twin`). Same shape as `fetchAggregatedOptions`.
-     */
-    twinsLeft: v.array(twinLeftEntryValidator),
-    twinsLeftTotal: v.number(),
-    /**
-     * NEO-306 — SportLots-only names this run wrote into the brands' reviews
-     * (`slSetReviews`), summed across every brand scope it classified. The
-     * SportLots phase mints nothing (NEO-237's roots-become-sets and
-     * NEO-305's flagship absorb are both gone); the operator files each name
-     * in the review. Telemetry only: the column's pill reads the review doc.
-     */
-    slPendingReview: v.number(),
-  }),
-  handler: async (
-    ctx,
-    args,
-  ): Promise<
-    AggregatedSyncResult & {
-      totalSets: number;
-      slPendingReview: number;
-    }
-  > => {
+  returns: syncSetsAcrossManufacturersReturns,
+  handler: async (ctx, args): Promise<SyncSetsResult> => {
     // NEO-306 — the SportLots phase mints nothing, so no identity is
     // threaded anywhere; the review's save records its own caller.
     await requireAdmin(ctx);
@@ -15943,757 +17066,29 @@ export const syncSetsAcrossManufacturers = action({
         "syncSetsAcrossManufacturers: waitKey must be 1-64 letters, digits, _ or -.",
       );
     }
-    const requestId = newRequestId();
-    try {
-      // 1. Build ancestor chain from yearId to get sport/year values + slugs
-      const chain = await ctx.runQuery(api.selectorOptions.getAncestorChain, {
-        id: args.yearId,
-      });
-      const sportAncestor = chain.find((a) => a.level === "sport");
-      const yearAncestor = chain.find((a) => a.level === "year");
-      if (!sportAncestor || !yearAncestor || yearAncestor._id !== args.yearId) {
-        return {
-          ...EMPTY_SYNC_RESULT,
-          success: false,
-          message: "Could not resolve sport/year ancestors",
-          totalSets: 0,
-          slPendingReview: 0,
-        };
-      }
+    return await syncSetsAcrossManufacturersFor(ctx, args, CALLER_RUN);
+  },
+});
 
-      const paused = pausedSides();
-      const skippedSides: Array<"bsc" | "sportlots"> = [];
-      const pausedList: Array<"bsc" | "sportlots"> = [];
-      const failedPlatforms: string[] = [];
-      const summary: string[] = [];
-      const unlinkedAll: UnlinkedEntry[] = [];
-      let totalStored = 0;
-      // NEO-306 — SportLots-only names written into the brands' reviews.
-      let slPendingReviewTotal = 0;
-      // NEO-294 — brands minted from the KNOWN BRANDS list this run, and the
-      // sets filed under them. Both phases add to these and the summary says
-      // them once, so the operator reads one number per fact.
-      let knownBrandsAdded = 0;
-      let knownBrandSetsFiled = 0;
-      // NEO-325 — BSC set names twinned in the year's list that this run left
-      // for the operator (no NB row holds the id), scoped to the column that
-      // asked. See the twin filter in the BSC phase.
-      let bscTwinNotice: { twinsLeft: TwinLeftEntry[]; twinsLeftTotal: number } = {
-        twinsLeft: [],
-        twinsLeftTotal: 0,
-      };
-
-      // ── BSC phase ─────────────────────────────────────────────────────
-      //
-      // NEO-239 — BSC resolvability decides THIS PHASE. A sport or year with
-      // no BSC id has no BSC analogue to fetch sets from; the display-value
-      // fallback that used to stand in for the missing id is gone, because a
-      // name BSC does not know scopes nothing and BSC reports that as a
-      // successful empty answer. NEO-287 — or the operator has paused BSC.
-      // NEO-237 — a skip, not a return: the SportLots phase still runs.
-      const bscResolution = resolvableSides(chain, { level: "setName", paused });
-      if (!bscResolution.bsc.resolvable) {
-        console.log(
-          `[syncSetsAcrossManufacturers] ` +
-            (bscResolution.bsc.paused
-              ? "BSC is paused"
-              : "no BSC ids on this path") +
-            ` — missing=${missingSummary(bscResolution.bsc)}`,
-        );
-        skippedSides.push("bsc");
-        if (bscResolution.bsc.paused) pausedList.push("bsc");
-      } else {
-        // Slot ids only — resolvability above already guaranteed both.
-        const bscResult: {
-          success: boolean;
-          options: MarketplaceSetEntry[];
-          message?: string;
-        } = await ctx.runAction(
-          api.adapters.buysportscards.fetchBscSelectorOptions,
-          {
-            level: "setName",
-            parentFilters: {
-              sport: sportAncestor.value,
-              year: yearAncestor.value,
-            },
-            platformFilters: {
-              sport: slotIds(sportAncestor, "bsc"),
-              year: slotIds(yearAncestor, "bsc"),
-            },
-            requestId,
-            ...(args.waitKey !== undefined ? { waitKey: args.waitKey } : {}),
-          },
-        );
-
-        if (!bscResult.success || bscResult.options.length === 0) {
-          console.error(
-            `[syncSetsAcrossManufacturers] BSC phase failed: ` +
-              `${bscResult.message || "No sets returned from BSC"}`,
-          );
-          failedPlatforms.push("bsc");
-        } else {
-          console.log(
-            `[syncSetsAcrossManufacturers] BSC returned ${bscResult.options.length} sets`,
-          );
-
-          // 2. The year-wide holder index: every set row under every
-          // manufacturer, keyed by the BSC ids it holds (D8, id first).
-          const index = await ctx.runQuery(
-            internal.selectorOptions.listYearSetRows,
-            { yearId: args.yearId },
-          );
-          // NEO-296 (audit condition 3) — A TRUNCATED INDEX SKIPS THE WHOLE
-          // BSC BUCKETING PHASE, not just the moves.
-          //
-          // The index is what says "NB already has a row for this BSC set"
-          // (rung 1 of `routeBscSets`), and rung 1 is what keeps this legal:
-          // a set NB owns a row for is routed by THAT ROW'S OWN NB NAME.
-          // Past `MAX_YEAR_SET_ROWS` the holder map is missing rows, so a set
-          // whose NB row the read never reached looks like a set NB has no
-          // row for — and falls to rung 2, which routes by the MARKETPLACE's
-          // name for it. That is the forward dependency the product invariant
-          // forbids (CLAUDE.md, rule 4: NB behaviour is never keyed on a
-          // marketplace value), and it would re-home or re-file an operator's
-          // row on the strength of a name NB does not use.
-          //
-          // Suppressing only the `moves` — which is all this did — left the
-          // BUCKETING running on the same partial map, so the misrouting
-          // still happened, one store call later.
-          //
-          // Skipping the phase costs this run's BSC sets; they are stored by
-          // the next sync, or by a sync of the brand whose column asked. A
-          // phase that did not run is recoverable and visible. A set filed
-          // under a brand a marketplace name chose is neither.
-          if (index.truncated) {
-            console.warn(
-              JSON.stringify({
-                msg: "bsc_phase_skipped_truncated_index",
-                yearId: args.yearId,
-                cap: MAX_YEAR_SET_ROWS,
-                indexedSets: index.sets.length,
-                bscSets: bscResult.options.length,
-              }),
-            );
-            summary.push(
-              "too many sets this year to file BSC's list — none were filed",
-            );
-          } else {
-            const holdersByBscId = new Map<
-              string,
-              Array<BscSetHolder<Id<"selectorOptions">>>
-            >();
-            for (const row of index.sets) {
-              for (const bscId of row.bscIds) {
-                const list = holdersByBscId.get(bscId);
-                const holder = {
-                  rowId: row._id,
-                  parentId: row.parentId,
-                  // NEO-294 — the NB row's OWN name, which is the only one
-                  // allowed to re-home it; BSC's name for the same set routes
-                  // only sets NB has no row for. See `routeBscSets`.
-                  value: row.value,
-                  // NEO-294 — an operator's placement; this row never moves.
-                  ...(row.setByOperator !== undefined
-                    ? { setByOperator: row.setByOperator }
-                    : {}),
-                };
-                if (list) list.push(holder);
-                else holdersByBscId.set(bscId, [holder]);
-              }
-            }
-            // The routing input, which the known-brand pre-pass may GROW.
-            let routeManufacturers: Array<{
-              _id: Id<"selectorOptions">;
-              value: string;
-              setNamePrefix?: string;
-              isBrandUnknown?: boolean;
-            }> = index.manufacturers;
-            // NEO-325 — NAME TWINS ARE NOT FILED. Two or more BSC sets sharing
-            // a name in the year's list are the operator's to reconcile ("the
-            // user should be reconciling as we cannot automate that", Jason),
-            // so a twin no NB row holds is left out before routing: no set
-            // row is auto-created for it, and it cannot mint a brand row or
-            // the Unknown row either. A twin an NB row already holds by id is
-            // routed and stored as before and matches that row by id (tier
-            // 1), so re-sync is stable. Decided year-wide on the raw list, so
-            // twins routed to different brands or split across store calls
-            // are caught too. The operator reaches the left-out twins, with
-            // their ids, in Attach sets (its BSC pane lists the year's sets).
-            const bscTwinKeys = nameTwinKeys(bscResult.options);
-            const bscSetsToFile =
-              bscTwinKeys.size === 0
-                ? bscResult.options
-                : bscResult.options.filter(
-                    (s) =>
-                      !bscTwinKeys.has(selectorValueKey(s.value)) ||
-                      holdersByBscId.has(s.platformValue),
-                  );
-            if (bscTwinKeys.size > 0) {
-              // Counts only, never names (platform, operation, shape).
-              console.warn(
-                `[syncSetsAcrossManufacturers] ${bscTwinKeys.size} BSC set ` +
-                  `name(s) shared by more than one set; ` +
-                  `${bscResult.options.length - bscSetsToFile.length} ` +
-                  `unlinked twin(s) left for the operator to link`,
-              );
-            }
-            const route = () =>
-              routeBscSets<Id<"selectorOptions">>({
-                sets: bscSetsToFile,
-                manufacturers: routeManufacturers,
-                holdersByBscId,
-                // NEO-294 — consulted ONLY for a set that would land in
-                // Unknown; an NB brand, by id or by prefix, always wins first.
-                matchKnownBrand,
-              });
-            let plan = route();
-
-            // 2b. NEO-294 — the known-brand pre-pass. `routeBscSets` is pure
-            // and cannot create a row, so it named the brands this year would
-            // need; mint them here (idempotent, one row per year per brand)
-            // and route again with them in hand. The second pass is what
-            // FILES the sets — one function decides placement, once — and it
-            // turns the Unknown holders of those sets into ordinary prefix
-            // moves, which step 3 applies.
-            if (plan.knownBrandRequests.length > 0) {
-              const minted: typeof routeManufacturers = [];
-              let brandsAdded = 0;
-              // NEO-608 — one round trip for every brand the year needs, not
-              // one per brand. Answers come back in request order.
-              const ensuredAll = await ctx.runMutation(
-                internal.selectorOptions.ensureBrandRows,
-                {
-                  yearId: args.yearId,
-                  names: plan.knownBrandRequests.map((r) => r.brand),
-                },
-              );
-              for (const [r, request] of plan.knownBrandRequests.entries()) {
-                const ensured = ensuredAll[r];
-                // `null` = the year's flagged Unknown row already wears this
-                // name (an operator's rename). Nothing was created and these
-                // sets stay where they are.
-                if (ensured.id === null) continue;
-                if (ensured.created) brandsAdded++;
-                minted.push({
-                  _id: ensured.id,
-                  value: request.brand,
-                  ...(ensured.setNamePrefix !== undefined
-                    ? { setNamePrefix: ensured.setNamePrefix }
-                    : {}),
-                });
-              }
-              if (minted.length > 0) {
-                routeManufacturers = [...routeManufacturers, ...minted];
-                plan = route();
-              }
-              // Counted from the FINAL plan, so the number is what was filed
-              // rather than what was hoped for: a brand row adopted from
-              // before NEO-237 may carry no prefix and claim nothing.
-              const filed = minted.reduce(
-                (n, m) => n + (plan.buckets.get(m._id)?.length ?? 0),
-                0,
-              );
-              knownBrandsAdded += brandsAdded;
-              knownBrandSetsFiled += filed;
-            }
-
-            // 2c. NEO-325 — the twin notice. The left-out twins are routed
-            // (pure, nothing minted, no known-brand list) only to say WHICH
-            // column's notice lists them: a brand's Sets column hears about its
-            // own, the All Brands view about all of them. Every id here is
-            // unheld by construction (a held twin was filed above).
-            if (bscTwinKeys.size > 0) {
-              const leftTwins = bscResult.options.filter(
-                (s) =>
-                  bscTwinKeys.has(selectorValueKey(s.value)) &&
-                  !holdersByBscId.has(s.platformValue),
-              );
-              const twinPlan = routeBscSets<Id<"selectorOptions">>({
-                sets: leftTwins,
-                manufacturers: routeManufacturers,
-                holdersByBscId,
-              });
-              const scopedRow = args.manufacturerId
-                ? routeManufacturers.find((m) => m._id === args.manufacturerId)
-                : undefined;
-              const inScope: MarketplaceSetEntry[] = args.manufacturerId
-                ? [
-                    ...(twinPlan.buckets.get(args.manufacturerId) ?? []),
-                    ...(scopedRow?.isBrandUnknown === true ? twinPlan.unknown : []),
-                  ]
-                : [...[...twinPlan.buckets.values()].flat(), ...twinPlan.unknown];
-              const byKey = new Map<
-                string,
-                { name: string; key: string; bsc: string[]; sportlots: string[] }
-              >();
-              for (const entry of inScope) {
-                const key = selectorValueKey(entry.value);
-                const group = byKey.get(key);
-                if (group) group.bsc.push(entry.platformValue);
-                else {
-                  byKey.set(key, {
-                    name: entry.value,
-                    key,
-                    bsc: [entry.platformValue],
-                    sportlots: [],
-                  });
-                }
-              }
-              bscTwinNotice = buildTwinsLeft([...byKey.values()], null);
-            }
-
-            // 3. Re-home Unknown → brand BEFORE storing, so the brand's bucket
-            // matches the moved row by id (D9).
-            //
-            // The truncated-index guard that used to sit HERE has moved up to
-            // the index read: a holder the read did not reach is a placement
-            // this run cannot see, and that is true of the bucketing as much
-            // as of the moves. Suppressing only the moves left the same
-            // partial map deciding where each set was FILED.
-            if (plan.moves.length > 0) {
-              // NEO-296 — sliced to transaction size; see
-              // `REHOME_MOVES_PER_CALL`. A whole year's worth of moves in one
-              // transaction was ~5,600+ operations.
-              const moved = await rehomeSetRowsForSyncInSlices(
-                ctx,
-                plan.moves.map((m) => ({ rowId: m.rowId, toId: m.toId })),
-              );
-              if (moved.rehomed > 0) summary.push(rehomedNotice(moved.rehomed));
-              if (moved.clashes > 0) {
-                summary.push(
-                  `${countNoun(moved.clashes, "set")} stayed under Unknown — ` +
-                    `the brand already has a set by that name`,
-                );
-              }
-            }
-
-            // 4. The brand-unknown bucket — minted only when something needs it.
-            const buckets = new Map<Id<"selectorOptions">, MarketplaceSetEntry[]>(
-              plan.buckets,
-            );
-            if (plan.unknown.length > 0) {
-              let unknownId = routeManufacturers.find(
-                (m) => m.isBrandUnknown === true,
-              )?._id;
-              if (!unknownId) {
-                const ensured = await ctx.runMutation(
-                  internal.selectorOptions.ensureBrandUnknownRow,
-                  { yearId: args.yearId },
-                );
-                unknownId = ensured.id;
-              }
-              buckets.set(unknownId, [
-                ...(buckets.get(unknownId) ?? []),
-                ...plan.unknown,
-              ]);
-            }
-
-            // 5. Store sets under each manufacturer.
-            //
-            // NEO-211 condition 6: NO `coveredSides` here, deliberately. BSC
-            // returns one flat set list which this action then BUCKETS by
-            // manufacturer, so each per-bucket store call sees only a slice of
-            // what the fetch returned. Declaring BSC covered on a slice would
-            // make every set filed under a different manufacturer look delisted
-            // and strip its slug. The whole-year unlink belongs to a store call
-            // that sees the whole year, which this is not.
-            //
-            // NEO-608 — every slice of every bucket goes in one batch
-            // (`storeSetBuckets`, one shared write budget, replayed until
-            // done) instead of one round trip per bucket.
-            const slices: Array<{
-              parentId: Id<"selectorOptions">;
-              options: StoreSelectorOptionsArgs["options"];
-            }> = [];
-            for (const [parentId, sets] of buckets) {
-              for (let i = 0; i < sets.length; i += MAX_SYNC_ITEMS) {
-                // NEO-296 — the `MAX_SYNC_ITEMS` slice is the ARGUMENT cap; the
-                // store's own write budget is what bounds the transaction.
-                slices.push({
-                  parentId,
-                  options: sets.slice(i, i + MAX_SYNC_ITEMS).map((s) => ({
-                    value: s.value,
-                    platformData: { bsc: s.platformValue },
-                  })),
-                });
-              }
-            }
-            const stored = await storeSetBucketsUntilDone(ctx, slices);
-            let sliceIdx = 0;
-            for (const [parentId, sets] of buckets) {
-              for (let i = 0; i < sets.length; i += MAX_SYNC_ITEMS) {
-                const result = stored[sliceIdx++];
-                totalStored += result.optionsCount;
-                unlinkedAll.push(...result.unlinked);
-              }
-              // An internal LOG string, not a card title. Counts per bucket.
-              const name =
-                routeManufacturers.find((m) => m._id === parentId)?.value ??
-                BRAND_UNKNOWN_VALUE;
-              summary.push(`${name}: ${sets.length}`);
-            }
-          }
-        }
-      }
-
-      // ── SportLots phase ───────────────────────────────────────────────
-      //
-      // Re-read after the BSC phase: it may have minted the Unknown row and
-      // has stored sets the variant test must know about.
-      const manufacturers = await ctx.runQuery(
-        api.selectorOptions.getSelectorOptions,
-        { level: "manufacturer", parentId: args.yearId },
-      );
-      const scopes = args.manufacturerId
-        ? manufacturers.filter((m) => m._id === args.manufacturerId)
-        : manufacturers;
-      if (args.manufacturerId && scopes.length === 0) {
-        return {
-          ...EMPTY_SYNC_RESULT,
-          success: false,
-          message: "The manufacturer is not under this year",
-          totalSets: totalStored,
-          failedPlatforms,
-          skippedSides,
-          pausedSides: pausedList,
-          slPendingReview: 0,
-        };
-      }
-
-      // Per-brand gate: the ATTACH rule (sport + year + the brand's own
-      // SportLots id). Unresolvable → skipped, never a name query.
-      const allBrandsScopes: typeof scopes = [];
-      const realScopes: typeof scopes = [];
-      let slUnresolvable = 0;
-      let slPaused = 0;
-      for (const scope of scopes) {
-        const resolution = resolvableSides([...chain, scope], {
-          slRequired: SL_ATTACH_REQUIRED_LEVELS,
-          paused,
-        });
-        if (!resolution.sportlots.resolvable) {
-          slUnresolvable++;
-          if (resolution.sportlots.paused) slPaused++;
-          continue;
-        }
-        const slId = primaryId(scope, "sportlots");
-        if (slId !== undefined && isSlAllBrandsBrandId(slId)) {
-          allBrandsScopes.push(scope);
-        } else {
-          realScopes.push(scope);
-        }
-      }
-
-      if (allBrandsScopes.length === 0 && realScopes.length === 0) {
-        console.log(
-          `[syncSetsAcrossManufacturers] SportLots phase skipped — ` +
-            `${slPaused > 0 ? "SportLots is paused" : "no brand on this path carries the SportLots ids to scope it"} ` +
-            `(scopes=${scopes.length})`,
-        );
-        skippedSides.push("sportlots");
-        if (slPaused > 0) pausedList.push("sportlots");
-      } else {
-        // Year-wide name index for the variant test (D11), read AFTER the BSC
-        // phase stored this run's sets.
-        const index = await ctx.runQuery(
-          internal.selectorOptions.listYearSetRows,
-          { yearId: args.yearId },
-        );
-        const prefixByMfr = new Map(
-          index.manufacturers.map((m) => [m._id, m.setNamePrefix] as const),
-        );
-        const known = knownSetNameKeys(
-          index.sets.map((row) => ({
-            value: row.value,
-            brandPrefix: prefixByMfr.get(row.parentId),
-          })),
-        );
-        if (index.truncated) {
-          summary.push("too many sets this year to sort SportLots' list");
-        }
-
-        const slSport = slotIds(sportAncestor, "sportlots")[0];
-        const slYear = slotIds(yearAncestor, "sportlots")[0];
-        const fetchSlList = async (
-          scope: (typeof scopes)[number],
-          opts: { labelContext: boolean },
-        ): Promise<SlSetListOutcome> => {
-          const brd = primaryId(scope, "sportlots");
-          const outcome = await withChildDeadline(
-            ctx.runAction(api.adapters.sportlots.fetchSportLotsSelectorOptions, {
-              // SL's flat set list lives at NB level "insert" — fetchSetNames.
-              level: "insert",
-              parentFilters: {
-                sport: sportAncestor.value,
-                year: yearAncestor.value,
-                manufacturer: scope.value,
-              },
-              platformFilters: {
-                ...(slSport ? { sport: slSport } : {}),
-                ...(slYear ? { year: slYear } : {}),
-                ...(brd ? { manufacturer: brd } : {}),
-              },
-              // NEO-239 — label cleanup only, for a REAL brand's own list.
-              // The all-brands list is fetched raw and narrowed per brand
-              // below; nothing is stripped that a brand did not claim.
-              ...(opts.labelContext
-                ? { labelContext: { manufacturer: scope.value } }
-                : {}),
-              requestId,
-            }),
-            SL_CHILD_DEADLINE_MS,
-          );
-          if (outcome.kind === "settled") {
-            if (outcome.value.success) {
-              return {
-                kind: "ok",
-                entries: outcome.value.options.map((o) => ({
-                  id: o.platformValue,
-                  label: o.value,
-                })),
-              };
-            }
-            return { kind: "failed", message: outcome.value.message ?? "Unknown error" };
-          }
-          if (outcome.kind === "timeout") {
-            return {
-              kind: "failed",
-              message: childDeadlineMessage("SportLots", outcome.ms, requestId),
-            };
-          }
-          if (outcome.kind === "rejected") {
-            return {
-              kind: "failed",
-              message:
-                outcome.reason instanceof Error
-                  ? outcome.reason.message
-                  : "Unknown error",
-            };
-          }
-          return { kind: "failed", message: "SportLots was not asked" };
-        };
-
-        // ONE fetch of the all-brands list, shared by every brand linked
-        // through it and by Unknown (D10) — N identical POSTs otherwise.
-        let allBrandsList: SlSetListOutcome | undefined;
-        if (allBrandsScopes.length > 0) {
-          allBrandsList = await fetchSlList(allBrandsScopes[0], {
-            labelContext: false,
-          });
-        }
-        // Real brands: one POST each, bounded.
-        const realToFetch = realScopes.slice(0, MAX_SL_BRANDS_PER_SYNC);
-        if (realScopes.length > realToFetch.length) {
-          summary.push(
-            `${countNoun(realScopes.length - realToFetch.length, "brand")} not ` +
-              `asked on SportLots this time — sync again`,
-          );
-        }
-        const realLists = await mapWithConcurrency(
-          realToFetch,
-          SL_BRAND_FETCH_CONCURRENCY,
-          (scope) => fetchSlList(scope, { labelContext: true }),
-        );
-
-        let slFailed = 0;
-        // NEO-306 — SportLots-only names written into the brands' reviews
-        // this run (`slSetReviews`), summed across scopes. Nothing is minted
-        // here any more: the operator files each name in the review.
-        let slPendingReview = 0;
-        // Names past the per-sync cap: not lost, they are the first thing
-        // the next sync reaches once this one's are covered.
-        let slRootsTruncated = 0;
-        // Entries whose label no slot can carry (`MAX_SLOT_LABEL_LENGTH`).
-        let slUnnameable = 0;
-        // Entries whose SportLots id is empty or not an id (`MAX_SL_ID_LENGTH`).
-        let slBadIds = 0;
-        // Entries hidden as a variant of a set NB already has. Not offered,
-        // but not invisible either: the operator reaches them from that
-        // set's Base picker / attach pane, and the summary says how many
-        // there are.
-        let slVariantsOfKnown = 0;
-        /**
-         * NEO-306 — classify one brand scope's SportLots list and REPLACE its
-         * review doc with what is left. Called only for a scope whose list
-         * came back ok; a scope whose covered-id read was truncated keeps its
-         * previous doc (a truncated covered set would re-offer names NB
-         * already links). The NEO-294 known-brand split for the Unknown
-         * scope is a placement, applied by the review's save to the names
-         * filed as sets (`applySlSetReview`), not here.
-         */
-        const classify = async (
-          scope: (typeof scopes)[number],
-          entries: Array<{ id: string; label: string }>,
-        ) => {
-          const covered = await ctx.runQuery(
-            internal.selectorOptions.listBrandSubtreeSlIds,
-            { manufacturerId: scope._id },
-          );
-          if (covered.truncated) {
-            console.warn(
-              `[syncSetsAcrossManufacturers] SportLots classification skipped ` +
-                `for one brand — its subtree exceeds ${MAX_SYNC_ITEMS} rows`,
-            );
-            summary.push("one brand's SportLots list was too long to sort");
-            return;
-          }
-          const routed = routeSlSets({
-            entries,
-            coveredSlIds: new Set(covered.ids),
-            knownSetNameKeys: known,
-            scopePrefix: scope.metadata?.setNamePrefix,
-          });
-          slVariantsOfKnown += routed.variants;
-          slRootsTruncated += routed.truncated;
-          slUnnameable += routed.unnameable;
-          slBadIds += routed.badIds;
-          if (routed.truncated > 0) {
-            console.warn(
-              `[syncSetsAcrossManufacturers] SportLots list truncated for one ` +
-                `brand (entries +${routed.truncated})`,
-            );
-          }
-          await ctx.runMutation(internal.slSetReview.replaceScope, {
-            yearId: args.yearId,
-            manufacturerId: scope._id,
-            entries: routed.entries.map((e) => ({
-              slId: e.id,
-              label: e.label,
-              ...(e.twin ? { twin: true } : {}),
-            })),
-            rootsTruncated: routed.truncated,
-          });
-          slPendingReview += routed.entries.length;
-          slPendingReviewTotal += routed.entries.length;
-        };
-
-        // Every brand's prefix, for the Unknown scope: Unknown holds what
-        // matches NO brand, on this side exactly as on the BSC side (D8).
-        const brandPrefixes = index.manufacturers
-          .filter((m) => m.isBrandUnknown !== true)
-          .map((m) => m.setNamePrefix?.trim())
-          .filter((p): p is string => !!p);
-        for (const scope of allBrandsScopes) {
-          if (!allBrandsList || allBrandsList.kind !== "ok") {
-            slFailed++;
-            continue;
-          }
-          const prefix = scope.metadata?.setNamePrefix?.trim();
-          const isUnknown = scope.metadata?.isBrandUnknown === true;
-          // The Unknown row gets the year list MINUS every set a brand's
-          // prefix claims, unstripped; a brand linked through All Brands
-          // gets the sets that start with ITS prefix, stripped — the same
-          // narrowing the adapter applies when that brand's Inserts column
-          // asks (`fetchSetNames`). A via-All-Brands brand with no prefix
-          // claims nothing (schema.ts).
-          let entries = allBrandsList.entries;
-          if (isUnknown) {
-            entries = entries.filter(
-              (e) => !brandPrefixes.some((p) => matchesBrandPrefix(e.label, p)),
-            );
-          } else {
-            if (!prefix) continue;
-            entries = entries
-              .filter((e) => matchesBrandPrefix(e.label, prefix))
-              .map((e) => ({ id: e.id, label: stripMatchedBrandPrefix(e.label, prefix) }));
-          }
-          await classify(scope, entries);
-        }
-        for (let i = 0; i < realToFetch.length; i++) {
-          const list = realLists[i];
-          if (list.kind !== "ok") {
-            slFailed++;
-            console.error(
-              `[syncSetsAcrossManufacturers] SportLots list failed for one brand: ${list.message}`,
-            );
-            continue;
-          }
-          await classify(realToFetch[i], list.entries);
-        }
-
-        if (slFailed > 0) failedPlatforms.push("sportlots");
-        if (slUnresolvable > 0 && !args.manufacturerId) {
-          summary.push(
-            `${countNoun(slUnresolvable, "brand")} ` +
-              `${slUnresolvable === 1 ? "has" : "have"} no SportLots link`,
-          );
-        }
-        // NEO-306 — draft copy (accepted for now; Jason reviews on local
-        // Vite). Log-only: `message` never reaches a surface (the column's
-        // pill reads the review doc itself).
-        summary.push(`${countNoun(slPendingReview, "SportLots set")} to sort`);
-        if (slRootsTruncated > 0) {
-          summary.push(
-            `${countNoun(slRootsTruncated, "more SportLots set")} to sort ` +
-              `on the next sync`,
-          );
-        }
-        if (slUnnameable > 0) {
-          summary.push(
-            `${countNoun(slUnnameable, "SportLots set")} skipped — name too long`,
-          );
-        }
-        if (slBadIds > 0) {
-          summary.push(
-            `${countNoun(slBadIds, "SportLots set")} skipped — not a usable id`,
-          );
-        }
-        if (slVariantsOfKnown > 0) {
-          summary.push(
-            `${slVariantsOfKnown} more ${slVariantsOfKnown === 1 ? "matches" : "match"} ` +
-              `sets you already have`,
-          );
-        }
-      }
-
-      // NEO-294 — said once for both phases.
-      if (knownBrandsAdded > 0) {
-        summary.push(
-          `${countNoun(knownBrandsAdded, "brand")} added from the known list`,
-        );
-      }
-      if (knownBrandSetsFiled > 0) {
-        summary.push(
-          `${countNoun(knownBrandSetsFiled, "set")} filed under a known brand`,
-        );
-      }
-
-      // Success means "something was asked and answered": the same rule
-      // `fetchAggregatedOptions` applies. One failed side beside one that
-      // stored fine is a partial (NEO-211 B notice, data kept); every asked
-      // side failing is the error the column offers Retry for; nothing asked
-      // at all is a quiet success, exactly as the two-sided skip is upstream.
-      const askedSides = 2 - skippedSides.length;
-      const success = askedSides === 0 || failedPlatforms.length < askedSides;
-      const message = success
-        ? askedSides === 0
-          ? NO_MARKETPLACE_IDS_MESSAGE
-          : `Synced sets (${summary.join(", ")})`
-        : `${platformNames(failedPlatforms)} could not be reached` +
-          (summary.length > 0 ? ` (${summary.join(", ")})` : "");
-      return {
-        success,
-        message,
-        totalSets: totalStored,
-        optionsCount: totalStored,
-        unlinked: unlinkedAll.slice(0, UNLINK_NOTICE_LIMIT),
-        unlinkedTotal: unlinkedAll.length,
-        failedPlatforms,
-        skippedSides,
-        pausedSides: pausedList,
-        slPendingReview: slPendingReviewTotal,
-        ...bscTwinNotice,
-      };
-    } catch (error) {
-      console.error("[syncSetsAcrossManufacturers] Error:", error);
-      return {
-        ...EMPTY_SYNC_RESULT,
-        success: false,
-        message: `Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
-        totalSets: 0,
-        slPendingReview: 0,
-      };
-    }
+/**
+ * NEO-780 — `syncSetsAcrossManufacturers` as the nightly new-set check runs
+ * it: a NAMED owner, no signed-in user, the owner's BSC sign-in and call-gate
+ * domain, SportLots never asked. Internal; no `waitKey`.
+ */
+export const syncSetsAcrossManufacturersAs = internalAction({
+  args: {
+    ownerId: v.string(),
+    bscOnly: v.optional(v.boolean()),
+    yearId: v.id("selectorOptions"),
+    manufacturerId: v.optional(v.id("selectorOptions")),
+  },
+  returns: syncSetsAcrossManufacturersReturns,
+  handler: async (ctx, args): Promise<SyncSetsResult> => {
+    const { ownerId, bscOnly, ...rest } = args;
+    return await syncSetsAcrossManufacturersFor(ctx, rest, {
+      actor: { kind: "owner", ownerId },
+      ...(bscOnly ? { bscOnly } : {}),
+    });
   },
 });
 

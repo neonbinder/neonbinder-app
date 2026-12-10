@@ -1512,8 +1512,14 @@ export const refreshSiteTokenForUser = internalAction({
  * The body of `getSiteToken` / `getSiteTokenForUser`. `explicitUserId` makes a
  * refresh name the user to the login action rather than leave it to the
  * caller's identity (which identity-less work does not have).
+ *
+ * NEO-780 — exported so an action that runs for a NAMED owner with no
+ * signed-in caller (the nightly new-set check) reads that owner's token
+ * directly, as `readBscTokenFor` does, without the hop through
+ * `getSiteTokenForUser`. Pass `{ explicitUserId: true }` when there is no
+ * identity on `ctx`. Never reachable over RPC: it is a plain function.
  */
-async function siteTokenFor(
+export async function siteTokenFor(
   ctx: ActionCtx,
   userId: string,
   site: string,
