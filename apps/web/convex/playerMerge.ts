@@ -78,7 +78,9 @@ import {
 import { additionalSportIds, syncPlayerAliases, syncPlayerSports } from "./players";
 import { newStoredCardReadCache, type StoredCardReadCache } from "./storedCardTitle";
 import { MERGE_PLAYER_CHANGED, planPlayerMerge, type PlayerMergePlan } from "./lib/playerMergePlan";
+import { movePlayerSourceIds, sourceIdsOfPlayer } from "./lib/playerSourceIds";
 import { teamFullName } from "../lib/teams/team-name";
+import { managingStintLabel } from "../lib/players/managing-stint-label";
 
 /** Cards (and cameo cards) one step moves at most. The read budget decides it: see the note on `BULK_PAGE`. */
 export const MERGE_CARD_PAGE = BULK_PAGE;
@@ -108,6 +110,11 @@ const sideValidator = v.object({
   name: v.string(),
   /** The home sport's label. */
   sport: v.string(),
+  /**
+   * NEO-771 — what a managing stint is called on the home sport, read off the
+   * sport row (`sportConfig.managingStintLabel`, "Manager" when it has none).
+   */
+  managingStintLabel: v.string(),
   /** Labels of the sports beside the home one. */
   extraSports: v.array(v.string()),
   birthYear: v.union(v.number(), v.null()),
@@ -181,7 +188,18 @@ async function readFacts(
 ): Promise<Facts> {
   const keepExtra = await additionalSportIds(ctx as QueryCtx, keep._id);
   const mergeExtra = await additionalSportIds(ctx as QueryCtx, merge._id);
-  return { keep, merge, keepExtra, mergeExtra, plan: planPlayerMerge(keep, merge, keepExtra, mergeExtra) };
+  // NEO-771: the outside-source ids, so two different ones in a slot refuse.
+  const sourceIds = {
+    keep: await sourceIdsOfPlayer(ctx as QueryCtx, keep._id),
+    merge: await sourceIdsOfPlayer(ctx as QueryCtx, merge._id),
+  };
+  return {
+    keep,
+    merge,
+    keepExtra,
+    mergeExtra,
+    plan: planPlayerMerge(keep, merge, keepExtra, mergeExtra, sourceIds),
+  };
 }
 
 async function labelOf(
@@ -276,6 +294,14 @@ export const mergePreview = query({
       }
       return out;
     };
+    const stintLabels = new Map<string, string>();
+    const stintLabelOf = async (id: Id<"selectorOptions">) => {
+      const held = stintLabels.get(id);
+      if (held !== undefined) return held;
+      const label = managingStintLabel(await ctx.db.get(id));
+      stintLabels.set(id, label);
+      return label;
+    };
     const sportsOf = async (ids: ReadonlyArray<Id<"selectorOptions">>) => {
       const out: string[] = [];
       for (const id of ids) out.push(await labelOf(ctx, sports, id, false));
@@ -292,6 +318,7 @@ export const mergePreview = query({
       id: row._id,
       name: row.name,
       sport: await labelOf(ctx, sports, row.sportId, false),
+      managingStintLabel: await stintLabelOf(row.sportId),
       extraSports: await sportsOf(extra),
       birthYear: row.birthYear ?? null,
       birthDate: row.birthDate ?? null,
@@ -309,6 +336,7 @@ export const mergePreview = query({
       id: keep._id,
       name: keep.name,
       sport: keepSide.sport,
+      managingStintLabel: keepSide.managingStintLabel,
       extraSports: await sportsOf(plan.result.extraSportIds),
       birthYear: plan.result.birthYear ?? null,
       birthDate: plan.result.birthDate ?? null,
@@ -561,6 +589,9 @@ async function finishStep(
   // stored list, so the alias clear has to come after it.
   await syncPlayerSports(ctx, merge._id, []);
   await syncPlayerAliases(ctx, { playerId: merge._id, aliases: [] });
+  // NEO-771: its outside-source ids move to the kept row (the plan refused a
+  // slot both hold differently), so no link is lost and none dangles.
+  await movePlayerSourceIds(ctx, merge._id, keep._id);
   await ctx.db.delete(merge._id);
 
   const { result, moved } = plan;

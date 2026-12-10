@@ -1,8 +1,8 @@
 // ONE FEATURE (NEO-677): Team Management reviews the nightly MLB sync's
 // suggestions. "Needs review" lists the teams MLB disagrees with (and stays on
 // through a refresh: it is `?review=1` in the URL); opening one shows each
-// suggestion as a block under the team's heading, our value over MLB's, and
-// the operator settles it there:
+// suggestion as a block under the team's heading, one line led by the field
+// ("New name: ours …, MLB from {season} …"), and the operator settles it there:
 //   - a new name: "Keep ours" leaves the team and saves MLB's name as an
 //     alias; "Add the new name from {season}" adds a team of that name from
 //     the season and ends the old era the year before (a second era row),
@@ -150,8 +150,9 @@ test(
     const activeTo = page.getByRole("spinbutton", { name: "to", exact: true });
     await expect(activeFrom).toHaveValue("");
     const nameBlock = page.getByRole("group", { name: "MLB suggestion: new name" });
-    await expect(nameBlock.getByText(`Ours: ${renamed}`, { exact: true })).toBeVisible();
-    await expect(nameBlock.getByText(`MLB from ${season}: ${keptAlias}`, { exact: true })).toBeVisible();
+    await expect(
+      nameBlock.getByText(`New name: ours ${renamed}, MLB from ${season} ${keptAlias}`, { exact: true }),
+    ).toBeVisible();
     await expect(nameBlock.getByText("Fill in Active from to add the new name.", { exact: true })).toBeVisible();
     // The parent club on file, with its years, links the parent.
     await expect(page.getByRole("heading", { name: "Parent club", exact: true, level: 5 })).toBeVisible();
@@ -202,7 +203,9 @@ test(
     await seedMlbSuggestion(page, { kind: "teamName", targetName: renamed, season, mlbLocation: location, mlbName: `Hens${T}` });
     await expect(reviewRow(page, renamed)).toBeVisible();
     await reviewRow(page, renamed).click();
-    await expect(nameBlock.getByText(`MLB from ${season}: ${nextName}`, { exact: true })).toBeVisible();
+    await expect(
+      nameBlock.getByText(`New name: ours ${renamed}, MLB from ${season} ${nextName}`, { exact: true }),
+    ).toBeVisible();
     await expect(
       nameBlock.getByText(`Adds ${nextName} as a new team from ${season}; ${renamed} ends in ${season - 1}.`, {
         exact: true,
@@ -233,8 +236,9 @@ test(
     await reviewRow(page, kept).click();
     await expect(page.getByRole("heading", { name: kept, exact: true })).toBeVisible();
     const keptBlock = page.getByRole("group", { name: "MLB suggestion: parent club" });
-    await expect(keptBlock.getByText(`Ours for ${season}: ${parent}`, { exact: true })).toBeVisible();
-    await expect(keptBlock.getByText("MLB: no parent club", { exact: true })).toBeVisible();
+    await expect(
+      keptBlock.getByText(`Parent club: ours for ${season} ${parent}, MLB no parent club`, { exact: true }),
+    ).toBeVisible();
     await keptBlock.getByRole("button", { name: "Dismiss parent club" }).click();
     await expect(page.getByText("Left the parent club as it was.", { exact: true })).toBeFocused();
     await expect(keptBlock).toHaveCount(0);
@@ -269,8 +273,9 @@ test(
     await childRow.click();
     await expect(page.getByRole("heading", { name: child, exact: true })).toBeVisible();
     const parentBlock = page.getByRole("group", { name: "MLB suggestion: parent club" });
-    await expect(parentBlock.getByText(`Ours for ${season}: none`, { exact: true })).toBeVisible();
-    await expect(parentBlock.getByText(`MLB: ${parent}`, { exact: true })).toBeVisible();
+    await expect(
+      parentBlock.getByText(`Parent club: ours for ${season} none, MLB ${parent}`, { exact: true }),
+    ).toBeVisible();
     await expectAccessible(page, { label: "Team Management, MLB parent-club suggestion" });
     await parentBlock.getByRole("button", { name: "Approve parent club" }).click();
     await expect(page.getByText(`Parent club updated for ${season}.`)).toBeVisible();

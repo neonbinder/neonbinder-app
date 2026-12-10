@@ -70,6 +70,35 @@ export default function AboutPage() {
                 those credentials once to establish a session and never store the password.
               </p>
             </section>
+
+            {/* NEO-771 (D14) — nflverse shares its data under CC BY 4.0, which
+                asks for credit, a link to the licence and a word on changes. */}
+            <section className="bg-gradient-to-br from-raised-deep/50 to-raised/50 rounded-2xl p-8 border border-rule-strong/50">
+              <h2 className="text-2xl font-bold mb-4 text-neon-blue-text">Where Our Player Data Comes From</h2>
+              <p className="text-lg text-ink-2 leading-relaxed">
+                Some of our football player and coach details, like birth dates, teams and seasons, come from{" "}
+                <a
+                  href="https://github.com/nflverse/nflverse-data"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-neon-blue-text underline underline-offset-2 hover:text-neon-teal-text focus-outline rounded-sm"
+                >
+                  nflverse
+                  <span className="sr-only"> (opens in new tab)</span>
+                </a>
+                , shared under the{" "}
+                <a
+                  href="https://creativecommons.org/licenses/by/4.0/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-neon-blue-text underline underline-offset-2 hover:text-neon-teal-text focus-outline rounded-sm"
+                >
+                  Creative Commons Attribution 4.0 license
+                  <span className="sr-only"> (opens in new tab)</span>
+                </a>
+                . We check what comes in and shape it to fit Neon Binder, so our records can differ from theirs.
+              </p>
+            </section>
           </div>
 
           {/* CTA Section */}

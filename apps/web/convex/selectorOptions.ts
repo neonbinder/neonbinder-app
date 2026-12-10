@@ -11101,6 +11101,11 @@ type SetBuilderResetResult = {
   attributeTagsDeleted: number;
   /** NEO-313 — a player's additional sports, drained before the players. */
   playerSportsDeleted: number;
+  /**
+   * NEO-771 — a player's outside-source ids, drained before the players; not
+   * a reference-seed table, so the scoped reset drains it too.
+   */
+  playerSourceIdsDeleted: number;
   playersDeleted: number;
   playerAliasesDeleted: number;
   teamsDeleted: number;
@@ -11231,6 +11236,7 @@ async function runSetBuilderReset(
     mlbSyncSuggestionsDeleted: 0,
     attributeTagsDeleted: 0,
     playerSportsDeleted: 0,
+    playerSourceIdsDeleted: 0,
     playersDeleted: 0,
     playerAliasesDeleted: 0,
     teamsDeleted: 0,
@@ -11457,6 +11463,10 @@ async function runSetBuilderReset(
     // NEO-313 — a player's additional sports, BEFORE the players they belong
     // to, for the reason the index above goes before the cards.
     ["playerSportsDeleted", internal.selectorOptions.resetPlayerSportsBatch],
+    // NEO-771 — a player's outside-source ids, BEFORE the players they point
+    // at. Not in REFERENCE_SEED_TABLES: the reference import does not carry
+    // them, so the scoped reset must drain them before it replaces players.
+    ["playerSourceIdsDeleted", internal.selectorOptions.resetPlayerSourceIdsBatch],
     ["playersDeleted", internal.selectorOptions.resetPlayersBatch],
     // NEO-254 — the alias index, drained with the players it describes. A row
     // here that outlived its player keeps answering the alias lookup forever.
@@ -11675,6 +11685,8 @@ export const resetSetBuilderDataFromCli = internalAction({
     attributeTagsDeleted: v.number(),
     // NEO-313 — a player's additional sports.
     playerSportsDeleted: v.number(),
+    // NEO-771 — a player's outside-source ids.
+    playerSourceIdsDeleted: v.number(),
     playersDeleted: v.number(),
     // NEO-254 — reported alongside the players, so a run that drained one and
     // not the other is visible in the operator's own output.
@@ -12614,6 +12626,28 @@ export const resetPlayerSportsBatch = internalMutation({
   handler: async (ctx) => {
     assertResetArmed();
     const rows = await ctx.db.query("playerSports").take(RESET_BATCH_SIZE);
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
+    }
+    return { deleted: rows.length, hasMore: rows.length === RESET_BATCH_SIZE };
+  },
+});
+
+/**
+ * Internal: drain `playerSourceIds`, looped by `runSetBuilderReset` BEFORE the
+ * players. NEO-771. The one sanctioned reader of the table outside its owner
+ * (`convex/lib/playerSourceIds.ts`); `playerSourceIds.pin.test.ts` checks it
+ * by name and position.
+ */
+export const resetPlayerSourceIdsBatch = internalMutation({
+  args: {},
+  returns: v.object({
+    deleted: v.number(),
+    hasMore: v.boolean(),
+  }),
+  handler: async (ctx) => {
+    assertResetArmed();
+    const rows = await ctx.db.query("playerSourceIds").take(RESET_BATCH_SIZE);
     for (const row of rows) {
       await ctx.db.delete(row._id);
     }
@@ -21578,7 +21612,7 @@ export const commitCardChecklistPrelude = internalMutation({
        * Location + Name to be enqueued for background enrichment. No team is
        * enqueued automatically any more (see `teams.findOrCreate`), so the
        * flag had exactly one possible value and is gone. A bare team stays
-       * bare until an operator presses Discover on it.
+       * bare until an operator fills it in by hand.
        */
       opts: {
         extra?: Partial<Doc<"teams">>;
@@ -25506,7 +25540,7 @@ export const commitCardChecklistFinalize = internalMutation({
      * needing to create a team it will need to be manual."
      *
      * The list, the argument and the enqueue are all gone. What made keeping
-     * them actively harmful rather than merely unwanted: `enrichTeam` ends in
+     * them actively harmful rather than merely unwanted: `enrichTeam` (since deleted) ended in
      * a live ~1.5MB read of teamcolorcodes.com's sitemap, and a checklist
      * commit can create dozens of career teams at once — so this was a bulk
      * loop in front of the very 5-wide lane the review wizard's own lookups
@@ -25515,8 +25549,8 @@ export const commitCardChecklistFinalize = internalMutation({
      *
      * A team created here therefore keeps whatever the wizard's own
      * `runEntityReviewLookup` put on its review row and nothing more. Team
-     * Management's "Discover" (`teams.enrichFromWikidata`) is the operator's
-     * remedy for the rest.
+     * Management's colour, location and years fields are entered by hand for
+     * the rest.
      */
 
     // NEO-90: same chained-queue shape, for BSC per-card team resolution.

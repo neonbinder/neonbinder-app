@@ -1,6 +1,6 @@
 /**
  * NEO-726 — the "Merge into…" dialog. `convex/react` is module-mocked and
- * routed by the (string-mocked) function reference, as `MlbUndoLink.test.tsx`
+ * routed by the (string-mocked) function reference, as `RemoveSyncLinks.test.tsx`
  * does: `useQuery` answers the picker's search, `useConvex().query` answers the
  * one-shot preview, `useMutation` is the paged `mergeStep`.
  */
@@ -45,6 +45,7 @@ const OTHER_ID = "p-other";
 const side = (over: Record<string, unknown> = {}) => ({
   name: "Ken Griffey",
   sport: "Baseball",
+  managingStintLabel: "Manager",
   birthDate: null,
   birthYear: 1969,
   isHallOfFame: false,
@@ -325,6 +326,39 @@ describe("PlayerMergeDialog preview", () => {
     expect(moves.textContent).toContain("Alias: Ken Griffey");
   });
 
+  it("reads a managing stint as each side's sport calls it, lowercased (NEO-771)", async () => {
+    const managing = (team: string, fromYear: number) => ({
+      teamId: `t-${team}`,
+      team,
+      fromYear,
+      toYear: fromYear + 1,
+      role: "manager",
+    });
+    const keep = side({
+      name: "Ken Griffey Jr.",
+      sport: "Football",
+      managingStintLabel: "Head coach",
+      stints: [managing("Bengals", 2001)],
+    });
+    const merge = side({ name: "Ken Griffey", stints: [managing("Reds", 1990)] });
+    await openToPreview(
+      previewOf({
+        keep,
+        merge,
+        result: { ...keep, stints: [managing("Bengals", 2001), managing("Reds", 1990)] },
+      }),
+    );
+    expect(screen.getByRole("group", { name: "Kept player: Ken Griffey Jr." }).textContent).toContain(
+      "Bengals · 2001–2002 · head coach",
+    );
+    expect(screen.getByRole("group", { name: "Merged-away player: Ken Griffey" }).textContent).toContain(
+      "Reds · 1990–1991 · manager",
+    );
+    // What moves reads the result, which is the kept row's sport.
+    const moves = screen.getByRole("heading", { name: "What moves" }).parentElement!;
+    expect(moves.textContent).toContain("Stint: Reds · 1990–1991 · head coach");
+  });
+
   it("says nothing moves when the merged-away player holds nothing", async () => {
     await openToPreview(previewOf({ merge: side({ name: "Ken Griffey", cardCount: 0 }) }));
     expect(screen.getByText("No cards or details to move.")).toBeTruthy();
@@ -500,7 +534,7 @@ describe("PlayerMergeDialog refusal", () => {
 
   it("shows the MLB and Wikidata refusals in full on one alert", async () => {
     const refusal =
-      "These two are linked to different MLB players, so they're two people. If one link is wrong, Undo link on that player first, then merge.";
+      "These two are linked to different MLB players, so they're two people. If one link is wrong, Remove Sync Links on that player first, then merge.";
     await openToPreview(previewOf({ refusal }));
     expect(screen.getByRole("alert").textContent).toBe(refusal);
   });

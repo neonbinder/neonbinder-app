@@ -240,7 +240,7 @@ describe("NEO-240: findOrCreateLeague matches on aliases, not just the name", ()
   });
 
   test("a found row is gap-filled, never overwritten", async () => {
-    // Same rule as `teams.applyEnrichmentInternal` (NEO-203): a later caller
+    // The NEO-203 gap-fill rule: a later caller
     // may supply a fact the first did not, but may not replace one it did.
     const t = convexTest(schema, modules);
     const sportId = await seedSport(t);
@@ -323,8 +323,8 @@ describe("NEO-240: the creation-only enrichment hook", () => {
     );
     expect(hook).toContain("internal.wikidataPool.enqueueEnrichment");
     expect(hook).toContain("leagueIds: [id]");
-    // `force` belongs to `enrichFromWikidata`, the human "look again" remedy.
-    // An automatic caller setting it would defeat the creation-only guard in
+    // `force` no longer exists (the operator Re-enrich buttons were removed).
+    // A caller passing it would defeat the creation-only guard in
     // `adapters/wikidata.enrichLeague` for every league in the product.
     expect(hook).not.toContain("force");
   });
@@ -1292,41 +1292,10 @@ describe("leagues.teamsIn", () => {
 });
 
 // ===========================================================================
-// enrichFromWikidata / getInternal / applyEnrichmentInternal
+// getInternal / applyEnrichmentInternal
 // ===========================================================================
 
-describe("leagues.enrichFromWikidata", () => {
-  /**
-   * The pool itself is not exercised here: `wikidataPool.enqueueEnrichment`
-   * reaches `Workpool.enqueueAction`, and convex-test cannot register the
-   * workpool component — letting it run would test the pool, not this wiring.
-   * The same reason convex/players.management.test.ts gives for reading
-   * `_scheduled_functions` instead of draining it.
-   *
-   * So two things are asserted. Behaviourally: the action RESOLVES for an
-   * admin, which is the fire-and-forget contract — an enqueue failure is
-   * logged, not thrown, because an un-enriched league is a valid end state and
-   * the operator's click must not surface as a broken screen. Structurally:
-   * the enqueue passes `force`, which is what separates this human "look
-   * again" remedy from every automatic caller, none of which may set it.
-   */
-  test("resolves for an admin even though the pool cannot run here", async () => {
-    const t = convexTest(schema, modules);
-    const sportId = await seedSport(t);
-    const id = await insertLeague(t, { name: "Texas League", sportId });
-
-    await expect(
-      t.withIdentity(ADMIN).action(api.leagues.enrichFromWikidata, { id }),
-    ).resolves.toBeNull();
-  });
-
-  test("enqueues with force — the operator exception", async () => {
-    const source = readFileSync(join(__dirname, "leagues.ts"), "utf8");
-    const enqueue = source.slice(source.indexOf("export const enrichFromWikidata"));
-    expect(enqueue).toContain("leagueIds: [args.id]");
-    expect(enqueue).toContain("force: true");
-  });
-
+describe("wikidataPool.enqueueEnrichment leagueIds", () => {
   test("wikidataPool.enqueueEnrichment accepts leagueIds", async () => {
     // The arg this ticket added to the shared 5-wide lane. Asserted on the
     // source for the same reason as above — the pool component cannot be

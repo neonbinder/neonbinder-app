@@ -87,6 +87,21 @@ import { cancelQueuedBscTeamChecksFor } from "./bscTeamPool";
 import { upsertSuggestion, type MlbSyncSuggestionDraft } from "./mlbSyncSuggestions";
 import { managesTeamInSeason, overlappingPlayingStints } from "./lib/mlbSyncSuggestion";
 import { sortTeamYears } from "../lib/players/team-tenure";
+import {
+  isEspnAthleteId,
+  isGsisId,
+  isNflverseCoachKey,
+  isNflverseTeamCode,
+  type PlayerSourceSlot,
+} from "./lib/sourceSlots";
+import {
+  linkPlayerSourceId,
+  playerIdsBySourceId,
+  sourceIdsOfPlayer,
+  unlinkPlayerSourceId,
+} from "./lib/playerSourceIds";
+import { findFootballSportId } from "./lib/footballSync/sportRow";
+import { MAX_MANAGING_STINT_LABEL_LENGTH } from "./setSportManagingStintLabel";
 import { normalizePlayerName } from "./players";
 import { normalizeTeamName } from "./teams";
 import { normalizeLeagueName } from "./leagues";
@@ -4339,6 +4354,366 @@ export const seedMyTestMlbSuggestion = mutation({
     }
     if ((await upsertSuggestion(ctx, draft)) === "invalid") {
       throw new Error("The MLB suggestion fixture was refused as not fit to store");
+    }
+    return null;
+  },
+});
+
+/**
+ * NEO-771 — plant one nflverse suggestion, the football twin of
+ * `seedMyTestMlbSuggestion`: the row `upsertSuggestion` would store for the
+ * nightly football sync (`syncSource: "nflverse"`), so the review specs can
+ * show the "nflverse:" block without fetching nflverse.
+ *
+ *  - `playerIdentity`: a roster person (`gsisId`, the synthetic `00-009…`
+ *    range only, so it can never be a real player's) or a head coach
+ *    (`coach`, the games.csv string, with `source: "manager"`, the team and
+ *    optionally the `weeks` he led).
+ *  - `managerPlayingOverlap`: writes the head-coach stint beside the playing
+ *    one, as the night would, then the question.
+ *
+ * Same locks as `seedMyTestMlbSuggestion`: fails closed where
+ * `TESTING_RESET_SECRET` is unset (production), and only an admin may call it.
+ */
+export const seedMyTestFootballSuggestion = mutation({
+  args: {
+    kind: v.union(
+      v.literal("playerName"),
+      v.literal("playerBirthDate"),
+      v.literal("playerIdentity"),
+      v.literal("managerPlayingOverlap"),
+    ),
+    /** The player's name. */
+    targetName: v.string(),
+    season: v.number(),
+    /** The name nflverse gives. */
+    sourceName: v.optional(v.string()),
+    sourceBirthDate: v.optional(v.string()),
+    reason: v.optional(
+      v.union(
+        v.literal("nameTie"),
+        v.literal("idHeldTwice"),
+        v.literal("holdsOtherId"),
+        v.literal("holderOutsideSport"),
+      ),
+    ),
+    /** `playerIdentity`, a roster person: his gsis id (`00-009…` only). */
+    gsisId: v.optional(v.string()),
+    /** `playerIdentity`, a head coach: the games.csv coach string. */
+    coach: v.optional(v.string()),
+    otherPlayerNames: v.optional(v.array(v.string())),
+    /** `playerIdentity`: the team, by full name. `managerPlayingOverlap`: the team he coaches. */
+    rosterTeamName: v.optional(v.string()),
+    source: v.optional(v.literal("manager")),
+    /** A coach question: the first and last week he led the team. */
+    weeks: v.optional(v.object({ first: v.number(), last: v.number() })),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("The football suggestion fixture is not enabled on this deployment");
+    }
+    await requireAdmin(ctx);
+    const isFixtureGsis = (x: string) => isGsisId(x) && x.startsWith("00-009");
+    if (args.gsisId !== undefined && !isFixtureGsis(args.gsisId)) {
+      throw new Error("The football suggestion fixture's gsis id must be in the 00-009 range");
+    }
+    if (args.coach !== undefined && !isNflverseCoachKey(args.coach)) {
+      throw new Error("The football suggestion fixture's coach is not a coach key");
+    }
+
+    const playerNamed = async (name: string) => {
+      const rows = await ctx.db
+        .query("players")
+        .withIndex("by_name_normalized_and_sport_id", (q) =>
+          q.eq("nameNormalized", normalizePlayerName(name)),
+        )
+        .take(2);
+      if (rows.length !== 1) throw new Error("The football suggestion fixture needs exactly one player of that name");
+      return rows[0];
+    };
+    const teamNamed = async (name: string) => {
+      const rows = await ctx.db
+        .query("teams")
+        .withIndex("by_name_normalized", (q) => q.eq("nameNormalized", normalizeTeamName(name)))
+        .take(2);
+      if (rows.length !== 1) throw new Error("The football suggestion fixture needs exactly one team of that name");
+      return rows[0];
+    };
+
+    const syncSource = "nflverse" as const;
+    let draft: MlbSyncSuggestionDraft;
+    switch (args.kind) {
+      case "playerName": {
+        const player = await playerNamed(args.targetName);
+        draft = { kind: "playerName", targetId: player._id, season: args.season, syncSource, mlbName: args.sourceName ?? "" };
+        break;
+      }
+      case "playerBirthDate": {
+        const player = await playerNamed(args.targetName);
+        draft = {
+          kind: "playerBirthDate",
+          targetId: player._id,
+          season: args.season,
+          syncSource,
+          ...(args.sourceBirthDate !== undefined ? { mlbBirthDate: args.sourceBirthDate } : {}),
+        };
+        break;
+      }
+      case "playerIdentity": {
+        if ((args.gsisId === undefined) === (args.coach === undefined)) {
+          throw new Error("The football suggestion fixture needs exactly one of gsisId and coach");
+        }
+        const player = await playerNamed(args.targetName);
+        const others = [];
+        for (const name of args.otherPlayerNames ?? []) others.push((await playerNamed(name))._id);
+        const rosterTeam = args.rosterTeamName ? await teamNamed(args.rosterTeamName) : null;
+        draft = {
+          kind: "playerIdentity",
+          targetId: player._id,
+          season: args.season,
+          syncSource,
+          reason: args.reason ?? "nameTie",
+          sourceId:
+            args.coach !== undefined
+              ? { slot: "nflverseCoach", value: args.coach }
+              : { slot: "gsisId", value: args.gsisId as string },
+          mlbName: args.sourceName ?? "",
+          ...(args.sourceBirthDate !== undefined ? { mlbBirthDate: args.sourceBirthDate } : {}),
+          otherPlayerIds: others,
+          ...(rosterTeam ? { rosterTeamId: rosterTeam._id } : {}),
+          ...(args.source !== undefined ? { source: args.source } : {}),
+          ...(args.weeks !== undefined ? { weeks: args.weeks } : {}),
+        };
+        break;
+      }
+      case "managerPlayingOverlap": {
+        const player = await playerNamed(args.targetName);
+        // A player holding a real gsis id is real data, never a spec's own fixture.
+        const heldGsis = (await sourceIdsOfPlayer(ctx, player._id)).gsisId;
+        if (heldGsis !== undefined && !isFixtureGsis(heldGsis)) {
+          throw new Error("The football suggestion fixture never writes to a player with a real gsis id");
+        }
+        if (!args.rosterTeamName) throw new Error("The football suggestion fixture needs the coached team");
+        const team = await teamNamed(args.rosterTeamName);
+        const career = player.teamYears ?? [];
+        const playing = overlappingPlayingStints(career, team._id, args.season);
+        if (playing.length === 0) {
+          throw new Error("The football suggestion fixture needs a playing stint on that team in that season");
+        }
+        if (!managesTeamInSeason(career, team._id, args.season)) {
+          await ctx.db.patch(player._id, {
+            teamYears: sortTeamYears([
+              ...career,
+              { teamId: team._id, fromYear: args.season, toYear: args.season, role: "manager" as const },
+            ]),
+            lastUpdated: Date.now(),
+          });
+        }
+        draft = {
+          kind: "managerPlayingOverlap",
+          targetId: player._id,
+          season: args.season,
+          syncSource,
+          teamId: team._id,
+          playingStints: playing.map((s) => (s.fromYear !== undefined ? { fromYear: s.fromYear } : {})),
+        };
+        break;
+      }
+    }
+    if ((await upsertSuggestion(ctx, draft)) === "invalid") {
+      throw new Error("The football suggestion fixture was refused as not fit to store");
+    }
+    return null;
+  },
+});
+
+/**
+ * NEO-771 — set (or, with an empty `label`, remove) what a managing stint is
+ * called on the football sport row (`sportConfig.managingStintLabel`, "Head
+ * coach"), so a spec can show the label where a career, the merge dialog or
+ * an nflverse question prints it. The row is the one the football sync reads
+ * (`findFootballSportId`); the spec never passes a sport id or name. The
+ * operator's own path is the armed internal `setSportManagingStintLabel:run`.
+ *
+ * Same locks as `seedMyTestFootballSuggestion`: fails closed where
+ * `TESTING_RESET_SECRET` is unset (production), and only an admin may call it.
+ * Idempotent: a label the row already carries writes nothing.
+ */
+export const seedMyTestFootballStintLabel = mutation({
+  args: {
+    /** Trimmed; 1 to 40 characters, or empty to remove the key. */
+    label: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("The football stint label fixture is not enabled on this deployment");
+    }
+    await requireAdmin(ctx);
+    const label = args.label.trim();
+    if (label.length > MAX_MANAGING_STINT_LABEL_LENGTH) {
+      throw new Error(
+        `The football stint label fixture takes at most ${MAX_MANAGING_STINT_LABEL_LENGTH} characters`,
+      );
+    }
+    const sportId = await findFootballSportId(ctx);
+    if (sportId === null) throw new Error("The football stint label fixture needs a football sport row");
+    const row = await ctx.db.get(sportId);
+    if (row === null) throw new Error("The football stint label fixture needs a football sport row");
+    const before = row.sportConfig?.managingStintLabel;
+    const after = label.length > 0 ? label : undefined;
+    if (before === after) return null;
+    const { managingStintLabel: _drop, ...rest } = row.sportConfig ?? {};
+    await ctx.db.patch(row._id, {
+      sportConfig: after === undefined ? rest : { ...rest, managingStintLabel: after },
+      lastUpdated: Date.now(),
+    });
+    return null;
+  },
+});
+
+/** A gsis id in the synthetic `00-009…` range, which no real NFL player holds. */
+const isFixtureGsisId = (x: string) => isGsisId(x) && x.startsWith("00-009");
+/** An ESPN athlete id at or above 9000000, a range no real athlete holds. */
+const FIXTURE_ESPN_ATHLETE_ID_FLOOR = 9_000_000;
+const isFixtureEspnAthleteId = (x: string) => isEspnAthleteId(x) && Number(x) >= FIXTURE_ESPN_ATHLETE_ID_FLOOR;
+/** An nflverse team code starting "ZZ", which no real NFL club uses. */
+const isFixtureNflverseTeam = (x: string) => isNflverseTeamCode(x) && x.startsWith("ZZ");
+
+/**
+ * NEO-771 — give a player the spec made its football links (a gsis id and/or
+ * an ESPN athlete id, written through `lib/playerSourceIds`, the table's
+ * owner), and/or a team the spec made its nflverse team code, so Player
+ * Management's take-off control and an undo-link's stint list have something
+ * to act on without the nightly football sync.
+ *
+ * Fixture values only: a gsis id in `00-009…`, an ESPN id of 9000000 or
+ * more, a team code starting "ZZ". Targets are found by EXACT name (a
+ * player's name, a team's full name) and exactly one row must answer. A row
+ * already holding a real value in any of those slots (or a real MLB id) is
+ * real data and is refused. A repeat replaces a fixture value; a fixture value
+ * another row holds is refused. All checks run before the first write.
+ *
+ * Same locks as `seedMyTestFootballSuggestion`: fails closed where
+ * `TESTING_RESET_SECRET` is unset (production), and only an admin may call it.
+ */
+export const seedMyTestFootballLinks = mutation({
+  args: {
+    player: v.optional(
+      v.object({
+        name: v.string(),
+        /** `00-009…` only. */
+        gsisId: v.optional(v.string()),
+        /** Canonical decimal text, 9000000 or higher only. */
+        espnAthleteId: v.optional(v.string()),
+      }),
+    ),
+    team: v.optional(
+      v.object({
+        /** The team's full name. */
+        name: v.string(),
+        /** Two to four capitals starting "ZZ". */
+        nflverseTeam: v.string(),
+      }),
+    ),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("The football links fixture is not enabled on this deployment");
+    }
+    await requireAdmin(ctx);
+    const { player, team } = args;
+    if (!player && !team) throw new Error("The football links fixture needs a player or a team");
+    if (player && player.gsisId === undefined && player.espnAthleteId === undefined) {
+      throw new Error("The football links fixture needs a gsis id or an ESPN id for the player");
+    }
+    if (player?.gsisId !== undefined && !isFixtureGsisId(player.gsisId)) {
+      throw new Error("The football links fixture's gsis id must be in the 00-009 range");
+    }
+    if (player?.espnAthleteId !== undefined && !isFixtureEspnAthleteId(player.espnAthleteId)) {
+      throw new Error("The football links fixture's ESPN id must be 9000000 or higher");
+    }
+    if (team && !isFixtureNflverseTeam(team.nflverseTeam)) {
+      throw new Error("The football links fixture's team code must be capitals starting ZZ");
+    }
+
+    // Everything is checked and resolved first; the writes come last.
+    const links: Array<{ slot: PlayerSourceSlot; value: string }> = [];
+    let playerRow: Doc<"players"> | null = null;
+    if (player) {
+      const rows = await ctx.db
+        .query("players")
+        .withIndex("by_name_normalized_and_sport_id", (q) =>
+          q.eq("nameNormalized", normalizePlayerName(player.name)),
+        )
+        .take(2);
+      if (rows.length !== 1) throw new Error("The football links fixture needs exactly one player of that name");
+      playerRow = rows[0];
+      const heldMlbamId = playerRow.externalIds?.mlbamId;
+      if (heldMlbamId !== undefined && heldMlbamId < 900000) {
+        throw new Error("The football links fixture never writes to a player with a real MLB id");
+      }
+      const held = await sourceIdsOfPlayer(ctx, playerRow._id);
+      if (
+        (held.gsisId !== undefined && !isFixtureGsisId(held.gsisId)) ||
+        (held.espnAthleteId !== undefined && !isFixtureEspnAthleteId(held.espnAthleteId))
+      ) {
+        throw new Error("The football links fixture never writes to a player with a real football id");
+      }
+      if (player.gsisId !== undefined) links.push({ slot: "gsisId", value: player.gsisId });
+      if (player.espnAthleteId !== undefined) links.push({ slot: "espnAthleteId", value: player.espnAthleteId });
+      for (const link of links) {
+        const holders = await playerIdsBySourceId(ctx, link.slot, link.value);
+        if (holders.some((id) => id !== playerRow?._id)) {
+          throw new Error("The football links fixture's id is already held by another player");
+        }
+      }
+    }
+    let teamRow: Doc<"teams"> | null = null;
+    if (team) {
+      const rows = await ctx.db
+        .query("teams")
+        .withIndex("by_name_normalized", (q) => q.eq("nameNormalized", normalizeTeamName(team.name)))
+        .take(2);
+      if (rows.length !== 1) throw new Error("The football links fixture needs exactly one team of that name");
+      teamRow = rows[0];
+      const heldMlbamId = teamRow.externalIds?.mlbamId;
+      const heldCode = teamRow.externalIds?.nflverseTeam;
+      if (
+        (heldMlbamId !== undefined && heldMlbamId < 900000) ||
+        (heldCode !== undefined && !isFixtureNflverseTeam(heldCode))
+      ) {
+        throw new Error("The football links fixture never writes to a team with a real source id");
+      }
+      const holders = await ctx.db
+        .query("teams")
+        .withIndex("by_nflverse_team", (q) => q.eq("externalIds.nflverseTeam", team.nflverseTeam))
+        .take(2);
+      if (holders.some((row) => row._id !== teamRow?._id)) {
+        throw new Error("The football links fixture's team code is already held by another team");
+      }
+    }
+
+    if (playerRow) {
+      for (const link of links) {
+        let result = await linkPlayerSourceId(ctx, playerRow._id, link.slot, link.value);
+        if (result === "playerHoldsOther") {
+          // A fixture value from an earlier run (a real one was refused above).
+          await unlinkPlayerSourceId(ctx, playerRow._id, link.slot);
+          result = await linkPlayerSourceId(ctx, playerRow._id, link.slot, link.value);
+        }
+        if (result !== "linked" && result !== "alreadyLinked") {
+          throw new Error(`The football links fixture could not link the player (${result})`);
+        }
+      }
+    }
+    if (teamRow && team && teamRow.externalIds?.nflverseTeam !== team.nflverseTeam) {
+      await ctx.db.patch(teamRow._id, {
+        externalIds: { ...teamRow.externalIds, nflverseTeam: team.nflverseTeam },
+        lastUpdated: Date.now(),
+      });
     }
     return null;
   },

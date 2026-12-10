@@ -5,11 +5,10 @@
  * then one detail query for P1813 (short name), P571/P576 (span) and P17
  * (country).
  *
- * Lives at the convex/ ROOT rather than under convex/adapters/, for the reason
- * spelled out in the header of convex/wikidataEnrichTeam.test.ts: convex-test's
- * `import.meta.glob(...)` module registry breaks when the glob is invoked from
- * inside convex/adapters/, and `enrichLeague` is an `internalAction` that needs
- * the real action harness.
+ * Lives at the convex/ ROOT rather than under convex/adapters/ because
+ * convex-test's `import.meta.glob(...)` module registry breaks when the glob is
+ * invoked from inside convex/adapters/, and `enrichLeague` is an
+ * `internalAction` that needs the real action harness.
  *
  * ## The QIDs below are REAL, and that is deliberate
  *
@@ -325,41 +324,7 @@ describe("enrichLeague", () => {
     expect(league!.externalIds?.wikidataId).toBe("Q1163715");
   });
 
-  test("force re-runs the lookup on a marked row, and still does not overwrite what is there", async () => {
-    // The operator remedy (`leagues.enrichFromWikidata`) is the only caller
-    // that sets `force`. It buys a fresh LOOKUP past the creation-only guard;
-    // it does not buy an overwrite, because gap-fill is a separate rule living
-    // in the mutation. So a wrong stored id stays wrong until a human clears
-    // it — which is the honest behaviour: nothing silently restamps a row.
-    const t = convexTest(schema, modules);
-    const sportId = await seedSport(t);
-    const leagueId = await insertLeague(t, sportId, {
-      name: "Major League Baseball",
-      wikidataId: "Q1",
-    });
-
-    const stub = makeFetchStub({
-      qid: "Q1163715",
-      detail: { shortName: "MLB", inception: "1903-01-01T00:00:00Z" },
-    });
-    vi.stubGlobal("fetch", stub.fetch);
-
-    await t.action(internal.adapters.wikidata.enrichLeague, {
-      leagueId,
-      force: true,
-    });
-
-    // The lookup DID run — that is what force is for.
-    expect(stub.searchCalls()).toBe(1);
-    expect(stub.detailCalls()).toBe(1);
-    const league = await getLeague(t, leagueId);
-    expect(league!.externalIds?.wikidataId).toBe("Q1");
-    // …and the gap it could fill, it filled.
-    expect(league!.yearsActive).toEqual({ from: 1903 });
-    expect(league!.abbreviation).toBe("MLB");
-  });
-
-  test("without force, the same marked row is skipped before any request is made", async () => {
+  test("a marked row is skipped before any request is made", async () => {
     const t = convexTest(schema, modules);
     const sportId = await seedSport(t);
     const leagueId = await insertLeague(t, sportId, {

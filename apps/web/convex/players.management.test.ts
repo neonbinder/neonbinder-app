@@ -776,38 +776,7 @@ describe("savePlayerFields", () => {
     expect((await getPlayer(t, playerId))?.name).toBe("Keep Me");
   });
 
-  test("wikidataId: null clears it, leaving no stale externalIds", async () => {
-    const t = convexTest(schema, modules);
-    const sportId = await seedSport(t);
-    const playerId = await insertPlayer(t, {
-      name: "Mike Trout",
-      sportId,
-      wikidataId: "Q1194380",
-    });
-
-    await t.withIdentity(ADMIN_IDENTITY).mutation(api.players.savePlayerFields, {
-      id: playerId,
-      wikidataId: null,
-    });
-
-    const doc = await getPlayer(t, playerId);
-    expect(doc?.externalIds?.wikidataId).toBeUndefined();
-  });
-
-  test("wikidataId: a valid QID is stored trimmed", async () => {
-    const t = convexTest(schema, modules);
-    const sportId = await seedSport(t);
-    const playerId = await insertPlayer(t, { name: "Mike Trout", sportId });
-
-    await t.withIdentity(ADMIN_IDENTITY).mutation(api.players.savePlayerFields, {
-      id: playerId,
-      wikidataId: "  Q42  ",
-    });
-
-    expect((await getPlayer(t, playerId))?.externalIds?.wikidataId).toBe("Q42");
-  });
-
-  test("rejects a malformed wikidataId", async () => {
+  test("refuses a wikidataId arg: the field is not editable here", async () => {
     const t = convexTest(schema, modules);
     const sportId = await seedSport(t);
     const playerId = await insertPlayer(t, {
@@ -817,13 +786,16 @@ describe("savePlayerFields", () => {
     });
     const asAdmin = t.withIdentity(ADMIN_IDENTITY);
 
-    for (const bad of ["42", "q42", "Q", "Q4 2", "https://www.wikidata.org/wiki/Q42", ""]) {
+    for (const value of [null, "Q42", "42"]) {
       await expect(
-        asAdmin.mutation(api.players.savePlayerFields, { id: playerId, wikidataId: bad }),
-      ).rejects.toThrow(/Not a Wikidata entity id/);
+        asAdmin.mutation(api.players.savePlayerFields, {
+          id: playerId,
+          // @ts-expect-error `wikidataId` is no longer an arg of savePlayerFields
+          wikidataId: value,
+        }),
+      ).rejects.toThrow();
     }
 
-    // The good value it already held is untouched by every rejected write.
     expect((await getPlayer(t, playerId))?.externalIds?.wikidataId).toBe("Q1194380");
   });
 

@@ -11,6 +11,7 @@ import { eraLabel } from "../../lib/teams/team-era";
 import { Input } from "../primitives/Input";
 import { Checkbox } from "../primitives/Checkbox";
 import { MIN_CAREER_YEAR, maxCareerYear } from "../../lib/players/career-years";
+import { DEFAULT_MANAGING_STINT_LABEL } from "../../lib/players/managing-stint-label";
 import {
   nameHasQueryPrefix,
   nameMatchesQuery,
@@ -134,6 +135,7 @@ export default function CareerTeamEntry({
   resetToken = 0,
   quickPicks,
   label,
+  managerLabel = DEFAULT_MANAGING_STINT_LABEL,
   disabled = false,
   knownTeamsOnly = false,
   onDone,
@@ -210,6 +212,11 @@ export default function CareerTeamEntry({
    * read alike. Absent, the names are the New Player step's, unchanged.
    */
   label?: string;
+  /**
+   * NEO-771 — what a managing stint is called on the player's sport ("Head
+   * coach" on football), for the Manager box. Absent reads "Manager".
+   */
+  managerLabel?: string;
   disabled?: boolean;
   /**
    * NEO-591 — the team must be one that exists: a saved team (offered in the
@@ -1025,8 +1032,8 @@ export default function CareerTeamEntry({
         {/* NEO-678 — the stint is a managing one. The label is visible; the
             name carries the player like the year boxes do. */}
         <Checkbox
-          label="Manager"
-          aria-label={`Manager${suffix}`}
+          label={managerLabel}
+          aria-label={`${managerLabel}${suffix}`}
           checked={manager}
           disabled={disabled}
           onChange={(e) => setManager(e.target.checked)}

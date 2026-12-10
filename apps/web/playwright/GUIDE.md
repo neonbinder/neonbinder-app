@@ -538,9 +538,10 @@ Playwright's visibility is the user's: `hidden` content, collapsed
 visible and as part of an accessible name. Examples:
 - `labels/scan-visibility`: the collapsed scan list is `hidden`, so
   `toBeHidden()` is the honest assertion.
-- `admin/player-live-wikidata-enrichment`: the link's name is
-  `Wikidata Q123 (opens in new tab)` (sr-only suffix), so a full-match
-  regex never matches; `getByRole("link", { name: /^Wikidata Q\d+/ })` does.
+- `home/about-nflverse-credit`: a link that opens in a new tab carries an
+  sr-only `(opens in new tab)` in its name, so the name is
+  `nflverse (opens in new tab)`; a full-match regex on the visible text alone
+  never matches.
 
 Idioms:
 - A native `<select>`: `selectOption`, not click-then-click.
@@ -1322,8 +1323,10 @@ answer. What that changes:
 - **The live lane is proved by ONE spec:**
   `tests/admin/player-live-wikidata-enrichment.spec.ts`. It adds a real Hall
   of Famer by hand on `/admin/players` (a name absent from the recording and
-  from every checklist the suite commits) and waits for the `Wikidata Q...`
-  link in the detail header. It carries the suite's one in-spec wait above
+  from every checklist the suite commits) and waits for "Remove Sync Links"
+  in the detail header, which shows only once a link is held (for a hand-added
+  Hockey player, the Wikidata id the enrichment stored; the panel shows no
+  id). It carries the suite's one in-spec wait above
   7 s on an external round trip, recorded at the site with its arithmetic,
   and it is **expected to go red during a genuine Wikidata outage**. A
   transport failure (timeout, network error, 5xx, 429) is "unavailable", not

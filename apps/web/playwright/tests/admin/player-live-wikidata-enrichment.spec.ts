@@ -52,13 +52,16 @@ test(
     await expect(page.getByText(`Added ${PLAYER}`)).toBeVisible();
     await expect(page.getByText(`Sport: ${SPORT}`)).toBeVisible();
 
+    // What the enrichment leaves on screen (NEO-771): the panel no longer shows
+    // the Wikidata id itself (no header link, no field), and "Remove Sync Links"
+    // shows only while the player holds a link. A Hockey player added by hand
+    // holds no MLB or football link, so the button appears exactly when the
+    // enrichment has stored his Wikidata id. Its absence before is not asserted:
+    // the live round trip may already have answered by then.
+    const removeLinks = page.getByRole("button", { name: "Remove Sync Links", exact: true });
     // R5 exception signed off at the flow's site (NEO-289): a live Wikidata
     // round trip through the pool's retry ladder, the flow's 600 s.
-    // The link's name carries an sr-only "(opens in new tab)", so match the
-    // start of it, not the whole.
-    await expect(page.getByRole("link", { name: /^Wikidata Q[0-9]+/ })).toBeVisible({
-      timeout: 600_000,
-    });
+    await expect(removeLinks).toBeVisible({ timeout: 600_000 });
     await expectAccessible(page, { label: "Player Management, enriched player panel" });
   },
 );

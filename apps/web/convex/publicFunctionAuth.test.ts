@@ -407,10 +407,10 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
         return t.mutation(api.mlbSyncSuggestions.dismiss, { suggestionId });
       },
     ],
-    // NEO-701 (Undo link): the preview and the undo, both admin-only. A player
-    // row is seeded because the id validator runs before the handler.
+    // NEO-771 (Remove Sync Links): the preview and the removal, both admin-only.
+    // A player row is seeded because the id validator runs before the handler.
     [
-      "mlbSyncSuggestions.undoMlbLinkPreview",
+      "mlbSyncSuggestions.removeSyncLinksPreview",
       async (t, sportId) => {
         const playerId = await t.run(async (ctx) =>
           ctx.db.insert("players", {
@@ -421,11 +421,11 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
             lastUpdated: 1,
           }),
         );
-        return t.query(api.mlbSyncSuggestions.undoMlbLinkPreview, { playerId });
+        return t.query(api.mlbSyncSuggestions.removeSyncLinksPreview, { playerId });
       },
     ],
     [
-      "mlbSyncSuggestions.undoMlbLink",
+      "mlbSyncSuggestions.removeSyncLinks",
       async (t, sportId) => {
         const playerId = await t.run(async (ctx) =>
           ctx.db.insert("players", {
@@ -436,7 +436,7 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
             lastUpdated: 1,
           }),
         );
-        return t.mutation(api.mlbSyncSuggestions.undoMlbLink, { playerId, expect: { stints: [] } });
+        return t.mutation(api.mlbSyncSuggestions.removeSyncLinks, { playerId, expect: { stints: [] } });
       },
     ],
     // NEO-726 (Merge into…): the preview and the paged merge, both admin-only.
@@ -733,10 +733,6 @@ describe("NEO-240: the League Management surface is admin-gated", () => {
         t.mutation(api.leagues.saveLeagueFields, { id: leagueId, level: "minor" as const }),
     ],
     ["leagues.teamsIn", (t, _sportId, leagueId) => t.query(api.leagues.teamsIn, { leagueId })],
-    [
-      "leagues.enrichFromWikidata",
-      (t, _sportId, leagueId) => t.action(api.leagues.enrichFromWikidata, { id: leagueId }),
-    ],
   ];
 
   async function seedLeague(
@@ -919,6 +915,8 @@ describe("NEO-214: the Set Builder admin panel and its client-callable functions
     "resetMlbSyncSuggestionsBatch",
     // NEO-313 — a player's additional sports, drained before the players.
     "resetPlayerSportsBatch",
+    // NEO-771 — a player's outside-source ids, drained before the players.
+    "resetPlayerSourceIdsBatch",
     "resetPlayersBatch",
     // These three were in the loop but missing from this list; a batch that
     // is not pinned here can be turned public without a test going red, which
@@ -4866,6 +4864,121 @@ describe("NEO-677: the MLB suggestion seed is locked like the other testing seed
 });
 
 /**
+ * NEO-771 — `testing.seedMyTestFootballSuggestion`, the football review specs'
+ * seed hop, locked exactly like `seedMyTestMlbSuggestion`.
+ */
+describe("NEO-771: the football suggestion seed is locked like the other testing seeds", () => {
+  const args = { kind: "playerName" as const, targetName: "Nobody Atall", season: 2026, sourceName: "Someone" };
+  const written = (t: ReturnType<typeof convexTest>) =>
+    t.run(async (ctx) => (await ctx.db.query("mlbSyncSuggestions").collect()).length);
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test("refuses an anonymous caller and a signed-in non-admin", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    await expect(t.mutation(api.testing.seedMyTestFootballSuggestion, args)).rejects.toThrow(/Not authenticated/);
+    await expect(
+      t.withIdentity(SIGNED_IN).mutation(api.testing.seedMyTestFootballSuggestion, args),
+    ).rejects.toThrow(/Admin access required/);
+    expect(await written(t)).toBe(0);
+  });
+
+  test("throws and writes nothing when TESTING_RESET_SECRET is unset", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "");
+    const t = convexTest(schema, modules);
+    await expect(
+      t.withIdentity(ADMIN).mutation(api.testing.seedMyTestFootballSuggestion, args),
+    ).rejects.toThrow(/not enabled on this deployment/);
+    expect(await written(t)).toBe(0);
+  });
+});
+
+/**
+ * NEO-771 — `testing.seedMyTestFootballStintLabel`, the specs' hop for the
+ * football row's managing-stint label, locked like the other testing seeds.
+ */
+describe("NEO-771: the football stint label seed is locked like the other testing seeds", () => {
+  const args = { label: "Head coach" };
+  const seedFootball = (t: ReturnType<typeof convexTest>) =>
+    t.run(async (ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Football",
+        platformData: {},
+        children: [],
+        lastUpdated: 1,
+      }),
+    );
+  const labelOf = (t: ReturnType<typeof convexTest>, id: Id<"selectorOptions">) =>
+    t.run(async (ctx) => (await ctx.db.get(id))?.sportConfig?.managingStintLabel ?? null);
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test("refuses an anonymous caller and a signed-in non-admin", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    const sportId = await seedFootball(t);
+    await expect(t.mutation(api.testing.seedMyTestFootballStintLabel, args)).rejects.toThrow(/Not authenticated/);
+    await expect(
+      t.withIdentity(SIGNED_IN).mutation(api.testing.seedMyTestFootballStintLabel, args),
+    ).rejects.toThrow(/Admin access required/);
+    expect(await labelOf(t, sportId)).toBeNull();
+  });
+
+  test("throws and writes nothing when TESTING_RESET_SECRET is unset", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "");
+    const t = convexTest(schema, modules);
+    const sportId = await seedFootball(t);
+    await expect(
+      t.withIdentity(ADMIN).mutation(api.testing.seedMyTestFootballStintLabel, args),
+    ).rejects.toThrow(/not enabled on this deployment/);
+    expect(await labelOf(t, sportId)).toBeNull();
+  });
+});
+
+/**
+ * NEO-771 — `testing.seedMyTestFootballLinks`, the specs' hop for a hand-made
+ * player's fixture football links and a hand-made team's fixture team code,
+ * locked like the other testing seeds.
+ */
+describe("NEO-771: the football links seed is locked like the other testing seeds", () => {
+  const args = { team: { name: "Nowhere Nobodies", nflverseTeam: "ZZN" } };
+  const planted = (t: ReturnType<typeof convexTest>) =>
+    t.run(async (ctx) => ({
+      teams: (await ctx.db.query("teams").collect()).filter((row) => row.externalIds !== undefined).length,
+      links: (await ctx.db.query("playerSourceIds").collect()).length,
+    }));
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test("refuses an anonymous caller and a signed-in non-admin", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    await expect(t.mutation(api.testing.seedMyTestFootballLinks, args)).rejects.toThrow(/Not authenticated/);
+    await expect(
+      t.withIdentity(SIGNED_IN).mutation(api.testing.seedMyTestFootballLinks, args),
+    ).rejects.toThrow(/Admin access required/);
+    expect(await planted(t)).toEqual({ teams: 0, links: 0 });
+  });
+
+  test("throws and writes nothing when TESTING_RESET_SECRET is unset", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "");
+    const t = convexTest(schema, modules);
+    await expect(
+      t.withIdentity(ADMIN).mutation(api.testing.seedMyTestFootballLinks, args),
+    ).rejects.toThrow(/not enabled on this deployment/);
+    expect(await planted(t)).toEqual({ teams: 0, links: 0 });
+  });
+});
+
+/**
  * NEO-677 — `testing.seedMyTestMlbFields`, the same hop's second seed (the
  * NEO-676 fields). Locked exactly like `seedMyTestMlbSuggestion`; behaviour is
  * pinned in `mlbSyncSuggestions.test.ts`.
@@ -5079,5 +5192,68 @@ describe("NEO-381: catalog stock photos", () => {
     const save = edits.indexOf("export const saveCatalogPhotoEdit = ");
     const handler = edits.indexOf("handler: async (ctx", save);
     expect(edits.slice(handler, handler + 200)).toMatch(/const adminId = await requireAdmin\(ctx\);/);
+  });
+});
+
+/**
+ * NEO-771 — `teamColorSources.chooseColorSource`, the one public action left
+ * in teamColorSources.ts after the Discover button went. Public because Team
+ * Management's colour picker calls it; admin-only because it fetches a stored
+ * candidate URL from our backend and writes team colours. Refused for a caller
+ * with no identity and for a signed-in non-admin, and a refusal fetches nothing
+ * and writes nothing. (Its behaviour is covered in teamColorSourcesResolve.test.ts.)
+ */
+describe("NEO-771: chooseColorSource (the Team Management colour pick) is admin-gated", () => {
+  const CANDIDATE = { name: "huskies", url: "https://teamcolorcodes.com/huskies-colors/" };
+
+  async function seedTeamWithCandidate(t: ReturnType<typeof convexTest>) {
+    return t.run(async (ctx) => {
+      const sportId = await ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Baseball",
+        platformData: {},
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      });
+      return ctx.db.insert("teams", {
+        name: "Huskies",
+        nameNormalized: "huskies",
+        sportId,
+        colorCandidates: [CANDIDATE],
+        lastUpdated: 1_700_000_000_000,
+      });
+    });
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test.each([
+    ["no identity", undefined, /Not authenticated/],
+    ["a signed-in non-admin", SIGNED_IN, /Admin access required/],
+  ])("refuses %s, fetches nothing and writes nothing", async (_who, identity, message) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const t = convexTest(schema, modules);
+    const teamId = await seedTeamWithCandidate(t);
+    const caller = identity ? t.withIdentity(identity) : t;
+
+    await expect(
+      caller.action(api.teamColorSources.chooseColorSource, { teamId, candidateIndex: 0 }),
+    ).rejects.toThrow(message);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    const team = await t.run(async (ctx) => ctx.db.get(teamId));
+    expect(team!.colors).toBeUndefined();
+    expect(team!.colorSource).toBeUndefined();
+  });
+
+  test("the gate is requireAdmin ahead of any read or fetch", () => {
+    const src = readFileSync(join(__dirname, "teamColorSources.ts"), "utf8");
+    const body = src.slice(src.indexOf("export const chooseColorSource = action("));
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeGreaterThan(-1);
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("ctx.runQuery"));
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("fetchTeamColors("));
   });
 });

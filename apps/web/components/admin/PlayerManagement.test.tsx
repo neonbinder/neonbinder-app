@@ -79,7 +79,6 @@ vi.mock("../../convex/_generated/api", () => ({
       nameFragmentCheck: "players.nameFragmentCheck",
       createByAdmin: "players.createByAdmin",
       savePlayerFields: "players.savePlayerFields",
-      enrichFromWikidata: "players.enrichFromWikidata",
       // NEO-313: the multi-sport athlete's own sports field, and the
       // read-only list of every card that links the player.
       setAdditionalSports: "players.setAdditionalSports",
@@ -100,6 +99,9 @@ vi.mock("../../convex/_generated/api", () => ({
       forTarget: "mlbSyncSuggestions.forTarget",
       approve: "mlbSyncSuggestions.approve",
       dismiss: "mlbSyncSuggestions.dismiss",
+      // NEO-771: the one "Remove Sync Links" button's read and write.
+      removeSyncLinksPreview: "mlbSyncSuggestions.removeSyncLinksPreview",
+      removeSyncLinks: "mlbSyncSuggestions.removeSyncLinks",
     },
   },
 }));
@@ -114,11 +116,16 @@ const lastArgs = (ref: string): Record<string, unknown> | undefined => {
 
 const mockCreateByAdmin = vi.fn();
 const mockSavePlayerFields = vi.fn();
-const mockEnrich = vi.fn();
 /** NEO-313 — the Sports field's own write, independent of Save. */
 const mockSetAdditionalSports = vi.fn();
 /** NEO-677 — MLB suggestions: the answers the screen's reads get, and the two writes. */
-let mlbTargets: { targetIds: string[]; capped: boolean } | undefined;
+let mlbTargets:
+  | {
+      targetIds: string[];
+      targetSources?: Array<{ targetId: string; syncSource?: string }>;
+      capped: boolean;
+    }
+  | undefined;
 let mlbList: { rows: unknown[]; capped: boolean } | undefined;
 let mlbForTarget: Record<string, unknown[]> = {};
 /** `n` pending players, each once: what the toggle and the counter count. */
@@ -128,6 +135,9 @@ const pendingTargetsOf = (n: number) => ({
 });
 const mockMlbApprove = vi.fn();
 const mockMlbDismiss = vi.fn();
+/** NEO-771 — what Remove Sync Links would take (`null`: the player holds no link), and its write. */
+let removePreview: unknown = null;
+const mockRemoveSyncLinks = vi.fn();
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string, args: Args) => {
@@ -141,12 +151,10 @@ vi.mock("convex/react", () => ({
     if (ref === "players.setAdditionalSports") return mockSetAdditionalSports;
     if (ref === "mlbSyncSuggestions.approve") return mockMlbApprove;
     if (ref === "mlbSyncSuggestions.dismiss") return mockMlbDismiss;
+    if (ref === "mlbSyncSuggestions.removeSyncLinks") return mockRemoveSyncLinks;
     return vi.fn();
   },
-  useAction: (ref: string) => {
-    if (ref === "players.enrichFromWikidata") return mockEnrich;
-    return vi.fn();
-  },
+  useAction: () => vi.fn(),
 }));
 
 /**
@@ -221,7 +229,14 @@ import PlayerManagement, { playerCounterSentence } from "./PlayerManagement";
 
 const SPORTS = [
   { _id: "sport-baseball", _creationTime: 1, level: "sport", value: "Baseball" },
-  { _id: "sport-football", _creationTime: 1, level: "sport", value: "Football" },
+  // NEO-771: football's sport row calls a managing stint "Head coach".
+  {
+    _id: "sport-football",
+    _creationTime: 1,
+    level: "sport",
+    value: "Football",
+    sportConfig: { managingStintLabel: "Head coach" },
+  },
 ];
 
 const GRIFFEY = {
@@ -506,6 +521,8 @@ function routeQuery(ref: string, args: Record<string, unknown>): unknown {
       return mlbList;
     case "mlbSyncSuggestions.forTarget":
       return mlbForTarget[args.targetId as string] ?? [];
+    case "mlbSyncSuggestions.removeSyncLinksPreview":
+      return removePreview;
     default:
       return undefined;
   }
@@ -528,6 +545,7 @@ beforeEach(() => {
   nearMatches = undefined;
   fragmentCheck = undefined;
   cardsForPlayerById = {};
+  removePreview = null;
   mlbTargets = { targetIds: [], capped: false };
   mlbList = { rows: [], capped: false };
   mlbForTarget = {};
@@ -537,7 +555,6 @@ beforeEach(() => {
   PLAYERS_BY_ID["p-gwynn"] = GWYNN;
   mockCreateByAdmin.mockResolvedValue({ id: "p-trout", created: true });
   mockSavePlayerFields.mockResolvedValue(null);
-  mockEnrich.mockResolvedValue(null);
   mockSetAdditionalSports.mockResolvedValue(null);
 });
 
@@ -562,7 +579,7 @@ function selectGriffey() {
 }
 
 /**
- * The detail panel's status line must render BELOW the Save / Re-enrich row,
+ * The detail panel's status line must render BELOW the Save row,
  * not in the page-level line at the top of the screen.
  *
  * Asserted as document order rather than "is inside the panel" because
@@ -1648,6 +1665,51 @@ describe("PlayerManagement — the detail panel", () => {
     ]);
   });
 
+  it("calls a managing stint what the player's sport calls it (NEO-771)", () => {
+    // Football's sport row says "Head coach"; the row, its Remove label and the
+    // add row's box all read it. Baseball (no label) keeps "Manager" above.
+    const coach = {
+      ...GRIFFEY,
+      sportId: "sport-football",
+      teamYears: [{ teamId: "t-reds", fromYear: 2026, toYear: 2027, role: "manager" }],
+    };
+    management = { players: [coach], totalCount: 1, truncated: false };
+    PLAYERS_BY_ID["p-griffey"] = coach;
+    render(<PlayerManagement />);
+    selectGriffey();
+
+    const rows = screen
+      .getByRole("list", { name: "Career history" })
+      .querySelectorAll("li");
+    expect(Array.from(rows).map((li) => li.querySelector("button")?.textContent)).toEqual([
+      "Cincinnati Reds · 2026–2027 · Head coach",
+    ]);
+    expect(screen.getByLabelText("Remove Cincinnati Reds 2026 head coach stint")).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Head coach" })).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: "Manager" })).toBeNull();
+  });
+
+  it("refuses a repeat managing stint in the sport's own word (NEO-771)", () => {
+    const coach = {
+      ...GRIFFEY,
+      sportId: "sport-football",
+      teamYears: [{ teamId: "t-reds", fromYear: 2026, toYear: 2027, role: "manager" }],
+    };
+    management = { players: [coach], totalCount: 1, truncated: false };
+    PLAYERS_BY_ID["p-griffey"] = coach;
+    render(<PlayerManagement />);
+    selectGriffey();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pick Cincinnati Reds" }));
+    fireEvent.change(screen.getByLabelText("Stint from year"), { target: { value: "2026" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Head coach" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add stint" }));
+
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Cincinnati Reds already has a head coach stint starting in 2026.",
+    );
+  });
+
   it("makes each stint row a button that edits it, not a link (NEO-735)", () => {
     // Jason, 2026-12-05: "edit stint is more valuable as the default click
     // option rather than linking to team". The row text is one button, so the
@@ -2446,72 +2508,68 @@ describe("PlayerManagement — the detail panel", () => {
     ).toBeTruthy();
   });
 
-  it("links to Wikidata safely, and says the link leaves the page", () => {
+  it("shows no Wikidata id, link or field: the id is a sync link, not something an admin edits (NEO-771)", () => {
     render(<PlayerManagement />);
     selectGriffey();
-
-    const link = screen.getByRole("link", {
-      name: "Wikidata Q313256 (opens in new tab)",
-    });
-    expect(link.getAttribute("href")).toBe(
-      "https://www.wikidata.org/wiki/Q313256",
-    );
-    expect(link.getAttribute("target")).toBe("_blank");
-    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
-    // NEO-645: a 24px floor on the link itself (axe target-size on a phone).
-    expect(link.className).toContain("min-h-6");
-  });
-
-  it("shows a malformed stored Wikidata id as text, never as a link", () => {
-    // NEO-212 security review. A stored `externalIds.wikidataId` is not
-    // necessarily operator-typed at the moment it renders: it can come from
-    // the SPARQL adapter, or from a row written before `savePlayerFields`
-    // validated the field. Interpolating it into an `href` is how a
-    // `javascript:` URL reaches an anchor, and React warns and renders it
-    // anyway. `wikidataUrl` returning null is the guard.
-    //
-    // The value is still shown — this is the admin page whose whole job is to
-    // let the operator SEE and fix a bad id — just never as a destination.
+    expect(screen.queryByRole("link", { name: /Wikidata/ })).toBeNull();
+    expect(screen.queryByLabelText("Wikidata id")).toBeNull();
+    expect(screen.queryByText(/Wikidata Q313256/)).toBeNull();
+    // Even a stored id that is not a Q-number shows nothing to see or fix here.
     management = { players: [BAD_QID_PLAYER], totalCount: 1, truncated: false };
+    cleanup();
     render(<PlayerManagement />);
     fireEvent.click(screen.getByRole("button", { name: /Dodgy Row/ }));
-
-    expect(screen.queryByRole("link", { name: /Wikidata/ })).toBeNull();
-    expect(screen.getByText("Wikidata javascript:alert(1)")).toBeTruthy();
-    for (const a of Array.from(document.querySelectorAll("a"))) {
-      expect(a.getAttribute("href") ?? "").not.toContain("javascript:");
-    }
+    expect(screen.queryByText(/javascript:alert/)).toBeNull();
+    expect(screen.queryByLabelText("Wikidata id")).toBeNull();
   });
 
-  it("prints Re-enrich's label in black on its blue fill", () => {
-    // NeonButton's `secondary` paints white on #00C2FF — 2.07:1, under SC
-    // 1.4.3's 4.5:1 floor. Black on the same blue is 10.1:1, and is already
-    // what "Add stint" above it does.
+  it("offers Remove Sync Links beside the name only when the player holds a link (NEO-771)", () => {
     render(<PlayerManagement />);
     selectGriffey();
+    // The preview is null: no link of any kind, so no button.
+    expect(screen.queryByRole("button", { name: "Remove Sync Links" })).toBeNull();
+    cleanup();
 
-    const button = screen.getByRole("button", {
-      name: "Re-enrich from Wikidata",
-    }) as HTMLElement;
-    // NEO-356: the role, black on every neon fill in both modes.
-    expect(button.style.getPropertyValue("--nb-ink")).toBe("var(--on-neon-blue)");
+    removePreview = { stints: [] };
+    render(<PlayerManagement />);
+    selectGriffey();
+    const buttons = screen.getAllByRole("button", { name: "Remove Sync Links" });
+    expect(buttons).toHaveLength(1);
+    // In the heading row, after the name's copy button; none of the old pink buttons.
+    const heading = screen.getByRole("heading", { level: 3, name: "Ken Griffey Jr." });
+    expect(heading.parentElement?.contains(buttons[0])).toBe(true);
+    expect(screen.queryByRole("button", { name: /Take off|Undo link/ })).toBeNull();
+    expect(screen.queryByText(/^Linked:/)).toBeNull();
   });
 
-  it("queues a re-enrichment and says it is coming", async () => {
+  it("Remove Sync Links confirms, sends what the dialog listed, and the note takes over (NEO-771)", async () => {
+    removePreview = { birthDate: "1969-11-21", birthYear: 1969, stints: [] };
+    mockRemoveSyncLinks.mockResolvedValue({ status: "removed", asked: false });
     render(<PlayerManagement />);
     selectGriffey();
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Re-enrich from Wikidata" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove Sync Links" }));
+    expect(
+      screen.getByRole("dialog", { name: "Remove sync links from Ken Griffey Jr.?" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Yes, remove them" }));
     await waitFor(() =>
-      expect(mockEnrich).toHaveBeenCalledWith({ id: "p-griffey" }),
+      expect(mockRemoveSyncLinks).toHaveBeenCalledWith({
+        playerId: "p-griffey",
+        expect: { birthDate: "1969-11-21", stints: [] },
+      }),
     );
-    const said = await screen.findByText(
-      "Enrichment queued — it lands in a moment.",
-    );
-    expect(said.getAttribute("role")).toBe("status");
-    expectBelowTheActionRow(said);
+    expect(await screen.findByText("Sync links removed.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Saving never carries a Wikidata id from this panel.
+    expect(mockSavePlayerFields).not.toHaveBeenCalled();
+  });
+
+  it("has no Re-enrich from Wikidata button (Jason, 2026-12-09)", () => {
+    render(<PlayerManagement />);
+    selectGriffey();
+
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Re-enrich/ })).toBeNull();
   });
 
   it("confirms a save under the button that was pressed", async () => {
@@ -2589,16 +2647,13 @@ describe("PlayerManagement — an enrichment landing under an open panel", () =>
     // The bug NEO-235 was filed for: `createByAdmin` schedules enrichment, the
     // row grows stints/QID/HoF seconds later, and every part of the screen
     // reading the row directly moved while the draft did not — so the header
-    // link showed the QID over a Wikidata box that was still empty.
+    // link showed the QID over a box that was still empty.
     const { rerender } = render(<PlayerManagement />);
     fireEvent.click(screen.getByRole("button", { name: /Mike Trout/ }));
     expect(screen.getByText("No stints recorded yet.")).toBeTruthy();
 
     enrichUnderTheOpenPanel(rerender);
 
-    expect(
-      (screen.getByLabelText("Wikidata id") as HTMLInputElement).value,
-    ).toBe("Q194298");
     expect(
       (screen.getByRole("checkbox", { name: "Hall of Fame" }) as HTMLInputElement)
         .checked,
@@ -2625,9 +2680,6 @@ describe("PlayerManagement — an enrichment landing under an open panel", () =>
     expect(
       (screen.getByLabelText("Player name") as HTMLInputElement).value,
     ).toBe("Michael Trout");
-    expect(
-      (screen.getByLabelText("Wikidata id") as HTMLInputElement).value,
-    ).toBe("");
     const notice = screen.getByText(
       "This player was updated elsewhere — Reload to see the latest.",
     );
@@ -2639,8 +2691,9 @@ describe("PlayerManagement — an enrichment landing under an open panel", () =>
       (screen.getByLabelText("Player name") as HTMLInputElement).value,
     ).toBe("Mike Trout");
     expect(
-      (screen.getByLabelText("Wikidata id") as HTMLInputElement).value,
-    ).toBe("Q194298");
+      (screen.getByRole("checkbox", { name: "Hall of Fame" }) as HTMLInputElement)
+        .checked,
+    ).toBe(true);
     expect(screen.getByText("Cincinnati Reds · 2011–present")).toBeTruthy();
     expect(screen.queryByText(/updated elsewhere/)).toBeNull();
   });
@@ -3648,8 +3701,7 @@ describe("NEO-677: MLB suggestions", () => {
     renderScreen();
     fireEvent.click(screen.getByRole("button", { name: /Tony Gwynn/ }));
     const group = screen.getByRole("group", { name: "MLB suggestion: birth date" });
-    expect(group.textContent).toContain("Ours: May 4, 1961");
-    expect(group.textContent).toContain("MLB: May 4, 1960");
+    expect(group.textContent).toContain("Birth date: ours May 4, 1961, MLB May 4, 1960");
     const note = screen.getByText("Our birth year doesn't match our stored birth date (1961)");
     expect(group.contains(note)).toBe(false);
     expect(group.nextElementSibling?.contains(note)).toBe(true);
@@ -3721,8 +3773,7 @@ describe("NEO-677: MLB suggestions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Tony Gwynn" }));
     expect(screen.getByTestId("search").textContent).toBe("?player=p-gwynn&review=1");
     const group = screen.getByRole("group", { name: "MLB suggestion: name" });
-    expect(group.textContent).toContain("Ours: Tony Gwynn");
-    expect(group.textContent).toContain("MLB: Anthony Gwynn");
+    expect(group.textContent).toContain("Name: ours Tony Gwynn, MLB Anthony Gwynn");
     // The block follows the panel's heading (which takes focus, so Tab lands
     // in the block next) and sits above the panel's own fields.
     const heading = screen.getByRole("heading", { name: "Tony Gwynn" });
@@ -3744,6 +3795,35 @@ describe("NEO-677: MLB suggestions", () => {
     rerender(<PlayerManagement />);
     expect(screen.queryByRole("button", { name: /^Needs review/ })).toBeNull();
     expect(screen.getByRole("button", { name: /Ken Griffey Jr\./ })).toBeTruthy();
+  });
+
+  it("names the source that is asking: nflverse, MLB, or both (NEO-771)", () => {
+    mlbTargets = {
+      targetIds: ["p-rice", "p-griffey"],
+      targetSources: [
+        { targetId: "p-rice", syncSource: "nflverse" },
+        { targetId: "p-griffey" },
+        { targetId: "p-griffey", syncSource: "nflverse" },
+      ],
+      capped: false,
+    };
+    render(<PlayerManagement />);
+    const noteOf = (name: RegExp) => {
+      const row = screen.getByRole("button", { name });
+      const glyph = [...row.querySelectorAll("span[aria-hidden='true']")].find(
+        (el) => el.textContent === "●",
+      ) as HTMLElement;
+      const note = document.getElementById(row.getAttribute("aria-describedby") as string);
+      return { title: glyph.getAttribute("title"), note: note?.textContent };
+    };
+    expect(noteOf(/Jerry Rice/)).toEqual({
+      title: "nflverse has a suggestion",
+      note: "nflverse has a suggestion.",
+    });
+    expect(noteOf(/Ken Griffey Jr\./)).toEqual({
+      title: "MLB and nflverse have a suggestion",
+      note: "MLB and nflverse have a suggestion.",
+    });
   });
 
   it("marks a row that has a suggestion without changing its name", () => {

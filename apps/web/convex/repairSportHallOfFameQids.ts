@@ -57,10 +57,10 @@
  * already carrying an enrichment marker, and `isHallOfFame: false` is a
  * marker — it is a real answer ("we looked, they are not in the Hall"), which
  * is exactly what every player looked up under a wrong QID has stored. Those
- * rows keep their stored `false` until an admin presses **"Re-enrich from
- * Wikidata"** in Player Management, which is the `force: true` path and the
- * only sanctioned way to re-run a lookup for a known player. This repair fixes
- * the CONFIG; re-enriching the affected players is a separate, deliberate act.
+ * rows keep their stored `false`: nothing re-runs a lookup for a known player
+ * (the admin Re-enrich button and its `force` arg were removed 2026-12-09), so
+ * an admin corrects the affected players by hand. This repair fixes the CONFIG
+ * only.
  *
  * ## Idempotent
  *

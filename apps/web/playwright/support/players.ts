@@ -155,6 +155,17 @@ export function teamChip(scope: Page | Locator, full: string): Locator {
 }
 
 /**
+ * One line of the open player's "Career history" list whose text holds `<team> · <from>–<to>`
+ * (a substring: a managing stint's " · <label>" tail still matches).
+ */
+export function careerLine(page: Page, team: string, from: number, to: number): Locator {
+  return page
+    .getByRole("list", { name: "Career history" })
+    .getByRole("listitem")
+    .filter({ hasText: `${team} · ${from}–${to}` });
+}
+
+/**
  * In the open player's career editor: one stint on a team already on file, staged by "Add team"
  * (typing `search`, a single token, and picking the option whose name starts `Add <full>` in
  * "Team typeahead results", so two eras sharing the token are told apart by their whole names),

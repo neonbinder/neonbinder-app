@@ -8,8 +8,8 @@
  * read "No Wikidata match found" for a name Wikidata knows.
  *
  * The distinction now travels as a THROW of `WikidataUnavailableError` from
- * the four `wikidataPool` work items (`enrichPlayer`, `enrichTeam`,
- * `enrichLeague`, `runEntityReviewLookup`), which the pool retries with
+ * the `wikidataPool` work items (`enrichPlayer`, `enrichLeague` and Tidy Up's
+ * `runTidyLookup`), which the pool retries with
  * backoff (convex/wikidataPool.ts carries the ladder and its arithmetic). The
  * lookup functions themselves stay no-throw — see `LookupTrace` in
  * convex/adapters/wikidata.ts for why the signal is raised by the work item

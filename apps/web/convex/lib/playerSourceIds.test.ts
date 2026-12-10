@@ -1,0 +1,181 @@
+/**
+ * NEO-771 — the owner of `playerSourceIds`: a link is attached once, never
+ * overwritten, never stolen, and moves only with a merge.
+ */
+import { convexTest } from "convex-test";
+import { describe, expect, test } from "vitest";
+import schema from "../schema";
+import type { Id } from "../_generated/dataModel";
+import {
+  linkPlayerSourceId,
+  movePlayerSourceIds,
+  planMoveSourceIds,
+  playerIdsBySourceId,
+  sourceIdsOfPlayer,
+  unlinkPlayerSourceId,
+} from "./playerSourceIds";
+
+const modules = (import.meta as unknown as {
+  glob: (pattern: string) => Record<string, () => Promise<unknown>>;
+}).glob("../**/*.*s");
+
+type T = ReturnType<typeof convexTest>;
+
+// Invented names and ids only.
+const GSIS_A = "00-0091234";
+const GSIS_B = "00-0095678";
+
+async function world(): Promise<{ t: T; a: Id<"players">; b: Id<"players">; c: Id<"players"> }> {
+  const t = convexTest(schema, modules);
+  const ids = await t.run(async (ctx) => {
+    const sportId = await ctx.db.insert("selectorOptions", {
+      level: "sport",
+      value: "Football",
+      platformData: {},
+      children: [],
+      lastUpdated: 1,
+    });
+    const player = (name: string) =>
+      ctx.db.insert("players", {
+        name,
+        nameNormalized: name.toLowerCase(),
+        sportId,
+        lastUpdated: 1,
+      });
+    return { a: await player("Zed Quillfeather"), b: await player("Orin Vasquell"), c: await player("Tam Brightwater") };
+  });
+  return { t, ...ids };
+}
+
+const allRows = (t: T) => t.run((ctx) => ctx.db.query("playerSourceIds").collect());
+
+describe("linkPlayerSourceId", () => {
+  test("links, then reads back both ways", async () => {
+    const { t, a } = await world();
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", GSIS_A))).toBe("linked");
+    expect(await t.run((ctx) => playerIdsBySourceId(ctx, "gsisId", GSIS_A))).toEqual([a]);
+    expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, a))).toEqual({ gsisId: GSIS_A });
+  });
+
+  test("the same value again is alreadyLinked and writes nothing", async () => {
+    const { t, a } = await world();
+    await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", GSIS_A));
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", GSIS_A))).toBe("alreadyLinked");
+    expect(await allRows(t)).toHaveLength(1);
+  });
+
+  test("a different value in a held slot is playerHoldsOther, never an overwrite", async () => {
+    const { t, a } = await world();
+    await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", GSIS_A));
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", GSIS_B))).toBe("playerHoldsOther");
+    expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, a))).toEqual({ gsisId: GSIS_A });
+  });
+
+  test("a value another live player holds is heldByOther, never stolen", async () => {
+    const { t, a, b } = await world();
+    await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", GSIS_A));
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, b, "gsisId", GSIS_A))).toBe("heldByOther");
+    expect(await t.run((ctx) => playerIdsBySourceId(ctx, "gsisId", GSIS_A))).toEqual([a]);
+  });
+
+  test("a value that fails the slot's guard is invalid and writes nothing", async () => {
+    const { t, a } = await world();
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", "0033873"))).toBe("invalid");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "espnAthleteId", "4431611.0"))).toBe("invalid");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "nflverseCoach", " Bill Callahan"))).toBe("invalid");
+    expect(await allRows(t)).toEqual([]);
+  });
+
+  test("slots are independent: one player holds a gsis id, an ESPN id and a coach key", async () => {
+    const { t, a } = await world();
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", GSIS_A))).toBe("linked");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "espnAthleteId", "4431611"))).toBe("linked");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "nflverseCoach", "Bill Callahan"))).toBe("linked");
+    expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, a))).toEqual({
+      gsisId: GSIS_A,
+      espnAthleteId: "4431611",
+      nflverseCoach: "Bill Callahan",
+    });
+  });
+
+  test("a row whose player is gone is skipped by reads and deleted in passing by a link", async () => {
+    const { t, a, b } = await world();
+    await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", GSIS_A));
+    await t.run((ctx) => ctx.db.delete(a));
+    expect(await t.run((ctx) => playerIdsBySourceId(ctx, "gsisId", GSIS_A))).toEqual([]);
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, b, "gsisId", GSIS_A))).toBe("linked");
+    const rows = await allRows(t);
+    expect(rows.map((r) => r.playerId)).toEqual([b]);
+  });
+});
+
+describe("playerIdsBySourceId", () => {
+  test("take(2): a planted second holder is seen, so the caller asks", async () => {
+    const { t, a, b, c } = await world();
+    await t.run(async (ctx) => {
+      // Planted past the owner's guard: the index is not unique.
+      for (const playerId of [a, b, c]) {
+        await ctx.db.insert("playerSourceIds", { playerId, slot: "gsisId", value: GSIS_A });
+      }
+    });
+    expect(await t.run((ctx) => playerIdsBySourceId(ctx, "gsisId", GSIS_A))).toEqual([a, b]);
+    expect(await t.run((ctx) => playerIdsBySourceId(ctx, "gsisId", GSIS_A, 3))).toEqual([a, b, c]);
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, c, "gsisId", GSIS_A))).toBe("alreadyLinked");
+  });
+
+  test("a value in another slot is not a holder", async () => {
+    const { t, a } = await world();
+    await t.run((ctx) => linkPlayerSourceId(ctx, a, "nflverseCoach", "Bill Callahan"));
+    expect(await t.run((ctx) => playerIdsBySourceId(ctx, "gsisId", "Bill Callahan"))).toEqual([]);
+  });
+});
+
+describe("unlinkPlayerSourceId", () => {
+  test("deletes the player's row in one slot, leaving the others", async () => {
+    const { t, a } = await world();
+    await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", GSIS_A));
+    await t.run((ctx) => linkPlayerSourceId(ctx, a, "espnAthleteId", "4431611"));
+    expect(await t.run((ctx) => unlinkPlayerSourceId(ctx, a, "gsisId"))).toBe(1);
+    expect(await t.run((ctx) => unlinkPlayerSourceId(ctx, a, "gsisId"))).toBe(0);
+    expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, a))).toEqual({ espnAthleteId: "4431611" });
+  });
+});
+
+describe("merge: planMoveSourceIds and movePlayerSourceIds", () => {
+  test("rows move onto the kept player; a shared equal value is one row", async () => {
+    const { t, a, b } = await world();
+    await t.run(async (ctx) => {
+      await linkPlayerSourceId(ctx, b, "gsisId", GSIS_A);
+      await linkPlayerSourceId(ctx, b, "nflverseCoach", "Bill Callahan");
+      expect(await linkPlayerSourceId(ctx, a, "nflverseCoach", "Bill Callahan")).toBe("heldByOther");
+    });
+    // Two rows naming one person: plant the equal value on `a` as a duplicate.
+    await t.run((ctx) =>
+      ctx.db.insert("playerSourceIds", { playerId: a, slot: "nflverseCoach", value: "Bill Callahan" }),
+    );
+    expect(await t.run((ctx) => planMoveSourceIds(ctx, b, a))).toEqual({ conflicts: [] });
+    expect(await t.run((ctx) => movePlayerSourceIds(ctx, b, a))).toBe(1);
+    expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, a))).toEqual({
+      gsisId: GSIS_A,
+      nflverseCoach: "Bill Callahan",
+    });
+    expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, b))).toEqual({});
+    expect(await allRows(t)).toHaveLength(2);
+  });
+
+  test("different values in one slot are reported, and a move over one throws", async () => {
+    const { t, a, b } = await world();
+    await t.run(async (ctx) => {
+      await linkPlayerSourceId(ctx, a, "gsisId", GSIS_A);
+      await linkPlayerSourceId(ctx, b, "gsisId", GSIS_B);
+      await linkPlayerSourceId(ctx, b, "espnAthleteId", "4431611");
+    });
+    expect(await t.run((ctx) => planMoveSourceIds(ctx, b, a))).toEqual({ conflicts: ["gsisId"] });
+    await expect(t.run((ctx) => movePlayerSourceIds(ctx, b, a))).rejects.toThrow();
+    // Rolled back: nothing moved.
+    expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, b))).toEqual({
+      gsisId: GSIS_B,
+      espnAthleteId: "4431611",
+    });
+  });
+});

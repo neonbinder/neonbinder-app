@@ -1953,6 +1953,17 @@ describe("CareerTeamEntry — the Manager box (NEO-678)", () => {
     expect(screen.getByText("Manager")).toBeTruthy();
   });
 
+  it("reads the sport's own word for a managing stint (NEO-771)", () => {
+    const { onAdd } = renderEntry({ managerLabel: "Head coach" });
+    expect(screen.getByText("Head coach")).toBeTruthy();
+    expect(screen.queryByText("Manager")).toBeNull();
+    typeName("Las Vegas Raiders");
+    fireEvent.change(screen.getByLabelText("From year"), { target: { value: "2002" } });
+    fireEvent.click(managerBox("Head coach"));
+    fireEvent.click(screen.getByRole("button", { name: "Add career team" }));
+    expect(onAdd).toHaveBeenCalledWith({ name: "Las Vegas Raiders", fromYear: 2002, role: "manager" });
+  });
+
   it("the reported draft follows the box", () => {
     const PADRES = "t-padres" as unknown as Id<"teams">;
     const onDraftChange = vi.fn();

@@ -103,6 +103,7 @@ On success it prints the per-table counts:
   "leaguesDeleted": 3,
   "mlbSyncSuggestionsDeleted": 0,
   "playerAliasesDeleted": 41,
+  "playerSourceIdsDeleted": 0,
   "playerSportsDeleted": 4,
   "playersDeleted": 288,
   "publishedChecklistChunksDeleted": 31,
