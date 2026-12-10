@@ -1099,19 +1099,50 @@ describe("MySlabs drain: a lost create is held, then released by the collector (
       await ctx.db.patch(st!._id, { drainLeaseToken: "run-1", drainLeaseExpiresAt: expiresAt });
     });
 
-  test("while the owner's drain lease is held a release is refused and writes nothing; a lapsed lease does not block it", async () => {
+  test("while the owner's drain lease is held a release is refused and writes nothing, even past the lease's expiry", async () => {
     const s = await setup();
     const { v, card } = await heldCard(s);
-    await holdLease(s, Date.now() + 60_000);
-    expect(await release(s, card)).toEqual({ ok: false, error: "A sync is running. Try again in a moment." });
-    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
-    expect((await record(s, v.variantId))?.problems).toEqual([{ cardId: card, reason: "mayBeListed" }]);
-    expect(await outbox(s)).toEqual([]);
+    const refused = { ok: false, error: "A sync is running. Try again in a moment." };
+    for (const expiresAt of [Date.now() + 60_000, Date.now() - 1]) {
+      await holdLease(s, expiresAt);
+      expect(await release(s, card)).toEqual(refused);
+      expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
+      expect((await record(s, v.variantId))?.problems).toEqual([{ cardId: card, reason: "mayBeListed" }]);
+      expect(await outbox(s)).toEqual([]);
+    }
+  });
 
-    await holdLease(s, Date.now() - 1);
+  test("a dead run (drainRunDeadAt set) does not block a release", async () => {
+    const s = await setup();
+    const { card } = await heldCard(s);
+    await holdLease(s, Date.now() + 60_000);
+    await s.t.run(async (ctx) => {
+      const st = await ctx.db.query("marketplaceListingStates").first();
+      await ctx.db.patch(st!._id, { drainRunDeadAt: Date.now() - 1000 });
+    });
     expect(await release(s, card)).toEqual({ ok: true });
     expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "ended" });
     expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test("no lease token allows a release", async () => {
+    const s = await setup();
+    const { card } = await heldCard(s);
+    expect(await release(s, card)).toEqual({ ok: true });
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "ended" });
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test("releasing a card whose only problem is the hold drops skipped by one, from the stored count", async () => {
+    const s = await setup();
+    const { v, card } = await heldCard(s);
+    await s.t.run(async (ctx) => {
+      const rec = await ctx.db.query("marketplaceListingSyncs").first();
+      // Other cards past the stored cap are counted in skipped but not in the list.
+      await ctx.db.patch(rec!._id, { counts: { ...rec!.counts!, skipped: 7 } });
+    });
+    expect(await release(s, card)).toEqual({ ok: true });
+    expect(await record(s, v.variantId)).toMatchObject({ problems: [], counts: { skipped: 6 } });
   });
 
   test("releasing a card that has another problem keeps it counted as skipped", async () => {

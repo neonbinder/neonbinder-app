@@ -340,13 +340,16 @@ export const releaseMyslabsPosting = mutation({
     if (!ownerId) return { ok: false as const, error: "Sign in to do that." };
     const refuse = { ok: false as const, error: "NeonBinder is not holding this card for MySlabs." };
     // A run holds the owner's lease: it reads and writes these same links and
-    // the sync record, so a release now would race it. Same expiry rule as
-    // `claimDrain` (a lease past its time is not held).
+    // the sync record, so a release now would race it. Nothing renews the lease,
+    // so a long run outlives its expiry: refuse for as long as the token is held
+    // and the run is not known dead. The watcher (`watchDrainRun`) stamps
+    // `drainRunDeadAt` when the run ends and clears the token after its grace,
+    // so a crashed run cannot block a release forever.
     const ownerState = await ctx.db
       .query("marketplaceListingStates")
       .withIndex("by_owner_platform", (q) => q.eq("ownerId", ownerId).eq("platform", "myslabs"))
       .unique();
-    if (ownerState?.drainLeaseToken !== undefined && (ownerState.drainLeaseExpiresAt ?? 0) > Date.now()) {
+    if (ownerState?.drainLeaseToken !== undefined && ownerState.drainRunDeadAt === undefined) {
       return { ok: false as const, error: "A sync is running. Try again in a moment." };
     }
     // The caller's own links only: the index prefix is the owner.
@@ -375,9 +378,12 @@ export const releaseMyslabsPosting = mutation({
     await ctx.db.patch(sync._id, {
       problems: kept,
       ...(sync.problemsTotal !== undefined ? { problemsTotal: Math.max(0, sync.problemsTotal - dropped) } : {}),
-      // The drain counts skipped as distinct cards with a problem, so the card
-      // stays counted when it has another problem besides this hold.
-      ...(sync.counts ? { counts: { ...sync.counts, skipped: distinctCards(kept) } } : {}),
+      // The drain counts skipped as distinct cards with a problem, but the
+      // stored list is capped, so recount from the stored count: the card
+      // leaves it only when none of its other problems is in what is kept.
+      ...(sync.counts
+        ? { counts: { ...sync.counts, skipped: Math.max(0, sync.counts.skipped - (kept.some((p) => p.cardId === args.cardId) ? 0 : 1)) } }
+        : {}),
       lastUpdated: now,
     });
     await enqueueListingCards(ctx, { ownerId, cardIds: [args.cardId], platforms: ["myslabs"] });
