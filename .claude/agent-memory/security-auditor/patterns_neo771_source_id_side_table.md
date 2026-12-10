@@ -33,3 +33,15 @@ Where to look next time a source slot is added:
 **How to apply:** any further sync source (cfbd is next) or new slot. Related:
 [[patterns_public_surface_prs_skip_the_guards_file_pins]], [[patterns_neo701_undo_link_and_split]],
 [[patterns_neo677_nightly_external_sync]].
+
+Delta (per-link undo folded into one "Remove Sync Links", same ticket):
+- Folding per-link undos into one remove-all mutation is safe when the preview returns only
+  the combined take-back (birth date/year, labelled stints) and the mutation recomputes the
+  same union and compares it to `expect` before any write. `expect` binds the data that goes,
+  not WHICH links go: a link that writes nothing beside itself (Wikidata, ESPN, coach key)
+  arriving after the preview is removed without being shown. Fine for a remove-everything
+  intent; a finding if a future version removes a chosen subset.
+- Retiring a client field (the Wikidata id input) leaves the server arg (`savePlayerFields`
+  `wikidataId`) as an admin-only door nothing calls; grep the mutation's args when a field leaves.
+- The guards-file world now seeds an mlbamId + a gsis link, so the remove write-nothing entry
+  is not vacuous; it seeds no wikidataId, so the no-value pin does not cover a QID.
