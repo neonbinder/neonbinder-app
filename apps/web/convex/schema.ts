@@ -12,6 +12,9 @@ import {
 import { parentClubsValidator } from "./lib/parentClubs";
 import { playerSourceSlotValidator } from "./lib/sourceSlots";
 import {
+  cfbdCallsValidator,
+  cfbdStagedBlobValidator,
+  collegeHistoryValidator,
   footballCoachHistoryValidator,
   footballSyncPassValidator,
   syncLastRunValidator,
@@ -3555,6 +3558,11 @@ export default defineSchema({
       // era rows, so `by_nflverse_team` can return several and the caller
       // picks by season, exactly as with `mlbamId`.
       nflverseTeam: v.optional(v.string()),
+      // NEO-772: CollegeFootballData.com's team id, a link only (guard:
+      // lib/sourceSlots.ts isCfbdTeamId). NOT unique: a school spans NB era
+      // rows, so `by_cfbd_team_id` can return several and the caller picks by
+      // season, exactly as with `mlbamId`.
+      cfbdTeamId: v.optional(v.number()),
     })),
     lastUpdated: v.number(),
   })
@@ -3577,6 +3585,9 @@ export default defineSchema({
     // NEO-771: every NB era row carrying one nflverse team code (roster and
     // coach rows find their team by code + season; the link pass fills it).
     .index("by_nflverse_team", ["externalIds.nflverseTeam"])
+    // NEO-772: every NB era row carrying one CFBD team id (college roster and
+    // coach rows find their school by id + season; the link script fills it).
+    .index("by_cfbd_team_id", ["externalIds.cfbdTeamId"])
     // NEO-212: mirrors players.search_name. The entity-review wizard's team
     // pickers (and the team editor's) were the same 500-row fetch + client-side
     // `.includes()` filter that NEO-147 removed from the player typeahead —
@@ -3893,6 +3904,14 @@ export default defineSchema({
     lastRun: v.optional(syncLastRunValidator),
     // D18: only the nflCoachHistory row has it.
     coachHistory: v.optional(footballCoachHistoryValidator),
+    // NEO-772 (P11): only the collegeHistory row has it.
+    collegeHistory: v.optional(collegeHistoryValidator),
+    // NEO-772 (P3): CFBD calls reserved this UTC month; only the
+    // collegeRosters row has it.
+    cfbdCalls: v.optional(cfbdCallsValidator),
+    // NEO-772 (P2): the run's staged CFBD blob in file storage, so the next
+    // run deletes an orphan; only the collegeRosters row (the college lease).
+    cfbdStagedBlob: v.optional(cfbdStagedBlobValidator),
     lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
   })
     // The one read: a pass's row at the start of a run (cursor + lease) and at the end.

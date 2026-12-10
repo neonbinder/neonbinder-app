@@ -111,3 +111,4 @@
 - [DB vocabulary over the code chip table](db-vocabulary-over-code-chip-table.md) — DB tags add names/drop only; pass map to pure helpers; stored titles need retitle; E2E per-worker token
 - [Retry red at credentials gate = refused reset](retry-red-at-credentials-gate-is-a-refused-failure-reset.md) — FAILED failure-reset leaves no BSC sign-in; seed clear misses polled orders (NEO-669/755)
 - [Per-card refusal E2E triggers](per-card-refusal-e2e-triggers.md) — eBay ebayError; MySlabs forbidden on PUT (POST 403 = notSeller); probed MySlabs refusals unreachable via NB data
+- [Sync carry caps shape bulk history](sync-carry-caps-shape-bulk-history.md) — plan/apply carry capped 8000; bulk history per team; own run per source; stage big files once

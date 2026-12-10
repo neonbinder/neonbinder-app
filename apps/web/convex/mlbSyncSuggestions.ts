@@ -310,6 +310,7 @@ async function findSourceSportId(
 ): Promise<Id<"selectorOptions"> | null> {
   switch (syncSource) {
     case "nflverse":
+    case "cfbd":
       return await findFootballSportId(ctx);
   }
 }
@@ -882,8 +883,9 @@ export const sweepResolved = internalMutation({
     cursor: v.optional(v.union(v.string(), v.null())),
     /**
      * NEO-771 (S5): whose rows this sweep judges. Absent = MLB's (the MLB
-     * nightly, as before); "nflverse" = the football nightly's. Each sync
-     * sweeps only its own rows, under its own flag.
+     * nightly, as before); "nflverse" = the football nightly's; "cfbd" = the
+     * college nightly's (NEO-772). Each sync sweeps only its own rows, under
+     * its own flag.
      */
     syncSource: v.optional(syncSourceValidator),
   },
@@ -899,6 +901,9 @@ export const sweepResolved = internalMutation({
     }
     if (args.syncSource === "nflverse" && process.env.FOOTBALL_SYNC_ENABLED !== "true") {
       throw new ConvexError("The football sync is off (FOOTBALL_SYNC_ENABLED is not true).");
+    }
+    if (args.syncSource === "cfbd" && process.env.COLLEGE_SYNC_ENABLED !== "true") {
+      throw new ConvexError("The college football sync is off (COLLEGE_SYNC_ENABLED is not true).");
     }
     const page = await ctx.db
       .query("mlbSyncSuggestions")

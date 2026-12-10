@@ -15,14 +15,26 @@ import { v, type Infer } from "convex/values";
 /** The longest value any source slot may hold (a coach name is the long one). */
 export const MAX_SOURCE_ID_LENGTH = 120;
 
-/** Player slots that live in `playerSourceIds`. PR 2 adds "cfbdAthleteId", "cfbdCoachId". */
+/** Player slots that live in `playerSourceIds`. */
 export const playerSourceSlotValidator = v.union(
   v.literal("gsisId"), // nflverse gsis_id, e.g. "00-0033873"
   v.literal("espnAthleteId"), // nflverse espn_id; a link only, nothing reads ESPN
   v.literal("nflverseCoach"), // games.csv home_coach/away_coach, exactly as written
+  // NEO-772: CollegeFootballData.com's athlete id. CFBD's athlete id is ESPN's,
+  // so it has the ESPN shape; it sits in its own slot all the same.
+  v.literal("cfbdAthleteId"),
+  // NEO-772: CFBD's head-coach id, a number at the source, stored as its
+  // decimal text so the table keeps one `value` type.
+  v.literal("cfbdCoachId"),
 );
 export type PlayerSourceSlot = Infer<typeof playerSourceSlotValidator>;
-export const PLAYER_SOURCE_SLOTS = ["gsisId", "espnAthleteId", "nflverseCoach"] as const;
+export const PLAYER_SOURCE_SLOTS = [
+  "gsisId",
+  "espnAthleteId",
+  "nflverseCoach",
+  "cfbdAthleteId",
+  "cfbdCoachId",
+] as const;
 
 /**
  * Each slot in the operator's words: the merge refusal names the differing
@@ -32,12 +44,14 @@ export const SOURCE_SLOT_WORDS: Record<PlayerSourceSlot, string> = {
   gsisId: "NFL player id",
   espnAthleteId: "ESPN id",
   nflverseCoach: "NFL coach link",
+  cfbdAthleteId: "college player id",
+  cfbdCoachId: "college coach link",
 };
 
-/** Which sync raised a suggestion. Absent on a row = MLB. PR 2 adds "cfbd". */
-export const syncSourceValidator = v.union(v.literal("nflverse"));
+/** Which sync raised a suggestion. Absent on a row = MLB. "cfbd" = the college nightly (NEO-772). */
+export const syncSourceValidator = v.union(v.literal("nflverse"), v.literal("cfbd"));
 export type SyncSource = Infer<typeof syncSourceValidator>;
-export const SYNC_SOURCES = ["nflverse"] as const;
+export const SYNC_SOURCES = ["nflverse", "cfbd"] as const;
 
 /** nflverse's gsis id: two digits, a dash, seven digits ("00-0033873"). */
 export function isGsisId(x: unknown): x is string {
@@ -77,6 +91,24 @@ export function isNflverseTeamCode(x: unknown): x is string {
   return typeof x === "string" && /^[A-Z]{2,4}$/.test(x);
 }
 
+/** A CFBD athlete id: ESPN's athlete id, so the same canonical decimal text. */
+export function isCfbdAthleteId(x: unknown): x is string {
+  return isEspnAthleteId(x);
+}
+
+/** A CFBD coach id as canonical decimal text of a positive safe integer ("1", "4528"). */
+export function isCfbdCoachId(x: unknown): x is string {
+  return typeof x === "string" && /^[1-9]\d*$/.test(x) && Number.isSafeInteger(Number(x));
+}
+
+/**
+ * CFBD's team id (`/teams` `id`, roster and coach rows' team), a link only,
+ * stored as a number on `teams.externalIds.cfbdTeamId` like `mlbamId`.
+ */
+export function isCfbdTeamId(x: unknown): x is number {
+  return typeof x === "number" && Number.isSafeInteger(x) && x > 0;
+}
+
 /** The guard for one player slot. */
 export function isPlayerSourceValue(slot: PlayerSourceSlot, x: unknown): x is string {
   switch (slot) {
@@ -86,5 +118,9 @@ export function isPlayerSourceValue(slot: PlayerSourceSlot, x: unknown): x is st
       return isEspnAthleteId(x);
     case "nflverseCoach":
       return isNflverseCoachKey(x);
+    case "cfbdAthleteId":
+      return isCfbdAthleteId(x);
+    case "cfbdCoachId":
+      return isCfbdCoachId(x);
   }
 }

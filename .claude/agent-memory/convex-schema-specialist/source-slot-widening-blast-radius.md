@@ -1,0 +1,35 @@
+---
+name: source-slot-widening-blast-radius
+description: Widening lib/sourceSlots.ts (player slot union or SyncSource) reaches bulkLoad ID_SLOTS + two return-validator unions, the sweep flag switch, and a client SOURCE_WORDS index that only root tsc sees
+metadata:
+  type: project
+---
+
+Adding a player slot to `playerSourceSlotValidator` / `PLAYER_SOURCE_SLOTS`, or a
+source to `syncSourceValidator`, is not schema-only. Measured on the NEO-772 CFBD
+widening:
+
+- **Convex typecheck (the gate), 4 errors in `bulkLoad.ts`:** `ID_SLOTS` needs an
+  entry per slot (label, guard, storage), and two return-validator literal unions
+  (`rosterBirthYearCheckValidator`, the `matchedBy` union) need the slot literal.
+  Adding those is behaviour-neutral until a loader row sends the slot.
+- **Exhaustive switches in `mlbSyncSuggestions.ts`:** `findSourceSportId` (TS
+  enforces it) and the `sweepResolved` flag check (TS does NOT enforce it; a new
+  source with no flag line sweeps unflagged).
+- **Automatic behaviour through `PLAYER_SOURCE_SLOTS` iteration:** Remove Sync
+  Links unlinks the new slot, `readHeldLinks.hasFootball` counts it, and player
+  merge refuses on differing values. That matches invariant 5, but say so in the
+  report: it ships the moment the slot lands.
+- **Client, invisible to the gate:** `MlbSuggestionBlock.tsx` indexes
+  `SOURCE_WORDS[row.syncSource]`; a new SyncSource without a `source-words.ts`
+  entry is a root-tsc error (Vite build does not type-check) and a runtime
+  `undefined` once such a row exists. Flag it for the UI unit.
+- `SOURCE_SLOT_WORDS` is `Record<PlayerSourceSlot,string>`, so its words must land
+  with the slot. The client pin (`lib/mlbamClientPin.ts`) takes slot names, never
+  a bare source word that is also client copy.
+
+**Why:** a "C1 schema only" unit that owns just `schema.ts`/`sourceSlots.ts`
+cannot hand back a green typecheck without touching `bulkLoad.ts`.
+**How to apply:** when planning a slot/source widening, give the schema unit the
+three bulkLoad edits and the flag line explicitly, and give the UI unit the
+`source-words.ts` entry. Related: [[request-kind-widening-blast-radius]].

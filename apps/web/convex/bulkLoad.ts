@@ -268,6 +268,8 @@ import { isMlbamId } from "./lib/mlbamId";
 // NEO-771 — the other outside-source slots, their guards, and the one module
 // that may read or write the player side table.
 import {
+  isCfbdAthleteId,
+  isCfbdCoachId,
   isEspnAthleteId,
   isGsisId,
   isNflverseCoachKey,
@@ -808,6 +810,9 @@ const ID_SLOTS = {
   gsisId: { label: "NFL player id", guard: isGsisId, storage: "playerSourceIds" },
   espnAthleteId: { label: "ESPN athlete id", guard: isEspnAthleteId, storage: "playerSourceIds" },
   nflverseCoach: { label: "nflverse coach key", guard: isNflverseCoachKey, storage: "playerSourceIds" },
+  // NEO-772 (C1): the CFBD player slots, so the widened slot union type-checks.
+  cfbdAthleteId: { label: "CFBD athlete id", guard: isCfbdAthleteId, storage: "playerSourceIds" },
+  cfbdCoachId: { label: "CFBD coach id", guard: isCfbdCoachId, storage: "playerSourceIds" },
   nflverseTeam: { label: "nflverse team code", guard: isNflverseTeamCode, storage: "externalIds" },
 } as const satisfies Record<
   string,
@@ -3782,6 +3787,9 @@ const rosterBirthYearCheckValidator = v.union(
   v.literal("gsisId"),
   v.literal("espnAthleteId"),
   v.literal("nflverseCoach"),
+  // NEO-772 — the CFBD slots, the same way.
+  v.literal("cfbdAthleteId"),
+  v.literal("cfbdCoachId"),
 );
 
 const rosterPlayerResultValidator = v.object({
@@ -3811,6 +3819,9 @@ const rosterPlayerResultValidator = v.object({
       v.literal("gsisId"),
       v.literal("espnAthleteId"),
       v.literal("nflverseCoach"),
+      // NEO-772 — the CFBD slots.
+      v.literal("cfbdAthleteId"),
+      v.literal("cfbdCoachId"),
     ),
   ),
   /** Adopt and `held`: what, if anything, confirmed the player by birth year. */
