@@ -336,6 +336,34 @@ describe("EntitySelector — listbox semantics (NEO-260, NEO-224)", () => {
     expect(onSelect).toHaveBeenCalledWith("basketball");
   });
 
+  it("Enter in a column opened with no selection picks nothing and names no row", () => {
+    const onSelect = vi.fn();
+    render(column({ onSelect }));
+    const box = combo();
+
+    const notPrevented = fireEvent.keyDown(box, {
+      key: "Enter",
+      cancelable: true,
+    });
+
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(box.hasAttribute("aria-activedescendant")).toBe(false);
+    // Left uncancelled, so it means what it would anywhere else.
+    expect(notPrevented).toBe(true);
+  });
+
+  it("Enter in a column opened under a selection takes the selected row", () => {
+    const onSelect = vi.fn();
+    render(column({ onSelect, selectedId: "football" }));
+    const box = combo();
+
+    expect(highlightedText(box)).toBe("Football");
+    fireEvent.keyDown(box, { key: "Enter" });
+
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith("football");
+  });
+
   it("Enter on a pointer-focused row still picks that row, once", () => {
     // Rows are not keyboard-focusable any more, but a click can focus one.
     const onSelect = vi.fn();
