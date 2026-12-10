@@ -1,6 +1,6 @@
 /**
  * NEO-780 — an admin's "N sets to build" tile on the dashboard: an action that
- * opens /admin. Nothing at zero, while the count loads, for a non-admin and in
+ * opens /admin/sets-to-build. Nothing at zero, while the count loads, for a non-admin and in
  * the demo (no provider). The real hook reads once, and only for an admin.
  */
 
@@ -37,11 +37,11 @@ function draw(count: SetsToBuildCount | null) {
 }
 
 describe("the sets-to-build tile", () => {
-  it("shows the count and opens the admin hub", () => {
+  it("shows the count and opens the Sets to Build tab", () => {
     draw({ count: 12, truncated: false });
-    const link = screen.getByRole("link", { name: "12 sets to build Open Admin" });
+    const link = screen.getByRole("link", { name: "12 sets to build Open Sets to Build" });
     expect(link.getAttribute("href")).toBe(SETS_TO_BUILD_HREF);
-    expect(link.getAttribute("href")).toBe("/admin");
+    expect(link.getAttribute("href")).toBe("/admin/sets-to-build");
   });
 
   it("is a plain tile, not a labelled landmark", () => {
@@ -51,17 +51,17 @@ describe("the sets-to-build tile", () => {
 
   it("says 1 set to build in the singular", () => {
     draw({ count: 1, truncated: false });
-    expect(screen.getByRole("link", { name: "1 set to build Open Admin" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "1 set to build Open Sets to Build" })).toBeTruthy();
   });
 
   it("shows the exact count with no plus when the walk finished", () => {
     draw({ count: 357, truncated: false });
-    expect(screen.getByRole("link", { name: "357 sets to build Open Admin" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "357 sets to build Open Sets to Build" })).toBeTruthy();
   });
 
   it("adds a plus only when the walk stopped early", () => {
     draw({ count: 357, truncated: true });
-    expect(screen.getByRole("link", { name: "357+ sets to build Open Admin" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "357+ sets to build Open Sets to Build" })).toBeTruthy();
   });
 
   it("draws nothing at zero", () => {

@@ -38,6 +38,7 @@ function renderAt(path: string) {
         <Route path="/admin" element={<AdminSectionLayout />}>
           <Route index element={<AdminHub />} />
           <Route path="set-builder" element={<div>set builder tool</div>} />
+          <Route path="sets-to-build" element={<div>sets to build tool</div>} />
           <Route path="players" element={<div>players tool</div>} />
           <Route path="teams" element={<div>teams tool</div>} />
           <Route path="leagues" element={<div>leagues tool</div>} />
@@ -62,6 +63,8 @@ describe("AdminSectionLayout", () => {
       ]),
     ).toEqual([
       ["Set Builder", "/admin/set-builder"],
+      // NEO-780 — right after the Set Builder it leads to.
+      ["Sets to Build", "/admin/sets-to-build"],
       ["Players", "/admin/players"],
       ["Teams", "/admin/teams"],
       // NEO-254 — a lens on team rows, so it sits with Teams rather than
@@ -80,6 +83,7 @@ describe("AdminSectionLayout", () => {
 
   it.each([
     ["/admin/set-builder", "Set Builder"],
+    ["/admin/sets-to-build", "Sets to Build"],
     ["/admin/players", "Players"],
     ["/admin/teams", "Teams"],
     ["/admin/leagues", "Leagues"],
@@ -129,11 +133,22 @@ describe("AdminHub", () => {
     expect(cardLabels).toEqual(navLabels);
   });
 
+  it("no longer carries the sets list itself (NEO-780 moved it to its own tab)", () => {
+    renderAt("/admin");
+    // Only the card's own h2, never the page's heading with a count.
+    expect(screen.getAllByRole("heading", { name: /^Sets to Build/, level: 2 })).toHaveLength(1);
+    expect(screen.queryByText(/Nothing to build/)).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Set up / })).toBeNull();
+  });
+
   it("describes what each tool does", () => {
     renderAt("/admin");
     // The reason the hub exists rather than redirecting to the first tool: the
     // sub-tab strip is names only, with no room to say what a tool is for.
     expect(screen.getByText(/Build set parameters/i)).toBeTruthy();
+    // NEO-780. Shares no words with the Set Builder card, so no link on the
+    // hub has "Set Builder" in its name twice.
+    expect(screen.getByText(/still need building/i)).toBeTruthy();
     expect(screen.getByText(/Search every player we know/i)).toBeTruthy();
     expect(screen.getByText(/Resolve team colors/i)).toBeTruthy();
     // NEO-240. Its own sentence, deliberately sharing no opening words with

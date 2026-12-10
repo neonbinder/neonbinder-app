@@ -28,6 +28,9 @@ import { NavLink, Outlet } from "react-router";
 
 export const SECTIONS = [
   { label: "Set Builder", path: "/admin/set-builder" },
+  // NEO-780. This year's sets that still need building; it leads to the Set
+  // Builder and the Set Up wizard, so it sits right after the Set Builder.
+  { label: "Sets to Build", path: "/admin/sets-to-build" },
   // NEO-212. Sits before Teams rather than after, so the two entity tools read
   // in the order the data does: a card names a player, the player names teams.
   { label: "Players", path: "/admin/players" },

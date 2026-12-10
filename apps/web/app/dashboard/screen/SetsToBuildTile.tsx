@@ -2,8 +2,8 @@ import { Link } from "react-router";
 import { SETS_TO_BUILD_HREF, useSetsToBuildCount } from "./setsToBuild";
 
 /**
- * NEO-780 — an admin's "N sets to build" tile: an action that opens /admin,
- * where the sets are listed. Nothing at zero, while the count loads, for a
+ * NEO-780 — an admin's "N sets to build" tile: an action that opens
+ * /admin/sets-to-build, where the sets are listed. Nothing at zero, while the count loads, for a
  * non-admin and in the demo (no provider).
  */
 export default function SetsToBuildTile() {
@@ -20,7 +20,7 @@ export default function SetsToBuildTile() {
           {`${n} ${sets.count === 1 && !sets.truncated ? "set" : "sets"} to build`}
         </span>
         <span className="text-sm font-semibold text-neon-orange-text underline-offset-2 [overflow-wrap:anywhere] group-hover:underline">
-          Open Admin
+          Open Sets to Build
         </span>
       </Link>
     </div>

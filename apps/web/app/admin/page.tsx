@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import {
   ArrowPathIcon,
   BuildingOffice2Icon,
+  ClipboardDocumentListIcon,
   InboxArrowDownIcon,
   SignalIcon,
   SquaresPlusIcon,
@@ -10,7 +11,6 @@ import {
   UserGroupIcon,
   UserIcon,
 } from "@heroicons/react/24/outline";
-import SetsToBuild from "@/components/admin/SetsToBuild";
 import { SECTIONS } from "@/src/layouts/admin-section-layout";
 
 /**
@@ -39,6 +39,12 @@ const TOOL_DETAILS: Record<
       "Build set parameters from marketplace data, map them to NeonBinder sets, and reconcile card checklists.",
     icon: SquaresPlusIcon,
     accent: "text-neon-orange-text group-hover:border-neon-orange/50",
+  },
+  "/admin/sets-to-build": {
+    description:
+      "This year's sets that still need building, each with a link to set it up or sync it.",
+    icon: ClipboardDocumentListIcon,
+    accent: "text-neon-green-text group-hover:border-neon-green/50",
   },
   "/admin/players": {
     description:
@@ -95,7 +101,6 @@ const TOOL_DETAILS: Record<
 export default function AdminHubPage() {
   return (
     <>
-      <SetsToBuild />
       <ul className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {SECTIONS.map((section) => {
           const detail = TOOL_DETAILS[section.path];
