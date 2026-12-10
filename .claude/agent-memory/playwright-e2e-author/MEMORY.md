@@ -117,6 +117,7 @@
 - [Duplicate key owner](patterns_find_a_duplicate_key_owner_with_captureownerstack.md) — snapshot probe in main.tsx
 - [Axe cost](patterns_axe_cost_options_and_result_types.md) — options() replaces withTags; long list + axe outlasts the 10 s Undo notice
 - [Axe red: read the nodes](patterns_axe_red_read_the_attachment_nodes.md) — decode the axe attachment in e2e.json; target-size 12px = layout squeeze
+- [Axe sees hover](patterns_axe_measures_the_hover_state_under_the_pointer.md) — a card left under the click is checked in its hover state; a desktop-only contrast red is a real bug
 - [Order across roles](patterns_section_order_across_roles_with_or.md) — .or() union is DOM-ordered; nth toHaveAccessibleName; label-swap plant
 - [List overflow](patterns_prove_a_list_overflows_its_scroller.md) — last row in view, first not
 - [Container query width proof](patterns_container_query_width_proof.md) — boundingBox the @container, border+padding in the threshold; intake tile widths (NEO-760)
