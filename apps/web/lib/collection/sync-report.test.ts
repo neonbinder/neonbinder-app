@@ -9,6 +9,9 @@ import {
   hasCrewFixCard,
   hasReportableCard,
   heldBackOf,
+  isNbDecisionSyncReason,
+  isTabHeldSyncReason,
+  tabHeldBackOf,
   heldBackSentence,
   isCrewFixSyncReason,
   isInformationalSyncReason,
@@ -189,5 +192,38 @@ describe("heldBackOf: the one held-back count (the dashboard's Sync status and t
     expect(heldBackOf(300, [{ reason: "noPrice" }])).toBe(300);
     expect(heldBackOf(1, [{ reason: "graded" }, { reason: "graded" }])).toBe(0);
     expect(heldBackOf(0, [])).toBe(0);
+  });
+});
+
+describe("NB decisions never show on the Sync status tab (NEO-774)", () => {
+  const nbDecisions = ["noPrice", "priceTooHigh", "noCondition", "noPhoto", "setupIncomplete", "graded", "graderNotTaken"];
+
+  test("an NB decision is not shown as held back, and neither is a reportable error", () => {
+    for (const reason of nbDecisions) {
+      expect(isNbDecisionSyncReason(reason)).toBe(true);
+      expect(isTabHeldSyncReason(reason)).toBe(false);
+    }
+    for (const reason of REPORTABLE_SYNC_REASONS) {
+      expect(isNbDecisionSyncReason(reason)).toBe(false);
+      expect(isTabHeldSyncReason(reason)).toBe(false);
+    }
+  });
+
+  test("a may-be-listed hold is an error that shows as held back", () => {
+    expect(isNbDecisionSyncReason("mayBeListed")).toBe(false);
+    expect(isTabHeldSyncReason("mayBeListed")).toBe(true);
+  });
+
+  test("every reason a sync can hold a card for is exactly one of: NB decision, reportable, shown as held back", () => {
+    const all = [...nbDecisions, ...REPORTABLE_SYNC_REASONS, "mayBeListed"];
+    const shown = all.filter(isTabHeldSyncReason);
+    expect(shown).toEqual(["mayBeListed"]);
+  });
+
+  test("tabHeldBackOf counts only the cards that show, where heldBackOf (the dashboard's) counts the NB decisions too", () => {
+    const problems = [...nbDecisions.map((reason) => ({ reason })), { reason: "rejected" }, { reason: "mayBeListed" }];
+    expect(tabHeldBackOf(problems)).toBe(1);
+    expect(tabHeldBackOf([{ reason: "noPrice" }, { reason: "graded" }])).toBe(0);
+    expect(heldBackOf(problems.length, problems)).toBe(problems.length - 2);
   });
 });

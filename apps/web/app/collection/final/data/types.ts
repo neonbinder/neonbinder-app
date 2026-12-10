@@ -1217,11 +1217,10 @@ export interface SyncSetResult {
   errors?: SyncProblem[];
   errorsTotal?: number;
   /**
-   * The cards the last run held back that the collector is told about (the
-   * dashboard's Sync status counts them the same way: informational holds are
-   * left out; the errors are among them), and the ones of those that are no
-   * error, a few of them. Absent from a server that doesn't send them: the
-   * screen reads `problems`.
+   * NEO-774: how many cards the last run held back that the tab shows as held
+   * back (an error of some sort that is not a reportable one, `isTabHeldSyncReason`;
+   * an NB decision such as no price is never counted), and a few of them. Absent
+   * from a server that doesn't send them: the screen reads `problems`.
    */
   heldBack?: number;
   held?: SyncProblem[];

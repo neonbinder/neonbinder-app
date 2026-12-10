@@ -4,16 +4,19 @@ import { LiveLine } from "@/components/modules/RunLedger";
 import { MARKETPLACES } from "@/app/dashboard/dash-labels";
 import { heldLead, pullFailedLine, pullingLine, showingLine, HeldTileLink, type HeldTile } from "@/app/dashboard/screen/SyncStatus";
 import { heldOf, type HeldReason } from "@/app/dashboard/screen/panelLink";
-import { isInformationalHold } from "@/app/dashboard/screen/syncHolds";
-import { isReportableSyncReason } from "@/lib/collection/sync-report";
+import { isTabHeldSyncReason } from "@/lib/collection/sync-report";
 import type { CardId, ListingPlatform, SetProblems, SyncProblem, VariantId } from "../../data/types";
 import { fixIsInEbaySettings, heldBackReason, problemCardName } from "./copy";
 
 /**
  * Jason, 2026-12-10: "sync status should show the status of the sync right?
  * Right now the sync status page shows green checkmarks but the sync wasn't
- * successful." The cards a set's last sync held back that the collector fixes
- * (the errors are the red block above), drawn as the dashboard's Sync status
+ * successful." The cards a set's last sync held back that are an error of some
+ * sort but not a reportable one, today MySlabs' "may be listed" (the reportable
+ * errors are the red block above; an NB decision such as no price never shows
+ * here: Jason, 2026-12-10, "The same rules as everything else. If it is an NB
+ * decision ... then it does not show up. However if it is an error of any
+ * sort, including May be on MySlabs then it does"), drawn as the dashboard's Sync status
  * draws them: its lead line, then a tile for each card with the reason it was
  * held back, each tile opening the card's panel with `held=<platform>.<reason>`
  * (`HeldTileLink`). The server names a few; "Show all N" reads the set's whole
@@ -47,7 +50,7 @@ export default function HeldBlock({
   platform: ListingPlatform;
   /** The cards the server named. */
   held: SyncProblem[];
-  /** How many the set holds in all (the ones that are no error). */
+  /** How many the set holds in all (`heldTotalOf`). */
   total: number;
   loadProblems: ((variantId: VariantId, platform: ListingPlatform) => Promise<SetProblems>) | undefined;
 }) {
@@ -71,7 +74,7 @@ export default function HeldBlock({
       (list) =>
         setLoaded({
           state: "done",
-          held: list.problems.filter((p) => p.cardId !== undefined && !isInformationalHold(p.reason) && !isReportableSyncReason(p.reason)),
+          held: list.problems.filter((p) => p.cardId !== undefined && isTabHeldSyncReason(p.reason)),
         }),
       () => setLoaded({ state: "error" }),
     );

@@ -71,10 +71,44 @@ export function isInformationalSyncReason(reason: string): boolean {
 }
 
 /**
+ * NEO-774 — reasons that are NB's own decision not to list a card: no price,
+ * a price outside what the marketplace takes, no condition, no photo, setup
+ * unfinished. The dashboard tells the seller to fix these; Inventory's Sync
+ * status tab never shows them (Jason, 2026-12-10: "The same rules as
+ * everything else. If it is an NB decision, ie missing price, price to low,
+ * etc then it does not show up. However if it is an error of any sort,
+ * including May be on MySlabs then it does"; NEO-759/NEO-762: NB holds are not
+ * errors). The graded holds (`INFORMATIONAL_SYNC_REASONS`) are NB decisions too.
+ */
+export const NB_DECISION_SYNC_REASONS = ["noPrice", "priceTooHigh", "noCondition", "noPhoto", "setupIncomplete"] as const;
+
+const NB_DECISION: ReadonlySet<string> = new Set(NB_DECISION_SYNC_REASONS);
+
+/** True for a held-back reason that is NB's own decision not to list (informational ones included). */
+export function isNbDecisionSyncReason(reason: string): boolean {
+  return NB_DECISION.has(reason) || isInformationalSyncReason(reason);
+}
+
+/**
+ * NEO-774 — a held-back reason the Sync status tab shows as "held back": an
+ * error of some sort that is not a reportable one (those are the pink errors),
+ * today only MySlabs' `mayBeListed`. Everything that is neither an NB decision
+ * nor reportable lands here, so a reason added later shows rather than hides.
+ */
+export function isTabHeldSyncReason(reason: string): boolean {
+  return !isReportableSyncReason(reason) && !isNbDecisionSyncReason(reason);
+}
+
+/** How many of a record's kept problems the Sync status tab counts as held back (`isTabHeldSyncReason`). */
+export function tabHeldBackOf(problems: ReadonlyArray<{ reason: string }>): number {
+  return problems.filter((p) => isTabHeldSyncReason(p.reason)).length;
+}
+
+/**
  * How many cards a sync run holds back that the collector is told about: the
  * record's own total, less the purely informational holds among the problems
- * it kept (`INFORMATIONAL_SYNC_REASONS`). The one rule behind the dashboard's
- * Sync status and the Sync status tab's held-back count.
+ * it kept (`INFORMATIONAL_SYNC_REASONS`). The dashboard's Sync status count;
+ * the Sync status tab counts with `tabHeldBackOf`.
  */
 export function heldBackOf(total: number, problems: ReadonlyArray<{ reason: string }>): number {
   return Math.max(0, total - problems.filter((p) => isInformationalSyncReason(p.reason)).length);

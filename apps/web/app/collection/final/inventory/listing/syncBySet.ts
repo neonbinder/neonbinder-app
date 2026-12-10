@@ -1,4 +1,4 @@
-import { heldBackOf, isInformationalSyncReason, isReportableSyncReason } from "@/lib/collection/sync-report";
+import { isReportableSyncReason, isTabHeldSyncReason, tabHeldBackOf } from "@/lib/collection/sync-report";
 import type {
   ListingPlatform,
   PlatformSyncStatus,
@@ -27,18 +27,22 @@ import { PLATFORM_NAME } from "./copy";
  *
  * Jason, 2026-12-10: "sync status should show the status of the sync right?
  * Right now the sync status page shows green checkmarks but the sync wasn't
- * successful." So a set whose last sync held cards back is no clean success:
- * it shows the held count and each held card, as the dashboard's Sync status
- * does (`heldBackOf` and the informational reasons are its own rule). A card
- * held back for a purely informational reason (a graded copy) is still left
- * out, as on the dashboard.
+ * successful." And on which holds count: "The same rules as everything else.
+ * If it is an NB decision, ie missing price, price to low, etc then it does not
+ * show up. However if it is an error of any sort, including May be on MySlabs
+ * then it does". So a card an NB decision holds back (no price, a price out of
+ * range, no condition, no photo, setup unfinished, a graded copy) is not an
+ * error and is not shown at all: no "held back", no "skipped", no
+ * below-minimum notice, and the set keeps its green check. A hold that is an
+ * error but no reportable one (MySlabs' "may be listed") shows as held back,
+ * with each card (`isTabHeldSyncReason`).
  */
 
 /**
  * An error is a held-back reason only the crew can fix (`isReportableSyncReason`,
  * `lib/collection/sync-report`: the dashboard's own rule) or a sync that failed.
- * Every other reason is a card that does not meet the criteria for listing,
- * and is left out. The server sends a set's errors alone (`errors`); read off
+ * Every other reason is an NB decision (left out) or a hold shown as held back
+ * (`heldOf`). The server sends a set's errors alone (`errors`); read off
  * `problems` for one that doesn't.
  */
 export function errorsOf(set: Pick<SyncSetResult, "problems" | "errors">): SyncProblem[] {
@@ -56,24 +60,21 @@ export function listedTotalOf(p: Pick<PlatformSyncStatus, "listedTotal" | "sets"
 }
 
 /**
- * The cards a set's last run held back that the collector fixes (no error, no
- * informational hold), as many as the server named: its own `held`, else read
- * off `problems`.
+ * The cards a set's last run held back that the tab shows (`isTabHeldSyncReason`:
+ * an error-type hold that is not a reportable one), as many as the server named:
+ * its own `held`, else read off `problems`.
  */
 export function heldOf(set: Pick<SyncSetResult, "problems" | "held">): SyncProblem[] {
-  return (
-    set.held ??
-    set.problems.filter((p) => p.cardId !== undefined && !isInformationalSyncReason(p.reason) && !isReportableSyncReason(p.reason))
-  );
+  return set.held ?? set.problems.filter((p) => p.cardId !== undefined && isTabHeldSyncReason(p.reason));
 }
 
 /**
- * How many cards a set holds back that are no error, in all: the dashboard's
- * held-back count (`heldBackOf`) less the errors in it, never fewer than are in hand.
+ * How many cards a set holds back that the tab shows, in all: the server's own
+ * count, else the same rule over `problems`; never fewer than are in hand. An NB
+ * decision (no price, a price out of range, no photo, ...) is not counted.
  */
-export function heldTotalOf(set: Pick<SyncSetResult, "problems" | "problemsTotal" | "held" | "heldBack" | "errors" | "errorsTotal">): number {
-  const all = set.heldBack ?? heldBackOf(set.problemsTotal, set.problems);
-  return Math.max(all - errorsTotalOf(set), heldOf(set).length);
+export function heldTotalOf(set: Pick<SyncSetResult, "problems" | "held" | "heldBack">): number {
+  return Math.max(set.heldBack ?? tabHeldBackOf(set.problems), heldOf(set).length);
 }
 
 /** A sync going on now, on one platform. */
@@ -165,9 +166,9 @@ export interface PlatformOutcome {
   cardErrors: SyncProblem[];
   /** How many errors the set has in all; more than `cardErrors` when the server named only some. */
   cardErrorsTotal: number;
-  /** Cards held back that are no error (the ones the collector fixes), in the order the server sent them. */
+  /** Cards held back that show as held back (an error-type hold, no reportable one), in the order the server sent them. */
   held: SyncProblem[];
-  /** How many cards the set holds back in all that are no error; more than `held` when the server named only some. */
+  /** How many cards the set holds back in all that show as held back; more than `held` when the server named only some. */
   heldTotal: number;
 }
 

@@ -207,8 +207,8 @@ describe("syncStatus", () => {
           { reason: "notOnSheet" },
         ],
         errorsTotal: 2,
-        // Both held-back cards are errors: nothing is left for the collector to fix.
-        heldBack: 2,
+        // Both held-back cards are reportable errors: none is a hold the tab shows as held back.
+        heldBack: 0,
         held: [],
         steps: [],
       },
@@ -224,31 +224,55 @@ describe("syncStatus", () => {
   });
 
 
-  // Jason, 2026-12-10: a set whose last sync held cards back is no clean success. The count is the
-  // dashboard's (`heldBackOf`: informational holds left out), and the cards named are the ones the collector fixes.
-  test("counts a set's held-back cards as the dashboard does and names the ones the collector fixes", async () => {
+  // Jason, 2026-12-10: "The same rules as everything else. If it is an NB decision, ie missing price, price to low,
+  // etc then it does not show up. However if it is an error of any sort, including May be on MySlabs then it does".
+  test("counts and names only the held-back cards that are errors but no reportable one; an NB decision never counts", async () => {
     const s = await setup();
     await connect(s);
     await listOn(s, ME.subject, {});
     await record(s, s.fx.baseId, {
       lastRunAt: 900,
       lastSuccessAt: 900,
-      counts: { listed: 1, pushed: 0, zeroed: 0, skipped: 4 },
+      counts: { listed: 1, pushed: 0, zeroed: 0, skipped: 7 },
       problems: [
         { cardId: s.fx.gooden1, reason: "graded" },
         { cardId: s.fx.strawberry2, reason: "noPrice" },
+        { cardId: s.fx.gold1, reason: "priceTooHigh" },
+        { cardId: s.fx.gooden1, reason: "noPhoto" },
+        { cardId: s.fx.strawberry2, reason: "noCondition" },
+        { cardId: s.fx.gold1, reason: "setupIncomplete" },
+        { cardId: s.fx.gooden1, reason: "mayBeListed" },
         { cardId: s.fx.gold1, reason: "rejected", detail: "Price too low" },
         { reason: "noPrice" },
       ],
-      problemsTotal: 4,
+      problemsTotal: 9,
     });
     const set = (await bsc(s)).sets[0];
-    // 4 held in all, less the graded copy that only informs.
-    expect(set.heldBack).toBe(3);
-    // The collector's own fixes with a card: the unpriced one. The graded copy, the rejection (an error) and the row with no card are not.
-    expect(set.held).toEqual([{ cardId: s.fx.strawberry2, cardNo: "2", cardLabel: "Darryl Strawberry", reason: "noPrice" }]);
+    // Only the may-be-listed hold counts and is named; the NB decisions, the rejection (a pink error) and the row with no card do not.
+    expect(set.heldBack).toBe(1);
+    expect(set.held).toEqual([{ cardId: s.fx.gooden1, cardNo: "1", cardLabel: "Dwight Gooden", reason: "mayBeListed" }]);
     expect(set.errorsTotal).toBe(1);
   });
+
+  test("a set held back only by NB decisions reports no held-back cards", async () => {
+    const s = await setup();
+    await connect(s);
+    await listOn(s, ME.subject, {});
+    await record(s, s.fx.baseId, {
+      lastRunAt: 900,
+      lastSuccessAt: 900,
+      counts: { listed: 1, pushed: 0, zeroed: 0, skipped: 2 },
+      problems: [
+        { cardId: s.fx.strawberry2, reason: "noPrice" },
+        { cardId: s.fx.gooden1, reason: "graded" },
+      ],
+      problemsTotal: 2,
+    });
+    const set = (await bsc(s)).sets[0];
+    expect(set.heldBack).toBe(0);
+    expect(set.held).toEqual([]);
+  });
+
   test("running: from the drain lease, and the set whose run holds its lease", async () => {
     const s = await setup();
     const expires = Date.now() + 5 * 60_000;

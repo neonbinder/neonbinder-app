@@ -35,7 +35,7 @@ import { requireAdmin, requireSignedIn } from "./auth";
 import { HomeSides, MAX_CONTAINERS, MAX_SYSTEM_CONTAINERS } from "./collection";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import { ListingLabels } from "./lib/listingLabels";
-import { QUEUE_SET_LINE_FROM, heldBackOf, isInformationalSyncReason, isReportableSyncReason } from "../lib/collection/sync-report";
+import { QUEUE_SET_LINE_FROM, isReportableSyncReason, isTabHeldSyncReason, tabHeldBackOf } from "../lib/collection/sync-report";
 import { myslabsSettingsOf } from "./lib/myslabsSettings";
 import { isPlatformPaused } from "./marketplacePause";
 import { DRAIN_LEASE_MS, MAX_STORED_PROBLEMS, storedBscSellerId } from "./listingDrain";
@@ -1094,11 +1094,12 @@ const platformStatusValidator = v.object({
       /** NEO-759: every reportable held-back card the record kept (the stored 200 at most). */
       errorsTotal: v.number(),
       /**
-       * Cards the last run held back that the collector is told about, counted as the dashboard's
-       * Sync status counts them (informational holds left out); the errors above are among them.
+       * NEO-774: cards the last run held back that the Sync status tab shows as held back: an error of
+       * some sort that is not a reportable one (MySlabs' `mayBeListed`). An NB decision (no price, a price
+       * out of range, ...) is never counted (`tabHeldBackOf`); the dashboard counts those, this does not.
        */
       heldBack: v.number(),
-      /** The held-back cards that are no error (the ones the collector fixes), `STATUS_CAPS.problemsPerSet` at most. */
+      /** The held-back cards counted in `heldBack` that name a card, `STATUS_CAPS.problemsPerSet` at most. */
       held: v.array(syncProblemValidator),
       /** NEO-415: this set's run, in order: the one running now, else the last one. */
       steps: v.array(syncStepValidator),
@@ -1271,11 +1272,11 @@ async function platformStatus(
       problems.push(shown);
     }
     const { errors, total: errorsTotal } = errorsOf.get(r._id) ?? { errors: [], total: 0 };
-    // A held-back card that is neither purely informational nor an error: the collector's own fix.
+    // NEO-774: an error-type hold that is not a reportable one (`isTabHeldSyncReason`); an NB decision never shows.
     const held: SyncProblem[] = [];
     for (const p of r.problems) {
       if (held.length >= caps.problemsPerSet) break;
-      if (p.cardId === undefined || isInformationalSyncReason(p.reason) || isReportableSyncReason(p.reason)) continue;
+      if (p.cardId === undefined || !isTabHeldSyncReason(p.reason)) continue;
       const shown = named.get(p) ?? (await publicProblem(labels, p, budget));
       named.set(p, shown);
       held.push(shown);
@@ -1294,7 +1295,7 @@ async function platformStatus(
       problems,
       errors,
       errorsTotal,
-      heldBack: heldBackOf(r.problemsTotal ?? r.problems.length, r.problems),
+      heldBack: tabHeldBackOf(r.problems),
       held,
       steps: stepsOf(r, r.status === "running" && !live(r)),
     });
