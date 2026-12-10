@@ -80,7 +80,7 @@ class FakeMyslabs {
   /** Real MySlabs answers `GET /my/slabs` for-sale with nothing, whatever is live (NEO-774 probe, 2026-12-09). */
   forSaleListEmpty = false;
   /** Answers handed out before the fake's own, matched by `method path-suffix`. */
-  faults: Array<{ match: string; status?: number; body?: unknown; networkAfterCreate?: boolean }> = [];
+  faults: Array<{ match: string; status?: number; body?: unknown; networkAfterCreate?: boolean; network?: boolean }> = [];
 
   callsTo = (method: string, path: RegExp | string = /./): Call[] =>
     this.calls.filter((c) => c.method === method && (typeof path === "string" ? c.path === path : path.test(c.path)));
@@ -92,6 +92,11 @@ class FakeMyslabs {
   /** A POST that makes the slab and then loses the answer (a crash between create and record). */
   loseNextCreateAnswer(): void {
     this.faults.push({ match: "POST /slabs", networkAfterCreate: true });
+  }
+
+  /** A call that never reaches MySlabs: the connection fails and nothing is made. */
+  failNetwork(match: string): void {
+    this.faults.push({ match, network: true });
   }
 
   private view(s: FakeSlab): Record<string, unknown> {
@@ -126,6 +131,7 @@ class FakeMyslabs {
     const faultAt = this.faults.findIndex((f) => f.match === key || f.match === `${method} ${path}`);
     if (faultAt >= 0) {
       const fault = this.faults.splice(faultAt, 1)[0];
+      if (fault.network) throw new Error("ECONNRESET");
       if (fault.networkAfterCreate && json) {
         this.create(json);
         throw new Error("ECONNRESET");
@@ -1314,6 +1320,36 @@ describe("MySlabs drain: MySlabs' answers", () => {
     expect(JSON.stringify(rec)).not.toContain("Must have");
     expect(await outbox(s)).toHaveLength(1);
   });
+
+  test("a 401 on a create ends the posting intent: MySlabs answered, so the card is not held mayBeListed (NEO-774)", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s);
+    myslabs.fail("POST /slabs", 401, { detail: "nope" });
+    const report = await drain(s);
+    expect(report.stoppedFor).toBe("signedOut");
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "ended" });
+    expect((await record(s, v.variantId))?.problems ?? []).toEqual([]);
+  });
+
+  for (const [name, fault] of [
+    ["a network failure", (): void => myslabs.failNetwork("POST /slabs")],
+    ["an unreadable answer", (): void => myslabs.fail("POST /slabs", 201, "not a slab")],
+  ] as const) {
+    test(`${name} on a create leaves the link posting; the next run finds nothing, holds the card mayBeListed and never POSTs again (NEO-774)`, async () => {
+      const s = await setup();
+      const { v, card } = await oneCard(s);
+      fault();
+      await drain(s);
+      expect(myslabs.slabs.size).toBe(0);
+      expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
+      myslabs.calls = [];
+      await drain(s);
+      expect(myslabs.callsTo("POST")).toEqual([]);
+      expect(myslabs.slabs.size).toBe(0);
+      expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
+      expect((await record(s, v.variantId))?.problems).toEqual([{ cardId: card, reason: "mayBeListed" }]);
+    });
+  }
 
   test("a 500 on a POST is busy: the variant errors with the step's sentence and the queue stays", async () => {
     const s = await setup();
