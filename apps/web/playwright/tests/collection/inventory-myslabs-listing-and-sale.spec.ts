@@ -25,17 +25,29 @@
 //      never learns the slab. Sync: walked to its end, the set's line is no
 //      clean "Synced, " line.
 //   4a. The next Sync holds A instead of posting it again (MySlabs lists no
-//      API-made slab NB could find, so a miss proves nothing) and lists B:
-//      "Synced, 1 listed", and the fake holds exactly one slab for A, the lost
-//      create's. The dashboard's Sync status offers A held back ("We may have
-//      already listed this card on MySlabs, ..."); its tile opens A's panel
-//      (`held=myslabs.mayBeListed`) on the held line "Held back from MySlabs:
-//      we may have already listed this card there, but never heard back. Check
+//      API-made slab NB could find, so a miss proves nothing) and lists B, and
+//      the fake holds exactly one slab for A, the lost create's. A hold of that
+//      kind is an error of a sort, so Sync status no longer reads it as a clean
+//      success (NEO-774, Jason, 2026-12-10: "sync status should show the status
+//      of the sync right? Right now the sync status page shows green checkmarks
+//      but the sync wasn't successful"; "If it is an NB decision ... then it
+//      does not show up. However if it is an error of any sort, including May
+//      be on MySlabs then it does"): the set's line reads "1 listed, 1 held
+//      back", never "Synced, ", under it the lead "1 card held back from
+//      MySlabs. Fix what it says and it goes up next sync:" and one tile link,
+//      "#1 <A>" then "We may have already listed this card on MySlabs, ...".
+//      The dashboard's tile for A opens A's panel (`held=myslabs.mayBeListed`)
+//      and Back closes it (a short check). The tab's tile opens A's Inventory
+//      card panel over the tab (`tab=sync`, `detail=<A>`, `side=inventory`,
+//      `held=myslabs.mayBeListed`) on the held line "Held back from MySlabs: we
+//      may have already listed this card there, but never heard back. Check
 //      your MySlabs listings first." with "Not on MySlabs? List it" (Jason,
 //      2026-12-09). The spec ends that slab on the fake as the collector would
 //      on MySlabs, presses List it (on a phone, a 44 px tall target), and the
 //      panel says "Queued for MySlabs. It goes up on your next sync."
-//      (focused), the held line gone; Back closes the panel.
+//      (focused), the held line gone; Back closes the panel to Sync status
+//      with no `held=`. "Show all N" (past the cards the server names per set)
+//      is left to SyncStatusScreen.test.tsx: one held card never shows it.
 //   4b. Sync: Sync status, followed to rest, reads the set "Synced, 2 listed"
 //      under Recent syncs, no error. The fake holds two slabs for sale, one
 //      titled for each card (A's a new one, not the ended slab), each at its
@@ -102,13 +114,15 @@
 //      cleared, the box deleted, and MySlabs disconnected
 //      (which takes B's slab down). The afterEach restores the minimum and the
 //      minimum offer and disconnects on a failure.
-// axe (light and dark) on the dashboard's card panel held back as maybe listed, on that panel queued for MySlabs, on Sync status with the cards listed, on Sync status with
+// axe (light and dark) on Sync status with a card held back from MySlabs, on the Inventory card panel held back as
+// maybe listed, on that panel queued for MySlabs, on Sync status with the cards listed, on Sync status with
 // the one refusal, on the dashboard's Sync status with it, on Sales with the order, on Out the Door with it, on the Pick
 // List and on Sync status after the minimum's run.
 //
 // What would turn this red: a card left off MySlabs (no "2 listed", a slab
 // missing on the fake), a lost create posted again (a second slab for A) or not
-// held (no held line, no "Not on MySlabs? List it"), a release that does not
+// held (no held line, no "Not on MySlabs? List it"), a held set read on Sync status as a clean
+// "Synced, " line or without its lead and tile, a tile that does not open the card's panel with its reason, a release that does not
 // queue the card or list it on the next Sync, a minimum offer that is not whole
 // dollars rounded down, a pending sale missing from Sales or read as paid, a
 // paid sale missing from Sales, Out the Door or the Pick List or named for
@@ -221,6 +235,8 @@ const REFUSED_WITH_REASON = "MySlabs turned this one down. Reason: grade: Ensure
 const MAY_BE_LISTED = "We may have already listed this card on MySlabs, but never heard back. Check your MySlabs listings before you list it again.";
 const HELD_MAY_BE_LISTED =
   "Held back from MySlabs: we may have already listed this card there, but never heard back. Check your MySlabs listings first.";
+/** NEO-774: the lead over the held-back tiles, on the Sync status tab as on the dashboard (heldLead). */
+const HELD_LEAD = "1 card held back from MySlabs. Fix what it says and it goes up next sync:";
 const LIST_IT = "Not on MySlabs? List it";
 const QUEUED_FOR_MYSLABS = "Queued for MySlabs. It goes up on your next sync.";
 /** `neon-pink-text` in dark mode (app/theme.css): the ink of an error line on Sync status. */
@@ -476,9 +492,9 @@ test(
     };
     // NEO-774: card A's first create loses its answer. The fake makes A's slab and answers its create 503,
     // once, so NB never learns the slab's id. Set while A's copy has no photo or price yet (not listable).
-    await stock(short.a, async (cardIdA) => {
-      expect(cardIdA, "card A's id, read off the address bar while its drawer was open").toMatch(/^[A-Za-z0-9_]+$/);
-      await myslabsFake.setFaults([myslabsFault.lostCreate({ cardId: cardIdA, times: 1 })]);
+    const cardIdA = await stock(short.a, async (id) => {
+      expect(id, "card A's id, read off the address bar while its drawer was open").toMatch(/^[A-Za-z0-9_]+$/);
+      await myslabsFake.setFaults([myslabsFault.lostCreate({ cardId: id, times: 1 })]);
     });
     const cardIdB = await stock(short.b);
 
@@ -530,31 +546,64 @@ test(
 
     // --- 4a. The next Sync holds A (it may already be on MySlabs) and lists B; no second slab for A -------
     const heldRun = await syncAgain();
-    // "Synced, 1 listed": B is up; A is held, which is the collector's to check, not an error.
-    await expect(heldRun.listed(1)).toBeVisible();
+    // NEO-774 (Jason, 2026-12-10: "sync status should show the status of the sync right? Right now the sync
+    // status page shows green checkmarks but the sync wasn't successful"): B is up and A is held back, which
+    // is an error of a sort ("including May be on MySlabs"), so the line reads "1 listed, 1 held back" and
+    // never the clean "Synced, " line. The positive first (R2), then the negative.
+    await expect(heldRun.heldBack(1, 1)).toBeVisible();
+    await expect(heldRun.listed(1)).toHaveCount(0);
+    await expect(heldRun.line.filter({ hasText: new RegExp(`^${MYSLABS}Synced, `) })).toHaveCount(0);
+    // Under it, the dashboard's lead and one tile for card A: "#1 Msla<token>" then the reason.
+    await expect(heldRun.line.getByText(HELD_LEAD, { exact: true })).toBeVisible();
+    const tabTile = heldRun.line.getByRole("link", {
+      name: new RegExp(`^${escapeRe(short.a)} ${escapeRe(players.a)}\\s*${escapeRe(MAY_BE_LISTED)}$`),
+    });
+    await expect(tabTile).toHaveCount(1);
+    await expect(heldRun.line.getByRole("link")).toHaveCount(1);
+    await expectAccessible(page, { label: "Inventory Sync status, a card held back from MySlabs" });
+    // "Show all N" shows only past the cards the server names per set (one here); SyncStatusScreen.test.tsx
+    // covers it (and its "Try again"), so it is not driven in E2E.
     // MySlabs' side: the slab the lost create made is A's only one (NB never posted a second).
     const lostSlabs = slabsFor(await myslabsFake.slabs(), players.a);
     expect(lostSlabs, "the fake holds exactly one slab for card A: the lost create's, never re-posted").toHaveLength(1);
     const lostA = lostSlabs[0];
     expect(lostA.status, "the lost create's slab is live on MySlabs").toBe("ON_SALE");
 
-    // The dashboard's Sync status offers A as held back, and its tile opens A's panel on the held line.
+    // The dashboard's Sync status offers A held back too: its tile opens A's panel with the reason, and Back
+    // closes it. (The release itself is proved from the tab, below.)
     const dashboardHeading = page.getByRole("heading", { level: 1, name: "Welcome back, slugger." });
     const dashSync = page.getByRole("region", { name: "Sync status" });
     const setOnDash = dashSync.getByRole("article", { name: new RegExp(`\\b${escapeRe(set)}\\b.* on ${MYSLABS}$`) });
+    const panelA = cardDrawer(short.a);
     await page.goto("/dashboard");
     await expect(dashboardHeading).toBeVisible({ timeout: LAUNCH_GATE });
-    const heldTile = setOnDash.getByRole("link").filter({ hasText: MAY_BE_LISTED });
-    await expect(heldTile).toHaveCount(1);
-    await heldTile.click();
-    const panelA = cardDrawer(short.a);
+    const dashTile = setOnDash.getByRole("link").filter({ hasText: MAY_BE_LISTED });
+    await expect(dashTile).toHaveCount(1);
+    await dashTile.click();
     await expect(panelA).toBeVisible();
+    await expect(page).toHaveURL(/[?&]held=myslabs\.mayBeListed(&|$)/);
+    await page.goBack();
+    await expect(panelA).toBeHidden();
+    await expect(dashboardHeading).toBeVisible();
+    await expect(page).not.toHaveURL(/[?&]held=/);
+
+    // Back on the tab, A's tile opens A's card panel over it on the held line, with "Not on MySlabs? List it".
+    await page.goto("/inventory?tab=sync");
+    await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(tab.drawn).toBeVisible();
+    await expect(tabTile).toHaveCount(1);
+    await tabTile.click();
+    await expect(panelA).toBeVisible();
+    // The tab's URL, with the card, the side and the reason (panelLink's cardPanelSearch).
+    await expect(page).toHaveURL(/[?&]tab=sync(&|$)/);
+    await expect(page).toHaveURL(new RegExp(`[?&]detail=${escapeRe(cardIdA)}(&|$)`));
+    await expect(page).toHaveURL(/[?&]side=inventory(&|$)/);
     await expect(page).toHaveURL(/[?&]held=myslabs\.mayBeListed(&|$)/);
     const heldLine = panelA.getByText(HELD_MAY_BE_LISTED, { exact: true });
     const listIt = panelA.getByRole("button", { name: LIST_IT, exact: true });
     await expect(heldLine).toBeVisible();
     await expect(listIt).toBeVisible();
-    await expectAccessible(page, { within: panelA, label: "Dashboard card panel, held back from MySlabs: it may already be listed" });
+    await expectAccessible(page, { within: panelA, label: "Inventory card panel, held back from MySlabs: it may already be listed" });
 
     // The collector checks MySlabs and ends that slab there (NB is not told), then lets NB list the card.
     await myslabsFake.end(lostA.id);
@@ -574,12 +623,13 @@ test(
     // R2: the positive above, then the held line and its button are gone.
     await expect(listIt).toHaveCount(0);
     await expect(heldLine).toHaveCount(0);
-    await expectAccessible(page, { within: panelA, label: "Card panel, queued for MySlabs" });
-    // Back closes the panel the tile opened: the dashboard without it.
+    await expectAccessible(page, { within: panelA, label: "Inventory card panel, queued for MySlabs" });
+    // Back closes the panel the tile opened: Sync status without it, and without `held=`.
     await page.goBack();
     await expect(panelA).toBeHidden();
-    await expect(dashboardHeading).toBeVisible();
-    await expect(page).not.toHaveURL(/[?&]held=/);
+    await expect(tab.drawn).toBeVisible();
+    await expect(page).toHaveURL(/[?&]tab=sync(&|$)/);
+    await expect(page).not.toHaveURL(/[?&](held|detail)=/);
 
     // --- 4b. Sync: A goes up anew; both cards listed, one slab each -------------------------------------
     const run = await syncAgain();
