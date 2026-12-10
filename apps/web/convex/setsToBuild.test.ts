@@ -101,7 +101,7 @@ async function makeWizardLinkable(
 const asAdmin = (t: T) => t.withIdentity(ADMIN);
 
 describe("setsToBuild: which sets are listed", () => {
-  test("a linked set with an empty Base and a zero card count is listed with door setUp", async () => {
+  test("a linked set with an empty Base and a zero card count is listed, with no door on the row", async () => {
     const t = makeT();
     const { brand } = await world(t);
     const { setId } = await seedSet(t, brand, "Chrome", { cards: [], subtreeCardCount: 0 });
@@ -113,7 +113,6 @@ describe("setsToBuild: which sets are listed", () => {
           setId,
           label: `${THIS_YEAR} Topps Chrome`,
           sportLabel: "Baseball",
-          door: "setUp",
         },
       ],
       total: 1,
@@ -122,31 +121,31 @@ describe("setsToBuild: which sets are listed", () => {
     });
   });
 
-  test("an empty Base whose set card count is unknown is listed with door sync (the wizard refuses it)", async () => {
+  test("an empty Base whose set card count is unknown is listed", async () => {
     const t = makeT();
     const { brand } = await world(t);
     const { setId } = await seedSet(t, brand, "Chrome", { cards: [] });
 
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
-    expect(out.sets.map((s) => [s.setId, s.door])).toEqual([[setId, "sync"]]);
+    expect(out.sets.map((s) => s.setId)).toEqual([setId]);
   });
 
-  test("an empty Base in a set with cards elsewhere is listed with door sync", async () => {
+  test("an empty Base in a set with cards elsewhere is listed", async () => {
     const t = makeT();
     const { brand } = await world(t);
     const { setId } = await seedSet(t, brand, "Chrome", { cards: [], subtreeCardCount: 40 });
 
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
-    expect(out.sets.map((s) => [s.setId, s.door])).toEqual([[setId, "sync"]]);
+    expect(out.sets.map((s) => s.setId)).toEqual([setId]);
   });
 
-  test("a linked set with no Base type yet is listed with door sync", async () => {
+  test("a linked set with no Base type yet is listed", async () => {
     const t = makeT();
     const { brand } = await world(t);
     const { setId } = await seedSet(t, brand, "Fresh", { cards: null, subtreeCardCount: 0 });
 
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
-    expect(out.sets.map((s) => [s.setId, s.door])).toEqual([[setId, "sync"]]);
+    expect(out.sets.map((s) => s.setId)).toEqual([setId]);
   });
 
   test("a set with several Base rows has no single Base and is not listed", async () => {
@@ -159,7 +158,7 @@ describe("setsToBuild: which sets are listed", () => {
     expect(out.sets).toEqual([]);
   });
 
-  test("a linked set whose probed Base card has no BSC link is listed with door sync", async () => {
+  test("a linked set whose probed Base card has no BSC link is listed", async () => {
     const t = makeT();
     const { brand } = await world(t);
     const { setId } = await seedSet(t, brand, "Series One", {
@@ -167,10 +166,10 @@ describe("setsToBuild: which sets are listed", () => {
     });
 
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
-    expect(out.sets.map((s) => [s.setId, s.door])).toEqual([[setId, "sync"]]);
+    expect(out.sets.map((s) => s.setId)).toEqual([setId]);
   });
 
-  test("a set with cards and an unlinked Base card, which the wizard would link, is listed with door setUp (NEO-779)", async () => {
+  test("a set with cards and an unlinked Base card, which the wizard would link, is listed (NEO-779)", async () => {
     const t = makeT();
     const { year, brand } = await world(t);
     const { setId, baseId } = await seedSet(t, brand, "Series One", {
@@ -179,10 +178,10 @@ describe("setsToBuild: which sets are listed", () => {
     await makeWizardLinkable(t, year, setId, baseId!, 2);
 
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
-    expect(out.sets.map((s) => [s.setId, s.door])).toEqual([[setId, "setUp"]]);
+    expect(out.sets.map((s) => s.setId)).toEqual([setId]);
   });
 
-  test("a set with cards the wizard cannot link on any side is listed with door sync", async () => {
+  test("a set with cards the wizard cannot link on any side is listed", async () => {
     const t = makeT();
     const { brand } = await world(t);
     // The year row carries no BSC id, so the set does not resolve at set level: nothing to link.
@@ -195,10 +194,10 @@ describe("setsToBuild: which sets are listed", () => {
     });
 
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
-    expect(out.sets.map((s) => [s.setId, s.door])).toEqual([[setId, "sync"]]);
+    expect(out.sets.map((s) => s.setId)).toEqual([setId]);
   });
 
-  test("a set with cards and several Base rows is not listed, so no door is asked of the wizard", async () => {
+  test("a set with cards and several Base rows is not listed", async () => {
     const t = makeT();
     const { year, brand } = await world(t);
     const { setId, baseId } = await seedSet(t, brand, "Twice", { cards: [{ number: "1" }] });
@@ -286,6 +285,83 @@ describe("setsToBuild: which sets are listed", () => {
       await ctx.db.patch(card!._id, { platformData: { bsc: { ref: "c1" } } });
     });
     expect((await asAdmin(t).query(api.setsToBuild.setsToBuild, {})).total).toBe(0);
+  });
+});
+
+describe("setsToBuildDoor: which door one set shows", () => {
+  const door = (t: T, setId: Id<"selectorOptions">) =>
+    asAdmin(t).query(api.setsToBuild.setsToBuildDoor, { setId });
+
+  test("an empty single Base with a zero card count is setUp", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { setId } = await seedSet(t, brand, "Chrome", { cards: [], subtreeCardCount: 0 });
+    expect(await door(t, setId)).toBe("setUp");
+  });
+
+  test("a set with cards the wizard can link on a side is setUp (NEO-779)", async () => {
+    const t = makeT();
+    const { year, brand } = await world(t);
+    const { setId, baseId } = await seedSet(t, brand, "Series One", {
+      cards: [{ number: "1" }, { number: "2" }],
+    });
+    await makeWizardLinkable(t, year, setId, baseId!, 2);
+    expect(await door(t, setId)).toBe("setUp");
+  });
+
+  test("a set with cards the wizard cannot link on any side is sync", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { setId, baseId } = await seedSet(t, brand, "Series One", {
+      cards: [{ number: "1" }, { number: "2" }],
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(setId, { subtreeCardCount: 2 });
+      await ctx.db.patch(baseId!, { cardCount: 2, subtreeCardCount: 2 });
+    });
+    expect(await door(t, setId)).toBe("sync");
+  });
+
+  test("an empty Base whose set card count is unknown is sync", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { setId } = await seedSet(t, brand, "Chrome", { cards: [] });
+    expect(await door(t, setId)).toBe("sync");
+  });
+
+  test("a set with no Base type yet is sync", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { setId } = await seedSet(t, brand, "Chrome", { cards: null });
+    expect(await door(t, setId)).toBe("sync");
+  });
+
+  test("a set with several Base rows is sync", async () => {
+    const t = makeT();
+    const { year, brand } = await world(t);
+    const { setId, baseId } = await seedSet(t, brand, "Twice", { cards: [{ number: "1" }] });
+    await makeWizardLinkable(t, year, setId, baseId!, 1);
+    await row(t, "variantType", "Bases", setId);
+    expect(await door(t, setId)).toBe("sync");
+  });
+
+  test("an id that is not a set is sync", async () => {
+    const t = makeT();
+    const { brand, sport } = await world(t);
+    const { baseId } = await seedSet(t, brand, "Chrome", { cards: [], subtreeCardCount: 0 });
+    expect(await door(t, baseId!)).toBe("sync");
+    expect(await door(t, sport)).toBe("sync");
+  });
+
+  test.each([
+    ["no identity", undefined, /Not authenticated/],
+    ["a signed-in non-admin", SIGNED_IN, /Admin access required/],
+  ])("refuses %s", async (_who, identity, message) => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { setId } = await seedSet(t, brand, "Chrome", { cards: [], subtreeCardCount: 0 });
+    const caller = identity ? t.withIdentity(identity) : t;
+    await expect(caller.query(api.setsToBuild.setsToBuildDoor, { setId })).rejects.toThrow(message);
   });
 });
 
@@ -418,7 +494,7 @@ describe("setsToBuild: a Base with two cards probes the index-first one", () => 
       cards: [{ number: "1" }, { number: "2", bsc: "c2" }],
     });
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
-    expect(out.sets.map((s) => [s.setId, s.door])).toEqual([[setId, "sync"]]);
+    expect(out.sets.map((s) => s.setId)).toEqual([setId]);
   });
 
   test("first-inserted card linked, second unlinked: not listed", async () => {

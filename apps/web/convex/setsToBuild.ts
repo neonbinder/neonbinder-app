@@ -23,13 +23,10 @@
  *   - A Base with no cards has no linked card, so it is listed. So is a set
  *     with no Base variant type yet. A set with SEVERAL Base rows has no
  *     single Base to read and is not listed (nothing is guessed).
- *   - `door` tells the UI which door to show: "setUp" exactly when the Set Up
- *     wizard accepts the set (`setUpStateOf(...).eligible`, the wizard's own
- *     function: exactly one Base, and either zero cards in the subtree or, with
- *     cards, a marketplace side some part could still be linked on, NEO-779);
- *     every other listed set, including one with no Base type yet, gets "sync"
- *     (the Set Builder, whose column syncs Variant Types on entry). Decided for
- *     the returned rows only, after the cap.
+ *   - The door (which link a row shows) is NOT part of this list: it is its own
+ *     query, `setsToBuildDoor`, one set at a time, because the wizard's
+ *     eligibility can probe up to `LINK_PROBE_CARD_BUDGET` cards per set and
+ *     fifty of those in one query would blow Convex's per-query read limit.
  *
  * ## Read cost
  *
@@ -37,10 +34,10 @@
  * `by_selector_option` (no new index). Rough shape per call: sports (a dozen)
  * + that sport's years (~30 each) + the current year's brands (~40 each) +
  * those brands' sets (a few hundred rows) + each BSC-carrying set's variant
- * types (~3-5) + one card probe per set. Nothing is unbounded. The door adds,
- * per RETURNED row (at most `SETS_TO_BUILD_CAP`): its variant types again, and
- * for a set with cards the wizard's link probe (`LINK_PROBE_CARD_BUDGET` card
- * reads at most, plus the rows from the set down).
+ * types (~3-5) + one card probe per set. Nothing is unbounded. `setsToBuildDoor`
+ * is one set per call: its variant types, and for a set with cards the wizard's
+ * link probe (`LINK_PROBE_CARD_BUDGET` card reads at most, plus the rows from
+ * the set down).
  */
 import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
@@ -71,8 +68,6 @@ type Candidate = {
   label: string;
   sportLabel: string;
 };
-
-type Door = "setUp" | "sync";
 
 function carriesBscId(row: Row): boolean {
   return slotIds(row, "bsc").length > 0;
@@ -157,7 +152,6 @@ export const setsToBuild = query({
         setId: v.id("selectorOptions"),
         label: v.string(),
         sportLabel: v.string(),
-        door: v.union(v.literal("setUp"), v.literal("sync")),
       }),
     ),
     total: v.number(),
@@ -207,23 +201,34 @@ export const setsToBuild = query({
     }
 
     listed.sort((a, b) => b.set._creationTime - a.set._creationTime);
-    // The door is decided for the returned rows only (at most the cap), never for every walked set:
-    // the wizard's own eligibility (`setUpStateOf`, NEO-779) may probe cards.
-    const sets: { setId: Row["_id"]; label: string; sportLabel: string; door: Door }[] = [];
-    for (const entry of listed.slice(0, SETS_TO_BUILD_CAP)) {
-      const state = await setUpStateOf(ctx, entry.set);
-      sets.push({
+    return {
+      sets: listed.slice(0, SETS_TO_BUILD_CAP).map((entry) => ({
         setId: entry.set._id,
         label: entry.label,
         sportLabel: entry.sportLabel,
-        door: state.eligible ? "setUp" : "sync",
-      });
-    }
-    return {
-      sets,
+      })),
       total: listed.length,
       capped: listed.length > SETS_TO_BUILD_CAP,
       truncated,
     };
+  },
+});
+
+/**
+ * Which door one listed set shows: "setUp" exactly when the Set Up wizard
+ * accepts it (`setUpStateOf(...).eligible`, the wizard's own function: exactly
+ * one Base, and either zero cards in the subtree or, with cards, a marketplace
+ * side some part could still be linked on, NEO-779); anything else, including
+ * an id that is not a set, is "sync" (the Set Builder, whose column syncs
+ * Variant Types on entry). Read per row, on demand, so the list stays cheap.
+ */
+export const setsToBuildDoor = query({
+  args: { setId: v.id("selectorOptions") },
+  returns: v.union(v.literal("setUp"), v.literal("sync")),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const set = await ctx.db.get(args.setId);
+    if (!set || set.level !== "setName") return "sync";
+    return (await setUpStateOf(ctx, set)).eligible ? "setUp" : "sync";
   },
 });
