@@ -19,3 +19,15 @@ metadata:
   is bare `/admin/set-builder`. --expect with that apostrophe text did not match the error; use the line number.
 - Non-admin: `signIn("/admin", { account: "new-profile" })` redirects to /dashboard (no admin role).
 - Dashboard tile's accessible name is "N sets to build Open Admin" (with the space).
+
+**Owning a listed set (follow-up):** Tennis carries a BSC id and NO SportLots id, so Tennis > current year >
+All Brands is BSC-only in both modes and its year-wide sync adds only ~8 sets (all newer than the seed's,
+so inside the visible 50). `openOneMarketplaceSetBase` there creates the sets AND the set's Variant Types,
+which the wizard needs: a set with no Base type gets a "Set up" row, but the wizard refuses it ("Set Up is
+for a set with no cards yet.", eligibility wants exactly one Base). Hub label = year + brand + set
+("2026 Panini Panini Instant"). Row locator: `section.getByRole("listitem").filter({ has: page.getByRole(
+"link", ...) })` (a section-rooted `has` never matches). Pair "row gone" with the row after it in
+`allInnerTexts()` order (older; newest first). Hand card + delete flips Set up -> Sync -> Set up live.
+A pasted 4-row "No Team" checklist matching BSC skips Match Cards. Plant without a convex push: drop the
+fetch lines from the spec; the row stays and `toHaveCount(0)` reds. The list is current-UTC-year only, so
+the fixture dies on Jan 1.
