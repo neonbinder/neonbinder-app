@@ -26,7 +26,10 @@
  * The cache is marketplace INPUT only (invariant 2a): no line, count or label
  * here is NB data, and `marketplaceFetchCache.statusForSet` is the only thing a
  * client reads. The cache is written only while the set has a run
- * (`ensureRun`); a set with cards and no run is refused like `go` refuses it.
+ * (`ensureRun`); a set with cards and no run is refused like `go` refuses it,
+ * unless a marketplace still has a part of it to link (NEO-779): then the run is
+ * a linking run and the lines are the same ones, read for the set's own cards
+ * (the Checklist step is skipped; the cache is still marketplace INPUT only).
  */
 
 import { ConvexError, v } from "convex/values";
@@ -44,7 +47,7 @@ import { missingBscChecklistScope } from "./bscFacets";
 import { MAX_VARIANT_TYPES_PER_SET, pickBaseVariantType } from "./parallelChecklistBuild";
 import { variantTypeKind } from "./variantRole";
 import { pausedSides } from "./marketplacePause";
-import { slotIds } from "./platformSlots";
+import { slotEntries, slotFacet, slotIds } from "./platformSlots";
 import { bscLineFilters, bscRequestFilterSets } from "./lib/bscChecklistRequests";
 import { fetchCacheKey, type FetchCacheSide } from "./lib/fetchCacheKey";
 import { baseRequestsOf } from "./lib/setUpBaseRequests";
@@ -109,15 +112,20 @@ export function bscRequestOfKey(requestKey: string): Record<string, string[]> | 
 // Internal pieces
 // ---------------------------------------------------------------------------
 
-/** Start the set's run (or keep it alive): the cache is written only under one. */
+/**
+ * Start the set's run (or keep it alive): the cache is written only under one.
+ * On a set with cards a marketplace could still link, the run it starts is latched
+ * `linking` (and a finished run on such a set is latched too), so the wizard reads
+ * the set's own cards where it would read an uploaded checklist (NEO-779).
+ */
 export const startRun = internalMutation({
   args: { setId: v.id("selectorOptions"), userId: v.string() },
-  returns: v.null(),
+  returns: v.object({ linking: v.boolean() }),
   handler: async (ctx, args) => {
     const set = await ctx.db.get(args.setId);
     if (!set || set.level !== "setName") throw new ConvexError("Set Up is for a set.");
-    await ensureRun(ctx, set, args.userId, Date.now());
-    return null;
+    const run = await ensureRun(ctx, set, args.userId, Date.now());
+    return { linking: run.linking === true };
   },
 });
 
@@ -134,6 +142,8 @@ export const lineContext = internalQuery({
     ),
     /** Exactly one Base, by the production reader; absent otherwise. */
     baseId: v.optional(v.id("selectorOptions")),
+    /** NEO-779: the Base holds a BSC slot tagged `variant` (only the variant-type sync writes one). */
+    baseHasBscVariant: v.optional(v.boolean()),
   }),
   handler: async (ctx, args) => {
     const set = await ctx.db.get(args.setId);
@@ -158,7 +168,14 @@ export const lineContext = internalQuery({
         title: type.value,
         kind: variantTypeKind(type) ?? null,
       })),
-      ...("base" in picked ? { baseId: picked.base._id } : {}),
+      ...("base" in picked
+        ? {
+            baseId: picked.base._id,
+            baseHasBscVariant: slotEntries(picked.base, "bsc").some(
+              (entry) => slotFacet(picked.base, "bsc", entry.slot) === "variant",
+            ),
+          }
+        : {}),
     };
   },
 });
@@ -203,14 +220,40 @@ export const fetchOptions = action({
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     const userId = await requireAdmin(ctx);
-    await ctx.runMutation(internal.setUpFetch.startRun, { setId: args.setId, userId });
+    const { linking } = await ctx.runMutation(internal.setUpFetch.startRun, {
+      setId: args.setId,
+      userId,
+    });
+    const paused = pausedSides();
+    let unanswered = false;
+
+    // NEO-779 (R-B1): a linking run's Base was built before BSC had its variant
+    // (an operator added it by hand, BSC was paused, or the set row was linked
+    // later). Only the variant-type sync writes a Base's BSC `variant`, so run
+    // production's own call (SetVariantForm's, level variantType from the set)
+    // before anything reads the lists. Once the Base carries the tag it is not
+    // asked again, which also keeps Map Base's askAgain from repeating it.
+    if (linking && !paused.has("bsc")) {
+      const before = await ctx.runQuery(internal.setUpFetch.lineContext, { setId: args.setId });
+      if (before.baseId !== undefined && before.baseHasBscVariant !== true) {
+        // Production's own door: it runs the same variant-type sync and stores
+        // its outcome in the column's sync status, so a link the sync detaches
+        // (that side fetched fine, no longer returns it) leaves the notice the
+        // Variant Types column shows (invariant 5: the operator is told).
+        const synced = await ctx.runAction(api.selectorOptions.ensureSelectorOptions, {
+          level: "variantType",
+          parentId: args.setId,
+          force: true,
+        });
+        if (synced.reason === "error") unanswered = true;
+      }
+    }
     // NEO-718: a checklist that became ready after the variant types were
     // synced adds the kinds it calls for (the sync's own rule), so their lines
     // are declared in this same run and the Reconcile steps appear.
     await addChecklistVariantTypes(ctx, args.setId);
 
     const context = await ctx.runQuery(internal.setUpFetch.lineContext, { setId: args.setId });
-    const paused = pausedSides();
     const bscDomain = bscDomainOf(userId);
     const specs: LineSpec[] = [];
     const seen = new Set<string>();
@@ -220,7 +263,6 @@ export const fetchOptions = action({
       seen.add(id);
       specs.push(spec);
     };
-    let unanswered = false;
 
     // The marketplaces' lists, one call per insert and parallel variant type:
     // the same call the Reconcile steps make, served from the cache after the

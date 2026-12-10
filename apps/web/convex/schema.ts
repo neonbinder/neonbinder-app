@@ -1342,6 +1342,10 @@ export const myslabsListingTargetValidator = v.union(
  *   graderNotTaken (MySlabs, NEO-749) a graded copy whose grader the
  *                  platform does not take (TAG). NB's hold; a live listing
  *                  is left alone
+ *   mayBeListed    (MySlabs, NEO-774) the answer to this card's slab create was
+ *                  lost and MySlabs cannot be asked for the slab by its SKU,
+ *                  so NB never posts a second one; the collector checks
+ *                  MySlabs and releases it (`releaseMyslabsPosting`)
  * A new reason widens this union (additive, deploy before writing it).
  * Removing one needs every row carrying it cleared first: the listing tables
  * here and, since NEO-720, `requests.detail.cards[].reason` (a collector's sync
@@ -1363,6 +1367,7 @@ export const listingProblemReasonValidator = v.union(
   v.literal("noLeague"),
   v.literal("titleTooLong"),
   v.literal("graderNotTaken"),
+  v.literal("mayBeListed"),
 );
 
 /**
@@ -4069,6 +4074,13 @@ export default defineSchema({
     // the commit links them without searching by number. Never a marketplace
     // value; held to 32 characters by the commit.
     variationGroup: v.optional(v.string()),
+    // NEO-779 — Set Up link mode: the existing NB card (this leaf's own row)
+    // this candidate pairs with; a `checklistOnly` row carrying it IS that NB
+    // card, unpaired. The commit attaches linkage to it (never inserts, never
+    // renames or renumbers) and refuses a miss. A hint, re-verified against the
+    // leaf's snapshot at commit. Optional; absent outside link mode. No index:
+    // the table is drained at commit, so nothing to backfill.
+    nbCardId: v.optional(v.id("cardChecklist")),
     // NEO-496 — how a card paired with a publisher-checklist row, for Match
     // Cards' badge. Optional; absent on every existing row.
     checklistLink: v.optional(
@@ -6618,6 +6630,7 @@ export default defineSchema({
     startedAt: v.number(),
     lastActivityAt: v.number(), // touched only when older than ACTIVITY_TOUCH_MS (1 h)
     purgeCheckId: v.optional(v.id("_scheduled_functions")), // self-re-arming 7-day idle check
+    linking: v.optional(v.literal(true)), // NEO-779: run links an existing set's NB cards (stamped by ensureRun); absent = build
   })
     .index("by_set", ["setId"]),
 

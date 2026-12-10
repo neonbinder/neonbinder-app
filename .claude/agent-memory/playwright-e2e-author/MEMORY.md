@@ -273,3 +273,5 @@
 - [Remove Sync Links specs](patterns_remove_sync_links_specs_and_staged_renames.md) — NEO-771 handles; button proves a stored link; git mv swept by a sibling
 - [fill races late hydration](patterns_fill_races_a_late_hydrating_form.md) — saved value prefixed to typed text = fill before load; fix = status + mount on answer
 - [NEO-772 CFBD specs](patterns_neo772_cfbd_suggestion_specs.md) — custom sport reads "manager"; note order sorted (CFBD and nflverse); reload/weeks plants
+- [Set Up link-mode fixture](patterns_set_up_wizard_link_mode_fixture.md) — refused sync + Custom Base; first build parks; relink footer; Base line needs an SL slot
+- [NEO-774 lost create](patterns_neo774_myslabs_lost_create_and_held_panel.md) — fault before listable, run-1 gate, held line only via dashboard tile

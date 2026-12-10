@@ -32,6 +32,10 @@ const hoisted = vi.hoisted(() => ({
   retry: vi.fn(async () => undefined),
   skip: vi.fn(async () => true),
   start: vi.fn(async () => undefined),
+  eligibility: { eligible: false, hasRun: true, linking: false } as { eligible: boolean; hasRun: boolean; linking: boolean },
+  /** The wizard's signal: Fetch has run and settled since the run finished (nothing to fetch counts). */
+  fetchSettled: false,
+  onRelink: vi.fn(),
   runnerArgs: [] as unknown[],
   walkInstances: 0,
 }));
@@ -55,6 +59,7 @@ vi.mock("convex/react", async () => {
 });
 
 vi.mock("@/components/SetUp/setUpApi", () => ({
+  useSetUpEligibility: () => hoisted.eligibility,
   useSetUpJobStatuses: () => hoisted.jobs,
   useRetryJob: () => hoisted.retry,
   useSkipJob: () => hoisted.skip,
@@ -167,6 +172,7 @@ const props = {
     parallelType: { _id: "par1" },
   } as never,
   go: {} as never,
+  onRelink: () => hoisted.onRelink(),
 };
 
 function Where() {
@@ -177,7 +183,7 @@ function Where() {
 function renderStep(url: string | { pathname: string; search: string; state?: unknown } = "/admin/set-builder/set-up?set=set1&step=build") {
   return render(
     <MemoryRouter initialEntries={[url]}>
-      <BuildStep {...props} />
+      <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
       <Where />
     </MemoryRouter>,
   );
@@ -193,6 +199,9 @@ beforeEach(() => {
   hoisted.retry.mockClear();
   hoisted.skip.mockClear();
   hoisted.start.mockClear();
+  hoisted.onRelink.mockClear();
+  hoisted.fetchSettled = false;
+  hoisted.eligibility = { eligible: false, hasRun: true, linking: false };
   hoisted.runnerArgs = [];
 });
 
@@ -251,7 +260,7 @@ describe("Build step", () => {
     hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "built" })];
     view.rerender(
       <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
-        <BuildStep {...props} />
+        <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
       </MemoryRouter>,
     );
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -336,7 +345,7 @@ describe("Build step", () => {
     hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "skipped" }), failed("Stars", "i2")];
     view.rerender(
       <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
-        <BuildStep {...props} />
+        <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
       </MemoryRouter>,
     );
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again for Stars" }));
@@ -345,7 +354,7 @@ describe("Build step", () => {
     hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "skipped" }), job({ name: "Stars", leafId: "i2", status: "skipped" })];
     view.rerender(
       <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
-        <BuildStep {...props} />
+        <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
       </MemoryRouter>,
     );
     const headline = screen.getByRole("region").querySelector("p[tabindex='-1']");
@@ -367,11 +376,97 @@ describe("Build step", () => {
     expect(screen.getByLabelText("where").textContent).toBe(BUILDER_PATH);
   });
 
+  describe("a finished run on a set that still has cards to link (NEO-779)", () => {
+    it("with the fetch cache purged, offers Link remaining cards, not Done, and sends the admin back through Fetch", async () => {
+      hoisted.jobs = [ROOKIES, { ...ROOKIES, jobId: "job-skipped" as Id<"setUpJobs">, status: "skipped" }];
+      hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
+      renderStep();
+      expect(screen.getByText("Some cards still need linking.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Build it" })).toBeNull();
+      // The finished ledger stays: the built rows are still there to tidy.
+      expect(screen.getByRole("region")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Link remaining cards" }));
+      expect(hoisted.onRelink).toHaveBeenCalledTimes(1);
+      expect(hoisted.start).not.toHaveBeenCalled();
+    });
+
+    it("Fetch never run since the run finished (no lines, nothing settled) still offers Link remaining cards", () => {
+      hoisted.jobs = [ROOKIES];
+      hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
+      hoisted.fetchSettled = false;
+      renderStep();
+      expect(screen.getByRole("button", { name: "Link remaining cards" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Build it" })).toBeNull();
+    });
+
+    it("Fetch still running is not settled: no Build it", () => {
+      hoisted.jobs = [ROOKIES];
+      hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
+      hoisted.fetchSettled = false; // the wizard clears it while lists or lines are still out
+      renderStep();
+      expect(screen.queryByRole("button", { name: "Build it" })).toBeNull();
+    });
+
+    it("Fetch settled with no checklist lines at all (a Base-only set, Nothing to fetch) offers Build it", async () => {
+      hoisted.jobs = [ROOKIES];
+      hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
+      hoisted.fetchSettled = true;
+      renderStep();
+      expect(screen.queryByRole("button", { name: "Link remaining cards" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Build it" }));
+      await waitFor(() => expect(hoisted.start).toHaveBeenCalledTimes(1));
+      expect(hoisted.onRelink).not.toHaveBeenCalled();
+    });
+
+    it("with Fetch settled, offers Build it and presses go again", async () => {
+      hoisted.jobs = [ROOKIES, { ...ROOKIES, jobId: "job-skipped" as Id<"setUpJobs">, status: "skipped" }];
+      hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
+      hoisted.fetchSettled = true;
+      renderStep();
+      expect(screen.getByText("Some cards still need linking.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Link remaining cards" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Build it" }));
+      await waitFor(() => expect(hoisted.start).toHaveBeenCalledTimes(1));
+      expect(hoisted.onRelink).not.toHaveBeenCalled();
+    });
+
+    it("keeps Done once the set has nothing left to link", () => {
+      hoisted.jobs = [ROOKIES];
+      hoisted.eligibility = { eligible: false, hasRun: true, linking: true };
+      renderStep();
+      expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Build it" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Link remaining cards" })).toBeNull();
+      expect(screen.queryByText("Some cards still need linking.")).toBeNull();
+    });
+
+    it("keeps Done, held, while a row is still open even though the set is eligible", () => {
+      hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
+      renderStep();
+      expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Build it" })).toBeNull();
+    });
+
+    it("shows the server's refusal beside Build it", async () => {
+      hoisted.jobs = [ROOKIES];
+      hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
+      hoisted.fetchSettled = true;
+      hoisted.start.mockRejectedValueOnce(new ConvexError("Nothing to set up here."));
+      renderStep();
+      fireEvent.click(screen.getByRole("button", { name: "Build it" }));
+      expect((await screen.findByRole("alert")).textContent).toBe("Nothing to set up here.");
+    });
+  });
+
   it("offers Build it when no run has started, and shows the server's own refusal", async () => {
     hoisted.jobs = [];
     hoisted.start.mockRejectedValueOnce(new ConvexError("Set Up is for a set with no cards yet."));
     renderStep();
     expect(screen.getByText("Nothing is building yet. Press Build it to start.")).toBeTruthy();
+    // A brand-new set has no cards to link: the linking line is not for it.
+    expect(screen.queryByText("Some cards still need linking.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Build it" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe("Set Up is for a set with no cards yet.");
@@ -423,7 +518,7 @@ describe("Build step", () => {
     hoisted.jobs = [ROOKIES];
     view.rerender(
       <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
-        <BuildStep {...props} />
+        <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
         <Where />
       </MemoryRouter>,
     );
@@ -466,7 +561,7 @@ describe("Tidy Up All (NEO-681, Jason 2026-11-28)", () => {
     hoisted.attention = { i1: pink(0), i2: pink(1), i3: pink(0) };
     view.rerender(
       <MemoryRouter initialEntries={[BUILD_URL]}>
-        <BuildStep {...props} />
+        <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
         <Where />
       </MemoryRouter>,
     );
@@ -524,7 +619,7 @@ describe("Tidy Up All (NEO-681, Jason 2026-11-28)", () => {
     }
     render(
       <MemoryRouter initialEntries={[BUILD_URL]}>
-        <BuildStep {...props} />
+        <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
         <Where />
         <GoBack />
       </MemoryRouter>,
@@ -607,7 +702,7 @@ describe("Tidy Up All (NEO-681, Jason 2026-11-28)", () => {
     hoisted.attention = { i1: pink(), i2: pink(0), i3: pink() };
     view.rerender(
       <MemoryRouter initialEntries={[BUILD_URL]}>
-        <BuildStep {...props} />
+        <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
         <Where />
       </MemoryRouter>,
     );

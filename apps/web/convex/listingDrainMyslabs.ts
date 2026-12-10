@@ -42,11 +42,12 @@
  */
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, internalQuery } from "./_generated/server";
+import { internalMutation, internalQuery, mutation } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { myslabsListingTargetValidator } from "./schema";
 import { copyPhotoReadUrl } from "./copyPhotos";
-import { scheduleLinkedDrain } from "./listingOutbox";
+import { getCurrentUserId } from "./auth";
+import { enqueueListingCards, scheduleLinkedDrain } from "./listingOutbox";
 import {
   DRAIN_BUDGET_MS,
   MAX_STORED_PROBLEMS,
@@ -78,6 +79,7 @@ import {
 } from "./lib/myslabsListing";
 import { storedProblems } from "../lib/collection/sync-report";
 import { myslabsSettingsOf } from "./lib/myslabsSettings";
+import { dropMyslabsHold, hasMyslabsHold } from "./lib/myslabsHold";
 import { refusalDetail } from "./lib/refusalDetail";
 import {
   createSlab,
@@ -317,6 +319,62 @@ export const recordMyslabsThrottle = internalMutation({
     const link = await scheduleLinkedDrain(ctx, { ownerId: args.ownerId, platform: "myslabs", delayMs });
     await ctx.db.patch(state._id, { throttledUntil: until, drainScheduledAt: now, ...link, lastUpdated: now });
     return until;
+  },
+});
+
+/**
+ * NEO-774 — "Not on MySlabs? List it". A card whose slab-create answer was lost
+ * is held `mayBeListed` (the drain never POSTs a second slab: MySlabs lists no
+ * slab by `external_id`, so NB cannot tell it from a live one). The collector,
+ * who can look at MySlabs, says it is not there: this ends the card's `posting`
+ * link (no slab id) so the next Sync lists it afresh, clears the hold, and
+ * queues the card as an edit does. Safe to press twice (the second finds
+ * nothing held and refuses). Refuses a card that is not the caller's, one with
+ * no `mayBeListed` hold, and any link that is live, pending, sold or carries a
+ * slab id (those are never touched).
+ */
+export const releaseMyslabsPosting = mutation({
+  args: { cardId: v.id("cardChecklist") },
+  returns: v.union(v.object({ ok: v.literal(true) }), v.object({ ok: v.literal(false), error: v.string() })),
+  handler: async (ctx, args) => {
+    const ownerId = await getCurrentUserId(ctx);
+    if (!ownerId) return { ok: false as const, error: "Sign in to do that." };
+    const refuse = { ok: false as const, error: "NeonBinder is not holding this card for MySlabs." };
+    // A run holds the owner's lease: it reads and writes these same links and
+    // the sync record, so a release now would race it. Nothing renews the lease,
+    // so a long run outlives its expiry: refuse for as long as the token is held
+    // and the run is not known dead. The watcher (`watchDrainRun`) stamps
+    // `drainRunDeadAt` when the run ends and clears the token after its grace,
+    // so a crashed run cannot block a release forever.
+    const ownerState = await ctx.db
+      .query("marketplaceListingStates")
+      .withIndex("by_owner_platform", (q) => q.eq("ownerId", ownerId).eq("platform", "myslabs"))
+      .unique();
+    if (ownerState?.drainLeaseToken !== undefined && ownerState.drainRunDeadAt === undefined) {
+      return { ok: false as const, error: "A sync is running. Try again in a moment." };
+    }
+    // The caller's own links only: the index prefix is the owner.
+    const links = await ctx.db
+      .query("myslabsListingLinks")
+      .withIndex("by_owner_card_key", (q) => q.eq("ownerId", ownerId).eq("cardId", args.cardId))
+      .take(LINKS_PER_CARD);
+    const unconfirmed = links.filter((l) => l.status === "posting" && l.slabId === undefined);
+    if (unconfirmed.length === 0) return refuse;
+    // The hold: the variant's last MySlabs sync record names this card `mayBeListed`.
+    const card = await ctx.db.get(args.cardId);
+    if (!card) return refuse;
+    const sync = await ctx.db
+      .query("marketplaceListingSyncs")
+      .withIndex("by_owner_variant_platform", (q) =>
+        q.eq("ownerId", ownerId).eq("variantId", card.selectorOptionId).eq("platform", "myslabs"),
+      )
+      .unique();
+    if (!sync || !hasMyslabsHold(sync, args.cardId)) return refuse;
+    const now = Date.now();
+    for (const link of unconfirmed) await ctx.db.patch(link._id, { status: "ended", lastUpdated: now });
+    await dropMyslabsHold(ctx, sync, args.cardId, now);
+    await enqueueListingCards(ctx, { ownerId, cardIds: [args.cardId], platforms: ["myslabs"] });
+    return { ok: true as const };
   },
 });
 
@@ -940,6 +998,16 @@ async function syncMyslabsVariant(
   /** A refusal (4xx) of one card's call; everything else (busy, unreadable, unknown outcome) ends the variant. */
   const isRefusal = (f: MyslabsFailure): boolean =>
     f.kind === "http" && f.httpStatus !== undefined && f.httpStatus >= 400 && f.httpStatus < 500;
+  /**
+   * MySlabs answered a create with a refusal of its own (a 429, a 403 not-a-seller,
+   * a 401, any other 4xx): it made no slab. A timeout, a network failure, an
+   * unreadable answer or a 5xx is not that: the slab may exist (NEO-774).
+   */
+  const madeNoSlab = (f: MyslabsFailure): boolean =>
+    (f.kind === "throttled" || f.kind === "notSeller" || f.kind === "signed_out" || f.kind === "http") &&
+    f.httpStatus !== undefined &&
+    f.httpStatus >= 400 &&
+    f.httpStatus < 500;
   const landed = (plan: Plan, slabId: string): LinkWrite => ({
     cardId: plan.target.cardId,
     listingKey: plan.listingKey,
@@ -1025,26 +1093,8 @@ async function syncMyslabsVariant(
         await write([{ ...base, status: "pending", slabId }]);
         await ctx.runMutation(internal.myslabsWebhook.requestCheck, { ownerId, slabId });
       };
-      if (found.value === null) {
-        // A slab that sold in the crash window is no longer on the for-sale
-        // list: look at the sold list too, or the POST below would make a
-        // second slab for a card whose first one is already bought.
-        const soldFound = await findSlabByExternalId(ctx, session, plan.target.sku, "sold");
-        if (!soldFound.ok) {
-          if (STOPPING.has(soldFound.failure.kind)) return await fail(soldFound.failure);
-          keepQueued.add(plan.target.cardId);
-          return await fail(soldFound.failure);
-        }
-        if (soldFound.value !== null) {
-          // Paid or awaiting payment alike stays `pending` until the sale path
-          // has lowered the copy (`sold` would let the next run post a new slab
-          // for a copy that is not lowered yet).
-          await handToSalePath(soldFound.value.id);
-          continue;
-        }
-      }
-      if (found.value !== null) {
-        const slab = found.value;
+      if (found.value.kind === "found") {
+        const slab = found.value.slab;
         if (slab.sold && !slab.forSale) {
           // Sold already: the sale path owns it. Linked, left alone.
           await handToSalePath(slab.id);
@@ -1059,6 +1109,27 @@ async function syncMyslabsVariant(
         if (stop) return stop;
         continue;
       }
+      // The for-sale look never proves a slab is absent (NEO-774: MySlabs'
+      // own list answers empty for live slabs). A slab that sold in the crash
+      // window is no longer on the for-sale list, so look at the sold list too.
+      const soldFound = await findSlabByExternalId(ctx, session, plan.target.sku, "sold");
+      if (!soldFound.ok) {
+        if (STOPPING.has(soldFound.failure.kind)) return await fail(soldFound.failure);
+        keepQueued.add(plan.target.cardId);
+        return await fail(soldFound.failure);
+      }
+      if (soldFound.value.kind === "found") {
+        // Paid or awaiting payment alike stays `pending` until the sale path
+        // has lowered the copy (`sold` would let the next run post a new slab
+        // for a copy that is not lowered yet).
+        await handToSalePath(soldFound.value.slab.id);
+        continue;
+      }
+      // Not found anywhere NB can read: the slab may still be live, so NB
+      // never POSTs a second one. The `posting` link stays (a later Sync looks
+      // again) and the card is held for the collector (`releaseMyslabsPosting`).
+      addHold({ cardId: plan.target.cardId, reason: "mayBeListed", listingKey: plan.listingKey });
+      continue;
     } else {
       await write([{ ...base, status: "posting" }]);
     }
@@ -1069,13 +1140,15 @@ async function syncMyslabsVariant(
       pushedCount += 1;
       continue;
     }
+    // MySlabs answered and made no slab (429, 403, any 4xx): the intent is undone,
+    // so the next run posts normally instead of holding the card as maybe listed.
+    if (madeNoSlab(r.failure)) await write([{ ...base, status: "ended" }]);
     if (STOPPING.has(r.failure.kind)) {
       keepQueued.add(plan.target.cardId);
       return await fail(r.failure);
     }
     if (isRefusal(r.failure)) {
-      // MySlabs refused this card's slab: none was made. The intent is undone.
-      await write([{ ...base, status: "ended" }]);
+      // MySlabs refused this card's slab (the intent is ended above).
       reject(plan.target.cardId, "publish", r.failure);
       continue;
     }
@@ -1101,11 +1174,13 @@ async function syncMyslabsVariant(
         if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
         return await fail(found.failure);
       }
-      if (found.value === null) {
-        await write([linkWriteOf(link, "ended")]);
+      if (found.value.kind !== "found") {
+        // A for-sale miss proves nothing (NEO-774): the slab may be live, so
+        // the link is never ended on it. It stays `posting`, held for the collector.
+        addHold({ cardId: link.cardId, reason: "mayBeListed", listingKey: link.listingKey });
         continue;
       }
-      slabId = found.value.id;
+      slabId = found.value.slab.id;
       await write([{ ...linkWriteOf(link, "live"), slabId }]);
     }
     const r = await deleteSlab(ctx, session, slabId);

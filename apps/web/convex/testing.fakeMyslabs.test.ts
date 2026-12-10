@@ -20,6 +20,17 @@ import schema from "./schema";
 import { __resetContractCache } from "./credentials";
 import { fakeBscNamespaceFor, fakeMyslabsMode } from "./testing";
 
+// The adapter's two calls `endMyMyslabsSlab` makes are spied; every other export stays real.
+const adapter = vi.hoisted(() => ({
+  open: vi.fn(),
+  del: vi.fn(),
+}));
+vi.mock("./adapters/myslabsSeller", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./adapters/myslabsSeller")>()),
+  openMyslabsSellerSession: adapter.open,
+  deleteSlab: adapter.del,
+}));
+
 const USER_A = "user_myslabsfake_aaaa";
 const USER_B = "user_myslabsfake_bbbb";
 const CLOUD_URL = "https://happy-otter-123.convex.cloud";
@@ -69,7 +80,7 @@ const stubFakeBsc = {
     skipped: false,
     total: 2,
     slabs: [
-      { id: 12, title: "NB card twelve", status: "ON_SALE", externalId: "NB3-x-R-A", priceCents: 1200, shippingCents: 450 },
+      { id: 12, title: "NB card twelve", status: "ON_SALE", externalId: "NB3-x-R-A", priceCents: 1200, shippingCents: 450, minimumOfferCents: 875 },
       { id: 11, title: "NB card eleven", status: "SOLD", externalId: "NB3-y-R-B", priceCents: 999, shippingCents: 0 },
     ],
   })),
@@ -91,6 +102,8 @@ const callAs = (t: ReturnType<typeof convexTest>, user: string | null | undefine
   user === null ? t : as(t, user ?? USER_A);
 
 beforeEach(() => {
+  adapter.open.mockReset();
+  adapter.del.mockReset();
   calls.length = 0;
   nextResult = { ok: true, skipped: false };
   keyFails = false;
@@ -125,6 +138,8 @@ describe("fakeMyslabsMode", () => {
 function lockedLikeTheOtherTestingControls(
   name: string,
   call: (t: ReturnType<typeof convexTest>, user?: string | null) => Promise<unknown>,
+  /** Extra assertion run after each refused call, for controls that reach MySlabs by another door than the fake's. */
+  alsoUntouched: () => void = () => {},
 ) {
   describe(`${name} locks`, () => {
     test("throws where TESTING_RESET_SECRET is unset, before anything else", async () => {
@@ -132,12 +147,14 @@ function lockedLikeTheOtherTestingControls(
       vi.stubEnv("TESTING_RESET_SECRET", "");
       await expect(call(convexTest(schema, modules))).rejects.toThrow(/not enabled/);
       expect(calls).toEqual([]);
+      alsoUntouched();
     });
 
     test("refuses an anonymous caller", async () => {
       useFakeEnv();
       await expect(call(convexTest(schema, modules), null)).rejects.toThrow(/Not authenticated/);
       expect(calls).toEqual([]);
+      alsoUntouched();
     });
 
     test("refuses a deployment whose MySlabs is not the fake", async () => {
@@ -147,6 +164,7 @@ function lockedLikeTheOtherTestingControls(
       vi.stubEnv("MYSLABS_ENVIRONMENT", "");
       await expect(call(convexTest(schema, modules))).rejects.toThrow(/does not talk to the fake MySlabs/);
       expect(calls).toEqual([]);
+      alsoUntouched();
     });
   });
 }
@@ -273,7 +291,7 @@ describe("listMyMyslabsSlabs", () => {
     expect(result).toEqual({
       total: 2,
       slabs: [
-        { id: "12", title: "NB card twelve", status: "ON_SALE", externalId: "NB3-x-R-A", priceCents: 1200, shippingCents: 450 },
+        { id: "12", title: "NB card twelve", status: "ON_SALE", externalId: "NB3-x-R-A", priceCents: 1200, shippingCents: 450, minimumOfferCents: 875 },
         { id: "11", title: "NB card eleven", status: "SOLD", externalId: "NB3-y-R-B", priceCents: 999, shippingCents: 0 },
       ],
     });
@@ -287,6 +305,77 @@ describe("listMyMyslabsSlabs", () => {
     await expect(as(t).action(api.testing.listMyMyslabsSlabs, {})).rejects.toThrow(/did not list the slabs/);
     nextResult = { ok: true, skipped: true, total: 0, slabs: [] };
     await expect(as(t).action(api.testing.listMyMyslabsSlabs, {})).rejects.toThrow(/no fake MySlabs to talk to/);
+  });
+});
+
+describe("endMyMyslabsSlab", () => {
+  const SESSION = { ownerId: USER_A, token: "t", config: {}, reauthAttempted: false, dead: false };
+  lockedLikeTheOtherTestingControls(
+    "endMyMyslabsSlab",
+    (t, user) => callAs(t, user).action(api.testing.endMyMyslabsSlab, { slabId: "7" }),
+    // This control goes through the seller adapter, not the fake's routes: no session opened, nothing deleted.
+    () => {
+      expect(adapter.open).not.toHaveBeenCalled();
+      expect(adapter.del).not.toHaveBeenCalled();
+    },
+  );
+
+  test("ends the slab through the caller's own seller session, never another user's", async () => {
+    useFakeEnv();
+    adapter.open.mockResolvedValue({ ok: true, value: SESSION });
+    adapter.del.mockResolvedValue({ ok: true, value: { alreadyGone: false } });
+    const result = await as(convexTest(schema, modules), USER_B).action(api.testing.endMyMyslabsSlab, { slabId: "42" });
+    expect(result).toEqual({ slabId: "42", alreadyGone: false });
+    expect(adapter.open).toHaveBeenCalledTimes(1);
+    expect(adapter.open.mock.calls[0][1]).toBe(USER_B);
+    expect(adapter.del).toHaveBeenCalledWith(expect.anything(), SESSION, "42");
+    // It never goes through the fake's control routes (no fake change, no namespace argument).
+    expect(calls).toEqual([]);
+  });
+
+  test("a slab MySlabs no longer has counts as ended", async () => {
+    useFakeEnv();
+    adapter.open.mockResolvedValue({ ok: true, value: SESSION });
+    adapter.del.mockResolvedValue({ ok: true, value: { alreadyGone: true } });
+    expect(await as(convexTest(schema, modules)).action(api.testing.endMyMyslabsSlab, { slabId: "9" })).toEqual({
+      slabId: "9",
+      alreadyGone: true,
+    });
+  });
+
+  test.each(["", "0", "-3", "1.5", "7x", " 7", "12345678901234567"])("refuses the slab id %j before touching MySlabs", async (slabId) => {
+    useFakeEnv();
+    await expect(as(convexTest(schema, modules)).action(api.testing.endMyMyslabsSlab, { slabId })).rejects.toThrow(
+      /slabId must be a whole number/,
+    );
+    expect(adapter.open).not.toHaveBeenCalled();
+    expect(adapter.del).not.toHaveBeenCalled();
+  });
+
+  test("takes no namespace or owner", async () => {
+    useFakeEnv();
+    await expect(
+      as(convexTest(schema, modules)).action(api.testing.endMyMyslabsSlab, { slabId: "7", ns: "someone-else" } as never),
+    ).rejects.toThrow();
+    expect(adapter.open).not.toHaveBeenCalled();
+  });
+
+  test("throws when the caller has no usable MySlabs session", async () => {
+    useFakeEnv();
+    adapter.open.mockResolvedValue({ ok: false, failure: { kind: "no_token", message: "x" } });
+    await expect(as(convexTest(schema, modules)).action(api.testing.endMyMyslabsSlab, { slabId: "7" })).rejects.toThrow(
+      "Fake MySlabs did not end the slab: no_token",
+    );
+    expect(adapter.del).not.toHaveBeenCalled();
+  });
+
+  test("throws MySlabs' own refusal (a sold slab cannot be ended)", async () => {
+    useFakeEnv();
+    adapter.open.mockResolvedValue({ ok: true, value: SESSION });
+    adapter.del.mockResolvedValue({ ok: false, failure: { kind: "http", httpStatus: 403, message: "x", detail: "Cannot delete a sold slab" } });
+    await expect(as(convexTest(schema, modules)).action(api.testing.endMyMyslabsSlab, { slabId: "7" })).rejects.toThrow(
+      "Fake MySlabs did not end the slab: Cannot delete a sold slab (403)",
+    );
   });
 });
 

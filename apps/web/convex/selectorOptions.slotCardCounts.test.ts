@@ -165,6 +165,8 @@ describe("getSlotCardCounts", () => {
     // "3 cards are linked through the current mapping" without double-counting
     // a card that carries a src on both sides.
     expect(counts.total).toBe(3);
+    // NEO-779 — a card on both sides is one linked card.
+    expect(counts.linked).toBe(3);
   });
 
   test("counts a card with no src in total but in no slot", async () => {
@@ -187,6 +189,43 @@ describe("getSlotCardCounts", () => {
     expect(counts.bsc).toEqual({ b0: 1 });
     expect(counts.sportlots).toEqual({});
     expect(counts.total).toBe(3);
+    // NEO-779 — only the card with a src is linked; ref-less cards count 0.
+    expect(counts.linked).toBe(1);
+  });
+
+  test("linked is 0 for a Base built with no marketplace refs (the notice stays away)", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const setId = await seedSet(t);
+    const rowId = await seedBaseRow(t, setId);
+    for (const n of ["1", "2", "3"]) await seedCard(t, rowId, n, {});
+
+    const counts = await asAdmin.query(api.selectorOptions.getSlotCardCounts, {
+      selectorOptionId: rowId,
+    });
+
+    expect(counts.total).toBe(3);
+    expect(counts.linked).toBe(0);
+  });
+
+  test("linked counts a card with a src on one side only, and a card on both sides once", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const setId = await seedSet(t);
+    const rowId = await seedBaseRow(t, setId);
+    await seedCard(t, rowId, "1", { sportlots: { ref: "sl-1", src: "s0" } });
+    await seedCard(t, rowId, "2", {
+      bsc: { ref: "bsc-2", src: "b0" },
+      sportlots: { ref: "sl-2", src: "s0" },
+    });
+    await seedCard(t, rowId, "3", {});
+
+    const counts = await asAdmin.query(api.selectorOptions.getSlotCardCounts, {
+      selectorOptionId: rowId,
+    });
+
+    expect(counts.linked).toBe(2);
+    expect(counts.total).toBe(3);
   });
 
   test("returns zeros for a row with no cards", async () => {
@@ -200,7 +239,7 @@ describe("getSlotCardCounts", () => {
       selectorOptionId: rowId,
     });
 
-    expect(counts).toEqual({ bsc: {}, sportlots: {}, total: 0 });
+    expect(counts).toEqual({ bsc: {}, sportlots: {}, total: 0, linked: 0 });
   });
 
   test("rejects a non-admin caller", async () => {

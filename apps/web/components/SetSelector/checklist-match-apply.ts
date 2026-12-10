@@ -34,6 +34,7 @@ import { hasCardName } from "../../lib/cards/unnamed-card";
 import { hasAttribute, type ChipAliasEntries } from "../../convex/lib/cardAttributes";
 import type { ChecklistConflict, TeamLookupOutcome } from "./checklist-conflict";
 import type { PairingCard } from "./CardPairingModal";
+import type { Id } from "@/convex/_generated/dataModel";
 
 /**
  * NEO-496 — a card as Match Cards hands it on: the wire-only fields the dialog
@@ -63,6 +64,9 @@ export function committable<C extends PairingCard>(card: C): C {
   // NEO-591 (variations): where the card started (already in Keeping) is the
   // dialog's own business.
   delete out.preKept;
+  // NEO-779: `nbCardId` is KEPT. The commit accepts it
+  // (`previewCardFields.nbCardId`), re-checks it against the leaf's own rows,
+  // and updates that card's linkage only.
   return out;
 }
 
@@ -146,6 +150,12 @@ export function numbersDiffer(numbers: SourceNumbers): boolean {
 
 /** One row of the uploaded checklist, as the dialog lists it. */
 export type ChecklistLinkRow = {
+  /**
+   * NEO-779 — Set Up link mode: the row is one of the set's own cards. Never
+   * sent to the server (`buildChecklistPairRequests` names the fields it
+   * sends); a link to it hands the card this id (`applyChecklistAnswers`).
+   */
+  nbCardId?: Id<"cardChecklist">;
   number: string;
   players: readonly string[];
   teams: readonly string[];
@@ -260,6 +270,8 @@ type AnswerableCard = ChecklistLinkCard & {
   isManager?: boolean;
   /** NEO-743 — the checklist's card-type chips; see `PairingCard.claimedChips`. */
   claimedChips?: string[];
+  /** NEO-779 — the set's own card this one was linked to; see `PairingCard.nbCardId`. */
+  nbCardId?: Id<"cardChecklist">;
 };
 
 function clean(names: readonly string[] | undefined): string[] {
@@ -350,6 +362,11 @@ export function buildChecklistPairRequests<C extends ChecklistLinkCard>(
  *    `numberPicks` (cardKey to the number the operator picked in the dialog)
  *    wins over the rule when it is one of the numbers printed.
  *
+ *  - NEO-779: where `rowNbCardIds` names the set's own card a link is to, the
+ *    card takes that id and that card's number (the row's: an NB card is never
+ *    renumbered, and no pick applies), and carries no checklist disagreement
+ *    (NB owns the data; the commit writes none of it).
+ *
  * Returns a new array; a card with no answer is returned by reference.
  * `platformData` is never touched.
  */
@@ -359,6 +376,7 @@ export function applyChecklistAnswers<C extends AnswerableCard>(
   keyOf: (card: C) => string,
   rowNumbers?: ReadonlyMap<string, string>,
   numberPicks?: ReadonlyMap<string, string>,
+  rowNbCardIds?: ReadonlyMap<string, Id<"cardChecklist">>,
 ): C[] {
   const byKey = new Map<string, ChecklistPairAnswer>();
   for (const a of answers) byKey.set(a.cardKey, a);
@@ -373,7 +391,9 @@ export function applyChecklistAnswers<C extends AnswerableCard>(
     if (fill.length > 0 && clean(card.players).length === 0) {
       out.players = fill;
     }
-    if (answer.checklistConflict) {
+    const nbCardId = rowNbCardIds?.get(keyOf(card));
+    if (nbCardId) out.nbCardId = nbCardId;
+    if (answer.checklistConflict && !nbCardId) {
       out.checklistConflict = answer.checklistConflict;
     }
     const rowNumber = rowNumbers?.get(keyOf(card));
@@ -385,13 +405,15 @@ export function applyChecklistAnswers<C extends AnswerableCard>(
       };
       if (numbersDifferInText(printed)) out.sourceNumbers = printed;
       const pick = numberPicks?.get(keyOf(card))?.trim();
-      out.cardNumber =
-        pick !== undefined && distinctNumbers(printed).includes(pick)
+      out.cardNumber = nbCardId
+        ? rowNumber
+        : pick !== undefined && distinctNumbers(printed).includes(pick)
           ? pick
           : preferCardNumber(own, rowNumber);
       // A number swapped in from the row is not one a marketplace printed for
-      // this card; the commit must not match a stored card by it.
-      if (out.cardNumber !== own) out.numberMinted = true;
+      // this card; the commit must not match a stored card by it. (An NB
+      // card's number is its own, not a derived one.)
+      if (out.cardNumber !== own && !nbCardId) out.numberMinted = true;
     }
     if (answer.isProspect) out.isProspect = true;
     if (answer.isRookie) out.isRookie = true;
@@ -513,7 +535,11 @@ export const UNLINKED_ROW_ID_PREFIX = "unlinked:";
  * NEO-715: a rookie row is `isRookie` and a manager row `isManager`.
  * NEO-743: a row's card-type chips are `claimedChips`.
  */
-export function pairedRowCard(row: ServerPairedRow, rowId: string): PairingCard {
+export function pairedRowCard(
+  row: ServerPairedRow,
+  rowId: string,
+  nbCardId?: Id<"cardChecklist">,
+): PairingCard {
   const claimsTeam = row.teams.length > 0 || row.noTeam === true;
   return {
     cardNumber: row.number,
@@ -526,6 +552,8 @@ export function pairedRowCard(row: ServerPairedRow, rowId: string): PairingCard 
     ...(row.chips && row.chips.length > 0 ? { claimedChips: [...row.chips] } : {}),
     // The row line keeps reading as the checklist printed it after an Unlink.
     ...(row.prospect && row.claim ? { teamCell: row.claim } : {}),
+    // NEO-779: a row of the set's own cards goes back as that card.
+    ...(nbCardId ? { nbCardId } : {}),
     platformData: {},
     checklistRowId: rowId,
   };
@@ -570,6 +598,8 @@ export function revertServerChecklistPair<C extends PairingCard>(
   const out: PairingCard = next;
   delete out.checklistLink;
   delete out.checklistConflict;
+  // NEO-779: letting go of the row lets go of the NB card it was paired with.
+  delete out.nbCardId;
   delete out.isProspect;
   delete out.isManager;
   // NEO-743: the card-type chips the row added go with it; a chip the card's own

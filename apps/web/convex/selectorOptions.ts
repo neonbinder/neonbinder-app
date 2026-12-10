@@ -185,6 +185,9 @@ import {
   selectorValueKey,
   indistinguishableByMarketplaceIds,
   unlinkStalePrimary,
+  bscPrimaryIsSetName,
+  bscVariantSlotId,
+  setVariantSlotId,
   type IncomingItem,
   // NEO-237 — the reserved view name, refused at the sync insert door too.
   isAllBrandsViewName,
@@ -468,6 +471,9 @@ import {
   type PublishedChecklistStoredRow,
 } from "./lib/publishedChecklistCheck";
 import { sweepPublishedChecklistStateForDeletedRow } from "./publishedChecklists";
+// NEO-779 — link mode: an existing leaf's cards as the checklist.
+import { matchAgainstNbCards } from "./lib/nbCardChecklistRow";
+import { LEAF_READ_MAX_ROWS } from "./lib/publishedChecklistSections";
 import { sweepSetUpStateForDeletedRow } from "./setUp";
 import { classifySections } from "../lib/checklists/classify-sections";
 import {
@@ -4042,7 +4048,11 @@ async function storeSelectorOptionsInTx(
         // NEO-237 — unless what the row held was a PLACEHOLDER (the plan
         // says which sides): then this is a hand-typed brand receiving its
         // real SportLots id, counted under `linkedFromPlaceholder` instead.
-        const previousId = primaryId(w, side);
+        // NEO-779 (R-B2) — a variantType sync never rewrites a `setName` slot:
+        // on a row whose primary BSC slot is one (Map Base's set id), the
+        // variant id goes into the row's own `variant` slot instead.
+        const keepsSetName = bscPrimaryIsSetName(w, level, side);
+        const previousId = keepsSetName ? bscVariantSlotId(w) : primaryId(w, side);
         if (
           outcome.tier === 2 &&
           previousId !== undefined &&
@@ -4061,16 +4071,25 @@ async function storeSelectorOptionsInTx(
         // rather than throwing the whole sync away over one bad name.
         const labelCheck = checkSelectorValue(option.value);
         const label = labelCheck.ok ? labelCheck.value : undefined;
-        const next = setPrimarySlotId(w, side, incoming, label);
-        w.platformData = next.platformData;
-        w.platformLabels = next.platformLabels;
-        w.platformFacets = tagSyncWrittenFacet(
-          next.platformFacets,
-          level,
-          side,
-          next.slot,
-        );
-        w.platformSlotSeq = next.platformSlotSeq;
+        if (keepsSetName) {
+          const variant = setVariantSlotId(w, incoming, label);
+          w.platformData = variant.platformData;
+          w.platformLabels = variant.platformLabels;
+          w.platformFacets = variant.platformFacets;
+          w.platformSlotSeq = variant.platformSlotSeq;
+          w.primaryPlatformId = variant.primaryPlatformId;
+        } else {
+          const next = setPrimarySlotId(w, side, incoming, label);
+          w.platformData = next.platformData;
+          w.platformLabels = next.platformLabels;
+          w.platformFacets = tagSyncWrittenFacet(
+            next.platformFacets,
+            level,
+            side,
+            next.slot,
+          );
+          w.platformSlotSeq = next.platformSlotSeq;
+        }
         // A decline is a decision about ONE label. If the marketplace now
         // calls the set something else, the operator has not seen it yet.
         const cleared = clearDeclinedIfLabelChanged(
@@ -4270,6 +4289,9 @@ async function storeSelectorOptionsInTx(
         // NEO-729 — a row with its own BSC `variant` axis is not in this
         // level's fetch (BSC lists it under `variant=parallel`): not stale.
         if (side === "bsc" && ownsAxis(w)) continue;
+        // NEO-779 (R-B2) — a `setName` slot is Map Base's set link, never this
+        // level's to detach: the variant sync does not vouch for or against it.
+        if (bscPrimaryIsSetName(w, level, side)) continue;
         const un = unlinkStalePrimary(w, side, plan.returnedIds[side]);
         if (!un) continue;
         w.platformData = un.platformData;
@@ -5559,6 +5581,13 @@ type SlotCardCounts = {
    * cards were fetched from THIS slot" wants a map entry.
    */
   total: number;
+  /**
+   * NEO-779 — distinct cards carrying a `src` on EITHER side: the cards a
+   * mapping actually reaches. A card on both sides counts once; a card with no
+   * `src` (built with no marketplace ref) counts 0, though it is in `total`.
+   * This is the number "N cards are linked through the current mapping" says.
+   */
+  linked: number;
 };
 
 /**
@@ -5587,13 +5616,21 @@ async function countCardsBySlot(
     )
     .collect();
 
-  const counts: SlotCardCounts = { bsc: {}, sportlots: {}, total: cards.length };
+  const counts: SlotCardCounts = {
+    bsc: {},
+    sportlots: {},
+    total: cards.length,
+    linked: 0,
+  };
   for (const card of cards) {
+    let hasSrc = false;
     for (const side of PLATFORM_SIDES) {
       const src = card.platformData?.[side]?.src;
       if (!src) continue;
+      hasSrc = true;
       counts[side][src] = (counts[side][src] ?? 0) + 1;
     }
+    if (hasSrc) counts.linked += 1;
   }
   return counts;
 }
@@ -5612,6 +5649,7 @@ export const getSlotCardCounts = query({
     bsc: v.record(v.string(), v.number()),
     sportlots: v.record(v.string(), v.number()),
     total: v.number(),
+    linked: v.number(),
   }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
@@ -17072,6 +17110,8 @@ interface ReconciledCard {
   numberMinted?: true;
   /** NEO-591 (variations) — NB-side token tying a row-paired card to its sibling-row variations. */
   variationGroup?: string;
+  /** NEO-779 — link mode: the existing NB card this card pairs with; see `previewCardFields.nbCardId`. */
+  nbCardId?: Id<"cardChecklist">;
   /** PR 451 (NEO-478) — the publisher checklist disagrees on this card. */
   checklistConflict?: {
     players?: { marketplace: string[]; checklist: string[] };
@@ -17712,6 +17752,12 @@ const previewCardFields = {
     // the commit links them without searching by number. Never a marketplace
     // value; held to 32 characters by the commit.
   variationGroup: v.optional(v.string()),
+  // NEO-779 — Set Up link mode: the existing NB card this card pairs with
+  // (`checklistCandidates.nbCardId`). A client-sent hint: the commit re-checks
+  // it against the leaf's own rows, updates linkage only, and refuses (never
+  // inserts) a card whose id misses. Optional, so an older bundle's payload
+  // commits as before; `diffChecklistAgainstExisting` accepts and ignores it.
+  nbCardId: v.optional(v.id("cardChecklist")),
   unmatched: v.optional(v.union(v.literal("bsc"), v.literal("sl"))),
   // ── NEO-335: the card's team, answered before save ────────────────────────
   //
@@ -17893,6 +17939,19 @@ export const fetchCardChecklist = action({
      * Absent: nothing is written.
      */
     waitKey: v.optional(v.string()),
+    /**
+     * NEO-779 — Set Up link mode. The wizard always sends it: where a build
+     * reads the uploaded checklist, this leaf's OWN cards stand in (one row
+     * each, `nbCardChecklistRow`), when it has any, and the marketplaces' cards
+     * are paired against them by the rules a checklist is paired by
+     * (`matchAgainstNbCards`: an NB card already holding the fetched card's ref,
+     * then names first, numbers confirm). Every pair carries the NB card's id
+     * (`nbCardId`); NB cards nothing paired arrive as `checklistOnly` rows
+     * carrying theirs and are never kept. An empty leaf reads its stored
+     * checklist as before. The Set Builder never sends it. Ignored when a
+     * checklist is pasted.
+     */
+    fromNbCards: v.optional(v.literal(true)),
   },
   /**
    * The cards do NOT come back this way. They are published to
@@ -18075,16 +18134,42 @@ export const fetchCardChecklist = action({
     if (args.waitKey !== undefined && !isValidWaitKey(args.waitKey)) {
       throw new ConvexError("fetchCardChecklist: waitKey must be 1-64 letters, digits, _ or -.");
     }
+    let checklistInfo: FetchChecklistInfo | undefined =
+      published && published.rows.length > 0
+        ? { source: "paste", rowCount: published.rows.length }
+        : undefined;
+    // NEO-779 (D6) — link mode: a leaf that holds cards uses them as the
+    // checklist, in place of its stored sections. Too many to read whole is a
+    // refusal, never a part: a card left out would be added a second time.
+    let nbCards: Array<{
+      id: Id<"cardChecklist">;
+      cardNumber: string;
+      cardName: string;
+      bscRef?: string;
+      slRef?: string;
+    }> = [];
+    if (args.fromNbCards === true && !published) {
+      const nb = await ctx.runQuery(internal.checklistCandidates.nbCardRowsForLeaf, {
+        selectorOptionId: args.selectorOptionId,
+      });
+      if (nb.kind === "tooBig") {
+        throw new ConvexError(
+          `This part holds ${nb.rowCount} cards; setting up an existing set links up to ${LEAF_READ_MAX_ROWS} cards a part.`,
+        );
+      }
+      if (nb.kind === "cards") {
+        nbCards = nb.cards;
+        published = { rows: nb.cards.map((card) => card.row) };
+        checklistInfo = { source: "stored", rowCount: nb.cards.length };
+      }
+    }
+    const fromNb = nbCards.length > 0;
     // NEO-496 (D9, D10) — with nothing pasted, the leaf's OWN linked sections
     // of the set's stored checklist (no parent fallback). Too big to read
     // (`LEAF_READ_MAX_ROWS`): the run goes on without them and says so. A
     // stored section that fails today's re-check is skipped the same way
     // rather than failing the fetch: it was checked when it was uploaded.
-    let checklistInfo: FetchChecklistInfo | undefined =
-      published && published.rows.length > 0
-        ? { source: "paste", rowCount: published.rows.length }
-        : undefined;
-    if (!published) {
+    if (!published && !fromNb) {
       const stored = await ctx.runQuery(internal.publishedChecklists.rowsForLeaf, {
         selectorOptionId: args.selectorOptionId,
       });
@@ -18227,7 +18312,10 @@ export const fetchCardChecklist = action({
       // NEO-496 (D10) — with a checklist in play the run goes on with it as
       // the only source: no marketplace is asked, and every row becomes a
       // checklist-only candidate (step 3c).
-      if (!resolution.bsc.resolvable && !resolution.sportlots.resolvable && !published) {
+      // NEO-779 (D6) — the leaf's own cards are not a source of cards: with no
+      // marketplace to ask there is nothing to pair them with, so the run
+      // writes nothing.
+      if (!resolution.bsc.resolvable && !resolution.sportlots.resolvable && (!published || fromNb)) {
         console.log(
           `[fetchCardChecklist] no marketplace ids on this path — ` +
             `bsc_missing=${missingSummary(resolution.bsc)} ` +
@@ -18258,8 +18346,8 @@ export const fetchCardChecklist = action({
           // above it lands on this branch with the id still on the row.
           attachedSides,
           pausedSides: pausedList,
-          sources: sourcesOf(),
-          ...(checklistInfo ? { checklist: checklistInfo } : {}),
+          sources: fromNb ? sourcesOf().filter((s) => s !== "checklist") : sourcesOf(),
+          ...(checklistInfo && !fromNb ? { checklist: checklistInfo } : {}),
         };
       }
       if (!resolution.bsc.resolvable) {
@@ -19290,16 +19378,30 @@ export const fetchCardChecklist = action({
       // NEO-490 — what the operator still has to pair; see `returns`.
       let checklistMatch: ChecklistMatchSummary | undefined;
       if (published) {
-        const match = matchPublishedChecklist(
-          out.map((c) => ({
-            cardNumber: c.cardNumber,
-            players: c.players,
-            teams: c.teams,
-            team: c.team,
-          })),
-          published.rows,
-          { prefix: cardNumberPrefix },
-        );
+        const matchCards = out.map((c) => ({
+          cardNumber: c.cardNumber,
+          players: c.players,
+          teams: c.teams,
+          team: c.team,
+          platformData: c.platformData,
+        }));
+        // NEO-779 (D6) — link mode: the NB cards are the rows. An NB card that
+        // already holds a fetched card's ref pairs with it first (an identity
+        // link); everything else is `matchPublishedChecklist`, unchanged.
+        const nbMatch = fromNb
+          ? matchAgainstNbCards(
+              matchCards,
+              published.rows,
+              nbCards.map((c) => ({ bsc: c.bscRef, sportlots: c.slRef })),
+              { prefix: cardNumberPrefix },
+            )
+          : undefined;
+        const refPaired = nbMatch?.refPaired ?? new Set<number>();
+        const match =
+          nbMatch?.result ??
+          matchPublishedChecklist(matchCards, published.rows, { prefix: cardNumberPrefix });
+        /** The NB card a row stands for, in link mode. */
+        const nbCardOf = (rowIndex: number) => (fromNb ? nbCards[rowIndex] : undefined);
         // NEO-591 — names first: `match.matches` holds every pair the
         // checklist and the cards settle between them, whatever the counts and
         // whatever the numbers say, and each is applied the same way
@@ -19372,10 +19474,19 @@ export const fetchCardChecklist = action({
           const row = published.rows[m.rowIndex];
           const rowPrinted = rowHasNoNumber(row) ? "NNO" : row.number.trim();
           const ownNumber = card.cardNumber;
-          const carriedNumber = preferCardNumber(ownNumber, rowPrinted);
-          const numbersAgree = cardNumbersAgree(ownNumber, rowPrinted, {
-            prefix: cardNumberPrefix,
-          });
+          // NEO-779 (D7) — a pair with an NB card carries the NB card's own
+          // number (it is never renumbered); a ref pair is the same card, so
+          // its numbers are no disagreement.
+          const nbCard = nbCardOf(m.rowIndex);
+          const viaRef = refPaired.has(m.cardIndex);
+          const carriedNumber = nbCard
+            ? nbCard.cardNumber.trim() || rowPrinted
+            : preferCardNumber(ownNumber, rowPrinted);
+          const numbersAgree =
+            viaRef ||
+            cardNumbersAgree(ownNumber, rowPrinted, {
+              prefix: cardNumberPrefix,
+            });
           const wouldLookUp = !card.teams?.length && !card.team && !!card.platformData.bsc?.ref;
           // A stem link's numbers are a stem and its suffixes ("38" for "38b"),
           // which is no disagreement: the row's number is shown as a chip, with
@@ -19385,11 +19496,13 @@ export const fetchCardChecklist = action({
             via: m.via,
             ...((cardsPerRow.get(m.rowIndex) ?? 0) > 1 ? { rowKey: m.rowIndex } : {}),
             ...(m.confidence !== undefined ? { confidence: m.confidence } : {}),
-            ...(m.checklistNumber !== undefined
-              ? { checklistNumber: clipSourceNumber(m.checklistNumber) }
-              : isStem || !numbersAgree || carriedNumber !== ownNumber
-                ? { checklistNumber: clipSourceNumber(rowPrinted) }
-                : {}),
+            ...(viaRef
+              ? {}
+              : m.checklistNumber !== undefined
+                ? { checklistNumber: clipSourceNumber(m.checklistNumber) }
+                : isStem || !numbersAgree || carriedNumber !== ownNumber
+                  ? { checklistNumber: clipSourceNumber(rowPrinted) }
+                  : {}),
             row: checklistPairedRow(
               published.rows[m.rowIndex],
               resolveText,
@@ -19397,6 +19510,7 @@ export const fetchCardChecklist = action({
             ),
           };
           checklistLinkByCard.set(card, link);
+          if (nbCard) card.nbCardId = nbCard.id;
           const applied = applyChecklistRow(
             card,
             published.rows[m.rowIndex],
@@ -19436,7 +19550,8 @@ export const fetchCardChecklist = action({
           if (carriedNumber !== ownNumber) {
             card.cardNumber = carriedNumber;
             // The row's print replaced the card's: ours now, not a marketplace's.
-            card.numberMinted = true;
+            // NEO-779: an NB card's number is its identity, not a derived one.
+            if (!nbCard) card.numberMinted = true;
           }
           // The numbers disagree: say so, with the checklist's own. The
           // marketplace sources' numbers (`bsc` / `sportlots`) were set when
@@ -19447,7 +19562,7 @@ export const fetchCardChecklist = action({
           // where `cardNumbersAgree` says "same card" (38 against 38a). A card
           // with no marketplace pair yet still names the number it came with,
           // under the marketplace that holds it, so the client can offer both.
-          if (!isStem && printedNumbersDiffer(ownNumber, rowPrinted)) {
+          if (!isStem && !viaRef && printedNumbersDiffer(ownNumber, rowPrinted)) {
             const own = clipSourceNumber(ownNumber);
             card.sourceNumbers = {
               ...(card.sourceNumbers ?? {}),
@@ -19461,7 +19576,10 @@ export const fetchCardChecklist = action({
             };
           }
           if (applied.fillPlayers) card.players = [...applied.fillPlayers];
-          if (applied.conflict) {
+          // NEO-779 (D8): NB owns this card's players and teams, and the
+          // commit writes none of the marketplace's onto it, so there is no
+          // disagreement to settle.
+          if (applied.conflict && !nbCard) {
             card.checklistConflict = applied.conflict;
             conflicts++;
           }
@@ -19503,6 +19621,14 @@ export const fetchCardChecklist = action({
             resolveText,
             resolvePlace,
           );
+          // NEO-779 (D6) — an NB card nothing paired: the card as it is, its id
+          // on it. It is never kept or inserted (the commit refuses it).
+          const nbCard = nbCardOf(rowIndex);
+          if (nbCard) {
+            card.nbCardId = nbCard.id;
+            card.cardNumber = nbCard.cardNumber.trim() || card.cardNumber;
+            card.cardName = nbCard.cardName;
+          }
           if (card.teamLookup === "checklist") {
             checklistAnswered.add(card);
             if (card.teams?.length === 0) noTeamFromChecklist++;
@@ -19522,6 +19648,21 @@ export const fetchCardChecklist = action({
             resolveText,
             resolvePlace,
           );
+          // NEO-779 (D6) — in link mode a sibling row is an NB card that
+          // already exists: not a variation to make, so no pre-keep and no
+          // parent link; it is listed as the card it is.
+          const siblingNb = nbCardOf(sibling.rowIndex);
+          if (siblingNb) {
+            card.nbCardId = siblingNb.id;
+            card.cardNumber = siblingNb.cardNumber.trim() || card.cardNumber;
+            card.cardName = siblingNb.cardName;
+            if (card.teamLookup === "checklist") {
+              checklistAnswered.add(card);
+              if (card.teams?.length === 0) noTeamFromChecklist++;
+            }
+            checklistOnlyCards.push(card);
+            continue;
+          }
           card.isVariation = true;
           card.preKept = true;
           // NB-side parent key: the card that took the sibling's base row and
@@ -19684,6 +19825,8 @@ export const fetchCardChecklist = action({
         ...(card.preKept ? { preKept: card.preKept } : {}),
         ...(card.numberMinted ? { numberMinted: card.numberMinted } : {}),
         ...(card.variationGroup ? { variationGroup: card.variationGroup } : {}),
+        // NEO-779 — the NB card this one pairs with (or is, unpaired).
+        ...(card.nbCardId ? { nbCardId: card.nbCardId } : {}),
         // PR 451 (NEO-478) — same rule: the streamed path is the only path.
         ...(card.checklistConflict ? { checklistConflict: card.checklistConflict } : {}),
         ...(card.teamLookup ? { teamLookup: card.teamLookup } : {}),
@@ -23775,6 +23918,9 @@ const commitChunkCardValidator = v.object({
   pendingTeamNames: v.optional(v.array(v.string())),
   // The pre-commit row this card upserts into, or absent to insert a new row.
   existingId: v.optional(v.id("cardChecklist")),
+  // NEO-779 — the card claimed an existing NB card (`previewCardFields.nbCardId`).
+  // When present, a miss in `rowsById` must refuse the card, never insert it.
+  nbCardId: v.optional(v.id("cardChecklist")),
   // NEO-203 — which NB-owned content fields the operator accepted for THIS
   // card. Absent or empty means linkage-only: the row's `platformData` is
   // refreshed and nothing it says about the card is touched.
@@ -24187,6 +24333,7 @@ export const commitCardChecklistChunk = internalMutation({
     };
 
     const storedIds: Array<Id<"cardChecklist">> = [];
+    let nbRefusedInChunk = 0;
     // NEO-90: cards touched by this chunk that have a BSC platform ref but no
     // team resolved yet. Returned to the action, which unions every chunk's
     // list and hands it to the finalize phase to schedule.
@@ -24251,6 +24398,28 @@ export const commitCardChecklistChunk = internalMutation({
       // checklist (or that another writer deleted since the prelude read)
       // simply misses and the card falls through to the insert branch.
       const existing = card.existingId ? rowsById.get(card.existingId) : undefined;
+      // NEO-779 (D7) — a card that claimed an NB card and found none (the row
+      // is gone, or another leaf's) is refused here too, not inserted as new.
+      if (!existing && card.nbCardId) {
+        nbRefusedInChunk++;
+        continue;
+      }
+      // NEO-779 (security): a claim whose incoming ref on a side differs from the
+      // ref the claimed row already holds on that side writes nothing for the
+      // card. An empty stored side, or the same ref, goes through as before.
+      if (existing && card.nbCardId) {
+        const storedBsc = existing.platformData?.bsc?.ref;
+        const storedSl = existing.platformData?.sportlots?.ref;
+        const incomingBsc = card.platformData?.bsc?.ref;
+        const incomingSl = card.platformData?.sportlots?.ref;
+        if (
+          (storedBsc && incomingBsc && storedBsc !== incomingBsc) ||
+          (storedSl && incomingSl && storedSl !== incomingSl)
+        ) {
+          nbRefusedInChunk++;
+          continue;
+        }
+      }
       if (existing) {
         storedIds.push(existing._id);
         // Merge per side so a sync that resolves only one marketplace does not
@@ -24264,7 +24433,8 @@ export const commitCardChecklistChunk = internalMutation({
         //
         // Fail closed at every step. `applyFields` absent or empty is the
         // default and means linkage-only.
-        const requested = card.applyFields ?? [];
+        // NEO-779 (S3): a card that claimed its NB card writes linkage only.
+        const requested = card.nbCardId ? [] : (card.applyFields ?? []);
         // The decision has to have been made against the row as it stands.
         // Re-checked HERE, inside the transaction that writes, exactly as
         // `cardChecklist.applyBscTeamResolution` re-reads before applying a
@@ -24910,6 +25080,17 @@ export const commitCardChecklistChunk = internalMutation({
       await ctx.scheduler.runAfter(0, internal.variantPrintRun.refreshVariantPrintRun, {
         selectorOptionId: args.selectorOptionId,
       });
+    }
+
+    if (nbRefusedInChunk > 0) {
+      // NEO-779 — counts only, never a name.
+      console.warn(
+        JSON.stringify({
+          msg: "commit_chunk_nb_cards_refused",
+          selectorOptionId: args.selectorOptionId,
+          refused: nbRefusedInChunk,
+        }),
+      );
     }
 
     // NEO-645 — a chunk that runs beside its siblings leaves the flush to the
@@ -25790,6 +25971,11 @@ export const commitCardChecklistFinalize = internalMutation({
  * reads a log. Never a silent merge — that IS the bug.
  */
 type IncomingMatchCard = {
+  /**
+   * NEO-779 — link mode: the NB card this card claims (`previewCardFields.nbCardId`).
+   * Read only when `resolveExistingIds` is given the leaf's row ids.
+   */
+  nbCardId?: Id<"cardChecklist">;
   cardNumber: string;
   /** NEO-496 — the no-number key's second half; see `noRefMatchKey`. */
   cardName?: string;
@@ -25844,6 +26030,17 @@ type MatchResolution = {
   /** Per-tier match counts, for the commit log. */
   matchedByTier: { bscRef: number; slRef: number; slotNumber: number; noRef: number };
   /**
+   * NEO-779 — cards that claimed an NB card (`nbCardId`) and are REFUSED: they
+   * are excluded from the commit, never inserted. Empty unless the caller gave
+   * `leafRowIds`.
+   */
+  nbRefused: Array<{
+    index: number;
+    reason: "foreign" | "tie" | "refConflict" | "noLinkage";
+  }>;
+  /** NEO-779 — how many cards matched their NB card by id (tier 0). */
+  nbMatched: number;
+  /**
    * Indices of cards that ended up UNMATCHED, and would not have if a key had
    * been unambiguous — either because several stored rows hold the key (it was
    * withheld from the map) or because several incoming cards claim it while a
@@ -25876,6 +26073,15 @@ function resolveExistingIds(
    * lets it say something true about ambiguity instead of something alarming.
    */
   withheld?: WithheldMatchKeys,
+  /**
+   * NEO-779 — tier 0, link mode. The ids of the leaf's own rows among the ones
+   * the cards claim (`nbCardId`). Given, a card carrying `nbCardId` updates
+   * exactly that row or is refused: an id outside this set (another leaf's row,
+   * or one that is gone), an id two cards claim, a card whose marketplace ref
+   * already names a different row, and a card with no marketplace linkage to
+   * attach. Absent (the review, an older payload), `nbCardId` is ignored.
+   */
+  leafRowIds?: ReadonlyMap<string, { bscRef?: string; slRef?: string }>,
 ): MatchResolution {
   const byBscRef = new Map(
     prelude.existingIdByBscRef.map(({ ref, id }) => [ref, id] as const),
@@ -25927,6 +26133,16 @@ function resolveExistingIds(
     incomingNumberCount.set(noRefKey, (incomingNumberCount.get(noRefKey) ?? 0) + 1);
   }
 
+  const nbClaimCount = new Map<string, number>();
+  if (leafRowIds) {
+    for (const card of cards) {
+      if (card.nbCardId) {
+        nbClaimCount.set(card.nbCardId, (nbClaimCount.get(card.nbCardId) ?? 0) + 1);
+      }
+    }
+  }
+  const nbRefused: MatchResolution["nbRefused"] = [];
+  let nbMatched = 0;
   const existingIdByIndex: Array<Id<"cardChecklist"> | undefined> = [];
   const conflicts: MatchResolution["conflicts"] = [];
   const collisions: MatchResolution["collisions"] = [];
@@ -25974,15 +26190,49 @@ function resolveExistingIds(
     return false;
   };
 
-  cards.forEach((card, index) => {
+  // NEO-779 — tier 0 runs for every claiming card BEFORE any other card is
+  // matched, so a claim always wins its row and the outcome never depends on
+  // the order the cards arrive in. Indices are assigned, not pushed.
+  const matchOne = (card: IncomingMatchCard, index: number) => {
     const bscRef = card.platformData?.bsc?.ref;
     const slRef = card.platformData?.sportlots?.ref;
     const bscRowId = bscRef ? byBscRef.get(bscRef) : undefined;
     const slRowId = slRef ? bySlRef.get(slRef) : undefined;
 
+    // NEO-779 (D7) — tier 0: the card names its NB card. The id is a hint from
+    // the client; it counts only as a row of this leaf that no other card
+    // claims and no marketplace ref contradicts. A miss is a refusal, never an
+    // insert: the card was paired with a card NB already has.
+    if (leafRowIds && card.nbCardId) {
+      const id = card.nbCardId;
+      const refused = (reason: MatchResolution["nbRefused"][number]["reason"]) => {
+        nbRefused.push({ index, reason });
+        existingIdByIndex[index] = undefined;
+      };
+      if (!bscRef && !slRef) return refused("noLinkage");
+      const leafRow = leafRowIds.get(id);
+      if (!leafRow) return refused("foreign");
+      if ((nbClaimCount.get(id) ?? 0) !== 1 || claimed.has(id)) return refused("tie");
+      if ((bscRowId && bscRowId !== id) || (slRowId && slRowId !== id)) {
+        return refused("refConflict");
+      }
+      // NEO-779 (S2) — the row already holds a different ref on a side this
+      // card carries: attaching would replace it (invariant 5).
+      if (
+        (bscRef && leafRow.bscRef && leafRow.bscRef !== bscRef) ||
+        (slRef && leafRow.slRef && leafRow.slRef !== slRef)
+      ) {
+        return refused("refConflict");
+      }
+      claimed.add(id);
+      nbMatched++;
+      existingIdByIndex[index] = id;
+      return;
+    }
+
     if (bscRowId && slRowId && bscRowId !== slRowId) {
       conflicts.push({ index, cardNumber: card.cardNumber, bscRowId, slRowId });
-      existingIdByIndex.push(undefined);
+      existingIdByIndex[index] = undefined;
       return;
     }
 
@@ -25994,7 +26244,7 @@ function resolveExistingIds(
     } else if (slRowId) {
       matched = slRowId;
       tier = "slRef";
-    } else if (card.numberMinted !== true) {
+    } else if (card.numberMinted !== true && !leafRowIds) {
       for (const side of MATCH_SIDES) {
         const key = incomingSlotKey(card, side);
         if (!key) continue;
@@ -26017,7 +26267,7 @@ function resolveExistingIds(
 
     if (matched && claimed.has(matched)) {
       collisions.push({ index, cardNumber: card.cardNumber, existingId: matched });
-      existingIdByIndex.push(undefined);
+      existingIdByIndex[index] = undefined;
       return;
     }
     if (matched) {
@@ -26028,7 +26278,20 @@ function resolveExistingIds(
       // ref does not care that some fallback key it never consulted repeats.
       ambiguityBlocked.push(index);
     }
-    existingIdByIndex.push(matched);
+    existingIdByIndex[index] = matched;
+  };
+  // NEO-779 (P-gap) — a payload that carries an NB claim is a link run: a card
+  // with no claim matches a stored row only by a marketplace ref it already
+  // holds, never by number (a ref-less NB row is not a number match for it).
+  existingIdByIndex.length = cards.length;
+  if (leafRowIds) {
+    cards.forEach((card, index) => {
+      if (card.nbCardId) matchOne(card, index);
+    });
+  }
+  cards.forEach((card, index) => {
+    if (leafRowIds && card.nbCardId) return;
+    matchOne(card, index);
   });
 
   return {
@@ -26037,6 +26300,8 @@ function resolveExistingIds(
     collisions,
     matchedByTier,
     ambiguityBlocked,
+    nbRefused,
+    nbMatched,
   };
 }
 
@@ -28493,8 +28758,45 @@ export const commitCardChecklist = action({
       prelude.skippedTeamNames.map((n) => normalizeEntityName(n)),
     );
     // ── NEO-203: which existing row each incoming card updates ──────────────
-    const match = resolveExistingIds(args.cards, prelude);
-    const conflictIndices = new Set(match.conflicts.map((c) => c.index));
+    // NEO-779 (D7) — link mode: a card that names an NB card (`nbCardId`) is
+    // checked against this leaf's own rows before anything is matched.
+    const claimedNbIds = [
+      ...new Set(args.cards.flatMap((c) => (c.nbCardId ? [c.nbCardId] : []))),
+    ];
+    let leafRowIds: Map<string, { bscRef?: string; slRef?: string }> | undefined;
+    if (claimedNbIds.length > 0) {
+      leafRowIds = new Map();
+      for (let i = 0; i < claimedNbIds.length; i += 500) {
+        const found = await ctx.runQuery(internal.checklistCandidates.leafRowIdsAmong, {
+          selectorOptionId: args.selectorOptionId,
+          ids: claimedNbIds.slice(i, i + 500),
+        });
+        for (const row of found) leafRowIds.set(row.id, { bscRef: row.bscRef, slRef: row.slRef });
+      }
+    }
+    const match = resolveExistingIds(args.cards, prelude, undefined, leafRowIds);
+    const conflictIndices = new Set([
+      ...match.conflicts.map((c) => c.index),
+      // NEO-779: a refused card is excluded like a conflicted one, never inserted.
+      ...match.nbRefused.map((r) => r.index),
+      // NEO-779: in a payload that carries NB claims a ref collision is
+      // excluded too, never inserted as a second copy of a linked card.
+      ...(leafRowIds ? match.collisions.map((c) => c.index) : []),
+    ]);
+    if (match.nbRefused.length > 0) {
+      // Counts only, never a name.
+      console.warn(
+        JSON.stringify({
+          msg: "commit_nb_cards_refused",
+          selectorOptionId: args.selectorOptionId,
+          total: match.nbRefused.length,
+          foreign: match.nbRefused.filter((r) => r.reason === "foreign").length,
+          tie: match.nbRefused.filter((r) => r.reason === "tie").length,
+          refConflict: match.nbRefused.filter((r) => r.reason === "refConflict").length,
+          noLinkage: match.nbRefused.filter((r) => r.reason === "noLinkage").length,
+        }),
+      );
+    }
     const collisionIndices = new Set(match.collisions.map((c) => c.index));
 
     // Cards excluded from the commit are excluded from EVERYTHING that follows
@@ -28793,12 +29095,17 @@ export const commitCardChecklist = action({
             : undefined,
           pendingTeamNames: pendingTeamNames.length ? pendingTeamNames : undefined,
           existingId: match.existingIdByIndex[index],
+          // NEO-779 — the chunk refuses (never inserts) a card that claims an
+          // NB card its snapshot no longer holds.
+          ...(c.nbCardId ? { nbCardId: c.nbCardId } : {}),
           // NEO-203: the operator's per-field decision travels with the card.
           // The chunk validates the names, re-checks `baseVersion` against the
           // row inside its own transaction, and re-diffs before writing — so
           // nothing here is trusted, it is only proposed.
-          applyFields: c.applyFields,
-          baseVersion: c.baseVersion,
+          // NEO-779 (S3) — a card that names its NB card is linkage only: the
+          // client's field decision is never carried for it.
+          applyFields: c.nbCardId ? undefined : c.applyFields,
+          baseVersion: c.nbCardId ? undefined : c.baseVersion,
           // NEO-335 — see `commitChunkCardValidator`. Spread only when present
           // so a card nobody answered is byte-identical to before.
           ...(operatorTeamIds.length > 0 ? { operatorTeamIds } : {}),

@@ -45,7 +45,7 @@
 - [Pointer field re-verified on read](pointer-field-reverified-on-read.md) — optional v.id pointer on selectorOptions: dangling is safe if read re-verifies; wipe graph + finalize clear; seed untouched
 - [External-source suggestion queue](external-source-suggestion-queue.md) — source side only, NB compared live, no seen-stamp sweep on delta feeds, union table on targetId, no sportId
 - [Raw external JSON cache in chunks](raw-external-json-cache-in-chunks.md) — JSON text slices at 256 Ki UTF-16 units, generation-stamped chunks, 8-chunk pages, key cap = bypass
-- [Checklist claim flag validator chain](checklist-claim-flag-validator-chain.md) — row claim crosses ~10 hand-kept validators; client sends rows/cards whole; wire+re-check+stored land first
+- [Checklist claim flag validator chain](checklist-claim-flag-validator-chain.md) — row claim crosses ~10 hand-kept validators; 3 explicit maps drop unlisted card fields silently
 - [Store named facts, not positions](store-named-facts-not-positions.md) — never persist renumberable cut-step numbers; conversions carry only cardNumberPrefix metadata
 - [Migrating into a new table](migrating-into-a-new-table.md) — backfilled rows invert _creationTime; sort on explicit times; window duplicates; migratedTo on legacy; pointer union is the two-release part
 - [Request kind widening blast radius](request-kind-widening-blast-radius.md) — new requests kind in schema alone: ~16 typecheck errors (requests/crewDesk/collectionRequests) + registry pin

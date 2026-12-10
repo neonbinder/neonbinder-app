@@ -68,11 +68,13 @@ export function picksUnchanged(
  */
 export type BaseRemapNotice = {
   /**
-   * The ROW's card count, from `getSlotCardCounts.total`.
+   * Distinct cards linked through a mapping, from `getSlotCardCounts.linked`
+   * (cards with a `src` on either side).
    *
    * Not `slCards + bscCards`: a card fetched from both marketplaces occupies a
-   * slot on each side, so summing the two maps double-counts it. `total` is the
-   * number of distinct cards, which is what "N cards are linked" claims.
+   * slot on each side, so summing the two maps double-counts it. Not the row's
+   * `total` either: a card built with no marketplace ref is on the row but is
+   * linked through nothing, and "N cards are linked" must not count it.
    */
   totalCards: number;
   /** Cards fetched through the CURRENT SportLots primary slot. */

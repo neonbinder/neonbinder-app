@@ -3292,6 +3292,70 @@ export const insertNewParallelCardsPage = internalMutation({
   },
 });
 
+/** Cards one `attachParallelCardRefs` call patches. */
+const ATTACH_REFS_PER_PAGE = 100;
+
+const attachLinkValidator = v.object({
+  ref: v.string(),
+  setId: v.optional(v.string()),
+});
+
+/**
+ * NEO-779 — the link mode's attach: the fetched marketplace ref goes onto a
+ * card the parallel already holds, on a side where that card has none.
+ * Jason: "existing NB cards get the marketplace ids attached; never
+ * duplicated, renamed or renumbered." Only `platformData` (and `lastUpdated`)
+ * is written; the card's number, name, players and teams are untouched, and
+ * nothing is deleted.
+ *
+ * Idempotent and additive: a card that holds a ref on that side (a retried
+ * page, another tab) keeps it, and a card that is not this parallel's is
+ * skipped. The slot a ref is filed under is the parallel's own
+ * (`resolveCardSlots`, as the copies and born cards are).
+ */
+export const attachParallelCardRefs = internalMutation({
+  args: {
+    parallelId: v.id("selectorOptions"),
+    links: v.array(
+      v.object({
+        cardId: v.id("cardChecklist"),
+        bsc: v.optional(attachLinkValidator),
+        sportlots: v.optional(attachLinkValidator),
+      }),
+    ),
+  },
+  returns: v.object({ attached: v.number() }),
+  handler: async (ctx, args) => {
+    if (args.links.length > ATTACH_REFS_PER_PAGE) {
+      throw new ConvexError(
+        `attachParallelCardRefs: at most ${ATTACH_REFS_PER_PAGE} cards per call.`,
+      );
+    }
+    const toStored = await resolveCardSlots(ctx, args.parallelId);
+    let attached = 0;
+    for (const link of args.links) {
+      const card = await ctx.db.get(link.cardId);
+      if (!card || card.selectorOptionId !== args.parallelId) continue;
+      const bsc = card.platformData?.bsc?.ref ? undefined : link.bsc;
+      const sportlots = card.platformData?.sportlots?.ref ? undefined : link.sportlots;
+      if (!bsc && !sportlots) continue;
+      const added = toStored(
+        {
+          ...(bsc ? { bsc } : {}),
+          ...(sportlots ? { sportlots } : {}),
+        },
+        card.platformData,
+      );
+      await ctx.db.patch(card._id, {
+        platformData: { ...card.platformData, ...added },
+        lastUpdated: Date.now(),
+      });
+      attached++;
+    }
+    return { attached };
+  },
+});
+
 // ---------------------------------------------------------------------------
 // The build
 // ---------------------------------------------------------------------------
@@ -3434,6 +3498,17 @@ export const buildParallelChecklist = action({
      * turning that check into a replacement the operator never confirmed.
      */
     expectMode: v.optional(v.literal("addNew")),
+    /**
+     * NEO-779 — link mode, sent by the Set Up wizard when the checklist is the
+     * set's own NB cards (the Set Builder never sends it). Jason: "in place of
+     * the uploaded checklist the checklist would pull from what exists in
+     * Neon Binder ... This would then run the same matching rules as the
+     * wizard does today." A parallel that holds cards takes the add-only
+     * path (`addNew`), collected or not, and is never rebuilt or deleted from;
+     * a fetched card that pairs exactly once with a parallel card holding no
+     * ref on that side is attached to it. An empty parallel builds as today.
+     */
+    linkExisting: v.optional(v.literal(true)),
   },
   returns: v.object({
     status: v.union(v.literal("built"), v.literal("blocked")),
@@ -3614,11 +3689,29 @@ export const buildParallelChecklist = action({
     const review = await clearStaleReviewState(ctx, args.parallelId);
     if (review.live) return blocked(BLOCKED_REVIEW_OPEN);
     const existing = await checkBlocks(ctx, args.parallelId);
-    if (existing.blockedReason) return blocked(existing.blockedReason);
+    // NEO-779 — link mode over a parallel that holds cards only adds and links
+    // (nothing is deleted), so a scan or a cross-listing beside its cards is no
+    // block, as beside a collected card (NEO-752). A live review still blocks.
+    // NEO-779 (S1, P-A) — the client's flag is a request; the SERVER's latch
+    // decides. Link mode is the wizard's flag AND a Set Up run latched
+    // `linking` AND a parallel that holds cards. Without the flag (the Set
+    // Builder) the build is exactly production's, even on a latched set.
+    const linkMode =
+      args.linkExisting === true &&
+      existing.cards > 0 &&
+      (await ctx.runQuery(internal.checklistCandidates.setRunIsLinkingForRow, {
+        selectorOptionId: args.parallelId,
+      }));
+    if (
+      existing.blockedReason &&
+      !(linkMode && existing.blockedReason !== BLOCKED_REVIEW_OPEN)
+    ) {
+      return blocked(existing.blockedReason);
+    }
     // NEO-752 — Jason, 2026-12-07: "If there are cards in collection/inventories
     // then we should only look for new cards." The trigger is the block check's
     // own (a collector owns a copy of one of the cards): nothing is deleted.
-    if (existing.collected) mode = "addNew";
+    if (existing.collected || linkMode) mode = "addNew";
     // The caller asked for an add-only check and nothing is collected now (the
     // copies were removed since the button looked): a replacement was never
     // confirmed, so none is run.
@@ -3957,6 +4050,27 @@ export const buildParallelChecklist = action({
       const sourceCardById = new Map(insertCards.cards.map((c) => [c._id as string, c]));
       const linkOf = (f: FetchedParallelCard | undefined) =>
         f ? { ref: f.ref, ...(f.setId ? { setId: f.setId } : {}) } : undefined;
+
+      // NEO-779 — link mode: the refs step 2 paired exactly once onto cards that
+      // hold none on that side. Nothing else about those cards is written.
+      if (linkMode && planned.attach.length > 0) {
+        const byCard = new Map<
+          string,
+          { cardId: Id<"cardChecklist">; bsc?: { ref: string; setId?: string }; sportlots?: { ref: string; setId?: string } }
+        >();
+        for (const a of planned.attach) {
+          const entry = byCard.get(a.cardId) ?? { cardId: a.cardId as Id<"cardChecklist"> };
+          entry[a.side] = linkOf(a.card);
+          byCard.set(a.cardId, entry);
+        }
+        const links = [...byCard.values()];
+        for (let i = 0; i < links.length; i += ATTACH_REFS_PER_PAGE) {
+          await ctx.runMutation(internal.parallelChecklistBuild.attachParallelCardRefs, {
+            parallelId: args.parallelId,
+            links: links.slice(i, i + ATTACH_REFS_PER_PAGE),
+          });
+        }
+      }
 
       type NewCopy = {
         sourceCardId: Id<"cardChecklist">;

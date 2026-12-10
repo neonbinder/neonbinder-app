@@ -5,6 +5,7 @@ import { LiveLine, RunGlyph } from "@/components/modules/RunLedger";
 import { WaitingOnMarketplace } from "@/components/modules/WaitingOnMarketplace";
 import { isReportableSyncReason } from "@/lib/collection/sync-report";
 import { FOCUS } from "../../../prototypes/p1/ui";
+import HeldBlock from "./HeldBlock";
 import type { CardId, ListingPlatform, PlatformSyncStatus, SetProblems, SyncProblem, SyncStatus, VariantId } from "../../data/types";
 import {
   cardName,
@@ -78,8 +79,16 @@ import {
  * An error is a card only the crew can fix (`isReportableSyncReason`: the
  * marketplace turned it down, a league it lacks, a title over the limit...)
  * or a sync that failed. Errors are pink, say "error" in words, and carry the
- * report (`renderReport`) so the seller can escalate. A card that does not
- * meet the criteria for listing is no error and is not on this screen at all.
+ * report (`renderReport`) so the seller can escalate.
+ *
+ * A set whose last sync held cards back (a price, a photo, a condition it is
+ * still missing, a listing that may already be up) is no clean success
+ * (Jason, 2026-12-10: "Right now the sync status page shows green checkmarks
+ * but the sync wasn't successful."): its mark is the warning triangle in the
+ * dashboard's yellow, its line says how many are held back, and each held card
+ * is the dashboard's own tile (`./HeldBlock`). A hold that only informs (a
+ * graded copy) is left out, as on the dashboard. A set that held nothing back
+ * keeps its green check.
  *
  * Headings: h2 for each part, h3 for each set. The page above owns the h1.
  */
@@ -389,6 +398,10 @@ function SetSection({
   );
 }
 
+/** A card held back wears the dashboard's yellow, on the error's triangle. */
+const HELD_TONES = { ...TONES, failed: "text-notice-warn-ink" };
+const TEXT_TONE = { ink: undefined, pink: "font-medium text-notice-danger-ink", warn: "font-medium text-notice-warn-ink" } as const;
+
 function PlatformLine({
   set,
   outcome,
@@ -404,24 +417,27 @@ function PlatformLine({
 }) {
   const name = PLATFORM_NAME[outcome.platform];
   const failed = hasError(outcome);
-  // What the line says, a part at a time: the count listed is ink, whatever went wrong is pink.
-  const parts: Array<{ text: string; pink: boolean }> = [];
-  if (outcome.listed !== null) parts.push({ text: `${outcome.listed.toLocaleString()} listed`, pink: false });
-  if (outcome.syncError !== undefined && outcome.listed === null) parts.push({ text: "Sync failed", pink: true });
+  const heldBack = outcome.heldTotal > 0;
+  // What the line says, a part at a time: the count listed is ink, an error is pink, a card held back is yellow.
+  const parts: Array<{ text: string; tone: "ink" | "pink" | "warn" }> = [];
+  if (outcome.listed !== null) parts.push({ text: `${outcome.listed.toLocaleString()} listed`, tone: "ink" });
+  if (outcome.syncError !== undefined && outcome.listed === null) parts.push({ text: "Sync failed", tone: "pink" });
   if (outcome.cardErrorsTotal > 0) {
-    parts.push({ text: `${outcome.cardErrorsTotal} ${outcome.cardErrorsTotal === 1 ? "error" : "errors"}`, pink: true });
+    parts.push({ text: `${outcome.cardErrorsTotal} ${outcome.cardErrorsTotal === 1 ? "error" : "errors"}`, tone: "pink" });
   }
+  if (heldBack) parts.push({ text: `${outcome.heldTotal.toLocaleString()} held back`, tone: "warn" });
   return (
     <div>
       {/* A phone: the platform and the time share a line and the outcome sits under the platform. From sm up: platform, outcome, time. */}
       <p className="grid grid-cols-[1fr_auto] items-baseline gap-x-3 gap-y-0.5 text-sm sm:grid-cols-[9rem_1fr_auto]">
         <span className="font-medium text-ink">{name}</span>
         <span className="flex min-w-0 items-start gap-1.5 text-ink max-sm:col-span-2 max-sm:row-start-2">
-          <RunGlyph kind={failed ? "failed" : "built"} tones={TONES} />
+          {/* The triangle is the error's own shape; yellow is the dashboard's colour for a card held back. */}
+          <RunGlyph kind={failed || heldBack ? "failed" : "built"} tones={failed || !heldBack ? TONES : HELD_TONES} />
           <span>
-            {!failed && <span className="sr-only">Synced, </span>}
+            {!failed && !heldBack && <span className="sr-only">Synced, </span>}
             {parts.map((part, i) => (
-              <span key={part.text} className={part.pink ? "font-medium text-notice-danger-ink" : undefined}>
+              <span key={part.text} className={TEXT_TONE[part.tone]}>
                 {i > 0 ? ", " : ""}
                 {part.text}
               </span>
@@ -432,10 +448,20 @@ function PlatformLine({
           <span className="shrink-0 tabular-nums text-ink-3 max-sm:col-start-2 max-sm:row-start-1 sm:col-start-3">{whenSynced(outcome.at)}</span>
         )}
       </p>
-      {failed && (
+      {(failed || heldBack) && (
         <div className="mt-2 sm:ml-[9.75rem]">
-          <ErrorBlock set={set} outcome={outcome} onOpenCard={onOpenCard} loadProblems={loadProblems} />
-          {renderReport({ variantId: set.variantId, setLabel: set.setLabel }, outcome.platform)}
+          {failed && <ErrorBlock set={set} outcome={outcome} onOpenCard={onOpenCard} loadProblems={loadProblems} />}
+          {failed && renderReport({ variantId: set.variantId, setLabel: set.setLabel }, outcome.platform)}
+          {heldBack && (
+            <HeldBlock
+              variantId={set.variantId}
+              setLabel={set.setLabel}
+              platform={outcome.platform}
+              held={outcome.held}
+              total={outcome.heldTotal}
+              loadProblems={loadProblems}
+            />
+          )}
         </div>
       )}
     </div>

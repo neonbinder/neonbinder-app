@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { Theme } from "@radix-ui/themes";
+import { getDashboard } from "@/app/dashboard/fake-data";
 import FinalCollectionPage from "./FinalCollectionPage";
 
 /**
@@ -10,6 +11,8 @@ import FinalCollectionPage from "./FinalCollectionPage";
  * Checklists' target box) riding Checklists drill steps only.
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_1" }) }));
+// A MySlabs card that may already be listed offers a release button, which holds a mutation.
+vi.mock("convex/react", async (importOriginal) => ({ ...(await importOriginal<typeof import("convex/react")>()), useMutation: () => vi.fn() }));
 
 function Probe() {
   const { pathname, search } = useLocation();
@@ -176,5 +179,17 @@ describe("arriving on a side", () => {
     const h1 = await screen.findByRole("heading", { level: 1, name: "Inventory" });
     expect(h1.getAttribute("tabindex")).toBe("-1");
     await vi.waitFor(() => expect(document.activeElement).toBe(h1));
+  });
+});
+
+describe("a held-back card opened from Sync status (NEO-774)", () => {
+  // The dashboard's held-back tile and Inventory's Sync status tab share one link: `detail=`, `side=inventory`, `held=<platform>.<reason>`.
+  it("opens its panel on Inventory with why it was held back, as the dashboard's does", async () => {
+    const card = getDashboard().syncStatus!.problems[0].cards[0].card;
+    renderAt(`/inventory?tab=sync&detail=${encodeURIComponent(card.id)}&side=inventory&held=myslabs.mayBeListed`);
+    const panel = await screen.findByRole("dialog", {}, { timeout: 5000 });
+    expect(
+      within(panel).getByText("Held back from MySlabs: we may have already listed this card there, but never heard back. Check your MySlabs listings first."),
+    ).toBeTruthy();
   });
 });
