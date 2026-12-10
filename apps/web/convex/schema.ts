@@ -1329,6 +1329,10 @@ export const myslabsListingTargetValidator = v.union(
  *   graderNotTaken (MySlabs, NEO-749) a graded copy whose grader the
  *                  platform does not take (TAG). NB's hold; a live listing
  *                  is left alone
+ *   mayBeListed    (MySlabs, NEO-774) the answer to this card's slab create was
+ *                  lost and MySlabs cannot be asked for the slab by its SKU,
+ *                  so NB never posts a second one; the collector checks
+ *                  MySlabs and releases it (`releaseMyslabsPosting`)
  * A new reason widens this union (additive, deploy before writing it).
  * Removing one needs every row carrying it cleared first: the listing tables
  * here and, since NEO-720, `requests.detail.cards[].reason` (a collector's sync
@@ -1350,6 +1354,7 @@ export const listingProblemReasonValidator = v.union(
   v.literal("noLeague"),
   v.literal("titleTooLong"),
   v.literal("graderNotTaken"),
+  v.literal("mayBeListed"),
 );
 
 /**

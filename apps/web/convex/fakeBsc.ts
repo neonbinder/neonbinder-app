@@ -212,7 +212,7 @@ export const resetPrefix = internalAction({
  * Installs fault rules on one namespace (replaces the old stall switch). One
  * list per namespace for both marketplaces (a post replaces it); eBay rules
  * (`ebay/...` templates, kinds `ebayError` and `unauthorized`) ride in it, and
- * so does `myslabsRefusal` on a `myslabs/` template.
+ * so do `myslabsRefusal` and `myslabsLostCreate` (NEO-774) on a `myslabs/` template.
  */
 export const setFaults = internalAction({
   args: { ns: v.string(), rules: v.array(fakeBscFaultRuleValidator) },
@@ -230,8 +230,9 @@ export const setFaults = internalAction({
       }
       if (rule.kind === "ebayError" || rule.kind === "unauthorized") {
         if (!template.startsWith("ebay/")) return notFormed("rules");
-      } else if (rule.kind === "myslabsRefusal") {
-        // NEO-770: MySlabs' 400 grade refusal; status and errorIds belong to ebayError only.
+      } else if (rule.kind === "myslabsRefusal" || rule.kind === "myslabsLostCreate") {
+        // NEO-770: MySlabs' 400 grade refusal; NEO-774: the slab made, the answer lost.
+        // status and errorIds belong to ebayError only.
         if (!template.startsWith("myslabs/") || rule.status !== undefined || rule.errorIds !== undefined) {
           return notFormed("rules");
         }

@@ -2492,6 +2492,17 @@ describe("dashboard seeds: a test sale and test sync records (NEO-464)", () => {
       expect(await t.run((ctx) => ctx.db.query("marketplaceListingSyncs").collect())).toEqual([]);
     });
 
+    test("NEO-774: a mayBeListed held set is MySlabs' hold: no seeded platform writes it, and nothing is written", async () => {
+      const { t, me } = await withBoxedCard();
+      expect(await me.mutation(api.testing.seedMyTestSync, { pending: false, error: false, held: "mayBeListed" })).toEqual({
+        platforms: [
+          { platform: "bsc", pending: false, error: false, held: false, note: "no held set: only MySlabs holds a card back for a lost create" },
+          { platform: "ebay", pending: false, error: false, held: false, note: "no held set: only MySlabs holds a card back for a lost create" },
+        ],
+      });
+      expect(await t.run((ctx) => ctx.db.query("marketplaceListingSyncs").collect())).toEqual([]);
+    });
+
     test("asking for a held set with a failed or recovered one is refused, and nothing is written", async () => {
       const { t, me } = await withBoxedCard();
       await expect(me.mutation(api.testing.seedMyTestSync, { pending: false, error: true, held: "noLink" })).rejects.toThrow(

@@ -234,7 +234,8 @@ export type MyslabsHoldReason =
   | "graderNotTaken"
   | "missingAspect"
   | "titleTooLong"
-  | "rejected";
+  | "rejected"
+  | "mayBeListed";
 
 export interface MyslabsHold {
   cardId: Id<"cardChecklist">;
@@ -482,13 +483,15 @@ export interface MyslabsSlabBodyInput extends MyslabsSlabContent {
 
 /**
  * The `minimum_offer` NB sends with offers on, in whole cents: the owner's
- * percent of the price, rounded to the cent. MySlabs refuses every create with
- * `allow_offer` and no `minimum_offer` (400, 2026-12-08), so offers on always
- * send one (Jason, 2026-12-08: "since its required lets set as a percent.
- * Default it to 70%").
+ * percent of the price, rounded DOWN to whole dollars (Jason, 2026-12-09:
+ * "Round down to whole dollars"; $999.99 at 70% sends "699.00"). MySlabs
+ * refuses every create with `allow_offer` and no `minimum_offer` (400,
+ * 2026-12-08), so offers on always send one (Jason, 2026-12-08: "since its
+ * required lets set as a percent. Default it to 70%"). Under a dollar it
+ * floors to 0, sent as written.
  */
 export function myslabsMinimumOfferCents(priceCents: number, percent: number): number {
-  return Math.round((priceCents * percent) / 100);
+  return Math.floor((priceCents * percent) / 10_000) * 100;
 }
 
 /**

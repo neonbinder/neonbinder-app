@@ -547,6 +547,8 @@ export const fakeBscFaultRuleValidator = v.object({
     v.literal("unauthorized"),
     // NEO-770 — answers MySlabs' recorded 400 grade refusal; its template must start `myslabs/`.
     v.literal("myslabsRefusal"),
+    // NEO-774 — the slab is made and the answer is lost (503); its template must start `myslabs/`.
+    v.literal("myslabsLostCreate"),
   ),
   delayMs: v.optional(v.number()),
   retryAfterS: v.optional(v.number()),
@@ -631,8 +633,8 @@ export function checkFakeBscFaultRules(rules: FakeBscFaultRule[]): void {
     if (ebayKind && !template.startsWith("ebay/")) {
       throw new Error(`A ${rule.kind} fault's pathTemplate must start with ebay/`);
     }
-    if (rule.kind === "myslabsRefusal" && !template.startsWith("myslabs/")) {
-      throw new Error("A myslabsRefusal fault's pathTemplate must start with myslabs/");
+    if ((rule.kind === "myslabsRefusal" || rule.kind === "myslabsLostCreate") && !template.startsWith("myslabs/")) {
+      throw new Error(`A ${rule.kind} fault's pathTemplate must start with myslabs/`);
     }
     if (rule.kind === "ebayError") {
       if (!isWholeIn(rule.status, 400, 599) || rule.status === undefined) {
@@ -3429,7 +3431,7 @@ export const seedMyTestSale = mutation({
  * carry a marked detail. Replaced and left alone, and cleared, as the others.
  * `noLeague` (NEO-569) is written on eBay only: no other platform holds a
  * card back for its league, so the others get a note instead. Likewise
- * `graderNotTaken` (NEO-749) on MySlabs only.
+ * `graderNotTaken` (NEO-749) and `mayBeListed` (NEO-774) on MySlabs only.
  *
  * `noShippingService` (NEO-762, only with `held: "rejected"`): the rejected
  * card's `detail` is eBay's no-shipping-service sentence exactly
@@ -3508,17 +3510,20 @@ export const seedMyTestSync = mutation({
       }
       let recovered = false;
       let held = false;
-      // `graderNotTaken` is MySlabs' hold, as `noLeague` is eBay's.
-      const graderHold = args.held === "graderNotTaken";
+      // `graderNotTaken` and `mayBeListed` are MySlabs' holds, as `noLeague` is eBay's.
+      const graderHold = args.held === "graderNotTaken" || args.held === "mayBeListed";
+      const lostCreateHold = args.held === "mayBeListed";
       const heldElsewhere =
         ((args.held === "noLeague" || args.noShippingService) && platform !== "ebay") || (graderHold && platform !== "myslabs");
       if (heldElsewhere) {
         notes.push(
-          graderHold
-            ? "no held set: only MySlabs holds a graded card back for its grader"
-            : args.noShippingService
-              ? "no held set: only eBay refuses a card for its shipping service"
-              : "no held set: only eBay holds a card back for its league",
+          lostCreateHold
+            ? "no held set: only MySlabs holds a card back for a lost create"
+            : graderHold
+              ? "no held set: only MySlabs holds a graded card back for its grader"
+              : args.noShippingService
+                ? "no held set: only eBay refuses a card for its shipping service"
+                : "no held set: only eBay holds a card back for its league",
         );
       }
       if (!heldElsewhere && (args.error || args.recovered || args.held !== undefined)) {
