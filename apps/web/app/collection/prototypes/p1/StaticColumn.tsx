@@ -263,7 +263,7 @@ export default function StaticColumn({
         onKeyDown={(e) => activateOnEnter(e, () => setExpanded(true))}
       >
         <span className="min-w-0">
-          <span className="block text-xs text-ink-3">{summaryTitle ?? title}</span>
+          <span className="block text-xs text-ink-2">{summaryTitle ?? title}</span>
           <span className="block font-semibold truncate">{selected.name}</span>
         </span>
         <ChevronDownIcon className="w-5 h-5 shrink-0 text-ink-3" aria-hidden="true" />
