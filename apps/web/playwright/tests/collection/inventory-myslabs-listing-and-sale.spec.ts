@@ -11,7 +11,7 @@
 //      Paused (`PAUSED_PLATFORMS` names myslabs): Profile says MySlabs is on a
 //      break and offers no key field, a hard end (R2).
 //   0b. A display name on the public profile, so Admin -> Sync Status can be
-//      read for this worker's collector (step 4b).
+//      read for this worker's collector (step 4c).
 //   1. Two cards in a per-attempt hand-made set (Set Builder), each for a
 //      minted player in the worker's own sport (no lookup is made).
 //   2. A box of their own, every other box set to in-person BEFORE MySlabs
@@ -33,27 +33,27 @@
 //      we may have already listed this card there, but never heard back. Check
 //      your MySlabs listings first." with "Not on MySlabs? List it" (Jason,
 //      2026-12-09). The spec ends that slab on the fake as the collector would
-//      on MySlabs, presses List it, and the panel says "Queued for MySlabs. It
-//      goes up on your next sync." (focused), the held line gone; Back closes
-//      the panel.
-//   4b'. Sync: Sync status, followed to rest, reads the set "Synced, 2 listed"
+//      on MySlabs, presses List it (on a phone, a 44 px tall target), and the
+//      panel says "Queued for MySlabs. It goes up on your next sync."
+//      (focused), the held line gone; Back closes the panel.
+//   4b. Sync: Sync status, followed to rest, reads the set "Synced, 2 listed"
 //      under Recent syncs, no error. The fake holds two slabs for sale, one
 //      titled for each card (A's a new one, not the ended slab), each at its
 //      copy's $12.00 with a minimum offer of $8.00 (NEO-774: 70% of $12 is
 //      $8.40, sent in whole dollars rounded down).
-//   4b. The minimum offer raised from the default 70% to 80% (NEO-761; Jason:
+//   4c. The minimum offer raised from the default 70% to 80% (NEO-761; Jason:
 //      "lets set as a percent. Default it to 70% and make it editable in the
 //      MySlabs settings."): the save re-sends every live slab. Walked to rest,
 //      the set reads "Synced, 2 listed" on Sync status; the run's steps are on
 //      Admin -> Sync Status (NEO-759: the seller's tab draws no finished run's
 //      steps), where it has a done "Set prices" step (a live slab's update;
-//      step 4's run only went live) and no "Go live", and the set's row reads
+//      step 4b's run only went live) and no "Go live", and the set's row reads
 //      "2 listed, 2 updated". Admin names the collector by display name, so the
 //      spec sets its own on the public profile first. No screen shows the
 //      amount; the fake's hop does: each slab now carries $9.00 (80% of $12 is
 //      $9.60, whole dollars rounded down, NEO-774; the edges are pinned by
 //      convex/lib/myslabsListing.test.ts).
-//   4c. MySlabs turns ONE card's update down (NEO-762). Jason, 2026-12-09:
+//   4d. MySlabs turns ONE card's update down (NEO-762). Jason, 2026-12-09:
 //      "when we list xyz card then return error". The fake answers card B's
 //      slab PUT, and only that card's, with MySlabs' recorded 400 grade refusal
 //      (`myslabsRefusal`, NEO-770, targeted by B's card id, read off the URL
@@ -102,7 +102,7 @@
 //      cleared, the box deleted, and MySlabs disconnected
 //      (which takes B's slab down). The afterEach restores the minimum and the
 //      minimum offer and disconnects on a failure.
-// axe (light and dark) on the dashboard's card panel held back as maybe listed, on Sync status with the cards listed, on Sync status with
+// axe (light and dark) on the dashboard's card panel held back as maybe listed, on that panel queued for MySlabs, on Sync status with the cards listed, on Sync status with
 // the one refusal, on the dashboard's Sync status with it, on Sales with the order, on Out the Door with it, on the Pick
 // List and on Sync status after the minimum's run.
 //
@@ -190,7 +190,7 @@ const PRICE = "12";
 const COMMON_PRICE = "20";
 const DEFAULT_MINIMUM = "10";
 const RAISED_MINIMUM = "15";
-/** The minimum offer, a whole percent of each slab's price: the default, and the one step 4b sets. */
+/** The minimum offer, a whole percent of each slab's price: the default, and the one step 4c sets. */
 const DEFAULT_OFFER_PERCENT = "70";
 const RAISED_OFFER_PERCENT = "80";
 /** NEO-774: the minimum offer each $12 slab carries, whole dollars rounded down: 70% is $8.40 -> $8.00, 80% is $9.60 -> $9.00. */
@@ -280,7 +280,7 @@ async function disconnectMyslabs(page: Page): Promise<void> {
  * NEO-759: Admin -> Sync Status for this worker's collector, opened on a SECOND
  * page so the seller's page keeps its place. The seller's tab no longer draws a
  * finished run's steps or its count line ("2 listed, 2 updated"); Admin still
- * does, so step 4b's run is read there, after the walk on the tab. The admin
+ * does, so step 4c's run is read there, after the walk on the tab. The admin
  * page is closed only when `check` passed, so a red keeps it for the failure
  * screenshot.
  */
@@ -368,7 +368,7 @@ test(
     await expect(c.panel.getByRole("textbox", { name: "MySlabs key", exact: true })).toBeVisible();
 
     // --- 0b. A name the admin screen can show: the label of "this worker's collector" ---------------
-    // Step 4b reads its run on Admin -> Sync Status, which names a collector by display name, else
+    // Step 4c reads its run on Admin -> Sync Status, which names a collector by display name, else
     // @username, else an opaque id. The worker may or may not have a public profile already (another
     // spec's seed fixture can leave one), so the spec sets its own name over whatever is there. The
     // form mounts only once the saved profile has loaded (NEO-764), so `fill` waits for it.
@@ -443,7 +443,7 @@ test(
     /**
      * Boxes one copy of the card with its photo and own price, and returns the card's id as the address bar
      * shows it while its drawer is open (`detail=<cardId>`, app/collection/final/drawerParams.ts): the id
-     * NB sends MySlabs inside the slab's `external_id`, which step 4c's card-targeted refusal names.
+     * NB sends MySlabs inside the slab's `external_id`, which step 4d's card-targeted refusal names.
      */
     const stock = async (s: string, beforeListable?: (cardId: string) => Promise<void>): Promise<string> => {
       const field = quantityField(boxList, s, boxName);
@@ -559,6 +559,12 @@ test(
     // The collector checks MySlabs and ends that slab there (NB is not told), then lets NB list the card.
     await myslabsFake.end(lostA.id);
     expect(slabsFor(await myslabsFake.slabs(), players.a), "card A's lost slab is gone from MySlabs").toHaveLength(0);
+    // Phone only (the button is `max-sm:min-h-11`): a thumb target of at least 44 px. The button is on
+    // screen (above), so one read of its box is the user's size, not a poll.
+    if (isMobile) {
+      const box = await listIt.boundingBox();
+      expect(box?.height ?? 0, `"${LIST_IT}" is a 44 px thumb target on a phone`).toBeGreaterThanOrEqual(44);
+    }
     await listIt.click();
     // A focus target, not a live region: the focus move is its one announcement (ReleaseMyslabsHold).
     const queuedLine = panelA.getByRole("paragraph").filter({ hasText: QUEUED_FOR_MYSLABS });
@@ -568,13 +574,14 @@ test(
     // R2: the positive above, then the held line and its button are gone.
     await expect(listIt).toHaveCount(0);
     await expect(heldLine).toHaveCount(0);
+    await expectAccessible(page, { within: panelA, label: "Card panel, queued for MySlabs" });
     // Back closes the panel the tile opened: the dashboard without it.
     await page.goBack();
     await expect(panelA).toBeHidden();
     await expect(dashboardHeading).toBeVisible();
     await expect(page).not.toHaveURL(/[?&]held=/);
 
-    // --- 4b'. Sync: A goes up anew; both cards listed, one slab each ------------------------------------
+    // --- 4b. Sync: A goes up anew; both cards listed, one slab each -------------------------------------
     const run = await syncAgain();
     // NEO-759: the set's line under Recent syncs, "Synced, 2 listed": "Synced" is
     // said only on a line with no error, so no card of the set was turned down.
@@ -600,11 +607,11 @@ test(
     expect(slabA.minimumOfferCents, "card A's minimum offer at 70% of $12, whole dollars").toBe(DEFAULT_OFFER_CENTS);
     expect(slabB.minimumOfferCents, "card B's minimum offer at 70% of $12, whole dollars").toBe(DEFAULT_OFFER_CENTS);
 
-    // --- 4b. The minimum offer raised: every live slab is sent again -------------------------------------
+    // --- 4c. The minimum offer raised: every live slab is sent again -------------------------------------
     // NB sends each slab's minimum offer as a percent of its price while offers are on, so a new percent
     // changes what both live slabs carry. The save re-queues the listed boxes and runs MySlabs' sync by
     // itself (as step 6's does); its run updates both slabs: on Admin, a done "Set prices" (a live slab's
-    // update, which step 4's run never had: it only went live), then "2 listed, 2 updated" on the set's row.
+    // update, which step 4b's run never had: it only went live), then "2 listed, 2 updated" on the set's row.
     await page.goto(CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     await expect(c.minimumOffer).toHaveValue(DEFAULT_OFFER_PERCENT);
@@ -635,7 +642,7 @@ test(
       expect(mine[0].minimumOfferCents, `card ${card}'s minimum offer at 80% of $12, whole dollars`).toBe(RAISED_OFFER_CENTS);
     }
 
-    // --- 4c. MySlabs turns ONE card's update down: that card says MySlabs' own reason -------------------
+    // --- 4d. MySlabs turns ONE card's update down: that card says MySlabs' own reason -------------------
     // Card B's slab PUT, and only B's, answers MySlabs' recorded 400 grade refusal (NEO-770, matched on
     // the card id NB puts in the slab's external_id). No `times`: whichever run takes the cards, the
     // press's or the 15-minute poll's, meets it (NEO-433). The offer saved back to 70% re-sends both
@@ -769,7 +776,7 @@ test(
     await page.goto(CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     written.minimumRaised = true;
-    // The minimum offer stays at the 70% step 4c saved: only the minimum moves.
+    // The minimum offer stays at the 70% step 4d saved: only the minimum moves.
     await saveSettings(page, { minimum: RAISED_MINIMUM, offerPercent: DEFAULT_OFFER_PERCENT });
     // The save re-queues the listed boxes and runs MySlabs' sync by itself: B's
     // copy is queued by the save, so its run is walked to rest on that evidence
