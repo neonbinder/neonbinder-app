@@ -263,6 +263,7 @@ export function heldBackNotice(reason: ListingProblemReason, platform: ListingPl
  * is queued, and the listing goes up on the collector's next Sync.
  */
 export const RELEASE_MYSLABS_HOLD = `Not on ${MYSLABS_NAME}? List it`;
+export const RELEASING_MYSLABS_HOLD = "Queuing it…";
 export const RELEASED_MYSLABS_HOLD = `Queued for ${MYSLABS_NAME}. It goes up on your next sync.`;
 /** The release didn't reach NB (the server's own refusals say their reason). */
 export const RELEASE_MYSLABS_FAILED = "That didn't go through. Give it another shot.";
