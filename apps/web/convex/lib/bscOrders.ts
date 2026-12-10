@@ -307,6 +307,8 @@ export interface BscOrderSummary {
   orderId: string;
   orderNo: string | null;
   orderDateMs: number | null;
+  /** The date as BSC sent it, bounded; kept only so an unreadable one can be reported. */
+  orderDateText: string | null;
   status: string | null;
 }
 
@@ -337,6 +339,7 @@ export function parseBscOrderHistoryPage(
       orderId,
       orderNo,
       orderDateMs: parseBscDate(r.orderDate),
+      orderDateText: typeof r.orderDate === "string" ? r.orderDate.trim().slice(0, 40) : null,
       status,
     });
   }

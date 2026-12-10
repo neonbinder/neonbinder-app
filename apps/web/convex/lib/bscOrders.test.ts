@@ -246,8 +246,8 @@ describe("parseBscOrderHistoryPage (NEO-370)", () => {
       totalElements: 2,
       unreadable: 0,
       orders: [
-        { orderId: "o2", orderNo: "N2", orderDateMs: Date.UTC(2026, 9, 31, 10), status: "CANCELLED" },
-        { orderId: "o1", orderNo: null, orderDateMs: Date.UTC(2026, 9, 30, 15, 1, 6), status: "SHIPPED" },
+        { orderId: "o2", orderNo: "N2", orderDateMs: Date.UTC(2026, 9, 31, 10), orderDateText: "2026-10-31T10:00:00", status: "CANCELLED" },
+        { orderId: "o1", orderNo: null, orderDateMs: Date.UTC(2026, 9, 30, 15, 1, 6), orderDateText: "2026-10-30T15:01:06", status: "SHIPPED" },
       ],
     });
   });
