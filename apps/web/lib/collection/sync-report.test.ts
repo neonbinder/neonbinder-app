@@ -6,8 +6,10 @@ import {
   MAX_SYNC_REPORT_CARDS,
   MAX_SYNC_REPORT_DETAIL,
   REPORTABLE_SYNC_REASONS,
+  hasCrewFixCard,
   hasReportableCard,
   heldBackSentence,
+  isCrewFixSyncReason,
   isInformationalSyncReason,
   isReportableSyncReason,
   QUEUE_SET_LINE_FROM,
@@ -40,6 +42,33 @@ describe("isReportableSyncReason", () => {
   test("NEO-569: a card with no league is the crew's, not the collector's", () => {
     expect(isReportableSyncReason("noLeague")).toBe(true);
     expect(hasReportableCard([{ reason: "noPhoto" }, { reason: "noLeague" }])).toBe(true);
+  });
+});
+
+describe("a refused card is reportable but not a crew fix (NEO-762)", () => {
+  test("every reportable reason but `rejected` is a crew fix", () => {
+    expect(isReportableSyncReason("rejected")).toBe(true);
+    expect(isCrewFixSyncReason("rejected")).toBe(false);
+    expect(ALL_REASONS.filter(isCrewFixSyncReason).sort()).toEqual(
+      REPORTABLE_SYNC_REASONS.filter((r) => r !== "rejected").sort(),
+    );
+    for (const r of ALL_REASONS.filter((r) => !isReportableSyncReason(r))) expect(isCrewFixSyncReason(r)).toBe(false);
+  });
+
+  test("hasCrewFixCard: a refused card alone is not one, and hasReportableCard still is", () => {
+    expect(hasCrewFixCard([{ reason: "rejected" }])).toBe(false);
+    expect(hasReportableCard([{ reason: "rejected" }])).toBe(true);
+    expect(hasCrewFixCard([{ reason: "rejected" }, { reason: "noLink" }])).toBe(true);
+    expect(hasCrewFixCard([])).toBe(false);
+  });
+});
+
+describe("heldBackSentence: a refusal's detail follows \"Reason:\" (NEO-762)", () => {
+  test("with a detail, and without", () => {
+    expect(heldBackSentence({ reason: "rejected", detail: "It didn't go live" }, "ebay")).toBe(
+      "eBay turned this one down. Reason: It didn't go live.",
+    );
+    expect(heldBackSentence({ reason: "rejected" }, "ebay")).toBe("eBay turned this one down.");
   });
 });
 

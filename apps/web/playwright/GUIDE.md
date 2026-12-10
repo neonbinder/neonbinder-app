@@ -326,9 +326,15 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   key, for a spec that pastes it into Profile -> Credentials -> MySlabs), `connect`
   (what Save key does, listing on), `slabs` (id, status word, title of each slab NB
   made; no price), `sell(id, "pending" | "paid" | "nonpayment")` and `pollNow` (the
-  MySlabs sales poll now, either order with the cron). No faults, no teardown: the
-  slabs and sales stay on the fake until the pass's reset, and a spec that connects
-  ends disconnected through the product. MySlabs reports no shipped state, so a paid
+  MySlabs sales poll now, either order with the cron), and (NEO-762)
+  `setFaults([myslabsFault.refusal(MYSLABS_PATH.slabs, { method: "POST", cardId })])`,
+  MySlabs' recorded 400 grade refusal (NEO-770 `myslabsRefusal`) on that one card's
+  slab write (`cardId` is the Convex card id; `MYSLABS_PATH.slab` + `PUT` for an
+  update), which NB stores as that card's refusal.
+  Its faults share `bscFake`'s one list per worker and its teardown (`setFaults([])`
+  drops the MySlabs rules only). Otherwise no teardown: the slabs and sales stay on
+  the fake until the pass's reset, and a spec that connects ends disconnected
+  through the product. MySlabs reports no shipped state, so a paid
   sale stays on the account (pull its Pick List line).
 - `support/credentials.ts` eBay half: `expectEbayHookedUp`, `saveEbayConnection` (the
   seed hop), `removeEbayConnection`, `EBAY_TEST_MODE_LINE`, and
@@ -1143,7 +1149,9 @@ seed:
 | --- | --- |
 | *(omitted)* | BSC + SportLots credentials (+ the EasyPost key, when configured) |
 | `sportlots` / `buysportscards` | just that platform's credentials (credential-gate fixtures) |
-| `label-scans` | one `labelPurchases` row plus a four-scan tracker snapshot, for `labels/scan-visibility` |
+| `label-scans` | one `labelPurchases` row ("Scan Fixture Buyer") plus a four-scan tracker snapshot, for `labels/scan-visibility`. Also sets this account's public profile display name to "Dugout Card Shop" (creating a profile if there is none) |
+| `label-scans-empty` | a second `labelPurchases` row ("Scan Fixture Empty Buyer") with a buyer link and no scans (`pre_transit`); alone it files only that row, with `label-scans` both. Also sets this account's public profile display name to "Dugout Card Shop" |
+| `label-scans-problem` | two more `labelPurchases` rows, each with a buyer link: "Scan Fixture Returned Buyer" (`return_to_sender`, two scans: the Madison WI "Origin Processing Cancellation of Postage" postmark, then a "Return to Sender" scan in Olympia) and "Scan Fixture Failed Buyer" (`failure`, no scans). Alone it files only these two; it combines with the other two selectors. A spec reads each buyer link off Label History by the recipient heading, as for the other rows. Also sets this account's public profile display name to "Dugout Card Shop" |
 | `ebay` | connects the worker's main fake eBay seller (NEO-555: a consent code minted and spent server-side; no password, no browser login) and, with `listing=on`, starts listing. A deployment still on the sandbox connects its seller by refresh token (`DEV_EBAY_REFRESH_TOKEN`). SKIPPED, not failed, when eBay is paused or unwired: the eBay spec then fails loudly on its next assert, by name (NEO-415) |
 
 A fixture selector is handled before the credential loop, so asking for it

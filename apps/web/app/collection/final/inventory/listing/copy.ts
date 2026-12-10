@@ -7,7 +7,14 @@ import type {
   SyncStep,
   SyncStepStatus,
 } from "../../data/types";
-import { BSC_NAME, EBAY_NAME, MYSLABS_NAME, PLATFORM_NAME } from "@/lib/marketplace/listing-copy";
+import {
+  BSC_NAME,
+  EBAY_NAME,
+  EBAY_NO_SHIPPING_SERVICE_REFUSAL,
+  EBAY_NO_SHIPPING_SERVICE_REFUSAL_READ_ONLY,
+  MYSLABS_NAME,
+  PLATFORM_NAME,
+} from "@/lib/marketplace/listing-copy";
 
 /**
  * NEO-500 — the Sales tab's one-order link (`?tab=sales&sorder=<sale id>`):
@@ -166,10 +173,13 @@ export function problemCopyReadOnly(platform: ListingPlatform): Record<ListingPr
 export const PROBLEM_COPY_READ_ONLY: Record<ListingProblemReason, string> = problemCopyReadOnly("bsc");
 
 /**
- * The full sentence for one problem: for `rejected`, NB's own sentence for
- * what didn't go through (the server writes it: eBay's `EBAY_CARD_REJECTED`,
- * BSC's `rejectedPushDetail`), said as ours, never framed as a quote from the
- * platform; for `missingAspect` the detail it wants, when the server names
+ * The full sentence for one problem: for `rejected`, the server's `detail`
+ * after "Reason:" (one join for Sync status, the dashboard, the admin's view
+ * and a request's thread; the admin's read-only view says eBay's 25007
+ * sentence about the collector): NB's own sentence for a refusal NB has seen the platform return (eBay 25007
+ * on publish), else the platform's own sanitised one-line reason (MySlabs and
+ * eBay, NEO-762), else NB's step sentence (`EBAY_CARD_REJECTED`,
+ * `MYSLABS_CARD_REJECTED`; BSC's `rejectedPushDetail` gives no reason); for `missingAspect` the detail it wants, when the server names
  * it ("Team").
  *
  * `surface` is where the sentence shows. Only the dashboard's Sync status
@@ -191,8 +201,30 @@ export function problemSentence(
     return `${PLATFORM_NAME[platform]} wants this card's ${detail}, and we don't have it yet, so it's held back.`;
   }
   const base = (readOnly ? problemCopyReadOnly(platform) : problemCopy(platform))[problem.reason];
-  if (problem.reason === "rejected" && detail) return `${base} ${/[.!?]$/.test(detail) ? detail : `${detail}.`}`;
+  if (problem.reason === "rejected" && detail) {
+    // NEO-762: the admin's read-only view says NB's 25007 sentence about the collector, not to them.
+    const said = readOnly && detail === EBAY_NO_SHIPPING_SERVICE_REFUSAL ? EBAY_NO_SHIPPING_SERVICE_REFUSAL_READ_ONLY : detail;
+    return `${base} Reason: ${/[.!?]$/.test(said) ? said : `${said}.`}`;
+  }
   return base;
+}
+
+/**
+ * NEO-762 — the words on the link to Profile → Credentials → eBay, drawn once
+ * per set whose held-back cards need it (`fixIsInEbaySettings`). The set it is
+ * for follows, unseen, so a page with several of them names each one.
+ */
+export const EBAY_SETTINGS_LINK = "Open eBay settings";
+
+/**
+ * NEO-762 — a held-back card whose fix is in the collector's eBay setup, not on
+ * the card: eBay's 25007 refusal (the detail is NB's own sentence for it, the
+ * same equality `problemSentence` uses for the read-only swap) or an eBay setup
+ * that is not finished (`setupIncomplete`).
+ */
+export function fixIsInEbaySettings(problem: Pick<SyncProblem, "reason" | "detail">): boolean {
+  if (problem.reason === "setupIncomplete") return true;
+  return problem.reason === "rejected" && problem.detail?.trim() === EBAY_NO_SHIPPING_SERVICE_REFUSAL;
 }
 
 /**

@@ -7,7 +7,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 export const PRIVACY_CONTACT_EMAIL = "support@neonbinder.io";
 
 /** The date this policy last changed, shown at the top. Update it with the text. */
-const LAST_UPDATED = { iso: "2026-12-07", label: "December 7, 2026" };
+const LAST_UPDATED = { iso: "2026-12-08", label: "December 8, 2026" };
 
 /**
  * NEO-421 — the public privacy policy at /privacy. eBay asks for its URL
@@ -252,7 +252,9 @@ export default function PrivacyPage() {
                 If you buy postage through NeonBinder, you use your own EasyPost account. Your EasyPost API
                 key is kept in Google Cloud Secret Manager the same way. For each label you buy we keep the
                 tracking code, cost, weight, the address it was sent to, the return address you saved, and
-                the tracking scans EasyPost reports.
+                the tracking scans EasyPost reports. Each label also gets its own private link, and whoever holds
+                that link can see the label&apos;s USPS scan times and towns, the date the label was bought, and your public
+                store name and logo (the logo may load from a web address you chose), nothing else.
               </P>
             </Sub>
             <Sub title="Your public profile">

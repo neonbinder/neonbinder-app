@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useId } from "react";
 import { useQuery, useMutation, useAction } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import NeonButton from "./NeonButton";
 import { Input } from "../primitives/Input";
@@ -65,49 +66,77 @@ function MySlabsButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-export default function PublicProfileEditor() {
-  const existingProfile = useQuery(api.publicProfile.getMyPublicProfile);
+type PublicProfileRow = FunctionReturnType<typeof api.publicProfile.getMyPublicProfile>;
 
+/**
+ * NEO-764 — the form is only mounted once `getMyPublicProfile` has answered.
+ *
+ * While the query was still `undefined` the form rendered empty and editable,
+ * and the hydration effect below fills fields only while the form is pristine.
+ * Typing before the profile loaded therefore marked it dirty and the saved
+ * values never appeared; Save then wrote blanks over every other field and
+ * reset the brand colours. Waiting for the answer and seeding each field's
+ * initial state from it means the first paint is already the saved profile.
+ */
+export default function PublicProfileEditor() {
+  const profile = useQuery(api.publicProfile.getMyPublicProfile);
+
+  if (profile === undefined) {
+    return (
+      <p role="status" className="text-sm text-ink-3">
+        Loading your profile…
+      </p>
+    );
+  }
+
+  return <PublicProfileForm existingProfile={profile} />;
+}
+
+function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfileRow }) {
   // Basic info
-  const [username, setUsername] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [tagline, setTagline] = useState("");
+  const [username, setUsername] = useState(existingProfile?.username ?? "");
+  const [displayName, setDisplayName] = useState(existingProfile?.displayName ?? "");
+  const [tagline, setTagline] = useState(existingProfile?.tagline ?? "");
 
   // Photo
   const [stagedPhotoBase64, setStagedPhotoBase64] = useState<string | null>(null);
-  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<string | null>(
+    existingProfile?.photoUrl || null,
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Colors
-  const [brandColor1, setBrandColor1] = useState("#00D558");
-  const [brandColor2, setBrandColor2] = useState("#A44AFF");
+  const [brandColor1, setBrandColor1] = useState(existingProfile?.brandColor1 ?? "#00D558");
+  const [brandColor2, setBrandColor2] = useState(existingProfile?.brandColor2 ?? "#A44AFF");
 
   // Marketplace URLs
-  const [ebayUrl, setEbayUrl] = useState("");
-  const [buySportsCardsUrl, setBuySportsCardsUrl] = useState("");
-  const [sportlotsUrl, setSportlotsUrl] = useState("");
-  const [mySlabsUrl, setMySlabsUrl] = useState("");
-  const [myCardPostUrl, setMyCardPostUrl] = useState("");
+  const [ebayUrl, setEbayUrl] = useState(existingProfile?.ebayUrl ?? "");
+  const [buySportsCardsUrl, setBuySportsCardsUrl] = useState(existingProfile?.buySportsCardsUrl ?? "");
+  const [sportlotsUrl, setSportlotsUrl] = useState(existingProfile?.sportlotsUrl ?? "");
+  const [mySlabsUrl, setMySlabsUrl] = useState(existingProfile?.mySlabsUrl ?? "");
+  const [myCardPostUrl, setMyCardPostUrl] = useState(existingProfile?.myCardPostUrl ?? "");
 
   // Payment handles
-  const [paypalUsername, setPaypalUsername] = useState("");
-  const [paypalEmail, setPaypalEmail] = useState("");
-  const [venmoUsername, setVenmoUsername] = useState("");
-  const [cashAppUsername, setCashAppUsername] = useState("");
+  const [paypalUsername, setPaypalUsername] = useState(existingProfile?.paypalUsername ?? "");
+  const [paypalEmail, setPaypalEmail] = useState(existingProfile?.paypalEmail ?? "");
+  const [venmoUsername, setVenmoUsername] = useState(existingProfile?.venmoUsername ?? "");
+  const [cashAppUsername, setCashAppUsername] = useState(existingProfile?.cashAppUsername ?? "");
 
   // Social URLs
-  const [twitterUrl, setTwitterUrl] = useState("");
-  const [instagramUrl, setInstagramUrl] = useState("");
-  const [tiktokUrl, setTiktokUrl] = useState("");
-  const [youtubeUrl, setYoutubeUrl] = useState("");
-  const [facebookUrl, setFacebookUrl] = useState("");
-  const [threadsUrl, setThreadsUrl] = useState("");
+  const [twitterUrl, setTwitterUrl] = useState(existingProfile?.twitterUrl ?? "");
+  const [instagramUrl, setInstagramUrl] = useState(existingProfile?.instagramUrl ?? "");
+  const [tiktokUrl, setTiktokUrl] = useState(existingProfile?.tiktokUrl ?? "");
+  const [youtubeUrl, setYoutubeUrl] = useState(existingProfile?.youtubeUrl ?? "");
+  const [facebookUrl, setFacebookUrl] = useState(existingProfile?.facebookUrl ?? "");
+  const [threadsUrl, setThreadsUrl] = useState(existingProfile?.threadsUrl ?? "");
 
   // UI state
   const [isSaving, setIsSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
   const [saveMessageType, setSaveMessageType] = useState<"success" | "error">("success");
-  const [savedUsername, setSavedUsername] = useState<string | null>(null);
+  const [savedUsername, setSavedUsername] = useState<string | null>(
+    existingProfile?.username ?? null,
+  );
   const [showBscModal, setShowBscModal] = useState(false);
   const [showMySlabsModal, setShowMySlabsModal] = useState(false);
 
@@ -164,7 +193,8 @@ export default function PublicProfileEditor() {
     dirtyRef.current = true;
   }, []);
 
-  // Populate form from existing profile — but only while it is still pristine.
+  // The first values come from useState (NEO-764); this effect only follows a
+  // LATER reactive push, and only while the form is still pristine.
   useEffect(() => {
     if (existingProfile && !dirtyRef.current) {
       setUsername(existingProfile.username ?? "");

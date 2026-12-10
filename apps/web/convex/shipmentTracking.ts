@@ -590,29 +590,38 @@ export const deleteWebhookRow = internalMutation({
 // ─── registration (policy; transport lives in postage.ts) ────────────────────
 
 /**
- * Base64url of 32 random bytes → 43 chars, matching {@link URL_TOKEN_RE}.
+ * Base64url of `bytes` random bytes (32 → 43 chars, matching {@link URL_TOKEN_RE};
+ * 16 → 22 chars).
  *
  * Hand-rolled rather than `btoa` + replace so it depends on nothing but
  * `crypto.getRandomValues`, which every Convex runtime has.
  */
-function randomToken(): string {
+function randomToken(bytes = 32): string {
   const ALPHABET =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
+  const random = new Uint8Array(bytes);
+  crypto.getRandomValues(random);
 
   let out = "";
-  for (let i = 0; i < bytes.length; i += 3) {
-    const remaining = bytes.length - i;
-    const b0 = bytes[i];
-    const b1 = remaining > 1 ? bytes[i + 1] : 0;
-    const b2 = remaining > 2 ? bytes[i + 2] : 0;
+  for (let i = 0; i < random.length; i += 3) {
+    const remaining = random.length - i;
+    const b0 = random[i];
+    const b1 = remaining > 1 ? random[i + 1] : 0;
+    const b2 = remaining > 2 ? random[i + 2] : 0;
     out += ALPHABET[b0 >> 2];
     out += ALPHABET[((b0 & 0b11) << 4) | (b1 >> 4)];
     if (remaining > 1) out += ALPHABET[((b1 & 0b1111) << 2) | (b2 >> 6)];
     if (remaining > 2) out += ALPHABET[b2 & 0b111111];
   }
   return out;
+}
+
+/**
+ * NEO-764 — a buyer scan page token: 16 random bytes, 22 base64url characters
+ * (128 bits). A bearer credential (see `labelPurchases.scanPageToken`).
+ */
+export function newScanPageToken(): string {
+  return randomToken(16);
 }
 
 /**

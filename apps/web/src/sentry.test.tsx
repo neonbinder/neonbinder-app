@@ -10,8 +10,9 @@ vi.mock("@sentry/react", () => sentry);
 const RETURN = "https://app.example/profile/ebay?code=v%5E1.1%23SECRET&state=NONCE123";
 const dirty = () => ({ request: { url: RETURN }, breadcrumbs: [{ data: { to: RETURN } }] });
 
-async function load(e2e: string) {
+async function load(e2e: string, path = "/") {
   vi.resetModules();
+  window.history.replaceState(null, "", path);
   sentry.init.mockClear();
   sentry.replayIntegration.mockClear();
   vi.stubEnv("VITE_CLERK_TESTING_ENABLED", e2e);
@@ -19,7 +20,10 @@ async function load(e2e: string) {
 }
 
 beforeEach(() => vi.stubEnv("VITE_SENTRY_DSN", "https://k@example.ingest/1"));
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  window.history.replaceState(null, "", "/");
+});
 
 describe("Sentry init scrubs the eBay return's code and state (NEO-415)", () => {
   it.each(["beforeSend", "beforeSendTransaction", "beforeBreadcrumb"])("%s redacts them", async (hook) => {
@@ -88,6 +92,29 @@ describe("Sentry event hooks survive the SDK's live objects (NEO-434)", () => {
       loop.self = loop;
 
       expect(options[hook]({ request: { url: RETURN }, extra: loop })).toBeNull();
+    },
+  );
+});
+
+describe("Sentry Replay stays off the buyer's scan page (NEO-764)", () => {
+  it.each(["/track/Ab3_-Zq9Xw1Yt5Ur7Io2Pl", "/TRACK/Ab3_-Zq9Xw1Yt5Ur7Io2Pl", "/track/"])(
+    "%s starts Sentry with no replay integration",
+    async (path) => {
+      await load("", path);
+      expect(sentry.init).toHaveBeenCalledTimes(1);
+      expect(sentry.replayIntegration).not.toHaveBeenCalled();
+      const options = sentry.init.mock.calls[0][0] as { integrations: Array<{ name: string }> };
+      expect(options.integrations.map((integration) => integration.name)).toEqual(["tracing"]);
+    },
+  );
+
+  it.each(["/", "/collection", "/soundtrack/Ab3_-Zq9Xw1Yt5Ur7Io2Pl", "/tracking/Ab3_-Zq9Xw1Yt5Ur7Io2Pl", "/u/track/x"])(
+    "%s still records",
+    async (path) => {
+      await load("", path);
+      expect(sentry.replayIntegration).toHaveBeenCalledTimes(1);
+      const options = sentry.init.mock.calls[0][0] as { integrations: Array<{ name: string }> };
+      expect(options.integrations.map((integration) => integration.name)).toEqual(["tracing", "replay"]);
     },
   );
 });

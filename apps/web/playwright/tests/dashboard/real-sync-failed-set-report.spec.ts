@@ -218,7 +218,7 @@ test(
     // NEO-759: the set reads top to bottom as failure sentence, lead, the Report, then the seller's own fixes. The
     // seeded failure also holds this card back for its price (a yellow tile, the seller's fix, so no crew pill).
     const failure = set.getByText(TEST_FAILURE, { exact: true });
-    const lead = set.getByText("1 card held back from BuySportsCards. Fix it on the card and it goes up next sync:", { exact: true });
+    const lead = set.getByText("1 card held back from BuySportsCards. Fix what it says and it goes up next sync:", { exact: true });
     const fixTile = set.getByRole("link", { name: /No price yet\./ });
     await expect(lead).toBeVisible();
     await expect(fixTile).toHaveCount(1);

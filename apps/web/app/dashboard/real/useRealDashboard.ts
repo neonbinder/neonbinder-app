@@ -75,9 +75,9 @@ import type {
   SetRef,
   Want,
 } from "@/app/collection/final/data/types";
-import { problemCardName, problemSentence } from "@/app/collection/final/inventory/listing/copy";
+import { fixIsInEbaySettings, problemCardName, problemSentence } from "@/app/collection/final/inventory/listing/copy";
 import { listedTitle, toListedCard } from "@/app/collection/final/pick/model";
-import { hasReportableCard, isReportableSyncReason } from "@/lib/collection/sync-report";
+import { hasCrewFixCard, hasReportableCard, isCrewFixSyncReason } from "@/lib/collection/sync-report";
 import { dashSetLabel, setRefLabel, toDash, type DashCard } from "../dash-card";
 import type {
   AddedCard,
@@ -518,10 +518,18 @@ export function heldBackReason(
  * read names is one only the crew can fix, "some" when such cards sit beside
  * ones the collector fixes, nothing when there are none. A failed last sync
  * is never a report (NB runs it again on its own), so it gets nothing.
+ *
+ * NEO-762: a refused card is reportable but not a crew fix (`isCrewFixSyncReason`),
+ * so it never makes a set "all" or "some"; `reportableOf` says the Report is offered.
  */
 export function crewFixOf(set: Pick<SyncAlertsRaw["sets"][number], "failed" | "cards">): { crewFix?: "all" | "some" } {
-  if (set.failed || !hasReportableCard(set.cards)) return {};
-  return { crewFix: set.cards.every((c) => isReportableSyncReason(c.reason)) ? "all" : "some" };
+  if (set.failed || !hasCrewFixCard(set.cards)) return {};
+  return { crewFix: set.cards.every((c) => isCrewFixSyncReason(c.reason)) ? "all" : "some" };
+}
+
+/** NEO-762: a set with a card the crew can be asked about (any reportable reason, a refused card too) offers the Report. */
+export function reportableOf(set: Pick<SyncAlertsRaw["sets"][number], "failed" | "cards">): { reportable?: true } {
+  return !set.failed && hasReportableCard(set.cards) ? { reportable: true } : {};
 }
 
 /**
@@ -558,10 +566,13 @@ export function syncStatusOf(
       heldBack: set.heldBack,
       cards: set.cards.flatMap((c) => {
         const card = cards?.get(c.cardId as CardId);
-        return card ? [{ card: toDash(card), reason: heldBackReason(c, set.platform), code: c.reason }] : [];
+        return card
+          ? [{ card: toDash(card), reason: heldBackReason(c, set.platform), code: c.reason, ...(fixIsInEbaySettings(c) ? { inEbaySettings: true as const } : {}) }]
+          : [];
       }),
       variantId: set.variantId,
       ...crewFixOf(set),
+      ...reportableOf(set),
       ...(readAll ? { loadAll: () => moreHeldCardsOf(readAll, set) } : {}),
     })),
     more: raw.more,
@@ -579,7 +590,15 @@ async function moreHeldCardsOf(
   return problems.flatMap((p) =>
     p.cardId === undefined || isInformationalHold(p.reason)
       ? []
-      : [{ cardId: p.cardId, title: problemCardName(p, set.platform), reason: heldBackReason(p, set.platform), code: p.reason }],
+      : [
+          {
+            cardId: p.cardId,
+            title: problemCardName(p, set.platform),
+            reason: heldBackReason(p, set.platform),
+            code: p.reason,
+            ...(fixIsInEbaySettings(p) ? { inEbaySettings: true as const } : {}),
+          },
+        ],
   );
 }
 

@@ -44,6 +44,7 @@ import { formatAbsoluteTime } from "@/lib/time/relative-time";
 import LabelHistoryPage from "./page";
 
 const DAY = 24 * 60 * 60 * 1000;
+const SCAN_TOKEN = "AbCdEfGhIjKlMnOpQrStUv";
 
 const refreshMock = vi.fn();
 const refreshTrackingMock = vi.fn();
@@ -137,6 +138,8 @@ function baseRow() {
     lastScanAt: now - 2 * DAY,
     publicTrackingUrl:
       "https://track.easypost.com/djE6dHJrX2ZpeHR1cmVfMDAx",
+    // NEO-764: 22 base64url characters, the shape `newScanPageToken` mints.
+    scanPageToken: SCAN_TOKEN,
     scans: scanFixture(now),
   };
 }
@@ -149,6 +152,7 @@ function bareRow(overrides: Record<string, unknown> = {}) {
   delete row.trackerUpdatedAt;
   delete row.lastScanAt;
   delete row.publicTrackingUrl;
+  delete row.scanPageToken;
   delete row.scans;
   return { ...row, ...overrides } as Row;
 }
@@ -705,7 +709,9 @@ describe("the scan timeline", () => {
     expect(times[0].getAttribute("dateTime")).toBe(
       new Date(row.scans[0].at).toISOString(),
     );
-    expect(times[0].textContent).toBe(new Date(row.scans[0].at).toLocaleString());
+    expect(times[0].textContent).toBe(
+      new Date(row.scans[0].at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }),
+    );
   });
 
   it("flips aria-expanded and the word on the button", () => {
@@ -915,62 +921,36 @@ describe("checking for new scans", () => {
   });
 });
 
-describe("the public scan page link", () => {
-  it("links out to EasyPost's page when the row has an https one", () => {
+describe("the buyer's tracking page link", () => {
+  it("links to NeonBinder's own scan page, in a new tab", () => {
     renderPage([makeRow()]);
-    const link = screen.getByRole("link", { name: /public scan page/i });
-    expect(link.getAttribute("href")).toBe(
-      "https://track.easypost.com/djE6dHJrX2ZpeHR1cmVfMDAx",
-    );
+    const link = screen.getByRole("link", { name: /buyer's tracking page/i });
+    expect(link.getAttribute("href")).toBe(`/track/${SCAN_TOKEN}`);
     expect(link.getAttribute("target")).toBe("_blank");
-    // noreferrer as well as noopener: the target page is outside NB.
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
     // A link that steals the tab has to say so to someone who cannot see it.
     expect(link.textContent).toContain("(opens in a new tab)");
   });
 
-  /**
-   * The URL arrives in a webhook body, and a webhook body is seller-forgeable
-   * (a seller can read their own webhook secret out of the EasyPost dashboard).
-   * The backend scheme-checks it; this is the second check, at the anchor.
-   */
-  it.each([
-    "http://track.easypost.com/insecure",
-    "javascript:alert(1)",
-    "",
-  ])("renders no link for %s", (publicTrackingUrl) => {
-    renderPage([makeRow({ publicTrackingUrl })]);
-    expect(screen.queryByRole("link", { name: /public scan page/i })).toBeNull();
-  });
-
-  it("renders no link on a row that never got one", () => {
+  it("renders no link on a row that has no token yet", () => {
     renderPage([bareRow()]);
-    expect(screen.queryByRole("link", { name: /public scan page/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /buyer's tracking page/i })).toBeNull();
   });
 
   /**
-   * track.easypost.com is not a domain a buyer recognises, and an unrecognised
-   * link from a stranger is one nobody clicks. The caption is what makes the
-   * link sendable.
+   * EasyPost's URL is seller-forgeable data and is no longer shown anywhere: a
+   * row that still carries one, but has no token, gets no link.
    */
-  it("says what is on the other side of the link", () => {
+  it("never links to EasyPost's page, even where the row carries its url", () => {
+    renderPage([makeRow({ scanPageToken: undefined })]);
+    expect(screen.queryByRole("link", { name: /buyer's tracking page/i })).toBeNull();
+    expect(document.querySelector('a[href*="easypost"]')).toBeNull();
+  });
+
+  it("carries no EasyPost caption", () => {
     renderPage([makeRow()]);
-    expect(
-      screen.getByText(/easypost's tracking page — same usps scans, no login\./i),
-    ).toBeTruthy();
-  });
-
-  it("renders no caption where there is no link", () => {
-    renderPage([bareRow()]);
     expect(screen.queryByText(/same usps scans, no login/i)).toBeNull();
-  });
-
-  /** NEO-119 again, on the copy the reviewer asked for: not dim grey. */
-  it("does not paint the caption in the contrast-failing grey", () => {
-    renderPage([makeRow()]);
-    expect(
-      screen.getByText(/same usps scans, no login/i).className,
-    ).not.toMatch(/text-(slate|gray)-\d/);
+    expect(screen.queryByText(/easypost's tracking page/i)).toBeNull();
   });
 });
 
@@ -980,7 +960,7 @@ describe("the public scan page link", () => {
  * is the shared CopyButton — the same one the tracking number uses — so the
  * denied-clipboard branch is covered here as well as in its own test.
  */
-describe("copying the public scan page link", () => {
+describe("copying the buyer's tracking link", () => {
   const writeText = vi.fn();
 
   beforeEach(() => {
@@ -996,13 +976,14 @@ describe("copying the public scan page link", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: /^Copy the public scan page link for Jane Buyer,/,
+        name: /^Copy the buyer's tracking link for Jane Buyer,/,
       }),
     );
 
-    expect(await screen.findByText("Scan page link copied.")).toBeTruthy();
+    expect(await screen.findByText("Tracking link copied — send it to your buyer!")).toBeTruthy();
+    // The site's own origin, so a preview's link points at that preview.
     expect(writeText).toHaveBeenCalledWith(
-      "https://track.easypost.com/djE6dHJrX2ZpeHR1cmVfMDAx",
+      `${window.location.origin}/track/${SCAN_TOKEN}`,
     );
   });
 
@@ -1018,7 +999,7 @@ describe("copying the public scan page link", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: /^Copy the public scan page link for Jane Buyer,/,
+        name: /^Copy the buyer's tracking link for Jane Buyer,/,
       }),
     );
 
@@ -1039,10 +1020,10 @@ describe("copying the public scan page link", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: /^Copy the public scan page link for Jane Buyer,/,
+        name: /^Copy the buyer's tracking link for Jane Buyer,/,
       }),
     );
-    await screen.findByText("Scan page link copied.");
+    await screen.findByText("Tracking link copied — send it to your buyer!");
 
     const row = screen.getByRole("listitem");
     const regions = within(row).getAllByRole("status");
@@ -1062,15 +1043,15 @@ describe("copying the public scan page link", () => {
     ]);
     expect(
       screen.getByRole("button", {
-        name: /^Copy the public scan page link for Sam Seller,/,
+        name: /^Copy the buyer's tracking link for Sam Seller,/,
       }),
     ).toBeTruthy();
   });
 
-  it("offers no copy button where there is no link", () => {
+  it("offers no copy button on a row with no token", () => {
     renderPage([bareRow()]);
     expect(
-      screen.queryByRole("button", { name: /copy the public scan page link/i }),
+      screen.queryByRole("button", { name: /copy the buyer's tracking link/i }),
     ).toBeNull();
   });
 });
@@ -1114,7 +1095,7 @@ describe("25 rows that share one recipient name", () => {
       /^Check for new scans for Jane Buyer,/,
       /^Reprint the label for Jane Buyer,/,
       /^Copy the tracking number for Jane Buyer,/,
-      /^Copy the public scan page link for Jane Buyer,/,
+      /^Copy the buyer's tracking link for Jane Buyer,/,
       /^Show all scans \(4\) for Jane Buyer,/,
     ]) {
       const names = screen

@@ -13,7 +13,7 @@
     "env:browser": "npx convex env set NEONBINDER_BROWSER_URL",
     "tunnel": "cloudflared tunnel --url http://localhost:8080",
     "predev:all": "./setup-env.sh",
-    "build": "vite build",
+    "build": "vite build && node scripts/og-previews.mjs",
     "build:design-system": "vite build --config vite.lib.config.ts && tsc -p tsconfig.lib.json && mkdir -p .design-sync/.cache && printf 'import \"../../app/globals.css\";\\n' > .design-sync/.cache/css-entry.ts && vite build --config vite.lib.css.config.ts",
     "preview": "vite preview",
     "lint": "eslint .",

@@ -493,17 +493,40 @@ describe("MySlabs' reason for a refusal", () => {
     test("a copy-photo capability token in a URL path is hidden", () => {
       const token = "0123456789abcdef0123456789ABCDEF";
       expect(myslabsErrorDetail({ slab_image_1: [`Could not fetch https://myslabs.com/copy-photo/${token}/1.jpg?sig=S now`] })).toBe(
-        "slab_image_1: Could not fetch https://myslabs.com/copy-photo/<token>/1.jpg now",
+        // The URL is cut to origin and path with the token hidden, then the shared floor takes the whole 33+ run (NEO-762).
+        "slab_image_1: Could not fetch [redacted] now",
       );
-      expect(myslabsErrorDetail({ detail: `see https://myslabs.com/copy-photo/${token}` })).toBe("see https://myslabs.com/copy-photo/<token>");
+      expect(myslabsErrorDetail({ detail: `see https://myslabs.com/copy-photo/${token}` })).toBe("see [redacted]");
       expect(myslabsErrorDetail({ detail: `see https://myslabs.com/copy-photo/${token}/` })).not.toContain(token);
     });
 
     test("keeps printable ASCII, at most 200 characters", () => {
       expect(myslabsErrorDetail({ detail: "caf\u00e9 \u0000 ok" })).toBe("caf? ? ok");
-      const long = myslabsErrorDetail({ detail: "x".repeat(500) });
-      expect(long).toHaveLength(200);
-      expect(myslabsErrorDetail({ f: ["y".repeat(500)] })).toHaveLength(200);
+      const long = myslabsErrorDetail({ detail: "word ".repeat(100) });
+      expect(long).toHaveLength(199);
+      expect(myslabsErrorDetail({ f: ["word ".repeat(100)] })).toHaveLength(200);
+      expect(myslabsErrorDetail({ detail: "w".repeat(500) })).toBe("[redacted]");
+    });
+
+    // NEO-762: the stored text meets the same floor as eBay's (lib/redactMarketplaceText).
+    test("an email, a long token, a bare 32-hex value and a scheme-less copy-photo path are redacted", () => {
+      expect(myslabsErrorDetail({ detail: "Sent to jane.doe@example.com failed" })).toBe("Sent to [redacted] failed");
+      expect(myslabsErrorDetail({ detail: `Bad token ${"A1b2".repeat(10)} given` })).toBe("Bad token [redacted] given");
+      expect(myslabsErrorDetail({ detail: "Bad key 0123456789abcdef0123456789ABCDEF given" })).toBe("Bad key [redacted] given");
+      expect(myslabsErrorDetail({ slab_image_1: ["Could not fetch /copy-photo/0123456789abcdef0123456789abcdef/1.jpg now"] })).toBe(
+        "slab_image_1: Could not fetch /copy-photo/<token>/1.jpg now",
+      );
+      expect(myslabsErrorDetail({ detail: "order 123456 and zip 90210 and 1234" })).toBe("order [redacted] and zip [redacted] and 1234");
+    });
+
+    test("the fake's not-a-seller refusal passes the floor unchanged", () => {
+      expect(myslabsErrorDetail({ detail: "Must have a seller account to create a slab" })).toBe("Must have a seller account to create a slab");
+    });
+
+    test("a copy-photo token survives neither a URL that will not parse nor a scheme-less path", () => {
+      const token = "0123456789abcdef0123456789abcdef";
+      expect(myslabsErrorDetail({ detail: `see https://[bad/copy-photo/${token}/x` })).not.toContain(token);
+      expect(myslabsErrorDetail({ detail: `see mysl.co/copy-photo/${token}` })).not.toContain(token);
     });
 
     test("bounds the fields and messages it reads", () => {
