@@ -40,3 +40,14 @@ WORKER_INDEX, the sole-writer one failed on its precondition.
 ones take a worker swap; any spec in SET-REGISTRY's sole-writer list needs the re-seed,
 so run those first on mobile after a re-seed, or budget the ~6 min re-seed.
 Related: [[patterns_rerun_a_fresh_only_spec_without_a_reseed]].
+
+**A second worker beside another session's e2e-run (NEO-773, 2026-12-09):** the
+tool's per-worktree lock refuses a second run (exit 3), and its `plant` on an index
+it never bootstrapped plans `setup` (a re-seed), so when the coordinator assigns
+you a parallel index, run Playwright directly with `.env.local` loaded, that
+`WORKER_INDEX`, and your OWN `--output=` plus `PW_REPORT_DIR`/`PLAYWRIGHT_JSON_OUTPUT_FILE`
+under `.e2e-local/<yours>/` (the config's `outputDir` is shared and Playwright
+empties it at start, which would delete the other session's red artifacts). Run
+`--project=bootstrap` for the index first (seconds). Plant by hand: back the file
+up, edit, run, copy back and `cmp`; prefer a client-side plant, since a `convex/`
+plant re-pushes functions under the other session's run.

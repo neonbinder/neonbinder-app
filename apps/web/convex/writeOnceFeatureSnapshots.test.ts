@@ -123,7 +123,7 @@ describe("own-level heuristic on a root (parentless) node", () => {
       autographed: "None",
       cardSize: "Standard",
       cardMaterial: "Card Stock",
-      cardThickness: "20pt",
+      cardThickness: "20",
       language: "English",
       countryOfOrigin: "USA",
     });
@@ -370,7 +370,7 @@ describe("full copy-down from parent to child", () => {
       autographed: "None", // copied down from setName
       cardSize: "Standard", // copied down from setName
       cardMaterial: "Card Stock", // copied down from setName
-      cardThickness: "20pt", // copied down from setName
+      cardThickness: "20", // copied down from setName
       language: "English", // copied down from setName
       countryOfOrigin: "USA", // copied down from setName
       cardType: "Insert", // derived (level="insert", parent titled "Inserts")

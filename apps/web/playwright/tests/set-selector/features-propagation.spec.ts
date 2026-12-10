@@ -1,8 +1,10 @@
 // Origin: .maestro/flows/set-selector/features-propagation.yaml (Maestro suite retired in NEO-341; see git history)
-// A set-level feature edit saves that single row (Saved toast) and does NOT
-// cascade to a card that has its own value (per-worker custom set).
+// A set-level feature edit saves (Saved toast) and follows down onto the rows
+// beneath that hold the old value or none (NEO-773: the Insert type reads the
+// new Country of Origin), but never reaches a card: a card with its own value
+// keeps it (per-worker custom set).
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { columnHeading, setBuilderReady, drillToCustom } from "../../support/set-builder";
+import { columnHeading, setBuilderReady, drillToCustom, openAttributesPanel } from "../../support/set-builder";
 import { confirmDeleteCardButton, deleteCardButton, editCardButton, ensureAndSelect, openVariant } from "../../support/cards";
 import type { Page } from "@playwright/test";
 
@@ -23,7 +25,7 @@ async function saveSetCountry(page: Page, value: string) {
 }
 
 test(
-  "Set-level feature edit saves that single row (Saved toast) and does NOT cascade to a card with its own value (per-worker custom set)",
+  "Set-level feature edit follows down to the rows beneath (Saved toast) but does NOT reach a card with its own value (per-worker custom set)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
     const A = env.ATTEMPT_ID;
@@ -84,8 +86,12 @@ test(
     await expect(columnHeading(page, "Variant Types")).toBeVisible();
     await saveSetCountry(page, `CooTest-SET2-${A}`);
 
-    // ── The card keeps its own value ──
+    // ── The Insert type beneath followed the set (NEO-773) ──
     await pickInsert();
+    await openAttributesPanel(page);
+    await expect(page.getByRole("textbox", { name: "Value for Country of Origin" })).toHaveValue(`CooTest-SET2-${A}`);
+
+    // ── The card keeps its own value ──
     await openVariant(page, "Insert", insertName);
     await editCardButton(page, card).click();
     await expect(drawer.getByRole("textbox", { name: "Card name" })).toBeVisible();

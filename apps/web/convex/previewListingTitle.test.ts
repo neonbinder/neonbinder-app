@@ -167,6 +167,40 @@ describe("previewListingTitle (NEO-101)", () => {
     });
   });
 
+  // NEO-773 — `inputs.describedFeatures` and `inputs.notes` ride the returns
+  // validator; convex-test enforces `returns`, so a validator that lacks either
+  // throws `ReturnsValidationError: Object contains extra field`.
+  test("NEO-773: a card with notes and a thickness over 20 previews, its description facts riding along", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const { variantTypeId } = await seedSubtree(t);
+    const cardId = await insertCard(t, variantTypeId, {
+      cardNumber: "50",
+      notes: "Sharp corners, slight gloss loss on the back.",
+      features: { season: "2024", manufacturer: "Topps", cardThickness: "35" },
+    });
+
+    const preview = await asAdmin.query(api.selectorOptions.previewListingTitle, { cardId });
+
+    expect(preview.inputs.notes).toBe("Sharp corners, slight gloss loss on the back.");
+    expect(preview.inputs.describedFeatures).toEqual({ cardThicknessPt: 35 });
+  });
+
+  test("NEO-773: a card with neither notes nor a described fact previews without the fields", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const { variantTypeId } = await seedSubtree(t);
+    const cardId = await insertCard(t, variantTypeId, {
+      cardNumber: "50",
+      features: { season: "2024", manufacturer: "Topps" },
+    });
+
+    const preview = await asAdmin.query(api.selectorOptions.previewListingTitle, { cardId });
+
+    expect(preview.inputs.notes).toBeUndefined();
+    expect(preview.inputs.describedFeatures).toBeUndefined();
+  });
+
   // NEO-645 — `inputs.subjectName` rides the returns validator; a validator
   // that lacks it throws ReturnsValidationError (convex-test enforces returns).
   test("NEO-645, NEO-742: a card's own name rides along as subjectName whatever it says (cameo or not, player or not); a placeholder name omits it", async () => {

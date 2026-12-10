@@ -40,4 +40,5 @@
 - [Card-tag vocabulary checks](card-tag-vocabulary-review-checks.md) — global scope unstated, chip-duplicate tokens, forget leaves stale 'Left out to fit', where to find an HC tag
 - [Status screen error checks](status-screen-error-review-checks.md) — tile vs tab agree; card panel from an error; focus after Report; one-colour status words; crew copy
 - [Collected state is mid-spec only](collected-state-is-mid-spec-only.md) — add-only/blocked UIs need a copy; add own Have, walk, remove via drawer
+- [Copy-down from parent checks](copy-down-from-parent-checks.md) — parent copy wipes child overrides; stale result note; 'matched' wording; container rows in ledger; Stop
 - [Mid-spec state via observer](mid-spec-state-via-observer.md) — run spec unchanged + headless observer on worker 8; dashboard sync reads once (reload)
