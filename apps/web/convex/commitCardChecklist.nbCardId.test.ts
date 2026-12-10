@@ -425,6 +425,44 @@ describe("commitCardChecklist tier 0 — adversarial (NEO-779)", () => {
     await settle(t);
   });
 
+  test("the chunk refuses a claim whose incoming BSC ref differs from the stored one: nothing is written", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seedTree(t);
+    const rowId = await linkedRow(t, ids.leafId, "6", "Jordan Walker", {
+      bsc: { ref: "bsc-stored", src: "b0" },
+    });
+    const before = await t.run(async (ctx) => (await ctx.db.get(rowId))!);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await t.mutation(internal.selectorOptions.commitCardChecklistChunk, {
+      selectorOptionId: ids.leafId,
+      sportValue: "Baseball",
+      setNameValue: "Test Set",
+      cards: [
+        {
+          cardNumber: "6",
+          cardName: "Jordan Walker",
+          platformData: {
+            bsc: { ref: "bsc-incoming", setId: "real-bsc-set" },
+            sportlots: { ref: "sl-6" },
+          },
+          sortOrder: 0,
+          playerNames: [],
+          teamNames: [],
+          existingId: rowId,
+          nbCardId: rowId,
+        },
+      ],
+    });
+
+    expect(result.storedIds).toEqual([]);
+    const after = await t.run(async (ctx) => (await ctx.db.get(rowId))!);
+    expect(after).toEqual(before);
+    expect(await storedRows(t, ids.leafId)).toHaveLength(1);
+    expect(warn.mock.calls.some(([line]) => String(line).includes("commit_chunk_nb_cards_refused"))).toBe(true);
+    await settle(t);
+  });
+
   test("the chunk refuses a claim whose row left its snapshot (no existingId), never inserting it", async () => {
     const t = convexTest(schema, modules);
     const ids = await seedTree(t);

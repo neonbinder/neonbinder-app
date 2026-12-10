@@ -24234,6 +24234,22 @@ export const commitCardChecklistChunk = internalMutation({
         nbRefusedInChunk++;
         continue;
       }
+      // NEO-779 (security): a claim whose incoming ref on a side differs from the
+      // ref the claimed row already holds on that side writes nothing for the
+      // card. An empty stored side, or the same ref, goes through as before.
+      if (existing && card.nbCardId) {
+        const storedBsc = existing.platformData?.bsc?.ref;
+        const storedSl = existing.platformData?.sportlots?.ref;
+        const incomingBsc = card.platformData?.bsc?.ref;
+        const incomingSl = card.platformData?.sportlots?.ref;
+        if (
+          (storedBsc && incomingBsc && storedBsc !== incomingBsc) ||
+          (storedSl && incomingSl && storedSl !== incomingSl)
+        ) {
+          nbRefusedInChunk++;
+          continue;
+        }
+      }
       if (existing) {
         storedIds.push(existing._id);
         // Merge per side so a sync that resolves only one marketplace does not
