@@ -62,7 +62,7 @@ import { CatalogReader, setRefValidator, variantRefValidator, type SetRef, type 
 import { awaitingShipment } from "./listingSales";
 import { LISTING_PLATFORMS } from "./listingOutbox";
 import { ListingLabels, brandedSetLabel } from "./lib/listingLabels";
-import { isInformationalSyncReason, isReportableSyncReason, storedProblems } from "../lib/collection/sync-report";
+import { heldBackOf, isInformationalSyncReason, isReportableSyncReason, storedProblems } from "../lib/collection/sync-report";
 import { listingPlatformValidator, listingProblemReasonValidator, saleItemListedValidator } from "./schema";
 import { variantTypeKind } from "./variantRole";
 import { MAX_SORTED_LINES, type StoredRule } from "../lib/collection/binder-rule";
@@ -1276,8 +1276,7 @@ export const syncAlerts = query({
         const outcome = syncOutcome(record, now);
         // NEO-759: a purely informational hold is not counted, so a set holding
         // only those no longer appears.
-        const informational = record.problems.filter((p) => isInformationalSyncReason(p.reason)).length;
-        const heldBack = Math.max(0, outcome.heldBack - informational);
+        const heldBack = heldBackOf(outcome.heldBack, record.problems);
         const error = outcome.failed || record.problems.some((p) => isReportableSyncReason(p.reason));
         if (outcome.failed || heldBack > 0) found.push({ record, failed: outcome.failed, heldBack, error });
       }

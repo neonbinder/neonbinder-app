@@ -8,6 +8,7 @@ import {
   REPORTABLE_SYNC_REASONS,
   hasCrewFixCard,
   hasReportableCard,
+  heldBackOf,
   heldBackSentence,
   isCrewFixSyncReason,
   isInformationalSyncReason,
@@ -176,5 +177,17 @@ describe("informational reasons and the queue line (NEO-759)", () => {
 
   test("a set's queued cards are listed under 5", () => {
     expect(QUEUE_SET_LINE_FROM).toBe(5);
+  });
+});
+
+describe("heldBackOf: the one held-back count (the dashboard's Sync status and the Sync status tab)", () => {
+  test("is the record's total less the informational holds among its problems", () => {
+    expect(heldBackOf(4, [{ reason: "graded" }, { reason: "noPrice" }, { reason: "graderNotTaken" }, { reason: "rejected" }])).toBe(2);
+  });
+
+  test("counts a cut list by its total, and never goes below nothing", () => {
+    expect(heldBackOf(300, [{ reason: "noPrice" }])).toBe(300);
+    expect(heldBackOf(1, [{ reason: "graded" }, { reason: "graded" }])).toBe(0);
+    expect(heldBackOf(0, [])).toBe(0);
   });
 });

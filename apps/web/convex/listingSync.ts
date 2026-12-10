@@ -35,7 +35,7 @@ import { requireAdmin, requireSignedIn } from "./auth";
 import { HomeSides, MAX_CONTAINERS, MAX_SYSTEM_CONTAINERS } from "./collection";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import { ListingLabels } from "./lib/listingLabels";
-import { QUEUE_SET_LINE_FROM, isReportableSyncReason } from "../lib/collection/sync-report";
+import { QUEUE_SET_LINE_FROM, heldBackOf, isInformationalSyncReason, isReportableSyncReason } from "../lib/collection/sync-report";
 import { myslabsSettingsOf } from "./lib/myslabsSettings";
 import { isPlatformPaused } from "./marketplacePause";
 import { DRAIN_LEASE_MS, MAX_STORED_PROBLEMS, storedBscSellerId } from "./listingDrain";
@@ -1093,6 +1093,13 @@ const platformStatusValidator = v.object({
       errors: v.array(syncProblemValidator),
       /** NEO-759: every reportable held-back card the record kept (the stored 200 at most). */
       errorsTotal: v.number(),
+      /**
+       * Cards the last run held back that the collector is told about, counted as the dashboard's
+       * Sync status counts them (informational holds left out); the errors above are among them.
+       */
+      heldBack: v.number(),
+      /** The held-back cards that are no error (the ones the collector fixes), `STATUS_CAPS.problemsPerSet` at most. */
+      held: v.array(syncProblemValidator),
       /** NEO-415: this set's run, in order: the one running now, else the last one. */
       steps: v.array(syncStepValidator),
     }),
@@ -1259,9 +1266,20 @@ async function platformStatus(
   for (const r of records) {
     const problems: SyncProblem[] = [];
     for (const p of r.problems.slice(0, caps.problemsPerSet)) {
-      problems.push(named.get(p) ?? (await publicProblem(labels, p, budget)));
+      const shown = named.get(p) ?? (await publicProblem(labels, p, budget));
+      named.set(p, shown);
+      problems.push(shown);
     }
     const { errors, total: errorsTotal } = errorsOf.get(r._id) ?? { errors: [], total: 0 };
+    // A held-back card that is neither purely informational nor an error: the collector's own fix.
+    const held: SyncProblem[] = [];
+    for (const p of r.problems) {
+      if (held.length >= caps.problemsPerSet) break;
+      if (p.cardId === undefined || isInformationalSyncReason(p.reason) || isReportableSyncReason(p.reason)) continue;
+      const shown = named.get(p) ?? (await publicProblem(labels, p, budget));
+      named.set(p, shown);
+      held.push(shown);
+    }
     sets.push({
       variantId: r.variantId,
       setLabel: await labels.setLabel(r.variantId),
@@ -1276,6 +1294,8 @@ async function platformStatus(
       problems,
       errors,
       errorsTotal,
+      heldBack: heldBackOf(r.problemsTotal ?? r.problems.length, r.problems),
+      held,
       steps: stepsOf(r, r.status === "running" && !live(r)),
     });
   }

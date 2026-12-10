@@ -11,6 +11,7 @@ import {
 import { useLocation, useNavigationType } from "react-router";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import NoticeLine, { NoticeSpokenContext } from "../prototypes/p1/notice";
+import { heldForCard, PANEL_HELD_PARAM, panelHeld } from "@/app/dashboard/screen/panelLink";
 import { isOpen, OpenCardDrawer, useCardDrawer } from "./drawerControl";
 import { drillToCard, EMPTY_DRILL, type Drill } from "./catalog/drill";
 import { useDrillState } from "./catalog/useDrillState";
@@ -494,7 +495,12 @@ function CollectionPage({ side, onExit, shell }: { side: Side; onExit?: () => vo
 
   // --- Card drawer -----------------------------------------------------------
   // On the URL (`./drawerControl`): opening pushes `detail=<id>`, Back closes it.
-  const drawerControl = useCardDrawer(params, { beforeOpen: settleQuery });
+  // A held-back card on Inventory's Sync status opens its panel with why (`held=`), as the dashboard's does (NEO-464).
+  const drawerControl = useCardDrawer(params, {
+    beforeOpen: settleQuery,
+    closeParams: [PANEL_HELD_PARAM],
+    onCardChange: heldForCard,
+  });
   const { drawer, openCard } = drawerControl;
 
   const checklistsSearch = (q?: string) => {
@@ -760,7 +766,7 @@ function CollectionPage({ side, onExit, shell }: { side: Side; onExit?: () => vo
                   />
                 )}
                 {isOpen(drawerControl) && (
-                  <OpenCardDrawer control={drawerControl} line={line} />
+                  <OpenCardDrawer control={drawerControl} line={line} held={panelHeld(params)} />
                 )}
               </div>
             )}

@@ -1,4 +1,4 @@
-import { isReportableSyncReason } from "@/lib/collection/sync-report";
+import { heldBackOf, isInformationalSyncReason, isReportableSyncReason } from "@/lib/collection/sync-report";
 import type {
   ListingPlatform,
   PlatformSyncStatus,
@@ -23,9 +23,15 @@ import { PLATFORM_NAME } from "./copy";
  * - active and queued syncs at the top;
  * - organised by set, then each platform, and whether it went through or had
  *   an error;
- * - the count of cards listed per platform per set, and any errors. A card
- *   that does not meet the criteria for listing is not an error and is not
- *   shown at all: no "held back", no "skipped", no below-minimum notice.
+ * - the count of cards listed per platform per set, and any errors.
+ *
+ * Jason, 2026-12-10: "sync status should show the status of the sync right?
+ * Right now the sync status page shows green checkmarks but the sync wasn't
+ * successful." So a set whose last sync held cards back is no clean success:
+ * it shows the held count and each held card, as the dashboard's Sync status
+ * does (`heldBackOf` and the informational reasons are its own rule). A card
+ * held back for a purely informational reason (a graded copy) is still left
+ * out, as on the dashboard.
  */
 
 /**
@@ -47,6 +53,27 @@ export function errorsTotalOf(set: Pick<SyncSetResult, "problems" | "errors" | "
 /** Cards listed now on a platform: the server's own total, else what the sets in hand add up to. */
 export function listedTotalOf(p: Pick<PlatformSyncStatus, "listedTotal" | "sets">): number {
   return p.listedTotal ?? p.sets.reduce((n, set) => n + (set.counts?.listed ?? 0), 0);
+}
+
+/**
+ * The cards a set's last run held back that the collector fixes (no error, no
+ * informational hold), as many as the server named: its own `held`, else read
+ * off `problems`.
+ */
+export function heldOf(set: Pick<SyncSetResult, "problems" | "held">): SyncProblem[] {
+  return (
+    set.held ??
+    set.problems.filter((p) => p.cardId !== undefined && !isInformationalSyncReason(p.reason) && !isReportableSyncReason(p.reason))
+  );
+}
+
+/**
+ * How many cards a set holds back that are no error, in all: the dashboard's
+ * held-back count (`heldBackOf`) less the errors in it, never fewer than are in hand.
+ */
+export function heldTotalOf(set: Pick<SyncSetResult, "problems" | "problemsTotal" | "held" | "heldBack" | "errors" | "errorsTotal">): number {
+  const all = set.heldBack ?? heldBackOf(set.problemsTotal, set.problems);
+  return Math.max(all - errorsTotalOf(set), heldOf(set).length);
 }
 
 /** A sync going on now, on one platform. */
@@ -138,6 +165,10 @@ export interface PlatformOutcome {
   cardErrors: SyncProblem[];
   /** How many errors the set has in all; more than `cardErrors` when the server named only some. */
   cardErrorsTotal: number;
+  /** Cards held back that are no error (the ones the collector fixes), in the order the server sent them. */
+  held: SyncProblem[];
+  /** How many cards the set holds back in all that are no error; more than `held` when the server named only some. */
+  heldTotal: number;
 }
 
 /** One set and how each platform's last sync of it went. */
@@ -189,6 +220,8 @@ export function groupBySet(status: SyncStatus): SyncBySet {
         ...(failed ? { syncError: set.lastError?.trim() || `${PLATFORM_NAME[p.platform]} didn't answer` } : {}),
         cardErrors: errorsOf(set),
         cardErrorsTotal: errorsTotalOf(set),
+        held: heldOf(set),
+        heldTotal: heldTotalOf(set),
       };
       const group = bySet.get(set.variantId);
       if (group) {

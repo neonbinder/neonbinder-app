@@ -130,6 +130,17 @@ describe("toSyncStatus", () => {
     expect(p.sets[0].errorsTotal).toBe(1);
   });
 
+  it("the held-back count and the cards the collector fixes pass through, and stay absent when the server sends none", () => {
+    const row = { variantId: "v1", setLabel: "Base", status: "idle", problemsTotal: 2, problems: [], steps: [] };
+    const [bare] = toSyncStatus({ platforms: [platform({ sets: [row] })] } as RawStatus).platforms;
+    for (const key of ["heldBack", "held"]) expect(bare.sets[0]).not.toHaveProperty(key);
+    const [p] = toSyncStatus({
+      platforms: [platform({ sets: [{ ...row, heldBack: 2, held: [{ reason: "noPrice", cardId: "c2", cardNo: "6" }] }] })],
+    } as unknown as RawStatus).platforms;
+    expect(p.sets[0].heldBack).toBe(2);
+    expect(p.sets[0].held).toEqual([{ reason: "noPrice", cardId: "c2", cardNo: "6" }]);
+  });
+
   it("NEO-415: the run's steps pass through, kind, NB condition and state only, in run order", () => {
     const steps = [
       { kind: "read", condition: "Mint", conditions: ["Mint", "Near Mint"], status: "done", finishedAt: 4 },

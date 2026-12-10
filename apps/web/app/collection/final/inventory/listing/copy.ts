@@ -212,6 +212,15 @@ export function problemSentence(
   return base;
 }
 
+/** Why a card was held back, as the dashboard says it (the Sync status tab's words, minus its "above"). */
+export function heldBackReason(
+  problem: Pick<SyncProblem, "reason" | "detail">,
+  platform: ListingPlatform,
+): string {
+  if (problem.reason === "noPrice") return "No price yet. Set one on the card, or a common price for the set.";
+  return problemSentence(problem, false, platform, "dashboard");
+}
+
 /**
  * NEO-762 — the words on the link to Profile → Credentials → eBay, drawn once
  * per set whose held-back cards need it (`fixIsInEbaySettings`). The set it is

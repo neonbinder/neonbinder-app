@@ -1216,6 +1216,15 @@ export interface SyncSetResult {
    */
   errors?: SyncProblem[];
   errorsTotal?: number;
+  /**
+   * The cards the last run held back that the collector is told about (the
+   * dashboard's Sync status counts them the same way: informational holds are
+   * left out; the errors are among them), and the ones of those that are no
+   * error, a few of them. Absent from a server that doesn't send them: the
+   * screen reads `problems`.
+   */
+  heldBack?: number;
+  held?: SyncProblem[];
   /** NEO-415 — the last run's steps (the run going now while `running`); absent from an older server. */
   steps?: SyncStep[];
 }

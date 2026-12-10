@@ -70,6 +70,16 @@ export function isInformationalSyncReason(reason: string): boolean {
   return INFORMATIONAL.has(reason);
 }
 
+/**
+ * How many cards a sync run holds back that the collector is told about: the
+ * record's own total, less the purely informational holds among the problems
+ * it kept (`INFORMATIONAL_SYNC_REASONS`). The one rule behind the dashboard's
+ * Sync status and the Sync status tab's held-back count.
+ */
+export function heldBackOf(total: number, problems: ReadonlyArray<{ reason: string }>): number {
+  return Math.max(0, total - problems.filter((p) => isInformationalSyncReason(p.reason)).length);
+}
+
 /** Does any of these held-back cards carry a reason worth reporting? */
 export function hasReportableCard(cards: ReadonlyArray<{ reason: string }>): boolean {
   return cards.some((c) => isReportableSyncReason(c.reason));

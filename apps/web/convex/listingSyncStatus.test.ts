@@ -207,6 +207,9 @@ describe("syncStatus", () => {
           { reason: "notOnSheet" },
         ],
         errorsTotal: 2,
+        // Both held-back cards are errors: nothing is left for the collector to fix.
+        heldBack: 2,
+        held: [],
         steps: [],
       },
     ]);
@@ -220,6 +223,32 @@ describe("syncStatus", () => {
     expect(theirs.sets).toEqual([]);
   });
 
+
+  // Jason, 2026-12-10: a set whose last sync held cards back is no clean success. The count is the
+  // dashboard's (`heldBackOf`: informational holds left out), and the cards named are the ones the collector fixes.
+  test("counts a set's held-back cards as the dashboard does and names the ones the collector fixes", async () => {
+    const s = await setup();
+    await connect(s);
+    await listOn(s, ME.subject, {});
+    await record(s, s.fx.baseId, {
+      lastRunAt: 900,
+      lastSuccessAt: 900,
+      counts: { listed: 1, pushed: 0, zeroed: 0, skipped: 4 },
+      problems: [
+        { cardId: s.fx.gooden1, reason: "graded" },
+        { cardId: s.fx.strawberry2, reason: "noPrice" },
+        { cardId: s.fx.gold1, reason: "rejected", detail: "Price too low" },
+        { reason: "noPrice" },
+      ],
+      problemsTotal: 4,
+    });
+    const set = (await bsc(s)).sets[0];
+    // 4 held in all, less the graded copy that only informs.
+    expect(set.heldBack).toBe(3);
+    // The collector's own fixes with a card: the unpriced one. The graded copy, the rejection (an error) and the row with no card are not.
+    expect(set.held).toEqual([{ cardId: s.fx.strawberry2, cardNo: "2", cardLabel: "Darryl Strawberry", reason: "noPrice" }]);
+    expect(set.errorsTotal).toBe(1);
+  });
   test("running: from the drain lease, and the set whose run holds its lease", async () => {
     const s = await setup();
     const expires = Date.now() + 5 * 60_000;
