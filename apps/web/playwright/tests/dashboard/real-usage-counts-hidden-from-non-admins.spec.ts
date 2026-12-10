@@ -1,0 +1,28 @@
+// NEO-787 — the dashboard's "Usage" section (users, cards in collections and in inventory)
+// is an admin's alone: a signed-in account without the admin role gets no Usage section on
+// its dashboard at all, neither the counts nor the line before the first count.
+//
+// The account is the isolated `new-profile` one (no admin role). The section draws for an
+// admin in either state (the counts, or "Counts arrive after tonight's run." with no row:
+// `real-usage-counts.spec.ts`), so its absence here is the role, not a missing count. The
+// role is known before the dashboard draws, and the section draws in the same pass as the
+// sections the catalog fills, so New on NeonBinder (shown to everyone) is the positive
+// beside the negatives (R2).
+//
+// Read only: nothing is written. Every wait is 7 s (R5) after the sign-in gate (R4).
+import { test, expect, LAUNCH_GATE } from "../../support/fixtures";
+
+test(
+  "Dashboard: a non-admin sees no usage counts",
+  { tag: ["@dashboard"] },
+  async ({ page, signIn }) => {
+    await signIn("/dashboard", { account: "new-profile" });
+    await expect(page.getByRole("heading", { level: 1, name: /^Welcome back/ })).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.getByRole("heading", { level: 2, name: "New on NeonBinder", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Usage", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Usage", exact: true })).toHaveCount(0);
+    await expect(page.getByText("Counts arrive after tonight's run.", { exact: true })).toHaveCount(0);
+    await expect(page.getByText(/ in the last 7 days$/)).toHaveCount(0);
+  },
+);
