@@ -88,7 +88,7 @@
 - [Team Management eras](patterns_team_management_era_alias_specs.md) — re-filter after reload
 - [Copy absence](patterns_copy_absence_keys_on_the_refusal_clause.md) — key a count-0 on the refusal clause
 - [Same-name eras](patterns_same_name_team_eras_unprovable_on_a_card.md) — alias holder makes the drawer the proof
-- [Stuck lookup validators](patterns_stuck_looking_up_check_returns_validators.md) — read Convex logs first
+- [Stuck lookup validators](patterns_stuck_looking_up_check_returns_validators.md) — spinner or "An error occurred" page: ReturnsValidationError first
 - [Pick List bands](patterns_pick_list_title_bands_and_probing_a_query.md) — NEO-590 band rowheaders
 - [Pick List Condensed columns](patterns_pick_list_condensed_columns_and_variant_rule.md) — NEO-753 header array, Variant cell by index, rule colour via toHaveCSS; no chip: sr-only kind measured, regex keeps trailing space
 - [Seed review state](patterns_seeding_a_review_state_for_screenshots.md) — scratchpad script over /testing hops

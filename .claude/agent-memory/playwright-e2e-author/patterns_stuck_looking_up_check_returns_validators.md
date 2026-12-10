@@ -22,3 +22,12 @@ throw underneath.
 run's time; a schema field added on the branch without its validators updated is a
 product bug to report (not a spec fix, not a longer wait). `npx convex logs` keeps
 streaming, so run it in the background with a bounded kill (macOS has no `timeout`).
+
+**Same root, other face (NEO-773):** the whole page collapsing to "An error occurred. Please
+refresh the page." mid-drawer (actions fail with "element was detached") was
+`selectorOptions:previewListingTitle` failing its `returns` check after `ListingCardInputs`
+gained fields (`describedFeatures`, `notes`). Its `inputs` validator is a hand mirror of the
+type, as is `parallelCopyTitles.listingInputsValidator`; any new input field needs both. Fast
+read: the console error in the local `trace.zip` (`*.trace` JSONL, `"type":"console"`,
+`messageType:"error"`, text names the query and the extra field). Only cards carrying the
+new field crash, so older specs stay green.
