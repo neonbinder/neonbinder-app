@@ -399,8 +399,8 @@ export default function SetUpShell({
                       <Icon aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 ${tone}`} />
                       <span className="min-w-0">
                         <span className="block text-sm font-medium text-ink wrap-anywhere">
-                          {step.label}
-                          <span className="sr-only">{skip ? ", skipped" : isDone ? ", done" : ", not done"}</span>
+                          <span aria-hidden="true">{step.label}</span>
+                          <span className="sr-only">{`${step.label}, ${skip ? "skipped" : isDone ? "done" : "not done"}`}</span>
                         </span>
                         {skip && <span className="block text-xs text-ink-3 group-hover:text-ink-2">{skip}</span>}
                       </span>

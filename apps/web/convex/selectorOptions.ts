@@ -182,6 +182,9 @@ import {
   selectorValueKey,
   indistinguishableByMarketplaceIds,
   unlinkStalePrimary,
+  bscPrimaryIsSetName,
+  bscVariantSlotId,
+  setVariantSlotId,
   type IncomingItem,
   // NEO-237 — the reserved view name, refused at the sync insert door too.
   isAllBrandsViewName,
@@ -4042,7 +4045,11 @@ async function storeSelectorOptionsInTx(
         // NEO-237 — unless what the row held was a PLACEHOLDER (the plan
         // says which sides): then this is a hand-typed brand receiving its
         // real SportLots id, counted under `linkedFromPlaceholder` instead.
-        const previousId = primaryId(w, side);
+        // NEO-779 (R-B2) — a variantType sync never rewrites a `setName` slot:
+        // on a row whose primary BSC slot is one (Map Base's set id), the
+        // variant id goes into the row's own `variant` slot instead.
+        const keepsSetName = bscPrimaryIsSetName(w, level, side);
+        const previousId = keepsSetName ? bscVariantSlotId(w) : primaryId(w, side);
         if (
           outcome.tier === 2 &&
           previousId !== undefined &&
@@ -4061,16 +4068,25 @@ async function storeSelectorOptionsInTx(
         // rather than throwing the whole sync away over one bad name.
         const labelCheck = checkSelectorValue(option.value);
         const label = labelCheck.ok ? labelCheck.value : undefined;
-        const next = setPrimarySlotId(w, side, incoming, label);
-        w.platformData = next.platformData;
-        w.platformLabels = next.platformLabels;
-        w.platformFacets = tagSyncWrittenFacet(
-          next.platformFacets,
-          level,
-          side,
-          next.slot,
-        );
-        w.platformSlotSeq = next.platformSlotSeq;
+        if (keepsSetName) {
+          const variant = setVariantSlotId(w, incoming, label);
+          w.platformData = variant.platformData;
+          w.platformLabels = variant.platformLabels;
+          w.platformFacets = variant.platformFacets;
+          w.platformSlotSeq = variant.platformSlotSeq;
+          w.primaryPlatformId = variant.primaryPlatformId;
+        } else {
+          const next = setPrimarySlotId(w, side, incoming, label);
+          w.platformData = next.platformData;
+          w.platformLabels = next.platformLabels;
+          w.platformFacets = tagSyncWrittenFacet(
+            next.platformFacets,
+            level,
+            side,
+            next.slot,
+          );
+          w.platformSlotSeq = next.platformSlotSeq;
+        }
         // A decline is a decision about ONE label. If the marketplace now
         // calls the set something else, the operator has not seen it yet.
         const cleared = clearDeclinedIfLabelChanged(
@@ -4270,6 +4286,9 @@ async function storeSelectorOptionsInTx(
         // NEO-729 — a row with its own BSC `variant` axis is not in this
         // level's fetch (BSC lists it under `variant=parallel`): not stale.
         if (side === "bsc" && ownsAxis(w)) continue;
+        // NEO-779 (R-B2) — a `setName` slot is Map Base's set link, never this
+        // level's to detach: the variant sync does not vouch for or against it.
+        if (bscPrimaryIsSetName(w, level, side)) continue;
         const un = unlinkStalePrimary(w, side, plan.returnedIds[side]);
         if (!un) continue;
         w.platformData = un.platformData;
@@ -5559,6 +5578,13 @@ type SlotCardCounts = {
    * cards were fetched from THIS slot" wants a map entry.
    */
   total: number;
+  /**
+   * NEO-779 — distinct cards carrying a `src` on EITHER side: the cards a
+   * mapping actually reaches. A card on both sides counts once; a card with no
+   * `src` (built with no marketplace ref) counts 0, though it is in `total`.
+   * This is the number "N cards are linked through the current mapping" says.
+   */
+  linked: number;
 };
 
 /**
@@ -5587,13 +5613,21 @@ async function countCardsBySlot(
     )
     .collect();
 
-  const counts: SlotCardCounts = { bsc: {}, sportlots: {}, total: cards.length };
+  const counts: SlotCardCounts = {
+    bsc: {},
+    sportlots: {},
+    total: cards.length,
+    linked: 0,
+  };
   for (const card of cards) {
+    let hasSrc = false;
     for (const side of PLATFORM_SIDES) {
       const src = card.platformData?.[side]?.src;
       if (!src) continue;
+      hasSrc = true;
       counts[side][src] = (counts[side][src] ?? 0) + 1;
     }
+    if (hasSrc) counts.linked += 1;
   }
   return counts;
 }
@@ -5612,6 +5646,7 @@ export const getSlotCardCounts = query({
     bsc: v.record(v.string(), v.number()),
     sportlots: v.record(v.string(), v.number()),
     total: v.number(),
+    linked: v.number(),
   }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);

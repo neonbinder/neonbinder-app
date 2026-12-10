@@ -111,7 +111,7 @@ describe("Set Up page, a set with cards to link (NEO-779)", () => {
     renderWizard();
     expect(screen.getByRole("heading", { level: 2, name: "Set up 2026 Chrome" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Checklist step (linking)" })).toBeTruthy();
-    expect(railItem("Checklist").textContent).toBe("Checklist, skippedUses this set's cards");
+    expect(railItem("Checklist, skipped").textContent).toContain("Uses this set's cards");
     expect(state.fetchOptions).toHaveBeenCalledTimes(1);
   });
 
@@ -119,18 +119,18 @@ describe("Set Up page, a set with cards to link (NEO-779)", () => {
     state.eligibility = { eligible: true, hasRun: false, linking: false };
     renderWizard();
     expect(screen.getByRole("heading", { name: "Checklist step" })).toBeTruthy();
-    expect(railItem("Checklist").textContent).toBe("Checklist, not done");
+    expect(railItem("Checklist, not done")).toBeTruthy();
   });
 
   it("keeps a finished run's Build unchecked while the set is eligible, and checked once it is not", () => {
     state.jobs = [{ status: "built" }, { status: "skipped" }];
     state.eligibility = { eligible: true, hasRun: true, linking: true };
     const { unmount } = renderWizard();
-    expect(railItem("Build").textContent).toBe("Build, not done");
+    expect(railItem("Build, not done")).toBeTruthy();
     unmount();
     state.eligibility = { eligible: false, hasRun: true, linking: true };
     renderWizard();
-    expect(railItem("Build").textContent).toBe("Build, done");
+    expect(railItem("Build, done")).toBeTruthy();
   });
 });
 

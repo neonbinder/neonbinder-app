@@ -34,6 +34,9 @@ import {
   selectorValueKey,
   unlinkStalePrimary,
   valuesDeepEqual,
+  bscPrimaryIsSetName,
+  bscVariantSlotId,
+  setVariantSlotId,
   type IncomingItem,
 } from "./selectorSyncMatch";
 import {
@@ -3320,7 +3323,11 @@ export const storeReconciledOptions = mutation({
           // slot key is reused so nothing orphans, but every card under this
           // row now points at a different marketplace set. Reported, never
           // silent.
-          const previousId = primaryId(w, side);
+          // NEO-779 (R-B2) — a variantType sync never rewrites a `setName`
+          // slot (Map Base's set id): the variant id goes to the row's own
+          // `variant` slot.
+          const keepsSetName = bscPrimaryIsSetName(w, level, side);
+          const previousId = keepsSetName ? bscVariantSlotId(w) : primaryId(w, side);
           if (
             outcome.tier === 2 &&
             previousId !== undefined &&
@@ -3333,23 +3340,32 @@ export const storeReconciledOptions = mutation({
             rawLabel === undefined ? undefined : checkSelectorValue(rawLabel);
           const label =
             labelCheck && labelCheck.ok ? labelCheck.value : undefined;
-          const next = setPrimarySlotId(w, side, refreshedId, label);
-          w.platformData = next.platformData;
-          w.platformLabels = next.platformLabels;
-          // NEO-239 — a variantType sync knows the facet of the ids it just
-          // fetched (it asked BSC for its `variant` values), so it tags them.
-          // Every other level stays untagged: NEO-189's rule is that a slot is
-          // tagged deliberately or not at all.
-          const syncFacet = syncWrittenBscFacet(level);
-          w.platformFacets =
-            side === "bsc" && syncFacet && next.slot
-              ? {
-                  ...(next.platformFacets ?? {}),
-                  bsc: { ...(next.platformFacets?.bsc ?? {}), [next.slot]: syncFacet },
-                }
-              : next.platformFacets;
-          w.platformSlotSeq = next.platformSlotSeq;
-          if (next.slot) nextPrimary[side] = next.slot;
+          if (keepsSetName) {
+            const variant = setVariantSlotId(w, refreshedId, label);
+            w.platformData = variant.platformData;
+            w.platformLabels = variant.platformLabels;
+            w.platformFacets = variant.platformFacets;
+            w.platformSlotSeq = variant.platformSlotSeq;
+            if (variant.primaryPlatformId?.bsc) nextPrimary.bsc = variant.primaryPlatformId.bsc;
+          } else {
+            const next = setPrimarySlotId(w, side, refreshedId, label);
+            w.platformData = next.platformData;
+            w.platformLabels = next.platformLabels;
+            // NEO-239 — a variantType sync knows the facet of the ids it just
+            // fetched (it asked BSC for its `variant` values), so it tags them.
+            // Every other level stays untagged: NEO-189's rule is that a slot is
+            // tagged deliberately or not at all.
+            const syncFacet = syncWrittenBscFacet(level);
+            w.platformFacets =
+              side === "bsc" && syncFacet && next.slot
+                ? {
+                    ...(next.platformFacets ?? {}),
+                    bsc: { ...(next.platformFacets?.bsc ?? {}), [next.slot]: syncFacet },
+                  }
+                : next.platformFacets;
+            w.platformSlotSeq = next.platformSlotSeq;
+            if (next.slot) nextPrimary[side] = next.slot;
+          }
           // A decline is a decision about ONE label; a new label re-opens it.
           const cleared = clearDeclinedIfLabelChanged(
             w.declinedUpstreamLabels,
@@ -3588,6 +3604,8 @@ export const storeReconciledOptions = mutation({
           // NEO-729 — a row with its own BSC `variant` axis is not in this
           // level's fetch (BSC lists it under `variant=parallel`): not stale.
           if (side === "bsc" && ownsAxis(w)) continue;
+          // NEO-779 (R-B2) — a `setName` slot is not this level's to detach.
+          if (bscPrimaryIsSetName(w, level, side)) continue;
           const un = unlinkStalePrimary(w, side, plan.returnedIds[side]);
           if (!un) continue;
           w.platformData = un.platformData;

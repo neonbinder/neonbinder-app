@@ -17,6 +17,7 @@ import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
 import * as cacheModule from "./marketplaceFetchCache";
+import * as selectorOptionsModule from "./selectorOptions";
 
 const modules = (
   import.meta as unknown as {
@@ -97,6 +98,10 @@ const wire = {
   checklistStatus: [] as number[],
   /** How many insert/parallel options the lists call answers (Anime and Chrome first). */
   optionCount: 2,
+  /** What BSC's `variant` list answers (the variant-type sync's call), as slug/label pairs. */
+  variants: [] as Array<{ label: string; slug: string }>,
+  /** When set, the variant-type sync's call (a request with no `variant` filter) answers this status. */
+  variantStatus: null as number | null,
 };
 
 const BASE_CARDS = [
@@ -110,6 +115,8 @@ beforeEach(() => {
   wire.options = [];
   wire.checklistStatus = [];
   wire.optionCount = 2;
+  wire.variants = [];
+  wire.variantStatus = null;
   st.token = "test-bsc-token";
   st.addStepFails = null;
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -142,8 +149,12 @@ beforeEach(() => {
     }
     if (text.includes("/search/bulk-upload/filters")) {
       wire.options.push(body.filters ?? {});
+      if (wire.variantStatus !== null && body.filters?.variant === undefined) {
+        return new Response("boom", { status: wire.variantStatus });
+      }
       return ok({
         aggregations: {
+          variant: wire.variants.map((variant) => ({ ...variant, count: 5 })),
           variantName:
             wire.optionCount === 2
               ? [
@@ -362,6 +373,136 @@ describe("fetchOptions", () => {
     await expect(t.action(api.setUpFetch.fetchOptions, { setId: set })).rejects.toThrow(
       /Not authenticated/,
     );
+  });
+});
+
+/**
+ * NEO-779 R-B1 — a linking run's Base that BSC never tagged `variant` gets it from
+ * production's own variant-type sync, run by Fetch; R-B2 — that sync leaves the Base's
+ * `setName` slot (Map Base's set id) exactly as it is.
+ */
+describe("fetchOptions: the Base's BSC variant in a linking run (NEO-779)", () => {
+  /** The variant-type sync's own entry point (production's `fetchAggregatedOptions` at level variantType). */
+  let aggregated: { mock: { calls: unknown[][] } };
+  const variantSyncCalls = () =>
+    aggregated.mock.calls.filter(
+      (call) => (call[1] as { level?: string } | undefined)?.level === "variantType",
+    );
+
+  /** A Base as Map Base left it: the set id in a `setName` slot, no `variant` slot. */
+  const mapBaseOnly = async (t: T, base: SetId) =>
+    t.run(async (ctx) =>
+      ctx.db.patch(base, {
+        platformData: { bsc: { b0: "2024-bowman" } },
+        platformFacets: { bsc: { b0: "setName" } },
+        platformLabels: { bsc: { b0: "2024 Bowman" } },
+        platformSlotSeq: { bsc: 1 },
+      }),
+    );
+  const startLinkingRun = (t: T, set: SetId) =>
+    t.run(async (ctx) =>
+      ctx.db.insert("setUpRuns", {
+        setId: set,
+        startedByUserId: "admin_neo681_fetch",
+        startedAt: SENTINEL,
+        lastActivityAt: SENTINEL,
+        linking: true,
+      }),
+    );
+  const rowOf = (t: T, id: SetId) => t.run(async (ctx) => ctx.db.get(id));
+
+  beforeEach(() => {
+    wire.variants = [{ label: "Base", slug: "base" }];
+    aggregated = vi.spyOn(
+      selectorOptionsModule.fetchAggregatedOptions as unknown as { _handler: (...a: unknown[]) => unknown },
+      "_handler",
+    );
+  });
+
+  test("runs the sync once: the Base gets its variant in its own slot and keeps its setName slot", async () => {
+    const t = convexTest(schema, modules);
+    const { set, base } = await seedSet(t);
+    await mapBaseOnly(t, base);
+    await startLinkingRun(t, set);
+
+    await fetchOptions(t, set);
+
+    expect(variantSyncCalls()).toHaveLength(1);
+    expect(variantSyncCalls()[0][1]).toMatchObject({
+      level: "variantType",
+      parentId: set,
+      parentFilters: { sport: "Baseball", year: "2024", setName: "Bowman" },
+    });
+    const row = await rowOf(t, base);
+    expect(row?.platformData.bsc).toEqual({ b0: "2024-bowman", b1: "base" });
+    expect(row?.platformFacets?.bsc).toEqual({ b0: "setName", b1: "variant" });
+    expect(row?.platformLabels?.bsc?.b0).toBe("2024 Bowman");
+    expect(row?.primaryPlatformId?.bsc).toBe("b1");
+
+    // The Base now carries the tag: a second call (Map Base's askAgain) asks nothing more.
+    await fetchOptions(t, set);
+    expect(variantSyncCalls()).toHaveLength(1);
+  });
+
+  test("does not run on a brand-new run (the checklist builds the set)", async () => {
+    const t = convexTest(schema, modules);
+    const { set, base } = await seedSet(t);
+    await mapBaseOnly(t, base);
+
+    await fetchOptions(t, set);
+
+    expect(variantSyncCalls()).toHaveLength(0);
+    expect((await rowOf(t, base))?.platformData.bsc).toEqual({ b0: "2024-bowman" });
+  });
+
+  test("does not run when the Base already carries a variant tag", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedSet(t);
+    await startLinkingRun(t, set);
+
+    await fetchOptions(t, set);
+
+    expect(variantSyncCalls()).toHaveLength(0);
+  });
+
+  test("does not run while BSC is paused", async () => {
+    const t = convexTest(schema, modules);
+    process.env.NEONBINDER_PAUSED_PLATFORMS = "buysportscards";
+    const { set, base } = await seedSet(t);
+    await mapBaseOnly(t, base);
+    await startLinkingRun(t, set);
+
+    await fetchOptions(t, set);
+
+    expect(variantSyncCalls()).toHaveLength(0);
+    expect((await rowOf(t, base))?.platformData.bsc).toEqual({ b0: "2024-bowman" });
+  });
+
+  test("a sync BSC did not answer leaves the step unanswered (try again), and the set link untouched", async () => {
+    const t = convexTest(schema, modules);
+    const { set, base } = await seedSet(t);
+    await mapBaseOnly(t, base);
+    await startLinkingRun(t, set);
+    wire.variantStatus = 500;
+
+    await expect(fetchOptions(t, set)).rejects.toThrow(/didn't answer/);
+
+    expect((await rowOf(t, base))?.platformData.bsc).toEqual({ b0: "2024-bowman" });
+    expect((await rowOf(t, base))?.platformFacets?.bsc).toEqual({ b0: "setName" });
+  });
+
+  test("a sync that returns no Base never unlinks the setName slot", async () => {
+    const t = convexTest(schema, modules);
+    const { set, base } = await seedSet(t);
+    await mapBaseOnly(t, base);
+    await startLinkingRun(t, set);
+    wire.variants = [{ label: "Insert", slug: "insert" }];
+
+    await fetchOptions(t, set);
+
+    const row = await rowOf(t, base);
+    expect(row?.platformData.bsc).toEqual({ b0: "2024-bowman" });
+    expect(row?.platformFacets?.bsc).toEqual({ b0: "setName" });
   });
 });
 

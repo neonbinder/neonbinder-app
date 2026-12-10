@@ -66,8 +66,10 @@ export function linkableSides(
   if (withCards.length === 0) return [];
 
   // Set level, once per side. BSC reads the facet plan of the set's chain plus the Base row (the
-  // NEO-189 set id may sit there); every checklist facet but `variant` (the Base's own tag, which
-  // Map Base writes) must be present. SportLots needs sport and year.
+  // NEO-189 set id may sit there); every checklist facet but `variant` must be present. The Base's
+  // `variant` tag is written only by the variant-type sync (the Variant Types column; Fetch runs it
+  // in a linking run), never by Map Base, which writes the `setName` slot. SportLots needs sport
+  // and year.
   const resolvesAtSetLevel: Record<PlatformSide, boolean> = {
     bsc:
       missingBscChecklistScope(resolveBscFacetFilters([...setChain, baseRow]).filters).filter(

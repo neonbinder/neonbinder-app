@@ -152,6 +152,32 @@ describe("Set Up shell structure", () => {
     expect(screen.getByRole("navigation", { name: "Set up steps" })).toBeTruthy();
   });
 
+  it("names a rail step with no stray space: the label shows aria-hidden, one sr-only line says label, state (NEO-779)", () => {
+    render(
+      <MemoryRouter>
+        <SetUpShell
+          title="Set up Chrome"
+          current="fetch"
+          index={1}
+          go={{ next: () => {}, back: () => {}, to: () => {} }}
+          searchFor={(key) => `?step=${key}`}
+          done={new Set<StepKey>(["fetch"])}
+          skipped={{ checklist: "Uses this set's cards" }}
+        >
+          <h2>Now</h2>
+        </SetUpShell>
+      </MemoryRouter>,
+    );
+    const nav = screen.getByRole("navigation", { name: "Set up steps" });
+    expect(screen.getByRole("link", { name: /^Checklist, skipped/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Fetch from marketplaces, done" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Map Base, not done" })).toBeTruthy();
+    const label = Array.from(nav.querySelectorAll("[aria-hidden='true']")).find((el) => el.textContent === "Checklist");
+    expect(label).toBeTruthy();
+    expect(label?.nextElementSibling?.className).toContain("sr-only");
+    expect(label?.nextElementSibling?.textContent).toBe("Checklist, skipped");
+  });
+
   it("lets the phone step list grow to its content instead of clipping it", () => {
     renderShell(<h2>Now</h2>);
     expect(screen.getByRole("navigation", { name: "Set up steps" }).className).not.toMatch(/max-h-/);
