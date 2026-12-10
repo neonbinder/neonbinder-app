@@ -157,6 +157,15 @@ function Stub({ level, ...props }: { level: string } & Record<string, unknown>) 
   const expanded = props.expanded as boolean;
   const setExpanded = props.setExpanded as ((v: boolean) => void) | undefined;
   const open = !selected || expanded;
+  // As the real EntitySelector does: re-picking the selected row leaves focus on its own card.
+  const focusCardNext = React.useRef(false);
+  const card = React.useRef<HTMLButtonElement | null>(null);
+  React.useLayoutEffect(() => {
+    if (focusCardNext.current && !open) {
+      focusCardNext.current = false;
+      card.current?.focus();
+    }
+  });
   return (
     <div>
       {world.stallLead === level ? <button>{`retry-${level}`}</button> : null}
@@ -172,13 +181,15 @@ function Stub({ level, ...props }: { level: string } & Record<string, unknown>) 
           }}
         />
       ) : (
-        <button aria-expanded="false" onClick={() => setExpanded?.(true)}>
+        <button ref={card} aria-expanded="false" onClick={() => setExpanded?.(true)}>
           {`${level} chip`}
         </button>
       )}
       <button
         onClick={() => {
-          onSelect?.(world.picks[level] ?? `${level}-1`);
+          const id = world.picks[level] ?? `${level}-1`;
+          if (id === selected) focusCardNext.current = true;
+          onSelect?.(id);
           setExpanded?.(false);
         }}
       >
@@ -388,6 +399,36 @@ describe("SetSelector focus — the cascade (NEO-224)", () => {
     expect(focused()).toBe(combobox("manufacturer"));
     await pick("manufacturer");
     expect(focused()).toBe(combobox("set"));
+  });
+
+  it("re-picking the selected row with picks below it cuts the drill and lands in the next column's box (NEO-781)", async () => {
+    mount("/?sport=sport-1&year=year-1&brand=manufacturer-1");
+    expect(focused()).toBe(combobox("set"));
+
+    await pick("sport");
+
+    expect(screen.queryByRole("combobox", { name: "manufacturer search" })).toBeNull();
+    expect(focused()).toBe(combobox("year"));
+    expect(screen.getByRole("button", { name: "sport chip" })).toBeTruthy();
+  });
+
+  it("the same cut when the next column was the one already open (NEO-781)", async () => {
+    mount("/?sport=sport-1&year=year-1");
+    expect(focused()).toBe(combobox("manufacturer"));
+    // Year chip, then back to the sport: the year column is cut open.
+    await pick("sport");
+    expect(focused()).toBe(combobox("year"));
+  });
+
+  it("re-picking the selected row with nothing below it leaves focus on its card (NEO-781)", async () => {
+    mount("/?sport=sport-1");
+    expect(focused()).toBe(combobox("year"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "sport chip" }));
+    });
+    await pick("sport");
+    expect(focused()).toBe(screen.getByRole("button", { name: "sport chip" }));
+    expect(focused()).not.toBe(combobox("year"));
   });
 
   it("a restored deep link lands in the deepest open column", async () => {

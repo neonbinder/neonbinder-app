@@ -287,7 +287,7 @@ export default function SetSelector() {
   // dismissal and the dialogs stay local below.
   const drill = useDrillUrlState();
   const {
-    select: drillSelect,
+    select: hookSelect,
     selectSetUnder: drillSelectSetUnder,
     drillTo,
     clearFrom: drillClearFrom,
@@ -744,10 +744,23 @@ export default function SetSelector() {
   // Parallel-grouping modal trigger for the Variants column.
   const [groupingOpen, setGroupingOpen] = useState(false);
 
+  /**
+   * NEO-781 — set when a re-pick of the selected row cut the drill below it.
+   * The column that opens after the cut takes focus as it does after a first
+   * pick, even though the re-picked column left focus on its own card.
+   */
+  const repickCutRef = useRef(false);
+  const drillSelect = useCallback(
+    (level: SelectorLevel, value: string) => {
+      if (hookSelect(level, value)) repickCutRef.current = true;
+    },
+    [hookSelect],
+  );
+
   // NEO-224: each pick is ONE push to the URL — the level and everything it
   // clears below it in a single write, so Back undoes exactly that pick.
-  // Re-picking the row that is already selected is a no-op in the hook: it
-  // closes the list and leaves the drill below it alone.
+  // Re-picking the row that is already selected cuts the drill to that level
+  // in the hook (one push); with nothing below it, it only closes the list.
   const handleSportSelect = (id: GenericId<"selectorOptions">) => {
     drillSelect("sport", id);
     if (id !== selectedSportId) resetBaseMappingDismissals();
@@ -790,8 +803,8 @@ export default function SetSelector() {
       // Selecting a variant type re-arms the auto-open prompt (NEO-255):
       // closing the panel is a decision about the row the operator was
       // looking at, and tapping a row — including tapping Base again — asks
-      // the question afresh. Local state only: re-picking the selected row
-      // makes no URL write and clears nothing below it (NEO-224).
+      // the question afresh. Local state only; the hook decides whether a
+      // re-pick of the selected row cuts the drill below it (NEO-781).
       resetBaseMappingDismissals();
     },
     [drillSelect, resetBaseMappingDismissals],
@@ -1256,9 +1269,23 @@ export default function SetSelector() {
   /** The open column the focus effect last ran for: it acts on a change only. */
   const focusedForColumnRef = useRef<string | null>(null);
 
+  const seenSelectionRef = useRef(selectionKey);
   useEffect(() => {
     const previous = focusedForColumnRef.current;
     focusedForColumnRef.current = openColumnKey;
+    const seenSelection = seenSelectionRef.current;
+    seenSelectionRef.current = selectionKey;
+    // NEO-781: a re-pick that cut the drill has landed: the column it opened
+    // takes focus as after a first pick, though the re-picked column's own
+    // card holds it now and that column may be the one that was open before.
+    if (repickCutRef.current && seenSelection !== selectionKey) {
+      repickCutRef.current = false;
+      const cutRow = columnRowRef.current;
+      if (openColumnKey !== null && cutRow && cascadeOwnsFocus(cutRow)) {
+        cascadeLandingSpot(cutRow)?.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (openColumnKey === null || openColumnKey === previous) return;
     const row = columnRowRef.current;
     if (!row || !cascadeOwnsFocus(row)) return;

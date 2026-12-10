@@ -247,7 +247,7 @@ describe("Cascade — onStop (NEO-781)", () => {
 describe("Cascade — re-picking the row that is already selected (NEO-781)", () => {
   const cardOf = (level: string) => document.querySelector<HTMLElement>(`[data-level="${level}"] button`);
 
-  it("keeps the drill and the picks below it, folds the column to its card and moves the caret on", async () => {
+  it("with picks below it, cuts the drill to that row and opens the next column empty with the caret in its box", async () => {
     const onDrillSpy = vi.fn();
     renderCascade({ start: { ...AT_VARIANT, sub: "sub1" }, onDrillSpy });
     expect(cardOf("sub")?.textContent).toContain("Gold");
@@ -255,15 +255,30 @@ describe("Cascade — re-picking the row that is already selected (NEO-781)", ()
     fireEvent.click(cardOf("variant")!);
     fireEvent.click(await screen.findByRole("option", { name: /Pennant Flyers/ }));
 
-    // Nothing below the variant was cleared: no new drill, and Gold is still the pick.
-    expect(onDrillSpy).not.toHaveBeenCalled();
-    expect(boxOf("variant")).toBeNull();
+    // The same row, a fresh pick: everything below it is cleared.
+    expect(onDrillSpy).toHaveBeenCalledTimes(1);
+    expect(onDrillSpy.mock.calls[0][0]).toMatchObject({ variant: "v1", sub: null });
     expect(cardOf("variant")?.textContent).toContain("Pennant Flyers");
-    expect(cardOf("sub")?.textContent).toContain("Gold");
-    await waitFor(() => expect(document.activeElement).toBe(cardOf("sub")));
+    // Gold is no longer picked: the sub column is open and empty, nothing highlighted.
+    await waitFor(() => expect(document.activeElement).toBe(boxOf("sub")));
+    expect(document.querySelector('[data-level="sub"] button[aria-expanded="false"]')).toBeNull();
+    expect(boxOf("sub")?.getAttribute("aria-activedescendant")).toBeNull();
   });
 
-  it("goes on to the next column's box when that column has no pick yet", async () => {
+  it("a row high in the drill clears every pick below it", async () => {
+    const onDrillSpy = vi.fn();
+    renderCascade({ start: { ...AT_VARIANT, sub: "sub1" }, onDrillSpy });
+
+    fireEvent.click(cardOf("sport")!);
+    fireEvent.click(await screen.findByRole("option", { name: /Baseball/ }));
+
+    expect(onDrillSpy).toHaveBeenCalledTimes(1);
+    expect(onDrillSpy.mock.calls[0][0]).toEqual({ ...EMPTY_DRILL, sport: "s1" });
+    await waitFor(() => expect(document.activeElement).toBe(boxOf("year")));
+    expect(document.querySelector('[data-level="set"]')).toBeNull();
+  });
+
+  it("with nothing picked below it, moves nothing: no new drill, and the caret moves on", async () => {
     const onDrillSpy = vi.fn();
     const { onReachedChecklist } = renderCascade({ start: AT_VARIANT, onDrillSpy });
 

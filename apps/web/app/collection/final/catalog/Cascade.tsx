@@ -8,6 +8,7 @@ import {
   brandColumnPickTitle,
   LOOSE_SETS_LABEL,
   pick,
+  DRILL_STEPS,
   pickInBrandColumn,
   splitBrandColumn,
   type Drill,
@@ -120,10 +121,8 @@ export default function Cascade({
         return;
       }
       const box = row?.querySelector<HTMLElement>(`[data-level="${focusStep.next}"] [role="combobox"]`);
-      // A re-pick leaves the picks below it in place: that column shows its summary card, not a box.
-      const target = box ?? row?.querySelector<HTMLElement>(`[data-level="${focusStep.next}"] button`);
-      if (target) {
-        target.focus();
+      if (box) {
+        box.focus();
         setFocusStep((current) => (current === focusStep ? null : current));
       } else if (!state.pending && !state.columns.some((c) => c.step === focusStep.next)) {
         // The drill stopped short of that column: stay on the summary card.
@@ -173,17 +172,17 @@ export default function Cascade({
   }, [inPanel, state.columns.length, focusStep]);
 
   const choose = (step: DrillStep, item: DrillItem) => {
-    // Jason (NEO-781): "we need to leave it on the one that is selected". Pressing the row that is
-    // already picked keeps the drill, and the picks below it, exactly as they are; the column
-    // still folds to its summary card and the caret still moves on.
+    // Jason (NEO-781): pressing the row that is already picked, with picks below it, is a fresh pick
+    // of that row: every pick below it clears and the next column opens empty, as a first pick does.
+    // With nothing below it, a re-pick moves nothing: the column folds and the caret moves on.
     const repick = state.columns.find((c) => c.step === step)?.selectedId === item.id;
-    if (!repick) {
+    const picksBelow = DRILL_STEPS.slice(DRILL_STEPS.indexOf(step) + 1).some((s) => state.drill[s] !== null);
+    if (!repick || picksBelow) {
       // NEO-527: a set listed in the brand column picks its (unseen) brand and itself.
       onDrill(step === "brand" ? pickInBrandColumn(state.drill, item) : pick(state.drill, step, item.id));
       setExpanded((prev) => {
         const out = { ...prev };
-        const steps: DrillStep[] = ["sport", "year", "brand", "set", "type", "variant", "sub"];
-        for (const s of steps.slice(steps.indexOf(step) + 1)) delete out[s];
+        for (const s of DRILL_STEPS.slice(DRILL_STEPS.indexOf(step) + 1)) delete out[s];
         return out;
       });
     }
