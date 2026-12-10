@@ -8,8 +8,10 @@
 //
 // R2, in order:
 // - The first build (the fixture's own run, below) makes the 19 cards from the checklist alone: BSC
-//   is skipped for the Base (no BSC variant yet), so Match Cards holds "BSC only (0)" and
-//   "Checklist only (19)", all kept; the row builds and the step says "Some cards still need linking."
+//   is skipped for the Base (no BSC variant yet), so the checklist is the only source that returned
+//   cards: Match Cards never opens and all 19 are kept (Jason, 2026-12-10: "We shouldn't need to run
+//   match when there is only one input, all should be auto accepted as a 'keep'"). The row builds,
+//   the Set Builder's Base lists the 19 cards, and the step says "Some cards still need linking."
 //   with the footer "Link remaining cards" (the run's fetch cache is gone, so it goes back through
 //   Fetch; no Build it, no Done), which opens Fetch.
 // - The door: "Link remaining cards" on the set's own row, its href opening `step=fetch`; browser
@@ -148,25 +150,16 @@ test(
     await expect(page).toHaveURL(/[?&]step=attributes(&|$)/);
     await setUpFooter(page).getByRole("button", { name: "Build it", exact: true, disabled: false }).click();
     await expect(setUpStepHeading(page, "Build")).toBeVisible();
-    // BSC is skipped for a Base with no BSC variant, so BSC brings no card: the checklist's 19 rows
-    // are all "Checklist only", kept by the operator (the set's BSC link parks the row for Match Cards).
-    const firstMatch = page.getByRole("button", { name: "Match Cards for Base", exact: true });
-    await expectAfterMarketplace(page, firstMatch, {
+    // BSC is skipped for a Base with no BSC variant, so the checklist is the only source that returned
+    // cards: the row builds with every card kept and no Match Cards (NEO-779, one source). The unknown
+    // players leave cards to tidy, which this spec does not walk.
+    const firstBuilt = buildResults(page).getByRole("listitem").filter({ hasText: /^Base: Built\b/ });
+    await expectAfterMarketplace(page, firstBuilt, {
       platform: "BuySportsCards",
-      what: "the first build's \"Match Cards for Base\" (BSC skipped for the Base)",
+      what: "the first build's Base row built (BSC skipped for the Base, no Match Cards)",
     });
-    await firstMatch.click();
-    const firstDialog = matchCardsDialog(page);
-    const firstConfirm = firstDialog.getByRole("button", { name: "Confirm card matches", disabled: false });
-    await expectAfterMarketplace(page, firstConfirm, { platform: "BuySportsCards", what: "the first Match Cards settled" });
-    await expect(firstDialog.getByRole("heading", { name: "BSC only (0)", exact: true })).toBeVisible();
-    await expect(firstDialog.getByRole("heading", { name: `Checklist only (${CARDS})`, exact: true })).toBeVisible();
-    await firstDialog.getByRole("button", { name: "Keep all checklist-only cards", exact: true }).click();
-    await expect(firstDialog.getByRole("heading", { name: `Keeping (${CARDS})`, exact: true })).toBeVisible();
-    await firstConfirm.click();
-    await expect(firstDialog).toBeHidden();
-    // Built; the unknown players leave cards to tidy, which this spec does not walk.
-    await expect(buildResults(page).getByRole("listitem").filter({ hasText: /^Base: / })).toHaveText(/^Base: Built\b/);
+    await expect(page.getByRole("button", { name: "Match Cards for Base", exact: true })).toHaveCount(0);
+    await expect(matchCardsDialog(page)).toHaveCount(0);
     // The finished run's set still has cards no marketplace links (no card holds a BSC ref): the
     // step says so, and with the run's fetch cache gone the footer goes back through Fetch.
     const stillNeedLinking = page.getByText("Some cards still need linking.", { exact: true });
@@ -184,6 +177,17 @@ test(
     await page.getByRole("link", { name: "Back to the Set Builder", exact: true }).click();
     await expect(setBuilderReady(page)).toBeVisible();
     await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+    // The first build saved every checklist card (all kept, nothing asked). The list is virtualised,
+    // so the count is the checklist's own heading.
+    await columnOption(page, "Variant Types", "Base").click();
+    const cardsHeading = page.getByRole("heading", { name: `Cards (${CARDS})`, exact: true, level: 2 });
+    await expect(cardsHeading).toBeVisible();
+    await page.getByRole("searchbox", { name: "Search cards" }).fill(NB_ONLY);
+    await expect(page.getByRole("button", { name: `Edit card ${NB_ONLY_NUMBER}, ${NB_ONLY}`, exact: true })).toBeVisible();
+    // Back steps through the URL: the set's own row, its Base listed and no card list open.
+    await page.goBack();
+    await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+    await expect(cardsHeading).toHaveCount(0);
 
     // ══ 1. THE DOOR: the finished run's set still has cards BSC never linked ══
     const linkRemaining = page.getByRole("link", { name: "Link remaining cards", exact: true });
