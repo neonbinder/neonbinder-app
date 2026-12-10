@@ -1,9 +1,11 @@
 import { useQuery } from "convex/react";
+import { useSearchParams } from "react-router";
 import { api } from "@/convex/_generated/api";
 import SetSelector from "@/components/modules/SetSelector";
 import MissingCredentialsBanner from "@/components/SetSelector/MissingCredentialsBanner";
 import ReauthNotice from "@/components/SetSelector/ReauthNotice";
 import PausedNotice from "@/components/SetSelector/PausedNotice";
+import SetDeepLinkResolver, { bareSetParam } from "@/components/SetSelector/SetDeepLinkResolver";
 import { usePausedPlatforms } from "@/src/hooks/usePausedPlatforms";
 
 /**
@@ -27,6 +29,10 @@ export default function AdminSetBuilderPage() {
   // the builder opens would gate the tool on a sign-in the server refuses.
   // Syncs run on the remaining side and the strip below says so.
   const paused = usePausedPlatforms();
+  // NEO-780: `?set=<id>` alone (a link from the admin hub) names a set without
+  // its chain; it is resolved to the full drill before the cascade mounts.
+  const [searchParams] = useSearchParams();
+  const bareSet = bareSetParam(searchParams);
 
   if (profile === undefined) {
     return (
@@ -97,7 +103,7 @@ export default function AdminSetBuilderPage() {
         </p>
       </div>
 
-      <SetSelector />
+      {bareSet ? <SetDeepLinkResolver setId={bareSet} /> : <SetSelector />}
     </div>
   );
 }

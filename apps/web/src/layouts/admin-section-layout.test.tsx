@@ -22,7 +22,11 @@ vi.mock("convex/react", () => ({
   useQuery: () => undefined,
   useMutation: () => vi.fn(),
   useAction: () => vi.fn(),
+  // The hub's "Sets to build" reads once through the client; here it never answers.
+  useConvex: () => ({ query: () => new Promise(() => {}) }),
 }));
+
+vi.mock("@/src/hooks/useIsAdmin", () => ({ useIsAdmin: () => ({ isAdmin: true, isLoaded: true }) }));
 
 import AdminSectionLayout from "./admin-section-layout";
 import AdminHub from "@/app/admin/page";

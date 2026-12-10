@@ -10,6 +10,7 @@ import {
   UserGroupIcon,
   UserIcon,
 } from "@heroicons/react/24/outline";
+import SetsToBuild from "@/components/admin/SetsToBuild";
 import { SECTIONS } from "@/src/layouts/admin-section-layout";
 
 /**
@@ -93,28 +94,31 @@ const TOOL_DETAILS: Record<
 
 export default function AdminHubPage() {
   return (
-    <ul className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      {SECTIONS.map((section) => {
-        const detail = TOOL_DETAILS[section.path];
-        if (!detail) return null;
-        const Icon = detail.icon;
-        return (
-          <li key={section.path}>
-            <Link
-              to={section.path}
-              className={`group flex h-full gap-4 rounded-lg border border-rule bg-raised-deep/40 shadow-offset p-5 transition-colors hover:bg-raised-deep focus-outline ${detail.accent}`}
-            >
-              <Icon className="w-8 h-8 shrink-0" aria-hidden="true" />
-              <div>
-                <h2 className="text-lg font-semibold text-foreground mb-1">
-                  {section.label}
-                </h2>
-                <p className="text-sm text-ink-3">{detail.description}</p>
-              </div>
-            </Link>
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      <SetsToBuild />
+      <ul className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {SECTIONS.map((section) => {
+          const detail = TOOL_DETAILS[section.path];
+          if (!detail) return null;
+          const Icon = detail.icon;
+          return (
+            <li key={section.path}>
+              <Link
+                to={section.path}
+                className={`group flex h-full gap-4 rounded-lg border border-rule bg-raised-deep/40 shadow-offset p-5 transition-colors hover:bg-raised-deep focus-outline ${detail.accent}`}
+              >
+                <Icon className="w-8 h-8 shrink-0" aria-hidden="true" />
+                <div>
+                  <h2 className="text-lg font-semibold text-foreground mb-1">
+                    {section.label}
+                  </h2>
+                  <p className="text-sm text-ink-3">{detail.description}</p>
+                </div>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }

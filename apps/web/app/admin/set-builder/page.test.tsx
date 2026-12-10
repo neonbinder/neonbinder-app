@@ -42,11 +42,17 @@ vi.mock("@/components/modules/SetSelector", () => ({
   default: () => <div data-testid="set-selector-stub" />,
 }));
 
+// NEO-780: the resolver has its own tests; here only WHEN the page mounts it.
+vi.mock("@/components/SetSelector/SetDeepLinkResolver", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/SetSelector/SetDeepLinkResolver")>()),
+  default: ({ setId }: { setId: string }) => <div data-testid="deep-link-stub">{setId}</div>,
+}));
+
 import AdminSetBuilderPage from "./page";
 
-function renderPage() {
+function renderPage(url = "/admin/set-builder") {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[url]}>
       <AdminSetBuilderPage />
     </MemoryRouter>,
   );
@@ -121,5 +127,29 @@ describe("AdminSetBuilderPage — credential gate", () => {
     renderPage();
 
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("NEO-780: ?set=<id> alone resolves the chain before the cascade mounts", () => {
+    setProfile([
+      { site: BSC, hasCredentials: true },
+      { site: SL, hasCredentials: true },
+    ]);
+
+    renderPage("/admin/set-builder?set=abc");
+
+    expect(screen.getByTestId("deep-link-stub").textContent).toBe("abc");
+    expect(screen.queryByTestId("set-selector-stub")).toBeNull();
+  });
+
+  it("NEO-780: a full drill (sport above the set) opens the cascade as before", () => {
+    setProfile([
+      { site: BSC, hasCredentials: true },
+      { site: SL, hasCredentials: true },
+    ]);
+
+    renderPage("/admin/set-builder?sport=sp&year=yr&brand=br&set=abc");
+
+    expect(screen.getByTestId("set-selector-stub")).not.toBeNull();
+    expect(screen.queryByTestId("deep-link-stub")).toBeNull();
   });
 });
