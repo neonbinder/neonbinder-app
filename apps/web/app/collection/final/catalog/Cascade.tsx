@@ -176,7 +176,9 @@ export default function Cascade({
     // of that row: every pick below it clears and the next column opens empty, as a first pick does.
     // With nothing below it, a re-pick moves nothing: the column folds and the caret moves on.
     const repick = state.columns.find((c) => c.step === step)?.selectedId === item.id;
-    const picksBelow = DRILL_STEPS.slice(DRILL_STEPS.indexOf(step) + 1).some((s) => state.drill[s] !== null);
+    // A set listed in the brand column is itself the pick, so what sits below it starts at the set's own step.
+    const below = step === "brand" && item.brandId ? "set" : step;
+    const picksBelow = DRILL_STEPS.slice(DRILL_STEPS.indexOf(below) + 1).some((s) => state.drill[s] !== null);
     if (!repick || picksBelow) {
       // NEO-527: a set listed in the brand column picks its (unseen) brand and itself.
       onDrill(step === "brand" ? pickInBrandColumn(state.drill, item) : pick(state.drill, step, item.id));

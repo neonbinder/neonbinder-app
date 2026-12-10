@@ -185,6 +185,18 @@ function isCollapsedCard(row: HTMLElement, el: Element | null): boolean {
 }
 
 /**
+ * NEO-781 — whether `next` is `from` with its deepest picks cut away: every
+ * level of `next` is empty or the same pick as in `from`, and the two differ.
+ * Both are `selectionKey`s (ids joined with "/", an empty slot for none).
+ */
+function isCutOf(next: string, from: string): boolean {
+  if (next === from) return false;
+  const kept = next.split("/");
+  const was = from.split("/");
+  return kept.every((id, i) => id === "" || id === was[i]);
+}
+
+/**
  * NEO-425 — the Inserts column's collapsed card ("Inserts: Anime — change"),
  * where focus stays when picking an insert opens its Sub-Variants column.
  * The column is found by the level its wrapper names
@@ -745,21 +757,34 @@ export default function SetSelector() {
   const [groupingOpen, setGroupingOpen] = useState(false);
 
   /**
-   * NEO-781 — set when a re-pick of the selected row cut the drill below it.
-   * The column that opens after the cut takes focus as it does after a first
-   * pick, even though the re-picked column left focus on its own card.
+   * NEO-781 — set when a re-pick of the selected row cut the drill below it:
+   * the selection the cut started from, and whether the cut's own selection
+   * has committed yet. The column that opens after the cut takes focus as it
+   * does after a first pick, even though the re-picked column left focus on
+   * its own card. It is held until that column opens, which can be a render
+   * after the selection changes (the cascade resolving, rows still loading),
+   * and dropped by the focus effect once the selection is anything but a cut
+   * of `from` (another pick, Back to `from`). Any other pick through the
+   * handlers below drops it at once, so a write the router refused cannot
+   * leave it behind.
    */
-  const repickCutRef = useRef(false);
+  const repickCutRef = useRef<{ from: string; seen: boolean } | null>(null);
+  /** The last selection the focus effect saw commit. */
+  const seenSelectionRef = useRef(selectionKey);
   const drillSelect = useCallback(
     (level: SelectorLevel, value: string) => {
-      if (hookSelect(level, value)) repickCutRef.current = true;
+      repickCutRef.current = hookSelect(level, value)
+        ? { from: seenSelectionRef.current, seen: false }
+        : null;
     },
     [hookSelect],
   );
 
   const drillSelectSetUnderCut = useCallback(
     (brandId: string, setId: string) => {
-      if (drillSelectSetUnder(brandId, setId)) repickCutRef.current = true;
+      repickCutRef.current = drillSelectSetUnder(brandId, setId)
+        ? { from: seenSelectionRef.current, seen: false }
+        : null;
     },
     [drillSelectSetUnder],
   );
@@ -1276,22 +1301,33 @@ export default function SetSelector() {
   /** The open column the focus effect last ran for: it acts on a change only. */
   const focusedForColumnRef = useRef<string | null>(null);
 
-  const seenSelectionRef = useRef(selectionKey);
   useEffect(() => {
     const previous = focusedForColumnRef.current;
     focusedForColumnRef.current = openColumnKey;
-    const seenSelection = seenSelectionRef.current;
     seenSelectionRef.current = selectionKey;
-    // NEO-781: a re-pick that cut the drill has landed: the column it opened
-    // takes focus as after a first pick, though the re-picked column's own
-    // card holds it now and that column may be the one that was open before.
-    if (repickCutRef.current && seenSelection !== selectionKey) {
-      repickCutRef.current = false;
-      const cutRow = columnRowRef.current;
-      if (openColumnKey !== null && cutRow && cascadeOwnsFocus(cutRow)) {
-        cascadeLandingSpot(cutRow)?.focus({ preventScroll: true });
+    // NEO-781: a re-pick that cut the drill. Once the column it opened is
+    // open (it may be a later commit than the selection change) it takes
+    // focus as after a first pick, though the re-picked column's own card
+    // holds it now and that column may be the one that was open before.
+    const cut = repickCutRef.current;
+    if (cut !== null) {
+      if (selectionKey === cut.from) {
+        // Still the selection the cut started from: the write has not landed
+        // yet, unless it already has and the operator is back on it.
+        if (cut.seen) repickCutRef.current = null;
+      } else if (!isCutOf(selectionKey, cut.from)) {
+        repickCutRef.current = null;
+      } else {
+        cut.seen = true;
+        if (openColumnKey !== null) {
+          repickCutRef.current = null;
+          const cutRow = columnRowRef.current;
+          if (cutRow && cascadeOwnsFocus(cutRow)) {
+            cascadeLandingSpot(cutRow)?.focus({ preventScroll: true });
+          }
+          return;
+        }
       }
-      return;
     }
     if (openColumnKey === null || openColumnKey === previous) return;
     const row = columnRowRef.current;

@@ -621,6 +621,63 @@ describe("SetSelector focus — a terminal selection (D3)", () => {
     await pick("parallel");
   }
 
+  it("a re-pick cut whose column opens a commit after the selection changes still lands in its box (NEO-781)", async () => {
+    const { rerender } = mount();
+    await drillToLeafParallel();
+    // The insert's Sub-Variants rows have not answered when the cut lands, so
+    // no column is open at that commit.
+    world.subVariants = undefined;
+    await pick("insert");
+    expect(screen.queryByRole("combobox", { name: "parallel search" })).toBeNull();
+    expect(focused()).toBe(screen.getByRole("button", { name: "insert chip" }));
+
+    world.subVariants = [{ _id: "parallel-1", value: "Gold" }];
+    await act(async () => {
+      rerender(<SetSelector />);
+    });
+    expect(focused()).toBe(combobox("parallel"));
+  });
+
+  it("a cut still waiting on its column does not steal focus on a later, unrelated selection change (NEO-781)", async () => {
+    const { rerender } = mount();
+    await drillToLeafParallel();
+    world.subVariants = undefined;
+    await pick("insert");
+
+    // Back to the selection the cut started from: not a cut of it.
+    await goBack();
+    world.subVariants = [{ _id: "parallel-1", value: "Gold" }];
+    await act(async () => {
+      rerender(<SetSelector />);
+    });
+    const chip = screen.getByRole("button", { name: "insert chip" });
+    chip.focus();
+
+    // Forward is the cut's own selection again, and its column opens. The
+    // cut's focus was spent on the Back, so focus stays on the card.
+    await act(async () => navigateRef!(1));
+    expect(combobox("parallel")).toBeTruthy();
+    expect(focused()).toBe(chip);
+  });
+
+  it("another pick drops a cut that was still waiting on its column (NEO-781)", async () => {
+    const { rerender } = mount();
+    await drillToLeafParallel();
+    world.subVariants = undefined;
+    await pick("insert");
+
+    world.picks.insert = "insert-2";
+    await pick("insert");
+    world.subVariants = [{ _id: "parallel-1", value: "Gold" }];
+    const chip = screen.getByRole("button", { name: "insert chip" });
+    chip.focus();
+    await act(async () => {
+      rerender(<SetSelector />);
+    });
+    expect(combobox("parallel")).toBeTruthy();
+    expect(focused()).toBe(chip);
+  });
+
   it("a leaf parallel with no cards focuses its Build from <insert> button (Jason, 2026-10-04)", async () => {
     world.cards = [];
     world.chain = [{ _id: "insert-1", value: "Anime" }];

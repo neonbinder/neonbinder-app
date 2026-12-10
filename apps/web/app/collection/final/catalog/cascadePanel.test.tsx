@@ -29,8 +29,11 @@ const item = (id: string, level: DrillLevel, name: string, extra: Partial<DrillI
 
 const COLUMNS: Record<string, DrillItem[]> = {
   "sport|": [item("s1", "sport", "Baseball")],
-  "year|s1": [item("y1", "year", "2024")],
+  "year|s1": [item("y1", "year", "2024"), item("y2", "year", "1990")],
   "brand|y1": [item("b1", "brand", "Topps")],
+  // A set listed in place of a brand-unknown row (NEO-527): picked, it is itself the brand column's pick.
+  "brand|y2": [item("setL", "set", "Loose Set", { brandId: "unk" })],
+  "variantType|setL": [item("vtL", "variantType", "Base", { kind: "base", variantId: "vtL", hasChildren: false })],
   "set|b1": [item("st1", "set", "Topps Series 1")],
   "variantType|st1": [item("vt1", "variantType", "Inserts", { kind: "insert" })],
   "variant|vt1": [
@@ -56,6 +59,13 @@ const PATH: SetPath = {
   set: { id: "st1", name: "Topps Series 1" },
 };
 
+const LOOSE_PATH: SetPath = {
+  sport: { id: "s1", name: "Baseball" },
+  year: { id: "y2", name: "1990" },
+  brand: { id: "unk", name: "" },
+  set: { id: "setL", name: "Loose Set" },
+};
+
 const STUB = {
   kind: "convex",
   data: {
@@ -65,7 +75,7 @@ const STUB = {
       return COLUMNS[`${level}|${parent ? (parents[parent] ?? "") : ""}`] ?? [];
     },
     useSetPath(setId: string | null) {
-      return setId ? PATH : null;
+      return setId ? (setId === "setL" ? LOOSE_PATH : PATH) : null;
     },
   },
 } as never;
@@ -299,6 +309,33 @@ describe("Cascade — re-picking the row that is already selected (NEO-781)", ()
 
     expect(onDrillSpy).not.toHaveBeenCalled();
     await waitFor(() => expect(onReachedChecklist).toHaveBeenCalled());
+  });
+
+  it("a set listed in the brand column with nothing below it moves nothing: no new drill", async () => {
+    const onDrillSpy = vi.fn();
+    renderCascade({
+      start: { ...EMPTY_DRILL, sport: "s1", year: "y2", brand: "unk", set: "setL" },
+      onDrillSpy,
+    });
+
+    fireEvent.click(cardOf("brand")!);
+    fireEvent.click(await screen.findByRole("option", { name: /Loose Set/ }));
+
+    expect(onDrillSpy).not.toHaveBeenCalled();
+  });
+
+  it("a set listed in the brand column with a pick below it cuts the drill to the set", async () => {
+    const onDrillSpy = vi.fn();
+    renderCascade({
+      start: { ...EMPTY_DRILL, sport: "s1", year: "y2", brand: "unk", set: "setL", type: "vtL" },
+      onDrillSpy,
+    });
+
+    fireEvent.click(cardOf("brand")!);
+    fireEvent.click(await screen.findByRole("option", { name: /Loose Set/ }));
+
+    expect(onDrillSpy).toHaveBeenCalledTimes(1);
+    expect(onDrillSpy.mock.calls[0][0]).toEqual({ ...EMPTY_DRILL, sport: "s1", year: "y2", brand: "unk", set: "setL" });
   });
 
   it("a different row still moves the drill", async () => {

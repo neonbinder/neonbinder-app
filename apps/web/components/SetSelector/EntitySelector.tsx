@@ -562,10 +562,11 @@ function EntitySelector({
   });
 
   const select = (id: string) => {
-    // Re-picking the row that is already selected opens no new column, so the
-    // cascade has nowhere to send focus and the row it was on unmounts. It
-    // lands on this column's chip instead, as a collapse does. `onSelect`
-    // still runs: re-picking Base re-arms its mapping prompt.
+    // Re-picking the row that is already selected leaves this column on its
+    // selection, and the row it was on unmounts. Focus lands on this column's
+    // chip, as a collapse does; when the re-pick cuts the drill below it
+    // (NEO-781), the cascade then moves focus on into the column that opens.
+    // `onSelect` still runs: re-picking Base re-arms its mapping prompt.
     const repick = id === selectedId;
     onSelect(id);
     if (repick) collapseToCard();
