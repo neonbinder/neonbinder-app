@@ -54,6 +54,7 @@ import { bscCallDomainFor } from "./bscCallGate";
 import { pausedSides } from "./marketplacePause";
 import { slotIds } from "./platformSlots";
 import { parseYear } from "./lib/selectorAncestry";
+import { siteTokenFor } from "./credentials";
 
 /** One step runs tasks for about this long, then schedules the rest. */
 export const STEP_BUDGET_MS = 4 * 60 * 1000;
@@ -129,20 +130,19 @@ type SyncResult = {
 
 /**
  * The two outside calls a night makes, as an object so a test can replace them
- * (`bscGateClock`'s pattern): production's Sync action, and the owner's BSC
- * token read. Nothing else reassigns it.
+ * (`bscGateClock`'s pattern): production's Sync action, and whether the owner
+ * has a BSC token. Nothing else reassigns it.
  */
 export const bscNewSetCheckIo = {
   sync: (ctx: ActionCtx, args: SyncArgs): Promise<SyncResult> =>
     ctx.runAction(internal.selectorOptions.ensureSelectorOptionsAs, args),
-  /** The owner's BSC token, or null. Never logged. */
-  token: async (ctx: ActionCtx, ownerId: string): Promise<string | null> => {
-    const res = await ctx.runAction(internal.credentials.getSiteTokenForUser, {
-      site: "buysportscards",
-      userId: ownerId,
-    });
-    return res?.token ?? null;
-  },
+  /**
+   * Whether the owner has a usable BSC token. The bearer is read inside
+   * `ownerHasBscToken` and only a boolean comes back, so it never reaches the
+   * cron's own action.
+   */
+  hasToken: (ctx: ActionCtx, ownerId: string): Promise<boolean> =>
+    ctx.runAction(internal.bscNewSetCheck.ownerHasBscToken, { ownerId }),
 };
 
 const flagOn = (): boolean => process.env.BSC_NEW_SET_CHECK_ENABLED === "true";
@@ -233,6 +233,20 @@ export const bscSetsUnderYear = internalQuery({
       }
     }
     return { setIds, withoutVariantTypes };
+  },
+});
+
+/**
+ * Whether the owner has a BSC token (the same read as `getSiteTokenForUser`,
+ * for a named user with no caller identity). Answers a boolean only: the
+ * bearer stays inside this action and is never returned or logged.
+ */
+export const ownerHasBscToken = internalAction({
+  args: { ownerId: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args): Promise<boolean> => {
+    const res = await siteTokenFor(ctx, args.ownerId, "buysportscards", { explicitUserId: true });
+    return !!res?.token;
   },
 });
 
@@ -329,7 +343,7 @@ async function syncOne(
   if (res.reason === "paused" || res.pausedSides.includes("bsc")) return "paused";
   if (res.reason === "error") {
     if (await gateBlocked(ctx, ownerId)) return "rate_limited";
-    if ((await readToken(ctx, ownerId)) === null) return "no_token";
+    if (!(await readHasToken(ctx, ownerId))) return "no_token";
     log("sync_failed", { level, parentId });
     return "failed";
   }
@@ -339,11 +353,11 @@ async function syncOne(
   return "ok";
 }
 
-async function readToken(ctx: ActionCtx, ownerId: string): Promise<string | null> {
+async function readHasToken(ctx: ActionCtx, ownerId: string): Promise<boolean> {
   try {
-    return await bscNewSetCheckIo.token(ctx, ownerId);
+    return await bscNewSetCheckIo.hasToken(ctx, ownerId);
   } catch {
-    return null;
+    return false;
   }
 }
 
@@ -436,7 +450,7 @@ export const step = internalAction({
       stopNight("paused", args.queue, args.counts);
       return null;
     }
-    if ((await readToken(ctx, ownerId)) === null) {
+    if (!(await readHasToken(ctx, ownerId))) {
       stopNight("no_token", args.queue, args.counts);
       return null;
     }

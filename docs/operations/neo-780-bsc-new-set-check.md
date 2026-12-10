@@ -57,6 +57,10 @@ worktree deployment copies its env, so it would arm the cron on all of them.
 A paused BuySportsCards (`NEONBINDER_PAUSED_PLATFORMS` naming `buysportscards`)
 ends the night with one line before anything is read.
 
+Clear or rotate `BSC_NEW_SET_CHECK_OWNER` whenever the owner loses admin or
+their BSC account changes: the night acts as that user with no admin check of
+its own.
+
 ## 2. A hand-run first night
 
 ```bash
@@ -126,6 +130,9 @@ same way after a failed sync.
   re-auth: reconnect it in Profile.
 - **`failed` counts every night:** read the `sync_failed` ids; run that Sync by
   hand in the Set Builder to see the operator-facing message.
+- **The owner left or lost admin, or their BSC account changed:** clear or
+  rotate `BSC_NEW_SET_CHECK_OWNER` (`npx convex env remove` or `set`) at once;
+  the night acts as that user with no admin check of its own.
 - **Turn it off:** `npx convex env remove BSC_NEW_SET_CHECK_ENABLED`. A night in
   flight ends at its next step. Nothing it wrote is undone; the rows are ordinary
   NB data.

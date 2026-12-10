@@ -1,7 +1,7 @@
 /**
  * NEO-780 — the nightly BSC new-set check (`bscNewSetCheck.ts`), driven through
  * the real entries and the real scheduler chain (convex-test). The two outside
- * calls (production's Sync action and the owner's BSC token read) are replaced
+ * calls (production's Sync action and the owner's BSC token-presence check) are replaced
  * through `bscNewSetCheckIo`; what the Sync does to the catalogue (creates a
  * set, links one, adds variant types) is played by the fake, because
  * `ensureSelectorOptionsAs` itself is pinned in `ensureSelectorOptionsAs.owner.test.ts`.
@@ -13,6 +13,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { PAUSED_PLATFORMS_ENV } from "./lib/marketplacePause";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
+import * as bscNewSetCheckModule from "./bscNewSetCheck";
 import { STEP_BUDGET_MS, bscNewSetCheckIo } from "./bscNewSetCheck";
 
 const modules = (import.meta as unknown as {
@@ -33,7 +34,7 @@ const ERRORED: SyncResult = { ran: true, reason: "error", skippedSides: [], paus
 const realIo = { ...bscNewSetCheckIo };
 let calls: SyncArgs[] = [];
 let logs: Array<Record<string, unknown>> = [];
-let token: string | null = "tok";
+let hasToken = true;
 /** What the fake Sync does for one call; the default plays nothing and succeeds. */
 let behave: (t: T, args: SyncArgs) => Promise<SyncResult> = async () => SYNCED;
 
@@ -42,13 +43,13 @@ function install(t: T) {
     calls.push(args);
     return behave(t, args);
   };
-  bscNewSetCheckIo.token = async () => token;
+  bscNewSetCheckIo.hasToken = async () => hasToken;
 }
 
 beforeEach(() => {
   calls = [];
   logs = [];
-  token = "tok";
+  hasToken = true;
   behave = async () => SYNCED;
   vi.stubEnv("BSC_NEW_SET_CHECK_ENABLED", "true");
   vi.stubEnv("BSC_NEW_SET_CHECK_OWNER", OWNER);
@@ -397,7 +398,7 @@ describe("bscNewSetCheck: stopping the night", () => {
   test("a missing owner token before the night: one line, no sync", async () => {
     const t = convexTest(schema, modules);
     await world(t);
-    token = null;
+    hasToken = false;
     await night(t);
     expect(calls).toEqual([]);
     expect(logs.filter((l) => l.msg === "bsc_new_set_check_stopped")).toEqual([
@@ -410,7 +411,7 @@ describe("bscNewSetCheck: stopping the night", () => {
     await world(t, "Baseball");
     await world(t, "Football");
     behave = async () => {
-      token = null;
+      hasToken = false;
       return ERRORED;
     };
     await night(t);
@@ -514,5 +515,31 @@ describe("bscNewSetCheck: long work is chained through steps", () => {
     expect(text).not.toContain("ChromeUniqueLabel");
     expect(text).not.toContain("Topps");
     expect(text).not.toContain("tok");
+  });
+});
+
+describe("bscNewSetCheck registration", () => {
+  test("every function in the module is internal; none is public", () => {
+    type Registered = { isInternal?: boolean; isPublic?: boolean };
+    const reg = (fn: unknown) => fn as Registered;
+    const fns = [
+      bscNewSetCheckModule.nightly,
+      bscNewSetCheckModule.runNow,
+      bscNewSetCheckModule.step,
+      bscNewSetCheckModule.ownerHasBscToken,
+      bscNewSetCheckModule.bscSportIds,
+      bscNewSetCheckModule.currentYearRows,
+      bscNewSetCheckModule.bscSetsUnderYear,
+    ];
+    for (const fn of fns) {
+      expect(reg(fn).isInternal).toBe(true);
+      expect(reg(fn).isPublic).not.toBe(true);
+    }
+    // A new export that is a registered Convex function must join the list above.
+    const registered = Object.entries(bscNewSetCheckModule).filter(([, fn]) => {
+      const r = fn as Registered | undefined;
+      return r != null && (r.isInternal === true || r.isPublic === true);
+    });
+    expect(new Set(registered.map(([, fn]) => fn))).toEqual(new Set(fns));
   });
 });
