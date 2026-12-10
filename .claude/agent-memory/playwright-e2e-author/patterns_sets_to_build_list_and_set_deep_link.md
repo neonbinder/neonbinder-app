@@ -42,3 +42,13 @@ the fixture dies on Jan 1.
 `search/shop/results` with `filters: { year: ["<Y>"] }` and no sport filter (`totalResults`, then per-sport
 `aggregations.year`). On 2026-12-10 it returned 0 for 2027 in every sport (2026: 3.3M), so no 2027 fixture
 could be picked yet; re-check in late December or January before building the year map.
+
+**After NEO-779 (link mode) and per-row door reads.** The door is the wizard's `setUpStateOf(...).eligible`:
+a hand card on the Base leaves the set linkable on BSC, so the row STAYS "Set up" (no Sync flip). The wizard
+then shows the build Checklist (getByLabel "Upload checklist"), not "Uses this set's cards": `eligibility.linking`
+follows the run's own stamp, and the run started on the first (empty) visit is unstamped and unfinished.
+Sync is proved on a year set with no Variant Types (Tennis 2026 `Topps Graphite`, recorded): following it,
+the Set Builder syncs Base/Insert/Parallel (wait with `expectStepWithSportLots` + `VARIANT_TYPES_SYNC`), and
+after Back the remounted row reads "Set up". Each row's link arrives after its own door read, so key a row
+by its label (`filter({ has: page.getByText(label, { exact: true }) })`): a link-keyed `toHaveCount(0)` is
+vacuous while a door is pending. `--expect 'spec.ts:<line>'` does not match; expect locator text instead.
