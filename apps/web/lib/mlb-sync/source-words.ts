@@ -9,6 +9,7 @@ export const MLB_WORDS: SourceWords = { name: "MLB", sport: "baseball" };
 
 export const SOURCE_WORDS = {
   nflverse: { name: "nflverse", sport: "football" },
+  cfbd: { name: "CFBD", sport: "football" },
 } as const satisfies Record<string, SourceWords>;
 
 /** A source's display words; a key with none reads as itself. */

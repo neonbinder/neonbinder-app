@@ -98,6 +98,20 @@ export default function AboutPage() {
                 </a>
                 . We check what comes in and shape it to fit Neon Binder, so our records can differ from theirs.
               </p>
+              {/* NEO-772 — the college football sync reads CollegeFootballData.com. */}
+              <p className="text-lg text-ink-2 leading-relaxed mt-4">
+                Data provided by{" "}
+                <a
+                  href="https://collegefootballdata.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-neon-blue-text underline underline-offset-2 hover:text-neon-teal-text focus-outline rounded-sm"
+                >
+                  CollegeFootballData.com
+                  <span className="sr-only"> (opens in new tab)</span>
+                </a>
+                .
+              </p>
             </section>
           </div>
 
