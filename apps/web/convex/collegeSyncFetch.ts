@@ -83,7 +83,14 @@ export const fetchSeason = internalAction({
       return { ok: false as const, error: "CFBD blob could not be stored" };
     }
     try {
-      await ctx.runMutation(internal.cfbdBudget.recordStagedBlob, { runId: args.runId, storageId });
+      const staged = await ctx.runMutation(internal.cfbdBudget.recordStagedBlob, {
+        runId: args.runId,
+        storageId,
+      });
+      // Another run holds the lease: the mutation already deleted this run's file.
+      if (!staged.recorded) {
+        return { ok: false as const, error: "CFBD blob was not recorded: another run holds the lease" };
+      }
     } catch {
       await ctx.storage.delete(storageId).catch(() => undefined);
       return { ok: false as const, error: "CFBD blob could not be recorded on the state row" };

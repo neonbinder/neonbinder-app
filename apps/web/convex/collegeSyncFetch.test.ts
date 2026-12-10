@@ -98,6 +98,23 @@ describe("fetchSeason", () => {
     expect(JSON.stringify(r)).not.toContain(KEY);
   });
 
+  test("another run's lease: the blob is not recorded, the fetch fails plainly, the key never shows", async () => {
+    const t = convexTest(schema, modules);
+    await t.run((ctx) =>
+      ctx.db.insert("footballSyncState", {
+        pass: "collegeRosters",
+        lease: { runId: "other-run", expiresAt: Date.now() + 60_000 },
+      }),
+    );
+    stubCfbd();
+    const r = await t.action(internal.collegeSyncFetch.fetchSeason, { runId: "run-1" });
+    expect(r).toEqual({ ok: false, error: "CFBD blob was not recorded: another run holds the lease" });
+    expect(JSON.stringify(r)).not.toContain(KEY);
+    expect((await callsOf(t)).staged).toBeNull();
+    const files = await t.run(async (ctx) => (await ctx.db.system.query("_storage").collect()).length);
+    expect(files).toBe(0);
+  });
+
   test("a missing key is a failed pass: no fetch, no reserve, no blob, no throw", async () => {
     vi.stubEnv("CFBD_API_KEY", "");
     const t = convexTest(schema, modules);

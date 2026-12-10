@@ -85,19 +85,21 @@ export const reserveCfbdCall = internalMutation({
  * Record the run's staged blob on the state row (P2). An entry from another
  * run (or another file) is an orphan: its file is deleted first, so a crashed
  * run's blob does not outlive the next run's. When the lease belongs to ANOTHER
- * run, nothing of that run's is deleted or overwritten (the caller is stale).
+ * run, nothing of that run's is deleted or overwritten (the caller is stale) and
+ * `recorded` is false: the caller's file is gone, so the caller must fail its fetch.
  */
 export const recordStagedBlob = internalMutation({
   args: { runId: v.string(), storageId: v.id("_storage") },
-  returns: v.null(),
+  returns: v.object({ recorded: v.boolean() }),
   handler: async (ctx, args) => {
     const row = await collegeRow(ctx);
     const prev = row.cfbdStagedBlob;
     if (row.lease && row.lease.runId !== args.runId) {
-      // A live lease for another run: this caller is the stale one. Its file goes, and the
-      // other run's blob and record stay as they are.
+      // The state row's lease names another run (only the runId is compared; expiresAt is not
+      // read): this caller is the stale one. Its file goes, and the other run's blob and record
+      // stay as they are.
       await deleteFile(ctx, args.storageId);
-      return null;
+      return { recorded: false };
     }
     if (prev && prev.storageId !== args.storageId) {
       await deleteFile(ctx, prev.storageId);
@@ -105,7 +107,7 @@ export const recordStagedBlob = internalMutation({
     await ctx.db.patch(row._id, {
       cfbdStagedBlob: { runId: args.runId, storageId: args.storageId },
     });
-    return null;
+    return { recorded: true };
   },
 });
 

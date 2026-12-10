@@ -122,13 +122,17 @@ describe("the staged blob record", () => {
       await ctx.db.patch(row!._id, { lease: { runId: "r2", expiresAt: Date.now() + 60_000 } });
     });
     const stale = await store(t, "two");
-    await t.mutation(internal.cfbdBudget.recordStagedBlob, { runId: "r1", storageId: stale });
+    expect(await t.mutation(internal.cfbdBudget.recordStagedBlob, { runId: "r1", storageId: stale })).toEqual({
+      recorded: false,
+    });
     expect(await stagedOf(t)).toEqual({ runId: "r2", storageId: mine });
     expect(await exists(t, mine)).toBe(true);
     expect(await exists(t, stale)).toBe(false);
     // the lease holder itself still records and replaces its own earlier file
     const again = await store(t, "three");
-    await t.mutation(internal.cfbdBudget.recordStagedBlob, { runId: "r2", storageId: again });
+    expect(await t.mutation(internal.cfbdBudget.recordStagedBlob, { runId: "r2", storageId: again })).toEqual({
+      recorded: true,
+    });
     expect(await stagedOf(t)).toEqual({ runId: "r2", storageId: again });
     expect(await exists(t, mine)).toBe(false);
   });

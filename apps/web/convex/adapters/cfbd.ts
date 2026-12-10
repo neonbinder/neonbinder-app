@@ -44,6 +44,7 @@ import {
   isCfbdTeamId,
 } from "../lib/sourceSlots";
 import { COLLEGE_HISTORY_LISTED_MAX } from "../lib/footballSync/state";
+import { cutCodePoints } from "../lib/redactMarketplaceText";
 
 export const CFBD_BASE = "https://api.collegefootballdata.com";
 
@@ -527,7 +528,7 @@ export function joinRosterToTeams(
     const team = bySchool.get(row.team);
     if (!team) {
       // CFBD's text is cut once here, so every reader of the list sees a bounded name.
-      const listed = row.team.slice(0, UNMATCHED_TEAM_MAX);
+      const listed = cutCodePoints(row.team, UNMATCHED_TEAM_MAX);
       unmatched.set(listed, (unmatched.get(listed) ?? 0) + 1);
       unmatchedRows += 1;
       continue;

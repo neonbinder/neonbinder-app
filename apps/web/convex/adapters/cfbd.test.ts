@@ -414,6 +414,15 @@ describe("the team join", () => {
     expect(j.unmatchedTeams).toEqual([{ team: "Twin", rows: 1 }]);
   });
 
+  test("the cut never ends in a lone surrogate when an emoji straddles position 80", () => {
+    const straddle = `${"L".repeat(79)}😀tail`;
+    const j = joinRosterToTeams([row(straddle)], teams);
+    const listed = j.unmatchedTeams[0].team;
+    expect(listed).toBe("L".repeat(79) + "😀");
+    expect(/\p{Cs}/u.test(listed)).toBe(false);
+    expect(Array.from(listed)).toHaveLength(80);
+  });
+
   test("a roster team string is cut to 80 characters once, before it is counted", () => {
     const long = "L".repeat(10_000);
     const j = joinRosterToTeams([row(long), row(`${long}tail`, "2"), row("Short Ghost", "3")], teams);
