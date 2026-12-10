@@ -1029,6 +1029,17 @@ describe("fake MySlabs: faults", () => {
     assert.equal(await slabsHeld(fake, LOST), 2);
   });
 
+  it("myslabsLostCreate stays in its own namespace: another namespace's seller still gets 201", async () => {
+    const LOST = "mfault-ns-lost-own";
+    const OTHER = "mfault-ns-lost-other";
+    const otherTok = await seller(fake, OTHER);
+    assert.equal((await fake.call("POST", "/__fake/faults", { body: { ns: LOST, rules: [{ match: { method: "POST", pathTemplate: "myslabs/api/v2/slabs" }, kind: "myslabsLostCreate" }] } })).status, 200);
+    const r = await ms(fake, "POST", `${V2}/slabs`, { token: otherTok, body: raw({ external_id: "NB3-lost-other" }) });
+    assert.equal(r.status, 201);
+    assert.equal(await slabsHeld(fake, OTHER), 1);
+    assert.equal(await slabsHeld(fake, LOST), 0);
+  });
+
   it("myslabsLostCreate is for POST slabs only: another method or template is refused when set, and a card-scoped rule loses only that card's create", async () => {
     for (const match of [
       { method: "*", pathTemplate: "myslabs/api/v2/slabs" },
