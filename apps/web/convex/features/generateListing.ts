@@ -79,6 +79,7 @@ import {
   type AttributeTagEntry,
 } from "../lib/attributeTags";
 import { variantTypeKindFromTitle } from "../variantRole";
+import type { DescribedFeatureFacts } from "./deriveCardFeatures";
 import { singularTypeName, singularWord } from "../listingShortName";
 
 export { singularTypeName };
@@ -284,6 +285,19 @@ export type ListingCardInputs = {
    * `preNeo743Inputs`, to recognise text written then as still the builder's own.
    */
   preNeo743?: true;
+  /**
+   * NEO-773 — the physical and event facts that are filled in and not at their
+   * default (`describedFeatureFacts`): each gets a line in the description.
+   * Absent when none qualifies. Not in the title. `preNeo773Inputs` drops it,
+   * as the build before NEO-773 had no such lines.
+   */
+  describedFeatures?: DescribedFeatureFacts;
+  /**
+   * NEO-773 — the card's own Notes (`cardChecklist.notes`), stated verbatim at
+   * the end of the description under a "Notes:" line. Absent when the card has
+   * none. Not in the title. Dropped by `preNeo773Inputs`.
+   */
+  notes?: string;
   printRun?: number;
   /**
    * NEO-714 — `cardChecklist.unnumberedPrintRun`: a known print run that is
@@ -667,21 +681,37 @@ export function preNeo743Inputs(inputs: ListingCardInputs): ListingCardInputs {
 }
 
 /**
+ * NEO-773 (existing text is never rewritten) — `inputs` as the card's
+ * description was built before the physical-feature lines and the Notes block:
+ * both are left out. No flag: their absence IS the old build.
+ */
+export function preNeo773Inputs(inputs: ListingCardInputs): ListingCardInputs {
+  const { describedFeatures: _describedFeatures, notes: _notes, ...rest } = inputs;
+  return rest;
+}
+
+/**
  * Every earlier build of the card's text, to recognise a stored title or
  * description as the builder's own: before NEO-693, before NEO-742, before
  * NEO-743, and their combinations. (Before NEO-743 on top of before NEO-693
  * reads the same as before NEO-693 alone: that build carries no other chips.)
- * Today's build is the caller's own `inputs`.
+ * NEO-773: every one of them also predates the feature lines and the Notes
+ * block, so each is built without them, and so is the first form: today's
+ * facts as they were described before NEO-773. Today's build is the caller's
+ * own `inputs`.
  */
 export function earlierBuildInputs(inputs: ListingCardInputs): ListingCardInputs[] {
   const preNeo693 = preNeo693Inputs(inputs);
   const preNeo743 = preNeo743Inputs(inputs);
   return [
-    preNeo693,
-    preNeo742Inputs(inputs),
-    preNeo742Inputs(preNeo693),
-    preNeo743,
-    preNeo742Inputs(preNeo743),
+    preNeo773Inputs(inputs),
+    ...[
+      preNeo693,
+      preNeo742Inputs(inputs),
+      preNeo742Inputs(preNeo693),
+      preNeo743,
+      preNeo742Inputs(preNeo743),
+    ].map(preNeo773Inputs),
   ];
 }
 
@@ -2772,6 +2802,9 @@ function withStop(line: string): string {
   return line.endsWith(".") ? line : `${line}.`;
 }
 
+/** NEO-773 — the line that opens the Notes block of a description. */
+const DESCRIPTION_NOTES_HEADER = "Notes:";
+
 /** NEO-693 — an ERR / UER line: "Error card (ERR): <detail>." or just its label. */
 function describedError(label: string, detail: string | undefined): string {
   const text = detail?.trim();
@@ -2796,6 +2829,12 @@ function describedError(label: string, detail: string | undefined): string {
  * ("Cameo: Ken Griffey Jr." / "Cameos: A, B."). `extras.cameoNames` when
  * given (`[]` says "no cameo line"), else `inputs.cameoNames`, the ones the
  * title names while it has room.
+ *
+ * NEO-773 — after the sport, a line for each physical or event fact that is
+ * filled in and not at its default (`inputs.describedFeatures`: Signed by,
+ * Country of origin, Card size, Material, Card thickness, Language,
+ * Event/Tournament, Convention/Event), then the card's Notes (`inputs.notes`)
+ * under a "Notes:" line, verbatim and always last.
  */
 export function generateListingDescription(
   inputs: ListingCardInputs,
@@ -2948,8 +2987,34 @@ export function generateListingDescription(
   }
   const sport = inputs.sport?.trim();
   if (sport) lines.push(`Sport: ${sport}.`);
+  // NEO-773 (Jason, 2026-12-09: "any feature that is filled in/turned on and
+  // not the default value"): the physical and event facts, in the order the
+  // features list shows them.
+  const described = inputs.describedFeatures;
+  if (described) {
+    if (described.signedBy) lines.push(withStop(`Signed by: ${described.signedBy}`));
+    if (described.countryOfOrigin) {
+      lines.push(withStop(`Country of origin: ${described.countryOfOrigin}`));
+    }
+    if (described.cardSize) lines.push(withStop(`Card size: ${described.cardSize}`));
+    if (described.cardMaterial) lines.push(withStop(`Material: ${described.cardMaterial}`));
+    if (described.cardThicknessPt !== undefined) {
+      lines.push(`Card thickness: ${described.cardThicknessPt}pt.`);
+    }
+    if (described.language) lines.push(withStop(`Language: ${described.language}`));
+    if (described.eventTournament) {
+      lines.push(withStop(`Event/Tournament: ${described.eventTournament}`));
+    }
+    if (described.conventionEvent) {
+      lines.push(withStop(`Convention/Event: ${described.conventionEvent}`));
+    }
+  }
+  // NEO-773 — the card's Notes, always last, verbatim: its own line breaks and
+  // no full stop added.
+  if (inputs.notes && inputs.notes.trim()) lines.push(DESCRIPTION_NOTES_HEADER, inputs.notes);
   return lines.join("\n");
 }
+
 
 /**
  * The lines `generateListingDescription` writes after its opening line, one
@@ -3002,6 +3067,9 @@ const DESCRIPTION_FACT_LINES: readonly RegExp[] = [
   // NEO-528 — the cameo line (no second full stop after "Jr.").
   /^Cameos?: .+$/,
   /^Sport: .+\.$/,
+  // NEO-773 — the physical and event lines ("Card thickness: 35pt.", "Signed
+  // by: X.", "Card size: Mini.") are "Label: value." and use the generic shape
+  // above.
 ];
 
 /** The opening line: "<set> card of <players>, #<n>." and its shorter forms. */
@@ -3024,7 +3092,13 @@ export function readsAsGeneratedDescription(text: string): boolean {
   if (text.length > LISTING_DESCRIPTION_MAX) return false;
   const lines = text.trim().split("\n");
   if (lines.length === 0 || !DESCRIPTION_OPENING_LINE.test(lines[0])) return false;
-  return lines
-    .slice(1)
-    .every((line) => DESCRIPTION_FACT_LINES.some((shape) => shape.test(line)));
+  // NEO-773 — the Notes block ends the description: the line that is exactly
+  // "Notes:" and whatever follows it, which is the card's own text and has no
+  // shape to check. A "Notes:" with nothing after it is not the builder's.
+  const notesAt = lines.indexOf(DESCRIPTION_NOTES_HEADER);
+  const facts = notesAt === -1 ? lines.slice(1) : lines.slice(1, notesAt);
+  if (notesAt !== -1 && lines.slice(notesAt + 1).every((line) => line.trim() === "")) {
+    return false;
+  }
+  return facts.every((line) => DESCRIPTION_FACT_LINES.some((shape) => shape.test(line)));
 }

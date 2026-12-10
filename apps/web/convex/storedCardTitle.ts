@@ -308,6 +308,8 @@ export async function listingInputsForStoredCard(
       cardVariation: card.cardVariation,
       variationOfCardId: card.variationOfCardId,
       cardError: card.cardError,
+      // NEO-773 — the card's own Notes end its description.
+      notes: card.notes,
     },
     {
       sportValue: sportValue ?? "",

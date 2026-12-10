@@ -73,6 +73,8 @@ const DESCRIPTION_FACT_FIELDS = [
   "cardVariation",
   "features",
   "selectorOptionId",
+  // NEO-773 — the card's Notes end its description.
+  "notes",
 ] as const satisfies ReadonlyArray<keyof CardDoc>;
 
 /**

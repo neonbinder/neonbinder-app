@@ -159,6 +159,81 @@ export function parseCardThickness(value?: string): number | undefined {
 }
 
 /**
+ * NEO-773 (N1) — the value a card's physical features take when nothing says
+ * otherwise: what `deriveSetLevelFeatures` writes, and what the listing
+ * description treats as "not worth a line".
+ */
+export const CARD_FEATURE_DEFAULTS = {
+  cardSize: "Standard",
+  cardMaterial: "Card Stock",
+  cardThickness: "20",
+  language: "English",
+  countryOfOrigin: "USA",
+} as const;
+
+/** NEO-773 (N2) — a card thicker than this many points is described. */
+const DEFAULT_CARD_THICKNESS_PT = Number(CARD_FEATURE_DEFAULTS.cardThickness);
+
+/**
+ * NEO-773 (N2) — the physical and event facts that earn a line in a card's
+ * listing description, each trimmed. Absent when the fact is blank or at its
+ * default.
+ */
+export type DescribedFeatureFacts = {
+  signedBy?: string;
+  countryOfOrigin?: string;
+  cardSize?: string;
+  cardMaterial?: string;
+  /** Whole points, only when over the default (20). */
+  cardThicknessPt?: number;
+  language?: string;
+  eventTournament?: string;
+  conventionEvent?: string;
+};
+
+/**
+ * NEO-773 (N2) — Jason, 2026-12-09: "any feature that is filled in/turned on
+ * and not the default value ... if thickness is >20 it belongs in description,
+ * and if card size is anything other than standard." Blank values count as
+ * absent. Size, material, language and country are described unless they equal
+ * their default (trimmed, case-folded); thickness when over 20pt (unparseable
+ * text gives none); Signed By unless it is the card's own players, which is the
+ * value it is seeded with (`playerNames.join(", ")`); the two event fields when
+ * filled. `undefined` when nothing qualifies.
+ */
+export function describedFeatureFacts(
+  features: Readonly<Record<string, string | undefined>> | undefined,
+  playerNames: ReadonlyArray<string> = [],
+): DescribedFeatureFacts | undefined {
+  if (!features) return undefined;
+  const filled = (key: string): string | undefined => features[key]?.trim() || undefined;
+  const differsFrom = (value: string | undefined, fallback: string): string | undefined =>
+    value !== undefined && value.toLowerCase() !== fallback.trim().toLowerCase()
+      ? value
+      : undefined;
+  const facts: DescribedFeatureFacts = {};
+  const signedBy = differsFrom(filled("signedBy"), playerNames.join(", "));
+  if (signedBy) facts.signedBy = signedBy;
+  const country = differsFrom(filled("countryOfOrigin"), CARD_FEATURE_DEFAULTS.countryOfOrigin);
+  if (country) facts.countryOfOrigin = country;
+  const size = differsFrom(filled("cardSize"), CARD_FEATURE_DEFAULTS.cardSize);
+  if (size) facts.cardSize = size;
+  const material = differsFrom(filled("cardMaterial"), CARD_FEATURE_DEFAULTS.cardMaterial);
+  if (material) facts.cardMaterial = material;
+  const thickness = parseCardThickness(features.cardThickness);
+  if (thickness !== undefined && thickness > DEFAULT_CARD_THICKNESS_PT) {
+    facts.cardThicknessPt = thickness;
+  }
+  const language = differsFrom(filled("language"), CARD_FEATURE_DEFAULTS.language);
+  if (language) facts.language = language;
+  const event = filled("eventTournament");
+  if (event) facts.eventTournament = event;
+  const convention = filled("conventionEvent");
+  if (convention) facts.conventionEvent = convention;
+  return Object.keys(facts).length > 0 ? facts : undefined;
+}
+
+/**
  * NEO-710 — the Print run a NEW card is born with. "Default for new cards"
  * (Jason): the card keeps its own run when it brings one (a marketplace, a
  * checklist, a parallel copy's SportLots/checklist run); only a card that
@@ -309,11 +384,11 @@ export function deriveSetLevelFeatures(
   // pattern as isReprint/autographed above. Country of Origin has no other
   // signal to derive from yet (no manufacturer->country mapping is reliable
   // enough to encode) — "USA" is the fallback until a better source exists.
-  f.cardSize = "Standard";
-  f.cardMaterial = "Card Stock";
-  f.cardThickness = "20";
-  f.language = "English";
-  f.countryOfOrigin = "USA";
+  f.cardSize = CARD_FEATURE_DEFAULTS.cardSize;
+  f.cardMaterial = CARD_FEATURE_DEFAULTS.cardMaterial;
+  f.cardThickness = CARD_FEATURE_DEFAULTS.cardThickness;
+  f.language = CARD_FEATURE_DEFAULTS.language;
+  f.countryOfOrigin = CARD_FEATURE_DEFAULTS.countryOfOrigin;
 
   return f;
 }

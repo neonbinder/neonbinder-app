@@ -228,7 +228,6 @@ describe("updateCard: a fact change rebuilds an unedited description", () => {
     const before = await storedDescription(t, fx.strawberry2);
     await asAdmin.mutation(api.selectorOptions.updateCard, {
       id: fx.strawberry2,
-      notes: "Corner ding",
       cardName: "Darryl Strawberry",
     });
     expect(await storedDescription(t, fx.strawberry2)).toBe(before);

@@ -7436,6 +7436,8 @@ export const addCustomCard = mutation({
         attributes: storedAttributes,
         printRun: bornPrintRun,
         cardVariation: undefined,
+        // NEO-773 — the note it is born with ends its description.
+        notes,
       },
       {
         sportValue: sportValue ?? "",
