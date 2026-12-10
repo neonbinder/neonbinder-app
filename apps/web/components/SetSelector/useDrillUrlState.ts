@@ -321,9 +321,11 @@ export type DrillUrlState = {
   select: (level: SelectorLevel, value: string) => boolean;
   /**
    * A set picked in the All Brands view: the brand back-filled from the set's
-   * own parent, in the same write. Push.
+   * own parent, in the same write. Push. Re-picking the selected set with picks
+   * below it cuts the drill to that set (one push), as `select` does; with
+   * nothing below it, it is a no-op. Returns true when it was such a cut.
    */
-  selectSetUnder: (brandId: string, setId: string) => void;
+  selectSetUnder: (brandId: string, setId: string) => boolean;
   /**
    * Replay a server-supplied path, root first, the way the level handlers
    * would one after another: each step sets its level and clears below it.
@@ -474,9 +476,13 @@ export function useDrillUrlState(): DrillUrlState {
   const selectSetUnder = useCallback(
     (brandId: string, setId: string) => {
       const current = latest.current.path;
-      if (current.length < BRAND_INDEX) return;
-      if (current[BRAND_INDEX + 1] === setId) return;
+      if (current.length < BRAND_INDEX) return false;
+      // NEO-781: the same rule as `select`: a re-pick of the selected set cuts
+      // the drill below it when there is one, and is otherwise a no-op.
+      const repick = current[BRAND_INDEX + 1] === setId;
+      if (repick && current.length <= BRAND_INDEX + 2) return false;
       write([...current.slice(0, BRAND_INDEX), brandId, setId], "push");
+      return repick;
     },
     [write],
   );

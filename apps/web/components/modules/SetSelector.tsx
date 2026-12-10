@@ -757,6 +757,13 @@ export default function SetSelector() {
     [hookSelect],
   );
 
+  const drillSelectSetUnderCut = useCallback(
+    (brandId: string, setId: string) => {
+      if (drillSelectSetUnder(brandId, setId)) repickCutRef.current = true;
+    },
+    [drillSelectSetUnder],
+  );
+
   // NEO-224: each pick is ONE push to the URL — the level and everything it
   // clears below it in a single write, so Back undoes exactly that pick.
   // Re-picking the row that is already selected cuts the drill to that level
@@ -790,7 +797,7 @@ export default function SetSelector() {
     id: GenericId<"selectorOptions">,
     parentId?: GenericId<"selectorOptions">,
   ) => {
-    if (inAllBrandsView && parentId) drillSelectSetUnder(parentId, id);
+    if (inAllBrandsView && parentId) drillSelectSetUnderCut(parentId, id);
     else drillSelect("setName", id);
     if (id !== selectedSetId) resetBaseMappingDismissals();
   };

@@ -478,6 +478,51 @@ describe("useDrillUrlState — brand=all", () => {
     expect(h.state().selection.manufacturer).toBe("br");
     expect(resolverCalls).toHaveLength(0);
   });
+
+  it("re-picking the selected set with a variant type below it cuts to that set in one push (NEO-781)", async () => {
+    const h = mount("/");
+    for (const [level, id] of [
+      ["sport", "sp"],
+      ["year", "yr"],
+      ["manufacturer", ALL_BRANDS_VIEW],
+    ] as const) {
+      await act(async () => h.state().select(level, id));
+    }
+    await act(async () => h.state().selectSetUnder("br", "s1"));
+    await act(async () => h.state().select("variantType", "vt"));
+    expect(h.search()).toBe("?sport=sp&year=yr&brand=br&set=s1&type=vt");
+
+    let cut: boolean | undefined;
+    const n = await navigationsDuring(h, () => {
+      cut = h.state().selectSetUnder("br", "s1");
+    });
+
+    expect(cut).toBe(true);
+    expect(n).toBe(1);
+    expect(h.visits.at(-1)!.type).toBe("PUSH");
+    expect(h.search()).toBe("?sport=sp&year=yr&brand=br&set=s1");
+  });
+
+  it("re-picking the selected set with nothing below it is a no-op that returns false (NEO-781)", async () => {
+    const h = mount("/");
+    for (const [level, id] of [
+      ["sport", "sp"],
+      ["year", "yr"],
+      ["manufacturer", ALL_BRANDS_VIEW],
+    ] as const) {
+      await act(async () => h.state().select(level, id));
+    }
+    await act(async () => h.state().selectSetUnder("br", "s1"));
+
+    let cut: boolean | undefined;
+    const n = await navigationsDuring(h, () => {
+      cut = h.state().selectSetUnder("br", "s1");
+    });
+
+    expect(cut).toBe(false);
+    expect(n).toBe(0);
+    expect(h.search()).toBe("?sport=sp&year=yr&brand=br&set=s1");
+  });
 });
 
 describe("useDrillUrlState — push for picks, replace for corrections", () => {
