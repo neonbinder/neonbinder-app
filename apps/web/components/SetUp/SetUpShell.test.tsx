@@ -88,6 +88,37 @@ describe("Set Up shell card height (NEO-724)", () => {
   });
 });
 
+describe("Set Up shell Back (NEO-779)", () => {
+  function renderFooter(current: StepKey, skipped: Record<string, string>) {
+    return render(
+      <MemoryRouter>
+        <SetUpShell
+          title="Set up Chrome"
+          current={current}
+          index={1}
+          go={{ next: () => {}, back: () => {}, to: () => {} }}
+          searchFor={(key) => `?step=${key}`}
+          done={new Set()}
+          skipped={skipped}
+        >
+          <StepFooter nextLabel="Next" onNext={() => {}} />
+        </SetUpShell>
+      </MemoryRouter>,
+    );
+  }
+
+  it("has no Back on Fetch when a linking run skips Checklist", () => {
+    renderFooter("fetch", { checklist: "Not needed" });
+    expect(screen.getByRole("button", { name: "Next" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  });
+
+  it("keeps Back on Fetch when Checklist is a step", () => {
+    renderFooter("fetch", {});
+    expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+  });
+});
+
 describe("Set Up shell structure", () => {
   it("is page content: the title is an h2 under the Admin h1, and the shell adds no main of its own", () => {
     renderShell(<h2>Now</h2>);

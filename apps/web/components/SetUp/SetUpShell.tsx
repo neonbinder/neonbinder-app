@@ -332,8 +332,11 @@ export default function SetUpShell({
   const [railOpenFor, setRailOpenFor] = useState<StepKey | null>(null);
   const railOpen = railOpenFor === current;
 
+  // NEO-779: a step with nothing before it (Fetch, when a linking run skips Checklist) has no Back.
+  const goBack = previousStepKey(current, skipped) ? go.back : null;
+
   return (
-    <FooterHostProvider value={{ slot, goBack: go.back, setEnter, nextBusy }}>
+    <FooterHostProvider value={{ slot, goBack, setEnter, nextBusy }}>
       {/* The gap under the card is the gap above it (`space-y-3`, the line above to the card): `pb-3`
           here, and the footer below sticks that far up from the screen's bottom (NEO-724). */}
       <div className="space-y-3 pb-3">

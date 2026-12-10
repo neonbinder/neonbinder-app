@@ -38,6 +38,7 @@ import type { SetUpStepProps } from "./step-types";
  */
 
 const NOTHING_BUILDING_TEXT = "Nothing is building yet. Press Build it to start.";
+const CARDS_STILL_NEED_LINKING_TEXT = "Some cards still need linking.";
 const COULDNT_START_TEXT = "The build didn't start. Press Build it to try again.";
 
 /**
@@ -288,6 +289,9 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
         reportAttention={reportAttention}
         restoreFocusRef={restoreRef}
       />
+
+      {/* NEO-779: a finished run with cards left to link says why Build it is offered again. */}
+      {rearm && <p className="text-sm text-ink-2">{CARDS_STILL_NEED_LINKING_TEXT}</p>}
 
       <StepFooter
         nextLabel={offersBuild ? "Build it" : "Done"}

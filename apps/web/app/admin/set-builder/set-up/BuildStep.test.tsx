@@ -375,6 +375,7 @@ describe("Build step", () => {
       hoisted.jobs = [ROOKIES, { ...ROOKIES, jobId: "job-skipped" as Id<"setUpJobs">, status: "skipped" }];
       hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
       renderStep();
+      expect(screen.getByText("Some cards still need linking.")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
       // The finished ledger stays: the built rows are still there to tidy.
       expect(screen.getByRole("region")).toBeTruthy();
@@ -388,6 +389,7 @@ describe("Build step", () => {
       renderStep();
       expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Build it" })).toBeNull();
+      expect(screen.queryByText("Some cards still need linking.")).toBeNull();
     });
 
     it("keeps Done, held, while a row is still open even though the set is eligible", () => {
@@ -412,6 +414,8 @@ describe("Build step", () => {
     hoisted.start.mockRejectedValueOnce(new ConvexError("Set Up is for a set with no cards yet."));
     renderStep();
     expect(screen.getByText("Nothing is building yet. Press Build it to start.")).toBeTruthy();
+    // A brand-new set has no cards to link: the linking line is not for it.
+    expect(screen.queryByText("Some cards still need linking.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Build it" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe("Set Up is for a set with no cards yet.");

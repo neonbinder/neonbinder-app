@@ -3527,8 +3527,8 @@ function serverChecklistChip(
  * NEO-490 a11y — what the checklist status region says. Kept as plain
  * functions so the words are one place for the dialog and its tests.
  */
-export function checklistSelectedAnnouncement(rowNumber: string): string {
-  return `Checklist row ${rowNumber} selected. Press Link on a card.`;
+export function checklistSelectedAnnouncement(rowNumber: string, setCards = false): string {
+  return `${setCards ? "Set card" : "Checklist row"} ${rowNumber} selected. Press Link on a card.`;
 }
 export const CHECKLIST_SELECTION_CLEARED = "Selection cleared.";
 /**
@@ -3545,12 +3545,16 @@ export function checklistLinkedAnnouncement(
   rowsLeft: number,
   /** NEO-591: the card left its list and now sits in Matched. */
   movedToMatched = false,
+  /** NEO-779: the third column holds the set's own cards, which are never kept. */
+  setCards = false,
 ): string {
   const left =
     rowsLeft === 0
-      ? "Every checklist row is linked or kept."
+      ? setCards
+        ? "Every set card is linked."
+        : "Every checklist row is linked or kept."
       : `${plural(rowsLeft, "row")} left to link.`;
-  return `Linked checklist row ${rowNumber} to ${cardLabel}.${
+  return `Linked ${setCards ? "set card" : "checklist row"} ${rowNumber} to ${cardLabel}.${
     movedToMatched ? " Moved to Matched." : ""
   } ${left}`;
 }
@@ -3558,8 +3562,12 @@ export function checklistLinkedAnnouncement(
  * NEO-591 — said when Unlink sends a hand-linked card back to its list (BSC
  * only, SportLots only or Keeping); its row is back in Checklist only.
  */
-export function checklistUnlinkedMovedAnnouncement(cardLabel: string, list: string): string {
-  return `Unlinked from ${cardLabel}. Moved back to ${list} and Checklist only.`;
+export function checklistUnlinkedMovedAnnouncement(
+  cardLabel: string,
+  list: string,
+  setCards = false,
+): string {
+  return `Unlinked from ${cardLabel}. Moved back to ${list} and ${setCards ? "Set cards only" : "Checklist only"}.`;
 }
 export const CHECKLIST_UNLINKED = "Unlinked.";
 /**
@@ -3582,10 +3590,14 @@ export function checklistUnlinkedSharedAnnouncement(
  * A-N1 — said when the operator's own Unlink drops a checklist link: which
  * card it left, and that the row can be picked again.
  */
-export function checklistUnlinkedAnnouncement(cardLabel: string | undefined): string {
+export function checklistUnlinkedAnnouncement(
+  cardLabel: string | undefined,
+  setCards = false,
+): string {
+  const back = setCards ? "Set card's back on the list." : "Checklist row's back on the list.";
   return cardLabel
-    ? `Unlinked from ${cardLabel}. Checklist row's back on the list.`
-    : `${CHECKLIST_UNLINKED} Checklist row's back on the list.`;
+    ? `Unlinked from ${cardLabel}. ${back}`
+    : `${CHECKLIST_UNLINKED} ${back}`;
 }
 
 /** A-N3 — the card after `card` in `list`, else the one before; by key. */
@@ -3613,8 +3625,8 @@ export function radioStep(key: string, at: number, count: number): number | null
 }
 
 /** A marketplace Unlink or Remove took a checklist link with it. */
-export function checklistLinkDroppedAnnouncement(rowNumber: string): string {
-  return `Checklist row ${rowNumber} unlinked too.`;
+export function checklistLinkDroppedAnnouncement(rowNumber: string, setCards = false): string {
+  return `${setCards ? "Set card" : "Checklist row"} ${rowNumber} unlinked too.`;
 }
 
 /** How long the done announcement stays in the region before it is cleared. */
@@ -3950,6 +3962,14 @@ export default function CardPairingModal({
    *   removed  — "Unlinked." for the row's own Unlink; "Checklist row 17
    *              unlinked too." when a marketplace Unlink or Remove took it
    */
+  /**
+   * NEO-779 — Set Up link mode: the third column holds the set's own cards.
+   * Read off the cards themselves (a fetch is all of one kind), so a build's
+   * dialog is exactly as it was.
+   */
+  const setCardsMode =
+    state.checklistCards.some((c) => c.nbCardId !== undefined) ||
+    state.matched.some((m) => m.card.nbCardId !== undefined);
   const prevLinksRef = useRef(state.checklistLinks);
   useEffect(() => {
     const prev = prevLinksRef.current;
@@ -3981,7 +4001,7 @@ export default function CardPairingModal({
       const row = rows[rowIndex];
       if (!card || !row) continue;
       const moved = state.matched.some((m) => candidateKey(m.card) === key && m.linkedFrom);
-      messages.push(checklistLinkedAnnouncement(row.number, label(card), left, moved));
+      messages.push(checklistLinkedAnnouncement(row.number, label(card), left, moved, setCardsMode));
     }
     for (const [key, rowIndex] of prev) {
       if (next.has(key)) continue;
@@ -3991,16 +4011,16 @@ export default function CardPairingModal({
         const list = listOf(key);
         messages.push(
           card && list
-            ? checklistUnlinkedMovedAnnouncement(label(card), list)
-            : checklistUnlinkedAnnouncement(card ? label(card) : undefined),
+            ? checklistUnlinkedMovedAnnouncement(label(card), list, setCardsMode)
+            : checklistUnlinkedAnnouncement(card ? label(card) : undefined, setCardsMode),
         );
         continue;
       }
       const row = rows[rowIndex];
-      if (row) messages.push(checklistLinkDroppedAnnouncement(row.number));
+      if (row) messages.push(checklistLinkDroppedAnnouncement(row.number, setCardsMode));
     }
     if (messages.length > 0) announceChecklist(messages.join(" "));
-  }, [state, announceChecklist]);
+  }, [state, announceChecklist, setCardsMode]);
   // Everything paired and nothing set aside: the columns and keep shelf have
   // nothing to show and only add noise. Derived from CURRENT state, not the
   // initial snapshot, so unlinking a pair brings the columns straight back.
@@ -4793,14 +4813,6 @@ export default function CardPairingModal({
   const keptRowSet = new Set(state.checklistKept);
   /** Rows still waiting on a link or a Keep: the column heading's count. */
   const openRowCount = openChecklistRows(state).length;
-  /**
-   * NEO-779 — Set Up link mode: the third column holds the set's own cards.
-   * Read off the cards themselves (a fetch is all of one kind), so a build's
-   * dialog is exactly as it was.
-   */
-  const setCardsMode =
-    state.checklistCards.some((c) => c.nbCardId !== undefined) ||
-    state.matched.some((m) => m.card.nbCardId !== undefined);
   /** S3: how many listed rows read exactly alike, by their printed line. */
   const rowLineCounts = new Map<string, number>();
   if (checklistRows) {
@@ -4972,11 +4984,11 @@ export default function CardPairingModal({
             focusUnlinkedCard(domKey(card));
             return;
           }
-          announceChecklist(checklistUnlinkedAnnouncement(label(card)) + movedNote);
+          announceChecklist(checklistUnlinkedAnnouncement(label(card), setCardsMode) + movedNote);
           revealChecklistRow(checklistRowLine(pairedRowOf(card.checklistLink.row)));
           focusChecklistRow(rowIndex);
         }}
-        aria-label={`Unlink card ${label(card)} from checklist row ${checklistRowLine(
+        aria-label={`Unlink card ${label(card)} from ${setCardsMode ? "set card" : "checklist row"} ${checklistRowLine(
           pairedRowOf(card.checklistLink.row),
         )}`}
       >
@@ -5031,7 +5043,7 @@ export default function CardPairingModal({
               kind === "bsc" ? bscFilterRef.current : slFilterRef.current,
             );
           }}
-          aria-label={`Unlink card ${cardLabel} from checklist row ${checklistRowLine(row)}`}
+          aria-label={`Unlink card ${cardLabel} from ${setCardsMode ? "set card" : "checklist row"} ${checklistRowLine(row)}`}
         >
           Unlink
         </button>
@@ -5051,7 +5063,7 @@ export default function CardPairingModal({
         size="1"
         className="shrink-0 min-h-8 min-w-11"
         onClick={() => performChecklistLink(activeRow, key)}
-        aria-label={`Link selected checklist row to ${label(c)}`}
+        aria-label={`Link selected ${setCardsMode ? "set card" : "checklist row"} to ${label(c)}`}
       >
         Link
       </NeonButton>
@@ -5406,7 +5418,7 @@ export default function CardPairingModal({
                           {shelf && (
                             // Which list Remove sends it back to.
                             <span className="text-xs text-ink-2 shrink-0">
-                              {shelf.kind === "bsc" ? "BSC" : shelf.kind === "sl" ? "SL" : "Checklist row"}
+                              {shelf.kind === "bsc" ? "BSC" : shelf.kind === "sl" ? "SL" : setCardsMode ? "Set card" : "Checklist row"}
                             </span>
                           )}
                           {checklistChip(m.card, amberShown ? `${Math.round(shown * 100)}%` : undefined)}
@@ -5950,7 +5962,7 @@ export default function CardPairingModal({
                   announceChecklist(CHECKLIST_SELECTION_CLEARED);
                   focusChecklistRow(rowIndex);
                 }}
-                aria-label="Clear selected checklist row"
+                aria-label={setCardsMode ? "Clear selected set card" : "Clear selected checklist row"}
               >
                 Clear
               </button>
@@ -6426,7 +6438,7 @@ export default function CardPairingModal({
                       const rowIndex = pickableRows[next];
                       setSelectedRow(rowIndex);
                       announceChecklist(
-                        checklistSelectedAnnouncement(checklistRows[rowIndex].number),
+                        checklistSelectedAnnouncement(checklistRows[rowIndex].number, setCardsMode),
                       );
                       focusPickRadio(e.currentTarget, keys[next]);
                     }}
@@ -6463,7 +6475,7 @@ export default function CardPairingModal({
                                 return;
                               }
                               setSelectedRow(rowIndex);
-                              announceChecklist(checklistSelectedAnnouncement(row.number));
+                              announceChecklist(checklistSelectedAnnouncement(row.number, setCardsMode));
                             }}
                             aria-checked={picked}
                             aria-label={`Select ${named}`}

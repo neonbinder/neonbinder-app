@@ -14,7 +14,7 @@ import { EntryTab } from "./ui";
  * Once every job is built or skipped there is nothing to continue, and the tab
  * carries **Tidy Up All** instead (NEO-739) when any built row still needs tidying.
  * When that finished run's set still has cards to link (`eligible`), the door
- * comes back beside it.
+ * comes back beside it, as **Link remaining cards**.
  *
  * It is drawn as a tab on the set's attributes panel (the next block in the
  * Set Builder), so it belongs to the set instead of floating between the drill
@@ -55,7 +55,7 @@ export default function SetUpEntry({
     return (
       <div className="flex flex-wrap items-end gap-2">
         {tidy}
-        {door("Set up this set")}
+        {door("Link remaining cards")}
       </div>
     );
   }

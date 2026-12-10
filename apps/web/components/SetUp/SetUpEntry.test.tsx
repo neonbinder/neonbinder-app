@@ -135,10 +135,11 @@ describe("SetUpEntry", () => {
       hoisted.eligibility = { eligible: true, hasRun: true, linking: true };
       hoisted.jobs = [{ status: "built" }, { status: "skipped" }];
       renderEntry();
-      expect(screen.getByRole("link", { name: "Set up this set" }).getAttribute("href")).toBe(
+      expect(screen.getByRole("link", { name: "Link remaining cards" }).getAttribute("href")).toBe(
         "/admin/set-builder/set-up?set=set1&step=fetch",
       );
       expect(screen.queryByRole("link", { name: "Continue set up" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "Set up this set" })).toBeNull();
     });
 
     it("carries Tidy Up All and the door together on a finished run that also needs tidying", async () => {
@@ -147,7 +148,7 @@ describe("SetUpEntry", () => {
       hoisted.attention = { i1: { total: 10, attention: 2, blocking: false } };
       renderEntry();
       await waitFor(() => expect(screen.queryByRole("button", { name: "Tidy Up All" })).not.toBeNull());
-      expect(screen.getByRole("link", { name: "Set up this set" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Link remaining cards" })).toBeTruthy();
     });
 
     it("keeps Continue set up while a job is open, even on an eligible set", () => {

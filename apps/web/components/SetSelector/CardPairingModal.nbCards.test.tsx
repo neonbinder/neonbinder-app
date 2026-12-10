@@ -13,6 +13,10 @@ import type { Id } from "@/convex/_generated/dataModel";
 import CardPairingModal, {
   SET_CARDS_ALL_FOUND,
   SET_CARDS_LINK_HINT,
+  checklistLinkDroppedAnnouncement,
+  checklistLinkedAnnouncement,
+  checklistSelectedAnnouncement,
+  checklistUnlinkedAnnouncement,
   type PairingCard,
 } from "./CardPairingModal";
 
@@ -119,5 +123,41 @@ describe("Match Cards over the set's own cards (NEO-779)", () => {
     });
     expect(screen.getByRole("radio", { name: "Select #1 Rhett Lowder" })).toBeTruthy();
     expect(SET_CARDS_ALL_FOUND).toMatch(/found its marketplace match/);
+  });
+
+  test("pick, link and unlink all say set card, never checklist row (A1)", () => {
+    mount({
+      autoMatched: [],
+      unmatchedBsc: [bscCard("OV-1", "Elly De La Cruz")],
+      unmatchedSl: [],
+      checklistOnly: [setCard("1", "Rhett Lowder")],
+    });
+    const announcer = () =>
+      screen.getAllByRole("status").find((el) => !el.id) as HTMLElement;
+    fireEvent.click(screen.getByRole("radio", { name: "Select #1 Rhett Lowder" }));
+    expect(announcer().textContent).toBe("Set card 1 selected. Press Link on a card.");
+    expect(screen.getByRole("button", { name: "Clear selected set card" })).toBeTruthy();
+    expect(screen.queryByLabelText(/checklist row/i)).toBeNull();
+    fireEvent.click(screen.getByLabelText("Link selected set card to #OV-1 Elly De La Cruz"));
+    expect(announcer().textContent).toBe(
+      "Linked set card 1 to #OV-1 Elly De La Cruz. Moved to Matched. Every set card is linked.",
+    );
+    const expand = screen.queryByLabelText(/^Expand matched cards/);
+    if (expand) fireEvent.click(expand);
+    fireEvent.click(screen.getByLabelText(/^Unlink card #OV-1 Elly De La Cruz from set card /));
+    expect(announcer().textContent).toBe(
+      "Unlinked from #OV-1 Elly De La Cruz. Moved back to BSC only and Set cards only.",
+    );
+    expect(announcer().textContent).not.toMatch(/hecklist/);
+  });
+
+  test("the announcements keep the checklist words by default", () => {
+    expect(checklistSelectedAnnouncement("3")).toBe("Checklist row 3 selected. Press Link on a card.");
+    expect(checklistLinkedAnnouncement("3", "#A", 0)).toBe(
+      "Linked checklist row 3 to #A. Every checklist row is linked or kept.",
+    );
+    expect(checklistUnlinkedAnnouncement("#A")).toBe("Unlinked from #A. Checklist row's back on the list.");
+    expect(checklistUnlinkedAnnouncement("#A", true)).toBe("Unlinked from #A. Set card's back on the list.");
+    expect(checklistLinkDroppedAnnouncement("3")).toBe("Checklist row 3 unlinked too.");
   });
 });
