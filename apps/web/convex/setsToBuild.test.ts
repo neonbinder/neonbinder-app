@@ -80,6 +80,24 @@ async function world(t: T, sportBsc: string | null = "baseball-bsc") {
   return { sport, year, brand };
 }
 
+/**
+ * Gives a seeded set (`seedSet` with Base cards) the shape of a set the wizard links (NEO-779):
+ * BSC ids on the year (the sport and set already carry one), and the card counts the wizard reads.
+ */
+async function makeWizardLinkable(
+  t: T,
+  year: Id<"selectorOptions">,
+  setId: Id<"selectorOptions">,
+  baseId: Id<"selectorOptions">,
+  cardCount: number,
+) {
+  await t.run(async (ctx) => {
+    await ctx.db.patch(year, { platformData: { bsc: { b0: "year-bsc" } } });
+    await ctx.db.patch(setId, { subtreeCardCount: cardCount });
+    await ctx.db.patch(baseId, { cardCount, subtreeCardCount: cardCount });
+  });
+}
+
 const asAdmin = (t: T) => t.withIdentity(ADMIN);
 
 describe("setsToBuild: which sets are listed", () => {
@@ -150,6 +168,45 @@ describe("setsToBuild: which sets are listed", () => {
 
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
     expect(out.sets.map((s) => [s.setId, s.door])).toEqual([[setId, "sync"]]);
+  });
+
+  test("a set with cards and an unlinked Base card, which the wizard would link, is listed with door setUp (NEO-779)", async () => {
+    const t = makeT();
+    const { year, brand } = await world(t);
+    const { setId, baseId } = await seedSet(t, brand, "Series One", {
+      cards: [{ number: "1" }, { number: "2" }],
+    });
+    await makeWizardLinkable(t, year, setId, baseId!, 2);
+
+    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    expect(out.sets.map((s) => [s.setId, s.door])).toEqual([[setId, "setUp"]]);
+  });
+
+  test("a set with cards the wizard cannot link on any side is listed with door sync", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    // The year row carries no BSC id, so the set does not resolve at set level: nothing to link.
+    const { setId, baseId } = await seedSet(t, brand, "Series One", {
+      cards: [{ number: "1" }, { number: "2" }],
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(setId, { subtreeCardCount: 2 });
+      await ctx.db.patch(baseId!, { cardCount: 2, subtreeCardCount: 2 });
+    });
+
+    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    expect(out.sets.map((s) => [s.setId, s.door])).toEqual([[setId, "sync"]]);
+  });
+
+  test("a set with cards and several Base rows is not listed, so no door is asked of the wizard", async () => {
+    const t = makeT();
+    const { year, brand } = await world(t);
+    const { setId, baseId } = await seedSet(t, brand, "Twice", { cards: [{ number: "1" }] });
+    await makeWizardLinkable(t, year, setId, baseId!, 1);
+    await row(t, "variantType", "Bases", setId);
+
+    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    expect(out.sets).toEqual([]);
   });
 
   test("a linked set whose probed Base card is BSC-linked is not listed", async () => {

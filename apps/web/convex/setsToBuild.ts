@@ -23,11 +23,13 @@
  *   - A Base with no cards has no linked card, so it is listed. So is a set
  *     with no Base variant type yet. A set with SEVERAL Base rows has no
  *     single Base to read and is not listed (nothing is guessed).
- *   - `door` tells the UI which door to show: "setUp" only for a set the Set
- *     Up wizard accepts (`isBrandNewSetShape`, the wizard's own condition: zero
- *     cards in the subtree and exactly one Base); every other listed set,
- *     including one with no Base type yet, gets "sync" (the Set Builder, whose
- *     column syncs Variant Types on entry).
+ *   - `door` tells the UI which door to show: "setUp" exactly when the Set Up
+ *     wizard accepts the set (`setUpStateOf(...).eligible`, the wizard's own
+ *     function: exactly one Base, and either zero cards in the subtree or, with
+ *     cards, a marketplace side some part could still be linked on, NEO-779);
+ *     every other listed set, including one with no Base type yet, gets "sync"
+ *     (the Set Builder, whose column syncs Variant Types on entry). Decided for
+ *     the returned rows only, after the cap.
  *
  * ## Read cost
  *
@@ -35,7 +37,10 @@
  * `by_selector_option` (no new index). Rough shape per call: sports (a dozen)
  * + that sport's years (~30 each) + the current year's brands (~40 each) +
  * those brands' sets (a few hundred rows) + each BSC-carrying set's variant
- * types (~3-5) + one card probe per set. Nothing is unbounded.
+ * types (~3-5) + one card probe per set. Nothing is unbounded. The door adds,
+ * per RETURNED row (at most `SETS_TO_BUILD_CAP`): its variant types again, and
+ * for a set with cards the wizard's link probe (`LINK_PROBE_CARD_BUDGET` card
+ * reads at most, plus the rows from the set down).
  */
 import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
@@ -48,7 +53,7 @@ import {
   pickBaseVariantType,
 } from "./parallelChecklistBuild";
 import { slotIds } from "./platformSlots";
-import { isBrandNewSetShape } from "./setUp";
+import { setUpStateOf } from "./setUp";
 
 /** The most sets the list returns. `total` still counts every set found. */
 export const SETS_TO_BUILD_CAP = 50;
@@ -68,8 +73,6 @@ type Candidate = {
 };
 
 type Door = "setUp" | "sync";
-
-type Listed = Candidate & { door: Door };
 
 function carriesBscId(row: Row): boolean {
   return slotIds(row, "bsc").length > 0;
@@ -169,7 +172,7 @@ export const setsToBuild = query({
     const currentYear = new Date().getUTCFullYear();
     const { candidates, truncated } = await currentYearBscSets(ctx, currentYear);
 
-    const listed: Listed[] = [];
+    const listed: Candidate[] = [];
 
     // One read per set: its Base's variant types, then one card probe.
     for (const candidate of candidates) {
@@ -182,13 +185,12 @@ export const setsToBuild = query({
       // Too many variant types to tell whether there is exactly one Base.
       if (variantTypes.length > MAX_VARIANT_TYPES_PER_SET) continue;
 
-      const door: Door = isBrandNewSetShape(candidate.set, variantTypes) ? "setUp" : "sync";
       const picked = pickBaseVariantType(variantTypes);
       if (!("base" in picked)) {
         // No Base yet: no linked card, so it is listed. Several Bases: no
         // single Base to read, so it is not.
         if (picked.blockedReason === BLOCKED_NO_BASE) {
-          listed.push({ ...candidate, door });
+          listed.push(candidate);
         }
         continue;
       }
@@ -200,18 +202,25 @@ export const setsToBuild = query({
         )
         .first();
       if (probe === null || !cardIsBscLinked(probe)) {
-        listed.push({ ...candidate, door });
+        listed.push(candidate);
       }
     }
 
     listed.sort((a, b) => b.set._creationTime - a.set._creationTime);
-    return {
-      sets: listed.slice(0, SETS_TO_BUILD_CAP).map((entry) => ({
+    // The door is decided for the returned rows only (at most the cap), never for every walked set:
+    // the wizard's own eligibility (`setUpStateOf`, NEO-779) may probe cards.
+    const sets: { setId: Row["_id"]; label: string; sportLabel: string; door: Door }[] = [];
+    for (const entry of listed.slice(0, SETS_TO_BUILD_CAP)) {
+      const state = await setUpStateOf(ctx, entry.set);
+      sets.push({
         setId: entry.set._id,
         label: entry.label,
         sportLabel: entry.sportLabel,
-        door: entry.door,
-      })),
+        door: state.eligible ? "setUp" : "sync",
+      });
+    }
+    return {
+      sets,
       total: listed.length,
       capped: listed.length > SETS_TO_BUILD_CAP,
       truncated,
