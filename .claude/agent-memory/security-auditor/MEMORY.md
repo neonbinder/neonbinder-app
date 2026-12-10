@@ -185,3 +185,4 @@
 - [Edit follow-down walk](patterns_edit_follow_down_walk.md) — subtree patch in a public edit: parentId scope, cycle stop, depth≠count cap, registry pin
 - [Feature write doors](feature-write-doors.md) — three doors write features; updateCard full-replacement bypasses applyFeatureEdit
 - [Audit without checkout](audit-without-checkout.md) — use git show sha:path; never checkout in a shared worktree
+- [Removed arg + echoing validators](patterns_removed_arg_and_echoing_validators.md) — untyped patch spreads hide removed-arg callers; bound before value-echoing validate
