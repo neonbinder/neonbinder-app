@@ -1352,7 +1352,7 @@ function RealSetButton({
   /** The last variant `onPick` took while the panel was open; cleared by the fold. */
   const landed = useRef<VariantPick | null>(null);
   const folding = useRef(false);
-  const { set: settleLater, flush } = useSettledPick<VariantPick>((pick) => {
+  const { set: settleLater, flush, cancel } = useSettledPick<VariantPick>((pick) => {
     landed.current = pick;
     onPick(pick);
     // A live commit says so; a fold says nothing (the Set button names it).
@@ -1361,9 +1361,14 @@ function RealSetButton({
   const checklistId = state.checklist?.variantId ?? null;
   const checklistTitle = state.checklist ? (state.checklistTitle ?? state.checklist.name) : null;
   useEffect(() => {
-    if (!open || !checklistId || checklistTitle === null || checklistId === currentVariantId) return;
+    if (!open) return;
+    if (!checklistId || checklistTitle === null || checklistId === currentVariantId) {
+      // Back up the drill, or back on the run's own variant: a pick replaced before it settled does nothing.
+      cancel();
+      return;
+    }
     settleLater({ variantId: checklistId as Id<"selectorOptions">, title: checklistTitle });
-  }, [open, checklistId, checklistTitle, currentVariantId, settleLater]);
+  }, [open, checklistId, checklistTitle, currentVariantId, settleLater, cancel]);
   /** Commit what is pending at once, and tell the screen the panel folded if a variant landed. */
   const settle = () => {
     folding.current = true;

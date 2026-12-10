@@ -6,7 +6,7 @@ export const SETTLE_MS = 800;
 /**
  * NEO-781 — holds the latest pick and commits it once it has stood still for
  * `delayMs`. A new value replaces the pending one and restarts the timer;
- * `flush()` commits a pending value at once; unmounting drops it.
+ * `flush()` commits a pending value at once; `cancel()` and unmounting drop it.
  */
 export function useSettledPick<T>(commit: (value: T) => void, delayMs: number = SETTLE_MS) {
   const latest = useRef(commit);
@@ -28,6 +28,12 @@ export function useSettledPick<T>(commit: (value: T) => void, delayMs: number = 
     if (held) latest.current(held.value);
   }, [stop]);
 
+  /** Drops a pending value without committing it (a pick abandoned before it settled). */
+  const cancel = useCallback(() => {
+    stop();
+    pending.current = null;
+  }, [stop]);
+
   const set = useCallback(
     (value: T) => {
       stop();
@@ -46,5 +52,5 @@ export function useSettledPick<T>(commit: (value: T) => void, delayMs: number = 
     [],
   );
 
-  return { set, flush };
+  return { set, flush, cancel };
 }

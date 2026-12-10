@@ -50,7 +50,7 @@ export default function SetButton({
   /** The variant the run was last given (nothing is stored; the demo has no server). */
   const committed = useRef<string | null>(null);
   const folding = useRef(false);
-  const { set: settleLater, flush } = useSettledPick<{ id: string; pick: SetPick }>(({ id, pick }) => {
+  const { set: settleLater, flush, cancel } = useSettledPick<{ id: string; pick: SetPick }>(({ id, pick }) => {
     committed.current = id;
     onPick(pick);
     if (!folding.current) setAnnounce(`Cards are matched in ${pick.title}.`);
@@ -59,9 +59,16 @@ export default function SetButton({
   const checklistTitle = state.checklist ? (state.checklistTitle ?? state.checklist.name) : null;
   const variantName = state.checklist?.name ?? null;
   useEffect(() => {
-    if (!open || !checklistId || checklistTitle === null || variantName === null || checklistId === committed.current) return;
+    if (!open) return;
+    // The seed set's variant counts as already committed: opening the panel commits nothing.
+    if (drill === null && checklistId && committed.current === null) committed.current = checklistId;
+    if (!checklistId || checklistTitle === null || variantName === null || checklistId === committed.current) {
+      // Back up the drill, or back on the committed variant: a pick replaced before it settled does nothing.
+      cancel();
+      return;
+    }
     settleLater({ id: checklistId, pick: { title: checklistTitle, variant: variantName } });
-  }, [open, checklistId, checklistTitle, variantName, settleLater]);
+  }, [open, drill, checklistId, checklistTitle, variantName, settleLater, cancel]);
   const settle = () => {
     folding.current = true;
     flush();
