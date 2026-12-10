@@ -186,6 +186,7 @@
 - [Log-only text promoted to stored](patterns_log_only_text_promoted_to_stored.md) — per-adapter sanitiser floors; code-unit slice = lone surrogate in Convex
 - [Testing seed fixture audit](testing-seed-fixture-audit-pattern.md) — seed selectors and target pickers: env gate, identity, owner-scoped reads, write-path guard
 - [Fake card-scoped fault fallthrough](patterns_fake_card_scoped_fault_fallthrough.md) — fake-bsc: no-ns scope + cardId reads every ns's rules; new cardId source reopens it
+- [Neo780 owner actor cron](patterns_neo780_owner_actor_cron.md) — env-named owner runs admin bodies: grep owner actor sites; pin entry+step internal
 - [Neo779 link mode existing set](patterns_neo779_link_mode_existing_set.md) — re-armed queue meets destructive default; tier-0 ref overwrite; skip-paging loop
 - [Server-side sync drops unlink notice](patterns_server_side_sync_drops_unlink_notice.md) — only ensureSelectorOptions persists `unlinked`; a direct caller must surface it
 - [Collector release vs drain lease](patterns_collector_release_vs_drain_lease.md) — public release of a held drain link must refuse while a run holds the lease

@@ -1,0 +1,472 @@
+/**
+ * NEO-780 — the nightly BuySportsCards new-set check.
+ *
+ * Jason's cascade (the Rules in the ticket), for the CURRENT year only:
+ *   1. For each NB sport that carries a BSC id, get BSC's set list for the year.
+ *   2. A BSC set NB doesn't have becomes an NB set (Sync Sets), gets Sync
+ *      Variant Types, and is listed.
+ *   3. An NB set with no BSC link gets linked by Sync Sets' own rule (an
+ *      exactly-one name match within the brand), then gets Sync Variant Types.
+ *   4. A linked set whose Base's first card has no BSC link is listed.
+ *
+ * ## What this module does and does not do
+ *
+ * It calls PRODUCTION'S Sync Years, Sync Sets and Sync Variant Types
+ * (`ensureSelectorOptionsAs`, the owner twin of the Set Builder's own action)
+ * and nothing else. It matches nothing, creates nothing and links nothing by
+ * hand: rules 2 and 3 are Sync Sets' own. Rule 4 needs nothing from the night:
+ * the live `setsToBuild` query lists it.
+ *
+ * ## Nothing is stored
+ *
+ * The before/after set of BSC-linked sets lives only in the run, passed through
+ * the scheduled steps' args (invariant 9). A set that gets no variant types
+ * tonight (a stopped night, a failed call) is found again tomorrow by the same
+ * live condition: a BSC-linked set of the year with no variant-type rows.
+ *
+ * ## The owner
+ *
+ * No signed-in user runs this. `BSC_NEW_SET_CHECK_OWNER` (a Clerk user id) names
+ * whose saved BSC sign-in and whose BSC call-gate domain the night uses.
+ * `BSC_NEW_SET_CHECK_ENABLED` must be "true". With either missing, the entry
+ * returns before any read or fetch. Nothing here is public.
+ *
+ * ## Stopping
+ *
+ * `ensureSelectorOptionsAs` folds every failure into `reason: "error"` (and a
+ * generic status row), so a 429 is read from where it is recorded: the BSC call
+ * gate. BSC's 429, five failures in a row and the gate's own refusal all leave
+ * the breaker open (`bscCallGate.state` answers `blockedUntil`). The night
+ * stops when the gate is blocked, before a task and after a failed one; the
+ * next night picks up by the same live conditions. A paused BSC
+ * (`NEONBINDER_PAUSED_PLATFORMS`) or a missing owner token stops it too.
+ *
+ * ## Long work
+ *
+ * One chain of scheduled steps of about four minutes each; the remaining tasks
+ * ride in the next step's args. See `docs/operations/neo-780-bsc-new-set-check.md`.
+ */
+import { v } from "convex/values";
+import { internalAction, internalQuery, type ActionCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { bscCallDomainFor } from "./bscCallGate";
+import { pausedSides } from "./marketplacePause";
+import { slotIds } from "./platformSlots";
+import { parseYear } from "./lib/selectorAncestry";
+
+/** One step runs tasks for about this long, then schedules the rest. */
+export const STEP_BUDGET_MS = 4 * 60 * 1000;
+
+/** Read bounds: sports, years under a sport, brands under a year, sets under a brand. */
+const MAX_SPORTS = 100;
+const MAX_YEARS_PER_SPORT = 200;
+const MAX_BRANDS_PER_YEAR = 500;
+const MAX_SETS_PER_BRAND = 1000;
+
+const LOG = "bsc_new_set_check";
+
+/**
+ * What a night works through, in order. `sport`: find (or sync) the sport's
+ * current-year row. `sets`: Sync Sets under a year row. `variants`: Sync
+ * Variant Types under a set. Ids only.
+ */
+const taskValidator = v.object({
+  kind: v.union(v.literal("sport"), v.literal("sets"), v.literal("variants")),
+  id: v.id("selectorOptions"),
+});
+type Task = { kind: "sport" | "sets" | "variants"; id: Id<"selectorOptions"> };
+
+const countsValidator = v.object({
+  sports: v.number(),
+  yearSyncs: v.number(),
+  setSyncs: v.number(),
+  newSets: v.number(),
+  variantSyncs: v.number(),
+  failed: v.number(),
+  skipped: v.number(),
+});
+type Counts = {
+  sports: number;
+  yearSyncs: number;
+  setSyncs: number;
+  newSets: number;
+  variantSyncs: number;
+  failed: number;
+  skipped: number;
+};
+const emptyCounts = (): Counts => ({
+  sports: 0,
+  yearSyncs: 0,
+  setSyncs: 0,
+  newSets: 0,
+  variantSyncs: 0,
+  failed: 0,
+  skipped: 0,
+});
+
+const startResultValidator = v.object({
+  started: v.boolean(),
+  reason: v.optional(v.string()),
+});
+type StartResult = { started: boolean; reason?: string };
+
+type StopReason = "disabled" | "paused" | "no_token" | "rate_limited";
+
+type SyncArgs = {
+  ownerId: string;
+  level: "year" | "setName" | "variantType";
+  parentId: Id<"selectorOptions">;
+  force: true;
+  bscOnly: true;
+};
+type SyncResult = {
+  ran: boolean;
+  reason: string;
+  skippedSides: Array<"bsc" | "sportlots">;
+  pausedSides: Array<"bsc" | "sportlots">;
+};
+
+/**
+ * The two outside calls a night makes, as an object so a test can replace them
+ * (`bscGateClock`'s pattern): production's Sync action, and whether the owner
+ * has a BSC token. Nothing else reassigns it.
+ */
+export const bscNewSetCheckIo = {
+  sync: (ctx: ActionCtx, args: SyncArgs): Promise<SyncResult> =>
+    ctx.runAction(internal.selectorOptions.ensureSelectorOptionsAs, args),
+  /**
+   * Whether the owner has a usable BSC token. The bearer is read inside
+   * `ownerHasBscToken` and only a boolean comes back, so it never reaches the
+   * cron's own action.
+   */
+  hasToken: (ctx: ActionCtx, ownerId: string): Promise<boolean> =>
+    ctx.runAction(internal.credentials.ownerHasBscToken, { ownerId }),
+};
+
+const flagOn = (): boolean => process.env.BSC_NEW_SET_CHECK_ENABLED === "true";
+
+/** The configured owner, or null. Read from env on every step. */
+function ownerFromEnv(): string | null {
+  const owner = process.env.BSC_NEW_SET_CHECK_OWNER?.trim();
+  return owner ? owner : null;
+}
+
+function log(msg: string, fields: Record<string, unknown>): void {
+  console.log(JSON.stringify({ msg: `${LOG}_${msg}`, ...fields }));
+}
+
+// ---------------------------------------------------------------------------
+// Reads (internal queries). Every read goes through an index.
+// ---------------------------------------------------------------------------
+
+/** Sport rows that carry a BSC id. A sport without one is skipped, never matched by name. */
+export const bscSportIds = internalQuery({
+  args: {},
+  returns: v.array(v.id("selectorOptions")),
+  handler: async (ctx) => {
+    const sports = await ctx.db
+      .query("selectorOptions")
+      .withIndex("by_level", (q) => q.eq("level", "sport"))
+      .take(MAX_SPORTS);
+    return sports.filter((s) => slotIds(s, "bsc").length > 0).map((s) => s._id);
+  },
+});
+
+/** The sport's year rows whose value reads as `year` (`parseYear`: "2026-27" is 2026). */
+export const currentYearRows = internalQuery({
+  args: { sportId: v.id("selectorOptions"), year: v.number() },
+  returns: v.array(v.object({ yearId: v.id("selectorOptions"), hasBsc: v.boolean() })),
+  handler: async (ctx, args) => {
+    const years = await ctx.db
+      .query("selectorOptions")
+      .withIndex("by_level_and_parent", (q) =>
+        q.eq("level", "year").eq("parentId", args.sportId),
+      )
+      .take(MAX_YEARS_PER_SPORT);
+    return years
+      .filter((y) => parseYear(y.value) === args.year)
+      .map((y) => ({ yearId: y._id, hasBsc: slotIds(y, "bsc").length > 0 }));
+  },
+});
+
+/**
+ * The sets under a year row that carry a BSC id. With `withoutVariantTypes`,
+ * also those of them with no variant-type row yet (one probe each).
+ */
+export const bscSetsUnderYear = internalQuery({
+  args: { yearId: v.id("selectorOptions"), withoutVariantTypes: v.boolean() },
+  returns: v.object({
+    setIds: v.array(v.id("selectorOptions")),
+    withoutVariantTypes: v.array(v.id("selectorOptions")),
+  }),
+  handler: async (ctx, args) => {
+    const brands = await ctx.db
+      .query("selectorOptions")
+      .withIndex("by_level_and_parent", (q) =>
+        q.eq("level", "manufacturer").eq("parentId", args.yearId),
+      )
+      .take(MAX_BRANDS_PER_YEAR);
+    const setIds: Array<Id<"selectorOptions">> = [];
+    for (const brand of brands) {
+      const sets = await ctx.db
+        .query("selectorOptions")
+        .withIndex("by_level_and_parent", (q) =>
+          q.eq("level", "setName").eq("parentId", brand._id),
+        )
+        .take(MAX_SETS_PER_BRAND);
+      for (const set of sets) {
+        if (slotIds(set, "bsc").length > 0) setIds.push(set._id);
+      }
+    }
+    const withoutVariantTypes: Array<Id<"selectorOptions">> = [];
+    if (args.withoutVariantTypes) {
+      for (const setId of setIds) {
+        const first = await ctx.db
+          .query("selectorOptions")
+          .withIndex("by_level_and_parent", (q) =>
+            q.eq("level", "variantType").eq("parentId", setId),
+          )
+          .first();
+        if (!first) withoutVariantTypes.push(setId);
+      }
+    }
+    return { setIds, withoutVariantTypes };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Entries
+// ---------------------------------------------------------------------------
+
+/**
+ * The checks every entry runs before it reads or fetches anything.
+ * Returns the owner, or the reason there is none.
+ */
+function gateOpen(): { ownerId: string } | { reason: string } {
+  if (!flagOn()) return { reason: "BSC_NEW_SET_CHECK_ENABLED is not true." };
+  const ownerId = ownerFromEnv();
+  if (!ownerId) return { reason: "BSC_NEW_SET_CHECK_OWNER is not set." };
+  return { ownerId };
+}
+
+async function begin(ctx: ActionCtx): Promise<StartResult> {
+  const open = gateOpen();
+  if ("reason" in open) return { started: false, reason: open.reason };
+  if (pausedSides().has("bsc")) {
+    log("skipped", { reason: "paused" });
+    return { started: false, reason: "BuySportsCards is paused." };
+  }
+  const year = new Date().getUTCFullYear();
+  const sportIds = await ctx.runQuery(internal.bscNewSetCheck.bscSportIds, {});
+  log("started", { year, sports: sportIds.length });
+  if (sportIds.length === 0) {
+    log("finished", { year, ...emptyCounts() });
+    return { started: true };
+  }
+  const queue: Task[] = sportIds.map((id) => ({ kind: "sport", id }));
+  await ctx.scheduler.runAfter(0, internal.bscNewSetCheck.step, {
+    year,
+    queue,
+    counts: emptyCounts(),
+  });
+  return { started: true };
+}
+
+/**
+ * The cron entry (daily, 12:00 UTC). With the flag off or no owner it returns
+ * at once: no read, no fetch, no write.
+ */
+export const nightly = internalAction({
+  args: {},
+  returns: startResultValidator,
+  handler: async (ctx): Promise<StartResult> => begin(ctx),
+});
+
+/**
+ * Ops entry for a hand-run first night: the same checks as `nightly` (flag on,
+ * owner set, BSC not paused), the same chain. Returns once the first step is
+ * scheduled; the log lines say how the night went.
+ */
+export const runNow = internalAction({
+  args: {},
+  returns: startResultValidator,
+  handler: async (ctx): Promise<StartResult> => begin(ctx),
+});
+
+/** Whether a failed sync was the gate's doing (BSC's 429, a tripped breaker, a refusal). */
+async function gateBlocked(ctx: ActionCtx, ownerId: string): Promise<boolean> {
+  const { blockedUntil } = await ctx.runQuery(internal.bscCallGate.state, {
+    key: bscCallDomainFor(ownerId).gateKey,
+  });
+  return blockedUntil !== null;
+}
+
+type SyncOutcome = "ok" | "skipped" | "failed" | StopReason;
+
+/** One production sync for the owner, and what to do about how it ended. */
+async function syncOne(
+  ctx: ActionCtx,
+  ownerId: string,
+  level: SyncArgs["level"],
+  parentId: Id<"selectorOptions">,
+): Promise<SyncOutcome> {
+  let res: SyncResult;
+  try {
+    res = await bscNewSetCheckIo.sync(ctx, {
+      ownerId,
+      level,
+      parentId,
+      force: true,
+      bscOnly: true,
+    });
+  } catch (e) {
+    // Convex's own message names ids and rows; the structured line carries ids only.
+    res = { ran: true, reason: "error", skippedSides: [], pausedSides: [] };
+    log("sync_threw", { level, parentId, error: e instanceof Error ? e.name : "unknown" });
+  }
+  if (res.reason === "paused" || res.pausedSides.includes("bsc")) return "paused";
+  if (res.reason === "error") {
+    if (await gateBlocked(ctx, ownerId)) return "rate_limited";
+    if (!(await readHasToken(ctx, ownerId))) return "no_token";
+    log("sync_failed", { level, parentId });
+    return "failed";
+  }
+  // `no_marketplace_ids` and `no_variant_role` are production declining to ask:
+  // nothing to do for this row tonight.
+  if (!res.ran) return "skipped";
+  return "ok";
+}
+
+async function readHasToken(ctx: ActionCtx, ownerId: string): Promise<boolean> {
+  try {
+    return await bscNewSetCheckIo.hasToken(ctx, ownerId);
+  } catch {
+    return false;
+  }
+}
+
+function bump(counts: Counts, outcome: SyncOutcome, key: "yearSyncs" | "setSyncs" | "variantSyncs"): void {
+  if (outcome === "ok") counts[key] += 1;
+  else if (outcome === "skipped") counts.skipped += 1;
+  else if (outcome === "failed") counts.failed += 1;
+}
+
+const isStop = (o: SyncOutcome): o is StopReason =>
+  o === "paused" || o === "no_token" || o === "rate_limited" || o === "disabled";
+
+/** Runs one task. Returns tasks to run next (in front of the queue), or a reason to stop the night. */
+async function runTask(
+  ctx: ActionCtx,
+  ownerId: string,
+  year: number,
+  task: Task,
+  counts: Counts,
+): Promise<{ next: Task[] } | { stop: StopReason }> {
+  if (task.kind === "sport") {
+    counts.sports += 1;
+    let years = await ctx.runQuery(internal.bscNewSetCheck.currentYearRows, {
+      sportId: task.id,
+      year,
+    });
+    // The year must be found and linked: none, or none with a BSC id, runs
+    // production's Sync Years for the sport first.
+    if (!years.some((y) => y.hasBsc)) {
+      const outcome = await syncOne(ctx, ownerId, "year", task.id);
+      if (isStop(outcome)) return { stop: outcome };
+      bump(counts, outcome, "yearSyncs");
+      years = await ctx.runQuery(internal.bscNewSetCheck.currentYearRows, {
+        sportId: task.id,
+        year,
+      });
+    }
+    return {
+      next: years.filter((y) => y.hasBsc).map((y) => ({ kind: "sets" as const, id: y.yearId })),
+    };
+  }
+
+  if (task.kind === "sets") {
+    const before = await ctx.runQuery(internal.bscNewSetCheck.bscSetsUnderYear, {
+      yearId: task.id,
+      withoutVariantTypes: false,
+    });
+    const outcome = await syncOne(ctx, ownerId, "setName", task.id);
+    if (isStop(outcome)) return { stop: outcome };
+    bump(counts, outcome, "setSyncs");
+    const after = await ctx.runQuery(internal.bscNewSetCheck.bscSetsUnderYear, {
+      yearId: task.id,
+      withoutVariantTypes: true,
+    });
+    // Created or linked tonight: carries a BSC id now and did not before.
+    const had = new Set<string>(before.setIds);
+    const fresh = after.setIds.filter((id) => !had.has(id));
+    counts.newSets += fresh.length;
+    const wanted = new Set<string>([...fresh, ...after.withoutVariantTypes]);
+    return {
+      next: [...wanted].map((id) => ({ kind: "variants" as const, id: id as Id<"selectorOptions"> })),
+    };
+  }
+
+  const outcome = await syncOne(ctx, ownerId, "variantType", task.id);
+  if (isStop(outcome)) return { stop: outcome };
+  bump(counts, outcome, "variantSyncs");
+  return { next: [] };
+}
+
+/**
+ * One link of the chain: runs queued tasks for about `STEP_BUDGET_MS`, then
+ * schedules the rest. Not for callers: `nightly` and `runNow` start it.
+ */
+export const step = internalAction({
+  args: { year: v.number(), queue: v.array(taskValidator), counts: countsValidator },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const stopNight = (reason: string, queue: Task[], counts: Counts) =>
+      log("stopped", { reason, year: args.year, remaining: queue.length, ...counts });
+
+    // The flag and owner are read again on every step: unsetting either ends a night.
+    const open = gateOpen();
+    if ("reason" in open) {
+      stopNight("disabled", args.queue, args.counts);
+      return null;
+    }
+    const { ownerId } = open;
+    if (pausedSides().has("bsc")) {
+      stopNight("paused", args.queue, args.counts);
+      return null;
+    }
+    if (!(await readHasToken(ctx, ownerId))) {
+      stopNight("no_token", args.queue, args.counts);
+      return null;
+    }
+
+    const started = Date.now();
+    const queue: Task[] = [...args.queue];
+    const counts: Counts = { ...args.counts };
+    while (queue.length > 0) {
+      if (Date.now() - started >= STEP_BUDGET_MS) {
+        log("step", { year: args.year, remaining: queue.length, ...counts });
+        await ctx.scheduler.runAfter(0, internal.bscNewSetCheck.step, {
+          year: args.year,
+          queue,
+          counts,
+        });
+        return null;
+      }
+      if (await gateBlocked(ctx, ownerId)) {
+        stopNight("rate_limited", queue, counts);
+        return null;
+      }
+      const task = queue.shift()!;
+      const outcome = await runTask(ctx, ownerId, args.year, task, counts);
+      if ("stop" in outcome) {
+        // The task that hit the stop is still unfinished: it counts as remaining.
+        stopNight(outcome.stop, [task, ...queue], counts);
+        return null;
+      }
+      queue.unshift(...outcome.next);
+    }
+    log("finished", { year: args.year, ...counts });
+    return null;
+  },
+});

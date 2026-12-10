@@ -229,4 +229,21 @@ crons.daily(
   {},
 );
 
+/**
+ * NEO-780 — the nightly BuySportsCards new-set check: for this year, Sync
+ * Years (only when the year is missing), Sync Sets and Sync Variant Types
+ * through the Set Builder's own sync, as the configured owner, BSC only.
+ * Daily at 12:00 UTC (after the MLB and football nights). A no-op unless
+ * `BSC_NEW_SET_CHECK_ENABLED` is "true" and `BSC_NEW_SET_CHECK_OWNER` names a
+ * user: the entry returns before any read or fetch. A 429 or a blocked BSC gate
+ * stops the night and the next one picks up. See `bscNewSetCheck.ts` and
+ * `docs/operations/neo-780-bsc-new-set-check.md`.
+ */
+crons.daily(
+  "check BSC for new sets",
+  { hourUTC: 12, minuteUTC: 0 },
+  internal.bscNewSetCheck.nightly,
+  {},
+);
+
 export default crons;

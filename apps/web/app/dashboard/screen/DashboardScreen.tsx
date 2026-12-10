@@ -15,6 +15,7 @@ import { FillingUp, OddsAndEnds } from "./Rail";
 import Shelf from "./Shelf";
 import CrewDesk from "./CrewDesk";
 import MlbReviewTiles from "./MlbReviewTiles";
+import SetsToBuildTile from "./SetsToBuildTile";
 import { CollectionStarter, InventoryStarter } from "./Starters";
 import SyncStatus from "./SyncStatus";
 import { pageCount, shelfOrder, type ShelfBinder } from "./shelf-model";
@@ -36,7 +37,9 @@ import "./combined.css";
  *      Then, for an admin, what the MLB sync left to review (`MlbReviewTiles`,
  *      NEO-677): a Players and a Teams tile, each with its count, opening
  *      that admin screen in review. A tile with nothing to review is not
- *      drawn; the signed-in page only.
+ *      drawn; the signed-in page only. Beside them, an admin's "N sets to
+ *      build" tile (`SetsToBuildTile`, NEO-780), opening /admin; not drawn
+ *      at none.
  *   2. The top band: a lead section with a side column beside it.
  *      - Side: In the Hopper (any scans in intake, or a run sorted this
  *        week), then Needs a Look (a problem order, or a box with cards
@@ -250,6 +253,8 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
       <CrewDesk />
       {/* An admin's MLB sync review counts (NEO-677): the signed-in page's only. */}
       <MlbReviewTiles />
+      {/* An admin's count of sets still to build (NEO-780): the signed-in page's only. */}
+      <SetsToBuildTile />
       {newsLeads && news}
 
       {(lead || side) && (

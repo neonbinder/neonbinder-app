@@ -130,3 +130,4 @@
 - [Unconfirmed lookup = every unanswered POST is a hold](reference_unconfirmed_lookup_turns_every_unanswered_post_into_a_hold.md) — found/unconfirmed lookup: 429/503 `posting` links hold mayBeListed; 429 is the case to decide
 - [Fault after the router via res.locals](reference_fault_after_the_router_via_res_locals.md) — lost-create style fault: flag + next(), router swaps the answer; spend-at-match; count via control route
 - [use-node action + convex-test t helper typing](reference_use_node_action_and_t_helper_typing_in_convex_test.md) — stubGlobal fetch + stubEnv works; type T via a makeT factory, not ReturnType<typeof convexTest>
+- [Owner-mode sync actor seam](reference_owner_mode_sync_actor_seam.md) — share an admin action body with an identity-less owner run: *For fn + SyncActor, internal twins, force BSC-only
