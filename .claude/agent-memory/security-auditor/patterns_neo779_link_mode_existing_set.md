@@ -20,3 +20,11 @@ Re-queue pages that `take(room+1)` from an index head and `continue` past rows m
 predicate (updatedAt > rearmedAt) never advance once `room` skipped rows sit at the head: the
 self-rescheduling internal mutation runs forever. Page by cursor or count skips as progress.
 See [[neo483-background-chain-rearm]], [[neo424-offered-on-stored-row]].
+
+Delta round: the accepted fix shape was "client always sends the mode flag; server honours it only
+under its own latch (run row) AND the target holding cards". A ref-conflict guard computed in the
+ACTION from a query snapshot (refs returned beside the leaf-membership check) still leaves a window
+before the chunk mutation's per-side spread; ask for the same compare inside the chunk, where the
+row is already loaded in-transaction. A paging loop fixed by "stop when a page requeued nothing"
+ends the loop but can end it early when the head of the index is all skip-predicate rows; it trades
+an unbounded chain for a possibly incomplete one (correctness, not exposure).
