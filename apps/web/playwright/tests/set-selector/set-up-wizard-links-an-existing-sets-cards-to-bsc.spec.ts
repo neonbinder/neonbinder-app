@@ -9,17 +9,21 @@
 // R2, in order:
 // - The first build (the fixture's own run, below) makes the 19 cards from the checklist alone: BSC
 //   is skipped for the Base (no BSC variant yet), so Match Cards holds "BSC only (0)" and
-//   "Checklist only (19)", all kept; the row builds and the step says "Some cards still need linking.".
-// - The door: "Link remaining cards" on the set's own row, its href opening `step=fetch`.
+//   "Checklist only (19)", all kept; the row builds and the step says "Some cards still need linking."
+//   with the footer "Link remaining cards" (the run's fetch cache is gone, so it goes back through
+//   Fetch; no Build it, no Done), which opens Fetch.
+// - The door: "Link remaining cards" on the set's own row, its href opening `step=fetch`; browser
+//   Back returns to the linking run's Fetch.
 // - Fetch: the rail reads "Checklist, skipped" with the line "Uses this set's cards"; the footer has
 //   no Back (the step before it is skipped); Next waits on BSC (the variant sync and the lists).
 // - Build: Next from Fetch goes past Map Base and Attributes (checked by the first run, NEO-724);
 //   Build offers Build it with "Some cards still need linking.", and "Match Cards for Base" opens
 //   Match Cards in link mode: "BSC only (0)" (nothing would be
 //   added), the third column "Set cards only (1)" holding only the card BSC does not list, as a
-//   "Select #19 <name>" radio with no Keep control and no "Checklist only" column; the one pair
+//   "Select #19 <name> · No Team" radio with no Keep control and no "Checklist only" column; the one pair
 //   whose numbers differ (NB's NNO against BSC's 1, names agree) carries "Numbers differ".
-// - Confirm: back on the Set Builder the Base still lists exactly its 19 cards, #NNO still Colin
+// - Confirm: the row is built with nothing left to link (its untidied players hold Done: "1 still
+//   needs you."), and back on the Set Builder the Base still lists exactly its 19 cards, #NNO still Colin
 //   Baustad (BSC's 1 never overwrote NB's number), #18 Garry Unger, and the NB-only #19.
 // - The door is gone ("Set up this set", "Continue set up" and "Link remaining cards" all absent,
 //   paired with the set's Variant Types listing its Base). The door reads the Base's BSC variant,
@@ -163,8 +167,20 @@ test(
     await expect(firstDialog).toBeHidden();
     // Built; the unknown players leave cards to tidy, which this spec does not walk.
     await expect(buildResults(page).getByRole("listitem").filter({ hasText: /^Base: / })).toHaveText(/^Base: Built\b/);
-    // The finished run's set still has cards no marketplace links: the step says so and offers Build it.
-    await expect(page.getByText("Some cards still need linking.", { exact: true })).toBeVisible();
+    // The finished run's set still has cards no marketplace links (no card holds a BSC ref): the
+    // step says so, and with the run's fetch cache gone the footer goes back through Fetch.
+    const stillNeedLinking = page.getByText("Some cards still need linking.", { exact: true });
+    const relink = setUpFooter(page).getByRole("button", { name: "Link remaining cards", exact: true, disabled: false });
+    await expect(stillNeedLinking).toBeVisible();
+    await expect(relink).toBeVisible();
+    await expect(setUpFooter(page).getByRole("button", { name: /^(Build it|Done)$/ })).toHaveCount(0);
+    await expectAccessible(page, { label: "Set Up wizard, finished run: Build offers Link remaining cards" });
+    // The relink is pressed here, on the mount that saw the run finish. A fresh mount of a finished run
+    // (browser Back, a reload, the door) asks the marketplaces on open and reads "Build it" once that
+    // ask settles, so "Link remaining cards" is only a transient there and is not asserted.
+    await relink.click();
+    await expect(page).toHaveURL(/[?&]step=fetch(&|$)/);
+    await expect(setUpStepHeading(page, "Fetch from marketplaces")).toBeVisible();
     await page.getByRole("link", { name: "Back to the Set Builder", exact: true }).click();
     await expect(setBuilderReady(page)).toBeVisible();
     await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
@@ -174,9 +190,10 @@ test(
     await expect(linkRemaining).toBeVisible();
     await expect(linkRemaining).toHaveAttribute("href", /[?&]step=fetch(&|$)/);
     await expect(page.getByRole("link", { name: "Set up this set", exact: true })).toHaveCount(0);
-    await linkRemaining.click();
 
     // ══ 2. FETCH, Checklist skipped, no Back ══
+    // Back steps through the URL: the linking run's Fetch step, where the relink went.
+    await page.goBack();
     await expect(page).toHaveURL(/[?&]step=fetch(&|$)/);
     await expect(setUpStepHeading(page, "Fetch from marketplaces")).toBeVisible();
     await openRail();
@@ -193,17 +210,18 @@ test(
     await setUpNext(page).click();
 
     // ══ 3. BUILD: Map Base and Attributes are checked from the first run, so Next goes past them
-    // (NEO-724) to Build. The run is a linking run with every row built: Build offers Build it
-    // again ("Some cards still need linking.", NEO-779 D5), and the Base row, its BSC variant now
-    // synced, fetches BSC's 18 cards and pairs them with the set's 19: one pair below 100% and one
-    // set card left over, so Match Cards must open (rule 7). A Build step that offers only Done
-    // linked nothing. ══
+    // (NEO-724) to Build. The run is a linking run with every row built and Fetch's lines settled:
+    // the Base's cards still hold no BSC ref, so Build offers Build it ("Some cards still need
+    // linking.", NEO-779), and the Base row, its BSC variant now synced, fetches BSC's 18 cards and
+    // pairs them with the set's 19: one pair below 100% and one set card left over, so Match Cards
+    // must open (rule 7). A Build step that offers only Done linked nothing. ══
     await expect(setUpStepHeading(page, "Build")).toBeVisible();
     await expect(page).toHaveURL(/[?&]step=build(&|$)/);
     const buildIt = setUpFooter(page).getByRole("button", { name: "Build it", exact: true, disabled: false });
     const matchBase = page.getByRole("button", { name: "Match Cards for Base", exact: true });
-    await expect(page.getByText("Some cards still need linking.", { exact: true })).toBeVisible();
+    await expect(stillNeedLinking).toBeVisible();
     await expect(buildIt).toBeVisible();
+    await expect(setUpFooter(page).getByRole("button", { name: /^(Link remaining cards|Done)$/ })).toHaveCount(0);
     await expectAccessible(page, { label: "Set Up wizard, link mode: Build offers Build it" });
     await buildIt.click();
     await expectAfterMarketplace(page, matchBase, {
@@ -223,7 +241,10 @@ test(
     await expect(dialog.getByRole("heading", { name: "Set cards only (1)", exact: true })).toBeVisible();
     const leftovers = dialog.getByRole("radiogroup", { name: "Pick a set card to link" });
     await expect(leftovers.getByRole("radio")).toHaveCount(1);
-    await expect(leftovers.getByRole("radio", { name: `Select #${NB_ONLY_NUMBER} ${NB_ONLY}`, exact: true })).toBeVisible();
+    // The row line carries its team cell; the fixture's cards are all "No Team" (checklistRowLine).
+    await expect(
+      leftovers.getByRole("radio", { name: `Select #${NB_ONLY_NUMBER} ${NB_ONLY} · No Team`, exact: true }),
+    ).toBeVisible();
     await expect(dialog.getByRole("button", { name: /^Keep all checklist-only cards$/ })).toHaveCount(0);
     await expect(dialog.getByRole("heading", { name: /^Checklist only \(/ })).toHaveCount(0);
     // The one pair whose numbers differ says so (names agree: matched, at a lower confidence).
@@ -236,11 +257,18 @@ test(
     await confirm.click();
     await expect(dialog).toBeHidden();
 
-    // ══ 6. BUILT: the row lands and Done takes the admin back to the Set Builder ══
-    await expect(buildResults(page).getByRole("listitem").filter({ hasText: /^Base: / })).toHaveText(/^Base: Built/);
+    // ══ 6. BUILT: the row lands, nothing is left to link, and the admin goes back to the Set Builder ══
+    // The unknown players still leave cards to tidy (as after the first build; this spec does not walk
+    // them), so the row needs you and Done stays held (production's Build footer); the linking itself
+    // is finished: no "Some cards still need linking." and no "Link remaining cards".
+    await expect(buildResults(page).getByRole("listitem").filter({ hasText: /^Base: / })).toHaveText(/^Base: Built\b/);
     await expect(matchBase).toHaveCount(0);
+    await expect(setUpFooter(page).getByRole("button", { name: "Done", exact: true })).toBeDisabled();
+    await expect(setUpFooter(page).getByText("1 still needs you.", { exact: true })).toBeVisible();
+    await expect(stillNeedLinking).toHaveCount(0);
+    await expect(setUpFooter(page).getByRole("button", { name: /^(Link remaining cards|Build it)$/ })).toHaveCount(0);
     await expectAccessible(page, { label: "Set Up wizard, link mode: Build done" });
-    await setUpFooter(page).getByRole("button", { name: "Done", exact: true, disabled: false }).click();
+    await page.getByRole("link", { name: "Back to the Set Builder", exact: true }).click();
     await expect(setBuilderReady(page)).toBeVisible();
 
     // ══ 7. THE SET AFTERWARDS: nothing left to link, no card added, renamed or renumbered ══

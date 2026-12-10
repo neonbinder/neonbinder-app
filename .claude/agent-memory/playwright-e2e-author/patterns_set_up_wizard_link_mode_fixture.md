@@ -25,8 +25,28 @@ metadata:
 - Rail link names are exact: "Checklist, skipped Uses this set's cards" (sr-only label + skip line).
 - Set Builder card list is virtualised: count by `heading "Cards (N)"` (level 2), find a card via
   the "Search cards" searchbox.
-- The set's door is not proof that cards were linked: eligibility reads the Base's BSC variant
-  (leaf resolvability), not card refs.
+- Since NEO-779's fix, eligibility reads card refs (a part counts until one of its cards holds a
+  ref on that side), so the door and Build's offer stay up after the variant sync until the link
+  build writes refs. A finished run with no settled checklist fetch line reads "Link remaining cards"
+  in the Build footer (goes back through Fetch); with a settled line it reads "Build it".
+- Fetch declares the Base's checklist line only when the Base carries a SportLots slot: with SL
+  paused a Base-only set's Fetch shows "Nothing to fetch". Anything keyed on "a checklist line is
+  ok" never fires there; check that before asserting a state that depends on it.
+- Debug without a browser: unzip the run's trace.zip into scratchpad and grep the `*.trace` files
+  for copy strings to see what a step showed earlier; delete the extraction at once (tokens).
 
 **Why:** cost several fresh-seed runs to learn on NEO-779 (2026-12-09/10).
 **How to apply:** any spec that needs an unlinked part under a real set, or reads wizard link mode.
+
+**Round 3 (d1d9ad6f) additions:**
+- A fresh mount of a finished run (browser Back, reload, the door) asks the marketplaces on open and
+  flips the Build footer from "Link remaining cards" to "Build it" once that ask settles (in a
+  linking run the ask also runs the Base's variant sync). Never assert or click "Link remaining
+  cards" after a Back/reload: press it on the mount that saw the run finish.
+- Match Cards set-card radios read "Select #<n> <name> · <team>" (checklistRowLine carries the team
+  cell; "No Team" rows included).
+- Untidied players keep the row pink ("Built · N cards left"), so Done stays held with "1 still needs
+  you." after a link build: leave via "Back to the Set Builder".
+- Leaf-gate plant that reaches the post-Fetch Build: in `linkableSides`, claim "linked" only when the
+  Base's BSC facet plan has `variant` (models the pre-fix "slot means linked"). Claiming linked
+  always goes red earlier, at the first build (the Base already has a BSC slot there).
