@@ -280,6 +280,7 @@ test(
       description: async (box) => {
         await expect(box).toHaveValue(/^Card thickness: 130pt\.$/m);
         await expect(box).toHaveValue(/^Serial numbered to 99 \(\/99\)\.$/m);
+        await expectAccessible(page, { label: "Card drawer, description with thickness" });
       },
     });
 
