@@ -1,0 +1,202 @@
+[
+  {
+    "id": 9200001,
+    "firstName": "Barnaby",
+    "lastName": "Ellsworth",
+    "hireDate": "2021-12-05T00:00:00.000Z",
+    "seasons": [
+      {
+        "teamId": 9000101,
+        "school": "Northern Plinth",
+        "conference": "Fixture Atlantic",
+        "year": 2025,
+        "games": 10,
+        "wins": 4,
+        "losses": 6,
+        "ties": 0,
+        "winPercentage": 0.4,
+        "preseasonRank": null,
+        "postseasonRank": null,
+        "srs": 1.5,
+        "spOverall": 2.0,
+        "spOffense": 20.0,
+        "spDefense": 18.0
+      }
+    ]
+  },
+  {
+    "id": 9200002,
+    "firstName": "Cornelius",
+    "lastName": "Pemberton",
+    "hireDate": "2023-08-01T00:00:00.000Z",
+    "seasons": [
+      {
+        "teamId": 9000101,
+        "school": "Northern Plinth",
+        "conference": "Fixture Atlantic",
+        "year": 2025,
+        "games": 2,
+        "wins": 1,
+        "losses": 1,
+        "ties": 0,
+        "winPercentage": 0.5,
+        "preseasonRank": null,
+        "postseasonRank": null,
+        "srs": 1.5,
+        "spOverall": 2.0,
+        "spOffense": 20.0,
+        "spDefense": 18.0
+      }
+    ]
+  },
+  {
+    "id": 9200003,
+    "firstName": "Gideon",
+    "lastName": "Fairweather",
+    "hireDate": "2019-12-10T00:00:00.000Z",
+    "seasons": [
+      {
+        "teamId": 9000102,
+        "school": "Pemberly Mesa",
+        "conference": "Fixture Atlantic",
+        "year": 2025,
+        "games": 13,
+        "wins": 10,
+        "losses": 3,
+        "ties": 0,
+        "winPercentage": 0.769,
+        "preseasonRank": null,
+        "postseasonRank": 14,
+        "srs": 1.5,
+        "spOverall": 2.0,
+        "spOffense": 20.0,
+        "spDefense": 18.0
+      }
+    ]
+  },
+  {
+    "id": 9200004,
+    "firstName": "Hollis",
+    "lastName": "Tumbleweed",
+    "hireDate": "2024-12-20T00:00:00.000Z",
+    "seasons": [
+      {
+        "teamId": 9000103,
+        "school": "Cragmoor State",
+        "conference": "Fixture Pacific",
+        "year": 2025,
+        "games": 12,
+        "wins": 7,
+        "losses": 5,
+        "ties": 0,
+        "winPercentage": 0.583,
+        "preseasonRank": null,
+        "postseasonRank": null,
+        "srs": -0.4,
+        "spOverall": -1.2,
+        "spOffense": 20.0,
+        "spDefense": 18.0
+      }
+    ]
+  },
+  {
+    "id": 9200005,
+    "firstName": "Mavis",
+    "lastName": "Stonebrook",
+    "hireDate": "2020-12-14T00:00:00.000Z",
+    "seasons": [
+      {
+        "teamId": 9000104,
+        "school": "Mossgate",
+        "conference": "Fixture Pacific",
+        "year": 2025,
+        "games": 12,
+        "wins": 6,
+        "losses": 6,
+        "ties": 0,
+        "winPercentage": 0.5,
+        "preseasonRank": null,
+        "postseasonRank": null,
+        "srs": 1.5,
+        "spOverall": 2.0,
+        "spOffense": 20.0,
+        "spDefense": 18.0
+      }
+    ]
+  },
+  {
+    "id": 9200006,
+    "firstName": "Lemuel",
+    "lastName": "Hartwhistle",
+    "hireDate": "2025-12-20T00:00:00.000Z",
+    "seasons": [
+      {
+        "teamId": 9000104,
+        "school": "Mossgate",
+        "conference": "Fixture Pacific",
+        "year": 2025,
+        "games": 0,
+        "wins": 0,
+        "losses": 0,
+        "ties": 0,
+        "winPercentage": 0,
+        "preseasonRank": null,
+        "postseasonRank": null,
+        "srs": 0,
+        "spOverall": 0,
+        "spOffense": 0,
+        "spDefense": 0
+      }
+    ]
+  },
+  {
+    "id": 9200007,
+    "firstName": "Ezekiel",
+    "lastName": "Dunmorrow",
+    "hireDate": "2024-01-10T00:00:00.000Z",
+    "seasons": [
+      {
+        "teamId": 9000105,
+        "school": "Gadsby Union",
+        "conference": "Fixture Mountain",
+        "year": 2025,
+        "games": 12,
+        "wins": 2,
+        "losses": 10,
+        "ties": 0,
+        "winPercentage": 0.167,
+        "preseasonRank": null,
+        "postseasonRank": null,
+        "srs": -9.1,
+        "spOverall": -6.0,
+        "spOffense": 20.0,
+        "spDefense": 18.0
+      }
+    ]
+  },
+  {
+    "id": 9200008,
+    "firstName": "Rosalind",
+    "lastName": "Appleyard",
+    "hireDate": "2023-12-01T00:00:00.000Z",
+    "seasons": [
+      {
+        "teamId": 9000111,
+        "school": "Lower Brambleton",
+        "conference": "Fixture Valley",
+        "year": 2025,
+        "games": 12,
+        "wins": 9,
+        "losses": 3,
+        "ties": 0,
+        "winPercentage": 0.75,
+        "preseasonRank": null,
+        "postseasonRank": null,
+        "srs": 1.5,
+        "spOverall": 2.0,
+        "spOffense": 20.0,
+        "spDefense": 18.0
+      }
+    ]
+  }
+]
