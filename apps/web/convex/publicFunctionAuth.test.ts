@@ -5257,3 +5257,19 @@ describe("NEO-771: chooseColorSource (the Team Management colour pick) is admin-
     expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("fetchTeamColors("));
   });
 });
+
+/**
+ * NEO-780 — `setsToBuild.setsToBuild`, the admin screens' "Sets to build" list.
+ * A public `query` over the catalogue tree and a Base's cards; admin only.
+ * (Its behaviour and the refusal for no identity / a non-admin are covered in
+ * setsToBuild.test.ts.)
+ */
+describe("NEO-780: setsToBuild is admin-gated", () => {
+  test("the gate is requireAdmin ahead of any read", () => {
+    const src = readFileSync(join(__dirname, "setsToBuild.ts"), "utf8");
+    const body = src.slice(src.indexOf("export const setsToBuild = query("));
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeGreaterThan(-1);
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("ctx.db"));
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("currentYearBscSets("));
+  });
+});

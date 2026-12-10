@@ -322,6 +322,7 @@ import type * as setShapeMove from "../setShapeMove.js";
 import type * as setSportManagingStintLabel from "../setSportManagingStintLabel.js";
 import type * as setUp from "../setUp.js";
 import type * as setUpFetch from "../setUpFetch.js";
+import type * as setsToBuild from "../setsToBuild.js";
 import type * as shipmentTracking from "../shipmentTracking.js";
 import type * as shipping from "../shipping.js";
 import type * as sku from "../sku.js";
@@ -675,6 +676,7 @@ declare const fullApi: ApiFromModules<{
   setSportManagingStintLabel: typeof setSportManagingStintLabel;
   setUp: typeof setUp;
   setUpFetch: typeof setUpFetch;
+  setsToBuild: typeof setsToBuild;
   shipmentTracking: typeof shipmentTracking;
   shipping: typeof shipping;
   sku: typeof sku;
