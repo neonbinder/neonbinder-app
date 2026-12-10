@@ -609,6 +609,25 @@ describe("collegeSync: what fails", () => {
     expect(await suggestionsOf(dry, rowanDry)).toHaveLength(1);
   });
 
+  test("a failed fetch whose sweep throws still finishes: lastRun written, lease released, failure recorded", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    // The refused fetch answers, then the flag goes off, so the sweep mutation throws its own refusal.
+    installCfbd({
+      fail: (p) => {
+        if (p !== "/info") return false;
+        vi.stubEnv("COLLEGE_SYNC_ENABLED", "false");
+        return true;
+      },
+    });
+    await night(t);
+    const s = await state(t);
+    expect(s.collegeRosters.lastRun?.outcome).toBe("failed");
+    expect(s.collegeRosters.lastRun?.detail?.failures.join(" ")).toContain("The college football sync is off");
+    expect(s.collegeRosters.leaseHeldUntil).toBeUndefined();
+    expect(await storedFiles(t)).toHaveLength(0);
+  });
+
   test("a missing key fails the night without a fetch", async () => {
     vi.stubEnv("CFBD_API_KEY", "");
     const t = convexTest(schema, modules);
