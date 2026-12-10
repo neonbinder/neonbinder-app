@@ -22,6 +22,7 @@
  * records it as a chip (`bornCardAttributes`).
  */
 
+import { v, type Infer } from "convex/values";
 import {
   CARD_TRAIT_FEATURE_KEYS,
   attributesFromNodeDefaults,
@@ -190,6 +191,30 @@ export type DescribedFeatureFacts = {
   eventTournament?: string;
   conventionEvent?: string;
 };
+
+/**
+ * NEO-773 — the wire shape of `DescribedFeatureFacts`, the one validator every
+ * `returns` / arg that carries `ListingCardInputs` reuses (`previewListingTitle`,
+ * `failingTitles`). Convex validates `returns` strictly, so a field the type
+ * gains and this omits throws `Object contains extra field`.
+ */
+export const describedFeatureFactsValidator = v.object({
+  signedBy: v.optional(v.string()),
+  countryOfOrigin: v.optional(v.string()),
+  cardSize: v.optional(v.string()),
+  cardMaterial: v.optional(v.string()),
+  cardThicknessPt: v.optional(v.number()),
+  language: v.optional(v.string()),
+  eventTournament: v.optional(v.string()),
+  conventionEvent: v.optional(v.string()),
+});
+
+// The type and the validator must agree both ways, so neither can drift alone.
+type _FactsFromValidator = Infer<typeof describedFeatureFactsValidator>;
+const _validatorCoversType: (facts: DescribedFeatureFacts) => _FactsFromValidator = (f) => f;
+const _typeCoversValidator: (facts: _FactsFromValidator) => DescribedFeatureFacts = (f) => f;
+void _validatorCoversType;
+void _typeCoversValidator;
 
 /**
  * NEO-773 (N2) — Jason, 2026-12-09: "any feature that is filled in/turned on

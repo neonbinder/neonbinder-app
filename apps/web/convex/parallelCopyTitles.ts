@@ -67,6 +67,7 @@ import {
 import { LISTING_TITLE_MAX } from "./features/listingLimits";
 import { normalizeListingShortName, titleLevelValidator } from "./listingShortName";
 import { queueRetitledCardNow } from "./listingTitleRequeue";
+import { describedFeatureFactsValidator } from "./features/deriveCardFeatures";
 import type { ListingCardInputs } from "./features/generateListing";
 import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
 
@@ -133,6 +134,9 @@ const listingInputsValidator = v.object({
     ),
   ),
   sport: v.optional(v.string()),
+  // NEO-773 — the description's non-default attribute lines and the card's Notes.
+  describedFeatures: v.optional(describedFeatureFactsValidator),
+  notes: v.optional(v.string()),
 });
 
 /** The parallel row, when it resolves as a buildable parallel; throws otherwise. */

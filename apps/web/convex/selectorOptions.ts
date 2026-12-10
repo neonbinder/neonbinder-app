@@ -35,6 +35,7 @@ import {
   bornCardPrintRun,
   deriveCardObservedFeatures,
   deriveOwnLevelFeatures,
+  describedFeatureFactsValidator,
   inheritableFeatures,
   isTeamCardShape,
   normalizeFeatureValue,
@@ -8491,6 +8492,11 @@ export const previewListingTitle = query({
         ),
       ),
       sport: v.optional(v.string()),
+      // NEO-773 — the description's non-default attribute lines and the card's
+      // Notes (`ListingCardInputs.describedFeatures` / `.notes`). Not in the
+      // title, but the client re-assesses these inputs, so they ride along.
+      describedFeatures: v.optional(describedFeatureFactsValidator),
+      notes: v.optional(v.string()),
     }),
   }),
   handler: async (ctx, args) => {
