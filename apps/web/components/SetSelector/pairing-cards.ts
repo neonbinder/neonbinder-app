@@ -91,6 +91,8 @@ export type ReadyCandidate = {
   numberMinted?: true;
   /** NEO-591 (variations) — see `PairingCard.variationGroup`. */
   variationGroup?: string;
+  /** NEO-779 — Set Up link mode: the NB card this one pairs with; see `PairingCard.nbCardId`. */
+  nbCardId?: PairingCard["nbCardId"];
   /** NEO-496 — the server paired this card with a publisher checklist row. */
   checklistLink?: PairingCard["checklistLink"];
   teamLookup?: TeamLookup;
@@ -176,6 +178,8 @@ export function candidateToPairingCard(
     // token). `committable` keeps them.
     ...(c.numberMinted ? { numberMinted: true as const } : {}),
     ...(c.variationGroup ? { variationGroup: c.variationGroup } : {}),
+    // NEO-779: rides to the commit (which re-verifies it); `committable` keeps it.
+    ...(c.nbCardId ? { nbCardId: c.nbCardId } : {}),
     ...(c.bucket === "checklistOnly" && c._id ? { checklistRowId: c._id } : {}),
   };
 }

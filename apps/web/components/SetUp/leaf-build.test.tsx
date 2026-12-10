@@ -14,6 +14,7 @@ import {
   buildChecklistLeaf,
   buildParallelLeaf,
   commitConfirmedCards,
+  convexLeafBuildDeps,
   HELD_REFUSALS,
   NO_SPORT_ON_SAVE,
   NO_SPORT_ON_SYNC,
@@ -287,6 +288,77 @@ describe("a checklist job (CardChecklist's auto-keep branch)", () => {
   });
 });
 
+describe("an asked side that returned no cards is the one-source case (NEO-779)", () => {
+  const checklistOnly = (n: string, name: string, over: Record<string, unknown> = {}) => ({
+    _id: `c${n}`,
+    cardNumber: n,
+    cardName: name,
+    players: [name],
+    bucket: "checklistOnly" as const,
+    platformData: {},
+    ...over,
+  });
+  const askedTwo = { sources: ["bsc", "checklist"], attachedSides: ["bsc"] };
+
+  test("a brand-new leaf: BSC asked and empty, checklist rows only, keeps every card with no dialog", async () => {
+    const cards = [checklistOnly("1", "A"), checklistOnly("2", "B"), checklistOnly("3", "C")];
+    const { deps, log } = makeDeps({ cards, fetch: askedTwo });
+    expect(await buildChecklistLeaf(deps, LEAF, FAST)).toEqual({ kind: "built" });
+    expect(log).toEqual(["chain", "fetch", "resolve", "commit", "discard"]);
+    const sent = deps.commit.mock.calls[0][0] as unknown as { cards: Array<{ cardNumber: string }> };
+    expect(sent.cards.map((c) => c.cardNumber)).toEqual(["1", "2", "3"]);
+  });
+
+  test("two marketplaces asked, one empty: the other's cards are kept with no dialog", async () => {
+    const cards = [single("1", "A"), single("2", "B")];
+    const { deps } = makeDeps({
+      chain: BOTH_CHAIN,
+      cards,
+      fetch: { sources: ["bsc", "sportlots"], attachedSides: ["bsc", "sportlots"] },
+    });
+    expect(await buildChecklistLeaf(deps, LEAF, FAST)).toEqual({ kind: "built" });
+    expect(deps.commit).toHaveBeenCalledTimes(1);
+  });
+
+  test("a side that did answer still goes through matching: unpaired checklist rows park the job", async () => {
+    const cards = [
+      single("1", "A", { checklistLink: { via: "number", confidence: 1, checklistNumber: "1" } }),
+      checklistOnly("2", "B"),
+    ];
+    const { deps } = makeDeps({ cards, fetch: askedTwo });
+    expect(await buildChecklistLeaf(deps, LEAF, FAST)).toEqual({
+      kind: "parked",
+      batchId: "b1",
+      sources: ["bsc", "checklist"],
+    });
+    expect(deps.commit).not.toHaveBeenCalled();
+  });
+
+  test("a linking run: BSC asked and empty, the set's own rows only: no dialog, nothing is written", async () => {
+    const cards = [
+      checklistOnly("1", "A", { nbCardId: "nb1" }),
+      checklistOnly("2", "B", { nbCardId: "nb2" }),
+    ];
+    const { deps, log } = makeDeps({ cards, fetch: askedTwo });
+    expect(await buildChecklistLeaf(deps, LEAF, FAST)).toEqual({ kind: "built" });
+    expect(log).toEqual(["chain", "fetch", "resolve", "commit", "discard"]);
+    const sent = deps.commit.mock.calls[0][0] as unknown as { cards: unknown[] };
+    // No NB row is handed to the commit as a card to keep.
+    expect(sent.cards).toEqual([]);
+  });
+
+  test("a linking run where only some rows paired never sends the unpaired NB rows as cards", async () => {
+    // One source answered (BSC, paired to an NB card); the rest are NB rows only.
+    const cards = [
+      single("1", "A", { nbCardId: "nb1", checklistLink: { via: "number", confidence: 1, checklistNumber: "1" } }),
+    ];
+    const { deps } = makeDeps({ cards, fetch: { sources: ["bsc"] } });
+    expect(await buildChecklistLeaf(deps, LEAF, FAST)).toEqual({ kind: "built" });
+    const sent = deps.commit.mock.calls[0][0] as unknown as { cards: Array<{ nbCardId?: string }> };
+    expect(sent.cards.map((c) => c.nbCardId)).toEqual(["nb1"]);
+  });
+});
+
 describe("the resume tail after Match Cards' Confirm", () => {
   const result = (cards: Array<Record<string, unknown>>) =>
     ({ cards, conflictsByIndex: {} }) as unknown as PairingResult;
@@ -377,5 +449,34 @@ describe("a parallel job (the call ParallelBuildPanel makes)", () => {
   test("a throw fails with production's failedText", async () => {
     const deps = { buildParallel: vi.fn(async () => Promise.reject(new Error("boom"))) };
     expect(await buildParallelLeaf(deps as never, LEAF)).toEqual({ kind: "failed", failure: "Failed — boom" });
+  });
+});
+
+describe("link mode (NEO-779)", () => {
+  const call = () => ({
+    buildParallel: vi.fn(async (_args: { parallelId: string; waitKey: string; linkExisting?: true }) =>
+      ({ status: "built", mode: "addNew" }) as never,
+    ),
+  });
+
+  test("a linking run sends linkExisting; a plain run sends no such key", async () => {
+    const linking = call();
+    await buildParallelLeaf(linking, LEAF, { linking: true });
+    expect(linking.buildParallel.mock.calls[0][0]).toMatchObject({ parallelId: LEAF, linkExisting: true });
+
+    const plain = call();
+    await buildParallelLeaf(plain, LEAF);
+    expect(plain.buildParallel.mock.calls[0][0]).not.toHaveProperty("linkExisting");
+    const off = call();
+    await buildParallelLeaf(off, LEAF, { linking: false });
+    expect(off.buildParallel.mock.calls[0][0]).not.toHaveProperty("linkExisting");
+  });
+
+  test("the wizard's fetch always asks for the leaf's own cards", async () => {
+    const action = vi.fn(async (_ref: unknown, _args: Record<string, unknown>) => ({ success: true }));
+    const deps = convexLeafBuildDeps({ action } as never);
+    await deps.fetchChecklist({ selectorOptionId: LEAF } as never);
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(action.mock.calls[0][1]).toMatchObject({ selectorOptionId: LEAF, fromNbCards: true });
   });
 });

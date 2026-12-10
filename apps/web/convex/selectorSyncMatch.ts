@@ -46,9 +46,11 @@
  */
 
 import {
+  allocateSlots,
   detachSlot,
   idForSlot,
   primarySlot,
+  setPrimarySlotId,
   slotEntries,
   slotFacet,
   MAX_SLOT_LABEL_LENGTH,
@@ -1415,6 +1417,103 @@ export function unlinkStalePrimary(
     platformFacets: detached.platformFacets,
     primaryPlatformId:
       Object.keys(nextPrimary).length > 0 ? nextPrimary : undefined,
+  };
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// A variant-type sync never touches a `setName` slot (NEO-779 R-B2)
+// ───────────────────────────────────────────────────────────────────────────
+
+/**
+ * Does a variantType-level BSC sync meet a row whose primary BSC slot is
+ * tagged `setName`?
+ *
+ * Such a slot is the set id Map Base attached (`setVariantTypePlatformData`
+ * writes the set to its own slot and leaves the `variant` one alone). The
+ * variant-type sync refreshes the PRIMARY slot's id in place and tags it
+ * `variant`, and its unlink pass detaches a primary whose id the fetch did not
+ * return, so on this row either one would overwrite or drop the set link
+ * (invariant 5: link loss). The sync writes the variant id to the row's own
+ * `variant` slot instead (`setVariantSlotId`) and skips the unlink pass here.
+ */
+export function bscPrimaryIsSetName(
+  row: Pick<SlotBearingRow, "platformData" | "platformFacets" | "primaryPlatformId">,
+  level: string,
+  side: PlatformSide,
+): boolean {
+  if (level !== "variantType" || side !== "bsc") return false;
+  const slot = primarySlot(row, "bsc");
+  return slot !== undefined && slotFacet(row, "bsc", slot) === "setName";
+}
+
+/** The id held by the row's `variant`-tagged BSC slot, if it has one. */
+export function bscVariantSlotId(row: SlotBearingRow): string | undefined {
+  const entry = slotEntries(row, "bsc").find((e) => slotFacet(row, "bsc", e.slot) === "variant");
+  return entry?.id;
+}
+
+/**
+ * Write the variant id the sync fetched into the row's own `variant`-tagged BSC
+ * slot, leaving every other slot (the `setName` one above all) as it is: the
+ * existing variant slot is refreshed by key, else a new slot is allocated and
+ * tagged. The slot written is made primary, as a variant-type sync leaves it
+ * everywhere else. An id that already sits in a `setName` slot is not
+ * re-tagged; the row is returned unchanged.
+ */
+export function setVariantSlotId(
+  row: SlotBearingRow,
+  id: string,
+  label?: string,
+): {
+  platformData: PlatformDataShape;
+  platformLabels: { bsc?: Record<string, string>; sportlots?: Record<string, string> };
+  platformFacets: PlatformFacetShape;
+  platformSlotSeq: NonNullable<SlotBearingRow["platformSlotSeq"]>;
+  primaryPlatformId: { bsc?: string; sportlots?: string } | undefined;
+} {
+  const variantEntry = slotEntries(row, "bsc").find(
+    (e) => slotFacet(row, "bsc", e.slot) === "variant",
+  );
+  const held = slotEntries(row, "bsc").find((e) => e.id === id);
+  let slot: string | undefined;
+  let next: {
+    platformData: PlatformDataShape;
+    platformLabels: { bsc?: Record<string, string>; sportlots?: Record<string, string> };
+    platformFacets: PlatformFacetShape;
+    platformSlotSeq: NonNullable<SlotBearingRow["platformSlotSeq"]>;
+  };
+  if (variantEntry) {
+    // Refresh by key (NEO-137: the slot key is reused so cards keep resolving).
+    const asPrimary = {
+      ...row,
+      primaryPlatformId: { ...(row.primaryPlatformId ?? {}), bsc: variantEntry.slot },
+    };
+    const refreshed = setPrimarySlotId(asPrimary, "bsc", id, label);
+    next = refreshed;
+    slot = refreshed.slot;
+  } else if (held && slotFacet(row, "bsc", held.slot) === "setName") {
+    next = {
+      platformData: row.platformData,
+      platformLabels: row.platformLabels ?? {},
+      platformFacets: row.platformFacets ?? {},
+      platformSlotSeq: row.platformSlotSeq ?? {},
+    };
+    slot = undefined;
+  } else {
+    const alloc = allocateSlots(row, {
+      bsc: [{ id, facet: "variant", ...(label !== undefined ? { label } : {}) }],
+    });
+    next = alloc;
+    slot = alloc.slotByIdBySide.bsc[id];
+  }
+  if (!slot) return { ...next, primaryPlatformId: row.primaryPlatformId };
+  return {
+    ...next,
+    platformFacets: {
+      ...next.platformFacets,
+      bsc: { ...(next.platformFacets.bsc ?? {}), [slot]: "variant" as const },
+    },
+    primaryPlatformId: { ...(row.primaryPlatformId ?? {}), bsc: slot },
   };
 }
 

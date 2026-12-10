@@ -310,3 +310,73 @@ describe("planNewParallelCards — across sides", () => {
     expect(plan({ source, fetched }).copies).toHaveLength(1);
   });
 });
+
+describe("planNewParallelCards — attach (NEO-779, step 2's pairs)", () => {
+  test("a card pairing exactly once with a card holding no ref on that side is attached", () => {
+    const existing = [onParallel({ id: "p1", who: "Aidan Hutchinson", cardNumber: "142" })];
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-142", who: "Aidan Hutchinson", cardNumber: "142" })],
+      sportlots: [onMarketplace({ ref: "sl-142", who: "Aidan Hutchinson", cardNumber: "142" })],
+    };
+    const result = plan({ existing, fetched });
+    expect(result.attach).toEqual([
+      { cardId: "p1", side: "bsc", card: fetched.bsc[0] },
+      { cardId: "p1", side: "sportlots", card: fetched.sportlots[0] },
+    ]);
+    expect(result.born).toEqual([]);
+    expect(result.copies).toEqual([]);
+  });
+
+  test("only the side the card holds no ref on is attached", () => {
+    const existing = [
+      onParallel({ id: "p1", who: "Aidan Hutchinson", cardNumber: "142", slRef: "sl-142" }),
+    ];
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-142", who: "Aidan Hutchinson", cardNumber: "142" })],
+      sportlots: [onMarketplace({ ref: "sl-142", who: "Aidan Hutchinson", cardNumber: "142" })],
+    };
+    const result = plan({ existing, fetched });
+    expect(result.attach).toEqual([{ cardId: "p1", side: "bsc", card: fetched.bsc[0] }]);
+  });
+
+  test("a ref the card holds is never replaced: a different listing for it attaches nowhere", () => {
+    const existing = [
+      onParallel({ id: "p1", who: "Aidan Hutchinson", cardNumber: "142", bscRef: "b-old" }),
+    ];
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-new", who: "Aidan Hutchinson", cardNumber: "142" })],
+    };
+    expect(plan({ existing, fetched }).attach).toEqual([]);
+  });
+
+  test("a tie attaches nothing, either way round", () => {
+    const two = [
+      onParallel({ id: "p1", who: "Aidan Hutchinson", cardNumber: "142" }),
+      onParallel({ id: "p2", who: "Aidan Hutchinson", cardNumber: "142" }),
+    ];
+    const one = [onMarketplace({ ref: "b-a", who: "Aidan Hutchinson", cardNumber: "142" })];
+    expect(plan({ existing: two, fetched: { bsc: one } }).attach).toEqual([]);
+
+    const single = [onParallel({ id: "p1", who: "Aidan Hutchinson", cardNumber: "142" })];
+    const rivals = [
+      onMarketplace({ ref: "b-a", who: "Aidan Hutchinson", cardNumber: "142" }),
+      onMarketplace({ ref: "b-b", who: "Aidan Hutchinson", cardNumber: "142" }),
+    ];
+    expect(plan({ existing: single, fetched: { bsc: rivals } }).attach).toEqual([]);
+  });
+
+  test("a ref a parallel card already holds, and a card nothing claims, attach nothing", () => {
+    const existing = [
+      onParallel({ id: "p1", who: "Aidan Hutchinson", cardNumber: "142", bscRef: "b-142" }),
+    ];
+    const fetched = {
+      bsc: [
+        onMarketplace({ ref: "b-142", who: "Aidan Hutchinson", cardNumber: "142" }),
+        onMarketplace({ ref: "b-9", who: "Someone Else", cardNumber: "9" }),
+      ],
+    };
+    const result = plan({ existing, fetched });
+    expect(result.attach).toEqual([]);
+    expect(result.born).toHaveLength(1);
+  });
+});

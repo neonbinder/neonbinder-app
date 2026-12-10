@@ -14,7 +14,12 @@
 // reaches "Built 1 of 1 · Base: Built 2 cards"; Done returns to the Set Builder opened on the set's
 // own row (its drill path), where the two cards are on the Base, each born /25 (the checklist
 // brings no run, so the Base's default reached the built cards), and the row has no door any more
-// (a run whose every job is built has nothing to continue, and the set is no longer new).
+// (a run whose every job is built has nothing to continue, and no marketplace can link its cards).
+// NEO-779: that holds while SportLots is paused. With SportLots live (it lists the set by sport and
+// year, and Fetch had no SportLots link for the Base, so the build skipped it) the finished Build
+// says "Some cards still need linking." with "Link remaining cards" in Done's place, the spec leaves
+// by "Back to the Set Builder", and the row's door reads "Link remaining cards" (unproven while
+// SportLots is paused).
 //
 // R2: each step is proved by its own heading as it opens (the shell focuses it, so Enter from there
 // is the keyboard path), each held Next by its accessible state before the press, Map Base's own save
@@ -358,19 +363,33 @@ test(
     const results = page.getByRole("list", { name: "Build results" });
     await expect(results.getByRole("listitem").filter({ hasText: /^Base: / })).toHaveText("Base: Built 2 cards");
     await expect(page.getByText("Built 1 of 1", { exact: true }).first()).toBeVisible();
-    await expect(next("Done")).not.toHaveAttribute("aria-disabled", "true");
+    // NEO-779: a finished run whose set still has cards a marketplace could link offers the link run
+    // instead of Done. Paused SportLots and no BuySportsCards set id leave nothing to link.
+    const stillNeedLinking = page.getByText("Some cards still need linking.", { exact: true });
+    const linkRemaining = "Link remaining cards";
+    if (env.SL_PAUSED) {
+      await expect(next("Done")).not.toHaveAttribute("aria-disabled", "true");
+      await expect(stillNeedLinking).toHaveCount(0);
+      await expect(next(linkRemaining)).toHaveCount(0);
+    } else {
+      await expect(stillNeedLinking).toBeVisible();
+      await expect(next(linkRemaining)).not.toHaveAttribute("aria-disabled", "true");
+      await expect(next("Done")).toHaveCount(0);
+    }
     await expectAccessible(page, { label: "Set Up wizard: Build, built" });
-    await next("Done").click();
+    if (env.SL_PAUSED) await next("Done").click();
+    else await backToBuilder.click();
 
     // ══ BACK IN THE SET BUILDER, ON THE SET'S OWN ROW: the cards are on the Base, and a finished run
-    // has no door ══
+    // has no door (SportLots paused; live, its door is "Link remaining cards") ══
     await expect(setBuilderReady(page)).toBeVisible();
     // Done opens the set's drill path, not the Set Builder's root: the set's Base is listed with no drill.
     await expect(page).toHaveURL(/\/admin\/set-builder\?.*set=/);
     await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
-    // Every job built: nothing to continue, and the set is no longer new.
+    // Every job built: nothing to continue, and (SportLots paused) nothing any marketplace could link.
     await expect(page.getByRole("link", { name: "Continue set up", exact: true })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Set up this set", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: linkRemaining, exact: true })).toHaveCount(env.SL_PAUSED ? 0 : 1);
     // NEO-739: nothing built is pink (the ledger read "Built 2 cards", no Tidy Up), so no Tidy Up All.
     await expect(page.getByRole("button", { name: "Tidy Up All", exact: true })).toHaveCount(0);
     await columnOption(page, "Variant Types", "Base").click();

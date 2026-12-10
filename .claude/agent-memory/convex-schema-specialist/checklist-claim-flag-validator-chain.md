@@ -32,3 +32,11 @@ the re-sync diff would offer it on existing cards. Pin with convex-test
 round trips (addSections→rowsForLeaf, startCandidateBatch→getReadyCandidates,
 commit), since returns/args are validated there. See
 [[strict-returns-drift-is-invisible-to-typecheck]].
+
+A per-card field born in the fetch (not the parser; NEO-779's `nbCardId` is
+the model) needs the same validators minus the row ones, and three explicit
+maps that silently DROP an unlisted field (no error, just gone): the fetch's
+ReconciledCard → candidate-input map (the `...(card.variationGroup ? …)`
+block), the `getReadyCandidates` handler's row map, and the commit action's
+preview-card → chunk-card map. Adding the validators first (one small commit
+before parallel builders start) fixes the name; each map is the builder's.
