@@ -44,6 +44,11 @@ describe("the sets-to-build tile", () => {
     expect(link.getAttribute("href")).toBe("/admin");
   });
 
+  it("is a plain tile, not a labelled landmark", () => {
+    draw({ count: 12, capped: false });
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
   it("says 1 set to build in the singular", () => {
     draw({ count: 1, capped: false });
     expect(screen.getByRole("link", { name: "1 set to build Open Admin" })).toBeTruthy();

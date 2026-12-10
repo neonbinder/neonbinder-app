@@ -15,8 +15,8 @@
  * not the columns beneath them.
  */
 
-import { render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, useSearchParams } from "react-router";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -45,7 +45,17 @@ vi.mock("@/components/modules/SetSelector", () => ({
 // NEO-780: the resolver has its own tests; here only WHEN the page mounts it.
 vi.mock("@/components/SetSelector/SetDeepLinkResolver", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/components/SetSelector/SetDeepLinkResolver")>()),
-  default: ({ setId }: { setId: string }) => <div data-testid="deep-link-stub">{setId}</div>,
+  default: ({ setId, onResult }: { setId: string; onResult?: (found: boolean) => void }) => (
+    <div data-testid="deep-link-stub">
+      {setId}
+      <button type="button" onClick={() => onResult?.(false)}>
+        stub: set not found
+      </button>
+      <button type="button" onClick={() => onResult?.(true)}>
+        stub: set found
+      </button>
+    </div>
+  ),
 }));
 
 import AdminSetBuilderPage from "./page";
@@ -137,8 +147,69 @@ describe("AdminSetBuilderPage — credential gate", () => {
 
     renderPage("/admin/set-builder?set=abc");
 
-    expect(screen.getByTestId("deep-link-stub").textContent).toBe("abc");
+    expect(screen.getByTestId("deep-link-stub").textContent).toContain("abc");
     expect(screen.queryByTestId("set-selector-stub")).toBeNull();
+  });
+
+  describe("the deep link's live region", () => {
+    const both = [
+      { site: BSC, hasCredentials: true },
+      { site: SL, hasCredentials: true },
+    ];
+
+    // Stands in for the resolver's `replace`: drops `set` from the URL.
+    function Drop() {
+      const [, setParams] = useSearchParams();
+      return (
+        <button type="button" onClick={() => setParams({}, { replace: true })}>
+          drop set
+        </button>
+      );
+    }
+
+    function renderWithDrop(url: string) {
+      return render(
+        <MemoryRouter initialEntries={[url]}>
+          <AdminSetBuilderPage />
+          <Drop />
+        </MemoryRouter>,
+      );
+    }
+
+    it("is mounted, empty, around the resolver for a bare ?set=", () => {
+      setProfile(both);
+      renderPage("/admin/set-builder?set=abc");
+      const status = screen.getByRole("status");
+      expect(status.contains(screen.getByTestId("deep-link-stub"))).toBe(true);
+    });
+
+    it("has no live region for an ordinary visit", () => {
+      setProfile(both);
+      renderPage("/admin/set-builder");
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+
+    it("stays mounted through to the Set Builder, with no line, once the set is found", () => {
+      setProfile(both);
+      const { container } = renderWithDrop("/admin/set-builder?set=abc");
+      const status = screen.getByRole("status");
+      fireEvent.click(screen.getByRole("button", { name: "stub: set found" }));
+      fireEvent.click(screen.getByRole("button", { name: "drop set" }));
+      expect(screen.getByTestId("set-selector-stub")).not.toBeNull();
+      expect(container.contains(status)).toBe(true);
+      expect(screen.getByRole("status").textContent).toBe("");
+    });
+
+    it("says the set is gone, in the same live region, after a failed deep link", () => {
+      setProfile(both);
+      renderWithDrop("/admin/set-builder?set=abc");
+      const status = screen.getByRole("status");
+      fireEvent.click(screen.getByRole("button", { name: "stub: set not found" }));
+      fireEvent.click(screen.getByRole("button", { name: "drop set" }));
+      expect(screen.getByTestId("set-selector-stub")).not.toBeNull();
+      expect(screen.getByRole("status")).toBe(status);
+      expect(status.textContent).toBe("That set isn't around anymore. Pick one below.");
+    });
   });
 
   it("NEO-780: a full drill (sport above the set) opens the cascade as before", () => {

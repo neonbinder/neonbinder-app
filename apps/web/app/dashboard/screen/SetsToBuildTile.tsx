@@ -11,7 +11,7 @@ export default function SetsToBuildTile() {
   if (!sets || sets.count <= 0) return null;
   const n = `${sets.count.toLocaleString("en-US")}${sets.capped ? "+" : ""}`;
   return (
-    <section aria-label="Sets to build" className="min-w-0 max-w-2xl">
+    <div className="min-w-0 max-w-2xl">
       <Link
         to={SETS_TO_BUILD_HREF}
         className="shadow-offset group flex min-h-11 min-w-0 max-w-sm flex-col gap-1 rounded-2xl border border-rule bg-raised p-4 hover:border-neon-orange focus-outline"
@@ -23,6 +23,6 @@ export default function SetsToBuildTile() {
           Open Admin
         </span>
       </Link>
-    </section>
+    </div>
   );
 }

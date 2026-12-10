@@ -1,4 +1,5 @@
 import { useQuery } from "convex/react";
+import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { api } from "@/convex/_generated/api";
 import SetSelector from "@/components/modules/SetSelector";
@@ -33,6 +34,12 @@ export default function AdminSetBuilderPage() {
   // its chain; it is resolved to the full drill before the cascade mounts.
   const [searchParams] = useSearchParams();
   const bareSet = bareSetParam(searchParams);
+  // The one live region for the deep link. It mounts empty with the first bare
+  // `?set=` and stays through the cascade, so the resolver's line and the
+  // not-found line are text added to a region that already exists.
+  const [armed, setArmed] = useState(false);
+  if (bareSet && !armed) setArmed(true);
+  const [missed, setMissed] = useState(false);
 
   if (profile === undefined) {
     return (
@@ -103,7 +110,16 @@ export default function AdminSetBuilderPage() {
         </p>
       </div>
 
-      {bareSet ? <SetDeepLinkResolver setId={bareSet} /> : <SetSelector />}
+      {(armed || bareSet) && (
+        <div role="status">
+          {bareSet ? (
+            <SetDeepLinkResolver setId={bareSet} onResult={(found) => setMissed(!found)} />
+          ) : missed ? (
+            <p className="text-sm text-ink-3">That set isn&apos;t around anymore. Pick one below.</p>
+          ) : null}
+        </div>
+      )}
+      {bareSet ? null : <SetSelector />}
     </div>
   );
 }

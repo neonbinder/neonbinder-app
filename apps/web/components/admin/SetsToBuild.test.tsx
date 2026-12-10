@@ -52,7 +52,7 @@ describe("the Sets to build section", () => {
   it("lists each set with the sport and the one link its Base calls for", async () => {
     mocks.query.mockResolvedValue(list());
     draw();
-    expect(await screen.findByRole("heading", { name: "Sets to build 2" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /^Sets to build\s*,\s*2$/ })).toBeTruthy();
     expect(screen.getByText("Baseball")).toBeTruthy();
     expect(screen.getByText("Football")).toBeTruthy();
 
@@ -63,6 +63,25 @@ describe("the Sets to build section", () => {
     const sync = screen.getByRole("link", { name: "Sync 2026 Prizm Draft Picks" });
     expect(sync.getAttribute("href")).toBe("/admin/set-builder?set=s2");
     expect(sync.textContent).toBe("Sync");
+  });
+
+  it("reads the sport as each link's description, and keeps the link names", async () => {
+    mocks.query.mockResolvedValue(list());
+    draw();
+    const setUp = await screen.findByRole("link", { name: "Set up 2026 Topps Chrome" });
+    const sync = screen.getByRole("link", { name: "Sync 2026 Prizm Draft Picks" });
+    expect(setUp.getAttribute("aria-label")).toBe("Set up 2026 Topps Chrome");
+    expect(sync.getAttribute("aria-label")).toBe("Sync 2026 Prizm Draft Picks");
+    expect(document.getElementById(setUp.getAttribute("aria-describedby")!)?.textContent).toBe("Baseball");
+    expect(document.getElementById(sync.getAttribute("aria-describedby")!)?.textContent).toBe("Football");
+  });
+
+  it("separates the heading's label from its count for a screen reader", async () => {
+    mocks.query.mockResolvedValue(list());
+    draw();
+    const h2 = await screen.findByRole("heading", { name: /Sets to build/ });
+    const hidden = h2.querySelector(".sr-only");
+    expect(hidden?.textContent).toBe(",");
   });
 
   it("never puts the words Set Builder in a link's name", async () => {
@@ -88,7 +107,7 @@ describe("the Sets to build section", () => {
   it("says 50+ when the list was capped", async () => {
     mocks.query.mockResolvedValue(list({ total: 50, capped: true }));
     draw();
-    expect(await screen.findByRole("heading", { name: "Sets to build 50+" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /^Sets to build\s*,\s*50\+$/ })).toBeTruthy();
   });
 
   it("draws nothing for an empty list", async () => {
