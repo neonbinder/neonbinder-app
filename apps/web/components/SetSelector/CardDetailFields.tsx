@@ -1894,7 +1894,7 @@ export function CardDetailFields({
       )}
 
       {/* NEO-367 — Notes: NB's own facts about the card ("short print,
-          about 1:120 packs"). Not listing copy, and no sync writes it. */}
+          about 1:120 packs"). NEO-773: the listing description states them; no sync writes them. */}
       {has("notes") && (
         <div>
           <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wide text-ink-3 mb-1">
