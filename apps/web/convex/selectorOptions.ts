@@ -7778,11 +7778,11 @@ export const updateCard = mutation({
     // NEO-367 — NB's own note about the card. "" clears it, like every other
     // string here; see `normalizeCardNotes`.
     notes: v.optional(v.string()),
-    // NEO-24: full-replacement features patch. Callers pass the entire
-    // desired map (or omit). Per-key edits should go through
-    // `setCardFeature` so the propagation-engine semantics around the
-    // "matches old set-level value" rule stay consistent.
-    features: featuresValidator,
+    // NEO-773 (security): there is no `features` argument. A card's features
+    // are edited one key at a time through `setCardFeature`, the one door that
+    // normalises, bounds (one line, 200 characters) and validates a value. A
+    // full-replacement map here skipped all three, so it was removed: nothing
+    // sent it, and a caller that does is refused by the argument validator.
     /**
      * NEO-556 — "No Team": the operator says this card carries no team.
      *
@@ -9115,12 +9115,15 @@ function applyFeatureEdit(
     delete cleared[key];
     return cleared;
   }
+  // NEO-773 (security): the length and line-break refusals run FIRST, on the
+  // raw value. `normalizeFeatureValue` and `validateFeatureValue` echo the
+  // value in their errors, and an oversized one must not reach logs. A
+  // ConvexError, so the operator reads the sentence, not "Server Error".
+  if (/[\r\n]/.test(value)) throw new ConvexError(FEATURE_TEXT_LINE_BREAK_REFUSAL);
+  if (value.length > FEATURE_TEXT_MAX) throw new ConvexError(FEATURE_TEXT_TOO_LONG_REFUSAL);
   // NEO-773: "35pt" is saved as "35", then validated as what will be stored.
   const normalized = normalizeFeatureValue(key, value);
   validateFeatureValue(key, normalized);
-  // A ConvexError, so the operator reads the sentence, not "Server Error".
-  if (/[\r\n]/.test(normalized)) throw new ConvexError(FEATURE_TEXT_LINE_BREAK_REFUSAL);
-  if (normalized.length > FEATURE_TEXT_MAX) throw new ConvexError(FEATURE_TEXT_TOO_LONG_REFUSAL);
   return { ...(existing ?? {}), [key]: normalized };
 }
 

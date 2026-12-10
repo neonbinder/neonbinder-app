@@ -2067,4 +2067,50 @@ describe("a free-text feature value is one line of at most 200 characters (NEO-7
     await write("Spanish");
     expect((await t.run(async (ctx) => ctx.db.get(subtree.cardIds[0])))!.features?.language).toBe("Spanish");
   });
+
+  test("updateCard has no features argument: a full-replacement map is refused and nothing is written", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const subtree = await seedSubtree(t, { cardFeaturesPerIndex: { 0: { language: "Spanish" } } });
+    const before = await t.run(async (ctx) => ctx.db.get(subtree.cardIds[0]));
+
+    // Cast: the argument no longer exists, which is the point.
+    await expect(
+      asAdmin.mutation(api.selectorOptions.updateCard, {
+        id: subtree.cardIds[0],
+        features: { signedBy: "a\nb" },
+      } as never),
+    ).rejects.toThrow();
+    await expect(
+      asAdmin.mutation(api.selectorOptions.updateCard, {
+        id: subtree.cardIds[0],
+        features: { signedBy: "x".repeat(5000) },
+      } as never),
+    ).rejects.toThrow();
+
+    expect(await t.run(async (ctx) => ctx.db.get(subtree.cardIds[0]))).toEqual(before);
+  });
+
+  test("the length refusal comes before the value is validated, so a 5000-character invalid era is never echoed", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const subtree = await seedSubtree(t);
+    const huge = "Q".repeat(5000);
+
+    const refusal = await asAdmin
+      .mutation(api.selectorOptions.setSelectorOptionFeature, {
+        selectorOptionId: subtree.sportId,
+        key: "era",
+        value: huge,
+      })
+      .then(
+        () => null,
+        (error: unknown) => error as Error,
+      );
+    expect(refusal).not.toBeNull();
+    expect(refusal!.message).toContain(TOO_LONG);
+    expect(refusal!.message).not.toContain("QQQQQ");
+    expect(JSON.stringify((refusal as { data?: unknown }).data ?? "")).not.toContain("QQQQQ");
+    expect((await t.run(async (ctx) => ctx.db.get(subtree.sportId)))!.features?.era).toBeUndefined();
+  });
 });

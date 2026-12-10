@@ -98,6 +98,7 @@ export default function CardFeaturesEditor({
       {expanded && (
         <div
           id={panelId}
+          role="group"
           className="mt-5 border border-rule-strong rounded p-2 space-y-1.5"
           aria-label="Card features editor"
         >

@@ -23,4 +23,10 @@ describe("descriptionAsHtml (NEO-773)", () => {
     expect(descriptionAsHtml("ab\ncd", 5)).toBe("ab");
     expect(descriptionAsHtml("ab\ncd", 6)).toBe("ab<br>");
   });
+
+  test("a surrogate pair is kept or dropped whole, never cut in half", () => {
+    // U+1F600 is two UTF-16 units: "a" plus it is 3.
+    expect(descriptionAsHtml("a\u{1F600}", 2)).toBe("a");
+    expect(descriptionAsHtml("a\u{1F600}", 3)).toBe("a\u{1F600}");
+  });
 });

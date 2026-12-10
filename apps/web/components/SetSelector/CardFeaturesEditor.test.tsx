@@ -360,6 +360,13 @@ describe("CardFeaturesEditor — the features toggle is one button (NEO-773)", (
     expect(document.getElementById(controls!)).toBe(panel);
   });
 
+  it("the open panel is a named group, so its label is announced", () => {
+    renderCollapsed();
+    fireEvent.click(screen.getByRole("button", { name: "Show features editor" }));
+    const panel = screen.getByRole("group", { name: "Card features editor" });
+    expect(panel).toBe(screen.getByLabelText("Card features editor"));
+  });
+
   it("two editors on one page get distinct panel ids", () => {
     render(
       <>
