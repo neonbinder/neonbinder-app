@@ -186,3 +186,4 @@
 - [Testing seed fixture audit](testing-seed-fixture-audit-pattern.md) — seed selectors and target pickers: env gate, identity, owner-scoped reads, write-path guard
 - [Fake card-scoped fault fallthrough](patterns_fake_card_scoped_fault_fallthrough.md) — fake-bsc: no-ns scope + cardId reads every ns's rules; new cardId source reopens it
 - [Collector release vs drain lease](patterns_collector_release_vs_drain_lease.md) — public release of a held drain link must refuse while a run holds the lease
+- [Seed mark in preserved field](patterns_seed_mark_in_preserved_field.md) — seed sentinel in a field the writer prepends survives takeover; key on a writer-only field
