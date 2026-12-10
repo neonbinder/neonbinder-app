@@ -2522,7 +2522,7 @@ refractors under `variant=parallel`; Base is 352 cards and the real Base paralle
 
 One flow, `admin-sets-to-build`, **sole writer of the whole sport-year** and **fresh-only** (it needs
 the set's Base empty at the start; a second run on one seed fails there by name: re-seed first).
-Nothing removes the built Base: the next seed is its cleanup. It proves /admin's "Sets to build" on a
+Nothing removes the built Base: the next seed is its cleanup. It proves the "Sets to Build" admin tab on a
 set it owns: the row's "Set up" door (no Base cards) opens the Set Up wizard, a hand-added Base card
 turns it into "Sync" (opens the Set Builder on the set), and the row leaves the list once the Base
 holds BSC-linked cards.
@@ -2530,7 +2530,7 @@ holds BSC-linked cards.
 | | |
 | -- | -- |
 | why Tennis | the sport row carries a BSC id and no SportLots id, so the whole path is BSC-only whether SportLots is paused or live; no other spec reads or writes Tennis. BSC lists 8 Tennis 2026 sets, so the year adds 8 rows to the list, all newer than the seed's |
-| the drill | `openOneMarketplaceSetBase` Tennis > 2026 > All Brands > `Panini Instant` (R9): the year-wide Sets sync (BSC only) creates the year's 8 sets and mints `Panini`; selecting the set syncs its Variant Types (`Base`, `Insert`); the Base picker is cancelled. Hub label `2026 Panini Panini Instant` |
+| the drill | `openOneMarketplaceSetBase` Tennis > 2026 > All Brands > `Panini Instant` (R9): the year-wide Sets sync (BSC only) creates the year's 8 sets and mints `Panini`; selecting the set syncs its Variant Types (`Base`, `Insert`); the Base picker is cancelled. List label `2026 Panini Panini Instant` |
 | writes | the year's 8 sets and their brand rows (sync, additive); Panini Instant's Variant Types; a Set Up run (opening the wizard starts its marketplace fetch, NEO-691); one hand-added Base card `#99 stb<attempt token>` (prefix `stb`), deleted in-flow; the Base's 4 BSC cards, saved with a pasted checklist (`number,player,team`, rows 1-4 Jannik Sinner, `No Team`: a claim, so no card-listing read). Match Cards sits out (BSC and the checklist agree on every card). The walk opens on Jannik Sinner (no Tennis player of that name) and is closed with Save for later: no player is created |
 | recorded reads | Tennis's year list, the 2026 year-wide set list, Panini Instant's filters (Variant Types, Base picker), Base results, and whatever the wizard's background fetch asks (its Insert's 3 autographs), recorded 2026-12-10 |
 | tied to the year | the list is the current UTC year's: on 2027-01-01 the spec fails at its first assert, by name, until a 2027 set is picked, recorded and registered here |

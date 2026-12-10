@@ -1,12 +1,13 @@
 ---
 name: patterns-sets-to-build-list-and-set-deep-link
-description: NEO-780 /admin "Sets to build" - seed fills it with hundreds of current-year BSC sets, 50 newest shown; following a row starts a real-set fetch; prove ?set= deep links on 2024 Topps Chrome
+description: NEO-780 /admin/sets-to-build tab (moved off the hub) - seed fills it with hundreds of current-year BSC sets, 50 newest shown; following a row starts a real-set fetch; prove ?set= deep links on 2024 Topps Chrome
 metadata:
   type: reference
 ---
 
 - The seed's year-wide current-year Sets sync (setup.spec, Baseball) leaves ~350 BSC sets with no Base, so the
-  hub section reads "Sets to build , N+" and shows only the 50 NEWEST by set creation. A seed-created set you
+  page's h2/region reads "Sets to Build , N+" (bare "Sets to Build" until the once-on-mount read lands, so
+  wait on the counted name) and shows only the 50 NEWEST by set creation. A seed-created set you
   pick is almost never among them; only a set row created after the seed (a new Sets sync) would be.
 - Never click a row's door on a seed set: the Set Up wizard (NEO-691) and the Set Builder cascade (first-entry
   Variant Types sync) both start that set's BSC fetch, an unregistered write and usually an unrecorded 501.
@@ -18,13 +19,18 @@ metadata:
 - Bad id: `getByRole("status").filter({ hasText: "That set isn't around anymore. Pick one below." })`; URL
   is bare `/admin/set-builder`. --expect with that apostrophe text did not match the error; use the line number.
 - Non-admin: `signIn("/admin", { account: "new-profile" })` redirects to /dashboard (no admin role).
-- Dashboard tile's accessible name is "N sets to build Open Admin" (with the space).
+- Since f1df2a86 the list is its own tab, `/admin/sets-to-build` (nav "Admin sections", 2nd link after Set
+  Builder; order proved by `nth(i)` + `toHaveAccessibleName`, aria-current="page" on it). The hub card's link
+  name starts "Sets to Build This year's sets"; the tab's is exactly "Sets to Build" (use exact: true).
+  Dashboard tile: "N sets to build Open Sets to Build", href /admin/sets-to-build. Wizard/Set Builder Back
+  returns to the tab. A tab-order plant reds early (before the build), so the seed stays usable for the
+  final unplanted run: seed -> plant --expect -> run --project both, no second --fresh.
 
 **Owning a listed set (follow-up):** Tennis carries a BSC id and NO SportLots id, so Tennis > current year >
 All Brands is BSC-only in both modes and its year-wide sync adds only ~8 sets (all newer than the seed's,
 so inside the visible 50). `openOneMarketplaceSetBase` there creates the sets AND the set's Variant Types,
 which the wizard needs: a set with no Base type gets a "Set up" row, but the wizard refuses it ("Set Up is
-for a set with no cards yet.", eligibility wants exactly one Base). Hub label = year + brand + set
+for a set with no cards yet.", eligibility wants exactly one Base). List label = year + brand + set
 ("2026 Panini Panini Instant"). Row locator: `section.getByRole("listitem").filter({ has: page.getByRole(
 "link", ...) })` (a section-rooted `has` never matches). Pair "row gone" with the row after it in
 `allInnerTexts()` order (older; newest first). Hand card + delete flips Set up -> Sync -> Set up live.

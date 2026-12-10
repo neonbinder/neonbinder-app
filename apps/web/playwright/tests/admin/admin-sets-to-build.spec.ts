@@ -1,17 +1,18 @@
-// NEO-780 (R1) — an admin's way to this year's sets still to build: the dashboard's "N sets to build"
-// tile opens /admin, whose "Sets to build" section lists each of this year's BuySportsCards sets
-// whose Base has no BSC-linked card, each with one door that follows the set's own data, and the
-// row leaves the list once the Base holds a BSC-linked card.
+// NEO-780 (R1) — an admin's way to this year's sets still to build: the "Sets to Build" admin tab
+// (`/admin/sets-to-build`, right after Set Builder in the Admin sections strip; also the hub's card
+// and the dashboard's "N sets to build" tile) lists each of this year's BuySportsCards sets whose
+// Base has no BSC-linked card, each with one door that follows the set's own data, and the row
+// leaves the list once the Base holds a BSC-linked card. The /admin hub no longer draws the list.
 //
 // R2, on a set this spec owns (Tennis › 2026 › Panini Instant, below):
 // - Set up: with no Base cards the row reads "Set up <label>" and opens the Set Up wizard on the set
-//   (`/admin/set-builder/set-up?set=<id>`, its first step); Back returns to /admin with the row.
+//   (`/admin/set-builder/set-up?set=<id>`, its first step); Back returns to the tab with the row.
 // - Sync: a card added by hand to the Base (no BSC link) turns the same row into "Sync <label>",
 //   which opens the Set Builder on the set from the bare `?set=<id>`, rewriting the URL to the full
-//   drill (the columns show the set); that link was replaced, not stacked, so Back returns to /admin.
+//   drill (the columns show the set); that link was replaced, not stacked, so Back returns to the tab.
 //   Deleting the card turns the row back into "Set up" (the list reads the set's data live).
 // - Leaves the list: the Base's checklist fetched from BSC (with the set's checklist pasted first,
-//   GUIDE "Checklist first") saves BSC-linked cards, and /admin reloaded lists the set no more. The
+//   GUIDE "Checklist first") saves BSC-linked cards, and the tab reloaded lists the set no more. The
 //   absence is paired with the row that sat right after it (older; the list is newest first), still
 //   listed, so it cannot pass on a list cut short by its 50-row cap.
 // - A `?set=` link to something that is not a set opens the plain Set Builder with a line saying so.
@@ -44,10 +45,12 @@ import { expectMatchCardsSkipped, savedLine, usePastedChecklist } from "../../su
 import { saveForLater, settleWalkAfterCommit } from "../../support/tidy-walk";
 
 const CURRENT_YEAR = new Date().getUTCFullYear();
-const SECTION_NAME = /^Sets to build\s*,\s*\d[\d,]*\+?$/;
+const SECTION_NAME = /^Sets to Build\s*,\s*\d[\d,]*\+?$/;
+const SETS_TO_BUILD = "/admin/sets-to-build";
+const ON_THE_TAB = /\/admin\/sets-to-build$/;
 const GONE_LINE = "That set isn't around anymore. Pick one below.";
 
-/** The owned set: its ancestors, its name in the Sets column, and its label on the hub. */
+/** The owned set: its ancestors, its name in the Sets column, and its label on the list. */
 const FIXTURE = { sport: "Tennis", year: "2026", manufacturer: "All Brands", set: "Panini Instant" } as const;
 const BRAND = "Panini";
 const LABEL = `${FIXTURE.year} ${BRAND} ${FIXTURE.set}`;
@@ -71,16 +74,44 @@ test(
     // R2 precondition: the Base holds no card (a second run on this seed fails here or below: fresh-only).
     await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
 
-    // ══ The dashboard tile: at least one set to build, a link to /admin ══
+    // ══ The dashboard tile: at least one set to build, a link to the tab ══
     await page.goto("/dashboard");
-    const tile = page.getByRole("link", { name: /^\d[\d,]*\+? sets? to build Open Admin$/ });
+    const tile = page.getByRole("link", { name: /^\d[\d,]*\+? sets? to build Open Sets to Build$/ });
     await expect(tile).toBeVisible();
+    await expect(tile).toHaveAttribute("href", SETS_TO_BUILD);
     await expectAccessible(page, { label: "Dashboard with the sets-to-build tile" });
     await tile.click();
-
-    // ══ The hub: the section, and the set's row with its Set up door ══
-    await expect(page).toHaveURL(/\/admin$/);
+    await expect(page).toHaveURL(ON_THE_TAB);
     const section = page.getByRole("region", { name: SECTION_NAME });
+    // The list is read once on mount: the h2 carries the count once it has landed.
+    await expect(section.getByRole("heading", { level: 2, name: SECTION_NAME })).toBeVisible();
+    // Navigation lives in the URL: Back is the dashboard and its tile again.
+    await page.goBack();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(tile).toBeVisible();
+
+    // ══ The hub: no list any more; its card and the section tab lead to Sets to Build ══
+    await page.goto("/admin");
+    const hubCard = page.getByRole("link", { name: /^Sets to Build This year's sets/ });
+    await expect(hubCard).toBeVisible();
+    await expect(hubCard).toHaveAttribute("href", SETS_TO_BUILD);
+    // R2: the absence beside the hub's own card above, on the same live page.
+    await expect(page.getByRole("region", { name: /^Sets to Build/ })).toHaveCount(0);
+    const tabs = page.getByRole("navigation", { name: "Admin sections" });
+    const tab = tabs.getByRole("link", { name: "Sets to Build", exact: true });
+    const setBuilderTab = tabs.getByRole("link", { name: "Set Builder", exact: true });
+    // The tab sits right after Set Builder, before Players.
+    await expect(tabs.getByRole("link").nth(0)).toHaveAccessibleName("Set Builder");
+    await expect(tabs.getByRole("link").nth(1)).toHaveAccessibleName("Sets to Build");
+    await expect(tabs.getByRole("link").nth(2)).toHaveAccessibleName("Players");
+    await expect(tab).not.toHaveAttribute("aria-current", "page");
+    await tab.click();
+    await expect(page).toHaveURL(ON_THE_TAB);
+    await expect(page.getByRole("heading", { level: 1, name: "Admin", exact: true })).toBeVisible();
+    await expect(tab).toHaveAttribute("aria-current", "page");
+    await expect(setBuilderTab).not.toHaveAttribute("aria-current", "page");
+
+    // ══ The tab: the section, and the set's row with its Set up door ══
     await expect(section.getByRole("heading", { level: 2, name: SECTION_NAME })).toBeVisible();
     const setUpDoor = section.getByRole("link", { name: `Set up ${LABEL}`, exact: true });
     const syncDoor = section.getByRole("link", { name: `Sync ${LABEL}`, exact: true });
@@ -106,9 +137,9 @@ test(
       expect(box!.x).toBeGreaterThanOrEqual(0);
       expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width);
     }
-    await expectAccessible(page, { label: "Admin hub with Sets to build" });
+    await expectAccessible(page, { label: "Sets to Build with rows" });
 
-    // ══ Set up: the wizard on the set, Back to the hub ══
+    // ══ Set up: the wizard on the set, Back to the tab ══
     await setUpDoor.click();
     await expect(page).toHaveURL(/\/admin\/set-builder\/set-up\?set=[^&]+(&step=checklist)?$/);
     const setId = new URL(page.url()).searchParams.get("set");
@@ -116,14 +147,15 @@ test(
     await expect(page.getByRole("region", { name: `Set up ${FIXTURE.year} ${FIXTURE.set}`, exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { level: 2, name: "Checklist", exact: true })).toBeVisible();
     await page.goBack();
-    await expect(page).toHaveURL(/\/admin$/);
+    await expect(page).toHaveURL(ON_THE_TAB);
+    await expect(tab).toHaveAttribute("aria-current", "page");
     await expect(setUpDoor).toBeVisible();
 
     // ══ Sync: a hand-added Base card (no BSC link) turns the door into the Set Builder's ══
     await openOneMarketplaceSetBase(page, env, FIXTURE);
     await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
     await addCardViaForm(page, HAND_CARD);
-    await page.goto("/admin");
+    await page.goto(SETS_TO_BUILD);
     await expect(syncDoor).toBeVisible();
     await expect(setUpDoor).toHaveCount(0);
     await expect(syncDoor).toHaveAttribute("href", `/admin/set-builder?set=${setId}`);
@@ -137,9 +169,9 @@ test(
     await expect(page.getByRole("button", { name: new RegExp(`^Sets: ${escapeRe(FIXTURE.set)}( .*)? — change$`) })).toBeVisible();
     await expect(page.getByText(GONE_LINE)).toHaveCount(0);
     await expectAccessible(page, { label: "Set Builder opened from a set link" });
-    // The bare link was replaced, not stacked: Back leaves the Set Builder for the hub.
+    // The bare link was replaced, not stacked: Back leaves the Set Builder for the tab.
     await page.goBack();
-    await expect(page).toHaveURL(/\/admin$/);
+    await expect(page).toHaveURL(ON_THE_TAB);
     await expect(syncDoor).toBeVisible();
 
     // The card deleted, the Base is empty again: the row is back to Set up.
@@ -147,7 +179,7 @@ test(
     await deleteCardButton(page, HAND_CARD.cardNumber).click();
     await confirmDeleteCardButton(page, HAND_CARD.cardNumber).click();
     await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
-    await page.goto("/admin");
+    await page.goto(SETS_TO_BUILD);
     await expect(setUpDoor).toBeVisible();
     await expect(syncDoor).toHaveCount(0);
     // The row right after this one is older (newest first): the pair for the absence below.
@@ -175,7 +207,7 @@ test(
     await settleWalkAfterCommit(page, savedLine(page, BASE_CARDS.length), { opens: true });
     await saveForLater(page);
 
-    await page.goto("/admin");
+    await page.goto(SETS_TO_BUILD);
     await expect(section.getByRole("heading", { level: 2, name: SECTION_NAME })).toBeVisible();
     await expect(olderRow).toBeVisible();
     await expect(ownRow).toHaveCount(0);
