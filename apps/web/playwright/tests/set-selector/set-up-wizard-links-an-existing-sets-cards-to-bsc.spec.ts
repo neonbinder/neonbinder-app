@@ -1,42 +1,46 @@
-// NEO-779 (R1): the Set Up wizard links an existing set's own cards to BuySportsCards. A set that
-// already holds cards, whose Base no marketplace has been linked to, shows "Set up this set"; the
-// wizard opens at Fetch with the Checklist step skipped ("Uses this set's cards"), maps the Base,
-// and Build's Match Cards pairs BSC's cards with the set's own cards (names first, numbers confirm)
-// with a third column for the set's cards. Confirming attaches the BSC ids to those cards: none is
-// added, renamed or renumbered, and the door is gone because nothing is left to link.
+// NEO-779 (R1): the Set Up wizard links an existing set's own cards to BuySportsCards. A set built
+// before BSC could be asked (its cards carry no BSC id) shows "Link remaining cards" once its run is
+// finished; the wizard opens at Fetch with the Checklist step skipped ("Uses this set's cards"),
+// Fetch gives the Base its BSC variant (the production Variant Types sync), and Build's Match Cards
+// pairs BSC's cards with the set's own cards (names first, numbers confirm) with a third column for
+// the set's leftover card. Confirming attaches the BSC ids to those cards: none is added, renamed or
+// renumbered, and the door is gone because nothing is left to link.
 //
 // R2, in order:
-// - The door: "Set up this set" on the set's own row once its Base holds hand-added cards.
-// - Fetch is where it opens (`step=fetch`); the rail reads "Checklist, skipped" with the line
-//   "Uses this set's cards"; the footer has no Back (the step before it is skipped).
-// - Map Base: Next from Fetch maps the Base (BSC offers the one base; the step saves a lone
-//   pre-pick itself, NEO-724), and the rail then marks Map Base done.
-// - Build: "Match Cards for Base" opens Match Cards in link mode: the third column is
-//   "Set cards only (1)" (the one card BSC does not list), the leftover card is a "Select #<n>
-//   <name>" radio in "Pick a set card to link" with no Keep control, and the one pair whose
-//   numbers differ (NB's NNO against BSC's 1, names agree) carries the "Numbers differ" note. No
-//   BSC card is left over ("BSC only (0)"), so nothing would be added.
-// - Confirm: the row builds; back on the Set Builder the Base still lists exactly the 19 cards
-//   it had, #NNO still Colin Baustad, no card #1 (the BSC number never overwrote NB's), and the
-//   NB-only card is still there.
+// - The first build (the fixture's own run, below) makes the 19 cards from the checklist alone: BSC
+//   is skipped for the Base (no BSC variant yet), so Match Cards holds "BSC only (0)" and
+//   "Checklist only (19)", all kept; the row builds and the step says "Some cards still need linking.".
+// - The door: "Link remaining cards" on the set's own row, its href opening `step=fetch`.
+// - Fetch: the rail reads "Checklist, skipped" with the line "Uses this set's cards"; the footer has
+//   no Back (the step before it is skipped); Next waits on BSC (the variant sync and the lists).
+// - Build: Next from Fetch goes past Map Base and Attributes (checked by the first run, NEO-724);
+//   Build offers Build it with "Some cards still need linking.", and "Match Cards for Base" opens
+//   Match Cards in link mode: "BSC only (0)" (nothing would be
+//   added), the third column "Set cards only (1)" holding only the card BSC does not list, as a
+//   "Select #19 <name>" radio with no Keep control and no "Checklist only" column; the one pair
+//   whose numbers differ (NB's NNO against BSC's 1, names agree) carries "Numbers differ".
+// - Confirm: back on the Set Builder the Base still lists exactly its 19 cards, #NNO still Colin
+//   Baustad (BSC's 1 never overwrote NB's number), #18 Garry Unger, and the NB-only #19.
 // - The door is gone ("Set up this set", "Continue set up" and "Link remaining cards" all absent,
-//   paired with the set's Variant Types listing its Base): every part with cards is linked.
-//   No per-card BSC link is shown anywhere in the UI, so the door is the perceivable proof that
-//   the set now resolves on BSC; the card list proves nothing was inserted, renamed or renumbered.
+//   paired with the set's Variant Types listing its Base). The door reads the Base's BSC variant,
+//   not the cards, so it is not the linking proof: no per-card BSC link is shown anywhere in the
+//   UI, and the confirmed Match Cards pairs are; the card list proves nothing was inserted,
+//   renamed or renumbered.
 //
 // FIXTURE (R7a, SET-REGISTRY.md: "Hockey → 1995 → Unknown (via the All Brands view) → Tulsa Oilers
 // CHL"): a REAL set, because link mode needs a set that carries BuySportsCards' set id (a hand-made
-// set never does). This spec is its SOLE WRITER and is FRESH-ONLY: a rerun on the same seed fails
-// by name at the Variant Types precondition below (rerun with --fresh).
-// The set's Base must be one no marketplace is linked to, holding cards an operator added by hand
-// (an existing set built before it was linked). The Variant Types column syncs from BSC on its
-// first visit and would link the Base it stores, so the spec makes that one sync fail with
-// `bscFake` (`answersUnavailable` on the catalogue's filters read, this worker's own account and
-// call gate; cleared at once after), asserts the column's own failed-sync alert, and adds "Base"
-// through the column's "+ Custom" form. The column is no longer empty, so it never syncs again.
-// The 19 hand-added cards: BSC's 18 players by name (recorded in the fake, 1-18), #1 Colin
-// Baustad numbered "NNO" instead (names agree, numbers differ in kind, so the pair is matched at a
-// lower confidence with the note), plus one card BSC does not list, `tos<token>` as #19.
+// set never does). This spec is its SOLE WRITER and is FRESH-ONLY: a rerun on the same seed fails by
+// name at the Variant Types precondition below (rerun with --fresh). Jason approved (2026-12-10) the
+// one "+ Custom" Base under this real set, for this spec only (production's own recovery after a
+// failed sync). The Variant Types column syncs from BSC on its first visit and would link the Base
+// it stores, so the spec refuses that one sync with `bscFake` (`answersUnavailable` on the
+// catalogue's filters read, this worker's own account and call gate; cleared at once after), asserts
+// the column's failed-sync alert, and adds "Base" through "+ Custom". The column is no longer empty,
+// so it never syncs again. The set is then built as a brand-new set from a pasted checklist: BSC's 18
+// players (the fake's recording, numbered 1-18) with #1 Colin Baustad printed "NNO" instead, plus one
+// card BSC does not list, `tos<token>` as #19, every row "No Team". The fake records BSC's Tulsa set
+// with a Base only (no Insert or Parallel), so the sync adds no type and the Reconcile steps stay
+// "Not in this set".
 //
 // Every wait is 7 s (R5) except the BSC steps, which follow the BSC rule (`expectAfterMarketplace`,
 // the "Waiting on BuySportsCards" line).
@@ -51,9 +55,8 @@ import {
   drillToColdManufacturer,
   setBuilderReady,
 } from "../../support/set-builder";
-import { addCardViaForm } from "../../support/cards";
-import { setUpFooter, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
-import { matchCardsDialog, openMatchedCards } from "../../support/published-checklist";
+import { buildResults, setUpFooter, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
+import { matchCardsDialog, openMatchedCards, setChecklistPanel } from "../../support/published-checklist";
 import type { Page } from "@playwright/test";
 
 const SET = "Tulsa Oilers CHL";
@@ -83,6 +86,13 @@ test(
   { tag: ["@set-selector"] },
   async ({ page, signIn, env, bscFake, isMobile }) => {
     const NB_ONLY = `tos${env.ATTEMPT_TOKEN}`;
+    const rail = page.getByRole("navigation", { name: "Set up steps" });
+    const openRail = async () => {
+      if (!isMobile) return;
+      const railToggle = page.getByRole("button", { name: /· \d+ of \d+$/ });
+      await railToggle.click();
+      await expect(railToggle).toHaveAttribute("aria-expanded", "true");
+    };
 
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
@@ -107,79 +117,95 @@ test(
     await addCustomEntry(page, "Variant Types", "Base", { confirm: "required" });
     await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
 
-    // A Base no marketplace is linked to opens the base picker; cancelled, it stays unlinked.
-    await columnOption(page, "Variant Types", "Base").click();
-    const picker = page.getByRole("dialog", { name: "Select Base Set" });
-    await expect(picker).toBeVisible();
-    await picker.getByRole("button", { name: "Cancel" }).click();
-    await expect(page.getByText(/Base mapping cancelled/)).toBeVisible();
-    await page.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Map Base Set" })).toBeVisible();
-
-    // The set's cards, added by hand.
-    await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
-    for (const [i, player] of BSC_PLAYERS.entries()) {
-      const cardNumber = player === DIFFERS.player ? DIFFERS.nb : String(i + 1);
-      await addCardViaForm(page, { cardNumber, playerName: player });
-    }
-    await addCardViaForm(page, { cardNumber: NB_ONLY_NUMBER, playerName: NB_ONLY });
-    // The list is virtualised, so the count is the checklist's own heading.
-    const cardCount = page.getByRole("heading", { name: `Cards (${CARDS})`, exact: true, level: 2 });
-    await expect(cardCount).toBeVisible();
-
-    // ══ 1. THE DOOR: on the set's own row ══
-    await page.goBack();
-    await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+    // ══ FIXTURE: the set's first build, from its pasted checklist (a brand-new set: no cards yet) ══
     const setUp = page.getByRole("link", { name: "Set up this set", exact: true });
     await expect(setUp).toBeVisible();
-    await expect(setUp).toHaveAttribute("href", /[?&]step=fetch(&|$)/);
     await setUp.click();
+    await expect(setUpStepHeading(page, "Checklist")).toBeVisible();
+    await setChecklistPanel(page).getByRole("button", { name: "Paste one instead" }).click();
+    const preview = page.getByRole("dialog", { name: "Checklist preview" });
+    await expect(preview).toBeVisible();
+    const lines = BSC_PLAYERS.map((player, i) => `${player === DIFFERS.player ? DIFFERS.nb : i + 1} ${player} - No Team`);
+    await preview
+      .getByRole("textbox", { name: "Paste the set's checklist" })
+      .fill(`BASE CARDS\n${[...lines, `${NB_ONLY_NUMBER} ${NB_ONLY} - No Team`].join("\n")}\n`);
+    await expect(preview.getByText(`${CARDS} cards`, { exact: true })).toBeVisible();
+    await preview.getByRole("button", { name: "Save checklist" }).click();
+    await expect(preview).toBeHidden();
+    await setUpNext(page).click();
+    await expect(setUpStepHeading(page, "Fetch from marketplaces")).toBeVisible();
+    await expectAfterMarketplace(page, setUpFooter(page).getByRole("button", { name: "Next", exact: true, disabled: false }), {
+      platform: "BuySportsCards",
+      what: "the first run's Fetch step's Next",
+    });
+    await setUpNext(page).click();
+    // Map Base saves its lone pre-picks itself (NEO-724: no card is at stake) and moves on.
+    await expect(setUpStepHeading(page, "Attributes")).toBeVisible();
+    await expect(page).toHaveURL(/[?&]step=attributes(&|$)/);
+    await setUpFooter(page).getByRole("button", { name: "Build it", exact: true, disabled: false }).click();
+    await expect(setUpStepHeading(page, "Build")).toBeVisible();
+    // BSC is skipped for a Base with no BSC variant, so BSC brings no card: the checklist's 19 rows
+    // are all "Checklist only", kept by the operator (the set's BSC link parks the row for Match Cards).
+    const firstMatch = page.getByRole("button", { name: "Match Cards for Base", exact: true });
+    await expectAfterMarketplace(page, firstMatch, {
+      platform: "BuySportsCards",
+      what: "the first build's \"Match Cards for Base\" (BSC skipped for the Base)",
+    });
+    await firstMatch.click();
+    const firstDialog = matchCardsDialog(page);
+    const firstConfirm = firstDialog.getByRole("button", { name: "Confirm card matches", disabled: false });
+    await expectAfterMarketplace(page, firstConfirm, { platform: "BuySportsCards", what: "the first Match Cards settled" });
+    await expect(firstDialog.getByRole("heading", { name: "BSC only (0)", exact: true })).toBeVisible();
+    await expect(firstDialog.getByRole("heading", { name: `Checklist only (${CARDS})`, exact: true })).toBeVisible();
+    await firstDialog.getByRole("button", { name: "Keep all checklist-only cards", exact: true }).click();
+    await expect(firstDialog.getByRole("heading", { name: `Keeping (${CARDS})`, exact: true })).toBeVisible();
+    await firstConfirm.click();
+    await expect(firstDialog).toBeHidden();
+    // Built; the unknown players leave cards to tidy, which this spec does not walk.
+    await expect(buildResults(page).getByRole("listitem").filter({ hasText: /^Base: / })).toHaveText(/^Base: Built\b/);
+    // The finished run's set still has cards no marketplace links: the step says so and offers Build it.
+    await expect(page.getByText("Some cards still need linking.", { exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "Back to the Set Builder", exact: true }).click();
+    await expect(setBuilderReady(page)).toBeVisible();
+    await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+
+    // ══ 1. THE DOOR: the finished run's set still has cards BSC never linked ══
+    const linkRemaining = page.getByRole("link", { name: "Link remaining cards", exact: true });
+    await expect(linkRemaining).toBeVisible();
+    await expect(linkRemaining).toHaveAttribute("href", /[?&]step=fetch(&|$)/);
+    await expect(page.getByRole("link", { name: "Set up this set", exact: true })).toHaveCount(0);
+    await linkRemaining.click();
 
     // ══ 2. FETCH, Checklist skipped, no Back ══
     await expect(page).toHaveURL(/[?&]step=fetch(&|$)/);
     await expect(setUpStepHeading(page, "Fetch from marketplaces")).toBeVisible();
-    if (isMobile) {
-      const railToggle = page.getByRole("button", { name: /· \d+ of \d+$/ });
-      await railToggle.click();
-      await expect(railToggle).toHaveAttribute("aria-expanded", "true");
-    }
-    const rail = page.getByRole("navigation", { name: "Set up steps" });
-    await expect(rail.getByRole("link", { name: /^Checklist ?, skipped Uses this set's cards$/ })).toBeVisible();
+    await openRail();
+    await expect(rail.getByRole("link", { name: /^Checklist, skipped Uses this set's cards$/ })).toBeVisible();
     await expect(setUpFooter(page).getByRole("button", { name: "Next", exact: true })).toBeVisible();
     await expect(setUpFooter(page).getByRole("button", { name: "Back", exact: true })).toHaveCount(0);
-    await expectAccessible(page, { label: "Set Up wizard, link mode: Fetch with Checklist skipped" });
-    // The Fetch step asks BSC for the set's lists; Next is held until that lands.
+    // Fetch runs the Variant Types sync for the Base, then reads the lists; Next is held until BSC answers.
     await expectAfterMarketplace(
       page,
       setUpFooter(page).getByRole("button", { name: "Next", exact: true, disabled: false }),
-      { platform: "BuySportsCards", what: "the Fetch step's Next" },
+      { platform: "BuySportsCards", what: "the linking run's Fetch step's Next" },
     );
+    await expectAccessible(page, { label: "Set Up wizard, link mode: Fetch with Checklist skipped" });
     await setUpNext(page).click();
 
-    // ══ 3. MAP BASE: BSC offers the one base, pre-picked. The Base holds cards, so the picker
-    // states the cards at stake and the operator's Next links the pick (NEO-724 saves a pick by
-    // itself only when no card is at stake). ══
-    await expect(page).toHaveURL(/[?&]step=base(&|$)/);
-    const mapBase = page.getByRole("group", { name: "Map Base", exact: true });
-    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
-    await expect(
-      mapBase.getByRole("listbox", { name: "BSC base" }).getByRole("option", { name: `BSC base candidate: ${SET} — set listing (BSC)`, exact: true }),
-    ).toHaveAttribute("aria-selected", "true");
-    await expect(mapBase.getByRole("status").filter({ hasText: "Next will link these picks." })).toBeAttached();
-    await expectAccessible(page, { label: "Set Up wizard, link mode: Map Base with BSC's base pre-picked" });
-    await setUpFooter(page).getByRole("button", { name: "Next", exact: true, disabled: false }).click();
-    // Reconcile inserts, Reconcile parallels and Group Parallels are skipped ("Not in this set").
-    await expect(page).toHaveURL(/[?&]step=attributes(&|$)/);
-    await expect(rail.getByRole("link", { name: /^Map Base ?, done$/ })).toBeAttached();
-
-    // ══ 4. BUILD: the Base row needs matching ══
-    await expect(setUpStepHeading(page, "Attributes")).toBeVisible();
-    await setUpFooter(page).getByRole("button", { name: "Build it", exact: true, disabled: false }).click();
+    // ══ 3. BUILD: Map Base and Attributes are checked from the first run, so Next goes past them
+    // (NEO-724) to Build. The run is a linking run with every row built: Build offers Build it
+    // again ("Some cards still need linking.", NEO-779 D5), and the Base row, its BSC variant now
+    // synced, fetches BSC's 18 cards and pairs them with the set's 19: one pair below 100% and one
+    // set card left over, so Match Cards must open (rule 7). A Build step that offers only Done
+    // linked nothing. ══
     await expect(setUpStepHeading(page, "Build")).toBeVisible();
+    await expect(page).toHaveURL(/[?&]step=build(&|$)/);
+    const buildIt = setUpFooter(page).getByRole("button", { name: "Build it", exact: true, disabled: false });
     const matchBase = page.getByRole("button", { name: "Match Cards for Base", exact: true });
-    // The Base row fetches BSC's 18 cards and pairs them with the set's 19: one pair below 100%
-    // and one set card left over, so Match Cards must open (rule 7). A row that ends "Built" with
-    // no Match Cards linked nothing (the set still reads "Some cards still need linking.").
+    await expect(page.getByText("Some cards still need linking.", { exact: true })).toBeVisible();
+    await expect(buildIt).toBeVisible();
+    await expectAccessible(page, { label: "Set Up wizard, link mode: Build offers Build it" });
+    await buildIt.click();
     await expectAfterMarketplace(page, matchBase, {
       platform: "BuySportsCards",
       what: "\"Match Cards for Base\" (the Base row's BSC fetch paired the set's own cards)",
@@ -211,7 +237,8 @@ test(
     await expect(dialog).toBeHidden();
 
     // ══ 6. BUILT: the row lands and Done takes the admin back to the Set Builder ══
-    await expect(page.getByRole("button", { name: "Tidy Up for Base", exact: true })).toBeVisible();
+    await expect(buildResults(page).getByRole("listitem").filter({ hasText: /^Base: / })).toHaveText(/^Base: Built/);
+    await expect(matchBase).toHaveCount(0);
     await expectAccessible(page, { label: "Set Up wizard, link mode: Build done" });
     await setUpFooter(page).getByRole("button", { name: "Done", exact: true, disabled: false }).click();
     await expect(setBuilderReady(page)).toBeVisible();
@@ -220,13 +247,8 @@ test(
     await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
     await expect(doors(page)).toHaveCount(0);
     await columnOption(page, "Variant Types", "Base").click();
-    await expect(picker.or(cardCount)).toBeVisible();
-    if (await picker.isVisible()) {
-      await picker.getByRole("button", { name: "Cancel" }).click();
-      await page.getByRole("button", { name: "Close", exact: true }).click();
-      await expect(picker).toBeHidden();
-    }
-    await expect(cardCount).toBeVisible();
+    // The list is virtualised, so the count is the checklist's own heading.
+    await expect(page.getByRole("heading", { name: `Cards (${CARDS})`, exact: true, level: 2 })).toBeVisible();
     const search = page.getByRole("searchbox", { name: "Search cards" });
     await search.fill("Baustad");
     await expect(page.getByRole("button", { name: `Edit card ${DIFFERS.nb}, ${DIFFERS.player}`, exact: true })).toBeVisible();
@@ -237,8 +259,9 @@ test(
     await expect(page.getByRole("button", { name: "Edit card 18, Garry Unger", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Edit card .*Unger/ })).toHaveCount(1);
 
-    // Back steps through the URL: the wizard's Build step again.
+    // Back steps through the URL: the set's own row, its Base listed and no door.
     await page.goBack();
-    await expect(page).toHaveURL(/[?&]step=build(&|$)/);
+    await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+    await expect(doors(page)).toHaveCount(0);
   },
 );

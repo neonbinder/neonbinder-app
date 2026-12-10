@@ -268,4 +268,4 @@
 - [Football no-match pool](patterns_record_a_football_no_match_pool.md) — §4a capture, resolveNamesForReview check, fuzzy Players filter
 - [Remove Sync Links specs](patterns_remove_sync_links_specs_and_staged_renames.md) — NEO-771 handles; button proves a stored link; git mv swept by a sibling
 - [fill races late hydration](patterns_fill_races_a_late_hydrating_form.md) — saved value prefixed to typed text = fill before load; fix = status + mount on answer
-- [Set Up link-mode fixture](patterns_set_up_wizard_link_mode_fixture.md) — hand-made Base under a real set via refused sync; Map Base writes setName only; rail/card-list quirks
+- [Set Up link-mode fixture](patterns_set_up_wizard_link_mode_fixture.md) — refused sync + Custom Base; first build parks (Checklist only); Link remaining cards; door ≠ link proof
