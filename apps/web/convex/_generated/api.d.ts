@@ -57,6 +57,7 @@ import type * as browserAudience from "../browserAudience.js";
 import type * as bscCallGate from "../bscCallGate.js";
 import type * as bscCallStats from "../bscCallStats.js";
 import type * as bscFacets from "../bscFacets.js";
+import type * as bscNewSetCheck from "../bscNewSetCheck.js";
 import type * as bscSellerId from "../bscSellerId.js";
 import type * as bscTeamCheck from "../bscTeamCheck.js";
 import type * as bscTeamPool from "../bscTeamPool.js";
@@ -412,6 +413,7 @@ declare const fullApi: ApiFromModules<{
   bscCallGate: typeof bscCallGate;
   bscCallStats: typeof bscCallStats;
   bscFacets: typeof bscFacets;
+  bscNewSetCheck: typeof bscNewSetCheck;
   bscSellerId: typeof bscSellerId;
   bscTeamCheck: typeof bscTeamCheck;
   bscTeamPool: typeof bscTeamPool;
