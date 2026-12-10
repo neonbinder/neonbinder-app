@@ -30,9 +30,13 @@
 // spec's sets, so while one of them is still shown, or the heading's count equals the rows shown,
 // a row of this spec's that is listed is on the page and its absence is real. A read where neither
 // holds is crowded: it can say nothing about this spec's rows, so the row checks of that read are
-// skipped and the run is annotated "crowded" (the list itself still asserted: cut at its cap). A
-// row that IS shown is always checked, and a built set's row on the page is always a red. Rows are
-// keyed by label AND sport: another sport can list the same "2026 Panini Panini Instant".
+// skipped and the run is annotated "crowded" (the list itself still asserted: exactly the cap's 50
+// rows shown, fewer than listed, so a lower cap or dropped rows is a red, never a skip). The FIRST
+// read of the set's row after the sync is never skipped: a crowded one fails the run by name,
+// because every later read would be crowded too and the run would prove nothing. That read comes
+// straight after the sync to keep the window short. A row that IS shown is always checked, and a
+// built set's row on the page is always a red. Rows are keyed by label AND sport: another sport can
+// list the same "2026 Panini Panini Instant".
 //
 // FIXTURE (SET-REGISTRY.md -> "Tennis -> 2026 — the NEO-780 Sets to build fixture"; rule 1, served
 // by the fake BSC): Tennis carries a BSC id only, so the whole path is BSC-only, paused or live.
@@ -70,6 +74,8 @@ const SECTION_NAME = /^Sets to Build\s*,\s*\d[\d,]*\+?$/;
 const SETS_TO_BUILD = "/admin/sets-to-build";
 const ON_THE_TAB = /\/admin\/sets-to-build$/;
 const GONE_LINE = "That set isn't around anymore. Pick one below.";
+/** The most rows the list shows: `SETS_TO_BUILD_CAP` in convex/setsToBuild.ts (newest first). */
+const LIST_CAP = 50;
 
 /** The owned set: its ancestors, its name in the Sets column, and its label on the list. */
 const FIXTURE = { sport: "Tennis", year: "2026", manufacturer: "All Brands", set: "Panini Instant" } as const;
@@ -129,7 +135,8 @@ async function readList(section: Locator): Promise<ListRead> {
  */
 function judges(list: ListRead, before: ReadonlySet<string>, what: string): boolean {
   if (list.keys.length === list.total || list.keys.some((key) => before.has(key))) return true;
-  // The crowded branch's own hard assert: the list is cut (more listed than shown).
+  // The crowded branch's own hard asserts: the list shows exactly its cap, and lists more than that.
+  expect(list.keys, `crowded: the list shows exactly its cap of ${LIST_CAP} rows`).toHaveLength(LIST_CAP);
   expect(list.keys.length, "crowded: the list is cut at its cap").toBeLessThan(list.total);
   test.info().annotations.push({
     type: "crowded",
@@ -163,7 +170,8 @@ test(
     // The list before this spec's sync: every set on it is older than the sets the sync makes.
     const before = new Set((await readList(section)).keys);
     expect(before.size, "the seed lists sets to build before this spec's sync").toBeGreaterThan(0);
-    // R2 precondition: Tennis › 2026 is not synced yet (sole writer, fresh-only).
+    // R2 precondition: Tennis › 2026 is not synced yet (sole writer, fresh-only). This sees the shown
+    // rows only: a Tennis set listed but past the cut would not be caught here.
     expect([...before].filter((key) => key.endsWith(` · ${FIXTURE.sport}`)), "no Tennis set listed before the sync").toEqual([]);
     // Navigation lives in the URL: Back is the dashboard and its tile again.
     await page.goBack();
@@ -175,28 +183,13 @@ test(
     // R2 precondition: the Base holds no card (a second run on this seed fails here or below: fresh-only).
     await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
 
-    // ══ The hub: no list any more; its card and the section tab lead to Sets to Build ══
-    await page.goto("/admin");
-    const hubCard = page.getByRole("link", { name: /^Sets to Build This year's sets/ });
-    await expect(hubCard).toBeVisible();
-    await expect(hubCard).toHaveAttribute("href", SETS_TO_BUILD);
-    // R2: the absence beside the hub's own card above, on the same live page.
-    await expect(page.getByRole("region", { name: /^Sets to Build/ })).toHaveCount(0);
+    // ══ The tab: the section, and the set's row with its Set up door ══
+    // Straight after the sync (the hub and its tab come after the wizard): the first read is the one
+    // read that may not be crowded, so it runs while the fewest newer sets can have landed.
+    await page.goto(SETS_TO_BUILD);
     const tabs = page.getByRole("navigation", { name: "Admin sections" });
     const tab = tabs.getByRole("link", { name: "Sets to Build", exact: true });
     const setBuilderTab = tabs.getByRole("link", { name: "Set Builder", exact: true });
-    // The tab comes first, then Set Builder, then Players.
-    await expect(tabs.getByRole("link").nth(0)).toHaveAccessibleName("Sets to Build");
-    await expect(tabs.getByRole("link").nth(1)).toHaveAccessibleName("Set Builder");
-    await expect(tabs.getByRole("link").nth(2)).toHaveAccessibleName("Players");
-    await expect(tab).not.toHaveAttribute("aria-current", "page");
-    await tab.click();
-    await expect(page).toHaveURL(ON_THE_TAB);
-    await expect(page.getByRole("heading", { level: 1, name: "Admin", exact: true })).toBeVisible();
-    await expect(tab).toHaveAttribute("aria-current", "page");
-    await expect(setBuilderTab).not.toHaveAttribute("aria-current", "page");
-
-    // ══ The tab: the section, and the set's row with its Set up door ══
     // The row by its label and sport, not its link: a row shows its label before its own door read
     // lands, so a link-keyed row would read as absent while the door is still on its way.
     const ownRow = listRow(page, section, LABEL, FIXTURE.sport);
@@ -207,50 +200,66 @@ test(
       const list = await readList(section);
       return list.keys.includes(OWN_KEY) || judges(list, before, what);
     };
-    // The wizard's set, read off its URL when the door opens it (the hand-card visit compares to it).
-    let setId: string | null = null;
-    const firstRead = await ownRowJudged("the set's first row read");
-    if (firstRead) {
-      await expect(setUpDoor).toBeVisible();
-      await expect(syncDoor).toHaveCount(0);
-      // The row says the set and its sport; its one door goes to the wizard on that set.
-      await expect(ownRow.getByRole("link")).toHaveCount(1);
-      await expect(setUpDoor).toHaveAttribute("href", /^\/admin\/set-builder\/set-up\?set=[^&]+$/);
-      if (isMobile) {
-        // The door sits inside the phone's width: nothing runs off the right edge.
-        await setUpDoor.scrollIntoViewIfNeeded();
-        await expect(setUpDoor).toBeInViewport();
-        const box = await setUpDoor.boundingBox();
-        const viewport = page.viewportSize();
-        expect(box, "the row's door has a box").not.toBeNull();
-        expect(viewport, "the phone viewport").not.toBeNull();
-        expect(box!.x).toBeGreaterThanOrEqual(0);
-        expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width);
-      }
+    // The first read is hard (header, "THE LIST IS SHARED"): crowded here, every later read is too,
+    // and nothing below (doors, wizard, Sync, the Set Builder's axe) would be proved.
+    expect(await ownRowJudged("the set's first row read"), "crowded before the first read: no proof this run").toBe(true);
+    await expect(setUpDoor).toBeVisible();
+    await expect(syncDoor).toHaveCount(0);
+    // The row says the set and its sport; its one door goes to the wizard on that set.
+    await expect(ownRow.getByRole("link")).toHaveCount(1);
+    await expect(setUpDoor).toHaveAttribute("href", /^\/admin\/set-builder\/set-up\?set=[^&]+$/);
+    if (isMobile) {
+      // The door sits inside the phone's width: nothing runs off the right edge.
+      await setUpDoor.scrollIntoViewIfNeeded();
+      await expect(setUpDoor).toBeInViewport();
+      const box = await setUpDoor.boundingBox();
+      const viewport = page.viewportSize();
+      expect(box, "the row's door has a box").not.toBeNull();
+      expect(viewport, "the phone viewport").not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width);
     }
     await expectAccessible(page, { label: "Sets to Build with rows" });
 
     // ══ Set up: the wizard on the set, Back to the tab ══
-    if (firstRead) {
-      await setUpDoor.click();
-      await expect(page).toHaveURL(/\/admin\/set-builder\/set-up\?set=[^&]+(&step=checklist)?$/);
-      setId = new URL(page.url()).searchParams.get("set");
-      expect(setId, "the wizard's URL names the set").toBeTruthy();
-      await expect(page.getByRole("region", { name: `Set up ${FIXTURE.year} ${FIXTURE.set}`, exact: true })).toBeVisible();
-      await expect(page.getByRole("heading", { level: 2, name: "Checklist", exact: true })).toBeVisible();
-      await page.goBack();
-      await expect(page).toHaveURL(ON_THE_TAB);
-      await expect(tab).toHaveAttribute("aria-current", "page");
-      if (await ownRowJudged("the row after Back from the wizard")) await expect(setUpDoor).toBeVisible();
-    }
+    await setUpDoor.click();
+    await expect(page).toHaveURL(/\/admin\/set-builder\/set-up\?set=[^&]+(&step=checklist)?$/);
+    // The wizard's set, read off its URL (the hand-card visit compares to it).
+    const setId = new URL(page.url()).searchParams.get("set");
+    expect(setId, "the wizard's URL names the set").toBeTruthy();
+    await expect(page.getByRole("region", { name: `Set up ${FIXTURE.year} ${FIXTURE.set}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Checklist", exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(ON_THE_TAB);
+    await expect(tab).toHaveAttribute("aria-current", "page");
+    if (await ownRowJudged("the row after Back from the wizard")) await expect(setUpDoor).toBeVisible();
+
+    // ══ The hub: no list any more; its card and the section tab lead to Sets to Build ══
+    await page.goto("/admin");
+    const hubCard = page.getByRole("link", { name: /^Sets to Build This year's sets/ });
+    await expect(hubCard).toBeVisible();
+    await expect(hubCard).toHaveAttribute("href", SETS_TO_BUILD);
+    // R2: the absence beside the hub's own card above, on the same live page.
+    await expect(page.getByRole("region", { name: /^Sets to Build/ })).toHaveCount(0);
+    // The tab comes first, then Set Builder, then Players.
+    await expect(tabs.getByRole("link").nth(0)).toHaveAccessibleName("Sets to Build");
+    await expect(tabs.getByRole("link").nth(1)).toHaveAccessibleName("Set Builder");
+    await expect(tabs.getByRole("link").nth(2)).toHaveAccessibleName("Players");
+    await expect(tab).not.toHaveAttribute("aria-current", "page");
+    await tab.click();
+    await expect(page).toHaveURL(ON_THE_TAB);
+    await expect(page.getByRole("heading", { level: 1, name: "Admin", exact: true })).toBeVisible();
+    await expect(tab).toHaveAttribute("aria-current", "page");
+    await expect(setBuilderTab).not.toHaveAttribute("aria-current", "page");
+    // The tab opens the list: its heading carries the count once the list lands.
+    await expect(section.getByRole("heading", { level: 2, name: SECTION_NAME })).toBeVisible();
 
     // ══ A hand-added Base card (no BSC link): the wizard still takes the set, the door stays Set up ══
     await openOneMarketplaceSetBase(page, env, FIXTURE);
     await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
     await addCardViaForm(page, HAND_CARD);
     await page.goto(SETS_TO_BUILD);
-    // The second wizard visit proves the first visit's run: it is only made after a first visit.
-    if (setId && (await ownRowJudged("the row with a hand-added card"))) {
+    if (await ownRowJudged("the row with a hand-added card")) {
       await expect(setUpDoor).toBeVisible();
       await expect(syncDoor).toHaveCount(0);
       await expect(setUpDoor).toHaveAttribute("href", `/admin/set-builder/set-up?set=${setId}`);
