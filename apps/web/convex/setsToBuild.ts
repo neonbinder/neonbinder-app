@@ -152,7 +152,10 @@ export const setsToBuild = query({
       }),
     ),
     total: v.number(),
+    // More sets are listed than the rows returned (the cap).
     capped: v.boolean(),
+    // A walk bound stopped the read early, so `total` is a floor.
+    truncated: v.boolean(),
   }),
   handler: async (ctx) => {
     await requireAdmin(ctx);
@@ -205,7 +208,8 @@ export const setsToBuild = query({
         hasBaseCards: entry.hasBaseCards,
       })),
       total: listed.length,
-      capped: listed.length > SETS_TO_BUILD_CAP || truncated,
+      capped: listed.length > SETS_TO_BUILD_CAP,
+      truncated,
     };
   },
 });

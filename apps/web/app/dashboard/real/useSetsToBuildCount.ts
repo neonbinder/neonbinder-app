@@ -13,5 +13,5 @@ import type { SetsToBuildCount } from "../screen/setsToBuild";
 export function useRealSetsToBuildCount(): SetsToBuildCount | null {
   const { isAdmin } = useIsAdmin();
   const list = useSetsToBuild(isAdmin);
-  return useMemo(() => (list ? { count: list.total, capped: list.capped } : null), [list]);
+  return useMemo(() => (list ? { count: list.total, truncated: list.truncated } : null), [list]);
 }

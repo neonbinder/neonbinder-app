@@ -1,6 +1,6 @@
 /**
  * NEO-780 — the "Sets to build" section at the top of /admin: one row per set
- * with the one link its Base calls for, "50+" when the list was capped, and
+ * with the one link its Base calls for, "357" exact, "357+" only when the walk stopped early, and
  * nothing drawn when the list is empty, still loading, not for an admin, or
  * the read failed.
  */
@@ -9,7 +9,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type Answer = { sets: Array<{ setId: string; label: string; sportLabel: string; hasBaseCards: boolean }>; total: number; capped: boolean };
+type Answer = { sets: Array<{ setId: string; label: string; sportLabel: string; hasBaseCards: boolean }>; total: number; capped: boolean; truncated: boolean };
 
 const mocks = vi.hoisted(() => {
   const query = vi.fn();
@@ -29,6 +29,7 @@ const list = (over: Partial<Answer> = {}): Answer => ({
   ],
   total: 2,
   capped: false,
+  truncated: false,
   ...over,
 });
 
@@ -104,10 +105,16 @@ describe("the Sets to build section", () => {
     expect(mocks.query).toHaveBeenCalledWith("setsToBuild:setsToBuild", {});
   });
 
-  it("says 50+ when the list was capped", async () => {
-    mocks.query.mockResolvedValue(list({ total: 50, capped: true }));
+  it("shows the exact total, no plus, when the list was capped but the walk finished", async () => {
+    mocks.query.mockResolvedValue(list({ total: 357, capped: true }));
     draw();
-    expect(await screen.findByRole("heading", { name: /^Sets to build\s*,\s*50\+$/ })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /^Sets to build\s*,\s*357$/ })).toBeTruthy();
+  });
+
+  it("adds a plus only when the walk stopped early", async () => {
+    mocks.query.mockResolvedValue(list({ total: 357, capped: true, truncated: true }));
+    draw();
+    expect(await screen.findByRole("heading", { name: /^Sets to build\s*,\s*357\+$/ })).toBeTruthy();
   });
 
   it("draws nothing for an empty list", async () => {

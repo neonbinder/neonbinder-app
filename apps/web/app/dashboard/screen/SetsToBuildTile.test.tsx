@@ -38,29 +38,34 @@ function draw(count: SetsToBuildCount | null) {
 
 describe("the sets-to-build tile", () => {
   it("shows the count and opens the admin hub", () => {
-    draw({ count: 12, capped: false });
+    draw({ count: 12, truncated: false });
     const link = screen.getByRole("link", { name: "12 sets to build Open Admin" });
     expect(link.getAttribute("href")).toBe(SETS_TO_BUILD_HREF);
     expect(link.getAttribute("href")).toBe("/admin");
   });
 
   it("is a plain tile, not a labelled landmark", () => {
-    draw({ count: 12, capped: false });
+    draw({ count: 12, truncated: false });
     expect(screen.queryByRole("region")).toBeNull();
   });
 
   it("says 1 set to build in the singular", () => {
-    draw({ count: 1, capped: false });
+    draw({ count: 1, truncated: false });
     expect(screen.getByRole("link", { name: "1 set to build Open Admin" })).toBeTruthy();
   });
 
-  it("says 50+ when the count is a floor", () => {
-    draw({ count: 50, capped: true });
-    expect(screen.getByRole("link", { name: "50+ sets to build Open Admin" })).toBeTruthy();
+  it("shows the exact count with no plus when the walk finished", () => {
+    draw({ count: 357, truncated: false });
+    expect(screen.getByRole("link", { name: "357 sets to build Open Admin" })).toBeTruthy();
+  });
+
+  it("adds a plus only when the walk stopped early", () => {
+    draw({ count: 357, truncated: true });
+    expect(screen.getByRole("link", { name: "357+ sets to build Open Admin" })).toBeTruthy();
   });
 
   it("draws nothing at zero", () => {
-    draw({ count: 0, capped: false });
+    draw({ count: 0, truncated: false });
     expect(screen.queryByRole("link")).toBeNull();
   });
 
@@ -71,11 +76,11 @@ describe("the sets-to-build tile", () => {
 });
 
 describe("the real sets-to-build count", () => {
-  it("reads once for an admin and hands back the total and the cap", async () => {
-    mocks.query.mockResolvedValue({ sets: [], total: 50, capped: true });
+  it("reads once for an admin and hands back the total and whether the walk stopped early", async () => {
+    mocks.query.mockResolvedValue({ sets: [], total: 357, capped: true, truncated: false });
     const { result } = renderHook(() => useRealSetsToBuildCount());
     expect(result.current).toBeNull();
-    await waitFor(() => expect(result.current).toEqual({ count: 50, capped: true }));
+    await waitFor(() => expect(result.current).toEqual({ count: 357, truncated: false }));
     expect(mocks.query).toHaveBeenCalledTimes(1);
   });
 

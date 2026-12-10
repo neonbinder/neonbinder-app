@@ -98,6 +98,7 @@ describe("setsToBuild: which sets are listed", () => {
       ],
       total: 1,
       capped: false,
+      truncated: false,
     });
   });
 
@@ -139,7 +140,7 @@ describe("setsToBuild: which sets are listed", () => {
     });
 
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
-    expect(out).toEqual({ sets: [], total: 0, capped: false });
+    expect(out).toEqual({ sets: [], total: 0, capped: false, truncated: false });
   });
 
   test("a set with no BSC id is not listed, even with an empty Base", async () => {
@@ -212,7 +213,7 @@ describe("setsToBuild: which sets are listed", () => {
 });
 
 describe("setsToBuild: the cap", () => {
-  test("returns at most SETS_TO_BUILD_CAP sets, newest first, with the true total and capped", async () => {
+  test("returns at most SETS_TO_BUILD_CAP sets, newest first, with the true total and capped, not truncated", async () => {
     const t = makeT();
     const { brand } = await world(t);
     const ids: Id<"selectorOptions">[] = [];
@@ -224,6 +225,7 @@ describe("setsToBuild: the cap", () => {
     expect(out.sets).toHaveLength(SETS_TO_BUILD_CAP);
     expect(out.total).toBe(SETS_TO_BUILD_CAP + 3);
     expect(out.capped).toBe(true);
+    expect(out.truncated).toBe(false);
     expect(out.sets[0].setId).toBe(ids[ids.length - 1]);
   });
 
@@ -236,6 +238,7 @@ describe("setsToBuild: the cap", () => {
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
     expect(out.sets).toHaveLength(SETS_TO_BUILD_CAP);
     expect(out.capped).toBe(false);
+    expect(out.truncated).toBe(false);
   });
 });
 
@@ -253,7 +256,7 @@ describe("setsToBuild: access", () => {
 });
 
 // The walk's bounds (private in setsToBuild.ts, mirrored here). A walk that hits
-// one stops reading, so the list may be short: `capped` says so even when fewer
+// one stops reading, so the list may be short: `truncated` says so even when fewer
 // than SETS_TO_BUILD_CAP sets are listed.
 const WALK_BOUNDS = { sports: 100, yearsPerSport: 200, brandsPerYear: 500, setsPerBrand: 1000 };
 
@@ -274,9 +277,9 @@ async function insertMany(
   });
 }
 
-describe("setsToBuild: capped when a walk bound truncates", () => {
-  // Filler rows carry no BSC id, so nothing is listed: `capped` can only come
-  // from the truncation branch.
+describe("setsToBuild: truncated when a walk bound stops the read", () => {
+  // Filler rows carry no BSC id, so nothing is listed: `truncated` is the only
+  // flag that can be set.
   test.each([
     {
       bound: "MAX_SPORTS",
@@ -310,20 +313,21 @@ describe("setsToBuild: capped when a walk bound truncates", () => {
       },
       limit: WALK_BOUNDS.setsPerBrand,
     },
-  ])("$bound: one over the bound is capped, exactly at it is not", async ({ fill, limit }) => {
+  ])("$bound: one over the bound is truncated, exactly at it is not", async ({ fill, limit }) => {
     // The sports, years and brands cases seed `world` (one row each) plus n-1
     // fillers, so n rows sit at that level; sets seed n set rows.
     const atBound = makeT();
     await fill(atBound, limit);
     const at = await asAdmin(atBound).query(api.setsToBuild.setsToBuild, {});
-    expect(at).toEqual({ sets: [], total: 0, capped: false });
+    expect(at).toEqual({ sets: [], total: 0, capped: false, truncated: false });
 
     const over = makeT();
     await fill(over, limit + 1);
     const out = await asAdmin(over).query(api.setsToBuild.setsToBuild, {});
     expect(out.sets).toEqual([]);
     expect(out.total).toBe(0);
-    expect(out.capped).toBe(true);
+    expect(out.truncated).toBe(true);
+    expect(out.capped).toBe(false);
   });
 });
 
@@ -347,7 +351,7 @@ describe("setsToBuild: a Base with two cards probes the index-first one", () => 
       cards: [{ number: "1", bsc: "c1" }, { number: "2" }],
     });
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
-    expect(out).toEqual({ sets: [], total: 0, capped: false });
+    expect(out).toEqual({ sets: [], total: 0, capped: false, truncated: false });
   });
 });
 

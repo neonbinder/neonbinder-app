@@ -9,8 +9,8 @@ import { createContext, useContext } from "react";
 
 export interface SetsToBuildCount {
   count: number;
-  /** The list hit its cap: `count` is a floor, shown "50+". */
-  capped: boolean;
+  /** A walk bound stopped the read early: `count` is a floor, shown "357+". */
+  truncated: boolean;
 }
 
 const SetsToBuildContext = createContext<SetsToBuildCount | null>(null);

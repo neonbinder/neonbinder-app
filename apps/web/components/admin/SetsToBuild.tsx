@@ -23,7 +23,7 @@ export default function SetsToBuild() {
   const { isAdmin } = useIsAdmin();
   const list = useSetsToBuild(isAdmin);
   if (!list || list.sets.length === 0) return null;
-  const count = `${list.total.toLocaleString("en-US")}${list.capped ? "+" : ""}`;
+  const count = `${list.total.toLocaleString("en-US")}${list.truncated ? "+" : ""}`;
   return (
     <section aria-labelledby={HEADING_ID} className="mb-6">
       <h2 id={HEADING_ID} className="mb-3 flex flex-wrap items-baseline gap-x-2 text-lg font-semibold text-foreground">
