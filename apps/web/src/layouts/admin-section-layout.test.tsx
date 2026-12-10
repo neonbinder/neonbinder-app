@@ -62,9 +62,9 @@ describe("AdminSectionLayout", () => {
         a.getAttribute("href"),
       ]),
     ).toEqual([
-      ["Set Builder", "/admin/set-builder"],
-      // NEO-780 — right after the Set Builder it leads to.
+      // NEO-780 — first, with the Set Builder it leads to right after it.
       ["Sets to Build", "/admin/sets-to-build"],
+      ["Set Builder", "/admin/set-builder"],
       ["Players", "/admin/players"],
       ["Teams", "/admin/teams"],
       // NEO-254 — a lens on team rows, so it sits with Teams rather than
