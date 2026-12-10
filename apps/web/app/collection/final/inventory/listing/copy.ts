@@ -52,6 +52,9 @@ export {
 /** BSC's seller orders page. BSC has no link to one order: the number is what to search. */
 export const BSC_ORDERS_URL = "https://www.buysportscards.com/sellers/orders";
 
+/** BSC has no per-order link, so every BSC order links to its order-detail page; the note on the Sales tab says to search the order number there. */
+export const BSC_ORDER_DETAIL_URL = "https://www.buysportscards.com/sellers/orders/order-detail";
+
 /** eBay's Seller Hub orders list, real and sandbox. */
 export const EBAY_ORDERS_URL = "https://www.ebay.com/sh/ord";
 export const EBAY_SANDBOX_ORDERS_URL = "https://www.sandbox.ebay.com/sh/ord";
