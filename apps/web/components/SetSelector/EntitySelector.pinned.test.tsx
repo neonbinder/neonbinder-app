@@ -125,13 +125,16 @@ describe("EntitySelector pinned entries (NEO-237 D17)", () => {
     expect(screen.queryByText(/^Brand \d$/)).toBeNull();
   });
 
-  it("is the first highlight, and Down from it reaches the first data row", () => {
+  it("is the first Down stop (nothing is highlighted on open), and Down from it reaches the first data row", () => {
     // Was: "participates in the roving tabindex — Down from it reaches the
-    // first data row".
+    // first data row". NEO-781: an unselected column opens with no highlight.
     render(column({}));
     const box = screen.getByRole("combobox");
-    expect(highlighted(box)).toBe(optionNamed("All Brands"));
+    expect(highlighted(box)).toBeNull();
     expect(optionNamed("All Brands").tabIndex).toBe(-1);
+
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    expect(highlighted(box)).toBe(optionNamed("All Brands"));
 
     fireEvent.keyDown(box, { key: "ArrowDown" });
     // Data rows sort alphabetically: Panini, Topps.

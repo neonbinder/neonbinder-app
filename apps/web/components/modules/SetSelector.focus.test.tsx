@@ -947,26 +947,26 @@ describe("SetSelector focus — an insert and its Sub-Variants column (NEO-425)"
     expect(focused()).toBe(combobox("insert"));
   }
 
-  it("picking an insert WITH sub-variants opens the column and leaves focus on the insert's card", async () => {
+  it("picking an insert WITH sub-variants opens the column and focuses its box", async () => {
     mount();
     await drillToInsertType();
     await pick("insert");
 
     // The column is open (its box is on the page) ...
     expect(combobox("parallel")).toBeTruthy();
-    // ... and focus stayed on the insert, not in that box (Jason, 2026-11-03).
-    expect(focused()).toBe(insertChip());
+    // ... and focus moved into it, nothing highlighted, so a second Enter stays
+    // on the insert (NEO-781, Jason, 2026-12-10; NEO-425 kept it on the card).
+    expect(focused()).toBe(combobox("parallel"));
   });
 
-  it("an Enter pick in the Inserts box lands on the insert's card too", async () => {
+  it("an Enter pick in the Inserts box focuses the Parallels box too", async () => {
     mount();
     await drillToInsertType();
     await act(async () => {
       fireEvent.keyDown(combobox("insert"), { key: "Enter" });
     });
 
-    expect(combobox("parallel")).toBeTruthy();
-    expect(focused()).toBe(insertChip());
+    expect(focused()).toBe(combobox("parallel"));
   });
 
   it("with no insert card to stay on (a stall's Retry leads the column), focus goes into the new column's box, never <body>", async () => {
@@ -1000,7 +1000,7 @@ describe("SetSelector focus — an insert and its Sub-Variants column (NEO-425)"
     expect(focused()).toBe(screen.getByRole("button", { name: "Edit attributes" }));
   });
 
-  it("while the sub-variants load, the insert is not treated as a leaf; rows then open the column on the card", async () => {
+  it("while the sub-variants load, the insert is not treated as a leaf; rows then open the column and focus its box", async () => {
     world.subVariants = undefined;
     world.cards = [];
     const view = mount();
@@ -1012,7 +1012,7 @@ describe("SetSelector focus — an insert and its Sub-Variants column (NEO-425)"
     world.subVariants = [{ _id: "parallel-1", value: "Gold" }];
     await act(async () => view.rerender(<SetSelector />));
     expect(combobox("parallel")).toBeTruthy();
-    expect(focused()).toBe(insertChip());
+    expect(focused()).toBe(combobox("parallel"));
   });
 
   it("while the sub-variants load, then none: focus goes to Fetch once the answer is in", async () => {
@@ -1072,7 +1072,7 @@ describe("SetSelector focus — an insert and its Sub-Variants column (NEO-425)"
     await act(async () => {
       fireEvent.keyDown(combobox("insert"), { key: "Enter" });
     });
-    expect(focused()).toBe(insertChip());
+    expect(focused()).toBe(combobox("parallel"));
     combobox("parallel").focus();
     expect(focused()).toBe(combobox("parallel"));
     return view;
@@ -1192,11 +1192,11 @@ describe("SetSelector focus — an insert and its Sub-Variants column (NEO-425)"
     expect(focused()).toBe(combobox("parallel"));
   });
 
-  it("a restored link to an insert with sub-variants lands on the insert's card", async () => {
+  it("a restored link to an insert with sub-variants lands in the Parallels box", async () => {
     mount(INSERT_LINK);
     await act(async () => {});
     expect(combobox("parallel")).toBeTruthy();
-    expect(focused()).toBe(insertChip());
+    expect(focused()).toBe(combobox("parallel"));
   });
 
   it("a restored link to an insert with none lands on Fetch", async () => {
