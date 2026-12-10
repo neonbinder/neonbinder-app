@@ -264,3 +264,4 @@
 - [Stale effect eats focus ref](patterns_pending_focus_ref_eaten_by_a_stale_effect.md) — intermittent toBeFocused after an action; no-act createRoot repro
 - [Parallel build re-run reds](patterns_parallel_build_rerun_on_one_seed_reds_at_first_tick.md) — 2nd run per seed deletes 2x303 cards, tick 1 > 7 s; before/after log timing
 - [fill races late hydration](patterns_fill_races_a_late_hydrating_form.md) — saved value prefixed to typed text = fill before load; fix = status + mount on answer
+- [NEO-774 lost create](patterns_neo774_myslabs_lost_create_and_held_panel.md) — fault before listable, run-1 gate, held line only via dashboard tile

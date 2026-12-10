@@ -94,7 +94,8 @@ export type BscFaultKind = "429" | "503" | "delay" | "hang" | "reset";
  */
 export interface FakeFaultRule {
   match: { method: BscMethod; pathTemplate: string; cardId?: string };
-  kind: BscFaultKind | "ebayError" | "unauthorized" | "myslabsRefusal";
+  /** `myslabsLostCreate` (NEO-774): the fake makes the slab, then answers its create 503 (./myslabsFake.ts `myslabsFault.lostCreate`). */
+  kind: BscFaultKind | "ebayError" | "unauthorized" | "myslabsRefusal" | "myslabsLostCreate";
   delayMs?: number;
   retryAfterS?: number;
   times?: number;
