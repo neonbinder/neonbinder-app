@@ -202,8 +202,7 @@ export function heldBackSentence(
         : `${name} listings need a league, and this card doesn't have one yet. Report it and our crew sets it.`,
     titleTooLong: `Its title is ${titleCap}, and we won't chop it. Once we shorten it on our end, it goes up on the next sync.`,
     graderNotTaken: `${name} doesn't take this grading company, so this graded copy is held back.`,
-    // NEO-774: placeholder wording from the brief ("may already be on MySlabs"); the copy builder owns the final line, and the pin test keeps this equal to copy.ts.
-    mayBeListed: `This card may already be on ${name}.`,
+    mayBeListed: `We may have already listed this card on ${name}, but never heard back. Check your ${name} listings before you list it again.`,
   };
   const sentence = base[problem.reason];
   if (problem.reason === "rejected" && detail) return `${sentence} Reason: ${/[.!?]$/.test(detail) ? detail : `${detail}.`}`;

@@ -133,6 +133,16 @@ describe("heldBackSentence (NEO-720)", () => {
   });
 });
 
+describe("a card MySlabs may already have (NEO-774)", () => {
+  test("is the collector's to settle: not reportable, not informational, said in the dashboard's words", () => {
+    expect(isReportableSyncReason("mayBeListed")).toBe(false);
+    expect(isInformationalSyncReason("mayBeListed")).toBe(false);
+    expect(heldBackSentence({ reason: "mayBeListed" }, "myslabs")).toBe(
+      "We may have already listed this card on MySlabs, but never heard back. Check your MySlabs listings before you list it again.",
+    );
+  });
+});
+
 describe("storedProblems (NEO-759)", () => {
   const p = (reason: string, n: number) => ({ reason, n });
 

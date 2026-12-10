@@ -145,6 +145,8 @@ export function problemCopy(platform: ListingPlatform): Record<ListingProblemRea
     titleTooLong: `Its title is ${titleCapWords(platform)}, and we won't chop it. Once we shorten it on our end, it goes up on the next sync.`,
     // NEO-749: NB's own hold on a graded copy whose grading company the platform doesn't take.
     graderNotTaken: `${name} doesn't take this grading company, so this graded copy is held back.`,
+    // NEO-774: NB's own hold when a MySlabs create went unanswered; the fix is the collector's, on the card's panel.
+    mayBeListed: `We may have already listed this card on ${name}, but never heard back. Check your ${name} listings before you list it again.`,
   };
 }
 
@@ -168,6 +170,7 @@ export function problemCopyReadOnly(platform: ListingPlatform): Record<ListingPr
     noLeague: `No league on this card yet, and ${name} listings need one. Pick it in the card's panel.`,
     setupIncomplete: `The collector's ${name} setup isn't finished.`,
     titleTooLong: `Its title is ${titleCapWords(platform)}, so it's held back until it's shortened in the set builder.`,
+    mayBeListed: `We may have already listed this card on ${name}, but never heard back, so it's held back.`,
   };
 }
 export const PROBLEM_COPY_READ_ONLY: Record<ListingProblemReason, string> = problemCopyReadOnly("bsc");
@@ -246,8 +249,23 @@ export function heldBackNotice(reason: ListingProblemReason, platform: ListingPl
     const report = canReport ? "Report it" : "Report it from Sync status on your dashboard";
     return `Held back from ${name}: listings there need a league, and this card doesn't have one yet. ${report} and our crew sets it.`;
   }
+  // NEO-774: said on the card's panel, where "Not on MySlabs? List it" sits right under it.
+  if (reason === "mayBeListed") {
+    return `Held back from ${name}: we may have already listed this card there, but never heard back. Check your ${name} listings first.`;
+  }
   return problemSentence({ reason }, false, platform);
 }
+
+/**
+ * NEO-774 (Jason, 2026-12-09) — the button on a card MySlabs may already have
+ * (`mayBeListed`): the collector checked MySlabs, the card isn't there, so NB
+ * may list it. And what the card's panel says once that was pressed: the card
+ * is queued, and the listing goes up on the collector's next Sync.
+ */
+export const RELEASE_MYSLABS_HOLD = `Not on ${MYSLABS_NAME}? List it`;
+export const RELEASED_MYSLABS_HOLD = `Queued for ${MYSLABS_NAME}. It goes up on your next sync.`;
+/** The release didn't reach NB (the server's own refusals say their reason). */
+export const RELEASE_MYSLABS_FAILED = "That didn't go through. Give it another shot.";
 
 /** The paused and expired lines for the admin's read-only view, about the collector rather than to them. */
 export function pausedLineReadOnly(platform: ListingPlatform): string {

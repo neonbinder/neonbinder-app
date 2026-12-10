@@ -67,6 +67,7 @@ import { isReportableSyncReason } from "@/lib/collection/sync-report";
 import { binderText, lineNames, lineSummary, lineWhat, type NamedBinder } from "./lineItems";
 import { useLineKeys } from "./lineKeys";
 import OwnCardNote from "./OwnCardNote";
+import ReleaseMyslabsHold from "./ReleaseMyslabsHold";
 import CopyPhotosField, { HeldPhotosField, LineThumb, PHOTO_SIDES, type HeldPhotos } from "./CopyPhotosField";
 import { usePageApi } from "./pageApi";
 import { parsePrice } from "./inventory/CommonPrice";
@@ -695,11 +696,16 @@ export default function CardDetail({
 
       {held && (
         <div>
-          <p className="flex items-start gap-2 rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 text-sm text-notice-warn-ink">
-            <ExclamationTriangleIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            {/* "Report it" only beside a Report button; with no crew, where it is. */}
-            <span>{heldBackNotice(held.reason, held.platform, crew !== null)}</span>
-          </p>
+          {held.platform === "myslabs" && held.reason === "mayBeListed" ? (
+            // NEO-774: the one held line with its own button; it swaps itself for "Queued" once released.
+            <ReleaseMyslabsHold key={card.id} cardId={card.id} notice={heldBackNotice(held.reason, held.platform)} />
+          ) : (
+            <p className="flex items-start gap-2 rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 text-sm text-notice-warn-ink">
+              <ExclamationTriangleIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+              {/* "Report it" only beside a Report button; with no crew, where it is. */}
+              <span>{heldBackNotice(held.reason, held.platform, crew !== null)}</span>
+            </p>
+          )}
           {/* NEO-569: a reason only the crew can fix (a missing league, a
               link, a sheet row) is reported from here too, with the same
               form and the same "Reported" line as Sync status, about this
