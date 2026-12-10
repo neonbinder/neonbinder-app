@@ -332,6 +332,77 @@ describe("removeSyncLinks: college links (NEO-772)", () => {
     expect(preview?.stints).toEqual([expect.objectContaining({ fromYear: last, toYear: last })]);
   });
 
+  test("a player with NFL and college links loses every link in one write and is asked both ways", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const nflSeason = S - 1;
+    const collegeSeason = S - 2;
+    const nflClub = await t.run(async (ctx) =>
+      ctx.db.insert("teams", {
+        name: "Fixture Falcons",
+        nameNormalized: normalizeTeamName("Fixture Falcons"),
+        sportId: w.sportId,
+        externalIds: { nflverseTeam: "ATL" },
+        lastUpdated: 1,
+      }),
+    );
+    const indie = await t.run(async (ctx) =>
+      ctx.db.insert("teams", {
+        name: "Fixture Indies",
+        nameNormalized: normalizeTeamName("Fixture Indies"),
+        sportId: w.sportId,
+        lastUpdated: 1,
+      }),
+    );
+    const counts = { fetched: 0, created: 0, updated: 0, raised: 0, cleared: 0, failedFetches: 0 };
+    await t.run(async (ctx) => {
+      await ctx.db.patch(w.quill, {
+        teamYears: [
+          { teamId: nflClub, fromYear: nflSeason, toYear: nflSeason },
+          { teamId: w.team, fromYear: collegeSeason, toYear: collegeSeason },
+          { teamId: indie, fromYear: S, toYear: S },
+        ],
+      });
+      await ctx.db.insert("footballSyncState", {
+        pass: "nflRosters",
+        lastRun: { startedAt: 1, season: nflSeason, counts },
+      });
+      await ctx.db.insert("footballSyncState", {
+        pass: "collegeRosters",
+        lastRun: { startedAt: 1, season: collegeSeason, counts },
+      });
+      await linkPlayerSourceId(ctx, w.quill, "gsisId", "00-0090001");
+      await linkPlayerSourceId(ctx, w.quill, "espnAthleteId", "9000001");
+      await linkPlayerSourceId(ctx, w.quill, "nflverseCoach", "Quill Ferrent");
+      await linkPlayerSourceId(ctx, w.quill, "cfbdAthleteId", "9000002");
+      await linkPlayerSourceId(ctx, w.quill, "cfbdCoachId", "9000007");
+    });
+    const preview = await t
+      .withIdentity(ADMIN)
+      .query(api.mlbSyncSuggestions.removeSyncLinksPreview, { playerId: w.quill });
+    expect(preview?.stints.map((s) => s.team._id).sort()).toEqual([nflClub, w.team].sort());
+    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, {
+      playerId: w.quill,
+      expect: {
+        stints: [
+          { teamId: nflClub, fromYear: nflSeason, toYear: nflSeason },
+          { teamId: w.team, fromYear: collegeSeason, toYear: collegeSeason },
+        ],
+      },
+    });
+    expect(res).toEqual({ status: "removed", asked: true });
+    expect(await slotsOf(t, w.quill)).toEqual([]);
+    const quill = await t.run(async (ctx) => ctx.db.get(w.quill));
+    expect(quill?.teamYears).toEqual([{ teamId: indie, fromYear: S, toYear: S }]);
+    const questions = await rows(t);
+    expect(questions).toHaveLength(2);
+    expect(questions.every((r) => r.kind === "playerIdentity" && r.reason === "nameTie")).toBe(true);
+    expect(questions.map((r) => [r.syncSource, r.sourceId?.slot, r.sourceId?.value]).sort()).toEqual([
+      ["cfbd", "cfbdAthleteId", "9000002"],
+      ["nflverse", "gsisId", "00-0090001"],
+    ]);
+  });
+
   test("a college coach link alone comes off and takes back nothing else, with no question", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
