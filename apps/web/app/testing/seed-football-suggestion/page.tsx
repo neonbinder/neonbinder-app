@@ -7,7 +7,8 @@ import { api } from "@/convex/_generated/api";
 // Test-only seed hop (NEO-771), the football twin of /testing/seed-mlb-suggestion.
 // An E2E spec visits
 //   /testing/seed-football-suggestion?suggestion=<url-encoded JSON of seedMyTestFootballSuggestion's args>
-// to plant one nflverse sync suggestion on a player it made through the UI
+// to plant one nflverse sync suggestion (or, with syncSource "cfbd", the college
+// nightly's, NEO-772) on a player it made through the UI
 // (found by exact name; see `api.testing.seedMyTestFootballSuggestion`), so the
 // review screens have something to show without the nightly football sync.
 // This page waits for the Convex client to pick up the Clerk session, calls the
