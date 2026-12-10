@@ -183,6 +183,6 @@
 - [Marketplace error detail in logs](patterns_marketplace_error_detail_logging.md) — log-only sanitised refusal text: what to check; path tokens survive trimming (note)
 - [Neo759 listed total](patterns_neo759_listed_total.md) — per-owner running total: sweep lists, label-cap bypass, high drift never heals
 - [Log-only text promoted to stored](patterns_log_only_text_promoted_to_stored.md) — per-adapter sanitiser floors; code-unit slice = lone surrogate in Convex
-- [Testing seed fixture audit](testing-seed-fixture-audit-pattern.md) — selectors on seedMyTestCredentials; env gate + identity + internal writers checklist
+- [Testing seed fixture audit](testing-seed-fixture-audit-pattern.md) — seed selectors and target pickers: env gate, identity, owner-scoped reads, write-path guard
 - [Fake card-scoped fault fallthrough](patterns_fake_card_scoped_fault_fallthrough.md) — fake-bsc: no-ns scope + cardId reads every ns's rules; new cardId source reopens it
 - [Collector release vs drain lease](patterns_collector_release_vs_drain_lease.md) — public release of a held drain link must refuse while a run holds the lease

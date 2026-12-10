@@ -19,3 +19,11 @@ mutation re-gates on the env flag; lookup is by a synthetic id index *plus* a us
 never touches another user's row); no `delete`; buyer tokens via `newScanPageToken` from
 `shipmentTracking`; synthetic ids/URLs (`.invalid` host); the writers it calls schedule no email/push.
 A new *public* function in testing.ts instead would be a finding (needs pinning). Related: [[public-surface-pinning]].
+
+**Seed target pickers (NEO-774 shape).** When a seed changes *which* of the caller's rows it names
+(e.g. "newest boxed copy whose variant has no real sync record"), the picker is read-only and the
+write path keeps its own `existing && !isUntouched…` guard. Audit both: the picker's reads use
+`ownerId = userId` on every index (copies by owner, sync rows by `by_owner_variant_platform` with
+ownerId first), run after the env gate and `getCurrentUserId`, are capped (take(N) times a small
+platform list, memoised per variant), and the write path still refuses a real record even if the
+picker's platform list drifts from the write loop's. A picker that is the only guard is a finding.
