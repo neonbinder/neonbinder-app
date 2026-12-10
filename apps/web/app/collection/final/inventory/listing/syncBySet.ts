@@ -1,4 +1,4 @@
-import { isReportableSyncReason } from "@/lib/collection/sync-report";
+import { isReportableSyncReason, isTabHeldSyncReason, tabHeldBackOf } from "@/lib/collection/sync-report";
 import type {
   ListingPlatform,
   PlatformSyncStatus,
@@ -23,16 +23,26 @@ import { PLATFORM_NAME } from "./copy";
  * - active and queued syncs at the top;
  * - organised by set, then each platform, and whether it went through or had
  *   an error;
- * - the count of cards listed per platform per set, and any errors. A card
- *   that does not meet the criteria for listing is not an error and is not
- *   shown at all: no "held back", no "skipped", no below-minimum notice.
+ * - the count of cards listed per platform per set, and any errors.
+ *
+ * Jason, 2026-12-10: "sync status should show the status of the sync right?
+ * Right now the sync status page shows green checkmarks but the sync wasn't
+ * successful." And on which holds count: "The same rules as everything else.
+ * If it is an NB decision, ie missing price, price to low, etc then it does not
+ * show up. However if it is an error of any sort, including May be on MySlabs
+ * then it does". So a card an NB decision holds back (no price, a price out of
+ * range, no condition, no photo, setup unfinished, a graded copy) is not an
+ * error and is not shown at all: no "held back", no "skipped", no
+ * below-minimum notice, and the set keeps its green check. A hold that is an
+ * error but no reportable one (MySlabs' "may be listed") shows as held back,
+ * with each card (`isTabHeldSyncReason`).
  */
 
 /**
  * An error is a held-back reason only the crew can fix (`isReportableSyncReason`,
  * `lib/collection/sync-report`: the dashboard's own rule) or a sync that failed.
- * Every other reason is a card that does not meet the criteria for listing,
- * and is left out. The server sends a set's errors alone (`errors`); read off
+ * Every other reason is an NB decision (left out) or a hold shown as held back
+ * (`heldOf`). The server sends a set's errors alone (`errors`); read off
  * `problems` for one that doesn't.
  */
 export function errorsOf(set: Pick<SyncSetResult, "problems" | "errors">): SyncProblem[] {
@@ -47,6 +57,24 @@ export function errorsTotalOf(set: Pick<SyncSetResult, "problems" | "errors" | "
 /** Cards listed now on a platform: the server's own total, else what the sets in hand add up to. */
 export function listedTotalOf(p: Pick<PlatformSyncStatus, "listedTotal" | "sets">): number {
   return p.listedTotal ?? p.sets.reduce((n, set) => n + (set.counts?.listed ?? 0), 0);
+}
+
+/**
+ * The cards a set's last run held back that the tab shows (`isTabHeldSyncReason`:
+ * an error-type hold that is not a reportable one), as many as the server named:
+ * its own `held`, else read off `problems`.
+ */
+export function heldOf(set: Pick<SyncSetResult, "problems" | "held">): SyncProblem[] {
+  return set.held ?? set.problems.filter((p) => p.cardId !== undefined && isTabHeldSyncReason(p.reason));
+}
+
+/**
+ * How many cards a set holds back that the tab shows, in all: the server's own
+ * count, else the same rule over `problems`; never fewer than are in hand. An NB
+ * decision (no price, a price out of range, no photo, ...) is not counted.
+ */
+export function heldTotalOf(set: Pick<SyncSetResult, "problems" | "held" | "heldBack">): number {
+  return Math.max(set.heldBack ?? tabHeldBackOf(set.problems), heldOf(set).length);
 }
 
 /** A sync going on now, on one platform. */
@@ -138,6 +166,10 @@ export interface PlatformOutcome {
   cardErrors: SyncProblem[];
   /** How many errors the set has in all; more than `cardErrors` when the server named only some. */
   cardErrorsTotal: number;
+  /** Cards held back that show as held back (an error-type hold, no reportable one), in the order the server sent them. */
+  held: SyncProblem[];
+  /** How many cards the set holds back in all that show as held back; more than `held` when the server named only some. */
+  heldTotal: number;
 }
 
 /** One set and how each platform's last sync of it went. */
@@ -189,6 +221,8 @@ export function groupBySet(status: SyncStatus): SyncBySet {
         ...(failed ? { syncError: set.lastError?.trim() || `${PLATFORM_NAME[p.platform]} didn't answer` } : {}),
         cardErrors: errorsOf(set),
         cardErrorsTotal: errorsTotalOf(set),
+        held: heldOf(set),
+        heldTotal: heldTotalOf(set),
       };
       const group = bySet.get(set.variantId);
       if (group) {

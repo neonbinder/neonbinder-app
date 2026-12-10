@@ -8,6 +8,10 @@ import {
   REPORTABLE_SYNC_REASONS,
   hasCrewFixCard,
   hasReportableCard,
+  heldBackOf,
+  isNbDecisionSyncReason,
+  isTabHeldSyncReason,
+  tabHeldBackOf,
   heldBackSentence,
   isCrewFixSyncReason,
   isInformationalSyncReason,
@@ -133,6 +137,16 @@ describe("heldBackSentence (NEO-720)", () => {
   });
 });
 
+describe("a card MySlabs may already have (NEO-774)", () => {
+  test("is the collector's to settle: not reportable, not informational, said in the dashboard's words", () => {
+    expect(isReportableSyncReason("mayBeListed")).toBe(false);
+    expect(isInformationalSyncReason("mayBeListed")).toBe(false);
+    expect(heldBackSentence({ reason: "mayBeListed" }, "myslabs")).toBe(
+      "We may have already listed this card on MySlabs, but never heard back. Check your MySlabs listings before you list it again.",
+    );
+  });
+});
+
 describe("storedProblems (NEO-759)", () => {
   const p = (reason: string, n: number) => ({ reason, n });
 
@@ -155,6 +169,28 @@ describe("storedProblems (NEO-759)", () => {
   });
 });
 
+describe("storedProblems keeps tab-held holds ahead of NB decisions (NEO-774)", () => {
+  const p = (reason: string, n: number) => ({ reason, n });
+
+  test("a mayBeListed arriving after more than 200 NB-decision holds is kept, after the reportable ones", () => {
+    const list = [
+      ...Array.from({ length: 250 }, (_, i) => p("noPrice", i)),
+      p("rejected", 900),
+      p("mayBeListed", 901),
+    ];
+    const kept = storedProblems(list, 200);
+    expect(kept).toHaveLength(200);
+    expect(kept.slice(0, 2).map((x) => x.n)).toEqual([900, 901]);
+    expect(kept.slice(2).every((x) => x.reason === "noPrice")).toBe(true);
+    expect(kept.slice(2).map((x) => x.n)).toEqual(Array.from({ length: 198 }, (_, i) => i));
+  });
+
+  test("each bucket keeps its own arrival order", () => {
+    const list = [p("noPrice", 1), p("mayBeListed", 2), p("rejected", 3), p("noPhoto", 4), p("mayBeListed", 5), p("noLink", 6)];
+    expect(storedProblems(list, 5).map((x) => x.n)).toEqual([3, 6, 2, 5, 1]);
+  });
+});
+
 describe("informational reasons and the queue line (NEO-759)", () => {
   test("exactly graded and graderNotTaken are informational; no reportable reason is", () => {
     expect(ALL_REASONS.filter(isInformationalSyncReason).sort()).toEqual(["graded", "graderNotTaken"]);
@@ -166,5 +202,50 @@ describe("informational reasons and the queue line (NEO-759)", () => {
 
   test("a set's queued cards are listed under 5", () => {
     expect(QUEUE_SET_LINE_FROM).toBe(5);
+  });
+});
+
+describe("heldBackOf: the one held-back count (the dashboard's Sync status and the Sync status tab)", () => {
+  test("is the record's total less the informational holds among its problems", () => {
+    expect(heldBackOf(4, [{ reason: "graded" }, { reason: "noPrice" }, { reason: "graderNotTaken" }, { reason: "rejected" }])).toBe(2);
+  });
+
+  test("counts a cut list by its total, and never goes below nothing", () => {
+    expect(heldBackOf(300, [{ reason: "noPrice" }])).toBe(300);
+    expect(heldBackOf(1, [{ reason: "graded" }, { reason: "graded" }])).toBe(0);
+    expect(heldBackOf(0, [])).toBe(0);
+  });
+});
+
+describe("NB decisions never show on the Sync status tab (NEO-774)", () => {
+  const nbDecisions = ["noPrice", "priceTooHigh", "noCondition", "noPhoto", "setupIncomplete", "graded", "graderNotTaken"];
+
+  test("an NB decision is not shown as held back, and neither is a reportable error", () => {
+    for (const reason of nbDecisions) {
+      expect(isNbDecisionSyncReason(reason)).toBe(true);
+      expect(isTabHeldSyncReason(reason)).toBe(false);
+    }
+    for (const reason of REPORTABLE_SYNC_REASONS) {
+      expect(isNbDecisionSyncReason(reason)).toBe(false);
+      expect(isTabHeldSyncReason(reason)).toBe(false);
+    }
+  });
+
+  test("a may-be-listed hold is an error that shows as held back", () => {
+    expect(isNbDecisionSyncReason("mayBeListed")).toBe(false);
+    expect(isTabHeldSyncReason("mayBeListed")).toBe(true);
+  });
+
+  test("every reason a sync can hold a card for is exactly one of: NB decision, reportable, shown as held back", () => {
+    const all = [...nbDecisions, ...REPORTABLE_SYNC_REASONS, "mayBeListed"];
+    const shown = all.filter(isTabHeldSyncReason);
+    expect(shown).toEqual(["mayBeListed"]);
+  });
+
+  test("tabHeldBackOf counts only the cards that show, where heldBackOf (the dashboard's) counts the NB decisions too", () => {
+    const problems = [...nbDecisions.map((reason) => ({ reason })), { reason: "rejected" }, { reason: "mayBeListed" }];
+    expect(tabHeldBackOf(problems)).toBe(1);
+    expect(tabHeldBackOf([{ reason: "noPrice" }, { reason: "graded" }])).toBe(0);
+    expect(heldBackOf(problems.length, problems)).toBe(problems.length - 2);
   });
 });

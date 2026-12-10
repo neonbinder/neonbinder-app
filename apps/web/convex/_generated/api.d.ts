@@ -205,6 +205,7 @@ import type * as lib_mlbamClientPin from "../lib/mlbamClientPin.js";
 import type * as lib_mlbamId from "../lib/mlbamId.js";
 import type * as lib_myslabsDrainWait from "../lib/myslabsDrainWait.js";
 import type * as lib_myslabsEnv from "../lib/myslabsEnv.js";
+import type * as lib_myslabsHold from "../lib/myslabsHold.js";
 import type * as lib_myslabsListing from "../lib/myslabsListing.js";
 import type * as lib_myslabsSales from "../lib/myslabsSales.js";
 import type * as lib_myslabsSettings from "../lib/myslabsSettings.js";
@@ -561,6 +562,7 @@ declare const fullApi: ApiFromModules<{
   "lib/mlbamId": typeof lib_mlbamId;
   "lib/myslabsDrainWait": typeof lib_myslabsDrainWait;
   "lib/myslabsEnv": typeof lib_myslabsEnv;
+  "lib/myslabsHold": typeof lib_myslabsHold;
   "lib/myslabsListing": typeof lib_myslabsListing;
   "lib/myslabsSales": typeof lib_myslabsSales;
   "lib/myslabsSettings": typeof lib_myslabsSettings;

@@ -514,11 +514,17 @@ const syncEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  *    the line's text, or the pink span alone (`/^, 1 error$/`). Nothing unseen
  *    follows the count. Under it, the list "Errors in <set> on <platform>",
  *    each card a button "#<no> <player>, in <set> on <platform>" (the tail
- *    unseen) described by its reason, and "Report to our crew".
+ *    unseen) described by its reason, and "Report to our crew". A line whose
+ *    run held cards back for an error that is not reportable (NEO-774, today
+ *    MySlabs' "may be listed") reads "<N> listed, <M> held back" (no "Synced, ";
+ *    `syncRun().heldBack`), then the lead "<M> card(s) held back from
+ *    <platform>. ..." and a tile link per card, named by the card then its
+ *    reason, opening the card's panel (`held=<platform>.<reason>`). A card held
+ *    for an NB decision (no price, under the minimum) is not on the tab.
  *
  * There are no per-platform regions, no "Nothing syncing right now." or
- * "Nothing waiting." line, no finished run's steps and no held-back or skipped
- * row on this tab. A finished run's steps and its count line ("2 listed,
+ * "Nothing waiting." line, no finished run's steps and no skipped row on this
+ * tab. A finished run's steps and its count line ("2 listed,
  * 2 updated", "1 taken to 0") are read on /admin/sync-status
  * (`openAdminSyncStatus`, `finishedRun`), which still draws the old view.
  */
@@ -627,6 +633,15 @@ export function syncRun(page: Page, setLabel: string, platformName: string) {
     line,
     /** The set's line reading "Synced, <n> listed": a finished run with no error on this marketplace. */
     listed: (n: number): Locator => line.filter({ hasText: new RegExp(`^${name}Synced, ${n.toLocaleString("en-US")} listed`) }),
+    /**
+     * NEO-774: the set's line reading "<listed> listed, <held> held back": a finished run that held cards
+     * back for an error of some sort that is not reportable (today MySlabs' "may be listed"). No "Synced, "
+     * (the line is no clean success) and no error count. Under it, the lead "<N> card(s) held back from
+     * <platform>. ..." and a tile link per card. An NB decision (no price, under the minimum) is never
+     * counted here: that set keeps `listed(n)`.
+     */
+    heldBack: (listed: number, held: number): Locator =>
+      line.filter({ hasText: new RegExp(`^${name}${listed.toLocaleString("en-US")} listed, ${held.toLocaleString("en-US")} held back`) }),
     step,
     /** BSC, under way: a done read, or the done check ("Compare with your boxes") of a run that only compared (NEO-433). */
     readLanded: (): Locator =>

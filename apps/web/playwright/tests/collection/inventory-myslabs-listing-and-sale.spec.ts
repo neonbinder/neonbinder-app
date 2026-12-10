@@ -11,7 +11,7 @@
 //      Paused (`PAUSED_PLATFORMS` names myslabs): Profile says MySlabs is on a
 //      break and offers no key field, a hard end (R2).
 //   0b. A display name on the public profile, so Admin -> Sync Status can be
-//      read for this worker's collector (step 4b).
+//      read for this worker's collector (step 4c).
 //   1. Two cards in a per-attempt hand-made set (Set Builder), each for a
 //      minted player in the worker's own sport (no lookup is made).
 //   2. A box of their own, every other box set to in-person BEFORE MySlabs
@@ -20,22 +20,52 @@
 //   3. The checklist given a common price of $20, then one copy of each card in
 //      the box, each with its own price ($12, over the $10 default minimum) and a
 //      front photo (a slab needs one).
-//   4. Sync: Sync status, followed to rest, reads the set "Synced, 2 listed"
-//      under Recent syncs, no error (the 15-minute poll may have listed them
-//      first: the line is the proof either way). The fake holds two slabs for
-//      sale, one titled for each card.
-//   4b. The minimum offer raised from the default 70% to 80% (NEO-761; Jason:
+//   4. NEO-774, a lost create: the fake makes card A's slab and answers its
+//      create 503, once (`myslabsLostCreate`, targeted by A's card id), so NB
+//      never learns the slab. Sync: walked to its end, the set's line is no
+//      clean "Synced, " line.
+//   4a. The next Sync holds A instead of posting it again (MySlabs lists no
+//      API-made slab NB could find, so a miss proves nothing) and lists B, and
+//      the fake holds exactly one slab for A, the lost create's. A hold of that
+//      kind is an error of a sort, so Sync status no longer reads it as a clean
+//      success (NEO-774, Jason, 2026-12-10: "sync status should show the status
+//      of the sync right? Right now the sync status page shows green checkmarks
+//      but the sync wasn't successful"; "If it is an NB decision ... then it
+//      does not show up. However if it is an error of any sort, including May
+//      be on MySlabs then it does"): the set's line reads "1 listed, 1 held
+//      back", never "Synced, ", under it the lead "1 card held back from
+//      MySlabs. Fix what it says and it goes up next sync:" and one tile link,
+//      "#1 <A>" then "We may have already listed this card on MySlabs, ...".
+//      The dashboard's tile for A opens A's panel (`held=myslabs.mayBeListed`)
+//      and Back closes it (a short check). The tab's tile opens A's Inventory
+//      card panel over the tab (`tab=sync`, `detail=<A>`, `side=inventory`,
+//      `held=myslabs.mayBeListed`) on the held line "Held back from MySlabs: we
+//      may have already listed this card there, but never heard back. Check
+//      your MySlabs listings first." with "Not on MySlabs? List it" (Jason,
+//      2026-12-09). The spec ends that slab on the fake as the collector would
+//      on MySlabs, presses List it (on a phone, a 44 px tall target), and the
+//      panel says "Queued for MySlabs. It goes up on your next sync."
+//      (focused), the held line gone; Back closes the panel to Sync status
+//      with no `held=`. "Show all N" (past the cards the server names per set)
+//      is left to SyncStatusScreen.test.tsx: one held card never shows it.
+//   4b. Sync: Sync status, followed to rest, reads the set "Synced, 2 listed"
+//      under Recent syncs, no error. The fake holds two slabs for sale, one
+//      titled for each card (A's a new one, not the ended slab), each at its
+//      copy's $12.00 with a minimum offer of $8.00 (NEO-774: 70% of $12 is
+//      $8.40, sent in whole dollars rounded down).
+//   4c. The minimum offer raised from the default 70% to 80% (NEO-761; Jason:
 //      "lets set as a percent. Default it to 70% and make it editable in the
 //      MySlabs settings."): the save re-sends every live slab. Walked to rest,
 //      the set reads "Synced, 2 listed" on Sync status; the run's steps are on
 //      Admin -> Sync Status (NEO-759: the seller's tab draws no finished run's
 //      steps), where it has a done "Set prices" step (a live slab's update;
-//      step 4's run only went live) and no "Go live", and the set's row reads
+//      step 4b's run only went live) and no "Go live", and the set's row reads
 //      "2 listed, 2 updated". Admin names the collector by display name, so the
-//      spec sets its own on the public profile first. The amount itself
-//      (round(price x percent / 100)) is pinned by
-//      convex/lib/myslabsListing.test.ts: no screen shows it.
-//   4c. MySlabs turns ONE card's update down (NEO-762). Jason, 2026-12-09:
+//      spec sets its own on the public profile first. No screen shows the
+//      amount; the fake's hop does: each slab now carries $9.00 (80% of $12 is
+//      $9.60, whole dollars rounded down, NEO-774; the edges are pinned by
+//      convex/lib/myslabsListing.test.ts).
+//   4d. MySlabs turns ONE card's update down (NEO-762). Jason, 2026-12-09:
 //      "when we list xyz card then return error". The fake answers card B's
 //      slab PUT, and only that card's, with MySlabs' recorded 400 grade refusal
 //      (`myslabsRefusal`, NEO-770, targeted by B's card id, read off the URL
@@ -84,12 +114,17 @@
 //      cleared, the box deleted, and MySlabs disconnected
 //      (which takes B's slab down). The afterEach restores the minimum and the
 //      minimum offer and disconnects on a failure.
-// axe (light and dark) on Sync status with the cards listed, on Sync status with
+// axe (light and dark) on Sync status with a card held back from MySlabs, on the Inventory card panel held back as
+// maybe listed, on that panel queued for MySlabs, on Sync status with the cards listed, on Sync status with
 // the one refusal, on the dashboard's Sync status with it, on Sales with the order, on Out the Door with it, on the Pick
 // List and on Sync status after the minimum's run.
 //
 // What would turn this red: a card left off MySlabs (no "2 listed", a slab
-// missing on the fake), a pending sale missing from Sales or read as paid, a
+// missing on the fake), a lost create posted again (a second slab for A) or not
+// held (no held line, no "Not on MySlabs? List it"), a held set read on Sync status as a clean
+// "Synced, " line or without its lead and tile, a tile that does not open the card's panel with its reason, a release that does not
+// queue the card or list it on the next Sync, a minimum offer that is not whole
+// dollars rounded down, a pending sale missing from Sales or read as paid, a
 // paid sale missing from Sales, Out the Door or the Pick List or named for
 // another marketplace, a paid order that stays in Out the Door (or on the Pick List) after its last
 // line is pulled, a slab listed at anything but its copy's own $12.00 (the $20
@@ -142,6 +177,7 @@ import {
   inventoryTabs,
   nameOf,
   openAdminSyncStatus,
+  pressSync,
   putOtherBoxesInPerson,
   quantityField,
   queueSettled,
@@ -150,6 +186,7 @@ import {
   walkForCleanup,
   type CollectorSet,
   type FinishedRun,
+  type SyncRun,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { MYSLABS_PATH, myslabsFault, type FakeSlab } from "../../support/myslabsFake";
@@ -167,9 +204,12 @@ const PRICE = "12";
 const COMMON_PRICE = "20";
 const DEFAULT_MINIMUM = "10";
 const RAISED_MINIMUM = "15";
-/** The minimum offer, a whole percent of each slab's price: the default, and the one step 4b sets. */
+/** The minimum offer, a whole percent of each slab's price: the default, and the one step 4c sets. */
 const DEFAULT_OFFER_PERCENT = "70";
 const RAISED_OFFER_PERCENT = "80";
+/** NEO-774: the minimum offer each $12 slab carries, whole dollars rounded down: 70% is $8.40 -> $8.00, 80% is $9.60 -> $9.00. */
+const DEFAULT_OFFER_CENTS = 800;
+const RAISED_OFFER_CENTS = 900;
 
 /** The words the screens say (lib/marketplace/listing-copy.ts, MySlabsPanel). */
 const TEST_MODE_LINE = "Test mode: this NeonBinder talks to a stand-in MySlabs, so nothing lists for real.";
@@ -186,6 +226,19 @@ const DISCONNECTED = "Disconnected from MySlabs. Every slab NeonBinder put up th
  * and sanitised (convex/lib/refusalDetail.ts).
  */
 const REFUSED_WITH_REASON = "MySlabs turned this one down. Reason: grade: Ensure this value is less than or equal to 10.0.";
+/**
+ * NEO-774: a card whose slab create went unanswered (MySlabs made it, NB never heard), held back
+ * (`mayBeListed`): the dashboard tile's words (problemCopy("myslabs").mayBeListed), the card panel's
+ * held line (heldBackNotice), its one way out and what the panel says once pressed
+ * (app/collection/final/inventory/listing/copy.ts).
+ */
+const MAY_BE_LISTED = "We may have already listed this card on MySlabs, but never heard back. Check your MySlabs listings before you list it again.";
+const HELD_MAY_BE_LISTED =
+  "Held back from MySlabs: we may have already listed this card there, but never heard back. Check your MySlabs listings first.";
+/** NEO-774: the lead over the held-back tiles, on the Sync status tab as on the dashboard (heldLead). */
+const HELD_LEAD = "1 card held back from MySlabs. Fix what it says and it goes up next sync:";
+const LIST_IT = "Not on MySlabs? List it";
+const QUEUED_FOR_MYSLABS = "Queued for MySlabs. It goes up on your next sync.";
 /** `neon-pink-text` in dark mode (app/theme.css): the ink of an error line on Sync status. */
 const ERROR_PINK = "rgb(255, 64, 163)";
 
@@ -243,7 +296,7 @@ async function disconnectMyslabs(page: Page): Promise<void> {
  * NEO-759: Admin -> Sync Status for this worker's collector, opened on a SECOND
  * page so the seller's page keeps its place. The seller's tab no longer draws a
  * finished run's steps or its count line ("2 listed, 2 updated"); Admin still
- * does, so step 4b's run is read there, after the walk on the tab. The admin
+ * does, so step 4c's run is read there, after the walk on the tab. The admin
  * page is closed only when `check` passed, so a red keeps it for the failure
  * screenshot.
  */
@@ -331,7 +384,7 @@ test(
     await expect(c.panel.getByRole("textbox", { name: "MySlabs key", exact: true })).toBeVisible();
 
     // --- 0b. A name the admin screen can show: the label of "this worker's collector" ---------------
-    // Step 4b reads its run on Admin -> Sync Status, which names a collector by display name, else
+    // Step 4c reads its run on Admin -> Sync Status, which names a collector by display name, else
     // @username, else an opaque id. The worker may or may not have a public profile already (another
     // spec's seed fixture can leave one), so the spec sets its own name over whatever is there. The
     // form mounts only once the saved profile has loaded (NEO-764), so `fill` waits for it.
@@ -406,9 +459,9 @@ test(
     /**
      * Boxes one copy of the card with its photo and own price, and returns the card's id as the address bar
      * shows it while its drawer is open (`detail=<cardId>`, app/collection/final/drawerParams.ts): the id
-     * NB sends MySlabs inside the slab's `external_id`, which step 4c's card-targeted refusal names.
+     * NB sends MySlabs inside the slab's `external_id`, which step 4d's card-targeted refusal names.
      */
-    const stock = async (s: string): Promise<string> => {
+    const stock = async (s: string, beforeListable?: (cardId: string) => Promise<void>): Promise<string> => {
       const field = quantityField(boxList, s, boxName);
       await expect(field).toHaveValue("0");
       await field.fill("1");
@@ -422,6 +475,8 @@ test(
       await expect(yourCopies.getByRole("heading", { name: "Your copies (1 line)", exact: true })).toBeVisible();
       await expect(page).toHaveURL(/[?&]detail=[A-Za-z0-9_]+(&|$)/);
       const cardId = new URL(page.url()).searchParams.get("detail") ?? "";
+      // Before the photo and price make the copy listable, so no drain (a press, the poll) can list it first.
+      if (beforeListable) await beforeListable(cardId);
       const editForm = yourCopies.getByRole("form", { name: /^Edit Raw, / });
       await expect(editForm).toBeVisible();
       const photos = editForm.getByRole("region", { name: /^Photos of / });
@@ -435,12 +490,16 @@ test(
       await expect(drawer).toBeHidden();
       return cardId;
     };
-    await stock(short.a);
+    // NEO-774: card A's first create loses its answer. The fake makes A's slab and answers its create 503,
+    // once, so NB never learns the slab's id. Set while A's copy has no photo or price yet (not listable).
+    const cardIdA = await stock(short.a, async (id) => {
+      expect(id, "card A's id, read off the address bar while its drawer was open").toMatch(/^[A-Za-z0-9_]+$/);
+      await myslabsFake.setFaults([myslabsFault.lostCreate({ cardId: id, times: 1 })]);
+    });
     const cardIdB = await stock(short.b);
 
-    // --- 4. Sync: both cards go up on MySlabs ---------------------------------------------------------
-    // Pressed the moment the last write is in. The 15-minute poll may list them first: the set's line
-    // ("2 listed") is the proof either way.
+    // --- 4. Sync with card A's create answer lost: the run is not clean ---------------------------------
+    // Pressed the moment the last write is in.
     await sync.click();
     await expect(said(`Syncing ${TITLE} now. Watch it on Sync status.`)).toBeVisible();
     await checklist.getByRole("link", { name: "See what's syncing", exact: true }).click();
@@ -448,8 +507,132 @@ test(
     written.setLabel = SET_LABEL;
     const tab = syncStatusTab(page);
     await expect(tab.drawn).toBeVisible();
-    const run = syncRun(page, SET_LABEL, MYSLABS);
-    await followRunToRest(page, run, queueSettled(page, SET_LABEL, MYSLABS));
+    const lostRun = syncRun(page, SET_LABEL, MYSLABS);
+    // A create whose answer never came keeps A's row queued (the next run looks for the slab first), so the
+    // queue is no gate here. The run is walked to its end from the first sign of it: under way, or (a run
+    // already over) the set's line that is no clean "Synced, " line ("Synced" is said only with no error),
+    // which no earlier clean line (a poll's, before A could list) can stand in for.
+    const notClean = lostRun.line.filter({ hasNotText: new RegExp(`^${MYSLABS}Synced, `) });
+    await expect(lostRun.underWay(notClean)).toBeVisible();
+    await followRunToEnd(page, lostRun);
+    // R2: the run's line is up and is not clean: A was not confirmed.
+    await expect(lostRun.line).toBeVisible();
+    await expect(notClean).toBeVisible();
+    // The rule fired once; dropped, so A's later create can only be the "List it" one.
+    await myslabsFake.setFaults([]);
+
+    /**
+     * Sync pressed again from the checklist, then that press's run walked to rest on Sync status (the
+     * set's queued rows gone: `queueSettled`). Either toast will do: a throttled press means the 15-minute
+     * poll took the rows, and the line read after the walk proves the run either way.
+     */
+    const syncAgain = async (): Promise<SyncRun> => {
+      await page.goto("/inventory?tab=checklists");
+      await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+      const again = await drillToCollectorChecklist(page, target);
+      const button = again.getByRole("button", { name: `Sync ${TITLE}`, exact: true });
+      await expect(button).not.toHaveAttribute("aria-disabled", "true");
+      await pressSync(page, button, TITLE);
+      await page.goto("/inventory?tab=sync");
+      await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(tab.drawn).toBeVisible();
+      const next = syncRun(page, SET_LABEL, MYSLABS);
+      await followRunToRest(page, next, queueSettled(page, SET_LABEL, MYSLABS));
+      return next;
+    };
+
+    /** The worker's slabs on the fake titled for `player`. */
+    const slabsFor = (slabs: readonly FakeSlab[], player: string): FakeSlab[] => slabs.filter((s) => s.title.includes(player));
+
+    // --- 4a. The next Sync holds A (it may already be on MySlabs) and lists B; no second slab for A -------
+    const heldRun = await syncAgain();
+    // NEO-774 (Jason, 2026-12-10: "sync status should show the status of the sync right? Right now the sync
+    // status page shows green checkmarks but the sync wasn't successful"): B is up and A is held back, which
+    // is an error of a sort ("including May be on MySlabs"), so the line reads "1 listed, 1 held back" and
+    // never the clean "Synced, " line. The positive first (R2), then the negative.
+    await expect(heldRun.heldBack(1, 1)).toBeVisible();
+    await expect(heldRun.listed(1)).toHaveCount(0);
+    await expect(heldRun.line.filter({ hasText: new RegExp(`^${MYSLABS}Synced, `) })).toHaveCount(0);
+    // Under it, the dashboard's lead and one tile for card A: "#1 Msla<token>" then the reason.
+    await expect(heldRun.line.getByText(HELD_LEAD, { exact: true })).toBeVisible();
+    const tabTile = heldRun.line.getByRole("link", {
+      name: new RegExp(`^${escapeRe(short.a)} ${escapeRe(players.a)}\\s*${escapeRe(MAY_BE_LISTED)}$`),
+    });
+    await expect(tabTile).toHaveCount(1);
+    await expect(heldRun.line.getByRole("link")).toHaveCount(1);
+    await expectAccessible(page, { label: "Inventory Sync status, a card held back from MySlabs" });
+    // "Show all N" shows only past the cards the server names per set (one here); SyncStatusScreen.test.tsx
+    // covers it (and its "Try again"), so it is not driven in E2E.
+    // MySlabs' side: the slab the lost create made is A's only one (NB never posted a second).
+    const lostSlabs = slabsFor(await myslabsFake.slabs(), players.a);
+    expect(lostSlabs, "the fake holds exactly one slab for card A: the lost create's, never re-posted").toHaveLength(1);
+    const lostA = lostSlabs[0];
+    expect(lostA.status, "the lost create's slab is live on MySlabs").toBe("ON_SALE");
+
+    // The dashboard's Sync status offers A held back too: its tile opens A's panel with the reason, and Back
+    // closes it. (The release itself is proved from the tab, below.)
+    const dashboardHeading = page.getByRole("heading", { level: 1, name: "Welcome back, slugger." });
+    const dashSync = page.getByRole("region", { name: "Sync status" });
+    const setOnDash = dashSync.getByRole("article", { name: new RegExp(`\\b${escapeRe(set)}\\b.* on ${MYSLABS}$`) });
+    const panelA = cardDrawer(short.a);
+    await page.goto("/dashboard");
+    await expect(dashboardHeading).toBeVisible({ timeout: LAUNCH_GATE });
+    const dashTile = setOnDash.getByRole("link").filter({ hasText: MAY_BE_LISTED });
+    await expect(dashTile).toHaveCount(1);
+    await dashTile.click();
+    await expect(panelA).toBeVisible();
+    await expect(page).toHaveURL(/[?&]held=myslabs\.mayBeListed(&|$)/);
+    await page.goBack();
+    await expect(panelA).toBeHidden();
+    await expect(dashboardHeading).toBeVisible();
+    await expect(page).not.toHaveURL(/[?&]held=/);
+
+    // Back on the tab, A's tile opens A's card panel over it on the held line, with "Not on MySlabs? List it".
+    await page.goto("/inventory?tab=sync");
+    await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(tab.drawn).toBeVisible();
+    await expect(tabTile).toHaveCount(1);
+    await tabTile.click();
+    await expect(panelA).toBeVisible();
+    // The tab's URL, with the card, the side and the reason (panelLink's cardPanelSearch).
+    await expect(page).toHaveURL(/[?&]tab=sync(&|$)/);
+    await expect(page).toHaveURL(new RegExp(`[?&]detail=${escapeRe(cardIdA)}(&|$)`));
+    await expect(page).toHaveURL(/[?&]side=inventory(&|$)/);
+    await expect(page).toHaveURL(/[?&]held=myslabs\.mayBeListed(&|$)/);
+    const heldLine = panelA.getByText(HELD_MAY_BE_LISTED, { exact: true });
+    const listIt = panelA.getByRole("button", { name: LIST_IT, exact: true });
+    await expect(heldLine).toBeVisible();
+    await expect(listIt).toBeVisible();
+    await expectAccessible(page, { within: panelA, label: "Inventory card panel, held back from MySlabs: it may already be listed" });
+
+    // The collector checks MySlabs and ends that slab there (NB is not told), then lets NB list the card.
+    await myslabsFake.end(lostA.id);
+    expect(slabsFor(await myslabsFake.slabs(), players.a), "card A's lost slab is gone from MySlabs").toHaveLength(0);
+    // Phone only (the button is `max-sm:min-h-11`): a thumb target of at least 44 px. The button is on
+    // screen (above), so one read of its box is the user's size, not a poll.
+    if (isMobile) {
+      const box = await listIt.boundingBox();
+      expect(box?.height ?? 0, `"${LIST_IT}" is a 44 px thumb target on a phone`).toBeGreaterThanOrEqual(44);
+    }
+    await listIt.click();
+    // A focus target, not a live region: the focus move is its one announcement (ReleaseMyslabsHold).
+    const queuedLine = panelA.getByRole("paragraph").filter({ hasText: QUEUED_FOR_MYSLABS });
+    await expect(queuedLine).toBeVisible();
+    // The button it was on is gone, so the keyboard goes to the line that says what happens next.
+    await expect(queuedLine).toBeFocused();
+    // R2: the positive above, then the held line and its button are gone.
+    await expect(listIt).toHaveCount(0);
+    await expect(heldLine).toHaveCount(0);
+    await expectAccessible(page, { within: panelA, label: "Inventory card panel, queued for MySlabs" });
+    // Back closes the panel the tile opened: Sync status without it, and without `held=`.
+    await page.goBack();
+    await expect(panelA).toBeHidden();
+    await expect(tab.drawn).toBeVisible();
+    await expect(page).toHaveURL(/[?&]tab=sync(&|$)/);
+    await expect(page).not.toHaveURL(/[?&](held|detail)=/);
+
+    // --- 4b. Sync: A goes up anew; both cards listed, one slab each -------------------------------------
+    const run = await syncAgain();
     // NEO-759: the set's line under Recent syncs, "Synced, 2 listed": "Synced" is
     // said only on a line with no error, so no card of the set was turned down.
     await expect(run.listed(2)).toBeVisible();
@@ -458,23 +641,27 @@ test(
     // MySlabs' side: one slab for sale per card, titled for it.
     const slabs = await myslabsFake.slabs();
     const slabOf = (player: string): FakeSlab => {
-      const mine = slabs.filter((s) => s.title.includes(player));
+      const mine = slabsFor(slabs, player);
       expect(mine, `one slab on the fake titled for ${player} (the fake holds: ${slabs.map((s) => s.title).join(" | ")})`).toHaveLength(1);
       return mine[0];
     };
     const slabA = slabOf(players.a);
     const slabB = slabOf(players.b);
+    expect(slabA.id, "card A's slab is the one 'List it' made, not the ended one").not.toBe(lostA.id);
     expect(slabA.status, "card A's slab is for sale").toBe("ON_SALE");
     expect(slabB.status, "card B's slab is for sale").toBe("ON_SALE");
     // The price NB sent is the copy's own ($12.00), never the checklist's $20 common price (Q1).
     expect(slabA.priceCents, "card A's slab went up at its own $12.00").toBe(Number(PRICE) * 100);
     expect(slabB.priceCents, "card B's slab went up at its own $12.00").toBe(Number(PRICE) * 100);
+    // NEO-774: the minimum offer is whole dollars, rounded down: 70% of $12 is $8.40, sent as $8.00.
+    expect(slabA.minimumOfferCents, "card A's minimum offer at 70% of $12, whole dollars").toBe(DEFAULT_OFFER_CENTS);
+    expect(slabB.minimumOfferCents, "card B's minimum offer at 70% of $12, whole dollars").toBe(DEFAULT_OFFER_CENTS);
 
-    // --- 4b. The minimum offer raised: every live slab is sent again -------------------------------------
+    // --- 4c. The minimum offer raised: every live slab is sent again -------------------------------------
     // NB sends each slab's minimum offer as a percent of its price while offers are on, so a new percent
     // changes what both live slabs carry. The save re-queues the listed boxes and runs MySlabs' sync by
     // itself (as step 6's does); its run updates both slabs: on Admin, a done "Set prices" (a live slab's
-    // update, which step 4's run never had: it only went live), then "2 listed, 2 updated" on the set's row.
+    // update, which step 4b's run never had: it only went live), then "2 listed, 2 updated" on the set's row.
     await page.goto(CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     await expect(c.minimumOffer).toHaveValue(DEFAULT_OFFER_PERCENT);
@@ -497,8 +684,15 @@ test(
       // R2: the positives above first; then nothing went up anew (the same two slabs were updated).
       await expect(admin.step("Go live")).toHaveCount(0);
     });
+    // NEO-774: the update carried the new minimum offer, whole dollars rounded down: 80% of $12 is $9.60, sent as $9.00.
+    const raised = await myslabsFake.slabs();
+    for (const [player, card] of [[players.a, "A"], [players.b, "B"]] as const) {
+      const mine = slabsFor(raised, player);
+      expect(mine, `still one slab on the fake for card ${card}`).toHaveLength(1);
+      expect(mine[0].minimumOfferCents, `card ${card}'s minimum offer at 80% of $12, whole dollars`).toBe(RAISED_OFFER_CENTS);
+    }
 
-    // --- 4c. MySlabs turns ONE card's update down: that card says MySlabs' own reason -------------------
+    // --- 4d. MySlabs turns ONE card's update down: that card says MySlabs' own reason -------------------
     // Card B's slab PUT, and only B's, answers MySlabs' recorded 400 grade refusal (NEO-770, matched on
     // the card id NB puts in the slab's external_id). No `times`: whichever run takes the cards, the
     // press's or the 15-minute poll's, meets it (NEO-433). The offer saved back to 70% re-sends both
@@ -536,11 +730,9 @@ test(
     // 2026-12-09), so the tile never wears "On our crew" and the lead never says our crew has to fix it; the
     // Report stays (R2: the tile and the Report are the positives beside those negatives). The set is named with
     // its brand there (convex/dashboard.ts, NEO-464), so it is found by the minted set name.
-    const dashboardHeading = page.getByRole("heading", { level: 1, name: "Welcome back, slugger." });
     await page.goto("/dashboard");
     await expect(dashboardHeading).toBeVisible({ timeout: LAUNCH_GATE });
-    const dashSync = page.getByRole("region", { name: "Sync status" });
-    const refusedOnDash = dashSync.getByRole("article", { name: new RegExp(`\\b${escapeRe(set)}\\b.* on ${MYSLABS}$`) });
+    const refusedOnDash = setOnDash;
     await expect(refusedOnDash.getByRole("link").filter({ hasText: REFUSED_WITH_REASON })).toHaveCount(1);
     // One tile only: card A's update went through, so no second refusal of any wording.
     await expect(refusedOnDash.getByRole("link").filter({ hasText: "MySlabs turned this one down." })).toHaveCount(1);
@@ -634,7 +826,7 @@ test(
     await page.goto(CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     written.minimumRaised = true;
-    // The minimum offer stays at the 70% step 4c saved: only the minimum moves.
+    // The minimum offer stays at the 70% step 4d saved: only the minimum moves.
     await saveSettings(page, { minimum: RAISED_MINIMUM, offerPercent: DEFAULT_OFFER_PERCENT });
     // The save re-queues the listed boxes and runs MySlabs' sync by itself: B's
     // copy is queued by the save, so its run is walked to rest on that evidence
