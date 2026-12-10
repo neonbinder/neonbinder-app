@@ -483,6 +483,29 @@ describe("a set that held cards back", () => {
     expect(screen.queryByRole("link", { name: /Unpriced Player/ })).toBeNull();
   });
 
+  it("'Try again' hands focus to the toggle before it goes, and the toggle is never aria-busy", async () => {
+    let calls = 0;
+    const load = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("nope");
+      return { problems: [mayBeListed], problemsTotal: 2 };
+    });
+    draw(heldStatus({ heldBack: 2, held: [mayBeListed], problemsTotal: 2 }), { loadProblems: load });
+    fireEvent.click(screen.getByRole("button", { name: "Show all 2 held back in 2024 Topps Chrome Base on MySlabs" }));
+    const retry = await screen.findByRole("button", { name: /^Try again/ });
+    act(() => retry.focus());
+    expect(document.activeElement).toBe(retry);
+    fireEvent.click(retry);
+    // The retry button has gone with the read starting; focus sits on the toggle, not on the body.
+    expect(screen.queryByRole("button", { name: /^Try again/ })).toBeNull();
+    const toggle = screen.getByRole("button", { name: "Show fewer held back in 2024 Topps Chrome Base on MySlabs" });
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute("aria-busy")).toBeNull();
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(document.activeElement).toBe(toggle);
+  });
+
   it("offers no 'Show all' when every held-back card is named, or nothing can load more", () => {
     draw(heldStatus(), { loadProblems: async () => ({ problems: [], problemsTotal: 0 }) });
     expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();

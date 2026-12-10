@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowPathIcon, ChevronDownIcon } from "@heroicons/react/24/outline";
 import { LiveLine } from "@/components/modules/RunLedger";
 import { MARKETPLACES } from "@/app/dashboard/dash-labels";
@@ -54,6 +54,7 @@ export default function HeldBlock({
   const market = MARKETPLACES[platform].name;
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState<Loaded>({ state: "idle" });
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const problems = open && loaded.state === "done" ? loaded.held : held;
   // A card named twice (two rows on one card) is one tile.
   const tiles = problems
@@ -74,6 +75,11 @@ export default function HeldBlock({
         }),
       () => setLoaded({ state: "error" }),
     );
+  };
+  // "Try again" unmounts as soon as the read starts, so focus moves to the toggle first (the live line says what is happening).
+  const retry = () => {
+    toggleRef.current?.focus();
+    read();
   };
   const toggle = () => {
     if (open) {
@@ -116,9 +122,9 @@ export default function HeldBlock({
       {canShowAll && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <button
+            ref={toggleRef}
             type="button"
             aria-expanded={open}
-            aria-busy={loading}
             onClick={toggle}
             className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-control px-3 text-sm text-ink-2 hover:border-neon-blue hover:text-ink focus-outline sm:min-h-9"
           >
@@ -145,7 +151,7 @@ export default function HeldBlock({
               <span className="text-sm text-neon-pink-text">Couldn&apos;t pull the full list.</span>
               <button
                 type="button"
-                onClick={read}
+                onClick={retry}
                 className="inline-flex min-h-11 items-center rounded-md border border-control px-3 text-sm text-ink-2 hover:border-neon-blue hover:text-ink focus-outline sm:min-h-9"
               >
                 Try again

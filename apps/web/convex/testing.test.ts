@@ -2630,6 +2630,51 @@ describe("dashboard seeds: a test sale and test sync records (NEO-464)", () => {
       }
     });
 
+    test("NEO-774: a seeded link the drain has written since (posting, live, posting again) is a real link: the clear and the seed leave it alone", async () => {
+      vi.stubEnv("MYSLABS_ENVIRONMENT", "production");
+      try {
+        const { t, fx, me } = await withBoxedCard();
+        await me.mutation(api.testing.seedMyTestSync, { pending: false, error: false, held: "mayBeListed" });
+        const seeded = (await t.run((ctx) => ctx.db.query("myslabsListingLinks").collect()))[0];
+        expect(await me.mutation(api.listingDrainMyslabs.releaseMyslabsPosting, { cardId: fx.gooden1 })).toEqual({ ok: true });
+        const drainWrite = (status: "posting" | "live", slabId?: string) =>
+          t.mutation(internal.listingDrainMyslabs.recordMyslabsLinks, {
+            ownerId: USER_A,
+            leaseToken: "drain",
+            links: [
+              {
+                cardId: fx.gooden1,
+                listingKey: seeded.listingKey,
+                target: seeded.target,
+                sku: seeded.sku,
+                status,
+                ...(slabId !== undefined ? { slabId } : {}),
+              },
+            ],
+          });
+        const stillThere = async () => {
+          const again = await me.mutation(api.testing.seedMyTestSync, { pending: false, error: false, held: "mayBeListed" });
+          expect(again.platforms.find((p) => p.platform === "myslabs")).toMatchObject({
+            held: false,
+            note: "no held set: that card already has a real MySlabs link",
+          });
+          await me.mutation(api.testing.clearMyTestDashboardSeeds, {});
+          const row = await t.run((ctx) => ctx.db.get(seeded._id));
+          expect(row).not.toBeNull();
+          return row;
+        };
+
+        await drainWrite("posting");
+        expect(await stillThere()).toMatchObject({ status: "posting", previousSlabIds: seeded.previousSlabIds });
+        await drainWrite("live", "slab-1");
+        expect(await stillThere()).toMatchObject({ status: "live", slabId: "slab-1" });
+        await drainWrite("posting");
+        expect(await stillThere()).toMatchObject({ status: "posting" });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     test("asking for a held set with a failed or recovered one is refused, and nothing is written", async () => {
       const { t, me } = await withBoxedCard();
       await expect(me.mutation(api.testing.seedMyTestSync, { pending: false, error: true, held: "noLink" })).rejects.toThrow(

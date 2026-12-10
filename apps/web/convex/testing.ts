@@ -3379,16 +3379,23 @@ function seededSaleStatus(platform: "bsc" | "ebay" | "myslabs"): string {
 
 /**
  * NEO-774: a MySlabs link exactly as `seedMyTestSync` wrote it for a
- * `mayBeListed` hold: no slab id, and `previousSlabIds` carrying
- * `TEST_SYNC_MARK` (no real slab has that id, so sale routing never matches
- * it; a real drain write replaces the list, which makes the link the drain's).
- * `posting` until the collector releases the hold, `ended` after.
+ * `mayBeListed` hold, and never touched by the drain since: no slab id, status
+ * `posting` (until the collector releases the hold) or `ended` (after), no
+ * `lastPushedAt` or `pushed`, and `previousSlabIds` exactly `[TEST_SYNC_MARK]`
+ * (no real slab has that id, so sale routing never matches it). The drain's
+ * `recordMyslabsLinks` patches a row and keeps `previousSlabIds`, so the mark
+ * alone does not show the row is still the seed's: any one of the other fields
+ * set means the drain wrote it, and it is then a real link.
  */
 function isSeededMyslabsLink(link: Doc<"myslabsListingLinks">): boolean {
+  const previous = link.previousSlabIds ?? [];
   return (
     link.slabId === undefined &&
     (link.status === "posting" || link.status === "ended") &&
-    (link.previousSlabIds ?? []).includes(TEST_SYNC_MARK)
+    link.lastPushedAt === undefined &&
+    link.pushed === undefined &&
+    previous.length === 1 &&
+    previous[0] === TEST_SYNC_MARK
   );
 }
 
@@ -3547,20 +3554,13 @@ export const seedMyTestSync = mutation({
     if (args.noShippingService && args.held !== "rejected") {
       throw new Error("A no-shipping-service refusal is a rejected card: ask for held: rejected with it.");
     }
-    // The platforms a sync record would be written on: MySlabs' holds on MySlabs
-    // alone, eBay's on eBay alone, the rest on every status screen.
-    const recordPlatforms = SEEDED_PLATFORMS.filter(
-      (platform) =>
-        platformOnStatusScreens(platform) &&
-        (args.held === "graderNotTaken" || args.held === "mayBeListed"
-          ? platform === "myslabs"
-          : args.held === "noLeague" || args.noShippingService
-            ? platform === "ebay"
-            : true),
-    );
-    const writesRecord = args.error || args.recovered === true || args.held !== undefined;
-    // A set that already has a real record is left alone, so a seed that writes
-    // one names the newest boxed copy whose set has none; else the newest copy.
+    // `mayBeListed` is the one seed that also writes a link row, and the set it
+    // names must be one with no real MySlabs record: every other seed keeps the
+    // newest-copy pick it always had.
+    const writesRecord = args.held === "mayBeListed";
+    const recordPlatforms = SEEDED_PLATFORMS.filter((platform) => platform === "myslabs" && platformOnStatusScreens(platform));
+    // A set that already has a real record is left alone, so this seed names the
+    // newest boxed copy whose set has none; else the newest copy.
     const copy = await seedCopyOf(
       ctx,
       userId,
@@ -3900,9 +3900,9 @@ export const clearMyTestDashboardSeeds = mutation({
         out.records += 1;
       }
     }
-    // NEO-774: the `posting` links `seedMyTestSync` wrote beside a `mayBeListed`
-    // hold (marked, and never a slab id). A real link, or one the drain has
-    // written since, is not marked and stays. The caller's first 200 links.
+    // NEO-774: the links `seedMyTestSync` wrote beside a `mayBeListed` hold
+    // (`isSeededMyslabsLink`). A real link, or one the drain has written since,
+    // stays. The caller's first 200 links.
     const links = await ctx.db
       .query("myslabsListingLinks")
       .withIndex("by_owner_card_key", (q) => q.eq("ownerId", userId))

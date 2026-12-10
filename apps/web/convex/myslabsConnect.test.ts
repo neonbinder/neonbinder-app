@@ -666,6 +666,25 @@ describe("disconnect", () => {
     await drainScheduled(s.t);
   });
 
+  test("a duplicate sync record for the set never fails Disconnect, and each drops the hold (NEO-774)", async () => {
+    const s = await setup({ settings: {} });
+    await seedLinks(s, [{ listingKey: "R-A", status: "posting" }]);
+    const held = await seedHold(s, "holdOnly");
+    const twin = await s.t.run(async (ctx) => {
+      const { _id, _creationTime, ...rest } = (await ctx.db.get(held.record))!;
+      return await ctx.db.insert("marketplaceListingSyncs", rest);
+    });
+    expect(await s.me.action(api.myslabsConnect.disconnect, {})).toEqual({ ok: true, notEnded: 0 });
+    expect(await linkStatuses(s)).toEqual([]);
+    for (const id of [held.record, twin]) {
+      expect(await s.t.run((ctx) => ctx.db.get(id))).toMatchObject({
+        problems: [{ cardId: held.other, reason: "noPrice" }],
+        problemsTotal: 1,
+      });
+    }
+    await drainScheduled(s.t);
+  });
+
   test("the card stays counted skipped while another of its problems is still on the record (NEO-774)", async () => {
     const s = await setup({ settings: {} });
     await seedLinks(s, [{ listingKey: "R-A", status: "posting" }]);

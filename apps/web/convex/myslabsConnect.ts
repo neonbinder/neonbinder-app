@@ -474,13 +474,17 @@ export const markMyslabsLinksEnded = internalMutation({
 async function dropHeldProblem(ctx: MutationCtx, ownerId: string, cardId: Id<"cardChecklist">, now: number): Promise<void> {
   const card = await ctx.db.get(cardId);
   if (!card) return;
-  const sync = await ctx.db
+  // `.take(2)`, not `.unique()`: a duplicate row must never fail a Disconnect, and
+  // each row that carries the hold drops it.
+  const syncs = await ctx.db
     .query("marketplaceListingSyncs")
     .withIndex("by_owner_variant_platform", (q) =>
       q.eq("ownerId", ownerId).eq("variantId", card.selectorOptionId).eq("platform", "myslabs"),
     )
-    .unique();
-  if (sync && hasMyslabsHold(sync, cardId)) await dropMyslabsHold(ctx, sync, cardId, now);
+    .take(2);
+  for (const sync of syncs) {
+    if (hasMyslabsHold(sync, cardId)) await dropMyslabsHold(ctx, sync, cardId, now);
+  }
 }
 
 /**
