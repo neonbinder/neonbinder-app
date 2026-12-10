@@ -35,6 +35,12 @@ batch): indexed three-field prefix passed at `documentsRead: 5`, the batch-wide
   under a tiny cap is fine.
 - Other limits stay at Convex defaults when you pass a partial object, but
   passing anything at all switches enforcement on for the whole run.
+- convex-test charges every `ctx.db.patch` as a document READ too (a walk that
+  reads N rows and patches N costs 2N), and a seed that does `db.get(parent)`
+  per insert burns the cap: seed bottom-up with `children` patched afterwards.
+  To measure an edit's cost, bisect the cap (pass at N, fail at N-1) and write
+  both numbers in the test comment.
+- `t.run` returns `null` for an `undefined` result: assert `toBeNull()`.
 
 Related: [[reference_convex_one_paginate_per_function]],
 [[reference_convex_components_unregistered_in_convex_test]].

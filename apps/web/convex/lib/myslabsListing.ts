@@ -19,6 +19,7 @@
 import type { Id } from "../_generated/dataModel";
 import type { NbCondition } from "./bscConditions";
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
+import { descriptionAsHtml } from "./listingDescriptionHtml";
 import { hasListingCondition } from "./listingReadiness";
 import type { myslabsConditionValidator, myslabsListingTargetValidator } from "../schema";
 
@@ -234,7 +235,8 @@ export type MyslabsHoldReason =
   | "graderNotTaken"
   | "missingAspect"
   | "titleTooLong"
-  | "rejected";
+  | "rejected"
+  | "mayBeListed";
 
 export interface MyslabsHold {
   cardId: Id<"cardChecklist">;
@@ -389,7 +391,9 @@ export function myslabsListingText(
   const title = grading === undefined ? base : `${base} ${grading.grader} ${grading.grade}`;
   if (title.length > MYSLABS_TITLE_MAX) return { ok: false, reason: "titleTooLong", titleLength: title.length };
   const described = card.listingDescription?.trim();
-  const description = (described && described.length > 0 ? described : base).slice(0, MYSLABS_DESCRIPTION_MAX);
+  // NEO-773 — as HTML, like eBay's (`descriptionAsHtml`): escaped, line breaks
+  // as <br>, the cap counted on what is sent.
+  const description = descriptionAsHtml(described && described.length > 0 ? described : base, MYSLABS_DESCRIPTION_MAX);
   return { ok: true, text: { title, description } };
 }
 
@@ -482,13 +486,15 @@ export interface MyslabsSlabBodyInput extends MyslabsSlabContent {
 
 /**
  * The `minimum_offer` NB sends with offers on, in whole cents: the owner's
- * percent of the price, rounded to the cent. MySlabs refuses every create with
- * `allow_offer` and no `minimum_offer` (400, 2026-12-08), so offers on always
- * send one (Jason, 2026-12-08: "since its required lets set as a percent.
- * Default it to 70%").
+ * percent of the price, rounded DOWN to whole dollars (Jason, 2026-12-09:
+ * "Round down to whole dollars"; $999.99 at 70% sends "699.00"). MySlabs
+ * refuses every create with `allow_offer` and no `minimum_offer` (400,
+ * 2026-12-08), so offers on always send one (Jason, 2026-12-08: "since its
+ * required lets set as a percent. Default it to 70%"). Under a dollar it
+ * floors to 0, sent as written.
  */
 export function myslabsMinimumOfferCents(priceCents: number, percent: number): number {
-  return Math.round((priceCents * percent) / 100);
+  return Math.floor((priceCents * percent) / 10_000) * 100;
 }
 
 /**

@@ -207,6 +207,9 @@ describe("syncStatus", () => {
           { reason: "notOnSheet" },
         ],
         errorsTotal: 2,
+        // Both held-back cards are reportable errors: none is a hold the tab shows as held back.
+        heldBack: 0,
+        held: [],
         steps: [],
       },
     ]);
@@ -218,6 +221,56 @@ describe("syncStatus", () => {
     const theirs = await bsc(s, "them");
     expect(theirs.queued.cards.map((c) => c.cardId)).toEqual([s.fx.gooden1]);
     expect(theirs.sets).toEqual([]);
+  });
+
+
+  // Jason, 2026-12-10: "The same rules as everything else. If it is an NB decision, ie missing price, price to low,
+  // etc then it does not show up. However if it is an error of any sort, including May be on MySlabs then it does".
+  test("counts and names only the held-back cards that are errors but no reportable one; an NB decision never counts", async () => {
+    const s = await setup();
+    await connect(s);
+    await listOn(s, ME.subject, {});
+    await record(s, s.fx.baseId, {
+      lastRunAt: 900,
+      lastSuccessAt: 900,
+      counts: { listed: 1, pushed: 0, zeroed: 0, skipped: 7 },
+      problems: [
+        { cardId: s.fx.gooden1, reason: "graded" },
+        { cardId: s.fx.strawberry2, reason: "noPrice" },
+        { cardId: s.fx.gold1, reason: "priceTooHigh" },
+        { cardId: s.fx.gooden1, reason: "noPhoto" },
+        { cardId: s.fx.strawberry2, reason: "noCondition" },
+        { cardId: s.fx.gold1, reason: "setupIncomplete" },
+        { cardId: s.fx.gooden1, reason: "mayBeListed" },
+        { cardId: s.fx.gold1, reason: "rejected", detail: "Price too low" },
+        { reason: "noPrice" },
+      ],
+      problemsTotal: 9,
+    });
+    const set = (await bsc(s)).sets[0];
+    // Only the may-be-listed hold counts and is named; the NB decisions, the rejection (a pink error) and the row with no card do not.
+    expect(set.heldBack).toBe(1);
+    expect(set.held).toEqual([{ cardId: s.fx.gooden1, cardNo: "1", cardLabel: "Dwight Gooden", reason: "mayBeListed" }]);
+    expect(set.errorsTotal).toBe(1);
+  });
+
+  test("a set held back only by NB decisions reports no held-back cards", async () => {
+    const s = await setup();
+    await connect(s);
+    await listOn(s, ME.subject, {});
+    await record(s, s.fx.baseId, {
+      lastRunAt: 900,
+      lastSuccessAt: 900,
+      counts: { listed: 1, pushed: 0, zeroed: 0, skipped: 2 },
+      problems: [
+        { cardId: s.fx.strawberry2, reason: "noPrice" },
+        { cardId: s.fx.gooden1, reason: "graded" },
+      ],
+      problemsTotal: 2,
+    });
+    const set = (await bsc(s)).sets[0];
+    expect(set.heldBack).toBe(0);
+    expect(set.held).toEqual([]);
   });
 
   test("running: from the drain lease, and the set whose run holds its lease", async () => {

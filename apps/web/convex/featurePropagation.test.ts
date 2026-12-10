@@ -1,8 +1,9 @@
 /**
  * NEO-24 Stage 2 / NEO-71-74: unit tests for feature persistence.
  *
- * Covers `setSelectorOptionFeature` (single-row patch, NEO-71-74 — no
- * cascade to descendants/cards), `setCardFeature`, and the
+ * Covers `setSelectorOptionFeature` (NEO-71-74: patches the row; NEO-773: the
+ * rows beneath that still follow it take the edit too, cards never do),
+ * `setCardFeature`, and the
  * `commitCardChecklist` card-creation read path (a single leaf-node read,
  * since every selectorOptions row is already a complete, self-contained
  * `features` snapshot from its own creation — see
@@ -11,8 +12,10 @@
  * `storeReconciledOptions`).
  *
  * Test matrix:
- *  - setSelectorOptionFeature edits ONLY the target row — descendants/cards
- *    that would have matched the OLD fill-absent cascade rule stay untouched
+ *  - setSelectorOptionFeature never writes a card, and a row outside the
+ *    follow (a sport row, an unlisted key) leaves descendants untouched
+ *  - rows beneath a set/variant type/insert/parallel edit follow it unless
+ *    they hold their own value (NEO-773)
  *  - Existing values are overwritten; other keys on the row are preserved
  *  - validateFeatureValue's era-enum guard still fires
  *  - commitCardChecklist reads the leaf node's complete snapshot for new
@@ -308,6 +311,317 @@ describe("setSelectorOptionFeature", () => {
         value: "MLB",
       }),
     ).rejects.toThrow();
+  });
+});
+
+// ===========================================================================
+// NEO-773: rows beneath an edit follow it; cards never do
+// ===========================================================================
+
+type FollowRowId = Id<"selectorOptions">;
+
+/** Insert one selector row under `parentId` and list it in the parent's `children`. */
+async function addFollowRow(
+  ctx: MutationCtxForTest,
+  parentId: FollowRowId | null,
+  level: "sport" | "year" | "manufacturer" | "setName" | "variantType" | "insert" | "parallel",
+  value: string,
+  features?: Record<string, string>,
+): Promise<FollowRowId> {
+  const id = await ctx.db.insert("selectorOptions", {
+    level,
+    value,
+    platformData: {},
+    platformSlotSeq: {},
+    ...(parentId ? { parentId } : {}),
+    ...(features ? { features } : {}),
+    children: [],
+    lastUpdated: 1,
+  });
+  if (parentId) {
+    const parent = await ctx.db.get(parentId);
+    await ctx.db.patch(parentId, { children: [...(parent?.children ?? []), id] });
+  }
+  return id;
+}
+type MutationCtxForTest = Parameters<Parameters<ReturnType<typeof convexTest>["run"]>[0]>[0];
+
+/**
+ * sport > setName(20) > Base(20) > { insert A(20) > { A1(20), A2(130) }, insert B(130) > B1(20) }.
+ * One card on Base holding "20".
+ */
+async function seedFollowTree(t: ReturnType<typeof convexTest>) {
+  return t.run(async (ctx) => {
+    const sport = await addFollowRow(ctx, null, "sport", "Baseball");
+    const setName = await addFollowRow(ctx, sport, "setName", "2024 Topps", { cardThickness: "20" });
+    const base = await addFollowRow(ctx, setName, "variantType", "Base", { cardThickness: "20" });
+    const insertA = await addFollowRow(ctx, base, "insert", "Insert A", {});
+    const a1 = await addFollowRow(ctx, insertA, "parallel", "A1", { cardThickness: "20" });
+    const a2 = await addFollowRow(ctx, insertA, "parallel", "A2", { cardThickness: "130" });
+    const insertB = await addFollowRow(ctx, base, "insert", "Insert B", { cardThickness: "130" });
+    const b1 = await addFollowRow(ctx, insertB, "parallel", "B1", { cardThickness: "20" });
+    const card = await insertTestCard(ctx, {
+      selectorOptionId: base,
+      cardNumber: "1",
+      cardName: "Card 1",
+      platformData: {},
+      sortOrder: 0,
+      lastUpdated: 1,
+      features: { cardThickness: "20" },
+    });
+    return { sport, setName, base, insertA, a1, a2, insertB, b1, card };
+  });
+}
+
+const thicknessOf = (t: ReturnType<typeof convexTest>, id: FollowRowId) =>
+  t.run(async (ctx) => (await ctx.db.get(id))?.features?.cardThickness);
+
+describe("setSelectorOptionFeature: rows beneath follow the edit (NEO-773)", () => {
+  const setThickness = (
+    asAdmin: ReturnType<ReturnType<typeof convexTest>["withIdentity"]>,
+    id: FollowRowId,
+    value: string,
+    key = "cardThickness",
+  ) =>
+    asAdmin.mutation(api.selectorOptions.setSelectorOptionFeature, {
+      selectorOptionId: id,
+      key,
+      value,
+    });
+
+  test("rows holding the old value or nothing follow; an override keeps its value and its subtree is not walked", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const tree = await seedFollowTree(t);
+
+    await setThickness(asAdmin, tree.setName, "35");
+
+    expect(await thicknessOf(t, tree.setName)).toBe("35");
+    expect(await thicknessOf(t, tree.base)).toBe("35"); // held the old 20
+    expect(await thicknessOf(t, tree.insertA)).toBe("35"); // held nothing
+    expect(await thicknessOf(t, tree.a1)).toBe("35"); // held the old 20, beneath a follower
+    expect(await thicknessOf(t, tree.a2)).toBe("130"); // an override
+    expect(await thicknessOf(t, tree.insertB)).toBe("130"); // an override
+    // B1 holds the old value, but its parent is an override: the branch ends there.
+    expect(await thicknessOf(t, tree.b1)).toBe("20");
+  });
+
+  test("the nearest row that set a value wins: an edit at an insert level leaves the variant type alone", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const tree = await seedFollowTree(t);
+
+    await setThickness(asAdmin, tree.insertA, "25");
+
+    expect(await thicknessOf(t, tree.insertA)).toBe("25");
+    expect(await thicknessOf(t, tree.a1)).toBe("20"); // held 20, insert A held nothing before: not its old value
+    expect(await thicknessOf(t, tree.a2)).toBe("130");
+    expect(await thicknessOf(t, tree.base)).toBe("20"); // above the edit
+    expect(await thicknessOf(t, tree.setName)).toBe("20");
+  });
+
+  test("a row deliberately equal to the old value follows", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const tree = await seedFollowTree(t);
+    // B holds "130" on purpose; the edit moves Base 20 -> 130 first, then 130 -> 40.
+    await setThickness(asAdmin, tree.base, "130");
+    expect(await thicknessOf(t, tree.insertB)).toBe("130"); // already there
+    await setThickness(asAdmin, tree.base, "40");
+    expect(await thicknessOf(t, tree.insertB)).toBe("40");
+    expect(await thicknessOf(t, tree.a2)).toBe("40");
+  });
+
+  test("a row already at the new value ends its branch", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const tree = await seedFollowTree(t);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(tree.insertB, { features: { cardThickness: "35" } });
+    });
+
+    await setThickness(asAdmin, tree.setName, "35");
+
+    expect(await thicknessOf(t, tree.insertB)).toBe("35");
+    expect(await thicknessOf(t, tree.b1)).toBe("20"); // not walked
+  });
+
+  test("cards are never touched", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const tree = await seedFollowTree(t);
+
+    await setThickness(asAdmin, tree.setName, "35");
+
+    const card = await t.run(async (ctx) => ctx.db.get(tree.card));
+    expect(card!.features?.cardThickness).toBe("20");
+  });
+
+  test("a trait toggle follows the same way", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const tree = await seedFollowTree(t);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(tree.setName, { features: { isReprint: "false" } });
+      await ctx.db.patch(tree.base, { features: { isReprint: "false" } });
+    });
+
+    await setThickness(asAdmin, tree.setName, "true", "isReprint");
+
+    const base = await t.run(async (ctx) => ctx.db.get(tree.base));
+    expect(base!.features?.isReprint).toBe("true");
+    const insertA = await t.run(async (ctx) => ctx.db.get(tree.insertA));
+    expect(insertA!.features?.isReprint).toBe("true");
+  });
+
+  test("a year or manufacturer row does not cascade", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const { year, manufacturer, setName } = await t.run(async (ctx) => {
+      const sport = await addFollowRow(ctx, null, "sport", "Baseball");
+      const year = await addFollowRow(ctx, sport, "year", "2024", { era: "Vintage (1970-79)" });
+      const manufacturer = await addFollowRow(ctx, year, "manufacturer", "Topps", {
+        era: "Vintage (1970-79)",
+      });
+      const setName = await addFollowRow(ctx, manufacturer, "setName", "Set", {
+        era: "Vintage (1970-79)",
+      });
+      return { year, manufacturer, setName };
+    });
+
+    await setThickness(asAdmin, year, "Modern (1980-Now)", "era");
+    await setThickness(asAdmin, manufacturer, "Modern (1980-Now)", "era");
+
+    const row = await t.run(async (ctx) => ctx.db.get(setName));
+    expect(row!.features?.era).toBe("Vintage (1970-79)");
+  });
+
+  test("defaultPrintRun and totalCardCount do not cascade; autographFormat has its own door", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const tree = await seedFollowTree(t);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(tree.base, { features: { defaultPrintRun: "10", totalCardCount: "100" } });
+      await ctx.db.patch(tree.insertA, { features: { defaultPrintRun: "10" } });
+      await ctx.db.patch(tree.setName, { features: { totalCardCount: "100" } });
+    });
+
+    await setThickness(asAdmin, tree.base, "99", "defaultPrintRun");
+    await setThickness(asAdmin, tree.setName, "250", "totalCardCount");
+    await expect(setThickness(asAdmin, tree.base, "On Card", "autographFormat")).rejects.toThrow();
+
+    const insertA = await t.run(async (ctx) => ctx.db.get(tree.insertA));
+    expect(insertA!.features?.defaultPrintRun).toBe("10");
+    const base = await t.run(async (ctx) => ctx.db.get(tree.base));
+    expect(base!.features?.totalCardCount).toBe("100");
+  });
+
+  test("a clear touches nothing beneath", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const tree = await seedFollowTree(t);
+
+    await setThickness(asAdmin, tree.setName, "");
+
+    expect(await thicknessOf(t, tree.setName)).toBeNull(); // t.run turns undefined into null
+    expect(await thicknessOf(t, tree.base)).toBe("20");
+    expect(await thicknessOf(t, tree.a1)).toBe("20");
+  });
+
+  test("a child whose parentId is another row is skipped, and so is its subtree", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const tree = await seedFollowTree(t);
+    // B1 is listed under insert A as well, but its parent is insert B.
+    await t.run(async (ctx) => {
+      const a = await ctx.db.get(tree.insertA);
+      await ctx.db.patch(tree.insertA, { children: [...(a?.children ?? []), tree.b1] });
+      await ctx.db.patch(tree.insertB, { features: { cardThickness: "20" } });
+    });
+
+    await setThickness(asAdmin, tree.insertA, "25");
+
+    expect(await thicknessOf(t, tree.b1)).toBe("20");
+  });
+
+  test("a row's cardThickness written as \"35pt\" is saved as \"35\"; \"0\" is refused (both doors)", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const tree = await seedFollowTree(t);
+
+    await setThickness(asAdmin, tree.setName, "35pt");
+    expect(await thicknessOf(t, tree.setName)).toBe("35");
+    expect(await thicknessOf(t, tree.base)).toBe("35"); // the follower gets the normalised value
+    await setThickness(asAdmin, tree.setName, " 40 PT ");
+    expect(await thicknessOf(t, tree.setName)).toBe("40");
+
+    await expect(setThickness(asAdmin, tree.setName, "0")).rejects.toThrow(/cardThickness/);
+    expect(await thicknessOf(t, tree.setName)).toBe("40");
+
+    await asAdmin.mutation(api.selectorOptions.setCardFeature, {
+      cardChecklistId: tree.card,
+      key: "cardThickness",
+      value: "35pt",
+    });
+    const card = await t.run(async (ctx) => ctx.db.get(tree.card));
+    expect(card!.features?.cardThickness).toBe("35");
+    await expect(
+      asAdmin.mutation(api.selectorOptions.setCardFeature, {
+        cardChecklistId: tree.card,
+        key: "cardThickness",
+        value: "0",
+      }),
+    ).rejects.toThrow(/cardThickness/);
+  });
+});
+
+describe("setSelectorOptionFeature: the follow's cost on a big set (NEO-773)", () => {
+  test("a set-level edit over a 301-row set (1 base, 100 inserts, 200 parallels) is one bounded mutation", async () => {
+    // Measured on NEO-773: the edit reads the edited row and its 301 children
+    // and writes the row and every follower (302 patches); convex-test charges
+    // each patch as a read too, so the cap below, 604, is exactly 302 + 302
+    // (it passes at 604 and fails at 603). Real Convex counts 302 documents
+    // read and 302 written, about 600 operations: inside the ~900 the house
+    // treats as comfortable.
+    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 604 } });
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const ids = await t.run(async (ctx) => {
+      const mk = (level: "setName" | "variantType" | "insert" | "parallel", value: string, parentId?: FollowRowId) =>
+        ctx.db.insert("selectorOptions", {
+          level,
+          value,
+          platformData: {},
+          platformSlotSeq: {},
+          ...(parentId ? { parentId } : {}),
+          features: { cardThickness: "20" },
+          children: [],
+          lastUpdated: 1,
+        });
+      const setName = await mk("setName", "Big Set");
+      const base = await mk("variantType", "Base", setName);
+      await ctx.db.patch(setName, { children: [base] });
+      const inserts: FollowRowId[] = [];
+      const parallels: FollowRowId[] = [];
+      for (let i = 0; i < 100; i++) {
+        const ins = await mk("insert", `Insert ${i}`, base);
+        inserts.push(ins);
+        const kids = [await mk("parallel", `P${i}a`, ins), await mk("parallel", `P${i}b`, ins)];
+        parallels.push(...kids);
+        await ctx.db.patch(ins, { children: kids });
+      }
+      await ctx.db.patch(base, { children: inserts });
+      return { setName, base, inserts, parallels };
+    });
+
+    await asAdmin.mutation(api.selectorOptions.setSelectorOptionFeature, {
+      selectorOptionId: ids.setName,
+      key: "cardThickness",
+      value: "35",
+    });
+
+    expect(await thicknessOf(t, ids.base)).toBe("35");
+    expect(await thicknessOf(t, ids.inserts[99])).toBe("35");
+    expect(await thicknessOf(t, ids.parallels[199])).toBe("35");
   });
 });
 
@@ -1699,5 +2013,104 @@ describe("commitCardChecklist wires up BSC per-card team enrichment (NEO-90)", (
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     await runBscTeamLane(t, lane);
     expect(bscFetchCalled).toBe(false);
+  });
+});
+
+// ===========================================================================
+// NEO-773 (security): a feature value is one short line
+// ===========================================================================
+
+describe("a free-text feature value is one line of at most 200 characters (NEO-773)", () => {
+  const TOO_LONG = "Keep this to 200 characters or fewer.";
+  const LINE_BREAK = "Keep this to one line: take out the line breaks.";
+
+  test("setSelectorOptionFeature: 201 characters or a line break is refused and nothing is written", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const subtree = await seedSubtree(t);
+    const write = (value: string) =>
+      asAdmin.mutation(api.selectorOptions.setSelectorOptionFeature, {
+        selectorOptionId: subtree.setNameId,
+        key: "signedBy",
+        value,
+      });
+
+    await expect(write("x".repeat(201))).rejects.toThrow(TOO_LONG);
+    for (const value of ["one\ntwo", "one\r\ntwo", "one\rtwo"]) {
+      await expect(write(value)).rejects.toThrow(LINE_BREAK);
+    }
+    const row = await t.run(async (ctx) => ctx.db.get(subtree.setNameId));
+    expect(row!.features?.signedBy).toBeUndefined();
+
+    // Exactly 200 goes through, as does a clear.
+    await write("y".repeat(200));
+    expect((await t.run(async (ctx) => ctx.db.get(subtree.setNameId)))!.features?.signedBy).toBe("y".repeat(200));
+    await write("");
+    expect((await t.run(async (ctx) => ctx.db.get(subtree.setNameId)))!.features).not.toHaveProperty("signedBy");
+  });
+
+  test("setCardFeature: the same two refusals; a normal value is saved", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const subtree = await seedSubtree(t);
+    const write = (value: string) =>
+      asAdmin.mutation(api.selectorOptions.setCardFeature, {
+        cardChecklistId: subtree.cardIds[0],
+        key: "language",
+        value,
+      });
+
+    await expect(write("x".repeat(201))).rejects.toThrow(TOO_LONG);
+    await expect(write("Spanish\nEnglish")).rejects.toThrow(LINE_BREAK);
+    expect((await t.run(async (ctx) => ctx.db.get(subtree.cardIds[0])))!.features?.language).toBeUndefined();
+
+    await write("Spanish");
+    expect((await t.run(async (ctx) => ctx.db.get(subtree.cardIds[0])))!.features?.language).toBe("Spanish");
+  });
+
+  test("updateCard has no features argument: a full-replacement map is refused and nothing is written", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const subtree = await seedSubtree(t, { cardFeaturesPerIndex: { 0: { language: "Spanish" } } });
+    const before = await t.run(async (ctx) => ctx.db.get(subtree.cardIds[0]));
+
+    // Cast: the argument no longer exists, which is the point.
+    await expect(
+      asAdmin.mutation(api.selectorOptions.updateCard, {
+        id: subtree.cardIds[0],
+        features: { signedBy: "a\nb" },
+      } as never),
+    ).rejects.toThrow();
+    await expect(
+      asAdmin.mutation(api.selectorOptions.updateCard, {
+        id: subtree.cardIds[0],
+        features: { signedBy: "x".repeat(5000) },
+      } as never),
+    ).rejects.toThrow();
+
+    expect(await t.run(async (ctx) => ctx.db.get(subtree.cardIds[0]))).toEqual(before);
+  });
+
+  test("the length refusal comes before the value is validated, so a 5000-character invalid era is never echoed", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const subtree = await seedSubtree(t);
+    const huge = "Q".repeat(5000);
+
+    const refusal = await asAdmin
+      .mutation(api.selectorOptions.setSelectorOptionFeature, {
+        selectorOptionId: subtree.sportId,
+        key: "era",
+        value: huge,
+      })
+      .then(
+        () => null,
+        (error: unknown) => error as Error,
+      );
+    expect(refusal).not.toBeNull();
+    expect(refusal!.message).toContain(TOO_LONG);
+    expect(refusal!.message).not.toContain("QQQQQ");
+    expect(JSON.stringify((refusal as { data?: unknown }).data ?? "")).not.toContain("QQQQQ");
+    expect((await t.run(async (ctx) => ctx.db.get(subtree.sportId)))!.features?.era).toBeUndefined();
   });
 });

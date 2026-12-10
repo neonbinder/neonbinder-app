@@ -31,7 +31,11 @@ test(
     // Written once, at creation, from the chain: no checklist sync happened.
     const era = page.getByRole("combobox", { name: "Value for Era" });
     await expect(era.getByRole("option", { selected: true })).toHaveText(/1970-79/);
-    await expect(page.getByRole("textbox", { name: "Value for Card Thickness" })).toHaveValue("20pt");
+    // NEO-773: whole points, stored as plain digits, with "pt" printed beside the field and describing it.
+    const thickness = page.getByRole("textbox", { name: "Value for Card Thickness" });
+    await expect(thickness).toHaveValue("20");
+    await expect(page.getByLabel("Set feature Card Thickness", { exact: true }).getByText("pt", { exact: true })).toBeVisible();
+    await expect(thickness).toHaveAccessibleDescription(/(^|\s)pt$/);
     await expect(page.getByRole("textbox", { name: "Value for Country of Origin" })).toHaveValue("USA");
     await expectAccessible(page, { label: "Set attributes panel, auto-populated" });
   },

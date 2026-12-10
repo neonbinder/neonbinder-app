@@ -10,6 +10,8 @@ import { api } from "@/convex/_generated/api";
 //                                                  the order, plus an optional top-level seller: "alt"
 //                                                  (a line may name the card by `listedCardNumber`; the server resolves it, exactly one, NEO-555)
 //   /testing/ebay-fake?poll=1                      run the caller's eBay sales poll now and wait for it
+//   /testing/ebay-fake?item=<cardNumber>           read what NB sent eBay for the caller's one listed card with that
+//                                                  printed number: package type, weight in oz, Card Thickness aspect (NEO-773)
 // This page waits for the Convex client to pick up the Clerk session, calls
 // the matching auth-scoped testing action (the caller's own fake eBay seller
 // only), prints the outcome and STAYS: the spec reads the status line, then
@@ -26,15 +28,20 @@ import { api } from "@/convex/_generated/api";
 type Op =
   | { kind: "seller"; seller: Record<string, unknown> }
   | { kind: "order"; order: Record<string, unknown> }
-  | { kind: "poll" };
+  | { kind: "poll" }
+  | { kind: "item"; cardNumber: string };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** The one operation the URL asks for, or the reason it is malformed. */
 function readOp(params: URLSearchParams): Op | string {
-  const asked = (["seller", "order", "poll"] as const).filter((k) => params.has(k));
-  if (asked.length !== 1) return "Give exactly one of ?seller=, ?order= or ?poll=1.";
+  const asked = (["seller", "order", "poll", "item"] as const).filter((k) => params.has(k));
+  if (asked.length !== 1) return "Give exactly one of ?seller=, ?order=, ?poll=1 or ?item=.";
   const [which] = asked;
+  if (which === "item") {
+    const cardNumber = params.get("item") ?? "";
+    return cardNumber.trim() === "" ? "Give exactly ?item=<card number>." : { kind: "item", cardNumber };
+  }
   if (which === "poll") return params.get("poll") === "1" ? { kind: "poll" } : "Give exactly ?poll=1.";
   let parsed: unknown;
   try {
@@ -51,6 +58,7 @@ function TestingEbayFakeContent() {
   const setSeller = useAction(api.testing.setMyEbaySeller);
   const addOrder = useAction(api.testing.addMyEbayOrder);
   const pollNow = useAction(api.testing.pollMySalesNow);
+  const readItem = useAction(api.testing.readMyEbayItem);
   const [searchParams] = useSearchParams();
   const query = searchParams.toString();
   const [status, setStatus] = useState("Initializing...");
@@ -90,6 +98,12 @@ function TestingEbayFakeContent() {
             ...(seller === "alt" ? { seller: "alt" as const } : {}),
           });
           setStatus(`Order added: ${done.lines} lines.`);
+        } else if (op.kind === "item") {
+          setStatus("Reading the item...");
+          const done = await readItem({ cardNumber: op.cardNumber });
+          setStatus(
+            `Item read: package ${done.packageType ?? "none"}, weight ${done.weightOz === null ? "none" : `${done.weightOz} oz`}, card thickness ${done.cardThickness ?? "none"}.`,
+          );
         } else {
           setStatus("Polling...");
           const done = await pollNow({ platform: "ebay" });
@@ -100,7 +114,7 @@ function TestingEbayFakeContent() {
         setStatus(`Error: ${msg}`);
       }
     })();
-  }, [isAuthenticated, isLoading, query, setSeller, addOrder, pollNow]);
+  }, [isAuthenticated, isLoading, query, setSeller, addOrder, pollNow, readItem]);
 
   return (
     <main className="flex items-center justify-center min-h-screen bg-surface">

@@ -136,6 +136,45 @@ describe("CardDetailFields sections (NEO-645)", () => {
   });
 });
 
+describe("the features toggle sits under the attributes (NEO-773)", () => {
+  const follows = (later: HTMLElement, earlier: HTMLElement) =>
+    Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it("renders after the Card attributes block and before the title", () => {
+    render(<Host sections={ALL_CARD_DETAIL_SECTIONS} />);
+    const attributes = screen.getByRole("group", { name: "Card attributes" });
+    const toggle = screen.getByRole("button", { name: "Show features editor" });
+    const title = screen.getByLabelText("Card title");
+    expect(follows(toggle, attributes)).toBe(true);
+    expect(follows(title, toggle)).toBe(true);
+  });
+
+  it("holds in More about this card too", () => {
+    render(<Host sections={MORE_ABOUT_SECTIONS} />);
+    const attributes = screen.getByRole("group", { name: "Card attributes" });
+    const toggle = screen.getByRole("button", { name: "Show features editor" });
+    expect(follows(toggle, attributes)).toBe(true);
+  });
+
+  it("the section lists name features right after attributes", () => {
+    for (const list of [ALL_CARD_DETAIL_SECTIONS, MORE_ABOUT_SECTIONS]) {
+      expect(list.indexOf("features")).toBe(list.indexOf("attributes") + 1);
+    }
+  });
+});
+
+describe("the notes hint (NEO-773)", () => {
+  it("says the note is shown in the listing description and how it saves", () => {
+    render(<Host sections={["notes"]} />);
+    const hint =
+      "Facts about this card, shown to collectors and in the listing description. Enter adds a line break. ⌘/Ctrl+Enter or leaving the field saves.";
+    expect(screen.getByText(hint)).not.toBeNull();
+    expect(screen.getByLabelText("Card notes").getAttribute("aria-describedby")).toContain(
+      screen.getByText(hint).id,
+    );
+  });
+});
+
 describe("the print run section (NEO-714)", () => {
   it("holds both inputs, so Tidy Up's More about this card shows them too", () => {
     render(<Host sections={MORE_ABOUT_SECTIONS} />);

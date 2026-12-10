@@ -34,7 +34,7 @@ type RawQueuedSet = {
 type RawQueuedCard = RawPlatform["queued"]["cards"][number];
 type RawExtras = {
   platform: { listedTotal?: number; queuedSets?: ReadonlyArray<RawQueuedSet> };
-  set: { errors?: ReadonlyArray<RawProblem>; errorsTotal?: number };
+  set: { errors?: ReadonlyArray<RawProblem>; errorsTotal?: number; heldBack?: number; held?: ReadonlyArray<RawProblem> };
 };
 
 function toQueuedCard(c: RawQueuedCard) {
@@ -131,6 +131,8 @@ function toPlatform(rawPlatform: RawPlatform): PlatformSyncStatus {
         ...(s.errors !== undefined
           ? { errors: s.errors.map(toProblem), errorsTotal: Math.max(s.errorsTotal ?? 0, s.errors.length) }
           : {}),
+        ...(s.heldBack !== undefined ? { heldBack: s.heldBack } : {}),
+        ...(s.held !== undefined ? { held: s.held.map(toProblem) } : {}),
         steps: toSteps(s.steps),
       };
     }),

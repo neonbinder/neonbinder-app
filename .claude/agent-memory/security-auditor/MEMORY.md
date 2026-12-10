@@ -184,6 +184,12 @@
 - [Neo759 listed total](patterns_neo759_listed_total.md) — per-owner running total: sweep lists, label-cap bypass, high drift never heals
 - [Neo771 source id side table](patterns_neo771_source_id_side_table.md) — owner+pin held; team slot rides teamDocValidator; guards world misses side table
 - [Log-only text promoted to stored](patterns_log_only_text_promoted_to_stored.md) — per-adapter sanitiser floors; code-unit slice = lone surrogate in Convex
-- [Testing seed fixture audit](testing-seed-fixture-audit-pattern.md) — selectors on seedMyTestCredentials; env gate + identity + internal writers checklist
+- [Testing seed fixture audit](testing-seed-fixture-audit-pattern.md) — seed selectors and target pickers: env gate, identity, owner-scoped reads, write-path guard
 - [Fake card-scoped fault fallthrough](patterns_fake_card_scoped_fault_fallthrough.md) — fake-bsc: no-ns scope + cardId reads every ns's rules; new cardId source reopens it
 - [Neo780 owner actor cron](patterns_neo780_owner_actor_cron.md) — env-named owner runs admin bodies: grep owner actor sites; pin entry+step internal
+- [Collector release vs drain lease](patterns_collector_release_vs_drain_lease.md) — public release of a held drain link must refuse while a run holds the lease
+- [Seed mark in preserved field](patterns_seed_mark_in_preserved_field.md) — seed sentinel in a field the writer prepends survives takeover; key on a writer-only field
+- [Edit follow-down walk](patterns_edit_follow_down_walk.md) — subtree patch in a public edit: parentId scope, cycle stop, depth≠count cap, registry pin
+- [Feature write doors](feature-write-doors.md) — three doors write features; updateCard full-replacement bypasses applyFeatureEdit
+- [Audit without checkout](audit-without-checkout.md) — use git show sha:path; never checkout in a shared worktree
+- [Removed arg + echoing validators](patterns_removed_arg_and_echoing_validators.md) — untyped patch spreads hide removed-arg callers; bound before value-echoing validate

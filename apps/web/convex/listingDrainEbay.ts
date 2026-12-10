@@ -119,6 +119,7 @@ import {
 import { storedProblems } from "../lib/collection/sync-report";
 import { EBAY_SANDBOX_TEST_PICTURE_URL, ebayHasPictureUpload } from "./lib/ebayEnv";
 import { cardTraits } from "./lib/cardAttributes";
+import { parseCardThickness } from "./features/deriveCardFeatures";
 import { refusalDetail } from "./lib/refusalDetail";
 import { EBAY_NO_SHIPPING_SERVICE_REFUSAL } from "../lib/marketplace/listing-copy";
 import { tagMapForTokens } from "./lib/attributeTags";
@@ -335,6 +336,8 @@ const cardFactsValidator = v.object({
     // NEO-743: the card-tag vocabulary's word on this card's chips (named / dropped).
     attributeTags: v.optional(attributeTagEntriesValidator),
     autographed: v.optional(v.string()),
+    // NEO-773: the card's own `features.cardThickness` (whole points, as stored).
+    cardThickness: v.optional(v.string()),
     cardVariation: v.optional(v.string()),
     variationOfCardId: v.optional(v.string()),
     cardError: v.optional(v.string()),
@@ -453,6 +456,7 @@ export const ebayCardFacts = internalQuery({
           ...(card.attributes?.length ? { attributes: card.attributes } : {}),
           ...(cardTags.length > 0 ? { attributeTags: cardTags } : {}),
           ...(features.autographed ? { autographed: features.autographed } : {}),
+          ...(features.cardThickness ? { cardThickness: features.cardThickness } : {}),
           ...(card.cardVariation ? { cardVariation: card.cardVariation } : {}),
           ...(card.variationOfCardId ? { variationOfCardId: card.variationOfCardId } : {}),
           ...(card.cardError ? { cardError: card.cardError } : {}),
@@ -1235,7 +1239,8 @@ async function syncEbayVariant(
     // The package follows the price slot and, under $20, the collector's
     // card weight; it is in the fingerprint, so a price crossing $20 or a
     // changed card weight re-sends the item even when nothing else changed.
-    const pkg = ebayPackageFor(priceCents, settings.cardWeightOz);
+    // NEO-773: a card thicker than 20pt weighs at least 3 oz under $20.
+    const pkg = ebayPackageFor(priceCents, settings.cardWeightOz, parseCardThickness(f.facts.cardThickness));
     const contentHash = contentFingerprint({
       text,
       aspects,
