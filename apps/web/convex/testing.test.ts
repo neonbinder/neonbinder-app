@@ -2503,6 +2503,69 @@ describe("dashboard seeds: a test sale and test sync records (NEO-464)", () => {
       expect(await t.run((ctx) => ctx.db.query("marketplaceListingSyncs").collect())).toEqual([]);
     });
 
+    test("NEO-774: a held set lands on the newest boxed card whose set has no real record on the platform the seed writes to", async () => {
+      vi.stubEnv("MYSLABS_ENVIRONMENT", "production");
+      try {
+        const { t, fx, me } = await withBoxedCard();
+        const box = (await t.run((ctx) => ctx.db.query("collectionContainers").collect()))[0]._id;
+        await me.mutation(api.collection.addHave, { cardId: fx.gold1, homeId: box });
+        // gold1 (the Gold set) is the newer copy; gooden1 (Base) the older.
+        await t.run(async (ctx) => {
+          for (const copy of await ctx.db.query("collectionCopies").collect()) {
+            await ctx.db.patch(copy._id, { lastUpdated: copy.cardId === fx.gold1 ? 2_000 : 1_000 });
+          }
+          // The newer card's set has a real MySlabs record (as an E2E run leaves).
+          await ctx.db.insert("marketplaceListingSyncs", {
+            ownerId: USER_A,
+            variantId: fx.goldId,
+            platform: "myslabs",
+            status: "idle",
+            problems: [],
+            conditionsPushed: [],
+            lastUpdated: 1,
+          });
+        });
+        const held = await me.mutation(api.testing.seedMyTestSync, { pending: false, error: false, held: "mayBeListed" });
+        expect(held.platforms.find((p) => p.platform === "myslabs")).toEqual({
+          platform: "myslabs",
+          pending: false,
+          error: false,
+          held: true,
+        });
+        const records = await t.run((ctx) => ctx.db.query("marketplaceListingSyncs").collect());
+        const seeded = records.filter((r) => (r.lastError ?? "").startsWith("(Test) "));
+        expect(seeded.map((r) => [r.platform, r.variantId, r.problems?.[0]?.cardId])).toEqual([
+          ["myslabs", fx.baseId, fx.gooden1],
+        ]);
+        // The real record is untouched.
+        expect(records.find((r) => r.variantId === fx.goldId)).toMatchObject({ status: "idle", problems: [] });
+
+        // With every copy's set holding a real MySlabs record, the newest copy is named, with today's note.
+        await me.mutation(api.testing.clearMyTestDashboardSeeds, {});
+        await t.run((ctx) =>
+          ctx.db.insert("marketplaceListingSyncs", {
+            ownerId: USER_A,
+            variantId: fx.baseId,
+            platform: "myslabs",
+            status: "idle",
+            problems: [],
+            conditionsPushed: [],
+            lastUpdated: 1,
+          }),
+        );
+        const fallback = await me.mutation(api.testing.seedMyTestSync, { pending: false, error: false, held: "mayBeListed" });
+        expect(fallback.platforms.find((p) => p.platform === "myslabs")).toEqual({
+          platform: "myslabs",
+          pending: false,
+          error: false,
+          held: false,
+          note: "no held set: that set already has a real sync record here",
+        });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     test("asking for a held set with a failed or recovered one is refused, and nothing is written", async () => {
       const { t, me } = await withBoxedCard();
       await expect(me.mutation(api.testing.seedMyTestSync, { pending: false, error: true, held: "noLink" })).rejects.toThrow(

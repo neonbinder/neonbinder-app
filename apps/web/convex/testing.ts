@@ -3303,10 +3303,15 @@ function isUntouchedTestSyncRecord(record: Doc<"marketplaceListingSyncs">): bool
  * The caller's copy the dashboard seeds name: the most recently touched line
  * of a catalog card in a box, else in any home, else null. A private card is
  * never one (it has no listing and no variant). Bounded: 200 lines.
+ *
+ * `variantFree` (the sync seed only): when given, the newest boxed copy whose
+ * variant it accepts wins; with none among the 200 read, the pick is the one
+ * made without it. A variant is asked once however many copies share it.
  */
 async function seedCopyOf(
   ctx: MutationCtx,
   userId: string,
+  variantFree?: (variantId: Id<"selectorOptions">) => Promise<boolean>,
 ): Promise<{ cardId: Id<"cardChecklist">; variantId: Id<"selectorOptions">; boxed: boolean } | null> {
   const rows = await ctx.db
     .query("collectionCopies")
@@ -3314,14 +3319,27 @@ async function seedCopyOf(
     .order("desc")
     .take(200);
   let fallback: { cardId: Id<"cardChecklist">; variantId: Id<"selectorOptions">; boxed: boolean } | null = null;
+  let firstBoxed: { cardId: Id<"cardChecklist">; variantId: Id<"selectorOptions">; boxed: boolean } | null = null;
+  const asked = new Map<Id<"selectorOptions">, boolean>();
   for (const row of rows) {
     const cardId = ctx.db.normalizeId("cardChecklist", row.cardId);
     if (!cardId || row.variantId === undefined) continue;
     const home = await ctx.db.get(row.homeId);
-    if (home?.kind === "box") return { cardId, variantId: row.variantId, boxed: true };
+    if (home?.kind === "box") {
+      const boxed = { cardId, variantId: row.variantId, boxed: true };
+      if (!variantFree) return boxed;
+      firstBoxed ??= boxed;
+      let free = asked.get(row.variantId);
+      if (free === undefined) {
+        free = await variantFree(row.variantId);
+        asked.set(row.variantId, free);
+      }
+      if (free) return boxed;
+      continue;
+    }
     fallback ??= { cardId, variantId: row.variantId, boxed: false };
   }
-  return fallback;
+  return firstBoxed ?? fallback;
 }
 
 /**
@@ -3513,7 +3531,38 @@ export const seedMyTestSync = mutation({
     if (args.noShippingService && args.held !== "rejected") {
       throw new Error("A no-shipping-service refusal is a rejected card: ask for held: rejected with it.");
     }
-    const copy = await seedCopyOf(ctx, userId);
+    // The platforms a sync record would be written on: MySlabs' holds on MySlabs
+    // alone, eBay's on eBay alone, the rest on every status screen.
+    const recordPlatforms = SEEDED_PLATFORMS.filter(
+      (platform) =>
+        platformOnStatusScreens(platform) &&
+        (args.held === "graderNotTaken" || args.held === "mayBeListed"
+          ? platform === "myslabs"
+          : args.held === "noLeague" || args.noShippingService
+            ? platform === "ebay"
+            : true),
+    );
+    const writesRecord = args.error || args.recovered === true || args.held !== undefined;
+    // A set that already has a real record is left alone, so a seed that writes
+    // one names the newest boxed copy whose set has none; else the newest copy.
+    const copy = await seedCopyOf(
+      ctx,
+      userId,
+      writesRecord
+        ? async (variantId) => {
+            for (const platform of recordPlatforms) {
+              const existing = await ctx.db
+                .query("marketplaceListingSyncs")
+                .withIndex("by_owner_variant_platform", (q) =>
+                  q.eq("ownerId", userId).eq("variantId", variantId).eq("platform", platform),
+                )
+                .first();
+              if (existing && !isUntouchedTestSyncRecord(existing)) return false;
+            }
+            return true;
+          }
+        : undefined,
+    );
     if (!copy) {
       throw new Error("Add a card to a box first: the test sync names one of your cards.");
     }
