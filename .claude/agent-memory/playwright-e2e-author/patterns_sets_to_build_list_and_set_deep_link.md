@@ -31,3 +31,8 @@ for a set with no cards yet.", eligibility wants exactly one Base). Hub label = 
 A pasted 4-row "No Team" checklist matching BSC skips Match Cards. Plant without a convex push: drop the
 fetch lines from the spec; the row stays and `toHaveCount(0)` reds. The list is current-UTC-year only, so
 the fixture dies on Jan 1.
+
+**Next year's fixture: check BSC has the year first.** One unauthenticated storefront call answers it:
+`search/shop/results` with `filters: { year: ["<Y>"] }` and no sport filter (`totalResults`, then per-sport
+`aggregations.year`). On 2026-12-10 it returned 0 for 2027 in every sport (2026: 3.3M), so no 2027 fixture
+could be picked yet; re-check in late December or January before building the year map.
