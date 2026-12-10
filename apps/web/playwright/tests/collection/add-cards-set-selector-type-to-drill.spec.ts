@@ -11,7 +11,9 @@
 // fold the panel", "New column opens with nothing highlighted", "Panel opens
 // scrolled right, focus on the deepest column", and (Q2) an insert with parallels
 // moves focus into the Parallels column with nothing highlighted, so a second Enter
-// stays on the insert.
+// stays on the insert. And (NEO-781, cf40049b): re-picking the row that is already
+// selected, with picks below it, clears those picks as a fresh pick of it does; the
+// run keeps its set until a variant is picked again ("Still matching in …").
 //
 // "Nothing highlighted" is what a screen reader hears as the active option: the
 // column's combobox carries no aria-activedescendant.
@@ -39,7 +41,7 @@ import { addCustomEntry, columnOption, columnSelection, drillToCustom, setBuilde
 const YEAR = "2026";
 
 test(
-  "Add cards: the Set panel drills by typing, opens columns with nothing highlighted, stays put on an empty Enter, follows an insert live and folds on Use (NEO-781)",
+  "Add cards: the Set panel drills by typing, opens columns with nothing highlighted, stays put on an empty Enter, follows an insert live, folds on Use, and a re-pick of a selected row clears the picks below it (NEO-781)",
   { tag: ["@collection"] },
   async ({ page, signIn, env }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -163,9 +165,34 @@ test(
     await expect(parallels).toHaveAttribute("aria-activedescendant", /.+/);
     await page.keyboard.press("Enter");
     await expect(cascade).toBeHidden();
-    await expect(page.getByRole("button", { name: new RegExp(`^Set: ${escapeRe(PARALLEL_TITLE)}$`) })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
+    const parallelSet = page.getByRole("button", { name: new RegExp(`^Set: ${escapeRe(PARALLEL_TITLE)}$`) });
+    await expect(parallelSet).toHaveAttribute("aria-expanded", "false");
+
+    // ── Re-picking the selected sport, with picks below it, is a fresh pick of it ──
+    // Jason (NEO-781): every pick below it clears and the Years column opens empty,
+    // as a first pick does. The run keeps matching in the parallel until a variant
+    // is picked again: the Set button is unchanged, the panel says so, no "Use …".
+    await parallelSet.click();
+    await expect(parallelSet).toHaveAttribute("aria-expanded", "true");
+    await summary("Sports", SPORT).click();
+    const sports = box("Sports");
+    await expect(sports).toBeFocused();
+    // The reopened column rests on its picked row: Enter re-picks it.
+    await expect(sports).toHaveAttribute("aria-activedescendant", /.+/);
+    await page.keyboard.press("Enter");
+    await expect(summary("Sports", SPORT)).toBeVisible();
+    const years = box("Years");
+    await expect(years).toBeFocused();
+    await expect(years).not.toHaveAttribute("aria-activedescendant");
+    await expect(years).toBeInViewport();
+    await expect(cascade.getByRole("listbox", { name: "Years" }).getByRole("option", { name: YEAR })).toBeVisible();
+    // Every pick below the sport is gone: its card is the only "…, change" left.
+    await expect(cascade.getByRole("button", { name: /, change$/ })).toHaveCount(1);
+    await expect(summary("Years", YEAR)).toHaveCount(0);
+    await expect(parallelSet).toHaveText(`Set: ${PARALLEL_TITLE}`);
+    await expect(page.getByText(`Still matching in ${PARALLEL_TITLE}.`, { exact: true })).toBeVisible();
+    // Any "Use <year> …" (the variant's title); "Use a scanner" is another control.
+    await expect(page.getByRole("button", { name: new RegExp(`^Use ${YEAR} `) })).toHaveCount(0);
+    await expectAccessible(page, { label: "Add cards Set panel after re-picking the selected sport" });
   },
 );
