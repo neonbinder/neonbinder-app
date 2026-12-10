@@ -63,6 +63,7 @@ import { insertTestCard } from "../lib/testing/card-row";
 import { syncPlayerAliases } from "./players";
 import { addPlayer, addTeam, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
+import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
 
 // NEO-315: the placeholder download mints sign with a storage client. A fake one
 // records every probe and signature so "refused" can be asserted as "touched
@@ -3064,5 +3065,29 @@ describe("NEO-779 — the link-mode inputs are admin-only; a refused call writes
     );
     expect(rows).toHaveLength(1);
     expect(rows[0]).toEqual(before);
+  });
+});
+
+/**
+ * NEO-787 — `usageEvents.record` is the one public door to a PostHog event.
+ * An anonymous caller is refused and nothing is scheduled: no `captureEvent`
+ * is queued for a forged event, even on a deployment that sends them.
+ */
+describe("NEO-787 — an anonymous usageEvents.record is refused and schedules no capture", () => {
+  beforeEach(() => {
+    usageEventEnvOn();
+  });
+  afterEach(() => {
+    usageEventEnvOff();
+  });
+
+  test.each([
+    ["sign_up", { event: "sign_up" as const }],
+    ["spine_printed", { event: "spine_printed" as const, labels: 5 }],
+    ["label_printed", { event: "label_printed" as const, kind: "address" as const }],
+  ])("%s", async (_name, args) => {
+    const t = convexTest(schema, modules);
+    await expect(t.mutation(api.usageEvents.record, args)).rejects.toThrow(/not authenticated/i);
+    expect(await scheduledUsageEvents(t)).toEqual([]);
   });
 });

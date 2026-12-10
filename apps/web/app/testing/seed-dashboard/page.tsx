@@ -19,7 +19,11 @@ import { api } from "@/convex/_generated/api";
 //                                            as its detail (NEO-762), on eBay only
 //   /testing/seed-dashboard?syncFinish=clean  finish every seeded set's pending sync on every marketplace
 //                                            (NEO-720): clean, held or failed; seeds nothing else
-//   /testing/seed-dashboard?clear=1         take every seed above back off
+//   /testing/seed-dashboard?usageSnapshot=1  the admin dashboard's usage counts as fixed numbers (NEO-787; an
+//                                            admin caller): users 7,321, cards in collections 4,412, cards in
+//                                            inventory 905, counted Dec 9, 9:30 PM CST; one row only. =0 removes
+//                                            the row (the "Counts arrive after tonight's run." state); seeds nothing else
+//   /testing/seed-dashboard?clear=1         take every seed above back off (not the usage counts: =0 does)
 // (combine them: ?sale=1&syncError=1&syncPending=1), then it forwards to
 // `redirect` (default /dashboard; only a path on this site, see
 // `seedRedirect`). Everything lands on the signed-in caller's own account,
@@ -89,6 +93,8 @@ export function seedsAsked(params: URLSearchParams): {
   /** `syncHeld=rejectedShipping` (NEO-762): the rejected card carries eBay's no-shipping-service sentence. */
   noShippingService?: true;
   syncFinish?: SyncFinishOutcome;
+  /** `usageSnapshot=1` seeds the usage counts row, `=0` removes it (NEO-787). */
+  usageSnapshot?: boolean;
 } {
   const on = (key: string) => params.get(key) === "1";
   const clear = on("clear");
@@ -99,8 +105,17 @@ export function seedsAsked(params: URLSearchParams): {
   const syncHeld =
     syncError || syncRecovered ? undefined : noShippingService ? "rejected" : heldReasonOf(params.get("syncHeld"));
   const syncFinish = finishOutcomeOf(params.get("syncFinish"));
+  const usageParam = params.get("usageSnapshot");
+  const usageSnapshot = usageParam === "1" ? true : usageParam === "0" ? false : undefined;
   const sale =
-    on("sale") || (!clear && !syncPending && !syncError && !syncRecovered && syncHeld === undefined && syncFinish === undefined);
+    on("sale") ||
+    (!clear &&
+      !syncPending &&
+      !syncError &&
+      !syncRecovered &&
+      syncHeld === undefined &&
+      syncFinish === undefined &&
+      usageSnapshot === undefined);
   return {
     clear,
     sale: !clear && sale,
@@ -110,6 +125,7 @@ export function seedsAsked(params: URLSearchParams): {
     ...(!clear && syncHeld !== undefined ? { syncHeld } : {}),
     ...(!clear && syncHeld !== undefined && noShippingService ? { noShippingService: true as const } : {}),
     ...(!clear && syncFinish !== undefined ? { syncFinish } : {}),
+    ...(!clear && usageSnapshot !== undefined ? { usageSnapshot } : {}),
   };
 }
 
@@ -152,6 +168,7 @@ function TestingSeedDashboardContent() {
   const seedSync = useMutation(api.testing.seedMyTestSync);
   const finishSync = useMutation(api.testing.seedMyTestSyncFinish);
   const clearSeeds = useMutation(api.testing.clearMyTestDashboardSeeds);
+  const seedUsage = useMutation(api.testing.seedMyTestUsageSnapshot);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirect = seedRedirect(searchParams);
@@ -203,6 +220,10 @@ function TestingSeedDashboardContent() {
             ),
           );
         }
+        if (asked.usageSnapshot !== undefined) {
+          const r = await seedUsage({ present: asked.usageSnapshot });
+          done.push(r.present ? "usage counts seeded" : "usage counts removed");
+        }
         setStatus(`Done: ${done.join("; ")} — redirecting...`);
         navigate(redirect);
       } catch (e: unknown) {
@@ -210,7 +231,7 @@ function TestingSeedDashboardContent() {
         setStatus(`Error: ${msg}`);
       }
     })();
-  }, [clearSeeds, seedSale, seedSync, finishSync, isAuthenticated, isLoading, navigate, redirect, searchParams]);
+  }, [clearSeeds, seedSale, seedSync, seedUsage, finishSync, isAuthenticated, isLoading, navigate, redirect, searchParams]);
 
   return (
     <div className="flex items-center justify-center min-h-screen bg-surface">

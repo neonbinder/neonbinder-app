@@ -40,9 +40,7 @@ import "./combined.css";
  *      that admin screen in review. A tile with nothing to review is not
  *      drawn; the signed-in page only. Beside them, an admin's "N sets to
  *      build" tile (`SetsToBuildTile`, NEO-780), opening /admin; not drawn
- *      at none. Right under them, an admin's usage counts (`UsageCounts`,
- *      NEO-787): users and cards in collections and inventory, the nightly
- *      count; a superadmin alone has the Everyone / Without admins toggle.
+ *      at none.
  *   2. The top band: a lead section with a side column beside it.
  *      - Side: In the Hopper (any scans in intake, or a run sorted this
  *        week), then Needs a Look (a problem order, or a box with cards
@@ -52,6 +50,10 @@ import "./combined.css";
  *        boards, leads (Out the Door's "all shipped" line follows it).
  *        Out the Door shows only for an account that sells; the boards only
  *        when a set is being built.
+ *      Right below the band and the section that follows it (Out the Door or
+ *      the boards), an admin's usage counts (`UsageCounts`,
+ *      NEO-787): users and cards in collections and inventory, the nightly
+ *      count; a superadmin alone has the Everyone / Without admins toggle.
  *   3. Your binders (and boxes): three shelves of eight on the left, the
  *      open pocket page on the right, one height. With a box in use, the
  *      third shelf holds the boxes and the binders two (16; "Show all N
@@ -258,8 +260,6 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
       <MlbReviewTiles />
       {/* An admin's count of sets still to build (NEO-780): the signed-in page's only. */}
       <SetsToBuildTile />
-      {/* An admin's usage counts (NEO-787), right under every action tile: the signed-in page's only. */}
-      <UsageCounts />
       {newsLeads && news}
 
       {(lead || side) && (
@@ -269,6 +269,8 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
         </div>
       )}
       {after}
+      {/* An admin's usage counts (NEO-787), right below anything that needs action: the signed-in page's only. */}
+      <UsageCounts />
 
       {binders.length > 0 && (
         <section aria-labelledby="cb-binders-heading">

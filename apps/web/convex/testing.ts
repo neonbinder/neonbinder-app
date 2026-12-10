@@ -3976,6 +3976,53 @@ export const clearMyTestDashboardSeeds = mutation({
   },
 });
 
+// ── NEO-787: the admin dashboard's usage counts, for the usage spec ────────
+
+/**
+ * The nightly count's fixed stand-in (`seedMyTestUsageSnapshot`): distinctive
+ * numbers a spec can find on the page, and a `computedAt` that is a different
+ * calendar day in UTC (Dec 10, 03:30) than in US Central (Dec 9, 9:30 PM CST),
+ * which is the zone the dashboard shows it in.
+ */
+export const TEST_USAGE_SNAPSHOT = {
+  computedAt: Date.UTC(2026, 11, 10, 3, 30),
+  everyone: {
+    users: { total: 7321, new7d: 12, partial: false },
+    collection: { total: 4412, new7d: 37, partial: false },
+    inventory: { total: 905, new7d: 11, partial: false },
+  },
+  withoutAdmins: {
+    users: { total: 7300, new7d: 10, partial: false },
+    collection: { total: 4300, new7d: 30, partial: false },
+    inventory: { total: 880, new7d: 8, partial: false },
+  },
+};
+
+/**
+ * NEO-787: puts the dashboard's one `usageSnapshots` row in a known state for
+ * the usage spec. `present: true` replaces whatever the table holds (the
+ * nightly count, a stale seed) with `TEST_USAGE_SNAPSHOT`, so exactly one row
+ * remains; `present: false` deletes every row, which is the "Counts arrive
+ * after tonight's run." state. The snapshot is one global row, not the
+ * caller's, so only an admin may write it, and the nightly run replaces it.
+ * Safety as `seedMyTestSale`: production refuses it (no `TESTING_RESET_SECRET`
+ * there).
+ */
+export const seedMyTestUsageSnapshot = mutation({
+  args: { present: v.boolean() },
+  returns: v.object({ present: v.boolean() }),
+  handler: async (ctx, args) => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("The test usage snapshot is not enabled on this deployment");
+    }
+    await requireAdmin(ctx);
+    const rows = await ctx.db.query("usageSnapshots").take(100);
+    for (const row of rows) await ctx.db.delete(row._id);
+    if (args.present) await ctx.db.insert("usageSnapshots", TEST_USAGE_SNAPSHOT);
+    return { present: args.present };
+  },
+});
+
 // ── NEO-500: a BuySportsCards order to pick, for the Pick List spec ────────
 
 /** Lines one seeded order may name, and copies one line may sell. */

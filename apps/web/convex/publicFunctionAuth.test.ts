@@ -3524,6 +3524,8 @@ describe("NEO-464 testing dashboard seeds — testing deployments only, signed i
     ["testing.seedMyTestSync", (t) => t.mutation(api.testing.seedMyTestSync, { pending: true, error: true })],
     ["testing.clearMyTestDashboardSeeds", (t) => t.mutation(api.testing.clearMyTestDashboardSeeds, {})],
     ["testing.seedMyTestSyncFinish", (t) => t.mutation(api.testing.seedMyTestSyncFinish, { outcome: "clean" })],
+    // NEO-787: the usage counts' fixed row (an admin's, refused to an anonymous caller too).
+    ["testing.seedMyTestUsageSnapshot", (t) => t.mutation(api.testing.seedMyTestUsageSnapshot, { present: true })],
   ];
   test.each(CALLS)("%s is refused in production and to an anonymous caller", async (_name, call) => {
     const saved = process.env.TESTING_RESET_SECRET;
@@ -5515,5 +5517,24 @@ describe("NEO-787: adminUsage is admin-gated, and its counting is internal", () 
   ])("%s stays %s", (fn, kind) => {
     const src = readFileSync(join(__dirname, "adminUsage.ts"), "utf8");
     expect(src).toContain(`export const ${fn} = ${kind}({`);
+  });
+});
+
+/**
+ * NEO-787 — `usageEvents.record`, the browser's door to the three events only
+ * it can see (sign up, spine printed, label printed). A public `mutation`
+ * for any signed-in caller: the identity check and its throw come before the
+ * event is built or sent. (Behaviour is covered in usageEvents.test.ts and
+ * publicFunctionAuthGuards.test.ts.)
+ */
+describe("NEO-787: usageEvents.record refuses an anonymous caller before it records", () => {
+  test("record checks the identity and throws ahead of recordUsageEvent", () => {
+    const src = readFileSync(join(__dirname, "usageEvents.ts"), "utf8");
+    const body = src.slice(src.indexOf("export const record = mutation("));
+    const identity = body.indexOf("await getCurrentUserIdentity(ctx)");
+    const refusal = body.indexOf('if (!identity) throw new ConvexError("Not authenticated")');
+    expect(identity).toBeGreaterThan(-1);
+    expect(refusal).toBeGreaterThan(identity);
+    expect(refusal).toBeLessThan(body.indexOf("recordUsageEvent("));
   });
 });

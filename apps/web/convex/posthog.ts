@@ -25,7 +25,7 @@ export const captureEvent = internalAction({
     event: v.string(),
     properties: v.any(),
     /** Person properties (NEO-787 `is_admin`). Sent as `$set`, which Convex won't take as a field name. */
-    set: v.optional(v.any()),
+    set: v.optional(v.object({ is_admin: v.boolean() })),
   },
   returns: v.null(),
   handler: async (_ctx, args) => {

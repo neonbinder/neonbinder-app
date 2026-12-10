@@ -4,7 +4,7 @@ import type { Id } from "./_generated/dataModel";
 import type { Auth, Scheduler } from "convex/server";
 import { mutation } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
-import { getCurrentUserIdentity } from "./auth";
+import { getCurrentUserIdentity, isAdminRole } from "./auth";
 import { deploymentName, shouldCaptureAdapterEvents } from "./observability";
 
 /**
@@ -23,9 +23,6 @@ import { deploymentName, shouldCaptureAdapterEvents } from "./observability";
 
 /** What the helper needs: any mutation or action ctx has both. */
 export type UsageCtx = { scheduler: Scheduler; auth: Auth };
-
-// TODO(NEO-787): swap for `isAdminRole` from ./auth once unit A lands it.
-const isAdminRole = (role: string | null): boolean => role === "admin" || role === "superadmin";
 
 export type UsageProps = Record<string, string | number | boolean>;
 

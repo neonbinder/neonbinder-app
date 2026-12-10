@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { __resetContractCache } from "./credentials";
-import { SEED_BSC_SELLER_CONFLICT_REASON } from "./testing";
+import { SEED_BSC_SELLER_CONFLICT_REASON, TEST_USAGE_SNAPSHOT } from "./testing";
 import { EBAY_NO_SHIPPING_SERVICE_REFUSAL } from "../lib/marketplace/listing-copy";
 import { insertTestCard } from "../lib/testing/card-row";
 import { cancelScheduled, drainScheduled } from "../lib/testing/drain-scheduled";
@@ -2806,5 +2806,67 @@ describe("dashboard seeds: a test sale and test sync records (NEO-464)", () => {
       expect(await recordOn(t, fx.baseId, "bsc")).toEqual(finished);
       expect(await recordOn(t, fx.baseId, "ebay")).toBeNull();
     });
+  });
+});
+
+describe("seedMyTestUsageSnapshot (NEO-787)", () => {
+  const ADMIN = { subject: USER_A, role: "admin" };
+  const rows = (t: ReturnType<typeof convexTest>) => t.run((ctx) => ctx.db.query("usageSnapshots").collect());
+
+  test("is refused without TESTING_RESET_SECRET (production), even for an admin, and writes nothing", async () => {
+    delete process.env.TESTING_RESET_SECRET;
+    const t = convexTest(schema, modules);
+    await expect(t.withIdentity(ADMIN).mutation(api.testing.seedMyTestUsageSnapshot, { present: true })).rejects.toThrow(/not enabled/i);
+    expect(await rows(t)).toEqual([]);
+  });
+
+  test("is refused to an anonymous caller and to a signed-in non-admin", async () => {
+    const t = convexTest(schema, modules);
+    await expect(t.mutation(api.testing.seedMyTestUsageSnapshot, { present: true })).rejects.toThrow(/Not authenticated/);
+    await expect(
+      t.withIdentity({ subject: USER_B }).mutation(api.testing.seedMyTestUsageSnapshot, { present: true }),
+    ).rejects.toThrow(/Admin access required/);
+    expect(await rows(t)).toEqual([]);
+  });
+
+  test("present: true writes the fixed counts, counted on a different day in UTC than in US Central", async () => {
+    const t = convexTest(schema, modules);
+    await t.withIdentity(ADMIN).mutation(api.testing.seedMyTestUsageSnapshot, { present: true });
+    const [row, ...rest] = await rows(t);
+    expect(rest).toEqual([]);
+    expect(row).toMatchObject(TEST_USAGE_SNAPSHOT);
+    expect(row.everyone.users).toEqual({ total: 7321, new7d: 12, partial: false });
+    expect(row.everyone.collection).toEqual({ total: 4412, new7d: 37, partial: false });
+    expect(row.everyone.inventory).toEqual({ total: 905, new7d: 11, partial: false });
+    const day = (zone: string) =>
+      new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric", month: "numeric", day: "numeric" }).format(row.computedAt);
+    expect(day("UTC")).not.toBe(day("America/Chicago"));
+  });
+
+  test("keeps one row: seeding again, or over the nightly count, replaces it", async () => {
+    const t = convexTest(schema, modules);
+    const empty = { total: 0, new7d: 0, partial: false };
+    const view = { users: empty, collection: empty, inventory: empty };
+    await t.run(async (ctx) => {
+      await ctx.db.insert("usageSnapshots", { computedAt: 1, everyone: view, withoutAdmins: view });
+      await ctx.db.insert("usageSnapshots", { computedAt: 2, everyone: view, withoutAdmins: view });
+    });
+    const me = t.withIdentity(ADMIN);
+    await me.mutation(api.testing.seedMyTestUsageSnapshot, { present: true });
+    await me.mutation(api.testing.seedMyTestUsageSnapshot, { present: true });
+    const all = await rows(t);
+    expect(all).toHaveLength(1);
+    expect(all[0].computedAt).toBe(TEST_USAGE_SNAPSHOT.computedAt);
+  });
+
+  test("present: false deletes the row, and is fine when there is none", async () => {
+    const t = convexTest(schema, modules);
+    const me = t.withIdentity(ADMIN);
+    await me.mutation(api.testing.seedMyTestUsageSnapshot, { present: true });
+    expect(await rows(t)).toHaveLength(1);
+    expect(await me.mutation(api.testing.seedMyTestUsageSnapshot, { present: false })).toEqual({ present: false });
+    expect(await rows(t)).toEqual([]);
+    await me.mutation(api.testing.seedMyTestUsageSnapshot, { present: false });
+    expect(await rows(t)).toEqual([]);
   });
 });
