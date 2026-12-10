@@ -40,6 +40,8 @@ const mocks = vi.hoisted(() => {
   return {
     mutations,
     uploading: false,
+    /** NEO-781 — the `enabled` argument of each `useDrillState` call, newest last. */
+    drillEnabled: [] as (boolean | undefined)[],
     mutation(name: string) {
       let fn = mutations.get(name);
       if (!fn) {
@@ -65,7 +67,11 @@ const mocks = vi.hoisted(() => {
       /** The caller's common prices in dollars by variant; undefined = loading. */
       common: {} as Record<string, number> | undefined,
       /** What the Cascade stand-in picks when "Pick it" is pressed. */
-      pick: { variantId: "v1", title: "1988 Topps Base" },
+      pick: { variantId: "v1", title: "1988 Topps Base", name: "Base" },
+      /** NEO-781 — whether the drill points at a checklist; "Back up" turns it off. */
+      checklistOn: true,
+      /** What "Drill to the next" moves the drill to. */
+      nextPick: { variantId: "v2", title: "1989 Topps Base", name: "Base" },
       /** NEO-481 — the saved lines' own photos (`copyPhotos.photosOf`). */
       linePhotos: [] as unknown[] | undefined,
       /** NEO-481 — the store's copy-photo extension; undefined = none (the viewer opens view-only). */
@@ -220,19 +226,56 @@ vi.mock("@/app/print/placeholders/scan-image", () => ({
     ),
 }));
 // The set pick: the real cascade has its own tests. This one reaches a checklist
-// whenever "Pick it" is pressed, the way the real one does on its last click.
+// whenever "Pick it" is pressed, the way the real one does on its last click. The
+// other buttons are the drill's other moves (NEO-781: the panel follows the drill live):
+// Enter on an empty box, backing up to no checklist, and drilling to another variant.
 vi.mock("../catalog/Cascade", () => ({
-  default: ({ onReachedChecklist }: { onReachedChecklist: () => boolean }) => (
-    <button type="button" onClick={() => onReachedChecklist()}>
-      Pick it
-    </button>
+  default: ({
+    onReachedChecklist,
+    onStop,
+    onDrill,
+  }: {
+    onReachedChecklist: () => boolean;
+    onStop: () => void;
+    onDrill: (next: object) => void;
+  }) => (
+    <>
+      <button type="button" onClick={() => onReachedChecklist()}>
+        Pick it
+      </button>
+      <button type="button" onClick={() => onStop()}>
+        Enter on empty
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          mocks.data.checklistOn = false;
+          onDrill({});
+        }}
+      >
+        Back up
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          mocks.data.pick = mocks.data.nextPick;
+          mocks.data.checklistOn = true;
+          onDrill({});
+        }}
+      >
+        Drill to the next
+      </button>
+    </>
   ),
 }));
 vi.mock("../catalog/useDrillState", () => ({
-  useDrillState: () => ({
-    checklist: { variantId: mocks.data.pick.variantId, name: "Base" },
-    checklistTitle: mocks.data.pick.title,
-  }),
+  useDrillState: (_url: unknown, enabled?: boolean) => {
+    mocks.drillEnabled.push(enabled);
+    return {
+    checklist: mocks.data.checklistOn ? { variantId: mocks.data.pick.variantId, name: mocks.data.pick.name } : null,
+    checklistTitle: mocks.data.checklistOn ? mocks.data.pick.title : null,
+    };
+  },
 }));
 // A dialog in place, without the portal and focus trap (the Overlay's own tests): the
 // tab's keys tell the card drawer's dialog from any other (the photo viewer's) by it.
@@ -329,6 +372,7 @@ beforeEach(() => {
   // happy-dom has no window.confirm: put one in place for each test.
   Object.defineProperty(window, "confirm", { value: confirm, configurable: true, writable: true });
   landed = vi.fn();
+  mocks.drillEnabled.length = 0;
   mocks.mutations.clear();
   mocks.guardOptions.length = 0;
   mocks.dropzone.length = 0;
@@ -341,7 +385,9 @@ beforeEach(() => {
   mocks.data.common = {};
   mocks.data.linePhotos = [];
   mocks.data.copyPhotos = undefined;
-  mocks.data.pick = { variantId: "v1", title: "1988 Topps Base" };
+  mocks.data.pick = { variantId: "v1", title: "1988 Topps Base", name: "Base" };
+  mocks.data.checklistOn = true;
+  mocks.data.nextPick = { variantId: "v2", title: "1989 Topps Base", name: "Base" };
   mocks.realZone.current = false;
   mocks.undo.current = null;
   mocks.upload.mockReset();
@@ -1117,7 +1163,7 @@ describe("RealAddCardsTab listing gate (NEO-370, NEO-452)", () => {
     expect(noMinPrice()).toBeNull();
     expect(screen.getByText(gateLine)).toBeTruthy();
 
-    mocks.data.pick = { variantId: "v2", title: "1989 Topps Base" };
+    mocks.data.pick = { variantId: "v2", title: "1989 Topps Base", name: "Base" };
     await pickSet();
     expect(minPrice()).toBeTruthy();
     expect(screen.getByText(intakeGateLine("For sale", "1989 Topps Base", { needsPrice: true, needsCondition: false }))).toBeTruthy();
@@ -2479,7 +2525,7 @@ describe("RealAddCardsTab Save as common price (NEO-452)", () => {
     expect(createRun().mock.calls[0][0]).toMatchObject({ variantId: "v1" });
     mocks.data.run = undefined;
     view.rerender(<NewRun />);
-    mocks.data.pick = { variantId: "v2", title: "1989 Topps Base" };
+    mocks.data.pick = { variantId: "v2", title: "1989 Topps Base", name: "Base" };
     await pickSet();
     setRun(RUN_ID, { homeKind: "box" });
     Object.assign(mocks.data.run as object, { jobId: "j1", variantId: "v1", variantName: TITLE });
@@ -5042,6 +5088,267 @@ describe("NEO-760: focus lands on the first card's Count", () => {
       } finally {
         other.remove();
       }
+    });
+  });
+});
+
+describe("RealAddCardsTab set pick settles live (NEO-781)", () => {
+  const NEXT = "1989 Topps Base";
+  const MATCHED = `Cards are matched in ${NEXT}.`;
+  const setVariant = () => mocks.mutation("intakeRuns.setIntakeRunVariant");
+  const setButton = () => screen.getByRole("button", { name: /^Set: / });
+  const panelOpen = () => screen.queryByRole("button", { name: "Pick it" }) !== null;
+  const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+  /**
+   * An open run on v1 whose remembered drill points at v2, and a pick of v2 made in the open panel
+   * (opening alone commits nothing): a live pick starts.
+   */
+  const openOnNext = () => {
+    mocks.data.pick = { variantId: "v2", title: NEXT, name: "Base" };
+    setRun(RUN_ID);
+    render(<Tab runId={RUN_ID} />);
+    fireEvent.click(setButton());
+    fireEvent.click(screen.getByRole("button", { name: "Drill to the next" }));
+  };
+
+  beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => vi.useRealTimers());
+
+  it("the drill stays subscribed while the panel is closed, so a quick reopen keeps its focus", () => {
+    setRun(RUN_ID);
+    render(<Tab runId={RUN_ID} />);
+    fireEvent.click(setButton());
+    expect(panelOpen()).toBe(true);
+    fireEvent.click(setButton());
+    expect(panelOpen()).toBe(false);
+    fireEvent.click(setButton());
+    expect(panelOpen()).toBe(true);
+    // Closed or open, the drill is never switched off.
+    expect(mocks.drillEnabled.length).toBeGreaterThan(0);
+    expect(mocks.drillEnabled.every((enabled) => enabled === true)).toBe(true);
+  });
+
+  it("a checklist pick commits after 800 ms with the panel still open, and the status says so", () => {
+    openOnNext();
+    wait(799);
+    expect(setVariant()).not.toHaveBeenCalled();
+    expect(screen.queryByText(MATCHED)).toBeNull();
+    wait(1);
+    expect(setVariant()).toHaveBeenCalledExactlyOnceWith({ runId: RUN_ID, variantId: "v2" });
+    expect(panelOpen()).toBe(true);
+    expect(screen.getByText(MATCHED).getAttribute("role")).toBe("status");
+  });
+
+  it("backing up to no checklist within 800 ms commits nothing", () => {
+    openOnNext();
+    wait(500);
+    fireEvent.click(screen.getByRole("button", { name: "Back up" }));
+    wait(5000);
+    expect(setVariant()).not.toHaveBeenCalled();
+    expect(screen.queryByText(MATCHED)).toBeNull();
+  });
+
+  it("returning to the run's own variant within 800 ms commits nothing", () => {
+    openOnNext();
+    wait(500);
+    mocks.data.nextPick = { variantId: "v1", title: TITLE, name: "Base" };
+    fireEvent.click(screen.getByRole("button", { name: "Drill to the next" }));
+    wait(5000);
+    expect(setVariant()).not.toHaveBeenCalled();
+  });
+
+  it("a drill that moves on restarts the 800 ms and only the last variant commits", () => {
+    openOnNext();
+    wait(500);
+    mocks.data.nextPick = { variantId: "v3", title: "1990 Topps Base", name: "Base" };
+    fireEvent.click(screen.getByRole("button", { name: "Drill to the next" }));
+    wait(500);
+    expect(setVariant()).not.toHaveBeenCalled();
+    wait(300);
+    expect(setVariant()).toHaveBeenCalledExactlyOnceWith({ runId: RUN_ID, variantId: "v3" });
+  });
+
+  it("opening the panel on the run's own variant commits nothing", () => {
+    setRun(RUN_ID);
+    render(<Tab runId={RUN_ID} />);
+    fireEvent.click(setButton());
+    wait(5000);
+    expect(setVariant()).not.toHaveBeenCalled();
+  });
+
+  it("opening on a remembered checklist that differs from the run's variant commits nothing", () => {
+    mocks.data.pick = { variantId: "v2", title: NEXT, name: "Base" };
+    setRun(RUN_ID);
+    render(<Tab runId={RUN_ID} />);
+    fireEvent.click(setButton());
+    wait(5000);
+    expect(setVariant()).not.toHaveBeenCalled();
+    expect(screen.queryByText(MATCHED)).toBeNull();
+    // Closing it again is no pick either.
+    fireEvent.click(setButton());
+    expect(setVariant()).not.toHaveBeenCalled();
+  });
+
+  it("a live commit mutes the tray's live region while the panel is open", () => {
+    setRun(RUN_ID);
+    mocks.data.pick = { variantId: "v2", title: NEXT, name: "Base" };
+    render(<Tab runId={RUN_ID} />);
+    const quiet = () => screen.getByLabelText("Waiting photos").getAttribute("aria-live");
+    fireEvent.click(setButton());
+    fireEvent.click(screen.getByRole("button", { name: "Drill to the next" }));
+    expect(quiet()).toBe("polite");
+    wait(800);
+    expect(setVariant()).toHaveBeenCalledTimes(1);
+    expect(quiet()).toBe("off");
+  });
+
+  it("the status is empty when the panel opens again, and is emptied 5 s after it is said", () => {
+    openOnNext();
+    wait(800);
+    expect(screen.getByText(MATCHED).getAttribute("role")).toBe("status");
+    wait(4999);
+    expect(screen.queryByText(MATCHED)).not.toBeNull();
+    wait(1);
+    expect(screen.queryByText(MATCHED)).toBeNull();
+    // Said again, then the panel closes and reopens inside the 5 s: nothing is replayed.
+    mocks.data.nextPick = { variantId: "v3", title: "1990 Topps Base", name: "Base" };
+    fireEvent.click(screen.getByRole("button", { name: "Drill to the next" }));
+    wait(800);
+    expect(screen.queryByText("Cards are matched in 1990 Topps Base.")).not.toBeNull();
+    fireEvent.click(setButton());
+    fireEvent.click(setButton());
+    expect(screen.queryByText(/^Cards are matched in/)).toBeNull();
+  });
+
+  it("the Use button shows only with a checklist, and names its full title", () => {
+    openOnNext();
+    expect(screen.getByRole("button", { name: `Use ${NEXT}` })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back up" }));
+    expect(screen.queryByRole("button", { name: /^Use \d{4} / })).toBeNull();
+  });
+
+  it("while the drill sits above a variant, the panel says what the run is still matching in", () => {
+    setRun(RUN_ID);
+    render(<Tab runId={RUN_ID} />);
+    fireEvent.click(setButton());
+    expect(screen.queryByText(/^Still matching in/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back up" }));
+    expect(screen.getByText(`Still matching in ${TITLE}.`)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Use \d{4} / })).toBeNull();
+    // Back on a variant: the line goes.
+    fireEvent.click(screen.getByRole("button", { name: "Drill to the next" }));
+    expect(screen.queryByText(/^Still matching in/)).toBeNull();
+  });
+
+  it("a run with no set yet says nothing while the drill sits above a variant", () => {
+    setRun(RUN_ID, { homeKind: "box", variantId: null });
+    mocks.data.checklistOn = false;
+    render(<Tab runId={RUN_ID} />);
+    fireEvent.click(setButton());
+    expect(screen.queryByText(/^Still matching in/)).toBeNull();
+  });
+
+  it("Use commits at once and folds the panel", () => {
+    openOnNext();
+    fireEvent.click(screen.getByRole("button", { name: `Use ${NEXT}` }));
+    expect(setVariant()).toHaveBeenCalledExactlyOnceWith({ runId: RUN_ID, variantId: "v2" });
+    expect(panelOpen()).toBe(false);
+    wait(5000);
+    expect(setVariant()).toHaveBeenCalledTimes(1);
+  });
+
+  it("Enter on an empty box with a checklist commits at once and folds", () => {
+    openOnNext();
+    fireEvent.click(screen.getByRole("button", { name: "Enter on empty" }));
+    expect(setVariant()).toHaveBeenCalledExactlyOnceWith({ runId: RUN_ID, variantId: "v2" });
+    expect(panelOpen()).toBe(false);
+  });
+
+  it("Enter on an empty box with no checklist does nothing", () => {
+    openOnNext();
+    fireEvent.click(screen.getByRole("button", { name: "Back up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enter on empty" }));
+    wait(5000);
+    expect(setVariant()).not.toHaveBeenCalled();
+    expect(panelOpen()).toBe(true);
+  });
+
+  it("a leaf pick commits and folds the panel", () => {
+    openOnNext();
+    fireEvent.click(screen.getByRole("button", { name: "Pick it" }));
+    expect(setVariant()).toHaveBeenCalledExactlyOnceWith({ runId: RUN_ID, variantId: "v2" });
+    expect(panelOpen()).toBe(false);
+  });
+
+  it("closing with the Set button flushes the pending pick", () => {
+    openOnNext();
+    wait(300);
+    fireEvent.click(setButton());
+    expect(setVariant()).toHaveBeenCalledExactlyOnceWith({ runId: RUN_ID, variantId: "v2" });
+    expect(panelOpen()).toBe(false);
+  });
+
+  it("closing with the Set button after a backed-up drill commits nothing", () => {
+    openOnNext();
+    fireEvent.click(screen.getByRole("button", { name: "Back up" }));
+    fireEvent.click(setButton());
+    expect(setVariant()).not.toHaveBeenCalled();
+  });
+
+  describe("the Defaults panel opens on the fold, not on the live commit", () => {
+    const openNew = () => {
+      newRunIntoBox(HELD);
+      fireEvent.click(setButton());
+      mocks.data.nextPick = mocks.data.pick;
+      fireEvent.click(screen.getByRole("button", { name: "Drill to the next" }));
+    };
+
+    it("a live commit leaves Defaults shut until the panel folds, then it opens", async () => {
+      openNew();
+      wait(800);
+      await act(async () => {});
+      expect(panelOpen()).toBe(true);
+      expect(noMinPrice()).toBeNull();
+      await act(async () => {
+        fireEvent.click(setButton());
+      });
+      await frames();
+      expect(minPrice()).toBeTruthy();
+    });
+
+    it("a fold that changed nothing does not open Defaults", async () => {
+      openNew();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Pick it" }));
+      });
+      await frames();
+      fireEvent.click(defaultsButton());
+      await frames();
+      expect(noMinPrice()).toBeNull();
+      // Same variant again: the drill is on the set's own variant, so closing changes nothing.
+      fireEvent.click(setButton());
+      wait(5000);
+      await act(async () => {
+        fireEvent.click(setButton());
+      });
+      await frames();
+      expect(noMinPrice()).toBeNull();
+    });
+
+    it("a fold says nothing: the status is empty when the panel opens again", async () => {
+      openNew();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: `Use ${TITLE}` }));
+      });
+      await frames();
+      fireEvent.click(setButton());
+      expect(screen.queryByText(/^Cards are matched in/)).toBeNull();
+    });
+
+    it("a live commit on a new run says it too", async () => {
+      openNew();
+      wait(800);
+      expect(screen.getByText("Cards are matched in 1988 Topps Base.")).toBeTruthy();
     });
   });
 });

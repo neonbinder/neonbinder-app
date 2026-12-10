@@ -42,3 +42,4 @@
 - [Collected state is mid-spec only](collected-state-is-mid-spec-only.md) — add-only/blocked UIs need a copy; add own Have, walk, remove via drawer
 - [Copy-down from parent checks](copy-down-from-parent-checks.md) — parent copy wipes child overrides; stale result note; 'matched' wording; container rows in ledger; Stop
 - [Mid-spec state via observer](mid-spec-state-via-observer.md) — run spec unchanged + headless observer on worker 8; dashboard sync reads once (reload)
+- [Column-drill selector checks](column-drill-selector-checks.md) — Enter on a reopened pre-lit column wipes deeper picks; label vs drill drift; clipped cards; hand-made fixture

@@ -220,6 +220,8 @@ describe("the Checklists drill with a brand-unknown row", () => {
       const id = box.getAttribute("aria-activedescendant");
       return id ? document.getElementById(id)?.textContent : null;
     };
+    expect(highlighted()).toBeNull();
+    fireEvent.keyDown(box, { key: "ArrowDown" });
     expect(highlighted()).toBe("Topps");
     fireEvent.keyDown(box, { key: "ArrowDown" });
     expect(highlighted()).toBe("Classic");

@@ -12,10 +12,11 @@
 //      saved the column appears on its own, with "+ Custom" and no Sync button,
 //      and focus is left where the operator has it: rows arriving are not a
 //      pick, so nothing moves.
-//   3. Picking an insert that has sub-variants opens the column and leaves
-//      focus on the insert just picked (its card), not in the new column's
-//      search box: the one exception to the NEO-224 cascade focus rule.
-//      Driven from the keyboard, the way that rule is used.
+//   3. Picking an insert that has sub-variants opens the column and moves
+//      focus into its search box with nothing highlighted, so a second Enter
+//      stays on the insert (NEO-781, Jason 2026-12-10, replacing NEO-425's
+//      focus-stays-on-the-insert's-card). Driven from the keyboard, the way
+//      that rule is used.
 //   4. The column closes when its last sub-variant leaves: with the
 //      sub-variant picked, Group Parallels sends it back to the top level and
 //      the column goes, leaving the insert as a leaf with its own checklist.
@@ -51,7 +52,7 @@ import {
 } from "../../support/set-builder";
 
 test(
-  "An insert's Sub-Variants column opens only when it has sub-variants — none is a leaf, Group Parallels' first one opens it with no Sync, and picking the insert leaves focus on it (NEO-425)",
+  "An insert's Sub-Variants column opens only when it has sub-variants — none is a leaf, Group Parallels' first one opens it with no Sync, and picking the insert moves focus into it with nothing highlighted (NEO-425, NEO-781)",
   { tag: ["@set-selector", "@parallel-grouping"] },
   async ({ page, signIn, env }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -103,7 +104,7 @@ test(
     await expect(groupParallels).toBeFocused();
     await expectAccessible(page, { label: "Sub-Variants column after Group Parallels" });
 
-    // ── CLAIM 3: PICKING AN INSERT WITH SUB-VARIANTS LEAVES FOCUS ON IT ──
+    // ── CLAIM 3: PICKING AN INSERT WITH SUB-VARIANTS MOVES FOCUS INTO ITS COLUMN ──
     // Keyboard only from here. Re-open the Inserts column from its card (focus
     // goes into its search box), and pick the leaf first: the column goes.
     await columnSelection(page, "Inserts", HOST).click();
@@ -124,10 +125,20 @@ test(
     // The column opened ...
     await expect(columnOption(page, "Parallels", SUB)).toBeVisible();
     await expect(addSubVariant).toBeVisible();
-    // ... and focus stayed on the insert just picked, not in the new column.
-    await expect(columnSelection(page, "Inserts", HOST)).toBeFocused();
-    await expect(columnSearch(page, "Parallels")).not.toBeFocused();
-    await expectAccessible(page, { label: "Insert with sub-variants, focus on the insert" });
+    // ... and focus moved into the new column's search box with no row
+    // highlighted (NEO-781: no aria-activedescendant, so Enter has nothing to take).
+    const parallelsSearch = columnSearch(page, "Parallels");
+    await expect(parallelsSearch).toBeFocused();
+    await expect(parallelsSearch).toHaveValue("");
+    await expect(parallelsSearch).not.toHaveAttribute("aria-activedescendant");
+    await expectAccessible(page, { label: "Insert with sub-variants, focus in its Parallels column" });
+    // A second Enter stays on the insert: nothing is picked in the column, the
+    // insert is still the pick, and focus has not moved.
+    await page.keyboard.press("Enter");
+    await expect(columnSelection(page, "Inserts", HOST)).toBeVisible();
+    await expect(columnOption(page, "Parallels", SUB)).toBeVisible();
+    await expect(columnSelection(page, "Parallels", SUB)).toHaveCount(0);
+    await expect(parallelsSearch).toBeFocused();
 
     // ── CLAIM 4: THE COLUMN CLOSES WHEN ITS LAST SUB-VARIANT LEAVES ──
     // Pick the sub-variant, then send it back to the top level.
