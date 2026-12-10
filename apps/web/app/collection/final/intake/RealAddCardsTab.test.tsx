@@ -274,7 +274,6 @@ vi.mock("../catalog/useDrillState", () => ({
     return {
     checklist: mocks.data.checklistOn ? { variantId: mocks.data.pick.variantId, name: mocks.data.pick.name } : null,
     checklistTitle: mocks.data.checklistOn ? mocks.data.pick.title : null,
-    checklistName: mocks.data.checklistOn ? mocks.data.pick.name : null,
     };
   },
 }));
@@ -5221,16 +5220,37 @@ describe("RealAddCardsTab set pick settles live (NEO-781)", () => {
     expect(screen.queryByText(/^Cards are matched in/)).toBeNull();
   });
 
-  it("the Use button shows only with a checklist", () => {
+  it("the Use button shows only with a checklist, and names its full title", () => {
     openOnNext();
-    expect(screen.getByRole("button", { name: "Use Base" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `Use ${NEXT}` })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Back up" }));
-    expect(screen.queryByRole("button", { name: "Use Base" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Use \d{4} / })).toBeNull();
+  });
+
+  it("while the drill sits above a variant, the panel says what the run is still matching in", () => {
+    setRun(RUN_ID);
+    render(<Tab runId={RUN_ID} />);
+    fireEvent.click(setButton());
+    expect(screen.queryByText(/^Still matching in/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back up" }));
+    expect(screen.getByText(`Still matching in ${TITLE}.`)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Use \d{4} / })).toBeNull();
+    // Back on a variant: the line goes.
+    fireEvent.click(screen.getByRole("button", { name: "Drill to the next" }));
+    expect(screen.queryByText(/^Still matching in/)).toBeNull();
+  });
+
+  it("a run with no set yet says nothing while the drill sits above a variant", () => {
+    setRun(RUN_ID, { homeKind: "box", variantId: null });
+    mocks.data.checklistOn = false;
+    render(<Tab runId={RUN_ID} />);
+    fireEvent.click(setButton());
+    expect(screen.queryByText(/^Still matching in/)).toBeNull();
   });
 
   it("Use commits at once and folds the panel", () => {
     openOnNext();
-    fireEvent.click(screen.getByRole("button", { name: "Use Base" }));
+    fireEvent.click(screen.getByRole("button", { name: `Use ${NEXT}` }));
     expect(setVariant()).toHaveBeenCalledExactlyOnceWith({ runId: RUN_ID, variantId: "v2" });
     expect(panelOpen()).toBe(false);
     wait(5000);
@@ -5318,7 +5338,7 @@ describe("RealAddCardsTab set pick settles live (NEO-781)", () => {
     it("a fold says nothing: the status is empty when the panel opens again", async () => {
       openNew();
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Use Base" }));
+        fireEvent.click(screen.getByRole("button", { name: `Use ${TITLE}` }));
       });
       await frames();
       fireEvent.click(setButton());

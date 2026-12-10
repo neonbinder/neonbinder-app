@@ -1441,10 +1441,11 @@ function RealSetButton({
               return true;
             }}
           />
-          {checklistId && state.checklistName && (
+          {!state.checklist && current && <p className="m-0 text-sm text-ink-2">{`Still matching in ${current}.`}</p>}
+          {checklistId && checklistTitle !== null && (
             <div className="flex">
-              <NeonButton variant="primary" onClick={close}>
-                Use {state.checklistName}
+              <NeonButton variant="primary" className="max-sm:min-h-11" onClick={close}>
+                Use {checklistTitle}
               </NeonButton>
             </div>
           )}

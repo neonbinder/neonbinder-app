@@ -50,9 +50,12 @@ export default function SetButton({
   const { message: announce, say: setAnnounce, clear: clearAnnounce } = useTransientMessage(open);
   /** The variant the run was last given (nothing is stored; the demo has no server). */
   const committed = useRef<string | null>(null);
+  /** The committed variant's title, for the line shown while the drill sits above a variant. */
+  const [committedTitle, setCommittedTitle] = useState<string | null>(null);
   const folding = useRef(false);
   const { set: settleLater, flush, cancel } = useSettledPick<{ id: string; pick: SetPick }>(({ id, pick }) => {
     committed.current = id;
+    setCommittedTitle(pick.title);
     onPick(pick);
     if (!folding.current) setAnnounce(`Cards are matched in ${pick.title}.`);
   });
@@ -62,7 +65,10 @@ export default function SetButton({
   useEffect(() => {
     if (!open) return;
     // The seed set's variant counts as already committed: opening the panel commits nothing.
-    if (drill === null && checklistId && committed.current === null) committed.current = checklistId;
+    if (drill === null && checklistId && committed.current === null) {
+      committed.current = checklistId;
+      setCommittedTitle(checklistTitle);
+    }
     if (!checklistId || checklistTitle === null || variantName === null || checklistId === committed.current) {
       // Back up the drill, or back on the committed variant: a pick replaced before it settled does nothing.
       cancel();
@@ -127,10 +133,11 @@ export default function SetButton({
               return true;
             }}
           />
-          {checklistId && state.checklistName && (
+          {!state.checklist && committedTitle && <p className="m-0 text-sm text-ink-2">{`Still matching in ${committedTitle}.`}</p>}
+          {checklistId && checklistTitle !== null && (
             <div className="flex">
-              <NeonButton variant="primary" onClick={close}>
-                Use {state.checklistName}
+              <NeonButton variant="primary" className="max-sm:min-h-11" onClick={close}>
+                Use {checklistTitle}
               </NeonButton>
             </div>
           )}
@@ -142,6 +149,7 @@ export default function SetButton({
               type="button"
               onClick={() => {
                 setSkipped(true);
+                setCommittedTitle(null);
                 onPick(null);
                 close();
               }}

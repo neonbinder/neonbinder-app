@@ -2,7 +2,7 @@
  * NEO-781 — the Checklists cascade in a panel: it opens scrolled right with
  * the caret in the deepest column, a pick on a row that opens a checklist but
  * has rows beneath it moves on to the next column, and Enter on an empty
- * column box reports `onStop`. Also `useDrillState().checklistName`.
+ * column box reports `onStop`.
  *
  * Catalog (a stub store, no Convex):
  *   Baseball > 2024 > Topps > Topps Series 1 > Inserts (type)
@@ -11,7 +11,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { CollectionStoreContext } from "../data/store";
 import type { DrillItem, DrillLevel, DrillParents, SetPath } from "../data/types";
@@ -78,13 +78,17 @@ function Harness(props: {
   inPanel?: boolean;
   onStop?: () => void;
   onReachedChecklist: () => boolean;
+  onDrillSpy?: (next: Drill) => void;
 }) {
   const [drill, setDrill] = useState<Drill>(props.start);
   const state = useDrillState(drill);
   return (
     <Cascade
       state={state}
-      onDrill={setDrill}
+      onDrill={(next) => {
+        props.onDrillSpy?.(next);
+        setDrill(next);
+      }}
       label="Sport, year, brand and set"
       onReachedChecklist={props.onReachedChecklist}
       inPanel={props.inPanel}
@@ -240,26 +244,56 @@ describe("Cascade — onStop (NEO-781)", () => {
   });
 });
 
-describe("useDrillState — checklistName (NEO-781)", () => {
-  const wrapper = ({ children }: { children: React.ReactNode }) => (
-    <CollectionStoreContext.Provider value={STUB}>{children}</CollectionStoreContext.Provider>
-  );
+describe("Cascade — re-picking the row that is already selected (NEO-781)", () => {
+  const cardOf = (level: string) => document.querySelector<HTMLElement>(`[data-level="${level}"] button`);
 
-  it("is the checklist part of the title, without the set", () => {
-    const { result } = renderHook(() => useDrillState(AT_VARIANT), { wrapper });
-    expect(result.current.checklistName).toBe("Pennant Flyers");
-    expect(result.current.checklistTitle).toBe("2024 Topps Series 1 Pennant Flyers");
+  it("keeps the drill and the picks below it, folds the column to its card and moves the caret on", async () => {
+    const onDrillSpy = vi.fn();
+    renderCascade({ start: { ...AT_VARIANT, sub: "sub1" }, onDrillSpy });
+    expect(cardOf("sub")?.textContent).toContain("Gold");
+
+    fireEvent.click(cardOf("variant")!);
+    fireEvent.click(await screen.findByRole("option", { name: /Pennant Flyers/ }));
+
+    // Nothing below the variant was cleared: no new drill, and Gold is still the pick.
+    expect(onDrillSpy).not.toHaveBeenCalled();
+    expect(boxOf("variant")).toBeNull();
+    expect(cardOf("variant")?.textContent).toContain("Pennant Flyers");
+    expect(cardOf("sub")?.textContent).toContain("Gold");
+    await waitFor(() => expect(document.activeElement).toBe(cardOf("sub")));
   });
 
-  it("reads the insert's name before a parallel under it", () => {
-    const { result } = renderHook(() => useDrillState({ ...AT_VARIANT, sub: "sub1" }), { wrapper });
-    expect(result.current.checklistName).toBe("Pennant Flyers Gold");
-    expect(result.current.checklistTitle).toBe("2024 Topps Series 1 Pennant Flyers Gold");
+  it("goes on to the next column's box when that column has no pick yet", async () => {
+    const onDrillSpy = vi.fn();
+    const { onReachedChecklist } = renderCascade({ start: AT_VARIANT, onDrillSpy });
+
+    fireEvent.click(cardOf("variant")!);
+    fireEvent.click(await screen.findByRole("option", { name: /Pennant Flyers/ }));
+
+    expect(onDrillSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(boxOf("sub")));
+    expect(onReachedChecklist).not.toHaveBeenCalled();
   });
 
-  it("is null while the drill is above a checklist", () => {
-    const { result } = renderHook(() => useDrillState({ ...EMPTY_DRILL, sport: "s1" }), { wrapper });
-    expect(result.current.checklistName).toBeNull();
-    expect(result.current.checklistTitle).toBeNull();
+  it("on a leaf, reports the checklist as a pick would, still without moving the drill", async () => {
+    const onDrillSpy = vi.fn();
+    const { onReachedChecklist } = renderCascade({ start: { ...AT_TYPE, variant: "v2" }, onDrillSpy });
+
+    fireEvent.click(cardOf("variant")!);
+    fireEvent.click(await screen.findByRole("option", { name: /Plain Insert/ }));
+
+    expect(onDrillSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(onReachedChecklist).toHaveBeenCalled());
+  });
+
+  it("a different row still moves the drill", async () => {
+    const onDrillSpy = vi.fn();
+    renderCascade({ start: AT_VARIANT, onDrillSpy });
+
+    fireEvent.click(cardOf("variant")!);
+    fireEvent.click(await screen.findByRole("option", { name: /Plain Insert/ }));
+
+    expect(onDrillSpy).toHaveBeenCalledTimes(1);
+    expect(onDrillSpy.mock.calls[0][0]).toMatchObject({ variant: "v2", sub: null });
   });
 });

@@ -42,8 +42,6 @@ export interface DrillState {
   checklist: DrillItem | null;
   /** What the checklist is called: "2024 Topps Chrome Base". */
   checklistTitle: string | null;
-  /** The checklist part of that title, without the set: "Rookie Lineage Relics Patches". */
-  checklistName: string | null;
   /** What the drill points at, for the page title; null at the top. */
   title: string | null;
   /** True while a pick is still waiting on its column or the set's path. */
@@ -138,7 +136,6 @@ export function useDrillState(url: Drill, enabled = true): DrillState {
   const checklist = checklistItem([picked.type, picked.variant, picked.sub]);
 
   let checklistTitle: string | null = null;
-  let checklistName: string | null = null;
   if (checklist && setTitle) {
     // "Inserts" and "Parallels" are steps, not part of what a checklist is
     // called; a parallel under an insert reads after it ("Pennant Flyers Gold").
@@ -146,7 +143,6 @@ export function useDrillState(url: Drill, enabled = true): DrillState {
       checklist === picked.sub && picked.variant
         ? `${picked.variant.name} ${checklist.name}`
         : checklist.name;
-    checklistName = name;
     checklistTitle = `${setTitle} ${name}`;
   }
 
@@ -159,5 +155,5 @@ export function useDrillState(url: Drill, enabled = true): DrillState {
     else title = `${picked.year.name} ${picked.brand.name}`;
   }
 
-  return { drill, columns, checklist, checklistTitle, checklistName, title, pending };
+  return { drill, columns, checklist, checklistTitle, title, pending };
 }

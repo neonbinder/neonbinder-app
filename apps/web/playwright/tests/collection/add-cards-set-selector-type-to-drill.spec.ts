@@ -134,7 +134,7 @@ test(
     await expect(insertSet).toHaveAttribute("aria-expanded", "true");
     await expect(cascade).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: `Cards are matched in ${INSERT_TITLE}.` })).toHaveCount(1);
-    const use = page.getByRole("button", { name: `Use ${INSERT}`, exact: true });
+    const use = page.getByRole("button", { name: `Use ${INSERT_TITLE}`, exact: true });
     await expect(use).toBeVisible();
     await expectAccessible(page, { label: "Add cards Set panel on an insert with parallels, Use button" });
 
