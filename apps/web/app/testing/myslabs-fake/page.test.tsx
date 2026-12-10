@@ -1,7 +1,7 @@
 /**
  * NEO-749 — the hop a spec uses to drive its fake MySlabs seller
  * (`/testing/myslabs-fake`). It must take exactly one of ?seller= / ?slabs=1 /
- * ?sell= / ?poll=1, call nothing on a malformed ask, and print a status line the
+ * ?sell= / ?end= / ?poll=1, call nothing on a malformed ask, and print a status line the
  * spec reads. Every success line starts `[testing-myslabs-fake]` and every
  * refusal is `Error:`, `Give exactly`, a `?param=` or `Testing mode`.
  */
@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   connect: vi.fn(),
   listSlabs: vi.fn(),
   markSlab: vi.fn(),
+  endSlab: vi.fn(),
   pollNow: vi.fn(),
 }));
 
@@ -27,6 +28,7 @@ vi.mock("@/convex/_generated/api", () => ({
       connectMyFakeMyslabsSeller: "testing:connectMyFakeMyslabsSeller",
       listMyMyslabsSlabs: "testing:listMyMyslabsSlabs",
       markMyMyslabsSlab: "testing:markMyMyslabsSlab",
+      endMyMyslabsSlab: "testing:endMyMyslabsSlab",
       pollMySalesNow: "testing:pollMySalesNow",
     },
   },
@@ -40,14 +42,15 @@ vi.mock("convex/react", () => ({
       "testing:connectMyFakeMyslabsSeller": mocks.connect,
       "testing:listMyMyslabsSlabs": mocks.listSlabs,
       "testing:markMyMyslabsSlab": mocks.markSlab,
+      "testing:endMyMyslabsSlab": mocks.endSlab,
       "testing:pollMySalesNow": mocks.pollNow,
     })[ref],
 }));
 
 import TestingMyslabsFakePage from "./page";
 
-const DONE = /^\[testing-myslabs-fake\] (Seller connected|Seller key|Slabs|Slab \d+ marked|Polled)/;
-const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|as)=|Testing mode)/;
+const DONE = /^\[testing-myslabs-fake\] (Seller connected|Seller key|Slabs|Slab \d+ (marked|ended)|Polled)/;
+const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|end|as)=|Testing mode)/;
 
 function renderPage(query: string) {
   return render(
@@ -69,6 +72,7 @@ const noAction = () => {
   expect(mocks.connect).not.toHaveBeenCalled();
   expect(mocks.listSlabs).not.toHaveBeenCalled();
   expect(mocks.markSlab).not.toHaveBeenCalled();
+  expect(mocks.endSlab).not.toHaveBeenCalled();
   expect(mocks.pollNow).not.toHaveBeenCalled();
 };
 
@@ -81,11 +85,12 @@ describe("TestingMyslabsFakePage", () => {
     mocks.listSlabs = vi.fn(async () => ({
       total: 2,
       slabs: [
-        { id: "12", title: "NB card twelve", status: "ON_SALE", externalId: "NB3-x-R-A", priceCents: 1200, shippingCents: 450 },
+        { id: "12", title: "NB card twelve", status: "ON_SALE", externalId: "NB3-x-R-A", priceCents: 1200, shippingCents: 450, minimumOfferCents: 875 },
         { id: "11", title: "NB card eleven", status: "SOLD", externalId: "NB3-y-R-B", priceCents: 999, shippingCents: 0 },
       ],
     }));
     mocks.markSlab = vi.fn(async (a: { slabId: string; event: string }) => ({ slabId: a.slabId, event: a.event }));
+    mocks.endSlab = vi.fn(async (a: { slabId: string }) => ({ slabId: a.slabId, alreadyGone: false }));
     mocks.pollNow = vi.fn(async () => ({ ordersRead: 2, ordersStored: 1, linesApplied: 3 }));
     vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "true");
   });
@@ -105,7 +110,7 @@ describe("TestingMyslabsFakePage", () => {
     it("?slabs=1 lists id, status and title, one per slab", async () => {
       renderPage("?slabs=1");
       expect(await statusText()).toBe(
-        '[testing-myslabs-fake] Slabs: 2. slab 12 ON_SALE $12.00 ship $4.50 "NB card twelve"; slab 11 SOLD $9.99 ship $0.00 "NB card eleven".',
+        '[testing-myslabs-fake] Slabs: 2. slab 12 ON_SALE $12.00 ship $4.50 min $8.75 "NB card twelve"; slab 11 SOLD $9.99 ship $0.00 "NB card eleven".',
       );
     });
 
@@ -130,6 +135,12 @@ describe("TestingMyslabsFakePage", () => {
       expect(mocks.markSlab).toHaveBeenCalledWith({ slabId: "42", event });
     });
 
+    it("?end=42 ends the slab as the collector would", async () => {
+      renderPage("?end=42");
+      expect(await statusText()).toBe("[testing-myslabs-fake] Slab 42 ended.");
+      expect(mocks.endSlab).toHaveBeenCalledWith({ slabId: "42" });
+    });
+
     it("?poll=1 polls MySlabs and says what it read", async () => {
       renderPage("?poll=1");
       expect(await statusText()).toBe("[testing-myslabs-fake] Polled: 2 orders read, 1 stored, 3 lines applied.");
@@ -148,6 +159,11 @@ describe("TestingMyslabsFakePage", () => {
       ["a sell that is not a slab id", "?sell=abc"],
       ["a sell of zero", "?sell=0"],
       ["an empty sell", "?sell="],
+      ["an end that is not a slab id", "?end=abc"],
+      ["an end of zero", "?end=0"],
+      ["an empty end", "?end="],
+      ["an end and a sale", "?end=3&sell=3"],
+      ["as beside end", "?end=3&as=paid"],
       ["an unknown as", "?sell=3&as=refund"],
       ["as without sell", "?poll=1&as=paid"],
     ])("%s", async (_name, query) => {

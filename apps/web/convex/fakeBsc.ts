@@ -916,6 +916,8 @@ const myslabsSlabsResult = v.union(
         externalId: v.string(),
         priceCents: v.number(),
         shippingCents: v.number(),
+        /** The `minimum_offer` NB sent, in whole cents; absent when the slab has none (offers off). */
+        minimumOfferCents: v.optional(v.number()),
       }),
     ),
   }),
@@ -930,6 +932,8 @@ type FakeMyslabsSlab = {
   priceCents: number;
   /** The `shipping_cost` NB sent, in whole cents (0 likewise). */
   shippingCents: number;
+  /** The slab's `minimum_offer` in whole cents; absent when the fake's slab carries none. */
+  minimumOfferCents?: number;
 };
 type MyslabsSlabsResult =
   | { ok: true; skipped: boolean; total: number; slabs: FakeMyslabsSlab[] }
@@ -960,6 +964,7 @@ export const myslabsSlabs = internalAction({
       const s = raw as Record<string, unknown>;
       const internal = typeof s.internal === "object" && s.internal !== null ? (s.internal as Record<string, unknown>) : {};
       if (typeof s.id !== "number" || !Number.isSafeInteger(s.id)) continue;
+      const minimumOfferCents = myslabsValueToCents(s.minimum_offer);
       slabs.push({
         id: s.id,
         title: typeof s.title === "string" ? s.title.slice(0, 200) : "",
@@ -967,6 +972,7 @@ export const myslabsSlabs = internalAction({
         externalId: typeof s.external_id === "string" ? s.external_id.slice(0, 200) : "",
         priceCents: myslabsValueToCents(s.price) ?? 0,
         shippingCents: myslabsValueToCents(s.shipping_cost) ?? 0,
+        ...(minimumOfferCents !== null ? { minimumOfferCents } : {}),
       });
     }
     return { ok: true, skipped: false, total: typeof b.total === "number" ? b.total : slabs.length, slabs };

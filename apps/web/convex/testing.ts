@@ -43,6 +43,7 @@ import { CLERK_USER_ID_RE, placeholderJobPrefix } from "./lib/placeholderObjects
 import { isPlatformPaused } from "./marketplacePause";
 import { ebayConfig, ebayConfigured } from "./lib/ebayEnv";
 import { myslabsConfig } from "./lib/myslabsEnv";
+import { deleteSlab, openMyslabsSellerSession } from "./adapters/myslabsSeller";
 import type { Doc, Id } from "./_generated/dataModel";
 import { dropOwnerPhotos } from "./copyPhotos";
 import { dropUserSuggestions } from "./lib/catalogPhotoRows";
@@ -1404,6 +1405,7 @@ export const listMyMyslabsSlabs = action({
         externalId: v.string(),
         priceCents: v.number(),
         shippingCents: v.number(),
+        minimumOfferCents: v.optional(v.number()),
       }),
     ),
   }),
@@ -1411,13 +1413,46 @@ export const listMyMyslabsSlabs = action({
     ctx,
   ): Promise<{
     total: number;
-    slabs: Array<{ id: string; title: string; status: string; externalId: string; priceCents: number; shippingCents: number }>;
+    slabs: Array<{
+      id: string;
+      title: string;
+      status: string;
+      externalId: string;
+      priceCents: number;
+      shippingCents: number;
+      minimumOfferCents?: number;
+    }>;
   }> => {
     const { ns } = await callerFakeMyslabsNamespace(ctx);
     const done = await ctx.runAction(internal.fakeBsc.myslabsSlabs, { ns });
     requireFakeMyslabsDone(done, "list the slabs");
     if (!done.ok) throw new Error("Fake MySlabs did not list the slabs: no answer");
     return { total: done.total, slabs: done.slabs.map((s) => ({ ...s, id: String(s.id) })) };
+  },
+});
+
+/**
+ * End one of the caller's slabs the way the collector would on MySlabs: the
+ * adapter's own `DELETE /slabs/{id}` through the caller's own MySlabs seller
+ * session (the one the listing drain uses), so the fake scopes it to the
+ * caller's account and answers 404 for a slab that is not theirs (an
+ * already-gone slab counts as ended). Throws when there is no connected
+ * seller session or MySlabs refuses (403: sold or being paid for).
+ */
+export const endMyMyslabsSlab = action({
+  args: { slabId: v.string() },
+  returns: v.object({ slabId: v.string(), alreadyGone: v.boolean() }),
+  handler: async (ctx, args): Promise<{ slabId: string; alreadyGone: boolean }> => {
+    const { userId } = await callerFakeMyslabsNamespace(ctx);
+    if (!FAKE_MYSLABS_SLAB_ID.test(args.slabId)) throw new Error("slabId must be a whole number");
+    const opened = await openMyslabsSellerSession(ctx, userId);
+    if (!opened.ok) throw new Error(`Fake MySlabs did not end the slab: ${opened.failure.kind}`);
+    const ended = await deleteSlab(ctx, opened.value, args.slabId);
+    if (!ended.ok) {
+      const { kind, httpStatus, detail } = ended.failure;
+      throw new Error(`Fake MySlabs did not end the slab: ${detail ?? kind}${httpStatus !== undefined ? ` (${httpStatus})` : ""}`);
+    }
+    return { slabId: args.slabId, alreadyGone: ended.value.alreadyGone };
   },
 });
 
