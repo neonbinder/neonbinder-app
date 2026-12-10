@@ -1509,15 +1509,28 @@ export const refreshSiteTokenForUser = internalAction({
 });
 
 /**
+ * NEO-780 — whether a NAMED owner has a BSC token, for the nightly new-set
+ * check (no signed-in caller). The same read as `getSiteTokenForUser`, but only
+ * a boolean leaves this action: the bearer is never returned or logged. Lives
+ * here because the token read is Node-only and the check's module is not.
+ */
+export const ownerHasBscToken = internalAction({
+  args: { ownerId: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args): Promise<boolean> => {
+    const res = await siteTokenFor(ctx, args.ownerId, "buysportscards", { explicitUserId: true });
+    return !!res?.token;
+  },
+});
+
+/**
  * The body of `getSiteToken` / `getSiteTokenForUser`. `explicitUserId` makes a
  * refresh name the user to the login action rather than leave it to the
  * caller's identity (which identity-less work does not have).
  *
- * NEO-780 — exported so an action that runs for a NAMED owner with no
- * signed-in caller (the nightly new-set check) reads that owner's token
- * directly, as `readBscTokenFor` does, without the hop through
- * `getSiteTokenForUser`. Pass `{ explicitUserId: true }` when there is no
- * identity on `ctx`. Never reachable over RPC: it is a plain function.
+ * NEO-780 — exported for the owner-actor BSC adapter path (a "use node" module),
+ * which reads a NAMED owner's token with `{ explicitUserId: true }`. Plain
+ * function: never reachable over RPC.
  */
 export async function siteTokenFor(
   ctx: ActionCtx,

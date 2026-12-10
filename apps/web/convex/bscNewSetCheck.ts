@@ -54,7 +54,6 @@ import { bscCallDomainFor } from "./bscCallGate";
 import { pausedSides } from "./marketplacePause";
 import { slotIds } from "./platformSlots";
 import { parseYear } from "./lib/selectorAncestry";
-import { siteTokenFor } from "./credentials";
 
 /** One step runs tasks for about this long, then schedules the rest. */
 export const STEP_BUDGET_MS = 4 * 60 * 1000;
@@ -142,7 +141,7 @@ export const bscNewSetCheckIo = {
    * cron's own action.
    */
   hasToken: (ctx: ActionCtx, ownerId: string): Promise<boolean> =>
-    ctx.runAction(internal.bscNewSetCheck.ownerHasBscToken, { ownerId }),
+    ctx.runAction(internal.credentials.ownerHasBscToken, { ownerId }),
 };
 
 const flagOn = (): boolean => process.env.BSC_NEW_SET_CHECK_ENABLED === "true";
@@ -233,20 +232,6 @@ export const bscSetsUnderYear = internalQuery({
       }
     }
     return { setIds, withoutVariantTypes };
-  },
-});
-
-/**
- * Whether the owner has a BSC token (the same read as `getSiteTokenForUser`,
- * for a named user with no caller identity). Answers a boolean only: the
- * bearer stays inside this action and is never returned or logged.
- */
-export const ownerHasBscToken = internalAction({
-  args: { ownerId: v.string() },
-  returns: v.boolean(),
-  handler: async (ctx, args): Promise<boolean> => {
-    const res = await siteTokenFor(ctx, args.ownerId, "buysportscards", { explicitUserId: true });
-    return !!res?.token;
   },
 });
 

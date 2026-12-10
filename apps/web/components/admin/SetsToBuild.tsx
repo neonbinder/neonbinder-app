@@ -5,17 +5,19 @@ import { useSetsToBuild } from "@/src/hooks/useSetsToBuild";
 
 const HEADING_ID = "admin-sets-to-build-heading";
 
-/** Where a row's one link goes: no Base cards yet is the Set Up wizard, cards is the Set Builder on that set. */
-export function setsToBuildHref(setId: string, hasBaseCards: boolean): string {
-  return hasBaseCards
+export type SetsToBuildDoor = "setUp" | "sync";
+
+/** Where a row's one link goes: the Set Up wizard for a set it accepts, otherwise the Set Builder on that set. */
+export function setsToBuildHref(setId: string, door: SetsToBuildDoor): string {
+  return door === "sync"
     ? `/admin/set-builder?set=${encodeURIComponent(setId)}`
     : `/admin/set-builder/set-up?set=${encodeURIComponent(setId)}`;
 }
 
 /**
  * NEO-780 — the top of /admin: this year's sets BSC knows that still need
- * building. Each row carries one door: Set up (the wizard) when the Base has
- * no cards, Sync (the Set Builder opened on the set) when it has some. Draws
+ * building. Each row carries one door: Set up (the wizard) for a set it
+ * accepts, Sync (the Set Builder opened on the set) for every other. Draws
  * nothing while the read settles, when it fails, or when the list is empty.
  * The link's name leads with its visible word and never says "Set Builder".
  */
@@ -42,13 +44,13 @@ export default function SetsToBuild() {
                 {set.sportLabel}
               </p>
             </div>
-            <NeonButton asChild variant={set.hasBaseCards ? "secondary" : "primary"} outline size="2">
+            <NeonButton asChild variant={set.door === "sync" ? "secondary" : "primary"} outline size="2">
               <Link
-                to={setsToBuildHref(set.setId, set.hasBaseCards)}
-                aria-label={`${set.hasBaseCards ? "Sync" : "Set up"} ${set.label}`}
+                to={setsToBuildHref(set.setId, set.door)}
+                aria-label={`${set.door === "sync" ? "Sync" : "Set up"} ${set.label}`}
                 aria-describedby={`${HEADING_ID}-sport-${set.setId}`}
               >
-                {set.hasBaseCards ? "Sync" : "Set up"}
+                {set.door === "sync" ? "Sync" : "Set up"}
               </Link>
             </NeonButton>
           </li>

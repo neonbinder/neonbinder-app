@@ -23,8 +23,11 @@
  *   - A Base with no cards has no linked card, so it is listed. So is a set
  *     with no Base variant type yet. A set with SEVERAL Base rows has no
  *     single Base to read and is not listed (nothing is guessed).
- *   - `hasBaseCards` tells the UI which door to show: no cards, the Set Up
- *     wizard; cards, the Set Builder.
+ *   - `door` tells the UI which door to show: "setUp" only for a set the Set
+ *     Up wizard accepts (`isBrandNewSetShape`, the wizard's own condition: zero
+ *     cards in the subtree and exactly one Base); every other listed set,
+ *     including one with no Base type yet, gets "sync" (the Set Builder, whose
+ *     column syncs Variant Types on entry).
  *
  * ## Read cost
  *
@@ -45,6 +48,7 @@ import {
   pickBaseVariantType,
 } from "./parallelChecklistBuild";
 import { slotIds } from "./platformSlots";
+import { isBrandNewSetShape } from "./setUp";
 
 /** The most sets the list returns. `total` still counts every set found. */
 export const SETS_TO_BUILD_CAP = 50;
@@ -63,7 +67,9 @@ type Candidate = {
   sportLabel: string;
 };
 
-type Listed = Candidate & { hasBaseCards: boolean };
+type Door = "setUp" | "sync";
+
+type Listed = Candidate & { door: Door };
 
 function carriesBscId(row: Row): boolean {
   return slotIds(row, "bsc").length > 0;
@@ -148,7 +154,7 @@ export const setsToBuild = query({
         setId: v.id("selectorOptions"),
         label: v.string(),
         sportLabel: v.string(),
-        hasBaseCards: v.boolean(),
+        door: v.union(v.literal("setUp"), v.literal("sync")),
       }),
     ),
     total: v.number(),
@@ -176,12 +182,13 @@ export const setsToBuild = query({
       // Too many variant types to tell whether there is exactly one Base.
       if (variantTypes.length > MAX_VARIANT_TYPES_PER_SET) continue;
 
+      const door: Door = isBrandNewSetShape(candidate.set, variantTypes) ? "setUp" : "sync";
       const picked = pickBaseVariantType(variantTypes);
       if (!("base" in picked)) {
         // No Base yet: no linked card, so it is listed. Several Bases: no
         // single Base to read, so it is not.
         if (picked.blockedReason === BLOCKED_NO_BASE) {
-          listed.push({ ...candidate, hasBaseCards: false });
+          listed.push({ ...candidate, door });
         }
         continue;
       }
@@ -192,10 +199,8 @@ export const setsToBuild = query({
           q.eq("selectorOptionId", picked.base._id),
         )
         .first();
-      if (probe === null) {
-        listed.push({ ...candidate, hasBaseCards: false });
-      } else if (!cardIsBscLinked(probe)) {
-        listed.push({ ...candidate, hasBaseCards: true });
+      if (probe === null || !cardIsBscLinked(probe)) {
+        listed.push({ ...candidate, door });
       }
     }
 
@@ -205,7 +210,7 @@ export const setsToBuild = query({
         setId: entry.set._id,
         label: entry.label,
         sportLabel: entry.sportLabel,
-        hasBaseCards: entry.hasBaseCards,
+        door: entry.door,
       })),
       total: listed.length,
       capped: listed.length > SETS_TO_BUILD_CAP,

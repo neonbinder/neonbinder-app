@@ -526,7 +526,6 @@ describe("bscNewSetCheck registration", () => {
       bscNewSetCheckModule.nightly,
       bscNewSetCheckModule.runNow,
       bscNewSetCheckModule.step,
-      bscNewSetCheckModule.ownerHasBscToken,
       bscNewSetCheckModule.bscSportIds,
       bscNewSetCheckModule.currentYearRows,
       bscNewSetCheckModule.bscSetsUnderYear,

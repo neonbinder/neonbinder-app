@@ -210,6 +210,21 @@ async function runOfSet(ctx: QueryCtx, setId: Id<"selectorOptions">) {
 }
 
 /**
+ * Pure: whether a set row with its variant-type rows is brand new (see
+ * `isBrandNewSet`). Shared with the "Sets to build" list so its Set Up door
+ * opens exactly the sets the wizard accepts.
+ */
+export function isBrandNewSetShape(
+  set: Doc<"selectorOptions">,
+  types: readonly Doc<"selectorOptions">[],
+): boolean {
+  if (set.level !== "setName") return false;
+  if (set.subtreeCardCount !== 0) return false;
+  if (types.length > MAX_VARIANT_TYPES_PER_SET) return false;
+  return "base" in pickBaseVariantType(types);
+}
+
+/**
  * A brand-new set: a set row whose subtree holds exactly zero cards (an absent
  * count is unknown, so not new) and which has exactly one Base
  * (`pickBaseVariantType`, the production reader).
@@ -221,8 +236,7 @@ async function isBrandNewSet(ctx: QueryCtx, set: Doc<"selectorOptions"> | null):
     .query("selectorOptions")
     .withIndex("by_level_and_parent", (q) => q.eq("level", "variantType").eq("parentId", set._id))
     .take(MAX_VARIANT_TYPES_PER_SET + 1);
-  if (types.length > MAX_VARIANT_TYPES_PER_SET) return false;
-  return "base" in pickBaseVariantType(types);
+  return isBrandNewSetShape(set, types);
 }
 
 /**

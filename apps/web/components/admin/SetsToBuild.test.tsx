@@ -9,7 +9,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type Answer = { sets: Array<{ setId: string; label: string; sportLabel: string; hasBaseCards: boolean }>; total: number; capped: boolean; truncated: boolean };
+type Answer = { sets: Array<{ setId: string; label: string; sportLabel: string; door: "setUp" | "sync" }>; total: number; capped: boolean; truncated: boolean };
 
 const mocks = vi.hoisted(() => {
   const query = vi.fn();
@@ -24,8 +24,8 @@ import SetsToBuild from "./SetsToBuild";
 
 const list = (over: Partial<Answer> = {}): Answer => ({
   sets: [
-    { setId: "s1", label: "2026 Topps Chrome", sportLabel: "Baseball", hasBaseCards: false },
-    { setId: "s2", label: "2026 Prizm Draft Picks", sportLabel: "Football", hasBaseCards: true },
+    { setId: "s1", label: "2026 Topps Chrome", sportLabel: "Baseball", door: "setUp" },
+    { setId: "s2", label: "2026 Prizm Draft Picks", sportLabel: "Football", door: "sync" },
   ],
   total: 2,
   capped: false,
