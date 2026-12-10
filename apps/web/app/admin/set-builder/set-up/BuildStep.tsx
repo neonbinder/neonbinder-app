@@ -11,7 +11,7 @@ import { MatchCardsDialog } from "@/components/SetUp/BuildDialogs";
 import { StepFooter } from "@/components/SetUp/footer-host";
 import { BuildTidyHosts, useBuildTidyAll } from "@/components/SetUp/useBuildTidyAll";
 import { TIDY_ALL_KEY, TIDY_ALL_PARAM, nowhereToFocus } from "@/components/SetUp/useTidyAll";
-import { useFetchStatus, useRetryJob, useSetUpEligibility, useSetUpJobStatuses, useSkipJob, useStartBuild } from "@/components/SetUp/setUpApi";
+import { useRetryJob, useSetUpEligibility, useSetUpJobStatuses, useSkipJob, useStartBuild } from "@/components/SetUp/setUpApi";
 import { useSetUpRunner } from "@/components/SetUp/useSetUpRunner";
 import type { SetUpStepProps } from "./step-types";
 
@@ -35,8 +35,8 @@ import type { SetUpStepProps } from "./step-types";
  *
  * NEO-779: when every row is built or skipped and the set still has cards a marketplace could
  * link (`eligible`), the footer offers the build again. A finished run purges the fetch cache, so
- * with no settled checklist line it reads "Link remaining cards" and goes back through Fetch
- * (`onRelink`); with the lines in hand it reads "Build it", which puts the rows back in the queue.
+ * until Fetch has run and settled since it reads "Link remaining cards" and goes back through Fetch
+ * (`onRelink`); after that it reads "Build it", which puts the rows back in the queue.
  */
 
 const NOTHING_BUILDING_TEXT = "Nothing is building yet. Press Build it to start.";
@@ -88,7 +88,16 @@ function PlannedLedger({ facts }: { facts: SetUpStepProps["facts"] }) {
   return <BuildLedger rows={rows} />;
 }
 
-export default function BuildStep({ setId, facts, onRelink }: SetUpStepProps & { onRelink: () => void }) {
+export default function BuildStep({
+  setId,
+  facts,
+  onRelink,
+  fetchSettled,
+}: SetUpStepProps & {
+  onRelink: () => void;
+  /** The Fetch step has run and settled since the run finished (the wizard's `relinked` + driver). */
+  fetchSettled: boolean;
+}) {
   const navigate = useNavigate();
   const jobs = useSetUpJobStatuses(setId);
   const eligibility = useSetUpEligibility(setId);
@@ -260,11 +269,10 @@ export default function BuildStep({ setId, facts, onRelink }: SetUpStepProps & {
     jobs.length > 0 &&
     jobs.every((job) => job.status === "built" || job.status === "skipped");
   const offersBuild = noRun || rearm;
-  // A finished run purges the fetch cache, so a re-armed build with no settled checklist line has
-  // nothing to build from: it goes back through Fetch, which re-asks and links the Base.
-  const fetchStatus = useFetchStatus(setId);
-  const linesSettled = fetchStatus?.lines.some((line) => line.kind === "checklist" && line.status === "ok") === true;
-  const relink = rearm && !linesSettled;
+  // A finished run purges the fetch cache, so a re-armed build goes back through Fetch first, which
+  // re-asks and links the Base. Once Fetch has run and settled since the run finished (even with
+  // nothing to fetch: a Base-only set has no checklist line), it reads "Build it".
+  const relink = rearm && !fetchSettled;
 
   return (
     <div className="space-y-4">

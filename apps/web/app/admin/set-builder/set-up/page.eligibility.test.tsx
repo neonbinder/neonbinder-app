@@ -3,8 +3,8 @@
  * opens. A set that already has cards and no run shows the refusal and the way
  * back instead of the steps; a set with a run under way keeps working.
  */
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, useNavigate } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SetUpPage from "./page";
 
@@ -53,7 +53,11 @@ vi.mock("./BaseStep", () => ({ default: () => null }));
 vi.mock("./ReconcileStep", () => ({ default: () => null }));
 vi.mock("./GroupStep", () => ({ default: () => null }));
 vi.mock("./AttributesStep", () => ({ default: () => null }));
-vi.mock("./BuildStep", () => ({ default: () => null }));
+vi.mock("./BuildStep", () => ({
+  default: ({ fetchSettled, onRelink }: { fetchSettled: boolean; onRelink: () => void }) => (
+    <button onClick={onRelink}>{fetchSettled ? "Build it" : "Link remaining cards"}</button>
+  ),
+}));
 
 const NOTHING_TO_SET_UP = "Nothing to set up here: this set's cards are already linked wherever they can be.";
 
@@ -170,5 +174,75 @@ describe("Set Up page, the marketplace fetch starts when the wizard opens (NEO-6
     expect(screen.getByRole("heading", { name: "Checklist step" })).toBeTruthy();
     await waitFor(() => expect(state.fetchLine).toHaveBeenCalledWith("line1"));
     expect(state.fetchLine).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Set Up page, Build after a finished run (NEO-779)", () => {
+  const BUILD = "/admin/set-builder/set-up?set=set1&step=build";
+  const FETCH = "/admin/set-builder/set-up?set=set1&step=fetch";
+  function Forward() {
+    const navigate = useNavigate();
+    return <button onClick={() => void navigate(1)}>Go to Build</button>;
+  }
+
+  beforeEach(() => {
+    state.eligibility = { eligible: true, hasRun: true, linking: true };
+    state.jobs = [{ status: "built" }, { status: "skipped" }];
+  });
+
+  it("a reload on Build asks once on open, and once that has answered reads Build it (no lines: Nothing to fetch)", async () => {
+    render(
+      <MemoryRouter initialEntries={[BUILD]}>
+        <SetUpPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("button", { name: "Build it" })).toBeTruthy();
+    expect(state.fetchOptions).toHaveBeenCalledTimes(1);
+  });
+
+  it("the door path (open at Fetch, let it settle, go on to Build) reads Build it", async () => {
+    render(
+      <MemoryRouter initialEntries={[FETCH, BUILD]} initialIndex={0}>
+        <SetUpPage />
+        <Forward />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(state.fetchOptions).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Go to Build" }));
+    expect(await screen.findByRole("button", { name: "Build it" })).toBeTruthy();
+  });
+
+  it("while the ask is still out, Build still reads Link remaining cards", async () => {
+    let answer: () => void = () => undefined;
+    state.fetchOptions.mockImplementationOnce(() => new Promise<void>((resolve) => (answer = resolve)));
+    render(
+      <MemoryRouter initialEntries={[BUILD]}>
+        <SetUpPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("button", { name: "Link remaining cards" })).toBeTruthy();
+    await act(async () => answer());
+    expect(await screen.findByRole("button", { name: "Build it" })).toBeTruthy();
+  });
+
+  it("a run seen to finish while the wizard is open needs a newer ask: Link remaining cards, and pressing it asks again", async () => {
+    state.jobs = [{ status: "building" }];
+    const view = render(
+      <MemoryRouter initialEntries={[BUILD]}>
+        <SetUpPage />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(state.fetchOptions).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    state.jobs = [{ status: "built" }];
+    view.rerender(
+      <MemoryRouter initialEntries={[BUILD]}>
+        <SetUpPage />
+      </MemoryRouter>,
+    );
+    const button = await screen.findByRole("button", { name: "Link remaining cards" });
+    fireEvent.click(button);
+    await waitFor(() => expect(state.fetchOptions).toHaveBeenCalledTimes(2));
   });
 });

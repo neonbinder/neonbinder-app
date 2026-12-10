@@ -134,6 +134,25 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
     eligibility !== undefined &&
     (eligibility.eligible || eligibility.hasRun);
   const fetchDriver = useSetUpFetchDriver({ setId, status: fetchStatus, enabled: mayFetch });
+  // NEO-779: a finished run purges the fetch cache, so Build reads "Build it" only once a marketplace
+  // lists ask that started after the run finished has answered (an empty one, "Nothing to fetch",
+  // included). The on-open ask counts when this mount found the run already finished; a run seen to
+  // finish while the wizard stays open needs a newer ask (`finishedAfterAsk` is the ask count at that
+  // moment). A run under way going back to finished sets it again, so the next finish asks again.
+  const runUnderWay = jobs?.some((job) => job.status !== "built" && job.status !== "skipped") === true;
+  const [wasUnderWay, setWasUnderWay] = useState(false);
+  const [finishedAfterAsk, setFinishedAfterAsk] = useState(-1);
+  if (runUnderWay !== wasUnderWay) {
+    setWasUnderWay(runUnderWay);
+    if (!runUnderWay) setFinishedAfterAsk(fetchDriver.asks);
+  }
+  const fetchSettled =
+    fetchDriver.settledAsk > finishedAfterAsk &&
+    fetchDriver.listsState === "done" &&
+    !fetchDriver.retryingAll &&
+    !(fetchStatus?.lines ?? []).some(
+      (line) => line.kind === "checklist" && (line.status === "waiting" || line.status === "fetching"),
+    );
   const insertRows = useQuery(
     api.selectorOptions.getSelectorOptions,
     facts.insertType ? { level: "insert", parentId: facts.insertType._id } : "skip",
@@ -247,7 +266,7 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
       {current === "parallels" && <ReconcileStep {...stepProps} which="parallels" />}
       {current === "group" && <GroupStep {...stepProps} />}
       {current === "attributes" && <AttributesStep {...stepProps} />}
-      {current === "build" && <BuildStep {...stepProps} onRelink={relink} />}
+      {current === "build" && <BuildStep {...stepProps} onRelink={relink} fetchSettled={fetchSettled} />}
     </SetUpShell>
   );
 }
