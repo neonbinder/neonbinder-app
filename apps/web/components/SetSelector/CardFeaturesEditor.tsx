@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -28,6 +28,13 @@ import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
  *
  * Collapsed by default to keep the inline edit form tight; expanded
  * via the "Show features" button. Mobile: rows stack vertically.
+ *
+ * a11y (NEO-773): show and hide are ONE button that stays mounted, so focus
+ * stays on it across a toggle (swapping two buttons dropped focus to <body>
+ * for keyboard users). It carries `aria-expanded` and `aria-controls` (the
+ * panel's id); its accessible name flips between "Show features editor" and
+ * "Hide features editor" (specs target both). `p-2 -m-2` grows the hit area
+ * to WCAG 2.5.8's 24px minimum without moving anything.
  */
 export default function CardFeaturesEditor({
   cardChecklistId,
@@ -58,6 +65,7 @@ export default function CardFeaturesEditor({
   onFieldSaved?: (message: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const panelId = useId();
   const setCardFeature = useMutation(api.selectorOptions.setCardFeature);
 
   const applicable = useMemo(() => {
@@ -75,72 +83,64 @@ export default function CardFeaturesEditor({
     });
   }, [ancestorSport]);
 
-  if (!expanded) {
-    return (
+  return (
+    <div>
       <button
         type="button"
-        onClick={() => setExpanded(true)}
-        aria-label="Show features editor"
-        className="text-xs text-ink-3 hover:text-neon-green-text focus:text-neon-green-text focus-outline"
+        onClick={() => setExpanded((open) => !open)}
+        aria-expanded={expanded}
+        aria-controls={panelId}
+        aria-label={expanded ? "Hide features editor" : "Show features editor"}
+        className="text-xs text-ink-3 hover:text-neon-green-text focus:text-neon-green-text focus-outline rounded-sm p-2 -m-2"
       >
-        Show features ▾
+        {expanded ? "Hide ▴" : "Show features ▾"}
       </button>
-    );
-  }
-
-  return (
-    <div
-      className="border border-rule-strong rounded p-2 space-y-1.5"
-      aria-label="Card features editor"
-    >
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold text-ink-3 uppercase tracking-wide">
-          Features
-        </span>
-        <button
-          type="button"
-          onClick={() => setExpanded(false)}
-          aria-label="Hide features editor"
-          className="text-xs text-ink-3 hover:text-neon-green-text focus:text-neon-green-text focus-outline"
+      {expanded && (
+        <div
+          id={panelId}
+          className="mt-5 border border-rule-strong rounded p-2 space-y-1.5"
+          aria-label="Card features editor"
         >
-          Hide ▴
-        </button>
-      </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-        {applicable.map((feat) => (
-          <CardFeatureRow
-            key={feat.key}
-            feat={feat}
-            cardValue={cardFeatures?.[feat.key]}
-            onSave={async (value) => {
-              await setCardFeature({
-                cardChecklistId,
-                key: feat.key,
-                value,
-              });
-              // "Cleared" once "back to nothing", however THIS row spells
-              // that: text/select rows send "" (NEO-217 — the server removes
-              // the key); `toggleOptions` rows (e.g. Autographed, Short
-              // Print — see ToggleOptionsValueControl) never send "", they
-              // send `options[0]` (e.g. "None") as their off-value instead.
-              // `checkbox` rows ("true"/"false") have no "cleared" state —
-              // unchecked is just as much a save as checked, same as this
-              // drawer's own RC/RELIC attribute chips always read "Saved".
-              onFieldSaved?.(
-                value.trim().length === 0 ||
-                  // Matches ToggleOptionsValueControl's own `offValue`
-                  // derivation exactly (`options[0] ?? ""`) rather than
-                  // assuming "None" — some future toggleOptions feature
-                  // could spell its off-state differently.
-                  (feat.inputType === "toggleOptions" &&
-                    value === (feat.options?.[0] ?? ""))
-                  ? `Cleared ${feat.label}`
-                  : `Saved ${feat.label}`,
-              );
-            }}
-          />
-        ))}
-      </div>
+          <span className="block text-xs font-semibold text-ink-3 uppercase tracking-wide">
+            Features
+          </span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {applicable.map((feat) => (
+              <CardFeatureRow
+                key={feat.key}
+                feat={feat}
+                cardValue={cardFeatures?.[feat.key]}
+                onSave={async (value) => {
+                  await setCardFeature({
+                    cardChecklistId,
+                    key: feat.key,
+                    value,
+                  });
+                  // "Cleared" once "back to nothing", however THIS row spells
+                  // that: text/select rows send "" (NEO-217 — the server removes
+                  // the key); `toggleOptions` rows (e.g. Autographed, Short
+                  // Print — see ToggleOptionsValueControl) never send "", they
+                  // send `options[0]` (e.g. "None") as their off-value instead.
+                  // `checkbox` rows ("true"/"false") have no "cleared" state —
+                  // unchecked is just as much a save as checked, same as this
+                  // drawer's own RC/RELIC attribute chips always read "Saved".
+                  onFieldSaved?.(
+                    value.trim().length === 0 ||
+                      // Matches ToggleOptionsValueControl's own `offValue`
+                      // derivation exactly (`options[0] ?? ""`) rather than
+                      // assuming "None" — some future toggleOptions feature
+                      // could spell its off-state differently.
+                      (feat.inputType === "toggleOptions" &&
+                        value === (feat.options?.[0] ?? ""))
+                      ? `Cleared ${feat.label}`
+                      : `Saved ${feat.label}`,
+                  );
+                }}
+              />
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
