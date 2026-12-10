@@ -273,3 +273,4 @@
 - [Remove Sync Links specs](patterns_remove_sync_links_specs_and_staged_renames.md) — NEO-771 handles; button proves a stored link; git mv swept by a sibling
 - [fill races late hydration](patterns_fill_races_a_late_hydrating_form.md) — saved value prefixed to typed text = fill before load; fix = status + mount on answer
 - [Column highlight](patterns_column_highlight_is_aria_activedescendant.md) — NEO-781 aria-activedescendant proof; collector box names; insert-with-parallels focus
+- [Fast reopen flicker](patterns_fast_reopen_resubscribe_flicker_steals_focus.md) — skip/resubscribe skeleton remounts a focused box; two ids in the call log
