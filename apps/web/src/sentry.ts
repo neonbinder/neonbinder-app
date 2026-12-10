@@ -34,13 +34,12 @@ function scrubEvent<T extends { sdkProcessingMetadata?: unknown }>(event: T): T 
 // /testing/sign-in page and is already set on Vercel preview + local
 // dev for E2E. Reusing it here keeps env-var sprawl down.
 if (import.meta.env.VITE_CLERK_TESTING_ENABLED !== "true") {
-  Sentry.init({
-    dsn: import.meta.env.VITE_SENTRY_DSN,
-    environment: import.meta.env.VITE_ENVIRONMENT || import.meta.env.MODE,
-    release: import.meta.env.VITE_APP_VERSION,
-
-    integrations: [
-      Sentry.browserTracingIntegration(),
+  // NEO-764: the buyer's scan page is a stranger's page, so there is no session
+  // recording on `/track/` at all (the `block` entry below still covers a
+  // `/track/` link shown on any other page). Read once, at start.
+  const replay = /^\/track\//i.test(window.location.pathname)
+    ? []
+    : [
       Sentry.replayIntegration({
         // Replay calls this for rrweb custom events only: its breadcrumb and
         // performance-span frames, which is where request URLs appear. Page
@@ -59,8 +58,18 @@ if (import.meta.env.VITE_CLERK_TESTING_ENABLED !== "true") {
         // These links' hrefs are bearers for private photos, and rrweb records an
         // href even under masking, as raw DOM no hook here sees. `maskAttributes`
         // skips href, so only a block works. Images are blocked by default.
-        block: ['a[href*="/copy-photo/"]', 'a[href*="/api/storage/"]'],
+        block: ['a[href*="/copy-photo/"]', 'a[href*="/api/storage/"]', 'a[href*="/track/"]'],
       }),
+    ];
+
+  Sentry.init({
+    dsn: import.meta.env.VITE_SENTRY_DSN,
+    environment: import.meta.env.VITE_ENVIRONMENT || import.meta.env.MODE,
+    release: import.meta.env.VITE_APP_VERSION,
+
+    integrations: [
+      Sentry.browserTracingIntegration(),
+      ...replay,
     ],
 
     tracesSampleRate: import.meta.env.MODE === "production" ? 0.1 : 1.0,

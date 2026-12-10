@@ -131,6 +131,21 @@ describe("NEO-536: syncHeld asks for a held set", () => {
     expect(ask("syncHeld=noLeague").syncHeld).toBe("noLeague");
   });
 
+  it("NEO-762: rejectedShipping asks for the rejected set with eBay's no-shipping-service sentence", () => {
+    expect(ask("syncHeld=rejectedShipping")).toEqual({
+      clear: false,
+      sale: false,
+      syncPending: false,
+      syncError: false,
+      syncRecovered: false,
+      syncHeld: "rejected",
+      noShippingService: true,
+    });
+    expect(ask("syncHeld=rejected").noShippingService).toBeUndefined();
+    expect(ask("syncError=1&syncHeld=rejectedShipping").noShippingService).toBeUndefined();
+    expect(ask("clear=1&syncHeld=rejectedShipping").noShippingService).toBeUndefined();
+  });
+
   it("the readout names a held set", () => {
     expect(syncReadout([{ platform: "bsc", pending: false, error: false, held: true }])).toEqual(["sync on bsc: held set"]);
   });

@@ -1,0 +1,27 @@
+---
+name: patterns-clipboard-by-paste-and-vercel-only-request-specs
+description: Prove a Copy button's clipboard by pasting into a labelled setContent field (no evaluate); request-level specs of vercel.json/build output pass only on the Vercel preview, and previews always carry X-Robots-Tag noindex
+metadata:
+  type: feedback
+---
+
+**Clipboard value without `page.evaluate` (NEO-764).** Grant `clipboard-read`/`clipboard-write`
+on the context, press the Copy button, assert its own `role=status` text, then open a second page
+in the SAME context, `setContent('<label>Message to the buyer <input type="text"></label>')`,
+`getByLabel(...).focus()`, `keyboard.press("ControlOrMeta+V")`, `toHaveValue(origin + href)`.
+Not yet proven green on headless Chromium when written: if the paste lands empty, report it rather
+than switching to `evaluate(() => navigator.clipboard.readText())` (banned).
+
+**Why:** the perceivable-handles rule bans `evaluate`; a paste is what the user actually does.
+
+**Request-level specs of the deployed build.** `request.get` against baseURL reaches the Vercel
+preview in CI (localhost:3000 is the bypass proxy, which passes response headers through), but
+local Vite dev has no build post-steps and no `vercel.json` headers/rewrites. GUIDE has no
+"preview-only" mark (as of 2026-12-08): write it to run everywhere, put the reason in the first
+assert's message, and let CI prove it. Never a skip.
+
+**Vercel adds `X-Robots-Tag: noindex` to every preview deployment** (and to production's unique
+deployment URLs). An "absent on /" negative is red on every preview; prove a path-scoped header
+rule with a header Vercel does not add (e.g. `Referrer-Policy`) instead.
+
+**How to apply:** Copy-button specs; og/meta/header specs (`scripts/og-previews.mjs`, `vercel.json`).

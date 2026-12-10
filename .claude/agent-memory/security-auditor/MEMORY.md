@@ -135,8 +135,6 @@
 - [Neo591 retry adoption token](patterns_neo591_retry_adoption_token.md) — row-stored retry token: exclusion must match adoption predicate; pin internal userId writers
 - [Neo602 era-aware alias rule](patterns_neo602_era_aware_alias_rule.md) — era numbers are security inputs; gate/prelude share one guard; per-card overrides; a place may clear a conflict only if the row stays unanswered
 - [Review-queue read pattern](review-queue-read-pattern.md) — entityReviewQueue reads: requireAdmin then assertOwnsRow; pin + cross-admin test; team pick is per name; cardNumber unbounded
-- [Neo555 fake eBay cutover](patterns_neo555_fake_ebay_cutover.md) — two-gate resolver; request-keyed key names; merge-deploy removals; retired lane leaves creds
-- [Listing text trust path](patterns_listing_text_trust_path.md) — generator text reaches eBay unescaped; a new input from a non-admin/marketplace write = finding
 - [Neo616 derived row field refresh](patterns_neo616_derived_row_field_refresh.md) — derived field via scheduled internal refresh: args grep, admin-gated doors, page re-arms; storedRowBytes parity
 - [Patterns neo426 teamless sport default](patterns_neo426_teamless_sport_default.md) — re-sync stamp ignores unaccepted incoming team; un-confirm has no marker
 - [Neo574 client id override](patterns_neo574_client_id_override.md) — per-card id override + stint writer: validator shape that held; dedupe gap
@@ -179,6 +177,11 @@
 - [Real-account capture create flags](patterns_real_account_capture_create_flags.md) — re-arm may-have-landed per create; sweep undo misses hidden objects
 - [Neo752 add-only parallel build](patterns_neo752_add_only_parallel_build.md) — throwing edit validator on marketplace text; confirm-skip mode hint
 - [NEO-749 pasted key + unsigned webhook](patterns_neo749_pasted_key_and_unsigned_webhook.md) — key proven before store; webhook = hint; traps: replace-key account switch, per-key identity
+- [Neo764 public bearer scan page](patterns_neo764_public_bearer_scan_page.md) — filter forged text at public read; Replay urls; proxy Referer; OG copies from dist
+- [Text-filter denylists are partial](text-filter-denylists-are-partial.md) — TLD denylists can't close spaced-domain class; probe with node; flag English-word TLDs
+- [Profile fields in bearer pages](patterns_projecting_profile_fields_into_bearer_pages.md) — profile is public baseline; photoUrl unbounded; seller pixel; pin nested keys
 - [Marketplace error detail in logs](patterns_marketplace_error_detail_logging.md) — log-only sanitised refusal text: what to check; path tokens survive trimming (note)
 - [Neo759 listed total](patterns_neo759_listed_total.md) — per-owner running total: sweep lists, label-cap bypass, high drift never heals
+- [Log-only text promoted to stored](patterns_log_only_text_promoted_to_stored.md) — per-adapter sanitiser floors; code-unit slice = lone surrogate in Convex
+- [Testing seed fixture audit](testing-seed-fixture-audit-pattern.md) — selectors on seedMyTestCredentials; env gate + identity + internal writers checklist
 - [Fake card-scoped fault fallthrough](patterns_fake_card_scoped_fault_fallthrough.md) — fake-bsc: no-ns scope + cardId reads every ns's rules; new cardId source reopens it

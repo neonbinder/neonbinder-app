@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MARKETPLACES } from "../dash-labels";
 import { crewDeskOf, crewErrorMessage, reportedKeysOf, reportKey, useRealCrew, type CrewMineRaw, type CrewWaitingRaw } from "./useCrewDesk";
 import type { SyncAlertsRaw } from "./useDashboardServer";
-import { crewFixOf, syncStatusOf } from "./useRealDashboard";
+import { crewFixOf, reportableOf, syncStatusOf } from "./useRealDashboard";
 
 const crewMocks = vi.hoisted(() => ({
   sendReport: vi.fn(),
@@ -164,9 +164,21 @@ describe("which held-back sets the crew fixes", () => {
   const card = (reason: string) => ({ cardId: `c-${reason}`, reason }) as SyncAlertsRaw["sets"][number]["cards"][number];
 
   it("all, some or none of the named cards", () => {
-    expect(crewFixOf({ failed: false, cards: [card("noLink"), card("rejected")] })).toEqual({ crewFix: "all" });
+    expect(crewFixOf({ failed: false, cards: [card("noLink"), card("notOnSheet")] })).toEqual({ crewFix: "all" });
     expect(crewFixOf({ failed: false, cards: [card("noLink"), card("noPrice")] })).toEqual({ crewFix: "some" });
     expect(crewFixOf({ failed: false, cards: [card("noPrice")] })).toEqual({});
+  });
+
+  it("a refused card is reportable but not a crew fix (NEO-762): never all or some, still a Report", () => {
+    expect(crewFixOf({ failed: false, cards: [card("rejected")] })).toEqual({});
+    expect(crewFixOf({ failed: false, cards: [card("rejected"), card("noPrice")] })).toEqual({});
+    // Beside a card the crew does fix, the refused one is not one of "the crew's".
+    expect(crewFixOf({ failed: false, cards: [card("noLink"), card("rejected")] })).toEqual({ crewFix: "some" });
+    expect(reportableOf({ failed: false, cards: [card("rejected")] })).toEqual({ reportable: true });
+    expect(reportableOf({ failed: false, cards: [card("noPrice"), card("rejected")] })).toEqual({ reportable: true });
+    expect(reportableOf({ failed: false, cards: [card("noLink")] })).toEqual({ reportable: true });
+    expect(reportableOf({ failed: false, cards: [card("noPrice")] })).toEqual({});
+    expect(reportableOf({ failed: true, cards: [card("rejected")] })).toEqual({});
   });
 
   it("a title too long to list is the crew's to fix: alone it is all, beside a collector fix it is some", () => {

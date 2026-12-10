@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { usePaginatedQuery, useQuery } from "convex/react";
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import CardFace from "@/app/collection/prototypes/_shared/CardFace";
@@ -15,8 +15,8 @@ import { PLAIN_LABEL } from "@/app/collection/final/binders/label";
 import { sortedPages, type PageModel, type PocketModel } from "@/app/collection/final/binders/model";
 import NeonButton from "@/components/modules/NeonButton";
 import { USERNAME_RE } from "@/lib/collection/share-links";
-import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import { useOverflows } from "@/src/hooks/useOverflows";
+import { Loading, PublicNotFound, Shell } from "@/components/modules/PublicShell";
 import PublicCardOverlay, { grade, StockPhotoChip, type PublicCopy } from "./PublicCardOverlay";
 
 /**
@@ -56,101 +56,9 @@ type PublicBinder = NonNullable<FunctionReturnType<typeof api.publicCollection.b
 type PublicWant = FunctionReturnType<typeof api.publicCollection.wantList>["page"][number];
 type Listed = PublicCopy | PublicWant;
 
-/** `<meta name="robots" content="noindex">` while the page is open. */
-function useNoIndex() {
-  useEffect(() => {
-    const meta = document.createElement("meta");
-    meta.name = "robots";
-    meta.content = "noindex";
-    document.head.appendChild(meta);
-    return () => meta.remove();
-  }, []);
-}
-
 function useUsername(): string {
   const { username = "" } = useParams<{ username: string }>();
   return USERNAME_RE.test(username) ? username : "";
-}
-
-/**
- * The page frame. `title` names the tab: the page's own title and the
- * collector, `null` for the not-found screen, left out while loading.
- */
-function Shell({
-  username,
-  title,
-  wide = false,
-  children,
-}: {
-  username: string;
-  title?: string | null;
-  /** A little more room, so an open binder reaches its full size. */
-  wide?: boolean;
-  children: ReactNode;
-}) {
-  useNoIndex();
-  const profile = useQuery(
-    api.publicProfile.getPublicProfileByUsername,
-    username ? { username } : "skip",
-  );
-  const name = profile?.displayName ?? profile?.username ?? username;
-  const column = wide ? "max-w-6xl" : "max-w-5xl";
-  useDocumentTitle(
-    title === null ? "Nothing to see here · NeonBinder" : title ? `${title} · ${name || "NeonBinder"}` : "NeonBinder",
-  );
-  return (
-    <div data-theme="dark" className="min-h-screen bg-surface text-ink">
-      <header className="border-b border-rule bg-surface px-4 py-3">
-        <div className={`mx-auto flex ${column} items-center justify-between gap-3`}>
-          {username && profile === undefined ? (
-            // Holds the slot, so the collector's name doesn't arrive by replacing ours.
-            <span aria-hidden="true" data-name-slot className="flex min-h-10 items-center gap-2">
-              <span className="h-8 w-8 rounded-full bg-raised" />
-              <span className="h-4 w-24 rounded bg-raised" />
-            </span>
-          ) : profile ? (
-            <Link to={`/u/${profile.username}`} className="flex min-h-10 items-center gap-2 font-semibold focus-outline">
-              {profile.photoUrl ? (
-                <img src={profile.photoUrl} alt="" className="h-8 w-8 rounded-full object-cover" />
-              ) : (
-                <span
-                  aria-hidden="true"
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-raised text-sm font-bold"
-                >
-                  {name.charAt(0).toUpperCase()}
-                </span>
-              )}
-              {name}
-            </Link>
-          ) : (
-            <Link to="/" className="inline-flex min-h-10 items-center font-semibold focus-outline">
-              NeonBinder
-            </Link>
-          )}
-          <Link
-            to="/sign-up"
-            className="inline-flex min-h-10 items-center rounded-md px-3 text-sm font-semibold text-neon-green-text underline underline-offset-4 focus-outline"
-          >
-            Sign up for NeonBinder
-          </Link>
-        </div>
-      </header>
-      <main className={`mx-auto ${column} px-4 py-6`}>{children}</main>
-    </div>
-  );
-}
-
-/** `progress` is for the eye: announcing every page of a long read would drown a screen reader. */
-function Loading({ progress }: { progress?: string }) {
-  return (
-    <div className="flex flex-col items-center gap-3 py-16">
-      <div role="status">
-        <span className="sr-only">Loading…</span>
-        <div aria-hidden="true" className="h-8 w-8 animate-spin rounded-full border-2 border-ink border-t-transparent" />
-      </div>
-      {progress && <p className="text-sm tabular-nums text-ink-2">{progress}</p>}
-    </div>
-  );
 }
 
 /** How far the read has got. `lines` is what the reader counts: a line can hold several copies. */
@@ -158,21 +66,6 @@ function sleevingLine(done: number, count: { lines: number } | null): string {
   if (done === 0) return "Sleeving the cards…";
   const total = count ? ` of ${Math.max(count.lines, done).toLocaleString("en-US")}` : "";
   return `Sleeving ${done.toLocaleString("en-US")}${total} cards…`;
-}
-
-/** The one not-found screen: worded the same whether the page is private, mistyped or missing. */
-export function PublicNotFound() {
-  return (
-    <div className="flex flex-col items-center gap-3 py-16 text-center">
-      <h1 className="text-2xl font-bold">Nothing to see here</h1>
-      <p className="max-w-sm text-ink-2">
-        This page is private, or the link isn't quite right. Ask whoever shared it for a fresh link.
-      </p>
-      <Link to="/" className="text-neon-blue-text underline underline-offset-4 focus-outline">
-        Go to NeonBinder
-      </Link>
-    </div>
-  );
 }
 
 /** One card and what the visitor may know about this copy. */
