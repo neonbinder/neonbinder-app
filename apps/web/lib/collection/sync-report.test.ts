@@ -169,6 +169,28 @@ describe("storedProblems (NEO-759)", () => {
   });
 });
 
+describe("storedProblems keeps tab-held holds ahead of NB decisions (NEO-774)", () => {
+  const p = (reason: string, n: number) => ({ reason, n });
+
+  test("a mayBeListed arriving after more than 200 NB-decision holds is kept, after the reportable ones", () => {
+    const list = [
+      ...Array.from({ length: 250 }, (_, i) => p("noPrice", i)),
+      p("rejected", 900),
+      p("mayBeListed", 901),
+    ];
+    const kept = storedProblems(list, 200);
+    expect(kept).toHaveLength(200);
+    expect(kept.slice(0, 2).map((x) => x.n)).toEqual([900, 901]);
+    expect(kept.slice(2).every((x) => x.reason === "noPrice")).toBe(true);
+    expect(kept.slice(2).map((x) => x.n)).toEqual(Array.from({ length: 198 }, (_, i) => i));
+  });
+
+  test("each bucket keeps its own arrival order", () => {
+    const list = [p("noPrice", 1), p("mayBeListed", 2), p("rejected", 3), p("noPhoto", 4), p("mayBeListed", 5), p("noLink", 6)];
+    expect(storedProblems(list, 5).map((x) => x.n)).toEqual([3, 6, 2, 5, 1]);
+  });
+});
+
 describe("informational reasons and the queue line (NEO-759)", () => {
   test("exactly graded and graderNotTaken are informational; no reportable reason is", () => {
     expect(ALL_REASONS.filter(isInformationalSyncReason).sort()).toEqual(["graded", "graderNotTaken"]);

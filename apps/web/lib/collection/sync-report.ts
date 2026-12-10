@@ -135,14 +135,18 @@ export const QUEUE_SET_LINE_FROM = 5;
 /**
  * NEO-759 — what a sync record keeps when its held-back list is cut at `max`
  * (`MAX_STORED_PROBLEMS`). A list that fits is kept as it is; a longer one
- * keeps the reportable reasons first (stable within each group), so a cut never
- * drops an error the seller can report in favour of a hold they can fix.
+ * keeps the reportable reasons first, then the ones the Sync status tab shows
+ * as held back (`isTabHeldSyncReason`, e.g. MySlabs' `mayBeListed`), then the
+ * rest (stable within each group), so a cut never drops an error the seller can
+ * report, or a hold the tab and `releaseMyslabsPosting` need, in favour of an NB
+ * decision hold.
  */
 export function storedProblems<P extends { reason: string }>(problems: readonly P[], max: number): P[] {
   if (problems.length <= max) return problems.slice();
   const errors = problems.filter((p) => isReportableSyncReason(p.reason));
-  const rest = problems.filter((p) => !isReportableSyncReason(p.reason));
-  return [...errors, ...rest].slice(0, max);
+  const tabHeld = problems.filter((p) => isTabHeldSyncReason(p.reason));
+  const rest = problems.filter((p) => !isReportableSyncReason(p.reason) && !isTabHeldSyncReason(p.reason));
+  return [...errors, ...tabHeld, ...rest].slice(0, max);
 }
 
 /** Held-back cards one report keeps (the rest still count in its `heldBack`). */
