@@ -1092,6 +1092,64 @@ describe("MySlabs drain: a lost create is held, then released by the collector (
     expect(await record(s, v.variantId)).toMatchObject({ problems: [{ cardId: v.cardIds[1], reason: "mayBeListed" }], problemsTotal: 1 });
     expect(await linkFor(s, v.cardIds[1], "R-A")).toMatchObject({ status: "posting" });
   });
+
+  const holdLease = (s: S, expiresAt: number) =>
+    s.t.run(async (ctx) => {
+      const st = await ctx.db.query("marketplaceListingStates").first();
+      await ctx.db.patch(st!._id, { drainLeaseToken: "run-1", drainLeaseExpiresAt: expiresAt });
+    });
+
+  test("while the owner's drain lease is held a release is refused and writes nothing; a lapsed lease does not block it", async () => {
+    const s = await setup();
+    const { v, card } = await heldCard(s);
+    await holdLease(s, Date.now() + 60_000);
+    expect(await release(s, card)).toEqual({ ok: false, error: "A sync is running. Try again in a moment." });
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
+    expect((await record(s, v.variantId))?.problems).toEqual([{ cardId: card, reason: "mayBeListed" }]);
+    expect(await outbox(s)).toEqual([]);
+
+    await holdLease(s, Date.now() - 1);
+    expect(await release(s, card)).toEqual({ ok: true });
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "ended" });
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test("releasing a card that has another problem keeps it counted as skipped", async () => {
+    const s = await setup();
+    const { v, card } = await heldCard(s);
+    await s.t.run(async (ctx) => {
+      const rec = await ctx.db.query("marketplaceListingSyncs").first();
+      await ctx.db.patch(rec!._id, {
+        problems: [...rec!.problems, { cardId: card, reason: "noPhoto" }],
+        problemsTotal: 2,
+        counts: { ...rec!.counts!, skipped: 1 },
+      });
+    });
+    expect(await release(s, card)).toEqual({ ok: true });
+    expect(await record(s, v.variantId)).toMatchObject({
+      problems: [{ cardId: card, reason: "noPhoto" }],
+      problemsTotal: 1,
+      counts: { skipped: 1 },
+    });
+  });
+
+  test("a card deleted from the catalog whose slab is not found is held, its link stays posting, and its row is not re-queued", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    myslabs.fail("POST /slabs", 503);
+    await drain(s);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(copy.copyId as Id<"collectionCopies">);
+      await ctx.db.delete(card);
+    });
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    myslabs.calls = [];
+    await drain(s);
+    expect(myslabs.callsTo("DELETE")).toEqual([]);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
+    expect(await outbox(s)).toEqual([]);
+  });
 });
 
 describe("MySlabs drain: MySlabs' answers", () => {

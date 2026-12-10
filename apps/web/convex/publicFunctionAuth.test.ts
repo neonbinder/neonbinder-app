@@ -3342,6 +3342,35 @@ describe("NEO-415: eBay connection surface", () => {
   });
 });
 
+describe("NEO-774: listingDrainMyslabs' one public function", () => {
+  const src = readFileSync(join(__dirname, "listingDrainMyslabs.ts"), "utf8");
+
+  test.each([["listingDrainMyslabs.ts", "releaseMyslabsPosting", "mutation"]])(
+    "%s :: %s is declared %s",
+    (file, fn, kind) => {
+      expect(readFileSync(join(__dirname, file), "utf8")).toContain(`export const ${fn} = ${kind}({`);
+    },
+  );
+
+  test("the public surface of listingDrainMyslabs.ts is exactly releaseMyslabsPosting", () => {
+    const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
+    expect(publicFns).toEqual(["releaseMyslabsPosting"]);
+  });
+
+  test("releaseMyslabsPosting resolves the caller before any read, write or schedule", () => {
+    const at = src.indexOf("export const releaseMyslabsPosting = ");
+    const handler = src.indexOf("handler: async (ctx", at);
+    const body = src.slice(handler, src.indexOf("\n});\n", handler));
+    const gateAt = body.indexOf("await getCurrentUserId(ctx)");
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+    // A refusal for no caller comes before anything else touches the context.
+    const refusalAt = body.indexOf("if (!ownerId) return");
+    expect(refusalAt).toBeGreaterThan(gateAt);
+    expect(body.slice(gateAt, refusalAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+  });
+});
+
 describe("NEO-749: MySlabs connection surface", () => {
   test("the connection query, the settings mutations and both actions refuse an anonymous caller", async () => {
     const t = convexTest(schema, modules);

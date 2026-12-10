@@ -339,6 +339,16 @@ export const releaseMyslabsPosting = mutation({
     const ownerId = await getCurrentUserId(ctx);
     if (!ownerId) return { ok: false as const, error: "Sign in to do that." };
     const refuse = { ok: false as const, error: "NeonBinder is not holding this card for MySlabs." };
+    // A run holds the owner's lease: it reads and writes these same links and
+    // the sync record, so a release now would race it. Same expiry rule as
+    // `claimDrain` (a lease past its time is not held).
+    const ownerState = await ctx.db
+      .query("marketplaceListingStates")
+      .withIndex("by_owner_platform", (q) => q.eq("ownerId", ownerId).eq("platform", "myslabs"))
+      .unique();
+    if (ownerState?.drainLeaseToken !== undefined && (ownerState.drainLeaseExpiresAt ?? 0) > Date.now()) {
+      return { ok: false as const, error: "A sync is running. Try again in a moment." };
+    }
     // The caller's own links only: the index prefix is the owner.
     const links = await ctx.db
       .query("myslabsListingLinks")
@@ -365,7 +375,9 @@ export const releaseMyslabsPosting = mutation({
     await ctx.db.patch(sync._id, {
       problems: kept,
       ...(sync.problemsTotal !== undefined ? { problemsTotal: Math.max(0, sync.problemsTotal - dropped) } : {}),
-      ...(sync.counts ? { counts: { ...sync.counts, skipped: Math.max(0, sync.counts.skipped - 1) } } : {}),
+      // The drain counts skipped as distinct cards with a problem, so the card
+      // stays counted when it has another problem besides this hold.
+      ...(sync.counts ? { counts: { ...sync.counts, skipped: distinctCards(kept) } } : {}),
       lastUpdated: now,
     });
     await enqueueListingCards(ctx, { ownerId, cardIds: [args.cardId], platforms: ["myslabs"] });
@@ -1173,8 +1185,6 @@ async function syncMyslabsVariant(
         // A for-sale miss proves nothing (NEO-774): the slab may be live, so
         // the link is never ended on it. It stays `posting`, held for the collector.
         addHold({ cardId: link.cardId, reason: "mayBeListed", listingKey: link.listingKey });
-        // A gone card has no other way back to this slab: keep its row queued.
-        if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
         continue;
       }
       slabId = found.value.slab.id;
