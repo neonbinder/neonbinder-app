@@ -1172,6 +1172,11 @@ export default function CardChecklist({
     liveCandidates &&
     liveCandidates.batchId !== undefined &&
     liveCandidates.batchId !== soloFetch.previousBatchId &&
+    // NEO-779 — "one source" is one source that returned cards (Jason,
+    // 2026-12-10). While a partial batch shows cards from only one source, a
+    // side may still be streaming or may stay empty, so the early open waits
+    // for a second source or for the settled batch, which decides.
+    sourcesWithCards(liveCandidates.cards, soloFetch.sources).length >= 2 &&
     matchCardsNeeded(liveCandidates.cards, soloFetch.sources)
   ) {
     setPairingPhase("review");

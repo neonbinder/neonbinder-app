@@ -1971,6 +1971,39 @@ describe("CardChecklist — one attached marketplace skips the dialog (NEO-255)"
         await act(async () => finishCommit({ count: 2 }));
       });
 
+      it("a pasted checklist beside a marketplace that returns nothing: the rows streaming early do not open Match Cards, and the settled run keeps them all (NEO-779)", async () => {
+        const rowsOnly = {
+          ...arrivedBatch,
+          cards: [rowCandidate("1", "Solo One"), rowCandidate("2", "Solo Two")],
+        };
+        let finishCommit: (value: unknown) => void = () => {};
+        mockCommitChecklist.mockImplementation(
+          () => new Promise((resolve) => (finishCommit = resolve)),
+        );
+        const { rerender } = renderChecklist();
+        await addChecklist();
+        fireEvent.click(screen.getByRole("button", { name: SYNC_BUTTON }));
+        // Two sources are asked (the marketplace and the pasted checklist), but
+        // only the checklist has streamed cards, so the early open waits.
+        await streamCandidates(rerender, rowsOnly);
+        expect(screen.queryByText(/Match Cards/)).toBeNull();
+        expect(mockCommitChecklist).not.toHaveBeenCalled();
+
+        await act(async () => {
+          resolveFetch({
+            success: true,
+            message: "0 matched, 0 BSC-only, 0 SL-only",
+            candidateCount: 2,
+            attachedSides: ["sportlots"],
+          });
+        });
+        await waitFor(() => expect(mockCommitChecklist).toHaveBeenCalledTimes(1));
+        expect(screen.queryByText(/Match Cards/)).toBeNull();
+        const saved = mockCommitChecklist.mock.calls[0][0].cards;
+        expect(saved.map((c: { cardNumber: string }) => c.cardNumber)).toEqual(["1", "2"]);
+        await act(async () => finishCommit({ count: 2 }));
+      });
+
       it("Confirm asks the server about the hand links, saves the linked and kept cards, and recounts the teams line from the answers", async () => {
         mockApplyChecklistPairs.mockResolvedValue([
           { teams: ["Solo Team"], teamLookup: "checklist" },
@@ -6141,6 +6174,24 @@ describe("CardChecklist — the team fence (NEO-333)", () => {
       bscCandidate("2", ["San Diego Padres"]),
     ],
   };
+  /**
+   * NEO-779 — an early open needs two sources to have returned cards. The two
+   * "two marketplaces" tests stream this first: one BSC row and one SportLots
+   * row, which both marketplaces have answered with, before the teams land.
+   */
+  const rowsFromBothSides = {
+    ...rowsWithoutTeams,
+    cards: [
+      bscCandidate("1"),
+      {
+        cardNumber: "2",
+        cardName: "SL Card 2",
+        bucket: "slOnly" as const,
+        platformData: { sportlots: { ref: "sl-2" } },
+        teamResolved: false,
+      },
+    ],
+  };
   const fencedResult = {
     success: true,
     message: "0 matched, 2 BSC-only, 0 SL-only",
@@ -6271,7 +6322,7 @@ describe("CardChecklist — the team fence (NEO-333)", () => {
     state.ancestorChain = twoSidedChain();
     const { rerender } = renderChecklist();
     fireEvent.click(screen.getByRole("button", { name: SYNC_BUTTON }));
-    await streamCandidates(rerender, rowsWithoutTeams);
+    await streamCandidates(rerender, rowsFromBothSides);
     expect(await screen.findByText(/Match Cards/)).toBeTruthy();
 
     await act(async () => {
@@ -6306,7 +6357,7 @@ describe("CardChecklist — the team fence (NEO-333)", () => {
       state.ancestorChain = twoSidedChain();
       const { rerender } = renderChecklist();
       fireEvent.click(screen.getByRole("button", { name: SYNC_BUTTON }));
-      await streamCandidates(rerender, rowsWithoutTeams);
+      await streamCandidates(rerender, rowsFromBothSides);
       expect(screen.getByText(/Match Cards/)).toBeTruthy();
       await act(async () => {
         resolveFetch({ ...fencedResult, attachedSides: ["bsc", "sportlots"] });
