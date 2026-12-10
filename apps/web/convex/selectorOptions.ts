@@ -9099,8 +9099,7 @@ function refuseKeyWithItsOwnDoor(key: string): void {
 /**
  * NEO-773 (security) — the longest free-text feature value, in characters.
  * Every set feature becomes a line of a card's listing description, so a value
- * is one short line: no line breaks, at most this long. DRAFT copy, pending
- * sign-off.
+ * is one short line: no line breaks, at most this long.
  */
 export const FEATURE_TEXT_MAX = 200;
 export const FEATURE_TEXT_TOO_LONG_REFUSAL = `Keep this to ${FEATURE_TEXT_MAX} characters or fewer.`;
