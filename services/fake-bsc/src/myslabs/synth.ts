@@ -13,9 +13,10 @@
  * publish_type). A refused write is DRF's `{field: [message]}`, the shapes
  * probed against the real API 2026-12-08 (NEO-761); a field the probe did not
  * reach uses the same pattern (CONTRACT.md lists which are which). What nothing
- * has answered (duplicate `external_id`, a PUT on a sold slab, an
- * out-of-range page) is the fake's own choice, listed in the contract as
- * unconfirmed until a capture answers it.
+ * has answered (a PUT on a sold slab, an out-of-range page) is the fake's own
+ * choice, listed in the contract as unconfirmed until a capture answers it.
+ * A duplicate `external_id` is accepted (captured 2026-12-09, NEO-774): it is
+ * not unique, so a create never looks one up.
  */
 import { centsToNumber, centsToValue, MAX_SLABS, type FakePayment, type MyslabsAccountState, type Slab, type SlabEvent } from "./state";
 import {
@@ -351,8 +352,15 @@ function intParam(q: URLSearchParams, name: string, def: number, max: number): n
   return n >= 1 && n <= max ? n : null;
 }
 
-/** `status`, `query`, `sort`, `page`, `page_count` of `GET /slabs` and `GET /my/slabs`. */
-export function listSlabs(account: MyslabsAccountState | null, q: URLSearchParams): MyslabsAnswer {
+/**
+ * `status`, `query`, `sort`, `page`, `page_count` of `GET /slabs` and `GET
+ * /my/slabs`. Captured 2026-12-09 (NEO-774), what the real API does with a slab
+ * made through the API: `GET /slabs` (everyone's) never lists one for any
+ * query, and `GET /my/slabs` answers `[]` for `for-sale` and for no status
+ * whatever the account holds, while `status=sold` lists real sales. So only the
+ * seller's own sold list ever carries a slab; the parameters are still checked.
+ */
+export function listSlabs(account: MyslabsAccountState | null, q: URLSearchParams, scope: "public" | "mine"): MyslabsAnswer {
   const status = q.get("status") ?? "for-sale";
   if (status !== "for-sale" && status !== "sold") return { status: 400, body: badParamBody("status") };
   const sort = q.get("sort") ?? "price_desc";
@@ -363,8 +371,10 @@ export function listSlabs(account: MyslabsAccountState | null, q: URLSearchParam
   if (pageCount === null) return { status: 400, body: badParamBody("page_count") };
   const terms = (q.get("query") ?? "").toLowerCase().split(/\s+/).filter((t) => t.length > 0);
 
+  // The blind for-sale list and the public search that never finds an API slab (above).
+  if (scope === "public" || status !== "sold") return { status: 200, body: [] };
   // `sold` lists a sale from the moment a buyer is committed (payment pending) on.
-  const rows = [...(account?.slabs.values() ?? [])].filter((s) => (status === "sold" ? s.status !== "ON_SALE" : s.status === "ON_SALE" && s.forSale));
+  const rows = [...(account?.slabs.values() ?? [])].filter((s) => s.status !== "ON_SALE");
   const matching = rows.filter((s) => terms.every((t) => s.title.toLowerCase().includes(t)));
   const key = (s: Slab): number => {
     if (sort.startsWith("price")) return s.priceCents;
@@ -380,7 +390,7 @@ export function listSlabs(account: MyslabsAccountState | null, q: URLSearchParam
 
 export function answerSlabs(account: MyslabsAccountState | null, call: SlabCall): MyslabsAnswer {
   const { op } = call;
-  if (op === "listSlabs" || op === "mySlabs") return listSlabs(account, call.query);
+  if (op === "listSlabs" || op === "mySlabs") return listSlabs(account, call.query, op === "listSlabs" ? "public" : "mine");
 
   if (op === "createSlab") {
     if (!call.seller || !account) return { status: 403, body: NOT_A_SELLER_BODY };

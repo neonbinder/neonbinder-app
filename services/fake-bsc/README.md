@@ -27,7 +27,7 @@ recorder (a person)      ──► <FAKE>/__fake/recordings     sanitised catalo
 | `src/sanitise.ts` | Field allowlists for the three recorded endpoints, versioned. Shared with the recorder; re-applied on upload and on load. |
 | `src/catalogue.ts`, `src/store/` | Recordings in memory; GCS bucket, local directory or memory store; versioned, auto-promoted manifest. |
 | `src/synth/`, `src/state.ts` | Per-namespace state and the synthesised seller and order endpoints. |
-| `src/faults.ts` | Fault rules (429, 503, delay, hang, reset). |
+| `src/faults.ts` | Fault rules (429, 503, delay, hang, reset; eBay and MySlabs kinds, among them `myslabsLostCreate`). |
 | `src/captures.ts`, `src/shape.ts`, `src/drift.ts` | Write captures, shape signatures and the drift check. |
 | `src/ebay/` | The fake eBay: routes, sealed OAuth tokens, per-seller state and synthesis, error ids, notification key, eBay drift and capture names. |
 | `src/myslabs/` | The fake MySlabs (NEO-749): token, slabs, lists, sales controls, faults, capture names. Inert until Convex is wired to it. |
@@ -409,6 +409,8 @@ MYSLABS_CLIENT_ID="$(bw get username <vault item>)" MYSLABS_CLIENT_SECRET="$(bw 
 # remove a capture slab a failed run left behind
 MYSLABS_CLIENT_ID="$(bw get username <vault item>)" MYSLABS_CLIENT_SECRET="$(bw get password <vault item>)" \
   node dist/recorder/cli.js myslabs-undo [--slab-id <n,n>] --yes
+# MySlabs' for-sale list answers [] for every slab made through the API (captured 2026-12-09),
+# so the undo's sweep sees none: pass --slab-id (a failed run prints it).
 ```
 
 Never type the value on the command line: it lands in shell history. While the
