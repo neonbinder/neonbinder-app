@@ -181,6 +181,42 @@ describe("Cascade — inPanel (NEO-781)", () => {
     expect(document.activeElement).toBe(sports);
   });
 
+  it("does not take the focus when the collector has already moved it elsewhere, and never pulls it back", async () => {
+    giveRowAWidth();
+    const elsewhere = document.createElement("button");
+    elsewhere.textContent = "Elsewhere";
+    document.body.appendChild(elsewhere);
+    try {
+      elsewhere.focus();
+      renderCascade({ start: AT_VARIANT, inPanel: true });
+      await waitFor(() => expect(row().scrollLeft).toBe(SCROLL_WIDTH));
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      expect(document.activeElement).toBe(elsewhere);
+    } finally {
+      elsewhere.remove();
+    }
+  });
+
+  it("takes the focus from the toggle that opened the panel", async () => {
+    giveRowAWidth();
+    const toggle = document.createElement("button");
+    toggle.textContent = "Toggle";
+    document.body.appendChild(toggle);
+    try {
+      toggle.focus();
+      renderCascade({ start: AT_VARIANT, inPanel: true });
+      // The harness panel carries no id, so the toggle is not recognised by it; give it one.
+      const panel = row().parentElement!;
+      panel.id = "panel-under-test";
+      toggle.setAttribute("aria-controls", "panel-under-test");
+      await waitFor(() => expect(document.activeElement).toBe(boxOf("sub")));
+    } finally {
+      toggle.remove();
+    }
+  });
+
   it("without inPanel the row is not scrolled and the caret is not moved", async () => {
     giveRowAWidth();
     renderCascade({ start: AT_VARIANT });

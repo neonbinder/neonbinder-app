@@ -12,6 +12,8 @@ import SetButton from "./SetButton";
 const mocks = vi.hoisted(() => ({
   checklist: { id: "seed-variant", name: "Base" } as { id: string; name: string } | null,
   title: "2024 Topps Chrome Base" as string | null,
+  /** What "Drill elsewhere" moves the drill to. */
+  next: { checklist: { id: "other-variant", name: "Refractor" }, title: "2024 Topps Chrome Refractor" },
 }));
 
 vi.mock("../data/store", () => ({
@@ -30,8 +32,8 @@ vi.mock("../catalog/Cascade", () => ({
     <button
       type="button"
       onClick={() => {
-        mocks.checklist = { id: "other-variant", name: "Refractor" };
-        mocks.title = "2024 Topps Chrome Refractor";
+        mocks.checklist = mocks.next.checklist;
+        mocks.title = mocks.next.title;
         onDrill({});
       }}
     >
@@ -51,6 +53,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   mocks.checklist = { id: "seed-variant", name: "Base" };
   mocks.title = "2024 Topps Chrome Base";
+  mocks.next = { checklist: { id: "other-variant", name: "Refractor" }, title: "2024 Topps Chrome Refractor" };
   onPick.mockClear();
 });
 afterEach(() => {
@@ -79,6 +82,27 @@ describe("demo SetButton settles live (NEO-781)", () => {
     expect(onPick).toHaveBeenCalledWith({ title: "2024 Topps Chrome Refractor", variant: "Refractor" });
     expect(screen.getByRole("button", { name: "Drill elsewhere" })).toBeTruthy();
     expect(screen.getByText("Cards are matched in 2024 Topps Chrome Refractor.")).toBeTruthy();
+  });
+
+  it("the status is emptied 5 s after it is said and is empty when the panel opens again", () => {
+    render(<Harness />);
+    openPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Drill elsewhere" }));
+    wait(800);
+    const line = "Cards are matched in 2024 Topps Chrome Refractor.";
+    expect(screen.queryByText(line)).not.toBeNull();
+    wait(4999);
+    expect(screen.queryByText(line)).not.toBeNull();
+    wait(1);
+    expect(screen.queryByText(line)).toBeNull();
+    // Said again, then the panel closes and opens inside the 5 s: nothing is replayed.
+    mocks.next = { checklist: { id: "third-variant", name: "Prizm" }, title: "2024 Topps Chrome Prizm" };
+    fireEvent.click(screen.getByRole("button", { name: "Drill elsewhere" }));
+    wait(800);
+    expect(screen.queryByText("Cards are matched in 2024 Topps Chrome Prizm.")).not.toBeNull();
+    openPanel();
+    openPanel();
+    expect(screen.queryByText(/^Cards are matched in/)).toBeNull();
   });
 
   it("closing the panel with a pick pending commits it at once", () => {

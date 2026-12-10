@@ -43,6 +43,7 @@ import Cascade from "../catalog/Cascade";
 import { EMPTY_DRILL, type Drill } from "../catalog/drill";
 import { useDrillState } from "../catalog/useDrillState";
 import { useSettledPick } from "../catalog/useSettledPick";
+import { useTransientMessage } from "../catalog/useTransientMessage";
 import {
   homesOnSide,
   useCollectionActions,
@@ -973,6 +974,8 @@ function AddCardsScreen({
         onPick={(pick) => {
           setVariant(pick);
           if (!pick) return;
+          // The tray's region stays quiet while the drill is open; the fold (below) opens what the pick needs.
+          setTrayQuiet(true);
           if (run) {
             setRunVariant({ runId: run._id, variantId: pick.variantId }).catch((e: unknown) => {
               if (pendingOpen.current?.variantId === pick.variantId) pendingOpen.current = null;
@@ -1347,8 +1350,16 @@ function RealSetButton({
   buttonRef: RefObject<HTMLButtonElement | null>;
 }) {
   const [drill, setDrill] = useState<Drill>(EMPTY_DRILL);
-  const [announce, setAnnounce] = useState("");
+  const { message: announce, say: setAnnounce, clear: clearAnnounce } = useTransientMessage(open);
   const state = useDrillState(drill, open);
+  /** The drill as the panel opened: only a pick made after that drives the update. */
+  const drillAtOpen = useRef(drill);
+  const noteOpen = useEffectEvent(() => {
+    drillAtOpen.current = drill;
+  });
+  useEffect(() => {
+    if (open) noteOpen();
+  }, [open]);
   /** The last variant `onPick` took while the panel was open; cleared by the fold. */
   const landed = useRef<VariantPick | null>(null);
   const folding = useRef(false);
@@ -1362,13 +1373,14 @@ function RealSetButton({
   const checklistTitle = state.checklist ? (state.checklistTitle ?? state.checklist.name) : null;
   useEffect(() => {
     if (!open) return;
-    if (!checklistId || checklistTitle === null || checklistId === currentVariantId) {
+    // The remembered drill's own checklist is not a pick: only a row picked since the panel opened drives the update.
+    if (drill === drillAtOpen.current || !checklistId || checklistTitle === null || checklistId === currentVariantId) {
       // Back up the drill, or back on the run's own variant: a pick replaced before it settled does nothing.
       cancel();
       return;
     }
     settleLater({ variantId: checklistId as Id<"selectorOptions">, title: checklistTitle });
-  }, [open, checklistId, checklistTitle, currentVariantId, settleLater, cancel]);
+  }, [open, drill, checklistId, checklistTitle, currentVariantId, settleLater, cancel]);
   /** Commit what is pending at once, and tell the screen the panel folded if a variant landed. */
   const settle = () => {
     folding.current = true;
@@ -1407,7 +1419,10 @@ function RealSetButton({
           </p>
           <Cascade
             state={state}
-            onDrill={setDrill}
+            onDrill={(next) => {
+              clearAnnounce();
+              setDrill(next);
+            }}
             label="Sport, year, brand, set and variant"
             inPanel
             onStop={() => {

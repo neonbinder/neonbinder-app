@@ -4,6 +4,7 @@ import Cascade from "../catalog/Cascade";
 import { drillToCard, EMPTY_DRILL, type Drill } from "../catalog/drill";
 import { useDrillState } from "../catalog/useDrillState";
 import { useSettledPick } from "../catalog/useSettledPick";
+import { useTransientMessage } from "../catalog/useTransientMessage";
 import { useCard } from "../data/store";
 import { SEED_CARD_ID, SET_LABEL } from "./sim";
 import { RING } from "./ui";
@@ -46,7 +47,7 @@ export default function SetButton({
 
   // NEO-781: whatever the drill points at is followed live, 800 ms after the
   // last pick; Use, Enter on an empty box and closing the panel commit it at once.
-  const [announce, setAnnounce] = useState("");
+  const { message: announce, say: setAnnounce, clear: clearAnnounce } = useTransientMessage(open);
   /** The variant the run was last given (nothing is stored; the demo has no server). */
   const committed = useRef<string | null>(null);
   const folding = useRef(false);
@@ -106,6 +107,7 @@ export default function SetButton({
           <Cascade
             state={state}
             onDrill={(next) => {
+              clearAnnounce();
               setDrill(next);
               setSkipped(false);
             }}

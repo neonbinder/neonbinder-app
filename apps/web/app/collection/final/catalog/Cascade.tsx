@@ -143,6 +143,16 @@ export default function Cascade({
       if (!row) return;
       settledRef.current = true;
       row.scrollLeft = row.scrollWidth;
+      // Take the caret only from where the panel left it (nothing, the toggle that opened it, or the panel
+      // itself); a collector who has moved on keeps it, and it is never pulled back later.
+      const active = document.activeElement;
+      const panel = row.parentElement;
+      const free =
+        !active ||
+        active === document.body ||
+        !!panel?.contains(active) ||
+        (!!panel?.id && active.getAttribute("aria-controls") === panel.id);
+      if (!free) return;
       const boxes = row.querySelectorAll<HTMLElement>('[role="combobox"]');
       const cards = row.querySelectorAll<HTMLElement>("[data-level] button");
       (boxes[boxes.length - 1] ?? cards[cards.length - 1])?.focus({ preventScroll: true });
