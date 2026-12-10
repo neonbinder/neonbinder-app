@@ -94,6 +94,7 @@ const ProfileApiKeys = lazy(() => import("@/app/profile/api-keys/page"));
 const ProfileSettings = lazy(() => import("@/app/profile/settings/page"));
 const AdminHub = lazy(loadAdminHub);
 const AdminSetBuilder = lazy(() => import("@/app/admin/set-builder/page"));
+const AdminSetsToBuild = lazy(() => import("@/app/admin/sets-to-build/page"));
 const AdminPlayers = lazy(() => import("@/app/admin/players/page"));
 const AdminTeams = lazy(() => import("@/app/admin/teams/page"));
 const AdminLeagues = lazy(() => import("@/app/admin/leagues/page"));
@@ -368,6 +369,8 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
                       renders in the app's header and nav, under the Admin tabs with
                       Set Builder lit (the tab matches by prefix). */}
                   <Route path="set-builder/set-up" element={<Deferred><SetUp /></Deferred>} />
+                  {/* NEO-780 — this year's sets that still need building. */}
+                  <Route path="sets-to-build" element={<Deferred><AdminSetsToBuild /></Deferred>} />
                   <Route path="players" element={<Deferred><AdminPlayers /></Deferred>} />
                   <Route path="teams" element={<Deferred><AdminTeams /></Deferred>} />
                   {/* NEO-240 — leagues got a table in NEO-156 and no screen

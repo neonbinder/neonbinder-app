@@ -46,6 +46,21 @@ describe("crons: football nightly sync", () => {
   });
 });
 
+// NEO-780: the nightly BSC new-set check is a no-op unless
+// BSC_NEW_SET_CHECK_ENABLED and its owner are set, but it must stay registered,
+// daily at 12:00 UTC, or production never runs it.
+describe("crons: BSC new-set check", () => {
+  test("runs daily at 12:00 UTC through bscNewSetCheck.nightly", () => {
+    const job = crons.crons["check BSC for new sets"];
+    expect(job).toBeDefined();
+    expect(job.schedule).toEqual({ type: "daily", hourUTC: 12, minuteUTC: 0 });
+    expect(getFunctionName(job.name)).toBe(
+      getFunctionName(internal.bscNewSetCheck.nightly),
+    );
+    expect(job.args).toEqual([{}]);
+  });
+});
+
 // NEO-656: nothing about a name lookup is stored any more, so neither tidy
 // cron (aging a stranded lookup, forgetting a day-old one) exists.
 describe("crons: tidy name lookups", () => {

@@ -312,7 +312,7 @@ async function linkableSidesOf(
  *     the set resolves at set level and some part holds cards, none of which holds a ref on that
  *     side (`linkableSides`). `linking` is true.
  */
-async function setUpStateOf(
+export async function setUpStateOf(
   ctx: QueryCtx,
   set: Doc<"selectorOptions"> | null,
 ): Promise<{ eligible: boolean; linking: boolean }> {
