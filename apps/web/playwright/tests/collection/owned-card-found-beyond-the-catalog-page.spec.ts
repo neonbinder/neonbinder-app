@@ -8,9 +8,9 @@
 //
 // The card: the first ordinary Base row numbered 221 to 299 (registered in
 // SET-REGISTRY.md, "The collection spec's card", NEO-794) that the Checklists
-// search's 50 "chrome" hits do not name. The 50 are read off the screen first, so
-// the choice follows the seed and the ranking; a range with no such row fails by
-// name rather than boxing a card the old code would find anyway.
+// search's 50 "chrome" hits do not name, picked by
+// `owned-card-past-the-catalog-page-fixture.ts` (shared with the binder side's
+// owned-binder-card-found-beyond-the-catalog-page).
 //
 // R7/R7a: writes only the signed-in user's own `collectionCopies` (one copy in
 // Unsorted; the bootstrap reset clears the account), never the set, its cards,
@@ -18,21 +18,10 @@
 //
 // A phone has no Tab key: the quantity field's Next key is Enter (GUIDE "Desktop
 // and mobile"), and the list's filter box folds behind "Filters" (`openListFilters`).
-import {
-  drillToCollectorBase,
-  inventoryTabs,
-  openListFilters,
-  quantityField,
-} from "../../support/collection";
+import { inventoryTabs, openListFilters, quantityField } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { escapeRe } from "../../support/set-builder";
-
-/** A word that matches more than one catalog page (the seed's 2024 Topps Chrome Base + Gold Wave). */
-const WORD = "chrome";
-/** The registered rows (SET-REGISTRY.md, NEO-794): numbers other specs name are left out. */
-const FIRST = 221;
-const LAST = 299;
-const CLAIMED = new Set(["247", "257", "261", "270"]);
+import { cardPastTheCatalogPage, WORD } from "./owned-card-past-the-catalog-page-fixture";
 
 test(
   "Inventory: an owned card past the catalog's first 50 matches is found by the card hunt and the list filter",
@@ -41,44 +30,11 @@ test(
     const advance = isMobile ? "Enter" : "Tab";
     const said = (text: string | RegExp) => page.getByRole("status").filter({ hasText: text });
 
-    // --- Checklists search: "chrome" hits a full page of 50; read which cards they are ---
+    // --- The card: past the catalog's first 50 "chrome" hits (the fixture reads them) ------------
     await signIn("/inventory?tab=checklists");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
     const tabs = inventoryTabs(page);
-    await expect(tabs.getByRole("link", { name: "Checklists", exact: true })).toHaveAttribute("aria-current", "page");
-    const adding = page.getByRole("combobox", { name: "Adding to" });
-    await expect(adding.getByRole("option", { selected: true })).toHaveText("Unsorted");
-    const quick = page.getByRole("region", { name: "Quick search" });
-    const searchBox = quick.getByRole("searchbox", { name: "Search every card" });
-    await searchBox.fill(WORD);
-    // The premise: the catalog has more than one page of "chrome" (the line says the first 50).
-    await expect(quick.getByRole("status")).toHaveText("The first 50 matches. Add a word to narrow it down.");
-    await quick.getByRole("button", { name: "Show all 50 matches", exact: true }).click();
-    const hitButtons = quick.getByRole("button", { name: /^Open the checklist for / });
-    await expect(hitButtons).toHaveCount(50);
-    const hitsSnapshot = await quick.ariaSnapshot();
-    // "Open the checklist for 2024 Topps Chrome #N Player, Team[, parallel]": every
-    // number of the set the 50 name, Base or parallel alike (a parallel of #N names #N).
-    const hitNumbers = new Set(
-      [...hitsSnapshot.matchAll(/button "Open the checklist for 2024 Topps Chrome #(\S+) /g)].map((m) => m[1]),
-    );
-    expect(hitNumbers.size, "the 50 hits name cards of 2024 Topps Chrome").toBeGreaterThan(0);
-    await searchBox.fill("");
-    await expect(hitButtons).toHaveCount(0);
-
-    // --- The Base checklist: the first registered row the 50 hits leave out ------------------
-    const checklist = await drillToCollectorBase(page);
-    const unsortedList = checklist.getByRole("list", { name: "Quantities in Unsorted" });
-    await expect(unsortedList.getByRole("textbox").nth(2)).toBeVisible();
-    // An ordinary row's field reads "Quantity of #N First Last in Unsorted" (no variation, one player).
-    const rows = [
-      ...(await unsortedList.ariaSnapshot()).matchAll(/textbox "Quantity of (#(\d+) [^,/"]+) in Unsorted"/g),
-    ].map((m) => ({ short: m[1], number: m[2], player: m[1].replace(/^#\d+ /, "") }));
-    const card = rows.find(
-      (r) => Number(r.number) >= FIRST && Number(r.number) <= LAST && !CLAIMED.has(r.number) && !hitNumbers.has(r.number),
-    );
-    expect(card, `an ordinary Base row #${FIRST}-#${LAST} the 50 "${WORD}" hits do not name`).toBeDefined();
-    const { short, number, player } = card!;
+    const { short, number, player, unsortedList } = await cardPastTheCatalogPage(page);
 
     // --- Box one copy into Unsorted -----------------------------------------------------------
     const field = quantityField(unsortedList, short, "Unsorted");
@@ -118,12 +74,21 @@ test(
     await tabs.getByRole("link", { name: "Inventory", exact: true }).click();
     await expect(page.getByRole("heading", { level: 2, name: "Everything for sale" })).toBeVisible();
     await openListFilters(page, isMobile);
-    await page.getByRole("textbox", { name: "Filter these cards" }).fill(WORD);
-    const line = page
+    const forSale = page.getByRole("region", { name: "Everything for sale" });
+    await forSale.getByRole("textbox", { name: "Filter these cards" }).fill(WORD);
+    // Until the word's matches are in, the tally says "Searching…" over the whole list; a
+    // count means the filter has answered (the line below is then the filter's, not the
+    // unfiltered list's).
+    await expect(forSale.getByRole("status").filter({ hasText: /^\d+ cards?(, \d+ different)?$/ })).toBeVisible();
+    const line = forSale
       .getByRole("list", { name: /, \d+ cards?(, \d+ different)?$/ })
       .getByRole("button", { name: new RegExp(`^×1 .*#${escapeRe(number)} ${escapeRe(player)}.*\\bin Unsorted\\b`) });
     await expect(line).toBeVisible();
-    await expect(page.getByText("Nothing here matches. Loosen a filter.")).toHaveCount(0);
+    await expect(forSale.getByText("Nothing here matches. Loosen a filter.")).toHaveCount(0);
+    await expectAccessible(page, { label: "Inventory list, filtered to an owned card past the first page" });
+    // Still there once the screen has had both modes painted: a list that showed the
+    // card only until a catalog page without it came back would have dropped it by now.
+    await expect(line).toBeVisible();
 
     // Back steps through the tabs: the Unsorted box and its hunt tray are back.
     await page.goBack();

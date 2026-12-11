@@ -3506,6 +3506,7 @@ teams or variants**. They are the reason the set must stay pristine.
 - `tests/collection/inventory-checklist-quick-quantity.spec.ts` (NEO-364 — the inventory's Checklists: types counts on the FIRST TWO rows of the Base checklist into Unsorted and into a minted box (quick entry), lowers them, Undoes, then types everything back to 0 and deletes the box; writes ONLY the signed-in user's `collectionContainers` and `collectionCopies`)
 - `tests/collection/inventory-list-filter-sort-search.spec.ts` (NEO-364 — the Inventory list: stocks the FIRST THREE rows of the Base checklist through quick entry (two in Unsorted, one in a minted box), flags one Up for trade, narrows/sorts/searches the list, reads the collection's "Every card I own" count before and after (the hard line), then removes the three lines and deletes the box; writes ONLY the signed-in user's `collectionContainers` and `collectionCopies`)
 - `tests/collection/owned-card-found-beyond-the-catalog-page.spec.ts` (NEO-794 — an owned card past the catalog search's first 50 matches: reads the Checklists search's 50 "chrome" hits, then boxes ONE copy into Unsorted through quick entry of the FIRST ordinary Base row numbered #221 to #299 (skipping #247, #257, #261 and #270, which other specs name) that those hits do not name, finds it with My Boxes' card hunt and the Inventory list's filter, and types it back to 0; writes ONLY the signed-in user's `collectionCopies`, never the set, its cards, players or teams)
+- `tests/collection/owned-binder-card-found-beyond-the-catalog-page.spec.ts` (NEO-794 — the binder side of the same card: picks it the same way (the shared `owned-card-past-the-catalog-page-fixture.ts`), Haves ONE copy into Main from the Collection's Checklists, finds it with My Binders' card hunt and the Collection's "Every card I own" filter, reads My Boxes' hunt for its absence, and takes the copy off with its Have toggle; writes ONLY the signed-in user's `collectionCopies`, never the set, its cards, players or teams)
 - `tests/collection/inventory-box-sort-by-set.spec.ts` (NEO-765 — a box sorted by set: mints a box `Sort<token>`, files one copy each of the FIRST TWO ordinary Base rows and of the 8th ordinary Future Stars insert row into it through quick entry, ticks Sort by set, types every count back to 0 and deletes the box; writes ONLY the signed-in user's `collectionContainers` and `collectionCopies`)
 - `tests/collection/inventory-common-price-and-min-price.spec.ts` (NEO-378 — the inventory's Checklists: sets the signed-in user's common price for Base, files one box copy of the FIRST ordinary Base row into Unsorted from the drawer, gives it a minimum price of its own, takes it off sale and sells it back at the common price, then at a price of its own (NEO-479), then removes the copy and clears the common price; writes ONLY the signed-in user's `variantCommonPrices` and `collectionCopies`, never the set, its cards, players or teams)
 - `tests/collection/add-cards-holds-photos-until-set.spec.ts` (NEO-452 — Add cards: reads the seed's Base only to pick it as the run's set. A minted box that does not list gets the Min price saved as the signed-in user's common price for Base and Undone (`variantCommonPrices`, per user, never the variant row itself), then the box is deleted; two photos dropped on the Main binder with no set wait in the browser (nothing on the server), and picking Base starts an `intakeRuns` run that is closed with "Done adding photos". NEO-750: on Add cards' own checklist it boxes one copy of the FIRST ordinary Base row into the minted box and types it back to 0, then Haves the same row into Main under the run and Undoes it. Writes ONLY the signed-in user's `collectionContainers`, `collectionCopies`, `variantCommonPrices`, `intakeRuns` and the run's placeholder job; never the set, its cards, players or teams)
@@ -3610,11 +3611,14 @@ panel never writes the common price), and sets, then clears, the user's own
 common price for Base (`variantCommonPrices`, per user, never the variant row
 itself).
 
-**NEO-794.** `tests/collection/owned-card-found-beyond-the-catalog-page` claims the
-ordinary Base rows **#221 to #299** (less #247, #257, #261, #270): it boxes one copy
+**NEO-794.** `tests/collection/owned-card-found-beyond-the-catalog-page` and
+`tests/collection/owned-binder-card-found-beyond-the-catalog-page` claim the
+ordinary Base rows **#221 to #299** (less #247, #257, #261, #270): each owns one copy
 of the first such row that the Checklists search's 50 "chrome" hits do not name (read
-off the screen each run, so the choice follows the seed's ranking) and types it back
-to 0. No other spec names a Base number in that range (checked 2026-12-11); a new
+off the screen each run by `owned-card-past-the-catalog-page-fixture.ts`, so the choice
+follows the seed's ranking), the first boxed into Unsorted and typed back to 0, the
+second Haved into Main and taken off again. Both may pick the same row: copies are per
+user, and each shard owns one account. No other spec names a Base number in that range (checked 2026-12-11); a new
 spec wanting a numbered Base row should take one outside it.
 
 **Concurrency.** Copies are per user and each shard owns one account, so no
