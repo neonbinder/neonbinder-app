@@ -35,13 +35,27 @@ const UNNUMBERED_PRINT_RUN_TOKENS =
   /(?:^|\s)PR\s*(?::\s*)?(\d{1,3}(?:,\d{3})+|\d+)(?=$|\s+$|\s+[^\s\d])/gi;
 
 /**
- * A whole token that is a print run ("PR5493", "PR 5493", "PR: 5,493", any
- * case), for a source that lists attribute tokens apart from the name (BSC's
+ * NEO-790: a PR token wrapped in its own brackets ("(PR5493)", "[PR 5493]",
+ * "(PR: 5,493)"), the brackets holding the token and nothing else, standing as
+ * its own piece (start or whitespace before it; the end, whitespace, "," or
+ * ";" after it). Jason: "Brackets around a lone PR token count; the brackets
+ * go with it." "(Gold PR500)" is a note with a word in it and is not this.
+ * Round and square only, each closed by its own kind. Linear: `\s*` runs sit
+ * between fixed characters, so the same spaces never split two ways.
+ */
+const BRACKETED_PRINT_RUN_TOKENS =
+  /(?:^|\s)(?:\(\s*PR\s*(?::\s*)?(\d{1,3}(?:,\d{3})+|\d+)\s*\)|\[\s*PR\s*(?::\s*)?(\d{1,3}(?:,\d{3})+|\d+)\s*\])(?=$|[\s,;])/gi;
+
+/**
+ * A whole token that is a print run ("PR5493", "PR 5493", "PR: 5,493", and
+ * the same in its own brackets: "(PR5493)", "[PR 5493]"; any case), for a
+ * source that lists attribute tokens apart from the name (BSC's
  * `playerAttribute`). The same marker and number forms as the name suffix
  * above, anchored at both ends. Linear: `\s*(?::\s*)?` cannot split the same
  * spaces two ways.
  */
-const UNNUMBERED_PRINT_RUN_TOKEN = /^PR\s*(?::\s*)?(\d{1,3}(?:,\d{3})+|\d+)$/i;
+const UNNUMBERED_PRINT_RUN_TOKEN =
+  /^(?:PR\s*(?::\s*)?(\d{1,3}(?:,\d{3})+|\d+)|\(\s*PR\s*(?::\s*)?(\d{1,3}(?:,\d{3})+|\d+)\s*\)|\[\s*PR\s*(?::\s*)?(\d{1,3}(?:,\d{3})+|\d+)\s*\])$/i;
 
 /** A whole number from 1 to 1,000,000 (the same bound as a serial run). */
 export function isUnnumberedPrintRun(n: unknown): n is number {
@@ -69,17 +83,53 @@ export function readUnnumberedPrintRun(name: string): {
   unnumberedPrintRun?: number;
   conflict?: true;
 } {
+  return readTokens(name, true);
+}
+
+/**
+ * NEO-790: `readUnnumberedPrintRun` for the bracketed form only ("(PR5493)",
+ * "[PR 5493]"). For a source that drops every bracket as a note before it reads
+ * a name (the published checklist's cleaners), so a lone PR token in brackets
+ * is read off the raw text first and the note-dropping never sees it. A PR
+ * outside brackets, or inside a bracket with other words ("(Gold PR500)"), is
+ * left exactly as it came.
+ */
+export function readBracketedUnnumberedPrintRun(text: string): {
+  name: string;
+  unnumberedPrintRun?: number;
+  conflict?: true;
+} {
+  return readTokens(text, false);
+}
+
+function readTokens(
+  name: string,
+  plain: boolean,
+): { name: string; unnumberedPrintRun?: number; conflict?: true } {
   const spans: Array<{ from: number; to: number }> = [];
   const runs = new Set<number>();
-  for (const m of name.matchAll(UNNUMBERED_PRINT_RUN_TOKENS)) {
-    const run = Number(m[1].replace(/,/g, ""));
+  for (const m of name.matchAll(BRACKETED_PRINT_RUN_TOKENS)) {
+    const run = Number((m[1] ?? m[2]).replace(/,/g, ""));
     if (!isUnnumberedPrintRun(run)) continue;
     runs.add(run);
     const from = m.index ?? 0;
     spans.push({ from, to: from + m[0].length });
   }
+  const bracketed = spans.length;
+  if (plain) {
+    for (const m of name.matchAll(UNNUMBERED_PRINT_RUN_TOKENS)) {
+      const run = Number(m[1].replace(/,/g, ""));
+      if (!isUnnumberedPrintRun(run)) continue;
+      const from = m.index ?? 0;
+      // "( PR500 )" is one bracketed token already taken above.
+      if (spans.slice(0, bracketed).some((s) => from >= s.from && from < s.to)) continue;
+      runs.add(run);
+      spans.push({ from, to: from + m[0].length });
+    }
+  }
   if (runs.size === 0) return { name };
   if (runs.size > 1) return { name, conflict: true };
+  spans.sort((a, b) => a.from - b.from);
   let rest = "";
   let at = 0;
   for (const { from, to } of spans) {
@@ -89,6 +139,22 @@ export function readUnnumberedPrintRun(name: string): {
   rest = (rest + name.slice(at)).trim();
   if (!rest) return { name };
   return { name: rest, unnumberedPrintRun: [...runs][0] };
+}
+
+/**
+ * NEO-790: a text that may be nothing but the token. "PR5493" / "(PR 5493)"
+ * alone is the run and leaves NO text (a team cell, a tag cell or a line piece
+ * that is only the token must not stay behind as a "team named PR5493"); any
+ * other text has its token read out as `readUnnumberedPrintRun` does, and two
+ * different runs in it are no run (the text is left as it came).
+ */
+export function takeUnnumberedPrintRun(text: string): { text: string; run?: number } {
+  const whole = unnumberedPrintRunFromToken(text);
+  if (whole !== undefined) return { text: "", run: whole };
+  const read = readUnnumberedPrintRun(text);
+  return read.unnumberedPrintRun === undefined
+    ? { text: read.name }
+    : { text: read.name, run: read.unnumberedPrintRun };
 }
 
 /** `readUnnumberedPrintRun` without the conflict flag: a conflict reads as no run. */
@@ -108,6 +174,6 @@ export function splitUnnumberedPrintRun(name: string): {
 export function unnumberedPrintRunFromToken(token: string): number | undefined {
   const m = UNNUMBERED_PRINT_RUN_TOKEN.exec(token.trim());
   if (!m) return undefined;
-  const run = Number(m[1].replace(/,/g, ""));
+  const run = Number((m[1] ?? m[2] ?? m[3]).replace(/,/g, ""));
   return isUnnumberedPrintRun(run) ? run : undefined;
 }

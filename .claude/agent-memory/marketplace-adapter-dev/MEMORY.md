@@ -130,3 +130,4 @@
 - [Unconfirmed lookup = every unanswered POST is a hold](reference_unconfirmed_lookup_turns_every_unanswered_post_into_a_hold.md) — found/unconfirmed lookup: 429/503 `posting` links hold mayBeListed; 429 is the case to decide
 - [Fault after the router via res.locals](reference_fault_after_the_router_via_res_locals.md) — lost-create style fault: flag + next(), router swaps the answer; spend-at-match; count via control route
 - [Owner-mode sync actor seam](reference_owner_mode_sync_actor_seam.md) — share an admin action body with an identity-less owner run: *For fn + SyncActor, internal twins, force BSC-only
+- [Bracket readers collide with note droppers](reference_bracket_readers_collide_with_note_droppers.md) — read raw before cleaners drop brackets; SL `[..]` is the variation marker; team chips trailing-only

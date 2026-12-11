@@ -225,4 +225,20 @@ describe("an unnumbered print-run token (NEO-790)", () => {
     expect(isBscAttributeLabel("Seattle Mariners", [])).toBe(false);
     expect(isBscAttributeLabel("PR", [])).toBe(false);
   });
+
+  test.each(["(PR5493)", "[PR 5493]", "[PR: 5,493]"])("NEO-790: a bracketed %s token is the run", (token) => {
+    expect(normalizeBscAttributeTokens(["AU", token])).toStrictEqual({
+      attributes: ["AU"],
+      unnumberedPrintRun: 5493,
+    });
+  });
+
+  test("NEO-790: '(Gold PR500)' as a token is no run", () => {
+    expect(normalizeBscAttributeTokens(["(Gold PR500)"]).unnumberedPrintRun).toBeUndefined();
+  });
+
+  test("isBscAttributeLabel still holds for a team value that is all tokens", () => {
+    expect(isBscAttributeLabel("AU SN1", [])).toBe(true);
+    expect(isBscAttributeLabel("AU  SN1", ["AU", "SN1"])).toBe(true);
+  });
 });

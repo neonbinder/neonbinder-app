@@ -66,7 +66,10 @@ import { SL_SELECTOR_BUDGET } from "./selectorBudgets";
 // skip a paused side via `resolvableSides`; these guards are the adapter's own
 // backstop for any caller that reaches it directly.
 import { isPlatformPaused } from "../marketplacePause";
-import { splitUnnumberedPrintRun } from "../../lib/cards/unnumbered-print-run";
+import {
+  splitUnnumberedPrintRun,
+  unnumberedPrintRunFromToken,
+} from "../../lib/cards/unnumbered-print-run";
 import { pausedSyncMessage } from "../selectorSyncStore";
 // NEO-321 follow-up — a structured reason beside `success: false`, and the
 // self-imposed-limiter log line.
@@ -1423,6 +1426,11 @@ export function parseSlVariationMarker(desc: string): {
   // A bracket holding only an attribute token describes the card rather than
   // naming a second version of it.
   if (SL_BRACKET_ATTRIBUTE_TOKENS.has(inner.toUpperCase())) {
+    return { isVariation: false, residual: desc };
+  }
+  // NEO-790: so does a bracket holding only a print-run token ("[PR 5493]"):
+  // `tokenizeSlDescription` reads it as the card's run, with its brackets.
+  if (unnumberedPrintRunFromToken(inner) !== undefined) {
     return { isVariation: false, residual: desc };
   }
   const residual = (desc.slice(0, m.index) + desc.slice(m.index! + m[0].length))

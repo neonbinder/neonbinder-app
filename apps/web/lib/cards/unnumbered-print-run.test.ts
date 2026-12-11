@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
 import {
   isUnnumberedPrintRun,
+  readBracketedUnnumberedPrintRun,
   readUnnumberedPrintRun,
   splitUnnumberedPrintRun,
+  takeUnnumberedPrintRun,
   unnumberedPrintRunFromToken,
 } from "./unnumbered-print-run";
 
@@ -180,5 +182,83 @@ describe("unnumberedPrintRunFromToken (NEO-790)", () => {
     expect(unnumberedPrintRunFromToken(`PR${pad}x`)).toBeUndefined();
     expect(unnumberedPrintRunFromToken(`PR :${pad}5,493`)).toBe(5493);
     expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
+describe("a PR token in its own brackets (NEO-790)", () => {
+  test.each([
+    ["Darian Mensah (PR5493)", "Darian Mensah", 5493],
+    ["Darian Mensah [PR 5493]", "Darian Mensah", 5493],
+    ["Darian Mensah (PR: 5,493)", "Darian Mensah", 5493],
+    ["Darian Mensah ( pr 5493 )", "Darian Mensah", 5493],
+    ["(PR5493) Darian Mensah", "Darian Mensah", 5493],
+    ["Darian (PR5493) Mensah", "Darian Mensah", 5493],
+    ["Darian Mensah (PR5493) RC", "Darian Mensah RC", 5493],
+    ["Darian Mensah (PR5493), Miami", "Darian Mensah, Miami", 5493],
+  ])("%j is read and removed with its brackets", (input, name, run) => {
+    expect(readUnnumberedPrintRun(input)).toEqual({ name, unnumberedPrintRun: run });
+    expect(readBracketedUnnumberedPrintRun(input)).toEqual({ name, unnumberedPrintRun: run });
+  });
+
+  test.each([
+    "Darian Mensah (Gold PR500)",
+    "Darian Mensah (PR500 Gold)",
+    "Darian Mensah (PR500, RC)",
+    "Darian Mensah (PR5493]",
+    "Darian Mensah [PR5493)",
+    "Darian Mensah {PR5493}",
+    "Darian Mensah(PR5493)",
+    "Darian Mensah (PR1000001)",
+    "Darian Mensah (SPR12)",
+  ])("%j is not the bracket rule: nothing is taken by it", (input) => {
+    expect(readBracketedUnnumberedPrintRun(input)).toEqual({ name: input });
+  });
+
+  test("a bracketed token beside an unbracketed one: the same run is one run, two runs are none", () => {
+    expect(readUnnumberedPrintRun("Darian (PR100) Mensah PR100")).toEqual({
+      name: "Darian Mensah",
+      unnumberedPrintRun: 100,
+    });
+    expect(readUnnumberedPrintRun("Darian (PR100) Mensah PR200")).toEqual({
+      name: "Darian (PR100) Mensah PR200",
+      conflict: true,
+    });
+  });
+
+  test("the bracketed-only read leaves an unbracketed token alone", () => {
+    expect(readBracketedUnnumberedPrintRun("Darian Mensah PR5493")).toEqual({ name: "Darian Mensah PR5493" });
+  });
+
+  test("a bracket that is only the token is left for the whole-token readers", () => {
+    expect(readUnnumberedPrintRun("(PR5493)")).toEqual({ name: "(PR5493)" });
+    expect(unnumberedPrintRunFromToken("(PR5493)")).toBe(5493);
+    expect(unnumberedPrintRunFromToken("[PR: 5,493]")).toBe(5493);
+    expect(unnumberedPrintRunFromToken("(Gold PR500)")).toBeUndefined();
+    expect(unnumberedPrintRunFromToken("(PR5493]")).toBeUndefined();
+  });
+
+  test("a long run of open brackets and spaces is read in linear time", () => {
+    const hostile = `x ${"(PR ".repeat(50_000)}1`;
+    const started = Date.now();
+    expect(readUnnumberedPrintRun(hostile)).toEqual({ name: hostile });
+    const digits = `x (PR${"1".repeat(200_000)}`;
+    expect(readUnnumberedPrintRun(digits).unnumberedPrintRun).toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe("takeUnnumberedPrintRun (NEO-790)", () => {
+  test.each([
+    ["PR5493", "", 5493],
+    ["(PR 5493)", "", 5493],
+    ["Miami Hurricanes PR5493", "Miami Hurricanes", 5493],
+    ["PR5493 Miami", "Miami", 5493],
+  ])("%j", (input, text, run) => {
+    expect(takeUnnumberedPrintRun(input)).toEqual({ text, run });
+  });
+
+  test("text with no token, or two different runs, comes back untouched with no run", () => {
+    expect(takeUnnumberedPrintRun("Miami Hurricanes")).toEqual({ text: "Miami Hurricanes" });
+    expect(takeUnnumberedPrintRun("A PR1 B PR2")).toEqual({ text: "A PR1 B PR2" });
   });
 });

@@ -128,6 +128,30 @@ describe("parsePlayersField - unnumbered print run (NEO-714)", () => {
   );
 });
 
+describe("parsePlayersField - a bracketed PR token (NEO-790)", () => {
+  test.each(["(PR5493)", "[PR 5493]", "(PR: 5,493)"])("%s is the run and is not a paren list", (marker) => {
+    expect(parsePlayersField(`Darian Mensah ${marker}`)).toEqual({
+      players: ["Darian Mensah"],
+      teams: [],
+      unnumberedPrintRun: 5493,
+    });
+  });
+
+  test("beside a real paren list, only the lone token is the run", () => {
+    expect(parsePlayersField("League Leaders (Kyle Schwarber, Pete Alonso) (PR5493)")).toEqual({
+      players: ["Kyle Schwarber", "Pete Alonso"],
+      teams: [],
+      namePrefix: "League Leaders",
+      unnumberedPrintRun: 5493,
+    });
+  });
+
+  test("'(Gold PR500)' is a note with a word in it: no run", () => {
+    const out = parsePlayersField("Darian Mensah (Gold PR500)");
+    expect(out.unnumberedPrintRun).toBeUndefined();
+  });
+});
+
 describe("fetchBscChecklist card map - unnumbered print run (NEO-714)", () => {
   async function seedParallel(t: ReturnType<typeof convexTest>) {
     return t.run(async (ctx) => {
@@ -298,6 +322,26 @@ describe("walkSlListcards - unnumbered print run (NEO-714)", () => {
     expect(card.attributes).toContain("RC");
     expect(card.attributes ?? []).not.toContain("NUM");
     expect(card.printRun).toBeUndefined();
+  });
+
+  test.each(["(PR5493)", "[PR 5493]", "(PR: 5,493)"])("NEO-790: a bracketed %s is the run and leaves with its brackets", async (marker) => {
+    const [card] = await walk(row("11", `#11 Darian Mensah ${marker} RC`));
+    expect(card).toMatchObject({ players: ["Darian Mensah"], unnumberedPrintRun: 5493 });
+    expect(card.attributes).toContain("RC");
+    expect(card.cardName).not.toMatch(/PR|[()[\]]/);
+  });
+
+  // SportLots prints no team, only a 2-3 letter code glued on. The code is
+  // dropped as it always was; the run beside it is still read.
+  test("NEO-790: a team code beside the run does not hide it", async () => {
+    const [card] = await walk(row("11", "#11 Darian Mensah MIA PR5493"));
+    expect(card).toMatchObject({ players: ["Darian Mensah"], unnumberedPrintRun: 5493 });
+    expect(card.teams ?? []).toEqual([]);
+  });
+
+  test("NEO-790: '(Gold PR500)' is not read", async () => {
+    const [card] = await walk(row("11", "#11 Darian Mensah (Gold PR500)"));
+    expect(card.unnumberedPrintRun).toBeUndefined();
   });
 
   test("a plain card carries no unnumberedPrintRun key", async () => {

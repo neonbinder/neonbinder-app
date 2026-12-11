@@ -60,7 +60,10 @@ import {
 // backslash it uses for an accent, soft hyphens, zero-width characters). Ids,
 // slugs and `platformRef` are never passed through it.
 import { cleanseExternalName } from "../../lib/entities/cleanse-name";
-import { splitUnnumberedPrintRun } from "../../lib/cards/unnumbered-print-run";
+import {
+  splitUnnumberedPrintRun,
+  takeUnnumberedPrintRun,
+} from "../../lib/cards/unnumbered-print-run";
 import { CHIP_ORDER as CHIP_CATALOGUE_ORDER, takeTrailingChipTokens } from "../../lib/cards/chip-name-tokens";
 import { CARD_NOTES_MAX } from "../cardNotes";
 // NEO-321 follow-up — a structured reason beside `success: false`, and the
@@ -1364,6 +1367,28 @@ function takeChipsFrom(names: readonly string[]): { names: string[]; chips: stri
     return taken.name;
   });
   return { names: out, chips: CHIP_CATALOGUE_ORDER.filter((chip) => found.has(chip)) };
+}
+
+/**
+ * NEO-790: BSC's `teamName` read the way its player name is. The PR print run
+ * (`readUnnumberedPrintRun`, anywhere as its own token, bracketed too) and the
+ * TRAILING chip letters (`takeTrailingChipTokens`, so "AS Roma" stays a club)
+ * come off the team text and are handed back as attribute tokens ("PR5493",
+ * "LL") for `normalizeBscAttributeTokens`, the one reader of a card's tokens.
+ * Jason: "this is true of all attributes not just Print Run". A team text that
+ * is nothing but those tokens comes back empty: no team, never a team named
+ * "LL". Two different runs are not guessed between: nothing is taken.
+ */
+export function takeBscTeamAttributeTokens(teamName: string): {
+  team: string;
+  tokens: string[];
+} {
+  const run = takeUnnumberedPrintRun(teamName);
+  const chips = takeTrailingChipTokens(run.text);
+  return {
+    team: chips.name,
+    tokens: [...(run.run !== undefined ? [`PR${run.run}`] : []), ...chips.chips],
+  };
 }
 
 /** The `chips` key, only when there is a claim (the common row stays `{ players, teams }`). */
@@ -2934,8 +2959,16 @@ async function fetchBscCardTeamNameAttempt(
         `[fetchBscCardTeamNameRaw] card-listing attribute list not representable bscCardId=${bscCardId}`,
       );
     }
+    // NEO-790: a real team value can still carry attribute tokens ("Seattle
+    // Mariners PR5493", "Mariners LL"): they come off the team and join the
+    // card's tokens (after BSC's own bounded list, a fixed vocabulary plus one
+    // run, so they cannot push a valid row over the bound).
+    const fromTeam = teamIsAttributeLabel
+      ? { team: "", tokens: [] as string[] }
+      : takeBscTeamAttributeTokens(teamNameValue);
+    attributeTokens = [...attributeTokens, ...fromTeam.tokens];
     const { printRun } = normalizeBscAttributeTokens(attributeTokens);
-    const upstreamTeamName = teamIsAttributeLabel ? "" : teamNameValue;
+    const upstreamTeamName = fromTeam.team;
     const { names: teamNames, unrepresentable: splitUnrepresentable } =
       splitMarketplaceTeamNames(upstreamTeamName);
     // NEO-333 (security review N1): the raw string is bounded HERE, at the
