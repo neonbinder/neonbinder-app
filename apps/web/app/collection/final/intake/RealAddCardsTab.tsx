@@ -399,6 +399,8 @@ function AddCardsScreen({
   } | null>(null);
   /** The setup's variant before the pick that raised `setChoice`; Cancel puts it back. */
   const variantBeforeChoice = useRef<VariantPick | null | undefined>(undefined);
+  /** Counts live picks and returns to the run's own set: only the latest pick's answer may raise the question. */
+  const pickSeq = useRef(0);
   const pickedHome = homes.some((h) => h.id === homeId) ? homeId : (homes[0]?.id ?? "");
   // Leaving a run (New run, Back) leaves its Min price behind: carried over, it
   // would lift the hold and send the next drop into a listing box with no press.
@@ -844,10 +846,13 @@ function AddCardsScreen({
     runId: Id<"intakeRuns">,
     pick: VariantPick,
     matched?: "keep" | "again",
-  ): Promise<"applied" | "asked" | "refused"> => {
+    seq?: number,
+  ): Promise<"applied" | "asked" | "refused" | "stale"> => {
     try {
       const answer = await setRunVariant({ runId, variantId: pick.variantId, matched });
       if (answer) {
+        // A later pick, or a return to the run's own set, has overtaken this one: nothing to ask.
+        if (seq !== undefined && seq !== pickSeq.current) return "stale";
         setSetChoice({ runId, pick, count: answer.choose, fromTitle: targetTitle ?? "the current set" });
         return "asked";
       }
@@ -940,6 +945,21 @@ function AddCardsScreen({
   /** The set pick was dropped: the run keeps its set, and so does the next New run. */
   const dropPendingSetPick = (variantId: string) => {
     if (pendingOpen.current?.variantId === variantId) pendingOpen.current = null;
+    sayTrayAgain();
+  };
+  /**
+   * A pick landed back on the run's own set while an earlier pick was held back or still
+   * in flight: that pick no longer stands, so neither does its question.
+   */
+  const dropStaleSetPick = () => {
+    pickSeq.current += 1;
+    if (!setChoice && variantBeforeChoice.current === undefined) return;
+    if (variantBeforeChoice.current !== undefined) setVariant(variantBeforeChoice.current);
+    variantBeforeChoice.current = undefined;
+    if (setChoice) {
+      if (pendingOpen.current?.variantId === setChoice.pick.variantId) pendingOpen.current = null;
+      setSetChoice(null);
+    }
     sayTrayAgain();
   };
   const closeSetChoice = () => {
@@ -1050,11 +1070,17 @@ function AddCardsScreen({
           // The tray's region stays quiet while the drill is open; the fold (below) opens what the pick needs.
           setTrayQuiet(true);
           if (!run) return true;
-          const result = await changeRunSet(run._id, pick);
+          pickSeq.current += 1;
+          const result = await changeRunSet(run._id, pick, undefined, pickSeq.current);
           if (result === "refused") dropPendingSetPick(pick.variantId);
-          if (result === "applied") variantBeforeChoice.current = undefined;
+          if (result === "applied") {
+            variantBeforeChoice.current = undefined;
+            // This pick took effect, so an earlier held-back one has nothing left to ask.
+            setSetChoice(null);
+          }
           return result === "applied";
         }}
+        onReturn={dropStaleSetPick}
         onFold={(pick) => {
           expectOpen({ via: "pick", variantId: pick.variantId });
           setTrayQuiet(true);
@@ -1417,6 +1443,7 @@ function RealSetButton({
   currentVariantId,
   onPick,
   onFold,
+  onReturn,
   buttonRef,
 }: {
   open: boolean;
@@ -1431,6 +1458,8 @@ function RealSetButton({
   onPick: (pick: VariantPick | null) => Promise<boolean>;
   /** The panel folded after `onPick` took a new variant while it was open. */
   onFold: (pick: VariantPick) => void;
+  /** A pick made in the open panel came back to the run's own variant. */
+  onReturn: () => void;
   buttonRef: RefObject<HTMLButtonElement | null>;
 }) {
   const [drill, setDrill] = useState<Drill>(EMPTY_DRILL);
@@ -1451,6 +1480,16 @@ function RealSetButton({
   /** The last variant `onPick` took while the panel was open; cleared by the fold. */
   const landed = useRef<VariantPick | null>(null);
   const folding = useRef(false);
+  /**
+   * Back on the run's own variant: a pick that was held back no longer stands, so it never folds.
+   * Not when that variant is the pick itself (a live commit that took effect).
+   */
+  const returned = (variantId: string) => {
+    if (landed.current?.variantId === variantId) return;
+    landed.current = null;
+    onReturn();
+  };
+  const returnedOnEffect = useEffectEvent(returned);
   const { set: settleLater, flush, cancel } = useSettledPick<VariantPick>((pick) => {
     landed.current = pick;
     const quiet = folding.current;
@@ -1467,6 +1506,7 @@ function RealSetButton({
     if (drill === drillAtOpen.current || !checklistId || checklistTitle === null || checklistId === currentVariantId) {
       // Back up the drill, or back on the run's own variant: a pick replaced before it settled does nothing.
       cancel();
+      if (drill !== drillAtOpen.current && checklistId && checklistId === currentVariantId) returnedOnEffect(checklistId);
       return;
     }
     settleLater({ variantId: checklistId as Id<"selectorOptions">, title: checklistTitle });
@@ -1522,6 +1562,8 @@ function RealSetButton({
               if (!state.checklist || !checklistId || checklistTitle === null) return false;
               if (checklistId !== currentVariantId) {
                 settleLater({ variantId: checklistId as Id<"selectorOptions">, title: checklistTitle });
+              } else {
+                returned(checklistId);
               }
               close();
               return true;

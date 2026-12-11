@@ -5464,4 +5464,44 @@ describe("RealAddCardsTab asks before a set change re-matches matched scans (NEO
     expect(setVariant()).toHaveBeenLastCalledWith({ runId: RUN_ID, variantId: "v2", matched: "again" });
     expect(dialog()).toBeNull();
   });
+
+  describe("the question follows the latest pick", () => {
+    const drillTo = async (variantId: string, title: string) => {
+      mocks.data.nextPick = { variantId, title, name: "Base" };
+      await pickLive();
+    };
+
+    it("a held-back pick, then a drill back to the run's own set: nothing is asked when the panel folds", async () => {
+      open(3);
+      await pickLive();
+      await drillTo("v1", TITLE);
+      expect(setVariant()).toHaveBeenCalledTimes(1);
+      await foldPanel();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(setButton().textContent).toContain(TITLE);
+    });
+
+    it("a held-back pick, then Pick it on the run's own set: nothing is asked", async () => {
+      open(3);
+      await pickLive();
+      await drillTo("v1", TITLE);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Pick it" }));
+      });
+      await settle();
+      expect(setVariant()).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("a held-back pick, then another held-back pick: the question names the latest", async () => {
+      open(3);
+      await pickLive();
+      await drillTo("v3", "1990 Topps Base");
+      expect(setVariant()).toHaveBeenCalledTimes(2);
+      await foldPanel();
+      expect(screen.queryByRole("dialog", { name: `Switch to ${NEXT}?` })).toBeNull();
+      expect(screen.getByRole("dialog", { name: "Switch to 1990 Topps Base?" })).toBeTruthy();
+      expect(screen.getByText("3 cards matched in 1988 Topps Base aren't saved yet.")).toBeTruthy();
+    });
+  });
 });
