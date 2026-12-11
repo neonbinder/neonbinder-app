@@ -12,9 +12,11 @@
  *               condition bucket) and the card's `listingOutbox` row;
  *   - MySlabs   `myslabsListingLinks` (the same read `releaseMyslabsPosting`
  *               makes) and the card's `listingOutbox` row;
- *   - BSC       no per-card record exists: the card's BSC link, its copies in
- *               LISTED boxes (`listingOutbox.listsOnMarketplaces`), its set's
- *               BSC sync record and the card's `listingOutbox` row.
+ *   - BSC       no per-card record exists: the card's BSC link, the copies
+ *               BSC would push (the drain's own fold: non-graded, with a
+ *               condition, in LISTED boxes, `listingOutbox.listsOnMarketplaces`),
+ *               the variant's year (the era), its set's BSC sync record and the
+ *               card's `listingOutbox` row.
  */
 import { v } from "convex/values";
 import { query } from "./_generated/server";
@@ -22,6 +24,9 @@ import type { QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { requireSignedIn } from "./auth";
 import { carriesPlatformRef, listsOnMarketplaces, type ListingPlatform } from "./listingOutbox";
+import { PHOTO_REFRESH_GAVE_UP_DETAIL } from "./listingDrain";
+import { bscConditionFor, bscEraForYear, type BscEra } from "./lib/bscConditions";
+import { hasListingCondition } from "./lib/listingReadiness";
 import { bscListedOn, ebayListedOn, myslabsListedOn } from "../lib/collection/listed-on";
 
 /** A card has at most one eBay link per condition bucket (four today). */
@@ -46,18 +51,28 @@ async function outboxPending(
   return row !== null;
 }
 
-/** The for-sale count the BSC drain folds in: copies sitting in LISTED boxes (`foldBscTargets`). */
-async function forSaleCountInListedBoxes(
+/** The deepest selector chain walked up to a variant's year row. */
+const YEAR_WALK_DEPTH = 16;
+
+/**
+ * The BSC raw conditions the drain would push for this card: the distinct
+ * `bscConditionFor` of every copy `foldBscTargets` keeps (a copy in a LISTED
+ * box, quantity a whole number of at least 1, not graded, with a condition).
+ * Graded and condition-less copies are never pushed, so they do not count.
+ * Empty when the variant's year gives no era (the drain lists nothing then).
+ */
+async function pushableBscConditions(
   ctx: QueryCtx,
   ownerId: string,
   cardId: Id<"cardChecklist">,
-): Promise<number> {
+  variantId: Id<"selectorOptions">,
+): Promise<Set<string>> {
   const lines = await ctx.db
     .query("collectionCopies")
     .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
     .take(COPY_LINES_READ);
   const lists = new Map<string, boolean>();
-  let count = 0;
+  const nbConditions = new Set<NonNullable<(typeof lines)[number]["condition"]>>();
   for (const line of lines) {
     if (!Number.isInteger(line.quantity) || line.quantity < 1) continue;
     let homeLists = lists.get(line.homeId);
@@ -66,9 +81,24 @@ async function forSaleCountInListedBoxes(
       homeLists = home !== null && home.ownerId === ownerId && listsOnMarketplaces(home);
       lists.set(line.homeId, homeLists);
     }
-    if (homeLists) count += line.quantity;
+    if (!homeLists) continue;
+    if (line.grading !== undefined) continue;
+    if (line.condition === undefined || !hasListingCondition(line.condition)) continue;
+    nbConditions.add(line.condition);
   }
-  return count;
+  if (nbConditions.size === 0) return new Set();
+
+  let era: BscEra | null = null;
+  let cursor = await ctx.db.get(variantId);
+  for (let depth = 0; cursor && depth < YEAR_WALK_DEPTH; depth += 1) {
+    if (cursor.level === "year") {
+      era = bscEraForYear(cursor.value);
+      break;
+    }
+    cursor = cursor.parentId ? await ctx.db.get(cursor.parentId) : null;
+  }
+  if (era === null) return new Set();
+  return new Set([...nbConditions].map((c) => bscConditionFor(c, era as BscEra) as string));
 }
 
 export const forCard = query({
@@ -101,12 +131,12 @@ export const forCard = query({
       outboxPending: await outboxPending(ctx, ownerId, "myslabs", args.cardId),
     });
 
-    // BSC: nothing else is read for a card with no BSC link or none for sale.
+    // BSC: nothing else is read for a card with no BSC link or nothing BSC would push.
     let bsc: "listed" | "queued" | "off" = "off";
     const card = await ctx.db.get(args.cardId);
     if (card && carriesPlatformRef(card, "bsc")) {
-      const forSaleCount = await forSaleCountInListedBoxes(ctx, ownerId, args.cardId);
-      if (forSaleCount > 0) {
+      const pushable = await pushableBscConditions(ctx, ownerId, args.cardId, card.selectorOptionId);
+      if (pushable.size > 0) {
         const record = await ctx.db
           .query("marketplaceListingSyncs")
           .withIndex("by_owner_variant_platform", (q) =>
@@ -115,14 +145,20 @@ export const forCard = query({
           .unique();
         bsc = bscListedOn({
           cardId: args.cardId,
+          bscRef: card.platformData?.bsc?.ref,
           hasBscLink: true,
-          forSaleCount,
+          pushableConditions: pushable.size,
           outboxPending: await outboxPending(ctx, ownerId, "bsc", args.cardId),
           sync: record
             ? {
                 lastSuccessAt: record.lastSuccessAt,
                 status: record.status,
-                problems: record.problems,
+                problems: record.problems.map((p) => ({
+                  ...(p.cardId !== undefined ? { cardId: p.cardId } : {}),
+                  ...(p.platformCardId !== undefined ? { platformCardId: p.platformCardId } : {}),
+                  reason: p.reason,
+                  photoRefreshGaveUp: p.reason === "rejected" && p.detail === PHOTO_REFRESH_GAVE_UP_DETAIL,
+                })),
                 problemsTotal: record.problemsTotal,
               }
             : null,

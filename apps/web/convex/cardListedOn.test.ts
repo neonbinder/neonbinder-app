@@ -88,7 +88,14 @@ const box = (s: S, listedOnMarketplaces?: boolean) =>
     }),
   );
 
-const copyIn = (s: S, homeId: Id<"collectionContainers">, quantity = 1) =>
+type CopyCondition = "Mint" | "Near Mint" | "Excellent" | "Very Good" | "Good" | "Poor";
+
+/** A copy line; a raw Near Mint one unless told otherwise (the drain pushes a conditioned, non-graded copy). */
+const copyIn = (
+  s: S,
+  homeId: Id<"collectionContainers">,
+  opts: { quantity?: number; condition?: CopyCondition | null; graded?: boolean } = {},
+) =>
   s.t.run((ctx) =>
     ctx.db.insert("collectionCopies", {
       ownerId: ME.subject,
@@ -96,14 +103,21 @@ const copyIn = (s: S, homeId: Id<"collectionContainers">, quantity = 1) =>
       variantId: s.fx.baseId,
       setId: s.fx.setId,
       homeId,
-      quantity,
+      quantity: opts.quantity ?? 1,
+      ...(opts.condition === null ? {} : { condition: opts.condition ?? "Near Mint" }),
+      ...(opts.graded ? { grading: { grader: "PSA" as const, grade: "9" } } : {}),
       lastUpdated: 0,
     }),
   );
 
 const bscRecord = (
   s: S,
-  extra: { lastSuccessAt?: number; status?: "idle" | "running" | "error"; problems?: Array<{ cardId?: Id<"cardChecklist">; reason: "rejected" }>; problemsTotal?: number } = {},
+  extra: { lastSuccessAt?: number; status?: "idle" | "running" | "error"; problems?: Array<{
+      cardId?: Id<"cardChecklist">;
+      platformCardId?: string;
+      reason: "rejected" | "noPrice" | "notOnSheet" | "graded" | "noCondition" | "sharedLink";
+      detail?: string;
+    }>; problemsTotal?: number } = {},
 ) =>
   s.t.run((ctx) =>
     ctx.db.insert("marketplaceListingSyncs", {
@@ -130,7 +144,7 @@ describe("cardListedOn.forCard (NEO-793)", () => {
     expect(await read(s, s.fx.gooden1)).toEqual({ bsc: "off", ebay: "off", myslabs: "off" });
   });
 
-  test("eBay: a live link is listed, a draft is queued, an ended one is off, a pending row is queued", async () => {
+  test("eBay: a live link is listed, an ended one is off, a pending row is queued", async () => {
     const s = await setup();
     const link = await ebayLink(s, "ended");
     expect((await read(s, s.fx.gooden1)).ebay).toBe("off");
@@ -143,6 +157,14 @@ describe("cardListedOn.forCard (NEO-793)", () => {
     expect((await read(s, s.fx.gooden1)).ebay).toBe("listed");
   });
 
+  test("eBay: a draft left by a refused publish (no pending row) is off; with a pending row it is queued", async () => {
+    const s = await setup();
+    await ebayLink(s, "draft");
+    expect((await read(s, s.fx.gooden1)).ebay).toBe("off");
+    await outbox(s, "ebay");
+    expect((await read(s, s.fx.gooden1)).ebay).toBe("queued");
+  });
+
   test("eBay: one live condition bucket makes the card listed, whatever the others are", async () => {
     const s = await setup();
     await ebayLink(s, "ended", { conditionCode: "NM" });
@@ -150,18 +172,16 @@ describe("cardListedOn.forCard (NEO-793)", () => {
     expect((await read(s, s.fx.gooden1)).ebay).toBe("listed");
   });
 
-  test("MySlabs: live and pending are listed; posting with no pending row, ended and sold are off", async () => {
+  test("MySlabs: only live is listed; posting, pending (also set for a sold slab), ended and sold are off", async () => {
     const s = await setup();
     const link = await myslabsLink(s, "posting");
     expect((await read(s, s.fx.gooden1)).myslabs).toBe("off");
-    for (const status of ["ended", "sold"] as const) {
+    for (const status of ["pending", "ended", "sold"] as const) {
       await s.t.run((ctx) => ctx.db.patch(link, { status }));
       expect((await read(s, s.fx.gooden1)).myslabs).toBe("off");
     }
-    for (const status of ["live", "pending"] as const) {
-      await s.t.run((ctx) => ctx.db.patch(link, { status }));
-      expect((await read(s, s.fx.gooden1)).myslabs).toBe("listed");
-    }
+    await s.t.run((ctx) => ctx.db.patch(link, { status: "live" }));
+    expect((await read(s, s.fx.gooden1)).myslabs).toBe("listed");
   });
 
   test("MySlabs: a pending row with nothing live is queued; with a live slab it stays listed", async () => {
@@ -269,6 +289,73 @@ describe("cardListedOn.forCard (NEO-793)", () => {
     await s.t.run((ctx) =>
       ctx.db.patch(record, { problems: [{ cardId: s.fx.gooden1, reason: "rejected" }], problemsTotal: 1 }),
     );
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
+  });
+
+  test("BSC (W1): a duplicate_sheet_row, stored with only the card's own BSC ref and no card id, is off", async () => {
+    const s = await setup();
+    await copyIn(s, await box(s));
+    const ref = (await s.t.run((ctx) => ctx.db.get(s.fx.gooden1)))!.platformData!.bsc!.ref!;
+    const record = await bscRecord(s, { problems: [{ platformCardId: "someone-elses-ref", reason: "rejected" }], problemsTotal: 1 });
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("listed");
+    await s.t.run((ctx) => ctx.db.patch(record, { problems: [{ platformCardId: ref, reason: "rejected" }] }));
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
+  });
+
+  test("BSC: graded and condition-less copies are never pushed, so they are off alone and ignored beside a raw copy", async () => {
+    const s = await setup();
+    const home = await box(s);
+    await bscRecord(s);
+    await copyIn(s, home, { graded: true });
+    await copyIn(s, home, { condition: null });
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
+    await outbox(s, "bsc");
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
+    await copyIn(s, home, { condition: "Excellent" });
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("queued");
+  });
+
+  test("BSC: a variant whose year gives no era lists nothing", async () => {
+    const s = await setup();
+    await copyIn(s, await box(s));
+    await bscRecord(s);
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("listed");
+    await s.t.run((ctx) => ctx.db.patch(s.fx.yearId, { value: "unknown" }));
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
+  });
+
+  test("BSC: a problem on one condition does not blank the conditions the drain pushed", async () => {
+    const s = await setup();
+    const home = await box(s);
+    await copyIn(s, home, { condition: "Near Mint" });
+    await copyIn(s, home, { condition: "Mint" }); // folds into the same BSC condition in the modern era
+    await bscRecord(s, { problems: [{ cardId: s.fx.gooden1, reason: "noPrice" }], problemsTotal: 1 });
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
+    await copyIn(s, home, { condition: "Excellent" });
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("listed");
+  });
+
+  test("BSC: graded and no-condition problems, and a photo refresh that gave up, leave the pushed stock listed", async () => {
+    const s = await setup();
+    await copyIn(s, await box(s));
+    const gaveUp = "NeonBinder couldn't send this card's new photo after several tries. Edit or replace the photo to try again.";
+    await bscRecord(s, {
+      problems: [
+        { cardId: s.fx.gooden1, reason: "graded" },
+        { cardId: s.fx.gooden1, reason: "noCondition" },
+        { cardId: s.fx.gooden1, reason: "rejected", detail: gaveUp },
+      ],
+      problemsTotal: 3,
+    });
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("listed");
+  });
+
+  test("BSC: a shared BSC id blocks the card whole", async () => {
+    const s = await setup();
+    const home = await box(s);
+    await copyIn(s, home, { condition: "Near Mint" });
+    await copyIn(s, home, { condition: "Excellent" });
+    await bscRecord(s, { problems: [{ cardId: s.fx.gooden1, reason: "sharedLink" }], problemsTotal: 1 });
     expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
   });
 
