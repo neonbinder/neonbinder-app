@@ -72,6 +72,14 @@ const MAX_SPORTS = 100;
 /** Insert/parallel rows read to find one card of a set with no Base (NEO-791). */
 const NO_BASE_PROBE_INSERTS = 200;
 const NO_BASE_PROBE_PARALLELS = 50;
+/**
+ * Rows plus cards one `setsToBuild` call may read, across ALL no-Base
+ * candidates together, to find their probe cards (NEO-791). Each candidate is
+ * bounded by the two caps above, but a hundred of them are not; this keeps the
+ * whole query under Convex's read limit. Spent, the remaining no-Base sets stay
+ * listed and the answer says `truncated`.
+ */
+export const NO_BASE_PROBE_BUDGET = 3000;
 
 type Row = Doc<"selectorOptions">;
 
@@ -172,49 +180,83 @@ async function currentYearBscSets(
   return { candidates, sports: sportList, truncated };
 }
 
+/** The shared read budget of one `setsToBuild` call's no-Base probes. */
+type ProbeBudget = {
+  left: number;
+  /** The budget is spent: no further probe reads anything. */
+  exhausted: boolean;
+  /** A probe stopped at the budget or a per-level cap, so `total` is a floor. */
+  truncated: boolean;
+};
+
 /**
  * NEO-791 — does any ONE card under a Base-less set carry a BSC ref? The probe is
  * the first card of the first insert or parallel row that holds cards (Q1,
  * Jason: "any one card"), found through the rows' own counts so an empty row is
  * not read. Bounded: `NO_BASE_PROBE_INSERTS` insert rows per type and
- * `NO_BASE_PROBE_PARALLELS` parallel rows per insert; past them no card was found,
- * so the set stays listed.
+ * `NO_BASE_PROBE_PARALLELS` parallel rows per insert, and every row or card read
+ * is charged to `budget`, shared by every candidate in the query. Past a cap or
+ * the budget no card was found, so the set stays listed and `budget.truncated`
+ * says so.
  */
 async function noBaseHasLinkedCard(
   ctx: Pick<QueryCtx, "db">,
   variantTypes: readonly Row[],
+  budget: ProbeBudget,
 ): Promise<boolean> {
-  const firstCard = (rowId: Id<"selectorOptions">) =>
-    ctx.db
+  if (budget.exhausted) return false;
+  // One card read, or false once the budget cannot pay for it.
+  const firstCard = async (rowId: Id<"selectorOptions">) => {
+    if (budget.left <= 0) {
+      budget.exhausted = true;
+      budget.truncated = true;
+      return undefined;
+    }
+    budget.left -= 1;
+    return ctx.db
       .query("cardChecklist")
       .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", rowId))
       .first();
-  for (const type of variantTypes) {
-    if (type.subtreeCardCount === 0) continue;
-    const inserts = await ctx.db
+  };
+  // Up to `cap` child rows, as many as the budget pays for; one more is peeked
+  // to learn whether the cap or the budget cut the read short.
+  const childRows = async (
+    level: "insert" | "parallel",
+    parentId: Id<"selectorOptions">,
+    cap: number,
+  ) => {
+    const room = Math.min(cap, budget.left);
+    const rows = await ctx.db
       .query("selectorOptions")
       .withIndex("by_level_and_parent", (q) =>
-        q.eq("level", "insert").eq("parentId", type._id),
+        q.eq("level", level).eq("parentId", parentId),
       )
-      .take(NO_BASE_PROBE_INSERTS);
-    for (const insert of inserts) {
+      .take(room + 1);
+    budget.left = Math.max(0, budget.left - rows.length);
+    if (rows.length > room) {
+      budget.truncated = true;
+      if (room < cap) budget.exhausted = true;
+    }
+    return rows.slice(0, room);
+  };
+  for (const type of variantTypes) {
+    if (type.subtreeCardCount === 0) continue;
+    for (const insert of await childRows("insert", type._id, NO_BASE_PROBE_INSERTS)) {
       if ((insert.cardCount ?? 0) > 0) {
         const card = await firstCard(insert._id);
-        if (card !== null) return cardIsBscLinked(card);
+        if (budget.exhausted) return false;
+        if (card !== null && card !== undefined) return cardIsBscLinked(card);
       }
       if (insert.subtreeCardCount === 0) continue;
-      const parallels = await ctx.db
-        .query("selectorOptions")
-        .withIndex("by_level_and_parent", (q) =>
-          q.eq("level", "parallel").eq("parentId", insert._id),
-        )
-        .take(NO_BASE_PROBE_PARALLELS);
-      for (const parallel of parallels) {
+      for (const parallel of await childRows("parallel", insert._id, NO_BASE_PROBE_PARALLELS)) {
         if ((parallel.cardCount ?? 0) === 0) continue;
         const card = await firstCard(parallel._id);
-        if (card !== null) return cardIsBscLinked(card);
+        if (budget.exhausted) return false;
+        if (card !== null && card !== undefined) return cardIsBscLinked(card);
       }
+      if (budget.exhausted) return false;
     }
+    if (budget.exhausted) return false;
   }
   return false;
 }
@@ -260,6 +302,11 @@ export const setsToBuild = query({
     );
 
     const listed: Candidate[] = [];
+    const probeBudget: ProbeBudget = {
+      left: NO_BASE_PROBE_BUDGET,
+      exhausted: false,
+      truncated: false,
+    };
 
     // One read per set: its Base's variant types, then one card probe.
     for (const candidate of candidates) {
@@ -278,7 +325,7 @@ export const setsToBuild = query({
         // Several Bases: no single Base to read, so it is not listed.
         if (
           picked.blockedReason === BLOCKED_NO_BASE &&
-          !(await noBaseHasLinkedCard(ctx, variantTypes))
+          !(await noBaseHasLinkedCard(ctx, variantTypes, probeBudget))
         ) {
           listed.push(candidate);
         }
@@ -305,7 +352,7 @@ export const setsToBuild = query({
       })),
       total: listed.length,
       capped: listed.length > SETS_TO_BUILD_CAP,
-      truncated,
+      truncated: truncated || probeBudget.truncated,
       sports,
     };
   },
@@ -313,9 +360,10 @@ export const setsToBuild = query({
 
 /**
  * Which door one listed set shows: "setUp" exactly when the Set Up wizard
- * accepts it (`setUpStateOf(...).eligible`, the wizard's own function: exactly
- * one Base, and either zero cards in the subtree or, with cards, a marketplace
- * side some part could still be linked on, NEO-779); anything else, including
+ * accepts it (`setUpStateOf(...).eligible`, the wizard's own function: at most
+ * one Base, no Base only with zero cards, and either zero cards in the subtree
+ * or, with cards, a marketplace side some part could still be linked on,
+ * NEO-779); anything else, including
  * an id that is not a set, is "sync" (the Set Builder, whose column syncs
  * Variant Types on entry). Read per row, on demand, so the list stays cheap.
  */

@@ -129,7 +129,7 @@ describe("the Sets to Build page", () => {
     expect(await screen.findByText("2026 Topps Chrome")).toBeTruthy();
     expect(screen.getByText("Baseball")).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Showing 1 set");
     await act(async () => resolveDoor("setUp"));
     const link = await screen.findByRole("link", { name: "Set up 2026 Topps Chrome" });
     expect(link.getAttribute("href")).toBe("/admin/set-builder/set-up?set=s1");
@@ -167,12 +167,35 @@ describe("the Sets to Build page", () => {
     expect(screen.queryByText(/Couldn/)).toBeNull();
   });
 
-  it("draws only the heading while the read is out", () => {
+  it("draws only the heading, and an empty status region, while the read is out", () => {
     mocks.query.mockReturnValue(new Promise(() => {}));
     draw();
     expect(screen.getByRole("heading", { name: "Sets to Build" })).toBeTruthy();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("");
+    expect(screen.queryByRole("list")).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("announces the result in one always-mounted polite region, screen-reader only while sets are listed", async () => {
+    answer(list());
+    draw();
+    const region = screen.getByRole("status");
+    expect(region.textContent).toBe("");
+    await waitFor(() => expect(region.textContent).toBe("Showing 2 sets"));
+    // The same element the whole time, hidden from sight while rows are drawn.
+    expect(screen.getByRole("status")).toBe(region);
+    expect(region.className).toContain("sr-only");
+  });
+
+  it("turns the same region into the visible empty line when nothing is left to build", async () => {
+    mocks.query.mockImplementation((ref: string) =>
+      Promise.resolve(ref === "setsToBuild:setsToBuild" ? list({ sets: [], total: 0 }) : "sync"),
+    );
+    draw();
+    const region = screen.getByRole("status");
+    await waitFor(() => expect(region.textContent).toBe("Nothing to build. Totally caught up."));
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(region.className).not.toContain("sr-only");
   });
 
   it("says the list did not load in one line, naming no marketplace, and warns to the console", async () => {
@@ -191,7 +214,7 @@ describe("the Sets to Build page", () => {
     mocks.admin = false;
     draw();
     expect(mocks.query).not.toHaveBeenCalled();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("");
     expect(screen.queryByRole("link")).toBeNull();
   });
 });
@@ -220,6 +243,8 @@ describe("the Sport filter (NEO-791)", () => {
       </MemoryRouter>,
     );
   }
+  // The page's polite region (the `where` output is a status role too).
+  const region = () => screen.getAllByRole("status").find((el) => el.tagName === "P")!;
   const where = () => screen.getByLabelText("where").textContent;
   /** The list answers by the sport it is asked for. */
   function answerBySport(bySport: Record<string, Answer>, all: Answer) {
@@ -260,7 +285,7 @@ describe("the Sport filter (NEO-791)", () => {
     expect(where()).toBe("/admin/sets-to-build?sport=sp-bb");
   });
 
-  it("choosing a sport writes ?sport=, re-reads for it, and keeps the select filled meanwhile", async () => {
+  it("choosing a sport writes ?sport=, re-reads for it, and keeps the select and the previous rows meanwhile", async () => {
     let finish: (a: Answer) => void = () => {};
     mocks.query.mockImplementation((ref: string, args: { sportId?: string }) => {
       if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("setUp");
@@ -273,12 +298,52 @@ describe("the Sport filter (NEO-791)", () => {
     expect(where()).toBe("/admin/sets-to-build?sport=sp-bb");
     await waitFor(() => expect(listReads()).toHaveLength(2));
     expect(listReads()[1][1]).toEqual({ sportId: "sp-bb" });
-    // While the re-read is out the previous sport's rows are gone and the select still has its options.
-    expect(screen.queryByText("2026 Prizm Draft Picks")).toBeNull();
-    expect(screen.queryByRole("link")).toBeNull();
+    // While the re-read is out the previous rows stay, dimmed and busy, and the select still has its options.
+    expect(screen.getByText("2026 Prizm Draft Picks")).toBeTruthy();
+    const busy = screen.getByRole("list");
+    expect(busy.getAttribute("aria-busy")).toBe("true");
+    expect(busy.className).toContain("opacity-60");
+    // The region says nothing about a sport it has not read yet.
+    expect(region().textContent).toBe("");
     expect((await select()).options).toHaveLength(3);
     await act(async () => finish(BASEBALL));
     expect(await screen.findByText("2026 Topps Chrome")).toBeTruthy();
+    // The new answer replaces the old rows outright, under the right sport.
+    expect(screen.queryByText("2026 Prizm Draft Picks")).toBeNull();
+    const done = screen.getByRole("list");
+    expect(done.getAttribute("aria-busy")).toBe("false");
+    expect(done.className).not.toContain("opacity-60");
+    expect(region().textContent).toBe("Showing 1 set in Baseball");
+  });
+
+  it("drops the kept rows when the re-read fails, never leaving the old sport's rows under the new one", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mocks.query.mockImplementation((ref: string, args: { sportId?: string }) => {
+      if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("setUp");
+      return args.sportId === "sp-fb" ? Promise.reject(new Error("boom")) : Promise.resolve(list({ sports: SPORTS }));
+    });
+    drawAt("/admin/sets-to-build");
+    await screen.findByText("2026 Prizm Draft Picks");
+    fireEvent.change(await select(), { target: { value: "sp-fb" } });
+    expect(await screen.findByText(/Couldn.t load the list/)).toBeTruthy();
+    expect(screen.queryByText("2026 Prizm Draft Picks")).toBeNull();
+    expect(screen.queryByRole("list")).toBeNull();
+    warn.mockRestore();
+  });
+
+  it("does not keep an empty answer's line while the next read is out", async () => {
+    let finish: (a: Answer) => void = () => {};
+    mocks.query.mockImplementation((ref: string, args: { sportId?: string }) => {
+      if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("setUp");
+      return args.sportId ? new Promise((resolve) => (finish = resolve)) : Promise.resolve(list({ sets: [], total: 0, sports: SPORTS }));
+    });
+    drawAt("/admin/sets-to-build");
+    await screen.findByText("Nothing to build. Totally caught up.");
+    fireEvent.change(await select(), { target: { value: "sp-bb" } });
+    await waitFor(() => expect(listReads()).toHaveLength(2));
+    expect(region().textContent).toBe("");
+    await act(async () => finish(BASEBALL));
+    await waitFor(() => expect(region().textContent).toBe("Showing 1 set in Baseball"));
   });
 
   it("choosing All sports drops the param and reads unfiltered again", async () => {

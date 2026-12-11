@@ -8,7 +8,7 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
-import { SETS_TO_BUILD_CAP } from "./setsToBuild";
+import { NO_BASE_PROBE_BUDGET, SETS_TO_BUILD_CAP } from "./setsToBuild";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -22,7 +22,7 @@ const SIGNED_IN = { subject: "user" };
 const NOW = 1_700_000_000_000;
 const THIS_YEAR = new Date().getUTCFullYear();
 
-type Level = "sport" | "year" | "manufacturer" | "setName" | "variantType";
+type Level = "sport" | "year" | "manufacturer" | "setName" | "variantType" | "insert" | "parallel";
 
 async function row(
   t: T,
@@ -402,10 +402,12 @@ describe("setsToBuild: access", () => {
     ["a signed-in non-admin", SIGNED_IN, /Admin access required/],
   ])("refuses %s", async (_who, identity, message) => {
     const t = makeT();
-    const { brand } = await world(t);
+    const { sport, brand } = await world(t);
     await seedSet(t, brand, "Chrome", { cards: [] });
     const caller = identity ? t.withIdentity(identity) : t;
     await expect(caller.query(api.setsToBuild.setsToBuild, {})).rejects.toThrow(message);
+    // The same refusal with the sport filter set (NEO-791).
+    await expect(caller.query(api.setsToBuild.setsToBuild, { sportId: sport })).rejects.toThrow(message);
   });
 });
 
@@ -774,6 +776,77 @@ describe("setsToBuild: a set with no Base (NEO-791)", () => {
     await row(t, "variantType", "Bases", setId);
     expect(await listed(t)).toEqual([]);
   });
+});
+
+// The no-Base probe's bounds (NEO-791): per-level caps (private in setsToBuild.ts,
+// mirrored here) and one read budget shared by every candidate in the query.
+// A probe a cap or the budget stops finds no card, so its set stays listed and
+// `truncated` says the total is a floor.
+describe("setsToBuild: the no-Base probe is bounded (NEO-791)", () => {
+  const PROBE = { inserts: 200, parallels: 50 };
+  const read = (t: T) => asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+
+  /** A no-Base set whose Inserts type holds `n` card-less inserts: the probe reads n rows and no cards. */
+  async function emptyInsertsSet(t: T, brand: Id<"selectorOptions">, name: string, n: number) {
+    const { setId, typeId } = await noBaseSet(t, brand, name);
+    await insertMany(t, n, (i) => ({ level: "insert", value: `Insert ${i}`, parentId: typeId }));
+    return setId;
+  }
+
+  test("insert cap: one over is truncated and the set stays listed, exactly at it is not", async () => {
+    const at = makeT();
+    const atSet = await emptyInsertsSet(at, (await world(at)).brand, "Chrome", PROBE.inserts);
+    const atOut = await read(at);
+    expect(atOut.sets.map((s) => s.setId)).toEqual([atSet]);
+    expect(atOut.truncated).toBe(false);
+
+    const over = makeT();
+    const overSet = await emptyInsertsSet(over, (await world(over)).brand, "Chrome", PROBE.inserts + 1);
+    const overOut = await read(over);
+    expect(overOut.sets.map((s) => s.setId)).toEqual([overSet]);
+    expect(overOut.truncated).toBe(true);
+  });
+
+  test("parallel cap: one over is truncated and the set stays listed, exactly at it is not", async () => {
+    for (const [n, truncated] of [[PROBE.parallels, false], [PROBE.parallels + 1, true]] as const) {
+      const t = makeT();
+      const { brand } = await world(t);
+      const { setId, typeId } = await noBaseSet(t, brand, "Chrome");
+      const insert = await countedRow(t, "insert", "Aces", typeId, { cardCount: 0, subtreeCardCount: n });
+      await insertMany(t, n, (i) => ({ level: "parallel", value: `Parallel ${i}`, parentId: insert }));
+      const out = await read(t);
+      expect(out.sets.map((s) => s.setId)).toEqual([setId]);
+      expect(out.truncated).toBe(truncated);
+    }
+  });
+
+  test("shared budget: candidates together reading exactly the budget are not truncated; one row more is", async () => {
+    const perSet = PROBE.inserts;
+    const full = Math.floor(NO_BASE_PROBE_BUDGET / perSet);
+    expect(full * perSet).toBe(NO_BASE_PROBE_BUDGET);
+
+    const t = makeT();
+    const { brand } = await world(t);
+    for (let i = 0; i < full; i++) await emptyInsertsSet(t, brand, `Set ${i}`, perSet);
+    const atOut = await read(t);
+    expect(atOut.total).toBe(full);
+    expect(atOut.truncated).toBe(false);
+
+    // One more candidate with a single insert: the budget is spent, so its probe cannot read.
+    await emptyInsertsSet(t, brand, "Last", 1);
+    const overOut = await read(t);
+    expect(overOut.total).toBe(full + 1);
+    expect(overOut.truncated).toBe(true);
+
+    // A spent budget leaves every remaining no-Base set listed, even one whose
+    // linked card sits behind it (the probe never sees it).
+    const { setId, typeId } = await noBaseSet(t, brand, "Linked");
+    const insert = await countedRow(t, "insert", "Aces", typeId, { cardCount: 1, subtreeCardCount: 1 });
+    await cardsOn(t, insert, [{ number: "1", bsc: "c1" }]);
+    const last = await read(t);
+    expect(last.truncated).toBe(true);
+    expect(last.sets.map((x) => x.setId)).toContain(setId);
+  }, 30_000);
 });
 
 describe("setsToBuildDoor: a set with no Base (NEO-791)", () => {

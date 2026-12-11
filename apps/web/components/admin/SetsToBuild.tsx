@@ -92,7 +92,7 @@ export default function SetsToBuild() {
   const [params, setParams] = useSearchParams();
   const selectId = useId();
   const sportParam = params.get(SPORT_PARAM) ?? "";
-  const { list, sports, failed } = useSetsToBuild(isAdmin, sportParam || undefined);
+  const { list, shown, pending, sports, failed } = useSetsToBuild(isAdmin, sportParam || undefined);
   const known = sports?.some((sport) => sport.sportId === sportParam) ?? false;
   const stale = sportParam !== "" && sports !== undefined && !known;
   useEffect(() => {
@@ -118,6 +118,16 @@ export default function SetsToBuild() {
     );
   };
   const sportLabel = known ? sports?.find((sport) => sport.sportId === sportParam)?.label : undefined;
+  // The one polite region: the empty line when nothing is left to build (visible),
+  // else "Showing N sets" (screen readers only). Blank while a read is out, so a
+  // finished read is always a change of text.
+  const resultText = !list
+    ? ""
+    : list.sets.length === 0
+      ? sportLabel
+        ? `Nothing to build in ${sportLabel}. Totally caught up.`
+        : "Nothing to build. Totally caught up."
+      : `Showing ${list.sets.length} ${list.sets.length === 1 ? "set" : "sets"}${sportLabel ? ` in ${sportLabel}` : ""}`;
   const count = list && list.sets.length > 0 ? `${list.total.toLocaleString("en-US")}${list.truncated ? "+" : ""}` : null;
   return (
     <section aria-labelledby={HEADING_ID} className="space-y-3">
@@ -151,14 +161,18 @@ export default function SetsToBuild() {
           Couldn&rsquo;t load the list. Refresh to try again.
         </p>
       )}
-      {list && list.sets.length === 0 && (
-        <p role="status" className="text-sm text-ink-3 [overflow-wrap:anywhere]">
-          {sportLabel ? `Nothing to build in ${sportLabel}. Totally caught up.` : "Nothing to build. Totally caught up."}
-        </p>
-      )}
-      {list && list.sets.length > 0 && (
-        <ul className="divide-y divide-rule-strong rounded-lg border border-rule-strong bg-raised-deep/40">
-          {list.sets.map((set) => (
+      <p
+        role="status"
+        className={list && list.sets.length === 0 ? "text-sm text-ink-3 [overflow-wrap:anywhere]" : "sr-only"}
+      >
+        {resultText}
+      </p>
+      {shown && shown.sets.length > 0 && (
+        <ul
+          aria-busy={pending ? "true" : "false"}
+          className={`divide-y divide-rule-strong rounded-lg border border-rule-strong bg-raised-deep/40 ${pending ? "opacity-60" : ""}`}
+        >
+          {shown.sets.map((set) => (
             <SetRow key={set.setId} set={set} />
           ))}
         </ul>
