@@ -106,6 +106,7 @@ import { ensureBscSellerIdFetch } from "./bscSellerId";
 import { storedProblems } from "../lib/collection/sync-report";
 import { applyListedDelta } from "./listedTotals";
 import { settleAwaitingRequests } from "./requests";
+import { recordUsageEvent } from "./usageEvents";
 import {
   closeBscSellerSession,
   isBscSellerId,
@@ -897,6 +898,11 @@ export const finishVariant = internalMutation({
       });
       // NEO-720: a Mark-fixed request on this set lands when this clean finish holds none of its cards (never throws).
       await settleAwaitingRequests(ctx, { ownerId: args.ownerId, variantId: args.variantId, platform: args.platform });
+      await recordUsageEvent(ctx, {
+        event: "listing_sent",
+        distinctId: args.ownerId,
+        props: { platform: args.platform, listed_change: o.counts.listed - listedBefore },
+      });
     } else {
       await ctx.db.patch(record._id, {
         ...progress,

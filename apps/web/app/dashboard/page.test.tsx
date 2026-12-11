@@ -25,6 +25,7 @@ vi.mock("./real/useMlbReviewCounts", () => ({
   useRealMlbReviewCounts: () => ({ players: undefined, teams: undefined }),
 }));
 vi.mock("./real/useSetsToBuildCount", () => ({ useRealSetsToBuildCount: () => null }));
+vi.mock("./real/useUsageSnapshot", () => ({ useRealUsageSnapshot: () => null }));
 vi.mock("@/app/collection/final/data/convexStore", () => ({
   ConvexCollectionProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));

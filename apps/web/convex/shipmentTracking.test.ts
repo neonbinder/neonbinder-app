@@ -30,6 +30,7 @@ import {
   rewriteWeightForSignature,
 } from "./lib/easypostWebhookSignature";
 import { trackerFromEvent } from "./shipmentTracking";
+import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
 
 const modules = (
   import.meta as unknown as {
@@ -1580,6 +1581,61 @@ describe("postage.refreshTracking", () => {
 describe("postage.buyLetterLabel", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
+
+  // Scoped to its own describe: with the key set, a scheduled capture would
+  // reach the network guard in sibling tests that drain the scheduler.
+  describe("usage events (NEO-787)", () => {
+    beforeEach(usageEventEnvOn);
+    afterEach(usageEventEnvOff);
+
+    test("a successful buy schedules exactly one shipping_label_bought capture for the buyer", async () => {
+      const t = convexTest(schema, modules);
+      await t.run(async (ctx: Ctx) =>
+        ctx.db.insert("userProfiles", {
+          userId: USER,
+          returnAddress: { ...ADDRESS, name: "Seller" },
+        }),
+      );
+      await seedWebhookRow(t, { webhookId: "hook_1" });
+      stubFetch(async () =>
+        jsonResponse({
+          shipmentId: SHIPMENT,
+          trackingCode: "9400100000000000000000",
+          labelUrl: "https://easypost-files.example/label.png",
+          amountCents: 78,
+        }),
+      );
+
+      await t.withIdentity({ subject: USER }).action(api.postage.buyLetterLabel, {
+        shipmentId: SHIPMENT,
+        rateId: "rate_1",
+        weightOz: 1,
+        to: ADDRESS,
+      });
+
+      const events = await scheduledUsageEvents(t);
+      expect(events).toHaveLength(1);
+      expect(events[0].event).toBe("shipping_label_bought");
+      expect(events[0].distinctId).toBe(USER);
+    });
+
+    test("a refused buy (EasyPost error) schedules no usage capture", async () => {
+      const t = convexTest(schema, modules);
+      await seedWebhookRow(t, { webhookId: "hook_1" });
+      stubFetch(async () => jsonResponse({ error: "Rate no longer available" }, 422));
+
+      await expect(
+        t.withIdentity({ subject: USER }).action(api.postage.buyLetterLabel, {
+          shipmentId: SHIPMENT,
+          rateId: "rate_1",
+          weightOz: 1,
+          to: ADDRESS,
+        }),
+      ).rejects.toThrow();
+
+      expect(await scheduledUsageEvents(t)).toHaveLength(0);
+    });
+  });
 
   test("records the tracker the buy response carries, and schedules registration", async () => {
     const t = convexTest(schema, modules);

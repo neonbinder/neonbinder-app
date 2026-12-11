@@ -25,6 +25,7 @@ import { browserAuthHeaders, browserFetch, credKey } from "./credentials";
 import { postalAddressValidator } from "./schema";
 import type { Doc } from "./_generated/dataModel";
 import type { TrackerSnapshot } from "./shipmentTracking";
+import { recordUsageEvent } from "./usageEvents";
 
 const EASYPOST_SITE = "easypost";
 
@@ -675,6 +676,8 @@ export const buyLetterLabel = action({
         }),
       );
     }
+
+    await recordUsageEvent(ctx, { event: "shipping_label_bought", distinctId: userId });
 
     // Field by field, not a spread: `bought` now carries a `tracker` the
     // returns validator does not declare, and a spread would fail validation.

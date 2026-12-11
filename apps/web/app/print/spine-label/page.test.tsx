@@ -32,7 +32,13 @@ vi.mock("@/convex/_generated/api", () => ({
       search: "teams.search",
     },
     leagues: { list: "leagues.list" },
+    usageEvents: { record: "usageEvents.record" },
   },
+}));
+
+vi.mock("@/lib/print/print-html", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/print/print-html")>()),
+  printHtmlDocument: vi.fn(() => Promise.resolve()),
 }));
 
 type TeamRow = {
@@ -49,7 +55,10 @@ let allTeams: TeamRow[];
 let searchedTeams: TeamRow[] | undefined;
 let searchCalls: unknown[];
 
+const recordUsageMock = vi.hoisted(() => vi.fn(() => Promise.resolve(null)));
+
 vi.mock("convex/react", () => ({
+  useMutation: () => recordUsageMock,
   useQuery: (ref: string, args: unknown) => {
     if (ref === "teams.getManyByIds") {
       return args === "skip" ? undefined : careerTeams;
@@ -294,6 +303,19 @@ describe("SpineLabelPage — prefilled from the link", () => {
     expect(field("Background")).toBe("#000000");
     fireEvent.click(screen.getByRole("button", { name: "Add to sheet" }));
     expect(screen.getByText(/^Sheet \(1 label,/)).toBeTruthy();
+  });
+
+  it("counts a Print press as spine_printed with the label count (NEO-787)", async () => {
+    // The font embed is not under test: a refused fetch prints with the fallback face.
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))));
+    try {
+      open("?name=Packers+PC&bg=203731&fg=FFB612");
+      fireEvent.click(screen.getByRole("button", { name: "Add to sheet" }));
+      fireEvent.click(screen.getByRole("button", { name: "Print" }));
+      await waitFor(() => expect(recordUsageMock).toHaveBeenCalledWith({ event: "spine_printed", labels: 1 }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("ignores invalid values and keeps the usual defaults for them", () => {

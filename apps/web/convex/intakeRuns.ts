@@ -75,6 +75,7 @@ import { photoUrlsOf } from "./copyPhotos";
 import { intakePhotoPool } from "./intakePhotoPool";
 import { kickOwnerDrains, listsOnMarketplaces } from "./listingOutbox";
 import { commonPriceCentsOf, ListingGate } from "./listingGate";
+import { cardAddedEvents, recordUsageEvent } from "./usageEvents";
 import {
   INTAKE_NEEDS_PRICE,
   INTAKE_NEEDS_PRICE_LINE,
@@ -359,6 +360,11 @@ export const createIntakeRun = mutation({
     });
     const run = await ctx.db.get(runId);
     if (run) await queueSync(ctx, run);
+    await recordUsageEvent(ctx, {
+      event: "intake_run_started",
+      distinctId: userId,
+      props: { side: home.kind === "box" ? "inventory" : "collection" },
+    });
     return runId;
   },
 });
@@ -795,6 +801,7 @@ export const saveIntakeMatch = mutation({
       { keepsOwnLine: true },
     );
     await applyCopyChanges(ctx, run.userId, [change]);
+    await cardAddedEvents(ctx, run.userId, [change], "intake");
 
     const now = Date.now();
     await ctx.db.patch(row._id, {

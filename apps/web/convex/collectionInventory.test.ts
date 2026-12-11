@@ -9,7 +9,7 @@
  */
 
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { MAX_COPY_QUANTITY, MAX_LINES_PER_CARD } from "./collection";
@@ -17,6 +17,16 @@ import { MAX_INVENTORY_LINES } from "./collectionInventory";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { expectCountsExact, tallyTruth } from "../lib/testing/collection-counts";
 import type { Id } from "./_generated/dataModel";
+
+import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
+
+// NEO-787: the scheduled capture is read from the queue; never sent.
+vi.mock("posthog-node", () => ({
+  PostHog: class {
+    capture() {}
+    async shutdown() {}
+  },
+}));
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -968,5 +978,22 @@ describe("inventoryCards", () => {
     await add(s, s.fx.gooden1, { homeId: s.boxA, quantity: 2, costCents: 100, notes: "private" });
     const text = JSON.stringify(await s.me.query(api.collectionInventory.inventoryCards, {}));
     expect(text).not.toMatch(/platform|isCustom|"sku"|bsc|ownerId|costCents|private/i);
+  });
+});
+
+describe("usage events (NEO-787)", () => {
+  beforeEach(usageEventEnvOn);
+  afterEach(usageEventEnvOff);
+
+  test("a raise sends one card_added for the inventory side; a lower sends none", async () => {
+    const s = await setup();
+    await setQty(s, s.fx.gooden1, s.boxA, 3);
+    let sent = await scheduledUsageEvents(s.t, "card_added");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].properties).toMatchObject({ copies: 3, side: "inventory", source: "box_quantity" });
+    await setQty(s, s.fx.gooden1, s.boxA, 1);
+    await setQty(s, s.fx.gooden1, s.boxA, 1);
+    sent = await scheduledUsageEvents(s.t, "card_added");
+    expect(sent).toHaveLength(1);
   });
 });

@@ -24,9 +24,12 @@ import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { ConvexError } from "convex/values";
 
+const recordUsageMock = vi.hoisted(() => vi.fn(() => Promise.resolve(null)));
+
 vi.mock("convex/react", () => ({
   useQuery: vi.fn(),
   useAction: vi.fn(),
+  useMutation: () => recordUsageMock,
 }));
 
 // Only the print CALL is faked. `imageBodyHtml` stays real so the body these
@@ -277,6 +280,8 @@ describe("LabelHistoryPage", () => {
 
     await vi.waitFor(() => expect(printHtmlDocument).toHaveBeenCalled());
     expect(refreshMock).toHaveBeenCalledWith({ purchaseId: "purchase_1" });
+    // NEO-787: the press is counted.
+    expect(recordUsageMock).toHaveBeenCalledWith({ event: "label_printed", kind: "reprint" });
     const printed = (printHtmlDocument as Mock).mock.calls[0][0];
     expect(printed.bodyHtml).toContain("https://easypost.example/fresh.png");
     expect(printed.bodyHtml).not.toContain("stale.png");

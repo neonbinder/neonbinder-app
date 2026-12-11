@@ -2102,6 +2102,27 @@ export const attributeTagMeaningValidator = v.union(
 );
 
 // Using Clerk for authentication - users are identified by Clerk user IDs
+/**
+ * NEO-787 — one usage count as the admin dashboard shows it: the total, how
+ * many were added in the 7 complete US Central days ending yesterday, and
+ * whether a bound stopped the count early (shown "N+"). `daily` is that
+ * window split by day, oldest first (the row's `days` names them) and
+ * `new7d` is its sum; optional so a row written before it stays valid. Shared by the `usageSnapshots` row and the `latest`
+ * query so the stored and wire shapes cannot drift.
+ */
+export const usageStatValidator = v.object({
+  total: v.number(),
+  new7d: v.number(),
+  partial: v.boolean(),
+  daily: v.optional(v.array(v.number())),
+});
+/** NEO-787 — the three counts for one view (Everyone, or Without admins). */
+export const usageViewValidator = v.object({
+  users: usageStatValidator,
+  collection: usageStatValidator,
+  inventory: usageStatValidator,
+});
+
 export default defineSchema({
   /**
    * NEO-120 — one row per postage label actually bought from EasyPost.
@@ -6812,4 +6833,25 @@ export default defineSchema({
     // and the live known-tags set (full range, take MAX_ATTRIBUTE_TAGS); the
     // admin list, which wants token order anyway.
     .index("by_token", ["token"]),
+
+  /**
+   * ── NEO-787: the admin dashboard's nightly usage counts ──────────────────
+   *
+   * Jason, 2026-12-10: "can we just cache the numbers nightly rather than
+   * calculating every time the page opens? we don't need true real time".
+   *
+   * ONE row, kept by upsert (`adminUsage.saveSnapshot`): the latest nightly
+   * count, never a history. `everyone` counts every account; `withoutAdmins`
+   * leaves out the accounts whose Clerk role is admin (read from Clerk when
+   * the count runs, never stored per user). A derived stat for an admin
+   * screen, not NB card data: nothing reads it but `adminUsage.latest`, and
+   * no marketplace value is in it.
+   */
+  usageSnapshots: defineTable({
+    computedAt: v.number(),
+    // The 7 Central dates ("YYYY-MM-DD", oldest first) each stat's `daily` counts; absent on a row from before them.
+    days: v.optional(v.array(v.string())),
+    everyone: usageViewValidator,
+    withoutAdmins: usageViewValidator,
+  }),
 });

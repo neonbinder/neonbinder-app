@@ -59,6 +59,16 @@ import { cancelScheduled } from "../lib/testing/drain-scheduled";
 import { BSC_SELLER_ID_FETCH_COOLDOWN_MS } from "./bscSellerId";
 import { R2_CALL_TIMEOUT_MS } from "./lib/r2";
 
+import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
+
+// NEO-787: the scheduled capture is read from the queue; never sent.
+vi.mock("posthog-node", () => ({
+  PostHog: class {
+    capture() {}
+    async shutdown() {}
+  },
+}));
+
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
 }).glob("./**/*.*s");
@@ -3461,5 +3471,62 @@ describe("NEO-481: a photo refresh reaches a BSC row that already shows a seller
     expect(att.uploads).toBe(MAX_PHOTO_UPLOADS_PER_VARIANT);
     const left = await outbox(s);
     expect(left).toEqual([expect.objectContaining({ cardId: v.cardIds[n - 1], refreshPhotos: true })]);
+  });
+});
+
+describe("usage events (NEO-787)", () => {
+  beforeEach(usageEventEnvOn);
+  afterEach(usageEventEnvOff);
+
+  async function claimed(s: S) {
+    const { v } = await twoCards(s);
+    await drain(s);
+    await s.t.run(async (ctx) => {
+      const st = await ctx.db.query("marketplaceListingStates").first();
+      await ctx.db.patch(st!._id, { drainLeaseToken: "lease-2", drainLeaseExpiresAt: Date.now() + 60_000 });
+    });
+    await s.t.mutation(internal.listingDrain.claimVariant, {
+      ownerId: OWNER,
+      platform: "bsc",
+      variantId: v.variantId,
+      leaseToken: "lease-2",
+    });
+    return v;
+  }
+  const finish = (s: S, variantId: Id<"selectorOptions">, outcome: FinishOutcome) =>
+    s.t.mutation(internal.listingDrain.finishVariant, {
+      ownerId: OWNER,
+      platform: "bsc",
+      variantId,
+      leaseToken: "lease-2",
+      outcome,
+      clear: [],
+      repoint: [],
+    });
+
+  test("listing_sent goes out on an ok finish only, with the owner and no $set", async () => {
+    const s = await setup();
+    const v = await claimed(s);
+    // The setup drain already finished a variant; count from here.
+    const before = (await scheduledUsageEvents(s.t, "listing_sent")).length;
+    await finish(s, v.variantId, { kind: "error", error: "boom" });
+    expect(await scheduledUsageEvents(s.t, "listing_sent")).toHaveLength(before);
+    await s.t.run(async (ctx) => {
+      const st = await ctx.db.query("marketplaceListingSyncs").first();
+      if (st) await ctx.db.patch(st._id, { leaseToken: "lease-2" });
+    });
+    await finish(s, v.variantId, {
+      kind: "ok",
+      counts: { listed: 2, pushed: 2, zeroed: 0, skipped: 0 },
+      problems: [],
+      problemsTotal: 0,
+      conditionsPushed: [],
+    });
+    const sent = await scheduledUsageEvents(s.t, "listing_sent");
+    expect(sent).toHaveLength(before + 1);
+    const last = sent[sent.length - 1];
+    expect(last).toMatchObject({ distinctId: OWNER, properties: { platform: "bsc" } });
+    expect(last.properties.listed_change).toEqual(expect.any(Number));
+    expect(last.set).toBeUndefined();
   });
 });

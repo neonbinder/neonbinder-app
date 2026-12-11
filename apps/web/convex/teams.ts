@@ -7,6 +7,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import {
   getCurrentUserId,
   getCurrentUserIdentity,
+  isAdminRole,
   requireAdmin,
   requireSignedIn,
 } from "./auth";
@@ -2627,7 +2628,7 @@ export const pickerCandidates = query({
 
     const { leagueIds, year } = await pickerContext(
       ctx,
-      identity.role === "admin" ? args.contextOptionId : undefined,
+      isAdminRole(identity.role) ? args.contextOptionId : undefined,
       sportLeagues,
     );
     const rankContext = {
