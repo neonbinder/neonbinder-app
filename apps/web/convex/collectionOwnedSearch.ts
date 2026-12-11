@@ -34,7 +34,7 @@ import {
 } from "./lib/titleQuery";
 
 /** Line items one page reads, whatever it is asked. */
-export const MAX_OWNED_SEARCH_PAGE_LINES = 500;
+export const MAX_OWNED_SEARCH_PAGE_LINES = 200;
 
 const ownedMatchValidator = v.object({
   cardId: v.id("cardChecklist"),
@@ -66,7 +66,8 @@ export const ownedMatches = query({
       .query("collectionCopies")
       .withIndex("by_owner_and_lastUpdated", (q) => q.eq("ownerId", ownerId))
       .order("desc")
-      .paginate({ ...args.paginationOpts, numItems });
+      // A client's `endCursor` can widen a page past `numItems`; the rows-read cap cannot be widened.
+      .paginate({ ...args.paginationOpts, numItems, maximumRowsRead: MAX_OWNED_SEARCH_PAGE_LINES });
     const sides = new HomeSides(ctx, ownerId);
     const seen = new Set<string>();
     const page: Array<typeof ownedMatchValidator.type> = [];

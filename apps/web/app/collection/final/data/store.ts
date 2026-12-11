@@ -360,9 +360,10 @@ export interface InventoryCardsOptions {
   /** One box's cards only (Unsorted or one of the collector's boxes). Absent: every box. */
   boxId?: ContainerId;
   /**
-   * NEO-794: list only these cards (an owned search's matches). Applied to
-   * what is read BEFORE `limit` cuts it, so a match is never cut off by the
-   * limit; one box is paged to the end (its line budget) while this is set.
+   * NEO-794: list only these cards (an owned search's matches, newest touched
+   * first). The Convex store asks the server for just these cards' own box
+   * lines (the first `limit` of them), so a match is listed wherever it sits,
+   * never cut off by a walk's line budget; the demo filters before `limit`.
    */
   matching?: ReadonlySet<CardId>;
 }

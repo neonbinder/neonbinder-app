@@ -51,7 +51,12 @@ const loaded = vi.hoisted(() => new Map<string, unknown>());
  * = the first page is still loading). The mock shows one page more per
  * `loadMore`, and records what each `loadMore` asked for.
  */
-const paged = vi.hoisted(() => ({ pages: new Map<string, unknown[][]>(), loadMore: [] as number[] }));
+const paged = vi.hoisted(() => ({
+  pages: new Map<string, unknown[][]>(),
+  loadMore: [] as number[],
+  /** A status to answer instead of the one the pages imply (e.g. "LoadingMore"), by function name. */
+  status: new Map<string, string>(),
+}));
 /**
  * The client's optimistic layer, faithfully small: `withOptimisticUpdate`
  * runs the store's updater against `local.data` BEFORE the mutation is sent
@@ -99,7 +104,7 @@ vi.mock("convex/react", async () => {
       if (!pages) return { results: [], status: "LoadingFirstPage", isLoading: true, loadMore };
       return {
         results: pages.slice(0, shown).flat(),
-        status: shown < pages.length ? "CanLoadMore" : "Exhausted",
+        status: paged.status.get(name) ?? (shown < pages.length ? "CanLoadMore" : "Exhausted"),
         isLoading: false,
         loadMore,
       };
@@ -228,6 +233,7 @@ beforeEach(() => {
   queried.length = 0;
   loaded.clear();
   paged.pages.clear();
+  paged.status.clear();
   paged.loadMore.length = 0;
   local.clear();
 });
@@ -2012,31 +2018,68 @@ describe("the Inventory list and quick counts (NEO-364)", () => {
       expect(queried.filter((q) => q.name === "collectionInventory:inventoryCards").every((q) => q.args === "skip")).toBe(true);
     });
 
-    it("NEO-794: `matching` keeps the matches BEFORE the limit cuts the every-box list", () => {
+    it("NEO-794: `matching` asks the server for just those cards (newest touched first, cut at the limit), never the box walk", () => {
       loaded.set("collectionContainers:list", SHELF);
-      loaded.set("collectionInventory:inventoryCards", { items: [item("k1"), item("k2"), item("k3")], goneCardIds: [], truncated: false });
+      const asked: unknown[] = [];
+      loaded.set("collectionInventory:inventoryCards", (args: { cardIds?: string[] }) => {
+        asked.push(args);
+        return { items: (args.cardIds ?? []).map((id) => item(id)), goneCardIds: [], truncated: false };
+      });
       hydrate();
-      const { result } = renderHook(() => useInventoryCards({ limit: 1, matching: new Set(["k3"]) }), { wrapper });
-      expect(result.current!.items.map((i) => i.card.id)).toEqual(["k3"]);
-      expect(result.current!.truncated).toBe(false);
+      const all = renderHook(() => useInventoryCards({ limit: 5, matching: new Set(["k3", "k1"]) }), { wrapper });
+      expect(all.result.current!.items.map((i) => i.card.id)).toEqual(["k3", "k1"]);
+      expect(all.result.current!.truncated).toBe(false);
+      expect(asked).toEqual([{ cardIds: ["k3", "k1"] }]);
+      // Only the first `limit` ids are asked for, and the list says there are more.
+      asked.length = 0;
+      const cut = renderHook(() => useInventoryCards({ limit: 1, matching: new Set(["k3", "k1"]) }), { wrapper });
+      expect(cut.result.current!.items.map((i) => i.card.id)).toEqual(["k3"]);
+      expect(cut.result.current!.truncated).toBe(true);
+      expect(asked).toEqual([{ cardIds: ["k3"] }]);
+      // The all-boxes walk is not read while a filter is on.
+      expect(queried.filter((q) => q.name === "collectionInventory:inventoryCards").every((q) => q.args === "skip")).toBe(true);
     });
 
-    it("NEO-794: one box pages to the end while `matching` is set, so a match past the limit is listed", () => {
+    it("NEO-794: `matching` over one box asks for those cards in that box, and reads no box page", () => {
       loaded.set("collectionContainers:list", SHELF);
-      paged.pages.set("collection:copiesInContainer", [
-        [row("a", BOX, { cardId: "k1", lastUpdated: 9 })],
-        [row("b", BOX, { cardId: "k2", lastUpdated: 8 })],
-        [row("c", BOX, { cardId: "k3", lastUpdated: 7 })],
-      ]);
+      paged.pages.set("collection:copiesInContainer", [[row("a", BOX, { cardId: "k1" })]]);
+      const asked: unknown[] = [];
+      loaded.set("collectionInventory:inventoryCards", (args: { cardIds?: string[] }) => {
+        asked.push(args);
+        return { items: (args.cardIds ?? []).map((id) => item(id)), goneCardIds: [], truncated: false };
+      });
       hydrate();
-      // No filter: it stops once it holds more than the limit.
-      const plain = renderHook(() => useInventoryCards({ boxId: BOX, limit: 1 }), { wrapper });
-      expect(plain.result.current!.items.map((i) => i.card.id)).toEqual(["k1"]);
-      expect(plain.result.current!.truncated).toBe(true);
-      // A filter on a card the limit would have cut off: the box is read to its end.
       const { result } = renderHook(() => useInventoryCards({ boxId: BOX, limit: 1, matching: new Set(["k3"]) }), { wrapper });
       expect(result.current!.items.map((i) => i.card.id)).toEqual(["k3"]);
       expect(result.current!.truncated).toBe(false);
+      expect(asked).toEqual([{ cardIds: ["k3"], boxId: BOX }]);
+      expect(queried.filter((q) => q.name === "collection:copiesInContainer").every((q) => q.args === "skip")).toBe(true);
+    });
+
+    it("NEO-794: more matches than one call takes are asked in calls of 200 ids and listed together, newest first", () => {
+      loaded.set("collectionContainers:list", SHELF);
+      const asked: number[] = [];
+      loaded.set("collectionInventory:inventoryCards", (args: { cardIds?: string[] }) => {
+        asked.push(args.cardIds?.length ?? 0);
+        return { items: (args.cardIds ?? []).map((id) => item(id, { lastUpdated: Number(id.slice(1)) })), goneCardIds: [], truncated: false };
+      });
+      hydrate();
+      const ids = Array.from({ length: 450 }, (_, i) => `k${i + 1}`);
+      const { result } = renderHook(() => useInventoryCards({ limit: 450, matching: new Set(ids) }), { wrapper });
+      expect(asked).toEqual([200, 200, 50]);
+      expect(result.current!.items).toHaveLength(450);
+      expect(result.current!.items[0].card.id).toBe("k450");
+      expect(result.current!.truncated).toBe(false);
+    });
+
+    it("NEO-794: an empty `matching` lists nothing and asks for nothing", () => {
+      loaded.set("collectionContainers:list", SHELF);
+      loaded.set("collectionInventory:inventoryCards", () => {
+        throw new Error("asked");
+      });
+      hydrate();
+      const { result } = renderHook(() => useInventoryCards({ matching: new Set() }), { wrapper });
+      expect(result.current).toMatchObject({ items: [], truncated: false });
     });
 
     it("lists nothing for a binder picked as the box, and waits for the shelf before deciding", () => {
@@ -2793,7 +2836,7 @@ describe("the owned search (NEO-794)", () => {
     expect(queried.filter((q) => q.name === NAME).every((q) => q.args === "skip")).toBe(true);
   });
 
-  it("asks the server for the trimmed text on the side, a page of 500 lines at a time", () => {
+  it("asks the server for the trimmed text on the side, a page of 200 lines at a time", () => {
     renderHook(() => useOwnedSearch(" chrome ", { side: "inventory" }), { wrapper });
     expect(queried).toContainEqual({ name: NAME, args: { q: "chrome", side: "inventory" } });
   });
@@ -2804,15 +2847,41 @@ describe("the owned search (NEO-794)", () => {
     paged.pages.set(NAME, [[match("k3"), match("k1")], [match("k1"), match("k2")], [match("k4")]]);
     const { result } = renderHook(() => useOwnedSearch("chrome", { side: "any" }), { wrapper });
     expect(result.current).toEqual({ cardIds: ["k3", "k1", "k2", "k4"], complete: true });
-    expect(paged.loadMore).toEqual([500, 500]);
+    expect(paged.loadMore).toEqual([200, 200]);
   });
 
   it("stops at 5,000 lines and says the walk is not complete", () => {
-    paged.pages.set(NAME, Array.from({ length: 12 }, (_, i) => [match(`k${i}`)]));
+    paged.pages.set(NAME, Array.from({ length: 40 }, (_, i) => [match(`k${i}`)]));
     const { result } = renderHook(() => useOwnedSearch("chrome", { side: "collection" }), { wrapper });
-    // 500 lines first, then nine more pages of 500: ten pages = 5,000 lines.
-    expect(paged.loadMore).toHaveLength(9);
+    // 200 lines first, then 24 more pages of 200: 25 pages = 5,000 lines.
+    expect(paged.loadMore).toHaveLength(24);
     expect(result.current!.complete).toBe(false);
-    expect(result.current!.cardIds).toHaveLength(10);
+    expect(result.current!.cardIds).toHaveLength(25);
+  });
+
+  it("answers nothing, never a partial list, while a page is still loading", () => {
+    paged.pages.set(NAME, [[match("k1")], [match("k2")]]);
+    paged.status.set(NAME, "LoadingMore");
+    const { result } = renderHook(() => useOwnedSearch("chrome", { side: "any" }), { wrapper });
+    expect(result.current).toBeUndefined();
+  });
+
+  it("starts the line count over when the text or the side changes mid-walk", () => {
+    paged.pages.set(NAME, Array.from({ length: 100 }, (_, i) => [match(`k${i}`)]));
+    // Plenty of pages: each walk stops at its own 5,000-line ceiling, never for want of pages.
+    const { result, rerender } = renderHook(
+      ({ text, side }: { text: string; side: "collection" | "inventory" }) => useOwnedSearch(text, { side }),
+      { wrapper, initialProps: { text: "chrome", side: "collection" as const } },
+    );
+    expect(result.current!.complete).toBe(false);
+    expect(paged.loadMore).toHaveLength(24);
+    // New text: its walk is counted from 200 lines again, so it asks for 24 more pages, not none.
+    paged.loadMore.length = 0;
+    rerender({ text: "topps", side: "collection" });
+    expect(paged.loadMore).toHaveLength(24);
+    // The same for a new side.
+    paged.loadMore.length = 0;
+    rerender({ text: "topps", side: "inventory" });
+    expect(paged.loadMore).toHaveLength(24);
   });
 });

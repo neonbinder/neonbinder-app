@@ -14,14 +14,35 @@ import { comparePlayerNames } from "../playerName";
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_1" }) }));
 
-/** NEO-794: the demo store with the catalog search answering an empty, cut-off page, whatever the text. */
-function CappedCatalog({ children }: { children: ReactNode }) {
+/** The side of every owned search the shelf asked for, in order. */
+const ownedSides: string[] = [];
+
+type Override = {
+  /** The catalog search answers an empty, cut-off page, whatever the text. */
+  capped?: boolean;
+  /** The owned search never answers: the typed text is still waiting for its matches. */
+  pending?: boolean;
+  /** The owned search answers that it stopped at its ceiling. */
+  incomplete?: boolean;
+};
+
+/** NEO-794: the demo store with the catalog search and the owned search answering as `Override` says. */
+function Overridden({ capped, pending, incomplete, children }: Override & { children: ReactNode }) {
   const base = useCollectionStore();
-  const data = { ...base.data, useSearch: () => ({ cards: [], truncated: true }) };
+  const data = {
+    ...base.data,
+    ...(capped ? { useSearch: () => ({ cards: [], truncated: true }) } : {}),
+    useOwnedSearch: (text: string, o: Parameters<typeof base.data.useOwnedSearch>[1]) => {
+      ownedSides.push(o.side);
+      const found = base.data.useOwnedSearch(text, o);
+      if (pending) return undefined;
+      return incomplete && found ? { ...found, complete: false } : found;
+    },
+  };
   return <CollectionStoreContext.Provider value={{ ...base, data }}>{children}</CollectionStoreContext.Provider>;
 }
 
-function renderCappedShelf() {
+function renderOverridden(override: Override) {
   render(
     <Theme>
       <MemoryRouter initialEntries={["/collection?tab=cards"]}>
@@ -30,9 +51,9 @@ function renderCappedShelf() {
             path="/collection"
             element={
               <DemoCollectionProvider>
-                <CappedCatalog>
+                <Overridden {...override}>
                   <FinalCollectionPage />
-                </CappedCatalog>
+                </Overridden>
               </DemoCollectionProvider>
             }
           />
@@ -41,6 +62,8 @@ function renderCappedShelf() {
     </Theme>,
   );
 }
+
+const renderCappedShelf = () => renderOverridden({ capped: true });
 
 function renderShelf() {
   render(
@@ -97,5 +120,63 @@ describe("My Cards' shelf, filtered (NEO-794)", () => {
     expect(narrowed.length).toBeGreaterThan(0);
     expect(narrowed.length).toBeLessThanOrEqual(everything.length);
     expect(narrowed).toContain(everything[0]);
+  });
+
+  const filterBox = () => within(shelf()).getByRole("textbox", { name: "Filter these cards" });
+  const type = (text: string) => fireEvent.change(filterBox(), { target: { value: text } });
+  /** The shelf's own count line (the one live region in it). */
+  const tally = () => within(shelf()).getByRole("status").textContent;
+  const lastNameOf = (label: string) => /#\S+ (.+?)(?:,| \/ )/.exec(label)?.[1]?.split(" ").pop() ?? "";
+
+  it("text still waiting for its matches leaves the grid whole, says it is searching, and marks the grid busy", () => {
+    renderOverridden({ pending: true });
+    const before = cardNames();
+    const countBefore = tally();
+    type(lastNameOf(before[0]));
+    expect(cardNames()).toEqual(before);
+    expect(tally()).toBe("Searching…");
+    expect(countBefore).not.toBe("Searching…");
+    expect(within(shelf()).getByRole("list", { name: /, \d[\d,]* cards?/ }).getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByText("Nothing here matches. Loosen a filter.")).toBeNull();
+  });
+
+  it("a filter that matches nothing says so in the empty state and in the tally, and a match clears both", () => {
+    renderShelf();
+    const first = lastNameOf(cardNames()[0]);
+    type("zzzzzz nothing");
+    expect(within(shelf()).getByText("Nothing here matches. Loosen a filter.")).toBeTruthy();
+    expect(tally()).toBe("No matches. Loosen a filter.");
+    type(first);
+    expect(tally()).toMatch(/^\d+ cards?$/);
+    expect(within(shelf()).getByRole("list", { name: /, \d[\d,]* cards?/ }).getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("the owned search stopping at its ceiling shows as a count that may be short, never an empty promise", () => {
+    renderOverridden({ incomplete: true });
+    const first = lastNameOf(cardNames()[0]);
+    type(first);
+    expect(tally()).toMatch(/^\d+\+ cards$/);
+    type("zzzzzz nothing");
+    // Older matches may be missing: not "no matches", and no Show more that could not show more.
+    expect(within(shelf()).getByText("Nothing here matches. Loosen a filter.")).toBeTruthy();
+    expect(within(shelf()).queryByRole("button", { name: /^Show / })).toBeNull();
+  });
+
+  it("the Up for Trade pile asks the owned search across both sides; every other shelf, the collection's", () => {
+    renderOverridden({ capped: true });
+    ownedSides.length = 0;
+    type("contenders");
+    expect(new Set(ownedSides)).toEqual(new Set(["collection"]));
+    type("");
+    fireEvent.click(within(shelf()).getByRole("button", { name: /^Up for Trade/ }));
+    const pile = cardNames();
+    expect(pile).toHaveLength(1);
+    ownedSides.length = 0;
+    type(lastNameOf(pile[0]));
+    expect(new Set(ownedSides)).toEqual(new Set(["any"]));
+    expect(cardNames()).toEqual(pile);
+    type("zzzzzz nothing");
+    expect(within(shelf()).getByText("Nothing here matches. Loosen a filter.")).toBeTruthy();
+    expect(tally()).toBe("No matches. Loosen a filter.");
   });
 });

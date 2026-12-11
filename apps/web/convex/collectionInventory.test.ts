@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { MAX_COPY_QUANTITY, MAX_LINES_PER_CARD } from "./collection";
-import { MAX_INVENTORY_LINES } from "./collectionInventory";
+import { MAX_INVENTORY_CARD_IDS, MAX_INVENTORY_LINES } from "./collectionInventory";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { expectCountsExact, tallyTruth } from "../lib/testing/collection-counts";
 import type { Id } from "./_generated/dataModel";
@@ -972,6 +972,85 @@ describe("inventoryCards", () => {
     const greedy = await s.me.query(api.collectionInventory.inventoryCards, { limit: MAX_INVENTORY_LINES * 5 });
     expect(greedy.items[0].lines).toBe(MAX_INVENTORY_LINES);
   }, 60_000);
+
+  describe("cardIds (NEO-794)", () => {
+    const only = (s: S, cardIds: Array<Id<"cardChecklist">>, boxId?: Id<"collectionContainers">) =>
+      s.me.query(api.collectionInventory.inventoryCards, { cardIds, ...(boxId ? { boxId } : {}) });
+
+    test("a match past the walk's line budget is listed, whole", async () => {
+      const s = await setup();
+      await s.t.run(async (ctx) => {
+        for (let i = 0; i < MAX_INVENTORY_LINES; i++) {
+          await ctx.db.insert("collectionCopies", {
+            ownerId: ME.subject, cardId: s.fx.gooden1, variantId: s.fx.baseId, setId: s.fx.setId,
+            homeId: s.boxA, quantity: 1, notes: `n${i}`, lastUpdated: i,
+          });
+        }
+      });
+      // Box B comes after Box A on the walk, which spends its whole budget in Box A.
+      await add(s, s.fx.strawberry2, { homeId: s.boxB, quantity: 2 });
+      const walk = await s.me.query(api.collectionInventory.inventoryCards, {});
+      expect(walk.truncated).toBe(true);
+      expect(walk.items.map((i) => i.cardId)).toEqual([s.fx.gooden1]);
+      const r = await only(s, [s.fx.strawberry2]);
+      expect(r.truncated).toBe(false);
+      expect(r.goneCardIds).toEqual([]);
+      expect(r.items).toHaveLength(1);
+      expect(r.items[0]).toMatchObject({ cardId: s.fx.strawberry2, quantity: 2, lines: 1, boxes: [{ boxId: s.boxB, quantity: 2 }] });
+    }, 60_000);
+
+    test("the same entry as the walk, across boxes, and boxId narrows to one box", async () => {
+      const s = await setup();
+      await add(s, s.fx.gooden1, { homeId: s.boxA, quantity: 2 });
+      await add(s, s.fx.gooden1, { homeId: s.boxB, quantity: 1, grading: { grader: "PSA", grade: "9" } });
+      const walk = await s.me.query(api.collectionInventory.inventoryCards, {});
+      const both = await only(s, [s.fx.gooden1]);
+      expect(both.items).toEqual(walk.items);
+      const inA = await only(s, [s.fx.gooden1], s.boxA);
+      expect(inA.items).toHaveLength(1);
+      expect(inA.items[0]).toMatchObject({ quantity: 2, lines: 1, graded: false });
+      expect(inA.items[0].boxes.map((b) => b.boxId)).toEqual([s.boxA]);
+      expect((await only(s, [s.fx.strawberry2], s.boxA)).items).toEqual([]);
+    });
+
+    test("a binder copy, Main's copy and another collector's copy are never returned", async () => {
+      const s = await setup();
+      await add(s, s.fx.gooden1, { homeId: s.binder });
+      await add(s, s.fx.strawberry2, { homeId: s.sys.mainId });
+      const theirBox = (await s.them.mutation(api.collectionContainers.create, { kind: "box", name: "Theirs" })).containerId;
+      await s.them.mutation(api.collection.addLineItem, {
+        cardId: s.fx.gold1, details: { quantity: 1, homeId: theirBox } as never,
+      });
+      await add(s, s.fx.futureStar, { homeId: s.boxA });
+      const r = await only(s, [s.fx.gooden1, s.fx.strawberry2, s.fx.gold1, s.fx.futureStar]);
+      expect(r.items.map((i) => i.cardId)).toEqual([s.fx.futureStar]);
+      // Their box id is no way in: the line is theirs, so it is not read as inventory.
+      expect((await only(s, [s.fx.gold1], theirBox)).items).toEqual([]);
+    });
+
+    test("a card that has left the catalog is listed as gone; a card held nowhere is not listed", async () => {
+      const s = await setup();
+      await add(s, s.fx.gooden1, { homeId: s.boxA });
+      await s.t.run((ctx) => ctx.db.delete(s.fx.gooden1));
+      const r = await only(s, [s.fx.gooden1, s.fx.gold1]);
+      expect(r.items).toEqual([]);
+      expect(r.goneCardIds).toEqual([s.fx.gooden1]);
+    });
+
+    test("more than 200 ids at once is refused", async () => {
+      const s = await setup();
+      const ids = Array.from({ length: MAX_INVENTORY_CARD_IDS + 1 }, () => s.fx.gooden1);
+      await expect(only(s, ids)).rejects.toThrow(/more than 200 cards at once/);
+      await expect(only(s, ids.slice(0, MAX_INVENTORY_CARD_IDS))).resolves.toMatchObject({ items: [] });
+    });
+
+    test("a signed-out caller is refused", async () => {
+      const s = await setup();
+      await expect(
+        s.t.query(api.collectionInventory.inventoryCards, { cardIds: [s.fx.gooden1] }),
+      ).rejects.toThrow(/Not authenticated/);
+    });
+  });
 
   test("carries NB data only", async () => {
     const s = await setup();

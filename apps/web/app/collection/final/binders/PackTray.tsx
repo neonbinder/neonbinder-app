@@ -458,6 +458,7 @@ export default function PackTray(props: PackTrayProps) {
                           card={card}
                           places={placesOf(copies, containers)}
                           quantity={copies.reduce((n, c) => n + c.quantity, 0)}
+                          loading={copiesByCard === undefined}
                           mode={mode}
                           wanted={wantMode && props.isWanted(card.id)}
                           moveTo={mode === "file" ? moveTo : null}
@@ -600,6 +601,7 @@ function OwnedCard({
   card,
   places,
   quantity,
+  loading,
   mode,
   wanted,
   moveTo,
@@ -615,6 +617,8 @@ function OwnedCard({
   card: Card;
   places: Place[];
   quantity: number;
+  /** The collector's copies of this card are still loading: nothing here may claim a count or act on them yet. */
+  loading: boolean;
   mode: TrayMode;
   wanted: boolean;
   moveTo: MoveTarget | null;
@@ -637,7 +641,7 @@ function OwnedCard({
       <div className="w-[88px] flex-none">
         <DragFace
           card={card}
-          name={`${label}, have ${quantity}${moves ? `. Drag to move it to ${moveTo.name}` : ""}`}
+          name={`${label}${loading ? "" : `, have ${quantity}`}${moves ? `. Drag to move it to ${moveTo.name}` : ""}`}
           lifted={lifted}
           disabled={mode === "trade"}
         />
@@ -685,12 +689,14 @@ function OwnedCard({
               type="button"
               variant="tertiary"
               size="1"
-              onClick={onTrade}
-              disabled={!canTrade}
-              aria-label={canTrade ? `Put ${label} up for trade` : `On the pile: ${label} is up for trade`}
-              className={ACT}
+              onClick={loading ? undefined : onTrade}
+              disabled={!canTrade && !loading}
+              // Stays focusable while the copies load; a press does nothing until they are in.
+              aria-disabled={loading || undefined}
+              aria-label={canTrade || loading ? `Put ${label} up for trade` : `On the pile: ${label} is up for trade`}
+              className={`${ACT} aria-disabled:cursor-wait aria-disabled:opacity-60`}
             >
-              {canTrade ? "Up for trade" : "On the pile"}
+              {canTrade || loading ? "Up for trade" : "On the pile"}
             </NeonButton>
           ) : (
             <>

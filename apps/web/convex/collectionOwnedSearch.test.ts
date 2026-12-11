@@ -10,6 +10,7 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import type { Id } from "./_generated/dataModel";
+import { MAX_OWNED_SEARCH_PAGE_LINES } from "./collectionOwnedSearch";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -151,6 +152,52 @@ describe("ownedMatches", () => {
     const r = await find(s, "gooden", "any", 100_000);
     expect(r.page.map((m) => m.cardId)).toEqual([s.fx.gooden1]);
   });
+
+  test("a copy whose home no longer exists (no side) is skipped", async () => {
+    const s = await setup();
+    const gone = (await s.me.mutation(api.collectionContainers.create, { kind: "binder", name: "Gone" })).containerId;
+    await s.add(s.fx.gooden1, gone);
+    await s.add(s.fx.strawberry2, s.binder);
+    // The line outlives its home (nothing here deletes it): it has no side, so it is not found.
+    await s.t.run((ctx) => ctx.db.delete(gone));
+    expect((await find(s, "chrome", "any")).page.map((m) => m.cardId)).toEqual([s.fx.strawberry2]);
+    expect((await find(s, "chrome", "collection")).page.map((m) => m.cardId)).toEqual([s.fx.strawberry2]);
+  });
+
+  test("a card with lines on two pages is listed on both (the caller de-duplicates)", async () => {
+    const s = await setup();
+    await s.add(s.fx.gooden1, s.binder);
+    await s.add(s.fx.strawberry2, s.binder);
+    await s.add(s.fx.gooden1, s.box); // a second line of the same card, the newest
+    const first = await find(s, "chrome", "any", 1);
+    expect(first.page.map((m) => m.cardId)).toEqual([s.fx.gooden1]);
+    const all = await readAll(s, "chrome", "any", 1);
+    expect(all).toEqual([s.fx.gooden1, s.fx.strawberry2, s.fx.gooden1]);
+    expect(new Set(all)).toEqual(new Set([s.fx.gooden1, s.fx.strawberry2]));
+  });
+
+  test("a client endCursor cannot widen a page past the rows-read cap", async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < MAX_OWNED_SEARCH_PAGE_LINES * 2 + 50; i++) {
+        await ctx.db.insert("collectionCopies", {
+          ownerId: ME.subject, cardId: s.fx.gooden1, variantId: s.fx.baseId, setId: s.fx.setId,
+          homeId: s.binder, quantity: 1, notes: `n${i}`, lastUpdated: i,
+        });
+      }
+    });
+    const one = await find(s, "gooden", "collection", MAX_OWNED_SEARCH_PAGE_LINES);
+    const two = await find(s, "gooden", "collection", MAX_OWNED_SEARCH_PAGE_LINES, one.continueCursor);
+    expect(two.isDone).toBe(false);
+    // Asking for "everything up to" a cursor 400 lines in stops short: the page is split.
+    const widened = await s.me.query(api.collectionOwnedSearch.ownedMatches, {
+      q: "gooden",
+      side: "collection",
+      paginationOpts: { numItems: 5, cursor: null, endCursor: two.continueCursor },
+    });
+    expect(widened.pageStatus).toBe("SplitRequired");
+    expect(widened.continueCursor).not.toBe(two.continueCursor);
+  }, 60_000);
 
   test("a query under two characters, or only quotes, returns an empty finished page", async () => {
     const s = await setup();

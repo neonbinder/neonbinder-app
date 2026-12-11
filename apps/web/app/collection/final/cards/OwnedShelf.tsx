@@ -17,11 +17,13 @@ import {
   useCards,
   useContainerCopies,
   useContainers,
+  useCopiesOfCards,
   useDemoExtension,
   useOwnedCards,
   useOwnedSearch,
   useScope,
   useSummary,
+  collectionCopiesOfCards,
 } from "../data/store";
 import type { Card, Container, ContainerCount, Copy } from "../data/types";
 import { useMyCards } from "./context";
@@ -153,38 +155,92 @@ export default function OwnedShelf() {
     [query, settled, found],
   );
 
+  // The text is typed but its answer is not in yet (the pause, or the search loading): the grid is still the whole one.
+  const searching = query.trim() !== "" && matchIds === null;
+
   // Every shelf may filter away much of what loads: ask for more than shows,
-  // and while a filter is on, read the whole source (the matches may sit anywhere in it).
-  const fetchLimit = Math.max(CONTAINER_COPIES_DEFAULT_LIMIT, limit * 2, matchIds ? MAX_OWNED_SEARCH_LINES : 0);
+  // and while a filter is on over a picked container, read the whole container (the matches may sit anywhere in it).
+  const fetchLimit = Math.max(CONTAINER_COPIES_DEFAULT_LIMIT, limit * 2, matchIds && sourceId ? MAX_OWNED_SEARCH_LINES : 0);
   const boxed = useContainerCopies(sourceId, { limit: fetchLimit });
-  const owned = useOwnedCards({ limit: Math.max(OWNED_CARDS_DEFAULT_LIMIT, limit * 2, matchIds && !sourceId ? MAX_OWNED_SEARCH_LINES : 0) });
+  const owned = useOwnedCards({ limit: Math.max(OWNED_CARDS_DEFAULT_LIMIT, limit * 2) });
   const boxedIds = useMemo(() => [...new Set((boxed?.copies ?? []).map((c) => c.cardId))], [boxed]);
   const boxedCards = useCards(sourceId ? boxedIds : null);
+  // With no container picked, a filter lists the cards the owned search matched (a few
+  // more than show), not whatever the owned-cards list happened to load.
+  const matchedIds = useMemo(
+    () => (matchIds && !sourceId && found ? found.cardIds.slice(0, limit * 2) : null),
+    [matchIds, sourceId, found, limit],
+  );
+  const matchedCards = useCards(matchedIds);
+  const matchedCopies = useCopiesOfCards(matchedIds);
 
   const buildingIds = useMemo(() => new Set((building ?? []).map((s) => s.id)), [building]);
+  // What the owned-cards list holds (no container picked), whatever the filter: the shelf itself.
+  const ownedItems: Item[] | undefined = useMemo(() => {
+    if (!owned) return undefined;
+    const n = owned.cards.length;
+    return owned.cards.map((card, i) => ({
+      card,
+      count: owned.copiesByCard[card.id]?.quantity ?? 1,
+      // Most recently touched first: the rank sorts the same way a date does.
+      added: String(n - i).padStart(8, "0"),
+      graded: owned.copiesByCard[card.id]?.graded === true,
+    }));
+  }, [owned]);
   // Everything the source holds, before "Everything else" leaves out the set builds.
   const held: Item[] | undefined = useMemo(() => {
     let list: Item[] | undefined;
     if (sourceId) {
       list = boxed ? itemsOfCopies(boxed.copies, boxedCards, boxedIds) : undefined;
-    } else if (owned) {
-      const n = owned.cards.length;
-      list = owned.cards.map((card, i) => ({
-        card,
-        count: owned.copiesByCard[card.id]?.quantity ?? 1,
-        // Most recently touched first: the rank sorts the same way a date does.
-        added: String(n - i).padStart(8, "0"),
-        graded: owned.copiesByCard[card.id]?.graded === true,
-      }));
+    } else if (matchedIds) {
+      if (!owned || !matchedCards || !matchedCopies) return undefined;
+      const mine = collectionCopiesOfCards(matchedCopies) ?? {};
+      const n = matchedIds.length;
+      list = [];
+      matchedIds.forEach((id, i) => {
+        const card = matchedCards[i];
+        if (!card) return;
+        const lines = mine[id] ?? [];
+        list!.push({
+          card,
+          count: Math.max(1, lines.reduce((sum, c) => sum + c.quantity, 0)),
+          // Newest touched first, as the search answered: the rank sorts the same way a date does.
+          added: String(n - i).padStart(8, "0"),
+          graded: lines.some((c) => c.graded),
+        });
+      });
+      // The collector's own (unlisted) cards are in no catalog: matched by name, from the owned list.
+      for (const card of owned.cards) {
+        if (!card.own || !ownMatches(card, query) || matchedIds.includes(card.id)) continue;
+        list.push({
+          card,
+          count: owned.copiesByCard[card.id]?.quantity ?? 1,
+          added: "00000000",
+          graded: owned.copiesByCard[card.id]?.graded === true,
+        });
+      }
+    } else {
+      list = ownedItems;
     }
     return list;
-  }, [sourceId, boxed, boxedCards, boxedIds, owned]);
+  }, [sourceId, boxed, boxedCards, boxedIds, owned, ownedItems, matchedIds, matchedCards, matchedCopies, query]);
   const items: Item[] | undefined = useMemo(() => {
     if (!held || shelf !== "else") return held;
     if (!building) return undefined;
     return held.filter((it) => !buildingIds.has(it.card.set.id));
   }, [held, shelf, building, buildingIds]);
-  const more = sourceId ? (boxed?.truncated ?? false) : (owned?.truncated ?? false);
+  // A filter over the owned-cards list shows the matches, so `items` alone cannot say the shelf is bare:
+  // the shelf holds cards when its own list does (the set builds left out under "Everything else").
+  const shelfHasCards =
+    (ownedItems ?? []).some((it) => shelf !== "else" || !buildingIds.has(it.card.set.id)) || (owned?.truncated ?? false);
+  // More to load: Show more raises the limit and the store reads further.
+  const moreToLoad = sourceId
+    ? (boxed?.truncated ?? false)
+    : matchedIds && found
+      ? found.cardIds.length > matchedIds.length
+      : (owned?.truncated ?? false);
+  // The owned search stopped at its ceiling: older matches may be missing (a tally of "N+", not a Show more).
+  const more = moreToLoad || (matchIds !== null && found?.complete === false);
 
   const sports = useMemo(() => {
     const out = new Map<string, string>();
@@ -247,6 +303,9 @@ export default function OwnedShelf() {
       : null;
   const total = known !== null ? known.toLocaleString("en-US") : `${shown.length}${more ? "+" : ""}`;
   const tally = known !== null ? cardsText(known) : cardsText(shown.length, !more);
+  // Filtered to nothing: what the empty-state paragraph below says, said in the tally too.
+  const noneMatch = visible.length === 0 && ((items?.length ?? 0) > 0 || more || (matchedIds !== null && shelfHasCards));
+  const status = searching ? "Searching…" : noneMatch ? "No matches. Loosen a filter." : tally;
   const left = known !== null ? known - visible.length : null;
   const allDetail = scoped
     ? `${countDetail(scoped.count)} in ${scoped.name}`
@@ -309,7 +368,7 @@ export default function OwnedShelf() {
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="text-base font-bold text-ink">{title}</h3>
             <p className="text-sm text-ink-3" role="status">
-              {items === undefined ? "Counting…" : tally}
+              {items === undefined ? "Counting…" : status}
             </p>
           </div>
           <ShelfNote container={picked} describeRule={demo?.describeRule} />
@@ -361,8 +420,11 @@ export default function OwnedShelf() {
               <LoadingNote>Pulling the cards off the shelf…</LoadingNote>
             </div>
           ) : visible.length === 0 ? (
-            <p className="mt-6 rounded-lg border border-dashed border-rule-strong p-6 text-center text-sm text-ink-2">
-              {items.length > 0 || more
+            <p
+              aria-busy={searching || undefined}
+              className="mt-6 rounded-lg border border-dashed border-rule-strong p-6 text-center text-sm text-ink-2"
+            >
+              {items.length > 0 || more || (matchedIds !== null && shelfHasCards)
                 ? "Nothing here matches. Loosen a filter."
                 : !picked && held?.length === 0
                   ? "Bare shelf, dude. Look one up in Find a card above and hit Add 1 to stock it."
@@ -374,6 +436,7 @@ export default function OwnedShelf() {
             <ul
               ref={grid}
               aria-label={`${title}, ${tally}`}
+              aria-busy={searching || undefined}
               onKeyDown={roving.onKeyDown}
               onFocus={roving.onFocus}
               className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-x-3 gap-y-4"
@@ -395,7 +458,7 @@ export default function OwnedShelf() {
             </ul>
           )}
           {(shown.length > visible.length ||
-            (more && visible.length === shown.length && shown.length > 0 && (left === null || left > 0))) && (
+            (moreToLoad && visible.length === shown.length && shown.length > 0 && (left === null || left > 0))) && (
             <button
               type="button"
               onClick={() => {

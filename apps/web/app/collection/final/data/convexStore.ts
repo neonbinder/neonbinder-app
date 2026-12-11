@@ -186,7 +186,9 @@ const REMOVE_BATCH = 200;
 /** Card ids per `copiesOfMany` call (the server's cap). */
 const COPIES_OF_MANY = 50;
 /** Line items one `collectionOwnedSearch.ownedMatches` page reads (the server's cap). */
-const OWNED_SEARCH_PAGE_LINES = 500;
+const OWNED_SEARCH_PAGE_LINES = 200;
+/** Card ids per `inventoryCards` call (the server's `MAX_INVENTORY_CARD_IDS`). */
+const INVENTORY_CARD_IDS = 200;
 /** Rows a container / trade / set page asks for. */
 const PAGE_SIZE = 100;
 /** `empty` calls `deleteContainer` makes before it gives up (200 copies each). */
@@ -995,17 +997,25 @@ export const CONVEX_DATA: CollectionData = {
     const boxId = options?.boxId ?? null;
     const boxKnown = boxId === null || homes !== undefined;
     const isBox = boxId !== null && homes?.get(boxId)?.kind === "box";
-    const all = useQuery(api.collectionInventory.inventoryCards, boxId === null ? {} : "skip");
     const matching = options?.matching;
-    const inBox = useBoxInventory(isBox ? boxId : null, limit, matching);
-    const unfiltered: RawInventory | undefined =
-      boxId === null ? all : !boxKnown ? undefined : isBox ? inBox : { items: [], goneCardIds: [], truncated: false };
-    // NEO-794: keep only the matches BEFORE `limit` cuts the list.
-    const raw = useMemo(
-      (): RawInventory | undefined =>
-        unfiltered && matching ? { ...unfiltered, items: unfiltered.items.filter((i) => matching.has(i.cardId)) } : unfiltered,
-      [unfiltered, matching],
-    );
+    const all = useQuery(api.collectionInventory.inventoryCards, boxId === null && !matching ? {} : "skip");
+    const inBox = useBoxInventory(isBox && !matching ? boxId : null, limit);
+    // NEO-794: a filter asks for its matches by id (the server reads each card's own
+    // lines), so a match is listed wherever it sits, never cut by a walk's budget.
+    const matched = useMatchedInventory(boxKnown && (boxId === null || isBox) ? matching : undefined, limit, boxId);
+    const raw: RawInventory | undefined = matching
+      ? !boxKnown
+        ? undefined
+        : boxId === null || isBox
+          ? matched
+          : { items: [], goneCardIds: [], truncated: false }
+      : boxId === null
+        ? all
+        : !boxKnown
+          ? undefined
+          : isBox
+            ? inBox
+            : { items: [], goneCardIds: [], truncated: false };
     const listed = useMemo(() => raw?.items.slice(0, limit), [raw, limit]);
     const known = useCardCache(useMemo(() => listed?.map((i) => i.cardId as string) ?? null, [listed]));
     return useMemo((): InventoryCards | undefined => {
@@ -1285,17 +1295,58 @@ function useCardCache(ids: readonly string[] | null): ReadonlyMap<string, Card |
 }
 
 /**
+ * NEO-794: the Inventory items of the cards in `matching` (an owned search's
+ * matches, newest touched first), the first `limit` of them, asked of the
+ * server by id in its own call size; `boxId` narrows to one box. `undefined`
+ * while any call loads, or when `matching` is absent. Truncated when
+ * `matching` holds more than `limit`.
+ */
+function useMatchedInventory(
+  matching: ReadonlySet<string> | undefined,
+  limit: number,
+  boxId: string | null,
+): RawInventory | undefined {
+  const asked = useMemo(() => (matching ? [...matching].slice(0, limit) : null), [matching, limit]);
+  const requests = useMemo(
+    () =>
+      Object.fromEntries(
+        chunk(asked ?? [], INVENTORY_CARD_IDS).map((part, i) => [
+          String(i),
+          {
+            query: api.collectionInventory.inventoryCards,
+            args: {
+              cardIds: part as Id<"cardChecklist">[],
+              ...(boxId ? { boxId: boxId as Id<"collectionContainers"> } : {}),
+            },
+          },
+        ]),
+      ),
+    [asked, boxId],
+  );
+  const results = useQueries(requests);
+  return useMemo((): RawInventory | undefined => {
+    if (!matching || !asked) return undefined;
+    const merged: RawInventory = { items: [], goneCardIds: [], truncated: matching.size > asked.length };
+    for (let i = 0; i < Object.keys(requests).length; i++) {
+      const part = results[String(i)] as RawInventory | undefined | Error;
+      if (part === undefined) return undefined;
+      if (part instanceof Error) throw part;
+      merged.items.push(...part.items);
+      merged.goneCardIds.push(...part.goneCardIds);
+      if (part.truncated) merged.truncated = true;
+    }
+    merged.items.sort((x, y) => y.lastUpdated - x.lastUpdated);
+    return merged;
+  }, [matching, asked, requests, results]);
+}
+
+/**
  * One box's lines (`copiesInContainer`), card by card in the shape
  * `inventoryCards` answers, paged until it holds MORE than `limit` cards
  * (so `truncated` is honest) or `MAX_BOX_LIST_LINES` lines. Newest first.
- * With `matching` set (a filter is on) it pages to the end instead (or to
- * `MAX_BOX_LIST_LINES`), whatever `limit` says. `undefined` until the first page (and for `null`).
+ * `undefined` until the first page (and for `null`).
  */
-function useBoxInventory(
-  boxId: string | null,
-  limit = OWNED_CARDS_DEFAULT_LIMIT,
-  matching?: ReadonlySet<string>,
-): RawInventory | undefined {
+function useBoxInventory(boxId: string | null, limit = OWNED_CARDS_DEFAULT_LIMIT): RawInventory | undefined {
   const pages = usePaginatedQuery(
     api.collection.copiesInContainer,
     boxId ? { containerId: boxId } : "skip",
@@ -1306,9 +1357,8 @@ function useBoxInventory(
   const lines = pages.results.length;
   const { loadMore } = pages;
   useEffect(() => {
-    // While a filter is on, the matches may sit anywhere in the box: read it to the end.
-    if (canLoadMore && (matching !== undefined || items.length <= limit) && lines < MAX_BOX_LIST_LINES) loadMore(PAGE_SIZE);
-  }, [canLoadMore, items.length, limit, lines, loadMore, matching]);
+    if (canLoadMore && items.length <= limit && lines < MAX_BOX_LIST_LINES) loadMore(PAGE_SIZE);
+  }, [canLoadMore, items.length, limit, lines, loadMore]);
   const loading = boxId === null || pages.status === "LoadingFirstPage";
   const exhausted = pages.status === "Exhausted";
   return useMemo(

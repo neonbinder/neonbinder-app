@@ -306,19 +306,33 @@ export default function InventoryListTab() {
 
   const title = picked ? picked.name : "Every box";
   const copiesShown = shown.reduce((n, row) => n + row.quantity, 0);
-  const tally =
-    rows === undefined
-      ? "Counting…"
-      : shown.length === 0
-        ? "No cards"
-        : copiesShown === shown.length
-          ? cardsText(copiesShown)
-          : `${cardsText(copiesShown)}, ${shown.length.toLocaleString("en-US")} different`;
   // What the Filters button counts on a phone: everything that narrows the list.
   const activeFilters = [query.trim() !== "", !!sport, graded, dupes, !onTrade && forTrade].filter(Boolean).length;
   const filtered = activeFilters > 0;
   const gone = onTrade ? (tradeRows?.gone ?? 0) : goneCount(inv);
-  const truncated = onTrade ? !!tradePile?.truncated : !!inv?.truncated;
+  // The owned search stopped at its ceiling: older matches may be missing.
+  const truncated =
+    (onTrade ? !!tradePile?.truncated : !!inv?.truncated) || (matchIds !== null && found?.complete === false);
+  // The text is typed but its answer is not in yet (the pause, or the search loading): the list is still the whole one.
+  const searching = query.trim() !== "" && matchIds === null;
+  // The container itself holds nothing: a filter did not empty it.
+  const emptyHere = picked ? picked.count?.copies === 0 : !onTrade && counted && forSale === 0;
+  // A text filter is applied inside the store (`matching`), so `rows` is already the matches.
+  const noneMatch = ((rows?.length ?? 0) > 0 || (matchIds !== null && !emptyHere)) && filtered;
+  const counts =
+    shown.length === 0
+      ? "No cards"
+      : copiesShown === shown.length
+        ? cardsText(copiesShown)
+        : `${cardsText(copiesShown)}, ${shown.length.toLocaleString("en-US")} different`;
+  const tally =
+    rows === undefined
+      ? "Counting…"
+      : searching
+        ? "Searching…"
+        : shown.length === 0 && noneMatch
+          ? "No matches. Loosen a filter."
+          : counts;
 
   return (
     <section aria-labelledby="inv-list-heading" className="min-w-0 space-y-4">
@@ -478,9 +492,11 @@ export default function InventoryListTab() {
               <LoadingNote>{onTrade ? "Rounding up the trade bait…" : "Flipping through the boxes…"}</LoadingNote>
             </div>
           ) : visible.length === 0 ? (
-            <div className="mt-6 rounded-lg border border-dashed border-rule-strong p-6 text-center text-sm text-ink-2">
-              {/* A text filter is applied inside the store (`matching`), so `rows` is already the matches. */}
-              {(rows.length > 0 || matchIds !== null) && filtered ? (
+            <div
+              aria-busy={searching || undefined}
+              className="mt-6 rounded-lg border border-dashed border-rule-strong p-6 text-center text-sm text-ink-2"
+            >
+              {noneMatch ? (
                 "Nothing here matches. Loosen a filter."
               ) : onTrade ? (
                 "Nothing up for trade yet. Flag a card from its Details."
@@ -498,7 +514,8 @@ export default function InventoryListTab() {
           ) : (
             <ul
               ref={list}
-              aria-label={`${title}, ${tally}`}
+              aria-label={`${title}, ${counts}`}
+              aria-busy={searching || undefined}
               onKeyDown={roving.onKeyDown}
               onFocus={roving.onFocus}
               className="mt-4 divide-y divide-rule overflow-hidden rounded-lg border border-rule-strong bg-raised shadow-offset"

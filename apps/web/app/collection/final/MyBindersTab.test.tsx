@@ -8,7 +8,7 @@ import { cardLabel, shortCardName } from "./data/labels";
 import { shortName as trayName } from "./binders/model";
 import { initialCollectionState, MAIN_BINDER_ID, SHOW_BOX_ID } from "./store";
 import { DemoCollectionProvider } from "./data/demoStore";
-import { CollectionStoreContext, useCollectionStore } from "./data/store";
+import { CollectionStoreContext, useCollectionStore, type CollectionData } from "./data/store";
 import type { NewContainer } from "./data/types";
 import type { ReactNode } from "react";
 
@@ -1387,5 +1387,127 @@ describe("the status line while a shelf write saves (NEO-460)", () => {
     await act(async () => hold.release!());
     await waitFor(() => expect(statusSays(/^Dime box is now Nickel box\./)).toBe(true));
     expect(screen.getAllByRole("button", { name: "Undo" }).length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * NEO-794: the demo store with some reads replaced, to put the hunt where the
+ * real store can put it: a catalog page that holds only some of what you own,
+ * an owned search that stopped at its ceiling, copies that are still loading.
+ */
+const huntSides: string[] = [];
+
+function Tuned({ patch, children }: { patch: (base: CollectionData) => Partial<CollectionData>; children: ReactNode }) {
+  const base = useCollectionStore();
+  const data: CollectionData = {
+    ...base.data,
+    useOwnedSearch: (text, o) => {
+      huntSides.push(o.side);
+      return base.data.useOwnedSearch(text, o);
+    },
+    ...patch(base.data),
+  };
+  return <CollectionStoreContext.Provider value={{ ...base, data }}>{children}</CollectionStoreContext.Provider>;
+}
+
+function renderTuned(start: string, patch: (base: CollectionData) => Partial<CollectionData>) {
+  return render(
+    <Theme>
+      <MemoryRouter initialEntries={[start]}>
+        <Routes>
+          <Route
+            path="/collection"
+            element={
+              <DemoCollectionProvider>
+                <Tuned patch={patch}>
+                  <FinalCollectionPage />
+                </Tuned>
+              </DemoCollectionProvider>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </Theme>,
+  );
+}
+
+describe("the hunt tray reads what you hold from your own copies (NEO-794)", () => {
+  const hunt = () => screen.getByRole("searchbox", { name: "Hunt for one of your cards" });
+  const status = () => screen.getAllByRole("status").map((s) => s.textContent ?? "");
+  const statusSays = (re: RegExp) => status().some((t) => re.test(t));
+  const TEXT = "96 contenders";
+
+  beforeEach(() => {
+    huntSides.length = 0;
+  });
+
+  it("an owned search that stopped at its ceiling says the list is cut short", async () => {
+    renderTuned("/collection?tab=binders", (base) => ({
+      useOwnedSearch: (text, o) => {
+        const found = base.useOwnedSearch(text, o);
+        return found && { ...found, complete: false };
+      },
+    }));
+    fireEvent.change(hunt(), { target: { value: TEXT } });
+    await waitFor(() => expect(statusSays(/ Showing the first \d+: add a word to narrow it\.$/)).toBe(true));
+  });
+
+  it("a card you hold that the catalog page does not list still counts: a count, never 'Nothing matches'", async () => {
+    renderTuned("/collection?tab=binders", () => ({ useSearch: () => ({ cards: [], truncated: false }) }));
+    fireEvent.change(hunt(), { target: { value: TEXT } });
+    const mine = await screen.findByRole("list", { name: "In your binders" });
+    expect(within(mine).getAllByRole("button", { name: /^Add another / }).length).toBeGreaterThan(0);
+    await waitFor(() => expect(statusSays(/^\d+ in your binders\. Press where one lives to go straight to it\.$/)).toBe(true));
+    expect(statusSays(/Nothing matches/)).toBe(false);
+    expect(screen.queryByRole("list", { name: "Not in your binders yet" })).toBeNull();
+  });
+
+  it("owned cards on the catalog page come first, in its order; the rest follow, newest touched first", async () => {
+    // The catalog page keeps only the OLDEST card you hold that matches; the owned search answers newest first.
+    let onPage: string | undefined;
+    renderTuned("/collection?tab=binders", (base) => ({
+      useSearch: (text, o) => {
+        const found = base.useSearch(text, o);
+        const held = base.useOwnedSearch(text, { side: "collection" });
+        onPage = held?.cardIds[held.cardIds.length - 1];
+        return found && onPage ? { ...found, cards: found.cards.filter((c) => c.id === onPage) } : found;
+      },
+    }));
+    fireEvent.change(hunt(), { target: { value: TEXT } });
+    const mine = await screen.findByRole("list", { name: "In your binders" });
+    expect(onPage).toBeDefined();
+    const labels = within(mine)
+      .getAllByRole("button", { name: /, have \d+/ })
+      .map((b) => b.getAttribute("aria-label")!);
+    expect(labels.length).toBeGreaterThan(1);
+    // The on-page card leads, though it is the last the owned search listed.
+    expect(labels[0]).toContain(cardLabel(demoCard(onPage!)!));
+  });
+
+  it("Up for Trade hunts your copies on both sides; a binder's hunt, the binders' side", async () => {
+    renderTuned("/collection?tab=binders&b=binder-trade-bait", () => ({}));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Hunt for a card to trade" }), { target: { value: TEXT } });
+    await screen.findByRole("list", { name: "In your binders and boxes" });
+    expect(new Set(huntSides)).toEqual(new Set(["any"]));
+    cleanup();
+    huntSides.length = 0;
+    renderTuned("/collection?tab=binders", () => ({}));
+    fireEvent.change(hunt(), { target: { value: TEXT } });
+    await screen.findByRole("list", { name: "In your binders" });
+    expect(new Set(huntSides)).toEqual(new Set(["collection"]));
+  });
+
+  it("says it is hunting while your copies load, and an owned card's Up for trade waits for them", async () => {
+    renderTuned("/collection?tab=binders&b=binder-trade-bait", () => ({ useCopiesOfCards: () => undefined }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Hunt for a card to trade" }), { target: { value: TEXT } });
+    await waitFor(() => expect(status()).toContain("Hunting…"));
+    const mine = await screen.findByRole("list", { name: "In your binders and boxes" });
+    const pending = within(mine).getAllByRole("button", { name: /^Put .* up for trade$/ });
+    expect(pending.length).toBeGreaterThan(0);
+    for (const b of pending) expect(b.getAttribute("aria-disabled")).toBe("true");
+    // No count is claimed before the copies are in.
+    expect(within(mine).queryByRole("button", { name: /, have \d+/ })).toBeNull();
+    fireEvent.click(pending[0]);
+    expect(status().some((t) => / is up for trade\./.test(t))).toBe(false);
   });
 });
