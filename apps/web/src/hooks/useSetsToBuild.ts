@@ -2,11 +2,23 @@
  * NEO-780 — "Sets to build": the admin list of this year's BSC-linked sets
  * whose Base has no linked card (`convex/setsToBuild.ts`).
  *
- * Read ONCE on mount through `useConvex().query`, never `useQuery`: the query
- * walks the catalogue, so a subscription would re-run it on every write under
- * it (the `useDashboardServer` rule). A read that fails answers nothing, so
- * the hook says `failed` (the page draws one short line; the dashboard count
- * draws nothing) and the reason goes to the console only.
+ * Read through `useConvex().query`, never `useQuery`: the query walks the
+ * catalogue, so a subscription would re-run it on every write under it (the
+ * `useDashboardServer` rule). It reads once on mount and again only when
+ * `sportId` changes (NEO-791, the page's Sport filter); no `sportId` is the
+ * unfiltered read the dashboard tile uses. A read that fails answers nothing,
+ * so the hook says `failed` (the page draws one short line; the dashboard
+ * count draws nothing) and the reason goes to the console only.
+ *
+ * `sports` is every sport the filter can offer (the server sends it with every
+ * answer, whatever the filter). The hook keeps the last one it saw, so the
+ * select stays filled while a re-read is out; `list` is undefined for that
+ * time, never the previous sport's rows. A screen that wants to keep drawing
+ * the previous answer while the re-read is out (dimmed, `aria-busy`, NEO-791)
+ * reads `shown` and `pending` instead: `shown` is `list` once the answer for
+ * this `sportId` lands, the previous answer only while `pending`, and nothing
+ * after a failed read. `list` itself never carries a previous answer, so the
+ * dashboard tile's behaviour is unchanged.
  *
  * `enabled` false (not an admin, still loading Clerk) reads nothing.
  */
@@ -17,33 +29,67 @@ import { useEffect, useState } from "react";
 import { api } from "@/convex/_generated/api";
 
 export type SetsToBuild = FunctionReturnType<typeof api.setsToBuild.setsToBuild>;
+export type SetsToBuildSports = SetsToBuild["sports"];
 
 export interface SetsToBuildRead {
-  /** The answer, once it arrives. */
+  /** The answer for this `sportId`, once it arrives. */
   list: SetsToBuild | undefined;
-  /** The read was refused or errored; `list` stays undefined. */
+  /**
+   * What to draw: `list` when it has landed, else the previous answer while
+   * this `sportId`'s read is out (`pending`), else nothing. Never an answer
+   * for another sport once this one's has landed or failed.
+   */
+  shown: SetsToBuild | undefined;
+  /** This `sportId`'s read is out (no answer or failure for it yet). */
+  pending: boolean;
+  /** The sports the filter offers, from the latest answer; undefined until one arrives. */
+  sports: SetsToBuildSports | undefined;
+  /** The read for this `sportId` was refused or errored; `list` stays undefined. */
   failed: boolean;
 }
 
-export function useSetsToBuild(enabled: boolean): SetsToBuildRead {
+/** An answer or a failure, tagged with the filter it belongs to. */
+type Held = { key: string; value: SetsToBuild } | { key: string; error: true };
+
+export function useSetsToBuild(enabled: boolean, sportId?: string): SetsToBuildRead {
   const convex = useConvex();
-  const [held, setHeld] = useState<SetsToBuild | undefined>(undefined);
-  const [failed, setFailed] = useState(false);
+  const key = sportId ?? "";
+  const [held, setHeld] = useState<Held | undefined>(undefined);
+  const [sports, setSports] = useState<SetsToBuildSports | undefined>(undefined);
+  // The latest answer that landed, for any filter; dropped when a read fails.
+  const [previous, setPrevious] = useState<SetsToBuild | undefined>(undefined);
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    convex.query(api.setsToBuild.setsToBuild, {}).then(
+    convex.query(api.setsToBuild.setsToBuild, sportId ? { sportId } : {}).then(
       (value) => {
-        if (live) setHeld(value);
+        if (!live) return;
+        setHeld({ key, value });
+        setSports(value.sports);
+        setPrevious(value);
       },
       (error: unknown) => {
         console.warn("sets to build: the read failed", error);
-        if (live) setFailed(true);
+        if (!live) return;
+        setHeld({ key, error: true });
+        setPrevious(undefined);
       },
     );
     return () => {
       live = false;
     };
-  }, [convex, enabled]);
-  return enabled ? { list: held, failed } : { list: undefined, failed: false };
+  }, [convex, enabled, sportId, key]);
+  if (!enabled) {
+    return { list: undefined, shown: undefined, pending: false, sports: undefined, failed: false };
+  }
+  const mine = held?.key === key ? held : undefined;
+  const list = mine && "value" in mine ? mine.value : undefined;
+  const pending = mine === undefined;
+  return {
+    list,
+    shown: list ?? (pending ? previous : undefined),
+    pending,
+    sports,
+    failed: mine !== undefined && "error" in mine,
+  };
 }

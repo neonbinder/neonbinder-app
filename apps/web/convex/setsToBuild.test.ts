@@ -8,7 +8,7 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
-import { SETS_TO_BUILD_CAP } from "./setsToBuild";
+import { SETS_TO_BUILD_CAP, setNoBaseProbeBudgetForTest } from "./setsToBuild";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -22,7 +22,7 @@ const SIGNED_IN = { subject: "user" };
 const NOW = 1_700_000_000_000;
 const THIS_YEAR = new Date().getUTCFullYear();
 
-type Level = "sport" | "year" | "manufacturer" | "setName" | "variantType";
+type Level = "sport" | "year" | "manufacturer" | "setName" | "variantType" | "insert" | "parallel";
 
 async function row(
   t: T,
@@ -118,6 +118,7 @@ describe("setsToBuild: which sets are listed", () => {
       total: 1,
       capped: false,
       truncated: false,
+      sports: expect.any(Array),
     });
   });
 
@@ -216,7 +217,7 @@ describe("setsToBuild: which sets are listed", () => {
     });
 
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
-    expect(out).toEqual({ sets: [], total: 0, capped: false, truncated: false });
+    expect(out).toEqual({ sets: [], total: 0, capped: false, truncated: false, sports: expect.any(Array) });
   });
 
   test("a set with no BSC id is not listed, even with an empty Base", async () => {
@@ -401,10 +402,12 @@ describe("setsToBuild: access", () => {
     ["a signed-in non-admin", SIGNED_IN, /Admin access required/],
   ])("refuses %s", async (_who, identity, message) => {
     const t = makeT();
-    const { brand } = await world(t);
+    const { sport, brand } = await world(t);
     await seedSet(t, brand, "Chrome", { cards: [] });
     const caller = identity ? t.withIdentity(identity) : t;
     await expect(caller.query(api.setsToBuild.setsToBuild, {})).rejects.toThrow(message);
+    // The same refusal with the sport filter set (NEO-791).
+    await expect(caller.query(api.setsToBuild.setsToBuild, { sportId: sport })).rejects.toThrow(message);
   });
 });
 
@@ -472,7 +475,7 @@ describe("setsToBuild: truncated when a walk bound stops the read", () => {
     const atBound = makeT();
     await fill(atBound, limit);
     const at = await asAdmin(atBound).query(api.setsToBuild.setsToBuild, {});
-    expect(at).toEqual({ sets: [], total: 0, capped: false, truncated: false });
+    expect(at).toEqual({ sets: [], total: 0, capped: false, truncated: false, sports: expect.any(Array) });
 
     const over = makeT();
     await fill(over, limit + 1);
@@ -504,7 +507,7 @@ describe("setsToBuild: a Base with two cards probes the index-first one", () => 
       cards: [{ number: "1", bsc: "c1" }, { number: "2" }],
     });
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
-    expect(out).toEqual({ sets: [], total: 0, capped: false, truncated: false });
+    expect(out).toEqual({ sets: [], total: 0, capped: false, truncated: false, sports: expect.any(Array) });
   });
 });
 
@@ -535,5 +538,344 @@ describe("setsToBuild: the year boundary is UTC", () => {
 
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
     expect(out.sets.map((s) => s.setId)).toEqual([sets[year]]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-791 — the sport filter and the no-Base listing rule.
+// ---------------------------------------------------------------------------
+
+type Counted = { cardCount?: number; subtreeCardCount?: number };
+
+/** A row with card counts, patched on after the insert (the `row` helper takes only a subtree count). */
+async function countedRow(
+  t: T,
+  level: "variantType" | "insert" | "parallel",
+  value: string,
+  parentId: Id<"selectorOptions">,
+  counts: Counted,
+) {
+  const id = await row(t, level, value, parentId);
+  await t.run(async (ctx) => ctx.db.patch(id, counts));
+  return id;
+}
+
+async function cardsOn(t: T, rowId: Id<"selectorOptions">, specs: CardSpec[]) {
+  await t.run(async (ctx) => {
+    for (const [i, card] of specs.entries()) {
+      await insertTestCard(ctx, {
+        selectorOptionId: rowId,
+        cardNumber: card.number,
+        cardName: `Player ${card.number}`,
+        platformData: card.bsc ? { bsc: { ref: card.bsc } } : {},
+        sortOrder: i,
+        lastUpdated: NOW,
+      });
+    }
+  });
+}
+
+/** A BSC set with NO Base: one Inserts type holding the given inserts. */
+async function noBaseSet(t: T, brandId: Id<"selectorOptions">, name: string) {
+  const setId = await row(t, "setName", name, brandId, `bsc-${name}`);
+  const typeId = await countedRow(t, "variantType", "Inserts", setId, {});
+  return { setId, typeId };
+}
+
+describe("setsToBuild: sport filter (NEO-791)", () => {
+  const list = (t: T, sportId?: string) =>
+    asAdmin(t).query(api.setsToBuild.setsToBuild, sportId === undefined ? {} : { sportId });
+
+  async function twoSports(t: T) {
+    const base = await world(t);
+    const hockey = await row(t, "sport", "Hockey", undefined, "hockey-bsc");
+    const hYear = await row(t, "year", String(THIS_YEAR), hockey);
+    const hBrand = await row(t, "manufacturer", "Upper Deck", hYear);
+    return { ...base, hockey, hBrand };
+  }
+
+  test("lists only the chosen sport's sets, and `sports` still names every BSC sport", async () => {
+    const t = makeT();
+    const w = await twoSports(t);
+    const bb = await seedSet(t, w.brand, "Chrome", { cards: [] });
+    const hk = await seedSet(t, w.hBrand, "Series 1", { cards: [] });
+
+    const out = await list(t, w.hockey);
+    expect(out.sets.map((s) => s.setId)).toEqual([hk.setId]);
+    expect(out.total).toBe(1);
+    expect(out.sports).toEqual([
+      { sportId: w.sport, label: "Baseball" },
+      { sportId: w.hockey, label: "Hockey" },
+    ]);
+    expect((await list(t, w.sport)).sets.map((s) => s.setId)).toEqual([bb.setId]);
+  });
+
+  test("no sportId lists every sport", async () => {
+    const t = makeT();
+    const w = await twoSports(t);
+    await seedSet(t, w.brand, "Chrome", { cards: [] });
+    await seedSet(t, w.hBrand, "Series 1", { cards: [] });
+    expect((await list(t)).total).toBe(2);
+  });
+
+  test("the sport filter applies before the cap: 51 newer sets of one sport do not hide the other sport's older set", async () => {
+    const t = makeT();
+    const w = await twoSports(t);
+    const older = await seedSet(t, w.hBrand, "Old Hockey", { cards: [] });
+    for (let i = 0; i < SETS_TO_BUILD_CAP + 1; i++) {
+      await seedSet(t, w.brand, `Set ${i}`, { cards: [] });
+    }
+
+    const all = await list(t);
+    expect(all.capped).toBe(true);
+    expect(all.sets.map((s) => s.setId)).not.toContain(older.setId);
+
+    const hockey = await list(t, w.hockey);
+    expect(hockey.sets.map((s) => s.setId)).toEqual([older.setId]);
+    expect(hockey.total).toBe(1);
+    expect(hockey.capped).toBe(false);
+  });
+
+  test("a sport with more than the cap is capped on its own count", async () => {
+    const t = makeT();
+    const w = await twoSports(t);
+    await seedSet(t, w.hBrand, "Hockey", { cards: [] });
+    for (let i = 0; i < SETS_TO_BUILD_CAP + 2; i++) {
+      await seedSet(t, w.brand, `Set ${i}`, { cards: [] });
+    }
+    const out = await list(t, w.sport);
+    expect(out.sets).toHaveLength(SETS_TO_BUILD_CAP);
+    expect(out.total).toBe(SETS_TO_BUILD_CAP + 2);
+    expect(out.capped).toBe(true);
+  });
+
+  test("an id that names no row, a row that is not a sport and a sport with no BSC id all list nothing", async () => {
+    const t = makeT();
+    const w = await twoSports(t);
+    const noBsc = await row(t, "sport", "Golf");
+    await seedSet(t, w.brand, "Chrome", { cards: [] });
+
+    for (const id of ["not-an-id", w.year, w.brand, noBsc]) {
+      const out = await list(t, id);
+      expect(out.sets).toEqual([]);
+      expect(out.total).toBe(0);
+    }
+    // The select still gets its options on an unknown id.
+    expect((await list(t, "not-an-id")).sports.map((s) => s.label)).toEqual(["Baseball", "Hockey"]);
+  });
+
+  test("`sports` holds BSC-carrying sports only, A to Z", async () => {
+    const t = makeT();
+    await row(t, "sport", "Soccer", undefined, "s");
+    await row(t, "sport", "basketball", undefined, "b");
+    await row(t, "sport", "Golf");
+    await row(t, "sport", "Baseball", undefined, "bb");
+    const out = await list(t);
+    expect(out.sports.map((s) => s.label)).toEqual(["Baseball", "basketball", "Soccer"]);
+  });
+});
+
+describe("setsToBuild: a set with no Base (NEO-791)", () => {
+  const listed = async (t: T) =>
+    (await asAdmin(t).query(api.setsToBuild.setsToBuild, {})).sets.map((s) => s.setId);
+
+  test("a no-Base set whose insert holds only unlinked cards is listed", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { setId, typeId } = await noBaseSet(t, brand, "Chrome");
+    const insert = await countedRow(t, "insert", "Aces", typeId, { cardCount: 2, subtreeCardCount: 2 });
+    await cardsOn(t, insert, [{ number: "1" }, { number: "2" }]);
+    expect(await listed(t)).toEqual([setId]);
+  });
+
+  test("a no-Base set whose first insert card carries a BSC ref is not listed", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { typeId } = await noBaseSet(t, brand, "Chrome");
+    const insert = await countedRow(t, "insert", "Aces", typeId, { cardCount: 1, subtreeCardCount: 1 });
+    await cardsOn(t, insert, [{ number: "1", bsc: "c1" }]);
+    expect(await listed(t)).toEqual([]);
+  });
+
+  test("a no-Base set with no cards anywhere is listed", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { setId, typeId } = await noBaseSet(t, brand, "Chrome");
+    await countedRow(t, "insert", "Aces", typeId, { cardCount: 0, subtreeCardCount: 0 });
+    expect(await listed(t)).toEqual([setId]);
+  });
+
+  test("empty inserts are skipped: the probe reaches the first insert that holds cards", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { typeId } = await noBaseSet(t, brand, "Chrome");
+    await countedRow(t, "insert", "Empty", typeId, { cardCount: 0, subtreeCardCount: 0 });
+    const full = await countedRow(t, "insert", "Full", typeId, { cardCount: 1, subtreeCardCount: 1 });
+    await cardsOn(t, full, [{ number: "1", bsc: "c1" }]);
+    expect(await listed(t)).toEqual([]);
+  });
+
+  test("a type with a zero subtree count is not read", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const setId = await row(t, "setName", "Chrome", brand, "bsc-Chrome");
+    const typeId = await countedRow(t, "variantType", "Inserts", setId, { subtreeCardCount: 0 });
+    // A stale linked card under a type that claims zero: the count is trusted, the card is never read.
+    const insert = await countedRow(t, "insert", "Aces", typeId, { cardCount: 1, subtreeCardCount: 1 });
+    await cardsOn(t, insert, [{ number: "1", bsc: "c1" }]);
+    expect(await listed(t)).toEqual([setId]);
+  });
+
+  test("an insert with no cards of its own probes its first parallel that holds cards", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { typeId } = await noBaseSet(t, brand, "Chrome");
+    const insert = await countedRow(t, "insert", "Aces", typeId, { cardCount: 0, subtreeCardCount: 2 });
+    await countedRow(t, "parallel", "Empty", insert, { cardCount: 0, subtreeCardCount: 0 });
+    const gold = await countedRow(t, "parallel", "Gold", insert, { cardCount: 1, subtreeCardCount: 1 });
+    await cardsOn(t, gold, [{ number: "1", bsc: "c1" }]);
+    expect(await listed(t)).toEqual([]);
+  });
+
+  test("a parallel holding only unlinked cards leaves the set listed", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { setId, typeId } = await noBaseSet(t, brand, "Chrome");
+    const insert = await countedRow(t, "insert", "Aces", typeId, { cardCount: 0, subtreeCardCount: 1 });
+    const gold = await countedRow(t, "parallel", "Gold", insert, { cardCount: 1, subtreeCardCount: 1 });
+    await cardsOn(t, gold, [{ number: "1" }]);
+    expect(await listed(t)).toEqual([setId]);
+  });
+
+  test("only the probed card counts: a linked second card does not unlist the set", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { setId, typeId } = await noBaseSet(t, brand, "Chrome");
+    const insert = await countedRow(t, "insert", "Aces", typeId, { cardCount: 2, subtreeCardCount: 2 });
+    await cardsOn(t, insert, [{ number: "1" }, { number: "2", bsc: "c2" }]);
+    expect(await listed(t)).toEqual([setId]);
+  });
+
+  test("a no-Base set with a linked card in a later variant type is judged by the first type with cards", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { setId, typeId } = await noBaseSet(t, brand, "Chrome");
+    const first = await countedRow(t, "insert", "Aces", typeId, { cardCount: 1, subtreeCardCount: 1 });
+    await cardsOn(t, first, [{ number: "1" }]);
+    const parallels = await countedRow(t, "variantType", "Parallels", setId, {});
+    const second = await countedRow(t, "insert", "Gold Wave", parallels, { cardCount: 1, subtreeCardCount: 1 });
+    await cardsOn(t, second, [{ number: "1", bsc: "c1" }]);
+    // The probe stops at the first card it finds; it does not scan every type.
+    expect(await listed(t)).toEqual([setId]);
+  });
+
+  test("several Bases stay unlisted, with or without cards", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { setId } = await seedSet(t, brand, "Twice", { cards: [] });
+    await row(t, "variantType", "Bases", setId);
+    expect(await listed(t)).toEqual([]);
+  });
+});
+
+// The no-Base probe's bounds (NEO-791): per-level caps (private in setsToBuild.ts,
+// mirrored here) and one read budget shared by every candidate in the query.
+// A probe a cap or the budget stops finds no card, so its set stays listed and
+// `truncated` says the total is a floor.
+describe("setsToBuild: the no-Base probe is bounded (NEO-791)", () => {
+  const PROBE = { inserts: 200, parallels: 50 };
+  const read = (t: T) => asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+  afterEach(() => setNoBaseProbeBudgetForTest());
+
+  /** A no-Base set whose Inserts type holds `n` card-less inserts: the probe reads n rows and no cards. */
+  async function emptyInsertsSet(t: T, brand: Id<"selectorOptions">, name: string, n: number) {
+    const { setId, typeId } = await noBaseSet(t, brand, name);
+    await insertMany(t, n, (i) => ({ level: "insert", value: `Insert ${i}`, parentId: typeId }));
+    return setId;
+  }
+
+  test("insert cap: one over is truncated and the set stays listed, exactly at it is not", async () => {
+    const at = makeT();
+    const atSet = await emptyInsertsSet(at, (await world(at)).brand, "Chrome", PROBE.inserts);
+    const atOut = await read(at);
+    expect(atOut.sets.map((s) => s.setId)).toEqual([atSet]);
+    expect(atOut.truncated).toBe(false);
+
+    const over = makeT();
+    const overSet = await emptyInsertsSet(over, (await world(over)).brand, "Chrome", PROBE.inserts + 1);
+    const overOut = await read(over);
+    expect(overOut.sets.map((s) => s.setId)).toEqual([overSet]);
+    expect(overOut.truncated).toBe(true);
+  });
+
+  test("parallel cap: one over is truncated and the set stays listed, exactly at it is not", async () => {
+    for (const [n, truncated] of [[PROBE.parallels, false], [PROBE.parallels + 1, true]] as const) {
+      const t = makeT();
+      const { brand } = await world(t);
+      const { setId, typeId } = await noBaseSet(t, brand, "Chrome");
+      const insert = await countedRow(t, "insert", "Aces", typeId, { cardCount: 0, subtreeCardCount: n });
+      await insertMany(t, n, (i) => ({ level: "parallel", value: `Parallel ${i}`, parentId: insert }));
+      const out = await read(t);
+      expect(out.sets.map((s) => s.setId)).toEqual([setId]);
+      expect(out.truncated).toBe(truncated);
+    }
+  });
+
+  test("shared budget: candidates together reading exactly the budget are not truncated; one row more is", async () => {
+    // A small budget through the test seam; the per-set read still sits below
+    // the insert cap, so only the shared budget can cut a probe short.
+    const perSet = 10;
+    const full = 3;
+    setNoBaseProbeBudgetForTest(full * perSet);
+
+    const t = makeT();
+    const { brand } = await world(t);
+    for (let i = 0; i < full; i++) await emptyInsertsSet(t, brand, `Set ${i}`, perSet);
+    const atOut = await read(t);
+    expect(atOut.total).toBe(full);
+    expect(atOut.truncated).toBe(false);
+
+    // One more candidate with a single insert: the budget is spent, so its probe cannot read.
+    await emptyInsertsSet(t, brand, "Last", 1);
+    const overOut = await read(t);
+    expect(overOut.total).toBe(full + 1);
+    expect(overOut.truncated).toBe(true);
+
+    // A spent budget leaves every remaining no-Base set listed, even one whose
+    // linked card sits behind it (the probe never sees it).
+    const { setId, typeId } = await noBaseSet(t, brand, "Linked");
+    const insert = await countedRow(t, "insert", "Aces", typeId, { cardCount: 1, subtreeCardCount: 1 });
+    await cardsOn(t, insert, [{ number: "1", bsc: "c1" }]);
+    const last = await read(t);
+    expect(last.truncated).toBe(true);
+    expect(last.sets.map((x) => x.setId)).toContain(setId);
+  });
+});
+
+describe("setsToBuildDoor: a set with no Base (NEO-791)", () => {
+  const door = (t: T, setId: Id<"selectorOptions">) =>
+    asAdmin(t).query(api.setsToBuild.setsToBuildDoor, { setId });
+
+  test("a no-Base set with a type and a zero card count is setUp", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { setId } = await noBaseSet(t, brand, "Chrome");
+    await t.run(async (ctx) => ctx.db.patch(setId, { subtreeCardCount: 0 }));
+    expect(await door(t, setId)).toBe("setUp");
+  });
+
+  test("a no-Base set that holds cards is sync", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { setId } = await noBaseSet(t, brand, "Chrome");
+    await t.run(async (ctx) => ctx.db.patch(setId, { subtreeCardCount: 4 }));
+    expect(await door(t, setId)).toBe("sync");
+  });
+
+  test("a set with no variant type at all is sync even at zero cards", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    const { setId } = await seedSet(t, brand, "Bare", { cards: null, subtreeCardCount: 0 });
+    expect(await door(t, setId)).toBe("sync");
   });
 });
