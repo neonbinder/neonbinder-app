@@ -183,6 +183,7 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
     return result;
   }, [convex, setId]);
 
+  const hasBase = !!facts.base;
   const hasInsertType = !!facts.insertType;
   const hasParallelType = !!facts.parallelType;
   const linking = eligibility?.linking === true;
@@ -190,10 +191,12 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
   const skipped = useMemo<SkippedSteps>(
     () => ({
       ...(linking ? { checklist: LINKING_CHECKLIST_SKIP } : {}),
+      // NEO-791: a set whose variant types have no Base is set up from the types it has.
+      ...(hasBase ? {} : { base: "Not in this set" }),
       ...(hasInsertType ? {} : { inserts: "Not in this set", group: "Not in this set" }),
       ...(hasParallelType ? {} : { parallels: "Not in this set" }),
     }),
-    [linking, hasInsertType, hasParallelType],
+    [linking, hasBase, hasInsertType, hasParallelType],
   );
 
   const { passed, markPassed } = usePassedSteps(setId);

@@ -2844,7 +2844,7 @@ describe("NEO-764: the buyer scan page read is public by intent, and answers a s
 describe("NEO-379: the intake run functions are signed-in, and the reads answer a stranger with nothing", () => {
   test("the writes reject an anonymous caller; the reads return null or empty", async () => {
     const t = convexTest(schema, modules);
-    const { homeId, runId, pairId, cardId, matchId } = await t.run(async (ctx) => {
+    const { homeId, runId, pairId, cardId, matchId, sportId } = await t.run(async (ctx) => {
       const homeId = await ctx.db.insert("collectionContainers", {
         ownerId: "someone",
         kind: "box",
@@ -2898,7 +2898,7 @@ describe("NEO-379: the intake run functions are signed-in, and the reads answer 
         photos: "failed",
         photoFailure: "error",
       } as never);
-      return { homeId, runId, pairId, cardId, matchId };
+      return { homeId, runId, pairId, cardId, matchId, sportId };
     });
     const writes = [
       () => t.mutation(api.intakeRuns.createIntakeRun, { jobId: "job-x", homeId }),
@@ -2915,9 +2915,13 @@ describe("NEO-379: the intake run functions are signed-in, and the reads answer 
       () => t.action(api.intakePhotos.retryIntakePhotos, { matchId }),
       // NEO-481: a box tile's own price.
       () => t.mutation(api.intakeRuns.setIntakeMatchPrice, { runId, pairId, priceCents: 100 }),
+      // NEO-795: the run's set changed, with the "match them again" answer.
+      () =>
+        t.mutation(api.intakeRuns.setIntakeRunVariant, { runId, variantId: sportId, matched: "again" }),
     ];
     for (const call of writes) await expect(call()).rejects.toThrow(/Not authenticated/);
     expect((await t.run((ctx) => ctx.db.get(matchId)))?.photos).toBe("failed");
+    expect((await t.run((ctx) => ctx.db.get(matchId)))?.readKey).toBe("1");
     expect(await t.query(api.intakeRuns.getIntakeRun, { runId })).toBeNull();
     expect(await t.query(api.intakeRuns.listIntakeMatches, { runId })).toEqual([]);
     expect(await t.query(api.intakeRuns.listMyIntakeRuns, {})).toEqual([]);

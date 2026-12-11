@@ -38,12 +38,16 @@ const hoisted = vi.hoisted(() => ({
   onRelink: vi.fn(),
   runnerArgs: [] as unknown[],
   walkInstances: 0,
+  /** NEO-791: what `getParallelsForBuild` answers for a set with no Base (undefined: still loading). */
+  plan: undefined as unknown,
+  mutation: vi.fn(async (..._args: unknown[]) => undefined),
 }));
 
 // The rows the ledger shows Waiting while the run starts: read from the set's own tree.
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
+    useConvex: () => ({ mutation: hoisted.mutation }),
     useQuery: (ref: never, args: unknown) => {
       if (args === "skip") return undefined;
       switch (getFunctionName(ref)) {
@@ -51,6 +55,8 @@ vi.mock("convex/react", async () => {
           return [{ insert: { _id: "i1", value: "Rookies" }, parallels: [{ _id: "p1", value: "Refractor" }] }];
         case "selectorOptions:getSelectorOptions":
           return [{ _id: "bp1", value: "Gold Foil" }];
+        case "parallelChecklistBuild:getParallelsForBuild":
+          return hoisted.plan;
         default:
           return undefined;
       }
@@ -203,6 +209,9 @@ beforeEach(() => {
   hoisted.fetchSettled = false;
   hoisted.eligibility = { eligible: false, hasRun: true, linking: false };
   hoisted.runnerArgs = [];
+  hoisted.plan = undefined;
+  hoisted.mutation.mockReset();
+  hoisted.mutation.mockResolvedValue(undefined);
 });
 
 describe("Build step", () => {
@@ -767,3 +776,172 @@ describe("Tidy Up All (NEO-681, Jason 2026-11-28)", () => {
   });
 });
 
+
+// NEO-791 — a set with no Base: the pick, the held Build it, the auto-start after the pick.
+describe("a set with no Base (NEO-791)", () => {
+  const NO_BASE_FACTS = {
+    builderPath: BUILDER_PATH,
+    base: undefined,
+    insertType: undefined,
+    parallelType: { _id: "par1" },
+  } as never;
+  const FROM_ATTRIBUTES = { pathname: "/admin/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } };
+  const entry = (id: string, value: string) => ({ _id: id, value });
+  const PICKABLE = { parallels: [entry("pa", "Silver Wave"), entry("pb", "Bronze Wave")], truncated: false, sourcePickable: true };
+  const PICKED = {
+    parallels: [entry("pb", "Bronze Wave")],
+    truncated: false,
+    source: { id: "pa", value: "Silver Wave", kind: "chosenParallel" },
+    sourcePickable: true,
+  };
+
+  function renderNoBase(url: string | typeof FROM_ATTRIBUTES = "/admin/set-builder/set-up?set=set1&step=build", facts: unknown = NO_BASE_FACTS) {
+    return render(
+      <MemoryRouter initialEntries={[url]}>
+        <BuildStep {...props} facts={facts as never} fetchSettled={hoisted.fetchSettled} />
+      </MemoryRouter>,
+    );
+  }
+  const buildIt = () => screen.getByRole("button", { name: "Build it" });
+
+  beforeEach(() => {
+    hoisted.jobs = [];
+  });
+
+  it("asks which parallel the others copy from, with every parallel offered and nothing preselected", () => {
+    hoisted.plan = PICKABLE;
+    renderNoBase();
+    const group = screen.getByRole("radiogroup", { name: /Which parallel do the others copy from\?/ });
+    const radios = within(group).getAllByRole("radio");
+    expect(radios).toHaveLength(2);
+    expect(radios.some((r) => r.getAttribute("aria-checked") === "true" || (r as HTMLInputElement).checked)).toBe(false);
+    expect(within(group).getByText("Silver Wave")).toBeTruthy();
+    expect(within(group).getByText("Bronze Wave")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy from…" })).toBeTruthy();
+  });
+
+  it("holds Build it with the reason, and pressing it starts nothing", () => {
+    hoisted.plan = PICKABLE;
+    renderNoBase();
+    expect(buildIt().getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("Pick a parallel to copy from first.")).toBeTruthy();
+    fireEvent.click(buildIt());
+    expect(hoisted.start).not.toHaveBeenCalled();
+  });
+
+  it("saves the choice through setParallelTypeSource for the Parallel type, and the button names it", async () => {
+    hoisted.plan = PICKABLE;
+    renderNoBase();
+    fireEvent.click(screen.getByRole("radio", { name: "Bronze Wave" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy from Bronze Wave" }));
+    await waitFor(() => expect(hoisted.mutation).toHaveBeenCalledTimes(1));
+    expect(hoisted.mutation.mock.calls[0][1]).toEqual({ parallelTypeId: "par1", sourceId: "pb" });
+  });
+
+  it("pressing Copy from with nothing chosen saves nothing", () => {
+    hoisted.plan = PICKABLE;
+    renderNoBase();
+    fireEvent.click(screen.getByRole("button", { name: "Copy from…" }));
+    expect(hoisted.mutation).not.toHaveBeenCalled();
+  });
+
+  it("shows a refused save in the alert role and keeps the pick", async () => {
+    hoisted.plan = PICKABLE;
+    hoisted.mutation.mockRejectedValueOnce(new Error("boom"));
+    renderNoBase();
+    fireEvent.click(screen.getByRole("radio", { name: "Silver Wave" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy from Silver Wave" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/\S/);
+    expect(screen.getByRole("radiogroup")).toBeTruthy();
+  });
+
+  it("once the pick stands, the question goes, the status names it and Build it is open", () => {
+    hoisted.plan = PICKED;
+    renderNoBase();
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Copying from Silver Wave");
+    expect(buildIt().getAttribute("aria-disabled")).toBeNull();
+    expect(screen.queryByText("Pick a parallel to copy from first.")).toBeNull();
+    fireEvent.click(buildIt());
+    expect(hoisted.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows no pick for a set that has a Base, even when the plan says pickable", () => {
+    hoisted.plan = PICKABLE;
+    renderNoBase(undefined, props.facts);
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(buildIt().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("shows no pick for a no-Base set with no Parallel type rows to choose from", () => {
+    hoisted.plan = { parallels: [], truncated: false, sourcePickable: false };
+    renderNoBase();
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(buildIt().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("shows no pick for a no-Base set without a Parallel type at all", () => {
+    renderNoBase(undefined, { ...(NO_BASE_FACTS as object), parallelType: undefined });
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(buildIt().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("shows no pick once a run exists", () => {
+    hoisted.plan = PICKABLE;
+    hoisted.jobs = [ROOKIES];
+    renderNoBase();
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+  });
+
+  it("opened by Attributes with the pick owed, does not start the run on its own", async () => {
+    hoisted.plan = PICKABLE;
+    renderNoBase(FROM_ATTRIBUTES);
+    await act(async () => {});
+    expect(hoisted.start).not.toHaveBeenCalled();
+    expect(screen.getByRole("radiogroup")).toBeTruthy();
+    expect(buildIt().getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("opened by Attributes while the plan is still loading, does not start until it arrives", async () => {
+    hoisted.plan = undefined;
+    const view = renderNoBase(FROM_ATTRIBUTES);
+    await act(async () => {});
+    expect(hoisted.start).not.toHaveBeenCalled();
+    hoisted.plan = PICKED;
+    view.rerender(
+      <MemoryRouter initialEntries={[FROM_ATTRIBUTES]}>
+        <BuildStep {...props} facts={NO_BASE_FACTS} fetchSettled={hoisted.fetchSettled} />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(hoisted.start).toHaveBeenCalledTimes(1));
+  });
+
+  it("opened by Attributes, starts by itself once the pick is made, and only once", async () => {
+    hoisted.plan = PICKABLE;
+    const view = renderNoBase(FROM_ATTRIBUTES);
+    await act(async () => {});
+    expect(hoisted.start).not.toHaveBeenCalled();
+    hoisted.plan = PICKED;
+    for (let i = 0; i < 2; i++) {
+      view.rerender(
+        <MemoryRouter initialEntries={[FROM_ATTRIBUTES]}>
+          <BuildStep {...props} facts={NO_BASE_FACTS} fetchSettled={hoisted.fetchSettled} />
+        </MemoryRouter>,
+      );
+    }
+    await waitFor(() => expect(hoisted.start).toHaveBeenCalledTimes(1));
+  });
+
+  it("while the run starts, the ledger lists the picked parallel unindented and the others indented", async () => {
+    hoisted.plan = PICKED;
+    let finish: () => void = () => {};
+    hoisted.start.mockImplementationOnce(() => new Promise<undefined>((resolve) => (finish = () => resolve(undefined))));
+    renderNoBase(FROM_ATTRIBUTES);
+    await waitFor(() => expect(hoisted.start).toHaveBeenCalledTimes(1));
+    const items = Array.from(screen.getByRole("list", { name: "Build results" }).querySelectorAll("li"));
+    expect(items.map((li) => li.textContent)).toEqual(["Silver Wave: Waiting", "Bronze Wave: Waiting"]);
+    const indented = (li: Element) => li.querySelector(".pl-3") !== null;
+    expect(items.map(indented)).toEqual([false, true]);
+    finish();
+  });
+});

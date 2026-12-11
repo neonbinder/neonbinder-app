@@ -24,3 +24,11 @@ Auth and validator were clean; the reusable checks:
 
 **How to apply:** any scoped variant of a capped list; related
 [[patterns-neo296-transaction-bounds]], [[patterns-neo321-build-source-resolver]].
+
+NEO-791 variant (URL-sourced filter id): `v.optional(v.string())` +
+`ctx.db.normalizeId` after `requireAdmin` held — a stale/pasted id lists
+nothing instead of throwing, and the source-order registry pin
+(`requireAdmin` before first `ctx.db`) also covers `ctx.db.normalizeId`.
+Check instead: per-level `take()` bounds on a per-candidate probe are not a
+whole-query budget; summed over every candidate the walk can hit the Convex
+read limit, and past-bound "not found" should set `truncated`.

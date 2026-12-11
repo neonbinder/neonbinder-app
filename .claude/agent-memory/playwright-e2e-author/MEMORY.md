@@ -283,6 +283,9 @@
 - [NEO-774 lost create](patterns_neo774_myslabs_lost_create_and_held_panel.md) — fault before listable, run-1 gate, held line only via dashboard tile
 - [dl stats, global seed rows](patterns_dl_stats_and_global_seed_rows.md) — term/definition toHaveText arrays; sole-writer singleton seed + afterEach; live error-context shows cleanup
 - [Shared capped list](patterns_shared_capped_list_judged_by_a_pre_sync_snapshot.md) — NEO-788: judge reads vs a pre-sync snapshot; crowded asserts exact cap; first read hard; label+sport keys
+- [No-Base set in the Set Up wizard](patterns_set_up_wizard_no_base_set_fixture.md) — hand-made, no recording; section pends in both Reconcile steps; make it its own parallel
+- [Plant a fresh-only spec after the other project](patterns_plant_a_fresh_only_spec_after_the_other_project.md) — plant skips the re-seed; run `seed` first or plant before mobile --fresh
 - [aria-hidden chart + sr-only table](patterns_aria_hidden_chart_with_sr_only_table.md) — NEO-787: cells by role, chart by text, sr-only cell boxes overflow
 - [Text filter whole while answering](patterns_text_filter_whole_list_while_answering.md) — collection filters show the whole list until answered; gate on the tally count, share the question
 - [Collection scope follows the opened binder](patterns_collection_scope_follows_the_opened_binder.md) — opening Main re-scopes My Cards; catalog hits are other specs' sets; `page*` names trip prefer-locator
+- [Perceivable re-match](patterns_make_a_rematch_perceivable_with_fixture_numbers.md) — intake re-match: second checklist numbers cards differently so the tile name changes

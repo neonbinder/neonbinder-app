@@ -5,11 +5,11 @@
  * get one short line, and the read is still out or not for an admin gets none.
  */
 
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type Answer = { sets: Array<{ setId: string; label: string; sportLabel: string }>; total: number; capped: boolean; truncated: boolean };
+type Answer = { sets: Array<{ setId: string; label: string; sportLabel: string }>; total: number; capped: boolean; truncated: boolean; sports?: Array<{ sportId: string; label: string }> };
 
 const mocks = vi.hoisted(() => {
   const query = vi.fn();
@@ -129,7 +129,7 @@ describe("the Sets to Build page", () => {
     expect(await screen.findByText("2026 Topps Chrome")).toBeTruthy();
     expect(screen.getByText("Baseball")).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Showing 1 set");
     await act(async () => resolveDoor("setUp"));
     const link = await screen.findByRole("link", { name: "Set up 2026 Topps Chrome" });
     expect(link.getAttribute("href")).toBe("/admin/set-builder/set-up?set=s1");
@@ -167,12 +167,35 @@ describe("the Sets to Build page", () => {
     expect(screen.queryByText(/Couldn/)).toBeNull();
   });
 
-  it("draws only the heading while the read is out", () => {
+  it("draws only the heading, and an empty status region, while the read is out", () => {
     mocks.query.mockReturnValue(new Promise(() => {}));
     draw();
     expect(screen.getByRole("heading", { name: "Sets to Build" })).toBeTruthy();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("");
+    expect(screen.queryByRole("list")).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("announces the result in one always-mounted polite region, screen-reader only while sets are listed", async () => {
+    answer(list());
+    draw();
+    const region = screen.getByRole("status");
+    expect(region.textContent).toBe("");
+    await waitFor(() => expect(region.textContent).toBe("Showing 2 sets"));
+    // The same element the whole time, hidden from sight while rows are drawn.
+    expect(screen.getByRole("status")).toBe(region);
+    expect(region.className).toContain("sr-only");
+  });
+
+  it("turns the same region into the visible empty line when nothing is left to build", async () => {
+    mocks.query.mockImplementation((ref: string) =>
+      Promise.resolve(ref === "setsToBuild:setsToBuild" ? list({ sets: [], total: 0 }) : "sync"),
+    );
+    draw();
+    const region = screen.getByRole("status");
+    await waitFor(() => expect(region.textContent).toBe("Nothing to build. Totally caught up."));
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(region.className).not.toContain("sr-only");
   });
 
   it("says the list did not load in one line, naming no marketplace, and warns to the console", async () => {
@@ -191,7 +214,217 @@ describe("the Sets to Build page", () => {
     mocks.admin = false;
     draw();
     expect(mocks.query).not.toHaveBeenCalled();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("");
     expect(screen.queryByRole("link")).toBeNull();
+  });
+});
+
+// NEO-791 — the Sport filter: `?sport=` in the URL, a re-read on change, a stale id dropped.
+describe("the Sport filter (NEO-791)", () => {
+  const SPORTS = [
+    { sportId: "sp-bb", label: "Baseball" },
+    { sportId: "sp-fb", label: "Football" },
+  ];
+  const BASEBALL = list({
+    sets: [{ setId: "s1", label: "2026 Topps Chrome", sportLabel: "Baseball" }],
+    total: 1,
+    sports: SPORTS,
+  });
+
+  function Where() {
+    const location = useLocation();
+    return <output aria-label="where">{location.pathname + location.search}</output>;
+  }
+  function drawAt(url: string) {
+    return render(
+      <MemoryRouter initialEntries={[url]}>
+        <SetsToBuild />
+        <Where />
+      </MemoryRouter>,
+    );
+  }
+  // The page's polite region (the `where` output is a status role too).
+  const region = () => screen.getAllByRole("status").find((el) => el.tagName === "P")!;
+  const where = () => screen.getByLabelText("where").textContent;
+  /** The list answers by the sport it is asked for. */
+  function answerBySport(bySport: Record<string, Answer>, all: Answer) {
+    mocks.query.mockImplementation((ref: string, args: { sportId?: string; setId?: string }) => {
+      if (ref === "setsToBuild:setsToBuild") return Promise.resolve(args.sportId ? bySport[args.sportId] : all);
+      return Promise.resolve("setUp");
+    });
+  }
+  const select = async () => (await screen.findByRole("combobox", { name: "Sport" })) as HTMLSelectElement;
+  const listReads = () => mocks.query.mock.calls.filter(([ref]) => ref === "setsToBuild:setsToBuild");
+
+  it("offers All sports then each sport, and starts on All sports with an unfiltered read", async () => {
+    answer(list({ sports: SPORTS }));
+    drawAt("/admin/sets-to-build");
+    const el = await select();
+    expect(Array.from(el.options).map((o) => [o.value, o.textContent])).toEqual([
+      ["", "All sports"],
+      ["sp-bb", "Baseball"],
+      ["sp-fb", "Football"],
+    ]);
+    expect(el.value).toBe("");
+    expect(listReads().map(([, args]) => args)).toEqual([{}]);
+  });
+
+  it("draws no select until an answer has named the sports", () => {
+    mocks.query.mockReturnValue(new Promise(() => {}));
+    drawAt("/admin/sets-to-build");
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("reads the sport from the URL, selects it, and asks for that sport only", async () => {
+    answerBySport({ "sp-bb": BASEBALL }, list({ sports: SPORTS }));
+    drawAt("/admin/sets-to-build?sport=sp-bb");
+    expect((await select()).value).toBe("sp-bb");
+    expect(await screen.findByRole("link", { name: "Set up 2026 Topps Chrome" })).toBeTruthy();
+    expect(screen.queryByText("2026 Prizm Draft Picks")).toBeNull();
+    expect(listReads().map(([, args]) => args)).toEqual([{ sportId: "sp-bb" }]);
+    expect(where()).toBe("/admin/sets-to-build?sport=sp-bb");
+  });
+
+  it("choosing a sport writes ?sport=, re-reads for it, and keeps the select and the previous rows meanwhile", async () => {
+    let finish: (a: Answer) => void = () => {};
+    mocks.query.mockImplementation((ref: string, args: { sportId?: string }) => {
+      if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("setUp");
+      return args.sportId ? new Promise((resolve) => (finish = resolve)) : Promise.resolve(list({ sports: SPORTS }));
+    });
+    drawAt("/admin/sets-to-build");
+    const el = await select();
+    await screen.findByText("2026 Prizm Draft Picks");
+    fireEvent.change(el, { target: { value: "sp-bb" } });
+    expect(where()).toBe("/admin/sets-to-build?sport=sp-bb");
+    await waitFor(() => expect(listReads()).toHaveLength(2));
+    expect(listReads()[1][1]).toEqual({ sportId: "sp-bb" });
+    // While the re-read is out the previous rows stay, dimmed and busy, and the select still has its options.
+    expect(screen.getByText("2026 Prizm Draft Picks")).toBeTruthy();
+    const busy = screen.getByRole("list");
+    expect(busy.getAttribute("aria-busy")).toBe("true");
+    expect(busy.className).toContain("opacity-60");
+    // The region says nothing about a sport it has not read yet.
+    expect(region().textContent).toBe("");
+    expect((await select()).options).toHaveLength(3);
+    await act(async () => finish(BASEBALL));
+    expect(await screen.findByText("2026 Topps Chrome")).toBeTruthy();
+    // The new answer replaces the old rows outright, under the right sport.
+    expect(screen.queryByText("2026 Prizm Draft Picks")).toBeNull();
+    const done = screen.getByRole("list");
+    expect(done.getAttribute("aria-busy")).toBe("false");
+    expect(done.className).not.toContain("opacity-60");
+    expect(region().textContent).toBe("Showing 1 set in Baseball");
+  });
+
+  it("drops the kept rows when the re-read fails, never leaving the old sport's rows under the new one", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mocks.query.mockImplementation((ref: string, args: { sportId?: string }) => {
+      if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("setUp");
+      return args.sportId === "sp-fb" ? Promise.reject(new Error("boom")) : Promise.resolve(list({ sports: SPORTS }));
+    });
+    drawAt("/admin/sets-to-build");
+    await screen.findByText("2026 Prizm Draft Picks");
+    fireEvent.change(await select(), { target: { value: "sp-fb" } });
+    expect(await screen.findByText(/Couldn.t load the list/)).toBeTruthy();
+    expect(screen.queryByText("2026 Prizm Draft Picks")).toBeNull();
+    expect(screen.queryByRole("list")).toBeNull();
+    warn.mockRestore();
+  });
+
+  it("does not keep an empty answer's line while the next read is out", async () => {
+    let finish: (a: Answer) => void = () => {};
+    mocks.query.mockImplementation((ref: string, args: { sportId?: string }) => {
+      if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("setUp");
+      return args.sportId ? new Promise((resolve) => (finish = resolve)) : Promise.resolve(list({ sets: [], total: 0, sports: SPORTS }));
+    });
+    drawAt("/admin/sets-to-build");
+    await screen.findByText("Nothing to build. Totally caught up.");
+    fireEvent.change(await select(), { target: { value: "sp-bb" } });
+    await waitFor(() => expect(listReads()).toHaveLength(2));
+    expect(region().textContent).toBe("");
+    await act(async () => finish(BASEBALL));
+    await waitFor(() => expect(region().textContent).toBe("Showing 1 set in Baseball"));
+  });
+
+  it("choosing All sports drops the param and reads unfiltered again", async () => {
+    answerBySport({ "sp-bb": BASEBALL }, list({ sports: SPORTS }));
+    drawAt("/admin/sets-to-build?sport=sp-bb");
+    fireEvent.change(await select(), { target: { value: "" } });
+    expect(where()).toBe("/admin/sets-to-build");
+    expect(await screen.findByText("2026 Prizm Draft Picks")).toBeTruthy();
+  });
+
+  it("changing the sport replaces the history entry: Back leaves the page instead of stepping through choices", async () => {
+    answer(list({ sports: SPORTS }));
+    function Back() {
+      const navigate = useNavigate();
+      return <button onClick={() => navigate(-1)}>back</button>;
+    }
+    render(
+      <MemoryRouter initialEntries={["/admin/somewhere", "/admin/sets-to-build"]} initialIndex={1}>
+        <SetsToBuild />
+        <Where />
+        <Back />
+      </MemoryRouter>,
+    );
+    fireEvent.change(await select(), { target: { value: "sp-fb" } });
+    fireEvent.change(await select(), { target: { value: "sp-bb" } });
+    expect(where()).toBe("/admin/sets-to-build?sport=sp-bb");
+    fireEvent.click(screen.getByRole("button", { name: "back" }));
+    expect(where()).toBe("/admin/somewhere");
+  });
+
+  it("keeps other query params when it writes and drops the sport", async () => {
+    answer(list({ sports: SPORTS }));
+    drawAt("/admin/sets-to-build?foo=1");
+    fireEvent.change(await select(), { target: { value: "sp-bb" } });
+    expect(where()).toBe("/admin/sets-to-build?foo=1&sport=sp-bb");
+    fireEvent.change(await select(), { target: { value: "" } });
+    expect(where()).toBe("/admin/sets-to-build?foo=1");
+  });
+
+  it("strips an id the sports list does not carry, once the list is known, and reads unfiltered", async () => {
+    mocks.query.mockImplementation((ref: string, args: { sportId?: string }) =>
+      ref === "setsToBuild:setsToBuild"
+        ? Promise.resolve(args.sportId ? list({ sets: [], total: 0, sports: SPORTS }) : list({ sports: SPORTS }))
+        : Promise.resolve("setUp"),
+    );
+    drawAt("/admin/sets-to-build?sport=gone");
+    await waitFor(() => expect(where()).toBe("/admin/sets-to-build"));
+    expect((await select()).value).toBe("");
+    expect(await screen.findByText("2026 Prizm Draft Picks")).toBeTruthy();
+    expect(screen.queryByText(/Nothing to build in/)).toBeNull();
+  });
+
+  it("names the sport in the empty line when a sport has nothing to build, and plainly for All sports", async () => {
+    answerBySport({ "sp-fb": list({ sets: [], total: 0, sports: SPORTS }) }, list({ sets: [], total: 0, sports: SPORTS }));
+    drawAt("/admin/sets-to-build?sport=sp-fb");
+    expect((await screen.findByText("Nothing to build in Football. Totally caught up.")).getAttribute("role")).toBe("status");
+    fireEvent.change(await select(), { target: { value: "" } });
+    expect(await screen.findByText("Nothing to build. Totally caught up.")).toBeTruthy();
+  });
+
+  it("a failed filtered read says so, and picking another sport reads again", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mocks.query.mockImplementation((ref: string, args: { sportId?: string }) => {
+      if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("setUp");
+      if (args.sportId === "sp-fb") return Promise.reject(new Error("boom"));
+      return Promise.resolve(list({ sports: SPORTS }));
+    });
+    drawAt("/admin/sets-to-build");
+    const el = await select();
+    fireEvent.change(el, { target: { value: "sp-fb" } });
+    expect(await screen.findByText(/Couldn.t load the list/)).toBeTruthy();
+    fireEvent.change(await select(), { target: { value: "" } });
+    await screen.findByText("2026 Prizm Draft Picks");
+    expect(screen.queryByText(/Couldn.t load the list/)).toBeNull();
+    warn.mockRestore();
+  });
+
+  it("reads nothing, and draws no select, for a non-admin with a sport in the URL", () => {
+    mocks.admin = false;
+    drawAt("/admin/sets-to-build?sport=sp-bb");
+    expect(mocks.query).not.toHaveBeenCalled();
+    expect(screen.queryByRole("combobox")).toBeNull();
   });
 });
