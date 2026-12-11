@@ -3804,6 +3804,7 @@ describe("NEO-677: MLB suggestions", () => {
         { targetId: "p-rice", syncSource: "nflverse" },
         { targetId: "p-griffey" },
         { targetId: "p-griffey", syncSource: "nflverse" },
+        { targetId: "p-griffey", syncSource: "cfbd" },
       ],
       capped: false,
     };
@@ -3821,9 +3822,21 @@ describe("NEO-677: MLB suggestions", () => {
       note: "nflverse has a suggestion.",
     });
     expect(noteOf(/Ken Griffey Jr\./)).toEqual({
-      title: "MLB and nflverse have a suggestion",
-      note: "MLB and nflverse have a suggestion.",
+      title: "MLB, CFBD and nflverse have a suggestion",
+      note: "MLB, CFBD and nflverse have a suggestion.",
     });
+  });
+
+  it("names CFBD for a cfbd-only row (NEO-772)", () => {
+    mlbTargets = {
+      targetIds: ["p-rice"],
+      targetSources: [{ targetId: "p-rice", syncSource: "cfbd" }],
+      capped: false,
+    };
+    render(<PlayerManagement />);
+    const row = screen.getByRole("button", { name: /Jerry Rice/ });
+    const note = document.getElementById(row.getAttribute("aria-describedby") as string);
+    expect(note?.textContent).toBe("CFBD has a suggestion.");
   });
 
   it("marks a row that has a suggestion without changing its name", () => {

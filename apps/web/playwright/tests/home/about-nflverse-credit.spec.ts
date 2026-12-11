@@ -2,14 +2,16 @@
 // player data comes from, as nflverse's CC BY 4.0 licence asks: a "Where Our
 // Player Data Comes From" section naming nflverse with a link to its data, a link
 // to the Creative Commons Attribution 4.0 licence, and a word that we change what
-// comes in. Both links open in a new tab and are read, never followed (an outside
-// site is never visited); the page passes axe in light and dark.
+// comes in. NEO-772: the same section credits the college football sync's source,
+// "Data provided by CollegeFootballData.com.", linking its site. Every link opens
+// in a new tab and is read, never followed (an outside site is never visited); the
+// page passes axe in light and dark.
 //
 // No fixtures and no writes: a public page (R4: `page.goto`, signed out).
 import { test, expect, expectAccessible } from "../../support/fixtures";
 
 test(
-  "About: the player data credit names nflverse and links its data and the Creative Commons Attribution 4.0 licence",
+  "About: the player data credit names nflverse and links its data and the Creative Commons Attribution 4.0 licence, and credits CollegeFootballData.com",
   { tag: ["@home"] },
   async ({ page }) => {
     // Signed out: every test starts in a fresh browser context (R4).
@@ -23,13 +25,19 @@ test(
       page.getByText("We check what comes in and shape it to fit Neon Binder, so our records can differ from theirs."),
     ).toBeVisible();
 
-    // The two outside links, by their whole names (the sr-only new-tab note included).
+    // NEO-772: CFBD's credit line, its link's sr-only new-tab note included in the text.
+    await expect(page.getByText(/^Data provided by /)).toHaveText(
+      "Data provided by CollegeFootballData.com (opens in new tab).",
+    );
+
+    // The outside links, by their whole names (the sr-only new-tab note included).
     const links = [
       { name: "nflverse (opens in new tab)", href: "https://github.com/nflverse/nflverse-data" },
       {
         name: "Creative Commons Attribution 4.0 license (opens in new tab)",
         href: "https://creativecommons.org/licenses/by/4.0/",
       },
+      { name: "CollegeFootballData.com (opens in new tab)", href: "https://collegefootballdata.com" },
     ];
     for (const { name, href } of links) {
       const link = page.getByRole("link", { name, exact: true });

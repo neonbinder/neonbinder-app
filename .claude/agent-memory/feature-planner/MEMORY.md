@@ -112,5 +112,6 @@
 - [Retry red at credentials gate = refused reset](retry-red-at-credentials-gate-is-a-refused-failure-reset.md) — FAILED failure-reset leaves no BSC sign-in; seed clear misses polled orders (NEO-669/755)
 - [MySlabs API has no attribute fields](myslabs-api-has-no-attribute-fields.md) — spec is public; no checkbox keys; form names + probe read-back; plan a can't-set branch
 - [Per-card refusal E2E triggers](per-card-refusal-e2e-triggers.md) — eBay ebayError; MySlabs forbidden on PUT (POST 403 = notSeller); probed MySlabs refusals unreachable via NB data
+- [Sync carry caps shape bulk history](sync-carry-caps-shape-bulk-history.md) — plan/apply carry capped 8000; bulk history per team; own run per source; stage big files once
 - [Unlinked-on-a-side is a row question](unlinked-on-a-side-is-a-row-question-not-a-card-scan.md) — leaf gate answers it without card reads; NB-side 'unlinked' never clears for parts a marketplace lacks
 - [Base BSC variant only from Variant Types sync](base-bsc-variant-comes-only-from-the-variant-type-sync.md) — Map Base writes setName only; sync after Map Base clobbers the primary; faulted sync stores no Base

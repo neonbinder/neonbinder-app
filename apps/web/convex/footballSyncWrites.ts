@@ -55,7 +55,7 @@ import {
 } from "./lib/footballSync/identity";
 import { decideCoachIdentity, planCoachStint } from "./lib/footballSync/coaches";
 import { lastRunCounts, emptyCounts, type SyncCounts } from "./lib/mlbSync/runCounts";
-import { truncateSyncError } from "./lib/mlbSyncSuggestion";
+import { capIdentityCandidates, truncateSyncError } from "./lib/mlbSyncSuggestion";
 import { isEspnAthleteId, isGsisId, type PlayerSourceSlot } from "./lib/sourceSlots";
 import {
   linkPlayerSourceId,
@@ -118,8 +118,15 @@ async function planOrApply(
   return out;
 }
 
-/** Normalised-name agreement, as `suggestionStillHolds`' `nameDiffers` reads it: the name or an alias. */
-function namesAgree(incoming: string, player: Doc<"players">): boolean {
+/**
+ * Normalised-name agreement, as `suggestionStillHolds`' `nameDiffers` reads it:
+ * the name or an alias. Exported for the college night's bridge (NEO-772),
+ * which calls this one rather than keeping a copy.
+ */
+export function namesAgree(
+  incoming: string,
+  player: { nameNormalized: string; aliases?: ReadonlyArray<string> },
+): boolean {
   let key: string;
   try {
     key = normalizePlayerName(incoming);
@@ -141,7 +148,7 @@ function namesAgree(incoming: string, player: Doc<"players">): boolean {
  * `nflIdentityDrafts`: `mlbSyncWrites.identityFacts` (727-778) with the
  * person's slot read through `playerSourceIds` in place of `by_mlbam_id`.
  */
-async function sourceIdentityFacts(
+export async function sourceIdentityFacts(
   ctx: QueryCtx | MutationCtx,
   link: LinkPlan,
   incoming: ReadonlyMap<string, NflIncomingPerson>,
@@ -345,7 +352,33 @@ export const applyRoster = internalMutation({
           }
         } else if (holderIds.length === 0 && row.espnId !== undefined) {
           // D5 step 2, the id bridge (ESPN's id is a link; this is its one read).
-          const bridged = await playerIdsBySourceId(ctx, "espnAthleteId", row.espnId);
+          // NEO-772 (P10): CFBD's athlete id is ESPN's, so the id is also read
+          // in the `cfbdAthleteId` slot, for a college player the college night
+          // made. One distinct holder is today's rule; two are a question,
+          // never the first.
+          const espnHolders = await playerIdsBySourceId(ctx, "espnAthleteId", row.espnId);
+          const cfbdHolders = await playerIdsBySourceId(ctx, "cfbdAthleteId", row.espnId);
+          const bridged = [...new Set([...espnHolders, ...cfbdHolders])];
+          if (bridged.length >= 2) {
+            const sorted = [...bridged].sort((a, b) => String(a).localeCompare(String(b)));
+            const outcome = await raise(ctx, counts, {
+              kind: "playerIdentity",
+              targetId: sorted[0],
+              season,
+              syncSource: NFLVERSE_SOURCE,
+              reason: "nameTie",
+              sourceId,
+              mlbName: row.fullName,
+              ...(row.birthDate !== undefined && isBirthDate(row.birthDate)
+                ? { mlbBirthDate: row.birthDate }
+                : {}),
+              otherPlayerIds: capIdentityCandidates(sorted.slice(1)),
+              rosterTeamId: teamId,
+            });
+            if (outcome !== "invalid") askedIds.push(row.gsisId);
+            plans.push({ index, row, holder: null, leftAlone: true, wire: { ...wire, stints: [] } });
+            continue;
+          }
           const other = bridged.length === 1 ? await ctx.db.get(bridged[0]) : null;
           // F5 — as MLB's one holder outside the sport (`identityDrafts`): the
           // ESPN holder outside football is asked about, never adopted. The
@@ -355,13 +388,14 @@ export const applyRoster = internalMutation({
           if (other && !outside && namesAgree(row.fullName, other)) {
             wire.decision = { adopt: other._id };
           } else if (other) {
+            const heldSlot: PlayerSourceSlot = espnHolders.length > 0 ? "espnAthleteId" : "cfbdAthleteId";
             const outcome = await raise(ctx, counts, {
               kind: "playerIdentity",
               targetId: other._id,
               season,
               syncSource: NFLVERSE_SOURCE,
               reason: outside ? "holderOutsideSport" : "nameTie",
-              sourceId: outside ? { slot: "espnAthleteId", value: row.espnId } : sourceId,
+              sourceId: outside ? { slot: heldSlot, value: row.espnId } : sourceId,
               mlbName: row.fullName,
               ...(row.birthDate !== undefined && isBirthDate(row.birthDate)
                 ? { mlbBirthDate: row.birthDate }

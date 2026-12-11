@@ -46,6 +46,20 @@ describe("crons: football nightly sync", () => {
   });
 });
 
+// NEO-772: the nightly college football sync is its own run (its own lease and
+// flag), an hour after the NFL night so that night's espnAthleteId links exist.
+describe("crons: college football nightly sync", () => {
+  test("runs daily at 12:00 UTC through collegeSync.nightly", () => {
+    const job = crons.crons["sync college football rosters and coaches"];
+    expect(job).toBeDefined();
+    expect(job.schedule).toEqual({ type: "daily", hourUTC: 12, minuteUTC: 0 });
+    expect(getFunctionName(job.name)).toBe(
+      getFunctionName(internal.collegeSync.nightly),
+    );
+    expect(job.args).toEqual([{}]);
+  });
+});
+
 // NEO-780: the nightly BSC new-set check is a no-op unless
 // BSC_NEW_SET_CHECK_ENABLED and its owner are set, but it must stay registered,
 // daily at 12:00 UTC, or production never runs it.

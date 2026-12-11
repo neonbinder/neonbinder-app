@@ -1,0 +1,186 @@
+/**
+ * NEO-772 (C3) — the college pass's row handling, pure: one row per CFBD id,
+ * grouped by team and routed by the classification rule, the head-coach season
+ * rows that count (D19), and the row the loader is sent.
+ *
+ *  - `collegeRosterByTeam` is `footballSync.rosterRowsByTeam`
+ *    (`footballSync.ts` 326-346): one row per athlete id (the FIRST wins, so a
+ *    repeated id never becomes two rows), names the roster loader would
+ *    refuse dropped and counted (`rosterNameIsUsable`, `mlbSyncWrites.ts`
+ *    718), the rest grouped by team. The grouping key is CFBD's team id, and
+ *    each group is then routed by `routeCollegeTeam`.
+ *  - `collegeCoachEntries` is `coaches.coachTeamSeasons`
+ *    (`lib/footballSync/coaches.ts` 63-106) with CFBD's own counting rule: a
+ *    season row counts only with `games > 0` (D19, P8; the port of D18's
+ *    played-games rule), and one entry stands per (coach, team) for the
+ *    season. The season is the query's `year`, never a field of a row.
+ *
+ * Pure and env-free.
+ */
+import type { Id } from "../../_generated/dataModel";
+import { rosterNameIsUsable } from "../../mlbSyncWrites";
+import { isCfbdCoachId } from "../sourceSlots";
+import { routeCollegeTeam, type CollegeTeamRoute } from "./classification";
+import type { CollegeCoachRow, CollegeRosterRow } from "./types";
+
+/** One NB-linked team's rows (route `full` or `extendOnly`). */
+export type CollegeTeamGroup<T> = {
+  cfbdTeamId: number;
+  teamId: Id<"teams">;
+  route: Extract<CollegeTeamRoute, "full" | "extendOnly">;
+  rows: T[];
+};
+
+/** A team with no NB link and how many rows hang on it. */
+export type CollegeUnlinkedTeam = { cfbdTeamId: number; rows: number };
+
+export type CollegeRouted<T> = {
+  /** Linked teams, in the order their first row appears. */
+  teams: CollegeTeamGroup<T>[];
+  /** Unlinked FBS/FCS teams: their rows wait (P5). The caller names the school. */
+  waiting: CollegeUnlinkedTeam[];
+  /** Unlinked teams of any other classification: counted only (P5). */
+  skipped: CollegeUnlinkedTeam[];
+};
+
+/**
+ * Group rows by CFBD team and route each team by `routeCollegeTeam`.
+ * `linked` maps a CFBD team id to the NB team holding it (`cfbdTeamId` slot).
+ */
+export function routeCollegeRows<T>(
+  rows: ReadonlyArray<T>,
+  teamOf: (row: T) => number,
+  classificationOf: (row: T) => string | undefined,
+  linked: ReadonlyMap<number, Id<"teams">>,
+): CollegeRouted<T> {
+  const groups = new Map<number, { classification: string | undefined; rows: T[] }>();
+  for (const row of rows) {
+    const key = teamOf(row);
+    const g = groups.get(key);
+    if (g) g.rows.push(row);
+    else groups.set(key, { classification: classificationOf(row), rows: [row] });
+  }
+  const out: CollegeRouted<T> = { teams: [], waiting: [], skipped: [] };
+  for (const [cfbdTeamId, g] of groups) {
+    const teamId = linked.get(cfbdTeamId);
+    const route = routeCollegeTeam(g.classification, teamId !== undefined);
+    if (route === "waiting") out.waiting.push({ cfbdTeamId, rows: g.rows.length });
+    else if (route === "skipped") out.skipped.push({ cfbdTeamId, rows: g.rows.length });
+    else out.teams.push({ cfbdTeamId, teamId: teamId as Id<"teams">, route, rows: g.rows });
+  }
+  return out;
+}
+
+/**
+ * The season's roster rows, one per athlete id (the first), refused names
+ * dropped and counted in `held`, then routed by team.
+ */
+export function collegeRosterByTeam(
+  rows: ReadonlyArray<CollegeRosterRow>,
+  linked: ReadonlyMap<number, Id<"teams">>,
+): CollegeRouted<CollegeRosterRow> & { held: number } {
+  const seen = new Set<string>();
+  const kept: CollegeRosterRow[] = [];
+  let held = 0;
+  for (const r of rows) {
+    if (seen.has(r.cfbdId)) continue;
+    seen.add(r.cfbdId);
+    if (!rosterNameIsUsable(r.name)) {
+      held += 1;
+      continue;
+    }
+    kept.push(r);
+  }
+  const routed = routeCollegeRows(
+    kept,
+    (r) => r.cfbdTeamId,
+    (r) => r.classification,
+    linked,
+  );
+  return { ...routed, held };
+}
+
+/** One head coach's season on one team (D17, D19). */
+export type CollegeCoachEntry = {
+  coachId: number;
+  /** The `cfbdCoachId` slot value: the id's decimal text. */
+  coachKey: string;
+  name: string;
+  cfbdTeamId: number;
+  /** Games counted (rows for one coach and team add up). */
+  games: number;
+};
+
+/**
+ * The season's head-coach entries: season rows with `games > 0` only (D19), one
+ * entry per (coach, team), sorted by team then coach id. Zero-game rows are
+ * counted in `zeroGames`; a row whose id is not a storable `cfbdCoachId` in
+ * `skipped`. An interim coach is his own row with his own games, so he is his
+ * own entry.
+ */
+export function collegeCoachEntries(rows: ReadonlyArray<CollegeCoachRow>): {
+  entries: CollegeCoachEntry[];
+  zeroGames: number;
+  skipped: number;
+} {
+  const byKey = new Map<string, CollegeCoachEntry>();
+  let zeroGames = 0;
+  let skipped = 0;
+  for (const r of rows) {
+    if (!(r.games > 0)) {
+      zeroGames += 1;
+      continue;
+    }
+    const coachKey = String(r.coachId);
+    if (!isCfbdCoachId(coachKey)) {
+      skipped += 1;
+      continue;
+    }
+    const key = JSON.stringify([r.teamId, coachKey]);
+    const seen = byKey.get(key);
+    if (seen) seen.games += r.games;
+    else byKey.set(key, { coachId: r.coachId, coachKey, name: r.name, cfbdTeamId: r.teamId, games: r.games });
+  }
+  const entries = [...byKey.values()].sort(
+    (a, b) => a.cfbdTeamId - b.cfbdTeamId || a.coachId - b.coachId,
+  );
+  return { entries, zeroGames, skipped };
+}
+
+/** The coach entries routed by team; `classificationOf` reads the same season's `/teams`. */
+export function collegeCoachesByTeam(
+  entries: ReadonlyArray<CollegeCoachEntry>,
+  linked: ReadonlyMap<number, Id<"teams">>,
+  classificationOf: (cfbdTeamId: number) => string | undefined,
+): CollegeRouted<CollegeCoachEntry> {
+  return routeCollegeRows(
+    entries,
+    (e) => e.cfbdTeamId,
+    (e) => classificationOf(e.cfbdTeamId),
+    linked,
+  );
+}
+
+/**
+ * The row the roster loader is sent for one roster person (P6): the
+ * `cfbdAthleteId` slot as his key, the CFBD team he was on as the NEO-701 fit
+ * list (the person's team this season only; class `year` is never read), a
+ * `{S, S}` stint on the NB team, and `candidateDrop: "cfbd"` so same-name
+ * candidates already holding a CFBD id are not candidates. Mirrors the wire
+ * row `footballSyncWrites.applyRoster` builds (lines 297-306); there is no
+ * birth year (CFBD has none).
+ */
+export function collegeLoaderRow(
+  row: Pick<CollegeRosterRow, "cfbdId" | "name" | "cfbdTeamId">,
+  teamId: Id<"teams">,
+  season: number,
+) {
+  return {
+    key: row.cfbdId,
+    name: row.name,
+    sourceId: { slot: "cfbdAthleteId" as const, value: row.cfbdId },
+    sourceTeamIds: { slot: "cfbdTeamId" as const, values: [row.cfbdTeamId] },
+    candidateDrop: "cfbd" as const,
+    stints: [{ teamId, fromYear: season, toYear: season }],
+  };
+}
