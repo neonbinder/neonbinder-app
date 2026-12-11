@@ -41,6 +41,63 @@ const player = (over: Partial<MergePlayer> & { _id: string }): MergePlayer =>
 const keep = (over: Partial<MergePlayer> = {}) => player({ _id: "keep", ...over });
 const away = (over: Partial<MergePlayer> = {}) => player({ _id: "away", ...over });
 
+describe("planPlayerMerge: country, career years and league (NEO-792)", () => {
+  const atp = "league_atp" as unknown as Id<"leagues">;
+  const wta = "league_wta" as unknown as Id<"leagues">;
+
+  test("the kept value wins where both hold one; a difference is a conflict line, an equal value is not", () => {
+    const plan = planPlayerMerge(
+      keep({ country: "Spain", careerYears: { from: 2001, to: 2022 }, leagueId: atp }),
+      away({ country: "Mallorca", careerYears: { from: 2002, to: 2022 }, leagueId: wta }),
+      [],
+      [],
+      undefined,
+      new Map([
+        [atp as string, "ATP"],
+        [wta as string, "WTA"],
+      ]),
+    );
+    expect(plan.result).toMatchObject({
+      country: "Spain",
+      careerYears: { from: 2001, to: 2022 },
+      leagueId: atp,
+    });
+    expect(plan.moved).toMatchObject({ country: false, careerYears: false, leagueId: false });
+    expect(plan.conflicts).toEqual([
+      { field: "Country", kept: "Spain", dropped: "Mallorca" },
+      { field: "Career years", kept: "2001-2022", dropped: "2002-2022" },
+      { field: "League", kept: "ATP", dropped: "WTA" },
+    ]);
+
+    const same = { country: "Spain", careerYears: { from: 2001 }, leagueId: atp };
+    expect(planPlayerMerge(keep(same), away(same), [], []).conflicts).toEqual([]);
+  });
+
+  test("a value only the merged-away row has moves, with no conflict line", () => {
+    const plan = planPlayerMerge(
+      keep(),
+      away({ country: "Spain", careerYears: { to: 2022 }, leagueId: atp }),
+      [],
+      [],
+    );
+    expect(plan.result).toMatchObject({ country: "Spain", careerYears: { to: 2022 }, leagueId: atp });
+    expect(plan.moved).toMatchObject({ country: true, careerYears: true, leagueId: true });
+    expect(plan.conflicts).toEqual([]);
+  });
+
+  test("the fingerprint changes when any of the three changes", () => {
+    const base = planPlayerMerge(keep(), away(), [], []).fingerprint;
+    for (const over of [
+      { country: "Spain" },
+      { careerYears: { from: 2001 } },
+      { leagueId: atp },
+    ] as Array<Partial<MergePlayer>>) {
+      expect(planPlayerMerge(keep(over), away(), [], []).fingerprint).not.toBe(base);
+      expect(planPlayerMerge(keep(), away(over), [], []).fingerprint).not.toBe(base);
+    }
+  });
+});
+
 describe("planPlayerMerge: scalar facts", () => {
   test("the kept value wins where both rows hold one, and each difference is a conflict line", () => {
     const plan = planPlayerMerge(
@@ -58,6 +115,9 @@ describe("planPlayerMerge: scalar facts", () => {
     expect(plan.moved).toEqual({
       birthYear: false,
       birthDate: false,
+      country: false,
+      careerYears: false,
+      leagueId: false,
       isHallOfFame: false,
       wikidataId: false,
       mlbamId: false,
@@ -88,6 +148,9 @@ describe("planPlayerMerge: scalar facts", () => {
     expect(plan.moved).toEqual({
       birthYear: true,
       birthDate: true,
+      country: false,
+      careerYears: false,
+      leagueId: false,
       isHallOfFame: true,
       wikidataId: true,
       mlbamId: true,

@@ -8,8 +8,8 @@
  * row; the merged-away row's NAME becomes an alias of the kept player.
  *
  * What moves, field by field (D1-D4 of the plan):
- *   - birthYear, birthDate, isHallOfFame, wikidataId, mlbamId: the kept value
- *     wins; a value only the merged-away row has moves. Two different MLB ids,
+ *   - birthYear, birthDate, isHallOfFame, wikidataId, mlbamId (and, NEO-792,
+ *     country, careerYears, leagueId): the kept value wins; a value only the merged-away row has moves. Two different MLB ids,
  *     or two different Wikidata ids, are two people: the plan refuses (Jason,
  *     2026-12-03; the MLB id itself is never put in a line).
  *   - stints: the union, one per `(teamId, fromYear ?? "undated", role ??
@@ -34,6 +34,7 @@ import {
   MAX_PLAYER_ALIASES,
   MAX_PLAYER_EXTRA_SPORTS,
   MAX_PLAYER_TEAM_YEARS,
+  careerYearsText,
   normalizePlayerAliasList,
   normalizePlayerName,
 } from "../players";
@@ -51,6 +52,9 @@ export type MergePlayer = Pick<
   | "sportId"
   | "birthYear"
   | "birthDate"
+  | "country"
+  | "careerYears"
+  | "leagueId"
   | "isHallOfFame"
   | "externalIds"
   | "aliases"
@@ -72,6 +76,9 @@ export type PlayerMergePlan = {
   result: {
     birthYear: number | undefined;
     birthDate: string | undefined;
+    country: string | undefined;
+    careerYears: { from?: number; to?: number } | undefined;
+    leagueId: Id<"leagues"> | undefined;
     isHallOfFame: boolean | undefined;
     wikidataId: string | undefined;
     /** SERVER-ONLY. Never put in a return, a line or a log. */
@@ -84,6 +91,9 @@ export type PlayerMergePlan = {
   moved: {
     birthYear: boolean;
     birthDate: boolean;
+    country: boolean;
+    careerYears: boolean;
+    leagueId: boolean;
     isHallOfFame: boolean;
     wikidataId: boolean;
     mlbamId: boolean;
@@ -143,6 +153,9 @@ function factsOf(
     sportId: row.sportId as string,
     birthYear: row.birthYear ?? null,
     birthDate: row.birthDate ?? null,
+    country: row.country ?? null,
+    careerYears: row.careerYears ? [row.careerYears.from ?? null, row.careerYears.to ?? null] : null,
+    leagueId: (row.leagueId as string | undefined) ?? null,
     isHallOfFame: row.isHallOfFame ?? null,
     wikidataId: row.externalIds?.wikidataId ?? null,
     linkedToMlb: row.externalIds?.mlbamId !== undefined,
@@ -204,6 +217,8 @@ export function planPlayerMerge(
   keepExtraSports: ReadonlyArray<Id<"selectorOptions">>,
   mergeExtraSports: ReadonlyArray<Id<"selectorOptions">>,
   sourceIds: { keep: MergeSourceIds; merge: MergeSourceIds } = { keep: {}, merge: {} },
+  /** NEO-792 — league names by id, for the conflict line (an id is never shown). */
+  leagueNames: ReadonlyMap<string, string> = new Map(),
 ): PlayerMergePlan {
   const conflicts: MergeConflict[] = [];
   let refusal: string | undefined;
@@ -211,6 +226,9 @@ export function planPlayerMerge(
   // ---- scalar facts: the kept value wins, a value only the merged-away row has moves
   const birthYear = pick(keep.birthYear, merge.birthYear);
   const birthDate = pick(keep.birthDate, merge.birthDate);
+  const country = pick(keep.country, merge.country);
+  const careerYears = pick(keep.careerYears, merge.careerYears);
+  const leagueId = pick(keep.leagueId, merge.leagueId);
   const hallOfFame = pick(keep.isHallOfFame, merge.isHallOfFame);
   const wikidataId = pick(keep.externalIds?.wikidataId, merge.externalIds?.wikidataId);
   const mlbamId = pick(keep.externalIds?.mlbamId, merge.externalIds?.mlbamId);
@@ -220,6 +238,27 @@ export function planPlayerMerge(
   }
   if (keep.birthDate !== undefined && merge.birthDate !== undefined && keep.birthDate !== merge.birthDate) {
     conflicts.push({ field: "Birth date", kept: keep.birthDate, dropped: merge.birthDate });
+  }
+  if (keep.country !== undefined && merge.country !== undefined && keep.country !== merge.country) {
+    conflicts.push({ field: "Country", kept: keep.country, dropped: merge.country });
+  }
+  if (
+    keep.careerYears !== undefined &&
+    merge.careerYears !== undefined &&
+    careerYearsText(keep.careerYears) !== careerYearsText(merge.careerYears)
+  ) {
+    conflicts.push({
+      field: "Career years",
+      kept: careerYearsText(keep.careerYears),
+      dropped: careerYearsText(merge.careerYears),
+    });
+  }
+  if (keep.leagueId !== undefined && merge.leagueId !== undefined && keep.leagueId !== merge.leagueId) {
+    conflicts.push({
+      field: "League",
+      kept: leagueNames.get(keep.leagueId) ?? "Another league",
+      dropped: leagueNames.get(merge.leagueId) ?? "Another league",
+    });
   }
   if (
     keep.isHallOfFame !== undefined &&
@@ -305,6 +344,9 @@ export function planPlayerMerge(
     result: {
       birthYear: birthYear.value,
       birthDate: birthDate.value,
+      country: country.value,
+      careerYears: careerYears.value,
+      leagueId: leagueId.value,
       isHallOfFame: hallOfFame.value,
       wikidataId: wikidataId.value,
       mlbamId: mlbamId.value,
@@ -315,6 +357,9 @@ export function planPlayerMerge(
     moved: {
       birthYear: birthYear.moved,
       birthDate: birthDate.moved,
+      country: country.moved,
+      careerYears: careerYears.moved,
+      leagueId: leagueId.moved,
       isHallOfFame: hallOfFame.moved,
       wikidataId: wikidataId.moved,
       mlbamId: mlbamId.moved,

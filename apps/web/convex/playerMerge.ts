@@ -76,6 +76,7 @@ import {
   retargetIdentityCandidatesPage,
 } from "./mlbSyncSuggestions";
 import { additionalSportIds, syncPlayerAliases, syncPlayerSports } from "./players";
+import { schedulePlayerLeagueRecompute } from "./cardLeague";
 import { newStoredCardReadCache, type StoredCardReadCache } from "./storedCardTitle";
 import { MERGE_PLAYER_CHANGED, planPlayerMerge, type PlayerMergePlan } from "./lib/playerMergePlan";
 import { movePlayerSourceIds, sourceIdsOfPlayer } from "./lib/playerSourceIds";
@@ -119,6 +120,13 @@ const sideValidator = v.object({
   extraSports: v.array(v.string()),
   birthYear: v.union(v.number(), v.null()),
   birthDate: v.union(v.string(), v.null()),
+  /** NEO-792 — country, career years and the player's own league (its name). */
+  country: v.union(v.string(), v.null()),
+  careerYears: v.union(
+    v.object({ from: v.union(v.number(), v.null()), to: v.union(v.number(), v.null()) }),
+    v.null(),
+  ),
+  league: v.union(v.string(), v.null()),
   wikidataId: v.union(v.string(), v.null()),
   /** Whether the row is linked to an MLB player. The id itself never leaves the server. */
   linkedToMlb: v.boolean(),
@@ -179,6 +187,8 @@ type Facts = {
   plan: PlayerMergePlan;
   keepExtra: Array<Id<"selectorOptions">>;
   mergeExtra: Array<Id<"selectorOptions">>;
+  /** NEO-792 — the names of the leagues the two rows (and so the result) can hold. */
+  leagueNames: Map<string, string>;
 };
 
 async function readFacts(
@@ -193,12 +203,19 @@ async function readFacts(
     keep: await sourceIdsOfPlayer(ctx as QueryCtx, keep._id),
     merge: await sourceIdsOfPlayer(ctx as QueryCtx, merge._id),
   };
+  const leagueNames = new Map<string, string>();
+  for (const id of [keep.leagueId, merge.leagueId]) {
+    if (id === undefined || leagueNames.has(id)) continue;
+    const league = await ctx.db.get(id);
+    if (league) leagueNames.set(id, league.name);
+  }
   return {
     keep,
     merge,
     keepExtra,
     mergeExtra,
-    plan: planPlayerMerge(keep, merge, keepExtra, mergeExtra, sourceIds),
+    leagueNames,
+    plan: planPlayerMerge(keep, merge, keepExtra, mergeExtra, sourceIds, leagueNames),
   };
 }
 
@@ -308,6 +325,11 @@ export const mergePreview = query({
       return out;
     };
 
+    const careerYearsView = (c: { from?: number; to?: number } | undefined) =>
+      c === undefined ? null : { from: c.from ?? null, to: c.to ?? null };
+    const leagueNameOf = (id: Id<"leagues"> | undefined) =>
+      id === undefined ? null : (facts.leagueNames.get(id) ?? null);
+
     const keepLinks = await linkIdsOf(ctx, keep._id);
     const mergeLinks = await linkIdsOf(ctx, merge._id);
     const sideOf = async (
@@ -322,6 +344,9 @@ export const mergePreview = query({
       extraSports: await sportsOf(extra),
       birthYear: row.birthYear ?? null,
       birthDate: row.birthDate ?? null,
+      country: row.country ?? null,
+      careerYears: careerYearsView(row.careerYears),
+      league: leagueNameOf(row.leagueId),
       wikidataId: row.externalIds?.wikidataId ?? null,
       linkedToMlb: row.externalIds?.mlbamId !== undefined,
       isHallOfFame: row.isHallOfFame === true,
@@ -340,6 +365,9 @@ export const mergePreview = query({
       extraSports: await sportsOf(plan.result.extraSportIds),
       birthYear: plan.result.birthYear ?? null,
       birthDate: plan.result.birthDate ?? null,
+      country: plan.result.country ?? null,
+      careerYears: careerYearsView(plan.result.careerYears),
+      league: leagueNameOf(plan.result.leagueId),
       wikidataId: plan.result.wikidataId ?? null,
       linkedToMlb: plan.result.mlbamId !== undefined,
       isHallOfFame: plan.result.isHallOfFame === true,
@@ -603,6 +631,9 @@ async function finishStep(
   await ctx.db.patch(keep._id, {
     ...(moved.birthYear ? { birthYear: result.birthYear } : {}),
     ...(moved.birthDate ? { birthDate: result.birthDate } : {}),
+    ...(moved.country ? { country: result.country } : {}),
+    ...(moved.careerYears ? { careerYears: result.careerYears } : {}),
+    ...(moved.leagueId ? { leagueId: result.leagueId } : {}),
     ...(moved.isHallOfFame ? { isHallOfFame: result.isHallOfFame } : {}),
     ...(moved.wikidataId || moved.mlbamId ? { externalIds } : {}),
     teamYears: result.teamYears.length > 0 ? result.teamYears : undefined,
@@ -614,6 +645,9 @@ async function finishStep(
   // NEO-677 D10 — a moved birth date that contradicts the kept birth year is
   // raised for review, from the live row.
   if (moved.birthDate) await raiseBirthYearEdit(ctx, keep._id);
+  // NEO-792 — the cards now on the kept player (the cards phase moved them)
+  // follow a league the kept row just gained.
+  if (moved.leagueId) await schedulePlayerLeagueRecompute(ctx, keep._id, keep.leagueId);
   return { next: null, moved: 1, merged: true };
 }
 

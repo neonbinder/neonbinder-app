@@ -29,13 +29,14 @@ import {
   teamNameKey,
 } from "./lib/careerCoverage";
 import { findTeamsByFullName } from "./lib/teamRow";
+import { schedulePlayerLeagueRecompute } from "./cardLeague";
 import { teamFullName } from "../lib/teams/team-name";
 // NEO-254 — the card-year narrowing. Pure and shared with the unit tests; see
 // that module for why the span is min-from..max-to and why an unknown span is
 // never a reason to exclude a candidate.
 import {
   CARD_YEAR_TOLERANCE,
-  careerSpan,
+  playerCareerSpan,
   spanCoversCardYear,
   stintCoversYear,
 } from "../lib/players/career-span";
@@ -1066,6 +1067,65 @@ function assertBirthYear(birthYear: number): void {
   }
 }
 
+/** NEO-792 — the longest country a player may carry ("Bosnia and Herzegovina" fits with room). */
+export const MAX_PLAYER_COUNTRY_LENGTH = 80;
+
+/**
+ * NEO-792 — a player's country as it is stored: trimmed, never empty, bounded.
+ * Shared by `savePlayerFields` and the loader so the two cannot disagree.
+ * `who` names the loader row in a refusal (` for "q42"`); the value itself is
+ * never echoed.
+ */
+export function normalizePlayerCountry(raw: string, who = ""): string {
+  const country = raw.trim();
+  if (country.length === 0) {
+    throw new ConvexError(`A player's country${who} is empty.`);
+  }
+  if (country.length > MAX_PLAYER_COUNTRY_LENGTH) {
+    throw new ConvexError(
+      `A player's country${who} is ${country.length} characters; the limit is ${MAX_PLAYER_COUNTRY_LENGTH}.`,
+    );
+  }
+  return country;
+}
+
+/** NEO-792 — career years as text, for a conflict or disagreement line: "2004-2019", "2004-", "-2019". */
+export function careerYearsText(c: { from?: number; to?: number }): string {
+  return `${c.from ?? ""}-${c.to ?? ""}`;
+}
+
+/**
+ * NEO-792 — a player's career years as they are stored: whole years inside the
+ * career-year bounds every stint uses, `from` no later than `to`, at least one
+ * of the two present. Returns only the keys that are present. Shared by
+ * `savePlayerFields` and the loader.
+ */
+export function normalizePlayerCareerYears(
+  raw: { from?: number; to?: number },
+  who = "",
+): { from?: number; to?: number } {
+  const { from, to } = raw;
+  if (from === undefined && to === undefined) {
+    throw new ConvexError(`A player's career years${who} need a start year, an end year, or both.`);
+  }
+  const maxYear = maxCareerYear();
+  for (const year of [from, to]) {
+    if (year === undefined) continue;
+    if (!Number.isInteger(year) || year < MIN_CAREER_YEAR || year > maxYear) {
+      throw new ConvexError(
+        `A player's career years${who} must be whole years between ${MIN_CAREER_YEAR} and ${maxYear}.`,
+      );
+    }
+  }
+  if (from !== undefined && to !== undefined && to < from) {
+    throw new ConvexError(`A player's career years${who} cannot end before they start.`);
+  }
+  return {
+    ...(from !== undefined ? { from } : {}),
+    ...(to !== undefined ? { to } : {}),
+  };
+}
+
 /**
  * NEO-254 — is this name a question rather than a lookup?
  *
@@ -2051,10 +2111,11 @@ export async function narrowSameNamePlayersByCardYear(
   }
   const currentYear = opts.currentYear ?? new Date().getFullYear();
 
-  const spans = new Map<string, ReturnType<typeof careerSpan>>();
+  const spans = new Map<string, ReturnType<typeof playerCareerSpan>>();
   for (const player of candidates) {
     // NEO-738 — the span is the whole career: managing years count.
-    spans.set(player._id as string, careerSpan(player.teamYears ?? [], currentYear));
+    // NEO-792 — and the player's own `careerYears`, for a sport with no teams.
+    spans.set(player._id as string, playerCareerSpan(player, currentYear));
   }
   const survivors = candidates.filter((player) =>
     spanCoversCardYear(spans.get(player._id as string) ?? null, cardYear, CARD_YEAR_TOLERANCE),
@@ -2742,7 +2803,7 @@ export async function buildExistingPlayerCandidatesForIds(
   const currentYear = opts?.currentYear ?? new Date().getFullYear();
   if (cardYear !== undefined && Number.isInteger(cardYear)) {
     for (const player of players) {
-      const span = careerSpan(player.teamYears ?? [], currentYear);
+      const span = playerCareerSpan(player, currentYear);
       if (span !== null && spanCoversCardYear(span, cardYear, CARD_YEAR_TOLERANCE)) {
         active.add(player._id as string);
       }
@@ -3902,6 +3963,20 @@ export const savePlayerFields = mutation({
      * and a year nobody is sure of is better absent than wrong.
      */
     birthYear: v.optional(v.union(v.number(), v.null())),
+    /** NEO-792 — the player's country as English text, or `null` to clear it. */
+    country: v.optional(v.union(v.string(), v.null())),
+    /**
+     * NEO-792 — the years the player's career ran (either end may be absent),
+     * replaced wholesale, or `null` to clear it.
+     */
+    careerYears: v.optional(
+      v.union(v.object({ from: v.optional(v.number()), to: v.optional(v.number()) }), v.null()),
+    ),
+    /**
+     * NEO-792 — the player's own league (a tennis player's tour), or `null` to
+     * clear it. Must be a league of the player's home sport.
+     */
+    leagueId: v.optional(v.union(v.id("leagues"), v.null())),
     /**
      * NEO-254 — the other names this player's cards carry, replaced wholesale.
      * An empty array clears them, which is how an operator says "these were
@@ -3923,6 +3998,9 @@ export const savePlayerFields = mutation({
       externalIds?: { wikidataId?: string; mlbamId?: number };
       teamYears?: PlayerTeamYear[];
       birthYear?: number;
+      country?: string;
+      careerYears?: { from?: number; to?: number };
+      leagueId?: Id<"leagues">;
       aliases?: string[];
       lastUpdated: number;
     } = { lastUpdated: Date.now() };
@@ -3935,6 +4013,28 @@ export const savePlayerFields = mutation({
       } else {
         assertBirthYear(args.birthYear);
         patch.birthYear = args.birthYear;
+      }
+    }
+
+    // NEO-792 — country, career years and league: `null` clears (the field is
+    // dropped, as `birthYear` is), a value is bounded like the loader's.
+    if (args.country !== undefined) {
+      patch.country = args.country === null ? undefined : normalizePlayerCountry(args.country);
+    }
+    if (args.careerYears !== undefined) {
+      patch.careerYears =
+        args.careerYears === null ? undefined : normalizePlayerCareerYears(args.careerYears);
+    }
+    if (args.leagueId !== undefined) {
+      if (args.leagueId === null) {
+        patch.leagueId = undefined;
+      } else {
+        const league = await ctx.db.get(args.leagueId);
+        if (!league) throw new ConvexError("That league no longer exists.");
+        if (league.sportId !== existing.sportId) {
+          throw new ConvexError("A player's league must be one of the player's own sport.");
+        }
+        patch.leagueId = args.leagueId;
       }
     }
 
@@ -4083,6 +4183,11 @@ export const savePlayerFields = mutation({
     }
 
     await ctx.db.patch(args.id, patch);
+    // NEO-792 — a card with no team takes the league its players share, so a
+    // changed league re-settles the cards that carry this player.
+    if (args.leagueId !== undefined && patch.leagueId !== existing.leagueId) {
+      await schedulePlayerLeagueRecompute(ctx, args.id, existing.leagueId);
+    }
     // NEO-677 (D10) — a birth year that contradicts the stored birth date is
     // raised for review (and one that now agrees clears it), in this
     // transaction, from the live row.

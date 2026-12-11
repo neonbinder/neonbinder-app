@@ -238,7 +238,8 @@
 
 import { internalMutation, internalQuery } from "./_generated/server";
 // NEO-569 — a team's league filled in here re-settles its cards.
-import { scheduleTeamLeagueRecompute } from "./cardLeague";
+// NEO-792 — and a player's league filled in here re-settles its cards.
+import { schedulePlayerLeagueRecompute, scheduleTeamLeagueRecompute } from "./cardLeague";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { ConvexError, v } from "convex/values";
 import type { Infer } from "convex/values";
@@ -329,9 +330,12 @@ import {
   MAX_PLAYER_ALIASES,
   MAX_PLAYER_TEAM_YEARS,
   PLAYER_AMBIGUITY_SCAN_LIMIT,
+  careerYearsText,
   matchedAliasFor,
   nameFragmentScan,
   normalizePlayerAliasList,
+  normalizePlayerCareerYears,
+  normalizePlayerCountry,
   normalizePlayerName,
   playerBelongsToSport,
   sameNamePlayers,
@@ -3249,6 +3253,9 @@ async function writeCareer(
     birthYear?: number;
     aliases?: string[];
     birthDate?: string;
+    country?: string;
+    careerYears?: { from?: number; to?: number };
+    leagueId?: Id<"leagues">;
     externalIds?: { wikidataId?: string; mlbamId?: number };
   } = {},
 ): Promise<void> {
@@ -3858,6 +3865,20 @@ const rosterPlayerRowValidator = v.object({
   ),
   /** NEO-772 (P6) — set same-name candidates that hold an outside id aside; see `candidateDropValidator`. */
   candidateDrop: v.optional(candidateDropValidator),
+  /**
+   * NEO-792 — the player's country as English text. Written on a create and
+   * filled on an adopt that has none; a different one is a disagreement, never
+   * an overwrite.
+   */
+  country: v.optional(v.string()),
+  /** NEO-792 — the years the career ran; either end may be absent, never both. Same fill rule. */
+  careerYears: v.optional(v.object({ from: v.optional(v.number()), to: v.optional(v.number()) })),
+  /**
+   * NEO-792 — a league's name or abbreviation, found in the row's sport the way
+   * a team row's `league` is. Find-only: a league the sport lacks refuses the
+   * row. Same fill rule.
+   */
+  league: v.optional(v.string()),
   aliases: v.optional(v.array(v.string())),
   stints: v.array(rosterStintValidator),
   decision: v.optional(rosterDecisionValidator),
@@ -3965,7 +3986,7 @@ const rosterPlayerResultValidator = v.object({
   aliasesAdded: v.optional(v.number()),
   /** Adopt: incoming aliases left off because the row is at its alias cap. */
   aliasesSkipped: v.optional(v.number()),
-  /** NEO-676 — Adopt: absent fields filled (mlbamId, birthDate, birthYear). */
+  /** NEO-676 — Adopt: absent fields filled (mlbamId, birthDate, birthYear; NEO-792: country, careerYears, league). */
   filled: v.optional(v.array(v.string())),
   /**
    * NEO-676 — where NB and MLB disagree. On an `adopted` row each entry is a
@@ -4225,6 +4246,8 @@ export async function loadRosterPlayers(
   const maxBirth = maxBirthYear();
 
   const teamCache = new Map<string, Doc<"teams"> | null>();
+  // NEO-792 — a row's `league`, found once per distinct name across the call.
+  const leagueCache = new Map<string, Doc<"leagues"> | null>();
   const readTeam = cachedTeamReader(ctx, teamCache, () => {
     ops += 1;
   });
@@ -4249,6 +4272,27 @@ export async function loadRosterPlayers(
     assertRowBirthYear(row.birthYear, key, MIN_BIRTH_YEAR, maxBirth);
     const stints = cleanStints(row.stints, key, maxRosterStintsPerRow());
     const aliasesIn = boundedAliasList(row.aliases, key);
+    // NEO-792 — country, career years and league, bounded like the editor's.
+    const who = ` for "${key}"`;
+    const country = row.country === undefined ? undefined : normalizePlayerCountry(row.country, who);
+    const careerYears =
+      row.careerYears === undefined ? undefined : normalizePlayerCareerYears(row.careerYears, who);
+    let league: Doc<"leagues"> | undefined;
+    if (row.league !== undefined) {
+      const leagueName = boundedName(row.league, "A league name", key);
+      const leagueKey = normalizeLeagueName(leagueName);
+      if (!leagueCache.has(leagueKey)) {
+        ops += 3;
+        leagueCache.set(leagueKey, await findLeagueByName(ctx, { name: leagueName, sportId }));
+      }
+      league = leagueCache.get(leagueKey) ?? undefined;
+      if (league === undefined) {
+        throw new ConvexError(
+          `No league "${leagueName}" in this sport on this deployment (player "${key}"). ` +
+            `Load it with upsertLeagues first — players never create leagues.`,
+        );
+      }
+    }
     const decision = row.decision;
     // NEO-676 — the MLB link pass inputs, and where this row and NB disagree.
     // NEO-771 — the row's id, in whichever player slot it came (`mlbamId` is
@@ -4614,13 +4658,62 @@ export async function loadRosterPlayers(
         }
       }
       const linkChanged = Object.keys(link).length > 0;
-      if (mutationCtx && (careerGrew || fillBirthYear || aliasesChanged || linkChanged)) {
+      /*
+       * NEO-792 — country, career years and league, gap-fill only (invariant
+       * 3): a value already on the row is never replaced, a different one is a
+       * disagreement the operator reads.
+       */
+      const fields: {
+        country?: string;
+        careerYears?: { from?: number; to?: number };
+        leagueId?: Id<"leagues">;
+      } = {};
+      if (country !== undefined) {
+        if (player.country === undefined) {
+          fields.country = country;
+          filled.push("country");
+        } else if (player.country !== country) {
+          dis.push({ field: "country", nb: player.country, mlb: country });
+        }
+      }
+      if (careerYears !== undefined) {
+        if (player.careerYears === undefined) {
+          fields.careerYears = careerYears;
+          filled.push("careerYears");
+        } else if (careerYearsText(player.careerYears) !== careerYearsText(careerYears)) {
+          dis.push({
+            field: "careerYears",
+            nb: careerYearsText(player.careerYears),
+            mlb: careerYearsText(careerYears),
+          });
+        }
+      }
+      if (league !== undefined) {
+        if (player.leagueId === undefined) {
+          fields.leagueId = league._id;
+          filled.push("league");
+        } else if (player.leagueId !== league._id) {
+          const held = await ctx.db.get(player.leagueId);
+          ops += 1;
+          dis.push({ field: "league", nb: held?.name ?? "", mlb: league.name });
+        }
+      }
+      const fieldsChanged = Object.keys(fields).length > 0;
+      if (
+        mutationCtx &&
+        (careerGrew || fillBirthYear || aliasesChanged || linkChanged || fieldsChanged)
+      ) {
         await writeCareer(mutationCtx, player._id, careerGrew ? career : null, {
           ...(fillBirthYear ? { birthYear: row.birthYear } : {}),
           ...(aliasesChanged ? { aliases: merged.next } : {}),
           ...link,
+          ...fields,
         });
         ops += 1;
+        if (fields.leagueId !== undefined) {
+          await schedulePlayerLeagueRecompute(mutationCtx, player._id, undefined);
+          ops += 2;
+        }
         if (aliasesChanged) {
           await syncPlayerAliases(mutationCtx, { playerId: player._id, aliases: merged.next });
           ops += 3 + merged.added;
@@ -4731,9 +4824,16 @@ export async function loadRosterPlayers(
         ...(idLink?.slot === "mlbamId" ? { externalIds: { mlbamId: idLink.value } } : {}),
         ...(aliases.length ? { aliases } : {}),
         ...(career.length ? { teamYears: sortTeamYears(career) } : {}),
+        ...(country !== undefined ? { country } : {}),
+        ...(careerYears !== undefined ? { careerYears } : {}),
+        ...(league !== undefined ? { leagueId: league._id } : {}),
         lastUpdated: Date.now(),
       });
       ops += 1;
+      if (league !== undefined) {
+        await schedulePlayerLeagueRecompute(mutationCtx, createdId, undefined);
+        ops += 1;
+      }
       if (idLink !== undefined && idLink.slot !== "mlbamId") {
         await attachSourceId(mutationCtx, createdId, idLink);
         ops += 2;
