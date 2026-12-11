@@ -213,29 +213,36 @@ describe("Card attributes toggles (NEO-743)", () => {
     const items = () => within(listableList()).getAllByRole("listitem");
     // No visible "On" / "Off": the state is colour, plus screen-reader-only words.
     expect(items().map((i) => i.textContent)).toEqual([
-      "BSC on (BuySportsCards)",
-      "eBay on",
-      "MySlabs on",
+      "BSC (BuySportsCards), on",
+      "eBay, on",
+      "MySlabs, on",
     ]);
     expect(items().map((i) => i.getAttribute("title"))).toEqual(["BuySportsCards", "eBay", "MySlabs"]);
     expect(screen.getByText("MySlabs", { exact: false })).toBeTruthy();
     // The state and long form are screen-reader-only text, not a hand-written label or role.
-    expect([...items()[0].querySelectorAll(".sr-only")].map((e) => e.textContent)).toEqual([" on", " (BuySportsCards)"]);
-    expect(items()[1].querySelector(".sr-only")?.textContent).toBe(" on");
+    expect([...items()[0].querySelectorAll(".sr-only")].map((e) => e.textContent)).toEqual([" (BuySportsCards)", ", on"]);
+    expect(items()[1].querySelector(".sr-only")?.textContent).toBe(", on");
+    // On is a green fill as well as green text and border (WCAG 1.4.1: not
+    // border style alone).
     expect(items()[0].className).toContain("text-neon-green-text");
+    expect(items()[0].className).toContain("border-neon-green-text");
+    expect(items()[0].className).toContain("bg-neon-green/15");
     expect(listableList().getAttribute("role")).toBe("list");
     expect(within(listableList()).queryAllByRole("img")).toHaveLength(0);
     unmount();
 
     render(<Host attributes={[]} />);
     expect(items().map((i) => i.textContent)).toEqual([
-      "BSC off (BuySportsCards)",
-      "eBay on",
-      "MySlabs on",
+      "BSC (BuySportsCards), off",
+      "eBay, on",
+      "MySlabs, on",
     ]);
-    // Off is a plain chip: no green.
+    // Off is a plain chip: no green, no fill, a dashed grey border.
     expect(items()[0].className).not.toContain("neon-green");
+    expect(items()[0].className).not.toContain("bg-");
+    expect(items()[0].className).toContain("border-dashed");
     expect(items()[1].className).toContain("text-neon-green-text");
+    expect(items()[1].className).toContain("bg-neon-green/15");
     expect(items()).toHaveLength(3);
     expect(within(listableList()).queryAllByRole("button")).toHaveLength(0);
   });

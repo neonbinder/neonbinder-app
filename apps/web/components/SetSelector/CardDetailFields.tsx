@@ -1658,8 +1658,11 @@ export function CardDetailFields({
               admin's catalogue view (MySlabs has no card-level link; its
               holds belong to inventory). Jason: "Just green is on and not
               colored is off." The chip shows only its name; the state is
-              colour for sighted users and sr-only " on" / " off" for the
-              rest (WCAG 1.4.1). */}
+              a green fill + border + text when on, and an unfilled dashed
+              grey chip when off (the fill, not just the border style, is the
+              non-text cue: WCAG 1.4.1); sr-only ", on" / ", off" for the rest,
+              after the long form (name, long form, state). The fill is the
+              same selected-chip tint as ChecklistSourceFilter. */}
           <div className="mt-3 mb-1 text-[10px] uppercase tracking-wide text-ink-3">Listable</div>
           <ul role="list" aria-label="Listable" className="m-0 flex list-none flex-wrap gap-1.5 p-0">
             {LISTABLE_MARKETPLACES.map(({ key, label, fullName, srLongForm }) => {
@@ -1670,13 +1673,13 @@ export function CardDetailFields({
                   title={fullName}
                   className={`text-xs px-2 py-0.5 rounded border cursor-default ${
                     on
-                      ? "border-neon-green-text/60 text-neon-green-text"
+                      ? "border-neon-green-text bg-neon-green/15 text-neon-green-text"
                       : "border-dashed border-control text-ink-3"
                   }`}
                 >
                   {label}
-                  <span className="sr-only">{on ? " on" : " off"}</span>
                   {srLongForm && <span className="sr-only">{srLongForm}</span>}
+                  <span className="sr-only">{on ? ", on" : ", off"}</span>
                 </li>
               );
             })}
