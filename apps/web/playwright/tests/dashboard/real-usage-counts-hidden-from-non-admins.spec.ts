@@ -24,5 +24,6 @@ test(
     await expect(page.getByRole("heading", { name: "Usage", exact: true })).toHaveCount(0);
     await expect(page.getByText("Counts arrive after tonight's run.", { exact: true })).toHaveCount(0);
     await expect(page.getByText(/ in the last 7 days$/)).toHaveCount(0);
+    await expect(page.getByRole("table", { name: "New per day over the last 7 days" })).toHaveCount(0);
   },
 );
