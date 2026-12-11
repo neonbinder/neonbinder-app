@@ -283,3 +283,4 @@
 - [dl stats, global seed rows](patterns_dl_stats_and_global_seed_rows.md) — term/definition toHaveText arrays; sole-writer singleton seed + afterEach; live error-context shows cleanup
 - [Shared capped list](patterns_shared_capped_list_judged_by_a_pre_sync_snapshot.md) — NEO-788: judge reads vs a pre-sync snapshot; crowded asserts exact cap; first read hard; label+sport keys
 - [aria-hidden chart + sr-only table](patterns_aria_hidden_chart_with_sr_only_table.md) — NEO-787: cells by role, chart by text, sr-only cell boxes overflow
+- [Perceivable re-match](patterns_make_a_rematch_perceivable_with_fixture_numbers.md) — intake re-match: second checklist numbers cards differently so the tile name changes

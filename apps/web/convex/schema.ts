@@ -4766,9 +4766,10 @@ export default defineSchema({
   // NEO-379 — the matcher's answer for one placeholder pair of an intake run.
   // One row per pair, keyed on the pair's `_id` (a swap patches the pair in
   // place, so the id outlives it). `readKey` is the input the answer was
-  // computed from (indexes, read identity, variant); a sync re-matches a row
-  // whose pair now reads differently, unless the collector picked the card
-  // (`byUser`), which nothing automatic overwrites. A pair that is gone takes
+  // computed from (indexes, read identity; NEO-795: not the run's set); a sync
+  // re-matches a row whose pair now reads differently, unless the collector
+  // picked the card (`byUser`), which nothing automatic overwrites. A set change
+  // clears the key of the rows to match again (`setIntakeRunVariant`). A pair that is gone takes
   // its row with it.
   intakeMatches: defineTable({
     runId: v.id("intakeRuns"),
