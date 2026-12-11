@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { useAction, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import NeonButton from "@/components/modules/NeonButton";
@@ -69,6 +69,7 @@ export default function ShippingLabelsPage() {
   const quoteLetterRate = useAction(api.postage.quoteLetterRate);
   const buyLetterLabel = useAction(api.postage.buyLetterLabel);
   const hasEasypostKey = useAction(api.postage.hasEasypostKey);
+  const recordUsage = useMutation(api.usageEvents.record);
   const [weightOz, setWeightOz] = useState(1);
   /**
    * Rates for every letter weight, keyed by oz — fetched together once the
@@ -221,6 +222,8 @@ export default function ShippingLabelsPage() {
     // is what guarantees the paper matches the preview, since every style on it
     // is inline and therefore survives into the isolated print document.
     if (!labelRef.current) return;
+    // NEO-787: a Print press, counted. Fire and forget; never blocks the print.
+    void recordUsage({ event: "label_printed", kind: "address" }).catch(() => {});
     setPrintError("");
     try {
       await printHtmlDocument({
@@ -237,7 +240,7 @@ export default function ShippingLabelsPage() {
         error instanceof Error ? error.message : "Could not open the print dialog.",
       );
     }
-  }, [to.name]);
+  }, [to.name, recordUsage]);
 
   /**
    * Price every letter weight as soon as the address is complete. Charges

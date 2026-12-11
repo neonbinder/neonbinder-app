@@ -513,6 +513,42 @@ describe("pollOwner", () => {
     expect(states[0].dormant).toBe("noCredentials");
   });
 
+  test("NEO-786: a history row with an unreadable date is skipped, reported once, noted on the state row, cursor unmoved", async () => {
+    const s = await setup();
+    await add(s, s.cardId, { homeId: s.box, condition: "Near Mint", quantity: 2 });
+    vi.stubGlobal("fetch", (async (url: string | URL | Request) => {
+      if (String(url).endsWith("seller/order/history")) {
+        return Response.json({
+          totalElements: 1,
+          results: [{ orderId: "o-bad", orderNo: "BAD", orderDate: "10 Dec 2026 1pm", orderStatus: "READY_TO_SHIP" }],
+        });
+      }
+      throw new Error(`unexpected ${String(url)}`);
+    }) as typeof fetch);
+    const events: Array<{ distinctId: string; event: string; properties: Record<string, unknown> }> = [];
+    const ctx = stubCtx(s.t);
+    const runAction = ctx.runAction;
+    ctx.runAction = (async (ref: never, args: never) => {
+      if (getFunctionName(ref) === "posthog:captureEvent") {
+        events.push(args);
+        return null;
+      }
+      return await (runAction as (r: unknown, a: unknown) => Promise<unknown>)(ref, args);
+    }) as PollCtx["runAction"];
+
+    const report = await pollOwnerImpl(ctx, { ownerId: OWNER, platform: "bsc" });
+
+    expect(events).toHaveLength(1);
+    expect(events[0].event).toBe("marketplace_order_date_unreadable");
+    expect(events[0].properties).toMatchObject({ platform: "bsc", operation: "pollOwner", count: 1, samples: ["10 Dec 2026 1pm"] });
+    const json = JSON.stringify(events[0]);
+    for (const leak of ["o-bad", "BAD", OWNER]) expect(json).not.toContain(leak);
+    expect(report.ordersStored).toBe(0);
+    expect(report.error).toMatch(/date NeonBinder can't read/);
+    const st = await s.t.run(async (c) => await c.db.query("marketplaceListingStates").first());
+    expect(st?.lastPollError).toMatch(/date NeonBinder can't read/);
+  });
+
   test("a sign-in saved but listing not started polls nothing: no order read, no sale stored, no copy lowered", async () => {
     const s = await setup();
     await s.t.run(async (ctx) => {

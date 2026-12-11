@@ -12,6 +12,9 @@ import {
 import { parentClubsValidator } from "./lib/parentClubs";
 import { playerSourceSlotValidator } from "./lib/sourceSlots";
 import {
+  cfbdCallsValidator,
+  cfbdStagedBlobValidator,
+  collegeHistoryValidator,
   footballCoachHistoryValidator,
   footballSyncPassValidator,
   syncLastRunValidator,
@@ -2099,6 +2102,27 @@ export const attributeTagMeaningValidator = v.union(
 );
 
 // Using Clerk for authentication - users are identified by Clerk user IDs
+/**
+ * NEO-787 — one usage count as the admin dashboard shows it: the total, how
+ * many were added in the 7 complete US Central days ending yesterday, and
+ * whether a bound stopped the count early (shown "N+"). `daily` is that
+ * window split by day, oldest first (the row's `days` names them) and
+ * `new7d` is its sum; optional so a row written before it stays valid. Shared by the `usageSnapshots` row and the `latest`
+ * query so the stored and wire shapes cannot drift.
+ */
+export const usageStatValidator = v.object({
+  total: v.number(),
+  new7d: v.number(),
+  partial: v.boolean(),
+  daily: v.optional(v.array(v.number())),
+});
+/** NEO-787 — the three counts for one view (Everyone, or Without admins). */
+export const usageViewValidator = v.object({
+  users: usageStatValidator,
+  collection: usageStatValidator,
+  inventory: usageStatValidator,
+});
+
 export default defineSchema({
   /**
    * NEO-120 — one row per postage label actually bought from EasyPost.
@@ -3560,6 +3584,11 @@ export default defineSchema({
       // era rows, so `by_nflverse_team` can return several and the caller
       // picks by season, exactly as with `mlbamId`.
       nflverseTeam: v.optional(v.string()),
+      // NEO-772: CollegeFootballData.com's team id, a link only (guard:
+      // lib/sourceSlots.ts isCfbdTeamId). NOT unique: a school spans NB era
+      // rows, so `by_cfbd_team_id` can return several and the caller picks by
+      // season, exactly as with `mlbamId`.
+      cfbdTeamId: v.optional(v.number()),
     })),
     lastUpdated: v.number(),
   })
@@ -3582,6 +3611,9 @@ export default defineSchema({
     // NEO-771: every NB era row carrying one nflverse team code (roster and
     // coach rows find their team by code + season; the link pass fills it).
     .index("by_nflverse_team", ["externalIds.nflverseTeam"])
+    // NEO-772: every NB era row carrying one CFBD team id (college roster and
+    // coach rows find their school by id + season; the link script fills it).
+    .index("by_cfbd_team_id", ["externalIds.cfbdTeamId"])
     // NEO-212: mirrors players.search_name. The entity-review wizard's team
     // pickers (and the team editor's) were the same 500-row fetch + client-side
     // `.includes()` filter that NEO-147 removed from the player typeahead —
@@ -3898,6 +3930,14 @@ export default defineSchema({
     lastRun: v.optional(syncLastRunValidator),
     // D18: only the nflCoachHistory row has it.
     coachHistory: v.optional(footballCoachHistoryValidator),
+    // NEO-772 (P11): only the collegeHistory row has it.
+    collegeHistory: v.optional(collegeHistoryValidator),
+    // NEO-772 (P3): CFBD calls reserved this UTC month; only the
+    // collegeRosters row has it.
+    cfbdCalls: v.optional(cfbdCallsValidator),
+    // NEO-772 (P2): the run's staged CFBD blob in file storage, so the next
+    // run deletes an orphan; only the collegeRosters row (the college lease).
+    cfbdStagedBlob: v.optional(cfbdStagedBlobValidator),
     lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
   })
     // The one read: a pass's row at the start of a run (cursor + lease) and at the end.
@@ -6793,4 +6833,25 @@ export default defineSchema({
     // and the live known-tags set (full range, take MAX_ATTRIBUTE_TAGS); the
     // admin list, which wants token order anyway.
     .index("by_token", ["token"]),
+
+  /**
+   * ── NEO-787: the admin dashboard's nightly usage counts ──────────────────
+   *
+   * Jason, 2026-12-10: "can we just cache the numbers nightly rather than
+   * calculating every time the page opens? we don't need true real time".
+   *
+   * ONE row, kept by upsert (`adminUsage.saveSnapshot`): the latest nightly
+   * count, never a history. `everyone` counts every account; `withoutAdmins`
+   * leaves out the accounts whose Clerk role is admin (read from Clerk when
+   * the count runs, never stored per user). A derived stat for an admin
+   * screen, not NB card data: nothing reads it but `adminUsage.latest`, and
+   * no marketplace value is in it.
+   */
+  usageSnapshots: defineTable({
+    computedAt: v.number(),
+    // The 7 Central dates ("YYYY-MM-DD", oldest first) each stat's `daily` counts; absent on a row from before them.
+    days: v.optional(v.array(v.string())),
+    everyone: usageViewValidator,
+    withoutAdmins: usageViewValidator,
+  }),
 });

@@ -8,6 +8,7 @@
  *
  * NEO-771: the same holds for every outside-source id slot (gsis, ESPN athlete,
  * nflverse coach and team) and the `playerSourceIds` table that holds them.
+ * NEO-772: and the CFBD athlete, coach and team ids.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -72,9 +73,12 @@ describe("NEO-676 invariant 4: no client code reads mlbamId", () => {
     ["nflverseCoach", "slot === 'nflverseCoach'"],
     ["nflverseTeam", "team.externalIds?.nflverseTeam"],
     ["playerSourceIds", "api.lib.playerSourceIds"],
-  ])("NEO-771: the walk flags a planted file naming %s", (_name, content) => {
+    ["cfbdAthleteId", "const c = ids.cfbdAthleteId;"],
+    ["cfbdCoachId", "slot === 'CFBDCOACHID'"],
+    ["cfbdTeamId", "team.externalIds?.cfbdTeamId"],
+  ])("NEO-771/772: the walk flags a planted file naming %s", (_name, content) => {
     const fs = fakeFs({
-      "components/Clean.tsx": "export const credit = 'Data: nflverse';",
+      "components/Clean.tsx": "export const credit = 'Data: nflverse, CollegeFootballData.com'; const label = 'CFBD:';",
       "app/route/page.tsx": content,
     });
     const { scanned, hits } = scanForMlbam(fs, ["components", "app"]);

@@ -44,6 +44,7 @@ import schema from "./schema";
 import { api } from "./_generated/api";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { isBatchNotCollecting } from "./lib/placeholderRefusals";
+import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
 
 const policyCalls: Array<{ bucket: string; file: string; config: Record<string, unknown> }> = [];
 
@@ -169,6 +170,48 @@ afterEach(() => {
   delete process.env.GOOGLE_APPLICATION_CREDENTIALS_B64;
   delete process.env.GCS_PLACEHOLDER_BUCKET;
   vi.unstubAllGlobals();
+});
+
+describe("createPlaceholderUploadUrl usage events (NEO-787)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    usageEventEnvOn();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    usageEventEnvOff();
+  });
+
+  test("a successful call schedules one photo_job_started capture with kind upload for the caller", async () => {
+    const t = convexTest(schema, modules);
+    await t
+      .withIdentity(USER_IDENTITY)
+      .action(api.adapters.placeholderUploads.createPlaceholderUploadUrl, {});
+
+    const events = await scheduledUsageEvents(t);
+    expect(events).toHaveLength(1);
+    expect(events[0].event).toBe("photo_job_started");
+    expect(events[0].distinctId).toBe(USER_IDENTITY.subject);
+    expect(events[0].properties).toMatchObject({ kind: "upload" });
+  });
+
+  test("an unauthenticated call schedules no capture", async () => {
+    const t = convexTest(schema, modules);
+    await expect(
+      t.action(api.adapters.placeholderUploads.createPlaceholderUploadUrl, {}),
+    ).rejects.toThrow();
+    expect(await scheduledUsageEvents(t)).toHaveLength(0);
+  });
+
+  test("a malformed identity schedules no capture", async () => {
+    const t = convexTest(schema, modules);
+    await expect(
+      t
+        .withIdentity(MALFORMED_IDENTITY)
+        .action(api.adapters.placeholderUploads.createPlaceholderUploadUrl, {}),
+    ).rejects.toThrow();
+    expect(await scheduledUsageEvents(t)).toHaveLength(0);
+  });
 });
 
 describe("createPlaceholderUploadUrl", () => {

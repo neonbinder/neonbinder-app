@@ -56,16 +56,18 @@ export function bscOrderDisposition(status: string): "sale" | "cancelled" | "unk
 
 /**
  * BSC order dates carry no zone ("2026-10-30T15:01:06.541323" on the detail,
- * "2026-10-30T15:01:06" on the history list) and up to six fraction digits.
+ * "2026-10-30T15:01:06" on the history list, and sometimes no seconds at all,
+ * "2026-12-10T13:06") and up to six fraction digits when seconds are present.
  * Read as UTC; the fraction is cut to milliseconds. Null when unreadable.
  */
 export function parseBscDate(value: unknown): number | null {
   if (typeof value !== "string") return null;
-  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})?$/.exec(value.trim());
+  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2})?$/.exec(value.trim());
   if (!m) return null;
-  const fraction = m[2] ? `.${m[2].slice(0, 3).padEnd(3, "0")}` : "";
-  const zone = m[3] ?? "Z";
-  const ms = Date.parse(`${m[1]}${fraction}${zone}`);
+  const seconds = m[2] ?? "00";
+  const fraction = m[3] ? `.${m[3].slice(0, 3).padEnd(3, "0")}` : "";
+  const zone = m[4] ?? "Z";
+  const ms = Date.parse(`${m[1]}:${seconds}${fraction}${zone}`);
   return Number.isFinite(ms) ? ms : null;
 }
 
@@ -305,6 +307,8 @@ export interface BscOrderSummary {
   orderId: string;
   orderNo: string | null;
   orderDateMs: number | null;
+  /** The date as BSC sent it, bounded; kept only so an unreadable one can be reported. */
+  orderDateText: string | null;
   status: string | null;
 }
 
@@ -335,6 +339,7 @@ export function parseBscOrderHistoryPage(
       orderId,
       orderNo,
       orderDateMs: parseBscDate(r.orderDate),
+      orderDateText: typeof r.orderDate === "string" ? r.orderDate.trim().slice(0, 40) : null,
       status,
     });
   }

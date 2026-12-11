@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { getCurrentUserId } from "../auth";
 import { getGCSClient } from "./gcs";
 import { internal } from "../_generated/api";
+import { recordUsageEvent } from "../usageEvents";
 import type { Id } from "../_generated/dataModel";
 import {
   CLERK_USER_ID_RE,
@@ -168,6 +169,7 @@ export const createPlaceholderUploadUrl = action({
       userId,
       objectPath,
     });
+    await recordUsageEvent(ctx, { event: "photo_job_started", distinctId: userId, props: { kind: "upload" } });
 
     return {
       uploadUrl: policy.url,

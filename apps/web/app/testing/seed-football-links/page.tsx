@@ -7,7 +7,7 @@ import { api } from "@/convex/_generated/api";
 // Test-only seed hop (NEO-771). An E2E spec visits
 //   /testing/seed-football-links?links=<url-encoded JSON of seedMyTestFootballLinks's args>
 // to give a player it made through the UI its football links, and/or a team it
-// made its football team code, all fixture values (found by exact name; see
+// made its football team code (NEO-772: or the college ids), all fixture values (found by exact name; see
 // `api.testing.seedMyTestFootballLinks`), so the take-off control and an
 // undo-link's stint list have something to act on without the nightly
 // football sync. Same shape as `/testing/seed-mlb-fields`: wait for the Convex

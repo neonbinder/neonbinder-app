@@ -58,6 +58,7 @@ import {
   unlinkPlayerSourceId,
 } from "./lib/playerSourceIds";
 import { findFootballSportId, footballSportId } from "./lib/footballSync/sportRow";
+import { sourceWordsOf } from "../lib/mlb-sync/source-words";
 import { assertBirthDate, isBirthDate } from "./lib/birthDate";
 import { isMlbamId } from "./lib/mlbamId";
 import { planBirthDate } from "./lib/mlbSync/people";
@@ -310,6 +311,7 @@ async function findSourceSportId(
 ): Promise<Id<"selectorOptions"> | null> {
   switch (syncSource) {
     case "nflverse":
+    case "cfbd":
       return await findFootballSportId(ctx);
   }
 }
@@ -882,8 +884,9 @@ export const sweepResolved = internalMutation({
     cursor: v.optional(v.union(v.string(), v.null())),
     /**
      * NEO-771 (S5): whose rows this sweep judges. Absent = MLB's (the MLB
-     * nightly, as before); "nflverse" = the football nightly's. Each sync
-     * sweeps only its own rows, under its own flag.
+     * nightly, as before); "nflverse" = the football nightly's; "cfbd" = the
+     * college nightly's (NEO-772). Each sync sweeps only its own rows, under
+     * its own flag.
      */
     syncSource: v.optional(syncSourceValidator),
   },
@@ -899,6 +902,9 @@ export const sweepResolved = internalMutation({
     }
     if (args.syncSource === "nflverse" && process.env.FOOTBALL_SYNC_ENABLED !== "true") {
       throw new ConvexError("The football sync is off (FOOTBALL_SYNC_ENABLED is not true).");
+    }
+    if (args.syncSource === "cfbd" && process.env.COLLEGE_SYNC_ENABLED !== "true") {
+      throw new ConvexError("The college football sync is off (COLLEGE_SYNC_ENABLED is not true).");
     }
     const page = await ctx.db
       .query("mlbSyncSuggestions")
@@ -1807,7 +1813,7 @@ async function approvePlayerIdentity(
   // (a gsis id, a coach key); the same answer fills that slot instead of
   // `externalIds.mlbamId`. Every rule below is the MLB one.
   const sourceKey = row.syncSource !== undefined ? row.sourceId : undefined;
-  const label = row.syncSource === "nflverse" ? "nflverse" : "MLB";
+  const label = sourceWordsOf(row.syncSource).name;
   if (row.syncSource !== undefined) {
     if (sourceKey === undefined || !isPlayerSourceValue(sourceKey.slot, sourceKey.value)) {
       throw new ConvexError(`That ${label} person has no usable id.`);
@@ -2018,13 +2024,14 @@ async function mlbTeamIdsOf(
 }
 
 /**
- * Of a player's one-season stints in `season`, the teams that carry an
- * nflverse code: `mlbTeamIdsOf` for the nflverse team slot.
+ * Of a player's one-season stints in `season`, the teams that carry a slot
+ * (`carries`): `mlbTeamIdsOf` for another source's team slot.
  */
-async function nflverseTeamIdsOf(
+async function linkedTeamIdsOf(
   ctx: QueryCtx | MutationCtx,
   player: Doc<"players">,
   season: number,
+  carries: (externalIds: NonNullable<Doc<"teams">["externalIds"]>) => boolean,
 ): Promise<Set<Id<"teams">>> {
   const candidates = new Set<Id<"teams">>();
   for (const stint of player.teamYears ?? []) {
@@ -2033,10 +2040,18 @@ async function nflverseTeamIdsOf(
   const out = new Set<Id<"teams">>();
   for (const teamId of candidates) {
     const team = await ctx.db.get(teamId);
-    if (team?.externalIds?.nflverseTeam !== undefined) out.add(teamId);
+    if (team?.externalIds !== undefined && carries(team.externalIds)) out.add(teamId);
   }
   return out;
 }
+
+/** The nflverse team slot's teams (`nflverseTeam`). */
+const nflverseTeamIdsOf = (ctx: QueryCtx | MutationCtx, player: Doc<"players">, season: number) =>
+  linkedTeamIdsOf(ctx, player, season, (ids) => ids.nflverseTeam !== undefined);
+
+/** NEO-772 — the college team slot's teams (`cfbdTeamId`). */
+const collegeTeamIdsOf = (ctx: QueryCtx | MutationCtx, player: Doc<"players">, season: number) =>
+  linkedTeamIdsOf(ctx, player, season, (ids) => ids.cfbdTeamId !== undefined);
 
 /**
  * F3 — the season a football take-off undoes: the one the night last read
@@ -2053,6 +2068,19 @@ async function footballUndoSeason(ctx: QueryCtx | MutationCtx): Promise<number> 
   return row?.lastRun?.season ?? new Date().getUTCFullYear();
 }
 
+/**
+ * NEO-772 — the season a college take-off undoes: the one the college night
+ * last read (`footballSyncState` collegeRosters `lastRun.season`), the calendar
+ * year before any night has.
+ */
+async function collegeUndoSeason(ctx: QueryCtx | MutationCtx): Promise<number> {
+  const row = await ctx.db
+    .query("footballSyncState")
+    .withIndex("by_pass", (q) => q.eq("pass", "collegeRosters"))
+    .first();
+  return row?.lastRun?.season ?? new Date().getUTCFullYear();
+}
+
 type UndoPlan = ReturnType<typeof planUndoLink>;
 
 /**
@@ -2060,9 +2088,11 @@ type UndoPlan = ReturnType<typeof planUndoLink>;
  * player's own data. `mlb` is the MLB side (`planUndoLink` read for MLB club
  * ids, the season the link wrote); `football` is the roster person's own id
  * (`gsisId`) side, the same rule read for the nflverse team slot, in the
- * season the night last read. The ESPN id is a link only, and a coach key's
- * stints are manager stints, which that rule always keeps, so neither
- * contributes a plan.
+ * season the night last read. `college` (NEO-772) is the college player id
+ * (`cfbdAthleteId`) side, the same rule read for the college team slot in the
+ * season the college night last read. The ESPN id is a link only, and a coach
+ * key's stints (NFL or college) are manager stints, which that rule always
+ * keeps, so none of them contributes a plan.
  */
 type HeldLinks = {
   held: Partial<Record<PlayerSourceSlot, string>>;
@@ -2070,6 +2100,7 @@ type HeldLinks = {
   hasWikidata: boolean;
   mlb?: { season: number; plan: UndoPlan };
   football?: { season: number; plan: UndoPlan };
+  college?: { season: number; plan: UndoPlan };
 };
 
 /** `null` when the player holds no sync link of any kind. */
@@ -2103,6 +2134,17 @@ async function readHeldLinks(
       }),
     };
   }
+  if (held.cfbdAthleteId !== undefined) {
+    const season = await collegeUndoSeason(ctx);
+    links.college = {
+      season,
+      plan: planUndoLink({
+        player,
+        season,
+        mlbTeamIds: await collegeTeamIdsOf(ctx, player, season),
+      }),
+    };
+  }
   return links;
 }
 
@@ -2117,7 +2159,7 @@ function combinedTakeBack(links: HeldLinks): {
   removeStintIndexes: number[];
   removedStints: UndoPlan["removedStints"];
 } {
-  const plans = [links.mlb?.plan, links.football?.plan].filter(
+  const plans = [links.mlb?.plan, links.football?.plan, links.college?.plan].filter(
     (plan): plan is UndoPlan => plan !== undefined,
   );
   const byIndex = new Map<number, UndoPlan["removedStints"][number]>();
@@ -2239,24 +2281,26 @@ async function raiseMlbQuestion(
 }
 
 /**
- * `raiseMlbQuestion` for nflverse and the roster person's own id (`gsisId`):
- * nflverse's `playerName` and dated `playerBirthDate` questions on him go, the
- * birth-year question is re-read, and a `nameTie` "Who is this?" is raised so
- * the nightly leaves him alone until an operator answers.
+ * `raiseMlbQuestion` for another source's roster person and his own id (nflverse's
+ * `gsisId`, CFBD's `cfbdAthleteId`): that source's `playerName` and dated
+ * `playerBirthDate` questions on him go, the birth-year question is re-read, and
+ * a `nameTie` "Who is this?" is raised so the nightly leaves him alone until an
+ * operator answers.
  */
-async function raiseFootballQuestion(
+async function raiseSourceQuestion(
   ctx: MutationCtx,
   player: Doc<"players">,
-  gsisId: string,
-  football: { season: number; plan: UndoPlan },
+  source: SyncSource,
+  key: { slot: PlayerSourceSlot; value: string },
+  link: { season: number; plan: UndoPlan },
 ): Promise<boolean> {
-  const { season, plan } = football;
-  // The questions the link's data answered: nflverse's name and birth date.
+  const { season, plan } = link;
+  // The questions the link's data answered: the source's name and birth date.
   for (const kind of ["playerName", "playerBirthDate"] as const) {
     const rows = await ctx.db
       .query("mlbSyncSuggestions")
       .withIndex("by_target_kind_and_source", (q) =>
-        q.eq("targetId", player._id).eq("kind", kind).eq("syncSource", "nflverse"),
+        q.eq("targetId", player._id).eq("kind", kind).eq("syncSource", source),
       )
       .take(IDENTITY_ROWS_PER_TARGET);
     for (const row of rows) {
@@ -2279,33 +2323,33 @@ async function raiseFootballQuestion(
     kind: "playerIdentity",
     targetId: player._id,
     season,
-    syncSource: "nflverse",
+    syncSource: source,
     reason: "nameTie",
-    sourceId: { slot: "gsisId", value: gsisId },
+    sourceId: key,
     mlbName: player.name,
     ...(clearedDate !== undefined ? { mlbBirthDate: clearedDate } : {}),
     otherPlayerIds: capIdentityCandidates(others),
     ...(plan.removedStints.length === 1 ? { rosterTeamId: plan.removedStints[0].teamId } : {}),
   });
-  return outcome !== "invalid" && (await playerIdsBySourceId(ctx, "gsisId", gsisId)).length === 0;
+  return outcome !== "invalid" && (await playerIdsBySourceId(ctx, key.slot, key.value)).length === 0;
 }
 
 /**
  * Take every sync link off a player, in one transaction: what the MLB Undo
- * link did (NEO-699), what each football take-off did (NEO-771), and the
- * Wikidata id, as one operation. Nothing is stored about what a link added, so
+ * link did (NEO-699), what each football take-off did (NEO-771; the college
+ * one, NEO-772) and the Wikidata id, as one operation. Nothing is stored about what a link added, so
  * this is the rule in `planUndoLink` (the same one the preview shows), once
  * per side that holds an id:
  *  - the MLB id and the Wikidata id come off `externalIds`; the football ids
  *    (the NFL player id with the ESPN id written beside it, then any NFL coach
- *    link) are unlinked;
+ *    link, then the college player id and any college coach link) are unlinked;
  *  - the birth date, the birth year when it is the date's, and the link
- *    season's one-season playing stints on clubs with an MLB or nflverse id go;
+ *    season's one-season playing stints on clubs with an MLB, nflverse or college id go;
  *    aliases are left as they are;
  *  - each source's `playerName` and dated `playerBirthDate` questions on the
  *    player go, the birth-year question is re-read, and a `playerIdentity`
- *    `nameTie` question is raised for the MLB id and for the NFL player id,
- *    the ones that were linked. An open question marks him asked, so the
+ *    `nameTie` question is raised for the MLB id, the NFL player id and the
+ *    college player id, the ones that were linked. An open question marks him asked, so the
  *    nightly leaves him alone until an operator answers it.
  * `asked` says whether any of those questions now stands.
  */
@@ -2367,8 +2411,9 @@ export const removeSyncLinks = mutation({
     }
 
     // The football ids, the NFL player id first (it is the first slot) and the
-    // ESPN id written beside it with it.
+    // ESPN id written beside it with it, then the college ids (NEO-772).
     const footballValue = links.held.gsisId;
+    const collegeValue = links.held.cfbdAthleteId;
     for (const slot of PLAYER_SOURCE_SLOTS) {
       if (links.held[slot] !== undefined) await unlinkPlayerSourceId(ctx, player._id, slot);
     }
@@ -2378,7 +2423,12 @@ export const removeSyncLinks = mutation({
       if (await raiseMlbQuestion(ctx, player, links.mlbamId, links.mlb)) asked = true;
     }
     if (links.football && footballValue !== undefined) {
-      if (await raiseFootballQuestion(ctx, player, footballValue, links.football)) asked = true;
+      const key = { slot: "gsisId" as const, value: footballValue };
+      if (await raiseSourceQuestion(ctx, player, "nflverse", key, links.football)) asked = true;
+    }
+    if (links.college && collegeValue !== undefined) {
+      const key = { slot: "cfbdAthleteId" as const, value: collegeValue };
+      if (await raiseSourceQuestion(ctx, player, "cfbd", key, links.college)) asked = true;
     }
     return { status: "removed" as const, asked };
   },

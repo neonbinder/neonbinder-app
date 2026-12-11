@@ -22,9 +22,12 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
+const recordUsageMock = vi.hoisted(() => vi.fn(() => Promise.resolve(null)));
+
 vi.mock("convex/react", () => ({
   useQuery: vi.fn(),
   useAction: vi.fn(),
+  useMutation: () => recordUsageMock,
 }));
 
 // Only the print CALL is faked. `imageBodyHtml` stays real, so a label URL that
@@ -288,6 +291,9 @@ describe("ShippingLabelsPage print orientation (NEO-365)", () => {
     });
 
     await vi.waitFor(() => expect(printHtmlDocument).toHaveBeenCalled());
+    // NEO-787: the press is counted once.
+    expect(recordUsageMock).toHaveBeenCalledWith({ event: "label_printed", kind: "address" });
+    expect(recordUsageMock).toHaveBeenCalledTimes(1);
     const [options] = (printHtmlDocument as Mock).mock.calls[0];
     expect(options.bodyHtml).toContain("JANE BUYER");
     expectTurnedOntoPortraitStock(options);

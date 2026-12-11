@@ -1,7 +1,9 @@
 import { useUser } from "@clerk/clerk-react";
+import { isAdminRole } from "@/lib/auth/roles";
 
 /**
- * Returns whether the current user is an admin. Reads `publicMetadata.role`
+ * Returns whether the current user is an admin (`admin` or `superadmin`,
+ * NEO-787). Reads `publicMetadata.role`
  * from the Clerk user object — changes propagate to the client when Clerk
  * refreshes the user record (after the next token refresh or page reload).
  *
@@ -12,5 +14,5 @@ import { useUser } from "@clerk/clerk-react";
 export function useIsAdmin(): { isAdmin: boolean; isLoaded: boolean } {
   const { user, isLoaded } = useUser();
   const role = user?.publicMetadata?.role;
-  return { isAdmin: role === "admin", isLoaded };
+  return { isAdmin: isAdminRole(role), isLoaded };
 }

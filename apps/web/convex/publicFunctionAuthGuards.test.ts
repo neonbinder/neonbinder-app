@@ -63,6 +63,7 @@ import { insertTestCard } from "../lib/testing/card-row";
 import { syncPlayerAliases } from "./players";
 import { addPlayer, addTeam, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
+import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
 
 // NEO-315: the placeholder download mints sign with a storage client. A fake one
 // records every probe and signature so "refused" can be asserted as "touched
@@ -1509,6 +1510,8 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
   } as const;
   // NEO-771: synthetic gsis ids (00-009…), the link and the question's person.
   const FOOTBALL_SEEDED = { link: "00-0090001", identity: "00-0090009" } as const;
+  // NEO-772: a CFBD athlete link in the fixture range (9000000 and up), so the college undo path has a row.
+  const COLLEGE_LINK = "9000011";
   /** Nothing an admin read may carry: the server-only key, any slot, any value. */
   const FOOTBALL_SECRETS = [
     "sourceId",
@@ -1517,6 +1520,8 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
     "nflverseCoach",
     FOOTBALL_SEEDED.link,
     FOOTBALL_SEEDED.identity,
+    "cfbdAthleteId",
+    COLLEGE_LINK,
   ];
 
   async function world() {
@@ -1580,6 +1585,11 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
         playerId: targetPlayerId,
         slot: "gsisId",
         value: FOOTBALL_SEEDED.link,
+      });
+      await ctx.db.insert("playerSourceIds", {
+        playerId: targetPlayerId,
+        slot: "cfbdAthleteId",
+        value: COLLEGE_LINK,
       });
       const nflverseIdentityId = await suggest({
         kind: "playerIdentity",
@@ -1713,6 +1723,7 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
       // nflverse question the approve would settle.
       expect(before.playerSourceIds).toEqual([
         expect.objectContaining({ playerId: w.targetPlayerId, slot: "gsisId", value: FOOTBALL_SEEDED.link }),
+        expect.objectContaining({ playerId: w.targetPlayerId, slot: "cfbdAthleteId", value: COLLEGE_LINK }),
       ]);
       expect(before.suggestions.filter((s) => s.syncSource === "nflverse")).toHaveLength(1);
       expect(before.teams.every((x) => x.externalIds?.mlbamId !== undefined)).toBe(true);
@@ -3064,5 +3075,29 @@ describe("NEO-779 — the link-mode inputs are admin-only; a refused call writes
     );
     expect(rows).toHaveLength(1);
     expect(rows[0]).toEqual(before);
+  });
+});
+
+/**
+ * NEO-787 — `usageEvents.record` is the one public door to a PostHog event.
+ * An anonymous caller is refused and nothing is scheduled: no `captureEvent`
+ * is queued for a forged event, even on a deployment that sends them.
+ */
+describe("NEO-787 — an anonymous usageEvents.record is refused and schedules no capture", () => {
+  beforeEach(() => {
+    usageEventEnvOn();
+  });
+  afterEach(() => {
+    usageEventEnvOff();
+  });
+
+  test.each([
+    ["sign_up", { event: "sign_up" as const }],
+    ["spine_printed", { event: "spine_printed" as const, labels: 5 }],
+    ["label_printed", { event: "label_printed" as const, kind: "address" as const }],
+  ])("%s", async (_name, args) => {
+    const t = convexTest(schema, modules);
+    await expect(t.mutation(api.usageEvents.record, args)).rejects.toThrow(/not authenticated/i);
+    expect(await scheduledUsageEvents(t)).toEqual([]);
   });
 });

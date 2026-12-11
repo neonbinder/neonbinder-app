@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { Link } from "react-router";
-import { useAction, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -180,6 +180,7 @@ export default function LabelHistoryPage() {
   const purchases = useQuery(api.shipping.listMyLabelPurchases);
   const refreshLabelUrl = useAction(api.postage.refreshLabelUrl);
   const refreshTracking = useAction(api.postage.refreshTracking);
+  const recordUsage = useMutation(api.usageEvents.record);
 
   /** The row whose reprint is in flight — at most one at a time. */
   const [reprintingId, setReprintingId] = useState<Id<"labelPurchases"> | null>(
@@ -215,6 +216,8 @@ export default function LabelHistoryPage() {
 
   const handleReprint = useCallback(
     async (row: LabelPurchase) => {
+      // NEO-787: a Print press, counted. Fire and forget; never blocks the print.
+      void recordUsage({ event: "label_printed", kind: "reprint" }).catch(() => {});
       setReprintingId(row._id);
       setStatuses((prev) => ({ ...prev, [row._id]: { text: "", tone: "info" } }));
       try {
@@ -255,7 +258,7 @@ export default function LabelHistoryPage() {
         headingRefs.current.get(row._id)?.focus();
       }
     },
-    [refreshLabelUrl],
+    [refreshLabelUrl, recordUsage],
   );
 
   const handleCheckScans = useCallback(
