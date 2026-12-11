@@ -156,6 +156,7 @@
 - [Local prod build + sign-in](patterns_local_production_build_with_testing_sign_in.md) — vite preview lacks /api/auth/testing; hook it in
 - [Players row: sport + year](patterns_players_admin_row_needs_sport_and_born_year.md) — cross-sport namesakes; scope row regex by sport
 - [Confirm-to-Saved chain](patterns_confirm_to_saved_chain_timing.md) — 7 s window: pairs+resolve+commit; setHistory batches at 1 s on a loaded deploy
+- [Setup red after reseed](patterns_setup_red_db_bound_exec_after_reseed.md) — executionTime vs userExecutionTime splits storage stall from code
 - [External links: read, never followed](patterns_external_links_read_never_followed.md) — regex family + nth toHaveAccessibleName for order; href/target/rel; hard-code URLs
 - [Name-fold specs on a discard-only fixtu…](patterns_name_fold_specs_on_a_discard_only_fixture.md) — NEO-643: full-row CSV, toggle conflict cl…
 - [Key-chain change vs the reference seed](patterns_key_chain_change_vs_reference_seed.md) — seed imports old nameNormalized; known na…
