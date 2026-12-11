@@ -509,6 +509,11 @@ export async function applyBscAttributeFill(
     merged.some((t, i) => t !== stored[i]);
   if (attributesChanged) patch.attributes = merged;
   if (printRun !== row.printRun) patch.printRun = printRun;
+  // NEO-790: a "PR5493" token is the card's unnumbered run. Fill-empty, like
+  // every other fill here: a run already on the row is never overwritten.
+  if (row.unnumberedPrintRun === undefined && incoming.unnumberedPrintRun !== undefined) {
+    patch.unnumberedPrintRun = incoming.unnumberedPrintRun;
+  }
   if (featuresChanged) patch.features = features;
 
   // NEO-535 — a print run, RC, RELIC, SP or autograph the fill adds is a fact

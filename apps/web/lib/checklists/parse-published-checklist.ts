@@ -106,7 +106,11 @@ import {
   type FoilColourRecord,
 } from "./foil-colour-layout";
 import { cleanseExternalName } from "../entities/cleanse-name";
-import { splitUnnumberedPrintRun } from "../cards/unnumbered-print-run";
+import {
+  readUnnumberedPrintRun,
+  splitUnnumberedPrintRun,
+  unnumberedPrintRunFromToken,
+} from "../cards/unnumbered-print-run";
 import { HOBBY_MARKER_PATTERN } from "../cards/print-run-markers";
 import {
   CHIP_NAME_TOKENS,
@@ -763,6 +767,23 @@ function readPlayers(cell: string): { names: string[]; unnumberedPrintRun?: numb
       ? { unnumberedPrintRun: split.unnumberedPrintRun }
       : {}),
   };
+}
+
+/**
+ * NEO-790: a cell that is nothing but a print-run token ("PR5493" in a tag
+ * cell) is the run and leaves no text; any other cell has its token read
+ * out wherever it stands. Two different runs in one cell are no run.
+ */
+function takePrintRun(cell: string): { text: string; run?: number } {
+  const whole = unnumberedPrintRunFromToken(cell);
+  if (whole !== undefined) return { text: "", run: whole };
+  const read = readUnnumberedPrintRun(cell);
+  return { text: read.name, ...(read.unnumberedPrintRun !== undefined ? { run: read.unnumberedPrintRun } : {}) };
+}
+
+/** The one run a card's cells agree on; two different runs are not guessed between. */
+function agreedRun(runs: ReadonlySet<number>): number | undefined {
+  return runs.size === 1 ? [...runs][0] : undefined;
 }
 
 /**
@@ -1514,7 +1535,7 @@ function rowFromColumns(
   const players: string[] = [];
   const teams: string[] = [];
   let variationName: string | undefined;
-  let unnumberedPrintRun: number | undefined;
+  const printRuns = new Set<number>();
   let rookie = false;
   let chips: string[] = [];
   columns.forEach((column, c) => {
@@ -1543,8 +1564,8 @@ function rowFromColumns(
       const read = readPlayers(cell);
       const named = read.names;
       players.push(...named);
-      // NEO-714: the first name cell that prints one gives the card's run.
-      unnumberedPrintRun ??= read.unnumberedPrintRun;
+      // NEO-714: a name cell's run; NEO-790: two cells that disagree give none.
+      if (read.unnumberedPrintRun !== undefined) printRuns.add(read.unnumberedPrintRun);
       // Read only when no player column names a person (a cell that names
       // one makes `players` non-empty, and the flag is then never read), so
       // a long cell is not split a second time.
@@ -1571,13 +1592,16 @@ function rowFromColumns(
     const lastPart = splitUnnumberedPrintRun(personName("", lastNames[i] ?? ""));
     const name = personName(firstPart.name, lastPart.name);
     if (name === "") continue;
-    unnumberedPrintRun ??= lastPart.unnumberedPrintRun ?? firstPart.unnumberedPrintRun;
+    for (const run of [lastPart.unnumberedPrintRun, firstPart.unnumberedPrintRun]) {
+      if (run !== undefined) printRuns.add(run);
+    }
     if (isNotAPerson(name)) notAPerson ||= dropChipTokens(name);
     else {
       const kept = dropChipTokens(name);
       if (kept !== "") players.push(kept);
     }
   }
+  const unnumberedPrintRun = agreedRun(printRuns);
   if (numberCell !== "" && readsAsTitle(numberCell, setYear)) return { reason: LOOKS_LIKE_A_TITLE };
   if (!number) {
     return { reason: numberCell ? "Card number isn't one we can read" : "No card number" };
@@ -2212,8 +2236,16 @@ function readBilingualLines(
       if ("reason" in read) out.skip(record.line, text, read.reason, at);
       else {
         const tagChips = chipClaimsOf(english.tag);
+        // NEO-790: a print-run token in the tag column is the card's run too.
+        const tagRun = takePrintRun(english.tag).run;
+        const printRuns = new Set<number>();
+        if (read.row.unnumberedPrintRun !== undefined) printRuns.add(read.row.unnumberedPrintRun);
+        if (tagRun !== undefined) printRuns.add(tagRun);
+        const { unnumberedPrintRun: _cellRun, ...cellsRow } = read.row;
+        const bilingualRun = agreedRun(printRuns);
         const row: PublishedChecklistRow = {
-          ...read.row,
+          ...cellsRow,
+          ...(bilingualRun !== undefined ? { unnumberedPrintRun: bilingualRun } : {}),
           ...(isManagerTag(english.tag) ? { manager: true as const } : {}),
           // The English half's tag column is read like any cell; the Japanese half never is.
           ...(rookieClaimOf(english.tag) ? { rookie: true as const } : {}),
@@ -2452,21 +2484,28 @@ function readNamedColumns(
       if (event.kind === "bare") {
         const players: string[] = [];
         let variationName: string | undefined;
-        let unnumberedPrintRun: number | undefined;
+        const printRuns = new Set<number>();
         let rookie = false;
         let chips: string[] = [];
         for (const cell of runCells(event.runs)) {
+          // NEO-790: a cell that is only a print-run token is the run, not a player.
+          const wholeRun = unnumberedPrintRunFromToken(cell);
+          if (wholeRun !== undefined) {
+            printRuns.add(wholeRun);
+            continue;
+          }
           const joined = splitUnnumberedPrintRun(personName("", cell));
           const name = joined.name;
           if (name !== "" && !isNotAPerson(name)) {
             const kept = dropChipTokens(name);
             if (kept !== "") players.push(kept);
             variationName ??= variationNameOf(cell);
-            unnumberedPrintRun ??= joined.unnumberedPrintRun;
+            if (joined.unnumberedPrintRun !== undefined) printRuns.add(joined.unnumberedPrintRun);
             rookie ||= rookieClaimOf(cell);
             chips = mergeChips(chips, chipClaimsOf(cell));
           }
         }
+        const unnumberedPrintRun = agreedRun(printRuns);
         const text = clip(runCells(event.runs).join(" | "));
         if (players.length === 0) out.skip(record.line, text, NO_PLAYER_ON_LINE, atOf(record));
         else {

@@ -101,13 +101,26 @@ describe("parsePlayersField - unnumbered print run (NEO-714)", () => {
     expect(out.namePrefix).toBeDefined();
   });
 
+  test("NEO-790: the token is read mid-name and leaves the name", () => {
+    expect(parsePlayersField("Darian PR5493 Mensah")).toMatchObject({
+      players: ["Darian Mensah"],
+      unnumberedPrintRun: 5493,
+    });
+    expect(parsePlayersField("Darian Mensah PR: 5,493")).toMatchObject({
+      players: ["Darian Mensah"],
+      unnumberedPrintRun: 5493,
+    });
+    // Two different runs are not guessed between: no run, name untouched.
+    expect(parsePlayersField("Darian PR100 Mensah PR200").unnumberedPrintRun).toBeUndefined();
+  });
+
   test("no marker means no key, and the old shape is unchanged", () => {
     const out = parsePlayersField("Jonah Tong");
     expect(out).toEqual({ players: ["Jonah Tong"], teams: [] });
     expect("unnumberedPrintRun" in out).toBe(false);
   });
 
-  test.each(["Mike SPR12", "PR12", "Mike Trout PR0", "Mike Trout PR1000001", "Mike Trout PR25812 B"])(
+  test.each(["Mike SPR12", "PR12", "Mike Trout PR0", "Mike Trout PR1000001"])(
     "%j is not a run: nothing is reported",
     (raw) => {
       expect(parsePlayersField(raw).unnumberedPrintRun).toBeUndefined();
@@ -181,6 +194,54 @@ describe("fetchBscChecklist card map - unnumbered print run (NEO-714)", () => {
     expect("unnumberedPrintRun" in byNo("2")).toBe(false);
     expect(byNo("2").players).toEqual(["Mike Trout"]);
   });
+
+  test("NEO-790: a PR attribute token is the card's run and leaves attributes; a name run wins; SN stays serial", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify([
+            { id: "a-1", cardNo: "1", players: "Darian Mensah", playerAttribute: "PR5493" },
+            { id: "a-2", cardNo: "2", players: "Mike Trout", playerAttribute: "AU, PR500" },
+            { id: "a-3", cardNo: "3", players: "Juan Soto PR: 25,812", playerAttribute: "PR5493" },
+            { id: "a-4", cardNo: "4", players: "Bo Bichette", playerAttribute: "RC, SN25" },
+            { id: "a-5", cardNo: "5", players: "Cal Raleigh", playerAttribute: "PR" },
+          ]),
+          { status: 200 },
+        ),
+      ),
+    );
+    const t = convexTest(schema, modules);
+    await seedParallel(t);
+
+    const res = await t.withIdentity(ADMIN).action(api.adapters.buysportscards.fetchBscChecklist, {
+      parentFilters: {},
+      facetFilters: {
+        sport: ["baseball"],
+        year: ["2024"],
+        setName: ["topps-chrome"],
+        variant: ["parallel"],
+        variantName: ["gold"],
+      },
+    });
+
+    expect(res.success).toBe(true);
+    const cards = res.cards as Array<Record<string, unknown>>;
+    const byNo = (n: string) => cards.find((c) => c.cardNumber === n)!;
+    expect(byNo("1").unnumberedPrintRun).toBe(5493);
+    expect(byNo("1").attributes ?? []).toEqual([]);
+    expect(byNo("1").printRun).toBeUndefined();
+    expect(byNo("2").unnumberedPrintRun).toBe(500);
+    expect(byNo("2").attributes).toEqual(["AU"]);
+    expect(byNo("3").unnumberedPrintRun).toBe(25812);
+    expect(byNo("3").players).toEqual(["Juan Soto"]);
+    expect(byNo("3").attributes ?? []).toEqual([]);
+    expect(byNo("4").printRun).toBe(25);
+    expect("unnumberedPrintRun" in byNo("4")).toBe(false);
+    expect(byNo("4").attributes).toEqual(["RC", "NUM"]);
+    expect("unnumberedPrintRun" in byNo("5")).toBe(false);
+    expect(byNo("5").attributes).toEqual(["PR"]);
+  });
 });
 
 describe("walkSlListcards - unnumbered print run (NEO-714)", () => {
@@ -229,6 +290,14 @@ describe("walkSlListcards - unnumbered print run (NEO-714)", () => {
     const [card] = await walk(row("11", "#11 Shohei Ohtani /99 PR25812"));
     expect(card).toMatchObject({ players: ["Shohei Ohtani"], printRun: 99, unnumberedPrintRun: 25812 });
     expect(card.attributes).toContain("NUM");
+  });
+
+  test("NEO-790: the token is read mid-description, with the markers around it", async () => {
+    const [card] = await walk(row("11", "#11 Darian PR: 5,493 Mensah RC"));
+    expect(card).toMatchObject({ players: ["Darian Mensah"], unnumberedPrintRun: 5493 });
+    expect(card.attributes).toContain("RC");
+    expect(card.attributes ?? []).not.toContain("NUM");
+    expect(card.printRun).toBeUndefined();
   });
 
   test("a plain card carries no unnumberedPrintRun key", async () => {

@@ -18,6 +18,8 @@
  * per synced leaf (`autographFormat`), because no marketplace tells us.
  */
 
+import { unnumberedPrintRunFromToken } from "../../lib/cards/unnumbered-print-run";
+
 /**
  * The tokens this module knows. `SN<n>` and `1/1` are matched by pattern;
  * this set is the rest. Used to recognise a BSC "team" value that is really
@@ -151,6 +153,12 @@ export function boundBscAttributeTokens(tokens: ReadonlyArray<unknown>): {
 export type NormalizedBscAttributes = {
   attributes: string[];
   printRun?: number;
+  /**
+   * NEO-790: a "PR5493" token is a print run that is NOT serial numbered. It
+   * leaves `attributes` and comes back here, never as `NUM` or `printRun`.
+   * Absent when no token named one, or when two named different runs.
+   */
+  unnumberedPrintRun?: number;
 };
 
 /**
@@ -172,10 +180,16 @@ export function normalizeBscAttributeTokensDetailed(
 
   const printRunTokens: string[] = [];
   const printRuns = new Set<number>();
+  const unnumberedRuns = new Set<number>();
   for (const raw of tokens) {
     const token = raw.trim();
     if (!token) continue;
     const upper = token.toUpperCase();
+    const unnumbered = unnumberedPrintRunFromToken(token);
+    if (unnumbered !== undefined) {
+      unnumberedRuns.add(unnumbered);
+      continue;
+    }
     if (isBareSerialToken(token)) {
       push("NUM");
       continue;
@@ -204,11 +218,16 @@ export function normalizeBscAttributeTokensDetailed(
     push(token);
   }
 
+  // Two different runs for one card are not guessed between: none is returned
+  // (the tokens still leave `attributes`, so neither lands there).
+  const unnumberedPart =
+    unnumberedRuns.size === 1 ? { unnumberedPrintRun: [...unnumberedRuns][0] } : {};
   if (printRuns.size === 1) {
     push("NUM");
     return {
       attributes,
       printRun: [...printRuns][0],
+      ...unnumberedPart,
       printRunTokens,
     };
   }
@@ -218,9 +237,9 @@ export function normalizeBscAttributeTokensDetailed(
     // set, and BSC's tokens are kept beside NUM for the operator.
     push("NUM");
     for (const t of printRunTokens) push(t);
-    return { attributes, printRunTokens };
+    return { attributes, ...unnumberedPart, printRunTokens };
   }
-  return { attributes, printRunTokens };
+  return { attributes, ...unnumberedPart, printRunTokens };
 }
 
 /**
@@ -229,6 +248,9 @@ export function normalizeBscAttributeTokensDetailed(
  * - `SN<n>` (1..1,000,000) and `1/1` -> `NUM` (replacing the raw token),
  *   `printRun = n`.
  * - NEO-743: a bare `SN` (no number) -> `NUM`, with no print run.
+ * - NEO-790: a print-run token ("PR5493", "PR 5493", "PR: 5,493") leaves
+ *   `attributes` and comes back as `unnumberedPrintRun`: not `NUM`, not
+ *   `printRun`, because it is not serial numbered.
  * - `AU` -> `AU`. The FORMAT never comes from here (see the module note).
  * - `RC` -> `RC`; `SP`/`SSP` kept. NEO-693: these chips ARE the card's
  *   traits; nothing mirrors them into a column or a feature key.
@@ -244,8 +266,13 @@ export function normalizeBscAttributeTokensDetailed(
 export function normalizeBscAttributeTokens(
   tokens: ReadonlyArray<string>,
 ): NormalizedBscAttributes {
-  const { attributes, printRun } = normalizeBscAttributeTokensDetailed(tokens);
-  return printRun === undefined ? { attributes } : { attributes, printRun };
+  const { attributes, printRun, unnumberedPrintRun } =
+    normalizeBscAttributeTokensDetailed(tokens);
+  return {
+    attributes,
+    ...(printRun === undefined ? {} : { printRun }),
+    ...(unnumberedPrintRun === undefined ? {} : { unnumberedPrintRun }),
+  };
 }
 
 /** Split a label or attribute string into its tokens (whitespace or comma). */
@@ -282,7 +309,8 @@ export function isBscAttributeLabel(
   return parts.every(
     (p) =>
       KNOWN_BSC_ATTRIBUTE_TOKENS.has(p.toUpperCase()) ||
-      printRunFromToken(p) !== undefined,
+      printRunFromToken(p) !== undefined ||
+      unnumberedPrintRunFromToken(p) !== undefined,
   );
 }
 

@@ -4,7 +4,11 @@
  * A team cell is left alone.
  */
 import { describe, expect, it } from "vitest";
-import { parsePublishedChecklist } from "./parse-published-checklist";
+import {
+  parsePublishedChecklist,
+  parsePublishedChecklistCells,
+  type ChecklistCellRecord,
+} from "./parse-published-checklist";
 
 describe("parsePublishedChecklist - unnumbered print run (NEO-714)", () => {
   it.each([
@@ -109,5 +113,55 @@ describe("parsePublishedChecklist - unnumbered print run (NEO-714)", () => {
     expect(out.rows).toEqual([
       { number: "5", players: ["Shohei Ohtani"], teams: [], unnumberedPrintRun: 25812 },
     ]);
+  });
+});
+
+describe("parsePublishedChecklist - unnumbered print run wherever the token stands (NEO-790)", () => {
+  it("line format: a token in the middle of the name leaves it", () => {
+    const out = parsePublishedChecklist("5 Darian PR: 5,493 Mensah - Miami");
+    expect(out.rows).toEqual([
+      { number: "5", players: ["Darian Mensah"], teams: ["Miami"], unnumberedPrintRun: 5493 },
+    ]);
+  });
+
+  it("line format: 'PR 123' and 'PR: 123' parse as the run", () => {
+    for (const marker of ["PR 123", "PR: 123", "PR123"]) {
+      const out = parsePublishedChecklist(`5 Mike Trout ${marker} - Angels`);
+      expect(out.rows[0]).toMatchObject({ players: ["Mike Trout"], unnumberedPrintRun: 123 });
+    }
+  });
+
+  it("line format: two different runs on one card are not guessed between", () => {
+    const out = parsePublishedChecklist("5 Mike PR100 Trout PR200 - Angels");
+    expect(out.rows[0].unnumberedPrintRun).toBeUndefined();
+  });
+
+  it("header TSV: a token in the middle of the player cell leaves it", () => {
+    const out = parsePublishedChecklist("No.\tPlayer\tTeam\n5\tDarian PR5493 Mensah\tMiami");
+    expect(out.rows).toEqual([
+      { number: "5", players: ["Darian Mensah"], teams: ["Miami"], unnumberedPrintRun: 5493 },
+    ]);
+  });
+
+  it("header TSV: two name cells that name different runs give no run", () => {
+    const out = parsePublishedChecklist("No.\tPlayer\tPlayer\n5\tMike Trout PR100\tJuan Soto PR200");
+    expect(out.rows[0].unnumberedPrintRun).toBeUndefined();
+  });
+
+  describe("bilingual tag column", () => {
+    const line = (n: number, tag: string): ChecklistCellRecord => ({
+      line: n,
+      page: 1,
+      cells: [`${n}`, "稲川 ⻯汰", "福岡ソフトバンクホークス", `${n}`, `Player X${n}`, "Fukuoka Hawks", tag],
+      xs: [72, 100, 200, 360, 400, 500, 600],
+    });
+    const parse = (records: ChecklistCellRecord[]) =>
+      parsePublishedChecklistCells({ format: "pdf", records }, { setYear: "2026" });
+
+    it("a tag that is a print-run token is the card's run, not a tag", () => {
+      const out = parse([line(1, "PR5493"), line(2, "PR: 5,493"), line(3, "")]);
+      expect(out.rows.map((r) => r.unnumberedPrintRun)).toEqual([5493, 5493, undefined]);
+      expect(out.rows.every((r) => r.players[0] === `Player X${r.number}`)).toBe(true);
+    });
   });
 });

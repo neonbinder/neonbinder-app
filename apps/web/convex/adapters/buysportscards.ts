@@ -2245,7 +2245,7 @@ async function bscChecklistWithSession(
         players,
         teams,
         namePrefix,
-        unnumberedPrintRun,
+        unnumberedPrintRun: nameRun,
         chips: nameChips,
         unrepresentable,
       } = parsePlayersField(playersRaw);
@@ -2253,9 +2253,16 @@ async function bscChecklistWithSession(
       // NEO-345: read into NB's vocabulary at the parse, so a numbered card
       // arrives as `NUM` + its print run rather than BSC's raw "SN25". Bounded
       // first: the payload is a third party's.
-      const { attributes, printRun } = normalizeBscAttributeTokens(
+      const {
+        attributes,
+        printRun,
+        unnumberedPrintRun: attributeRun,
+      } = normalizeBscAttributeTokens(
         bscRowAttributeTokens(r.playerAttribute, nameChips),
       );
+      // NEO-790: a "PR5493" attribute token is the print run too; a run on the
+      // end of the name wins when both are there.
+      const unnumberedPrintRun = nameRun ?? attributeRun;
       // NEO-189: only a genuine printing variety reaches `cardVariation`.
       // BSC reuses `playerAttributeDesc` for shelf notes and for "this is
       // the base card", neither of which belongs in the eBay

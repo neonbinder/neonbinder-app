@@ -250,6 +250,27 @@ describe("backfillBscAttributeFeatures — what an armed run writes", () => {
   });
 });
 
+describe("backfillBscAttributeFeatures — an unnumbered print-run token (NEO-790)", () => {
+  test("fill-empty: a PR token fills a row with no run and never overwrites one that has it; no NUM, no printRun", async () => {
+    const t = convexTest(schema, modules);
+    const { leafId } = await seedLeaf(t);
+    const empty = await seedCard(t, leafId, "1", { attributes: ["PR5493"] });
+    const spaced = await seedCard(t, leafId, "2", { attributes: ["PR: 5,493"] });
+    const held = await seedCard(t, leafId, "3", { attributes: ["PR5493"], unnumberedPrintRun: 100 });
+    process.env[ENV_FLAG] = "1";
+    await walk(t, { confirm: "BACKFILL" });
+    const get = (id: Id<"cardChecklist">) => t.run(async (ctx) => ctx.db.get(id));
+    expect((await get(empty))!.unnumberedPrintRun).toBe(5493);
+    expect((await get(spaced))!.unnumberedPrintRun).toBe(5493);
+    expect((await get(held))!.unnumberedPrintRun).toBe(100);
+    for (const id of [empty, spaced, held]) {
+      const row = (await get(id))!;
+      expect(row.printRun).toBeUndefined();
+      expect(row.attributes).not.toContain("NUM");
+    }
+  });
+});
+
 describe("backfillBscAttributeFeatures — paging", () => {
   test("a page ends on its write bound and resumes at the first undecided row", async () => {
     const t = convexTest(schema, modules);
