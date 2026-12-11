@@ -19,7 +19,7 @@ import { insertTestCard } from "../lib/testing/card-row";
 import { priceEveryVariant } from "../lib/testing/common-prices";
 import { defaultConditionOf, lineAwaitingScans, MAX_INTAKE_PHOTO_ATTEMPTS } from "./collection";
 import { intakePhotoPool } from "./intakePhotoPool";
-import { INTAKE_SETTLE_SCAN, noteIntakePairsChanged } from "./intakeRuns";
+import { INTAKE_SETTLE_SCAN, isOpenMatchedRow, noteIntakePairsChanged } from "./intakeRuns";
 import { INTAKE_NEEDS_PRICE, INTAKE_NEEDS_PRICE_LINE } from "./lib/intakeMatch";
 
 import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
@@ -603,7 +603,7 @@ describe("the collector's answers (NEO-382)", () => {
     await w.me.mutation(api.intakeRuns.answerIntakeRepeat, { runId, pairId: w.pairIds[2], secondCopy: true });
 
     // A new variant re-matches every open card, and only those.
-    await w.me.mutation(api.intakeRuns.setIntakeRunVariant, { runId, variantId: w.fx.goldId, pinned: true });
+    await w.me.mutation(api.intakeRuns.setIntakeRunVariant, { runId, variantId: w.fx.goldId, pinned: true, matched: "again" });
     await drainScheduled(w.t);
     const rows = await byPair(w, runId);
     expect(rows.get(w.pairIds[0])).toMatchObject({ cardId: w.fx.gooden1, savedQuantity: 1 });
@@ -2113,5 +2113,181 @@ describe("usage events (NEO-787)", () => {
     const sent = await scheduledUsageEvents(w.t, "card_added");
     expect(sent).toHaveLength(1);
     expect(sent[0].properties).toMatchObject({ copies: 2, side: "inventory", source: "intake" });
+  });
+});
+
+describe("NEO-795 — changing the set asks before it re-matches matched cards", () => {
+  type W = Awaited<ReturnType<typeof world>>;
+  const copiesOf = (w: W, cardId: Id<"cardChecklist">) =>
+    w.t.run(async (ctx) =>
+      (await ctx.db.query("collectionCopies").collect()).filter((c) => c.cardId === cardId),
+    );
+  const runOf = (w: W, runId: Id<"intakeRuns">) => w.t.run((ctx) => ctx.db.get(runId));
+  const rowOf = (w: W, pairId: Id<"placeholderPairs">) =>
+    w.t.run(async (ctx) =>
+      ctx.db.query("intakeMatches").withIndex("by_pair", (q) => q.eq("pairId", pairId)).first(),
+    );
+  const setTo = (w: W, runId: Id<"intakeRuns">, variantId: Id<"selectorOptions">, matched?: "keep" | "again") =>
+    w.me.mutation(api.intakeRuns.setIntakeRunVariant, { runId, variantId, pinned: true, matched });
+  /** A pair added to the job after the run began, as a later scan would be. */
+  const addPair = (w: W, i: number, scan: Scan) =>
+    w.t.run(async (ctx) => {
+      for (const [k, side] of (["front", "back"] as const).entries()) {
+        await ctx.db.insert("placeholderImages", {
+          jobId: JOB,
+          userId: ME.subject,
+          entryIndex: 2 * i + k,
+          originalName: `scan-${i}-${side}.jpg`,
+          status: "done",
+          side,
+          players: side === "front" ? scan.players : undefined,
+          cardNumber: side === "back" ? scan.number : undefined,
+          pairStatus: "paired",
+        });
+      }
+      const id = await ctx.db.insert("placeholderPairs", {
+        jobId: JOB,
+        userId: ME.subject,
+        frontIndex: 2 * i,
+        backIndex: 2 * i + 1,
+        player: scan.players?.[0],
+        cardNumber: scan.number,
+        confidence: "side-only",
+        mechanism: "manual",
+        score: 0,
+      });
+      await noteIntakePairsChanged(ctx, JOB);
+      return id;
+    });
+  /** Gold has only #1; base has #1 and #2. So pair 0 matches in both, pair 1 only in base. */
+  const goldRun = async () => {
+    const w = await world([
+      { number: "1", players: ["Doc Gooden"] },
+      { number: "2", players: ["Darryl Strawberry"] },
+    ]);
+    const runId = await startRun(w, w.fx.goldId);
+    return { w, runId };
+  };
+
+  test("open matched cards and no answer: it asks how many and writes nothing", async () => {
+    const { w, runId } = await goldRun();
+    const before = await byPair(w, runId);
+    expect(before.get(w.pairIds[0])).toMatchObject({ cardId: w.fx.gold1 });
+    const rowsBefore = await w.t.run((ctx) => ctx.db.query("intakeMatches").collect());
+
+    expect(await setTo(w, runId, w.fx.baseId)).toEqual({ choose: 1 });
+    await drainScheduled(w.t);
+
+    expect((await runOf(w, runId))?.variantId).toBe(w.fx.goldId);
+    expect(await w.t.run((ctx) => ctx.db.query("intakeMatches").collect())).toEqual(rowsBefore);
+  });
+
+  test("keep: the matched card stays in the old set, the unmatched one is matched in the new", async () => {
+    const { w, runId } = await goldRun();
+    expect(await setTo(w, runId, w.fx.baseId, "keep")).toBeNull();
+    await drainScheduled(w.t);
+
+    expect((await runOf(w, runId))?.variantId).toBe(w.fx.baseId);
+    const rows = await byPair(w, runId);
+    expect(rows.get(w.pairIds[0])).toMatchObject({ cardId: w.fx.gold1 });
+    expect(rows.get(w.pairIds[1])).toMatchObject({ cardId: w.fx.strawberry2 });
+  });
+
+  test("keep: a pair added afterwards is matched in the new set", async () => {
+    const { w, runId } = await goldRun();
+    await setTo(w, runId, w.fx.baseId, "keep");
+    await drainScheduled(w.t);
+    const added = await addPair(w, 2, { number: "1", players: ["Doc Gooden"] });
+    await drainScheduled(w.t);
+    expect((await byPair(w, runId)).get(added)).toMatchObject({ cardId: w.fx.gooden1 });
+  });
+
+  test("keep: a later sync does not re-match the kept card", async () => {
+    const { w, runId } = await goldRun();
+    await setTo(w, runId, w.fx.baseId, "keep");
+    await drainScheduled(w.t);
+    await addPair(w, 2, { number: "77", players: ["Nobody Known"] });
+    await drainScheduled(w.t);
+    expect((await byPair(w, runId)).get(w.pairIds[0])).toMatchObject({ cardId: w.fx.gold1 });
+  });
+
+  test("keep: saving the kept card files the copy on the old set's card", async () => {
+    const { w, runId } = await goldRun();
+    await setTo(w, runId, w.fx.baseId, "keep");
+    await drainScheduled(w.t);
+    await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1 });
+    expect(await copiesOf(w, w.fx.gold1)).toHaveLength(1);
+    expect(await copiesOf(w, w.fx.gooden1)).toHaveLength(0);
+  });
+
+  test("again: every open card is matched afresh in the new set", async () => {
+    const { w, runId } = await goldRun();
+    expect(await setTo(w, runId, w.fx.baseId, "again")).toBeNull();
+    await drainScheduled(w.t);
+    const rows = await byPair(w, runId);
+    expect(rows.get(w.pairIds[0])).toMatchObject({ cardId: w.fx.gooden1 });
+    expect(rows.get(w.pairIds[1])).toMatchObject({ cardId: w.fx.strawberry2 });
+  });
+
+  test("a set change by itself re-matches nothing: a kept row keeps its key", async () => {
+    const { w, runId } = await goldRun();
+    const before = (await rowOf(w, w.pairIds[0]))?.readKey;
+    expect(before).toBeTruthy();
+    await setTo(w, runId, w.fx.baseId, "keep");
+    await drainScheduled(w.t);
+    expect((await rowOf(w, w.pairIds[0]))?.readKey).toBe(before);
+  });
+
+  test("isOpenMatchedRow counts a card that is neither saved, set aside nor picked", () => {
+    expect(isOpenMatchedRow({ cardId: "c" as Id<"cardChecklist"> })).toBe(true);
+    expect(isOpenMatchedRow({})).toBe(false);
+    expect(isOpenMatchedRow({ cardId: "c" as Id<"cardChecklist">, savedAt: 1 })).toBe(false);
+    expect(isOpenMatchedRow({ cardId: "c" as Id<"cardChecklist">, setAside: true })).toBe(false);
+    expect(isOpenMatchedRow({ cardId: "c" as Id<"cardChecklist">, byUser: true })).toBe(false);
+  });
+
+  for (const mode of [undefined, "keep", "again"] as const) {
+    test(`a picked, saved or set-aside card is untouched and never counted (${mode ?? "no answer"})`, async () => {
+      const w = await world([
+        { number: "1", players: ["Doc Gooden"] },
+        { number: "2", players: ["Darryl Strawberry"] },
+        { number: "1", players: ["Doc Gooden"] },
+      ]);
+      const runId = await startRun(w, w.fx.goldId);
+      await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1 });
+      await w.me.mutation(api.intakeRuns.pickIntakeCard, { runId, pairId: w.pairIds[1], cardId: w.fx.gold1 });
+      await w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: w.pairIds[2], setAside: true });
+      await drainScheduled(w.t);
+      const before = await w.t.run((ctx) => ctx.db.query("intakeMatches").collect());
+
+      expect(await setTo(w, runId, w.fx.baseId, mode)).toBeNull();
+      await drainScheduled(w.t);
+
+      expect((await runOf(w, runId))?.variantId).toBe(w.fx.baseId);
+      expect(await w.t.run((ctx) => ctx.db.query("intakeMatches").collect())).toEqual(before);
+    });
+  }
+
+  test("choosing the same set again changes nothing and asks nothing", async () => {
+    const { w, runId } = await goldRun();
+    const before = await w.t.run((ctx) => ctx.db.query("intakeMatches").collect());
+    expect(await setTo(w, runId, w.fx.goldId)).toBeNull();
+    await drainScheduled(w.t);
+    expect(await w.t.run((ctx) => ctx.db.query("intakeMatches").collect())).toEqual(before);
+  });
+
+  test("an old run with no set picks one without being asked", async () => {
+    const w = await world([{ number: "1", players: ["Doc Gooden"] }]);
+    const runId = await startLegacyRun(w);
+    expect(await setTo(w, runId, w.fx.baseId)).toBeNull();
+    await drainScheduled(w.t);
+    expect((await byPair(w, runId)).get(w.pairIds[0])).toMatchObject({ cardId: w.fx.gooden1 });
+  });
+
+  test("another collector is refused before any count is given", async () => {
+    const { w, runId } = await goldRun();
+    await expect(
+      w.them.mutation(api.intakeRuns.setIntakeRunVariant, { runId, variantId: w.fx.baseId, pinned: true }),
+    ).rejects.toThrow(/not found/);
   });
 });

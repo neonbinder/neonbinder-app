@@ -5099,6 +5099,8 @@ describe("RealAddCardsTab set pick settles live (NEO-781)", () => {
   const setButton = () => screen.getByRole("button", { name: /^Set: / });
   const panelOpen = () => screen.queryByRole("button", { name: "Pick it" }) !== null;
   const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+  /** Lets a mutation's answer land (the announcement waits for it, NEO-795). */
+  const settle = () => act(async () => {});
   /**
    * An open run on v1 whose remembered drill points at v2, and a pick of v2 made in the open panel
    * (opening alone commits nothing): a live pick starts.
@@ -5128,13 +5130,16 @@ describe("RealAddCardsTab set pick settles live (NEO-781)", () => {
     expect(mocks.drillEnabled.every((enabled) => enabled === true)).toBe(true);
   });
 
-  it("a checklist pick commits after 800 ms with the panel still open, and the status says so", () => {
+  it("a checklist pick commits after 800 ms with the panel still open, and the status says so once the server answered", async () => {
     openOnNext();
     wait(799);
     expect(setVariant()).not.toHaveBeenCalled();
     expect(screen.queryByText(MATCHED)).toBeNull();
     wait(1);
     expect(setVariant()).toHaveBeenCalledExactlyOnceWith({ runId: RUN_ID, variantId: "v2" });
+    // NEO-795: said only when the pick applied, so not before the answer arrives.
+    expect(screen.queryByText(MATCHED)).toBeNull();
+    await settle();
     expect(panelOpen()).toBe(true);
     expect(screen.getByText(MATCHED).getAttribute("role")).toBe("status");
   });
@@ -5202,9 +5207,10 @@ describe("RealAddCardsTab set pick settles live (NEO-781)", () => {
     expect(quiet()).toBe("off");
   });
 
-  it("the status is empty when the panel opens again, and is emptied 5 s after it is said", () => {
+  it("the status is empty when the panel opens again, and is emptied 5 s after it is said", async () => {
     openOnNext();
     wait(800);
+    await settle();
     expect(screen.getByText(MATCHED).getAttribute("role")).toBe("status");
     wait(4999);
     expect(screen.queryByText(MATCHED)).not.toBeNull();
@@ -5214,6 +5220,7 @@ describe("RealAddCardsTab set pick settles live (NEO-781)", () => {
     mocks.data.nextPick = { variantId: "v3", title: "1990 Topps Base", name: "Base" };
     fireEvent.click(screen.getByRole("button", { name: "Drill to the next" }));
     wait(800);
+    await settle();
     expect(screen.queryByText("Cards are matched in 1990 Topps Base.")).not.toBeNull();
     fireEvent.click(setButton());
     fireEvent.click(setButton());
@@ -5348,7 +5355,113 @@ describe("RealAddCardsTab set pick settles live (NEO-781)", () => {
     it("a live commit on a new run says it too", async () => {
       openNew();
       wait(800);
+      await settle();
       expect(screen.getByText("Cards are matched in 1988 Topps Base.")).toBeTruthy();
     });
+  });
+});
+
+describe("RealAddCardsTab asks before a set change re-matches matched scans (NEO-795)", () => {
+  const NEXT = "1989 Topps Base";
+  const setVariant = () => mocks.mutation("intakeRuns.setIntakeRunVariant");
+  const setButton = () => screen.getByRole("button", { name: /^Set: / });
+  const panelOpen = () => screen.queryByRole("button", { name: "Pick it" }) !== null;
+  const dialog = () => screen.queryByRole("dialog", { name: `Switch to ${NEXT}?` });
+  const settle = () => act(async () => {});
+
+  /** An open run on v1; the server holds the pick back because `count` scans are matched, unsaved. */
+  const open = (count: number | null) => {
+    mocks.data.pick = { variantId: "v2", title: NEXT, name: "Base" };
+    setVariant().mockResolvedValue(count === null ? null : { choose: count });
+    setRun(RUN_ID);
+    render(<Tab runId={RUN_ID} />);
+    fireEvent.click(setButton());
+  };
+  /** The pick as a live commit, the panel still open. */
+  const pickLive = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Drill to the next" }));
+    await act(async () => void vi.advanceTimersByTime(800));
+    await settle();
+  };
+  const foldPanel = async () => {
+    await act(async () => {
+      fireEvent.click(setButton());
+    });
+    await settle();
+  };
+
+  beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => vi.useRealTimers());
+
+  it("a held-back live pick shows the question only after the Set panel folds", async () => {
+    open(3);
+    await pickLive();
+    expect(setVariant()).toHaveBeenCalledTimes(1);
+    expect(panelOpen()).toBe(true);
+    expect(dialog()).toBeNull();
+    await foldPanel();
+    expect(dialog()).not.toBeNull();
+    expect(screen.getByText("3 cards matched in 1988 Topps Base aren't saved yet.")).toBeTruthy();
+  });
+
+  it("a leaf pick that folds the panel shows the question at once", async () => {
+    open(1);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Pick it" }));
+    });
+    await settle();
+    expect(dialog()).not.toBeNull();
+    expect(screen.getByText("1 card matched in 1988 Topps Base isn't saved yet.")).toBeTruthy();
+  });
+
+  it("a held-back pick does not announce that cards are matched in the new set", async () => {
+    open(2);
+    await pickLive();
+    expect(screen.queryByText(`Cards are matched in ${NEXT}.`)).toBeNull();
+  });
+
+  it("an answer of null asks nothing", async () => {
+    open(null);
+    await pickLive();
+    await foldPanel();
+    expect(dialog()).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("Cancel makes no second mutation call, keeps the old set and returns focus to the Set button", async () => {
+    open(2);
+    await pickLive();
+    await foldPanel();
+    fireEvent.click(within(dialog()!).getByRole("button", { name: "Cancel" }));
+    await frames();
+    expect(dialog()).toBeNull();
+    expect(setVariant()).toHaveBeenCalledTimes(1);
+    expect(setButton().textContent).toContain(TITLE);
+    expect(document.activeElement).toBe(setButton());
+  });
+
+  it("Keep my matches sends matched keep with the pick", async () => {
+    open(2);
+    await pickLive();
+    await foldPanel();
+    setVariant().mockResolvedValue(null);
+    await act(async () => {
+      fireEvent.click(within(dialog()!).getByRole("button", { name: "Keep my matches" }));
+    });
+    expect(setVariant()).toHaveBeenCalledTimes(2);
+    expect(setVariant()).toHaveBeenLastCalledWith({ runId: RUN_ID, variantId: "v2", matched: "keep" });
+    expect(dialog()).toBeNull();
+  });
+
+  it("Match them again sends matched again with the pick", async () => {
+    open(2);
+    await pickLive();
+    await foldPanel();
+    setVariant().mockResolvedValue(null);
+    await act(async () => {
+      fireEvent.click(within(dialog()!).getByRole("button", { name: "Match them again" }));
+    });
+    expect(setVariant()).toHaveBeenLastCalledWith({ runId: RUN_ID, variantId: "v2", matched: "again" });
+    expect(dialog()).toBeNull();
   });
 });

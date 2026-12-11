@@ -117,6 +117,7 @@ import {
 import { HomeSelect, PRICE_ATTR, PriceInput, QTY_ATTR, RING, StageBadge } from "./ui";
 import { DRAWER_PARAM } from "../drawerParams";
 import AddCardsChecklist from "./AddCardsChecklist";
+import SetChangeDialog from "./SetChangeDialog";
 import { ScannerJoin, SPEECH_AFTER_FOCUS_MS, startRefusal } from "./ScannerJoin";
 import {
   beginSend,
@@ -386,6 +387,18 @@ function AddCardsScreen({
   const [variant, setVariant] = useState<VariantPick | null>(() => readHeld(heldKey).setup?.variant ?? null);
   const [defaults, setDefaults] = useState<RunDefaults>(() => readHeld(heldKey).setup?.defaults ?? { acquiredOn: today() });
   const [panel, setPanel] = useState<null | "set" | "defaults">(null);
+  /**
+   * NEO-795: a set pick the server held back because the run has matched, unsaved
+   * scans. Nothing was written; the question shows once the Set panel has folded.
+   */
+  const [setChoice, setSetChoice] = useState<{
+    runId: Id<"intakeRuns">;
+    pick: VariantPick;
+    count: number;
+    fromTitle: string;
+  } | null>(null);
+  /** The setup's variant before the pick that raised `setChoice`; Cancel puts it back. */
+  const variantBeforeChoice = useRef<VariantPick | null | undefined>(undefined);
   const pickedHome = homes.some((h) => h.id === homeId) ? homeId : (homes[0]?.id ?? "");
   // Leaving a run (New run, Back) leaves its Min price behind: carried over, it
   // would lift the hold and send the next drop into a listing box with no press.
@@ -821,6 +834,29 @@ function AddCardsScreen({
    * in the setup. Without this the run keeps the Min, and every copy it saves
    * carries that floor forever, never following the common price just set.
    */
+  /**
+   * NEO-795: the one way a run's set changes (a live pick, the handover, the
+   * answer to the question). "asked" means the server wrote nothing because the
+   * run has matched, unsaved scans; the question is raised and nothing is
+   * re-matched until the collector answers.
+   */
+  const changeRunSet = async (
+    runId: Id<"intakeRuns">,
+    pick: VariantPick,
+    matched?: "keep" | "again",
+  ): Promise<"applied" | "asked" | "refused"> => {
+    try {
+      const answer = await setRunVariant({ runId, variantId: pick.variantId, matched });
+      if (answer) {
+        setSetChoice({ runId, pick, count: answer.choose, fromTitle: targetTitle ?? "the current set" });
+        return "asked";
+      }
+      return "applied";
+    } catch (e) {
+      notify(writeErrorMessage(e));
+      return "refused";
+    }
+  };
   const reconcileHandover = useEffectEvent((id: Id<"intakeRuns">) => {
     const sent = handover.current;
     if (!sent || sent.runId !== id) return;
@@ -830,7 +866,7 @@ function AddCardsScreen({
       setRunHome({ runId: id, homeId: pickedHome as Id<"collectionContainers"> }).catch(refused);
     }
     if (variant && variant.variantId !== sent.variantId) {
-      setRunVariant({ runId: id, variantId: variant.variantId }).catch(refused);
+      void changeRunSet(id, variant);
     }
     if (JSON.stringify(defaults) !== JSON.stringify(sent.defaults)) {
       setRunDefaults({ runId: id, defaults }).catch(refused);
@@ -900,6 +936,42 @@ function AddCardsScreen({
     pendingOpen.current = next;
     setGateNews("");
     setPickNonce((n) => n + 1);
+  };
+  /** The set pick was dropped: the run keeps its set, and so does the next New run. */
+  const dropPendingSetPick = (variantId: string) => {
+    if (pendingOpen.current?.variantId === variantId) pendingOpen.current = null;
+    sayTrayAgain();
+  };
+  const closeSetChoice = () => {
+    setSetChoice(null);
+    requestAnimationFrame(() => setButton.current?.focus());
+  };
+  const cancelSetChoice = () => {
+    const ask = setChoice;
+    if (ask) {
+      if (variantBeforeChoice.current !== undefined) setVariant(variantBeforeChoice.current);
+      dropPendingSetPick(ask.pick.variantId);
+    }
+    variantBeforeChoice.current = undefined;
+    closeSetChoice();
+  };
+  const answerSetChoice = (matched: "keep" | "again") => {
+    const ask = setChoice;
+    if (!ask) return;
+    variantBeforeChoice.current = undefined;
+    closeSetChoice();
+    void changeRunSet(ask.runId, ask.pick, matched).then((result) => {
+      if (result === "applied") {
+        const n = ask.count;
+        say(
+          matched === "keep"
+            ? `Got it! New scans match in ${ask.pick.title}. Your ${n === 1 ? "1 match stays" : `${n} matches stay`} put.`
+            : `Matching ${n === 1 ? "1 card" : `${n} cards`} again in ${ask.pick.title}…`,
+        );
+      } else if (result === "refused") {
+        dropPendingSetPick(ask.pick.variantId);
+      }
+    });
   };
   const settlePendingOpen = useEffectEvent(() => {
     const pending = pendingOpen.current;
@@ -971,18 +1043,17 @@ function AddCardsScreen({
         current={targetTitle}
         buttonRef={setButton}
         currentVariantId={targetVariantId}
-        onPick={(pick) => {
+        onPick={async (pick) => {
+          if (run && variantBeforeChoice.current === undefined) variantBeforeChoice.current = latest.current.variant;
           setVariant(pick);
-          if (!pick) return;
+          if (!pick) return false;
           // The tray's region stays quiet while the drill is open; the fold (below) opens what the pick needs.
           setTrayQuiet(true);
-          if (run) {
-            setRunVariant({ runId: run._id, variantId: pick.variantId }).catch((e: unknown) => {
-              if (pendingOpen.current?.variantId === pick.variantId) pendingOpen.current = null;
-              sayTrayAgain();
-              notify(writeErrorMessage(e));
-            });
-          }
+          if (!run) return true;
+          const result = await changeRunSet(run._id, pick);
+          if (result === "refused") dropPendingSetPick(pick.variantId);
+          if (result === "applied") variantBeforeChoice.current = undefined;
+          return result === "applied";
         }}
         onFold={(pick) => {
           expectOpen({ via: "pick", variantId: pick.variantId });
@@ -1117,6 +1188,16 @@ function AddCardsScreen({
   return (
     <div data-motion="high" className="space-y-4">
       {setupBar}
+      {setChoice && panel !== "set" && (
+        <SetChangeDialog
+          count={setChoice.count}
+          fromTitle={setChoice.fromTitle}
+          toTitle={setChoice.pick.title}
+          onKeep={() => answerSetChoice("keep")}
+          onAgain={() => answerSetChoice("again")}
+          onCancel={cancelSetChoice}
+        />
+      )}
       {runParam && (!runId || run === null) && (
         <p className="m-0 rounded-md border border-rule p-3 text-sm text-ink-2">
           That run isn&apos;t yours or is gone.{" "}
@@ -1343,8 +1424,11 @@ function RealSetButton({
   current: string | null;
   /** The variant the run (or the setup) is pinned to now. */
   currentVariantId: string | null;
-  /** A variant the screen below should follow now (live, before the panel folds). */
-  onPick: (pick: VariantPick | null) => void;
+  /**
+   * A variant the screen below should follow now (live, before the panel folds).
+   * True when the pick took effect; false when it was held back or refused (NEO-795).
+   */
+  onPick: (pick: VariantPick | null) => Promise<boolean>;
   /** The panel folded after `onPick` took a new variant while it was open. */
   onFold: (pick: VariantPick) => void;
   buttonRef: RefObject<HTMLButtonElement | null>;
@@ -1369,9 +1453,11 @@ function RealSetButton({
   const folding = useRef(false);
   const { set: settleLater, flush, cancel } = useSettledPick<VariantPick>((pick) => {
     landed.current = pick;
-    onPick(pick);
-    // A live commit says so; a fold says nothing (the Set button names it).
-    if (!folding.current) setAnnounce(`Cards are matched in ${pick.title}.`);
+    const quiet = folding.current;
+    // A live commit says so once it took effect; a fold says nothing (the Set button names it).
+    void onPick(pick).then((applied) => {
+      if (applied && !quiet) setAnnounce(`Cards are matched in ${pick.title}.`);
+    });
   });
   const checklistId = state.checklist?.variantId ?? null;
   const checklistTitle = state.checklist ? (state.checklistTitle ?? state.checklist.name) : null;
