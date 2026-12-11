@@ -1021,7 +1021,13 @@ extracted from eBay's OpenAPI contracts). Every error answer is eBay's
   same id when already live) once the item has a picture (else 25717), the
   offer's three policies exist on the seller (fulfillment missing: 25007;
   payment or return missing: 25002) and its location exists and is enabled
-  (else 25002). `POST offer/:offerId/withdraw` ends the listing (200
+  (else 25002). Publish also refuses, 400 errorId 25101 "Invalid
+  <ShippingPackage>.", an item whose `packageWeightAndSize.packageType` is
+  `PADDED_BAGS` when the offer's fulfillment policy is CALCULATED with a USPS
+  service: eBay's sandbox gave exactly that (NEO-798, 2026-12-11) and
+  published the same item as `PACKAGE_THICK_ENVELOPE`. Nothing else about the
+  package is checked (other types, FLAT_RATE policies: UNVERIFIED).
+  `POST offer/:offerId/withdraw` ends the listing (200
   `{listingId}`, no `warnings`: production's answer); an offer that is not live answers 404 errorId
   25713, which NB reads as already ended (UNVERIFIED). `bulk_update_price_quantity`
   (1-25) answers one response per offer (`{statusCode, sku, offerId}`) and

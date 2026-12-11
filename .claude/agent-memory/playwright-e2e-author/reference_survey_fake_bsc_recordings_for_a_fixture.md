@@ -41,3 +41,10 @@ gave them none, so ONE recorded listing there (its card left out of an uploaded 
 is the cheapest "BSC answers no team for an unknown person" fixture.
 The recorder for catalogue READS is `fake-bsc.sh record <deployment>-` (misses), not
 `capture` (seller writes).
+
+NEO-790 (2026-12-10): a fake row cannot be given a custom `playerAttribute` (recordings only; no
+override seam) — find a REAL recorded set that already carries it. Scan the `fake-bsc.sh sets` cache
+(`~/.cache/neonbinder-fake-bsc-sets/data`, refreshed by running the sets script) for
+`playerAttribute` with a regex. PR tokens: 2026 Topps Now (736 cards, names carry "PR<n>" too),
+2026 Topps Now Road to Opening Day Athletics Base (10 cards, all PR921, every listing recorded:
+NEO-790 spec), 2026 Panini Instant tennis (NEO-780's), Topps Chrome 2026 Frozenfractors ("SN0, PR5").

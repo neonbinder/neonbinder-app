@@ -22,6 +22,7 @@ import { drainOwnerImpl, type DrainCtx, type DrainReport } from "./listingDrain"
 import { EBAY_SETUP_INCOMPLETE_ERROR } from "./listingDrain";
 import { EBAY_CARD_REJECTED, EBAY_OBSERVED_REFUSALS, EBAY_PUBLISH_CONCURRENCY, EBAY_STEP_SAYS, inPool } from "./listingDrainEbay";
 import { EBAY_SANDBOX_TEST_PICTURE_URL } from "./lib/ebayEnv";
+import { EBAY_MAILER_PACKAGE } from "./lib/ebayListing";
 import { EBAY_PUBLISH_RETRY_PAUSE_MS } from "./adapters/ebaySeller";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 
@@ -565,7 +566,7 @@ describe("eBay drain: the first sync", () => {
       weight: { value: 1, unit: "OUNCE" },
       dimensions: { length: 6, width: 4, height: 1, unit: "INCH" },
     });
-    expect(pkg(1)).toMatchObject({ packageType: "PADDED_BAGS", weight: { value: 6, unit: "OUNCE" } });
+    expect(pkg(1)).toMatchObject({ packageType: "PACKAGE_THICK_ENVELOPE", weight: { value: 6, unit: "OUNCE" } });
     // Calculated shipping wants dimensions on every item.
     for (const i of [0, 1]) {
       expect(pkg(i).dimensions).toMatchObject({ unit: "INCH", length: expect.any(Number), width: expect.any(Number), height: expect.any(Number) });
@@ -588,7 +589,7 @@ describe("eBay drain: the first sync", () => {
 
     const pkg = (i: number) => ebay.items.get(`NB2-${v.cardIds[i]}-NM`).packageWeightAndSize;
     expect(pkg(0)).toMatchObject({ packageType: "LETTER", weight: { value: 3, unit: "OUNCE" } });
-    expect(pkg(1)).toMatchObject({ packageType: "PADDED_BAGS", weight: { value: 6, unit: "OUNCE" } });
+    expect(pkg(1)).toMatchObject({ packageType: "PACKAGE_THICK_ENVELOPE", weight: { value: 6, unit: "OUNCE" } });
   });
 
   test("a card thicker than 20pt under $20 is stored at 3 oz with a 35pt aspect; at $20+ and at 20pt nothing changes (NEO-773)", async () => {
@@ -610,7 +611,7 @@ describe("eBay drain: the first sync", () => {
     const item = (i: number) => ebay.items.get(`NB2-${v.cardIds[i]}-NM`);
     expect(item(0).packageWeightAndSize).toMatchObject({ packageType: "LETTER", weight: { value: 3, unit: "OUNCE" } });
     expect(item(0).product.aspects["Card Thickness"]).toEqual(["35pt"]);
-    expect(item(1).packageWeightAndSize).toMatchObject({ packageType: "PADDED_BAGS", weight: { value: 6, unit: "OUNCE" } });
+    expect(item(1).packageWeightAndSize).toMatchObject({ packageType: "PACKAGE_THICK_ENVELOPE", weight: { value: 6, unit: "OUNCE" } });
     expect(item(2).packageWeightAndSize).toMatchObject({ packageType: "LETTER", weight: { value: 1, unit: "OUNCE" } });
     expect(item(2).product.aspects["Card Thickness"]).toEqual(["20pt"]);
   });
@@ -721,7 +722,7 @@ describe("eBay drain: only what changed is sent", () => {
       `PUT /sell/inventory/v1/offer/${ebay.offerFor(sku)?.offerId}`,
     ]);
     expect(ebay.to("/commerce/media/v1_beta/image/create_image_from_file")).toHaveLength(0);
-    expect(ebay.items.get(sku).packageWeightAndSize).toMatchObject({ packageType: "PADDED_BAGS", weight: { value: 6, unit: "OUNCE" } });
+    expect(ebay.items.get(sku).packageWeightAndSize).toMatchObject({ packageType: "PACKAGE_THICK_ENVELOPE", weight: { value: 6, unit: "OUNCE" } });
     expect(ebay.offerFor(sku)?.body.listingPolicies.fulfillmentPolicyId).toBe("FP-TRACKED");
     expect((await linkOf(s, card, "NM"))?.pushed).toMatchObject({ priceCents: 2000, fulfillmentPolicyId: "FP-TRACKED" });
   });
@@ -783,6 +784,46 @@ describe("eBay drain: only what changed is sent", () => {
     ebay.calls = [];
     await queue(s, [{ cardId: card, variantId: v.variantId, seq: 3 }]);
     await drain(s);
+    expect(ebay.writes()).toEqual([]);
+  });
+
+  // NEO-798: eBay refused PADDED_BAGS, so the $20+ package became
+  // PACKAGE_THICK_ENVELOPE. The package is in the fingerprint, so an item
+  // pushed under the old package must be resent. The "old" push is made by
+  // briefly putting the old type on the shared mailer constant.
+  test("a $20+ card pushed with the old PADDED_BAGS package is resent with PACKAGE_THICK_ENVELOPE (NEO-798)", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s, 2500);
+    const sku = `NB2-${card}-NM`;
+    const current = EBAY_MAILER_PACKAGE.packageType;
+    EBAY_MAILER_PACKAGE.packageType = "PADDED_BAGS";
+    try {
+      await drain(s);
+    } finally {
+      EBAY_MAILER_PACKAGE.packageType = current;
+    }
+    expect(ebay.items.get(sku).packageWeightAndSize.packageType).toBe("PADDED_BAGS");
+    const oldHash = (await linkOf(s, card, "NM"))?.pushed?.contentHash;
+    ebay.calls = [];
+    await queue(s, [{ cardId: card, variantId: v.variantId, seq: 2 }]);
+
+    await drain(s);
+
+    expect(ebay.to("/sell/inventory/v1/bulk_create_or_replace_inventory_item")).toHaveLength(1);
+    expect(ebay.items.get(sku).packageWeightAndSize).toMatchObject({ packageType: "PACKAGE_THICK_ENVELOPE", weight: { value: 6, unit: "OUNCE" } });
+    expect((await linkOf(s, card, "NM"))?.pushed?.contentHash).not.toBe(oldHash);
+  });
+
+  test("a $20+ card already pushed with PACKAGE_THICK_ENVELOPE is not resent (NEO-798)", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s, 2500);
+    await drain(s);
+    expect(ebay.items.get(`NB2-${card}-NM`).packageWeightAndSize.packageType).toBe("PACKAGE_THICK_ENVELOPE");
+    ebay.calls = [];
+    await queue(s, [{ cardId: card, variantId: v.variantId, seq: 2 }]);
+
+    await drain(s);
+
     expect(ebay.writes()).toEqual([]);
   });
 

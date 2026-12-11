@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   status: undefined as unknown,
   fetchOptions: vi.fn(() => Promise.resolve()),
   fetchLine: vi.fn((_cacheId: string) => Promise.resolve()),
+  base: undefined as { _id: string } | undefined,
 }));
 
 vi.mock("convex/react", () => ({
@@ -38,7 +39,7 @@ vi.mock("./set-up-facts", () => ({
     title: "Set up 2026 Chrome",
     setName: "Chrome",
     year: "2026",
-    base: undefined,
+    base: state.base,
     insertType: undefined,
     parallelType: undefined,
     baseMapped: false,
@@ -73,6 +74,7 @@ beforeEach(() => {
   state.eligibility = undefined;
   state.jobs = undefined;
   state.status = undefined;
+  state.base = undefined;
   state.fetchOptions.mockClear();
   state.fetchLine.mockClear();
 });
@@ -244,5 +246,23 @@ describe("Set Up page, Build after a finished run (NEO-779)", () => {
     const button = await screen.findByRole("button", { name: "Link remaining cards" });
     fireEvent.click(button);
     await waitFor(() => expect(state.fetchOptions).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("Set Up page, a set with no Base (NEO-791)", () => {
+  const railItem = (name: string) => screen.getByRole("link", { name: new RegExp(`^${name}`) });
+
+  it("marks the Base step skipped and says it is not in this set", () => {
+    state.eligibility = { eligible: true, hasRun: false, linking: false };
+    renderWizard();
+    expect(railItem("Map Base, skipped").textContent).toContain("Not in this set");
+  });
+
+  it("does not skip the Base step on a set that has one", () => {
+    state.base = { _id: "base1" };
+    state.eligibility = { eligible: true, hasRun: false, linking: false };
+    renderWizard();
+    expect(railItem("Map Base, not done")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /^Map Base, skipped/ })).toBeNull();
   });
 });

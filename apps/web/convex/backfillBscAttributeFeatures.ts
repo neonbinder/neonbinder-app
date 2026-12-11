@@ -15,6 +15,11 @@
  * Fill-empty throughout: nothing an operator set is overwritten, and a print
  * run that disagrees with the token is left and counted.
  *
+ * NEO-790: a "PR5493" token (an unnumbered print run) fills the row's
+ * `unnumberedPrintRun` when that is empty and, once the row's run says it,
+ * leaves `attributes`; a token naming a different run than the row's stays.
+ * It is not `NUM` and not `printRun`, and no count of it is reported.
+ *
  * ## Operator command
  *
  *   # 1. dry run — reports exactly what an armed run would do, writes nothing

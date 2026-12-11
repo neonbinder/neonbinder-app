@@ -439,6 +439,28 @@ function getOffers(s: EbaySellerState, query: URLSearchParams): EbayAnswer {
   return { status: 200, body: { href: `/sell/inventory/v1/offer?sku=${encodeURIComponent(sku)}&limit=${limit}`, limit, size: offers.length, total: offers.length, offers: offers.map(renderOffer) } };
 }
 
+/**
+ * The one package type eBay's sandbox refused at publishOffer (NEO-798, capture
+ * 2026-12-11: CALCULATED "USPS Ground Advantage" policy, 6 oz,
+ * 10 x 6 x 1 in): errorId 25101 "Invalid <ShippingPackage>.", where
+ * PACKAGE_THICK_ENVELOPE on the same item, offer and policy published. Only
+ * what was probed is enforced: other package types, and a FLAT_RATE policy,
+ * are accepted here, though eBay may refuse more (UNVERIFIED).
+ */
+const PACKAGE_REFUSED_ON_CALCULATED_USPS = "PADDED_BAGS";
+
+/** A fulfillment policy with a CALCULATED option that has a USPS service. */
+function isCalculatedUsps(p: Policy): boolean {
+  const options = Array.isArray(p.fields.shippingOptions) ? p.fields.shippingOptions : [];
+  return options.some(
+    (o) =>
+      isObj(o) &&
+      o.costType === "CALCULATED" &&
+      Array.isArray(o.shippingServices) &&
+      o.shippingServices.some((sv) => isObj(sv) && sv.shippingCarrierCode === "USPS"),
+  );
+}
+
 function publish(s: EbaySellerState, offerId: string): EbayAnswer {
   const o = s.offers.get(offerId);
   if (!o) return err(404, 25713);
@@ -447,7 +469,9 @@ function publish(s: EbaySellerState, offerId: string): EbayAnswer {
   if (!item) return err(400, 25702);
   if (item.product.imageUrls.length === 0) return err(400, 25717);
   const lp = o.listingPolicies;
-  if (!s.fulfillment.has(String(lp.fulfillmentPolicyId))) return err(400, 25007);
+  const fulfillment = s.fulfillment.get(String(lp.fulfillmentPolicyId));
+  if (!fulfillment) return err(400, 25007);
+  if (item.packageWeightAndSize?.packageType === PACKAGE_REFUSED_ON_CALCULATED_USPS && isCalculatedUsps(fulfillment)) return err(400, 25101);
   if (!s.payment.has(String(lp.paymentPolicyId)) || !s.returns.has(String(lp.returnPolicyId))) return err(400, 25002);
   const loc = s.locations.get(o.merchantLocationKey);
   if (!loc || loc.status !== "ENABLED") return err(400, 25002);

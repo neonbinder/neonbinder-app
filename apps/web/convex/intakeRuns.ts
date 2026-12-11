@@ -43,6 +43,11 @@
  * before that with no variant still opens: `noVariant`, `searchIntakeCards`'
  * empty answer and `setIntakeRunVariant` stay for it.
  *
+ * NEO-795: the run's set is not part of a row's `readKey`, so changing it
+ * re-matches nothing by itself. `setIntakeRunVariant` clears the key of the
+ * rows to match again: unmatched ones always, matched unsaved ones only when
+ * the collector answers "match them again". New pairs match in the current set.
+ *
  * Not here yet: the common-price prompt (NEO-378).
  */
 
@@ -436,8 +441,23 @@ export const listMyIntakeRuns = query({
 });
 
 /**
- * Pick or pin the run's variant. Every pair the collector has not picked by
- * hand is matched again in it.
+ * NEO-795: a row the collector has not saved, set aside or picked by hand that
+ * still names a card (the Matched and "Check this" bands alike). A set change
+ * asks the collector what to do with these before it touches them.
+ */
+export function isOpenMatchedRow(
+  row: Pick<Doc<"intakeMatches">, "cardId" | "savedAt" | "setAside" | "byUser">,
+): boolean {
+  return row.cardId !== undefined && row.savedAt === undefined && !row.setAside && !row.byUser;
+}
+
+/**
+ * Pick or pin the run's variant. A pair with no match is matched again in it.
+ * NEO-795: a pair that already names a card is asked about first. With open
+ * matched pairs and no `matched` answer this writes nothing and returns
+ * `{ choose: n }`; "keep" leaves those matches as they are (the new set applies
+ * to new scans), "again" matches them in the new set too. Saved, set-aside and
+ * hand-picked pairs are never re-matched either way.
  */
 export const setIntakeRunVariant = mutation({
   args: {
@@ -445,17 +465,42 @@ export const setIntakeRunVariant = mutation({
     variantId: v.id("selectorOptions"),
     /** True for "these are all from <set>", chosen mid-run. */
     pinned: v.optional(v.boolean()),
+    /** The collector's answer when the run has matched, unsaved pairs. */
+    matched: v.optional(v.union(v.literal("keep"), v.literal("again"))),
   },
-  returns: v.null(),
+  returns: v.union(v.null(), v.object({ choose: v.number() })),
   handler: async (ctx, args) => {
     const run = await requireOwnedRun(ctx, args.runId);
     await requireVariant(ctx, args.variantId);
+    if (run.variantId === args.variantId) {
+      await ctx.db.patch(run._id, {
+        variantPinned: args.pinned ? true : undefined,
+        lastActivityAt: Date.now(),
+      });
+      await queueSync(ctx, run);
+      return null;
+    }
+    const rows = await ctx.db
+      .query("intakeMatches")
+      .withIndex("by_run", (q) => q.eq("runId", run._id))
+      .collect();
+    const open = rows.filter(isOpenMatchedRow).length;
+    if (open > 0 && args.matched === undefined) return { choose: open };
+
     await ctx.db.patch(run._id, {
       variantId: args.variantId,
       variantPinned: args.pinned ? true : undefined,
       lastActivityAt: Date.now(),
     });
-    // The variant is part of every row's readKey, so the sync re-matches them.
+    // The variant is not part of a row's readKey (NEO-795), so clear the keys of
+    // the rows that match again: every unmatched one, and the matched ones too
+    // when the collector asked for it. Clearing makes the sync match them afresh.
+    for (const row of rows) {
+      if (row.byUser || row.savedAt !== undefined || row.setAside) continue;
+      if (row.cardId === undefined || args.matched === "again") {
+        await ctx.db.patch(row._id, { readKey: "" });
+      }
+    }
     await queueSync(ctx, { ...run, variantId: args.variantId });
     return null;
   },
@@ -1313,7 +1358,6 @@ export const syncIntakeMatches = internalMutation({
         read.cardNumber,
         read.players,
         read.team,
-        run.variantId ?? null,
       ]);
       if (existing && existing.readKey === readKey) continue;
       if (matched >= INTAKE_MATCH_CHUNK) {

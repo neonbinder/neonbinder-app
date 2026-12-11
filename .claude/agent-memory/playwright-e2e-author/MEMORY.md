@@ -102,7 +102,7 @@
 - [Exec medians](patterns_window_vs_rest_exec_medians.md) — loaded deployment vs slow code
 - [Find one NNO card](patterns_find_one_card_among_nno_cards.md) — drawer Next/Previous by Card name
 - [Cross-sport resurface](pattern_cross_sport_player_resurfaces_on_resync.md) — New player row on re-sync
-- [Fake-BSC recordings](reference_survey_fake_bsc_recordings_for_a_fixture.md) — join results to teamName
+- [Fake-BSC recordings](reference_survey_fake_bsc_recordings_for_a_fixture.md) — join results to teamName; no custom playerAttribute, find a real set (PR tokens listed)
 - [Teamless sport](patterns_teamless_sport_spec_and_review_batch_cleanup.md) — NEO-426 helpers, fixture, proofs
 - [Plant in HEAD snapshot](patterns_plant_product_breaks_in_a_head_snapshot.md) — plant/restore, cmp vs HEAD
 - [Sibling plant collision](patterns_planted_break_collides_with_a_sibling_plant.md) — baseline red = sibling mid-plant
@@ -282,5 +282,8 @@
 - [NEO-774 lost create](patterns_neo774_myslabs_lost_create_and_held_panel.md) — fault before listable, run-1 gate, held line only via dashboard tile
 - [dl stats, global seed rows](patterns_dl_stats_and_global_seed_rows.md) — term/definition toHaveText arrays; sole-writer singleton seed + afterEach; live error-context shows cleanup
 - [Shared capped list](patterns_shared_capped_list_judged_by_a_pre_sync_snapshot.md) — NEO-788: judge reads vs a pre-sync snapshot; crowded asserts exact cap; first read hard; label+sport keys
+- [No-Base set in the Set Up wizard](patterns_set_up_wizard_no_base_set_fixture.md) — hand-made, no recording; section pends in both Reconcile steps; make it its own parallel
+- [Plant a fresh-only spec after the other project](patterns_plant_a_fresh_only_spec_after_the_other_project.md) — plant skips the re-seed; run `seed` first or plant before mobile --fresh
 - [aria-hidden chart + sr-only table](patterns_aria_hidden_chart_with_sr_only_table.md) — NEO-787: cells by role, chart by text, sr-only cell boxes overflow
 - [Plant the fix on a product red](patterns_plant_the_fix_to_prove_a_spec_red_on_a_product_bug.md) — bug assert last; plant the fix (--project both, STAYED GREEN = tail proven); plant a break too
+- [Perceivable re-match](patterns_make_a_rematch_perceivable_with_fixture_numbers.md) — intake re-match: second checklist numbers cards differently so the tile name changes

@@ -510,7 +510,7 @@ describe("price to shipping slot and floor (NEO-415)", () => {
       dimensions: { length: 6, width: 4, height: 1, unit: "INCH" },
     });
     expect(EBAY_MAILER_PACKAGE).toEqual({
-      packageType: "PADDED_BAGS",
+      packageType: "PACKAGE_THICK_ENVELOPE",
       weight: { value: 6, unit: "OUNCE" },
       dimensions: { length: 10, width: 6, height: 1, unit: "INCH" },
     });
@@ -529,7 +529,7 @@ describe("price to shipping slot and floor (NEO-415)", () => {
     [250000, EBAY_MAILER_PACKAGE],
   ] as const)("%i cents ships in the package of its slot", (cents, pkg) => {
     expect(ebayPackageFor(cents)).toEqual(pkg);
-    expect(ebayPackageFor(cents).packageType === "PADDED_BAGS").toBe(fulfillmentSlotFor(cents) === "twentyPlus");
+    expect(ebayPackageFor(cents).packageType === "PACKAGE_THICK_ENVELOPE").toBe(fulfillmentSlotFor(cents) === "twentyPlus");
   });
 
   test("under $20 the letter weighs the collector's card weight; $20 and up the mailer stays 6 oz", () => {
@@ -579,6 +579,13 @@ describe("price to shipping slot and floor (NEO-415)", () => {
     expect(content(ebayPackageFor(99, 2))).toBe(content(ebayPackageFor(99, 2)));
     // $20 and up ignores the card weight, so it changes nothing there.
     expect(content(ebayPackageFor(2500, 1))).toBe(content(ebayPackageFor(2500, 3)));
+  });
+
+  test("NEO-798: a $20+ item's fingerprint differs from the refused PADDED_BAGS one, so live items are resent", () => {
+    const content = (pkg: unknown) => contentFingerprint({ text: { title: "t", description: "d" }, package: pkg });
+    const refused = { ...ebayPackageFor(2500), packageType: "PADDED_BAGS" };
+    expect(content(ebayPackageFor(2500))).not.toBe(content(refused));
+    expect(ebayPackageFor(2500).packageType).toBe("PACKAGE_THICK_ENVELOPE");
   });
 
   test("a calculated rate is refused when eBay does not list the service, or lists its cost types without CALCULATED", () => {
