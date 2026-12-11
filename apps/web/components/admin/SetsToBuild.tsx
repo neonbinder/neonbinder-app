@@ -1,6 +1,6 @@
 import { useConvex } from "convex/react";
-import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { useEffect, useId, useState } from "react";
+import { Link, useSearchParams } from "react-router";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import NeonButton from "@/components/modules/NeonButton";
@@ -78,9 +78,46 @@ function SetRow({ set }: { set: { setId: Id<"selectorOptions">; label: string; s
   );
 }
 
+/**
+ * NEO-791 — the Sport filter. The sport lives in the URL (`?sport=<sportId>`),
+ * so a reload or a pasted link reopens the same list. A change replaces the
+ * history entry: it is a filter, not a place, so Back never steps through
+ * choices. An id the sports list does not carry (a stale link) is dropped from
+ * the URL once the list is known, and the page reads unfiltered.
+ */
+const SPORT_PARAM = "sport";
+
 export default function SetsToBuild() {
   const { isAdmin } = useIsAdmin();
-  const { list, failed } = useSetsToBuild(isAdmin);
+  const [params, setParams] = useSearchParams();
+  const selectId = useId();
+  const sportParam = params.get(SPORT_PARAM) ?? "";
+  const { list, sports, failed } = useSetsToBuild(isAdmin, sportParam || undefined);
+  const known = sports?.some((sport) => sport.sportId === sportParam) ?? false;
+  const stale = sportParam !== "" && sports !== undefined && !known;
+  useEffect(() => {
+    if (!stale) return;
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete(SPORT_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+  }, [stale, setParams]);
+  const pickSport = (next: string) => {
+    setParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        if (next) p.set(SPORT_PARAM, next);
+        else p.delete(SPORT_PARAM);
+        return p;
+      },
+      { replace: true },
+    );
+  };
+  const sportLabel = known ? sports?.find((sport) => sport.sportId === sportParam)?.label : undefined;
   const count = list && list.sets.length > 0 ? `${list.total.toLocaleString("en-US")}${list.truncated ? "+" : ""}` : null;
   return (
     <section aria-labelledby={HEADING_ID} className="space-y-3">
@@ -91,14 +128,32 @@ export default function SetsToBuild() {
         </span>
         {count && <span className="text-base font-bold text-neon-orange-text">{count}</span>}
       </h2>
+      {sports && (
+        <label htmlFor={selectId} className="block w-full min-w-0 sm:w-64">
+          <span className="mb-1 block text-sm font-medium text-ink-2">Sport</span>
+          <select
+            id={selectId}
+            value={known ? sportParam : ""}
+            onChange={(e) => pickSport(e.target.value)}
+            className="min-h-11 w-full rounded-md border border-field-rule bg-field px-3 text-base text-ink focus-outline sm:min-h-10"
+          >
+            <option value="">All sports</option>
+            {sports.map((sport) => (
+              <option key={sport.sportId} value={sport.sportId}>
+                {sport.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {failed && (
         <p role="status" className="text-sm text-ink-3">
           Couldn&rsquo;t load the list. Refresh to try again.
         </p>
       )}
       {list && list.sets.length === 0 && (
-        <p role="status" className="text-sm text-ink-3">
-          Nothing to build. Totally caught up.
+        <p role="status" className="text-sm text-ink-3 [overflow-wrap:anywhere]">
+          {sportLabel ? `Nothing to build in ${sportLabel}. Totally caught up.` : "Nothing to build. Totally caught up."}
         </p>
       )}
       {list && list.sets.length > 0 && (
