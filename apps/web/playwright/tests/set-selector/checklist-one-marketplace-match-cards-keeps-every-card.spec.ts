@@ -512,8 +512,10 @@ test(
 
     // Every card is BSC only, and the row says nothing of it (NEO-793: no "BSC only" / "SL only" badge).
     await expect(page.getByText(new RegExp(`\\(${FETCHED}\\)`)).first()).toBeVisible();
-    await expect(page.getByText("BSC only")).toBeHidden();
-    await expect(page.getByText("SL only")).toBeHidden();
+    // Exact: Match Cards' "BSC only (N)" column heading is not the badge, whether or not the
+    // dialog is still mounted.
+    await expect(page.getByText("BSC only", { exact: true })).toBeHidden();
+    await expect(page.getByText("SL only", { exact: true })).toBeHidden();
     await expectAccessible(page, { label: "Committed checklist, every card BSC only" });
 
     // A card added by hand titles itself from the set, not from Unknown/All Brands.

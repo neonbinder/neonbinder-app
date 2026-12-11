@@ -44,6 +44,7 @@ import {
   setBuilderReady,
   syncChecklistButton,
 } from "../../support/set-builder";
+import { editCardButton } from "../../support/cards";
 import {
   CHECKLISTS,
   checklistFacts,
@@ -84,6 +85,9 @@ test(
       // The cards are BSC-only with no SportLots ref and the operator is told why, so the three-source
       // screen has nothing to show.
       await expect(page.getByText(/#FS-[0-9]/).first()).toBeVisible();
+      // R2: the absence below is read with #FS-1's row on screen (the list sorts by number, so
+      // the first row), and no row wears a "BSC only" badge any more (NEO-793).
+      await expect(editCardButton(page, "FS-1")).toBeVisible();
       await expect(page.getByText("BSC only", { exact: true })).toBeHidden();
       await expect(page.getByText("SL", { exact: true })).toBeHidden();
       await expect(page.getByText("SportLots is on pause.")).toBeVisible();
