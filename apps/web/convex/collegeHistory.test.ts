@@ -191,6 +191,26 @@ describe("collegeHistory: the gates", () => {
     expect(fake).not.toHaveBeenCalled();
   });
 
+  test("the current season is accepted; the year after it is refused", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const { fake } = installCfbd();
+    const thisYear = new Date().getUTCFullYear();
+    const started = await history(t, { fromSeason: thisYear, toSeason: thisYear, dryRun: true });
+    expect(started.started).toBe(true);
+    const calls = fake.mock.calls.length;
+    expect(calls).toBeGreaterThan(0);
+    await expect(
+      t.action(internal.collegeHistory.start, {
+        confirm: CONFIRM,
+        fromSeason: thisYear,
+        toSeason: thisYear + 1,
+        dryRun: true,
+      }),
+    ).rejects.toThrow(new RegExp(`at most ${thisYear}\\.`));
+    expect(fake.mock.calls.length).toBe(calls);
+  });
+
   test("a second run is refused while the lease is held", async () => {
     const t = convexTest(schema, modules);
     await seedWorld(t);
