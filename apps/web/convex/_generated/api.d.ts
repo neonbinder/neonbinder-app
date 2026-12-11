@@ -70,6 +70,7 @@ import type * as cardDescriptionFanOut from "../cardDescriptionFanOut.js";
 import type * as cardDescriptionRefresh from "../cardDescriptionRefresh.js";
 import type * as cardFeaturesResolve from "../cardFeaturesResolve.js";
 import type * as cardLeague from "../cardLeague.js";
+import type * as cardListedOn from "../cardListedOn.js";
 import type * as cardNoTeamBulk from "../cardNoTeamBulk.js";
 import type * as cardNotes from "../cardNotes.js";
 import type * as cardNumberPrefix from "../cardNumberPrefix.js";
@@ -446,6 +447,7 @@ declare const fullApi: ApiFromModules<{
   cardDescriptionRefresh: typeof cardDescriptionRefresh;
   cardFeaturesResolve: typeof cardFeaturesResolve;
   cardLeague: typeof cardLeague;
+  cardListedOn: typeof cardListedOn;
   cardNoTeamBulk: typeof cardNoTeamBulk;
   cardNotes: typeof cardNotes;
   cardNumberPrefix: typeof cardNumberPrefix;

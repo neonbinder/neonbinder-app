@@ -144,6 +144,7 @@ import {
   type FoundCards,
   type RuleMatches,
   type SmartRule,
+  type CardListedOnView,
   type EbaySetupView,
   type ListingGateView,
   type ListingSettings,
@@ -3147,6 +3148,11 @@ function useListingGateQuery(homeId: ContainerId | null, variantId: VariantId | 
  * (`ebayConnect.connectionState`, the collector's own settings row and
  * credential flags), safe to subscribe.
  */
+/** NEO-793 — one card's listed / queued / off per site (`cardListedOn.forCard`): at most about 60 reads, safe to subscribe. */
+function useCardListedOnQuery(cardId: CardId | null): CardListedOnView | undefined {
+  return useQuery(api.cardListedOn.forCard, cardId ? { cardId: cardId as Id<"cardChecklist"> } : "skip");
+}
+
 function useEbaySetupQuery(): EbaySetupView | undefined {
   const state = useQuery(api.ebayConnect.connectionState, {});
   return useMemo(
@@ -3212,6 +3218,7 @@ function useConvexListing(): ListingExtension {
       useSales: useSalesPage,
       useGate: useListingGateQuery,
       useEbaySetup: useEbaySetupQuery,
+      useCardListedOn: useCardListedOnQuery,
       async syncVariant(variantId) {
         const { queued, ignored } = await sync({ variantId: variantId as Id<"selectorOptions"> });
         return { queued, ...(ignored ? { ignored } : {}) };

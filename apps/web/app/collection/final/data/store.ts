@@ -93,6 +93,7 @@ import type {
   SmartRule,
   InventoryCards,
   ListingPlatform,
+  CardListedOnView,
   EbaySetupView,
   ListingGateView,
   ListingSettings,
@@ -607,6 +608,13 @@ export interface ListingExtension {
    * leaves it out and every eBay line reads as not set up.
    */
   useEbaySetup?(): EbaySetupView | undefined;
+  /**
+   * NEO-793 — which sites one card is listed on (Inventory's card panel).
+   * `null` skips the read (nothing to show for this card); `undefined` while
+   * loading. Call it every render, like a hook. Optional: a store without
+   * listing leaves it out.
+   */
+  useCardListedOn?(cardId: CardId | null): CardListedOnView | undefined;
 }
 
 export interface CollectionStoreValue {
@@ -665,6 +673,18 @@ export function useListing(): ListingExtension | undefined {
   // Not `useCollectionStore`: a checklist drawn outside a store (a test's) simply lists nowhere.
   const store = useContext(CollectionStoreContext);
   return store?.capabilities.marketplaceListing ? store.listing : undefined;
+}
+
+const noListedOn = (): undefined => undefined;
+
+/**
+ * NEO-793 — where one card is listed, for the Inventory card panel: pass
+ * `null` to skip the read. `undefined` while loading, and in a store with no
+ * listing (the demo, a test's). Call it every render, like a hook.
+ */
+export function useCardListedOn(cardId: CardId | null): CardListedOnView | undefined {
+  const ext = useListing();
+  return (ext?.useCardListedOn ?? noListedOn)(cardId);
 }
 
 /** A store that lists nowhere (the demo, a test's): never syncing, never gated. */
