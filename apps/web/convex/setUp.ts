@@ -77,9 +77,11 @@ import { requireAdmin } from "./auth";
 import {
   MAX_INSERT_CARDS_FOR_BUILD,
   MAX_PARALLELS_PER_INSERT,
+  BLOCKED_NO_BASE,
   MAX_VARIANT_TYPES_PER_SET,
   pickBaseVariantType,
   resolveBuildSource,
+  sourceOfParallelType,
 } from "./parallelChecklistBuild";
 import { parallelBuildHold } from "./features/cardAttention";
 import { variantTypeKind } from "./variantRole";
@@ -131,6 +133,17 @@ export const MAX_JOB_ROWS = 1_000;
 
 /** Why a set may not be set up (the refusal `go` throws): it has cards and no marketplace has a part of it left to link. */
 export const NOT_A_NEW_SET = "Nothing to set up here: this set's cards are already linked wherever they can be.";
+
+/**
+ * Why `go` stopped: a set with no Base has a Parallel type whose rows copy from a
+ * parallel nobody has picked yet (NEO-673's pick, `parallelSourceId`).
+ */
+export const PICK_PARALLEL_SOURCE_FIRST =
+  "Pick the parallel the others copy from before you set this set up.";
+
+/** Why `go` stopped: the set has no Base, insert or parallel row to build. */
+export const NOTHING_TO_BUILD =
+  "Nothing to build here: this set has no Base, inserts or parallels yet.";
 
 /** Longest batch id a parked report may carry (a minted id is a UUID, 36). */
 export const MAX_BATCH_ID_CHARS = 128;
@@ -306,11 +319,14 @@ async function linkableSidesOf(
  * May this set be set up, and does setting it up link its own cards?
  *
  *   - Brand new (NEO-681): a set row whose subtree holds exactly zero cards (an absent count is
- *     unknown, so not new) and which has exactly one Base (`pickBaseVariantType`, the production
- *     reader). Built from its checklist: `linking` is false.
+ *     unknown, so not new) and which has at least one variant type and at most one Base
+ *     (`pickBaseVariantType`, the production reader). A set with NO Base is accepted
+ *     (NEO-791, Jason: "yes the wizard should accept them"): the wizard builds whatever types the
+ *     set has. Built from its checklist: `linking` is false.
  *   - With cards (NEO-779): exactly one Base, and a marketplace side that is not paused where
  *     the set resolves at set level and some part holds cards, none of which holds a ref on that
- *     side (`linkableSides`). `linking` is true.
+ *     side (`linkableSides`). `linking` is true. A set with cards and no Base stays refused.
+ *   - No variant type at all, more than `MAX_VARIANT_TYPES_PER_SET`, or several Bases: never.
  */
 export async function setUpStateOf(
   ctx: QueryCtx,
@@ -322,9 +338,12 @@ export async function setUpStateOf(
     .query("selectorOptions")
     .withIndex("by_level_and_parent", (q) => q.eq("level", "variantType").eq("parentId", set._id))
     .take(MAX_VARIANT_TYPES_PER_SET + 1);
-  if (types.length > MAX_VARIANT_TYPES_PER_SET) return no;
-  if (!("base" in pickBaseVariantType(types))) return no;
+  if (types.length === 0 || types.length > MAX_VARIANT_TYPES_PER_SET) return no;
+  const picked = pickBaseVariantType(types);
+  const hasBase = "base" in picked;
+  if (!hasBase && picked.blockedReason !== BLOCKED_NO_BASE) return no;
   if (set.subtreeCardCount === 0) return { eligible: true, linking: false };
+  if (!hasBase) return no;
   const sides = await linkableSidesOf(ctx, set, types);
   return sides.length > 0 ? { eligible: true, linking: true } : no;
 }
@@ -414,7 +433,10 @@ export const eligibility = query({
  * The leaves, by level and the variant type's kind (the rules
  * `resolveBuildSource` and `getParallelsForBuild` read):
  *   - the Base variant type: a checklist job;
- *   - an insert under a Parallel variant type (a base parallel): a parallel job;
+ *   - an insert under a Parallel variant type (a base parallel): a parallel job, except the
+ *     insert the operator picked as the source of a set with no Base (NEO-673's
+ *     `parallelSourceId`, read by `sourceOfParallelType`): it is built from its checklist, so it
+ *     gets a checklist job and its siblings wait on it (NEO-791);
  *   - any other insert: a checklist job;
  *   - a parallel-level row: a parallel job (built from its insert).
  */
@@ -503,8 +525,17 @@ export async function enqueueLeaves(
       .withIndex("by_level_and_parent", (q) => q.eq("level", "insert").eq("parentId", type._id))
       .take(MAX_INSERTS_PER_TYPE);
     let full = false;
+    // NEO-791 — a Parallel type of a set with no Base copies from the parallel the operator
+    // picked (`sourceOfParallelType`, production's reader); that one is built from its checklist.
+    let chosenSourceId: Id<"selectorOptions"> | null = null;
+    if (typeKind === "parallel") {
+      const found = await sourceOfParallelType(ctx, type);
+      if ("source" in found && found.kind === "chosenParallel") chosenSourceId = found.source._id;
+    }
     for (const insert of inserts) {
-      if (!(await add(insert, typeKind === "parallel" ? "parallel" : "checklist"))) {
+      const insertKind =
+        typeKind === "parallel" && insert._id !== chosenSourceId ? "parallel" : "checklist";
+      if (!(await add(insert, insertKind))) {
         full = true;
         break;
       }
@@ -621,6 +652,29 @@ async function requeueFinishedJobs(
   return { hasMore: more && requeued > 0 };
 }
 
+/**
+ * NEO-791 — the set has no Base and one of its Parallel types holds rows but no valid pick
+ * (`sourceOfParallelType`, NEO-673's reader: a pick that is gone or sits elsewhere reads as none).
+ * A set with a Base never needs one.
+ */
+async function needsParallelSourcePick(ctx: QueryCtx, set: Doc<"selectorOptions">): Promise<boolean> {
+  const types = await ctx.db
+    .query("selectorOptions")
+    .withIndex("by_level_and_parent", (q) => q.eq("level", "variantType").eq("parentId", set._id))
+    .take(MAX_VARIANT_TYPES_PER_SET);
+  for (const type of types) {
+    if (variantTypeKind(type) !== "parallel") continue;
+    const firstInsert = await ctx.db
+      .query("selectorOptions")
+      .withIndex("by_level_and_parent", (q) => q.eq("level", "insert").eq("parentId", type._id))
+      .first();
+    if (!firstInsert) continue;
+    const found = await sourceOfParallelType(ctx, type);
+    if ("blockedReason" in found && found.blockedReason === BLOCKED_NO_BASE) return true;
+  }
+  return false;
+}
+
 export const go = mutation({
   args: { setId: v.id("selectorOptions") },
   returns: v.object({
@@ -638,11 +692,23 @@ export const go = mutation({
 
     const { run, rearm } = await ensureRunState(ctx, set, userId, now);
 
+    // NEO-791: a set with no Base needs its Parallel type's source picked first
+    // (the throw rolls back the run just made).
+    if (await needsParallelSourcePick(ctx, set)) throw new ConvexError(PICK_PARALLEL_SOURCE_FIRST);
+
     const requeue = rearm ? await requeueFinishedJobs(ctx, run, now, now) : { hasMore: false };
     const { created, hasMore, capped } = await enqueueLeaves(ctx, run, now);
     // Refused whole: the page's jobs go with the throw, so a set too big for the
     // queue is never half-queued by this call.
     if (capped) throw new ConvexError(TOO_MANY_JOBS);
+    // NEO-791: no leaf to build and no job in the run (the throw rolls back the run just made).
+    if (created === 0 && !hasMore && !requeue.hasMore) {
+      const anyJob = await ctx.db
+        .query("setUpJobs")
+        .withIndex("by_run_and_status", (q) => q.eq("runId", run._id))
+        .first();
+      if (!anyJob) throw new ConvexError(NOTHING_TO_BUILD);
+    }
     if (hasMore || requeue.hasMore) {
       await ctx.scheduler.runAfter(0, internal.setUp.continueGo, {
         runId: run._id,

@@ -20,9 +20,18 @@
  *     has no BSC link. Jason, 2026-12-10: "any one card" from the Base is
  *     enough, so the probe is whichever Base card `by_selector_option` returns
  *     first (`.first()`); no ordering, no full Base read.
- *   - A Base with no cards has no linked card, so it is listed. So is a set
- *     with no Base variant type yet. A set with SEVERAL Base rows has no
- *     single Base to read and is not listed (nothing is guessed).
+ *   - A Base with no cards has no linked card, so it is listed. A set with
+ *     SEVERAL Base rows has no single Base to read and is not listed (nothing
+ *     is guessed).
+ *   - A set with no Base (NEO-791, Jason, 2026-12-10: "yes the wizard should
+ *     accept them", and any ONE card is enough) is listed unless one card
+ *     under it carries a BSC ref: the probe is the first card of the first
+ *     insert or parallel row that has cards (`noBaseHasLinkedCard`, bounded).
+ *   - The optional `sportId` argument lists one sport's sets only (NEO-791,
+ *     Jason: "we need to add a sport filter to that screen"). The walk skips
+ *     every other sport before the 50-row cap, so the count and the cap are
+ *     the sport's own. `sports` is every BSC-carrying sport, A-Z, whatever
+ *     the filter, so the screen's select always lists them all.
  *   - The door (which link a row shows) is NOT part of this list: it is its own
  *     query, `setsToBuildDoor`, one set at a time, because the wizard's
  *     eligibility can probe up to `LINK_PROBE_CARD_BUDGET` cards per set and
@@ -41,7 +50,7 @@
  */
 import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import { parseYear } from "./lib/selectorAncestry";
 import {
@@ -60,6 +69,9 @@ const MAX_YEARS_PER_SPORT = 200;
 const MAX_BRANDS_PER_YEAR = 500;
 const MAX_SETS_PER_BRAND = 1000;
 const MAX_SPORTS = 100;
+/** Insert/parallel rows read to find one card of a set with no Base (NEO-791). */
+const NO_BASE_PROBE_INSERTS = 200;
+const NO_BASE_PROBE_PARALLELS = 50;
 
 type Row = Doc<"selectorOptions">;
 
@@ -85,9 +97,20 @@ function cardIsBscLinked(card: Doc<"cardChecklist">): boolean {
 async function currentYearBscSets(
   ctx: Pick<QueryCtx, "db">,
   currentYear: number,
-): Promise<{ candidates: Candidate[]; truncated: boolean }> {
+  /**
+   * NEO-791: walk this sport only (`null`: no sport, an id that names none);
+   * `undefined` walks them all. Every BSC-carrying sport is named in `sports`
+   * either way.
+   */
+  onlySportId: Id<"selectorOptions"> | null | undefined,
+): Promise<{
+  candidates: Candidate[];
+  sports: { sportId: Id<"selectorOptions">; label: string }[];
+  truncated: boolean;
+}> {
   let truncated = false;
   const candidates: Candidate[] = [];
+  const sportList: { sportId: Id<"selectorOptions">; label: string }[] = [];
 
   const sports = await ctx.db
     .query("selectorOptions")
@@ -97,6 +120,8 @@ async function currentYearBscSets(
 
   for (const sport of sports.slice(0, MAX_SPORTS)) {
     if (!carriesBscId(sport)) continue;
+    sportList.push({ sportId: sport._id, label: sport.value });
+    if (onlySportId !== undefined && sport._id !== onlySportId) continue;
     const years = await ctx.db
       .query("selectorOptions")
       .withIndex("by_level_and_parent", (q) =>
@@ -141,11 +166,65 @@ async function currentYearBscSets(
       }
     }
   }
-  return { candidates, truncated };
+  sportList.sort((a, b) =>
+    a.label.localeCompare(b.label, "en", { sensitivity: "base" }),
+  );
+  return { candidates, sports: sportList, truncated };
+}
+
+/**
+ * NEO-791 — does any ONE card under a Base-less set carry a BSC ref? The probe is
+ * the first card of the first insert or parallel row that holds cards (Q1,
+ * Jason: "any one card"), found through the rows' own counts so an empty row is
+ * not read. Bounded: `NO_BASE_PROBE_INSERTS` insert rows per type and
+ * `NO_BASE_PROBE_PARALLELS` parallel rows per insert; past them no card was found,
+ * so the set stays listed.
+ */
+async function noBaseHasLinkedCard(
+  ctx: Pick<QueryCtx, "db">,
+  variantTypes: readonly Row[],
+): Promise<boolean> {
+  const firstCard = (rowId: Id<"selectorOptions">) =>
+    ctx.db
+      .query("cardChecklist")
+      .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", rowId))
+      .first();
+  for (const type of variantTypes) {
+    if (type.subtreeCardCount === 0) continue;
+    const inserts = await ctx.db
+      .query("selectorOptions")
+      .withIndex("by_level_and_parent", (q) =>
+        q.eq("level", "insert").eq("parentId", type._id),
+      )
+      .take(NO_BASE_PROBE_INSERTS);
+    for (const insert of inserts) {
+      if ((insert.cardCount ?? 0) > 0) {
+        const card = await firstCard(insert._id);
+        if (card !== null) return cardIsBscLinked(card);
+      }
+      if (insert.subtreeCardCount === 0) continue;
+      const parallels = await ctx.db
+        .query("selectorOptions")
+        .withIndex("by_level_and_parent", (q) =>
+          q.eq("level", "parallel").eq("parentId", insert._id),
+        )
+        .take(NO_BASE_PROBE_PARALLELS);
+      for (const parallel of parallels) {
+        if ((parallel.cardCount ?? 0) === 0) continue;
+        const card = await firstCard(parallel._id);
+        if (card !== null) return cardIsBscLinked(card);
+      }
+    }
+  }
+  return false;
 }
 
 export const setsToBuild = query({
-  args: {},
+  args: {
+    // NEO-791: one sport's sets. A string, not `v.id`, so an id from a stale or
+    // pasted link answers with an empty list instead of a validator throw.
+    sportId: v.optional(v.string()),
+  },
   returns: v.object({
     sets: v.array(
       v.object({
@@ -159,12 +238,26 @@ export const setsToBuild = query({
     capped: v.boolean(),
     // A walk bound stopped the read early, so `total` is a floor.
     truncated: v.boolean(),
+    // Every BSC-carrying sport, A-Z, whatever the filter (NEO-791).
+    sports: v.array(
+      v.object({ sportId: v.id("selectorOptions"), label: v.string() }),
+    ),
   }),
-  handler: async (ctx) => {
+  handler: async (ctx, args) => {
     await requireAdmin(ctx);
 
     const currentYear = new Date().getUTCFullYear();
-    const { candidates, truncated } = await currentYearBscSets(ctx, currentYear);
+    // An id that is not a selectorOptions id lists nothing; one that is but is
+    // not a BSC-carrying sport is never reached by the walk, so lists nothing.
+    const onlySportId =
+      args.sportId === undefined
+        ? undefined
+        : ctx.db.normalizeId("selectorOptions", args.sportId);
+    const { candidates, sports, truncated } = await currentYearBscSets(
+      ctx,
+      currentYear,
+      onlySportId,
+    );
 
     const listed: Candidate[] = [];
 
@@ -181,9 +274,12 @@ export const setsToBuild = query({
 
       const picked = pickBaseVariantType(variantTypes);
       if (!("base" in picked)) {
-        // No Base yet: no linked card, so it is listed. Several Bases: no
-        // single Base to read, so it is not.
-        if (picked.blockedReason === BLOCKED_NO_BASE) {
+        // No Base: listed unless any one card under the set is BSC-linked (Q1).
+        // Several Bases: no single Base to read, so it is not listed.
+        if (
+          picked.blockedReason === BLOCKED_NO_BASE &&
+          !(await noBaseHasLinkedCard(ctx, variantTypes))
+        ) {
           listed.push(candidate);
         }
         continue;
@@ -210,6 +306,7 @@ export const setsToBuild = query({
       total: listed.length,
       capped: listed.length > SETS_TO_BUILD_CAP,
       truncated,
+      sports,
     };
   },
 });

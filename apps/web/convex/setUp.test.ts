@@ -166,11 +166,10 @@ describe("eligibility", () => {
     });
   });
 
-  test("a set holding cards, an unknown count, no Base or two Bases is not eligible", async () => {
+  test("a set holding cards, an unknown count or two Bases is not eligible", async () => {
     const t = convexTest(schema, modules);
     const withCards = await seedWorld(t, { subtreeCardCount: 3 });
     const unknown = await seedWorld(t, { subtreeCardCount: null });
-    const noBase = await seedWorld(t, { withBase: false });
     const twoBases = await seedWorld(t);
     await t.run(async (ctx) => {
       await ctx.db.insert("selectorOptions", {
@@ -182,9 +181,15 @@ describe("eligibility", () => {
         lastUpdated: SENTINEL,
       });
     });
-    for (const w of [withCards, unknown, noBase, twoBases]) {
+    for (const w of [withCards, unknown, twoBases]) {
       expect((await asAdmin(t).query(api.setUp.eligibility, { setId: w.set })).eligible).toBe(false);
     }
+  });
+
+  test("NEO-791: a brand-new set with no Base is eligible (the wizard builds whatever types it has)", async () => {
+    const t = convexTest(schema, modules);
+    const noBase = await seedWorld(t, { withBase: false });
+    expect((await asAdmin(t).query(api.setUp.eligibility, { setId: noBase.set })).eligible).toBe(true);
   });
 
   test("a row that is not a set answers not eligible, no run", async () => {

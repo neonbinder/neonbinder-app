@@ -118,6 +118,7 @@ describe("setsToBuild: which sets are listed", () => {
       total: 1,
       capped: false,
       truncated: false,
+      sports: expect.any(Array),
     });
   });
 
@@ -216,7 +217,7 @@ describe("setsToBuild: which sets are listed", () => {
     });
 
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
-    expect(out).toEqual({ sets: [], total: 0, capped: false, truncated: false });
+    expect(out).toEqual({ sets: [], total: 0, capped: false, truncated: false, sports: expect.any(Array) });
   });
 
   test("a set with no BSC id is not listed, even with an empty Base", async () => {
@@ -472,7 +473,7 @@ describe("setsToBuild: truncated when a walk bound stops the read", () => {
     const atBound = makeT();
     await fill(atBound, limit);
     const at = await asAdmin(atBound).query(api.setsToBuild.setsToBuild, {});
-    expect(at).toEqual({ sets: [], total: 0, capped: false, truncated: false });
+    expect(at).toEqual({ sets: [], total: 0, capped: false, truncated: false, sports: expect.any(Array) });
 
     const over = makeT();
     await fill(over, limit + 1);
@@ -504,7 +505,7 @@ describe("setsToBuild: a Base with two cards probes the index-first one", () => 
       cards: [{ number: "1", bsc: "c1" }, { number: "2" }],
     });
     const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
-    expect(out).toEqual({ sets: [], total: 0, capped: false, truncated: false });
+    expect(out).toEqual({ sets: [], total: 0, capped: false, truncated: false, sports: expect.any(Array) });
   });
 });
 
