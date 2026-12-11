@@ -33,6 +33,8 @@
 // changed ("removes #'d"; Jason: "Badge words, unchanged hidden"). The header's Select all / Select
 // none set every field box, and the footer counts what will be applied. The first apply leaves the
 // run unticked (the drawer stays empty, the #'d removal lands), the second ticks it (921 again).
+// #OD-126 Max Muncy (a namesake, left unanswered) is offered his player on every re-sync too, so
+// the Review Changes asserts are scoped to #OD-121's own boxes, and that player is never applied.
 import type { Locator, Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { cardDescription, cardTitle, closeCardDrawer, openCardDrawer } from "../../support/also-pictured";
@@ -212,11 +214,18 @@ test(
         .filter({ has: page.getByRole("checkbox", { name, exact: true }) })
         .filter({ hasNot: page.getByRole("listitem") });
     const applied = review.getByRole("status").filter({ hasText: /will be applied/ });
+    // #OD-126 Max Muncy is a namesake on a "No Team" card, and the first fetch's walk is left with
+    // Save for later, so every re-sync also offers his player (NEO-528's diff, production
+    // behaviour). The content-change count is therefore not this feature's: count #OD-121's boxes.
+    const firstCardBoxes = review.getByRole("checkbox", {
+      name: new RegExp(`^Apply .+ to #${escapeRe(first.number)} ${escapeRe(first.player)}: `),
+    });
+    const contentChanges = review.getByRole("region", { name: /^Content changes \(\d+\)$/ });
 
     // ══ RE-SYNC 1: the run is offered back unticked; the attributes row names only "#'d" ══
     await resync("the re-sync after the drawer edits");
-    await expect(review.getByRole("region", { name: "Content changes (1)", exact: true })).toBeVisible();
-    await expect(review.getByText(`#${first.number} ${first.player}`, { exact: true })).toBeVisible();
+    await expect(contentChanges.getByText(`#${first.number} ${first.player}`, { exact: true })).toBeVisible();
+    await expect(firstCardBoxes, "#OD-121 offers the run and the attributes, nothing else").toHaveCount(2);
     const runBox = review.getByRole("checkbox", { name: RUN_FILL, exact: true });
     const attributesBox = review.getByRole("checkbox", { name: ATTRIBUTES_DROP, exact: true });
     await expect(runBox).toBeVisible();
@@ -242,12 +251,16 @@ test(
     await expect(runBox).not.toBeChecked();
     await expect(attributesBox).not.toBeChecked();
     await review.getByRole("button", { name: "Select all changes", exact: true }).click();
+    await expect(review.getByRole("checkbox", { checked: false }), "Select all leaves no box unticked").toHaveCount(0);
     await expect(runBox).toBeChecked();
     await expect(attributesBox).toBeChecked();
-    await expect(applied).toHaveText("2 changes will be applied");
+    // The footer counts every ticked box (OD-126's player included), never a fixed number.
+    const boxCount = await review.getByRole("checkbox").count();
+    await expect(applied).toHaveText(`${boxCount} change${boxCount === 1 ? "" : "s"} will be applied`);
 
-    // The run unticked, the #'d removal kept: only what is ticked is written.
-    await runBox.uncheck();
+    // Only the #'d removal ticked: only what is ticked is written (never a player onto #OD-126).
+    await review.getByRole("button", { name: "Select none of the changes", exact: true }).click();
+    await attributesBox.check();
     await expect(applied).toHaveText("1 change will be applied");
     await review.getByRole("button", { name: "Apply selected changes", exact: true }).click();
     await expect(review).toBeHidden();
@@ -260,10 +273,13 @@ test(
 
     // ══ RE-SYNC 2: the run, still empty, is offered again; ticked, it is written ══
     await resync("the second re-sync");
-    await expect(review.getByRole("region", { name: "Content changes (1)", exact: true })).toBeVisible();
+    await expect(contentChanges.getByText(`#${first.number} ${first.player}`, { exact: true })).toBeVisible();
+    await expect(firstCardBoxes, "#OD-121 offers only the run now").toHaveCount(1);
     await expect(runBox).not.toBeChecked();
     // The #'d removal was applied, so the attributes now agree and are not offered (paired with the run's box).
-    await expect(review.getByRole("checkbox", { name: /^Apply Attributes to / })).toHaveCount(0);
+    await expect(
+      review.getByRole("checkbox", { name: new RegExp(`^Apply Attributes to #${escapeRe(first.number)} `) }),
+    ).toHaveCount(0);
     await runBox.check();
     await expect(applied).toHaveText("1 change will be applied");
     await review.getByRole("button", { name: "Apply selected changes", exact: true }).click();
