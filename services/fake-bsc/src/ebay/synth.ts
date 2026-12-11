@@ -441,7 +441,7 @@ function getOffers(s: EbaySellerState, query: URLSearchParams): EbayAnswer {
 
 /**
  * The one package type eBay's sandbox refused at publishOffer (NEO-798, capture
- * 2026-12-11: $1,499.99 offer, CALCULATED "USPS Ground Advantage" policy, 6 oz,
+ * 2026-12-11: CALCULATED "USPS Ground Advantage" policy, 6 oz,
  * 10 x 6 x 1 in): errorId 25101 "Invalid <ShippingPackage>.", where
  * PACKAGE_THICK_ENVELOPE on the same item, offer and policy published. Only
  * what was probed is enforced: other package types, and a FLAT_RATE policy,

@@ -802,11 +802,11 @@ export interface EbayPackage {
 
 /**
  * `packageWeightAndSize` for a raw card under $20: a letter, 6 x 4 x 1 in,
- * weighing the collector's card weight. The dimensions are the ones Jason's
- * working production listings carry (Trading API: Letter, 6 x 4 x 1 in; the
+ * weighing the collector's card weight. The dimensions are the ones the
+ * operator's working production listings carry (Trading API: Letter, 6 x 4 x 1 in; the
  * thickness is a whole number there, and 1 is what eBay took). `packageType`
  * values are PackageTypeEnum's; the enum's values are not in the published
- * OpenAPI document (it links out). LETTER is what Jason's production
+ * OpenAPI document (it links out). LETTER is what the operator's production
  * listings carry (under $20, accepted). eBay says calculated shipping needs
  * dimensions.
  */
@@ -826,13 +826,12 @@ export const EBAY_ENVELOPE_PACKAGE: EbayPackage = ebayEnvelopePackage();
  * `packageWeightAndSize` for a raw card at $20 and up: a bubble mailer,
  * tracked, 6 oz whatever the card weight, 10 x 6 x 1 in.
  *
- * `PACKAGE_THICK_ENVELOPE` (NEO-798, eBay sandbox capture 2026-12-11, offer at
- * $1499.99 on a CALCULATED "USPS Ground Advantage" fulfillment policy, this
- * exact weight and size): publishOffer answered 200 with a listingId.
- * `PADDED_BAGS` on the same item, offer and policy was refused at
- * publishOffer, HTTP 400, errorId 25101 "Invalid <ShippingPackage>." (the
- * error production gave for a $1,499.99 card). Not probed: other package
- * types, or a FLAT_RATE policy.
+ * `PACKAGE_THICK_ENVELOPE` (NEO-798, eBay sandbox capture 2026-12-11, offer on a
+ * CALCULATED "USPS Ground Advantage" fulfillment policy, this exact weight
+ * and size): publishOffer answered 200 with a listingId. `PADDED_BAGS` on the
+ * same item, offer and policy was refused at publishOffer, HTTP 400, errorId
+ * 25101 "Invalid <ShippingPackage>.". Not probed: other package types, or a
+ * FLAT_RATE policy.
  */
 export const EBAY_MAILER_PACKAGE: EbayPackage = {
   packageType: "PACKAGE_THICK_ENVELOPE",

@@ -375,7 +375,7 @@ describe("fake eBay: the seller flow NB drives (rows 1-4, 6, 9-12)", () => {
       await ebay(fake, "POST", `${INV}/bulk_create_or_replace_inventory_item`, { token: own, body: { requests: [item(sku, { packageWeightAndSize: mailer(packageType) })] } });
       const o = await ebay(fake, "POST", `${INV}/bulk_create_offer`, {
         token: own,
-        body: { requests: [offer(sku, { fulfillmentPolicyId, paymentPolicyId: pay.body.paymentPolicyId, returnPolicyId: ret.body.returnPolicyId }, { pricingSummary: { price: { value: "1499.99", currency: "USD" } } })] },
+        body: { requests: [offer(sku, { fulfillmentPolicyId, paymentPolicyId: pay.body.paymentPolicyId, returnPolicyId: ret.body.returnPolicyId }, { pricingSummary: { price: { value: "25.00", currency: "USD" } } })] },
       });
       return ebay(fake, "POST", `${INV}/offer/${o.body.responses[0].offerId}/publish`, { token: own });
     };
