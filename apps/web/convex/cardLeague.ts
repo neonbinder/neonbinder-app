@@ -600,7 +600,16 @@ export const cascadeSetLeagues = internalMutation({
             : q.eq("selectorOptionId", nodeId).gt("_creationTime", after),
         )
         .take(requested);
+      let last: (typeof rows)[number] | undefined;
+      let stopped = false;
       for (const card of rows) {
+        // NEO-792 — the player reads below spend the same budget as the card
+        // reads, so a page of teamless cards cannot read more than the budget.
+        if (budget <= 0) {
+          stopped = true;
+          break;
+        }
+        last = card;
         budget -= 1;
         if ((card.teamOnCardIds ?? []).length > 0) continue;
         const follows = card.leagueId === undefined || card.leagueId === args.previousLeagueId;
@@ -608,7 +617,9 @@ export const cascadeSetLeagues = internalMutation({
         // NEO-792 — a card whose players carry a league keeps what they say
         // (one → it, two or more → none); the set's league decides only when
         // none of them carries one.
+        const playersRead = cache.playerLeague.size;
         const playerLeagueIds = await playerLeagueIdsFor(ctx, card.playerIds, cache);
+        budget -= cache.playerLeague.size - playersRead;
         const target =
           playerLeagueIds.length > 0
             ? deriveCardLeagueId({
@@ -620,11 +631,11 @@ export const cascadeSetLeagues = internalMutation({
         if (card.leagueId === target) continue;
         await ctx.db.patch(card._id, { leagueId: target });
       }
-      if (rows.length < requested) {
+      if (!stopped && rows.length < requested) {
         nodeIndex += 1;
         cursor = undefined;
-      } else {
-        cursor = rows[rows.length - 1]._creationTime;
+      } else if (last) {
+        cursor = last._creationTime;
       }
     }
     if (nodeIndex < nodeIds.length) {

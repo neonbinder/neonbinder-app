@@ -204,10 +204,15 @@ async function readFacts(
     merge: await sourceIdsOfPlayer(ctx as QueryCtx, merge._id),
   };
   const leagueNames = new Map<string, string>();
+  // And their sports: a merge never moves a league out of the kept row's sport.
+  const leagueSportIds = new Map<string, string>();
   for (const id of [keep.leagueId, merge.leagueId]) {
     if (id === undefined || leagueNames.has(id)) continue;
     const league = await ctx.db.get(id);
-    if (league) leagueNames.set(id, league.name);
+    if (league) {
+      leagueNames.set(id, league.name);
+      leagueSportIds.set(id, league.sportId);
+    }
   }
   return {
     keep,
@@ -215,7 +220,7 @@ async function readFacts(
     keepExtra,
     mergeExtra,
     leagueNames,
-    plan: planPlayerMerge(keep, merge, keepExtra, mergeExtra, sourceIds, leagueNames),
+    plan: planPlayerMerge(keep, merge, keepExtra, mergeExtra, sourceIds, leagueNames, leagueSportIds),
   };
 }
 
@@ -447,7 +452,7 @@ async function moveCardPlayer(
     (card.playerIds ?? []).includes(mergeId) || (card.playerLinks ?? []).some((l) => l.playerId === mergeId);
   if (!holds) {
     // A stale index row: the sync below removes it.
-    await syncCardPlayerLinks(ctx, card._id, card.playerIds, card.sportId);
+    await syncCardPlayerLinks(ctx, card._id, card.playerIds, card.sportId, { repair: true });
     return false;
   }
   const ids = card.playerIds ? swapId(card.playerIds, mergeId, keepId) : undefined;

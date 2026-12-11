@@ -2382,10 +2382,11 @@ function PlayerDetail({
                 aria-label="League"
                 value={leagueId}
                 onChange={(e) => setLeagueId(e.target.value)}
-                className="w-full rounded-md border border-field-rule bg-field px-3 py-2 text-base text-ink focus-outline"
+                disabled={busy !== null}
+                className="w-full rounded-md border border-field-rule bg-field px-3 py-2 text-base text-ink focus-outline disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <option value="">— none —</option>
-                {leagueMissingFromList && <option value={leagueId}>…</option>}
+                {leagueMissingFromList && <option value={leagueId}>Loading…</option>}
                 {leagueOptions.map((league) => (
                   <option key={league.id} value={league.id}>
                     {league.label}
@@ -2409,9 +2410,8 @@ function PlayerDetail({
                 min={careerBounds.min}
                 max={careerBounds.max}
                 value={careerFrom}
-                aria-invalid={careerFromValid ? undefined : true}
                 onChange={(e) => setCareerFrom(e.target.value)}
-                helperText={
+                error={
                   careerFromValid
                     ? undefined
                     : `Use a whole year between ${careerBounds.min} and ${careerBounds.max}.`
@@ -2425,9 +2425,8 @@ function PlayerDetail({
                 max={careerBounds.max}
                 value={careerTo}
                 placeholder="present"
-                aria-invalid={careerToValid ? undefined : true}
                 onChange={(e) => setCareerTo(e.target.value)}
-                helperText={
+                error={
                   careerToValid
                     ? undefined
                     : careerToRangeValid
@@ -2436,6 +2435,13 @@ function PlayerDetail({
                 }
               />
             </div>
+            {/* Input's `error` colours the field and sets `aria-invalid` and
+                `aria-describedby`, but is not a live region. Always mounted and
+                empty when idle (a region inserted with its text is announced
+                unreliably); its words differ from the fields' own messages. */}
+            <p role="alert" className="sr-only">
+              {careerFromValid && careerToValid ? "" : "Career years need a fix."}
+            </p>
           </fieldset>
         )}
       </div>

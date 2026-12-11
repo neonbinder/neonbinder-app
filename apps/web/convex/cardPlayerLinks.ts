@@ -99,6 +99,10 @@ export function planCardPlayerLinks(
  * to `CARDS_PER_COMMIT_CHUNK` cards per transaction and every read there is
  * counted against the system-operation budget.
  *
+ * `repair: true` is for a caller that only brings the index in line with a
+ * card whose player set did not change (the backfill, a stale row): it never
+ * settles the card's league.
+ *
  * `sportId` undefined (an orphaned ancestor chain) writes no rows and removes
  * any the card had; the structured log line says which card, so the orphan can
  * be found.
@@ -113,7 +117,7 @@ export async function syncCardPlayerLinks(
   cardId: Id<"cardChecklist">,
   playerIds: ReadonlyArray<Id<"players">> | undefined,
   sportId: Id<"selectorOptions"> | undefined,
-  opts: { fresh?: boolean } = {},
+  opts: { fresh?: boolean; repair?: boolean } = {},
 ): Promise<void> {
   if (opts.fresh && (playerIds ?? []).length === 0) return;
   const existing = opts.fresh
@@ -140,7 +144,9 @@ export async function syncCardPlayerLinks(
     });
   }
   // NEO-792 — the card's league follows its players when it has no team.
-  if (!opts.fresh && (toDelete.length > 0 || toInsert.length > 0)) {
+  // `repair` is a caller bringing the index in line with a card whose players
+  // did not change (the backfill, a stale row): nothing to settle.
+  if (!opts.fresh && !opts.repair && (toDelete.length > 0 || toInsert.length > 0)) {
     const before = new Set(existing.map((row) => row.playerId as string));
     const after = new Set((playerIds ?? []) as ReadonlyArray<string>);
     // A repair that only moves or de-duplicates rows is not a player change.
@@ -364,7 +370,7 @@ export const backfillCardPlayerLinksPage = internalMutation({
       rowsInserted += sportId ? plan.toInsert.length : 0;
       rowsDeleted += plan.toDelete.length;
       if (args.apply) {
-        await syncCardPlayerLinks(ctx, card._id, card.playerIds, sportId);
+        await syncCardPlayerLinks(ctx, card._id, card.playerIds, sportId, { repair: true });
       }
     }
     return {

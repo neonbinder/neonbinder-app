@@ -330,13 +330,20 @@ describe("the league is found in the row's sport, or the row is refused", () => 
     expect(await allPlayers(t)).toEqual([]);
   });
 
-  test("an unknown league refuses the preview too", async () => {
+  test("an unknown league is reported by the preview, which carries on, as a team row's is", async () => {
     const t = convexTest(schema, modules);
     await seed(t);
     const e = await epoch();
-    await expect(
-      preview(t, e, [{ key: "q1", name: "Roger Federer", league: "Nonesuch" }]),
-    ).rejects.toThrow(/No league "Nonesuch"/);
+    const out = await preview(t, e, [
+      { key: "q1", name: "Roger Federer", league: "Nonesuch" },
+      { key: "q2", name: "Rafael Nadal", league: "ATP" },
+    ]);
+    expect(out.results.map((r) => r.status)).toEqual(["would-create", "would-create"]);
+    expect(out.leagues).toEqual([
+      { name: "Nonesuch", id: null },
+      { name: "ATP", id: expect.any(String) },
+    ]);
+    expect(await allPlayers(t)).toEqual([]);
   });
 
   test("an empty league name is refused", async () => {

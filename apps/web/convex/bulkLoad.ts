@@ -3874,9 +3874,10 @@ const rosterPlayerRowValidator = v.object({
   /** NEO-792 — the years the career ran; either end may be absent, never both. Same fill rule. */
   careerYears: v.optional(v.object({ from: v.optional(v.number()), to: v.optional(v.number()) })),
   /**
-   * NEO-792 — a league's name or abbreviation, found in the row's sport the way
-   * a team row's `league` is. Find-only: a league the sport lacks refuses the
-   * row. Same fill rule.
+   * NEO-792 — a league's name or alias, found in the row's sport the way
+   * a team row's `league` is (`findLeagueByName`: name or alias). Find-only: a
+   * league the sport lacks refuses the write run, and the dry run reports it.
+   * Same fill rule.
    */
   league: v.optional(v.string()),
   aliases: v.optional(v.array(v.string())),
@@ -4000,6 +4001,8 @@ const rosterPlayerResultValidator = v.object({
 
 const rosterPlayersResultValidator = v.object({
   results: v.array(rosterPlayerResultValidator),
+  /** NEO-792 — each distinct league a row named, once; `id: null` is one the sport lacks (a dry run reports it, a write refuses it). */
+  leagues: v.array(v.object({ name: v.string(), id: v.union(v.id("leagues"), v.null()) })),
   summary: v.object({
     /** Created — or, on a preview, would be. */
     created: v.number(),
@@ -4247,7 +4250,8 @@ export async function loadRosterPlayers(
 
   const teamCache = new Map<string, Doc<"teams"> | null>();
   // NEO-792 — a row's `league`, found once per distinct name across the call.
-  const leagueCache = new Map<string, Doc<"leagues"> | null>();
+  // The cache doubles as the `leagues` summary on the result, as a team load's does.
+  const leagueCache = new Map<string, { name: string; league: Doc<"leagues"> | null }>();
   const readTeam = cachedTeamReader(ctx, teamCache, () => {
     ops += 1;
   });
@@ -4283,15 +4287,19 @@ export async function loadRosterPlayers(
       const leagueKey = normalizeLeagueName(leagueName);
       if (!leagueCache.has(leagueKey)) {
         ops += 3;
-        leagueCache.set(leagueKey, await findLeagueByName(ctx, { name: leagueName, sportId }));
+        const found = await findLeagueByName(ctx, { name: leagueName, sportId });
+        // FIND-ONLY, as a team row's league is: the dry run reports a league the
+        // sport lacks as `id: null` and carries on; the write run refuses the
+        // whole chunk (a thrown mutation writes nothing), naming the league.
+        if (found === null && mutationCtx) {
+          throw new ConvexError(
+            `No league "${leagueName}" in this sport on this deployment (player "${key}"). ` +
+              `Load it with upsertLeagues first — players never create leagues.`,
+          );
+        }
+        leagueCache.set(leagueKey, { name: leagueName, league: found });
       }
-      league = leagueCache.get(leagueKey) ?? undefined;
-      if (league === undefined) {
-        throw new ConvexError(
-          `No league "${leagueName}" in this sport on this deployment (player "${key}"). ` +
-            `Load it with upsertLeagues first — players never create leagues.`,
-        );
-      }
+      league = leagueCache.get(leagueKey)?.league ?? undefined;
     }
     const decision = row.decision;
     // NEO-676 — the MLB link pass inputs, and where this row and NB disagree.
@@ -4881,6 +4889,10 @@ export async function loadRosterPlayers(
     results.filter((r) => status.includes(r.status)).length;
   return {
     results,
+    leagues: [...leagueCache.values()].map(({ name, league }) => ({
+      name,
+      id: league?._id ?? null,
+    })),
     summary: {
       created: count(["created", "would-create"]),
       forked: results.filter((r) => r.forked === true).length,

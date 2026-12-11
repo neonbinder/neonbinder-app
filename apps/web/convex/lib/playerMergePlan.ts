@@ -219,6 +219,13 @@ export function planPlayerMerge(
   sourceIds: { keep: MergeSourceIds; merge: MergeSourceIds } = { keep: {}, merge: {} },
   /** NEO-792 — league names by id, for the conflict line (an id is never shown). */
   leagueNames: ReadonlyMap<string, string> = new Map(),
+  /**
+   * NEO-792 — each league's sport, by id. `savePlayerFields` refuses a league
+   * outside the player's home sport, so a merge moves the merged-away row's
+   * league only when it is in the KEPT row's home sport; a league not listed
+   * here cannot be shown to fit.
+   */
+  leagueSportIds: ReadonlyMap<string, string> = new Map(),
 ): PlayerMergePlan {
   const conflicts: MergeConflict[] = [];
   let refusal: string | undefined;
@@ -228,7 +235,9 @@ export function planPlayerMerge(
   const birthDate = pick(keep.birthDate, merge.birthDate);
   const country = pick(keep.country, merge.country);
   const careerYears = pick(keep.careerYears, merge.careerYears);
-  const leagueId = pick(keep.leagueId, merge.leagueId);
+  const mergeLeagueFits =
+    merge.leagueId !== undefined && leagueSportIds.get(merge.leagueId) === (keep.sportId as string);
+  const leagueId = pick(keep.leagueId, mergeLeagueFits ? merge.leagueId : undefined);
   const hallOfFame = pick(keep.isHallOfFame, merge.isHallOfFame);
   const wikidataId = pick(keep.externalIds?.wikidataId, merge.externalIds?.wikidataId);
   const mlbamId = pick(keep.externalIds?.mlbamId, merge.externalIds?.mlbamId);
@@ -253,10 +262,15 @@ export function planPlayerMerge(
       dropped: careerYearsText(merge.careerYears),
     });
   }
-  if (keep.leagueId !== undefined && merge.leagueId !== undefined && keep.leagueId !== merge.leagueId) {
+  // A league the kept row lacks and cannot hold (another sport's) is left on
+  // the merged-away row and shown here, as a disagreement is.
+  if (
+    merge.leagueId !== undefined &&
+    (keep.leagueId !== undefined ? keep.leagueId !== merge.leagueId : !mergeLeagueFits)
+  ) {
     conflicts.push({
       field: "League",
-      kept: leagueNames.get(keep.leagueId) ?? "Another league",
+      kept: keep.leagueId === undefined ? "None" : (leagueNames.get(keep.leagueId) ?? "Another league"),
       dropped: leagueNames.get(merge.leagueId) ?? "Another league",
     });
   }

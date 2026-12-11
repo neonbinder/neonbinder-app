@@ -79,10 +79,30 @@ describe("planPlayerMerge: country, career years and league (NEO-792)", () => {
       away({ country: "Spain", careerYears: { to: 2022 }, leagueId: atp }),
       [],
       [],
+      undefined,
+      new Map([[atp as string, "ATP"]]),
+      new Map([[atp as string, HOME as string]]),
     );
     expect(plan.result).toMatchObject({ country: "Spain", careerYears: { to: 2022 }, leagueId: atp });
     expect(plan.moved).toMatchObject({ country: true, careerYears: true, leagueId: true });
     expect(plan.conflicts).toEqual([]);
+  });
+
+  test("a league outside the kept row's home sport does not move; it is a conflict line", () => {
+    const plan = planPlayerMerge(
+      keep(),
+      away({ leagueId: atp }),
+      [],
+      [],
+      undefined,
+      new Map([[atp as string, "ATP"]]),
+      new Map([[atp as string, sport("other") as string]]),
+    );
+    expect(plan.result.leagueId).toBeUndefined();
+    expect(plan.moved.leagueId).toBe(false);
+    expect(plan.conflicts).toEqual([{ field: "League", kept: "None", dropped: "ATP" }]);
+    // A league the plan was not told the sport of cannot be shown to fit.
+    expect(planPlayerMerge(keep(), away({ leagueId: atp }), [], []).moved.leagueId).toBe(false);
   });
 
   test("the fingerprint changes when any of the three changes", () => {

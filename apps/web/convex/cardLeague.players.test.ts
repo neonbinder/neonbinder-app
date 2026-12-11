@@ -14,6 +14,7 @@ import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { deriveCardLeagueId, settledCardLeagueId, newCardLeagueCache } from "./cardLeague";
 import { syncCardPlayerLinks } from "./cardPlayerLinks";
+import { newNameWriteCache, writeNameChange } from "./tidyCardWrites";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -252,6 +253,50 @@ describe("the set cascade keeps a player-derived league", () => {
   });
 });
 
+describe("the set cascade spends its card budget on player reads too", () => {
+  test("a teamless set larger than one page is walked in several runs, every card still settled", async () => {
+    const t = convexTest(schema, modules);
+    const s = await seed(t);
+    // 120 cards x 3 players none of which has been read yet: a page costs the
+    // card plus its players, so one run cannot reach every card.
+    const players = await t.run(async (ctx) => {
+      const ids: Array<Id<"players">> = [];
+      for (let i = 0; i < 360; i++) {
+        ids.push(
+          await ctx.db.insert("players", {
+            name: `Qualifier ${i}`,
+            nameNormalized: `qualifier ${i}`,
+            sportId: s.tennis,
+            leagueId: s.atp,
+            lastUpdated: NOW,
+          }),
+        );
+      }
+      return ids;
+    });
+    const cards: Array<Id<"cardChecklist">> = [];
+    for (let i = 0; i < 120; i++) {
+      cards.push(await addCard(t, s.tennisBase, players.slice(i * 3, i * 3 + 3)));
+    }
+    await t.run(async (ctx) => {
+      for (const id of cards) await ctx.db.patch(id, { leagueId: undefined });
+    });
+    const settled = async () => {
+      let n = 0;
+      for (const id of cards) if ((await leagueOf(t, id)) === s.atp) n++;
+      return n;
+    };
+
+    await t.mutation(internal.cardLeague.cascadeSetLeagues, { rootId: s.tennisSet, nextLeagueId: s.itf });
+    const afterOneRun = await settled();
+    expect(afterOneRun).toBeGreaterThan(0);
+    expect(afterOneRun).toBeLessThan(cards.length);
+
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await settled()).toBe(cards.length);
+  });
+});
+
 describe("recomputePlayerCards", () => {
   test("a card follows when it has no team and its league is absent or the player's previous one; an admin's other pick stays", async () => {
     const t = convexTest(schema, modules);
@@ -326,5 +371,72 @@ describe("cardLeagueOptions.blankReason", () => {
     const baseballCard = await addCard(t, s.baseballBase, [s.slugger]);
     expect((await admin.query(api.cardLeague.cardLeagueOptions, { cardId: tennisCard })).blankReason).toBeNull();
     expect((await admin.query(api.cardLeague.cardLeagueOptions, { cardId: baseballCard })).blankReason).toBe("noTeam");
+  });
+});
+
+describe("a tidy write settles the league from the card's NEW players", () => {
+  test("a tidy that changes the players and clears the team leaves the card with the new players' league", async () => {
+    const t = convexTest(schema, modules);
+    const s = await seed(t);
+    const team = await t.run((ctx) =>
+      ctx.db.insert("teams", { name: "Wizards", nameNormalized: "wizards", sportId: s.tennis, leagueId: s.wta, lastUpdated: NOW }),
+    );
+    const card = await t.withIdentity(ADMIN).mutation(api.selectorOptions.addCustomCard, {
+      selectorOptionId: s.tennisBase,
+      cardNumber: "7",
+      cardName: "C",
+      playerIds: [s.unknown],
+      teamOnCardIds: [team],
+    });
+    expect(await leagueOf(t, card)).toBe(s.wta);
+
+    await t.run(async (ctx) => {
+      const row = (await ctx.db.get(card))!;
+      await writeNameChange(
+        ctx,
+        row,
+        {
+          playerIds: [s.federer],
+          playerLinks: [{ playerId: s.federer, nameOnCard: "Roger Federer" }],
+          pendingPlayerNames: [],
+          teamOnCardIds: [],
+          pendingTeamNames: [],
+        },
+        newNameWriteCache(ctx),
+        "user_admin",
+      );
+    });
+
+    expect(await leagueOf(t, card)).toBe(s.atp);
+  });
+});
+
+describe("a repair is not a player change", () => {
+  test("the player-links backfill on a teamless card keeps the admin's league pick", async () => {
+    vi.stubEnv("ALLOW_CARD_PLAYER_LINKS_BACKFILL", "true");
+    try {
+      const t = convexTest(schema, modules);
+      const s = await seed(t);
+      const card = await addCard(t, s.tennisBase, [s.federer]);
+      await t.withIdentity(ADMIN).mutation(api.selectorOptions.updateCard, { id: card, leagueId: s.itf });
+      // The card's own players are right; the index rows are what went missing.
+      await t.run(async (ctx) => {
+        const rows = await ctx.db
+          .query("cardPlayerLinks")
+          .withIndex("by_card", (q) => q.eq("cardChecklistId", card))
+          .collect();
+        for (const row of rows) await ctx.db.delete(row._id);
+      });
+      expect(await leagueOf(t, card)).toBe(s.itf);
+
+      const out = await t.mutation(internal.cardPlayerLinks.backfillCardPlayerLinksPage, {
+        cursor: null,
+        apply: true,
+      });
+      expect(out.rowsInserted).toBe(1);
+      expect(await leagueOf(t, card)).toBe(s.itf);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

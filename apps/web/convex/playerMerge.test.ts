@@ -658,6 +658,27 @@ describe("mergeStep: finish", () => {
     expect(jobs[0].args[0]).toEqual({ playerId: w.keep });
   });
 
+  test("NEO-792: a league in another sport than the kept row's does not move, and is a conflict line", async () => {
+    const t = newT();
+    const w = await world(t);
+    const foreign = await t.run((ctx) =>
+      ctx.db.insert("leagues", { level: "major", name: "NFL", nameNormalized: "nfl", sportId: w.football, lastUpdated: 1 }),
+    );
+    await patchPlayer(t, w.away, { leagueId: foreign });
+    await addCard(t, w, { number: "1", players: [{ id: w.away, name: BRAD_OLD }] });
+
+    const p = (await preview(t, w))!;
+    expect(p.conflicts).toEqual([{ field: "League", kept: "None", dropped: "NFL" }]);
+    expect(p.result.league).toBeNull();
+
+    await runMerge(t, w);
+    expect((await player(t, w.keep))!.leagueId).toBeUndefined();
+    const jobs = (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).filter((f) =>
+      f.name.includes("recomputePlayerCards"),
+    );
+    expect(jobs).toEqual([]);
+  });
+
   test("the MLB id moves when the kept row has none, beside the kept row's other ids", async () => {
     const t = newT();
     const w = await world(t);

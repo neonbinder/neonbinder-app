@@ -4514,4 +4514,42 @@ describe("NEO-792: country, league and career years", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(mockSavePlayerFields).not.toHaveBeenCalled();
   });
+
+  it("marks a bad career year invalid through the field's error, with one live region", () => {
+    openPlayer(NAVRATILOVA, true);
+    const from = screen.getByLabelText("Career from year");
+    const to = screen.getByLabelText("Career to year");
+    expect(from.getAttribute("aria-invalid")).toBeNull();
+    expect(screen.getByRole("alert", { hidden: true }).textContent).toBe("");
+
+    fireEvent.change(from, { target: { value: "2000" } });
+    fireEvent.change(to, { target: { value: "1990" } });
+    expect(to.getAttribute("aria-invalid")).toBe("true");
+    expect(from.getAttribute("aria-invalid")).toBeNull();
+    const message = screen.getByText("The to year can't be before the from year.");
+    expect(message.className).toContain("text-notice-danger-ink");
+    expect(to.getAttribute("aria-describedby")).toBe(message.id);
+    expect(screen.getByRole("alert", { hidden: true }).textContent).toBe("Career years need a fix.");
+
+    fireEvent.change(to, { target: { value: "" } });
+    expect(to.getAttribute("aria-invalid")).toBeNull();
+    expect(screen.getByRole("alert", { hidden: true }).textContent).toBe("");
+  });
+
+  it("reads Loading… for a stored league the list has not brought yet, and locks League while saving", async () => {
+    let release: () => void = () => {};
+    mockSavePlayerFields.mockImplementationOnce(
+      () => new Promise<null>((resolve) => { release = () => resolve(null); }),
+    );
+    openPlayer({ ...NAVRATILOVA, leagueId: "lg-not-loaded" }, true);
+    const select = screen.getByLabelText("League") as HTMLSelectElement;
+    expect(within(select).getByRole("option", { name: "Loading…" })).toBeTruthy();
+    expect(select.disabled).toBe(false);
+
+    fireEvent.change(screen.getByLabelText("Country"), { target: { value: "USA" } });
+    save();
+    await waitFor(() => expect(select.disabled).toBe(true));
+    release();
+    await waitFor(() => expect(select.disabled).toBe(false));
+  });
 });

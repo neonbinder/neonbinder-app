@@ -399,7 +399,14 @@ export async function writeNameChange(
     await dropCameosNowPrimary(ctx, { ...card, ...patch } as Card, cache.titles);
   }
   if (teamsChanged) {
-    await syncCardTeamLinks(ctx, card, fields.teamOnCardIds, { leagueCache: cache.league });
+    // The settle reads the card's players, so it gets the patched ones: `card`
+    // is the pre-patch row, and its old `playerIds` would derive the old league.
+    await syncCardTeamLinks(
+      ctx,
+      { ...card, playerIds: patch.playerIds },
+      fields.teamOnCardIds,
+      { leagueCache: cache.league },
+    );
   }
   if (titleChanged) await queueRetitledCardNow(ctx, card._id);
   return { titleChanged };
