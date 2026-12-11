@@ -27,7 +27,7 @@ Quirks worth remembering when building on them:
 - The fulfillment-policy create path carries a trailing slash in the spec.
 - Enums the contract only links to (Inventory `PackageTypeEnum`) are absent
   from the JSON and the doc page is a JS app; a generated SDK on GitHub
-  (`gh search code PADDED_BAGS`) lists the REST values (LETTER, PADDED_BAGS).
+  (`gh search code PADDED_BAGS`) lists the REST values, but a listed value can still be refused: see [[ebay-package-type-needs-a-sandbox-publish]].
 - Metadata `shippingCostTypes` is free text in practice (community answers
   show `["CALCULATED","FLAT"]`, not FLAT_RATE): match CALCULATED
   case-insensitively and treat an empty list as unknown, never as "no".
