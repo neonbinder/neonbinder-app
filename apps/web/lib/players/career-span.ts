@@ -167,3 +167,29 @@ export function stintCoversYear(
   if (stint.fromYear === undefined) return false;
   return stint.fromYear <= year && year <= (stint.toYear ?? currentYear);
 }
+
+/**
+ * NEO-792 — a player's career span: the team stints plus the player's own
+ * `careerYears` (`{ from, to }`, stored for a player whose sport has no teams,
+ * e.g. tennis), which counts as one more stint.
+ *
+ * It is `careerSpan` over the union, so everything above still holds: an open
+ * `to` runs to `currentYear`, a `to` without a `from` carries no year evidence,
+ * and a stored from > to is widened to the pair. With no `careerYears` the
+ * answer is exactly `careerSpan(teamYears)`.
+ *
+ * The input is structural so a `players` row fits without importing the schema.
+ */
+export function playerCareerSpan(
+  player: {
+    teamYears?: ReadonlyArray<CareerStint>;
+    careerYears?: { from?: number; to?: number };
+  },
+  currentYear: number,
+): CareerSpan | null {
+  const stints: CareerStint[] = [...(player.teamYears ?? [])];
+  if (player.careerYears) {
+    stints.push({ fromYear: player.careerYears.from, toYear: player.careerYears.to });
+  }
+  return careerSpan(stints, currentYear);
+}

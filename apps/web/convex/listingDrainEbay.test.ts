@@ -883,6 +883,42 @@ describe("eBay drain: League (NEO-569)", () => {
     expect(ebay.writes()).toEqual([]);
   });
 
+  /** NEO-792: stamp the card's sport as teamless (the operator's flag, never its name). */
+  async function flagSport(s: S, sportId: Id<"selectorOptions">) {
+    await s.t.run((ctx) => ctx.db.patch(sportId, { teamlessSport: { setAt: NOW, setByUserId: "sport-owner" } }));
+  }
+
+  test("a flagged (teamless) sport with leagues and a card with no league lists, without a League aspect", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s);
+    await addLeague(s, v.sportId, { name: "Association of Tennis Professionals", abbreviation: "ATP" });
+    await flagSport(s, v.sportId);
+    await drain(s);
+    expect(ebay.items.get(`NB2-${card}-NM`).product.aspects.League).toBeUndefined();
+    expect((await linkOf(s, card, "NM"))?.status).toBe("live");
+    expect((await record(s, v.variantId))?.problems).toEqual([]);
+  });
+
+  test("a flagged (teamless) sport still sends the League aspect when the card has a league", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s);
+    await addLeague(s, v.sportId, { name: "Association of Tennis Professionals", abbreviation: "ATP" }, card);
+    await flagSport(s, v.sportId);
+    await drain(s);
+    expect(ebay.items.get(`NB2-${card}-NM`).product.aspects.League).toEqual(["ATP"]);
+    expect((await record(s, v.variantId))?.problems).toEqual([]);
+  });
+
+  test("an unflagged sport whose value is Tennis is still held noLeague: the flag decides, never the name", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s);
+    await s.t.run((ctx) => ctx.db.patch(v.sportId, { value: "Tennis" }));
+    await addLeague(s, v.sportId, { name: "Association of Tennis Professionals", abbreviation: "ATP" });
+    await drain(s);
+    expect((await record(s, v.variantId))?.problems).toEqual([{ cardId: card, reason: "noLeague" }]);
+    expect(ebay.writes()).toEqual([]);
+  });
+
   test("a new listing held noLeague is created with the League aspect once the card gets a league, and the problem clears", async () => {
     const s = await setup();
     const { v, card } = await oneCard(s);
