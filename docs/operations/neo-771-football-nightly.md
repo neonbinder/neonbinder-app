@@ -161,8 +161,8 @@ player carries). Each answer links the coach, so it is asked once.
   (section 3, step 1). Never hand-edit a stint to make it fit.
 - **A stuck lease** (a run died): wait for it to expire (two hours) or clear
   `lease` on the `nflRosters` row of `footballSyncState` in the dashboard.
-- **A wrong link:** Player Management's undo takes a football id off a player
-  (`mlbSyncSuggestions:undoFootballLink`). Taking the gsis id off also takes
+- **A wrong link:** Player Management's "Remove Sync Links" takes a football
+  id off a player. Taking the gsis id off also takes
   back the birth date and the current season's stint on an nflverse team, and
   raises a "Who is this?" question so the next night leaves him alone.
 - **Turn it off:** `npx convex env remove FOOTBALL_SYNC_ENABLED`. Nothing it

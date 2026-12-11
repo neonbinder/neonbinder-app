@@ -170,6 +170,13 @@
  * synonym. `sourceTeamIds` is `mlbTeamIds` in the nflverseTeam slot. One id and
  * one team list per row.
  *
+ * NEO-772 — the CFBD slots (`cfbdAthleteId`, `cfbdCoachId` on players,
+ * `cfbdTeamId` on teams, a number) go through the same registry. A
+ * `cfbdTeamId` team list is tested against the college world (a team in the
+ * sport whose league level is `college`; `collegeStintsFitCareer`), and a
+ * roster row's `candidateDrop` sets same-name candidates holding an outside id
+ * aside before the identity rule (P6).
+ *
  * ## Chunking — TWO bounds, because a row is not a unit of cost
  *
  * Each mutation is one Convex transaction, so the caller loops in chunks of at
@@ -268,6 +275,9 @@ import { isMlbamId } from "./lib/mlbamId";
 // NEO-771 — the other outside-source slots, their guards, and the one module
 // that may read or write the player side table.
 import {
+  isCfbdAthleteId,
+  isCfbdCoachId,
+  isCfbdTeamId,
   isEspnAthleteId,
   isGsisId,
   isNflverseCoachKey,
@@ -480,10 +490,17 @@ const playerSourceIdValidator = v.object({
   value: v.string(),
 });
 /** A row's `sourceId` for a team: a `teams.externalIds` slot beside `mlbamId`. */
-const teamSourceIdValidator = v.object({
-  slot: v.literal("nflverseTeam"),
-  value: v.string(),
-});
+const teamSourceIdValidator = v.union(
+  v.object({
+    slot: v.literal("nflverseTeam"),
+    value: v.string(),
+  }),
+  // NEO-772 — CFBD's team id, a number on `teams.externalIds.cfbdTeamId`.
+  v.object({
+    slot: v.literal("cfbdTeamId"),
+    value: v.number(),
+  }),
+);
 
 const disagreementValidator = v.object({
   field: v.string(),
@@ -579,6 +596,8 @@ const teamResultValidator = v.object({
       v.literal("mlbamId"),
       // NEO-771 — found by the row's `sourceId` slot.
       v.literal("nflverseTeam"),
+      // NEO-772 — CFBD's team id, the same way.
+      v.literal("cfbdTeamId"),
     ),
   ),
   /** The incoming string that matched, when `matchedBy` is `alias`. */
@@ -808,7 +827,12 @@ const ID_SLOTS = {
   gsisId: { label: "NFL player id", guard: isGsisId, storage: "playerSourceIds" },
   espnAthleteId: { label: "ESPN athlete id", guard: isEspnAthleteId, storage: "playerSourceIds" },
   nflverseCoach: { label: "nflverse coach key", guard: isNflverseCoachKey, storage: "playerSourceIds" },
+  // NEO-772 (C1): the CFBD player slots, so the widened slot union type-checks.
+  cfbdAthleteId: { label: "CFBD athlete id", guard: isCfbdAthleteId, storage: "playerSourceIds" },
+  cfbdCoachId: { label: "CFBD coach id", guard: isCfbdCoachId, storage: "playerSourceIds" },
   nflverseTeam: { label: "nflverse team code", guard: isNflverseTeamCode, storage: "externalIds" },
+  // NEO-772: CFBD's team id, a number on `teams.externalIds` like `mlbamId`.
+  cfbdTeamId: { label: "CFBD team id", guard: isCfbdTeamId, storage: "externalIds" },
 } as const satisfies Record<
   string,
   { label: string; guard: (x: unknown) => boolean; storage: "externalIds" | "playerSourceIds" }
@@ -817,16 +841,19 @@ const ID_SLOTS = {
 /** A player's id on a loader row. `mlbamId` is a number; the side-table slots are canonical text. */
 type PlayerLink = { slot: "mlbamId"; value: number } | { slot: PlayerSourceSlot; value: string };
 /** A team's id on a loader row. Both live in `teams.externalIds`. */
-type TeamLink = { slot: "mlbamId"; value: number } | { slot: "nflverseTeam"; value: string };
+type TeamSourceId =
+  | { slot: "nflverseTeam"; value: string }
+  | { slot: "cfbdTeamId"; value: number };
+type TeamLink = { slot: "mlbamId"; value: number } | TeamSourceId;
 type PlayerLinkSlot = PlayerLink["slot"];
 type TeamLinkSlot = TeamLink["slot"];
 
 /** A side-table or team slot value, or the call is refused naming the row and slot, never the value. */
-function boundedSourceValue(
+function boundedSourceValue<T extends string | number>(
   slot: Exclude<keyof typeof ID_SLOTS, "mlbamId">,
-  raw: string,
+  raw: T,
   key: string,
-): string {
+): T {
   if (!ID_SLOTS[slot].guard(raw)) {
     throw new ConvexError(`The ${ID_SLOTS[slot].label} for "${key}" is not valid.`);
   }
@@ -860,7 +887,7 @@ function rowPlayerLink(
 
 /** The row's team id, bounded. `mlbamId` is the synonym for the MLB slot. */
 function rowTeamLink(
-  row: { mlbamId?: number; sourceId?: { slot: "nflverseTeam"; value: string } },
+  row: { mlbamId?: number; sourceId?: TeamSourceId },
   key: string,
 ): TeamLink | undefined {
   assertOneLink(row, key);
@@ -868,10 +895,8 @@ function rowTeamLink(
     return { slot: "mlbamId", value: boundedMlbamId(row.mlbamId, key) };
   }
   if (row.sourceId !== undefined) {
-    return {
-      slot: row.sourceId.slot,
-      value: boundedSourceValue(row.sourceId.slot, row.sourceId.value, key),
-    };
+    boundedSourceValue(row.sourceId.slot, row.sourceId.value, key);
+    return row.sourceId;
   }
   return undefined;
 }
@@ -955,6 +980,13 @@ async function teamsHoldingLink(
       .withIndex("by_mlbam_id", (q) => q.eq("externalIds.mlbamId", mlbamId))
       .take(limit);
   }
+  if (link.slot === "cfbdTeamId") {
+    const cfbdTeamId = link.value;
+    return await ctx.db
+      .query("teams")
+      .withIndex("by_cfbd_team_id", (q) => q.eq("externalIds.cfbdTeamId", cfbdTeamId))
+      .take(limit);
+  }
   const code = link.value;
   return await ctx.db
     .query("teams")
@@ -965,13 +997,19 @@ async function teamsHoldingLink(
 /** A person's career teams in one team slot: the input to the NEO-701 team test. */
 type TeamCareer =
   | { slot: "mlbamId"; ids: ReadonlySet<number> }
-  | { slot: "nflverseTeam"; ids: ReadonlySet<string> };
+  | { slot: "nflverseTeam"; ids: ReadonlySet<string> }
+  | { slot: "cfbdTeamId"; ids: ReadonlySet<number> };
+
+/** A person's career teams on a row, in one of the non-MLB team slots (`sourceTeamIds`). */
+type TeamSourceIds =
+  | { slot: "nflverseTeam"; values: ReadonlyArray<string> }
+  | { slot: "cfbdTeamId"; values: ReadonlyArray<number> };
 
 /** The row's career team ids, bounded. `mlbTeamIds` is the synonym for the MLB slot. */
 function rowTeamCareer(
   row: {
     mlbTeamIds?: ReadonlyArray<number>;
-    sourceTeamIds?: { slot: "nflverseTeam"; values: ReadonlyArray<string> };
+    sourceTeamIds?: TeamSourceIds;
   },
   key: string,
 ): TeamCareer | undefined {
@@ -984,14 +1022,16 @@ function rowTeamCareer(
     return { slot: "mlbamId", ids: new Set(boundedMlbTeamIds(row.mlbTeamIds, key)) };
   }
   if (row.sourceTeamIds !== undefined) {
-    const { slot, values } = row.sourceTeamIds;
-    if (values.length > MAX_ROSTER_MLB_TEAM_IDS) {
+    const list = row.sourceTeamIds;
+    if (list.values.length > MAX_ROSTER_MLB_TEAM_IDS) {
       throw new ConvexError(
-        `"${key}" has ${values.length} team ids; the limit is ${MAX_ROSTER_MLB_TEAM_IDS}.`,
+        `"${key}" has ${list.values.length} team ids; the limit is ${MAX_ROSTER_MLB_TEAM_IDS}.`,
       );
     }
-    for (const value of values) boundedSourceValue(slot, value, key);
-    return { slot, ids: new Set(values) };
+    for (const value of list.values) boundedSourceValue(list.slot, value, key);
+    return list.slot === "cfbdTeamId"
+      ? { slot: "cfbdTeamId", ids: new Set(list.values) }
+      : { slot: "nflverseTeam", ids: new Set(list.values) };
   }
   return undefined;
 }
@@ -1001,9 +1041,39 @@ function stintsFitTeamCareer(
   facts: ReadonlyArray<ReadStintTeamFacts | null>,
   career: TeamCareer,
 ): boolean {
-  return career.slot === "mlbamId"
-    ? stintsFitCareer(facts, career.ids)
-    : nflStintsFitCareer(facts, career.ids);
+  if (career.slot === "mlbamId") return stintsFitCareer(facts, career.ids);
+  if (career.slot === "cfbdTeamId") return collegeStintsFitCareer(facts, career.ids);
+  return nflStintsFitCareer(facts, career.ids);
+}
+
+/**
+ * NEO-772 (D8 step 3) — the NEO-701 team test with "MLB world" read as
+ * "college world": a team in the synced sport whose league level is `college`.
+ * Port of `nflWorld.ts` (`isNflWorldTeam` / `nflStintsFitCareer`), keyed on the
+ * team's `cfbdTeamId` instead of its nflverse code; years are never read, and a
+ * team outside the college world neither blocks nor confirms.
+ */
+export function isCollegeWorldTeam(t: ReadStintTeamFacts | null): boolean {
+  if (!t) return false;
+  if (!t.inSport) return false;
+  return t.leagueLevel === "college";
+}
+
+/**
+ * True when every college-world stint matches the person: the team's CFBD id is
+ * one of the ids CFBD lists for him. A stint outside the college world, and a
+ * team row that no longer exists (`null`), are ignored. A college-world team
+ * with no CFBD id (never linked) cannot match, so it fails. No stints passes.
+ */
+export function collegeStintsFitCareer(
+  teams: ReadonlyArray<ReadStintTeamFacts | null>,
+  career: ReadonlySet<number>,
+): boolean {
+  for (const t of teams) {
+    if (t === null || !isCollegeWorldTeam(t)) continue;
+    if (t.cfbdTeamId === undefined || !career.has(t.cfbdTeamId)) return false;
+  }
+  return true;
 }
 
 /**
@@ -1622,7 +1692,7 @@ type TeamRowInput = {
   wikidataId?: string;
   mlbamId?: number;
   /** NEO-771 — another source's team id, as `mlbamId`; never both. */
-  sourceId?: { slot: "nflverseTeam"; value: string };
+  sourceId?: TeamSourceId;
   parentClubs?: ParentClubEntry[];
   decision?: { adopt: Id<"teams"> } | { create: true };
 };
@@ -3205,7 +3275,11 @@ function cachedTeamReader(
 }
 
 /** What `readStintTeamFacts` reads of a team: the MLB facts plus each team slot's id. */
-export type ReadStintTeamFacts = StintTeamFacts & { nflverseTeam?: string };
+export type ReadStintTeamFacts = StintTeamFacts & {
+  nflverseTeam?: string;
+  /** NEO-772 — the team's CFBD id, for the college-world fit. */
+  cfbdTeamId?: number;
+};
 
 /** The reads `readStintTeamFacts` shares across one call: teams, and their leagues' levels. */
 export type StintFactCaches = {
@@ -3257,6 +3331,10 @@ export async function readStintTeamFacts(
       // NEO-771 — the team's nflverse code, for the same test in that slot.
       ...(team.externalIds?.nflverseTeam !== undefined
         ? { nflverseTeam: team.externalIds.nflverseTeam }
+        : {}),
+      // NEO-772 — the team's CFBD id, for the college-world fit.
+      ...(team.externalIds?.cfbdTeamId !== undefined
+        ? { cfbdTeamId: team.externalIds.cfbdTeamId }
         : {}),
     });
   }
@@ -3726,6 +3804,26 @@ const rosterDecisionValidator = v.union(
   v.object({ create: v.literal(true) }),
 );
 
+/**
+ * NEO-772 (P6, D8 step 3) — which same-name candidates a row sets aside before
+ * the identity rule runs, for a row from a source whose people carry an id
+ * (CFBD: "a candidate holding a gsis, ESPN or CFBD id is not a candidate"):
+ *  - `"gsisEspnCfbd"` (the D8 wording): a player holding a `gsisId`, an
+ *    `espnAthleteId` or a `cfbdAthleteId` is dropped;
+ *  - `"cfbd"` (the V7 branch): only a player holding a `cfbdAthleteId` is
+ *    dropped; gsis / ESPN holders stay and take the team fit test.
+ * Absent: nobody is dropped, exactly as before. If it leaves no one, the row
+ * creates (the NEO-725 too-young-drop precedent).
+ */
+export const candidateDropValidator = v.union(v.literal("gsisEspnCfbd"), v.literal("cfbd"));
+export type CandidateDrop = Infer<typeof candidateDropValidator>;
+
+/** The side-table slots each `CandidateDrop` branch sets a holder aside for. */
+const CANDIDATE_DROP_SLOTS: Record<CandidateDrop, ReadonlyArray<PlayerSourceSlot>> = {
+  gsisEspnCfbd: ["gsisId", "espnAthleteId", "cfbdAthleteId"],
+  cfbd: ["cfbdAthleteId"],
+};
+
 const rosterPlayerRowValidator = v.object({
   key: v.string(),
   name: v.string(),
@@ -3752,8 +3850,14 @@ const rosterPlayerRowValidator = v.object({
    * tested the same way against that slot's world. Never beside `mlbTeamIds`.
    */
   sourceTeamIds: v.optional(
-    v.object({ slot: v.literal("nflverseTeam"), values: v.array(v.string()) }),
+    v.union(
+      v.object({ slot: v.literal("nflverseTeam"), values: v.array(v.string()) }),
+      // NEO-772 — CFBD team ids, tested against the college world.
+      v.object({ slot: v.literal("cfbdTeamId"), values: v.array(v.number()) }),
+    ),
   ),
+  /** NEO-772 (P6) — set same-name candidates that hold an outside id aside; see `candidateDropValidator`. */
+  candidateDrop: v.optional(candidateDropValidator),
   aliases: v.optional(v.array(v.string())),
   stints: v.array(rosterStintValidator),
   decision: v.optional(rosterDecisionValidator),
@@ -3782,6 +3886,9 @@ const rosterBirthYearCheckValidator = v.union(
   v.literal("gsisId"),
   v.literal("espnAthleteId"),
   v.literal("nflverseCoach"),
+  // NEO-772 — the CFBD slots, the same way.
+  v.literal("cfbdAthleteId"),
+  v.literal("cfbdCoachId"),
 );
 
 const rosterPlayerResultValidator = v.object({
@@ -3811,6 +3918,9 @@ const rosterPlayerResultValidator = v.object({
       v.literal("gsisId"),
       v.literal("espnAthleteId"),
       v.literal("nflverseCoach"),
+      // NEO-772 — the CFBD slots.
+      v.literal("cfbdAthleteId"),
+      v.literal("cfbdCoachId"),
     ),
   ),
   /** Adopt and `held`: what, if anything, confirmed the player by birth year. */
@@ -4322,6 +4432,18 @@ export async function loadRosterPlayers(
           if (ruledOutAtSeason(candidates[i].birthYear, stintSeason)) {
             candidates.splice(i, 1);
           }
+        }
+      }
+      // NEO-772 (P6) — a candidate holding an outside id is set aside before the
+      // identity rule, when the row asks. A full scan is never filtered, as above.
+      if (row.candidateDrop !== undefined && found.length < PLAYER_AMBIGUITY_SCAN_LIMIT) {
+        const dropSlots = CANDIDATE_DROP_SLOTS[row.candidateDrop];
+        for (let i = candidates.length - 1; i >= 0; i--) {
+          const held = candidates[i].player;
+          if (!held) continue;
+          ops += 1;
+          const ids = await sourceIdsOfPlayer(ctx, held._id);
+          if (dropSlots.some((slot) => ids[slot] !== undefined)) candidates.splice(i, 1);
         }
       }
       // NEO-701 — the team test: a candidate fits when every MLB-world team in

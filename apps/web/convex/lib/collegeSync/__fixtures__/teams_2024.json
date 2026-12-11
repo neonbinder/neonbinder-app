@@ -1,0 +1,434 @@
+[
+  {
+    "id": 9000101,
+    "school": "Northern Plinth",
+    "mascot": "Pilots",
+    "abbreviation": "NPL",
+    "alternateNames": [
+      "NPL",
+      "Northern Plinth",
+      "N Plinth"
+    ],
+    "conference": "Fixture Atlantic",
+    "division": "East",
+    "classification": "fbs",
+    "color": "#1a2b3c",
+    "alternateColor": "#ffffff",
+    "logos": [
+      "https://cdn.example.invalid/logos/500/9000101.png",
+      "https://cdn.example.invalid/logos/128/9000101.png"
+    ],
+    "twitter": "@NPlinthFB",
+    "location": {
+      "id": 9500101,
+      "name": "Plinth Field",
+      "city": "Plinthville",
+      "state": "ZA",
+      "zip": "99000",
+      "countryCode": "US",
+      "timezone": "America/Chicago",
+      "latitude": 41.1,
+      "longitude": -81.1,
+      "elevation": "100.0",
+      "capacity": 20000,
+      "constructionYear": 1950,
+      "grass": true,
+      "dome": false
+    }
+  },
+  {
+    "id": 9000102,
+    "school": "Pemberly Mesa",
+    "mascot": "Coyotes",
+    "abbreviation": "PMS",
+    "alternateNames": [
+      "PMS",
+      "Pemberly Mesa",
+      "Pemberly Mesa U"
+    ],
+    "conference": "Fixture Atlantic",
+    "division": "West",
+    "classification": "fbs",
+    "color": "#8a1c1c",
+    "alternateColor": "#f2e6c9",
+    "logos": [
+      "https://cdn.example.invalid/logos/500/9000102.png",
+      "https://cdn.example.invalid/logos/128/9000102.png"
+    ],
+    "twitter": "@PMesaFB",
+    "location": {
+      "id": 9500102,
+      "name": "Mesa Bowl",
+      "city": "Pemberly",
+      "state": "ZB",
+      "zip": "99000",
+      "countryCode": "US",
+      "timezone": "America/Chicago",
+      "latitude": 35.2,
+      "longitude": -106.1,
+      "elevation": "100.0",
+      "capacity": 45000,
+      "constructionYear": 1950,
+      "grass": true,
+      "dome": false
+    }
+  },
+  {
+    "id": 9000103,
+    "school": "Cragmoor State",
+    "mascot": "Stags",
+    "abbreviation": "CRG",
+    "alternateNames": [
+      "CRG",
+      "Cragmoor St",
+      "Cragmoor State"
+    ],
+    "conference": "Fixture Pacific",
+    "division": "North",
+    "classification": "fbs",
+    "color": "#0b6e4f",
+    "alternateColor": "#dddddd",
+    "logos": [
+      "https://cdn.example.invalid/logos/500/9000103.png",
+      "https://cdn.example.invalid/logos/128/9000103.png"
+    ],
+    "twitter": null,
+    "location": {
+      "id": 9500103,
+      "name": "Stag Stadium",
+      "city": "Cragmoor",
+      "state": "ZC",
+      "zip": "99000",
+      "countryCode": "US",
+      "timezone": "America/Chicago",
+      "latitude": 44.0,
+      "longitude": -93.0,
+      "elevation": "100.0",
+      "capacity": 60000,
+      "constructionYear": 1950,
+      "grass": true,
+      "dome": false
+    }
+  },
+  {
+    "id": 9000104,
+    "school": "Mossgate",
+    "mascot": "Herons",
+    "abbreviation": "MOS",
+    "alternateNames": [
+      "MOS",
+      "Mossgate"
+    ],
+    "conference": "Fixture Pacific",
+    "division": "South",
+    "classification": "fbs",
+    "color": "#5b3a8c",
+    "alternateColor": "#ffd166",
+    "logos": [
+      "https://cdn.example.invalid/logos/500/9000104.png",
+      "https://cdn.example.invalid/logos/128/9000104.png"
+    ],
+    "twitter": "@MossgateFB",
+    "location": {
+      "id": 9500104,
+      "name": "Heron Park",
+      "city": "Mossgate",
+      "state": "ZD",
+      "zip": "99000",
+      "countryCode": "US",
+      "timezone": "America/Chicago",
+      "latitude": 33.3,
+      "longitude": -111.2,
+      "elevation": "100.0",
+      "capacity": 38000,
+      "constructionYear": 1950,
+      "grass": true,
+      "dome": false
+    }
+  },
+  {
+    "id": 9000105,
+    "school": "Gadsby Union",
+    "mascot": "Union Jacks",
+    "abbreviation": "GBU",
+    "alternateNames": [
+      "GBU",
+      "Gadsby",
+      "Gadsby Union"
+    ],
+    "conference": "Fixture Mountain",
+    "division": null,
+    "classification": "fbs",
+    "color": "#c2410c",
+    "alternateColor": "#null",
+    "logos": [
+      "https://cdn.example.invalid/logos/500/9000105.png",
+      "https://cdn.example.invalid/logos/128/9000105.png"
+    ],
+    "twitter": null,
+    "location": {
+      "id": 9500105,
+      "name": "Union Yard",
+      "city": "Gadsby",
+      "state": "ZE",
+      "zip": "99000",
+      "countryCode": "US",
+      "timezone": "America/Chicago",
+      "latitude": 39.7,
+      "longitude": -104.9,
+      "elevation": "100.0",
+      "capacity": 30000,
+      "constructionYear": 1950,
+      "grass": true,
+      "dome": false
+    }
+  },
+  {
+    "id": 9000111,
+    "school": "Lower Brambleton",
+    "mascot": "Bramble Cats",
+    "abbreviation": "LBR",
+    "alternateNames": [
+      "LBR",
+      "Lower Brambleton",
+      "Lower Bramble"
+    ],
+    "conference": "Fixture Valley",
+    "division": null,
+    "classification": "fcs",
+    "color": "#134e4a",
+    "alternateColor": "#facc15",
+    "logos": [
+      "https://cdn.example.invalid/logos/500/9000111.png",
+      "https://cdn.example.invalid/logos/128/9000111.png"
+    ],
+    "twitter": "@LBramFB",
+    "location": {
+      "id": 9500111,
+      "name": "Bramble Oval",
+      "city": "Brambleton",
+      "state": "ZF",
+      "zip": "99000",
+      "countryCode": "US",
+      "timezone": "America/Chicago",
+      "latitude": 36.5,
+      "longitude": -84.5,
+      "elevation": "100.0",
+      "capacity": 12000,
+      "constructionYear": 1950,
+      "grass": true,
+      "dome": false
+    }
+  },
+  {
+    "id": 9000112,
+    "school": "Old Thornbury",
+    "mascot": "Thorns",
+    "abbreviation": "OTB",
+    "alternateNames": [
+      "OTB",
+      "Old Thornbury"
+    ],
+    "conference": "Fixture Valley",
+    "division": null,
+    "classification": "fcs",
+    "color": "#7c2d12",
+    "alternateColor": "#fde68a",
+    "logos": [
+      "https://cdn.example.invalid/logos/500/9000112.png",
+      "https://cdn.example.invalid/logos/128/9000112.png"
+    ],
+    "twitter": null,
+    "location": {
+      "id": 9500112,
+      "name": "Thorn Field",
+      "city": "Thornbury",
+      "state": "ZG",
+      "zip": "99000",
+      "countryCode": "US",
+      "timezone": "America/Chicago",
+      "latitude": 40.0,
+      "longitude": -90.0,
+      "elevation": "100.0",
+      "capacity": 9000,
+      "constructionYear": 1950,
+      "grass": true,
+      "dome": false
+    }
+  },
+  {
+    "id": 9000113,
+    "school": "Westmarrow Tech",
+    "mascot": "Engineers",
+    "abbreviation": "WMT",
+    "alternateNames": [
+      "WMT",
+      "Westmarrow Tech",
+      "Westmarrow"
+    ],
+    "conference": "Fixture Coastal",
+    "division": null,
+    "classification": "fcs",
+    "color": "#1e3a8a",
+    "alternateColor": "#e5e7eb",
+    "logos": null,
+    "twitter": null,
+    "location": {
+      "id": null,
+      "name": null,
+      "city": null,
+      "state": null,
+      "zip": null,
+      "countryCode": null,
+      "timezone": null,
+      "latitude": null,
+      "longitude": null,
+      "elevation": null,
+      "capacity": null,
+      "constructionYear": null,
+      "grass": null,
+      "dome": null
+    }
+  },
+  {
+    "id": 9000121,
+    "school": "Upper Gadsby",
+    "mascot": "Wolves",
+    "abbreviation": "UGB",
+    "alternateNames": [
+      "UGB",
+      "Upper Gadsby"
+    ],
+    "conference": "Fixture Plains",
+    "division": null,
+    "classification": "ii",
+    "color": "#14532d",
+    "alternateColor": "#ffffff",
+    "logos": [
+      "https://cdn.example.invalid/logos/500/9000121.png",
+      "https://cdn.example.invalid/logos/128/9000121.png"
+    ],
+    "twitter": null,
+    "location": {
+      "id": 9500121,
+      "name": "Upper Field",
+      "city": "Upper Gadsby",
+      "state": "ZH",
+      "zip": "99000",
+      "countryCode": "US",
+      "timezone": "America/Chicago",
+      "latitude": 40.0,
+      "longitude": -90.0,
+      "elevation": "100.0",
+      "capacity": 3000,
+      "constructionYear": 1950,
+      "grass": true,
+      "dome": false
+    }
+  },
+  {
+    "id": 9000122,
+    "school": "Dunmore Heights",
+    "mascot": "Hawks",
+    "abbreviation": "DMH",
+    "alternateNames": [
+      "DMH",
+      "Dunmore Heights"
+    ],
+    "conference": "Fixture Plains",
+    "division": null,
+    "classification": "ii",
+    "color": "#831843",
+    "alternateColor": "#ffffff",
+    "logos": [],
+    "twitter": null,
+    "location": {
+      "id": 9500122,
+      "name": "Heights Green",
+      "city": "Dunmore",
+      "state": "ZI",
+      "zip": "99000",
+      "countryCode": "US",
+      "timezone": "America/Chicago",
+      "latitude": 40.0,
+      "longitude": -90.0,
+      "elevation": "100.0",
+      "capacity": 2500,
+      "constructionYear": 1950,
+      "grass": true,
+      "dome": false
+    }
+  },
+  {
+    "id": 9000131,
+    "school": "Southern Plinth",
+    "mascot": "Owls",
+    "abbreviation": "SPL",
+    "alternateNames": [
+      "SPL",
+      "Southern Plinth",
+      "S Plinth"
+    ],
+    "conference": "Fixture Liberty",
+    "division": null,
+    "classification": "iii",
+    "color": "#0f172a",
+    "alternateColor": "#null",
+    "logos": [
+      "https://cdn.example.invalid/logos/500/9000131.png"
+    ],
+    "twitter": null,
+    "location": {
+      "id": 9500131,
+      "name": "Owl Court Field",
+      "city": "Plinthburg",
+      "state": "ZJ",
+      "zip": "99000",
+      "countryCode": "US",
+      "timezone": "America/Chicago",
+      "latitude": 40.0,
+      "longitude": -90.0,
+      "elevation": "100.0",
+      "capacity": 1800,
+      "constructionYear": 1950,
+      "grass": true,
+      "dome": false
+    }
+  },
+  {
+    "id": 9000141,
+    "school": "Brackenmoor Tech",
+    "mascot": "Foxes",
+    "abbreviation": "BKM",
+    "alternateNames": [
+      "BKM",
+      "Brackenmoor Tech"
+    ],
+    "conference": "Fixture Valley",
+    "division": null,
+    "classification": "fcs",
+    "color": "#7f1d1d",
+    "alternateColor": "#ffffff",
+    "logos": [
+      "https://cdn.example.invalid/logos/500/9000141.png",
+      "https://cdn.example.invalid/logos/128/9000141.png"
+    ],
+    "twitter": null,
+    "location": {
+      "id": 9500141,
+      "name": "Fox Field",
+      "city": "Brackenmoor",
+      "state": "ZK",
+      "zip": "99000",
+      "countryCode": "US",
+      "timezone": "America/Chicago",
+      "latitude": 40.0,
+      "longitude": -90.0,
+      "elevation": "100.0",
+      "capacity": 7000,
+      "constructionYear": 1950,
+      "grass": true,
+      "dome": false
+    }
+  }
+]

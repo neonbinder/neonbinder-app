@@ -13,6 +13,16 @@
 // player details change."), and the removal asks nothing ("Sync links
 // removed.").
 //
+// NEO-772, the college side. For C, who holds a CFBD athlete id, the dialog
+// lists the season's one-season stint on the team with a CFBD team id (the old
+// stint is not listed); Cancel keeps everything; "Yes, remove them" takes the
+// id and that stint off (the old stint stays), the button goes, and CFBD's
+// "Who is this?" is asked ("CFBD suggestion: which player for C"), never
+// nflverse's. For K, who holds a CFBD head-coach id alone, the dialog has
+// nothing to list even though K has the season's stint on that same coded
+// team (a coach key takes no playing stint back), and the removal asks
+// nothing: the stint stays and no question appears.
+//
 // Fixtures (GUIDE "Fixtures come from the UI"): both players, both teams and
 // both stints are made by hand in the worker's custom sport (no lookup on
 // create; names carry the attempt token). A football link has no UI writer
@@ -23,8 +33,10 @@
 // this?", which the spec dismisses; nothing is deleted (R7).
 //
 // The coded stint is `{S, S}` for S = the current UTC year: the season the
-// removal takes back before any nightly has read one (footballUndoSeason in
-// convex/mlbSyncSuggestions.ts).
+// removal takes back before any nightly has read one (footballUndoSeason and,
+// for the college side, collegeUndoSeason in convex/mlbSyncSuggestions.ts).
+// The CFBD ids (athlete, coach, team) are synthetic, 9000000 or more
+// (`syntheticCfbdId`).
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
   addCareerStint,
@@ -34,11 +46,11 @@ import {
   expectPlayersLoaded,
 } from "../../support/players";
 import { customSport, drillToCustom, setBuilderReady } from "../../support/set-builder";
-import { seedFootballLinks } from "../../support/football-suggestions";
+import { seedFootballLinks, syntheticCfbdId } from "../../support/football-suggestions";
 import { syntheticMlbamId } from "../../support/mlb-suggestions";
 
 test(
-  "Player Management — Remove Sync Links takes every football link off a player, with the season's stint on the coded team, and asks nflverse's who-is-this when an NFL player id came off",
+  "Player Management — Remove Sync Links takes every football link off a player, with the season's stint on the coded team, and on the CFBD-coded team for a college player, and asks the source's who-is-this (nflverse or CFBD) when a player id came off",
   { tag: ["@admin"] },
   async ({ page, signIn, env }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -57,6 +69,13 @@ test(
     const wEspnAthleteId = String(9_000_000 + syntheticMlbamId(`${T}Wes`) - 900_000);
     const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     const nflverseTeam = `ZZ${letters[Math.floor(n / 26) % 26]}${letters[n % 26]}`;
+    // C: a CFBD athlete id; K: a CFBD head-coach id alone; Q: the team with a CFBD team id.
+    const C = `Cal Tko${T}`;
+    const K = `Kip Tko${T}`;
+    const Q = `Qcf${T}`;
+    const cfbdAthleteId = String(syntheticCfbdId(`${T}Cal`));
+    const cfbdCoachId = String(syntheticCfbdId(`${T}Kip`));
+    const cfbdTeamId = syntheticCfbdId(`${T}Qcf`);
 
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
@@ -158,6 +177,89 @@ test(
     await expect(wDialog).toHaveCount(0);
     await expect(removeLinks).toHaveCount(0);
     await expect(page.getByRole("group", { name: `nflverse suggestion: which player for ${W}` })).toHaveCount(0);
+
+    // ── 7. C, a CFBD athlete id: the dialog lists the season's stint on the CFBD-coded team ──
+    await addPlayerByHand(page, C, sport);
+    await createTeamInCareerEditor(page, { search: Q });
+    await addCareerStint(page, { search: X, full: X, from: "2018", to: "2019" });
+    await addCareerStint(page, { search: Q, full: Q, from: String(S), to: String(S) });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText(`Saved ${C}.`)).toBeVisible();
+    await seedFootballLinks(page, {
+      player: { name: C, cfbdAthleteId },
+      team: { name: Q, cfbdTeamId },
+    });
+    await expect(page.getByRole("heading", { name: C, exact: true })).toBeVisible();
+    await expect(removeLinks).toBeVisible();
+    await expect(careerLine(page, Q, S, S)).toHaveCount(1);
+    await expect(careerLine(page, X, 2018, 2019)).toHaveCount(1);
+    await removeLinks.click();
+    const cDialog = page.getByRole("dialog", { name: `Remove sync links from ${C}?` });
+    await expect(cDialog).toBeVisible();
+    const cCancel = cDialog.getByRole("button", { name: "Cancel", exact: true });
+    await expect(cCancel).toBeFocused();
+    await expect(
+      cDialog.getByText("The links come off, along with the details they filled in. No cards change.", { exact: true }),
+    ).toBeVisible();
+    const cGoes = cDialog.getByRole("group", { name: "What goes with the links" });
+    const cExpected = [`${Q} · ${S}–${S}`];
+    await expect(cGoes.getByRole("listitem")).toHaveText(cExpected);
+    // The X stint is not the season's and X carries no CFBD id: not listed.
+    await expect(cGoes.getByText(X)).toHaveCount(0);
+    await expectAccessible(page, { within: cDialog, label: "Player Management, Remove Sync Links dialog (CFBD)" });
+
+    // Cancel: nothing changes, focus back on the button.
+    await cCancel.click();
+    await expect(cDialog).toHaveCount(0);
+    await expect(removeLinks).toBeFocused();
+    await expect(careerLine(page, Q, S, S)).toHaveCount(1);
+    await expect(careerLine(page, X, 2018, 2019)).toHaveCount(1);
+
+    // Confirmed: the CFBD id and the season's stint go, the X stint stays, the button goes.
+    await removeLinks.click();
+    await expect(cDialog).toBeVisible();
+    await expect(cGoes.getByRole("listitem")).toHaveText(cExpected);
+    await cDialog.getByRole("button", { name: "Yes, remove them", exact: true }).click();
+    await expect(removedAsked).toBeFocused();
+    await expect(cDialog).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: C, exact: true })).toBeVisible();
+    await expect(removeLinks).toHaveCount(0);
+    await expect(careerLine(page, Q, S, S)).toHaveCount(0);
+    await expect(careerLine(page, X, 2018, 2019)).toHaveCount(1);
+    // CFBD's question for the CFBD athlete id that came off, not nflverse's (paired with it, R2).
+    const cWho = page.getByRole("group", { name: `CFBD suggestion: which player for ${C}` });
+    await expect(cWho).toBeVisible();
+    await expect(page.getByRole("group", { name: `nflverse suggestion: which player for ${C}` })).toHaveCount(0);
+    await expectAccessible(page, { label: "Player Management, after Remove Sync Links (CFBD)" });
+
+    // Teardown (R7): settle the question the removal raised.
+    await cWho.getByRole("button", { name: `Dismiss ${C}`, exact: true }).click();
+    await expect(cWho).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: C, exact: true })).toBeVisible();
+
+    // ── 8. K, a CFBD head-coach id alone: takes nothing back, asks nothing ──
+    // K has the season's stint on the CFBD-coded team Q: a coach key takes no playing stint back.
+    await addPlayerByHand(page, K, sport);
+    await addCareerStint(page, { search: Q, full: Q, from: String(S), to: String(S) });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText(`Saved ${K}.`)).toBeVisible();
+    await seedFootballLinks(page, { player: { name: K, cfbdCoachId } });
+    await expect(page.getByRole("heading", { name: K, exact: true })).toBeVisible();
+    await expect(removeLinks).toBeVisible();
+    await expect(careerLine(page, Q, S, S)).toHaveCount(1);
+    await removeLinks.click();
+    const kDialog = page.getByRole("dialog", { name: `Remove sync links from ${K}?` });
+    await expect(kDialog).toBeVisible();
+    await expect(
+      kDialog.getByText("The links come off. No cards or player details change.", { exact: true }),
+    ).toBeVisible();
+    await expect(kDialog.getByRole("group", { name: "What goes with the links" })).toHaveCount(0);
+    await kDialog.getByRole("button", { name: "Yes, remove them", exact: true }).click();
+    await expect(removedQuiet).toBeFocused();
+    await expect(kDialog).toHaveCount(0);
+    await expect(removeLinks).toHaveCount(0);
+    await expect(careerLine(page, Q, S, S)).toHaveCount(1);
+    await expect(page.getByRole("group", { name: `CFBD suggestion: which player for ${K}` })).toHaveCount(0);
 
     // Back leaves Player Management for the Set Builder (selection replaces the URL).
     await page.goBack();

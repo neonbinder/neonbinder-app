@@ -39,8 +39,9 @@ import { surfaceHex } from "@/src/theme/tokens";
  *
  * NEO-771 — every source's questions share the block. Each row says which sync
  * raised it (`syncSource`, absent on MLB's), and its copy names that source:
- * "nflverse:" where an MLB row reads "MLB:" (`sourceOf`). A coach question
- * also says which weeks he coached that season.
+ * "nflverse:" or "CFBD:" where an MLB row reads "MLB:" (`sourceOf`). A coach
+ * question also says which weeks he coached that season when the source
+ * gives them (nflverse does; CFBD's carries none, so it reads team and season).
  */
 
 type Screen = "teams" | "players";

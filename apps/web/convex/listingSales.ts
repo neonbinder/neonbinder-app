@@ -137,6 +137,7 @@ import {
   parseMyslabsSku,
 } from "./lib/myslabsSales";
 import { MYSLABS_PAGE_COUNT, myslabsGradeNumber, myslabsSkuOwnerPart, nbConditionsOfMyslabsCode } from "./lib/myslabsListing";
+import { recordUnreadableOrderDate } from "./observability";
 import { isPlatformPaused } from "./marketplacePause";
 import { savedSignInsPassDone } from "./listingSync";
 import { bscEraForYear, isBscRawCondition, nbConditionsFor, type BscEra } from "./lib/bscConditions";
@@ -1506,12 +1507,19 @@ async function pollOwnerSteps(
     const toFetch = new Map<string, number | null>(); // orderId → history date
     let newest = input.cursorAt;
     let reachedCursor = false;
+    // NEO-786: rows whose date can't be read are skipped (as before) but reported.
+    let unreadableDates = 0;
+    const unreadableSamples = new Set<string>();
 
     for (let page = 0; page < MAX_HISTORY_PAGES; page += 1) {
       const history = await readBscOrderHistory(ctx, session, page);
       if (!history.ok) return await finish(undefined, history.failure);
       for (const summary of history.value.orders) {
-        if (summary.orderDateMs === null) continue;
+        if (summary.orderDateMs === null) {
+          unreadableDates += 1;
+          if (unreadableSamples.size < 3) unreadableSamples.add(summary.orderDateText ?? "(missing)");
+          continue;
+        }
         if (summary.orderDateMs < input.cursorAt) {
           reachedCursor = true;
           // An older stored order whose status moved still gets re-read.
@@ -1533,6 +1541,15 @@ async function pollOwnerSteps(
       }
     }
 
+    if (unreadableDates > 0) {
+      await recordUnreadableOrderDate(ctx, {
+        platform: "bsc",
+        operation: "pollOwner",
+        count: unreadableDates,
+        samples: [...unreadableSamples],
+      });
+    }
+
     // Stored orders not final yet that the pages did not show: re-read a few.
     let refreshed = 0;
     for (const s of input.stored) {
@@ -1545,7 +1562,10 @@ async function pollOwnerSteps(
     // `failed` holds the cursor back (the poll is redone); `note` is reported
     // and does not (a retry would see the same thing).
     let failed: BscSellerFailure | null = null;
-    let note: string | null = null;
+    let note: string | null =
+      unreadableDates > 0
+        ? `${unreadableDates} BuySportsCards order(s) had a date NeonBinder can't read, so they were skipped.`
+        : null;
     for (const [orderId, historyDate] of toFetch) {
       const detail = await readBscOrder(ctx, session, orderId);
       report.ordersRead += 1;

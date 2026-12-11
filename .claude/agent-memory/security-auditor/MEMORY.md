@@ -196,3 +196,4 @@
 - [Audit without checkout](audit-without-checkout.md) — use git show sha:path; never checkout in a shared worktree
 - [Removed arg + echoing validators](patterns_removed_arg_and_echoing_validators.md) — untyped patch spreads hide removed-arg callers; bound before value-echoing validate
 - [Path-segment bearers in logs](patterns_path_segment_bearers_in_logs.md) — query-strip is not enough: /track/:token is a path bearer
+- [Neo772 keyed budgeted source](patterns_neo772_keyed_budgeted_source.md) — CFBD: key scrub, reserve hook, staged blob id stays internal; cap carried upstream strings

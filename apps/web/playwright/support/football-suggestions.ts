@@ -1,5 +1,6 @@
 /**
- * NEO-771: plant one nflverse (football sync) suggestion on a player the spec
+ * NEO-771: plant one nflverse (football sync) suggestion (NEO-772: or, with
+ * `syncSource: "cfbd"`, the college nightly's) on a player the spec
  * made through the UI, the football twin of `seedMlbSuggestion`
  * (`support/mlb-suggestions.ts`), so Player Management has an nflverse
  * question to review without fetching nflverse.
@@ -39,6 +40,20 @@ export function syntheticGsisId(token: string): string {
   return `00-009${String(h % 10_000).padStart(4, "0")}`;
 }
 
+/**
+ * A synthetic CFBD id (athlete, coach or team), 9000000 or more (the only range
+ * the seeds accept), for `token`, FNV-1a of it: mint it from `env.ATTEMPT_TOKEN`
+ * plus a suffix per id.
+ */
+export function syntheticCfbdId(token: string): number {
+  let h = 0x811c9dc5;
+  for (const ch of token) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return 9_000_000 + (h % 1_000_000);
+}
+
 /** `api.testing.seedMyTestFootballSuggestion`'s arguments (convex/testing.ts). */
 export type FootballSuggestionSeed = {
   kind: "playerName" | "playerBirthDate" | "playerIdentity" | "managerPlayingOverlap";
@@ -58,8 +73,14 @@ export type FootballSuggestionSeed = {
   /** `playerIdentity`: the team, by full name. `managerPlayingOverlap`: the team he coaches. */
   rosterTeamName?: string;
   source?: "manager";
-  /** A coach question: the first and last week he led the team. */
+  /** A coach question: the first and last week he led the team (nflverse only; a CFBD row has none). */
   weeks?: { first: number; last: number };
+  /** NEO-772: the college nightly's row instead of nflverse's (absent = nflverse). */
+  syncSource?: "cfbd";
+  /** `syncSource: "cfbd"`, `playerIdentity`, a roster person: decimal text, 9000000 or more (`syntheticCfbdId`). */
+  cfbdAthleteId?: string;
+  /** `syncSource: "cfbd"`, `playerIdentity`, a head coach: decimal text, 9000000 or more; pair with `source: "manager"`. */
+  cfbdCoachId?: string;
 };
 
 const STATUS = /^\[testing-seed-football-suggestion\] /;
@@ -132,9 +153,17 @@ export async function seedFootballStintLabel(page: Page, label: string): Promise
 /** `api.testing.seedMyTestFootballLinks`'s arguments (convex/testing.ts): fixture ranges only. */
 export type FootballLinksSeed = {
   /** A player by exact name, given a gsis id (`00-009…`) and/or an ESPN athlete id (9000000 or more). */
-  player?: { name: string; gsisId?: string; espnAthleteId?: string };
-  /** A team by exact full name, given an nflverse team code starting "ZZ". */
-  team?: { name: string; nflverseTeam: string };
+  player?: {
+    name: string;
+    gsisId?: string;
+    espnAthleteId?: string;
+    /** NEO-772: CFBD athlete id, decimal text, 9000000 or more. */
+    cfbdAthleteId?: string;
+    /** NEO-772: CFBD head-coach id, decimal text, 9000000 or more. */
+    cfbdCoachId?: string;
+  };
+  /** A team by exact full name, given an nflverse team code starting "ZZ" and/or (NEO-772) a CFBD team id of 9000000 or more. */
+  team?: { name: string; nflverseTeam?: string; cfbdTeamId?: number };
 };
 
 const LINKS_STATUS = /^\[testing-seed-football-links\] /;

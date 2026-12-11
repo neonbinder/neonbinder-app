@@ -273,6 +273,7 @@
 - [Football no-match pool](patterns_record_a_football_no_match_pool.md) — §4a capture, resolveNamesForReview check, fuzzy Players filter
 - [Remove Sync Links specs](patterns_remove_sync_links_specs_and_staged_renames.md) — NEO-771 handles; button proves a stored link; git mv swept by a sibling
 - [fill races late hydration](patterns_fill_races_a_late_hydrating_form.md) — saved value prefixed to typed text = fill before load; fix = status + mount on answer
+- [NEO-772 CFBD specs](patterns_neo772_cfbd_suggestion_specs.md) — custom sport reads "manager"; note order sorted (CFBD and nflverse); reload/weeks plants
 - [Column highlight](patterns_column_highlight_is_aria_activedescendant.md) — NEO-781 aria-activedescendant proof; collector box names; insert-with-parallels focus
 - [Fast reopen flicker](patterns_fast_reopen_resubscribe_flicker_steals_focus.md) — skip/resubscribe skeleton remounts a focused box; two ids in the call log
 - [Sets to Build tab, set deep link](patterns_sets_to_build_list_and_set_deep_link.md) — NEO-780 /admin/sets-to-build tab; 50 newest; never follow a seed row; ?set= on 2024 Topps Chrome; NEO-779 hand card stays Set up, Sync on Topps Graphite

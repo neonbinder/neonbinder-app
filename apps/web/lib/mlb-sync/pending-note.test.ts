@@ -20,6 +20,22 @@ describe("pendingNote (NEO-771)", () => {
     );
   });
 
+  it("names CFBD for a cfbd row, by its display words", () => {
+    expect(pendingNote(["cfbd"])).toBe("CFBD has a suggestion.");
+    expect(pendingGlyphTitle(["cfbd"])).toBe("CFBD has a suggestion");
+  });
+
+  it("joins nflverse and cfbd alphabetically with 'and' when MLB is absent", () => {
+    expect(pendingNote(["nflverse", "cfbd"])).toBe("CFBD and nflverse have a suggestion.");
+    expect(pendingNote(["cfbd", "nflverse"])).toBe("CFBD and nflverse have a suggestion.");
+  });
+
+  it("puts MLB first and comma-joins the rest when three sources ask", () => {
+    expect(pendingNote(["nflverse", "cfbd", undefined])).toBe(
+      "MLB, CFBD and nflverse have a suggestion.",
+    );
+  });
+
   it("reads no sources as MLB, the copy it always had", () => {
     expect(pendingNote([])).toBe("MLB has a suggestion.");
   });

@@ -335,6 +335,92 @@ describe("footballSync: rosters on rows NB already holds", () => {
   });
 });
 
+// NEO-772 (P10): the bridge also reads the row's espn_id in `cfbdAthleteId`,
+// because CFBD's athlete id is ESPN's: a player the college night made is found.
+describe("footballSync: the id bridge's CFBD half (P10)", () => {
+  const slotsOf = (t: T, id: Id<"players">) =>
+    t.run(async (ctx) =>
+      (await ctx.db.query("playerSourceIds").collect())
+        .filter((r) => r.playerId === id)
+        .map((r) => `${r.slot}:${r.value}`)
+        .sort(),
+    );
+
+  test("an espn_id equal to a college-only player's cfbdAthleteId, with the name agreeing, adopts him", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const tobias = await seedPlayer(t, sportId, "Tobias Fennimore");
+    await t.run(async (ctx) => {
+      await linkPlayerSourceId(ctx, tobias, "cfbdAthleteId", "9000004");
+    });
+    installNflverse();
+    await night(t);
+    expect((await holderOf(t, "gsisId", "00-0090004"))?._id).toBe(tobias);
+    expect((await t.run(async (ctx) => ctx.db.get(tobias)))?.teamYears).toEqual([
+      { teamId: teamOf.DAL, fromYear: S, toYear: S },
+    ]);
+    expect(await slotsOf(t, tobias)).toEqual(["cfbdAthleteId:9000004", "espnAthleteId:9000004", "gsisId:00-0090004"]);
+    expect(
+      await t.run(async (ctx) => (await ctx.db.query("players").collect()).filter((p) => p.name === "Tobias Fennimore")),
+    ).toHaveLength(1);
+  });
+
+  test("a college-only holder whose name disagrees is a question, never an adopt", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedWorld(t);
+    const other = await seedPlayer(t, sportId, "Tobias Wrenfield");
+    await t.run(async (ctx) => {
+      await linkPlayerSourceId(ctx, other, "cfbdAthleteId", "9000004");
+    });
+    installNflverse();
+    await night(t);
+    expect(await holderOf(t, "gsisId", "00-0090004")).toBeNull();
+    const asked = await t.run(async (ctx) =>
+      (await ctx.db.query("mlbSyncSuggestions").collect()).filter((r) => r.targetId === other),
+    );
+    expect(asked).toEqual([
+      expect.objectContaining({
+        kind: "playerIdentity",
+        syncSource: "nflverse",
+        reason: "nameTie",
+        sourceId: { slot: "gsisId", value: "00-0090004" },
+      }),
+    ]);
+  });
+
+  test("two distinct holders of the id (one ESPN, one CFBD) are a question listing both, never the first", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedWorld(t);
+    const a = await seedPlayer(t, sportId, "Tobias Fennimore");
+    const b = await seedPlayer(t, sportId, "Tobias Fennimore");
+    await t.run(async (ctx) => {
+      await linkPlayerSourceId(ctx, a, "espnAthleteId", "9000004");
+      await linkPlayerSourceId(ctx, b, "cfbdAthleteId", "9000004");
+    });
+    installNflverse();
+    await night(t);
+    expect(await holderOf(t, "gsisId", "00-0090004")).toBeNull();
+    const [low, high] = [a, b].sort((x, y) => String(x).localeCompare(String(y)));
+    // The fixture's coach questions are not this id's: keep the gsis one.
+    const ofThisId = (rows: Array<{ kind: string; sourceId?: { slot: string; value: string } }>) =>
+      rows.filter((r) => r.kind === "playerIdentity" && r.sourceId?.slot === "gsisId" && r.sourceId.value === "00-0090004");
+    const asked = ofThisId(await t.run(async (ctx) => ctx.db.query("mlbSyncSuggestions").collect()));
+    expect(asked).toEqual([
+      expect.objectContaining({
+        targetId: low,
+        otherPlayerIds: [high],
+        syncSource: "nflverse",
+        reason: "nameTie",
+        sourceId: { slot: "gsisId", value: "00-0090004" },
+      }),
+    ]);
+    // Asked once: the open question holds him back the next night.
+    await night(t);
+    expect(ofThisId(await t.run(async (ctx) => ctx.db.query("mlbSyncSuggestions").collect()))).toHaveLength(1);
+    expect(await holderOf(t, "gsisId", "00-0090004")).toBeNull();
+  });
+});
+
 describe("footballSync: the ESPN id bridge outside football (F5)", () => {
   test("an ESPN holder outside football is asked about as outside the sport, never adopted", async () => {
     const t = convexTest(schema, modules);

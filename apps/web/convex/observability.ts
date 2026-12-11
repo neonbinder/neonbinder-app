@@ -480,3 +480,40 @@ export async function recordCredentialTest(
     );
   }
 }
+
+/**
+ * NEO-786 — a marketplace order-history row whose date NB could not read. The
+ * poll skips such a row (and so never shows its sale); this is the only
+ * signal that it happened.
+ *
+ *   event: "marketplace_order_date_unreadable"
+ *   properties: platform, operation, count, samples (the unreadable date
+ *   strings as sent, at most three distinct, each cut to 40 chars), deployment.
+ *
+ * No buyer data, order ids or user ids: `distinctId` is the fixed poll id.
+ * The console warn line is the guaranteed channel; PostHog is best-effort.
+ * Never throws.
+ */
+export async function recordUnreadableOrderDate(
+  ctx: Pick<ActionCtx, "runAction">,
+  props: { platform: string; operation: string; count: number; samples: string[] },
+): Promise<void> {
+  const deployment = deploymentName();
+  try {
+    console.warn(JSON.stringify({ msg: "marketplace_order_date_unreadable", ...props, deployment }));
+  } catch {
+    // defensive
+  }
+  try {
+    await ctx.runAction(internal.posthog.captureEvent, {
+      distinctId: "listing-sales-poll",
+      event: "marketplace_order_date_unreadable",
+      properties: { ...props, deployment },
+    });
+  } catch (err) {
+    console.error(
+      "[observability.recordUnreadableOrderDate] PostHog capture failed:",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+}

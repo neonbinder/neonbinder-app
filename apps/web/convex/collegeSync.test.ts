@@ -1,0 +1,843 @@
+/**
+ * NEO-772 (C4b) — the nightly college sync end to end on convex-test, with
+ * CFBD answered from the synthetic fixtures in `lib/collegeSync/__fixtures__`
+ * (athlete ids `91000xx`, invented schools and names; nothing real). `fetch` is
+ * stubbed: no test reaches the network and no real key is used.
+ *
+ * Every test asserts the rows left behind and the `footballSyncState` summary.
+ * The season a night reads is the calendar year (the stub answers that year's
+ * roster with the 2025 fixture), so the tests read it as `S`.
+ */
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { internal } from "./_generated/api";
+import schema from "./schema";
+import type { Id } from "./_generated/dataModel";
+import { drainScheduled } from "../lib/testing/drain-scheduled";
+import { normalizeTeamName } from "./teams";
+import { normalizePlayerName } from "./players";
+import { linkPlayerSourceId } from "./lib/playerSourceIds";
+import { CFBD_BASE } from "./adapters/cfbd";
+import type { PlayerSourceSlot } from "./lib/sourceSlots";
+import { CARRY_CAPS } from "./lib/mlbSync/carryCaps";
+
+const modules = (
+  import.meta as unknown as {
+    glob: (pattern: string) => Record<string, () => Promise<unknown>>;
+  }
+).glob("./**/*.*s");
+
+type T = ReturnType<typeof convexTest>;
+const S = new Date().getUTCFullYear();
+const KEY = "test-key-NOT-A-REAL-KEY-0123456789";
+
+const fixture = (name: string): unknown[] =>
+  JSON.parse(fs.readFileSync(path.join(__dirname, "lib", "collegeSync", "__fixtures__", name), "utf8"));
+
+// ---------------------------------------------------------------------------
+// The stubbed CFBD
+// ---------------------------------------------------------------------------
+
+type Mock = {
+  remaining?: number;
+  /** Answer this path with a 404 (a non-retried failure). */
+  fail?: (path: string) => boolean;
+  /** Replace a path's body. */
+  bodies?: Record<string, unknown>;
+};
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+/** The year a path asks about: 2024 answers the 2024 fixtures; every other year the 2025 ones. */
+function installCfbd(mock: Mock = {}) {
+  const paths: string[] = [];
+  const fake = vi.fn(async (input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const p = url.slice(CFBD_BASE.length);
+    paths.push(p);
+    if (mock.fail?.(p)) return json({}, 404);
+    if (mock.bodies && p in mock.bodies) return json(mock.bodies[p]);
+    if (p === "/info") return json({ remainingCalls: mock.remaining ?? 900 });
+    const year = Number(new URL(url).searchParams.get("year"));
+    const file = year === 2024 ? "2024" : "2025";
+    if (p.startsWith("/roster")) return json(fixture(`roster_${file}.json`));
+    if (p.startsWith("/teams")) return json(fixture(`teams_${file}.json`));
+    if (p.startsWith("/coaches")) {
+      // The fixtures' season rows are 2024 / 2025; the read keeps the rows of the year it asked for.
+      const coaches = fixture(`coaches_${file}.json`) as Array<{ seasons: Array<{ year: number }> }>;
+      return json(coaches.map((c) => ({ ...c, seasons: c.seasons.map((x) => ({ ...x, year })) })));
+    }
+    return json({}, 404);
+  });
+  vi.stubGlobal("fetch", fake);
+  return { paths, fake };
+}
+
+beforeEach(() => {
+  vi.stubEnv("COLLEGE_SYNC_ENABLED", "true");
+  vi.stubEnv("CFBD_API_KEY", KEY);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+// ---------------------------------------------------------------------------
+// Seeds and reads
+// ---------------------------------------------------------------------------
+
+/** CFBD team id -> NB team name, for every fixture school an NB team links (the rest stay unlinked). */
+const LINKED: Record<number, string> = {
+  9000101: "Northern Plinth",
+  9000102: "Pemberly Mesa",
+  9000103: "Cragmoor State",
+  9000104: "Mossgate",
+  9000105: "Gadsby Union",
+  9000111: "Lower Brambleton",
+  9000112: "Old Thornbury",
+  // 9000113 Westmarrow Tech: FCS, unlinked -> waits.
+  9000121: "Upper Gadsby", // ii, linked -> extends, creates no one
+  // 9000122 Dunmore Heights: ii, unlinked -> counted only.
+  // 9000131 Southern Plinth: iii, unlinked -> counted only.
+  9000132: "Ravenhollow College", // iii, linked
+};
+
+async function seedWorld(t: T, leaveOut: number[] = []) {
+  return t.run(async (ctx) => {
+    const sportId = await ctx.db.insert("selectorOptions", {
+      level: "sport",
+      value: "Football",
+      platformData: {},
+      children: [],
+      lastUpdated: 1_700_000_000_000,
+    });
+    const leagueId = await ctx.db.insert("leagues", {
+      name: "NCAA Fixture",
+      nameNormalized: "ncaa fixture",
+      sportId,
+      level: "college",
+      lastUpdated: 1_700_000_000_000,
+    });
+    const teamOf: Record<number, Id<"teams">> = {};
+    for (const [id, name] of Object.entries(LINKED)) {
+      if (leaveOut.includes(Number(id))) continue;
+      teamOf[Number(id)] = await ctx.db.insert("teams", {
+        name,
+        nameNormalized: normalizeTeamName(name),
+        sportId,
+        leagueId,
+        externalIds: { cfbdTeamId: Number(id) },
+        lastUpdated: 1_700_000_000_000,
+      });
+    }
+    return { sportId, leagueId, teamOf };
+  });
+}
+
+async function seedPlayer(
+  t: T,
+  sportId: Id<"selectorOptions">,
+  name: string,
+  extra: {
+    slots?: Partial<Record<PlayerSourceSlot, string>>;
+    teamYears?: Array<{ teamId: Id<"teams">; fromYear?: number; toYear?: number; role?: "manager" }>;
+  } = {},
+) {
+  return t.run(async (ctx) => {
+    const id = await ctx.db.insert("players", {
+      name,
+      nameNormalized: normalizePlayerName(name),
+      sportId,
+      ...(extra.teamYears ? { teamYears: extra.teamYears } : {}),
+      lastUpdated: 1_700_000_000_000,
+    });
+    for (const [slot, value] of Object.entries(extra.slots ?? {})) {
+      await linkPlayerSourceId(ctx, id, slot as PlayerSourceSlot, value as string);
+    }
+    return id;
+  });
+}
+
+const scheduled = (t: T) => t.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect());
+
+async function settle(t: T) {
+  for (let i = 0; i < 400; i++) {
+    await drainScheduled(t);
+    const open = (await scheduled(t)).filter((s) => s.state.kind === "pending" || s.state.kind === "inProgress");
+    if (open.length === 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("The sync chain did not finish.");
+}
+
+async function night(t: T, args: { dryRun?: boolean; override?: boolean } = {}) {
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const started = await t.action(internal.collegeSync.runNow, args);
+  await settle(t);
+  return started;
+}
+
+const state = async (t: T) => {
+  const rows = await t.query(internal.collegeSyncWrites.readState, {});
+  return Object.fromEntries(rows.map((r) => [r.pass, r]));
+};
+
+const storedFiles = (t: T) => t.run(async (ctx) => ctx.db.system.query("_storage").collect());
+
+/** Every row the night may write, as stored (minus `lastUpdated`). */
+async function snapshot(t: T) {
+  return t.run(async (ctx) => {
+    const strip = <R extends { lastUpdated?: number }>(r: R) => {
+      const { lastUpdated: _ignored, ...rest } = r;
+      return rest;
+    };
+    return {
+      players: (await ctx.db.query("players").collect()).map(strip),
+      sourceIds: await ctx.db.query("playerSourceIds").collect(),
+      suggestions: (await ctx.db.query("mlbSyncSuggestions").collect()).map((r) => {
+        const { _creationTime: _c, ...rest } = r as typeof r & { lastSeenAt?: number };
+        return rest;
+      }),
+      teams: (await ctx.db.query("teams").collect()).map(strip),
+    };
+  });
+}
+
+const holderOf = (t: T, slot: "cfbdAthleteId" | "cfbdCoachId" | "espnAthleteId" | "gsisId", value: string) =>
+  t.run(async (ctx) => {
+    const rows = await ctx.db
+      .query("playerSourceIds")
+      .withIndex("by_slot_and_value", (q) => q.eq("slot", slot).eq("value", value))
+      .collect();
+    return rows.length === 1 ? await ctx.db.get(rows[0].playerId) : null;
+  });
+
+const suggestionsOf = (t: T, targetId?: Id<"players">) =>
+  t.run(async (ctx) =>
+    (await ctx.db.query("mlbSyncSuggestions").collect()).filter((r) => targetId === undefined || r.targetId === targetId),
+  );
+
+const playersNamed = (t: T, name: string) =>
+  t.run(async (ctx) => (await ctx.db.query("players").collect()).filter((p) => p.name === name));
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+describe("collegeSync: the flag", () => {
+  test("flag off: the cron entry starts nothing, fetches nothing and reads no /info", async () => {
+    vi.stubEnv("COLLEGE_SYNC_ENABLED", "");
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const { fake } = installCfbd();
+    const started = await t.action(internal.collegeSync.nightly, {});
+    expect(started).toEqual({ started: false, reason: "COLLEGE_SYNC_ENABLED is not true." });
+    await settle(t);
+    expect(fake).not.toHaveBeenCalled();
+    expect(await scheduled(t)).toHaveLength(0);
+    const real = await t.action(internal.collegeSync.runNow, {});
+    expect(real.started).toBe(false);
+    expect(fake).not.toHaveBeenCalled();
+  });
+});
+
+describe("collegeSync: a night", () => {
+  test("a dry run writes nothing but its summary, flag or no flag, and leaves no blob", async () => {
+    vi.stubEnv("COLLEGE_SYNC_ENABLED", "");
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    await seedPlayer(t, sportId, "Rowan Pettibone", {
+      slots: { cfbdAthleteId: "9100010" },
+      teamYears: [{ teamId: teamOf[9000101] }],
+    });
+    const { paths } = installCfbd();
+    const before = await snapshot(t);
+    const started = await night(t, { dryRun: true });
+    expect(started.started).toBe(true);
+    expect(await snapshot(t)).toEqual(before);
+    const s = await state(t);
+    expect(s.collegeRosters.lastRun?.outcome).toBe("ok");
+    expect(s.collegeRosters.lastRun?.detail?.dryRun).toBe(true);
+    expect(s.collegeRosters.lastRun?.counts.created).toBeGreaterThan(0);
+    expect(s.collegeRosters.lastSuccessStartedAt).toBeUndefined();
+    // The one fetch: /info, then the calendar year's roster, /teams, /coaches.
+    expect(paths).toEqual(["/info", `/roster?year=${S}`, `/teams?year=${S}`, `/coaches?year=${S}`]);
+    // The blob is deleted at the end, and the lease is released.
+    expect(await storedFiles(t)).toHaveLength(0);
+    expect(s.collegeRosters.blobStaged).toBe(false);
+    expect(s.collegeRosters.leaseHeldUntil).toBeUndefined();
+    expect(s.collegeRosters.cfbdCalls?.calls).toBe(3);
+  });
+
+  test("first night: creates FBS and FCS people and coaches; a rerun writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { teamOf } = await seedWorld(t);
+    installCfbd();
+    const started = await night(t);
+    expect(started.started).toBe(true);
+    const s = await state(t);
+    expect(s.collegeRosters.lastRun?.outcome).toBe("ok");
+    expect(s.collegeCoaches.lastRun?.outcome).toBe("ok");
+    expect(s.collegeRosters.lastRun?.season).toBe(S);
+    expect(s.collegeRosters.lastSuccessStartedAt).toBeDefined();
+
+    // An FBS person: created, linked by CFBD id, one {S,S} stint on his NB team.
+    const dexter = await holderOf(t, "cfbdAthleteId", "9000001");
+    expect(dexter?.name).toBe("Dexter Quillfeather");
+    expect(dexter?.teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S }]);
+    // An FCS person is created too.
+    expect((await holderOf(t, "cfbdAthleteId", "9100024"))?.teamYears).toEqual([
+      { teamId: teamOf[9000112], fromYear: S, toYear: S },
+    ]);
+    // A repeated id is one person with one stint (the first row wins).
+    const jaxon = await holderOf(t, "cfbdAthleteId", "9100040");
+    expect(jaxon?.teamYears).toHaveLength(1);
+    // The five-way tie: five people, none adopted by name from another.
+    expect(await playersNamed(t, "Alden Marsfield")).toHaveLength(5);
+
+    // A school with no NB link waits: its FCS rows are not written and it is listed.
+    expect(await holderOf(t, "cfbdAthleteId", "9100030")).toBeNull();
+    expect(await holderOf(t, "cfbdAthleteId", "9100072")).toBeNull();
+    const rosterRun = s.collegeRosters.lastRun;
+    expect(rosterRun?.detail?.failures).toContain("Waiting: Westmarrow Tech");
+    expect(rosterRun?.detail?.counts.teamsWaiting).toBe(1);
+    // Unlinked schools of another classification are counted, with no line.
+    expect(await holderOf(t, "cfbdAthleteId", "9100021")).toBeNull();
+    expect(await holderOf(t, "cfbdAthleteId", "9100022")).toBeNull();
+    expect(rosterRun?.detail?.failures.join(" ")).not.toContain("Southern Plinth");
+    expect(rosterRun?.detail?.counts.skippedNotFbsFcs).toBeGreaterThan(0);
+    // A Division II and a Division III school NB links create no one.
+    expect(await holderOf(t, "cfbdAthleteId", "9100020")).toBeNull();
+    expect(await holderOf(t, "cfbdAthleteId", "9100023")).toBeNull();
+    // A roster team string with no /teams match is skipped, counted and listed.
+    expect(await holderOf(t, "cfbdAthleteId", "9100050")).toBeNull();
+    expect(rosterRun?.detail?.failures.join(" ")).toContain("Vanished State");
+    expect(rosterRun?.detail?.counts.unmatchedRows).toBe(1);
+
+    // Head coaches: games > 0 only; interim and FCS coaches are created.
+    const barnaby = await holderOf(t, "cfbdCoachId", "9200001");
+    expect(barnaby?.name).toBe("Barnaby Ellsworth");
+    expect(barnaby?.teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S, role: "manager" }]);
+    expect(await holderOf(t, "cfbdCoachId", "9200002")).not.toBeNull();
+    expect(await holderOf(t, "cfbdCoachId", "9200008")).not.toBeNull();
+    expect(await holderOf(t, "cfbdCoachId", "9200006")).toBeNull();
+    expect(s.collegeCoaches.lastRun?.detail?.counts.zeroGameCoaches).toBe(1);
+
+    const before = await snapshot(t);
+    await night(t);
+    expect(await snapshot(t)).toEqual(before);
+    const again = await state(t);
+    for (const pass of ["collegeRosters", "collegeCoaches"] as const) {
+      const c = again[pass].lastRun?.counts;
+      expect(again[pass].lastRun?.outcome).toBe("ok");
+      expect(c?.created).toBe(0);
+      expect(c?.updated).toBe(0);
+      expect(c?.raised).toBe(0);
+    }
+    expect(await storedFiles(t)).toHaveLength(0);
+  });
+
+  test("a Division II row extends a player NB already links and creates no one", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const elias = await seedPlayer(t, sportId, "Elias Thrushwood", {
+      slots: { cfbdAthleteId: "9100020" },
+      teamYears: [{ teamId: teamOf[9000121], fromYear: 2023, toYear: S - 1 }],
+    });
+    installCfbd();
+    const before = (await snapshot(t)).players.length;
+    await night(t);
+    const row = await t.run(async (ctx) => ctx.db.get(elias));
+    expect(row?.teamYears).toEqual([{ teamId: teamOf[9000121], fromYear: 2023, toYear: S }]);
+    // Division II and III rows created nobody; only FBS and FCS people appeared.
+    expect(await holderOf(t, "cfbdAthleteId", "9100023")).toBeNull();
+    const names = (await snapshot(t)).players.map((p) => p.name);
+    expect(names).not.toContain("Basil Eversley");
+    expect(names.length).toBeGreaterThan(before);
+  });
+});
+
+describe("collegeSync: the id bridge", () => {
+  test("an NB player holding the row's id in espnAthleteId and the same name is that person: adopted, linked, stint added", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const dexter = await seedPlayer(t, sportId, "Dexter Quillfeather", { slots: { espnAthleteId: "9000001", gsisId: "00-0090001" } });
+    installCfbd();
+    await night(t);
+    expect((await holderOf(t, "cfbdAthleteId", "9000001"))?._id).toBe(dexter);
+    expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(1);
+    const row = await t.run(async (ctx) => ctx.db.get(dexter));
+    expect(row?.teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S }]);
+  });
+
+  test("the id held with a different name is a question, never an adopt or a create", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedWorld(t);
+    const tobias = await seedPlayer(t, sportId, "Tobias Fennimore", { slots: { espnAthleteId: "9000004" } });
+    installCfbd();
+    await night(t);
+    expect(await holderOf(t, "cfbdAthleteId", "9000004")).toBeNull();
+    expect(await playersNamed(t, "Tobias Wrenfield")).toHaveLength(0);
+    expect(await suggestionsOf(t, tobias)).toEqual([
+      expect.objectContaining({
+        kind: "playerIdentity",
+        syncSource: "cfbd",
+        reason: "nameTie",
+        sourceId: { slot: "cfbdAthleteId", value: "9000004" },
+        mlbName: "Tobias Wrenfield",
+      }),
+    ]);
+    // Asked once: the open question holds the person back on the next night.
+    await night(t);
+    expect(await suggestionsOf(t, tobias)).toHaveLength(1);
+    expect(await playersNamed(t, "Tobias Wrenfield")).toHaveLength(0);
+  });
+
+  test("the id held by a player outside football is asked about as outside the sport", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const baseballId = await t.run(async (ctx) =>
+      ctx.db.insert("selectorOptions", { level: "sport", value: "Baseball", platformData: {}, children: [], lastUpdated: 1_700_000_000_000 }),
+    );
+    const quentin = await seedPlayer(t, baseballId, "Quentin Vossberg", { slots: { espnAthleteId: "9000012" } });
+    installCfbd();
+    await night(t);
+    expect(await holderOf(t, "cfbdAthleteId", "9000012")).toBeNull();
+    expect(await suggestionsOf(t, quentin)).toEqual([
+      expect.objectContaining({
+        kind: "playerIdentity",
+        syncSource: "cfbd",
+        reason: "holderOutsideSport",
+        sourceId: { slot: "espnAthleteId", value: "9000012" },
+      }),
+    ]);
+  });
+});
+
+describe("collegeSync: names", () => {
+  test("a same-name player holding a CFBD id is not a candidate: the five-way tie never adopts by name", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    // One Alden already holds 9100001; the other four rows are other people.
+    const first = await seedPlayer(t, sportId, "Alden Marsfield", {
+      slots: { cfbdAthleteId: "9100001" },
+      teamYears: [{ teamId: teamOf[9000101], fromYear: 2024, toYear: S - 1 }],
+    });
+    installCfbd();
+    await night(t);
+    const aldens = await playersNamed(t, "Alden Marsfield");
+    expect(aldens).toHaveLength(5);
+    expect((await holderOf(t, "cfbdAthleteId", "9100001"))?._id).toBe(first);
+    for (const id of ["9100002", "9100003", "9100004", "9100005"]) {
+      expect((await holderOf(t, "cfbdAthleteId", id))?._id).not.toBe(first);
+    }
+  });
+
+  test("a lone NB player of the name whose college stints fit adopts: linked, and stint added", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const orville = await seedPlayer(t, sportId, "Corbin Hatherley", { teamYears: [{ teamId: teamOf[9000102], fromYear: 2023, toYear: 2023 }] });
+    installCfbd();
+    await night(t);
+    expect((await holderOf(t, "cfbdAthleteId", "9100011"))?._id).toBe(orville);
+    expect(await playersNamed(t, "Corbin Hatherley")).toHaveLength(1);
+    const s = await state(t);
+    expect(s.collegeRosters.lastRun?.detail?.counts.adoptedByName).toBe(1);
+    expect(s.collegeRosters.lastRun?.detail?.counts.adoptedByNameNoCollegeStint ?? 0).toBe(0);
+  });
+});
+
+describe("collegeSync: D16 fill", () => {
+  test("a slot holder's one undated stint of the team gets {S,S}; the next night adds nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const rowan = await seedPlayer(t, sportId, "Rowan Pettibone", {
+      slots: { cfbdAthleteId: "9100010" },
+      teamYears: [{ teamId: teamOf[9000101] }],
+    });
+    installCfbd();
+    await night(t);
+    expect((await t.run(async (ctx) => ctx.db.get(rowan)))?.teamYears).toEqual([
+      { teamId: teamOf[9000101], fromYear: S, toYear: S },
+    ]);
+    const before = await snapshot(t);
+    await night(t);
+    expect(await snapshot(t)).toEqual(before);
+  });
+
+  test("a player the loader adopts in the same chunk by name gets his undated stint dated (P7b)", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    // No CFBD slot yet: the name adopts him, and the loader adds nothing (an undated stint counts as present).
+    const corbin = await seedPlayer(t, sportId, "Corbin Hatherley", { teamYears: [{ teamId: teamOf[9000102] }] });
+    installCfbd();
+    await night(t);
+    expect((await holderOf(t, "cfbdAthleteId", "9100011"))?._id).toBe(corbin);
+    expect((await t.run(async (ctx) => ctx.db.get(corbin)))?.teamYears).toEqual([
+      { teamId: teamOf[9000102], fromYear: S, toYear: S },
+    ]);
+    expect(await playersNamed(t, "Corbin Hatherley")).toHaveLength(1);
+  });
+
+  test("a player the bridge adopts in the same chunk gets his undated stint dated (P7b)", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const dexter = await seedPlayer(t, sportId, "Dexter Quillfeather", {
+      slots: { espnAthleteId: "9000001" },
+      teamYears: [{ teamId: teamOf[9000101] }],
+    });
+    installCfbd();
+    await night(t);
+    expect((await holderOf(t, "cfbdAthleteId", "9000001"))?._id).toBe(dexter);
+    expect((await t.run(async (ctx) => ctx.db.get(dexter)))?.teamYears).toEqual([
+      { teamId: teamOf[9000101], fromYear: S, toYear: S },
+    ]);
+  });
+
+  test("a dated stint is untouched; two undated stints are both left alone and nothing is added", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    // Ignatius: a dated stint already covers S, beside an undated one: not filled.
+    const ignatius = await seedPlayer(t, sportId, "Ignatius Cobblestone", {
+      slots: { cfbdAthleteId: "9100060" },
+      teamYears: [{ teamId: teamOf[9000101], fromYear: 2024, toYear: S }, { teamId: teamOf[9000101] }],
+    });
+    // Philippa: two undated stints of the team: nothing is filled, nothing added.
+    const philippa = await seedPlayer(t, sportId, "Philippa Quillon", {
+      slots: { cfbdAthleteId: "9100061" },
+      teamYears: [{ teamId: teamOf[9000102] }, { teamId: teamOf[9000102] }],
+    });
+    installCfbd();
+    await night(t);
+    const [i, p] = await t.run(async (ctx) => [await ctx.db.get(ignatius), await ctx.db.get(philippa)]);
+    expect(i?.teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: 2024, toYear: S }, { teamId: teamOf[9000101] }]);
+    expect(p?.teamYears).toEqual([{ teamId: teamOf[9000102] }, { teamId: teamOf[9000102] }]);
+  });
+});
+
+describe("collegeSync: head coaches", () => {
+  test("a coach whose name an NB player holds is asked about, never linked by name, and the question carries no weeks", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const gideon = await seedPlayer(t, sportId, "Gideon Fairweather", { slots: { gsisId: "00-0090099" } });
+    installCfbd();
+    await night(t);
+    expect(await holderOf(t, "cfbdCoachId", "9200003")).toBeNull();
+    const [q] = await suggestionsOf(t, gideon);
+    expect(q).toMatchObject({
+      kind: "playerIdentity",
+      syncSource: "cfbd",
+      source: "manager",
+      sourceId: { slot: "cfbdCoachId", value: "9200003" },
+      rosterTeamId: teamOf[9000102],
+    });
+    expect(q).not.toHaveProperty("weeks");
+    // No second question and no create the next night.
+    await night(t);
+    expect(await suggestionsOf(t, gideon)).toHaveLength(1);
+    expect(await holderOf(t, "cfbdCoachId", "9200003")).toBeNull();
+  });
+
+  test("a linked coach's season extends his manager stint and raises the overlap with a playing stint", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const mavis = await seedPlayer(t, sportId, "Mavis Stonebrook", {
+      slots: { cfbdCoachId: "9200005" },
+      teamYears: [
+        { teamId: teamOf[9000104], fromYear: 2024, toYear: S - 1, role: "manager" },
+        { teamId: teamOf[9000104], fromYear: 2022, toYear: S },
+      ],
+    });
+    installCfbd();
+    await night(t);
+    const row = await t.run(async (ctx) => ctx.db.get(mavis));
+    expect(row?.teamYears).toContainEqual({ teamId: teamOf[9000104], fromYear: 2024, toYear: S, role: "manager" });
+    expect((await suggestionsOf(t, mavis)).map((r) => [r.kind, r.syncSource])).toEqual([["managerPlayingOverlap", "cfbd"]]);
+  });
+});
+
+describe("collegeSync: what fails", () => {
+  test("a refused fetch writes and clears nothing, fails both passes, and runs no apply", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    await seedPlayer(t, sportId, "Rowan Pettibone", { slots: { cfbdAthleteId: "9100010" }, teamYears: [{ teamId: teamOf[9000101] }] });
+    const { paths } = installCfbd({ remaining: 10 });
+    const before = await snapshot(t);
+    await night(t);
+    expect(await snapshot(t)).toEqual(before);
+    expect(paths).toEqual(["/info"]);
+    const s = await state(t);
+    expect(s.collegeRosters.lastRun?.outcome).toBe("failed");
+    expect(s.collegeCoaches.lastRun?.outcome).toBe("failed");
+    expect(s.collegeRosters.lastSuccessStartedAt).toBeUndefined();
+    expect(await storedFiles(t)).toHaveLength(0);
+    expect(s.collegeRosters.leaseHeldUntil).toBeUndefined();
+  });
+
+  test("a failed fetch on a real run still sweeps a resolved CFBD suggestion; a dry run does not", async () => {
+    const seedResolved = async (t: T) => {
+      const { sportId } = await seedWorld(t);
+      const rowan = await seedPlayer(t, sportId, "Rowan Pettibone", { slots: { cfbdAthleteId: "9100010" } });
+      // The suggested name is the player's own: nothing differs, so the question has resolved.
+      await t.run((ctx) =>
+        ctx.db.insert("mlbSyncSuggestions", {
+          kind: "playerName",
+          targetId: rowan,
+          syncSource: "cfbd",
+          season: S,
+          mlbName: "Rowan Pettibone",
+          updatedAt: 1_700_000_000_000,
+        }),
+      );
+      return rowan;
+    };
+    const real = convexTest(schema, modules);
+    const rowanReal = await seedResolved(real);
+    installCfbd({ remaining: 10 });
+    expect(await suggestionsOf(real, rowanReal)).toHaveLength(1);
+    await night(real);
+    expect((await state(real)).collegeRosters.lastRun?.outcome).toBe("failed");
+    expect(await suggestionsOf(real, rowanReal)).toHaveLength(0);
+
+    const dry = convexTest(schema, modules);
+    const rowanDry = await seedResolved(dry);
+    installCfbd({ remaining: 10 });
+    await night(dry, { dryRun: true });
+    expect(await suggestionsOf(dry, rowanDry)).toHaveLength(1);
+  });
+
+  test("a failed fetch whose sweep throws still finishes: lastRun written, lease released, failure recorded", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    // The refused fetch answers, then the flag goes off, so the sweep mutation throws its own refusal.
+    installCfbd({
+      fail: (p) => {
+        if (p !== "/info") return false;
+        vi.stubEnv("COLLEGE_SYNC_ENABLED", "false");
+        return true;
+      },
+    });
+    await night(t);
+    const s = await state(t);
+    expect(s.collegeRosters.lastRun?.outcome).toBe("failed");
+    expect(s.collegeRosters.lastRun?.detail?.failures.join(" ")).toContain("The college football sync is off");
+    expect(s.collegeRosters.leaseHeldUntil).toBeUndefined();
+    expect(await storedFiles(t)).toHaveLength(0);
+  });
+
+  test("a missing key fails the night without a fetch", async () => {
+    vi.stubEnv("CFBD_API_KEY", "");
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const { fake } = installCfbd();
+    await night(t);
+    expect(fake).not.toHaveBeenCalled();
+    const s = await state(t);
+    expect(s.collegeRosters.lastRun?.outcome).toBe("failed");
+    expect(s.collegeRosters.lastRun?.detail?.failures.join(" ")).toContain("CFBD_API_KEY is not set");
+    expect(JSON.stringify(s)).not.toContain(KEY);
+  });
+
+  test("a failed /coaches read leaves the rosters written and fails the coach pass alone", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    installCfbd({ fail: (p) => p.startsWith("/coaches") });
+    await night(t);
+    expect(await holderOf(t, "cfbdCoachId", "9200001")).toBeNull();
+    expect((await holderOf(t, "cfbdAthleteId", "9000001"))?.name).toBe("Dexter Quillfeather");
+    const s = await state(t);
+    expect(s.collegeRosters.lastRun?.outcome).toBe("ok");
+    expect(s.collegeCoaches.lastRun?.outcome).toBe("failed");
+    expect(s.collegeCoaches.lastSuccessStartedAt).toBeUndefined();
+    expect(s.collegeRosters.lastSuccessStartedAt).toBeDefined();
+    expect(await storedFiles(t)).toHaveLength(0);
+  });
+
+  test("the lease blocks a second run: no fetch, nothing scheduled", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    await t.run((ctx) =>
+      ctx.db.insert("footballSyncState", {
+        pass: "collegeRosters",
+        lease: { runId: "other", expiresAt: Date.now() + 60_000 },
+      }),
+    );
+    const { fake } = installCfbd();
+    const started = await t.action(internal.collegeSync.runNow, { dryRun: true });
+    expect(started).toEqual({ started: false, reason: "Another college sync run holds the lease." });
+    expect(fake).not.toHaveBeenCalled();
+    expect(await scheduled(t)).toHaveLength(0);
+  });
+
+  test("a crashed run's staged blob is deleted by the next run's start", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const orphan = await t.run(async (ctx) => {
+      const storageId = await ctx.storage.store(new Blob(["{}"]));
+      await ctx.db.insert("footballSyncState", { pass: "collegeRosters", cfbdStagedBlob: { runId: "crashed", storageId } });
+      return storageId;
+    });
+    installCfbd();
+    await night(t, { dryRun: true });
+    expect(await t.run((ctx) => ctx.storage.get(orphan))).toBeNull();
+    expect(await storedFiles(t)).toHaveLength(0);
+  });
+});
+
+describe("collegeSync: the safety stop", () => {
+  test("a night whose plan passes the created threshold writes nothing until it is overridden", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    // 1,500 is the production threshold; a body of 1,501 people is the cheapest way to cross it.
+    const many = Array.from({ length: 1501 }, (_, i) => ({
+      id: String(9300000 + i),
+      firstName: `Person${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + (Math.floor(i / 26) % 26))}${String.fromCharCode(97 + (Math.floor(i / 676) % 26))}`,
+      lastName: "Fixture",
+      team: "Northern Plinth",
+      year: S,
+    }));
+    installCfbd({ bodies: { [`/roster?year=${S}`]: many } });
+    const before = await snapshot(t);
+    await night(t);
+    expect(await snapshot(t)).toEqual(before);
+    const s = await state(t);
+    expect(s.collegeRosters.lastRun?.outcome).toBe("failed");
+    expect(s.collegeRosters.lastRun?.error).toContain("Safety stop");
+    expect(await storedFiles(t)).toHaveLength(0);
+  }, 60_000);
+});
+
+describe("collegeSync: the carry cap", () => {
+  test("a night whose plan lists more new people than one step can carry fails closed and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const real = { ...CARRY_CAPS };
+    CARRY_CAPS.planned = 6;
+    try {
+      const teams = ["Northern Plinth", "Pemberly Mesa", "Cragmoor State", "Mossgate", "Gadsby Union"];
+      const many = teams.flatMap((team, ti) =>
+        Array.from({ length: 4 }, (_, i) => ({
+          id: String(9400000 + ti * 10 + i),
+          firstName: `Many${"abcd"[i]}${"abcde"[ti]}`,
+          lastName: "Fixture",
+          team,
+          year: S,
+        })),
+      );
+      installCfbd({ bodies: { [`/roster?year=${S}`]: many } });
+      const before = await snapshot(t);
+      await night(t, { override: true });
+      expect(await snapshot(t)).toEqual(before);
+      const s = await state(t);
+      expect(s.collegeRosters.lastRun?.outcome).toBe("failed");
+      expect(s.collegeRosters.lastRun?.error).toContain("more than one step can carry");
+      expect(await storedFiles(t)).toHaveLength(0);
+    } finally {
+      Object.assign(CARRY_CAPS, real);
+    }
+  });
+});
+
+describe("collegeSync: adversarial (NEO-772)", () => {
+  const rosterPath = `/roster?year=${S}`;
+  const teamsPath = `/teams?year=${S}`;
+  const person = (id: string, first: string, last: string, team: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    firstName: first,
+    lastName: last,
+    team,
+    ...extra,
+  });
+  const playerRows = (t: T) => t.run(async (ctx) => ctx.db.query("players").collect());
+
+  test("a roster row's class `year` is never the season: the stint is the night's season", async () => {
+    const t = convexTest(schema, modules);
+    const { teamOf } = await seedWorld(t);
+    installCfbd({
+      bodies: { [rosterPath]: [person("9500001", "Zed", "Yarrowby", "Northern Plinth", { year: 2031 })] },
+    });
+    await night(t, { override: true });
+    const zed = await holderOf(t, "cfbdAthleteId", "9500001");
+    expect(zed?.teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S }]);
+  });
+
+  test("one CFBD id listed on two teams creates one person with one stint", async () => {
+    const t = convexTest(schema, modules);
+    const { teamOf } = await seedWorld(t);
+    installCfbd({
+      bodies: {
+        [rosterPath]: [
+          person("9500002", "Zed", "Yarrowby", "Northern Plinth"),
+          person("9500002", "Zed", "Yarrowby", "Pemberly Mesa"),
+          person("9500002", "Zedd", "Yarrowby", "Mossgate"),
+        ],
+      },
+    });
+    await night(t, { override: true });
+    const made = (await playerRows(t)).filter((p) => p.name.startsWith("Zed"));
+    expect(made).toHaveLength(1);
+    expect(made[0].teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S }]);
+    const ids = await t.run(async (ctx) => ctx.db.query("playerSourceIds").collect());
+    expect(ids.filter((r) => r.slot === "cfbdAthleteId" && r.value === "9500002")).toHaveLength(1);
+  });
+
+  test("a school string two /teams rows share matches neither: no person, no stint, no guess", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const teams = fixture("teams_2025.json") as Array<Record<string, unknown>>;
+    const twin = { ...teams.find((x) => x.school === "Northern Plinth")!, id: 9000199 };
+    installCfbd({
+      bodies: {
+        [teamsPath]: [...teams, twin],
+        [rosterPath]: [
+          person("9500003", "Zed", "Yarrowby", "Northern Plinth"),
+          person("9500004", "Yvonne", "Marlowe", "Pemberly Mesa"),
+        ],
+      },
+    });
+    await night(t, { override: true });
+    expect(await holderOf(t, "cfbdAthleteId", "9500003")).toBeNull();
+    expect(await playersNamed(t, "Zed Yarrowby")).toHaveLength(0);
+    // the unambiguous school beside it still works
+    expect((await holderOf(t, "cfbdAthleteId", "9500004"))?.name).toBe("Yvonne Marlowe");
+  });
+
+  test("the key is in no state row, summary, suggestion or error when the host fails with it in the text", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const p = String(input instanceof Request ? input.url : input).slice(CFBD_BASE.length);
+        if (p === "/info") return json({ remainingCalls: 900 });
+        throw new Error(`socket hang up (Authorization: Bearer ${KEY}) for ${p}`);
+      }),
+    );
+    await night(t, { override: true });
+    const s = await state(t);
+    expect(s.collegeRosters.lastRun?.outcome).toBe("failed");
+    const everything = JSON.stringify([
+      s,
+      await t.run(async (ctx) => ctx.db.query("mlbSyncSuggestions").collect()),
+      await t.run(async (ctx) => ctx.db.query("footballSyncState").collect()),
+    ]);
+    expect(everything).not.toContain(KEY);
+  });
+
+  test("a bridge holder whose name agrees but who already holds another CFBD id is not given a second one", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedWorld(t);
+    const dexter = await seedPlayer(t, sportId, "Dexter Quillfeather", {
+      slots: { espnAthleteId: "9000001", cfbdAthleteId: "9199999" },
+    });
+    installCfbd();
+    await night(t, { override: true });
+    const mine = await t.run(async (ctx) =>
+      (await ctx.db.query("playerSourceIds").collect()).filter((r) => r.playerId === dexter && r.slot === "cfbdAthleteId"),
+    );
+    expect(mine.map((r) => r.value)).toEqual(["9199999"]);
+  });
+});
