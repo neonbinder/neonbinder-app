@@ -27,8 +27,19 @@ type Card = {
 
 const mockState = vi.hoisted(() => ({
   bscCards: [] as Card[],
-  /** What BSC's per-card lookup answers, by card ref: the team value and its attribute tokens. */
-  answerByRef: {} as Record<string, { rawTeamName: string; teamNames: string[]; attributeTokens: string[] }>,
+  /**
+   * What BSC's per-card lookup answers, by card ref: the team value, every
+   * attribute token the card carries, and the subset read off the team text.
+   */
+  answerByRef: {} as Record<
+    string,
+    {
+      rawTeamName: string;
+      teamNames: string[];
+      attributeTokens: string[];
+      teamAttributeTokens: string[];
+    }
+  >,
 }));
 
 vi.mock("./adapters/buysportscards", async (importOriginal) => {
@@ -65,6 +76,7 @@ vi.mock("./adapters/buysportscards", async (importOriginal) => {
           teamNames: v.array(v.string()),
           success: v.boolean(),
           attributeTokens: v.array(v.string()),
+          teamAttributeTokens: v.array(v.string()),
         }),
       ),
       handler: async (_ctx, args) =>
@@ -73,6 +85,7 @@ vi.mock("./adapters/buysportscards", async (importOriginal) => {
           rawTeamName: mockState.answerByRef[bscCardId]?.rawTeamName ?? "",
           teamNames: mockState.answerByRef[bscCardId]?.teamNames ?? [],
           attributeTokens: mockState.answerByRef[bscCardId]?.attributeTokens ?? [],
+          teamAttributeTokens: mockState.answerByRef[bscCardId]?.teamAttributeTokens ?? [],
           success: true,
         })),
     }),
@@ -186,7 +199,7 @@ async function fetchCandidates(cards: Card[]) {
 describe("fetchCardChecklist - the team lookup's attribute tokens reach the candidate (NEO-790)", () => {
   test("a print run and a chip BSC printed only in the team value fill the candidate", async () => {
     mockState.answerByRef = {
-      "bsc-1": { rawTeamName: "Seattle Mariners", teamNames: ["Seattle Mariners"], attributeTokens: ["PR5493", "LL"] },
+      "bsc-1": { rawTeamName: "Seattle Mariners", teamNames: ["Seattle Mariners"], attributeTokens: ["PR5493", "LL"], teamAttributeTokens: ["PR5493", "LL"] },
     };
     const byNumber = await fetchCandidates([bscCard("1")]);
     const card = byNumber.get("1");
@@ -196,22 +209,54 @@ describe("fetchCardChecklist - the team lookup's attribute tokens reach the cand
     expect(card?.teams).toEqual(["Seattle Mariners"]);
   });
 
-  test("fill-empty: a run the card already has is never overwritten, and a token it already holds is not doubled", async () => {
+  test("fill-empty: a run the card already has is never overwritten, and BSC's different run stays a raw token", async () => {
     mockState.answerByRef = {
-      "bsc-1": { rawTeamName: "Seattle Mariners", teamNames: ["Seattle Mariners"], attributeTokens: ["PR5493", "RC"] },
+      "bsc-1": { rawTeamName: "Seattle Mariners", teamNames: ["Seattle Mariners"], attributeTokens: ["PR5493", "RC"], teamAttributeTokens: ["PR5493"] },
     };
     const byNumber = await fetchCandidates([
       { ...bscCard("1"), unnumberedPrintRun: 100, attributes: ["RC"] },
     ]);
     const card = byNumber.get("1");
     expect(card?.unnumberedPrintRun).toBe(100);
-    // The answer's token is read as a run, so it never lands in the list as a raw token.
-    expect(card?.attributes).toEqual(["RC"]);
+    // BSC's run disagrees with the card's own, so it is kept as the raw token
+    // (the way a disagreeing serial run is kept as SN<n>); RC is not doubled.
+    expect(card?.attributes).toEqual(["RC", "PR5493"]);
+  });
+
+  test("a card-listing-only token (not in the team text) is not forwarded on the fresh path", async () => {
+    mockState.answerByRef = {
+      "bsc-1": {
+        rawTeamName: "Seattle Mariners",
+        teamNames: ["Seattle Mariners"],
+        // AU came from the card listing's own attribute list; only PR5493 and LL
+        // were read off the team text.
+        attributeTokens: ["AU", "PR5493", "LL"],
+        teamAttributeTokens: ["PR5493", "LL"],
+      },
+    };
+    const byNumber = await fetchCandidates([bscCard("1")]);
+    const card = byNumber.get("1");
+    expect(card?.unnumberedPrintRun).toBe(5493);
+    expect(card?.attributes).toEqual(["LL"]);
+    expect(card?.attributes).not.toContain("AU");
+  });
+
+  test("an answer whose only tokens came from the card listing forwards none", async () => {
+    mockState.answerByRef = {
+      "bsc-1": {
+        rawTeamName: "Seattle Mariners",
+        teamNames: ["Seattle Mariners"],
+        attributeTokens: ["AU"],
+        teamAttributeTokens: [],
+      },
+    };
+    const byNumber = await fetchCandidates([bscCard("1")]);
+    expect(byNumber.get("1")?.attributes ?? []).toEqual([]);
   });
 
   test("a card whose answer carries no tokens is untouched", async () => {
     mockState.answerByRef = {
-      "bsc-1": { rawTeamName: "Seattle Mariners", teamNames: ["Seattle Mariners"], attributeTokens: [] },
+      "bsc-1": { rawTeamName: "Seattle Mariners", teamNames: ["Seattle Mariners"], attributeTokens: [], teamAttributeTokens: [] },
     };
     const byNumber = await fetchCandidates([bscCard("1")]);
     expect(byNumber.get("1")?.unnumberedPrintRun).toBeUndefined();

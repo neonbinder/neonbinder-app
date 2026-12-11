@@ -137,10 +137,10 @@ describe("parsePublishedChecklist - unnumbered print run wherever the token stan
     }
   });
 
-  it("line format: two different runs on one card: the first is the run, the later token stays in the name", () => {
+  it("line format: two different runs on one card: the last is the run, the earlier token stays in the name", () => {
     const out = parsePublishedChecklist("5 Mike PR100 Trout PR200 - Angels");
-    expect(out.rows[0].unnumberedPrintRun).toBe(100);
-    expect(out.rows[0].players).toEqual(["Mike Trout PR200"]);
+    expect(out.rows[0].unnumberedPrintRun).toBe(200);
+    expect(out.rows[0].players).toEqual(["Mike PR100 Trout"]);
   });
 
   it("header TSV: a token in the middle of the player cell leaves it", () => {
@@ -297,10 +297,24 @@ describe("parsePublishedChecklist - a bracketed PR in a name (NEO-790)", () => {
     expect("unnumberedPrintRun" in tsv.rows[0]).toBe(false);
   });
 
-  it("two different bracketed runs: the first is the run (the brackets of the later one go as any note does)", () => {
+  it("two different bracketed runs: the last is the run (the brackets of the earlier one go as any note does)", () => {
     const out = parsePublishedChecklist("1 Darian Mensah (PR100) [PR200] - Miami");
-    expect(out.rows[0].unnumberedPrintRun).toBe(100);
+    expect(out.rows[0].unnumberedPrintRun).toBe(200);
     expect(out.rows[0].players).toEqual(["Darian Mensah"]);
+  });
+
+  it("one cell with a plain and a bracketed token: the plain one is the run, as production ('Smith PR6 (PR5)')", () => {
+    const player = parsePublishedChecklist("No.\tPlayer\tTeam\n1\tSmith PR6 (PR5)\tMiami");
+    expect(player.rows[0].players).toEqual(["Smith"]);
+    expect(player.rows[0].unnumberedPrintRun).toBe(6);
+    // The same plain-first read on a team cell (`takeCellPrintRun`).
+    const team = parsePublishedChecklist("No.\tPlayer\tTeam\n1\tSmith\tMiami PR6 (PR5)");
+    expect(team.rows[0].teams).toEqual(["Miami"]);
+    expect(team.rows[0].unnumberedPrintRun).toBe(6);
+    // The bracketed token still carries the run when the cell has no plain one.
+    const bracketedOnly = parsePublishedChecklist("No.\tPlayer\tTeam\n1\tSmith (PR5)\tMiami");
+    expect(bracketedOnly.rows[0].players).toEqual(["Smith"]);
+    expect(bracketedOnly.rows[0].unnumberedPrintRun).toBe(5);
   });
 
   it("bilingual tag column: a bracketed token is the run", () => {

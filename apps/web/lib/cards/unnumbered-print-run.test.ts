@@ -79,9 +79,9 @@ describe("splitUnnumberedPrintRun reads the token wherever it stands (NEO-790)",
     ["PR 123 Mike Trout", "Mike Trout", 123],
     ["Mike Trout PR: 123 RC", "Mike Trout RC", 123],
     ["Mike pr:123 Trout", "Mike Trout", 123],
-    ["Mike PR25812 PR: 25,812", "Mike PR: 25,812", 25812],
-    ["Mike PR100 Trout PR200", "Mike Trout PR200", 100],
-    ["Mike PR100 Trout PR100", "Mike Trout PR100", 100],
+    ["Mike PR25812 PR: 25,812", "Mike PR25812", 25812],
+    ["Mike PR100 Trout PR200", "Mike PR100 Trout", 200],
+    ["Mike PR100 Trout PR100", "Mike PR100 Trout", 100],
   ])("%j", (input, name, run) => {
     expect(splitUnnumberedPrintRun(input)).toEqual({ name, unnumberedPrintRun: run });
   });
@@ -96,14 +96,14 @@ describe("splitUnnumberedPrintRun reads the token wherever it stands (NEO-790)",
     expect(splitUnnumberedPrintRun(input)).toEqual({ name: input });
   });
 
-  test("two runs in one text: the first is the run and is the only one taken, the later one stays as it was", () => {
+  test("two runs in one text: the LAST is the run and is the only one taken, the earlier one stays as it was", () => {
     expect(readUnnumberedPrintRun("Mike PR100 Trout PR200")).toEqual({
-      name: "Mike Trout PR200",
-      unnumberedPrintRun: 100,
+      name: "Mike PR100 Trout",
+      unnumberedPrintRun: 200,
     });
     expect(readUnnumberedPrintRun("Mike PR200 Trout PR100")).toEqual({
-      name: "Mike Trout PR100",
-      unnumberedPrintRun: 200,
+      name: "Mike PR200 Trout",
+      unnumberedPrintRun: 100,
     });
   });
 
@@ -218,14 +218,14 @@ describe("a PR token in its own brackets (NEO-790)", () => {
     expect(readBracketedUnnumberedPrintRun(input)).toEqual({ name: input });
   });
 
-  test("a bracketed token beside an unbracketed one: the first in the text is the run, the later one stays", () => {
+  test("a bracketed token beside an unbracketed one: the last in the text is the run, the earlier one stays", () => {
     expect(readUnnumberedPrintRun("Darian (PR100) Mensah PR200")).toEqual({
-      name: "Darian Mensah PR200",
-      unnumberedPrintRun: 100,
+      name: "Darian (PR100) Mensah",
+      unnumberedPrintRun: 200,
     });
     expect(readUnnumberedPrintRun("Darian PR200 Mensah (PR100)")).toEqual({
-      name: "Darian Mensah (PR100)",
-      unnumberedPrintRun: 200,
+      name: "Darian PR200 Mensah",
+      unnumberedPrintRun: 100,
     });
   });
 
@@ -261,8 +261,8 @@ describe("takeUnnumberedPrintRun (NEO-790)", () => {
     expect(takeUnnumberedPrintRun(input)).toEqual({ text, run });
   });
 
-  test("text with no token comes back untouched; two runs: the first is taken, the later stays", () => {
+  test("text with no token comes back untouched; two runs: the last is taken, the earlier stays", () => {
     expect(takeUnnumberedPrintRun("Miami Hurricanes")).toEqual({ text: "Miami Hurricanes" });
-    expect(takeUnnumberedPrintRun("A PR1 B PR2")).toEqual({ text: "A B PR2", run: 1 });
+    expect(takeUnnumberedPrintRun("A PR1 B PR2")).toEqual({ text: "A PR1 B", run: 2 });
   });
 });

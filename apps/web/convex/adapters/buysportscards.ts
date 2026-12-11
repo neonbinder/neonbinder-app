@@ -1377,7 +1377,7 @@ function takeChipsFrom(names: readonly string[]): { names: string[]; chips: stri
  * "LL") for `normalizeBscAttributeTokens`, the one reader of a card's tokens.
  * Jason: "this is true of all attributes not just Print Run". A team text that
  * is nothing but those tokens comes back empty: no team, never a team named
- * "LL". With two PR tokens the first is the run and the later one stays in
+ * "LL". With two PR tokens the last is the run and the earlier one stays in
  * the team text, as everywhere else.
  */
 export function takeBscTeamAttributeTokens(teamName: string): {
@@ -2790,6 +2790,14 @@ export type BscCardTeamValue = {
    * tokens. Empty on a failed call.
    */
   attributeTokens: string[];
+  /**
+   * NEO-790 — only the tokens read off the TEAM text ("PR5493", "LL" in
+   * "Seattle Mariners PR5493"), a subset of `attributeTokens`. Empty when the
+   * team text carried none, was the attribute label, or the call failed. The
+   * fresh fetch forwards these alone: a card-listing-only token (its
+   * `playerAttribute`) is not a team's.
+   */
+  teamAttributeTokens: string[];
   /** NEO-345 — the print run those tokens carry (`SN<n>`, `1/1`), if any. */
   printRun?: number;
 };
@@ -2828,6 +2836,7 @@ async function fetchBscCardTeamNameRaw(
     rawTeamName: "",
     success: false,
     attributeTokens: [],
+    teamAttributeTokens: [],
   };
   for (let attempt = 1; attempt <= BSC_TEAM_LOOKUP_MAX_ATTEMPTS; attempt += 1) {
     if (stop?.rateLimited) break;
@@ -2996,6 +3005,7 @@ async function fetchBscCardTeamNameAttempt(
         rawTeamName,
         success: true,
         attributeTokens,
+        teamAttributeTokens: fromTeam.tokens,
         ...(printRun !== undefined ? { printRun } : {}),
       },
     };
@@ -3173,6 +3183,8 @@ const bscCardTeamLookupValidator = v.object({
   success: v.boolean(),
   // NEO-345 — see `BscCardTeamValue`. Empty on a failed call.
   attributeTokens: v.array(v.string()),
+  // NEO-790 — the subset read off the team text. Empty on a failed call.
+  teamAttributeTokens: v.array(v.string()),
   printRun: v.optional(v.number()),
   // PR 451 (NEO-487) — this card was never asked: the lookup stopped (a 429,
   // the call gate refusing, or a wave in which every card failed) first.
@@ -3265,7 +3277,8 @@ export const fetchBscCardTeamNames = internalAction({
         );
         askNow.forEach((idx, k) => {
           const bscCardId = args.bscCardIds[idx];
-          const { rawTeamName, teamNames, success, attributeTokens, printRun } = results[k];
+          const { rawTeamName, teamNames, success, attributeTokens, teamAttributeTokens, printRun } =
+            results[k];
           // A failed call never carries a value (`fetchBscCardTeamNameRaw`
           // returns both forms empty), so nothing downstream can attach a team
           // the call did not return.
@@ -3278,6 +3291,7 @@ export const fetchBscCardTeamNames = internalAction({
                   teamNames,
                   success,
                   attributeTokens,
+                  teamAttributeTokens,
                   ...(printRun !== undefined ? { printRun } : {}),
                 }
               : {
@@ -3286,6 +3300,7 @@ export const fetchBscCardTeamNames = internalAction({
                   teamNames: [],
                   success,
                   attributeTokens: [],
+                  teamAttributeTokens: [],
                 },
           );
         });
@@ -3303,6 +3318,7 @@ export const fetchBscCardTeamNames = internalAction({
             teamNames: [],
             success: false,
             attributeTokens: [],
+            teamAttributeTokens: [],
             skipped: true,
           },
         );

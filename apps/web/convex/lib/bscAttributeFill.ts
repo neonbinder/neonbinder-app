@@ -129,6 +129,15 @@ export function mergeBscAttributeFill(
       add(`SN${callerPrintRun}`);
     }
   }
+  // NEO-790: BSC's unnumbered run that disagrees with the row's own is kept
+  // as a raw token, the way a disagreeing serial run is kept as "SN<n>".
+  if (
+    row.unnumberedPrintRun !== undefined &&
+    incoming.unnumberedPrintRun !== undefined &&
+    incoming.unnumberedPrintRun !== row.unnumberedPrintRun
+  ) {
+    add(`PR${incoming.unnumberedPrintRun}`);
+  }
   if (numbered) add("NUM");
 
   return { merged, printRun, unnumberedPrintRun: unnumberedRun, printRunDisagreement };

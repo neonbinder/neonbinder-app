@@ -88,6 +88,7 @@ describe("fetchBscCardTeamNames", () => {
         teamNames: ["New York Yankees"],
         success: true,
         attributeTokens: [],
+        teamAttributeTokens: [],
       },
       {
         bscCardId: "bsc-2",
@@ -95,6 +96,7 @@ describe("fetchBscCardTeamNames", () => {
         teamNames: ["Boston Red Sox"],
         success: true,
         attributeTokens: [],
+        teamAttributeTokens: [],
       },
     ]);
   });
@@ -121,8 +123,9 @@ describe("fetchBscCardTeamNames", () => {
         teamNames: ["New York Yankees"],
         success: true,
         attributeTokens: [],
+        teamAttributeTokens: [],
       },
-      { bscCardId: "bsc-2", rawTeamName: "", teamNames: [], success: true, attributeTokens: [] },
+      { bscCardId: "bsc-2", rawTeamName: "", teamNames: [], success: true, attributeTokens: [], teamAttributeTokens: [] },
     ]);
   });
 
@@ -151,9 +154,10 @@ describe("fetchBscCardTeamNames", () => {
         teamNames: ["New York Yankees"],
         success: true,
         attributeTokens: [],
+        teamAttributeTokens: [],
       },
-      { bscCardId: "bsc-2", rawTeamName: "", teamNames: [], success: false, attributeTokens: [] },
-      { bscCardId: "bsc-3", rawTeamName: "", teamNames: [], success: false, attributeTokens: [] },
+      { bscCardId: "bsc-2", rawTeamName: "", teamNames: [], success: false, attributeTokens: [], teamAttributeTokens: [] },
+      { bscCardId: "bsc-3", rawTeamName: "", teamNames: [], success: false, attributeTokens: [], teamAttributeTokens: [] },
     ]);
   });
 
@@ -242,6 +246,7 @@ describe("fetchBscCardTeamNames", () => {
         teamNames: ["Cleveland Guardians", "Washington Nationals"],
         success: true,
         attributeTokens: [],
+        teamAttributeTokens: [],
       },
     ]);
   });
@@ -265,6 +270,7 @@ describe("fetchBscCardTeamNames", () => {
         teamNames: ["Bodø/Glimt"],
         success: true,
         attributeTokens: [],
+        teamAttributeTokens: [],
       },
     ]);
   });
@@ -281,7 +287,7 @@ describe("fetchBscCardTeamNames", () => {
     );
 
     expect(result).toEqual([
-      { bscCardId: "bsc-1", rawTeamName: raw, teamNames: [], success: true, attributeTokens: [] },
+      { bscCardId: "bsc-1", rawTeamName: raw, teamNames: [], success: true, attributeTokens: [], teamAttributeTokens: [] },
     ]);
     // Flagged, with the card id only: never the marketplace text.
     const logged = warn.mock.calls.map((c) => c.join(" ")).join("\n");
@@ -307,7 +313,7 @@ describe("fetchBscCardTeamNames", () => {
 
     // Dropped, never truncated.
     expect(result).toEqual([
-      { bscCardId: "bsc-1", rawTeamName: "", teamNames: [a, b], success: true, attributeTokens: [] },
+      { bscCardId: "bsc-1", rawTeamName: "", teamNames: [a, b], success: true, attributeTokens: [], teamAttributeTokens: [] },
     ]);
     expect(warn.mock.calls.map((c) => c.join(" ")).join("\n")).not.toContain(a);
     warn.mockRestore();
@@ -327,7 +333,7 @@ describe("fetchBscCardTeamNames", () => {
     // One 200-char part is over-length and dropped; raw is dropped: nothing
     // to carry. BSC still ANSWERED (NEO-335), so the entry is not a failure.
     expect(result).toEqual([
-      { bscCardId: "bsc-1", rawTeamName: "", teamNames: [], success: true, attributeTokens: [] },
+      { bscCardId: "bsc-1", rawTeamName: "", teamNames: [], success: true, attributeTokens: [], teamAttributeTokens: [] },
     ]);
   });
 });
@@ -376,6 +382,7 @@ describe("fetchBscCardTeamNames — attribute tokens (NEO-345)", () => {
         teamNames: ["Seattle Mariners"],
         success: true,
         attributeTokens: ["AU", "SN50"],
+        teamAttributeTokens: [],
         printRun: 50,
       },
       {
@@ -384,6 +391,7 @@ describe("fetchBscCardTeamNames — attribute tokens (NEO-345)", () => {
         teamNames: ["Detroit Tigers"],
         success: true,
         attributeTokens: ["FY", "AU", "RC"],
+        teamAttributeTokens: [],
       },
       {
         bscCardId: "bsc-3",
@@ -391,6 +399,7 @@ describe("fetchBscCardTeamNames — attribute tokens (NEO-345)", () => {
         teamNames: ["Boston Red Sox"],
         success: true,
         attributeTokens: [],
+        teamAttributeTokens: [],
       },
     ]);
   });
@@ -416,6 +425,7 @@ describe("fetchBscCardTeamNames — attribute tokens (NEO-345)", () => {
         teamNames: [],
         success: true,
         attributeTokens: ["AU", "SN1"],
+        teamAttributeTokens: [],
         printRun: 1,
       },
     ]);

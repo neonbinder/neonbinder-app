@@ -48,10 +48,10 @@ describe("takeBscTeamAttributeTokens", () => {
     });
   });
 
-  test("two different runs: the first is the run, the later token stays in the team text", () => {
+  test("two different runs: the last is the run, the earlier token stays in the team text", () => {
     expect(takeBscTeamAttributeTokens("Seattle PR100 Mariners PR200")).toEqual({
-      team: "Seattle Mariners PR200",
-      tokens: ["PR100"],
+      team: "Seattle PR100 Mariners",
+      tokens: ["PR200"],
     });
   });
 
@@ -130,12 +130,28 @@ describe("fetchBscCardTeamNames reads the team value's attribute tokens", () => 
     });
   });
 
-  test("a run on the team and a different run in BSC's tokens: BSC's own list is first, so its run wins and the other stays raw", async () => {
+  test("a run on the team and a different run in BSC's tokens: the team's token comes last, so its run wins and the other stays raw", async () => {
     const answer = await lookup({ teamName: "Seattle Mariners PR200", playerAttribute: "PR100" });
     expect(normalizeBscAttributeTokens(answer.attributeTokens)).toEqual({
-      attributes: ["PR200"],
-      unnumberedPrintRun: 100,
+      attributes: ["PR100"],
+      unnumberedPrintRun: 200,
     });
     expect(answer.teamNames).toEqual(["Seattle Mariners"]);
+  });
+
+  test("teamAttributeTokens holds only what the team text carried, never the card listing's own tokens", async () => {
+    expect(await lookup({ teamName: "Seattle Mariners PR5493 LL", playerAttribute: "AU, RC" })).toMatchObject({
+      attributeTokens: ["AU", "RC", "PR5493", "LL"],
+      teamAttributeTokens: ["PR5493", "LL"],
+    });
+    expect(await lookup({ teamName: "Seattle Mariners", playerAttribute: "AU" })).toMatchObject({
+      attributeTokens: ["AU"],
+      teamAttributeTokens: [],
+    });
+    // The attribute label in the team slot is no team text: its tokens are the card listing's.
+    expect(await lookup({ teamName: "AU  SN1" })).toMatchObject({
+      attributeTokens: ["AU", "SN1"],
+      teamAttributeTokens: [],
+    });
   });
 });

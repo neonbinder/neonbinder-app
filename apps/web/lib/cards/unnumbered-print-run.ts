@@ -68,11 +68,11 @@ export function isUnnumberedPrintRun(n: unknown): n is number {
 }
 
 /**
- * `name` without its first "PR<n>" token, and the number. NEO-790: the token is
+ * `name` without its last "PR<n>" token, and the number. NEO-790: the token is
  * read wherever it stands as its own token ("Darian Mensah PR5493 RC",
- * "Darian Mensah PR: 5,493 - Miami"), not only last. The FIRST token found is
- * the run and is the only one taken off; any later one stays in the text as it
- * came (the first wins, as the checklist columns' `??=` always has). A number
+ * "Darian Mensah PR: 5,493 - Miami"), not only last. The LAST token found is
+ * the run and is the only one taken off; any earlier one stays in the text as
+ * it came (the last wins, as main, which read only the trailing token). A number
  * outside 1..1,000,000 (that token stays in the name, and is not "found"), a
  * token that is not its own ("SPR12") and a name that is only "PR12" are left
  * exactly as they came. `unnumberedPrintRun` is absent (not undefined-valued)
@@ -124,17 +124,17 @@ function readTokens(
     }
   }
   if (found.length === 0) return { name };
-  const first = found.reduce((a, b) => (b.from < a.from ? b : a));
-  const rest = (name.slice(0, first.from) + name.slice(first.to)).trim();
+  const chosen = found.reduce((a, b) => (b.from > a.from ? b : a));
+  const rest = (name.slice(0, chosen.from) + name.slice(chosen.to)).trim();
   if (!rest) return { name };
-  return { name: rest, unnumberedPrintRun: first.run };
+  return { name: rest, unnumberedPrintRun: chosen.run };
 }
 
 /**
  * NEO-790: a text that may be nothing but the token. "PR5493" / "(PR 5493)"
  * alone is the run and leaves NO text (a team cell, a tag cell or a line piece
  * that is only the token must not stay behind as a "team named PR5493"); any
- * other text has its first token read out as `readUnnumberedPrintRun` does.
+ * other text has its last token read out as `readUnnumberedPrintRun` does.
  */
 export function takeUnnumberedPrintRun(text: string): { text: string; run?: number } {
   const whole = unnumberedPrintRunFromToken(text);

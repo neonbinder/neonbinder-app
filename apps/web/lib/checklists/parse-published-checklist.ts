@@ -225,9 +225,10 @@ export type PublishedChecklistRow = {
    * NEO-714: a print run that is known but not serial numbered, printed as
    * "PR25812" or "PR: 25,812" in a name cell, a team cell or part, a bracket
    * of its own ("(PR25812)") or a line's notes (NEO-790: any source's text,
-   * wherever the token stands; the first one read is the run). Taken off the
-   * text it stood in (`splitUnnumberedPrintRun`, `takeUnnumberedPrintRun`); a
-   * whole number from 1 to 1,000,000. Never a /N.
+   * wherever the token stands; the last one read is the run, and a plain
+   * token wins over a bracketed one in the same cell). Taken off the text it
+   * stood in (`splitUnnumberedPrintRun`, `takeUnnumberedPrintRun`); a whole
+   * number from 1 to 1,000,000. Never a /N.
    */
   unnumberedPrintRun?: number;
   /**
@@ -780,30 +781,29 @@ function readPlayers(cell: string): { names: string[]; unnumberedPrintRun?: numb
  * NEO-790: a cell's print run, with a lone token in its own brackets
  * ("(PR5493)", "[PR 5493]") read off the raw text first, because the cleaners
  * drop every bracket as a note and would take it unread, then `clean`, then the
- * token wherever it stands. The first token read is the run (a lone bracketed
- * token before a plain one); a later token stays in the text as it was.
+ * token wherever it stands. A plain token wins over a bracketed one in the same
+ * cell, as production ("Smith PR6 (PR5)" is Smith, run 6).
  */
 function splitCellPrintRun(
   raw: string,
   clean: (text: string) => string,
 ): { name: string; unnumberedPrintRun?: number } {
   const bracketed = readBracketedUnnumberedPrintRun(raw);
-  if (bracketed.unnumberedPrintRun !== undefined) {
-    return { name: clean(bracketed.name), unnumberedPrintRun: bracketed.unnumberedPrintRun };
-  }
-  return splitUnnumberedPrintRun(clean(raw));
+  const split = splitUnnumberedPrintRun(clean(bracketed.name));
+  const run = split.unnumberedPrintRun ?? bracketed.unnumberedPrintRun;
+  return run === undefined ? { name: split.name } : { name: split.name, unnumberedPrintRun: run };
 }
 
 /**
  * NEO-790: the same for a text where the token may be ALL of it (a team cell,
- * a line piece): "PR5493" alone is the run and leaves no text.
+ * a line piece): "PR5493" alone is the run and leaves no text. The plain token
+ * wins over a bracketed one, as in `splitCellPrintRun`.
  */
 function takeCellPrintRun(raw: string): { text: string; run?: number } {
   const bracketed = readBracketedUnnumberedPrintRun(raw);
-  if (bracketed.unnumberedPrintRun !== undefined) {
-    return { text: bracketed.name, run: bracketed.unnumberedPrintRun };
-  }
-  return takeUnnumberedPrintRun(raw);
+  const plain = takeUnnumberedPrintRun(bracketed.name);
+  const run = plain.run ?? bracketed.unnumberedPrintRun;
+  return run === undefined ? { text: plain.text } : { text: plain.text, run };
 }
 
 /**

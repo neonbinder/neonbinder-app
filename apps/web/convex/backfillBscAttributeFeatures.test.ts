@@ -288,15 +288,15 @@ describe("backfillBscAttributeFeatures — an unnumbered print-run token (NEO-79
     expect((await get(differs))!.unnumberedPrintRun).toBe(100);
   });
 
-  test("two different PR tokens on a row: the first is the run and leaves, the later one stays raw", async () => {
+  test("two different PR tokens on a row: the last is the run and leaves, the earlier one stays raw", async () => {
     const t = convexTest(schema, modules);
     const { leafId } = await seedLeaf(t);
     const two = await seedCard(t, leafId, "1", { attributes: ["PR100", "PR200"] });
     process.env[ENV_FLAG] = "1";
     await walk(t, { confirm: "BACKFILL" });
     const row = (await t.run(async (ctx) => ctx.db.get(two)))!;
-    expect(row.unnumberedPrintRun).toBe(100);
-    expect(row.attributes).toEqual(["PR200"]);
+    expect(row.unnumberedPrintRun).toBe(200);
+    expect(row.attributes).toEqual(["PR100"]);
   });
 });
 

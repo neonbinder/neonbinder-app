@@ -20352,11 +20352,13 @@ export const fetchCardChecklist = action({
                   ...(lookup.teamNames.length > 0
                     ? { teamNames: lookup.teamNames }
                     : {}),
-                  // NEO-790 — the attribute tokens the answer carries (a
-                  // print run or chip BSC printed only in the team value
-                  // among them), filled onto the candidate fill-empty.
-                  ...(lookup.attributeTokens && lookup.attributeTokens.length > 0
-                    ? { attributeTokens: lookup.attributeTokens }
+                  // NEO-790 — the tokens read off the team text alone (a
+                  // print run or chip BSC printed only in the team value),
+                  // filled onto the candidate fill-empty. The card-listing's
+                  // own tokens are not forwarded on this path.
+                  ...(lookup.teamAttributeTokens &&
+                  lookup.teamAttributeTokens.length > 0
+                    ? { attributeTokens: lookup.teamAttributeTokens }
                     : {}),
                   teamLookup: "answered" as const,
                 };

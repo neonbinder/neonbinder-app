@@ -155,9 +155,9 @@ export type NormalizedBscAttributes = {
   printRun?: number;
   /**
    * NEO-790: a "PR5493" token is a print run that is NOT serial numbered. The
-   * first such token leaves `attributes` and comes back here, never as `NUM`
-   * or `printRun`; a later token naming a different run stays in `attributes`
-   * as the raw token. Absent when no token named one.
+   * last such token is the run: it leaves `attributes` and comes back here,
+   * never as `NUM` or `printRun`; an earlier token naming a different run
+   * stays in `attributes` as the raw token. Absent when no token named one.
    */
   unnumberedPrintRun?: number;
 };
@@ -181,19 +181,22 @@ export function normalizeBscAttributeTokensDetailed(
 
   const printRunTokens: string[] = [];
   const printRuns = new Set<number>();
+  // NEO-790: the LAST print-run token is the card's run (as main reads only
+  // the trailing token).
   let unnumberedRun: number | undefined;
+  for (const raw of tokens) {
+    const found = unnumberedPrintRunFromToken(raw.trim());
+    if (found !== undefined) unnumberedRun = found;
+  }
   for (const raw of tokens) {
     const token = raw.trim();
     if (!token) continue;
     const upper = token.toUpperCase();
     const unnumbered = unnumberedPrintRunFromToken(token);
-    // NEO-790: the FIRST print-run token is the card's run and leaves the
-    // list. A later one with the same run is that run again; a later DIFFERENT
-    // one is not guessed at and stays a raw attribute token like any other.
-    if (unnumbered !== undefined && (unnumberedRun === undefined || unnumbered === unnumberedRun)) {
-      unnumberedRun ??= unnumbered;
-      continue;
-    }
+    // A token naming the run (the last one's) is that run again and leaves
+    // the list; a token naming a DIFFERENT run is not guessed at and stays a
+    // raw attribute token like any other.
+    if (unnumbered !== undefined && unnumbered === unnumberedRun) continue;
     if (isBareSerialToken(token)) {
       push("NUM");
       continue;
