@@ -91,6 +91,8 @@ vi.mock("../../convex/_generated/api", () => ({
     selectorOptions: {
       getSelectorOptions: "selectorOptions.getSelectorOptions",
     },
+    // NEO-792: the league select in the player panel.
+    leagues: { list: "leagues.list" },
     // NEO-677: what MLB's nightly sync asks, read by the toggle, the row
     // glyphs, the review list and the panel's block.
     mlbSyncSuggestions: {
@@ -237,6 +239,23 @@ const SPORTS = [
     value: "Football",
     sportConfig: { managingStintLabel: "Head coach" },
   },
+];
+
+/** NEO-792 — a sport row carrying the NB teamless flag, for the panel's gating. */
+const TENNIS = {
+  _id: "sport-tennis",
+  _creationTime: 1,
+  level: "sport",
+  value: "Tennis",
+  teamlessSport: { setAt: 1, setByUserId: "u1" },
+};
+/** What `getSelectorOptions` answers; a NEO-792 test swaps in the teamless sport. */
+let sportsAnswer: unknown[] = SPORTS;
+
+const LEAGUES = [
+  { _id: "lg-atp", _creationTime: 1, name: "ATP Tour", abbreviation: "ATP", sportId: "sport-tennis" },
+  { _id: "lg-wta", _creationTime: 1, name: "WTA Tour", sportId: "sport-tennis" },
+  { _id: "lg-mlb", _creationTime: 1, name: "Major League Baseball", abbreviation: "MLB", sportId: "sport-baseball" },
 ];
 
 const GRIFFEY = {
@@ -488,7 +507,9 @@ const loadingIds = new Set<string>();
 function routeQuery(ref: string, args: Record<string, unknown>): unknown {
   switch (ref) {
     case "selectorOptions.getSelectorOptions":
-      return SPORTS;
+      return sportsAnswer;
+    case "leagues.list":
+      return LEAGUES.filter((l) => l.sportId === args.sportId);
     case "players.listForManagement":
       return management;
     case "players.search":
@@ -530,6 +551,7 @@ function routeQuery(ref: string, args: Record<string, unknown>): unknown {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  sportsAnswer = SPORTS;
   for (const key of Object.keys(seenArgs)) delete seenArgs[key];
   lastPickerSportId = null;
   // the id queries answer out of this map and two NEO-235 tests move a row
@@ -4338,5 +4360,158 @@ describe("NEO-726: the merged notice keeps focus", () => {
     await waitFor(() => expect(document.activeElement).toBe(notice));
     expect(screen.getByRole("heading", { level: 3, name: "Mike Trout" })).toBeTruthy();
     expect(document.activeElement).toBe(notice);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-792 — Country, League and Career years in the player panel
+// ---------------------------------------------------------------------------
+
+describe("NEO-792: country, league and career years", () => {
+  const NAVRATILOVA = {
+    _id: "p-nav",
+    _creationTime: 7,
+    name: "Martina Navratilova",
+    nameNormalized: "martina navratilova",
+    sportId: "sport-tennis",
+    lastUpdated: 1,
+  };
+
+  function openPlayer(player: Record<string, unknown>, teamless: boolean) {
+    sportsAnswer = teamless ? [...SPORTS, TENNIS] : SPORTS;
+    PLAYERS_BY_ID[player._id as string] = player;
+    management = { players: [player], totalCount: 1, truncated: false } as never;
+    render(<PlayerManagement />);
+    fireEvent.click(
+      screen.getByRole("button", { name: new RegExp(player.name as string) }),
+    );
+  }
+  const save = () => fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+
+  afterEach(() => {
+    delete PLAYERS_BY_ID["p-nav"];
+  });
+
+  it("shows Country for every player but League and Career years only for a teamless sport", () => {
+    openPlayer(TROUT, false);
+    expect(screen.getByLabelText("Country")).toBeTruthy();
+    expect(screen.queryByLabelText("League")).toBeNull();
+    expect(screen.queryByLabelText("Career from year")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Career years" })).toBeNull();
+    // No league read is made for a panel that does not show the field.
+    expect(lastArgs("leagues.list")).toBeUndefined();
+    cleanup();
+
+    openPlayer(NAVRATILOVA, true);
+    expect(screen.getByLabelText("Country")).toBeTruthy();
+    expect(screen.getByLabelText("League")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Career years" })).toBeTruthy();
+    expect(screen.getByLabelText("Career from year")).toBeTruthy();
+    expect(screen.getByLabelText("Career to year")).toBeTruthy();
+    // The league choices are the home sport's own.
+    expect(lastArgs("leagues.list")).toEqual({ sportId: "sport-tennis" });
+    const options = within(screen.getByLabelText("League"))
+      .getAllByRole("option")
+      .map((o) => o.textContent);
+    expect(options).toEqual(["— none —", "ATP Tour (ATP)", "WTA Tour"]);
+  });
+
+  it("shows League and Career years on a team sport once the row holds a value", () => {
+    openPlayer({ ...TROUT, leagueId: "lg-mlb" }, false);
+    expect(screen.getByLabelText("League")).toHaveProperty("value", "lg-mlb");
+    expect(screen.queryByLabelText("Career from year")).toBeNull();
+    cleanup();
+
+    openPlayer({ ...TROUT, careerYears: { from: 2011 } }, false);
+    expect(screen.queryByLabelText("League")).toBeNull();
+    expect(screen.getByLabelText("Career from year")).toHaveProperty("value", "2011");
+    expect(screen.getByLabelText("Career to year")).toHaveProperty("value", "");
+  });
+
+  it("saves Country, League and Career years with the right arguments", async () => {
+    openPlayer(NAVRATILOVA, true);
+    fireEvent.change(screen.getByLabelText("Country"), {
+      target: { value: "  Czechoslovakia " },
+    });
+    fireEvent.change(screen.getByLabelText("League"), { target: { value: "lg-wta" } });
+    fireEvent.change(screen.getByLabelText("Career from year"), {
+      target: { value: "1973" },
+    });
+    fireEvent.change(screen.getByLabelText("Career to year"), {
+      target: { value: "2006" },
+    });
+    save();
+    await waitFor(() =>
+      expect(mockSavePlayerFields).toHaveBeenCalledWith({
+        id: "p-nav",
+        country: "Czechoslovakia",
+        leagueId: "lg-wta",
+        careerYears: { from: 1973, to: 2006 },
+      }),
+    );
+  });
+
+  it("sends only a from year when To is left blank (still active)", async () => {
+    openPlayer(NAVRATILOVA, true);
+    fireEvent.change(screen.getByLabelText("Career from year"), {
+      target: { value: "2015" },
+    });
+    save();
+    await waitFor(() =>
+      expect(mockSavePlayerFields).toHaveBeenCalledWith({
+        id: "p-nav",
+        careerYears: { from: 2015 },
+      }),
+    );
+  });
+
+  it("sends null for each field that is cleared", async () => {
+    openPlayer(
+      {
+        ...NAVRATILOVA,
+        country: "Czechoslovakia",
+        leagueId: "lg-wta",
+        careerYears: { from: 1973, to: 2006 },
+      },
+      true,
+    );
+    fireEvent.change(screen.getByLabelText("Country"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("League"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Career from year"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Career to year"), { target: { value: "" } });
+    save();
+    await waitFor(() =>
+      expect(mockSavePlayerFields).toHaveBeenCalledWith({
+        id: "p-nav",
+        country: null,
+        leagueId: null,
+        careerYears: null,
+      }),
+    );
+  });
+
+  it("sends only the field that changed", async () => {
+    openPlayer({ ...NAVRATILOVA, country: "Czechoslovakia", careerYears: { from: 1973 } }, true);
+    fireEvent.change(screen.getByLabelText("Career to year"), { target: { value: "2006" } });
+    save();
+    await waitFor(() =>
+      expect(mockSavePlayerFields).toHaveBeenCalledWith({
+        id: "p-nav",
+        careerYears: { from: 1973, to: 2006 },
+      }),
+    );
+  });
+
+  it("refuses a to year before the from year, and a year out of bounds, before anything is sent", async () => {
+    openPlayer(NAVRATILOVA, true);
+    fireEvent.change(screen.getByLabelText("Career from year"), { target: { value: "2000" } });
+    fireEvent.change(screen.getByLabelText("Career to year"), { target: { value: "1990" } });
+    expect(screen.getByText("The to year can't be before the from year.")).toBeTruthy();
+    save();
+    fireEvent.change(screen.getByLabelText("Career to year"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Career from year"), { target: { value: "20999" } });
+    save();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockSavePlayerFields).not.toHaveBeenCalled();
   });
 });
