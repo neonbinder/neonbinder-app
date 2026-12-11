@@ -20,7 +20,7 @@
 // read-only visitor", SET-REGISTRY.md; this is still its only fetcher).
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { BSC_PATH, bscFault } from "../../support/bscFake";
-import { editCardButton, escapeRe } from "../../support/cards";
+import { escapeRe } from "../../support/cards";
 import { expectAfterMarketplace } from "../../support/marketplace-wait";
 import {
   CHECKLISTS,
@@ -74,9 +74,9 @@ test(
       // told why.
       await expect(page.getByText(/#FS-[0-9]/).first()).toBeVisible();
       await expect(page.getByText("BSC", { exact: true }).first()).toBeVisible();
-      // R2: the absence below is read with #FS-1's row on screen (the list sorts by number, so
-      // the first row), and no row wears a "BSC only" badge any more (NEO-793).
-      await expect(editCardButton(page, "FS-1")).toBeVisible();
+      // R2: the absence below is read with the kept FS rows on screen, and no row
+      // wears a "BSC only" badge any more (NEO-793).
+      await expect(page.getByRole("button", { name: /^Edit card FS-\d+, / }).first()).toBeVisible();
       await expect(page.getByText("BSC only", { exact: true })).toBeHidden();
       await expect(page.getByText("SL", { exact: true })).toBeHidden();
       await expect(page.getByText("SportLots is on pause.")).toBeVisible();
