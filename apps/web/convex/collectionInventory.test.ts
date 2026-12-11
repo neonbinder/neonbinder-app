@@ -1013,6 +1013,17 @@ describe("inventoryCards", () => {
       expect((await only(s, [s.fx.strawberry2], s.boxA)).items).toEqual([]);
     });
 
+    test("a card's boxes read in the walk's shelf order (Unsorted, then oldest box), whatever order its lines were added", async () => {
+      const s = await setup();
+      await add(s, s.fx.gooden1, { homeId: s.boxB, quantity: 1 });
+      await add(s, s.fx.gooden1, { homeId: s.boxA, quantity: 2 });
+      await add(s, s.fx.gooden1, { homeId: s.sys.unsortedId, quantity: 3 });
+      const walk = await s.me.query(api.collectionInventory.inventoryCards, {});
+      const byId = await only(s, [s.fx.gooden1]);
+      expect(byId.items[0].boxes.map((b) => b.boxId)).toEqual([s.sys.unsortedId, s.boxA, s.boxB]);
+      expect(byId.items[0].boxes).toEqual(walk.items[0].boxes);
+    });
+
     test("a binder copy, Main's copy and another collector's copy are never returned", async () => {
       const s = await setup();
       await add(s, s.fx.gooden1, { homeId: s.binder });

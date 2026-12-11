@@ -2072,6 +2072,50 @@ describe("the Inventory list and quick counts (NEO-364)", () => {
       expect(result.current!.truncated).toBe(false);
     });
 
+    it("NEO-794: `matching` over one box asks for every match, so a box match past the first `limit` overall is listed", () => {
+      loaded.set("collectionContainers:list", SHELF);
+      const asked: number[] = [];
+      // Only k250 (the 250th match overall) sits in the box.
+      loaded.set("collectionInventory:inventoryCards", (args: { cardIds?: string[]; boxId?: string }) => {
+        asked.push(args.cardIds?.length ?? 0);
+        return { items: (args.cardIds ?? []).filter((id) => id === "k250").map((id) => item(id)), goneCardIds: [], truncated: false };
+      });
+      hydrate();
+      const ids = Array.from({ length: 300 }, (_, i) => `k${i + 1}`);
+      const { result } = renderHook(() => useInventoryCards({ boxId: BOX, limit: 200, matching: new Set(ids) }), { wrapper });
+      expect(asked).toEqual([200, 100]);
+      expect(result.current!.items.map((i) => i.card.id)).toEqual(["k250"]);
+      expect(result.current!.truncated).toBe(false);
+    });
+
+    it("NEO-794: a box's matches are cut at `limit` after the merge, and say there are more", () => {
+      loaded.set("collectionContainers:list", SHELF);
+      loaded.set("collectionInventory:inventoryCards", (args: { cardIds?: string[] }) => ({
+        items: (args.cardIds ?? []).filter((id) => id === "k250" || id === "k260").map((id) => item(id, { lastUpdated: Number(id.slice(1)) })),
+        goneCardIds: [],
+        truncated: false,
+      }));
+      hydrate();
+      const ids = Array.from({ length: 300 }, (_, i) => `k${i + 1}`);
+      const { result } = renderHook(() => useInventoryCards({ boxId: BOX, limit: 1, matching: new Set(ids) }), { wrapper });
+      expect(result.current!.items.map((i) => i.card.id)).toEqual(["k260"]);
+      expect(result.current!.truncated).toBe(true);
+    });
+
+    it("NEO-794: a server that stopped at its line budget makes the list truncated", () => {
+      loaded.set("collectionContainers:list", SHELF);
+      loaded.set("collectionInventory:inventoryCards", (args: { cardIds?: string[] }) => ({
+        items: (args.cardIds ?? []).map((id) => item(id)),
+        goneCardIds: [],
+        truncated: true,
+      }));
+      hydrate();
+      const all = renderHook(() => useInventoryCards({ limit: 5, matching: new Set(["k1", "k2"]) }), { wrapper });
+      expect(all.result.current!.truncated).toBe(true);
+      const boxed = renderHook(() => useInventoryCards({ boxId: BOX, limit: 5, matching: new Set(["k1", "k2"]) }), { wrapper });
+      expect(boxed.result.current!.truncated).toBe(true);
+    });
+
     it("NEO-794: an empty `matching` lists nothing and asks for nothing", () => {
       loaded.set("collectionContainers:list", SHELF);
       loaded.set("collectionInventory:inventoryCards", () => {

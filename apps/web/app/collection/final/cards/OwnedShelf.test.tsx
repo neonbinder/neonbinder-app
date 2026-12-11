@@ -180,3 +180,62 @@ describe("My Cards' shelf, filtered (NEO-794)", () => {
     expect(tally()).toBe("No matches. Loosen a filter.");
   });
 });
+
+describe("My Cards' shelf, filtered: your own unlisted cards (NEO-794)", () => {
+  /** The demo store, but the owned list leads with one unlisted card and the owned search answers the first four others. */
+  function WithUnlisted({ children }: { children: ReactNode }) {
+    const base = useCollectionStore();
+    const data = {
+      ...base.data,
+      useOwnedCards: (o: Parameters<typeof base.data.useOwnedCards>[0]) => {
+        const real = base.data.useOwnedCards(o);
+        if (!real) return real;
+        const source = real.cards[0];
+        const unlisted = {
+          ...source,
+          id: "own-zzqx",
+          own: true,
+          players: [{ ...source.players[0], name: "Zzqx Rookie" }],
+        };
+        return { ...real, cards: [unlisted, ...real.cards] };
+      },
+      useOwnedSearch: (text: string, o: Parameters<typeof base.data.useOwnedSearch>[1]) => {
+        const real = base.data.useOwnedCards({ limit: 1000 });
+        const found = base.data.useOwnedSearch(text, o);
+        if (!text.trim()) return found;
+        return real ? { cardIds: real.cards.slice(0, 4).map((c) => c.id), complete: true } : undefined;
+      },
+    };
+    return <CollectionStoreContext.Provider value={{ ...base, data }}>{children}</CollectionStoreContext.Provider>;
+  }
+
+  it("lists an unlisted card among the matches by its place in the owned list, not pinned after every catalog match", () => {
+    render(
+      <Theme>
+        <MemoryRouter initialEntries={["/collection?tab=cards"]}>
+          <Routes>
+            <Route
+              path="/collection"
+              element={
+                <DemoCollectionProvider>
+                  <WithUnlisted>
+                    <FinalCollectionPage />
+                  </WithUnlisted>
+                </DemoCollectionProvider>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </Theme>,
+    );
+    fireEvent.click(within(shelf()).getByRole("button", { name: /^Every card I own/ }));
+    fireEvent.change(within(shelf()).getByRole("combobox", { name: "Sort by" }), { target: { value: "added" } });
+    fireEvent.change(within(shelf()).getByRole("textbox", { name: "Filter these cards" }), { target: { value: "zzqx" } });
+    const labels = cardNames();
+    expect(labels).toHaveLength(5);
+    const at = labels.findIndex((l) => l.includes(", unlisted"));
+    // The newest in the owned list: with the newest matches, never last.
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(at).toBeLessThan(labels.length - 1);
+  });
+});

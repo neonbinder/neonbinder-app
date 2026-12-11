@@ -404,6 +404,27 @@ describe("the Inventory list", () => {
       expect(tally()).toBe("No matches. Loosen a filter.");
     });
 
+    it("Up for Trade with a filter and nothing up for trade says so, not that nothing matches", () => {
+      renderList("/inventory?tab=cards&box=binder-trade-bait", undefined, (pile) => ({ ...pile, copies: [] }));
+      filter("skenes");
+      expect(screen.getByText("Nothing up for trade yet. Flag a card from its Details.")).toBeTruthy();
+      expect(screen.queryByText("Nothing here matches. Loosen a filter.")).toBeNull();
+    });
+
+    it("NEO-794: a filter offers Show more when the store says more matches remain, however few it listed", () => {
+      renderList("/inventory", (inv) => ({ ...inv, truncated: true }));
+      filter("skenes");
+      expect(items()).toHaveLength(1);
+      expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
+    });
+
+    it("NEO-794: a filter offers no Show more when the store holds every match", () => {
+      renderList("/inventory", (inv) => ({ ...inv, truncated: false }));
+      filter("skenes");
+      expect(items()).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    });
+
     it("NEO-794: every box and a picked box search the boxes' side only", () => {
       renderList();
       ownedSides.length = 0;

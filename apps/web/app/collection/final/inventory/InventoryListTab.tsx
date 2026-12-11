@@ -285,7 +285,12 @@ export default function InventoryListTab() {
   const visibleIds = visible.map((row) => row.card.id);
   const roving = useRoving(list, visibleIds);
   const focusFirstNew = useFocusFirstNew(visibleIds, roving.focusKey);
-  const fetchedAll = onTrade ? !tradePile?.truncated : !inv || inv.items.length < fetchLimit;
+  // A filter lists its matches by id, so the store's own `truncated` says whether more remain.
+  const fetchedAll = onTrade
+    ? !tradePile?.truncated
+    : matchIds
+      ? !inv || !inv.truncated
+      : !inv || inv.items.length < fetchLimit;
   const canShowMore = shown.length > visible.length || (!fetchedAll && visible.length === shown.length && shown.length > 0);
 
   // The headline: the boxes' own counts (Unsorted included), off the shelf.
@@ -318,7 +323,7 @@ export default function InventoryListTab() {
   // The container itself holds nothing: a filter did not empty it.
   const emptyHere = picked ? picked.count?.copies === 0 : !onTrade && counted && forSale === 0;
   // A text filter is applied inside the store (`matching`), so `rows` is already the matches.
-  const noneMatch = ((rows?.length ?? 0) > 0 || (matchIds !== null && !emptyHere)) && filtered;
+  const noneMatch = ((rows?.length ?? 0) > 0 || (!onTrade && matchIds !== null && !emptyHere)) && filtered;
   const counts =
     shown.length === 0
       ? "No cards"

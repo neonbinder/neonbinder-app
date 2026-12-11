@@ -699,6 +699,12 @@ export const inventoryCards = query({
           addLine(row, cardId);
         }
       }
+      // The walk meets boxes in shelf order, so a card's `boxes` read that way;
+      // this branch meets them in line order. Put them in the walk's order.
+      const place = new Map<string, number>(boxes.map((box, i) => [box._id, i]));
+      for (const entry of byCard.values()) {
+        entry.boxes.sort((a, b) => (place.get(a.boxId) ?? 0) - (place.get(b.boxId) ?? 0));
+      }
     } else {
       let read = 0;
       for (let i = 0; i < boxes.length; i += 1) {

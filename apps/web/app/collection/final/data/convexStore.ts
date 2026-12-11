@@ -1296,17 +1296,23 @@ function useCardCache(ids: readonly string[] | null): ReadonlyMap<string, Card |
 
 /**
  * NEO-794: the Inventory items of the cards in `matching` (an owned search's
- * matches, newest touched first), the first `limit` of them, asked of the
- * server by id in its own call size; `boxId` narrows to one box. `undefined`
- * while any call loads, or when `matching` is absent. Truncated when
- * `matching` holds more than `limit`.
+ * matches, newest touched first), asked of the server by id in its own call
+ * size. Every card: the first `limit` of them. `boxId` narrows to one box, and
+ * only the server knows which matches sit there, so every id is asked (up to
+ * the owned search's line ceiling) and the caller cuts at `limit` after the
+ * merge. `undefined` while any call loads, or when `matching` is absent.
+ * Truncated when `matching` holds more ids than were asked, or the server
+ * stopped at its own line budget.
  */
 function useMatchedInventory(
   matching: ReadonlySet<string> | undefined,
   limit: number,
   boxId: string | null,
 ): RawInventory | undefined {
-  const asked = useMemo(() => (matching ? [...matching].slice(0, limit) : null), [matching, limit]);
+  const asked = useMemo(
+    () => (matching ? [...matching].slice(0, boxId ? MAX_OWNED_SEARCH_LINES : limit) : null),
+    [matching, limit, boxId],
+  );
   const requests = useMemo(
     () =>
       Object.fromEntries(

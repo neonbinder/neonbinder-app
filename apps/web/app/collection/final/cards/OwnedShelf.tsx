@@ -105,6 +105,11 @@ function itemsOfCopies(copies: readonly Copy[], cards: readonly (Card | null)[] 
   return [...items.values()];
 }
 
+/** A newest-first position as a rank that sorts like a date does: 0 is the newest. */
+function recencyRank(position: number): string {
+  return String(99_999_999 - position).padStart(8, "0");
+}
+
 /**
  * "1 card", "12,345 cards", "5,000+ cards": every card count on this screen
  * (the rail, the status line, the grid's name), so they agree on the plural.
@@ -195,7 +200,6 @@ export default function OwnedShelf() {
     } else if (matchedIds) {
       if (!owned || !matchedCards || !matchedCopies) return undefined;
       const mine = collectionCopiesOfCards(matchedCopies) ?? {};
-      const n = matchedIds.length;
       list = [];
       matchedIds.forEach((id, i) => {
         const card = matchedCards[i];
@@ -205,20 +209,21 @@ export default function OwnedShelf() {
           card,
           count: Math.max(1, lines.reduce((sum, c) => sum + c.quantity, 0)),
           // Newest touched first, as the search answered: the rank sorts the same way a date does.
-          added: String(n - i).padStart(8, "0"),
+          added: recencyRank(i),
           graded: lines.some((c) => c.graded),
         });
       });
-      // The collector's own (unlisted) cards are in no catalog: matched by name, from the owned list.
-      for (const card of owned.cards) {
-        if (!card.own || !ownMatches(card, query) || matchedIds.includes(card.id)) continue;
-        list.push({
+      // The collector's own (unlisted) cards are in no catalog: matched by name, from the owned list,
+      // ranked by their place in it (newest touched first), as before the owned search.
+      owned.cards.forEach((card, i) => {
+        if (!card.own || !ownMatches(card, query) || matchedIds.includes(card.id)) return;
+        list!.push({
           card,
           count: owned.copiesByCard[card.id]?.quantity ?? 1,
-          added: "00000000",
+          added: recencyRank(i),
           graded: owned.copiesByCard[card.id]?.graded === true,
         });
-      }
+      });
     } else {
       list = ownedItems;
     }
