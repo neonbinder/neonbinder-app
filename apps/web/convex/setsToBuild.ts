@@ -81,6 +81,14 @@ const NO_BASE_PROBE_PARALLELS = 50;
  */
 export const NO_BASE_PROBE_BUDGET = 3000;
 
+/** The budget a call starts with. Test seam only: see `setNoBaseProbeBudgetForTest`. */
+let noBaseProbeBudget = NO_BASE_PROBE_BUDGET;
+
+/** Test seam: shrink the shared probe budget so a test need not seed 3000 rows. Call with no argument to restore. */
+export function setNoBaseProbeBudgetForTest(budget: number = NO_BASE_PROBE_BUDGET): void {
+  noBaseProbeBudget = budget;
+}
+
 type Row = Doc<"selectorOptions">;
 
 type Candidate = {
@@ -303,7 +311,7 @@ export const setsToBuild = query({
 
     const listed: Candidate[] = [];
     const probeBudget: ProbeBudget = {
-      left: NO_BASE_PROBE_BUDGET,
+      left: noBaseProbeBudget,
       exhausted: false,
       truncated: false,
     };

@@ -8,7 +8,7 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
-import { NO_BASE_PROBE_BUDGET, SETS_TO_BUILD_CAP } from "./setsToBuild";
+import { SETS_TO_BUILD_CAP, setNoBaseProbeBudgetForTest } from "./setsToBuild";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -785,6 +785,7 @@ describe("setsToBuild: a set with no Base (NEO-791)", () => {
 describe("setsToBuild: the no-Base probe is bounded (NEO-791)", () => {
   const PROBE = { inserts: 200, parallels: 50 };
   const read = (t: T) => asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+  afterEach(() => setNoBaseProbeBudgetForTest());
 
   /** A no-Base set whose Inserts type holds `n` card-less inserts: the probe reads n rows and no cards. */
   async function emptyInsertsSet(t: T, brand: Id<"selectorOptions">, name: string, n: number) {
@@ -821,9 +822,11 @@ describe("setsToBuild: the no-Base probe is bounded (NEO-791)", () => {
   });
 
   test("shared budget: candidates together reading exactly the budget are not truncated; one row more is", async () => {
-    const perSet = PROBE.inserts;
-    const full = Math.floor(NO_BASE_PROBE_BUDGET / perSet);
-    expect(full * perSet).toBe(NO_BASE_PROBE_BUDGET);
+    // A small budget through the test seam; the per-set read still sits below
+    // the insert cap, so only the shared budget can cut a probe short.
+    const perSet = 10;
+    const full = 3;
+    setNoBaseProbeBudgetForTest(full * perSet);
 
     const t = makeT();
     const { brand } = await world(t);
@@ -846,7 +849,7 @@ describe("setsToBuild: the no-Base probe is bounded (NEO-791)", () => {
     const last = await read(t);
     expect(last.truncated).toBe(true);
     expect(last.sets.map((x) => x.setId)).toContain(setId);
-  }, 30_000);
+  });
 });
 
 describe("setsToBuildDoor: a set with no Base (NEO-791)", () => {
