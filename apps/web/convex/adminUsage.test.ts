@@ -412,6 +412,26 @@ describe("compute", () => {
     }
   });
 
+  test("in a fall-back week the 25-hour day takes a line stamped past 24 hours in and one stamped just before its end", async () => {
+    // 06:00 UTC on Nov 4 is Central midnight: the window is Oct 28 to Nov 3, and Nov 1 (day 4) is 25 hours long.
+    const dstNow = Date.UTC(2026, 10, 4, 6, 0);
+    const { days, bounds } = centralDayWindow(dstNow);
+    expect(days[4]).toBe("2026-11-01");
+    expect(bounds[5] - bounds[4]).toBe(25 * HOUR);
+    vi.setSystemTime(bounds[0] - 14 * DAY);
+    const s = await setup();
+    await copy(s, "u1", s.homes.mets, 2, { addedAt: bounds[4] + 24 * HOUR + HOUR / 2 }); // past 24 h in, still Nov 1
+    await copy(s, "u1", s.homes.mets, 3, { addedAt: bounds[5] - 1 }); // the day's last instant
+    await copy(s, "u1", s.homes.mets, 5, { addedAt: bounds[5] }); // the next day's first instant
+    stubClerk(clerkRoster());
+    clockAt(dstNow);
+    await s.t.action(internal.adminUsage.compute, {});
+    const [row] = await snapshots(s.t);
+    expect(row.days).toEqual(days);
+    expect(row.everyone.collection.daily).toEqual([0, 0, 0, 0, 5, 5, 0]);
+    expect(row.everyone.collection.new7d).toBe(10);
+  });
+
   test("a second run replaces the row, and a stray extra row is dropped", async () => {
     const s = await setup();
     stubClerk(clerkRoster());

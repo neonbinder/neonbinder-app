@@ -36,7 +36,7 @@ function DailyTable({ data }: { data: DailyData }) {
           <tr key={day}>
             <th scope="row">{`${weekdayOf(day)} ${dayOf(day)}`}</th>
             {data.series.map((s) => (
-              <td key={s.key}>{s.values[i]}</td>
+              <td key={s.key}>{`${(s.values[i] ?? 0).toLocaleString("en-US")}${s.partial ? " or more" : ""}`}</td>
             ))}
           </tr>
         ))}
@@ -79,7 +79,7 @@ export default function UsageDailyBars({ view, days }: { view: UsageView; days: 
                   >
                     {s.values.map((v, i) => (
                       <div key={data.days[i]} className="flex min-w-0 flex-1 flex-col items-center justify-end">
-                        <span className="mb-0.5 whitespace-nowrap text-xs font-semibold text-ink">{v}</span>
+                        <span className="mb-0.5 whitespace-nowrap text-xs font-semibold text-ink">{`${v.toLocaleString("en-US")}${s.partial ? "+" : ""}`}</span>
                         <Bar px={Math.round(fraction(v, max) * BAR_AREA)} />
                       </div>
                     ))}

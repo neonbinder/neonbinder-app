@@ -91,6 +91,33 @@ describe("the daily usage bars", () => {
     expect(fri().map((c) => c.textContent)).toEqual(["2", "10", "1"]);
   });
 
+  it("groups thousands in the day's number and in the table, as the tiles do", () => {
+    const big = { ...snapshot, everyone: view([1, 0, 3, 2, 1, 4, 1], [5, 0, 12345, 3, 8, 2, 7], [0, 2, 1, 0, 5, 3, 0]) };
+    draw(big);
+    const fri = within(within(screen.getByRole("table", { name: TABLE })).getByRole("row", { name: /Fri Dec 4/ })).getAllByRole("cell");
+    expect(fri.map((c) => c.textContent)).toEqual(["3", "12,345", "1"]);
+    const sheet = screen.getByText("New per day, last 7 days").parentElement as HTMLElement;
+    expect(within(sheet).getByText("12,345")).toBeTruthy();
+  });
+
+  it("marks every day of a partial count as a lower bound: N+ over the bar, N or more in the table, and only that count", () => {
+    const everyone = view([1, 0, 3, 2, 1, 4, 1], [5, 0, 12345, 3, 8, 2, 7], [0, 2, 1, 0, 5, 3, 0]);
+    draw({ ...snapshot, everyone: { ...everyone, collection: { ...everyone.collection, partial: true } } });
+    const sheet = screen.getByText("New per day, last 7 days").parentElement as HTMLElement;
+    const chart = (label: string) => within(sheet).getByText(label).parentElement as HTMLElement;
+    expect(within(chart("Cards in collections")).getAllByText(/^[\d,]+\+$/).map((n) => n.textContent)).toEqual([
+      "5+", "0+", "12,345+", "3+", "8+", "2+", "7+",
+    ]);
+    expect(within(chart("Users")).queryAllByText(/\+/)).toEqual([]);
+    expect(within(chart("Cards in inventory")).queryAllByText(/\+/)).toEqual([]);
+    const table = within(screen.getByRole("table", { name: TABLE }));
+    expect(within(table.getByRole("row", { name: /Fri Dec 4/ })).getAllByRole("cell").map((c) => c.textContent)).toEqual([
+      "3",
+      "12,345 or more",
+      "1",
+    ]);
+  });
+
   it("draws no bars for a snapshot without the days or the daily numbers, the totals stay", () => {
     const { days: _days, ...noDays } = snapshot;
     draw(noDays);

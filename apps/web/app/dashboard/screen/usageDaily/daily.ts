@@ -12,6 +12,8 @@ export interface DailySeries {
   label: string;
   /** New per day, oldest first, one number per entry of `days`. */
   values: number[];
+  /** The count's bound stopped it early, so each day's number is a lower bound ("N+"), as on the tile. */
+  partial: boolean;
 }
 
 export interface DailyData {
@@ -67,7 +69,7 @@ export function dailyData(view: UsageView, days: readonly string[] | undefined):
   for (const { key, label } of SERIES) {
     const values = view[key].daily;
     if (!values || values.length !== days.length) return null;
-    series.push({ key, label, values });
+    series.push({ key, label, values, partial: view[key].partial });
   }
   return { days: [...days], series };
 }

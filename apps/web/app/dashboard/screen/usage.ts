@@ -13,7 +13,7 @@ export interface UsageStat {
   total: number;
   new7d: number;
   partial: boolean;
-  /** NEO-787 chart samples: new per day over the 7 days in `UsageSnapshot.days`, oldest first. */
+  /** NEO-787 daily bars: new per day over the 7 days in `UsageSnapshot.days`, oldest first. */
   daily?: number[] | undefined;
 }
 
