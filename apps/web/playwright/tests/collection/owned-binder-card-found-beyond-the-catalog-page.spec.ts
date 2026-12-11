@@ -58,7 +58,9 @@ test(
     await expect(haveOn).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: `Added ${short} to Main` })).toBeVisible();
     const checklistUrl = page.url();
-    // Back to All, so the shelf below is "Every card I own", not Main's.
+    // Back to All (a pick replaces the entry: never a Back step). My Binders then opens
+    // unscoped, so Main's hunt below is scoped by opening Main, not by this pick. Opening
+    // Main scopes the whole page to it again, so My Cards picks All for itself.
     await binder.selectOption({ label: "All" });
     await expect(binder).toHaveValue("all");
 
@@ -90,6 +92,12 @@ test(
     // --- My Cards, "Every card I own": the filter keeps the card's tile ---------------------------
     await tabs.getByRole("link", { name: "My Cards", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=cards/);
+    // Opening Main scoped the whole page to Main (the shelf read "Every card I own in
+    // Main"): back to All on My Cards' own picker (`binder` above lives in the checklist
+    // region). A pick replaces the entry, so Back below still lands on Main.
+    const myCardsBinder = page.getByRole("combobox", { name: "Binder" });
+    await myCardsBinder.selectOption({ label: "All" });
+    await expect(myCardsBinder).toHaveValue("all");
     // The catalog's answer for the word, on the page first (see the top comment).
     const findCard = page.getByRole("search").filter({ has: page.getByLabel("Find a card", { exact: true }) });
     await findCard.getByLabel("Find a card", { exact: true }).fill(WORD);

@@ -6,9 +6,10 @@
 // `cardPastTheCatalogPage` reads the Checklists search's 50 "chrome" hits off the
 // Inventory's Checklists tab, then picks the first ordinary Base row numbered 221
 // to 299 (SET-REGISTRY.md, "The collection spec's card", NEO-794) that no hit
-// names. The 50 are read off the screen, so the choice follows the seed and the
-// ranking; a range with no such row fails by name rather than handing back a card
-// the old code (the first 50 hits, intersected with what you own) would find anyway.
+// names. The 50 are read off the screen, so the choice follows the seed, the
+// ranking and whichever newer Chrome sets other specs have built; a range with no
+// such row fails by name rather than handing back a card the old code (the first
+// 50 hits, intersected with what you own) would find anyway.
 //
 // Reads only: no copy is written here.
 import type { Locator, Page } from "@playwright/test";
@@ -56,10 +57,12 @@ export async function cardPastTheCatalogPage(page: Page): Promise<CardPastThePag
   const hitsSnapshot = await quick.ariaSnapshot();
   // "Open the checklist for 2024 Topps Chrome #N Player, Team[, parallel]": every
   // number of the set the 50 name, Base or parallel alike (a parallel of #N names #N).
+  // The 50 may name no 2024 Topps Chrome card at all: equal matches rank newest
+  // first, so a newer Chrome set another spec built can fill every one of them.
+  // The set only drops the numbers the 50 do name.
   const hitNumbers = new Set(
     [...hitsSnapshot.matchAll(/button "Open the checklist for 2024 Topps Chrome #(\S+) /g)].map((m) => m[1]),
   );
-  expect(hitNumbers.size, "the 50 hits name cards of 2024 Topps Chrome").toBeGreaterThan(0);
   await searchBox.fill("");
   await expect(hitButtons).toHaveCount(0);
 
