@@ -1056,6 +1056,39 @@ describe("SyncReviewModal — attributes read in badge words (NEO-797)", () => {
     ).toBeTruthy();
   });
 
+  it("reads delta lines as removed/added to a screen reader, never was/now", () => {
+    renderModal(
+      attrs({ oldTokens: ["SP"], newTokens: ["RELIC"], oldValue: "SP", newValue: "RELIC" }),
+    );
+    expect(screen.getByText("SP").querySelector(".sr-only")?.textContent).toBe("removed ");
+    expect(screen.getByText("RELIC").querySelector(".sr-only")?.textContent).toBe("added ");
+    expect(screen.queryByText("was")).toBeNull();
+    expect(screen.queryByText("now")).toBeNull();
+  });
+
+  it("keeps was/now on the full-pair fallback", () => {
+    renderModal(
+      attrs({ oldTokens: ["RC", "AU"], newTokens: ["AU", "RC"], oldValue: "RC, AU", newValue: "AU, RC" }),
+    );
+    expect(screen.getByText("RC, AU").querySelector(".sr-only")?.textContent).toBe("was ");
+    expect(screen.getByText("AU, RC").querySelector(".sr-only")?.textContent).toBe("now ");
+  });
+
+  it("says a dropped tag is dropped, in the screen-reader text and the checkbox name", () => {
+    const tags: AttributeTagMap = [{ token: "XYZ", meaning: { kind: "dropped" } }];
+    renderModal(
+      attrs({ oldTokens: ["RC", "XYZ"], newTokens: ["RC"], oldValue: "RC, XYZ", newValue: "RC" }),
+      { knownTags: tags },
+    );
+    const line = screen.getByText("XYZ");
+    expect(line.textContent).toBe("− removed XYZ (dropped from listings)");
+    expect(
+      screen.getByLabelText(
+        "Apply Attributes to #7 Slugger: removes XYZ (dropped from listings)",
+      ),
+    ).toBeTruthy();
+  });
+
   it("falls back to the full badge words when no word changes (a reorder)", () => {
     renderModal(
       attrs({ oldTokens: ["RC", "AU"], newTokens: ["AU", "RC"], oldValue: "RC, AU", newValue: "AU, RC" }),

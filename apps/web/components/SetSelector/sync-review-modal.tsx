@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import DialogFrame, { trapTab } from "../modules/DialogFrame";
 import NeonButton from "../modules/NeonButton";
@@ -8,7 +8,7 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { isEditableTarget } from "../../lib/dom/is-editable-target";
 import { MAX_OPERATOR_DELETE_IDS } from "../../lib/cards/commit-limits";
 import type { AttributeTagMap } from "../../convex/lib/attributeTags";
-import { badgeWordDiff, rowBadges } from "./attribute-badges";
+import { badgeWordDiff, rowBadges, type RowBadge } from "./attribute-badges";
 
 /**
  * NEO-203 phase C — the content-diff review.
@@ -231,7 +231,22 @@ export function groupDiffCards(cards: SyncDiffCard[]): {
   return { formattingOnly, contentChanges, identicalCount, newCount };
 }
 
-type DiffLine = { sign: "−" | "+"; word: "was" | "now"; text: string };
+type DiffLine = {
+  sign: "−" | "+";
+  word: "was" | "now" | "removed" | "added";
+  text: string;
+  /**
+   * The badges `text` was joined from, when it is badge words: each carries its
+   * own `spoken` suffix (a tag dropped from listings), which the screen reader
+   * hears and the visible text does not show.
+   */
+  badges?: RowBadge[];
+};
+
+/** A line as a sentence: each badge's word with what it says aloud. */
+function spokenLine(l: DiffLine): string {
+  return l.badges ? l.badges.map((b) => `${b.label}${b.spoken}`).join(", ") : l.text;
+}
 
 /**
  * NEO-797 — how one field's change reads, as `−`/`+` lines.
@@ -247,9 +262,14 @@ function describeChange(
   tags: AttributeTagMap | undefined,
 ): { lines: DiffLine[]; delta: boolean } {
   const em = "—";
-  const pair = (oldText: string, newText: string): DiffLine[] => [
-    { sign: "−", word: "was", text: oldText || em },
-    { sign: "+", word: "now", text: newText || em },
+  const pair = (
+    oldText: string,
+    newText: string,
+    oldBadges?: RowBadge[],
+    newBadges?: RowBadge[],
+  ): DiffLine[] => [
+    { sign: "−", word: "was", text: oldText || em, badges: oldBadges?.length ? oldBadges : undefined },
+    { sign: "+", word: "now", text: newText || em, badges: newBadges?.length ? newBadges : undefined },
   ];
   if (
     field.name !== "attributes" ||
@@ -260,18 +280,30 @@ function describeChange(
   }
   const { removed, added } = badgeWordDiff(field.oldTokens, field.newTokens, tags);
   if (removed.length === 0 && added.length === 0) {
-    const words = (tokens: string[]) =>
-      rowBadges(tokens, tags)
-        .map((b) => b.label)
-        .join(", ");
-    return { lines: pair(words(field.oldTokens), words(field.newTokens)), delta: false };
+    const oldBadges = rowBadges(field.oldTokens, tags);
+    const newBadges = rowBadges(field.newTokens, tags);
+    const words = (badges: RowBadge[]) => badges.map((b) => b.label).join(", ");
+    return {
+      lines: pair(words(oldBadges), words(newBadges), oldBadges, newBadges),
+      delta: false,
+    };
   }
   const lines: DiffLine[] = [];
   if (removed.length > 0) {
-    lines.push({ sign: "−", word: "was", text: removed.map((b) => b.label).join(", ") });
+    lines.push({
+      sign: "−",
+      word: "removed",
+      text: removed.map((b) => b.label).join(", "),
+      badges: removed,
+    });
   }
   if (added.length > 0) {
-    lines.push({ sign: "+", word: "now", text: added.map((b) => b.label).join(", ") });
+    lines.push({
+      sign: "+",
+      word: "added",
+      text: added.map((b) => b.label).join(", "),
+      badges: added,
+    });
   }
   return { lines, delta: true };
 }
@@ -284,10 +316,10 @@ function changeSummary(
   const { lines, delta } = describeChange(field, tags);
   if (delta) {
     return lines
-      .map((l) => `${l.sign === "−" ? "removes" : "adds"} ${l.text}`)
+      .map((l) => `${l.sign === "−" ? "removes" : "adds"} ${spokenLine(l)}`)
       .join(", ");
   }
-  const spoken = (l: DiffLine) => (l.text === "—" ? "empty" : l.text);
+  const spoken = (l: DiffLine) => (l.text === "—" ? "empty" : spokenLine(l));
   return `${spoken(lines[0])} becomes ${spoken(lines[1])}`;
 }
 
@@ -308,10 +340,19 @@ function FieldDiff({
             l.sign === "−" ? "text-neon-pink-text" : "text-neon-green-text"
           } break-words`}
         >
-          {/* The glyph is decoration; "was"/"now" is what AT reads. */}
+          {/* The glyph is decoration; the word ("was"/"now", or "removed"/
+              "added" for a badge-word delta) is what AT reads. */}
           <span aria-hidden="true">{l.sign} </span>
           <span className="sr-only">{l.word} </span>
-          {l.text}
+          {l.badges
+            ? l.badges.map((b, i) => (
+                <Fragment key={b.key}>
+                  {i > 0 ? ", " : ""}
+                  {b.label}
+                  {b.spoken !== "" && <span className="sr-only">{b.spoken}</span>}
+                </Fragment>
+              ))
+            : l.text}
         </div>
       ))}
     </div>
