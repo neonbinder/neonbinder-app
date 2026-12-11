@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router";
 import NeonButton from "@/components/modules/NeonButton";
 import { RailHeading } from "./bits";
 import { USAGE_NO_ADMINS, USAGE_PARAM, useUsage, type UsageStat, type UsageView } from "./usage";
+import UsageSamples from "./usageSamples";
 
 const HEADING_ID = "cb-usage-heading";
 
@@ -166,6 +167,7 @@ export default function UsageCounts() {
           ))}
         </dl>
       )}
+      {view && snapshot && <UsageSamples view={view} days={snapshot.days} />}
     </section>
   );
 }

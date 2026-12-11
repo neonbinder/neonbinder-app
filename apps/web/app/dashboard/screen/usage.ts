@@ -13,6 +13,8 @@ export interface UsageStat {
   total: number;
   new7d: number;
   partial: boolean;
+  /** NEO-787 chart samples: new per day over the 7 days in `UsageSnapshot.days`, oldest first. */
+  daily?: number[] | undefined;
 }
 
 /** The three counts of one view. */
@@ -27,6 +29,8 @@ export interface UsageSnapshot {
   computedAt: number;
   everyone: UsageView;
   withoutAdmins?: UsageView;
+  /** The 7 US Central dates ("YYYY-MM-DD") `daily` counts, oldest first, ending yesterday. */
+  days?: string[] | undefined;
 }
 
 /** `loading` while the read settles, `none` before the first nightly run. */
