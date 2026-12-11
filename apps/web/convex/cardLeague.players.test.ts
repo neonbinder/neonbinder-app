@@ -320,6 +320,84 @@ describe("recomputePlayerCards", () => {
     expect(await leagueOf(t, picked)).toBe(s.itf);
   });
 
+  // Two league-less players on one teamless card, plus the helper that gives a
+  // player a league and runs the recompute the way the loader's schedule does.
+  async function twoPlayerCard() {
+    const t = convexTest(schema, modules);
+    const s = await seed(t);
+    const [a, b] = await t.run(async (ctx) => {
+      const mk = (name: string) =>
+        ctx.db.insert("players", {
+          name,
+          nameNormalized: name.toLowerCase(),
+          sportId: s.tennis,
+          lastUpdated: NOW,
+        });
+      return [await mk("Pair One"), await mk("Pair Two")] as const;
+    });
+    const card = await addCard(t, s.tennisBase, [a, b]);
+    const gain = async (playerId: Id<"players">, leagueId: Id<"leagues">) => {
+      const previousLeagueId = await t.run(async (ctx) => {
+        const previous = (await ctx.db.get(playerId))?.leagueId;
+        await ctx.db.patch(playerId, { leagueId });
+        return previous;
+      });
+      await t.mutation(internal.cardLeague.recomputePlayerCards, {
+        playerId,
+        ...(previousLeagueId ? { previousLeagueId } : {}),
+      });
+    };
+    return { t, s, a, b, card, gain };
+  }
+
+  test("two players gaining ATP then WTA in sequence leave the card blank", async () => {
+    const { t, s, a, b, card, gain } = await twoPlayerCard();
+    await gain(a, s.atp);
+    expect(await leagueOf(t, card)).toBe(s.atp);
+    await gain(b, s.wta);
+    expect(await leagueOf(t, card)).toBeNull();
+  });
+
+  test("the same pair in the reverse order (WTA then ATP) leaves the card blank", async () => {
+    const { t, s, a, b, card, gain } = await twoPlayerCard();
+    await gain(b, s.wta);
+    expect(await leagueOf(t, card)).toBe(s.wta);
+    await gain(a, s.atp);
+    expect(await leagueOf(t, card)).toBeNull();
+  });
+
+  test("a single player gaining ATP gives the card ATP", async () => {
+    const t = convexTest(schema, modules);
+    const s = await seed(t);
+    const card = await addCard(t, s.tennisBase, [s.unknown]);
+    expect(await leagueOf(t, card)).toBeNull();
+    await t.run((ctx) => ctx.db.patch(s.unknown, { leagueId: s.atp }));
+    await t.mutation(internal.cardLeague.recomputePlayerCards, { playerId: s.unknown });
+    expect(await leagueOf(t, card)).toBe(s.atp);
+  });
+
+  test("an admin's pick of a league no player carries (ITF) survives a player league change", async () => {
+    const { t, s, a, card, gain } = await twoPlayerCard();
+    await t.withIdentity(ADMIN).mutation(api.selectorOptions.updateCard, { id: card, leagueId: s.itf });
+    await gain(a, s.atp);
+    expect(await leagueOf(t, card)).toBe(s.itf);
+    // A later change to the other player leaves it too: ITF is still carried by nobody.
+    await t.run((ctx) => ctx.db.patch(a, { leagueId: s.wta }));
+    await t.mutation(internal.cardLeague.recomputePlayerCards, { playerId: a, previousLeagueId: s.atp });
+    expect(await leagueOf(t, card)).toBe(s.itf);
+  });
+
+  test("an admin's pick of a league one of the players carries is re-derived: with a second league among them the card goes blank", async () => {
+    const { t, s, a, b, card, gain } = await twoPlayerCard();
+    await gain(a, s.atp);
+    // The admin picks ATP (a carries it). b then gains WTA: ATP is a league a
+    // player on the card carries, so the card follows, and the full rule over
+    // both players (ATP + WTA) leaves it blank. The pick does not survive.
+    await t.withIdentity(ADMIN).mutation(api.selectorOptions.updateCard, { id: card, leagueId: s.atp });
+    await gain(b, s.wta);
+    expect(await leagueOf(t, card)).toBeNull();
+  });
+
   test("a card with a team is left alone, and a player on no card schedules nothing", async () => {
     const t = convexTest(schema, modules);
     const s = await seed(t);

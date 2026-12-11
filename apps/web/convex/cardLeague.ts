@@ -756,9 +756,10 @@ export async function schedulePlayerLeagueRecompute(
 /**
  * Re-settle the cards carrying one player after that player's league changed.
  * Pages `cardPlayerLinks.by_player_and_sport`; a card with NO team follows when
- * its league is absent or equals `previousLeagueId` and is re-derived from its
- * LIVE players and set. A card with teams is never touched (its teams decide),
- * and anything else is an admin's pick and stays.
+ * its league is absent, equals `previousLeagueId`, or is a league one of its
+ * own players currently carries, and is re-derived from ALL its LIVE players
+ * and set. A card with teams is never touched (its teams decide), and
+ * anything else is an admin's pick and stays.
  */
 export const recomputePlayerCards = internalMutation({
   args: {
@@ -779,8 +780,16 @@ export const recomputePlayerCards = internalMutation({
       const card = await ctx.db.get(cardId);
       if (!card) continue;
       if ((card.teamOnCardIds ?? []).length > 0) continue;
-      const follows = card.leagueId === undefined || card.leagueId === args.previousLeagueId;
+      // A card follows when its league is absent, was this player's previous
+      // league, or is one of its own players' current leagues (so two players
+      // gaining leagues in sequence reach the full rule). Any other league is
+      // an admin's pick and stays.
+      const follows =
+        card.leagueId === undefined ||
+        card.leagueId === args.previousLeagueId ||
+        (await playerLeagueIdsFor(ctx, card.playerIds, cache)).includes(card.leagueId);
       if (!follows) continue;
+      // The full rule over ALL of the card's players, never just this one.
       const next = await deriveNewCardLeagueId(ctx, card, cache);
       if (next !== card.leagueId) await ctx.db.patch(card._id, { leagueId: next });
     }
