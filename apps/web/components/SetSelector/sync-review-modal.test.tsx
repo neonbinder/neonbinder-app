@@ -16,6 +16,7 @@
 import { render, screen, fireEvent, act, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Id } from "../../convex/_generated/dataModel";
+import type { AttributeTagMap } from "../../convex/lib/attributeTags";
 import SyncReviewModal, {
   groupDiffCards,
   needsSyncReview,
@@ -209,7 +210,10 @@ function renderModal(
   d: SyncDiff,
   // NEO-294 — only the delete-cap cases pass anything here; everything else
   // renders the component exactly as `CardChecklist` does.
-  extra: { maxDeleteSelection?: number } = {},
+  extra: {
+    maxDeleteSelection?: number;
+    knownTags?: AttributeTagMap;
+  } = {},
 ) {
   const onSkip = vi.fn();
   const onConfirm = vi.fn();
@@ -889,5 +893,195 @@ describe("SyncReviewModal — skip guard", () => {
 
     expect(onSkip).toHaveBeenCalledTimes(1);
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-797 — Select all / Select none, the print-run row, attributes badge words
+// ---------------------------------------------------------------------------
+
+describe("SyncReviewModal — Select all and Select none (NEO-797)", () => {
+  const mixed = diff({
+    cards: [
+      diffCard({ index: 0, fields: [field({ name: "cardName" }), field({ name: "printRun" })] }),
+      diffCard({
+        index: 1,
+        bucket: "formattingOnly",
+        fields: [field({ foldEqual: true })],
+      }),
+    ],
+    removedUpstream: {
+      fullyOrphaned: [{ id: rowId(9), cardNumber: "9", cardName: "Gone", sides: ["bsc"] }],
+      partialOrphanCount: 0,
+    },
+    conflicts: [
+      {
+        index: 5,
+        cardNumber: "5",
+        cardName: "Both",
+        bsc: { rowId: rowId(5), cardNumber: "5", cardName: "Both" },
+        sportlots: { rowId: rowId(6), cardNumber: "5", cardName: "Both" },
+      },
+    ],
+  });
+
+  it("ticks every field, formatting rows included, and leaves delete ticks and conflict choices alone", () => {
+    const { onConfirm } = renderModal(mixed);
+    expect(screen.getByRole("status").textContent).toContain("1 change will be applied");
+
+    fireEvent.click(screen.getByLabelText("Select all changes"));
+    expect(screen.getByRole("status").textContent).toContain("3 changes will be applied");
+    expect(screen.getByRole("status").textContent).not.toContain("will be deleted");
+
+    fireEvent.click(screen.getByLabelText("Apply selected changes"));
+    const result = onConfirm.mock.calls[0][0];
+    expect(result.applyFieldsByIndex).toEqual({ 0: ["cardName", "printRun"], 1: ["cardName"] });
+    expect(result.operatorDeleteIds).toEqual([]);
+    expect(result.conflictResolutions).toEqual([{ index: 5, cardNumber: "5", choice: "new" }]);
+  });
+
+  it("unticks every field, the pre-ticked formatting ones too, and never touches the deletes", () => {
+    const { onConfirm } = renderModal(mixed);
+    fireEvent.click(screen.getByLabelText("Select all 1 cards for deletion"));
+    fireEvent.click(screen.getByLabelText("Select none of the changes"));
+    expect(screen.getByRole("status").textContent).toContain("0 changes will be applied");
+    expect(screen.getByRole("status").textContent).toContain("1 card will be deleted");
+
+    fireEvent.click(screen.getByLabelText("Apply selected changes"));
+    // The delete confirm stands between this click and the commit.
+    fireEvent.click(screen.getByLabelText("Confirm deleting 1 cards"));
+    const result = onConfirm.mock.calls[0][0];
+    expect(result.applyFieldsByIndex).toEqual({});
+    expect(result.operatorDeleteIds).toEqual([rowId(9)]);
+  });
+
+  it("has no Select all when there is no field checkbox to set", () => {
+    renderModal(diff({ cards: [] }));
+    expect(screen.queryByLabelText("Select all changes")).toBeNull();
+    expect(screen.queryByLabelText("Select none of the changes")).toBeNull();
+  });
+});
+
+describe("SyncReviewModal — print run (not numbered) (NEO-797)", () => {
+  const printRunDiff = diff({
+    cards: [
+      diffCard({
+        index: 2,
+        baseVersion: 77,
+        cardNumber: "OD-121",
+        cardName: "Rookie",
+        fields: [
+          field({ name: "unnumberedPrintRun", tier: 1, oldValue: "", newValue: "921" }),
+        ],
+      }),
+    ],
+  });
+
+  it("starts unticked, under its own label, and the commit carries it once ticked", () => {
+    const { onConfirm } = renderModal(printRunDiff);
+    const box = screen.getByLabelText(
+      "Apply Print run (not numbered) to #OD-121 Rookie: empty becomes 921",
+    ) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(screen.getByText("Print run (not numbered)")).toBeTruthy();
+
+    fireEvent.click(box);
+    fireEvent.click(screen.getByLabelText("Apply selected changes"));
+    expect(onConfirm.mock.calls[0][0].applyFieldsByIndex).toEqual({
+      2: ["unnumberedPrintRun"],
+    });
+    expect(onConfirm.mock.calls[0][0].baseVersionByIndex).toEqual({ 2: 77 });
+  });
+
+  it("leaves it out when it stays unticked", () => {
+    const { onConfirm } = renderModal(printRunDiff);
+    fireEvent.click(screen.getByLabelText("Apply selected changes"));
+    expect(onConfirm.mock.calls[0][0].applyFieldsByIndex).toEqual({});
+  });
+});
+
+describe("SyncReviewModal — attributes read in badge words (NEO-797)", () => {
+  const attrs = (over: Partial<SyncDiffField>) =>
+    diff({
+      cards: [
+        diffCard({
+          cardNumber: "7",
+          cardName: "Slugger",
+          fields: [
+            field({
+              name: "attributes",
+              oldValue: "RC, unmatched-sl, AU",
+              newValue: "RC, AU",
+              oldTokens: ["RC", "unmatched-sl", "AU"],
+              newTokens: ["RC", "AU"],
+              ...over,
+            }),
+          ],
+        }),
+      ],
+    });
+
+  it("shows only the removed badge word, with no + line, and names it in the checkbox", () => {
+    renderModal(attrs({}));
+    expect(screen.getByText("BSC only")).toBeTruthy();
+    expect(screen.queryByText("RC")).toBeNull();
+    expect(screen.queryByText("AU")).toBeNull();
+    expect(screen.queryByText("+", { exact: false })).toBeNull();
+    expect(
+      screen.getByLabelText("Apply Attributes to #7 Slugger: removes BSC only"),
+    ).toBeTruthy();
+  });
+
+  it("shows only the added badge word when one comes", () => {
+    renderModal(
+      attrs({
+        oldTokens: ["RC"],
+        newTokens: ["RC", "NUM"],
+        oldValue: "RC",
+        newValue: "RC, NUM",
+      }),
+    );
+    expect(screen.getByText("#'d")).toBeTruthy();
+    expect(
+      screen.getByLabelText("Apply Attributes to #7 Slugger: adds #'d"),
+    ).toBeTruthy();
+  });
+
+  it("lists both sides when a badge goes and another comes", () => {
+    renderModal(
+      attrs({ oldTokens: ["SP"], newTokens: ["RELIC"], oldValue: "SP", newValue: "RELIC" }),
+    );
+    expect(
+      screen.getByLabelText("Apply Attributes to #7 Slugger: removes SP, adds RELIC"),
+    ).toBeTruthy();
+  });
+
+  it("falls back to the full badge words when no word changes (a reorder)", () => {
+    renderModal(
+      attrs({ oldTokens: ["RC", "AU"], newTokens: ["AU", "RC"], oldValue: "RC, AU", newValue: "AU, RC" }),
+    );
+    expect(screen.getByText("RC, AU")).toBeTruthy();
+    expect(screen.getByText("AU, RC")).toBeTruthy();
+    expect(
+      screen.getByLabelText("Apply Attributes to #7 Slugger: RC, AU becomes AU, RC"),
+    ).toBeTruthy();
+  });
+
+  it("reads a tag the vocabulary maps to a chip as the chip's word", () => {
+    const tags: AttributeTagMap = [{ token: "HC", meaning: { kind: "chip", chip: "CO" } }];
+    renderModal(
+      attrs({ oldTokens: ["HC"], newTokens: ["CO"], oldValue: "HC", newValue: "CO" }),
+      { knownTags: tags },
+    );
+    // HC is the CO chip, so nothing changed in words: the full words show.
+    expect(screen.getByLabelText("Apply Attributes to #7 Slugger: CO becomes CO")).toBeTruthy();
+  });
+
+  it("keeps the old and new text for an attributes entry that carries no tokens", () => {
+    renderModal(
+      attrs({ oldTokens: undefined, newTokens: undefined, oldValue: "RC", newValue: "AU" }),
+    );
+    expect(screen.getByText("RC")).toBeTruthy();
+    expect(screen.getByText("AU")).toBeTruthy();
   });
 });

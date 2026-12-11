@@ -7,6 +7,8 @@ import { ConfirmDialog } from "../modules/confirm-dialog";
 import type { Id } from "../../convex/_generated/dataModel";
 import { isEditableTarget } from "../../lib/dom/is-editable-target";
 import { MAX_OPERATOR_DELETE_IDS } from "../../lib/cards/commit-limits";
+import type { AttributeTagMap } from "../../convex/lib/attributeTags";
+import { badgeWordDiff, rowBadges } from "./attribute-badges";
 
 /**
  * NEO-203 phase C — the content-diff review.
@@ -56,6 +58,13 @@ export type SyncDiffField = {
    * rather than a rewrite.
    */
   foldEqual: boolean;
+  /**
+   * NEO-797 — the raw attribute tokens either side holds. Sent for the
+   * `attributes` field only, so its diff can be read in the Set Builder row's
+   * badge words instead of as two joined strings.
+   */
+  oldTokens?: string[];
+  newTokens?: string[];
 };
 
 export type SyncDiffCard = {
@@ -122,6 +131,7 @@ const FIELD_LABEL: Record<string, string> = {
   teamOnCardIds: "Team",
   attributes: "Attributes",
   printRun: "Print run",
+  unnumberedPrintRun: "Print run (not numbered)",
   // NEO-217 (E): `autographType` was retired from NB_CONTENT_FIELDS and the
   // diff, so the server can no longer emit a field entry for it — a label here
   // would be dead. "Is this card autographed" is `features.autographed` alone.
@@ -221,22 +231,89 @@ export function groupDiffCards(cards: SyncDiffCard[]): {
   return { formattingOnly, contentChanges, identicalCount, newCount };
 }
 
-/** `−`/`+` old-vs-new pair, git-diff shaped, in the app's own palette. */
-function FieldDiff({ field }: { field: SyncDiffField }) {
+type DiffLine = { sign: "−" | "+"; word: "was" | "now"; text: string };
+
+/**
+ * NEO-797 — how one field's change reads, as `−`/`+` lines.
+ *
+ * Every field but a tokened `attributes` change reads old then new, as it
+ * always has. An attributes change lists only the badge words that went
+ * (`−`) and the ones that came (`+`), a side with none getting no line
+ * (`delta`); a change with neither (a reorder, an alias) falls back to the
+ * full old and new badge words so the row never reads as empty.
+ */
+function describeChange(
+  field: SyncDiffField,
+  tags: AttributeTagMap | undefined,
+): { lines: DiffLine[]; delta: boolean } {
   const em = "—";
+  const pair = (oldText: string, newText: string): DiffLine[] => [
+    { sign: "−", word: "was", text: oldText || em },
+    { sign: "+", word: "now", text: newText || em },
+  ];
+  if (
+    field.name !== "attributes" ||
+    field.oldTokens === undefined ||
+    field.newTokens === undefined
+  ) {
+    return { lines: pair(field.oldValue, field.newValue), delta: false };
+  }
+  const { removed, added } = badgeWordDiff(field.oldTokens, field.newTokens, tags);
+  if (removed.length === 0 && added.length === 0) {
+    const words = (tokens: string[]) =>
+      rowBadges(tokens, tags)
+        .map((b) => b.label)
+        .join(", ");
+    return { lines: pair(words(field.oldTokens), words(field.newTokens)), delta: false };
+  }
+  const lines: DiffLine[] = [];
+  if (removed.length > 0) {
+    lines.push({ sign: "−", word: "was", text: removed.map((b) => b.label).join(", ") });
+  }
+  if (added.length > 0) {
+    lines.push({ sign: "+", word: "now", text: added.map((b) => b.label).join(", ") });
+  }
+  return { lines, delta: true };
+}
+
+/** What a checkbox's accessible name says the change is. */
+function changeSummary(
+  field: SyncDiffField,
+  tags: AttributeTagMap | undefined,
+): string {
+  const { lines, delta } = describeChange(field, tags);
+  if (delta) {
+    return lines
+      .map((l) => `${l.sign === "−" ? "removes" : "adds"} ${l.text}`)
+      .join(", ");
+  }
+  const spoken = (l: DiffLine) => (l.text === "—" ? "empty" : l.text);
+  return `${spoken(lines[0])} becomes ${spoken(lines[1])}`;
+}
+
+/** `−`/`+` old-vs-new pair, git-diff shaped, in the app's own palette. */
+function FieldDiff({
+  field,
+  tags,
+}: {
+  field: SyncDiffField;
+  tags: AttributeTagMap | undefined;
+}) {
   return (
     <div className="font-mono text-xs leading-5 min-w-0">
-      <div className="text-neon-pink-text break-words">
-        {/* The glyph is decoration; "was"/"now" is what AT reads. */}
-        <span aria-hidden="true">− </span>
-        <span className="sr-only">was </span>
-        {field.oldValue || em}
-      </div>
-      <div className="text-neon-green-text break-words">
-        <span aria-hidden="true">+ </span>
-        <span className="sr-only">now </span>
-        {field.newValue || em}
-      </div>
+      {describeChange(field, tags).lines.map((l) => (
+        <div
+          key={l.sign}
+          className={`${
+            l.sign === "−" ? "text-neon-pink-text" : "text-neon-green-text"
+          } break-words`}
+        >
+          {/* The glyph is decoration; "was"/"now" is what AT reads. */}
+          <span aria-hidden="true">{l.sign} </span>
+          <span className="sr-only">{l.word} </span>
+          {l.text}
+        </div>
+      ))}
     </div>
   );
 }
@@ -245,10 +322,12 @@ function CardDiffRow({
   card,
   checked,
   onToggleField,
+  tags,
 }: {
   card: SyncDiffCard;
   checked: Record<string, boolean>;
   onToggleField: (index: number, name: string) => void;
+  tags: AttributeTagMap | undefined;
 }) {
   return (
     <li className="border border-rule-strong rounded p-3 bg-raised/40">
@@ -269,9 +348,7 @@ function CardDiffRow({
                 // name" nine times with nothing to tell them apart (WCAG 2.4.6).
                 aria-label={`Apply ${
                   FIELD_LABEL[f.name] ?? f.name
-                } to #${card.cardNumber} ${card.cardName}: ${
-                  f.oldValue || "empty"
-                } becomes ${f.newValue || "empty"}`}
+                } to #${card.cardNumber} ${card.cardName}: ${changeSummary(f, tags)}`}
               >
                 <span className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold">
@@ -307,7 +384,7 @@ function CardDiffRow({
                 </span>
               </Checkbox>
               <div className="pl-6">
-                <FieldDiff field={f} />
+                <FieldDiff field={f} tags={tags} />
               </div>
             </li>
           );
@@ -331,6 +408,7 @@ export default function SyncReviewModal({
   onSkip,
   onConfirm,
   maxDeleteSelection = MAX_OPERATOR_DELETE_IDS,
+  knownTags,
 }: {
   isOpen: boolean;
   diff: SyncDiff;
@@ -346,6 +424,11 @@ export default function SyncReviewModal({
    * ceiling is a test nobody runs.
    */
   maxDeleteSelection?: number;
+  /**
+   * NEO-797 — the tag vocabulary, so an attributes change reads in the same
+   * badge words the Set Builder row prints. Absent while it is still loading.
+   */
+  knownTags?: AttributeTagMap;
   /** e.g. "Dugout Collection Artist's Proofs" — names the set in the heading. */
   setLabel?: string;
   /** The pipeline is already working; the footer buttons lock. */
@@ -465,6 +548,24 @@ export default function SyncReviewModal({
       return next;
     });
   }, [formattingFieldKeys]);
+
+  // NEO-797 (Jason: "we need to add a 'select all' to this screen"): every
+  // field checkbox on the screen, formatting-only rows included. They only
+  // set the field ticks - never the delete ticks, never a conflict choice.
+  const allFieldKeys = useMemo(
+    () => diff.cards.flatMap((c) => c.fields.map((f) => fieldKey(c.index, f.name))),
+    [diff.cards],
+  );
+  const setAllFields = useCallback(
+    (value: boolean) => {
+      setChecked((prev) => {
+        const next = { ...prev };
+        for (const k of allFieldKeys) next[k] = value;
+        return next;
+      });
+    },
+    [allFieldKeys],
+  );
 
   const selectedDeleteIds = useMemo(
     () =>
@@ -770,6 +871,26 @@ export default function SyncReviewModal({
                 ? ` · ${orphans.length} no longer listed upstream`
                 : ""}
             </p>
+            {allFieldKeys.length > 0 && (
+              <div className="flex gap-2 mt-3">
+                <NeonButton
+                  variant="secondary"
+                  size="1"
+                  onClick={() => setAllFields(true)}
+                  aria-label="Select all changes"
+                >
+                  Select all
+                </NeonButton>
+                <NeonButton
+                  variant="secondary"
+                  size="1"
+                  onClick={() => setAllFields(false)}
+                  aria-label="Select none of the changes"
+                >
+                  Select none
+                </NeonButton>
+              </div>
+            )}
           </header>
 
           <div className="flex-1 overflow-y-auto px-4 pb-4 pt-4 flex flex-col gap-5">
@@ -934,6 +1055,7 @@ export default function SyncReviewModal({
                       card={c}
                       checked={checked}
                       onToggleField={toggleField}
+                      tags={knownTags}
                     />
                   ))}
                 </ul>
@@ -1005,6 +1127,7 @@ export default function SyncReviewModal({
                         card={c}
                         checked={checked}
                         onToggleField={toggleField}
+                        tags={knownTags}
                       />
                     ))}
                   </ul>

@@ -4273,6 +4273,7 @@ export default function CardChecklist({
           // an async gap from whatever CardPairingModal's trigger was, so its
           // own document.activeElement-at-mount capture cannot be trusted.
           restoreFocusRef={syncButtonRef}
+          knownTags={knownTags}
           // Escape and "Skip changes" are the SAME non-destructive forward
           // step: carry on with nothing extra applied. Deliberately not the
           // pairing modal's abort — see the note at the top of
