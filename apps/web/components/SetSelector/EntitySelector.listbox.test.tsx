@@ -136,15 +136,20 @@ describe("EntitySelector — listbox semantics (NEO-260, NEO-224)", () => {
     expect(optionNamed("Football").getAttribute("aria-selected")).toBe("true");
   });
 
-  it("highlights the first row when nothing is selected", () => {
+  it("highlights nothing when nothing is selected, and Down lands on the first row", () => {
+    // NEO-781: a freshly opened column has no row Enter would take.
     render(column({}));
 
+    expect(highlightedText()).toBeNull();
+
+    fireEvent.keyDown(combo(), { key: "ArrowDown" });
     expect(highlightedText()).toBe("Baseball");
   });
 
   it("points aria-activedescendant at an option inside the controlled popup", () => {
     render(column({}));
     const box = combo();
+    fireEvent.keyDown(box, { key: "ArrowDown" });
 
     const popup = document.getElementById(box.getAttribute("aria-controls")!);
     expect(popup).not.toBeNull();
@@ -158,6 +163,7 @@ describe("EntitySelector — listbox semantics (NEO-260, NEO-224)", () => {
     // by the keyboard alone: a pointer resting over the list must not retarget
     // Enter under the operator's typing.
     render(column({}));
+    fireEvent.keyDown(combo(), { key: "ArrowDown" });
 
     fireEvent.mouseEnter(optionNamed("Hockey"));
     fireEvent.mouseOver(optionNamed("Hockey"));
@@ -177,6 +183,8 @@ describe("EntitySelector — listbox semantics (NEO-260, NEO-224)", () => {
     box.focus();
 
     fireEvent.keyDown(box, { key: "ArrowDown" });
+    expect(highlightedText()).toBe("Baseball");
+    fireEvent.keyDown(box, { key: "ArrowDown" });
     expect(highlightedText()).toBe("Basketball");
     fireEvent.keyDown(box, { key: "ArrowDown" });
     expect(highlightedText()).toBe("Football");
@@ -190,6 +198,8 @@ describe("EntitySelector — listbox semantics (NEO-260, NEO-224)", () => {
     // a dropped keypress. The APG's default for a listbox is to stop.
     render(column({}));
     const box = combo();
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    expect(highlightedText()).toBe("Baseball");
 
     fireEvent.keyDown(box, { key: "ArrowUp" });
     expect(highlightedText()).toBe("Baseball");
@@ -206,6 +216,7 @@ describe("EntitySelector — listbox semantics (NEO-260, NEO-224)", () => {
     // cancelled and must not move the highlight.
     render(column({}));
     const box = combo();
+    fireEvent.keyDown(box, { key: "ArrowDown" });
 
     const endNotPrevented = fireEvent.keyDown(box, {
       key: "End",
@@ -267,8 +278,7 @@ describe("EntitySelector — listbox semantics (NEO-260, NEO-224)", () => {
   it("discards an arrow move when the filter changes", () => {
     render(column({}));
     const box = combo();
-    fireEvent.keyDown(box, { key: "ArrowDown" });
-    fireEvent.keyDown(box, { key: "ArrowDown" });
+    for (let i = 0; i < 3; i++) fireEvent.keyDown(box, { key: "ArrowDown" });
     expect(highlightedText()).toBe("Football");
 
     type(box, "ba");
@@ -296,6 +306,7 @@ describe("EntitySelector — listbox semantics (NEO-260, NEO-224)", () => {
   it("ignores keys held with a modifier, which belong to the browser", () => {
     render(column({}));
     const box = combo();
+    fireEvent.keyDown(box, { key: "ArrowDown" });
 
     for (const mod of ["metaKey", "ctrlKey", "altKey"] as const) {
       const notPrevented = fireEvent.keyDown(box, {
@@ -318,10 +329,39 @@ describe("EntitySelector — listbox semantics (NEO-260, NEO-224)", () => {
     const box = combo();
 
     fireEvent.keyDown(box, { key: "ArrowDown" });
+    fireEvent.keyDown(box, { key: "ArrowDown" });
     fireEvent.keyDown(box, { key: "Enter" });
 
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith("basketball");
+  });
+
+  it("Enter in a column opened with no selection picks nothing and names no row", () => {
+    const onSelect = vi.fn();
+    render(column({ onSelect }));
+    const box = combo();
+
+    const notPrevented = fireEvent.keyDown(box, {
+      key: "Enter",
+      cancelable: true,
+    });
+
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(box.hasAttribute("aria-activedescendant")).toBe(false);
+    // Left uncancelled, so it means what it would anywhere else.
+    expect(notPrevented).toBe(true);
+  });
+
+  it("Enter in a column opened under a selection takes the selected row", () => {
+    const onSelect = vi.fn();
+    render(column({ onSelect, selectedId: "football" }));
+    const box = combo();
+
+    expect(highlightedText(box)).toBe("Football");
+    fireEvent.keyDown(box, { key: "Enter" });
+
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith("football");
   });
 
   it("Enter on a pointer-focused row still picks that row, once", () => {
@@ -416,7 +456,7 @@ describe("EntitySelector — listbox semantics (NEO-260, NEO-224)", () => {
     twoColumns();
     const sports = combo("Search sports");
     sports.focus();
-    for (let i = 0; i < 3; i++) fireEvent.keyDown(sports, { key: "ArrowDown" });
+    for (let i = 0; i < 4; i++) fireEvent.keyDown(sports, { key: "ArrowDown" });
     expect(highlightedText(sports)).toBe("Hockey");
 
     fireEvent.keyDown(sports, { key: "ArrowRight" });

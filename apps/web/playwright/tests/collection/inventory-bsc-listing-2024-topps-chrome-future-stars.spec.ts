@@ -1045,6 +1045,9 @@ test(
     await expect(page.getByRole("heading", { level: 2, name: "What sold" })).toBeVisible();
     const sale = page.getByRole("article", { name: `${BSC} order ${orderNo}`, exact: true });
     await expect(sale).toBeVisible();
+    // BSC has no per-order link: every BSC order links to its order-detail page (NEO-785).
+    const orderLink = sale.getByRole("link", { name: `Open order ${orderNo} on ${BSC} (opens in a new tab)`, exact: true });
+    await expect(orderLink).toHaveAttribute("href", "https://www.buysportscards.com/sellers/orders/order-detail");
     // The card's line: NB's own name for it, one sold, at the listing's price, and
     // nothing said under it (a refused or oversold line carries a note after the
     // price, so the line ends at the price).
