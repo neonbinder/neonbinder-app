@@ -1377,7 +1377,8 @@ function takeChipsFrom(names: readonly string[]): { names: string[]; chips: stri
  * "LL") for `normalizeBscAttributeTokens`, the one reader of a card's tokens.
  * Jason: "this is true of all attributes not just Print Run". A team text that
  * is nothing but those tokens comes back empty: no team, never a team named
- * "LL". Two different runs are not guessed between: nothing is taken.
+ * "LL". With two PR tokens the first is the run and the later one stays in
+ * the team text, as everywhere else.
  */
 export function takeBscTeamAttributeTokens(teamName: string): {
   team: string;

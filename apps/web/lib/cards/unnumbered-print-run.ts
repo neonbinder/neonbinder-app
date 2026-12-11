@@ -68,20 +68,19 @@ export function isUnnumberedPrintRun(n: unknown): n is number {
 }
 
 /**
- * `name` without its "PR<n>" tokens, and the number. NEO-790: the token is read
- * wherever it stands as its own token ("Darian Mensah PR5493 RC",
- * "Darian Mensah PR: 5,493 - Miami"), not only last. A number outside
- * 1..1,000,000 (that token stays in the name), a token that is not its own
- * ("SPR12") and a name that is only "PR12" are left exactly as they came.
- * Two different numbers in one text are not guessed between: nothing is taken
- * off and no run is returned (`conflict`). The same number twice is one run.
- * `unnumberedPrintRun` is absent (not undefined-valued) when nothing parsed, so
- * an ordinary name compares equal to `{ name }`.
+ * `name` without its first "PR<n>" token, and the number. NEO-790: the token is
+ * read wherever it stands as its own token ("Darian Mensah PR5493 RC",
+ * "Darian Mensah PR: 5,493 - Miami"), not only last. The FIRST token found is
+ * the run and is the only one taken off; any later one stays in the text as it
+ * came (the first wins, as the checklist columns' `??=` always has). A number
+ * outside 1..1,000,000 (that token stays in the name, and is not "found"), a
+ * token that is not its own ("SPR12") and a name that is only "PR12" are left
+ * exactly as they came. `unnumberedPrintRun` is absent (not undefined-valued)
+ * when nothing parsed, so an ordinary name compares equal to `{ name }`.
  */
 export function readUnnumberedPrintRun(name: string): {
   name: string;
   unnumberedPrintRun?: number;
-  conflict?: true;
 } {
   return readTokens(name, true);
 }
@@ -97,7 +96,6 @@ export function readUnnumberedPrintRun(name: string): {
 export function readBracketedUnnumberedPrintRun(text: string): {
   name: string;
   unnumberedPrintRun?: number;
-  conflict?: true;
 } {
   return readTokens(text, false);
 }
@@ -105,48 +103,38 @@ export function readBracketedUnnumberedPrintRun(text: string): {
 function readTokens(
   name: string,
   plain: boolean,
-): { name: string; unnumberedPrintRun?: number; conflict?: true } {
-  const spans: Array<{ from: number; to: number }> = [];
-  const runs = new Set<number>();
+): { name: string; unnumberedPrintRun?: number } {
+  const found: Array<{ from: number; to: number; run: number }> = [];
+  const bracketSpans: Array<{ from: number; to: number }> = [];
   for (const m of name.matchAll(BRACKETED_PRINT_RUN_TOKENS)) {
     const run = Number((m[1] ?? m[2]).replace(/,/g, ""));
     if (!isUnnumberedPrintRun(run)) continue;
-    runs.add(run);
     const from = m.index ?? 0;
-    spans.push({ from, to: from + m[0].length });
+    bracketSpans.push({ from, to: from + m[0].length });
+    found.push({ from, to: from + m[0].length, run });
   }
-  const bracketed = spans.length;
   if (plain) {
     for (const m of name.matchAll(UNNUMBERED_PRINT_RUN_TOKENS)) {
       const run = Number(m[1].replace(/,/g, ""));
       if (!isUnnumberedPrintRun(run)) continue;
       const from = m.index ?? 0;
       // "( PR500 )" is one bracketed token already taken above.
-      if (spans.slice(0, bracketed).some((s) => from >= s.from && from < s.to)) continue;
-      runs.add(run);
-      spans.push({ from, to: from + m[0].length });
+      if (bracketSpans.some((s) => from >= s.from && from < s.to)) continue;
+      found.push({ from, to: from + m[0].length, run });
     }
   }
-  if (runs.size === 0) return { name };
-  if (runs.size > 1) return { name, conflict: true };
-  spans.sort((a, b) => a.from - b.from);
-  let rest = "";
-  let at = 0;
-  for (const { from, to } of spans) {
-    rest += name.slice(at, from);
-    at = to;
-  }
-  rest = (rest + name.slice(at)).trim();
+  if (found.length === 0) return { name };
+  const first = found.reduce((a, b) => (b.from < a.from ? b : a));
+  const rest = (name.slice(0, first.from) + name.slice(first.to)).trim();
   if (!rest) return { name };
-  return { name: rest, unnumberedPrintRun: [...runs][0] };
+  return { name: rest, unnumberedPrintRun: first.run };
 }
 
 /**
  * NEO-790: a text that may be nothing but the token. "PR5493" / "(PR 5493)"
  * alone is the run and leaves NO text (a team cell, a tag cell or a line piece
  * that is only the token must not stay behind as a "team named PR5493"); any
- * other text has its token read out as `readUnnumberedPrintRun` does, and two
- * different runs in it are no run (the text is left as it came).
+ * other text has its first token read out as `readUnnumberedPrintRun` does.
  */
 export function takeUnnumberedPrintRun(text: string): { text: string; run?: number } {
   const whole = unnumberedPrintRunFromToken(text);
@@ -157,7 +145,7 @@ export function takeUnnumberedPrintRun(text: string): { text: string; run?: numb
     : { text: read.name, run: read.unnumberedPrintRun };
 }
 
-/** `readUnnumberedPrintRun` without the conflict flag: a conflict reads as no run. */
+/** `readUnnumberedPrintRun` with `unnumberedPrintRun` left off when nothing parsed. */
 export function splitUnnumberedPrintRun(name: string): {
   name: string;
   unnumberedPrintRun?: number;

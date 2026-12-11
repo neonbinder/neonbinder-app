@@ -137,9 +137,10 @@ describe("parsePublishedChecklist - unnumbered print run wherever the token stan
     }
   });
 
-  it("line format: two different runs on one card are not guessed between", () => {
+  it("line format: two different runs on one card: the first is the run, the later token stays in the name", () => {
     const out = parsePublishedChecklist("5 Mike PR100 Trout PR200 - Angels");
-    expect(out.rows[0].unnumberedPrintRun).toBeUndefined();
+    expect(out.rows[0].unnumberedPrintRun).toBe(100);
+    expect(out.rows[0].players).toEqual(["Mike Trout PR200"]);
   });
 
   it("header TSV: a token in the middle of the player cell leaves it", () => {
@@ -149,9 +150,9 @@ describe("parsePublishedChecklist - unnumbered print run wherever the token stan
     ]);
   });
 
-  it("header TSV: two name cells that name different runs give no run", () => {
+  it("header TSV: two name cells that name different runs: the first cell's run wins (`??=`, as production)", () => {
     const out = parsePublishedChecklist("No.\tPlayer\tPlayer\n5\tMike Trout PR100\tJuan Soto PR200");
-    expect(out.rows[0].unnumberedPrintRun).toBeUndefined();
+    expect(out.rows[0].unnumberedPrintRun).toBe(100);
   });
 
   describe("bilingual tag column", () => {
@@ -232,12 +233,18 @@ describe("parsePublishedChecklist - the team part's attributes (NEO-790)", () =>
     expect(out.rows).toEqual([{ number: "5", players: ["Mike Trout"], teams: ["Angels"], rookie: true }]);
   });
 
-  it("the name's run and the team's run: equal is one run, different is none", () => {
+  it("the name's run and the team's run: the name's wins, the team's only fills after it", () => {
     expect(parsePublishedChecklist("5 Mike Trout PR500 - Angels PR500").rows[0].unnumberedPrintRun).toBe(500);
     const out = parsePublishedChecklist("5 Mike Trout PR100 - Angels PR200");
-    expect(out.rows[0].unnumberedPrintRun).toBeUndefined();
+    expect(out.rows[0].unnumberedPrintRun).toBe(100);
+    expect(out.rows[0].teams).toEqual(["Angels"]);
     const tsv = parsePublishedChecklist("No.\tPlayer\tTeam\n5\tMike Trout PR100\tAngels PR200");
-    expect(tsv.rows[0].unnumberedPrintRun).toBeUndefined();
+    expect(tsv.rows[0].unnumberedPrintRun).toBe(100);
+    // A team column that comes BEFORE the name column still only fills after it.
+    const teamFirst = parsePublishedChecklist("No.\tTeam\tPlayer\n5\tAngels PR200\tMike Trout PR100");
+    expect(teamFirst.rows[0].unnumberedPrintRun).toBe(100);
+    const teamOnly = parsePublishedChecklist("No.\tTeam\tPlayer\n5\tAngels PR200\tMike Trout");
+    expect(teamOnly.rows[0].unnumberedPrintRun).toBe(200);
   });
 
   it("a team name that merely holds the letters stays whole", () => {
@@ -290,9 +297,10 @@ describe("parsePublishedChecklist - a bracketed PR in a name (NEO-790)", () => {
     expect("unnumberedPrintRun" in tsv.rows[0]).toBe(false);
   });
 
-  it("two different bracketed runs give none", () => {
+  it("two different bracketed runs: the first is the run (the brackets of the later one go as any note does)", () => {
     const out = parsePublishedChecklist("1 Darian Mensah (PR100) [PR200] - Miami");
-    expect("unnumberedPrintRun" in out.rows[0]).toBe(false);
+    expect(out.rows[0].unnumberedPrintRun).toBe(100);
+    expect(out.rows[0].players).toEqual(["Darian Mensah"]);
   });
 
   it("bilingual tag column: a bracketed token is the run", () => {

@@ -208,8 +208,15 @@ describe("an unnumbered print-run token (NEO-790)", () => {
     });
   });
 
-  test("two different PR runs are not guessed between: no run, and neither token lands in attributes", () => {
-    expect(normalizeBscAttributeTokens(["PR100", "PR200"])).toStrictEqual({ attributes: [] });
+  test("two different PR runs: the first is the run, the later one stays a raw attribute token", () => {
+    expect(normalizeBscAttributeTokens(["PR100", "PR200"])).toStrictEqual({
+      attributes: ["PR200"],
+      unnumberedPrintRun: 100,
+    });
+    expect(normalizeBscAttributeTokens(["PR100", "RC", "PR: 100"])).toStrictEqual({
+      attributes: ["RC"],
+      unnumberedPrintRun: 100,
+    });
   });
 
   test("the same PR run twice is one run", () => {

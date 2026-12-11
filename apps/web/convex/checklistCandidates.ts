@@ -21,6 +21,7 @@ import { cardNumberStem } from "../lib/cards/variations";
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS } from "./features/cardAttention";
 import { MAX_PLAYER_NAME_LENGTH } from "../lib/players/name-limits";
 import { CARD_TYPE_CHIP_TOKENS, claimedChipTokens } from "./lib/cardAttributes";
+import { mergeBscAttributeFill } from "./lib/bscAttributeFill";
 // NEO-333 — the whole-name-first team match, through the one resolution the
 // review gate and the commit prelude also use.
 import { effectiveSetLeagueIds } from "./lib/selectorLeagues";
@@ -849,6 +850,11 @@ export const resolveCandidateTeams = internalMutation({
         rawTeamName: v.optional(v.string()),
         teamNames: v.optional(v.array(v.string())),
         teamLookup: v.optional(teamLookupValidator),
+        // NEO-790 — the card's attribute tokens from the same answer (the
+        // card-listing list plus what its team text carried, "PR5493" or
+        // "LL"). Raw BSC tokens, bounded and read by `mergeBscAttributeFill`,
+        // the fill the background lane uses: fill-empty onto the candidate.
+        attributeTokens: v.optional(v.array(v.string())),
       }),
     ),
     // NEO-294 — set on the one retry, so a miss cannot reschedule forever.
@@ -901,7 +907,12 @@ export const resolveCandidateTeams = internalMutation({
     // NEO-335 — and `teamLookup`: an "answered: no team" and a "failed" for
     // one ref are not the same claim, so neither is written.
     const answerKey = (e: ResolvedEntry) =>
-      JSON.stringify([e.rawTeamName ?? null, e.teamNames ?? null, e.teamLookup ?? null]);
+      JSON.stringify([
+        e.rawTeamName ?? null,
+        e.teamNames ?? null,
+        e.teamLookup ?? null,
+        e.attributeTokens ?? null,
+      ]);
     const answerByRef = new Map<string, ResolvedEntry | undefined>();
     for (const entry of args.resolved) {
       if (!answerByRef.has(entry.bscRef)) {
@@ -964,7 +975,30 @@ export const resolveCandidateTeams = internalMutation({
         ? candidateRawTeamHint(entry.rawTeamName, teams)
         : undefined;
       for (const row of matching) {
+        // NEO-790 — the same fill-empty the background lane applies to a
+        // stored card: a token BSC printed only in this card's team value
+        // (a print run, a chip) reaches the candidate now, not a lane later.
+        const attributeFill =
+          entry?.attributeTokens !== undefined && entry.attributeTokens.length > 0
+            ? mergeBscAttributeFill(row, { tokens: entry.attributeTokens })
+            : undefined;
+        const storedAttributes = row.attributes ?? [];
         await ctx.db.patch(row._id, {
+          ...(attributeFill &&
+          (attributeFill.merged.length !== storedAttributes.length ||
+            attributeFill.merged.some((t, i) => t !== storedAttributes[i]))
+            ? { attributes: attributeFill.merged }
+            : {}),
+          ...(attributeFill &&
+          row.printRun === undefined &&
+          attributeFill.printRun !== undefined
+            ? { printRun: attributeFill.printRun }
+            : {}),
+          ...(attributeFill &&
+          row.unnumberedPrintRun === undefined &&
+          attributeFill.unnumberedPrintRun !== undefined
+            ? { unnumberedPrintRun: attributeFill.unnumberedPrintRun }
+            : {}),
           // An empty result is an answer, not a failure — see the note above.
           // So is a refused split or a disagreement (`undefined`): the row is
           // settled with no team, and the operator picks one in review —

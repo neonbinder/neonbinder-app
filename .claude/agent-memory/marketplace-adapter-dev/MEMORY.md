@@ -131,3 +131,4 @@
 - [Fault after the router via res.locals](reference_fault_after_the_router_via_res_locals.md) — lost-create style fault: flag + next(), router swaps the answer; spend-at-match; count via control route
 - [Owner-mode sync actor seam](reference_owner_mode_sync_actor_seam.md) — share an admin action body with an identity-less owner run: *For fn + SyncActor, internal twins, force BSC-only
 - [Bracket readers collide with note droppers](reference_bracket_readers_collide_with_note_droppers.md) — read raw before cleaners drop brackets; SL `[..]` is the variation marker; team chips trailing-only
+- [Shared pure fill core](reference_shared_pure_fill_core_for_stored_row_and_candidate.md) — one pure merge in convex/lib for stored row + fresh candidate; thread the arg and the answerKey

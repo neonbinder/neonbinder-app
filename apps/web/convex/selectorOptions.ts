@@ -20352,6 +20352,12 @@ export const fetchCardChecklist = action({
                   ...(lookup.teamNames.length > 0
                     ? { teamNames: lookup.teamNames }
                     : {}),
+                  // NEO-790 — the attribute tokens the answer carries (a
+                  // print run or chip BSC printed only in the team value
+                  // among them), filled onto the candidate fill-empty.
+                  ...(lookup.attributeTokens && lookup.attributeTokens.length > 0
+                    ? { attributeTokens: lookup.attributeTokens }
+                    : {}),
                   teamLookup: "answered" as const,
                 };
               }),

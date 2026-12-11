@@ -110,8 +110,11 @@ describe("parsePlayersField - unnumbered print run (NEO-714)", () => {
       players: ["Darian Mensah"],
       unnumberedPrintRun: 5493,
     });
-    // Two different runs are not guessed between: no run, name untouched.
-    expect(parsePlayersField("Darian PR100 Mensah PR200").unnumberedPrintRun).toBeUndefined();
+    // Two different runs: the first is the run; the later token stays in the name.
+    expect(parsePlayersField("Darian PR100 Mensah PR200")).toMatchObject({
+      players: ["Darian Mensah PR200"],
+      unnumberedPrintRun: 100,
+    });
   });
 
   test("no marker means no key, and the old shape is unchanged", () => {

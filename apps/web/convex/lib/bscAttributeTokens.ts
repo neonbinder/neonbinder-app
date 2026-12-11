@@ -154,9 +154,10 @@ export type NormalizedBscAttributes = {
   attributes: string[];
   printRun?: number;
   /**
-   * NEO-790: a "PR5493" token is a print run that is NOT serial numbered. It
-   * leaves `attributes` and comes back here, never as `NUM` or `printRun`.
-   * Absent when no token named one, or when two named different runs.
+   * NEO-790: a "PR5493" token is a print run that is NOT serial numbered. The
+   * first such token leaves `attributes` and comes back here, never as `NUM`
+   * or `printRun`; a later token naming a different run stays in `attributes`
+   * as the raw token. Absent when no token named one.
    */
   unnumberedPrintRun?: number;
 };
@@ -180,14 +181,17 @@ export function normalizeBscAttributeTokensDetailed(
 
   const printRunTokens: string[] = [];
   const printRuns = new Set<number>();
-  const unnumberedRuns = new Set<number>();
+  let unnumberedRun: number | undefined;
   for (const raw of tokens) {
     const token = raw.trim();
     if (!token) continue;
     const upper = token.toUpperCase();
     const unnumbered = unnumberedPrintRunFromToken(token);
-    if (unnumbered !== undefined) {
-      unnumberedRuns.add(unnumbered);
+    // NEO-790: the FIRST print-run token is the card's run and leaves the
+    // list. A later one with the same run is that run again; a later DIFFERENT
+    // one is not guessed at and stays a raw attribute token like any other.
+    if (unnumbered !== undefined && (unnumberedRun === undefined || unnumbered === unnumberedRun)) {
+      unnumberedRun ??= unnumbered;
       continue;
     }
     if (isBareSerialToken(token)) {
@@ -218,10 +222,7 @@ export function normalizeBscAttributeTokensDetailed(
     push(token);
   }
 
-  // Two different runs for one card are not guessed between: none is returned
-  // (the tokens still leave `attributes`, so neither lands there).
-  const unnumberedPart =
-    unnumberedRuns.size === 1 ? { unnumberedPrintRun: [...unnumberedRuns][0] } : {};
+  const unnumberedPart = unnumberedRun === undefined ? {} : { unnumberedPrintRun: unnumberedRun };
   if (printRuns.size === 1) {
     push("NUM");
     return {

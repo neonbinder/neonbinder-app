@@ -48,10 +48,10 @@ describe("takeBscTeamAttributeTokens", () => {
     });
   });
 
-  test("two different runs are none: nothing is taken", () => {
+  test("two different runs: the first is the run, the later token stays in the team text", () => {
     expect(takeBscTeamAttributeTokens("Seattle PR100 Mariners PR200")).toEqual({
-      team: "Seattle PR100 Mariners PR200",
-      tokens: [],
+      team: "Seattle Mariners PR200",
+      tokens: ["PR100"],
     });
   });
 
@@ -130,9 +130,12 @@ describe("fetchBscCardTeamNames reads the team value's attribute tokens", () => 
     });
   });
 
-  test("a run on the team and a different run in BSC's tokens: none survives normalising", async () => {
+  test("a run on the team and a different run in BSC's tokens: BSC's own list is first, so its run wins and the other stays raw", async () => {
     const answer = await lookup({ teamName: "Seattle Mariners PR200", playerAttribute: "PR100" });
-    expect(normalizeBscAttributeTokens(answer.attributeTokens).unnumberedPrintRun).toBeUndefined();
+    expect(normalizeBscAttributeTokens(answer.attributeTokens)).toEqual({
+      attributes: ["PR200"],
+      unnumberedPrintRun: 100,
+    });
     expect(answer.teamNames).toEqual(["Seattle Mariners"]);
   });
 });

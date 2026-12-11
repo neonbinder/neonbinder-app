@@ -269,6 +269,35 @@ describe("backfillBscAttributeFeatures — an unnumbered print-run token (NEO-79
       expect(row.attributes).not.toContain("NUM");
     }
   });
+
+  test("the raw token leaves attributes once it is the row's run, and stays while it disagrees", async () => {
+    const t = convexTest(schema, modules);
+    const { leafId } = await seedLeaf(t);
+    const agrees = await seedCard(t, leafId, "1", { attributes: ["PR5493", "RC"] });
+    const agreesAlready = await seedCard(t, leafId, "2", {
+      attributes: ["PR: 5,493", "RC"],
+      unnumberedPrintRun: 5493,
+    });
+    const differs = await seedCard(t, leafId, "3", { attributes: ["PR5493", "RC"], unnumberedPrintRun: 100 });
+    process.env[ENV_FLAG] = "1";
+    await walk(t, { confirm: "BACKFILL" });
+    const get = (id: Id<"cardChecklist">) => t.run(async (ctx) => ctx.db.get(id));
+    expect((await get(agrees))!.attributes).toEqual(["RC"]);
+    expect((await get(agreesAlready))!.attributes).toEqual(["RC"]);
+    expect((await get(differs))!.attributes).toEqual(["PR5493", "RC"]);
+    expect((await get(differs))!.unnumberedPrintRun).toBe(100);
+  });
+
+  test("two different PR tokens on a row: the first is the run and leaves, the later one stays raw", async () => {
+    const t = convexTest(schema, modules);
+    const { leafId } = await seedLeaf(t);
+    const two = await seedCard(t, leafId, "1", { attributes: ["PR100", "PR200"] });
+    process.env[ENV_FLAG] = "1";
+    await walk(t, { confirm: "BACKFILL" });
+    const row = (await t.run(async (ctx) => ctx.db.get(two)))!;
+    expect(row.unnumberedPrintRun).toBe(100);
+    expect(row.attributes).toEqual(["PR200"]);
+  });
 });
 
 describe("backfillBscAttributeFeatures — paging", () => {

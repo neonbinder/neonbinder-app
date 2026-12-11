@@ -115,6 +115,7 @@ import {
 import { HOBBY_MARKER_PATTERN } from "../cards/print-run-markers";
 import {
   CHIP_NAME_TOKENS,
+  takeTrailingChipTokens,
   CHIP_ORDER,
   chipClaimsOf,
   dropChipTokens,
@@ -222,9 +223,11 @@ export type PublishedChecklistRow = {
   printRun?: number;
   /**
    * NEO-714: a print run that is known but not serial numbered, printed as
-   * "PR25812" or "PR: 25,812" on the end of the player or card-name cell. Taken
-   * off the name (`splitUnnumberedPrintRun`); a whole number from 1 to
-   * 1,000,000. Never a team cell's text, and never a /N.
+   * "PR25812" or "PR: 25,812" in a name cell, a team cell or part, a bracket
+   * of its own ("(PR25812)") or a line's notes (NEO-790: any source's text,
+   * wherever the token stands; the first one read is the run). Taken off the
+   * text it stood in (`splitUnnumberedPrintRun`, `takeUnnumberedPrintRun`); a
+   * whole number from 1 to 1,000,000. Never a /N.
    */
   unnumberedPrintRun?: number;
   /**
@@ -773,25 +776,22 @@ function readPlayers(cell: string): { names: string[]; unnumberedPrintRun?: numb
   };
 }
 
-/** Two runs a cell gave, bracketed and plain: the one run, or none when they differ. */
-function agreeingRun(first: number | undefined, second: number | undefined): number | undefined {
-  return first !== undefined && second !== undefined && first !== second ? undefined : (second ?? first);
-}
-
 /**
  * NEO-790: a cell's print run, with a lone token in its own brackets
  * ("(PR5493)", "[PR 5493]") read off the raw text first, because the cleaners
  * drop every bracket as a note and would take it unread, then `clean`, then the
- * token wherever it stands. Two runs that differ give none.
+ * token wherever it stands. The first token read is the run (a lone bracketed
+ * token before a plain one); a later token stays in the text as it was.
  */
 function splitCellPrintRun(
   raw: string,
   clean: (text: string) => string,
 ): { name: string; unnumberedPrintRun?: number } {
   const bracketed = readBracketedUnnumberedPrintRun(raw);
-  const split = splitUnnumberedPrintRun(clean(bracketed.name));
-  const run = agreeingRun(bracketed.unnumberedPrintRun, split.unnumberedPrintRun);
-  return run === undefined ? { name: split.name } : { name: split.name, unnumberedPrintRun: run };
+  if (bracketed.unnumberedPrintRun !== undefined) {
+    return { name: clean(bracketed.name), unnumberedPrintRun: bracketed.unnumberedPrintRun };
+  }
+  return splitUnnumberedPrintRun(clean(raw));
 }
 
 /**
@@ -800,14 +800,10 @@ function splitCellPrintRun(
  */
 function takeCellPrintRun(raw: string): { text: string; run?: number } {
   const bracketed = readBracketedUnnumberedPrintRun(raw);
-  const taken = takeUnnumberedPrintRun(bracketed.name);
-  const run = agreeingRun(bracketed.unnumberedPrintRun, taken.run);
-  return run === undefined ? { text: taken.text } : { text: taken.text, run };
-}
-
-/** The one run a card's cells agree on; two different runs are not guessed between. */
-function agreedRun(runs: ReadonlySet<number>): number | undefined {
-  return runs.size === 1 ? [...runs][0] : undefined;
+  if (bracketed.unnumberedPrintRun !== undefined) {
+    return { text: bracketed.name, run: bracketed.unnumberedPrintRun };
+  }
+  return takeUnnumberedPrintRun(raw);
 }
 
 /**
@@ -820,6 +816,12 @@ type TeamsRead = {
   noTeam: boolean;
   /** NEO-790: the print run the cell printed beside its team ("Miami PR5493"); off the team text. */
   unnumberedPrintRun?: number;
+  /**
+   * NEO-790: the chip letters the cell ENDS in ("Mariners LL"), taken off the
+   * team text the way BSC's team path takes them (`takeTrailingChipTokens`):
+   * only a trailing run, so "AS Roma" and "AS Monaco" stay clubs.
+   */
+  chips?: string[];
   /** The cell was a "Prospect" / "Prospect (X)" claim (`prospect.ts`). */
   prospect: boolean;
   /** Each X a prospect claim named, in order (they are also in `teams`). */
@@ -901,8 +903,15 @@ function teamsFrom(cell: string, keepBrackets = false, readProspect = true): Tea
   // not just Print Run"): "Miami Hurricanes PR5493", "(PR5493)" and a cell
   // that is only "PR5493" give the run and leave no team text behind.
   const found = takeCellPrintRun(cell);
-  const read = teamsFromText(found.text, keepBrackets, readProspect);
-  return found.run === undefined ? read : { ...read, unnumberedPrintRun: found.run };
+  // And the trailing chip letters, as BSC's team path reads them ("Mariners
+  // LL" is the team Mariners and the LL chip; "AS Roma" is a club).
+  const trailing = takeTrailingChipTokens(found.text);
+  const read = teamsFromText(trailing.name, keepBrackets, readProspect);
+  return {
+    ...read,
+    ...(found.run !== undefined ? { unnumberedPrintRun: found.run } : {}),
+    ...(trailing.chips.length > 0 ? { chips: trailing.chips } : {}),
+  };
 }
 
 function teamsFromText(cell: string, keepBrackets: boolean, readProspect: boolean): TeamsRead {
@@ -1232,9 +1241,10 @@ function parseLine(
   const rookie = rookieClaimOf(match[2]);
   const split = splitPlayerAndTeam(lineText);
   // NEO-743: the chips a line claims are read from its name part and its notes
-  // (the bracketed ones and the pieces the split sets aside), never the team
-  // part: "AS Roma" and "AS Monaco" are clubs, not All-Stars.
-  const chips = chipClaimsOf(
+  // (the bracketed ones and the pieces the split sets aside). The team part
+  // gives only the chips it ENDS in (NEO-790, below): "AS Roma" and "AS Monaco"
+  // are clubs, not All-Stars.
+  const nameChips = chipClaimsOf(
     [split.playerPart, bracketedNotes(lineText), split.notes].join(" "),
   );
   let playerPart = restoreProspectClaims(split.playerPart, protectedRest.claims);
@@ -1268,18 +1278,15 @@ function parseLine(
   };
   const claims = teamClaims(teams, read.noTeam, read.prospect, read.claimed);
   if (claims.conflict) return { reason: NO_TEAM_AND_A_TEAM };
+  const chips = mergeChips(nameChips, plain.chips ?? []);
   // NEO-790: the run may sit in the name, a bracket, the team part or a
-  // set-aside piece (" - PR5493"); the ones that print one must agree.
-  const lineRuns = new Set<number>();
-  for (const run of [
-    nameRun,
-    bracketedRun.unnumberedPrintRun,
-    plain.unnumberedPrintRun,
-    takeUnnumberedPrintRun(split.notes).run,
-  ]) {
-    if (run !== undefined) lineRuns.add(run);
-  }
-  const unnumberedPrintRun = agreedRun(lineRuns);
+  // set-aside piece (" - PR5493"). The name's run wins, as it always has;
+  // the others only fill after it, first one in this order wins.
+  const unnumberedPrintRun =
+    nameRun ??
+    plain.unnumberedPrintRun ??
+    bracketedRun.unnumberedPrintRun ??
+    takeUnnumberedPrintRun(split.notes).run;
   // A line that names no person but prints a subject ("Checklist", "Team
   // Card") keeps it as the card's name (NEO-645).
   const subject = players.length === 0 ? notAPersonSubject(playerPart) : "";
@@ -1586,7 +1593,9 @@ function rowFromColumns(
   const players: string[] = [];
   const teams: string[] = [];
   let variationName: string | undefined;
-  const printRuns = new Set<number>();
+  let unnumberedPrintRun: number | undefined;
+  // NEO-790: a run printed beside a team; it only fills after the name cells'.
+  let teamPrintRun: number | undefined;
   let rookie = false;
   let chips: string[] = [];
   columns.forEach((column, c) => {
@@ -1599,7 +1608,8 @@ function rowFromColumns(
     // NEO-715: the same cells, read for a rookie claim.
     if (!rookie && column !== "number" && column !== "subset") rookie = rookieClaimOf(cell);
     // NEO-743: and for the card-type chips (name cells, each token once). A
-    // team cell is no claim: "AS Roma" and "AS Monaco" are clubs, not All-Stars.
+    // team cell claims only the chips it ENDS in (NEO-790, below): "AS Roma"
+    // and "AS Monaco" are clubs, not All-Stars.
     if (column !== "number" && column !== "subset" && column !== "teams") {
       chips = mergeChips(chips, chipClaimsOf(cell));
     }
@@ -1615,8 +1625,8 @@ function rowFromColumns(
       const read = readPlayers(cell);
       const named = read.names;
       players.push(...named);
-      // NEO-714: a name cell's run; NEO-790: two cells that disagree give none.
-      if (read.unnumberedPrintRun !== undefined) printRuns.add(read.unnumberedPrintRun);
+      // NEO-714: the first name cell that prints one gives the card's run.
+      unnumberedPrintRun ??= read.unnumberedPrintRun;
       // Read only when no player column names a person (a cell that names
       // one makes `players` non-empty, and the flag is then never read), so
       // a long cell is not split a second time.
@@ -1634,7 +1644,8 @@ function rowFromColumns(
       if (read.prospect) prospect = true;
       claimedTeams.push(...read.claimed);
       // NEO-790: a run printed beside the team ("Miami PR5493").
-      if (read.unnumberedPrintRun !== undefined) printRuns.add(read.unnumberedPrintRun);
+      teamPrintRun ??= read.unnumberedPrintRun;
+      if (read.chips !== undefined) chips = mergeChips(chips, read.chips);
     } else if (column === "subset" && subset === "") {
       subset = cell.replace(/\s+/g, " ").trim();
     }
@@ -1645,16 +1656,14 @@ function rowFromColumns(
     const lastPart = splitCellPrintRun(lastNames[i] ?? "", (t) => personName("", t));
     const name = personName(firstPart.name, lastPart.name);
     if (name === "") continue;
-    for (const run of [lastPart.unnumberedPrintRun, firstPart.unnumberedPrintRun]) {
-      if (run !== undefined) printRuns.add(run);
-    }
+    unnumberedPrintRun ??= lastPart.unnumberedPrintRun ?? firstPart.unnumberedPrintRun;
     if (isNotAPerson(name)) notAPerson ||= dropChipTokens(name);
     else {
       const kept = dropChipTokens(name);
       if (kept !== "") players.push(kept);
     }
   }
-  const unnumberedPrintRun = agreedRun(printRuns);
+  unnumberedPrintRun ??= teamPrintRun;
   if (numberCell !== "" && readsAsTitle(numberCell, setYear)) return { reason: LOOKS_LIKE_A_TITLE };
   if (!number) {
     return { reason: numberCell ? "Card number isn't one we can read" : "No card number" };
@@ -2291,13 +2300,10 @@ function readBilingualLines(
         const tagChips = chipClaimsOf(english.tag);
         // NEO-790: a print-run token in the tag column is the card's run too.
         const tagRun = takeUnnumberedPrintRun(english.tag).run;
-        const printRuns = new Set<number>();
-        if (read.row.unnumberedPrintRun !== undefined) printRuns.add(read.row.unnumberedPrintRun);
-        if (tagRun !== undefined) printRuns.add(tagRun);
-        const { unnumberedPrintRun: _cellRun, ...cellsRow } = read.row;
-        const bilingualRun = agreedRun(printRuns);
+        // The cells' run wins; the tag's only fills after it.
+        const bilingualRun = read.row.unnumberedPrintRun ?? tagRun;
         const row: PublishedChecklistRow = {
-          ...cellsRow,
+          ...read.row,
           ...(bilingualRun !== undefined ? { unnumberedPrintRun: bilingualRun } : {}),
           ...(isManagerTag(english.tag) ? { manager: true as const } : {}),
           // The English half's tag column is read like any cell; the Japanese half never is.
@@ -2537,14 +2543,16 @@ function readNamedColumns(
       if (event.kind === "bare") {
         const players: string[] = [];
         let variationName: string | undefined;
-        const printRuns = new Set<number>();
+        let unnumberedPrintRun: number | undefined;
+        // NEO-790: a cell that is only the token; it fills after the names' run.
+        let tokenRun: number | undefined;
         let rookie = false;
         let chips: string[] = [];
         for (const cell of runCells(event.runs)) {
-          // NEO-790: a cell that is only a print-run token is the run, not a player.
+          // A cell that is only a print-run token is the run, not a player.
           const wholeRun = unnumberedPrintRunFromToken(cell);
           if (wholeRun !== undefined) {
-            printRuns.add(wholeRun);
+            tokenRun ??= wholeRun;
             continue;
           }
           const joined = splitCellPrintRun(cell, (t) => personName("", t));
@@ -2553,12 +2561,12 @@ function readNamedColumns(
             const kept = dropChipTokens(name);
             if (kept !== "") players.push(kept);
             variationName ??= variationNameOf(cell);
-            if (joined.unnumberedPrintRun !== undefined) printRuns.add(joined.unnumberedPrintRun);
+            unnumberedPrintRun ??= joined.unnumberedPrintRun;
             rookie ||= rookieClaimOf(cell);
             chips = mergeChips(chips, chipClaimsOf(cell));
           }
         }
-        const unnumberedPrintRun = agreedRun(printRuns);
+        unnumberedPrintRun ??= tokenRun;
         const text = clip(runCells(event.runs).join(" | "));
         if (players.length === 0) out.skip(record.line, text, NO_PLAYER_ON_LINE, atOf(record));
         else {
