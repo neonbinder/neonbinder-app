@@ -3143,16 +3143,16 @@ function useListingGateQuery(homeId: ContainerId | null, variantId: VariantId | 
   });
 }
 
-/**
- * NEO-415 — the eBay connection as the inventory says it: one small read
- * (`ebayConnect.connectionState`, the collector's own settings row and
- * credential flags), safe to subscribe.
- */
 /** NEO-793 — one card's listed / queued / off per site (`cardListedOn.forCard`): at most about 60 reads, safe to subscribe. */
 function useCardListedOnQuery(cardId: CardId | null): CardListedOnView | undefined {
   return useQuery(api.cardListedOn.forCard, cardId ? { cardId: cardId as Id<"cardChecklist"> } : "skip");
 }
 
+/**
+ * NEO-415 — the eBay connection as the inventory says it: one small read
+ * (`ebayConnect.connectionState`, the collector's own settings row and
+ * credential flags), safe to subscribe.
+ */
 function useEbaySetupQuery(): EbaySetupView | undefined {
   const state = useQuery(api.ebayConnect.connectionState, {});
   return useMemo(

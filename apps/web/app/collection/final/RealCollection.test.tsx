@@ -1662,7 +1662,7 @@ describe("the Sales tab (NEO-370)", () => {
  * NEO-793 (Jason, 2026-12-10: "Only on the Inventory screen we should show on
  * this slide out panel exactly what sites a card is listed on") — the card
  * panel's "Listed on" row: only on the Inventory page, only in a store that
- * lists, only for a card with a copy; always all three sites.
+ * lists, whatever the copy count; always all three sites.
  */
 describe("the card panel's Listed on row (NEO-793)", () => {
   const LISTED_ON = { bsc: "listed", ebay: "queued", myslabs: "off" } as const;
@@ -1718,12 +1718,12 @@ describe("the card panel's Listed on row (NEO-793)", () => {
     expect(listedOnList(panel)).toBeNull();
   });
 
-  it("is not on a card with no copy", async () => {
+  it("is on a card with no copy too", async () => {
     reads.mockReset();
     renderAt("/inventory?detail=c-2", makeStore({ listing: withListedOn(answers) }));
     const panel = await screen.findByRole("dialog");
-    expect(listedOnList(panel)).toBeNull();
-    expect(reads.mock.calls.every(([id]) => id === null)).toBe(true);
+    expect(listedOnList(panel)).toBeTruthy();
+    expect(reads).toHaveBeenCalledWith("c-2");
   });
 
   it("is not in the dashboard's panel, even on its inventory side", async () => {

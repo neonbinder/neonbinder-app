@@ -285,11 +285,10 @@ export default function CardDetail({
   // NEO-793 (Jason, 2026-12-10: "Only on the Inventory screen we should show on
   // this slide out panel exactly what sites a card is listed on"): the Inventory
   // page's own surface (the dashboard's panel opens on the inventory side with
-  // no surface), a store that lists, and a card with a copy. Nothing renders
-  // while the read loads.
+  // no surface) and a store that lists. Nothing renders while the read loads.
   const onInventorySurface = useCollectionMode().surface === "inventory";
   const listsHere = useListing() !== undefined;
-  const listedOn = useCardListedOn(onInventorySurface && listsHere && owned > 0 ? card.id : null);
+  const listedOn = useCardListedOn(onInventorySurface && listsHere ? card.id : null);
   // Where an add lands unless the collector picks otherwise: the opener's
   // home (on this side), else the collection's scope, else the side's
   // catch-all (Main, or Unsorted).

@@ -3,12 +3,16 @@
  * drawer's "Listable" list and the Inventory card panel's "Listed on" list.
  * Status only: nothing here is pressed and nothing is stored.
  *
- * The chip shows only its name. The state is colour plus a fill (the fill, not
- * just the border style, is the non-text cue: WCAG 1.4.1): green when `on`,
- * blue when `queued`, an unfilled dashed grey chip when `off`. The words come
- * after the long form, as screen-reader-only text (name, long form, state).
- * The fills are the same selected-chip tints as ChecklistSourceFilter.
+ * The chip shows its name, led by a glyph for the two live states. The cues
+ * are not colour alone (WCAG 1.4.1, and forced-colors mode drops the hues): a
+ * filled solid chip with a check when `on`, a filled solid chip with a clock
+ * when `queued`, an unfilled dashed grey chip with no glyph when `off`. The
+ * glyph is `aria-hidden` and adds no text. The words come after the long form,
+ * as screen-reader-only text (name, long form, state). The fills are the same
+ * selected-chip tints as ChecklistSourceFilter.
  */
+import { CheckIcon, ClockIcon } from "@heroicons/react/24/outline";
+
 export type MarketplaceChipState = "on" | "queued" | "off";
 
 export interface MarketplaceChipItem {
@@ -33,7 +37,12 @@ export const MARKETPLACE_SITES: ReadonlyArray<{
   /** Screen-reader-only long form after the visible text; none when the label already says it. */
   srLongForm?: string;
 }> = [
-  { key: "bsc", label: "BSC", fullName: "BuySportsCards", srLongForm: " (BuySportsCards)" },
+  {
+    key: "bsc",
+    label: "BSC",
+    fullName: "BuySportsCards",
+    srLongForm: " (BuySportsCards)",
+  },
   { key: "ebay", label: "eBay", fullName: "eBay" },
   { key: "myslabs", label: "MySlabs", fullName: "MySlabs" },
 ];
@@ -42,6 +51,12 @@ const STATE_CLASS: Record<MarketplaceChipState, string> = {
   on: "border-neon-green-text bg-neon-green/15 text-neon-green-text",
   queued: "border-neon-blue-text bg-neon-blue/15 text-neon-blue-text",
   off: "border-dashed border-control text-ink-3",
+};
+
+const STATE_ICON: Record<MarketplaceChipState, typeof CheckIcon | null> = {
+  on: CheckIcon,
+  queued: ClockIcon,
+  off: null,
 };
 
 const STATE_WORD: Record<MarketplaceChipState, string> = {
@@ -59,18 +74,26 @@ export default function MarketplaceChips({
   items: ReadonlyArray<MarketplaceChipItem>;
 }) {
   return (
-    <ul role="list" aria-label={label} className="m-0 flex list-none flex-wrap gap-1.5 p-0">
-      {items.map(({ key, label: text, fullName, srLongForm, state }) => (
-        <li
-          key={key}
-          title={fullName}
-          className={`text-xs px-2 py-0.5 rounded border cursor-default ${STATE_CLASS[state]}`}
-        >
-          {text}
-          {srLongForm && <span className="sr-only">{srLongForm}</span>}
-          <span className="sr-only">{STATE_WORD[state]}</span>
-        </li>
-      ))}
+    <ul
+      role="list"
+      aria-label={label}
+      className="m-0 flex list-none flex-wrap gap-1.5 p-0"
+    >
+      {items.map(({ key, label: text, fullName, srLongForm, state }) => {
+        const Icon = STATE_ICON[state];
+        return (
+          <li
+            key={key}
+            title={fullName}
+            className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded border cursor-default ${STATE_CLASS[state]}`}
+          >
+            {Icon && <Icon aria-hidden="true" className="h-3 w-3 shrink-0" />}
+            {text}
+            {srLongForm && <span className="sr-only">{srLongForm}</span>}
+            <span className="sr-only">{STATE_WORD[state]}</span>
+          </li>
+        );
+      })}
     </ul>
   );
 }

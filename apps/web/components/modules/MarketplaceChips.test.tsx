@@ -41,14 +41,28 @@ describe("MarketplaceChips", () => {
     expect(off.className).not.toMatch(/bg-neon|text-neon/);
   });
 
+  it("leads on and queued with an aria-hidden glyph (check, clock) that adds no text; off has none", () => {
+    render(<MarketplaceChips label="Listed on" items={items(["on", "queued", "off"])} />);
+    const [on, queued, off] = screen.getAllByRole("listitem");
+    for (const chip of [on, queued]) {
+      const svg = chip.querySelector("svg")!;
+      expect(svg.getAttribute("aria-hidden")).toBe("true");
+      expect(svg.textContent).toBe("");
+      expect(chip.firstElementChild).toBe(svg);
+    }
+    expect(on.querySelector("svg")!.innerHTML).not.toBe(queued.querySelector("svg")!.innerHTML);
+    expect(off.querySelector("svg")).toBeNull();
+    expect([on, queued, off].map((i) => i.textContent)).toEqual(["BSC (BuySportsCards), on", "eBay, queued", "MySlabs, off"]);
+  });
+
   it("has the same classes the admin drawer's chips always had", () => {
     render(<MarketplaceChips label="Listable" items={items(["on", "off", "on"])} />);
     expect(screen.getByRole("list").className).toBe("m-0 flex list-none flex-wrap gap-1.5 p-0");
     expect(screen.getAllByRole("listitem")[0].className).toBe(
-      "text-xs px-2 py-0.5 rounded border cursor-default border-neon-green-text bg-neon-green/15 text-neon-green-text",
+      "inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded border cursor-default border-neon-green-text bg-neon-green/15 text-neon-green-text",
     );
     expect(screen.getAllByRole("listitem")[1].className).toBe(
-      "text-xs px-2 py-0.5 rounded border cursor-default border-dashed border-control text-ink-3",
+      "inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded border cursor-default border-dashed border-control text-ink-3",
     );
   });
 });
