@@ -117,3 +117,4 @@
 - [Base BSC variant only from Variant Types sync](base-bsc-variant-comes-only-from-the-variant-type-sync.md) — Map Base writes setName only; sync after Map Base clobbers the primary; faulted sync stores no Base
 - [Other users' admin role comes from Clerk](admin-role-of-other-users-comes-from-clerk.md) — role only in caller JWT; read Clerk BAPI in an admin action, never a profile flag (NEO-787)
 - [Usage events: server-side, prod-only](usage-events-are-server-side-and-prod-only.md) — browser is anonymous; captureEvent scheduled, prod gate, $set is_admin; E2E can't see them
+- [First league in a sport holds its eBay cards](first-league-in-a-sport-holds-its-ebay-cards.md) — sportHasLeagues flips every unleagued card to noLeague; teamless sports exempt since NEO-792
