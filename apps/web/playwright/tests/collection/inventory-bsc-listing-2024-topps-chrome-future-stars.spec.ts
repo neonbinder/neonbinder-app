@@ -248,6 +248,19 @@ const PRICE_SHOWN = "$900.00";
 const PRICE_IN_FIELD = "900.00";
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/**
+ * NEO-793: the Inventory card panel's "Listed on" list, its chips in the
+ * panel's order (BuySportsCards, eBay, MySlabs). The name is exact: a box's
+ * checkbox is "Listed on marketplaces". A chip (an li) takes its accessible
+ * name from its author only, so its words (the sr-only long form and state
+ * included) are read with toHaveText.
+ */
+const listedOn = (drawer: Locator) => drawer.getByRole("list", { name: "Listed on", exact: true });
+const listedOnChips = (drawer: Locator) => listedOn(drawer).getByRole("listitem");
+/** The BuySportsCards chip's words once the set's run has listed the card. */
+const BSC_ON = "BSC (BuySportsCards), on";
+const BSC_QUEUED = "BSC (BuySportsCards), queued";
+
 /** A committed intake scan (about 1000 px wide), attached through the copy drawer's Photos box. It is never listed: its copy lives in a binder. */
 const BINDER_PHOTO = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake", "05-bell-front.jpg");
 
@@ -802,12 +815,23 @@ test(
 
     // --- NEO-481: a front photo on A's box copy, so the listing sends it -------
     // (A photo change on a listed box's copy queues the card: still two cards.)
+    // NEO-793: the same panel says where A is listed. The box write (and the
+    // photo) queued A for BuySportsCards, so its chip reads queued (blue), unless
+    // the 15-minute poll drained the set in the seconds since (the poll-first
+    // outcome, header "Three outcomes"): then on. Which one is read here and held
+    // to the queue below: a queue that still holds both cards means no drain ran
+    // since the box writes, so A was queued when its panel was read. Nothing else
+    // lists on this account (the bootstrap connects no eBay or MySlabs seller), so
+    // those two read off.
+    let bscChipBeforeSync = "";
     {
       const line = await openBoxLine(checklist, a);
       await expect(line.panel.getByText("No front photo yet")).toBeAttached();
       await line.panel.getByLabel("Front photo file", { exact: true }).setInputFiles(LISTED_PHOTO);
       await expect(line.panel.getByRole("status")).toHaveText("Front photo saved.");
       await expect(line.panel.getByRole("button", { name: "Open front of Raw, Excellent", exact: true })).toBeVisible();
+      await expect(listedOnChips(line.drawer)).toHaveText([new RegExp(`^(${escapeRegExp(BSC_QUEUED)}|${escapeRegExp(BSC_ON)})$`), "eBay, off", "MySlabs, off"]);
+      bscChipBeforeSync = (await listedOnChips(line.drawer).first().textContent()) ?? "";
       await line.drawer.getByRole("button", { name: "Close card detail" }).click();
       await expect(line.drawer).toBeHidden();
     }
@@ -839,6 +863,9 @@ test(
       // above and this absence by name are the proof (the two rows above keep it
       // from passing on a dead list).
       await expect(queued.filter({ hasText: new RegExp(`^${escapeRegExp(binderCard.split(" ")[0])} `) })).toHaveCount(0);
+      // NEO-793: both cards still queued, so no drain ran since the box writes, and A's
+      // panel (read after them) had to say queued.
+      expect(bscChipBeforeSync, `A was queued for ${BSC} when its panel was read`).toBe(BSC_QUEUED);
       // Only the queued list: the whole-page check on this screen runs after the press (below),
       // so the poll has no slow check to win its window against.
       await expectAccessible(page, { within: queuedList, label: "Inventory Sync status, two cards queued" });
@@ -952,12 +979,37 @@ test(
     await expect(page).toHaveURL(/[?&]owner=[^&]+/);
     await expect(admin.row.getByText(/^2 listed(, 2 updated)?$/)).toBeVisible();
 
+    // --- NEO-793: the same card on Collection has no "Listed on" ----------------
+    // The row is the Inventory screen's alone (Jason, 2026-12-10: "Only on the
+    // Inventory screen we should show on this slide out panel exactly what sites a
+    // card is listed on"). A is the card just listed and its box copy counts here
+    // too (the panel reads "1 for sale"), so only the screen keeps the row away.
+    // A full page load, so the launch gate applies.
+    await page.goto("/collection?tab=checklists");
+    await expect(page.getByRole("heading", { level: 1, name: "Collection" })).toBeVisible({ timeout: LAUNCH_GATE });
+    {
+      const collectionList = await drillToCollectorChecklist(page, FUTURE_STARS);
+      await collectionList.getByText(`#${/^#(\S+)/.exec(a)![1]}`, { exact: true }).click();
+      const drawer = page.getByRole("dialog", { name: new RegExp(`^${escapeRegExp(SET_LABEL)} ${escapeRegExp(a)}`) });
+      // Positives first (R2): the panel is up, with its facts and A's copy counted.
+      await expect(drawer.getByText(/^1 for sale\.?$/)).toBeVisible();
+      await expect(drawer.getByRole("term").filter({ hasText: /^Set$/ })).toBeVisible();
+      await expect(listedOn(drawer)).toHaveCount(0);
+      await expect(drawer.getByRole("term").filter({ hasText: /^Listed on$/ })).toHaveCount(0);
+      await drawer.getByRole("button", { name: "Close card detail" }).click();
+      await expect(drawer).toBeHidden();
+    }
+
     // --- 3b. NEO-481: the photo, turned in the viewer, goes up again ----------
     await page.goto("/inventory?tab=checklists");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
     await drillToCollectorChecklist(page, FUTURE_STARS);
     {
       const line = await openBoxLine(checklist, a);
+      // NEO-793: the run listed A (the walk above settled it, nothing queued), so its
+      // panel reads on (green) for BuySportsCards, and the other two sites off.
+      await expect(listedOnChips(line.drawer)).toHaveText([BSC_ON, "eBay, off", "MySlabs, off"]);
+      await expectAccessible(page, { within: line.drawer, label: "Card drawer, Listed on: on BuySportsCards" });
       await line.panel.getByRole("button", { name: "Open front of Raw, Excellent", exact: true }).click();
       const viewer = photoViewer(page, "front", a);
       await expect(viewer).toBeVisible();

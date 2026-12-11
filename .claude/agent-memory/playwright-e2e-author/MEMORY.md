@@ -284,3 +284,4 @@
 - [Shared capped list](patterns_shared_capped_list_judged_by_a_pre_sync_snapshot.md) — NEO-788: judge reads vs a pre-sync snapshot; crowded asserts exact cap; first read hard; label+sport keys
 - [aria-hidden chart + sr-only table](patterns_aria_hidden_chart_with_sr_only_table.md) — NEO-787: cells by role, chart by text, sr-only cell boxes overflow
 - [listitem name is author-only](patterns_listitem_name_is_author_only.md) — li never named by its text; title wins; use toHaveText
+- [Listed on chips (NEO-793)](patterns_listed_on_panel_chips_neo793.md) — exact "Listed on" list, toHaveText array, queued vs poll, /collection absence, client plant
