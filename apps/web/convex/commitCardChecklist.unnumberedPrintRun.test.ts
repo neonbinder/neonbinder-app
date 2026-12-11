@@ -204,6 +204,30 @@ describe("commitCardChecklist — unnumberedPrintRun (NEO-714)", () => {
     expect((await rows(t, ids.leafId))[0].unnumberedPrintRun).toBeUndefined();
   });
 
+  // The wire card is the client's: a ticked fill is written by the commit
+  // transaction (`commitCardChecklist` -> the re-sync arm), so that is the
+  // layer under test, entered through the public action like the test above.
+  test.each([-5, 2.5, 1_000_001, 0])(
+    "a ticked fill of an invalid %s writes nothing and leaves the run empty",
+    async (bad) => {
+      const t = convexTest(schema, modules);
+      const ids = await seedTree(t);
+      await commit(t, ids, [card({})]);
+      const [inserted] = await rows(t, ids.leafId);
+
+      await commit(t, ids, [
+        card({
+          unnumberedPrintRun: bad,
+          applyFields: ["unnumberedPrintRun"],
+          baseVersion: inserted.lastUpdated,
+        }),
+      ]);
+      const after = await rows(t, ids.leafId);
+      expect(after).toHaveLength(1);
+      expect(after[0].unnumberedPrintRun).toBeUndefined();
+    },
+  );
+
   test("a re-sync without applyFields never overwrites an existing value", async () => {
     const t = convexTest(schema, modules);
     const ids = await seedTree(t);
