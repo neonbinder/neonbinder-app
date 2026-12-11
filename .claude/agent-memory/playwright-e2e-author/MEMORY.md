@@ -102,7 +102,7 @@
 - [Exec medians](patterns_window_vs_rest_exec_medians.md) — loaded deployment vs slow code
 - [Find one NNO card](patterns_find_one_card_among_nno_cards.md) — drawer Next/Previous by Card name
 - [Cross-sport resurface](pattern_cross_sport_player_resurfaces_on_resync.md) — New player row on re-sync
-- [Fake-BSC recordings](reference_survey_fake_bsc_recordings_for_a_fixture.md) — join results to teamName
+- [Fake-BSC recordings](reference_survey_fake_bsc_recordings_for_a_fixture.md) — join results to teamName; no custom playerAttribute, find a real set (PR tokens listed)
 - [Teamless sport](patterns_teamless_sport_spec_and_review_batch_cleanup.md) — NEO-426 helpers, fixture, proofs
 - [Plant in HEAD snapshot](patterns_plant_product_breaks_in_a_head_snapshot.md) — plant/restore, cmp vs HEAD
 - [Sibling plant collision](patterns_planted_break_collides_with_a_sibling_plant.md) — baseline red = sibling mid-plant
