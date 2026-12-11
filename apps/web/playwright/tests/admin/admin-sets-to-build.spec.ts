@@ -13,8 +13,14 @@
 //   on BSC, so the wizard still takes it and the row stays "Set up". The run the first visit started
 //   (before the card) builds, it does not link (`setUp.eligibility`: `linking` follows the run's own
 //   stamp), so the wizard opens on its Checklist upload, not on "Uses this set's cards".
-// - Sync: a set of the year with no Base type (Topps Graphite: the year-wide sync made it, nothing
-//   synced its Variant Types) is one the wizard refuses, so its row reads "Sync <label>", which opens
+// - The Sport filter (NEO-791): "Tennis" picked in the "Sport" select puts `?sport=<id>` in the URL
+//   and lists Tennis's sets alone (every row's sport line reads Tennis; the polite status line reads
+//   "Showing N sets in Tennis" and the list N rows); a reload keeps it; Back from a row's wizard
+//   returns to the filtered URL; "All sports" drops the param. Filtered, the list holds only this
+//   spec's sport, so the reads below are never crowded.
+// - Sync: a set of the year with no Variant Types at all (Topps Graphite: the year-wide sync made it,
+//   nothing synced its Variant Types) is one the wizard still refuses (NEO-791 accepts a set with no
+//   Base, but not one with no type), so its row reads "Sync <label>", which opens
 //   the Set Builder on the set from the bare `?set=<id>`, rewriting the URL to the full drill (the
 //   columns show the set); that link was replaced, not stacked, so Back returns to the tab. The Set
 //   Builder synced the set's Variant Types there, so it has one Base and no cards: back on the tab
@@ -94,7 +100,6 @@ function rowKey(label: string, sport: string): string {
   return `${label} · ${sport}`;
 }
 const OWN_KEY = rowKey(LABEL, FIXTURE.sport);
-const NO_BASE_KEY = rowKey(NO_BASE_LABEL, FIXTURE.sport);
 
 /** One row by what it says: its label and its sport line. */
 function listRow(page: Page, section: Locator, label: string, sport: string): Locator {
@@ -288,43 +293,102 @@ test(
       await expect(syncDoor).toHaveCount(0);
     }
 
-    // ══ Sync: a set of the year with no Base type, which the wizard refuses, opens the Set Builder ══
-    const noBaseRow = listRow(page, section, NO_BASE_LABEL, FIXTURE.sport);
+    // ══ NEO-791: the Sport filter. Tennis picked, the list is Tennis's alone (so never crowded) ══
+    // The filter sits under the h2. A pick lives in the URL (`?sport=<id>`, replaced, not pushed), the
+    // rows are that sport's, and the one polite status line says how many ("Showing N sets in Tennis",
+    // sr-only) once the read lands; while a read is out the line is blank and the list aria-busy.
+    // Readiness is that line (and the list's aria-busy="false"), never the h2's count.
+    const filterRegion = page.getByRole("region", { name: /^Sets to Build\b/ });
+    const sportFilter = filterRegion.getByRole("combobox", { name: /^Sport\b/ });
+    const resultLine = filterRegion.getByRole("status").filter({ hasText: /^(Showing \d|Nothing to build)/ });
+    const tennisLine = new RegExp(`^Showing (\\d+) sets? in ${FIXTURE.sport}$`);
+    const rows = filterRegion.getByRole("listitem");
+    const otherSportRows = rows.filter({ hasNot: page.getByText(FIXTURE.sport, { exact: true }) });
+    const noBaseRow = listRow(page, filterRegion, NO_BASE_LABEL, FIXTURE.sport);
     const noBaseSync = noBaseRow.getByRole("link", { name: `Sync ${NO_BASE_LABEL}`, exact: true });
     const noBaseSetUp = noBaseRow.getByRole("link", { name: `Set up ${NO_BASE_LABEL}`, exact: true });
-    // The same landed list: Topps Graphite's row is judged on it like the set's own.
-    if (afterDelete.keys.includes(NO_BASE_KEY) || judges(afterDelete, before, "the no-Base set's row")) {
-      await expect(noBaseSync).toBeVisible();
-      await expect(noBaseSetUp).toHaveCount(0);
-      await expect(noBaseSync).toHaveAttribute("href", /^\/admin\/set-builder\?set=[^&]+$/);
-      const noBaseId = new URLSearchParams((await noBaseSync.getAttribute("href"))!.split("?")[1]).get("set");
-      expect(noBaseId, "the Sync link names the set").toBeTruthy();
-      await noBaseSync.click();
-      // The bare `?set=<id>` opens the Set Builder on the set, the drill written into the URL.
-      await expect(page).toHaveURL(new RegExp(`/admin/set-builder\\?sport=[^&]+&year=[^&]+&brand=[^&]+&set=${noBaseId}$`));
-      await expect(setBuilderReady(page)).toBeVisible();
-      await expect(columnSelection(page, "Sports", FIXTURE.sport)).toBeVisible();
-      await expect(columnSelection(page, "Years", FIXTURE.year)).toBeVisible();
-      await expect(columnSelection(page, "Manufacturers", NO_BASE.brand)).toBeVisible();
-      await expect(page.getByRole("button", { name: new RegExp(`^Sets: ${escapeRe(NO_BASE.set)}( .*)? — change$`) })).toBeVisible();
-      await expect(page.getByText(GONE_LINE)).toHaveCount(0);
-      // Opened on the set, the Set Builder syncs its Variant Types (BSC: Base, Insert, Parallel); the
-      // marketplace rule, as the Set Builder helpers wait on the same column.
-      await expectStepWithSportLots(page, columnOption(page, "Variant Types", "Base"), env, {
-        liveMs: VARIANT_TYPES_SYNC,
-        what: `${NO_BASE.set}'s Variant Types row Base`,
-      });
-      await expectAccessible(page, { label: "Set Builder opened from a set link" });
-      // The bare link was replaced, not stacked: Back leaves the Set Builder for the tab. The set now
-      // has one Base and no cards, so the wizard takes it: its door, read again, is Set up.
-      await page.goBack();
-      await expect(page).toHaveURL(ON_THE_TAB);
-      const backFromSync = await readList(section);
-      if (backFromSync.keys.includes(NO_BASE_KEY) || judges(backFromSync, before, "the no-Base set's row after its sync")) {
-        await expect(noBaseSetUp).toBeVisible();
-        await expect(noBaseSync).toHaveCount(0);
-      }
-    }
+    const filteredOwnRow = listRow(page, filterRegion, LABEL, FIXTURE.sport);
+    const filteredSetUp = filteredOwnRow.getByRole("link", { name: `Set up ${LABEL}`, exact: true });
+    /** The filtered list landed: the line names Tennis, the list is not busy, one row per set counted. */
+    const expectTennisOnly = async (): Promise<number> => {
+      await expect(resultLine).toHaveText(tennisLine);
+      await expect(filterRegion.getByRole("list")).toHaveAttribute("aria-busy", "false");
+      const shown = Number(tennisLine.exec((await resultLine.textContent()) ?? "")![1]);
+      // At least this spec's two sets: Panini Instant (not built yet) and Topps Graphite.
+      expect(shown, "Tennis lists this spec's two sets at least").toBeGreaterThanOrEqual(2);
+      await expect(rows).toHaveCount(shown);
+      // Every row is Tennis's (the absence paired with the count above, R2).
+      await expect(otherSportRows).toHaveCount(0);
+      await expect(sportFilter.getByRole("option", { selected: true })).toHaveText(FIXTURE.sport);
+      return shown;
+    };
+    await expect(sportFilter).toBeVisible();
+    // Nothing picked yet: "All sports" first and chosen, then the sports A-Z (Tennis among them).
+    await expect(sportFilter.getByRole("option").first()).toHaveText("All sports");
+    await expect(sportFilter.getByRole("option", { selected: true })).toHaveText("All sports");
+    await expect(page).toHaveURL(ON_THE_TAB);
+    await sportFilter.selectOption({ label: FIXTURE.sport });
+    await expect(page).toHaveURL(/\/admin\/sets-to-build\?sport=[^&]+$/);
+    const sportId = new URL(page.url()).searchParams.get("sport");
+    expect(sportId, "the URL names the sport").toBeTruthy();
+    const ON_THE_FILTERED_TAB = new RegExp(`/admin/sets-to-build\\?sport=${escapeRe(sportId!)}$`);
+    const tennisCount = await expectTennisOnly();
+    // This spec's two sets, by their doors: Panini Instant's Set up (one Base, no cards), and Topps
+    // Graphite's Sync (no Variant Types at all: the wizard still refuses a set with no type, NEO-791 D4).
+    await expect(filteredSetUp).toBeVisible();
+    await expect(noBaseSync).toBeVisible();
+    await expect(noBaseSetUp).toHaveCount(0);
+    await expectAccessible(page, { label: "Sets to Build filtered to one sport" });
+
+    // A reload keeps the filter: it is in the URL.
+    await page.reload();
+    await expect(page).toHaveURL(ON_THE_FILTERED_TAB);
+    expect(await expectTennisOnly(), "the reload lists the same Tennis sets").toBe(tennisCount);
+
+    // Back from a row's wizard returns to the filtered list, not the unfiltered one.
+    await filteredSetUp.click();
+    await expect(page).toHaveURL(/\/admin\/set-builder\/set-up\?set=[^&]+(&step=checklist)?$/);
+    await expect(page.getByRole("region", { name: `Set up ${FIXTURE.year} ${FIXTURE.set}`, exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(ON_THE_FILTERED_TAB);
+    await expectTennisOnly();
+    await expect(filteredSetUp).toBeVisible();
+
+    // ══ Sync: a set of the year with no Variant Types, which the wizard refuses, opens the Set Builder ══
+    // Read on the Tennis-only list, so it is never crowded and always checked.
+    await expect(noBaseSync).toHaveAttribute("href", /^\/admin\/set-builder\?set=[^&]+$/);
+    const noBaseId = new URLSearchParams((await noBaseSync.getAttribute("href"))!.split("?")[1]).get("set");
+    expect(noBaseId, "the Sync link names the set").toBeTruthy();
+    await noBaseSync.click();
+    // The bare `?set=<id>` opens the Set Builder on the set, the drill written into the URL.
+    await expect(page).toHaveURL(new RegExp(`/admin/set-builder\\?sport=[^&]+&year=[^&]+&brand=[^&]+&set=${noBaseId}$`));
+    await expect(setBuilderReady(page)).toBeVisible();
+    await expect(columnSelection(page, "Sports", FIXTURE.sport)).toBeVisible();
+    await expect(columnSelection(page, "Years", FIXTURE.year)).toBeVisible();
+    await expect(columnSelection(page, "Manufacturers", NO_BASE.brand)).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(`^Sets: ${escapeRe(NO_BASE.set)}( .*)? — change$`) })).toBeVisible();
+    await expect(page.getByText(GONE_LINE)).toHaveCount(0);
+    // Opened on the set, the Set Builder syncs its Variant Types (BSC: Base, Insert, Parallel); the
+    // marketplace rule, as the Set Builder helpers wait on the same column.
+    await expectStepWithSportLots(page, columnOption(page, "Variant Types", "Base"), env, {
+      liveMs: VARIANT_TYPES_SYNC,
+      what: `${NO_BASE.set}'s Variant Types row Base`,
+    });
+    await expectAccessible(page, { label: "Set Builder opened from a set link" });
+    // The bare link was replaced, not stacked: Back leaves the Set Builder for the filtered tab. The set
+    // now has one Base and no cards, so the wizard takes it: its door, read again, is Set up.
+    await page.goBack();
+    await expect(page).toHaveURL(ON_THE_FILTERED_TAB);
+    await expectTennisOnly();
+    await expect(noBaseSetUp).toBeVisible();
+    await expect(noBaseSync).toHaveCount(0);
+
+    // "All sports" clears the filter: the param goes and the line names no sport.
+    await sportFilter.selectOption({ label: "All sports" });
+    await expect(page).toHaveURL(ON_THE_TAB);
+    await expect(resultLine).toHaveText(/^Showing \d+ sets?$/);
+    await expect(filterRegion.getByRole("list")).toHaveAttribute("aria-busy", "false");
+    await expect(sportFilter.getByRole("option", { selected: true })).toHaveText("All sports");
 
     // ══ The Base built from BSC: its cards carry BSC links, and the row leaves the list ══
     await openOneMarketplaceSetBase(page, env, FIXTURE);

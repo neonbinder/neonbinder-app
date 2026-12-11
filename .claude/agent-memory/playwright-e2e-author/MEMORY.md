@@ -280,3 +280,5 @@
 - [Set Up link-mode fixture](patterns_set_up_wizard_link_mode_fixture.md) — refused sync + Custom Base; first build parks; relink footer; Base line needs an SL slot
 - [NEO-774 lost create](patterns_neo774_myslabs_lost_create_and_held_panel.md) — fault before listable, run-1 gate, held line only via dashboard tile
 - [Shared capped list](patterns_shared_capped_list_judged_by_a_pre_sync_snapshot.md) — NEO-788: judge reads vs a pre-sync snapshot; crowded asserts exact cap; first read hard; label+sport keys
+- [No-Base set in the Set Up wizard](patterns_set_up_wizard_no_base_set_fixture.md) — hand-made, no recording; section pends in both Reconcile steps; make it its own parallel
+- [Plant a fresh-only spec after the other project](patterns_plant_a_fresh_only_spec_after_the_other_project.md) — plant skips the re-seed; run `seed` first or plant before mobile --fresh
