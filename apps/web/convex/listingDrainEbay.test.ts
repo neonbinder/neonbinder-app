@@ -565,7 +565,7 @@ describe("eBay drain: the first sync", () => {
       weight: { value: 1, unit: "OUNCE" },
       dimensions: { length: 6, width: 4, height: 1, unit: "INCH" },
     });
-    expect(pkg(1)).toMatchObject({ packageType: "PADDED_BAGS", weight: { value: 6, unit: "OUNCE" } });
+    expect(pkg(1)).toMatchObject({ packageType: "PACKAGE_THICK_ENVELOPE", weight: { value: 6, unit: "OUNCE" } });
     // Calculated shipping wants dimensions on every item.
     for (const i of [0, 1]) {
       expect(pkg(i).dimensions).toMatchObject({ unit: "INCH", length: expect.any(Number), width: expect.any(Number), height: expect.any(Number) });
@@ -588,7 +588,7 @@ describe("eBay drain: the first sync", () => {
 
     const pkg = (i: number) => ebay.items.get(`NB2-${v.cardIds[i]}-NM`).packageWeightAndSize;
     expect(pkg(0)).toMatchObject({ packageType: "LETTER", weight: { value: 3, unit: "OUNCE" } });
-    expect(pkg(1)).toMatchObject({ packageType: "PADDED_BAGS", weight: { value: 6, unit: "OUNCE" } });
+    expect(pkg(1)).toMatchObject({ packageType: "PACKAGE_THICK_ENVELOPE", weight: { value: 6, unit: "OUNCE" } });
   });
 
   test("a card thicker than 20pt under $20 is stored at 3 oz with a 35pt aspect; at $20+ and at 20pt nothing changes (NEO-773)", async () => {
@@ -610,7 +610,7 @@ describe("eBay drain: the first sync", () => {
     const item = (i: number) => ebay.items.get(`NB2-${v.cardIds[i]}-NM`);
     expect(item(0).packageWeightAndSize).toMatchObject({ packageType: "LETTER", weight: { value: 3, unit: "OUNCE" } });
     expect(item(0).product.aspects["Card Thickness"]).toEqual(["35pt"]);
-    expect(item(1).packageWeightAndSize).toMatchObject({ packageType: "PADDED_BAGS", weight: { value: 6, unit: "OUNCE" } });
+    expect(item(1).packageWeightAndSize).toMatchObject({ packageType: "PACKAGE_THICK_ENVELOPE", weight: { value: 6, unit: "OUNCE" } });
     expect(item(2).packageWeightAndSize).toMatchObject({ packageType: "LETTER", weight: { value: 1, unit: "OUNCE" } });
     expect(item(2).product.aspects["Card Thickness"]).toEqual(["20pt"]);
   });
@@ -721,7 +721,7 @@ describe("eBay drain: only what changed is sent", () => {
       `PUT /sell/inventory/v1/offer/${ebay.offerFor(sku)?.offerId}`,
     ]);
     expect(ebay.to("/commerce/media/v1_beta/image/create_image_from_file")).toHaveLength(0);
-    expect(ebay.items.get(sku).packageWeightAndSize).toMatchObject({ packageType: "PADDED_BAGS", weight: { value: 6, unit: "OUNCE" } });
+    expect(ebay.items.get(sku).packageWeightAndSize).toMatchObject({ packageType: "PACKAGE_THICK_ENVELOPE", weight: { value: 6, unit: "OUNCE" } });
     expect(ebay.offerFor(sku)?.body.listingPolicies.fulfillmentPolicyId).toBe("FP-TRACKED");
     expect((await linkOf(s, card, "NM"))?.pushed).toMatchObject({ priceCents: 2000, fulfillmentPolicyId: "FP-TRACKED" });
   });
