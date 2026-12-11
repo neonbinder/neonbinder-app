@@ -166,6 +166,13 @@ const playerDocPublicValidator = v.object({
   birthYear: v.optional(v.number()),
   // NEO-676 — the ISO birth date beside `birthYear`; see schema.ts.
   birthDate: v.optional(v.string()),
+  // NEO-792 — country, career years and the player's own league; see schema.ts.
+  country: v.optional(v.string()),
+  careerYears: v.optional(v.object({
+    from: v.optional(v.number()),
+    to: v.optional(v.number()),
+  })),
+  leagueId: v.optional(v.id("leagues")),
   externalIds: v.optional(v.object({
     wikidataId: v.optional(v.string()),
     // NEO-676 — MLB's own person id; linkage only.
@@ -235,6 +242,13 @@ const playerDocValidator = v.object({
   birthYear: v.optional(v.number()),
   // NEO-676 — see `playerDocPublicValidator`.
   birthDate: v.optional(v.string()),
+  // NEO-792 — see `playerDocPublicValidator`.
+  country: v.optional(v.string()),
+  careerYears: v.optional(v.object({
+    from: v.optional(v.number()),
+    to: v.optional(v.number()),
+  })),
+  leagueId: v.optional(v.id("leagues")),
   // NEO-318: the raw doc reaches `getInternal`'s caller (wikidata enrichment)
   // unstripped, so the internal validator must admit the derived copy.
   alsoSportIds: v.optional(v.array(v.id("selectorOptions"))),
