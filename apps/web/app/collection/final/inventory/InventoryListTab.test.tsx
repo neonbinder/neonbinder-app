@@ -29,15 +29,21 @@ function Probe() {
   );
 }
 
+/** Every options object the list passed `useInventoryCards`, in order. */
+const listOptions: unknown[] = [];
+
 type Change = (inv: InventoryCards) => InventoryCards;
 type TradeChange = (pile: ContainerCopies) => ContainerCopies;
 
 /** The demo store with the Inventory list's answer (and the trade pile's) replaced by `change(real answer)`. */
-function Changed({ change, trade, children }: { change?: Change; trade?: TradeChange; children: ReactNode }) {
+function Changed({ change, trade, capped, children }: { change?: Change; trade?: TradeChange; capped?: boolean; children: ReactNode }) {
   const base = useCollectionStore();
   const data = {
     ...base.data,
+    // NEO-794: the catalog search answers an empty, cut-off page, whatever the text.
+    ...(capped ? { useSearch: () => ({ cards: [], truncated: true }) } : {}),
     useInventoryCards: (o?: Parameters<typeof base.data.useInventoryCards>[0]) => {
+      listOptions.push(o);
       const inv = base.data.useInventoryCards(o);
       return inv && change ? change(inv) : inv;
     },
@@ -49,7 +55,7 @@ function Changed({ change, trade, children }: { change?: Change; trade?: TradeCh
   return <CollectionStoreContext.Provider value={{ ...base, data }}>{children}</CollectionStoreContext.Provider>;
 }
 
-function renderList(start = "/inventory", change?: Change, trade?: TradeChange) {
+function renderList(start = "/inventory", change?: Change, trade?: TradeChange, capped = false) {
   const page = (
     <>
       <FinalCollectionPage surface="inventory" />
@@ -64,8 +70,8 @@ function renderList(start = "/inventory", change?: Change, trade?: TradeChange) 
             path="/inventory"
             element={
               <DemoCollectionProvider>
-                {change || trade ? (
-                  <Changed change={change} trade={trade}>
+                {change || trade || capped ? (
+                  <Changed change={change} trade={trade} capped={capped}>
                     {page}
                   </Changed>
                 ) : (
@@ -302,6 +308,28 @@ describe("the Inventory list", () => {
       expect(items()[0]).toMatch(/Skenes/);
       filter("zzzzzz nothing");
       expect(screen.getByText("Nothing here matches. Loosen a filter.")).toBeTruthy();
+    });
+
+    it("NEO-794: the filter lists a card you hold that the capped catalog page dropped", () => {
+      // The catalog search finds nothing (a cut-off page): the matches come from the copies on the boxes' side.
+      renderList("/inventory", undefined, undefined, true);
+      filter("skenes");
+      expect(items()).toHaveLength(1);
+      expect(items()[0]).toMatch(/Skenes/);
+      filter("zzzzzz nothing");
+      expect(screen.getByText("Nothing here matches. Loosen a filter.")).toBeTruthy();
+    });
+
+    it("NEO-794: the matches go to the list's source, so its limit cuts only the matches, in a picked box too", () => {
+      listOptions.length = 0;
+      renderList("/inventory?tab=cards&box=box-show", undefined, undefined, true);
+      expect(listOptions.every((o) => (o as { matching?: unknown }).matching === undefined)).toBe(true);
+      filter("skenes");
+      const last = listOptions[listOptions.length - 1] as { boxId?: string; matching?: ReadonlySet<string> };
+      expect(last.boxId).toBe("box-show");
+      expect(last.matching).toBeInstanceOf(Set);
+      expect(last.matching!.size).toBeGreaterThan(0);
+      for (const id of last.matching!) expect(typeof id).toBe("string");
     });
 
     it("the tally follows the filters", () => {

@@ -66,6 +66,52 @@ function renderBinders(start = "/collection?tab=binders") {
   );
 }
 
+/**
+ * NEO-794: the demo store with the catalog search answering a capped page: a
+ * truncated one that has dropped every card in `drop` (the cards held), the
+ * way the real catalog drops a card that ranks past its page. What the hunt
+ * reads from the collector's own copies is untouched.
+ */
+/** What the capped catalog page dropped and kept on its last answer. */
+const capSeen = { dropped: 0, kept: 0 };
+
+function CappedCatalog({ drop, children }: { drop: ReadonlySet<string>; children: ReactNode }) {
+  const base = useCollectionStore();
+  const data = {
+    ...base.data,
+    useSearch: (text: string, options?: Parameters<typeof base.data.useSearch>[1]) => {
+      const found = base.data.useSearch(text, options);
+      if (!found || found.cards.length === 0) return found;
+      const cards = found.cards.filter((c) => !drop.has(c.id));
+      capSeen.dropped = found.cards.length - cards.length;
+      capSeen.kept = cards.length;
+      return { cards, truncated: true };
+    },
+  };
+  return <CollectionStoreContext.Provider value={{ ...base, data }}>{children}</CollectionStoreContext.Provider>;
+}
+
+function renderCapped(start: string, drop: ReadonlySet<string>) {
+  return render(
+    <Theme>
+      <MemoryRouter initialEntries={[start]}>
+        <Routes>
+          <Route
+            path="/collection"
+            element={
+              <DemoCollectionProvider>
+                <CappedCatalog drop={drop}>
+                  <FinalCollectionPage />
+                </CappedCatalog>
+              </DemoCollectionProvider>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </Theme>,
+  );
+}
+
 beforeEach(() => {
   window.sessionStorage.clear();
 });
@@ -328,6 +374,24 @@ describe("the hunt tray", () => {
     // On the shelf no binder is open, so there is nothing to move into.
     expect(within(mine).queryByRole("button", { name: /^Move here/ })).toBeNull();
     expect(within(mine).getAllByRole("button", { name: /^Add another / }).length).toBeGreaterThan(0);
+  });
+
+  it("NEO-794: a card you hold that the capped catalog page dropped is still listed, and counted from your copies", async () => {
+    // Every card in a binder is dropped from the catalog page: only the owned search can find them.
+    const heldInBinders = new Set(
+      initialCollectionState().copies.filter((c) => c.homeId !== SHOW_BOX_ID).map((c) => c.cardId),
+    );
+    renderCapped("/collection?tab=binders", heldInBinders);
+    fireEvent.change(hunt(), { target: { value: "96 contenders reggie white" } });
+    const mine = await screen.findByRole("list", { name: "In your binders" });
+    expect(within(mine).getByRole("button", { name: "Find #4 Reggie White in '96 Contenders, page 1, pocket 4" })).toBeTruthy();
+    expect(capSeen.dropped).toBeGreaterThan(0);
+    expect(capSeen.kept).toBeGreaterThan(0);
+    // N = every card you hold that matches; M = the catalog page's hits you don't hold; X = that page's length.
+    const says = new RegExp(
+      `^${capSeen.dropped} in your binders, ${capSeen.kept} more in the catalog\\. Press where one lives to go straight to it\\. Showing the first ${capSeen.kept}: add a word to narrow it\\.$`,
+    );
+    await waitFor(() => expect(statusSays(says)).toBe(true));
   });
 
   it("a place with a pocket opens that binder there and rings the pocket", async () => {

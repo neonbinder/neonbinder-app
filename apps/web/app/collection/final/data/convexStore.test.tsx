@@ -20,6 +20,7 @@ import {
   useInventoryCards,
   useSetCompletion,
   useOwnedCards,
+  useOwnedSearch,
   useRuleMatches,
   useSearch,
   useSetCards,
@@ -2011,6 +2012,33 @@ describe("the Inventory list and quick counts (NEO-364)", () => {
       expect(queried.filter((q) => q.name === "collectionInventory:inventoryCards").every((q) => q.args === "skip")).toBe(true);
     });
 
+    it("NEO-794: `matching` keeps the matches BEFORE the limit cuts the every-box list", () => {
+      loaded.set("collectionContainers:list", SHELF);
+      loaded.set("collectionInventory:inventoryCards", { items: [item("k1"), item("k2"), item("k3")], goneCardIds: [], truncated: false });
+      hydrate();
+      const { result } = renderHook(() => useInventoryCards({ limit: 1, matching: new Set(["k3"]) }), { wrapper });
+      expect(result.current!.items.map((i) => i.card.id)).toEqual(["k3"]);
+      expect(result.current!.truncated).toBe(false);
+    });
+
+    it("NEO-794: one box pages to the end while `matching` is set, so a match past the limit is listed", () => {
+      loaded.set("collectionContainers:list", SHELF);
+      paged.pages.set("collection:copiesInContainer", [
+        [row("a", BOX, { cardId: "k1", lastUpdated: 9 })],
+        [row("b", BOX, { cardId: "k2", lastUpdated: 8 })],
+        [row("c", BOX, { cardId: "k3", lastUpdated: 7 })],
+      ]);
+      hydrate();
+      // No filter: it stops once it holds more than the limit.
+      const plain = renderHook(() => useInventoryCards({ boxId: BOX, limit: 1 }), { wrapper });
+      expect(plain.result.current!.items.map((i) => i.card.id)).toEqual(["k1"]);
+      expect(plain.result.current!.truncated).toBe(true);
+      // A filter on a card the limit would have cut off: the box is read to its end.
+      const { result } = renderHook(() => useInventoryCards({ boxId: BOX, limit: 1, matching: new Set(["k3"]) }), { wrapper });
+      expect(result.current!.items.map((i) => i.card.id)).toEqual(["k3"]);
+      expect(result.current!.truncated).toBe(false);
+    });
+
     it("lists nothing for a binder picked as the box, and waits for the shelf before deciding", () => {
       paged.pages.set("collection:copiesInContainer", [[row("a", "main")]]);
       hydrate();
@@ -2752,5 +2780,39 @@ describe("NEO-765: setBoxSort", () => {
     local.failures.set("collectionContainers:setBoxSort", "no");
     await expect(actions().setBoxSort(BOX_C, true)).rejects.toThrow("no");
     expect(local.get("collectionContainers:list", {})).toEqual([BOX_ROW]);
+  });
+});
+
+describe("the owned search (NEO-794)", () => {
+  const match = (cardId: string) => ({ cardId, lastUpdated: 1 });
+  const NAME = "collectionOwnedSearch:ownedMatches";
+
+  it("asks nothing for text too short to search, and answers none", () => {
+    const { result } = renderHook(() => useOwnedSearch(" a ", { side: "collection" }), { wrapper });
+    expect(result.current).toEqual({ cardIds: [], complete: true });
+    expect(queried.filter((q) => q.name === NAME).every((q) => q.args === "skip")).toBe(true);
+  });
+
+  it("asks the server for the trimmed text on the side, a page of 500 lines at a time", () => {
+    renderHook(() => useOwnedSearch(" chrome ", { side: "inventory" }), { wrapper });
+    expect(queried).toContainEqual({ name: NAME, args: { q: "chrome", side: "inventory" } });
+  });
+
+  it("waits for every page, then lists each card once, in the server's order", () => {
+    const first = renderHook(() => useOwnedSearch("chrome", { side: "any" }), { wrapper });
+    expect(first.result.current).toBeUndefined();
+    paged.pages.set(NAME, [[match("k3"), match("k1")], [match("k1"), match("k2")], [match("k4")]]);
+    const { result } = renderHook(() => useOwnedSearch("chrome", { side: "any" }), { wrapper });
+    expect(result.current).toEqual({ cardIds: ["k3", "k1", "k2", "k4"], complete: true });
+    expect(paged.loadMore).toEqual([500, 500]);
+  });
+
+  it("stops at 5,000 lines and says the walk is not complete", () => {
+    paged.pages.set(NAME, Array.from({ length: 12 }, (_, i) => [match(`k${i}`)]));
+    const { result } = renderHook(() => useOwnedSearch("chrome", { side: "collection" }), { wrapper });
+    // 500 lines first, then nine more pages of 500: ten pages = 5,000 lines.
+    expect(paged.loadMore).toHaveLength(9);
+    expect(result.current!.complete).toBe(false);
+    expect(result.current!.cardIds).toHaveLength(10);
   });
 });

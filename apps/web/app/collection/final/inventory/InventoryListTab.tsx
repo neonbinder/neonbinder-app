@@ -7,6 +7,7 @@ import Chip from "../../prototypes/p3/Chip";
 import { FOCUS, LABEL, QUIET_BUTTON, SELECT } from "../../prototypes/p3/classes";
 import { useRoving } from "../../prototypes/p3/hooks";
 import { compareNumbers } from "../../prototypes/p1/ui";
+import { useSearchText } from "../catalog/search";
 import { LoadingNote, SkeletonBars } from "../catalog/Skeleton";
 import { cardLabel, cardSubject, compareCards, setAndVariant, teamNames } from "../data/labels";
 import {
@@ -16,7 +17,7 @@ import {
   useContainerCopies,
   useContainers,
   useInventoryCards,
-  useSearch,
+  useOwnedSearch,
 } from "../data/store";
 import type { Card, Container, ContainerCount, ContainerKind, Copy, InventoryCards, InventoryItem } from "../data/types";
 import { usePushParams } from "../mode";
@@ -57,6 +58,8 @@ type Sort = "set" | "number" | "player" | "team" | "added" | "box";
 const PAGE = 50;
 /** Cards asked of the store at least: filters may hide much of what loads. */
 const FETCH_FLOOR = 200;
+/** NEO-794: the Up for Trade pile's copies read while a text filter is on (a match may sit anywhere in it). */
+const FILTER_TRADE_LIMIT = 5000;
 
 /** Where some of a card sits: a box, or (on the trade pile only) a binder. */
 interface Place {
@@ -202,20 +205,30 @@ export default function InventoryListTab() {
   const list = useRef<HTMLUListElement>(null);
 
   const fetchLimit = Math.max(FETCH_FLOOR, limit * 2);
-  const inv = useInventoryCards({ limit: fetchLimit, ...(pickedBox ? { boxId: pickedBox.id } : {}) });
+  // NEO-794: the filter's matches come from the copies on this side (Up for
+  // Trade: both), so a card the capped catalog page dropped is still listed.
+  const settled = useSearchText(query);
+  const found = useOwnedSearch(settled, { side: onTrade ? "any" : "inventory" });
+  // Until the typing settles the answer is for older text: the list stays whole.
+  const matchIds = useMemo(
+    () => (query.trim() && settled === query.trim() && found ? new Set<string>(found.cardIds) : null),
+    [query, settled, found],
+  );
+  const inv = useInventoryCards({
+    limit: fetchLimit,
+    ...(pickedBox ? { boxId: pickedBox.id } : {}),
+    ...(matchIds ? { matching: matchIds } : {}),
+  });
   // The trade pile: binder and box copies alike, read only while its stop is open.
-  const tradePile = useContainerCopies(onTrade && trade ? trade.id : null, { limit: fetchLimit });
+  // While a filter is on it is read much further: the matches may sit anywhere in it.
+  const tradePile = useContainerCopies(onTrade && trade ? trade.id : null, {
+    limit: matchIds ? Math.max(fetchLimit, FILTER_TRADE_LIMIT) : fetchLimit,
+  });
   const tradeCardIds = useMemo(
     () => (tradePile ? [...new Set(tradePile.copies.map((c) => c.cardId))] : null),
     [tradePile],
   );
   const tradeCards = useCards(tradeCardIds);
-
-  const found = useSearch(query);
-  const matchIds = useMemo(
-    () => (query.trim() && found ? new Set(found.cards.map((c) => c.id)) : null),
-    [query, found],
-  );
 
   const boxOrder = useMemo(() => new Map(boxes.map((b, i) => [b.id, i])), [boxes]);
   const boxName = useMemo(() => new Map(boxes.map((b) => [b.id, b.name])), [boxes]);
@@ -466,7 +479,8 @@ export default function InventoryListTab() {
             </div>
           ) : visible.length === 0 ? (
             <div className="mt-6 rounded-lg border border-dashed border-rule-strong p-6 text-center text-sm text-ink-2">
-              {rows.length > 0 && filtered ? (
+              {/* A text filter is applied inside the store (`matching`), so `rows` is already the matches. */}
+              {(rows.length > 0 || matchIds !== null) && filtered ? (
                 "Nothing here matches. Loosen a filter."
               ) : onTrade ? (
                 "Nothing up for trade yet. Flag a card from its Details."

@@ -5,11 +5,13 @@ import Chip from "../../prototypes/p3/Chip";
 import { FOCUS, LABEL, QUIET_BUTTON, SELECT } from "../../prototypes/p3/classes";
 import { useRoving } from "../../prototypes/p3/hooks";
 import { cardCaption } from "../captions";
+import { useSearchText } from "../catalog/search";
 import { LoadingNote, SkeletonBars } from "../catalog/Skeleton";
 import { cardLabel, compareCards } from "../data/labels";
 import { comparePlayerNames } from "../playerName";
 import {
   CONTAINER_COPIES_DEFAULT_LIMIT,
+  MAX_OWNED_SEARCH_LINES,
   OWNED_CARDS_DEFAULT_LIMIT,
   useBuildingSets,
   useCards,
@@ -17,8 +19,8 @@ import {
   useContainers,
   useDemoExtension,
   useOwnedCards,
+  useOwnedSearch,
   useScope,
-  useSearch,
   useSummary,
 } from "../data/store";
 import type { Card, Container, ContainerCount, Copy } from "../data/types";
@@ -139,10 +141,23 @@ export default function OwnedShelf() {
   const scoped = scope !== "all" ? containers?.find((c) => c.id === scope) : undefined;
   const scopeNote = !picked && scoped ? ` in ${scoped.name}` : "";
 
-  // Every shelf may filter away much of what loads: ask for more than shows.
-  const fetchLimit = Math.max(CONTAINER_COPIES_DEFAULT_LIMIT, limit * 2);
+  // NEO-794: a text filter's matches come from the copies on the shelf's side
+  // (Up for Trade spans both; every other shelf here is the collection's), so
+  // a card the capped catalog page dropped is still listed. Until the typing
+  // settles the answer is for older text: the grid stays whole.
+  const settled = useSearchText(query);
+  const side = sourceId && containers?.find((c) => c.id === sourceId)?.system === "trade" ? "any" : "collection";
+  const found = useOwnedSearch(settled, { side });
+  const matchIds = useMemo(
+    () => (query.trim() && settled === query.trim() && found ? new Set<string>(found.cardIds) : null),
+    [query, settled, found],
+  );
+
+  // Every shelf may filter away much of what loads: ask for more than shows,
+  // and while a filter is on, read the whole source (the matches may sit anywhere in it).
+  const fetchLimit = Math.max(CONTAINER_COPIES_DEFAULT_LIMIT, limit * 2, matchIds ? MAX_OWNED_SEARCH_LINES : 0);
   const boxed = useContainerCopies(sourceId, { limit: fetchLimit });
-  const owned = useOwnedCards({ limit: Math.max(OWNED_CARDS_DEFAULT_LIMIT, limit * 2) });
+  const owned = useOwnedCards({ limit: Math.max(OWNED_CARDS_DEFAULT_LIMIT, limit * 2, matchIds && !sourceId ? MAX_OWNED_SEARCH_LINES : 0) });
   const boxedIds = useMemo(() => [...new Set((boxed?.copies ?? []).map((c) => c.cardId))], [boxed]);
   const boxedCards = useCards(sourceId ? boxedIds : null);
 
@@ -170,12 +185,6 @@ export default function OwnedShelf() {
     return held.filter((it) => !buildingIds.has(it.card.set.id));
   }, [held, shelf, building, buildingIds]);
   const more = sourceId ? (boxed?.truncated ?? false) : (owned?.truncated ?? false);
-
-  const found = useSearch(query);
-  const matchIds = useMemo(
-    () => (query.trim() && found ? new Set(found.cards.map((c) => c.id)) : null),
-    [query, found],
-  );
 
   const sports = useMemo(() => {
     const out = new Map<string, string>();
