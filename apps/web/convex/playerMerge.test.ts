@@ -603,6 +603,82 @@ describe("mergeStep: finish", () => {
     expect(kept.externalIds).toEqual({ wikidataId: "Q1" });
   });
 
+  test("NEO-792: country, career years and league follow birthYear's rule, and a gained league re-settles the cards", async () => {
+    const t = newT();
+    const w = await world(t);
+    const [atp, wta] = await t.run(async (ctx) => {
+      const league = (name: string) =>
+        ctx.db.insert("leagues", {
+          level: "major",
+          name,
+          nameNormalized: name.toLowerCase(),
+          sportId: w.sport,
+          lastUpdated: 1,
+        });
+      return [await league("ATP"), await league("WTA")] as const;
+    });
+    // Kept holds a country and a league; the merged-away row differs on both,
+    // and holds career years the kept row lacks.
+    await patchPlayer(t, w.keep, { country: "Spain", leagueId: atp });
+    await patchPlayer(t, w.away, { country: "Mallorca", leagueId: wta, careerYears: { from: 2001, to: 2022 } });
+    await addCard(t, w, { number: "1", players: [{ id: w.away, name: BRAD_OLD }] });
+
+    const p = (await preview(t, w))!;
+    expect(p.conflicts.map((c) => c.field)).toEqual(["Country", "League"]);
+    expect(p.conflicts[1]).toEqual({ field: "League", kept: "ATP", dropped: "WTA" });
+    expect(p.result).toMatchObject({ country: "Spain", league: "ATP", careerYears: { from: 2001, to: 2022 } });
+    expect(p.merge).toMatchObject({ country: "Mallorca", league: "WTA" });
+    expect(p.keep.careerYears).toBeNull();
+
+    await runMerge(t, w);
+    const kept = (await player(t, w.keep))!;
+    expect(kept).toMatchObject({ country: "Spain", leagueId: atp, careerYears: { from: 2001, to: 2022 } });
+    // The kept league did not change, so nothing is re-settled.
+    const jobs = async () =>
+      (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).filter((f) =>
+        f.name.includes("recomputePlayerCards"),
+      );
+    expect(await jobs()).toEqual([]);
+  });
+
+  test("NEO-792: a league the kept player gains schedules the recompute for the cards now on it", async () => {
+    const t = newT();
+    const w = await world(t);
+    const wta = await t.run((ctx) =>
+      ctx.db.insert("leagues", { level: "major", name: "WTA", nameNormalized: "wta", sportId: w.sport, lastUpdated: 1 }),
+    );
+    await patchPlayer(t, w.away, { leagueId: wta });
+    await addCard(t, w, { number: "1", players: [{ id: w.away, name: BRAD_OLD }] });
+    await runMerge(t, w);
+    expect((await player(t, w.keep))!.leagueId).toBe(wta);
+    const jobs = (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).filter((f) =>
+      f.name.includes("recomputePlayerCards"),
+    );
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0].args[0]).toEqual({ playerId: w.keep });
+  });
+
+  test("NEO-792: a league in another sport than the kept row's does not move, and is a conflict line", async () => {
+    const t = newT();
+    const w = await world(t);
+    const foreign = await t.run((ctx) =>
+      ctx.db.insert("leagues", { level: "major", name: "NFL", nameNormalized: "nfl", sportId: w.football, lastUpdated: 1 }),
+    );
+    await patchPlayer(t, w.away, { leagueId: foreign });
+    await addCard(t, w, { number: "1", players: [{ id: w.away, name: BRAD_OLD }] });
+
+    const p = (await preview(t, w))!;
+    expect(p.conflicts).toEqual([{ field: "League", kept: "None", dropped: "NFL" }]);
+    expect(p.result.league).toBeNull();
+
+    await runMerge(t, w);
+    expect((await player(t, w.keep))!.leagueId).toBeUndefined();
+    const jobs = (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).filter((f) =>
+      f.name.includes("recomputePlayerCards"),
+    );
+    expect(jobs).toEqual([]);
+  });
+
   test("the MLB id moves when the kept row has none, beside the kept row's other ids", async () => {
     const t = newT();
     const w = await world(t);

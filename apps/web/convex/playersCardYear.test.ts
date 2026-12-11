@@ -30,6 +30,7 @@ import {
   CAREER_TEAM_READS_PER_NAME,
   CARD_YEAR_TEAM_READS_PER_TRANSACTION,
   buildExistingPlayerCandidates,
+  buildExistingPlayerCandidatesForIds,
   createCardYearTeamCache,
   narrowSameNamePlayersByCardYear,
 } from "./players";
@@ -2089,5 +2090,159 @@ describe("NEO-574 adversarial: rule 6b's exactly-one guard holds under the widen
     const resolved = await resolve(t, { sportId, cardYear: 2024, cardTeamNames: ["Padres"] });
 
     expect(resolved.playerId).toBe(onPadres);
+  });
+});
+
+// ===========================================================================
+// NEO-792 (Q3): a player's own career years help pick between namesakes
+// ===========================================================================
+
+describe("NEO-792: careerYears decide between same-name players with no teams", () => {
+  const THIS_YEAR = new Date().getFullYear();
+
+  async function insertAllen(
+    t: ReturnType<typeof convexTest>,
+    sportId: Id<"selectorOptions">,
+    careerYears?: { from?: number; to?: number },
+  ): Promise<Id<"players">> {
+    return t.run(async (ctx) =>
+      ctx.db.insert("players", {
+        name: "Bob Allen",
+        nameNormalized: "allen bob",
+        sportId,
+        ...(careerYears ? { careerYears } : {}),
+        lastUpdated: Date.now(),
+      }),
+    );
+  }
+
+  test("neither has career years: review", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedSetOfYear(t, "1990");
+    await insertAllen(t, sportId);
+    await insertAllen(t, sportId);
+
+    const resolved = await resolve(t, { sportId, cardYear: 1990 });
+    expect(resolved.matchCount).toBe(2);
+    expect(resolved.playerId).toBeUndefined();
+  });
+
+  test("both in range: review", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedSetOfYear(t, "1990");
+    await insertAllen(t, sportId, { from: 1985, to: 1995 });
+    await insertAllen(t, sportId, { from: 1988, to: 1992 });
+
+    const resolved = await resolve(t, { sportId, cardYear: 1990 });
+    expect(resolved.matchCount).toBe(2);
+    expect(resolved.playerId).toBeUndefined();
+  });
+
+  test("a card two years after the career still survives; three years after is excluded", async () => {
+    // The rival is in range for both cards, so the answer is the survivor count.
+    const t = convexTest(schema, modules);
+    const early = await seedSetOfYear(t, "1992");
+    await insertAllen(t, early.sportId, { from: 1975, to: 1990 });
+    await insertAllen(t, early.sportId, { from: 1980, to: 2020 });
+    // to + 2: both survive, so it is a tie and goes to review.
+    expect((await resolve(t, { sportId: early.sportId, cardYear: 1992 })).playerId).toBeUndefined();
+
+    const late = convexTest(schema, modules);
+    const lateSet = await seedSetOfYear(late, "1993");
+    await insertAllen(late, lateSet.sportId, { from: 1975, to: 1990 });
+    const stillOn = await insertAllen(late, lateSet.sportId, { from: 1980, to: 2020 });
+    // to + 3: the retired one is out, the other links.
+    const resolved = await resolve(late, { sportId: lateSet.sportId, cardYear: 1993 });
+    expect(resolved.playerId).toBe(stillOn);
+    expect(resolved.narrowedByCardYear).toBe(true);
+  });
+
+  test("a card two years before the career still survives; three years before is excluded", async () => {
+    const t = convexTest(schema, modules);
+    const near = await seedSetOfYear(t, "1988");
+    await insertAllen(t, near.sportId, { from: 1990, to: 2005 });
+    await insertAllen(t, near.sportId, { from: 1970, to: 2000 });
+    // from - 2: both survive, so it is a tie and goes to review.
+    expect((await resolve(t, { sportId: near.sportId, cardYear: 1988 })).playerId).toBeUndefined();
+
+    const far = convexTest(schema, modules);
+    const farSet = await seedSetOfYear(far, "1987");
+    await insertAllen(far, farSet.sportId, { from: 1990, to: 2005 });
+    const earlier = await insertAllen(far, farSet.sportId, { from: 1970, to: 2000 });
+    // from - 3: the one who had not started is out, the other links.
+    const resolved = await resolve(far, { sportId: farSet.sportId, cardYear: 1987 });
+    expect(resolved.playerId).toBe(earlier);
+    expect(resolved.narrowedByCardYear).toBe(true);
+  });
+
+  test("an open `to` covers this year", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedSetOfYear(t, String(THIS_YEAR));
+    await insertAllen(t, sportId, { from: 1950, to: 1965 });
+    const active = await insertAllen(t, sportId, { from: 1999 });
+
+    const resolved = await resolve(t, { sportId, cardYear: THIS_YEAR });
+    expect(resolved.playerId).toBe(active);
+  });
+
+  test("one in range and one out: the one in range", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedSetOfYear(t, "1990");
+    const inRange = await insertAllen(t, sportId, { from: 1985, to: 1995 });
+    await insertAllen(t, sportId, { from: 1930, to: 1937 });
+
+    const resolved = await resolve(t, { sportId, cardYear: 1990 });
+    expect(resolved.playerId).toBe(inRange);
+    expect(resolved.narrowedByCardYear).toBe(true);
+  });
+
+  test("one out and the other undated: the undated one (rule 5, as in production)", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedSetOfYear(t, "1990");
+    await insertAllen(t, sportId, { from: 1930, to: 1937 });
+    const undated = await insertAllen(t, sportId);
+
+    const resolved = await resolve(t, { sportId, cardYear: 1990 });
+    expect(resolved.playerId).toBe(undated);
+  });
+
+  test("a `to` with no `from` carries no year evidence", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedSetOfYear(t, "1990");
+    await insertAllen(t, sportId, { to: 1937 });
+    await insertAllen(t, sportId, { from: 1985, to: 1995 });
+
+    // The first has no usable span, so it is never excluded: both stand.
+    expect((await resolve(t, { sportId, cardYear: 1990 })).playerId).toBeUndefined();
+  });
+
+  test("a team-sport player with stints and no careerYears is decided as before", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedSetOfYear(t, "1990");
+    const padres = await insertTeam(t, sportId, "San Diego", "Padres", "diego padres san");
+    const modern = await insertBobAllen(t, sportId, [{ teamId: padres, fromYear: 1986, toYear: 1994 }]);
+    await insertBobAllen(t, sportId, [{ teamId: padres, fromYear: 1930, toYear: 1937 }]);
+
+    const resolved = await resolve(t, { sportId, cardYear: 1990 });
+    expect(resolved.playerId).toBe(modern);
+  });
+
+  test("the \"active that year\" marker follows careerYears too", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedSetOfYear(t, "1990");
+    const inRange = await insertAllen(t, sportId, { from: 1985, to: 1995 });
+    const retired = await insertAllen(t, sportId, { from: 1930, to: 1937 });
+    const bare = await insertAllen(t, sportId);
+
+    const candidates = await t.run(async (ctx) =>
+      buildExistingPlayerCandidatesForIds(ctx, [inRange, retired, bare], {
+        name: "Bob Allen",
+        cardYear: 1990,
+      }),
+    );
+    const byId = new Map(candidates.map((c) => [c.playerId, c]));
+    expect(byId.get(inRange)!.activeInSetYear).toBe(true);
+    expect(byId.get(retired)!.activeInSetYear).toBeUndefined();
+    expect(byId.get(bare)!.activeInSetYear).toBeUndefined();
   });
 });

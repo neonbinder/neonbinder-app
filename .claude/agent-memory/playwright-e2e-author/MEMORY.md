@@ -286,4 +286,5 @@
 - [No-Base set in the Set Up wizard](patterns_set_up_wizard_no_base_set_fixture.md) — hand-made, no recording; section pends in both Reconcile steps; make it its own parallel
 - [Plant a fresh-only spec after the other project](patterns_plant_a_fresh_only_spec_after_the_other_project.md) — plant skips the re-seed; run `seed` first or plant before mobile --fresh
 - [aria-hidden chart + sr-only table](patterns_aria_hidden_chart_with_sr_only_table.md) — NEO-787: cells by role, chart by text, sr-only cell boxes overflow
+- [Plant the fix on a product red](patterns_plant_the_fix_to_prove_a_spec_red_on_a_product_bug.md) — bug assert last; plant the fix (--project both, STAYED GREEN = tail proven); plant a break too
 - [Perceivable re-match](patterns_make_a_rematch_perceivable_with_fixture_numbers.md) — intake re-match: second checklist numbers cards differently so the tile name changes
