@@ -27,8 +27,10 @@
 #   - more than N matches: error, exit 1 (the count is wrong, never guess);
 #     counted by DISTINCT job name (NEO-783): GitHub sometimes lists one matrix
 #     job twice under different ids, a completed entry plus a phantom stuck at
-#     `queued`. Same-name entries collapse to one (a completed entry wins, else
-#     the newest started_at, else the highest id) and a line is logged;
+#     `queued`. A same-name group collapses to its completed entry only
+#     when exactly one entry is completed and every other is queued with no
+#     conclusion (the phantom); a line is logged. Any other duplicate group
+#     is counted entry by entry, so it refuses;
 #   - an API error (5xx, 403, 429, network, bad JSON): retry with backoff
 #     (interval doubling, capped at 60 s), never treated as done;
 #   - --timeout-min elapsed: error, exit 1.
@@ -82,10 +84,14 @@ polls=0
 last_status="no poll completed yet"
 start=$SECONDS
 
-# Same-name jobs: prefer a completed entry, then the newest started_at, then
-# the highest id. (null sorts lowest, so a never-started phantom loses.)
-DEDUPE_JQ='group_by(.name) | map(sort_by([(.status == "completed"), (.started_at // ""), (.id // 0)]) | last)'
-DEDUPE_DUPS_JQ='group_by(.name) | map(select(length > 1) | "\(.[0].name) x\(length) (" + (map("\(.id // "?") \(.status)") | join(", ")) + ")") | .[]'
+# Same-name jobs (NEO-783): collapse a group ONLY when it has the phantom shape,
+# exactly one `completed` entry and every other entry `queued` with no
+# conclusion. The completed entry is kept (whatever the phantom's started_at).
+# Any other duplicate group is left alone, so every entry is counted and a
+# pattern that matches too many jobs still refuses (fail closed).
+PHANTOM_JQ='def phantom: length > 1 and ([.[] | select(.status == "completed")] | length) == 1 and ([.[] | select(.status != "completed")] | all(.status == "queued" and .conclusion == null));'
+DEDUPE_JQ="${PHANTOM_JQ}"' group_by(.name) | map(if phantom then [.[] | select(.status == "completed")] else . end) | add // []'
+DEDUPE_DUPS_JQ="${PHANTOM_JQ}"' group_by(.name) | map(select(phantom) | "\(.[0].name) x\(length) (" + (map("\(.id // "?") \(.status)") | join(", ")) + ")") | .[]'
 
 timed_out() {
   awk -v e="$((SECONDS - start))" -v t="$timeout_s" 'BEGIN { exit !(e >= t) }'

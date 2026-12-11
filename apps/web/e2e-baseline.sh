@@ -319,6 +319,10 @@ while [ "$pass_n" -lt "$RESET_MAX_PASSES" ]; do
     reset_out=""
     reset_rc=0
     reset_err="$(mktemp)"
+    # Remove the temp file on exit or interrupt (no other EXIT trap exists here).
+    trap 'rm -f "$reset_err"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     reset_out="$("${DOTENV[@]+"${DOTENV[@]}"}" npx --yes "$CONVEX_CLI" run selectorOptions:resetSetBuilderDataFromCli \
       "$RESET_ARGS_JSON" \
       --typecheck disable --codegen disable \
@@ -329,6 +333,7 @@ while [ "$pass_n" -lt "$RESET_MAX_PASSES" ]; do
       transient=1
     fi
     rm -f "$reset_err"
+    trap - EXIT INT TERM
     if [ -n "$transient" ] && [ "$attempt_n" -le "${#reset_delays[@]}" ]; then
       echo "pass $pass_n: transient Convex failure (attempt $attempt_n of $((${#reset_delays[@]} + 1))); retrying in ${reset_delays[$((attempt_n - 1))]}s ..." >&2
       sleep "${reset_delays[$((attempt_n - 1))]}"

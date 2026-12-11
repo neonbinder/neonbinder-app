@@ -32,6 +32,16 @@ async function upstream(behaviours) {
     if (b === "reset") req.socket.destroy();
     else if (b === "hang") return;
     else if (b === "slow") return void setTimeout(() => res.end("ok"), 400);
+    else if (b === "headers-then-reset") {
+      res.writeHead(200);
+      res.write("part");
+      setTimeout(() => req.socket.destroy(), 50);
+      return;
+    } else if (b === "streamed") {
+      res.writeHead(200);
+      res.write("fi");
+      return void setTimeout(() => res.end("nal"), 300);
+    }
     else res.end("ok");
   });
   const port = await listen(server);
@@ -56,6 +66,20 @@ async function proxyTo(upPort, opts = {}) {
   return { port: server.address().port, logs };
 }
 
+/** Like `call`, but resolves with how the response ended instead of rejecting on an abort. */
+const callRaw = (port, path) =>
+  new Promise((resolve) => {
+    const r = http.request({ port, host: "127.0.0.1", path, method: "GET", agent: false }, (res) => {
+      let body = "";
+      res.on("data", (c) => (body += c));
+      res.on("end", () => resolve({ status: res.statusCode, body, aborted: res.aborted }));
+      res.on("aborted", () => resolve({ status: res.statusCode, body, aborted: true }));
+      res.on("error", () => resolve({ status: res.statusCode, body, aborted: true }));
+    });
+    r.on("error", (err) => resolve({ status: null, body: "", aborted: true, err }));
+    r.end();
+  });
+
 const call = (port, path, method = "GET") =>
   new Promise((resolve, reject) => {
     const r = http.request({ port, host: "127.0.0.1", path, method, agent: false }, (res) => {
@@ -72,6 +96,57 @@ describe("bypass proxy", () => {
     expect(safePath("/a/b?token=abc&x=1")).toBe("/a/b");
     expect(safePath("/a#frag")).toBe("/a");
     expect(safePath("?q=1")).toBe("/");
+  });
+
+  test("safePath redacts token-like segments and keeps ordinary ones", () => {
+    expect(safePath("/track/Ab3_-Zq9Xw1Yt5Ur7Io2Pl?token=x")).toBe("/track/<redacted>");
+    expect(safePath("/assets/index-AbC123.js")).toBe("/assets/index-AbC123.js");
+    expect(safePath("/sets/short")).toBe("/sets/short");
+  });
+
+  test("a bearer token in the path and its query never reach a log line", async () => {
+    const up = await upstream(["reset"]);
+    const { port, logs } = await proxyTo(up.port);
+    const r = await call(port, "/track/Ab3_-Zq9Xw1Yt5Ur7Io2Pl?token=x");
+    expect(r.status).toBe(502);
+    expect(logs.length).toBeGreaterThan(0);
+    for (const l of logs) {
+      expect(l).not.toContain("Ab3_-Zq9Xw1Yt5Ur7Io2Pl");
+      expect(l).not.toContain("token=x");
+      expect(l).not.toContain("?");
+    }
+    expect(logs[0]).toContain("/track/<redacted>");
+  });
+
+  test("a reset after the headers went out is one error, no retry, and the client sees an aborted response", async () => {
+    const up = await upstream(["headers-then-reset", "ok"]);
+    const { port, logs } = await proxyTo(up.port);
+    const r = await callRaw(port, "/stream");
+    expect(r.status).not.toBe(502);
+    expect(r.aborted).toBe(true);
+    expect(up.seen).toHaveLength(1);
+    const errs = logs.filter((l) => l.startsWith("proxy error:"));
+    expect(errs).toHaveLength(1);
+    expect(errs[0]).toContain("headers sent: true");
+  });
+
+  test("the pre-headers timeout is cleared once headers arrive: a body that finishes later still completes", async () => {
+    const up = await upstream(["streamed"]);
+    const { port, logs } = await proxyTo(up.port, { timeoutMs: 100 });
+    const r = await call(port, "/long");
+    expect(r).toEqual({ status: 200, body: "final" });
+    expect(up.seen).toHaveLength(1);
+    expect(logs.filter((l) => l.startsWith("proxy error:"))).toHaveLength(0);
+  });
+
+  test("a HEAD whose first connection is reset is retried once", async () => {
+    const up = await upstream(["reset", "ok"]);
+    const { port, logs } = await proxyTo(up.port);
+    const r = await call(port, "/page", "HEAD");
+    expect(r.status).toBe(200);
+    expect(up.seen).toHaveLength(2);
+    expect(up.seen.map((s) => s.method)).toEqual(["HEAD", "HEAD"]);
+    expect(logs.filter((l) => l.startsWith("proxy retry ok:"))).toHaveLength(1);
   });
 
   test("a GET whose first connection is reset is retried once and succeeds, with the bypass headers", async () => {

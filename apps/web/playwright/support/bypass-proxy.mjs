@@ -12,20 +12,32 @@
 //    Other methods are never retried: their body is not replayable and the
 //    call may not be idempotent. Nothing is retried once headers have gone to
 //    the browser;
-//  - every error logs method, path WITHOUT its query (test tokens and the
-//    bypass secret must never reach public Actions logs), elapsed ms, attempt
-//    and whether the browser had already gone;
+//  - every log line carries method, a redacted path, elapsed ms, attempt and
+//    whether the browser had already gone. The path has its query and fragment
+//    removed, and any segment of 16+ URL-safe characters (a bearer token such
+//    as /track/:token) is replaced by <redacted>, because test tokens and the
+//    bypass secret must never reach public Actions logs;
 //  - the upstream request is destroyed when the browser goes away early; that
 //    is "client gone", not an upstream failure.
 // Started from this file's CLI entry; `startProxy` is exported for the test.
 import http from "node:http";
 import https from "node:https";
-import { pathToFileURL } from "node:url";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 
 export const UPSTREAM_TIMEOUT_MS = 12_000;
 
-/** The request path with its query string and fragment removed. */
-export const safePath = (url) => String(url ?? "").split(/[?#]/, 1)[0] || "/";
+/**
+ * The request path for logging: query and fragment removed, and every segment
+ * that looks like a token (16+ of A-Z a-z 0-9 _ -) replaced by <redacted>.
+ */
+export const safePath = (url) => {
+  const path = String(url ?? "").split(/[?#]/, 1)[0] || "/";
+  return path
+    .split("/")
+    .map((seg) => (/^[A-Za-z0-9_-]{16,}$/.test(seg) ? "<redacted>" : seg))
+    .join("/");
+};
 
 /**
  * @param {object} o
@@ -81,6 +93,16 @@ export function startProxy({ upstream, bypass, port, timeoutMs = UPSTREAM_TIMEOU
           headersSent = true;
           if (n > 1) log(`proxy retry ok: ${req.method} ${path} attempt ${n} after ${Date.now() - started}ms`);
           res.writeHead(upstreamRes.statusCode || 500, upstreamRes.headers);
+          // A reset mid-body surfaces on the response, not the request: route it
+          // to the same handler, once per attempt (error and aborted both fire).
+          let bodyFailed = false;
+          const bodyFailure = (err) => {
+            if (bodyFailed) return;
+            bodyFailed = true;
+            upstreamReq.emit("error", err);
+          };
+          upstreamRes.on("error", bodyFailure);
+          upstreamRes.on("aborted", () => bodyFailure(new Error("upstream response aborted")));
           upstreamRes.pipe(res);
         },
       );
@@ -121,7 +143,15 @@ export function startProxy({ upstream, bypass, port, timeoutMs = UPSTREAM_TIMEOU
   return server;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Compare real paths so a symlinked invocation path still starts the proxy.
+const runDirectly = (() => {
+  try {
+    return Boolean(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+})();
+if (runDirectly) {
   startProxy({
     upstream: new URL(process.env.PREVIEW_URL),
     bypass: process.env.VERCEL_AUTOMATION_BYPASS_SECRET ?? "",

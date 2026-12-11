@@ -434,4 +434,28 @@ describe("NEO-789: runInternal retries transient Convex failures, bounded", () =
     expect(calls.statsCalls()).toBe(3);
     expect(o.err.join("\n")).toMatch(/referenceSeed:tableStats failed/);
   });
+
+  test("preflight failing transiently twice succeeds on the 3rd attempt and the run continues", async () => {
+    let preflight = 0;
+    let stats = 0;
+    spawnSync.mockImplementation((bin, args, opts) => {
+      if (bin !== "npx") return realSpawnSync(bin, args, opts);
+      const sub = args[2];
+      const fn = sub === "run" ? args[5] : sub;
+      if (fn === "referenceSeed:preflight") {
+        if (++preflight <= 2) return { status: 1, stdout: "", stderr: BAD_GATEWAY };
+        return { status: 0, stdout: JSON.stringify({ tableNumbers: numbers, nonEmpty: zeros(BUNDLE_TABLES) }), stderr: "" };
+      }
+      if (fn === "referenceSeed:tableStats") {
+        stats++;
+        const json = JSON.parse(args[6]);
+        return { status: 0, stdout: JSON.stringify({ complete: true, resume: null, sportRows: 0, rows: zeros(json.tables), badSport: zeros(json.tables) }), stderr: "" };
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    });
+    const { code, o } = await clear();
+    expect(code, o.err.join("\n")).toBe(0);
+    expect(preflight).toBe(3);
+    expect(stats).toBeGreaterThanOrEqual(2); // the run went on past preflight
+  });
 });
