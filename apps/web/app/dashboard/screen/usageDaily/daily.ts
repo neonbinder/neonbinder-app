@@ -1,7 +1,7 @@
 import type { UsageView } from "../usage";
 
 /**
- * NEO-787 chart samples: the pieces every sample shares and the survivor keeps.
+ * NEO-787 daily usage bars: the pure pieces (weekday labels, scale, the seven days of each count).
  * Pure, so the weekday and scale rules are tested once.
  */
 

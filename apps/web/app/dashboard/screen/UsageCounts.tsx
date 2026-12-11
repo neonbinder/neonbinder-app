@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router";
 import NeonButton from "@/components/modules/NeonButton";
 import { RailHeading } from "./bits";
 import { USAGE_NO_ADMINS, USAGE_PARAM, useUsage, type UsageStat, type UsageView } from "./usage";
-import UsageSamples from "./usageSamples";
+import UsageDailyBars from "./usageDaily/UsageDailyBars";
 
 const HEADING_ID = "cb-usage-heading";
 
@@ -70,7 +70,8 @@ function Stat({ label, stat }: { label: string; stat: UsageStat }) {
  * NEO-787 — an admin's usage counts, right below the dashboard's tiles that need
  * action (Out the Door, Needs a Look, In the Hopper): how
  * many users, cards in collections (binders) and cards in inventory (boxes)
- * there are, each with what was added in the last 7 days. The numbers are the
+ * there are, each with what was added in the last 7 days and, below, a 7-bar chart
+ * of the new ones per day (`UsageDailyBars`, only when the row carries them). The numbers are the
  * nightly count (`adminUsage.compute`), so the block says when it was taken.
  *
  * Only a superadmin gets the Everyone / Without admins toggle, a radiogroup
@@ -124,7 +125,7 @@ export default function UsageCounts() {
   };
 
   return (
-    <section aria-labelledby={HEADING_ID} className="min-w-0 max-w-2xl">
+    <section aria-labelledby={HEADING_ID} className="min-w-0">
       <RailHeading id={HEADING_ID} {...(snapshot ? { note: `As of ${asOf(snapshot.computedAt)}` } : {})}>
         Usage
       </RailHeading>
@@ -167,7 +168,7 @@ export default function UsageCounts() {
           ))}
         </dl>
       )}
-      {view && snapshot && <UsageSamples view={view} days={snapshot.days} />}
+      {view && snapshot && <UsageDailyBars view={view} days={snapshot.days} />}
     </section>
   );
 }

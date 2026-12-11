@@ -1,5 +1,5 @@
 /**
- * NEO-787 chart samples: the pieces the chosen one keeps. The weekday comes
+ * NEO-787 daily usage bars: the pure pieces. The weekday comes
  * from the Central date string itself (no time zone can move it), a scale
  * never divides by zero, and a snapshot without every `daily` draws nothing.
  */
