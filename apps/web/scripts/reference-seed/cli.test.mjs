@@ -14,7 +14,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 
 import { spawn, spawnSync } from "node:child_process";
 import { PROD_DEPLOYMENT_NAME, makeTempDir, zipDir } from "./lib.mjs";
-import { main, parseArgs, RefusedError, UsageError, SELECTOR_DEPENDANT_TABLES } from "./cli.mjs";
+import { main, parseArgs, RefusedError, UsageError, SELECTOR_DEPENDANT_TABLES, retryConfig, isTransientConvexFailure } from "./cli.mjs";
 import { BUNDLE_TABLES } from "./lib.mjs";
 import schema from "../../convex/schema";
 import { makeFixtureExport } from "./make-fixture.mjs";
@@ -361,5 +361,101 @@ describe("NEO-408: clear reads the target through referenceSeed:*, never an expo
     expect(await main(["clear", "--deployment", "happy-animal-123", "--yes"], { env: key, ...o })).toBe(1);
     expect(o.out.join("\n")).toMatch(/FAIL teams\s+7 rows/);
     expect(o.out.join("\n")).toMatch(/CLEAR FAILED\./);
+  });
+});
+
+// ── NEO-789: transient Convex platform errors on the read-only calls ────────
+describe("NEO-789: runInternal retries transient Convex failures, bounded", () => {
+  const key = { CONVEX_DEPLOY_KEY: "dev:happy-animal-123|tok" };
+  const numbers = Object.fromEntries(BUNDLE_TABLES.map((t, i) => [t, 10001 + i]));
+  const zeros = (tables) => Object.fromEntries(tables.map((t) => [t, 0]));
+  const realSpawnSync = spawnSync.getMockImplementation();
+  const delaysBefore = retryConfig.delaysMs;
+  beforeEach(() => {
+    retryConfig.delaysMs = [0, 0];
+  });
+  afterEach(() => {
+    retryConfig.delaysMs = delaysBefore;
+    spawnSync.mockImplementation(realSpawnSync);
+  });
+
+  const BAD_GATEWAY = "Error fetching GET https://api.convex.dev/api/deployment/x/team_and_project 502 Bad Gateway";
+
+  /** preflight answers; every tableStats call answers from `statsReplies` in turn (the last repeats). */
+  function run(statsReplies) {
+    let stats = 0;
+    spawnSync.mockImplementation((bin, args, opts) => {
+      if (bin !== "npx") return realSpawnSync(bin, args, opts);
+      const sub = args[2];
+      const fn = sub === "run" ? args[5] : sub;
+      if (fn === "referenceSeed:preflight") return { status: 0, stdout: JSON.stringify({ tableNumbers: numbers, nonEmpty: zeros(BUNDLE_TABLES) }), stderr: "" };
+      if (fn === "referenceSeed:tableStats") {
+        const reply = statsReplies[Math.min(stats++, statsReplies.length - 1)];
+        if (reply.fail) return { status: 1, stdout: "", stderr: reply.fail };
+        const json = JSON.parse(args[6]);
+        return { status: 0, stdout: JSON.stringify({ complete: true, resume: null, sportRows: 0, rows: zeros(json.tables), badSport: zeros(json.tables) }), stderr: "" };
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    });
+    return { statsCalls: () => stats };
+  }
+  const clear = async () => {
+    const o = io();
+    const code = await main(["clear", "--deployment", "happy-animal-123", "--yes"], { env: key, ...o });
+    return { code, o };
+  };
+
+  test("the signatures: a 5xx from api.convex.dev and Try again later; nothing else", () => {
+    expect(isTransientConvexFailure({ stdout: "", stderr: BAD_GATEWAY })).toBe(true);
+    expect(isTransientConvexFailure({ stdout: "Uncaught Error: Your request couldn't be completed. Try again later.", stderr: "" })).toBe(true);
+    expect(isTransientConvexFailure({ stdout: "", stderr: "Error fetching GET https://api.convex.dev/api/x 404 Not Found" })).toBe(false);
+    expect(isTransientConvexFailure({ stdout: "", stderr: "Could not find function referenceSeed:tableStats" })).toBe(false);
+  });
+
+  test("one transient failure then success: retried once and the clear goes on", async () => {
+    const calls = run([{ fail: BAD_GATEWAY }, {}]);
+    const { code, o } = await clear();
+    expect(code, o.err.join("\n")).toBe(0);
+    expect(calls.statsCalls()).toBeGreaterThanOrEqual(3); // 1 failed + 1 pre-clear ok + 1 verify
+  });
+
+  test("a non-transient error is not retried", async () => {
+    const calls = run([{ fail: "Could not find function referenceSeed:tableStats" }]);
+    const { code, o } = await clear();
+    expect(code).toBe(1);
+    expect(calls.statsCalls()).toBe(1);
+    expect(o.err.join("\n")).toMatch(/referenceSeed:tableStats failed/);
+  });
+
+  test("gives up after three attempts", async () => {
+    const calls = run([{ fail: "Your request couldn't be completed. Try again later." }]);
+    const { code, o } = await clear();
+    expect(code).toBe(1);
+    expect(calls.statsCalls()).toBe(3);
+    expect(o.err.join("\n")).toMatch(/referenceSeed:tableStats failed/);
+  });
+
+  test("preflight failing transiently twice succeeds on the 3rd attempt and the run continues", async () => {
+    let preflight = 0;
+    let stats = 0;
+    spawnSync.mockImplementation((bin, args, opts) => {
+      if (bin !== "npx") return realSpawnSync(bin, args, opts);
+      const sub = args[2];
+      const fn = sub === "run" ? args[5] : sub;
+      if (fn === "referenceSeed:preflight") {
+        if (++preflight <= 2) return { status: 1, stdout: "", stderr: BAD_GATEWAY };
+        return { status: 0, stdout: JSON.stringify({ tableNumbers: numbers, nonEmpty: zeros(BUNDLE_TABLES) }), stderr: "" };
+      }
+      if (fn === "referenceSeed:tableStats") {
+        stats++;
+        const json = JSON.parse(args[6]);
+        return { status: 0, stdout: JSON.stringify({ complete: true, resume: null, sportRows: 0, rows: zeros(json.tables), badSport: zeros(json.tables) }), stderr: "" };
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    });
+    const { code, o } = await clear();
+    expect(code, o.err.join("\n")).toBe(0);
+    expect(preflight).toBe(3);
+    expect(stats).toBeGreaterThanOrEqual(2); // the run went on past preflight
   });
 });
