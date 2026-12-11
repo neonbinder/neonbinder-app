@@ -957,9 +957,9 @@ function AddCardsScreen({
    * A pick landed back on the run's own set while an earlier pick was held back or still
    * in flight: that pick no longer stands, so neither does its question.
    */
-  const dropStaleSetPick = () => {
+  const dropStaleSetPick = (): boolean => {
     pickSeq.current += 1;
-    if (!setChoice && variantBeforeChoice.current === undefined) return;
+    if (!setChoice && variantBeforeChoice.current === undefined) return false;
     if (variantBeforeChoice.current !== undefined) setVariant(variantBeforeChoice.current);
     variantBeforeChoice.current = undefined;
     if (setChoice) {
@@ -967,6 +967,7 @@ function AddCardsScreen({
       setSetChoice(null);
     }
     sayTrayAgain();
+    return true;
   };
   const closeSetChoice = () => {
     setSetChoice(null);
@@ -1477,7 +1478,7 @@ function RealSetButton({
   /** The panel folded after `onPick` took a new variant while it was open. */
   onFold: (pick: VariantPick) => void;
   /** A pick made in the open panel came back to the run's own variant. */
-  onReturn: () => void;
+  onReturn: () => boolean;
   buttonRef: RefObject<HTMLButtonElement | null>;
 }) {
   const [drill, setDrill] = useState<Drill>(EMPTY_DRILL);
@@ -1504,8 +1505,7 @@ function RealSetButton({
    */
   const returned = (variantId: string) => {
     if (landed.current?.variantId === variantId) return;
-    landed.current = null;
-    onReturn();
+    if (onReturn()) landed.current = null;
   };
   const returnedOnEffect = useEffectEvent(returned);
   const { set: settleLater, flush, cancel } = useSettledPick<VariantPick>((pick) => {

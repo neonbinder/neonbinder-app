@@ -5548,6 +5548,27 @@ describe("RealAddCardsTab asks before a set change re-matches matched scans (NEO
       expect(screen.queryByRole("dialog")).toBeNull();
     });
 
+    it("a pick the server applied, then a drill back to the run's own set: the fold still hands off to the Min price", async () => {
+      mocks.data.side = "inventory";
+      mocks.data.gate = HELD;
+      mocks.data.pick = { variantId: "v2", title: NEXT, name: "Base" };
+      setVariant().mockResolvedValue(null);
+      setRun(RUN_ID, { homeKind: "box" });
+      const view = render(<Tab runId={RUN_ID} />);
+      fireEvent.click(setButton());
+      await pickLive();
+      expect(setVariant()).toHaveBeenCalledTimes(1);
+      await drillTo("v1", TITLE);
+      await foldPanel();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      // The server applied the pick: the run now has the new set, and the fold's handoff opens the Min price.
+      Object.assign(mocks.data.run as object, { variantId: "v2", variantName: NEXT });
+      mocks.data.run = { ...(mocks.data.run as object) };
+      view.rerender(<Tab runId={RUN_ID} />);
+      await frames();
+      expect(minPrice()).toBeTruthy();
+    });
+
     it("a held-back pick, then another held-back pick: the question names the latest", async () => {
       open(3);
       await pickLive();
