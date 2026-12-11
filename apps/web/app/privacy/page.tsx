@@ -7,7 +7,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 export const PRIVACY_CONTACT_EMAIL = "support@neonbinder.io";
 
 /** The date this policy last changed, shown at the top. Update it with the text. */
-const LAST_UPDATED = { iso: "2026-12-08", label: "December 8, 2026" };
+const LAST_UPDATED = { iso: "2026-12-10", label: "December 10, 2026" };
 
 /**
  * NEO-421 — the public privacy policy at /privacy. eBay asks for its URL
@@ -280,8 +280,11 @@ export default function PrivacyPage() {
             <P>
               We use PostHog for product analytics. It records which pages you visit, what you click,
               how fast pages load, and errors the app runs into, along with the usual details any website
-              receives, like your IP address and browser. Some events from our servers are tied to your
-              account id. PostHog session recording is switched off.
+              receives, like your IP address and browser. When you use a feature (sign up, add cards, start a
+              photo run, buy postage, print, list cards), our servers send PostHog the feature&apos;s
+              name, which kind it was (for example collection or inventory, or which marketplace),
+              simple counts, and whether the account is a staff account, tied to your account id, never
+              your name, email, addresses or card details. PostHog session recording is switched off.
             </P>
             <P>
               We use Sentry to catch errors and slow pages. Sentry also replays a sample of visits (about

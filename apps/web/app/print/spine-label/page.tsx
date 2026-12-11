@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { Autocomplete, Input } from "@/components/primitives";
@@ -188,6 +188,7 @@ export default function SpineLabelPage() {
   // query is capped, so from two characters the picker asks the search index
   // instead (NEO-330): a team outside the window is found by name all the same.
   const allTeams = useQuery(api.teams.listForPicker, {});
+  const recordUsage = useMutation(api.usageEvents.record);
   const teamSearchTerm = debouncedTeamQuery.trim();
   const teamSearch = useQuery(
     api.teams.search,
@@ -453,6 +454,8 @@ export default function SpineLabelPage() {
 
   const handlePrint = async () => {
     if (labels.length === 0) return;
+    // NEO-787: a Print press, counted. Fire and forget; never blocks the print.
+    void recordUsage({ event: "spine_printed", labels: Math.min(labels.length, 200) }).catch(() => {});
     setPrinting(true);
     try {
       // The print iframe is built from `srcdoc` and must depend on nothing —

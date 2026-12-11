@@ -31,9 +31,10 @@
  * Pure and env-free.
  */
 import type { Id } from "../../_generated/dataModel";
-import { isNflverseCoachKey } from "../sourceSlots";
+import { isNflverseCoachKey, type PlayerSourceSlot, type SyncSource } from "../sourceSlots";
 import type { NflverseGame } from "./apiTypes";
 import { nflIdentityDrafts, type IdentityDraft, type LinkPlan } from "./identity";
+import { NFLVERSE_SOURCE } from "./people";
 import { classifyStint, type StintClass, type StoredStint } from "./stints";
 
 /** One head coach's games for one team in one season. */
@@ -117,14 +118,38 @@ export type CoachIdentity =
   | { kind: "create" };
 
 /**
+ * What `decideCoachIdentity` reads of one coach. `coach` is the person's source
+ * key (nflverse: the games.csv string, which is also his name; CFBD: the coach
+ * id's decimal text). `name` is the name a question shows, defaulting to
+ * `coach`. The weeks are optional: only a source that has them (nflverse)
+ * shows them in the question (NEO-772, P8).
+ */
+export type CoachIdentityEntry = {
+  coach: string;
+  season: number;
+  name?: string;
+  firstWeek?: number;
+  lastWeek?: number;
+  team?: string;
+  games?: number;
+};
+
+/** The slot a coach's key lives in and the sync that raises his question. nflverse unless a caller says otherwise. */
+export type CoachIdentitySource = { slot: PlayerSourceSlot; syncSource: SyncSource };
+const NFLVERSE_COACH_SOURCE: CoachIdentitySource = { slot: "nflverseCoach", syncSource: NFLVERSE_SOURCE };
+
+/**
  * Who a coach is (D18 steps 1-3). `rosterTeamId` is the NB team the season's
  * games resolved to (shown in the question); the question carries the season
- * and the first and last played week.
+ * and, when the entry has them, the first and last played week. `source` names
+ * the slot and the sync (NEO-772: CFBD's `cfbdCoachId` / "cfbd"); absent is
+ * nflverse's, exactly as before.
  */
 export function decideCoachIdentity(
-  entry: CoachTeamSeason,
+  entry: CoachIdentityEntry,
   facts: CoachIdentityFacts,
   rosterTeamId?: Id<"teams">,
+  source: CoachIdentitySource = NFLVERSE_COACH_SOURCE,
 ): CoachIdentity {
   if (facts.slotHolders.length === 1) return { kind: "linked", playerId: facts.slotHolders[0] };
   const candidates =
@@ -144,10 +169,12 @@ export function decideCoachIdentity(
       [
         key,
         {
-          sourceId: { slot: "nflverseCoach", value: entry.coach },
-          mlbName: entry.coach,
+          sourceId: { slot: source.slot, value: entry.coach },
+          mlbName: entry.name ?? entry.coach,
           source: "manager",
-          weeks: { first: entry.firstWeek, last: entry.lastWeek },
+          ...(entry.firstWeek !== undefined && entry.lastWeek !== undefined
+            ? { weeks: { first: entry.firstWeek, last: entry.lastWeek } }
+            : {}),
           ...(rosterTeamId !== undefined ? { rosterTeamId } : {}),
         },
       ],
@@ -159,6 +186,7 @@ export function decideCoachIdentity(
         ? { holdsOtherId: new Map([[key, facts.holdsOtherCoachKey]]) }
         : {}),
     },
+    source.syncSource,
   );
   const draft = drafts.find((d): d is IdentityDraft => d.kind === "playerIdentity");
   // Unreachable: one group with candidates and no lone holder always yields a draft.

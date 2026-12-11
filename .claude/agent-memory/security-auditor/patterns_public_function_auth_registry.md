@@ -44,3 +44,14 @@ testing seeds have a shared case list in the registry (NEO-555 fake eBay, NEO-74
 fake MySlabs: anonymous / secret unset / not-the-fake); a new fake-marketplace
 control belongs in that list. Grep the registry for every new export by name,
 not just "was the file touched".
+
+## Telemetry entry points get skipped (seen NEO-787)
+
+A diff added a registry block for its admin read and pinned its internal
+functions by kind, but left a new signed-in `usageEvents.record` mutation (a
+browser-only telemetry door) out of both files. "Fire and forget" mutations
+look harmless and slip the per-function grep; they are still a public write
+door with an external, billed fan-out (one scheduled capture per call). Same
+diff: a role helper landed in one module while a local copy with a
+"TODO swap once unit A lands" stayed in another. Grep for the role literal
+repo-wide, not just the files the diff rewired.

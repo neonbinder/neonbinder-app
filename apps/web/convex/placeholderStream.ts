@@ -44,6 +44,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { fastPreprocessPool } from "./placeholderPool";
+import { recordUsageEvent } from "./usageEvents";
 import { finalizePairingInline } from "./placeholderPairing";
 import { ENTRY_TOO_MANY_PIXELS, ENTRY_UNDECODABLE } from "./lib/extractRejections";
 import { batchNotCollecting } from "./lib/placeholderRefusals";
@@ -196,6 +197,11 @@ export const startPlaceholderStream = mutation({
     // what warms the service for the E2E gate, whose placeholder specs open a
     // stream through the upload screen.
     await ctx.scheduler.runAfter(0, internal.placeholderBatch.warmupPreprocess, {});
+    await recordUsageEvent(ctx, {
+      event: "photo_job_started",
+      distinctId: userId,
+      props: { kind: "stream", source: args.source ?? "web" },
+    });
 
     return { started: true, jobId };
   },

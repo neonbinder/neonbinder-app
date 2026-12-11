@@ -72,3 +72,5 @@ agent driving e2e-run from the Bash tool. Related: [[patterns_local_run_backend_
 - **A plant on a spec whose first press waits on the BSC seller account** reds
   at the walk, not at the planted step, when a product gap stops the wait being
   credited. Warm the account with one unplanted run (no failure reset), then plant.
+- **A plant's "already ran on this seed" check is per project** (NEO-790): after `run --fresh --project mobile`, a desktop `plant` without `--expect` did NOT re-seed, so a fresh-only spec on a REAL set (shared by both projects) red at its "No cards in this checklist yet." precondition (`PLANT RED (reason unchecked)`), while a per-worker hand-made-set spec reded as planted. After a mobile run: `seed`, then `plant --expect`. Worktree `scratchpad/` from `--edit` is `../../scratchpad/x.json` (paths resolve from apps/web).
+- **One combined plant stops at the first red assertion.** To prove each new assertion site (e.g. bracketed name vs team cell), follow with a narrower plant of just the second break on the same seed (the first red was pre-commit, so the set stayed empty).

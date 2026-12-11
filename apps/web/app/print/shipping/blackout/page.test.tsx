@@ -11,6 +11,10 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
+const recordUsageMock = vi.hoisted(() => vi.fn(() => Promise.resolve(null)));
+
+vi.mock("convex/react", () => ({ useMutation: () => recordUsageMock }));
+
 vi.mock("@/lib/print/print-html", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/print/print-html")>()),
   printHtmlDocument: vi.fn(),
@@ -52,6 +56,14 @@ describe("BlackoutLabelPage", () => {
     // No gate: the button is live from the first render.
     expect((printButton() as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByText(/Print at 100% scale/)).toBeTruthy();
+  });
+
+  it("counts the press as a blackout label_printed", async () => {
+    render(<BlackoutLabelPage />);
+    await act(async () => {
+      fireEvent.click(printButton());
+    });
+    expect(recordUsageMock).toHaveBeenCalledWith({ event: "label_printed", kind: "blackout" });
   });
 
   it("prints a full-bleed black page at the shared 4×6 label size", async () => {

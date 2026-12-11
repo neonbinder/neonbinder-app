@@ -7,6 +7,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import {
   getCurrentUserId,
   getCurrentUserIdentity,
+  isAdminRole,
   requireAdmin,
   requireSignedIn,
 } from "./auth";
@@ -163,6 +164,8 @@ const teamDocValidator = v.object({
     mlbamId: v.optional(v.number()),
     // NEO-771: nflverse's team code; linkage only.
     nflverseTeam: v.optional(v.string()),
+    // NEO-772: CFBD's team id; linkage only.
+    cfbdTeamId: v.optional(v.number()),
   })),
   lastUpdated: v.number(),
 });
@@ -2625,7 +2628,7 @@ export const pickerCandidates = query({
 
     const { leagueIds, year } = await pickerContext(
       ctx,
-      identity.role === "admin" ? args.contextOptionId : undefined,
+      isAdminRole(identity.role) ? args.contextOptionId : undefined,
       sportLeagues,
     );
     const rankContext = {

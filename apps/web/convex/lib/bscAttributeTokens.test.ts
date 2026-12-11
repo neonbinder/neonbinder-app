@@ -169,3 +169,87 @@ describe("bscAttributeLabelTokens", () => {
     expect(bscAttributeLabelTokens("  ,  ")).toEqual([]);
   });
 });
+
+describe("an unnumbered print-run token (NEO-790)", () => {
+  test.each(["PR5493", "PR 5493", "PR: 5,493", "pr5493", "Pr:5493"])(
+    "%j leaves attributes and comes back as the unnumbered run, never NUM or printRun",
+    (token) => {
+      const out = normalizeBscAttributeTokens([token]);
+      expect(out).toStrictEqual({ attributes: [], unnumberedPrintRun: 5493 });
+      expect(normalizeBscAttributeTokensDetailed([token]).printRunTokens).toEqual([]);
+    },
+  );
+
+  test("a mixed list keeps the other tokens in order and takes only the run", () => {
+    expect(normalizeBscAttributeTokens(["AU", "PR500", "RC"])).toStrictEqual({
+      attributes: ["AU", "RC"],
+      unnumberedPrintRun: 500,
+    });
+  });
+
+  test("a serial run and an unnumbered run each stay in their own field", () => {
+    expect(normalizeBscAttributeTokens(["SN25", "PR500"])).toStrictEqual({
+      attributes: ["NUM"],
+      printRun: 25,
+      unnumberedPrintRun: 500,
+    });
+  });
+
+  test("SN tokens read as before when there is no PR token", () => {
+    expect(normalizeBscAttributeTokens(["AU", "SN25"])).toStrictEqual({
+      attributes: ["AU", "NUM"],
+      printRun: 25,
+    });
+  });
+
+  test("a bare PR, an out-of-bounds PR and SPR12 stay raw tokens", () => {
+    expect(normalizeBscAttributeTokens(["PR", "PR0", "PR1000001", "SPR12"])).toStrictEqual({
+      attributes: ["PR", "PR0", "PR1000001", "SPR12"],
+    });
+  });
+
+  test("two different PR runs: the last is the run, the earlier one stays a raw attribute token", () => {
+    expect(normalizeBscAttributeTokens(["PR100", "PR200"])).toStrictEqual({
+      attributes: ["PR100"],
+      unnumberedPrintRun: 200,
+    });
+    expect(normalizeBscAttributeTokens(["PR200", "RC", "PR: 100"])).toStrictEqual({
+      attributes: ["PR200", "RC"],
+      unnumberedPrintRun: 100,
+    });
+    expect(normalizeBscAttributeTokens(["PR100", "RC", "PR: 100"])).toStrictEqual({
+      attributes: ["RC"],
+      unnumberedPrintRun: 100,
+    });
+  });
+
+  test("the same PR run twice is one run", () => {
+    expect(normalizeBscAttributeTokens(["PR100", "PR: 100"])).toStrictEqual({
+      attributes: [],
+      unnumberedPrintRun: 100,
+    });
+  });
+
+  test("isBscAttributeLabel treats a PR token as a known attribute token", () => {
+    expect(isBscAttributeLabel("AU PR5493", [])).toBe(true);
+    expect(isBscAttributeLabel("PR5493", [])).toBe(true);
+    expect(isBscAttributeLabel("Seattle Mariners", [])).toBe(false);
+    expect(isBscAttributeLabel("PR", [])).toBe(false);
+  });
+
+  test.each(["(PR5493)", "[PR 5493]", "[PR: 5,493]"])("NEO-790: a bracketed %s token is the run", (token) => {
+    expect(normalizeBscAttributeTokens(["AU", token])).toStrictEqual({
+      attributes: ["AU"],
+      unnumberedPrintRun: 5493,
+    });
+  });
+
+  test("NEO-790: '(Gold PR500)' as a token is no run", () => {
+    expect(normalizeBscAttributeTokens(["(Gold PR500)"]).unnumberedPrintRun).toBeUndefined();
+  });
+
+  test("isBscAttributeLabel still holds for a team value that is all tokens", () => {
+    expect(isBscAttributeLabel("AU SN1", [])).toBe(true);
+    expect(isBscAttributeLabel("AU  SN1", ["AU", "SN1"])).toBe(true);
+  });
+});

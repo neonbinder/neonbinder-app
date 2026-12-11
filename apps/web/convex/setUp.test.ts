@@ -34,6 +34,16 @@ import {
   sweepSetUpStateForDeletedRow,
 } from "./setUp";
 
+import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
+
+// NEO-787: the scheduled capture is read from the queue; never sent.
+vi.mock("posthog-node", () => ({
+  PostHog: class {
+    capture() {}
+    async shutdown() {}
+  },
+}));
+
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
 }).glob("./**/*.*s");
@@ -1552,5 +1562,41 @@ describe("NEO-791: a set with no Base", () => {
       await go(t, w);
       await expect(go(t, w)).resolves.toMatchObject({ created: 0 });
     });
+  });
+});
+
+describe("usage events (NEO-787)", () => {
+  beforeEach(usageEventEnvOn);
+  afterEach(usageEventEnvOff);
+
+  test("set_built is sent when the last job builds, not before", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    const rows = await jobsOf(t, w.set);
+    for (const row of rows.slice(1)) await markBuilt(t, row.jobId);
+    await t.run(async (ctx) => ctx.db.patch(rows[1].jobId, { status: "failed", failure: "no" }));
+    const claim = await asAdmin(t).mutation(api.setUp.claim, { jobId: rows[0].jobId });
+    expect(claim).toMatchObject({ claimed: true });
+    await asAdmin(t).mutation(api.setUp.report, { jobId: rows[0].jobId, outcome: { kind: "built" } });
+    expect(await scheduledUsageEvents(t, "set_built")).toEqual([]);
+    await t.run(async (ctx) => ctx.db.patch(rows[1].jobId, { status: "queued" }));
+    await asAdmin(t).mutation(api.setUp.claim, { jobId: rows[1].jobId });
+    await asAdmin(t).mutation(api.setUp.report, { jobId: rows[1].jobId, outcome: { kind: "built" } });
+    const sent = await scheduledUsageEvents(t, "set_built");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].properties).toMatchObject({ mode: "build", jobs: rows.length });
+  });
+
+  test("set_built is sent when a skip finishes the run", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    const rows = await jobsOf(t, w.set);
+    const failed = rows[0];
+    for (const row of rows.slice(1)) await markBuilt(t, row.jobId);
+    await t.run(async (ctx) => ctx.db.patch(failed.jobId, { status: "failed", failure: "no", attempts: 1 }));
+    await asAdmin(t).mutation(api.setUp.skip, { jobId: failed.jobId });
+    expect(await scheduledUsageEvents(t, "set_built")).toHaveLength(1);
   });
 });

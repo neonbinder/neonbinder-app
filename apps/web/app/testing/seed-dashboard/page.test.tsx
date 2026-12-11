@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   seedSync: vi.fn(),
   finishSync: vi.fn(),
   clearSeeds: vi.fn(),
+  seedUsage: vi.fn(),
 }));
 
 vi.mock("@/convex/_generated/api", () => ({
@@ -17,6 +18,7 @@ vi.mock("@/convex/_generated/api", () => ({
       seedMyTestSync: "seedMyTestSync",
       seedMyTestSyncFinish: "seedMyTestSyncFinish",
       clearMyTestDashboardSeeds: "clearMyTestDashboardSeeds",
+      seedMyTestUsageSnapshot: "seedMyTestUsageSnapshot",
     },
   },
 }));
@@ -29,6 +31,7 @@ vi.mock("convex/react", () => ({
       seedMyTestSync: mocks.seedSync,
       seedMyTestSyncFinish: mocks.finishSync,
       clearMyTestDashboardSeeds: mocks.clearSeeds,
+      seedMyTestUsageSnapshot: mocks.seedUsage,
     })[ref],
 }));
 
@@ -166,6 +169,20 @@ describe("NEO-720: syncFinish finishes the seeded sync", () => {
   });
 });
 
+describe("NEO-787: ?usageSnapshot= asks", () => {
+  it("1 seeds the usage counts, 0 removes them, and neither is a sale", () => {
+    expect(ask("usageSnapshot=1")).toEqual({ clear: false, sale: false, syncPending: false, syncError: false, syncRecovered: false, usageSnapshot: true });
+    expect(ask("usageSnapshot=0")).toEqual({ clear: false, sale: false, syncPending: false, syncError: false, syncRecovered: false, usageSnapshot: false });
+    expect(ask("sale=1&usageSnapshot=1").sale).toBe(true);
+  });
+
+  it("anything else is no ask, and clear seeds nothing", () => {
+    expect(ask("usageSnapshot=yes").usageSnapshot).toBeUndefined();
+    expect(ask("usageSnapshot=yes").sale).toBe(true);
+    expect(ask("clear=1&usageSnapshot=1").usageSnapshot).toBeUndefined();
+  });
+});
+
 function ShowWhere() {
   const location = useLocation();
   return <div>landed {location.pathname + location.search}</div>;
@@ -199,5 +216,30 @@ describe("NEO-720: ?syncFinish= on the page", () => {
     expect(mocks.finishSync).toHaveBeenCalledWith({ outcome: "held" });
     expect(mocks.seedSale).not.toHaveBeenCalled();
     expect(mocks.seedSync).not.toHaveBeenCalled();
+  });
+});
+
+describe("NEO-787: ?usageSnapshot= on the page", () => {
+  beforeEach(() => {
+    vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "true");
+    mocks.seedSale = vi.fn(async () => ({ orderNo: "1", platform: "x", matched: true }));
+    mocks.seedUsage = vi.fn(async (args: { present: boolean }) => ({ present: args.present }));
+  });
+
+  it.each([
+    ["1", true],
+    ["0", false],
+  ])("?usageSnapshot=%s seeds only the usage row and redirects", async (value, present) => {
+    render(
+      <MemoryRouter initialEntries={[`/testing/seed-dashboard?usageSnapshot=${value}&redirect=/dashboard`]}>
+        <Routes>
+          <Route path="/testing/seed-dashboard" element={<TestingSeedDashboardPage />} />
+          <Route path="*" element={<ShowWhere />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.getByText("landed /dashboard")).not.toBeNull());
+    expect(mocks.seedUsage).toHaveBeenCalledWith({ present });
+    expect(mocks.seedSale).not.toHaveBeenCalled();
   });
 });

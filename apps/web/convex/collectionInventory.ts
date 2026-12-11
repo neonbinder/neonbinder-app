@@ -56,6 +56,7 @@ import { mutation, query } from "./_generated/server";
 import { requireSignedIn } from "./auth";
 import { detachPhotos, reattachPhotos } from "./copyPhotos";
 import { ListingGate } from "./listingGate";
+import { cardAddedEvents } from "./usageEvents";
 import {
   COLLECTION_ERRORS,
   MAX_COPY_QUANTITY,
@@ -472,6 +473,7 @@ export const setBoxQuantity = mutation({
       }
     }
     await applyCopyChanges(ctx, ownerId, changes);
+    if (args.quantity > before) await cardAddedEvents(ctx, ownerId, changes, "box_quantity");
     // Undo the last write first.
     return result(undo.reverse(), args.quantity);
   },

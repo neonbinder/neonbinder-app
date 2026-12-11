@@ -97,6 +97,7 @@ import {
 } from "./schema";
 import { MAX_JOB_FAILURE_CHARS } from "./lib/fetchCacheKey";
 import { armIdleCheck, touchRunActivity } from "./marketplaceFetchCache";
+import { recordUsageEvent } from "./usageEvents";
 
 /** How long a claim holds a job before it reads as queued again (10 minutes). */
 export const LEASE_MS = 10 * 60 * 1000;
@@ -366,6 +367,18 @@ async function runIsFinished(ctx: QueryCtx, run: Doc<"setUpRuns">): Promise<bool
     if (open) return false;
   }
   return true;
+}
+
+/** NEO-787: `set_built` once a run has no job left to do. Counts jobs only; never a name. */
+async function recordSetBuilt(ctx: MutationCtx, run: Doc<"setUpRuns">): Promise<void> {
+  const jobs = await ctx.db
+    .query("setUpJobs")
+    .withIndex("by_run_and_status", (q) => q.eq("runId", run._id))
+    .take(MAX_JOBS_PER_RUN);
+  await recordUsageEvent(ctx, {
+    event: "set_built",
+    props: { mode: run.linking === true ? "link" : "build", jobs: jobs.length },
+  });
 }
 
 /**
@@ -960,7 +973,7 @@ export const report = mutation({
     const run = await ctx.db.get(job.runId);
     if (run) {
       await touchRunActivity(ctx, run, now);
-      if (outcome.kind === "built") await purgeIfRunFinished(ctx, run);
+      if (outcome.kind === "built" && (await purgeIfRunFinished(ctx, run))) await recordSetBuilt(ctx, run);
     }
     return { ok: true as const };
   },
@@ -1054,7 +1067,7 @@ export const skip = mutation({
     const run = await ctx.db.get(job.runId);
     if (run) {
       await touchRunActivity(ctx, run, now);
-      await purgeIfRunFinished(ctx, run);
+      if (await purgeIfRunFinished(ctx, run)) await recordSetBuilt(ctx, run);
     }
     return { ok: true as const };
   },

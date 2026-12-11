@@ -69,7 +69,7 @@
 - [Listing title is the collector search text](listing-title-is-the-collector-search-text.md) — search reads listingDescription (NEO-535); description carries every fact; ebayListingText refuses titles over 80
 - [Players have one display name field](players-have-one-display-name-field.md) — no first/last split; name-part rules are token rules over `name` (name-fragment.ts); family-name-first is the known miss
 - [Fresh-load stall: find the user's cached-hit batch](fresh-load-stall-check-for-the-users-cached-hit-batch.md) — no batch + healthy probe = page never subscribed; set-builder heading shows before its BSC sync ends
-- [E2E accounts are all admins](e2e-accounts-are-all-admins.md) — admin-only queues of all users show on every real spec; non-admin view is unit-only; numberMismatch only via seedMyTestSync
+- [E2E accounts are all admins](e2e-accounts-are-all-admins.md) — admin-only queues show on every real spec; new-profile is the one non-admin (keep it empty); numberMismatch via seedMyTestSync
 - [Browser secrets are per Clerk user](browser-secrets-are-per-clerk-user-not-per-deployment.md) — credKey is shared by every deployment signing in one test user; isolate via key + TTL, never a clash guard
 - [BSC sign-in is fetch, not Puppeteer](bsc-sign-in-is-fetch-not-puppeteer.md) — B2C PKCE over fetch + direct API profile read in services/browser; a BSC host seam must cover both services
 - [Shape probes see one account state](shape-probes-see-one-account-state.md) — probe account has no listings: listed-only keys are optional in drift; fake empty row and root form must match the probe
@@ -112,5 +112,8 @@
 - [Retry red at credentials gate = refused reset](retry-red-at-credentials-gate-is-a-refused-failure-reset.md) — FAILED failure-reset leaves no BSC sign-in; seed clear misses polled orders (NEO-669/755)
 - [MySlabs API has no attribute fields](myslabs-api-has-no-attribute-fields.md) — spec is public; no checkbox keys; form names + probe read-back; plan a can't-set branch
 - [Per-card refusal E2E triggers](per-card-refusal-e2e-triggers.md) — eBay ebayError; MySlabs forbidden on PUT (POST 403 = notSeller); probed MySlabs refusals unreachable via NB data
+- [Sync carry caps shape bulk history](sync-carry-caps-shape-bulk-history.md) — plan/apply carry capped 8000; bulk history per team; own run per source; stage big files once
 - [Unlinked-on-a-side is a row question](unlinked-on-a-side-is-a-row-question-not-a-card-scan.md) — leaf gate answers it without card reads; NB-side 'unlinked' never clears for parts a marketplace lacks
 - [Base BSC variant only from Variant Types sync](base-bsc-variant-comes-only-from-the-variant-type-sync.md) — Map Base writes setName only; sync after Map Base clobbers the primary; faulted sync stores no Base
+- [Other users' admin role comes from Clerk](admin-role-of-other-users-comes-from-clerk.md) — role only in caller JWT; read Clerk BAPI in an admin action, never a profile flag (NEO-787)
+- [Usage events: server-side, prod-only](usage-events-are-server-side-and-prod-only.md) — browser is anonymous; captureEvent scheduled, prod gate, $set is_admin; E2E can't see them

@@ -91,6 +91,9 @@ import { upsertSuggestion, type MlbSyncSuggestionDraft } from "./mlbSyncSuggesti
 import { managesTeamInSeason, overlappingPlayingStints } from "./lib/mlbSyncSuggestion";
 import { sortTeamYears } from "../lib/players/team-tenure";
 import {
+  isCfbdAthleteId,
+  isCfbdCoachId,
+  isCfbdTeamId,
   isEspnAthleteId,
   isGsisId,
   isNflverseCoachKey,
@@ -3976,6 +3979,54 @@ export const clearMyTestDashboardSeeds = mutation({
   },
 });
 
+// ── NEO-787: the admin dashboard's usage counts, for the usage spec ────────
+
+/**
+ * The nightly count's fixed stand-in (`seedMyTestUsageSnapshot`): distinctive
+ * numbers a spec can find on the page, and a `computedAt` that is a different
+ * calendar day in UTC (Dec 10, 03:30) than in US Central (Dec 9, 9:30 PM CST),
+ * which is the zone the dashboard shows it in.
+ */
+export const TEST_USAGE_SNAPSHOT = {
+  computedAt: Date.UTC(2026, 11, 10, 3, 30),
+  days: ["2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08"],
+  everyone: {
+    users: { total: 7321, new7d: 12, partial: false, daily: [1, 0, 3, 2, 1, 4, 1] },
+    collection: { total: 4412, new7d: 37, partial: false, daily: [5, 0, 12, 3, 8, 2, 7] },
+    inventory: { total: 905, new7d: 11, partial: false, daily: [0, 2, 1, 0, 5, 3, 0] },
+  },
+  withoutAdmins: {
+    users: { total: 7300, new7d: 10, partial: false, daily: [1, 0, 2, 2, 1, 3, 1] },
+    collection: { total: 4300, new7d: 30, partial: false, daily: [4, 0, 10, 2, 6, 2, 6] },
+    inventory: { total: 880, new7d: 8, partial: false, daily: [0, 2, 1, 0, 3, 2, 0] },
+  },
+};
+
+/**
+ * NEO-787: puts the dashboard's one `usageSnapshots` row in a known state for
+ * the usage spec. `present: true` replaces whatever the table holds (the
+ * nightly count, a stale seed) with `TEST_USAGE_SNAPSHOT`, so exactly one row
+ * remains; `present: false` deletes every row, which is the "Counts arrive
+ * after tonight's run." state. The snapshot is one global row, not the
+ * caller's, so only an admin may write it, and the nightly run replaces it.
+ * Safety as `seedMyTestSale`: production refuses it (no `TESTING_RESET_SECRET`
+ * there).
+ */
+export const seedMyTestUsageSnapshot = mutation({
+  args: { present: v.boolean() },
+  returns: v.object({ present: v.boolean() }),
+  handler: async (ctx, args) => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("The test usage snapshot is not enabled on this deployment");
+    }
+    await requireAdmin(ctx);
+    const rows = await ctx.db.query("usageSnapshots").take(100);
+    for (const row of rows) await ctx.db.delete(row._id);
+    if (args.present) await ctx.db.insert("usageSnapshots", TEST_USAGE_SNAPSHOT);
+    return { present: args.present };
+  },
+});
+
 // ── NEO-500: a BuySportsCards order to pick, for the Pick List spec ────────
 
 /** Lines one seeded order may name, and copies one line may sell. */
@@ -4561,6 +4612,12 @@ export const seedMyTestMlbSuggestion = mutation({
   },
 });
 
+/** NEO-772: a CFBD id at or above 9000000, a range no real athlete or coach holds. */
+const FIXTURE_CFBD_ID_FLOOR = 9_000_000;
+const isFixtureCfbdAthleteId = (x: string) => isCfbdAthleteId(x) && Number(x) >= FIXTURE_CFBD_ID_FLOOR;
+const isFixtureCfbdCoachId = (x: string) => isCfbdCoachId(x) && Number(x) >= FIXTURE_CFBD_ID_FLOOR;
+const isFixtureCfbdTeamId = (x: number) => isCfbdTeamId(x) && x >= FIXTURE_CFBD_ID_FLOOR;
+
 /**
  * NEO-771 — plant one nflverse suggestion, the football twin of
  * `seedMyTestMlbSuggestion`: the row `upsertSuggestion` would store for the
@@ -4573,6 +4630,11 @@ export const seedMyTestMlbSuggestion = mutation({
  *    optionally the `weeks` he led).
  *  - `managerPlayingOverlap`: writes the head-coach stint beside the playing
  *    one, as the night would, then the question.
+ *
+ * NEO-772: `syncSource: "cfbd"` plants the college nightly's row instead. A
+ * roster person is then keyed by `cfbdAthleteId` and a head coach by
+ * `cfbdCoachId` (decimal text), both in the fixture range (9000000 or more),
+ * and a coach question carries no `weeks` (CFBD gives none).
  *
  * Same locks as `seedMyTestMlbSuggestion`: fails closed where
  * `TESTING_RESET_SECRET` is unset (production), and only an admin may call it.
@@ -4603,6 +4665,12 @@ export const seedMyTestFootballSuggestion = mutation({
     gsisId: v.optional(v.string()),
     /** `playerIdentity`, a head coach: the games.csv coach string. */
     coach: v.optional(v.string()),
+    /** NEO-772: which sync raised the row; absent = nflverse's. */
+    syncSource: v.optional(v.literal("cfbd")),
+    /** `syncSource: "cfbd"`, `playerIdentity`, a roster person: his CFBD athlete id (9000000 or more). */
+    cfbdAthleteId: v.optional(v.string()),
+    /** `syncSource: "cfbd"`, `playerIdentity`, a head coach: his CFBD coach id (9000000 or more). */
+    cfbdCoachId: v.optional(v.string()),
     otherPlayerNames: v.optional(v.array(v.string())),
     /** `playerIdentity`: the team, by full name. `managerPlayingOverlap`: the team he coaches. */
     rosterTeamName: v.optional(v.string()),
@@ -4622,6 +4690,23 @@ export const seedMyTestFootballSuggestion = mutation({
     }
     if (args.coach !== undefined && !isNflverseCoachKey(args.coach)) {
       throw new Error("The football suggestion fixture's coach is not a coach key");
+    }
+    // NEO-772: a CFBD row takes CFBD's keys, in the fixture range, and no weeks.
+    const isFixtureCfbd = args.syncSource === "cfbd";
+    if (!isFixtureCfbd && (args.cfbdAthleteId !== undefined || args.cfbdCoachId !== undefined)) {
+      throw new Error("The football suggestion fixture's CFBD ids need syncSource cfbd");
+    }
+    if (isFixtureCfbd && (args.gsisId !== undefined || args.coach !== undefined)) {
+      throw new Error("The football suggestion fixture's CFBD row takes cfbdAthleteId or cfbdCoachId");
+    }
+    if (isFixtureCfbd && args.weeks !== undefined) {
+      throw new Error("The football suggestion fixture's CFBD row has no weeks");
+    }
+    if (args.cfbdAthleteId !== undefined && !isFixtureCfbdAthleteId(args.cfbdAthleteId)) {
+      throw new Error("The football suggestion fixture's CFBD athlete id must be 9000000 or higher");
+    }
+    if (args.cfbdCoachId !== undefined && !isFixtureCfbdCoachId(args.cfbdCoachId)) {
+      throw new Error("The football suggestion fixture's CFBD coach id must be 9000000 or higher");
     }
 
     const playerNamed = async (name: string) => {
@@ -4643,7 +4728,7 @@ export const seedMyTestFootballSuggestion = mutation({
       return rows[0];
     };
 
-    const syncSource = "nflverse" as const;
+    const syncSource = isFixtureCfbd ? ("cfbd" as const) : ("nflverse" as const);
     let draft: MlbSyncSuggestionDraft;
     switch (args.kind) {
       case "playerName": {
@@ -4663,8 +4748,15 @@ export const seedMyTestFootballSuggestion = mutation({
         break;
       }
       case "playerIdentity": {
-        if ((args.gsisId === undefined) === (args.coach === undefined)) {
-          throw new Error("The football suggestion fixture needs exactly one of gsisId and coach");
+        const personKeys = isFixtureCfbd
+          ? [args.cfbdAthleteId, args.cfbdCoachId]
+          : [args.gsisId, args.coach];
+        if (personKeys.filter((key) => key !== undefined).length !== 1) {
+          throw new Error(
+            isFixtureCfbd
+              ? "The football suggestion fixture needs exactly one of cfbdAthleteId and cfbdCoachId"
+              : "The football suggestion fixture needs exactly one of gsisId and coach",
+          );
         }
         const player = await playerNamed(args.targetName);
         const others = [];
@@ -4677,9 +4769,13 @@ export const seedMyTestFootballSuggestion = mutation({
           syncSource,
           reason: args.reason ?? "nameTie",
           sourceId:
-            args.coach !== undefined
-              ? { slot: "nflverseCoach", value: args.coach }
-              : { slot: "gsisId", value: args.gsisId as string },
+            args.cfbdCoachId !== undefined
+              ? { slot: "cfbdCoachId", value: args.cfbdCoachId }
+              : args.cfbdAthleteId !== undefined
+                ? { slot: "cfbdAthleteId", value: args.cfbdAthleteId }
+                : args.coach !== undefined
+                  ? { slot: "nflverseCoach", value: args.coach }
+                  : { slot: "gsisId", value: args.gsisId as string },
           mlbName: args.sourceName ?? "",
           ...(args.sourceBirthDate !== undefined ? { mlbBirthDate: args.sourceBirthDate } : {}),
           otherPlayerIds: others,
@@ -4692,9 +4788,19 @@ export const seedMyTestFootballSuggestion = mutation({
       case "managerPlayingOverlap": {
         const player = await playerNamed(args.targetName);
         // A player holding a real gsis id is real data, never a spec's own fixture.
-        const heldGsis = (await sourceIdsOfPlayer(ctx, player._id)).gsisId;
+        const heldIds = await sourceIdsOfPlayer(ctx, player._id);
+        const heldGsis = heldIds.gsisId;
         if (heldGsis !== undefined && !isFixtureGsis(heldGsis)) {
           throw new Error("The football suggestion fixture never writes to a player with a real gsis id");
+        }
+        // The same for a real CFBD athlete id (NEO-772).
+        const heldCfbd = heldIds.cfbdAthleteId;
+        if (heldCfbd !== undefined && !isFixtureCfbdAthleteId(heldCfbd)) {
+          throw new Error("The football suggestion fixture never writes to a player with a real CFBD athlete id");
+        }
+        const heldCfbdCoach = heldIds.cfbdCoachId;
+        if (heldCfbdCoach !== undefined && !isFixtureCfbdCoachId(heldCfbdCoach)) {
+          throw new Error("The football suggestion fixture never writes to a player with a real CFBD coach id");
         }
         if (!args.rosterTeamName) throw new Error("The football suggestion fixture needs the coached team");
         const team = await teamNamed(args.rosterTeamName);
@@ -4791,7 +4897,9 @@ const isFixtureNflverseTeam = (x: string) => isNflverseTeamCode(x) && x.startsWi
  * to act on without the nightly football sync.
  *
  * Fixture values only: a gsis id in `00-009…`, an ESPN id of 9000000 or
- * more, a team code starting "ZZ". Targets are found by EXACT name (a
+ * more, a team code starting "ZZ". NEO-772: the same for the college ids, a
+ * player's CFBD athlete id and coach id and a team's CFBD team id, each 9000000
+ * or more. Targets are found by EXACT name (a
  * player's name, a team's full name) and exactly one row must answer. A row
  * already holding a real value in any of those slots (or a real MLB id) is
  * real data and is refused. A repeat replaces a fixture value; a fixture value
@@ -4809,6 +4917,10 @@ export const seedMyTestFootballLinks = mutation({
         gsisId: v.optional(v.string()),
         /** Canonical decimal text, 9000000 or higher only. */
         espnAthleteId: v.optional(v.string()),
+        /** NEO-772: CFBD athlete id, canonical decimal text, 9000000 or higher only. */
+        cfbdAthleteId: v.optional(v.string()),
+        /** NEO-772: CFBD head-coach id, canonical decimal text, 9000000 or higher only. */
+        cfbdCoachId: v.optional(v.string()),
       }),
     ),
     team: v.optional(
@@ -4816,7 +4928,9 @@ export const seedMyTestFootballLinks = mutation({
         /** The team's full name. */
         name: v.string(),
         /** Two to four capitals starting "ZZ". */
-        nflverseTeam: v.string(),
+        nflverseTeam: v.optional(v.string()),
+        /** NEO-772: CFBD's team id, 9000000 or higher only. */
+        cfbdTeamId: v.optional(v.number()),
       }),
     ),
   },
@@ -4828,8 +4942,14 @@ export const seedMyTestFootballLinks = mutation({
     await requireAdmin(ctx);
     const { player, team } = args;
     if (!player && !team) throw new Error("The football links fixture needs a player or a team");
-    if (player && player.gsisId === undefined && player.espnAthleteId === undefined) {
-      throw new Error("The football links fixture needs a gsis id or an ESPN id for the player");
+    if (
+      player &&
+      player.gsisId === undefined &&
+      player.espnAthleteId === undefined &&
+      player.cfbdAthleteId === undefined &&
+      player.cfbdCoachId === undefined
+    ) {
+      throw new Error("The football links fixture needs a gsis id or an ESPN id for the player, or a college id");
     }
     if (player?.gsisId !== undefined && !isFixtureGsisId(player.gsisId)) {
       throw new Error("The football links fixture's gsis id must be in the 00-009 range");
@@ -4837,8 +4957,20 @@ export const seedMyTestFootballLinks = mutation({
     if (player?.espnAthleteId !== undefined && !isFixtureEspnAthleteId(player.espnAthleteId)) {
       throw new Error("The football links fixture's ESPN id must be 9000000 or higher");
     }
-    if (team && !isFixtureNflverseTeam(team.nflverseTeam)) {
+    if (player?.cfbdAthleteId !== undefined && !isFixtureCfbdAthleteId(player.cfbdAthleteId)) {
+      throw new Error("The football links fixture's CFBD athlete id must be 9000000 or higher");
+    }
+    if (player?.cfbdCoachId !== undefined && !isFixtureCfbdCoachId(player.cfbdCoachId)) {
+      throw new Error("The football links fixture's CFBD coach id must be 9000000 or higher");
+    }
+    if (team && team.nflverseTeam === undefined && team.cfbdTeamId === undefined) {
+      throw new Error("The football links fixture needs a team code or a CFBD team id for the team");
+    }
+    if (team?.nflverseTeam !== undefined && !isFixtureNflverseTeam(team.nflverseTeam)) {
       throw new Error("The football links fixture's team code must be capitals starting ZZ");
+    }
+    if (team?.cfbdTeamId !== undefined && !isFixtureCfbdTeamId(team.cfbdTeamId)) {
+      throw new Error("The football links fixture's CFBD team id must be 9000000 or higher");
     }
 
     // Everything is checked and resolved first; the writes come last.
@@ -4860,12 +4992,16 @@ export const seedMyTestFootballLinks = mutation({
       const held = await sourceIdsOfPlayer(ctx, playerRow._id);
       if (
         (held.gsisId !== undefined && !isFixtureGsisId(held.gsisId)) ||
-        (held.espnAthleteId !== undefined && !isFixtureEspnAthleteId(held.espnAthleteId))
+        (held.espnAthleteId !== undefined && !isFixtureEspnAthleteId(held.espnAthleteId)) ||
+        (held.cfbdAthleteId !== undefined && !isFixtureCfbdAthleteId(held.cfbdAthleteId)) ||
+        (held.cfbdCoachId !== undefined && !isFixtureCfbdCoachId(held.cfbdCoachId))
       ) {
         throw new Error("The football links fixture never writes to a player with a real football id");
       }
       if (player.gsisId !== undefined) links.push({ slot: "gsisId", value: player.gsisId });
       if (player.espnAthleteId !== undefined) links.push({ slot: "espnAthleteId", value: player.espnAthleteId });
+      if (player.cfbdAthleteId !== undefined) links.push({ slot: "cfbdAthleteId", value: player.cfbdAthleteId });
+      if (player.cfbdCoachId !== undefined) links.push({ slot: "cfbdCoachId", value: player.cfbdCoachId });
       for (const link of links) {
         const holders = await playerIdsBySourceId(ctx, link.slot, link.value);
         if (holders.some((id) => id !== playerRow?._id)) {
@@ -4883,18 +5019,33 @@ export const seedMyTestFootballLinks = mutation({
       teamRow = rows[0];
       const heldMlbamId = teamRow.externalIds?.mlbamId;
       const heldCode = teamRow.externalIds?.nflverseTeam;
+      const heldCfbdTeam = teamRow.externalIds?.cfbdTeamId;
       if (
         (heldMlbamId !== undefined && heldMlbamId < 900000) ||
-        (heldCode !== undefined && !isFixtureNflverseTeam(heldCode))
+        (heldCode !== undefined && !isFixtureNflverseTeam(heldCode)) ||
+        (heldCfbdTeam !== undefined && !isFixtureCfbdTeamId(heldCfbdTeam))
       ) {
         throw new Error("The football links fixture never writes to a team with a real source id");
       }
-      const holders = await ctx.db
-        .query("teams")
-        .withIndex("by_nflverse_team", (q) => q.eq("externalIds.nflverseTeam", team.nflverseTeam))
-        .take(2);
-      if (holders.some((row) => row._id !== teamRow?._id)) {
-        throw new Error("The football links fixture's team code is already held by another team");
+      if (team.nflverseTeam !== undefined) {
+        const nflverseTeam = team.nflverseTeam;
+        const holders = await ctx.db
+          .query("teams")
+          .withIndex("by_nflverse_team", (q) => q.eq("externalIds.nflverseTeam", nflverseTeam))
+          .take(2);
+        if (holders.some((row) => row._id !== teamRow?._id)) {
+          throw new Error("The football links fixture's team code is already held by another team");
+        }
+      }
+      if (team.cfbdTeamId !== undefined) {
+        const cfbdTeamId = team.cfbdTeamId;
+        const holders = await ctx.db
+          .query("teams")
+          .withIndex("by_cfbd_team_id", (q) => q.eq("externalIds.cfbdTeamId", cfbdTeamId))
+          .take(2);
+        if (holders.some((row) => row._id !== teamRow?._id)) {
+          throw new Error("The football links fixture's CFBD team id is already held by another team");
+        }
       }
     }
 
@@ -4911,9 +5062,18 @@ export const seedMyTestFootballLinks = mutation({
         }
       }
     }
-    if (teamRow && team && teamRow.externalIds?.nflverseTeam !== team.nflverseTeam) {
+    if (
+      teamRow &&
+      team &&
+      ((team.nflverseTeam !== undefined && teamRow.externalIds?.nflverseTeam !== team.nflverseTeam) ||
+        (team.cfbdTeamId !== undefined && teamRow.externalIds?.cfbdTeamId !== team.cfbdTeamId))
+    ) {
       await ctx.db.patch(teamRow._id, {
-        externalIds: { ...teamRow.externalIds, nflverseTeam: team.nflverseTeam },
+        externalIds: {
+          ...teamRow.externalIds,
+          ...(team.nflverseTeam !== undefined ? { nflverseTeam: team.nflverseTeam } : {}),
+          ...(team.cfbdTeamId !== undefined ? { cfbdTeamId: team.cfbdTeamId } : {}),
+        },
         lastUpdated: Date.now(),
       });
     }

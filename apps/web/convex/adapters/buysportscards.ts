@@ -60,7 +60,10 @@ import {
 // backslash it uses for an accent, soft hyphens, zero-width characters). Ids,
 // slugs and `platformRef` are never passed through it.
 import { cleanseExternalName } from "../../lib/entities/cleanse-name";
-import { splitUnnumberedPrintRun } from "../../lib/cards/unnumbered-print-run";
+import {
+  splitUnnumberedPrintRun,
+  takeUnnumberedPrintRun,
+} from "../../lib/cards/unnumbered-print-run";
 import { CHIP_ORDER as CHIP_CATALOGUE_ORDER, takeTrailingChipTokens } from "../../lib/cards/chip-name-tokens";
 import { CARD_NOTES_MAX } from "../cardNotes";
 // NEO-321 follow-up — a structured reason beside `success: false`, and the
@@ -1366,6 +1369,29 @@ function takeChipsFrom(names: readonly string[]): { names: string[]; chips: stri
   return { names: out, chips: CHIP_CATALOGUE_ORDER.filter((chip) => found.has(chip)) };
 }
 
+/**
+ * NEO-790: BSC's `teamName` read the way its player name is. The PR print run
+ * (`readUnnumberedPrintRun`, anywhere as its own token, bracketed too) and the
+ * TRAILING chip letters (`takeTrailingChipTokens`, so "AS Roma" stays a club)
+ * come off the team text and are handed back as attribute tokens ("PR5493",
+ * "LL") for `normalizeBscAttributeTokens`, the one reader of a card's tokens.
+ * Jason: "this is true of all attributes not just Print Run". A team text that
+ * is nothing but those tokens comes back empty: no team, never a team named
+ * "LL". With two PR tokens the last is the run and the earlier one stays in
+ * the team text, as everywhere else.
+ */
+export function takeBscTeamAttributeTokens(teamName: string): {
+  team: string;
+  tokens: string[];
+} {
+  const run = takeUnnumberedPrintRun(teamName);
+  const chips = takeTrailingChipTokens(run.text);
+  return {
+    team: chips.name,
+    tokens: [...(run.run !== undefined ? [`PR${run.run}`] : []), ...chips.chips],
+  };
+}
+
 /** The `chips` key, only when there is a claim (the common row stays `{ players, teams }`). */
 function withChips(chips: readonly string[]): { chips?: string[] } {
   return chips.length > 0 ? { chips: [...chips] } : {};
@@ -2245,7 +2271,7 @@ async function bscChecklistWithSession(
         players,
         teams,
         namePrefix,
-        unnumberedPrintRun,
+        unnumberedPrintRun: nameRun,
         chips: nameChips,
         unrepresentable,
       } = parsePlayersField(playersRaw);
@@ -2253,9 +2279,16 @@ async function bscChecklistWithSession(
       // NEO-345: read into NB's vocabulary at the parse, so a numbered card
       // arrives as `NUM` + its print run rather than BSC's raw "SN25". Bounded
       // first: the payload is a third party's.
-      const { attributes, printRun } = normalizeBscAttributeTokens(
+      const {
+        attributes,
+        printRun,
+        unnumberedPrintRun: attributeRun,
+      } = normalizeBscAttributeTokens(
         bscRowAttributeTokens(r.playerAttribute, nameChips),
       );
+      // NEO-790: a "PR5493" attribute token is the print run too; a run on the
+      // end of the name wins when both are there.
+      const unnumberedPrintRun = nameRun ?? attributeRun;
       // NEO-189: only a genuine printing variety reaches `cardVariation`.
       // BSC reuses `playerAttributeDesc` for shelf notes and for "this is
       // the base card", neither of which belongs in the eBay
@@ -2757,6 +2790,14 @@ export type BscCardTeamValue = {
    * tokens. Empty on a failed call.
    */
   attributeTokens: string[];
+  /**
+   * NEO-790 — only the tokens read off the TEAM text ("PR5493", "LL" in
+   * "Seattle Mariners PR5493"), a subset of `attributeTokens`. Empty when the
+   * team text carried none, was the attribute label, or the call failed. The
+   * fresh fetch forwards these alone: a card-listing-only token (its
+   * `playerAttribute`) is not a team's.
+   */
+  teamAttributeTokens: string[];
   /** NEO-345 — the print run those tokens carry (`SN<n>`, `1/1`), if any. */
   printRun?: number;
 };
@@ -2795,6 +2836,7 @@ async function fetchBscCardTeamNameRaw(
     rawTeamName: "",
     success: false,
     attributeTokens: [],
+    teamAttributeTokens: [],
   };
   for (let attempt = 1; attempt <= BSC_TEAM_LOOKUP_MAX_ATTEMPTS; attempt += 1) {
     if (stop?.rateLimited) break;
@@ -2927,8 +2969,16 @@ async function fetchBscCardTeamNameAttempt(
         `[fetchBscCardTeamNameRaw] card-listing attribute list not representable bscCardId=${bscCardId}`,
       );
     }
+    // NEO-790: a real team value can still carry attribute tokens ("Seattle
+    // Mariners PR5493", "Mariners LL"): they come off the team and join the
+    // card's tokens (after BSC's own bounded list, a fixed vocabulary plus one
+    // run, so they cannot push a valid row over the bound).
+    const fromTeam = teamIsAttributeLabel
+      ? { team: "", tokens: [] as string[] }
+      : takeBscTeamAttributeTokens(teamNameValue);
+    attributeTokens = [...attributeTokens, ...fromTeam.tokens];
     const { printRun } = normalizeBscAttributeTokens(attributeTokens);
-    const upstreamTeamName = teamIsAttributeLabel ? "" : teamNameValue;
+    const upstreamTeamName = fromTeam.team;
     const { names: teamNames, unrepresentable: splitUnrepresentable } =
       splitMarketplaceTeamNames(upstreamTeamName);
     // NEO-333 (security review N1): the raw string is bounded HERE, at the
@@ -2955,6 +3005,7 @@ async function fetchBscCardTeamNameAttempt(
         rawTeamName,
         success: true,
         attributeTokens,
+        teamAttributeTokens: fromTeam.tokens,
         ...(printRun !== undefined ? { printRun } : {}),
       },
     };
@@ -3132,6 +3183,8 @@ const bscCardTeamLookupValidator = v.object({
   success: v.boolean(),
   // NEO-345 — see `BscCardTeamValue`. Empty on a failed call.
   attributeTokens: v.array(v.string()),
+  // NEO-790 — the subset read off the team text. Empty on a failed call.
+  teamAttributeTokens: v.array(v.string()),
   printRun: v.optional(v.number()),
   // PR 451 (NEO-487) — this card was never asked: the lookup stopped (a 429,
   // the call gate refusing, or a wave in which every card failed) first.
@@ -3224,7 +3277,8 @@ export const fetchBscCardTeamNames = internalAction({
         );
         askNow.forEach((idx, k) => {
           const bscCardId = args.bscCardIds[idx];
-          const { rawTeamName, teamNames, success, attributeTokens, printRun } = results[k];
+          const { rawTeamName, teamNames, success, attributeTokens, teamAttributeTokens, printRun } =
+            results[k];
           // A failed call never carries a value (`fetchBscCardTeamNameRaw`
           // returns both forms empty), so nothing downstream can attach a team
           // the call did not return.
@@ -3237,6 +3291,7 @@ export const fetchBscCardTeamNames = internalAction({
                   teamNames,
                   success,
                   attributeTokens,
+                  teamAttributeTokens,
                   ...(printRun !== undefined ? { printRun } : {}),
                 }
               : {
@@ -3245,6 +3300,7 @@ export const fetchBscCardTeamNames = internalAction({
                   teamNames: [],
                   success,
                   attributeTokens: [],
+                  teamAttributeTokens: [],
                 },
           );
         });
@@ -3262,6 +3318,7 @@ export const fetchBscCardTeamNames = internalAction({
             teamNames: [],
             success: false,
             attributeTokens: [],
+            teamAttributeTokens: [],
             skipped: true,
           },
         );

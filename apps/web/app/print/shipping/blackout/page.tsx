@@ -1,4 +1,6 @@
 import { useCallback, useState } from "react";
+import { useMutation } from "convex/react";
+import { api } from "@/convex/_generated/api";
 import NeonButton from "@/components/modules/NeonButton";
 import { EyeSlashIcon, PrinterIcon } from "@heroicons/react/24/outline";
 import { DEFAULT_LABEL_FORMAT } from "@/lib/shipping/label-formats";
@@ -38,8 +40,11 @@ const BLACKOUT_CSS = "html, body { background: #000; }";
 
 export default function BlackoutLabelPage() {
   const [printError, setPrintError] = useState("");
+  const recordUsage = useMutation(api.usageEvents.record);
 
   const handlePrint = useCallback(async () => {
+    // NEO-787: a Print press, counted. Fire and forget; never blocks the print.
+    void recordUsage({ event: "label_printed", kind: "blackout" }).catch(() => {});
     setPrintError("");
     try {
       await printHtmlDocument({
@@ -53,7 +58,7 @@ export default function BlackoutLabelPage() {
         error instanceof Error ? error.message : "Could not open the print dialog.",
       );
     }
-  }, []);
+  }, [recordUsage]);
 
   return (
     <div className="flex flex-col items-center gap-8 py-12 px-4">

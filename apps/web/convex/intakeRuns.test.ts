@@ -22,6 +22,16 @@ import { intakePhotoPool } from "./intakePhotoPool";
 import { INTAKE_SETTLE_SCAN, noteIntakePairsChanged } from "./intakeRuns";
 import { INTAKE_NEEDS_PRICE, INTAKE_NEEDS_PRICE_LINE } from "./lib/intakeMatch";
 
+import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
+
+// NEO-787: the scheduled capture is read from the queue; never sent.
+vi.mock("posthog-node", () => ({
+  PostHog: class {
+    capture() {}
+    async shutdown() {}
+  },
+}));
+
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
 }).glob("./**/*.*s");
@@ -2079,5 +2089,29 @@ describe("NEO-481 — a box run tile's own price", () => {
     await expect(w.me.mutation(api.intakeRuns.setIntakeMatchPrice, { runId, pairId, priceCents: 400 })).rejects.toThrow(
       /already saved/,
     );
+  });
+});
+
+describe("usage events (NEO-787)", () => {
+  beforeEach(usageEventEnvOn);
+  afterEach(usageEventEnvOff);
+
+  test("a new run sends intake_run_started once; the existing run sends none", async () => {
+    const w = await world([{ number: "1", players: ["Doc Gooden"] }]);
+    await startRun(w, w.fx.baseId);
+    await startRun(w, w.fx.baseId);
+    const sent = await scheduledUsageEvents(w.t, "intake_run_started");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].properties).toMatchObject({ side: "inventory" });
+  });
+
+  test("a save sends one card_added with the quantity; alreadySaved sends none", async () => {
+    const w = await world([{ number: "1", players: ["Doc Gooden"] }]);
+    const runId = await startRun(w, w.fx.baseId);
+    await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 2 });
+    await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 2 });
+    const sent = await scheduledUsageEvents(w.t, "card_added");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].properties).toMatchObject({ copies: 2, side: "inventory", source: "intake" });
   });
 });

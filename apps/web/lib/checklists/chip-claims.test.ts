@@ -105,7 +105,7 @@ describe("a row's chip claim, with nothing else moved", () => {
       chips: ["LL", "AS"],
     });
     expect(rows("6 Mike Trout RC LL - Angels")[0]).toMatchObject({ players: ["Mike Trout"], chips: ["LL"] });
-    // A team cell is never stripped (a delimited file's team column claims nothing either).
+    // A team cell's LEADING letters are never stripped or claimed (a delimited file's team column reads only trailing chips, NEO-790).
     expect(
       parsePublishedChecklist("Number,Player,Team\n7,Ciro Immobile LL,AS Roma").rows[0],
     ).toMatchObject({ players: ["Ciro Immobile"], teams: ["AS Roma"], chips: ["LL"] });
@@ -113,8 +113,8 @@ describe("a row's chip claim, with nothing else moved", () => {
     expect(rows("9 Mets TC")[0]).toMatchObject({ players: [], cardName: "Mets", chips: ["TC"] });
   });
 
-  it("reads a line's chips from the name part, never the team part", () => {
-    // "AS Roma" and "AS Monaco" are clubs, not All-Stars (a team cell claims no chip).
+  it("reads a line's chips from the name part, and from the team part only when it ENDS in them (NEO-790)", () => {
+    // "AS Roma" and "AS Monaco" are clubs, not All-Stars (a LEADING token is part of the team).
     expect(rows("7 Ciro Immobile LL - AS Roma")[0]).toMatchObject({
       players: ["Ciro Immobile"],
       teams: ["AS Roma"],
@@ -203,7 +203,7 @@ describe("a row's chip claim, with nothing else moved", () => {
     expect(out.rows[0]).toMatchObject({ players: ["Mike Trout"], teams: ["Angels"] });
   });
 
-  it("a team cell claims nothing: AS Roma and AS Monaco are clubs, not All-Stars", () => {
+  it("a team cell's leading letters claim nothing: AS Roma and AS Monaco are clubs, not All-Stars", () => {
     const out = parsePublishedChecklist(
       [
         "Number,Player,Team,Note",
@@ -221,7 +221,7 @@ describe("a row's chip claim, with nothing else moved", () => {
     ]);
   });
 
-  it("a team cell claims nothing in a Last Name / First Name sheet either", () => {
+  it("a team cell's leading letters claim nothing in a Last Name / First Name sheet either", () => {
     const records: ChecklistCellRecord[] = [
       { line: 1, cells: ["Last Name", "First Name", "Team"] },
       { line: 2, cells: ["Dybala", "Paulo", "AS Roma"] },
@@ -229,6 +229,52 @@ describe("a row's chip claim, with nothing else moved", () => {
     const out = parsePublishedChecklistCells({ format: "xlsx", records });
     expect(out.rows[0].teams).toEqual(["AS Roma"]);
     expect(out.rows[0].chips).toBeUndefined();
+  });
+
+  // NEO-790, Jason: "this is true of all attributes not just Print Run". A team cell or
+  // line team part that ENDS in chip letters gives the chips, read with the same
+  // `takeTrailingChipTokens` BSC's team path uses; this reverses the NEO-743 "a team
+  // cell claims nothing" for TRAILING chips only.
+  it("a team cell that ENDS in chip letters gives the team and the chip, as BSC's team does (NEO-790)", () => {
+    const out = parsePublishedChecklist(
+      [
+        "Number,Player,Team,Note",
+        "1,Julio Rodriguez,Mariners LL,",
+        "2,Cal Raleigh,Mariners AS TC,",
+        "3,Paulo Dybala,AS Roma,",
+        "4,Ciro Immobile LL,AS Roma LL,",
+        "5,Mike Trout,Angels,AS",
+        "6,Mike Trout,LL,",
+      ].join("\n"),
+    );
+    expect(out.rows.map((r) => [r.number, r.teams, r.chips])).toEqual([
+      ["1", ["Mariners"], ["LL"]],
+      ["2", ["Mariners"], ["TC", "AS"]],
+      ["3", ["AS Roma"], undefined],
+      ["4", ["AS Roma"], ["LL"]],
+      ["5", ["Angels"], ["AS"]],
+      ["6", [], ["LL"]],
+    ]);
+  });
+
+  it("a line's team part that ENDS in chip letters gives the team and the chip (NEO-790)", () => {
+    expect(rows("1 Julio Rodriguez - Mariners LL")[0]).toMatchObject({
+      players: ["Julio Rodriguez"],
+      teams: ["Mariners"],
+      chips: ["LL"],
+    });
+    expect(rows("1 Julio Rodriguez LL - Mariners CL")[0]).toMatchObject({ teams: ["Mariners"], chips: ["CL", "LL"] });
+    expect(rows("1 Ciro Immobile - AS Roma")[0]).toMatchObject({ teams: ["AS Roma"] });
+    expect(rows("1 Ciro Immobile - AS Roma")[0].chips).toBeUndefined();
+  });
+
+  it("a Last Name / First Name sheet's team cell that ENDS in chip letters gives the chip (NEO-790)", () => {
+    const records: ChecklistCellRecord[] = [
+      { line: 1, cells: ["Last Name", "First Name", "Team"] },
+      { line: 2, cells: ["Rodriguez", "Julio", "Mariners LL"] },
+    ];
+    const out = parsePublishedChecklistCells({ format: "xlsx", records });
+    expect(out.rows[0]).toMatchObject({ teams: ["Mariners"], chips: ["LL"] });
   });
 
   it("reads a Last Name / First Name sheet", () => {

@@ -921,6 +921,33 @@ describe("MlbSuggestionBlock: another source's questions (NEO-771)", () => {
     ).toContain("as the 2019 head coach of the Las Vegas Raiders, week 9. Who is this?");
   });
 
+  it("names CFBD where nflverse rows name nflverse (NEO-772)", () => {
+    rowsForTarget = [
+      row({ _id: "s-cfbd", kind: "playerName", syncSource: "cfbd", mlbName: "Kenny Griffey" }),
+    ];
+    render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
+    const cfbd = screen.getByRole("group", { name: "CFBD suggestion: name" });
+    expect(Array.from(cfbd.querySelectorAll("p")).map((p) => p.textContent)).toContain(
+      "Name: ours Ken Griffey, CFBD Kenny Griffey",
+    );
+    expect(within(cfbd).getByRole("button", { name: "Use CFBD's name" })).toBeTruthy();
+  });
+
+  it("a CFBD coach question reads team and season, with no weeks phrase (NEO-772)", () => {
+    const { weeks: _weeks, ...noWeeks } = coach as typeof coach & { weeks?: unknown };
+    rowsForTarget = [{ ...noWeeks, syncSource: "cfbd" }];
+    render(<MlbSuggestionBlock targetId={TARGET} ours={{}} managingStintLabel="Head coach" />);
+    const group = screen.getByRole("group", { name: "CFBD suggestion: which player for Bill Callahan" });
+    expect(group.textContent).toContain(
+      "CFBD lists Bill Callahan as the 2019 head coach of the Las Vegas Raiders. Who is this?",
+    );
+    expect(group.textContent).not.toMatch(/week|undefined/);
+    expect(screen.getByText("CFBD name", { selector: "dt" })).toBeTruthy();
+    expect(screen.getByText("Head coach", { selector: "dt" }).nextElementSibling?.textContent).toBe(
+      "Las Vegas Raiders 2019",
+    );
+  });
+
   it("a player outside football is told so in football's words", () => {
     rowsForTarget = [
       row({

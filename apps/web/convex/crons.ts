@@ -212,6 +212,24 @@ crons.daily(
 );
 
 /**
+ * NEO-772 — the nightly college football sync (CollegeFootballData.com): the
+ * season's rosters (a season added to each college player's stint on his NB
+ * school, an undated stint dated, FBS and FCS players and head coaches created)
+ * with every disagreement left as a "CFBD:" suggestion in Player Management.
+ * Daily at 12:00 UTC, an hour after the NFL run, so that night's
+ * `espnAthleteId` links exist for the id bridge. Its own lease, its own safety
+ * stop and its own flag: a no-op unless `COLLEGE_SYNC_ENABLED` is "true" (the
+ * entry returns before any fetch, `/info` read or write). See `collegeSync.ts`
+ * and `docs/operations/neo-772-college-nightly.md`.
+ */
+crons.daily(
+  "sync college football rosters and coaches",
+  { hourUTC: 12, minuteUTC: 0 },
+  internal.collegeSync.nightly,
+  {},
+);
+
+/**
  * NEO-780 — the nightly BuySportsCards new-set check: for this year, Sync
  * Years (only when the year is missing), Sync Sets and Sync Variant Types
  * through the Set Builder's own sync, as the configured owner, BSC only.
@@ -225,6 +243,22 @@ crons.daily(
   "check BSC for new sets",
   { hourUTC: 12, minuteUTC: 0 },
   internal.bscNewSetCheck.nightly,
+  {},
+);
+
+/**
+ * NEO-787 — the admin dashboard's usage counts (users, cards in collections,
+ * cards in inventory, each with the last 7 days), counted once a night into
+ * one `usageSnapshots` row (Jason: "cache the numbers nightly rather than
+ * calculating every time the page opens"). Daily at 06:00 UTC (midnight CST).
+ * A failure (Clerk down, the key missing) throws and the last row stays. The
+ * first value after a deploy: `npx convex run adminUsage:compute`. See
+ * `adminUsage.ts`.
+ */
+crons.daily(
+  "count usage for the admin dashboard",
+  { hourUTC: 6, minuteUTC: 0 },
+  internal.adminUsage.compute,
   {},
 );
 
