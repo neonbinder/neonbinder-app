@@ -53,7 +53,7 @@ describe("myslabsListedOn (NEO-793)", () => {
 });
 
 describe("bscListedOn (NEO-793)", () => {
-  const sync: BscSyncFacts = { lastSuccessAt: 1000, problems: [], problemsTotal: 0 };
+  const sync: BscSyncFacts = { lastSuccessAt: 1000, status: "idle", problems: [], problemsTotal: 0 };
   const base = { cardId: "card1", hasBscLink: true, forSaleCount: 2, outboxPending: false, sync };
 
   it("every condition holding and no pending row is listed", () => {
@@ -74,10 +74,23 @@ describe("bscListedOn (NEO-793)", () => {
     expect(bscListedOn({ ...base, forSaleCount: 0, outboxPending: true })).toBe("off");
   });
 
-  it("no sync record, or one that never succeeded, is off", () => {
+  it("no sync record, or one that never succeeded, with nothing pending is off", () => {
     expect(bscListedOn({ ...base, sync: null })).toBe("off");
     expect(bscListedOn({ ...base, sync: { ...sync, lastSuccessAt: undefined } })).toBe("off");
-    expect(bscListedOn({ ...base, sync: { ...sync, lastSuccessAt: undefined }, outboxPending: true })).toBe("off");
+  });
+
+  it("a pending row is queued even when the set has no sync record or no lastSuccessAt yet", () => {
+    expect(bscListedOn({ ...base, sync: null, outboxPending: true })).toBe("queued");
+    expect(bscListedOn({ ...base, sync: { ...sync, lastSuccessAt: undefined }, outboxPending: true })).toBe("queued");
+  });
+
+  it("a latest run that ended in an error (rows cleared, nothing pending) is off despite lastSuccessAt", () => {
+    expect(bscListedOn({ ...base, sync: { ...sync, status: "error" } })).toBe("off");
+  });
+
+  it("an errored run that kept the card's row is still queued; a run in progress does not hold a listed card back", () => {
+    expect(bscListedOn({ ...base, sync: { ...sync, status: "error" }, outboxPending: true })).toBe("queued");
+    expect(bscListedOn({ ...base, sync: { ...sync, status: "running" } })).toBe("listed");
   });
 
   it("a card named in the record's problems is off, pending row or not", () => {
@@ -98,6 +111,6 @@ describe("bscListedOn (NEO-793)", () => {
   });
 
   it("a record with no problemsTotal reads its stored list as the whole of it", () => {
-    expect(bscListedOn({ ...base, sync: { lastSuccessAt: 1, problems: [], problemsTotal: undefined } })).toBe("listed");
+    expect(bscListedOn({ ...base, sync: { lastSuccessAt: 1, status: "idle", problems: [], problemsTotal: undefined } })).toBe("listed");
   });
 });

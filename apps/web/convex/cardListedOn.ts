@@ -119,7 +119,12 @@ export const forCard = query({
           forSaleCount,
           outboxPending: await outboxPending(ctx, ownerId, "bsc", args.cardId),
           sync: record
-            ? { lastSuccessAt: record.lastSuccessAt, problems: record.problems, problemsTotal: record.problemsTotal }
+            ? {
+                lastSuccessAt: record.lastSuccessAt,
+                status: record.status,
+                problems: record.problems,
+                problemsTotal: record.problemsTotal,
+              }
             : null,
         });
       }

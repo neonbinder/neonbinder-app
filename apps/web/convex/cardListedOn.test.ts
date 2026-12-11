@@ -103,7 +103,7 @@ const copyIn = (s: S, homeId: Id<"collectionContainers">, quantity = 1) =>
 
 const bscRecord = (
   s: S,
-  extra: { lastSuccessAt?: number; problems?: Array<{ cardId?: Id<"cardChecklist">; reason: "rejected" }>; problemsTotal?: number } = {},
+  extra: { lastSuccessAt?: number; status?: "idle" | "running" | "error"; problems?: Array<{ cardId?: Id<"cardChecklist">; reason: "rejected" }>; problemsTotal?: number } = {},
 ) =>
   s.t.run((ctx) =>
     ctx.db.insert("marketplaceListingSyncs", {
@@ -230,13 +230,31 @@ describe("cardListedOn.forCard (NEO-793)", () => {
     expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
   });
 
-  test("BSC: no sync record, or one that never succeeded, is off", async () => {
+  test("BSC: no sync record, or one that never succeeded, with nothing pending is off", async () => {
     const s = await setup();
     await copyIn(s, await box(s));
     expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
     const record = await bscRecord(s, { lastSuccessAt: undefined });
     expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
     await s.t.run((ctx) => ctx.db.patch(record, { lastSuccessAt: 5 }));
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("listed");
+  });
+
+  test("BSC: a pending row is queued with no sync record, or one that never succeeded", async () => {
+    const s = await setup();
+    await copyIn(s, await box(s));
+    await outbox(s, "bsc");
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("queued");
+    await bscRecord(s, { lastSuccessAt: undefined });
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("queued");
+  });
+
+  test("BSC: a latest run that ended in an error is off despite lastSuccessAt, until a clean run", async () => {
+    const s = await setup();
+    await copyIn(s, await box(s));
+    const record = await bscRecord(s, { status: "error" });
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
+    await s.t.run((ctx) => ctx.db.patch(record, { status: "idle" }));
     expect((await read(s, s.fx.gooden1)).bsc).toBe("listed");
   });
 

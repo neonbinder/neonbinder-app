@@ -64,6 +64,12 @@ export function myslabsListedOn(input: {
 /** The slice of the set's BSC sync record (`marketplaceListingSyncs`) the rule reads. */
 export interface BscSyncFacts {
   lastSuccessAt: number | undefined;
+  /**
+   * The record's `status`: `error` is what `finishVariant` writes when the
+   * latest run ended in a failure; a clean finish writes `idle` and a claimed
+   * run `running`.
+   */
+  status: "idle" | "running" | "error";
   /** The record's stored problems, each naming at most a card. */
   problems: ReadonlyArray<{ cardId?: string }>;
   /** The true count; the stored list is capped. */
@@ -71,16 +77,18 @@ export interface BscSyncFacts {
 }
 
 /**
- * BSC keeps no per-card record, so the state is derived. Every one of these
- * must hold for the card to be anything but off:
- *   - the card carries a BSC link,
- *   - NB holds a for-sale count above 0 in LISTED boxes,
- *   - the card's set has a BSC sync record with a `lastSuccessAt`,
- *   - the card is not named in that record's `problems`; and when the stored
- *     list is shorter than `problemsTotal` the card could be among the ones
- *     cut off, so it cannot be confirmed.
- * Then a pending outbox row means queued (the last push has not been confirmed
- * for this change), and no row means listed.
+ * BSC keeps no per-card record, so the state is derived. The card is off
+ * unless it carries a BSC link and NB holds a for-sale count above 0 in LISTED
+ * boxes. Past that:
+ *   - if the set's sync record names the card in its `problems`, or the stored
+ *     list is shorter than `problemsTotal` (the card could be among the ones
+ *     cut off, so it cannot be confirmed), it is off, pending row or not;
+ *   - else a pending outbox row means queued ("waiting for the next sync"),
+ *     whether or not the set has a sync record or a `lastSuccessAt` yet;
+ *   - else, with no pending row, it is listed only when the set's record has a
+ *     `lastSuccessAt` and its latest run did not end in an error (a run that
+ *     errors before any push clears its rows, `finish(..., true)`: variant gone,
+ *     no scope, no era), and off otherwise.
  */
 export function bscListedOn(input: {
   cardId: string;
@@ -92,8 +100,12 @@ export function bscListedOn(input: {
   if (!input.hasBscLink) return "off";
   if (!(input.forSaleCount > 0)) return "off";
   const sync = input.sync;
+  if (sync !== null) {
+    if (sync.problems.some((p) => p.cardId === input.cardId)) return "off";
+    if (sync.problemsTotal !== undefined && sync.problemsTotal > sync.problems.length) return "off";
+  }
+  if (input.outboxPending) return "queued";
   if (sync === null || sync.lastSuccessAt === undefined) return "off";
-  if (sync.problems.some((p) => p.cardId === input.cardId)) return "off";
-  if (sync.problemsTotal !== undefined && sync.problemsTotal > sync.problems.length) return "off";
-  return input.outboxPending ? "queued" : "listed";
+  if (sync.status === "error") return "off";
+  return "listed";
 }
