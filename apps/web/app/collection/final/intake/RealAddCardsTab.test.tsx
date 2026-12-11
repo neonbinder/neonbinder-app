@@ -5440,6 +5440,61 @@ describe("RealAddCardsTab asks before a set change re-matches matched scans (NEO
     expect(document.activeElement).toBe(setButton());
   });
 
+  it("Cancel says the run stays in its set", async () => {
+    open(2);
+    await pickLive();
+    await foldPanel();
+    fireEvent.click(within(dialog()!).getByRole("button", { name: "Cancel" }));
+    await frames();
+    expect(statusTexts()).toContain(`Staying in ${TITLE}.`);
+  });
+
+  it("the Set panel opening again over a question that was showing cancels it, and it does not come back", async () => {
+    open(2);
+    await pickLive();
+    await foldPanel();
+    expect(dialog()).not.toBeNull();
+    await act(async () => {
+      fireEvent.click(setButton());
+    });
+    await settle();
+    expect(dialog()).toBeNull();
+    expect(panelOpen()).toBe(true);
+    expect(statusTexts()).toContain(`Staying in ${TITLE}.`);
+    await foldPanel();
+    expect(dialog()).toBeNull();
+    expect(setVariant()).toHaveBeenCalledTimes(1);
+    expect(setButton().textContent).toContain(TITLE);
+  });
+
+  it("Cancel on a set change held at the handover puts the setup back on the set the run started with", async () => {
+    mocks.realZone.current = true;
+    armSend();
+    const view = newRunIntoBox(PRICED);
+    await dropOnZone([photoOf("a.jpg")]);
+    await pickSet();
+    await act(async () => {});
+    mocks.data.run = undefined;
+    view.rerender(<NewRun />);
+    mocks.data.pick = { variantId: "v2", title: NEXT, name: "Base" };
+    await pickSet();
+    expect(setButton().textContent).toContain(NEXT);
+    setVariant().mockResolvedValue({ choose: 2 });
+    setRun(RUN_ID, { homeKind: "box" });
+    Object.assign(mocks.data.run as object, { jobId: "j1", variantId: "v1", variantName: TITLE });
+    view.rerender(<NewRun />);
+    await act(async () => {});
+    expect(dialog()).not.toBeNull();
+    fireEvent.click(within(dialog()!).getByRole("button", { name: "Cancel" }));
+    await frames();
+    expect(dialog()).toBeNull();
+    // The next New run starts from the setup: it is back on the run's own set.
+    mocks.data.run = undefined;
+    view.rerender(<NewRun />);
+    await act(async () => {});
+    expect(setButton().textContent).toContain(TITLE);
+  });
+
   it("Keep my matches sends matched keep with the pick", async () => {
     open(2);
     await pickLive();

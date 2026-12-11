@@ -2271,7 +2271,11 @@ describe("NEO-795 — changing the set asks before it re-matches matched cards",
   test("choosing the same set again changes nothing and asks nothing", async () => {
     const { w, runId } = await goldRun();
     const before = await w.t.run((ctx) => ctx.db.query("intakeMatches").collect());
+    await drainScheduled(w.t);
+    expect((await runOf(w, runId))?.matchScheduled).not.toBe(true);
     expect(await setTo(w, runId, w.fx.goldId)).toBeNull();
+    // A sync is queued on every call, as it was before NEO-795.
+    expect((await runOf(w, runId))?.matchScheduled).toBe(true);
     await drainScheduled(w.t);
     expect(await w.t.run((ctx) => ctx.db.query("intakeMatches").collect())).toEqual(before);
   });

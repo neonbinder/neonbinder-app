@@ -477,6 +477,7 @@ export const setIntakeRunVariant = mutation({
         variantPinned: args.pinned ? true : undefined,
         lastActivityAt: Date.now(),
       });
+      await queueSync(ctx, run);
       return null;
     }
     const rows = await ctx.db

@@ -355,6 +355,8 @@ interface Handover {
   runId: Id<"intakeRuns">;
   homeId: string;
   variantId: Id<"selectorOptions">;
+  /** The setup's pick as it was sent: where Cancel puts the setup back (NEO-795). */
+  pick: VariantPick;
   defaults: RunDefaults;
 }
 
@@ -680,7 +682,7 @@ function AddCardsScreen({
       variantId: sent.variantId,
       defaults: sent.defaults,
     });
-    handover.current = { runId: id, ...sent };
+    handover.current = { runId: id, ...sent, pick: setup.variant };
     lastStarted.current = id;
     // Gone from this tab already: `openRun` would pull the collector back to it.
     if (mounted.current) openRun(id);
@@ -871,7 +873,11 @@ function AddCardsScreen({
       setRunHome({ runId: id, homeId: pickedHome as Id<"collectionContainers"> }).catch(refused);
     }
     if (variant && variant.variantId !== sent.variantId) {
-      void changeRunSet(id, variant);
+      // A held question can still be cancelled: the setup goes back to the pick the run started with.
+      if (variantBeforeChoice.current === undefined) variantBeforeChoice.current = sent.pick;
+      void changeRunSet(id, variant).then((result) => {
+        if (result === "applied" || result === "refused") variantBeforeChoice.current = undefined;
+      });
     }
     if (JSON.stringify(defaults) !== JSON.stringify(sent.defaults)) {
       setRunDefaults({ runId: id, defaults }).catch(refused);
@@ -966,15 +972,27 @@ function AddCardsScreen({
     setSetChoice(null);
     requestAnimationFrame(() => setButton.current?.focus());
   };
-  const cancelSetChoice = () => {
+  const cancelSetChoice = (moveFocus = true) => {
     const ask = setChoice;
     if (ask) {
       if (variantBeforeChoice.current !== undefined) setVariant(variantBeforeChoice.current);
       dropPendingSetPick(ask.pick.variantId);
+      say(`Staying in ${ask.fromTitle}.`);
     }
     variantBeforeChoice.current = undefined;
-    closeSetChoice();
+    if (moveFocus) closeSetChoice();
+    else setSetChoice(null);
   };
+  // The Set panel opening again over a question that was already showing (a shortcut, a
+  // reset) would unmount it unanswered and bring it back on the next fold: that is a Cancel.
+  // A question raised while the panel is still open is not showing yet, and waits for the fold.
+  const choiceShowing = useRef(false);
+  const cancelShownChoice = useEffectEvent(() => cancelSetChoice(false));
+  useEffect(() => {
+    const showing = setChoice !== null && panel !== "set";
+    if (choiceShowing.current && setChoice !== null && panel === "set") cancelShownChoice();
+    choiceShowing.current = showing;
+  }, [setChoice, panel]);
   const answerSetChoice = (matched: "keep" | "again") => {
     const ask = setChoice;
     if (!ask) return;
@@ -1221,7 +1239,7 @@ function AddCardsScreen({
           toTitle={setChoice.pick.title}
           onKeep={() => answerSetChoice("keep")}
           onAgain={() => answerSetChoice("again")}
-          onCancel={cancelSetChoice}
+          onCancel={() => cancelSetChoice()}
         />
       )}
       {runParam && (!runId || run === null) && (
