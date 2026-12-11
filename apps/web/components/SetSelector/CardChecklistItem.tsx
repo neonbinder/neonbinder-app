@@ -167,8 +167,8 @@ const UNLINK_FAILED_FALLBACK =
  * Map raw attribute tokens to display-friendly badge content. Each attribute
  * wears one hue's fill, edge and ink (`pick-*` roles, app/theme.css), the same
  * family the collection demo's badges use.
- * "unmatched-bsc" / "unmatched-sl" indicate cards that only appeared on
- * one side during reconciliation — surfaced to the user as a review tag.
+ * "unmatched-bsc" / "unmatched-sl" are stored but never badged (NEO-793);
+ * `rowBadges` skips them.
  */
 function badgeLabel(token: string): { label: string; cls: string } {
   switch (token) {
@@ -183,9 +183,6 @@ function badgeLabel(token: string): { label: string; cls: string } {
       return { label: token, cls: "bg-pick-red text-pick-red-ink border-pick-red-rule" };
     case "NUM":
       return { label: "#'d", cls: "bg-pick-emerald text-pick-emerald-ink border-pick-emerald-rule" };
-    case "unmatched-bsc":
-    case "unmatched-sl":
-      return { label: token === "unmatched-bsc" ? "SL only" : "BSC only", cls: "bg-pick-orange/40 text-pick-orange-ink border-pick-orange-rule" };
     default:
       return { label: attributeShownText(token), cls: "bg-chip text-ink-2 border-control" };
   }
@@ -205,6 +202,8 @@ function rowBadges(attributes: readonly string[], tags: AttributeTagMap | undefi
   const seen = new Set<string>();
   for (const attr of attributes) {
     const token = chipAliasOf(tags, attr) ?? attr;
+    // NEO-793: the reconciliation tokens are stored, never shown on a row.
+    if (token === "unmatched-bsc" || token === "unmatched-sl") continue;
     if (seen.has(token)) continue;
     seen.add(token);
     const { label, cls } = badgeLabel(token);
@@ -253,6 +252,8 @@ export default function CardChecklistItem({
   const [refocusDelete, setRefocusDelete] = useState(0);
   /** One delete at a time: a second Confirm press while one is in flight is dropped. */
   const deletingRef = useRef(false);
+
+  const attributeBadges = rowBadges(card.attributes ?? [], knownTags);
 
   // Resolve team display names for the row sub-line. Skipped when the card
   // has no teams.
@@ -537,9 +538,9 @@ export default function CardChecklistItem({
         </div>
       </div>
       {/* Attribute badges */}
-      {card.attributes && card.attributes.length > 0 && (
+      {attributeBadges.length > 0 && (
         <div className="flex gap-1 shrink-0 flex-wrap max-w-[40%] justify-end">
-          {rowBadges(card.attributes, knownTags).map(({ key, label, cls, title, spoken }) => (
+          {attributeBadges.map(({ key, label, cls, title, spoken }) => (
             <span
               key={key}
               title={title}

@@ -22,7 +22,7 @@ Surfaces to key on (`CardChecklist.tsx`):
 | the result, and the FETCH COUNT | `Kept all <n> cards from <marketplace>. Nothing to match, no other marketplace attached.` (appears only once the action RESOLVED, so it is the solo path's equivalent of waiting on the Confirm button) |
 | stream never arrived | `The fetched cards did not arrive — nothing was saved. Run the sync again.` (30 s cap; commits nothing) |
 | the walk | the cards are saved at the commit and the Tidy up walk opens after it as normal when a card needs a person (no way back into Match Cards) |
-| the kept card's badge | `BSC only` (token `unmatched-sl`) / `SL only` (token `unmatched-bsc`): the mapping in `CardChecklistItem.badgeLabel` reads inverted at a glance |
+| the kept card's badge | NONE since NEO-793: the row prints no badge for `unmatched-sl` / `unmatched-bsc` (stored only); assert "BSC only" / "SL only" text is hidden on the checklist. "BSC only (N)" in the Match Cards dialog is unchanged |
 
 **The inline progress line is too short-lived to assert** (measured on PR #242's
 preview, 2026-09-07): on a 25-card BSC-only set the whole `Fetching from BSC...`

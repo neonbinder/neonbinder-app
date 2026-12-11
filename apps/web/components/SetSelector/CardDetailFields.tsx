@@ -187,11 +187,11 @@ const CHIP_FULL_NAME: Record<string, string> = {
 };
 
 /**
- * NEO-743 — the two places a card can be listed. `label` is what the status
- * reads and is named by; `fullName` is the hover text.
+ * NEO-743, NEO-793 — the places a card can be listed. `label` is what the chip
+ * shows and is named by; `fullName` is the hover text.
  */
 const LISTABLE_MARKETPLACES: ReadonlyArray<{
-  key: "bsc" | "ebay";
+  key: "bsc" | "ebay" | "myslabs";
   label: string;
   fullName: string;
   /** Screen-reader-only long form after the visible text; none when the label already says it. */
@@ -199,6 +199,7 @@ const LISTABLE_MARKETPLACES: ReadonlyArray<{
 }> = [
   { key: "bsc", label: "BSC", fullName: "BuySportsCards", srLongForm: " (BuySportsCards)" },
   { key: "ebay", label: "eBay", fullName: "eBay" },
+  { key: "myslabs", label: "MySlabs", fullName: "MySlabs" },
 ];
 
 /**
@@ -1649,12 +1650,16 @@ export function CardDetailFields({
               />
             </div>
           )}
-          {/* NEO-743 (Jason, 2026-12-07) — where this card can be listed,
-              replacing the read-only "BSC only" / "SL only" pills. Status
-              only: nothing here is pressed and nothing is stored. BSC is on
-              when the card carries a BSC link; eBay is always on, because
-              this drawer is the admin's. Each state is in words ("On" /
-              "Off") as well as colour. */}
+          {/* NEO-743 (Jason, 2026-12-07), NEO-793 (Jason, 2026-12-10) — where
+              this card can be listed, replacing the read-only "BSC only" /
+              "SL only" pills. Status only: nothing here is pressed and
+              nothing is stored. BSC is on when the card carries a BSC link;
+              eBay and MySlabs are always on, because this drawer is the
+              admin's catalogue view (MySlabs has no card-level link; its
+              holds belong to inventory). Jason: "Just green is on and not
+              colored is off." The chip shows only its name; the state is
+              colour for sighted users and sr-only " on" / " off" for the
+              rest (WCAG 1.4.1). */}
           <div className="mt-3 mb-1 text-[10px] uppercase tracking-wide text-ink-3">Listable</div>
           <ul role="list" aria-label="Listable" className="m-0 flex list-none flex-wrap gap-1.5 p-0">
             {LISTABLE_MARKETPLACES.map(({ key, label, fullName, srLongForm }) => {
@@ -1669,7 +1674,8 @@ export function CardDetailFields({
                       : "border-dashed border-control text-ink-3"
                   }`}
                 >
-                  {label}: {on ? "On" : "Off"}
+                  {label}
+                  <span className="sr-only">{on ? " on" : " off"}</span>
                   {srLongForm && <span className="sr-only">{srLongForm}</span>}
                 </li>
               );

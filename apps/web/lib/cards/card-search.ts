@@ -164,11 +164,10 @@ function badgeTerms(token: string): string[] {
       return ["SSP", "super short print"];
     case "NUM":
       return ["#'d", "numbered"];
-    // The row prints the side the card IS on, not the token's name.
+    // The row prints no badge for these (NEO-793), so there is nothing to find.
     case "unmatched-bsc":
-      return ["SL only"];
     case "unmatched-sl":
-      return ["BSC only"];
+      return [];
     default:
       return [attributeShownText(token)];
   }

@@ -84,7 +84,7 @@ test(
       // The cards are BSC-only with no SportLots ref and the operator is told why, so the three-source
       // screen has nothing to show.
       await expect(page.getByText(/#FS-[0-9]/).first()).toBeVisible();
-      await expect(page.getByText("BSC only", { exact: true }).first()).toBeVisible();
+      await expect(page.getByText("BSC only", { exact: true })).toBeHidden();
       await expect(page.getByText("SL", { exact: true })).toBeHidden();
       await expect(page.getByText("SportLots is on pause.")).toBeVisible();
       await expect(page.getByRole("dialog", { name: /^Match Cards/ })).toBeHidden();

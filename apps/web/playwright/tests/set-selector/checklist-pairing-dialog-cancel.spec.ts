@@ -74,7 +74,7 @@ test(
       // told why.
       await expect(page.getByText(/#FS-[0-9]/).first()).toBeVisible();
       await expect(page.getByText("BSC", { exact: true }).first()).toBeVisible();
-      await expect(page.getByText("BSC only", { exact: true }).first()).toBeVisible();
+      await expect(page.getByText("BSC only", { exact: true })).toBeHidden();
       await expect(page.getByText("SL", { exact: true })).toBeHidden();
       await expect(page.getByText("SportLots is on pause.")).toBeVisible();
       await expect(

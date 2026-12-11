@@ -11,8 +11,9 @@
 // The drawer's chips sit in three sections, in order: the "Card attributes"
 // group (RC and the other traits, each named on hover), the "Subset
 // attributes" group (MGR and the card-type chips) and the "Listable" list
-// (where the card can be listed: BSC only with a BSC link, so "Off" on this
-// hand-made card; eBay always "On").
+// (where the card can be listed: BSC only with a BSC link, so off on this
+// hand-made card; eBay and MySlabs always on. The chips read only their
+// names; the state is colour plus screen-reader-only " on" / " off", NEO-793).
 //
 // Jason (NEO-743): "These should not show up in the title, but in the details
 // & description yes".
@@ -116,12 +117,15 @@ test(
     await expect(cardChips.getByRole("button", { name: "Toggle RC", exact: true })).toBeVisible();
     await expect(cardChips.getByRole("button", { name: "Toggle MGR", exact: true })).toHaveCount(0);
     await expect(cardChips.getByTitle("Rookie Card", { exact: true })).toHaveAccessibleName("Toggle RC");
-    // Listable: this hand-made card has no BSC link, so BSC is Off; eBay is
-    // always On. The state is in words as well as colour.
+    // Listable: this hand-made card has no BSC link, so BSC is off; eBay and
+    // MySlabs are always on. The chips show only their names (NEO-793); the
+    // state is colour plus screen-reader-only " on" / " off" text.
     const listed = (re: RegExp) => listable.getByRole("listitem").filter({ hasText: re });
-    await expect(listed(/^BSC: Off\b/)).toBeVisible();
-    await expect(listed(/^BSC: On\b/)).toHaveCount(0);
-    await expect(listed(/^eBay: On\b/)).toBeVisible();
+    await expect(listed(/^BSC off\b/)).toBeVisible();
+    await expect(listed(/^BSC on\b/)).toHaveCount(0);
+    await expect(listed(/^eBay on\b/)).toBeVisible();
+    await expect(listed(/^MySlabs on\b/)).toBeVisible();
+    await expect(listable.getByRole("listitem")).toHaveCount(3);
     await expectAccessible(page, { within: chips, label: "Subset attributes with the card-type chips" });
 
     // LL on (the toggle waits out the row's busy state, QUICK gotchas).

@@ -488,7 +488,7 @@ test(
       await expect(page.getByText("SL", { exact: true }).first()).toBeVisible();
     } else {
       await expect(page.getByText("BSC", { exact: true }).first()).toBeVisible();
-      await expect(page.getByText("BSC only", { exact: true }).first()).toBeVisible();
+      await expect(page.getByText("BSC only", { exact: true })).toHaveCount(0);
       await expect(page.getByText("SL", { exact: true })).toHaveCount(0);
     }
 
