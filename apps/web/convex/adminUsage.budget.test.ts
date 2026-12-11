@@ -63,7 +63,7 @@ describe("compute past the recount budget", () => {
     );
     await t.action(internal.adminUsage.compute, {});
     const [row] = await t.run((ctx) => ctx.db.query("usageSnapshots").collect());
-    expect(row.everyone.collection).toEqual({ total: 3, new7d: 0, partial: true });
+    expect(row.everyone.collection).toEqual({ total: 3, new7d: 0, partial: true, daily: [0, 0, 0, 0, 0, 0, 0] });
     expect(row.everyone.inventory.partial).toBe(false);
   });
 });

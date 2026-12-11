@@ -3986,15 +3986,16 @@ export const clearMyTestDashboardSeeds = mutation({
  */
 export const TEST_USAGE_SNAPSHOT = {
   computedAt: Date.UTC(2026, 11, 10, 3, 30),
+  days: ["2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08"],
   everyone: {
-    users: { total: 7321, new7d: 12, partial: false },
-    collection: { total: 4412, new7d: 37, partial: false },
-    inventory: { total: 905, new7d: 11, partial: false },
+    users: { total: 7321, new7d: 12, partial: false, daily: [1, 0, 3, 2, 1, 4, 1] },
+    collection: { total: 4412, new7d: 37, partial: false, daily: [5, 0, 12, 3, 8, 2, 7] },
+    inventory: { total: 905, new7d: 11, partial: false, daily: [0, 2, 1, 0, 5, 3, 0] },
   },
   withoutAdmins: {
-    users: { total: 7300, new7d: 10, partial: false },
-    collection: { total: 4300, new7d: 30, partial: false },
-    inventory: { total: 880, new7d: 8, partial: false },
+    users: { total: 7300, new7d: 10, partial: false, daily: [1, 0, 2, 2, 1, 3, 1] },
+    collection: { total: 4300, new7d: 30, partial: false, daily: [4, 0, 10, 2, 6, 2, 6] },
+    inventory: { total: 880, new7d: 8, partial: false, daily: [0, 2, 1, 0, 3, 2, 0] },
   },
 };
 

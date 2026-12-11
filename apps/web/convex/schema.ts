@@ -2101,14 +2101,17 @@ export const attributeTagMeaningValidator = v.union(
 // Using Clerk for authentication - users are identified by Clerk user IDs
 /**
  * NEO-787 — one usage count as the admin dashboard shows it: the total, how
- * many were added in the last 7 days, and whether a bound stopped the count
- * early (shown "N+"). Shared by the `usageSnapshots` row and the `latest`
+ * many were added in the 7 complete US Central days ending yesterday, and
+ * whether a bound stopped the count early (shown "N+"). `daily` is that
+ * window split by day, oldest first (the row's `days` names them) and
+ * `new7d` is its sum; optional so a row written before it stays valid. Shared by the `usageSnapshots` row and the `latest`
  * query so the stored and wire shapes cannot drift.
  */
 export const usageStatValidator = v.object({
   total: v.number(),
   new7d: v.number(),
   partial: v.boolean(),
+  daily: v.optional(v.array(v.number())),
 });
 /** NEO-787 — the three counts for one view (Everyone, or Without admins). */
 export const usageViewValidator = v.object({
@@ -6827,6 +6830,8 @@ export default defineSchema({
    */
   usageSnapshots: defineTable({
     computedAt: v.number(),
+    // The 7 Central dates ("YYYY-MM-DD", oldest first) each stat's `daily` counts; absent on a row from before them.
+    days: v.optional(v.array(v.string())),
     everyone: usageViewValidator,
     withoutAdmins: usageViewValidator,
   }),

@@ -1,7 +1,7 @@
 /**
  * NEO-787 — the admin dashboard's usage counts: how many users, cards in
  * collections (binders) and cards in inventory (boxes) there are, and how many
- * of each were added in the last 7 days. Jason, 2026-12-10: "a very simple
+ * of each were added on each of the last 7 days. Jason, 2026-12-10: "a very simple
  * users, collection, and inventory count direct on the admin dashboard", "a
  * toggle that excludes my account", and "cache the numbers nightly rather than
  * calculating every time the page opens".
@@ -11,6 +11,13 @@
  * `latest` reads that row for the dashboard, admin only. Nothing recounts when
  * a page opens, and no public function reaches Clerk.
  *
+ * - The 7 days are the 7 complete US Central calendar days ending the day
+ *   before the run (`centralDayWindow`; the cron runs just after Central
+ *   midnight, so "yesterday" is the day that just ended). Every stat keeps
+ *   `daily`, the 7 counts oldest first, and `new7d` is their sum. The row's
+ *   `days` names them ("YYYY-MM-DD"). Jason, 2026-12-10: "graphs or something
+ *   so we could see new users/cards per day over the last seven days not just
+ *   a cumulative number".
  * - Users come from Clerk (`created_at` dates the 7 days). A profile row is
  *   only made lazily, so counting profiles would miss collectors who never
  *   wrote one. Admin (`admin` or `superadmin`) is read from the same call,
@@ -23,7 +30,7 @@
  *   or counted by hand exactly as `collectionContainers.list` does
  *   (`countContainer`), within one budget per page. A home still unknown past
  *   the budget makes the number "partial" ("N+").
- * - "Added in the last 7 days" is the dashboard's own rule (`dashboard.ts`):
+ * - "Added in the 7 days" is the dashboard's own rule (`dashboard.ts`):
  *   a collection line's `addedAt` (Fresh Pulls) and an inventory line's
  *   `listedAt` (New Listings), each only while the line's current home is on
  *   that side, plus the lines written before the stamps (`legacyLines`). It
@@ -42,9 +49,10 @@ import { HomeSides, MAX_CONTAINER_RECOUNT_LINES, countContainer, sideOfContainer
 import { legacyLines, mergeStamped } from "./dashboard";
 import { usageViewValidator } from "./schema";
 
-/** "Added in the last N days". */
+/** The window is this many complete US Central calendar days. */
 export const USAGE_WINDOW_DAYS = 7;
-const DAY_MS = 24 * 60 * 60 * 1000;
+const USAGE_ZONE = "America/Chicago";
+const HOUR_MS = 60 * 60 * 1000;
 /** Clerk's page size (its maximum) and the most pages one run reads: 10,000 users, then the number shows "+". */
 export const CLERK_PAGE_SIZE = 500;
 export const CLERK_MAX_PAGES = 20;
@@ -55,12 +63,74 @@ export const OWNER_BATCH = 5;
 /** Lines of one owner's 7-day range read per side; past it the number is partial. */
 export const OWNER_LINE_CAP = 1000;
 
-export type UsageStat = { total: number; new7d: number; partial: boolean };
+/** `daily`: the counts for the 7 Central days, oldest first; `new7d` is their sum. */
+export type UsageStat = { total: number; new7d: number; partial: boolean; daily: number[] };
 export type UsageView = { users: UsageStat; collection: UsageStat; inventory: UsageStat };
 
 // ───────────────────────────────────────────────────────────────────────────
 // Pure helpers
 // ───────────────────────────────────────────────────────────────────────────
+
+/** The Central calendar date and wall-clock time of an instant. */
+function centralParts(ms: number): { year: number; month: number; day: number; hour: number; minute: number } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: USAGE_ZONE,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+  }).formatToParts(ms);
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  return { year: get("year"), month: get("month"), day: get("day"), hour: get("hour"), minute: get("minute") };
+}
+
+/** The instant a Central calendar day begins (Central is UTC-6 or UTC-5, so one of the two reads 00:00 that day). */
+function centralMidnightMs(year: number, month: number, day: number): number {
+  const base = Date.UTC(year, month - 1, day);
+  for (const hours of [6, 5]) {
+    const at = base + hours * HOUR_MS;
+    const p = centralParts(at);
+    if (p.hour === 0 && p.minute === 0 && p.day === new Date(base).getUTCDate() && p.month === new Date(base).getUTCMonth() + 1) {
+      return at;
+    }
+  }
+  throw new Error(`No Central midnight found for ${year}-${month}-${day}`);
+}
+
+/**
+ * The 7 complete US Central calendar days ending the day before `nowMs`'s
+ * Central date: `days` ("YYYY-MM-DD", oldest first) and `bounds`, the 8
+ * instants that start each of them and then today (day i is
+ * `[bounds[i], bounds[i + 1])`). Derived through Intl, so a 23 or 25 hour
+ * day at a DST change is its real length.
+ */
+export function centralDayWindow(nowMs: number): { days: string[]; bounds: number[] } {
+  const today = centralParts(nowMs);
+  const days: string[] = [];
+  const bounds: number[] = [];
+  for (let back = USAGE_WINDOW_DAYS; back >= 0; back--) {
+    const d = new Date(Date.UTC(today.year, today.month - 1, today.day - back));
+    if (back > 0) days.push(d.toISOString().slice(0, 10));
+    bounds.push(centralMidnightMs(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()));
+  }
+  return { days, bounds };
+}
+
+/** Add `n` to the day of `daily` that `at` falls in; a time outside the window adds nothing. */
+function addToDay(daily: number[], bounds: readonly number[], at: number, n: number): void {
+  if (at < bounds[0] || at >= bounds[USAGE_WINDOW_DAYS]) return;
+  for (let i = 0; i < USAGE_WINDOW_DAYS; i++) {
+    if (at < bounds[i + 1]) {
+      daily[i] += n;
+      return;
+    }
+  }
+}
+
+const emptyDaily = (): number[] => new Array<number>(USAGE_WINDOW_DAYS).fill(0);
+const sumOf = (daily: readonly number[]): number => daily.reduce((a, b) => a + b, 0);
 
 /** What the count needs of one Clerk account. */
 export type ClerkUserFact = { id: string; createdAt: number; isAdmin: boolean };
@@ -81,16 +151,18 @@ export function clerkUserFactOf(raw: unknown): ClerkUserFact | null {
 /** One container's copies on a side: null when its count is unknown past the budget. */
 export type ContainerCountRow = { ownerId: string; side: Side; copies: number | null };
 
-/** One owner's copies added since the window opened, per side, and whether the read stopped early. */
+/** One owner's copies added on each day of the window, per side, and whether the read stopped early. */
 export type OwnerNewRow = {
   ownerId: string;
-  collection: { copies: number; partial: boolean };
-  inventory: { copies: number; partial: boolean };
+  collection: { daily: number[]; partial: boolean };
+  inventory: { daily: number[]; partial: boolean };
 };
 
-/** The users stat over `users`: the total, those created since `sinceMs`, and whether paging stopped at its cap. */
-export function summarizeClerkUsers(users: readonly ClerkUserFact[], sinceMs: number, partial: boolean): UsageStat {
-  return { total: users.length, new7d: users.filter((u) => u.createdAt > sinceMs).length, partial };
+/** The users stat over `users`: the total, those created on each day of the window (`bounds`), and whether paging stopped at its cap. */
+export function summarizeClerkUsers(users: readonly ClerkUserFact[], bounds: readonly number[], partial: boolean): UsageStat {
+  const daily = emptyDaily();
+  for (const u of users) addToDay(daily, bounds, u.createdAt, 1);
+  return { total: users.length, new7d: sumOf(daily), partial, daily };
 }
 
 /** One side's stat over the owners `include` allows. */
@@ -101,7 +173,7 @@ function cardStat(
   include: (ownerId: string) => boolean,
 ): UsageStat {
   let total = 0;
-  let new7d = 0;
+  const daily = emptyDaily();
   let partial = false;
   for (const row of containers) {
     if (row.side !== side || !include(row.ownerId)) continue;
@@ -111,10 +183,12 @@ function cardStat(
   for (const row of news) {
     if (!include(row.ownerId)) continue;
     const part = row[side];
-    new7d += part.copies;
+    part.daily.forEach((n, i) => {
+      daily[i] += n;
+    });
     if (part.partial) partial = true;
   }
-  return { total, new7d, partial };
+  return { total, new7d: sumOf(daily), partial, daily };
 }
 
 /**
@@ -126,21 +200,21 @@ export function buildUsageViews(input: {
   usersPartial: boolean;
   containers: readonly ContainerCountRow[];
   news: readonly OwnerNewRow[];
-  sinceMs: number;
+  bounds: readonly number[];
 }): { everyone: UsageView; withoutAdmins: UsageView } {
-  const { users, usersPartial, containers, news, sinceMs } = input;
+  const { users, usersPartial, containers, news, bounds } = input;
   const adminIds = new Set(users.filter((u) => u.isAdmin).map((u) => u.id));
   const everyone = () => true;
   const notAdmin = (ownerId: string) => !adminIds.has(ownerId);
   const nonAdmins = users.filter((u) => !u.isAdmin);
   return {
     everyone: {
-      users: summarizeClerkUsers(users, sinceMs, usersPartial),
+      users: summarizeClerkUsers(users, bounds, usersPartial),
       collection: cardStat("collection", containers, news, everyone),
       inventory: cardStat("inventory", containers, news, everyone),
     },
     withoutAdmins: {
-      users: summarizeClerkUsers(nonAdmins, sinceMs, usersPartial),
+      users: summarizeClerkUsers(nonAdmins, bounds, usersPartial),
       collection: cardStat("collection", containers, news, notAdmin),
       inventory: cardStat("inventory", containers, news, notAdmin),
     },
@@ -212,26 +286,28 @@ export const containerCountsPage = internalQuery({
   },
 });
 
-/** One owner's copies added to `side` since `sinceMs`, by the dashboard's own rule (`freshPulls`, `newListings`). */
+/** One owner's copies added to `side` on each day of the window, by the dashboard's own rule (`freshPulls`, `newListings`). */
 async function newCopiesOnSide(
   ctx: Pick<QueryCtx, "db">,
   ownerId: string,
   side: Side,
-  sinceMs: number,
+  bounds: readonly number[],
   sides: HomeSides,
-): Promise<{ copies: number; partial: boolean }> {
+): Promise<{ daily: number[]; partial: boolean }> {
   type Line = Doc<"collectionCopies">;
+  const from = bounds[0];
+  const to = bounds[USAGE_WINDOW_DAYS];
   const stampedField = side === "collection" ? "addedAt" : "listedAt";
   const rows: Line[] =
     side === "collection"
       ? await ctx.db
           .query("collectionCopies")
-          .withIndex("by_owner_and_addedAt", (q) => q.eq("ownerId", ownerId).gt("addedAt", sinceMs))
+          .withIndex("by_owner_and_addedAt", (q) => q.eq("ownerId", ownerId).gte("addedAt", from).lt("addedAt", to))
           .order("desc")
           .take(OWNER_LINE_CAP + 1)
       : await ctx.db
           .query("collectionCopies")
-          .withIndex("by_owner_and_listedAt", (q) => q.eq("ownerId", ownerId).gt("listedAt", sinceMs))
+          .withIndex("by_owner_and_listedAt", (q) => q.eq("ownerId", ownerId).gte("listedAt", from).lt("listedAt", to))
           .order("desc")
           .take(OWNER_LINE_CAP + 1);
   const kept = await sides.keep(rows.slice(0, OWNER_LINE_CAP), side);
@@ -239,29 +315,35 @@ async function newCopiesOnSide(
     const at = row[stampedField];
     return at === undefined ? [] : [{ row, at }];
   });
+  // `legacyLines` reads strictly after its `sinceMs`, so one less than the window's start keeps that instant in.
   const legacy = await legacyLines(
     ctx,
     ownerId,
     side === "collection" ? "by_owner_and_addedAt" : "by_owner_and_listedAt",
     stampedField,
-    sinceMs,
+    from - 1,
     sides,
     side,
   );
-  const merged = mergeStamped(stamped, legacy.lines, OWNER_LINE_CAP, rows.length > OWNER_LINE_CAP || legacy.truncated);
-  let copies = 0;
-  for (const { row } of merged.lines) copies += row.quantity;
-  return { copies, partial: merged.truncated };
+  const merged = mergeStamped(
+    stamped,
+    legacy.lines.filter((line) => line.at < to),
+    OWNER_LINE_CAP,
+    rows.length > OWNER_LINE_CAP || legacy.truncated,
+  );
+  const daily = emptyDaily();
+  for (const { row, at } of merged.lines) addToDay(daily, bounds, at, row.quantity);
+  return { daily, partial: merged.truncated };
 }
 
-/** For each owner, the copies added to each side since `sinceMs`. At most `OWNER_BATCH` owners a call. */
+/** For each owner, the copies added to each side on each day of the window (`bounds`, 8 instants). At most `OWNER_BATCH` owners a call. */
 export const newSinceForOwners = internalQuery({
-  args: { ownerIds: v.array(v.string()), sinceMs: v.number() },
+  args: { ownerIds: v.array(v.string()), bounds: v.array(v.number()) },
   returns: v.array(
     v.object({
       ownerId: v.string(),
-      collection: v.object({ copies: v.number(), partial: v.boolean() }),
-      inventory: v.object({ copies: v.number(), partial: v.boolean() }),
+      collection: v.object({ daily: v.array(v.number()), partial: v.boolean() }),
+      inventory: v.object({ daily: v.array(v.number()), partial: v.boolean() }),
     }),
   ),
   handler: async (ctx, args) => {
@@ -270,8 +352,8 @@ export const newSinceForOwners = internalQuery({
       const sides = new HomeSides(ctx, ownerId);
       out.push({
         ownerId,
-        collection: await newCopiesOnSide(ctx, ownerId, "collection", args.sinceMs, sides),
-        inventory: await newCopiesOnSide(ctx, ownerId, "inventory", args.sinceMs, sides),
+        collection: await newCopiesOnSide(ctx, ownerId, "collection", args.bounds, sides),
+        inventory: await newCopiesOnSide(ctx, ownerId, "inventory", args.bounds, sides),
       });
     }
     return out;
@@ -284,12 +366,12 @@ export const newSinceForOwners = internalQuery({
 
 /** Keep the one row: patch the first, insert when there is none, drop any other. */
 export const saveSnapshot = internalMutation({
-  args: { computedAt: v.number(), everyone: usageViewValidator, withoutAdmins: usageViewValidator },
+  args: { computedAt: v.number(), days: v.array(v.string()), everyone: usageViewValidator, withoutAdmins: usageViewValidator },
   returns: v.null(),
   handler: async (ctx, args) => {
     const rows = await ctx.db.query("usageSnapshots").take(10);
     const [first, ...extra] = rows;
-    const value = { computedAt: args.computedAt, everyone: args.everyone, withoutAdmins: args.withoutAdmins };
+    const value = { computedAt: args.computedAt, days: args.days, everyone: args.everyone, withoutAdmins: args.withoutAdmins };
     if (first) await ctx.db.patch(first._id, value);
     else await ctx.db.insert("usageSnapshots", value);
     for (const row of extra) await ctx.db.delete(row._id);
@@ -299,7 +381,7 @@ export const saveSnapshot = internalMutation({
 
 /**
  * Count everything and keep the result (`crons.ts`, nightly). Reads Clerk's
- * user list, every container in pages, then the 7-day ranges for each owner
+ * user list, every container in pages, then the 7 Central days' ranges for each owner
  * that has a container, and writes the one row. A failure throws and leaves
  * the last row standing. Run by hand once after a deploy to fill the first
  * row: `npx convex run adminUsage:compute`.
@@ -309,7 +391,7 @@ export const compute = internalAction({
   returns: v.null(),
   handler: async (ctx): Promise<null> => {
     const now = Date.now();
-    const sinceMs = now - USAGE_WINDOW_DAYS * DAY_MS;
+    const { days, bounds } = centralDayWindow(now);
     const { users, partial: usersPartial } = await fetchClerkUsers(process.env.CLERK_SECRET_KEY);
 
     const containers: ContainerCountRow[] = [];
@@ -330,13 +412,13 @@ export const compute = internalAction({
       news.push(
         ...(await ctx.runQuery(internal.adminUsage.newSinceForOwners, {
           ownerIds: ownerIds.slice(i, i + OWNER_BATCH),
-          sinceMs,
+          bounds,
         })),
       );
     }
 
-    const views = buildUsageViews({ users, usersPartial, containers, news, sinceMs });
-    await ctx.runMutation(internal.adminUsage.saveSnapshot, { computedAt: now, ...views });
+    const views = buildUsageViews({ users, usersPartial, containers, news, bounds });
+    await ctx.runMutation(internal.adminUsage.saveSnapshot, { computedAt: now, days, ...views });
     return null;
   },
 });
@@ -351,7 +433,12 @@ export const latest = query({
   args: {},
   returns: v.union(
     v.null(),
-    v.object({ computedAt: v.number(), everyone: usageViewValidator, withoutAdmins: v.optional(usageViewValidator) }),
+    v.object({
+      computedAt: v.number(),
+      days: v.optional(v.array(v.string())),
+      everyone: usageViewValidator,
+      withoutAdmins: v.optional(usageViewValidator),
+    }),
   ),
   handler: async (ctx) => {
     await requireAdmin(ctx);
@@ -359,6 +446,7 @@ export const latest = query({
     if (!row) return null;
     return {
       computedAt: row.computedAt,
+      ...(row.days ? { days: row.days } : {}),
       everyone: row.everyone,
       ...((await isSuperAdmin(ctx)) ? { withoutAdmins: row.withoutAdmins } : {}),
     };

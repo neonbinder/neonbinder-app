@@ -2835,9 +2835,19 @@ describe("seedMyTestUsageSnapshot (NEO-787)", () => {
     const [row, ...rest] = await rows(t);
     expect(rest).toEqual([]);
     expect(row).toMatchObject(TEST_USAGE_SNAPSHOT);
-    expect(row.everyone.users).toEqual({ total: 7321, new7d: 12, partial: false });
-    expect(row.everyone.collection).toEqual({ total: 4412, new7d: 37, partial: false });
-    expect(row.everyone.inventory).toEqual({ total: 905, new7d: 11, partial: false });
+    expect(row.everyone.users).toEqual({ total: 7321, new7d: 12, partial: false, daily: [1, 0, 3, 2, 1, 4, 1] });
+    expect(row.everyone.collection).toEqual({ total: 4412, new7d: 37, partial: false, daily: [5, 0, 12, 3, 8, 2, 7] });
+    expect(row.everyone.inventory).toEqual({ total: 905, new7d: 11, partial: false, daily: [0, 2, 1, 0, 5, 3, 0] });
+    expect(row.days).toEqual(["2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08"]);
+    // Each count is its days summed, and the days are the 7 Central dates ending the day before computedAt's.
+    for (const view of [row.everyone, row.withoutAdmins]) {
+      for (const stat of [view.users, view.collection, view.inventory]) {
+        expect(stat.new7d).toBe(stat.daily?.reduce((a, b) => a + b, 0));
+      }
+    }
+    expect(row.withoutAdmins.users.daily).toEqual([1, 0, 2, 2, 1, 3, 1]);
+    expect(row.withoutAdmins.collection.daily).toEqual([4, 0, 10, 2, 6, 2, 6]);
+    expect(row.withoutAdmins.inventory.daily).toEqual([0, 2, 1, 0, 3, 2, 0]);
     const day = (zone: string) =>
       new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric", month: "numeric", day: "numeric" }).format(row.computedAt);
     expect(day("UTC")).not.toBe(day("America/Chicago"));
