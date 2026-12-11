@@ -125,6 +125,7 @@
 - [Scroll box outside the region](patterns_inner_scroll_box_outside_the_named_region.md) — `within` misses a wrapping scroller; heading-passes-block proof; Tab reach
 - [Hold a read](patterns_hold_a_read_to_prove_a_wait_line.md) — slow read = no dialog yet
 - [e2e-run in practice](patterns_e2e_run_tool_in_practice.md) — 180 s auto-background, plant re-seeds, PW_FAILURE_RESET for plants, no --setup on warm seed
+- [Script seed, setup red](patterns_script_seed_setup_red_and_convex_log_capture.md) — Years pause-notice red: --fresh; capture convex logs with alarm on node
 - [Pre-fix snapshot](patterns_pre_fix_snapshot_is_the_planted_break.md) — serve pre-fix for the red
 - [Teams chips, failed lookup](patterns_teams_step_chip_years_and_failed_lookup.md) — NEO-639 chip years
 - [Fixer preselect](patterns_fixer_preselect_on_a_custom_sport_set.md) — NEO-639 list/chip names
