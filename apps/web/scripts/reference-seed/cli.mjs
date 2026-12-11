@@ -299,6 +299,26 @@ async function confirm(deployment, what, { yes, log }) {
   if (answer.trim() !== deployment) throw new RefusedError("confirmation did not match; nothing changed");
 }
 
+/**
+ * NEO-777 / NEO-727: the Convex platform sometimes answers a CLI call with a
+ * 5xx from its management API (`api.convex.dev ... 502 Bad Gateway`, before the
+ * function ran) or "Your request couldn't be completed. Try again later."
+ * `runInternal` retries exactly those, 3 attempts with these waits between.
+ * It only wraps `referenceSeed:preflight` and `referenceSeed:tableStats`, both
+ * read-only, so a repeat is always safe. Mutable so a test can zero the waits.
+ */
+export const retryConfig = { delaysMs: [2000, 5000] };
+
+/** True when the failed CLI call carries one of the transient platform signatures. */
+export function isTransientConvexFailure(r) {
+  const text = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
+  return /api\.convex\.dev\S*\s+5\d\d\b/i.test(text) || /try again later/i.test(text);
+}
+
+function sleepSync(ms) {
+  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 /** `referenceSeed:tableStats` calls per load before giving up (each works for the action's budget). */
 export const STATS_MAX_PASSES = 10;
 
@@ -308,7 +328,16 @@ export const STATS_MAX_PASSES = 10;
  * e2e-baseline.sh). The CLI's own output stays captured.
  */
 function runInternal(deployment, fn, args, env) {
-  const r = convex(["run", "--deployment", deployment, fn, JSON.stringify(args), "--typecheck", "disable", "--codegen", "disable"], env);
+  const argv = ["run", "--deployment", deployment, fn, JSON.stringify(args), "--typecheck", "disable", "--codegen", "disable"];
+  const attempts = retryConfig.delaysMs.length + 1;
+  let r;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    r = convex(argv, env);
+    if (r.status === 0 || attempt === attempts || !isTransientConvexFailure(r)) break;
+    const wait = retryConfig.delaysMs[attempt - 1];
+    console.error(`${fn}: transient Convex failure (attempt ${attempt} of ${attempts}); retrying in ${wait / 1000}s`);
+    sleepSync(wait);
+  }
   if (r.status !== 0) throw new Error(`${fn} failed (${failure(r)})`);
   try {
     return JSON.parse(r.stdout);

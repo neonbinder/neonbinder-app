@@ -147,3 +147,39 @@ test("all_success=false on any non-success conclusion, fail closed (NEO-627)", (
   const r = run({ 2: [[...eight(8), extra("completed", "failure")]] }, ["--timeout-min", "1"]);
   assert.equal(r.output, "all_success=false");
 });
+
+// NEO-783: GitHub listed `shard-desktop (6, 5)` twice, a completed/success entry
+// and a phantom stuck at `queued` under another id (started 5 s earlier).
+test("a phantom queued duplicate of a completed shard is collapsed, not refused (NEO-783)", () => {
+  const phantom = { ...shard(6, "queued", null), id: 149288565336, started_at: "2026-12-10T15:00:00Z" };
+  const real = { ...shard(6, "completed", "success"), id: 149288571190, started_at: "2026-12-10T15:00:05Z" };
+  const jobs = [...eight(8).filter((j) => !j.name.includes("(6, 5)")), phantom, real, extra("completed", "success")]
+    .map((j, i) => ({ id: 1000 + i, ...j }));
+  assert.equal(jobs.filter((j) => j.name.includes("(6, 5)")).length, 2);
+  assert.equal(jobs.filter((j) => j.name.includes("shard-desktop")).length, 9);
+  const withDone = jobs.map((j) => (j.name.includes("shard-desktop") && j.status !== "queued" ? { ...j, status: "completed", conclusion: "success" } : j));
+  const r = run({ 2: [withDone] }, ["--timeout-min", "1"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /collapsed duplicate job entries: E2E \/ shard-desktop \(6, 5\) x2/);
+  assert.equal(r.output, "all_success=true");
+});
+
+test("duplicates with no completed entry keep the newest started_at, so the shard still counts as not done (NEO-783)", () => {
+  const old = { ...shard(6, "queued", null), id: 5, started_at: "2026-12-10T15:00:00Z" };
+  const fresh = { ...shard(6, "in_progress", null), id: 4, started_at: "2026-12-10T15:00:05Z" };
+  const rest = eight(8).filter((j) => !j.name.includes("(6, 5)"));
+  const r = run({ 2: [[...rest, old, fresh, extra("completed", "success")]] }, ["--timeout-min", "0.02"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /collapsed duplicate job entries/);
+  assert.match(r.stdout, /7\/8 done \(8 created\)/);
+});
+
+test("too few distinct names still waits and too many distinct names still refuses after dedupe (NEO-783)", () => {
+  const dupOnly = [...eight(8).slice(0, 7), { ...shard(1, "completed", "success"), id: 77 }, extra("completed", "success")];
+  const few = run({ 2: [dupOnly] }, ["--timeout-min", "0.02"]);
+  assert.equal(few.status, 1);
+  assert.match(few.stdout, /7\/8 done \(7 created\)/);
+  const many = run({ 2: [[...eight(8), shard(9, "completed", "success"), { ...shard(9, "queued"), id: 3 }, extra("completed", "success")]] }, ["--timeout-min", "1"]);
+  assert.equal(many.status, 1);
+  assert.match(many.stdout, /matched 9 jobs.*expected exactly 8/);
+});

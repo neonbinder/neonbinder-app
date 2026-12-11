@@ -25,6 +25,10 @@
 # `completed`. Fails closed:
 #   - fewer than N matches (jobs not created yet): keep waiting;
 #   - more than N matches: error, exit 1 (the count is wrong, never guess);
+#     counted by DISTINCT job name (NEO-783): GitHub sometimes lists one matrix
+#     job twice under different ids, a completed entry plus a phantom stuck at
+#     `queued`. Same-name entries collapse to one (a completed entry wins, else
+#     the newest started_at, else the highest id) and a line is logged;
 #   - an API error (5xx, 403, 429, network, bad JSON): retry with backoff
 #     (interval doubling, capped at 60 s), never treated as done;
 #   - --timeout-min elapsed: error, exit 1.
@@ -78,6 +82,11 @@ polls=0
 last_status="no poll completed yet"
 start=$SECONDS
 
+# Same-name jobs: prefer a completed entry, then the newest started_at, then
+# the highest id. (null sorts lowest, so a never-started phantom loses.)
+DEDUPE_JQ='group_by(.name) | map(sort_by([(.status == "completed"), (.started_at // ""), (.id // 0)]) | last)'
+DEDUPE_DUPS_JQ='group_by(.name) | map(select(length > 1) | "\(.[0].name) x\(length) (" + (map("\(.id // "?") \(.status)") | join(", ")) + ")") | .[]'
+
 timed_out() {
   awk -v e="$((SECONDS - start))" -v t="$timeout_s" 'BEGIN { exit !(e >= t) }'
 }
@@ -92,6 +101,12 @@ while true; do
   if jobs_json=$(gh api --paginate "$endpoint" 2>"${TMPDIR:-/tmp}/wait-for-jobs.$$.err" | jq -s -c '[.[].jobs[]]' 2>/dev/null) \
      && [[ -n "$jobs_json" && "$jobs_json" != "null" ]]; then
     backoff="$interval"
+    # NEO-783: collapse same-name entries before any counting.
+    dups=$(jq -r "$DEDUPE_DUPS_JQ" <<<"$jobs_json")
+    if [[ -n "$dups" ]]; then
+      while IFS= read -r d; do echo "poll ${polls}: collapsed duplicate job entries: ${d}"; done <<<"$dups"
+      jobs_json=$(jq -c "$DEDUPE_JQ" <<<"$jobs_json")
+    fi
     all_done=true
     summary=""
     for i in "${!patterns[@]}"; do
