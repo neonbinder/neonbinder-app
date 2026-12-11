@@ -117,6 +117,7 @@
 - [Duplicate key owner](patterns_find_a_duplicate_key_owner_with_captureownerstack.md) — snapshot probe in main.tsx
 - [Axe cost](patterns_axe_cost_options_and_result_types.md) — options() replaces withTags; long list + axe outlasts the 10 s Undo notice
 - [Axe red: read the nodes](patterns_axe_red_read_the_attachment_nodes.md) — decode the axe attachment in e2e.json; target-size 12px = layout squeeze
+- [Axe sees hover](patterns_axe_measures_the_hover_state_under_the_pointer.md) — a card left under the click is checked in its hover state; a desktop-only contrast red is a real bug
 - [Order across roles](patterns_section_order_across_roles_with_or.md) — .or() union is DOM-ordered; nth toHaveAccessibleName; label-swap plant
 - [List overflow](patterns_prove_a_list_overflows_its_scroller.md) — last row in view, first not
 - [Container query width proof](patterns_container_query_width_proof.md) — boundingBox the @container, border+padding in the threshold; intake tile widths (NEO-760)
@@ -273,6 +274,8 @@
 - [Remove Sync Links specs](patterns_remove_sync_links_specs_and_staged_renames.md) — NEO-771 handles; button proves a stored link; git mv swept by a sibling
 - [fill races late hydration](patterns_fill_races_a_late_hydrating_form.md) — saved value prefixed to typed text = fill before load; fix = status + mount on answer
 - [NEO-772 CFBD specs](patterns_neo772_cfbd_suggestion_specs.md) — custom sport reads "manager"; note order sorted (CFBD and nflverse); reload/weeks plants
+- [Column highlight](patterns_column_highlight_is_aria_activedescendant.md) — NEO-781 aria-activedescendant proof; collector box names; insert-with-parallels focus
+- [Fast reopen flicker](patterns_fast_reopen_resubscribe_flicker_steals_focus.md) — skip/resubscribe skeleton remounts a focused box; two ids in the call log
 - [Sets to Build tab, set deep link](patterns_sets_to_build_list_and_set_deep_link.md) — NEO-780 /admin/sets-to-build tab; 50 newest; never follow a seed row; ?set= on 2024 Topps Chrome; NEO-779 hand card stays Set up, Sync on Topps Graphite
 - [Sync plants need a cold column](patterns_selector_sync_plants_need_a_cold_column.md) — warm/no-ids paths skip the fork; covering specs per branch; convex logs on macOS
 - [Set Up link-mode fixture](patterns_set_up_wizard_link_mode_fixture.md) — refused sync + Custom Base; first build parks; relink footer; Base line needs an SL slot

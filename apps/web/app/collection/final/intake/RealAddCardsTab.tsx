@@ -42,6 +42,8 @@ import Overlay from "../../prototypes/p1/Overlay";
 import Cascade from "../catalog/Cascade";
 import { EMPTY_DRILL, type Drill } from "../catalog/drill";
 import { useDrillState } from "../catalog/useDrillState";
+import { useSettledPick } from "../catalog/useSettledPick";
+import { useTransientMessage } from "../catalog/useTransientMessage";
 import {
   homesOnSide,
   useCollectionActions,
@@ -968,10 +970,11 @@ function AddCardsScreen({
         onOpenChange={(o) => setPanel(o ? "set" : null)}
         current={targetTitle}
         buttonRef={setButton}
+        currentVariantId={targetVariantId}
         onPick={(pick) => {
           setVariant(pick);
           if (!pick) return;
-          expectOpen({ via: "pick", variantId: pick.variantId });
+          // The tray's region stays quiet while the drill is open; the fold (below) opens what the pick needs.
           setTrayQuiet(true);
           if (run) {
             setRunVariant({ runId: run._id, variantId: pick.variantId }).catch((e: unknown) => {
@@ -980,6 +983,10 @@ function AddCardsScreen({
               notify(writeErrorMessage(e));
             });
           }
+        }}
+        onFold={(pick) => {
+          expectOpen({ via: "pick", variantId: pick.variantId });
+          setTrayQuiet(true);
         }}
       />
       <NeonButton
@@ -1326,18 +1333,74 @@ function RealSetButton({
   open,
   onOpenChange,
   current,
+  currentVariantId,
   onPick,
+  onFold,
   buttonRef,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   current: string | null;
+  /** The variant the run (or the setup) is pinned to now. */
+  currentVariantId: string | null;
+  /** A variant the screen below should follow now (live, before the panel folds). */
   onPick: (pick: VariantPick | null) => void;
+  /** The panel folded after `onPick` took a new variant while it was open. */
+  onFold: (pick: VariantPick) => void;
   buttonRef: RefObject<HTMLButtonElement | null>;
 }) {
   const [drill, setDrill] = useState<Drill>(EMPTY_DRILL);
-  const state = useDrillState(drill, open);
+  const { message: announce, say: setAnnounce, clear: clearAnnounce } = useTransientMessage(open);
+  // NEO-781: subscribed while the tab is mounted, not just while the panel is open. Closing
+  // would skip the queries, and a reopen inside one round trip would paint the cached
+  // columns, focus the deepest box, then see the server's answer drop them and rebuild
+  // them unfocused. Each column read is capped (MAX_DRILL_ITEMS) and holds counts it stored.
+  const state = useDrillState(drill, true);
+  /** The drill as the panel opened: only a pick made after that drives the update. */
+  const drillAtOpen = useRef(drill);
+  const noteOpen = useEffectEvent(() => {
+    drillAtOpen.current = drill;
+  });
+  useEffect(() => {
+    if (open) noteOpen();
+  }, [open]);
+  /** The last variant `onPick` took while the panel was open; cleared by the fold. */
+  const landed = useRef<VariantPick | null>(null);
+  const folding = useRef(false);
+  const { set: settleLater, flush, cancel } = useSettledPick<VariantPick>((pick) => {
+    landed.current = pick;
+    onPick(pick);
+    // A live commit says so; a fold says nothing (the Set button names it).
+    if (!folding.current) setAnnounce(`Cards are matched in ${pick.title}.`);
+  });
+  const checklistId = state.checklist?.variantId ?? null;
+  const checklistTitle = state.checklist ? (state.checklistTitle ?? state.checklist.name) : null;
+  useEffect(() => {
+    if (!open) return;
+    // The remembered drill's own checklist is not a pick: only a row picked since the panel opened drives the update.
+    if (drill === drillAtOpen.current || !checklistId || checklistTitle === null || checklistId === currentVariantId) {
+      // Back up the drill, or back on the run's own variant: a pick replaced before it settled does nothing.
+      cancel();
+      return;
+    }
+    settleLater({ variantId: checklistId as Id<"selectorOptions">, title: checklistTitle });
+  }, [open, drill, checklistId, checklistTitle, currentVariantId, settleLater, cancel]);
+  /** Commit what is pending at once, and tell the screen the panel folded if a variant landed. */
+  const settle = () => {
+    folding.current = true;
+    flush();
+    folding.current = false;
+    const pick = landed.current;
+    landed.current = null;
+    if (pick) onFold(pick);
+  };
+  const settleOnClose = useEffectEvent(settle);
+  useEffect(() => {
+    // The panel closed some other way (the Set button, another panel): what was picked still counts.
+    if (!open) settleOnClose();
+  }, [open]);
   const close = () => {
+    settle();
     onOpenChange(false);
     requestAnimationFrame(() => buttonRef.current?.focus());
   };
@@ -1360,19 +1423,35 @@ function RealSetButton({
           </p>
           <Cascade
             state={state}
-            onDrill={setDrill}
+            onDrill={(next) => {
+              clearAnnounce();
+              setDrill(next);
+            }}
             label="Sport, year, brand, set and variant"
+            inPanel
+            onStop={() => {
+              if (checklistId) close();
+            }}
             onReachedChecklist={() => {
-              const variantId = state.checklist?.variantId;
-              if (!state.checklist || !variantId) return false;
-              onPick({
-                variantId: variantId as Id<"selectorOptions">,
-                title: state.checklistTitle ?? state.checklist.name,
-              });
+              if (!state.checklist || !checklistId || checklistTitle === null) return false;
+              if (checklistId !== currentVariantId) {
+                settleLater({ variantId: checklistId as Id<"selectorOptions">, title: checklistTitle });
+              }
               close();
               return true;
             }}
           />
+          {!state.checklist && current && <p className="m-0 text-sm text-ink-2">{`Still matching in ${current}.`}</p>}
+          {checklistId && checklistTitle !== null && (
+            <div className="flex">
+              <NeonButton variant="primary" className="max-sm:min-h-11" onClick={close}>
+                Use {checklistTitle}
+              </NeonButton>
+            </div>
+          )}
+          <p role="status" aria-live="polite" className="sr-only">
+            {announce}
+          </p>
         </div>
       )}
     </>

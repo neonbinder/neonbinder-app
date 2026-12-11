@@ -204,9 +204,11 @@ describe("EntitySelector — combobox highlight (NEO-224)", () => {
     expect(highlightedText()).toBe("2000");
   });
 
-  it("falls back to the first row when the selection is not listed", () => {
+  it("highlights nothing when the selection is not listed, and Down lands on the first row", () => {
     render(column({ selectedId: "gone" }));
+    expect(highlightedText()).toBeNull();
 
+    fireEvent.keyDown(combo(), { key: "ArrowDown" });
     expect(highlightedText()).toBe("2024");
   });
 
@@ -545,7 +547,7 @@ describe("EntitySelector — highlight scrolls the list (NEO-224)", () => {
   it("scrolls the smallest amount that shows a row pushed below the fold", () => {
     render(setsColumn());
 
-    down(7); // index 7: 7*58 + 50 - 400 = 56
+    down(8); // first Down lands on index 0, so index 7: 7*58 + 50 - 400 = 56
     expect(list().scrollTop).toBe(56);
 
     down(1); // index 8: 8*58 + 50 - 400 = 114
@@ -554,7 +556,7 @@ describe("EntitySelector — highlight scrolls the list (NEO-224)", () => {
 
   it("scrolls back up only when the highlight rises above the fold, to that row's top", () => {
     render(setsColumn());
-    down(8);
+    down(9); // index 8
     expect(list().scrollTop).toBe(114);
 
     for (let i = 0; i < 6; i++) {
@@ -582,7 +584,7 @@ describe("EntitySelector — highlight scrolls the list (NEO-224)", () => {
 
   it("follows a filter that lands the highlight on a new row", () => {
     render(setsColumn());
-    down(8);
+    down(9);
     expect(list().scrollTop).toBe(114);
 
     // "Set 3" matches Set 03 and Set 30..39: first match is index 0 of the

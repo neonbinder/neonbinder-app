@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router";
 import { Theme } from "@radix-ui/themes";
 import SalesTab from "./SalesTab";
 import { expectAccessibleInBothModes } from "@/lib/testing/axe";
-import { BSC_ORDERS_URL } from "./copy";
+import { BSC_ORDERS_URL, BSC_ORDER_DETAIL_URL } from "./copy";
 import { stubListing } from "./stubListing";
 import { PageApiContext, type PageApi } from "../../pageApi";
 import {
@@ -170,6 +170,9 @@ describe("the Sales tab", () => {
     });
     const orders = screen.getByRole("list", { name: "Orders, newest first" });
     const order = within(orders).getByRole("article", { name: "BuySportsCards order 100245" });
+    const orderLink = within(order).getByRole("link", { name: "Open order 100245 on BuySportsCards (opens in a new tab)" });
+    expect(orderLink.getAttribute("href")).toBe(BSC_ORDER_DETAIL_URL);
+    expect(orderLink.getAttribute("target")).toBe("_blank");
     expect(order.textContent).toContain("Ready to ship");
     expect(order.textContent).toContain("6 cards, $12.50, you keep $10.50");
     const lines = within(order).getAllByRole("listitem").map((li) => li.textContent);

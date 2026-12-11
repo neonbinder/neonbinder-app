@@ -11,6 +11,7 @@ import {
   BSC_NAME,
   PLATFORM_NAME,
   dollars,
+  BSC_ORDER_DETAIL_URL,
   ebayOrderUrl,
   myslabsSlabUrl,
   orderDay,
@@ -49,8 +50,8 @@ function either(platforms: ListingPlatform[]): string {
  * total and its lines (the NB card when NB matched it, how many, the price
  * each). A line NB could not take out of the boxes says why, in plain words.
  * NEO-415: every platform's sales show together. An eBay order links to
- * itself in Seller Hub; BSC has no link to one order, so its number is shown
- * to search for on BSC's orders page. Each platform the collector is
+ * itself in Seller Hub; BSC has no link to one order, so each BSC order links
+ * to BSC's order-detail page, where its number is searched. Each platform the collector is
  * connected to (or has a sale from) gets its orders-page link up top.
  *
  * NEO-500: `?sorder=<sale id>` (the Pick List's link for a line NB couldn't
@@ -282,6 +283,18 @@ function Order({
               className="inline-flex min-h-6 basis-full items-center gap-1 rounded-sm py-0.5 text-sm font-medium text-neon-blue-text underline focus-outline max-sm:min-h-11"
             >
               Open slab {sale.orderNo} on {name}
+              <ArrowTopRightOnSquareIcon aria-hidden="true" className="h-4 w-4" />
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          )}
+          {sale.platform === "bsc" && (
+            <a
+              href={BSC_ORDER_DETAIL_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-6 basis-full items-center gap-1 rounded-sm py-0.5 text-sm font-medium text-neon-blue-text underline focus-outline max-sm:min-h-11"
+            >
+              Open order {sale.orderNo} on {name}
               <ArrowTopRightOnSquareIcon aria-hidden="true" className="h-4 w-4" />
               <span className="sr-only"> (opens in a new tab)</span>
             </a>

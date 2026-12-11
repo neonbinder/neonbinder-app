@@ -60,6 +60,11 @@ export interface StaticColumnProps {
    * set). Defaults to `title`.
    */
   summaryTitle?: string;
+  /**
+   * NEO-781 — Enter pressed with an empty box and nothing highlighted. The
+   * caller decides what "stay where you are" means; without it, nothing happens.
+   */
+  onEnterEmpty?: () => void;
 }
 
 export default function StaticColumn({
@@ -72,6 +77,7 @@ export default function StaticColumn({
   selectedColor,
   keepOrder = false,
   summaryTitle,
+  onEnterEmpty,
 }: StaticColumnProps) {
   const [searchFilter, setSearchFilter] = useState("");
   const baseId = useId();
@@ -102,11 +108,13 @@ export default function StaticColumn({
     if (listVisible) setShownCount((n) => n + 1);
   }
 
+  // NEO-781: an empty box rests on the selected row if it is listed, else on
+  // nothing, so a freshly opened column never has a row that Enter would take.
   const seed: string | null = searchFilter
     ? (rows[0]?.id ?? null)
     : rowKeys.includes(selectedId ?? "")
       ? selectedId
-      : (rowKeys[0] ?? null);
+      : null;
   const { highlighted, move } = useComboboxHighlight({
     keys: rowKeys,
     seed,
@@ -177,7 +185,12 @@ export default function StaticColumn({
         move(-1);
         return;
       case "Enter":
-        if (highlighted === null) return;
+        if (highlighted === null) {
+          if (searchFilter || !onEnterEmpty) return;
+          consume();
+          onEnterEmpty();
+          return;
+        }
         consume();
         select(highlighted);
         return;
@@ -250,7 +263,7 @@ export default function StaticColumn({
         onKeyDown={(e) => activateOnEnter(e, () => setExpanded(true))}
       >
         <span className="min-w-0">
-          <span className="block text-xs text-ink-3">{summaryTitle ?? title}</span>
+          <span className="block text-xs text-ink-2">{summaryTitle ?? title}</span>
           <span className="block font-semibold truncate">{selected.name}</span>
         </span>
         <ChevronDownIcon className="w-5 h-5 shrink-0 text-ink-3" aria-hidden="true" />
