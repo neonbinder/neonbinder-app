@@ -767,6 +767,7 @@ const NB_CONTENT_FIELDS = [
   "teamOnCardIds",
   "attributes",
   "printRun",
+  "unnumberedPrintRun",
   "cardVariation",
 ] as const;
 type NbContentField = (typeof NB_CONTENT_FIELDS)[number];
@@ -898,6 +899,7 @@ const NB_CONTENT_FIELD_TIER: Record<NbContentField, 1 | 2> = {
   playerIds: 1,
   teamOnCardIds: 1,
   printRun: 1,
+  unnumberedPrintRun: 1,
   cardVariation: 1,
 };
 
@@ -18069,7 +18071,8 @@ const previewCardFields = {
   // is born with them, by `isManager`'s route (and ignored on a re-synced row).
   claimedChips: v.optional(v.array(v.string())),
   printRun: v.optional(v.number()),
-  // NEO-714: print run that is not serial numbered; see cardChecklist.
+  // NEO-714: print run that is not serial numbered; see cardChecklist. A
+  // re-synced row's empty field is offered as a reviewed fill (NEO-797).
   unnumberedPrintRun: v.optional(v.number()),
   autographType: v.optional(v.string()),
   cardVariation: v.optional(v.string()),
@@ -24290,7 +24293,8 @@ const commitChunkCardValidator = v.object({
   claimedChips: v.optional(v.array(v.string())),
   printRun: v.optional(v.number()),
   // NEO-714 — print run that is not serial numbered: born on an INSERT, and
-  // on a re-synced row it only fills an empty field (never overwrites).
+  // on a re-synced row it is an NB content field the diff offers only as a
+  // fill of an empty field (NEO-797); the operator ticks it, never overwrites.
   unnumberedPrintRun: v.optional(v.number()),
   autographType: v.optional(v.string()),
   cardVariation: v.optional(v.string()),
@@ -24863,6 +24867,7 @@ export const commitCardChecklistChunk = internalMutation({
           teamOnCardIds: card.teamOnCardIds,
           attributes: card.attributes,
           printRun: card.printRun,
+          unnumberedPrintRun: card.unnumberedPrintRun,
           cardVariation: card.cardVariation,
         };
         // Re-diff server-side: an accepted field whose value did not actually
@@ -24871,6 +24876,15 @@ export const commitCardChecklistChunk = internalMutation({
         for (const field of NB_CONTENT_FIELDS) {
           if (!accepted.has(field)) continue;
           if (sameContentValue(existing[field], incoming[field])) continue;
+          // NEO-797 — the print run that is not serial numbered only ever
+          // FILLS an empty field (invariant 3): a stored run is never
+          // overwritten, even when a decision names the field.
+          if (
+            field === "unnumberedPrintRun" &&
+            existing.unnumberedPrintRun !== undefined
+          ) {
+            continue;
+          }
           // An empty incoming team list never clears a stored one, even when
           // a decision names the field: absence of a marketplace team is not a
           // claim (see `diffChecklistAgainstExisting`, which no longer offers
@@ -25149,13 +25163,6 @@ export const commitCardChecklistChunk = internalMutation({
           // the row linked to it is the whole reason this sync exists, and it
           // is not content NeonBinder owns.
           platformData: mergedPlatformData,
-          // NEO-714 — the print run that is not serial numbered fills an EMPTY
-          // field and never overwrites one (invariant 3). It is not an NB
-          // content field, so the re-sync diff never offers it for review.
-          ...(existing.unnumberedPrintRun === undefined &&
-          card.unnumberedPrintRun !== undefined
-            ? { unnumberedPrintRun: card.unnumberedPrintRun }
-            : {}),
           // NEO-203: sortOrder stays unconditional. It is NB-owned ordering
           // bookkeeping derived from card numbers across the whole commit, not
           // anything the marketplace said about this card, so leaving it
@@ -26719,6 +26726,13 @@ const syncDiffFieldValidator = v.object({
   oldValue: v.string(),
   newValue: v.string(),
   /**
+   * NEO-797 — the raw attribute tokens behind an `attributes` row's
+   * oldValue/newValue strings, so the review can badge the words that changed.
+   * Present for `attributes` only.
+   */
+  oldTokens: v.optional(v.array(v.string())),
+  newTokens: v.optional(v.array(v.string())),
+  /**
    * Which marketplace this card came from. Per-CARD, not per-field: the
    * BSC↔SportLots merge happens client-side in `CardPairingModal.mergePair`
    * and does not record which side won each field, so a per-field claim would
@@ -26932,6 +26946,8 @@ export const diffChecklistAgainstExisting = query({
         tier: number;
         oldValue: string;
         newValue: string;
+        oldTokens?: string[];
+        newTokens?: string[];
         source: "bsc" | "sportlots" | "both" | "none";
         foldEqual: boolean;
       }>;
@@ -27107,6 +27123,11 @@ export const diffChecklistAgainstExisting = query({
         },
         { name: "printRun", stored: row.printRun, incoming: c.printRun },
         {
+          name: "unnumberedPrintRun",
+          stored: row.unnumberedPrintRun,
+          incoming: c.unnumberedPrintRun,
+        },
+        {
           name: "cardVariation",
           stored: row.cardVariation,
           incoming: c.cardVariation,
@@ -27142,6 +27163,14 @@ export const diffChecklistAgainstExisting = query({
         .filter(
           ({ name }) => name !== "playerIds" || incomingPlayers.length > 0,
         )
+        // NEO-797 — offered only as a FILL: the stored value is empty and the
+        // incoming one is valid. A stored run is never overwritten.
+        .filter(
+          ({ name, incoming }) =>
+            name !== "unnumberedPrintRun" ||
+            (row.unnumberedPrintRun === undefined &&
+              isUnnumberedPrintRun(incoming)),
+        )
         .filter(
           ({ stored, incoming, compare }) =>
             !sameContentValue(stored, incoming, compare),
@@ -27154,6 +27183,14 @@ export const diffChecklistAgainstExisting = query({
             tier: NB_CONTENT_FIELD_TIER[name],
             oldValue,
             newValue,
+            ...(name === "attributes"
+              ? {
+                  oldTokens: Array.isArray(stored) ? (stored as string[]) : [],
+                  newTokens: Array.isArray(incoming)
+                    ? (incoming as string[])
+                    : [],
+                }
+              : {}),
             source,
             foldEqual: nameKey(oldValue) === nameKey(newValue),
           };

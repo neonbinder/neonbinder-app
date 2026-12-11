@@ -1,8 +1,10 @@
 /**
  * NEO-714 (Jason, 2026-12-01) — `unnumberedPrintRun` through
  * `commitCardChecklist`: born on an insert; on a re-sync it only FILLS an empty
- * field and never overwrites (invariant 3), and it is not an NB content field,
- * so the NEO-203 diff never offers it. It is never `printRun`.
+ * field and never overwrites (invariant 3). NEO-797 (Jason: "Show it with a
+ * checkbox"): the fill is a reviewed NEO-203 content field, written only when
+ * the operator ticks it (`applyFields`, a fresh `baseVersion`). It is never
+ * `printRun`.
  *
  * Fixture conventions mirror `commitCardChecklist.resync.test.ts`.
  */
@@ -156,7 +158,7 @@ describe("commitCardChecklist — unnumberedPrintRun (NEO-714)", () => {
     },
   );
 
-  test("a re-sync FILLS an empty field", async () => {
+  test("a re-sync with no applyFields does not fill an empty field", async () => {
     const t = convexTest(schema, modules);
     const ids = await seedTree(t);
     await commit(t, ids, [card({})]);
@@ -165,10 +167,44 @@ describe("commitCardChecklist — unnumberedPrintRun (NEO-714)", () => {
     await commit(t, ids, [card({ unnumberedPrintRun: 25812 })]);
     const after = await rows(t, ids.leafId);
     expect(after).toHaveLength(1);
+    expect(after[0].unnumberedPrintRun).toBeUndefined();
+  });
+
+  test("a re-sync FILLS an empty field when the operator ticks it, on a fresh baseVersion", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seedTree(t);
+    await commit(t, ids, [card({})]);
+    const [inserted] = await rows(t, ids.leafId);
+
+    await commit(t, ids, [
+      card({
+        unnumberedPrintRun: 25812,
+        applyFields: ["unnumberedPrintRun"],
+        baseVersion: inserted.lastUpdated,
+      }),
+    ]);
+    const after = await rows(t, ids.leafId);
+    expect(after).toHaveLength(1);
     expect(after[0].unnumberedPrintRun).toBe(25812);
   });
 
-  test("a re-sync never overwrites an existing value", async () => {
+  test("a ticked fill on a stale baseVersion writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seedTree(t);
+    await commit(t, ids, [card({})]);
+    const [inserted] = await rows(t, ids.leafId);
+
+    await commit(t, ids, [
+      card({
+        unnumberedPrintRun: 25812,
+        applyFields: ["unnumberedPrintRun"],
+        baseVersion: inserted.lastUpdated - 1,
+      }),
+    ]);
+    expect((await rows(t, ids.leafId))[0].unnumberedPrintRun).toBeUndefined();
+  });
+
+  test("a re-sync without applyFields never overwrites an existing value", async () => {
     const t = convexTest(schema, modules);
     const ids = await seedTree(t);
     await commit(t, ids, [card({ unnumberedPrintRun: 25812 })]);
@@ -188,7 +224,7 @@ describe("commitCardChecklist — unnumberedPrintRun (NEO-714)", () => {
     expect((await rows(t, ids.leafId))[0].unnumberedPrintRun).toBe(7000);
   });
 
-  test("it is not an NB content field: naming it in applyFields does not overwrite it", async () => {
+  test("naming it in applyFields still never overwrites a stored value (fill-only)", async () => {
     const t = convexTest(schema, modules);
     const ids = await seedTree(t);
     await commit(t, ids, [card({ unnumberedPrintRun: 25812 })]);
@@ -208,18 +244,26 @@ describe("commitCardChecklist — unnumberedPrintRun (NEO-714)", () => {
     const t = convexTest(schema, modules);
     const ids = await seedTree(t);
     await commit(t, ids, [card({ printRun: 99 })]);
+    const [inserted] = await rows(t, ids.leafId);
 
-    await commit(t, ids, [card({ printRun: 5, unnumberedPrintRun: 25812 })]);
+    await commit(t, ids, [
+      card({
+        printRun: 5,
+        unnumberedPrintRun: 25812,
+        applyFields: ["unnumberedPrintRun"],
+        baseVersion: inserted.lastUpdated,
+      }),
+    ]);
     const [row] = await rows(t, ids.leafId);
     expect(row.printRun).toBe(99);
     expect(row.unnumberedPrintRun).toBe(25812);
   });
 
-  test("pin: it is not one of the NEO-203 content fields the review diff offers", () => {
+  test("pin: it is one of the NEO-203 content fields the review diff offers", () => {
     const start = SRC.indexOf("const NB_CONTENT_FIELDS = [");
     expect(start).toBeGreaterThan(-1);
     const fields = SRC.slice(start, SRC.indexOf("] as const", start));
     expect(fields).toContain('"printRun"');
-    expect(fields).not.toContain("unnumberedPrintRun");
+    expect(fields).toContain("unnumberedPrintRun");
   });
 });
