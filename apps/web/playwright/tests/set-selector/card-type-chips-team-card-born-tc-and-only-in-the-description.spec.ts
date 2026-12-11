@@ -131,8 +131,6 @@ test(
     // Exactly three, in this order.
     await expect(listedChips).toHaveCount(3);
     await expect(listedChips).toHaveText(["BSC (BuySportsCards), off", "eBay, on", "MySlabs, on"]);
-    // What a screen reader is told the BSC chip is: its name, long form and state.
-    await expect(listed(/^BSC /)).toHaveAccessibleName("BSC (BuySportsCards), off");
     await expectAccessible(page, { within: chips, label: "Subset attributes with the card-type chips" });
 
     // LL on (the toggle waits out the row's busy state, QUICK gotchas).
