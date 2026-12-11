@@ -11,3 +11,5 @@ A card's league is derived only from its teams' leagues, else (no team) the set'
 
 **Why:** a plan that "just creates the leagues" silently stops listing a whole sport.
 **How to apply:** any plan adding leagues to a sport that had none must land the card-league fill in the same PR, chain the league creation with the fill on prod, and report the count of cards that will stay held (no derivable league) before arming. Related: [[kept-counter-semantics-change-is-a-write-path-audit]].
+
+**Since NEO-792:** a sport flagged teamless (`teamlessSport`) is exempt: `ebayLeagueMissing` takes `sportIsTeamless`, so its unleagued cards keep listing without a League. Team sports still hold. A teamless card's league comes from its players' shared `players.leagueId`.
