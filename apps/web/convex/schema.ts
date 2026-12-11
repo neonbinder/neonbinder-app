@@ -6388,7 +6388,9 @@ export default defineSchema({
    * safe charset is a hold, never mangled). LINKAGE, not a mirror: the slab id
    * NB needs to update or end its own slab and to route a sale on it back to
    * the card, plus what NB last pushed so a run sends only what changed.
-   * Nothing user-facing reads it; it lives inside the listing boundary. Its
+   * It lives inside the listing boundary: the one user-facing read is the
+   * Inventory panel's three-state chip (`cardListedOn.forCard`, NEO-793), which
+   * returns the state only, never a slab id, SKU or key. Its
    * own table, not rows of `marketplaceListingLinks`, whose key is eBay's.
    *
    * `status`: `posting` (intent written before the POST; after a crash NB
@@ -6452,8 +6454,10 @@ export default defineSchema({
    * not a mirror: the platform ids NB needs to update or end its own listing
    * and to route a sale on it back to the card (product invariant 5), plus
    * what NB last pushed so a run only sends what changed (eBay caps revisions
-   * per listing per day). Nothing user-facing reads it; it lives inside the
-   * listing boundary (`listingDrainEbay`, `listingSales`).
+   * per listing per day). It lives inside the listing boundary
+   * (`listingDrainEbay`, `listingSales`); the one user-facing read is the
+   * Inventory panel's three-state chip (`cardListedOn.forCard`, NEO-793),
+   * which returns the state only, never an id, SKU or listing id.
    *
    * `status`: `draft` (item and offer made, not yet live), `live` (published;
    * `listingId` set), `ended` (NB withdrew it because the count went to 0; the

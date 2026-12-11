@@ -5538,3 +5538,47 @@ describe("NEO-787: usageEvents.record refuses an anonymous caller before it reco
     expect(refusal).toBeLessThan(body.indexOf("recordUsageEvent("));
   });
 });
+
+describe("NEO-793: cardListedOn.forCard is signed-in, the caller's own rows, state only", () => {
+  const src = readFileSync(join(__dirname, "cardListedOn.ts"), "utf8");
+
+  async function seedCard(t: ReturnType<typeof convexTest>): Promise<Id<"cardChecklist">> {
+    return t.run(async (ctx) => {
+      const sportId = await ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Baseball",
+        platformData: {},
+        children: [],
+        lastUpdated: 0,
+      });
+      return insertTestCard(ctx, {
+        selectorOptionId: sportId,
+        cardNumber: "1",
+        cardName: "Card",
+        platformData: {},
+        sortOrder: 0,
+        lastUpdated: 0,
+      });
+    });
+  }
+
+  test("an anonymous caller is refused; a signed-in non-admin gets the three states", async () => {
+    const t = convexTest(schema, modules);
+    const cardId = await seedCard(t);
+    await expect(t.query(api.cardListedOn.forCard, { cardId })).rejects.toThrow(/Not authenticated/);
+    expect(await t.withIdentity(SIGNED_IN).query(api.cardListedOn.forCard, { cardId })).toEqual({
+      bsc: "off",
+      ebay: "off",
+      myslabs: "off",
+    });
+  });
+
+  test("its public surface is exactly forCard, and it resolves the caller before any read", () => {
+    expect([...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1])).toEqual(["forCard"]);
+    const handler = src.indexOf("handler: async (ctx", src.indexOf("export const forCard = "));
+    const body = src.slice(handler);
+    const gateAt = body.indexOf("await requireSignedIn(ctx)");
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+  });
+});
