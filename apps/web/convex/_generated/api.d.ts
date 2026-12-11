@@ -137,6 +137,7 @@ import type * as lib_baseMatchProbe from "../lib/baseMatchProbe.js";
 import type * as lib_batchIdReads from "../lib/batchIdReads.js";
 import type * as lib_birthDate from "../lib/birthDate.js";
 import type * as lib_boundedConcurrency from "../lib/boundedConcurrency.js";
+import type * as lib_bscAttributeFill from "../lib/bscAttributeFill.js";
 import type * as lib_bscAttributeTokens from "../lib/bscAttributeTokens.js";
 import type * as lib_bscCallGatePolicy from "../lib/bscCallGatePolicy.js";
 import type * as lib_bscCallTelemetry from "../lib/bscCallTelemetry.js";
@@ -513,6 +514,7 @@ declare const fullApi: ApiFromModules<{
   "lib/batchIdReads": typeof lib_batchIdReads;
   "lib/birthDate": typeof lib_birthDate;
   "lib/boundedConcurrency": typeof lib_boundedConcurrency;
+  "lib/bscAttributeFill": typeof lib_bscAttributeFill;
   "lib/bscAttributeTokens": typeof lib_bscAttributeTokens;
   "lib/bscCallGatePolicy": typeof lib_bscCallGatePolicy;
   "lib/bscCallTelemetry": typeof lib_bscCallTelemetry;

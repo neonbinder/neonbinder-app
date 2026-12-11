@@ -76,6 +76,7 @@ vi.mock("./adapters/buysportscards", async (importOriginal) => {
           teamNames: v.array(v.string()),
           success: v.boolean(),
           attributeTokens: v.array(v.string()),
+          teamAttributeTokens: v.array(v.string()),
           skipped: v.optional(v.literal(true)),
         }),
       ),
@@ -87,8 +88,8 @@ vi.mock("./adapters/buysportscards", async (importOriginal) => {
         const answered = what === "answer" ? Infinity : what === "skipAll" ? 0 : what.answerFirst;
         return args.bscCardIds.map((bscCardId, i) =>
           i < answered
-            ? { bscCardId, rawTeamName: "Reds", teamNames: ["Reds"], success: true, attributeTokens: [] }
-            : { bscCardId, rawTeamName: "", teamNames: [], success: false, attributeTokens: [], skipped: true as const },
+            ? { bscCardId, rawTeamName: "Reds", teamNames: ["Reds"], success: true, attributeTokens: [], teamAttributeTokens: [] }
+            : { bscCardId, rawTeamName: "", teamNames: [], success: false, attributeTokens: [], teamAttributeTokens: [], skipped: true as const },
         );
       },
     }),

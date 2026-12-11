@@ -193,7 +193,7 @@ describe("fetchBscCardTeamNames — one retry per card", () => {
         rawTeamName: "Seattle Mariners",
         teamNames: ["Seattle Mariners"],
         success: true,
-        attributeTokens: [],
+        attributeTokens: [], teamAttributeTokens: [],
       },
     ]);
     expect(calls).toEqual(["c-1", "c-1"]);
@@ -220,7 +220,7 @@ describe("fetchBscCardTeamNames — one retry per card", () => {
     callsSoFar = () => calls.length;
 
     const r = await lookup(t, ["c-1"]);
-    expect(r).toEqual([{ bscCardId: "c-1", rawTeamName: "", teamNames: [], success: false, attributeTokens: [] }]);
+    expect(r).toEqual([{ bscCardId: "c-1", rawTeamName: "", teamNames: [], success: false, attributeTokens: [], teamAttributeTokens: [] }]);
     expect(calls).toEqual(["c-1", "c-1"]);
     // One pause, before the retry; none after the last attempt.
     expect(pauses.map((p) => p.afterCalls)).toEqual([1]);

@@ -52,3 +52,10 @@ the spec with `npx playwright test --project=e2e|e2e-mobile --no-deps --retries=
 set. Signature that sent us there: a sibling builder editing-and-reverting product files
 (`git status` clean on them, mtimes seconds old) made "Could not Fast Refresh" invalidations
 remount CardChecklist mid-spec, dropping the uploaded checklist chip before Sync.
+
+NEO-790 (2026-12-10): same signature in setup itself (Match Cards dialog vanished mid-axe; Vite log
+`hmr update` for PublishedChecklistDialog/CardChecklist the builder touched). Recipe held: snapshot
+Vite on the ticket port, `e2e-run seed` for reset+setup+bootstrap (incl. between projects), then
+`npx playwright test --no-deps --retries=0 --output <scratchpad>` with `--reporter=line,json` and
+`PLAYWRIGHT_JSON_OUTPUT_NAME` to read a branch annotation. Note the Convex side is whatever was
+pushed at seed time, not HEAD: say so in the report.

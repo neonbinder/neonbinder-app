@@ -1,0 +1,144 @@
+// NEO-790 (R1): a "PR<n>" token in BuySportsCards' own attribute list (the row's playerAttribute,
+// "PR921") is the card's print run that is NOT serial numbered. The fetched card is born with
+// "Print run (not numbered)" 921 beside an empty "Print run" (/N), its listing title says "PR 921"
+// and its description "Print run: 921 (not serial numbered).", and the token is never kept as an
+// unknown card tag: no "Card tag" tile on the Tidy Up walk, no "PR921" pill under the drawer's Card
+// attributes, no "a card tag needs naming or dropping" on the checklist row's attention mark.
+//
+// Jason (NEO-790): "those attributes should parse from all names, checklists, sportlots, etc could
+// all use them. they are not specific to BSC". Before the change BSC's "PR5493" stayed a raw
+// attribute and Tidy Up showed it as an unknown "Card tag" (NEO-743).
+//
+// WHY A SPEC OF ITS OWN (not an extension of checklist-one-marketplace-match-cards-keeps-every-card):
+// that spec's set, 1995 Roanoke Express ECHL, is served from the fake BSC's RECORDINGS of real BSC
+// answers, and no card in it carries a PR attribute. A fake row cannot be given one without
+// hand-patching a recording or changing the fake's code (owner approval, SET-REGISTRY rule 1). The
+// fake already holds a real BSC set whose every Base card carries one, so that set is the fixture.
+//
+// FIXTURE (R7a, SET-REGISTRY.md "Baseball → 2026 → Topps Now Road to Opening Day Athletics"): the
+// REAL set as BSC lists it, served by the fake (rule 1: registered, no owner approval needed). Its
+// Base is BSC's 10 cards `OD-121`..`OD-130`, every one `playerAttribute: "PR921"` (recorded results
+// and card-listings). BSC only (SportLots paused, or declined in the Base picker: the picker is
+// CANCELLED, so exactly one marketplace stays attached). A pasted checklist naming the same 10
+// cards, each `No Team` (a claim: no per-card BSC lookup, NEO-489), is the second source; it prints
+// no print run, so BSC's attribute is the only place the run can come from. The fetch is COMMITTED;
+// whatever walk opens is left with Save for later (nothing answered). Sole writer of the set,
+// FRESH-ONLY: a rerun on the same seed fails by name at "No cards in this checklist yet.".
+import type { Locator, Page } from "@playwright/test";
+import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { cardDescription, cardTitle, closeCardDrawer, openCardDrawer } from "../../support/also-pictured";
+import { editCardButton } from "../../support/cards";
+import { expectMatchCardsSkipped, savedLine, usePastedChecklist } from "../../support/published-checklist";
+import { escapeRe, openOneMarketplaceSetBase, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
+import { expectCardSettled, saveForLater, settleWalkAfterCommit, tidyWalk } from "../../support/tidy-walk";
+
+const FIXTURE = { sport: "Baseball", year: "2026", manufacturer: "All Brands", set: "Topps Now Road to Opening Day Athletics" } as const;
+/** BSC's Base, as recorded: every card's playerAttribute is "PR921". */
+const BASE_CARDS = [
+  { number: "OD-121", player: "Nick Kurtz" },
+  { number: "OD-122", player: "Luis Morales" },
+  { number: "OD-123", player: "Lawrence Butler" },
+  { number: "OD-124", player: "Shea Langeliers" },
+  { number: "OD-125", player: "Colby Thomas" },
+  { number: "OD-126", player: "Max Muncy" },
+  { number: "OD-127", player: "Brent Rooker" },
+  { number: "OD-128", player: "Jacob Wilson" },
+  { number: "OD-129", player: "Tyler Soderstrom" },
+  { number: "OD-130", player: "Jeff McNeil" },
+] as const;
+const RUN = 921;
+/** BSC's raw token in any spelling the reader takes ("PR921", "PR 921", "PR: 921"); never the title's "PR 921" alone. */
+const RAW_TOKEN = /PR(921|:\s*921)/;
+/** The title token: "PR 921", a whole word of the title. */
+const TITLE_TOKEN = new RegExp(`(^| )PR ${RUN}( |$)`);
+const DESCRIPTION_LINE = `Print run: ${RUN.toLocaleString("en-US")} (not serial numbered).`;
+
+/** The walk's unknown-tag tile, one tag or several (UnknownTagTile, NEO-743). */
+function cardTagTile(page: Page): Locator {
+  return tidyWalk(page).getByRole("group", { name: /^Card tags?$/ });
+}
+
+/** Card `number`'s checklist attention mark, when it names an unknown card tag among its reasons. */
+function cardTagMark(page: Page, number: string): Locator {
+  return page.getByRole("img", { name: new RegExp(`^Card ${escapeRe(number)}, .*a card tag needs naming or dropping`) });
+}
+
+test(
+  "BuySportsCards — a PR print run in BSC's attribute list (PR921) becomes the card's Print run (not numbered), titled PR 921, never an unknown Card tag (NEO-790)",
+  { tag: ["@set-selector"] },
+  async ({ page, signIn, env }) => {
+    await signIn("/set-selector");
+    await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
+
+    // ══ THE SET: the real Topps Now Road to Opening Day Athletics, BSC only, never fetched ══
+    // R9: All Brands via drillToColdManufacturer, inside openOneMarketplaceSetBase (the Base picker
+    // is cancelled, so BSC alone stays attached).
+    await openOneMarketplaceSetBase(page, env, FIXTURE);
+    // Fresh-only (R2 precondition): the set's first fetch.
+    await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
+
+    // ══ THE FETCH: BSC's 10 cards beside a pasted checklist that prints no print run ══
+    const csv = `number,player,team\n${BASE_CARDS.map((c) => `${c.number},${c.player},No Team`).join("\n")}\n`;
+    expect(csv, "the checklist prints no run, so the run can only be BSC's").not.toMatch(/PR/);
+    const facts = await usePastedChecklist(page, csv, BASE_CARDS.length);
+    await syncChecklistButton(page).click();
+    // Every card is BSC's own by name and number: Match Cards sits out and the cards save.
+    await expectMatchCardsSkipped(page, {
+      facts: { ...facts, matchCards: { paused: false, live: false } },
+      what: "the Road to Opening Day Athletics Base fetch",
+    });
+    const saved = savedLine(page, BASE_CARDS.length);
+    await expect(saved).toBeVisible();
+
+    // ══ THE WALK, if any card needs a person: the open card carries no Card tag tile ══
+    // Whether a walk opens depends on the catalogue's players (new names, namesakes), not on this
+    // feature; before NEO-790 every card's "PR921" was a blue Card tag, so a walk always opened.
+    const walkOpened = await settleWalkAfterCommit(page, saved);
+    test.info().annotations.push({ type: "tidy-walk", description: walkOpened ? "opened after the commit" : "no walk" });
+    if (walkOpened) {
+      await expectCardSettled(page);
+      // Positive first (R2): the open card is one of this set's, named on its face.
+      await expect(tidyWalk(page).getByRole("img", { name: /^Card #OD-1[23][0-9], / })).toBeVisible();
+      await expect(cardTagTile(page), "BSC's PR921 is the print run, not a tag to name").toHaveCount(0);
+      await expect(tidyWalk(page).getByText(RAW_TOKEN)).toHaveCount(0);
+      await expectAccessible(page, { within: tidyWalk(page), label: "Tidy Up walk, a BSC card whose PR attribute is its print run" });
+      await saveForLater(page);
+      await expect(tidyWalk(page)).toHaveCount(0);
+    } else {
+      // No walk: no card needs a person, the PR921 tag above all (R2: paired with the saved line).
+      await expect(tidyWalk(page)).toHaveCount(0);
+      await expect(saved).toBeVisible();
+    }
+
+    // ══ EVERY CARD: born with the run, titled PR 921, no tag ══
+    const search = page.getByRole("searchbox", { name: "Search cards" });
+    for (const card of BASE_CARDS) {
+      // The row first: listed (the positive), and its attention mark names no card tag.
+      await search.fill(card.number);
+      await expect(editCardButton(page, card.number), `#${card.number} is saved`).toBeVisible();
+      await expect(cardTagMark(page, card.number), `#${card.number}'s mark names no card tag`).toHaveCount(0);
+
+      const drawer = await openCardDrawer(page, card.number);
+      await expect(drawer.getByRole("textbox", { name: "Card name", exact: true })).toHaveValue(card.player);
+      await expect(drawer.getByRole("spinbutton", { name: "Print run (not numbered)", exact: true })).toHaveValue(String(RUN));
+      // Never a serial run: the /N field stays empty.
+      await expect(drawer.getByRole("spinbutton", { name: "Print run", exact: true })).toHaveValue("");
+      // The token left the card's tags: the attributes row is there (positive), with no PR921 pill in it.
+      const attributes = drawer.getByRole("group", { name: "Card attributes", exact: true });
+      await expect(attributes).toBeVisible();
+      await expect(attributes.getByText(RAW_TOKEN), `#${card.number} keeps no PR921 tag`).toHaveCount(0);
+      await expect(cardTitle(drawer), `#${card.number}'s title says PR ${RUN}`).toHaveValue(TITLE_TOKEN);
+      await expect(cardTitle(drawer), "never as /N").not.toHaveValue(new RegExp(`/${RUN}\\b`));
+      await expect(cardTitle(drawer), "never BSC's spelling").not.toHaveValue(RAW_TOKEN);
+      await expect(
+        drawer.getByRole("list", { name: "Title built from" }).getByRole("listitem").filter({ hasText: "Print run (not numbered)" }),
+      ).toContainText(`PR ${RUN}`);
+      await expect(cardDescription(drawer)).toHaveValue(new RegExp(escapeRe(DESCRIPTION_LINE)));
+      if (card.number === BASE_CARDS[0].number) {
+        await expectAccessible(page, { within: drawer, label: "Card drawer, a BSC card whose PR attribute is its print run not numbered" });
+      }
+      await closeCardDrawer(drawer);
+    }
+    await search.fill("");
+  },
+);

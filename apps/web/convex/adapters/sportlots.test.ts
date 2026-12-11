@@ -103,6 +103,26 @@ describe("parseSlVariationMarker", () => {
       residual: desc,
     });
   });
+
+  // NEO-790: a bracket holding only a print-run token is the card's run (the
+  // description tokenizer reads it with its brackets), never a variation.
+  test("parseSlVariationMarker('Name [PR 5493]') is not a variation, residual unchanged", () => {
+    expect(parseSlVariationMarker("Name [PR 5493]")).toEqual({
+      isVariation: false,
+      residual: "Name [PR 5493]",
+    });
+  });
+
+  test.each(["[PR 5493]", "[ PR5493 ]", "[PR: 5,493]"])(
+    "a bracketed print-run token %s is not a variation and the description is returned untouched",
+    (marker) => {
+      const desc = `Darian Mensah ${marker}`;
+      expect(parseSlVariationMarker(desc)).toEqual({
+        isVariation: false,
+        residual: desc,
+      });
+    },
+  );
 });
 
 /**
