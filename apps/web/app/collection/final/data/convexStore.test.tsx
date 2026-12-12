@@ -2821,6 +2821,59 @@ describe("addPhoto uploads both files side by side (NEO-466)", () => {
   });
 });
 
+describe("NEO-802 card pictures are read in chunks of 60", () => {
+  const photo = (cardId: string) => ({ cardId, front: { image: `${cardId}-f`, thumb: `${cardId}-ft` }, source: "own" as const });
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => `card${String(i).padStart(4, "0")}`);
+
+  it("a box of 150 cards asks in three reads of at most 60 and every card gets its picture", () => {
+    const asked: string[][] = [];
+    loaded.set("copyPhotos:cardPhotos", (args: { cardIds: string[] }) => {
+      asked.push(args.cardIds);
+      return args.cardIds.map(photo);
+    });
+    const all = ids(150);
+    const { result } = renderHook(() => useCopyPhotos()!.useCardImages(all), { wrapper });
+    expect(new Set(asked.map((a) => a.length))).toEqual(new Set([60, 30]));
+    expect(asked.every((a) => a.length <= 60)).toBe(true);
+    expect(asked.flat().sort()).toEqual(all);
+    expect([...result.current!.keys()].sort()).toEqual(all);
+    expect(result.current!.get("card0149")).toMatchObject({ front: { image: "card0149-f" }, source: "own" });
+  });
+
+  it("optimistic ids are not asked about, and no cards is an empty map without a read", () => {
+    const asked: string[][] = [];
+    loaded.set("copyPhotos:cardPhotos", (args: { cardIds: string[] }) => {
+      asked.push(args.cardIds);
+      return args.cardIds.map(photo);
+    });
+    const { result } = renderHook(() => useCopyPhotos()!.useCardImages([]), { wrapper });
+    expect(asked).toEqual([]);
+    expect(result.current!.size).toBe(0);
+  });
+
+  describe("mergeCardImages", () => {
+    const { mergeCardImages } = __test;
+    const shown = (id: string) => ({ front: { image: `${id}-old`, thumb: `${id}-old` }, source: "own" as const });
+
+    it("keeps what was shown for a chunk still loading, and takes the new answer for one that arrived", () => {
+      const previous = new Map([["a", shown("a")], ["b", shown("b")]]);
+      const out = mergeCardImages([["a"], ["b"]], [undefined, [photo("b")]], previous)!;
+      expect(out.get("a")).toEqual(shown("a"));
+      expect(out.get("b")).toMatchObject({ front: { image: "b-f" } });
+    });
+
+    it("with every chunk loading the previous map stands, or nothing yet", () => {
+      const previous = new Map([["a", shown("a")]]);
+      expect(mergeCardImages([["a"]], [undefined], previous)).toBe(previous);
+      expect(mergeCardImages([["a"]], [undefined], undefined)).toBeUndefined();
+    });
+
+    it("no ids is an empty map", () => {
+      expect(mergeCardImages([], [], new Map([["a", shown("a")]]))!.size).toBe(0);
+    });
+  });
+});
+
 describe("ownStatusOf (NEO-720)", () => {
   it("a card whose request the collector closed reads closed, never waiting", () => {
     expect(ownStatusOf("closed")).toBe("closed");
