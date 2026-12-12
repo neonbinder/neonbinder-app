@@ -60,6 +60,7 @@ import schema from "./schema";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
+import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { syncPlayerAliases } from "./players";
 import { addPlayer, addTeam, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
@@ -2930,6 +2931,250 @@ describe("NEO-764 — publicTracking.scanPage never ships a label's private fiel
     ]) {
       expect(text, `value ${value}`).not.toContain(value);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-800 — the buyer's packing list: a holder of the token AND an order number
+// reads the cards in that order and nothing else about it.
+// ---------------------------------------------------------------------------
+
+describe("NEO-800 — publicTracking.packingList never ships an order's or a label's private fields", () => {
+  const PACK_TOKEN = "Pg3_-Er5Ty7Ui9Op1As2Df";
+  const PACK_OWNER = "user_guard_packing_seller_5b8e";
+  const NOW = 1_700_000_000_000;
+
+  test("the answer is the allowlist, key by key, and every forbidden value is absent", async () => {
+    const t = convexTest(schema, modules);
+    const fx = await seedCollectionCatalog(t);
+    const { labelId, saleId } = await t.run(async (ctx) => {
+      const labelId = await ctx.db.insert("labelPurchases", {
+        userId: PACK_OWNER,
+        easypostShipmentId: "shp_guard_pack_5b8e",
+        trackingCode: "9400guardpack5b8e0000000000",
+        costCents: 51733,
+        weightOz: 61211,
+        toAddress: {
+          name: "Packguard Recipient",
+          line1: "5173 Packguard Boulevard",
+          city: "Packguardcity",
+          state: "ZX",
+          postalCode: "51733",
+          country: "ZZ",
+        },
+        labelUrl: "https://guard-pack-labels.invalid/5b8e.png",
+        purchasedAt: NOW,
+        scanPageToken: PACK_TOKEN,
+      });
+      const saleId = await ctx.db.insert("marketplaceSales", {
+        ownerId: PACK_OWNER,
+        platform: "bsc",
+        orderId: "guard-pack-order-id-5b8e",
+        orderNo: "GP-5173",
+        orderDate: 1_744_444_444_444,
+        status: "GUARD_PACK_STATUS",
+        totals: { subtotalCents: 61739, shippingCents: 61741, feesCents: 61747, netCents: 61751, totalCents: 61757 },
+        items: [
+          {
+            platformCardId: "guard-pack-platform-card-5b8e",
+            cardId: fx.gooden1,
+            condition: "guard_pack_condition",
+            quantity: 3,
+            priceCents: 61763,
+            sellerSku: "guard-pack-sku-5b8e",
+            applied: true,
+            appliedAt: 1_755_555_555_555,
+            pulledAt: 1_766_666_666_666,
+            lastOnes: true,
+            shortBy: 61769,
+          },
+          {
+            platformCardId: "guard-pack-listed-card-5b8e",
+            condition: "guard_pack_condition",
+            quantity: 1,
+            priceCents: 61781,
+            applied: false,
+            problem: "unmatched",
+            listed: {
+              sport: "Guardpacksport",
+              sportId: fx.sportId,
+              year: "2021",
+              setName: "Guard Pack Set",
+              players: "Guard Pack Player",
+              cardNo: "GP7",
+              variant: "Base",
+              variantName: "Guard Pack Variant",
+              title: "Guard Pack Title",
+            },
+          },
+        ],
+        pullOpen: true,
+        firstSeenAt: 1_777_777_777_777,
+        lastUpdated: 1_788_888_888_888,
+        labelPurchaseId: labelId,
+      });
+      await ctx.db.insert("publicProfiles", {
+        userId: PACK_OWNER,
+        username: "guard-pack-handle-5b8e",
+        displayName: "Guard Pack Store",
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      return { labelId, saleId };
+    });
+
+    const result = await t.query(api.publicTracking.packingList, { token: PACK_TOKEN, order: "#gp-5173" });
+    expect(result).not.toBeNull();
+    const text = JSON.stringify(result);
+
+    // Exactly the allowlist.
+    expect(Object.keys(result!).sort()).toEqual(["lines", "more", "orderNo"]);
+    expect(Object.keys(result!.lines[0]).sort()).toEqual(["card", "quantity"]);
+    expect(Object.keys(result!.lines[0].card!).sort()).toEqual([
+      "cardName",
+      "cardNumber",
+      "players",
+      "season",
+      "setName",
+      "variant",
+    ]);
+    expect(Object.keys(result!.lines[1]).sort()).toEqual(["listed", "quantity"]);
+    expect(Object.keys(result!.lines[1].listed!).sort()).toEqual([
+      "cardNo",
+      "players",
+      "setName",
+      "title",
+      "variant",
+      "variantName",
+      "year",
+    ]);
+    // The words it is for.
+    expect(text).toContain("GP-5173");
+    expect(text).toContain("Guard Pack Player");
+
+    for (const key of [
+      "_id",
+      "_creationTime",
+      "ownerId",
+      "userId",
+      "platform",
+      "orderId",
+      "status",
+      "totals",
+      "priceCents",
+      "platformCardId",
+      "sellerSku",
+      "condition",
+      "applied",
+      "appliedAt",
+      "pulledAt",
+      "lastOnes",
+      "shortBy",
+      "problem",
+      "pullOpen",
+      "firstSeenAt",
+      "lastUpdated",
+      "labelPurchaseId",
+      "orderDate",
+      "sport",
+      "sportId",
+      "cardId",
+      "from",
+      "scanPageToken",
+      "toAddress",
+      "trackingCode",
+      "username",
+      "displayName",
+      "teams",
+      "features",
+      "printRun",
+      "listingTitle",
+    ]) {
+      expect(text, `key ${key}`).not.toContain(`"${key}"`);
+    }
+    for (const value of [
+      PACK_OWNER,
+      PACK_TOKEN,
+      saleId as string,
+      labelId as string,
+      fx.gooden1 as string,
+      fx.sportId as string,
+      "guard-pack-order-id-5b8e",
+      "GUARD_PACK_STATUS",
+      "guard_pack_condition",
+      "guard-pack-platform-card-5b8e",
+      "guard-pack-listed-card-5b8e",
+      "guard-pack-sku-5b8e",
+      "Guardpacksport",
+      "61739",
+      "61741",
+      "61747",
+      "61751",
+      "61757",
+      "61763",
+      "61769",
+      "61781",
+      "1744444444444",
+      "1755555555555",
+      "1766666666666",
+      "1777777777777",
+      "1788888888888",
+      "Packguard Recipient",
+      "5173 Packguard Boulevard",
+      "Packguardcity",
+      "51733",
+      "9400guardpack5b8e",
+      "shp_guard_pack_5b8e",
+      "guard-pack-labels.invalid",
+      "guard-pack-handle-5b8e",
+      "Guard Pack Store",
+      "bsc-ref-1",
+      "SKU-1",
+      "BSC Team",
+      "Pending Team",
+      "platform-attr",
+    ]) {
+      expect(text, `value ${value}`).not.toContain(value);
+    }
+  });
+
+  test("a wrong order, a wrong token and another owner's linked order are the same null", async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      const labelId = await ctx.db.insert("labelPurchases", {
+        userId: PACK_OWNER,
+        easypostShipmentId: "shp_guard_pack_miss",
+        trackingCode: "miss",
+        costCents: 1,
+        weightOz: 1,
+        toAddress: { name: "N", line1: "1", city: "C", state: "ZX", postalCode: "1", country: "ZZ" },
+        labelUrl: "https://guard-pack-labels.invalid/miss.png",
+        purchasedAt: NOW,
+        scanPageToken: PACK_TOKEN,
+      });
+      await ctx.db.insert("marketplaceSales", {
+        ownerId: "someone_else_entirely",
+        platform: "bsc",
+        orderId: "x",
+        orderNo: "THEIRS-1",
+        orderDate: NOW,
+        status: "SHIPPED",
+        totals: {},
+        items: [],
+        firstSeenAt: NOW,
+        lastUpdated: NOW,
+        labelPurchaseId: labelId,
+      });
+    });
+
+    const misses = [
+      await t.query(api.publicTracking.packingList, { token: PACK_TOKEN, order: "THEIRS-1" }),
+      await t.query(api.publicTracking.packingList, { token: PACK_TOKEN, order: "NOPE" }),
+      await t.query(api.publicTracking.packingList, { token: "Qq3_-Er5Ty7Ui9Op1As2Df", order: "THEIRS-1" }),
+      await t.query(api.publicTracking.packingList, { token: "", order: "THEIRS-1" }),
+      await t.query(api.publicTracking.packingList, { token: PACK_TOKEN, order: "" }),
+    ];
+    for (const miss of misses) expect(miss).toBeNull();
   });
 });
 

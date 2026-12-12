@@ -84,6 +84,7 @@ import { foldBscTargets, type ListingCopy } from "./lib/bscSheetPlan";
 import { hasListingCondition } from "./lib/listingReadiness";
 import { BSC_LISTED_BOUNDS, BSC_ORDER_BOUNDS, bscListedText } from "./lib/bscOrders";
 import { CatalogReader } from "./lib/catalogView";
+import { variantTypeKind } from "./variantRole";
 import { slotIds } from "./platformSlots";
 import { resolveBscTarget } from "./lib/bscHttp";
 import { cancelQueuedBscTeamChecksFor } from "./bscTeamPool";
@@ -2486,11 +2487,13 @@ export const seedMyTestCredentials = action({
     const wantsScanFixture = requested.includes(SCAN_FIXTURE_SELECTOR);
     const wantsEmptyScanFixture = requested.includes(EMPTY_SCAN_FIXTURE_SELECTOR);
     const wantsProblemScanFixture = requested.includes(PROBLEM_SCAN_FIXTURE_SELECTOR);
+    const wantsPackingFixture = requested.includes(PACKING_FIXTURE_SELECTOR);
     const sites = requested.filter(
       (site) =>
         site !== SCAN_FIXTURE_SELECTOR &&
         site !== EMPTY_SCAN_FIXTURE_SELECTOR &&
-        site !== PROBLEM_SCAN_FIXTURE_SELECTOR,
+        site !== PROBLEM_SCAN_FIXTURE_SELECTOR &&
+        site !== PACKING_FIXTURE_SELECTOR,
     );
     const seeded: SeededSite[] = [];
 
@@ -2516,6 +2519,14 @@ export const seedMyTestCredentials = action({
         { userId },
       );
       seeded.push({ site: PROBLEM_SCAN_FIXTURE_SELECTOR, stored: problemFixture.applied });
+    }
+
+    if (wantsPackingFixture) {
+      const packingFixture: ScanFixtureResult = await ctx.runMutation(
+        internal.testing.seedMyTestPackingLabel,
+        { userId },
+      );
+      seeded.push({ site: PACKING_FIXTURE_SELECTOR, stored: packingFixture.applied });
     }
 
     for (const site of sites) {
@@ -2912,6 +2923,20 @@ const FAILED_SCAN_FIXTURE_TRACKING_CODE = "0004012345678901234567890123477";
 const FAILED_SCAN_FIXTURE_RECIPIENT = "Scan Fixture Failed Buyer";
 
 /**
+ * NEO-800 — a fourth option on the scan fixture: ONE label row for the packing
+ * list spec, with a buyer link and no scans (status `pre_transit`), addressed
+ * to "Packing Fixture Buyer". The spec links an order to it through Label
+ * History's "Edit orders" dialog (the order comes from
+ * `seedMyTestPackingOrder`), then reads the buyer's packing list. Not a site;
+ * never triggers a marketplace login.
+ */
+const PACKING_FIXTURE_SELECTOR = "label-packing";
+const PACKING_FIXTURE_SHIPMENT_ID = "shp_e2escanfixture0000000000000005";
+const PACKING_FIXTURE_TRACKER_ID = "trk_e2escanfixture0000000000000005";
+const PACKING_FIXTURE_TRACKING_CODE = "0004012345678901234567890123466";
+const PACKING_FIXTURE_RECIPIENT = "Packing Fixture Buyer";
+
+/**
  * Synthetic EasyPost identifiers. `by_shipment` on this id is what makes the
  * seed idempotent — a re-run finds the row it wrote last time instead of
  * filing a second one, so a worker account never accumulates fixture rows.
@@ -3291,6 +3316,70 @@ export const seedMyTestProblemLabels = internalMutation({
       purchaseIds: [returned._id, failed._id],
       applied: true,
     };
+  },
+});
+
+/**
+ * NEO-800: file the packing-list spec's label: "Packing Fixture Buyer", bought
+ * and not yet scanned (a buyer link, status `pre_transit`, no scans), no order
+ * on it. Same safety as {@link seedMyTestEmptyLabel} (internal, fails closed in
+ * production, writes only through the product's own purchase writer,
+ * idempotent by its shipment id, never deletes). `applied` is true once the
+ * row exists.
+ */
+export const seedMyTestPackingLabel = internalMutation({
+  args: { userId: v.string() },
+  returns: v.object({
+    purchaseId: v.id("labelPurchases"),
+    scans: v.number(),
+    applied: v.boolean(),
+  }),
+  handler: async (ctx, args): Promise<ScanFixtureResult> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test scan seeding is not enabled on this deployment");
+    }
+
+    const findRow = async () =>
+      await ctx.db
+        .query("labelPurchases")
+        .withIndex("by_shipment", (q) => q.eq("easypostShipmentId", PACKING_FIXTURE_SHIPMENT_ID))
+        .filter((q) => q.eq(q.field("userId"), args.userId))
+        .first();
+
+    let row = await findRow();
+    if (!row) {
+      await ctx.runMutation(internal.shipping.recordLabelPurchase, {
+        userId: args.userId,
+        easypostShipmentId: PACKING_FIXTURE_SHIPMENT_ID,
+        trackingCode: PACKING_FIXTURE_TRACKING_CODE,
+        costCents: 78,
+        weightOz: 1,
+        toAddress: {
+          name: PACKING_FIXTURE_RECIPIENT,
+          line1: "1 Capitol Way N",
+          city: "Olympia",
+          state: "WA",
+          postalCode: "98501",
+          country: "US",
+        },
+        labelUrl: "https://easypost-files.invalid/e2e-scan-fixture-packing-label.png",
+        tracker: {
+          trackerId: PACKING_FIXTURE_TRACKER_ID,
+          status: "pre_transit",
+          updatedAt: Date.now(),
+          scans: [],
+        },
+      });
+      row = await findRow();
+      if (!row) {
+        throw new Error("Packing scan fixture: purchase row was not written");
+      }
+    }
+    if (row.scanPageToken === undefined) {
+      await ctx.db.patch(row._id, { scanPageToken: newScanPageToken() });
+    }
+    await ensureScanFixtureProfile(ctx, args.userId);
+    return { purchaseId: row._id, scans: 0, applied: true };
   },
 });
 
@@ -4253,6 +4342,175 @@ export const seedMyTestPickOrder = mutation({
       applied += r.applied;
     }
     return { saleId: recorded.saleId, lines: order.items.length, applied };
+  },
+});
+
+// ── NEO-800: a shipped BuySportsCards order to pack, for the packing list spec ─
+
+/** The reference seed's set the packing order's cards are read from. */
+const PACKING_SEED_SET = { season: "2024", name: "Topps Chrome" } as const;
+/** Rows the packing seed looks through for the set and its variant rows. */
+const PACKING_SEED_SCAN = 200;
+
+/**
+ * NEO-800 — a SHIPPED BuySportsCards order on the CALLER's account whose lines
+ * name cards of the reference seed's 2024 Topps Chrome, for the buyer's packing
+ * list spec. Unlike {@link seedMyTestPickOrder} it needs no box and takes no
+ * copy: the order is written already applied (`applied: true`, no `from`, so
+ * the packing list draws each card) and shipped, so it never reaches the Pick
+ * List. Each `cards` entry is `{ cardNumber, quantity, insert? }`: the card
+ * with that number on the set's Base, or, with `insert`, on that Insert row
+ * (for example "Future Stars"); the set, the Base or insert row and the card
+ * are each exactly one or it refuses. `listedLines` (at most
+ * `PICK_SEED_MAX_LISTED`) adds one line per entry that NB has no card for and
+ * that carries the sale's own words (year, set, players, optional card number,
+ * variant "Base"), as a real order NB could not match would.
+ *
+ * The order: `orderId` = `TEST_SALE_ORDER_PREFIX` + `orderNo` (so the poll
+ * never re-reads it), `orderNo` the spec's own token, status SHIPPED, $1.00 a
+ * copy. Seeding an `orderNo` that exists changes nothing and returns it.
+ * Linking it to a label is the seller's step in Label History.
+ *
+ * Safety, in the same shape as `seedMyTestPickOrder`: fails closed in
+ * production (`TESTING_RESET_SECRET` is unset there); writes only the CALLER's
+ * sale (no owner argument to spoof); calls no marketplace.
+ */
+export const seedMyTestPackingOrder = mutation({
+  args: {
+    orderNo: v.string(),
+    cards: v.optional(
+      v.array(v.object({ cardNumber: v.string(), quantity: v.number(), insert: v.optional(v.string()) })),
+    ),
+    listedLines: v.optional(v.array(v.object({ cardNumber: v.optional(v.string()), players: v.string() }))),
+  },
+  returns: v.object({ saleId: v.id("marketplaceSales"), lines: v.number() }),
+  handler: async (ctx, args) => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("The packing-order seed is not enabled on this deployment");
+    }
+    const ownerId = await getCurrentUserId(ctx);
+    if (!ownerId) throw new Error("Not authenticated");
+    if (!PICK_SEED_ORDER_NO_RE.test(args.orderNo)) throw new Error("orderNo must be one token (letters, digits, - or _)");
+
+    const orderId = `${TEST_SALE_ORDER_PREFIX}${args.orderNo}`;
+    const existing = await ctx.db
+      .query("marketplaceSales")
+      .withIndex("by_owner_platform_order", (q) => q.eq("ownerId", ownerId).eq("platform", "bsc").eq("orderId", orderId))
+      .unique();
+    if (existing) return { saleId: existing._id, lines: existing.items.length };
+
+    const cards = args.cards ?? [];
+    const wantListed = args.listedLines ?? [];
+    if (cards.length + wantListed.length === 0 || cards.length > PICK_SEED_MAX_CARDS) {
+      throw new Error(`cards must name up to ${PICK_SEED_MAX_CARDS} cards, and the order needs at least one line`);
+    }
+    if (wantListed.length > PICK_SEED_MAX_LISTED) {
+      throw new Error(`listedLines may name at most ${PICK_SEED_MAX_LISTED} lines`);
+    }
+    const listedLines = wantListed.map((line, i): { players: string; cardNo?: string } => {
+      const players = bscListedText(line.players, BSC_LISTED_BOUNDS.players);
+      const rawNo = (line.cardNumber ?? "").trim();
+      const cardNo = rawNo === "" ? undefined : bscListedText(rawNo, BSC_LISTED_BOUNDS.cardNo);
+      if (players === null || cardNo === null) {
+        throw new Error(`listedLines[${i}] needs players, and a card number only if any, within bounds`);
+      }
+      return { players, ...(cardNo !== undefined ? { cardNo } : {}) };
+    });
+
+    // The seed's set: exactly one set row of that name whose season matches.
+    const reader = new CatalogReader(ctx);
+    const named = (
+      await ctx.db
+        .query("selectorOptions")
+        .withIndex("by_value", (q) => q.eq("value", PACKING_SEED_SET.name))
+        .take(PACKING_SEED_SCAN)
+    ).filter((row) => row.level === "setName");
+    const sets = [];
+    for (const row of named) {
+      const ref = await reader.setRef(row._id);
+      if (ref && ref.season === PACKING_SEED_SET.season) sets.push(ref);
+    }
+    if (sets.length !== 1) {
+      throw new Error(`Expected exactly one ${PACKING_SEED_SET.season} ${PACKING_SEED_SET.name}, found ${sets.length}`);
+    }
+    const set = sets[0];
+    const types = await ctx.db
+      .query("selectorOptions")
+      .withIndex("by_level_and_parent", (q) => q.eq("level", "variantType").eq("parentId", set._id))
+      .take(PACKING_SEED_SCAN);
+
+    const now = Date.now();
+    const items: Doc<"marketplaceSales">["items"] = [];
+    for (const [i, want] of cards.entries()) {
+      if (!Number.isInteger(want.quantity) || want.quantity < 1 || want.quantity > PICK_SEED_MAX_QUANTITY) {
+        throw new Error(`quantity must be 1-${PICK_SEED_MAX_QUANTITY}`);
+      }
+      // The row the card hangs off: the set's Base, or the named Insert row.
+      let rows: Array<Id<"selectorOptions">>;
+      if (want.insert === undefined) {
+        rows = types.filter((type) => variantTypeKind(type) === "base").map((type) => type._id);
+      } else {
+        rows = [];
+        for (const type of types.filter((row) => variantTypeKind(row) === "insert")) {
+          const inserts = await ctx.db
+            .query("selectorOptions")
+            .withIndex("by_level_and_parent", (q) => q.eq("level", "insert").eq("parentId", type._id))
+            .take(PACKING_SEED_SCAN);
+          rows.push(...inserts.filter((row) => row.value === want.insert).map((row) => row._id));
+        }
+      }
+      if (rows.length !== 1) {
+        throw new Error(`Expected one ${want.insert ?? "Base"} row in the set, found ${rows.length}`);
+      }
+      const matches = await ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option_and_number", (q) => q.eq("selectorOptionId", rows[0]).eq("cardNumber", want.cardNumber))
+        .take(2);
+      if (matches.length !== 1) {
+        throw new Error(`Expected one card #${want.cardNumber} on ${want.insert ?? "Base"}, found ${matches.length}`);
+      }
+      items.push({
+        platformCardId: `nb-test-packing-card-${i + 1}`,
+        cardId: matches[0]._id,
+        condition: "near_mint",
+        quantity: want.quantity,
+        priceCents: 100,
+        applied: true,
+        appliedAt: now,
+      });
+    }
+    for (const [i, line] of listedLines.entries()) {
+      items.push({
+        platformCardId: `nb-test-packing-listed-${i + 1}`,
+        condition: "near_mint",
+        quantity: 1,
+        priceCents: 100,
+        applied: false,
+        problem: "unmatched",
+        listed: {
+          ...(set.year ? { year: set.year.name } : {}),
+          setName: `${set.season} ${set.name}`,
+          players: line.players,
+          ...(line.cardNo !== undefined ? { cardNo: line.cardNo } : {}),
+          variant: "Base",
+        },
+      });
+    }
+
+    const subtotalCents = items.reduce((sum, item) => sum + item.quantity * item.priceCents, 0);
+    const saleId = await ctx.db.insert("marketplaceSales", {
+      ownerId,
+      platform: "bsc",
+      orderId,
+      orderNo: args.orderNo,
+      orderDate: now,
+      status: "SHIPPED",
+      totals: { subtotalCents, totalCents: subtotalCents },
+      items,
+      firstSeenAt: now,
+      lastUpdated: now,
+    });
+    return { saleId, lines: items.length };
   },
 });
 

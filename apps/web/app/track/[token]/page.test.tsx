@@ -6,13 +6,16 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { formatScanTime } from "@/lib/shipping/tracking-status";
 
 const queries = vi.hoisted(() => ({
   scanPage: undefined as unknown,
   /** Every `scanPage` call's args, `"skip"` included. */
   scanPageArgs: [] as unknown[],
+  /** NEO-800 — what `packingList` answers, and every call's args (`"skip"` included). */
+  packing: undefined as unknown,
+  packingArgs: [] as unknown[],
 }));
 
 vi.mock("convex/react", () => ({
@@ -22,13 +25,17 @@ vi.mock("convex/react", () => ({
       queries.scanPageArgs.push(args);
       return args === "skip" ? undefined : queries.scanPage;
     }
+    if (name.includes("packingList")) {
+      queries.packingArgs.push(args);
+      return args === "skip" ? undefined : queries.packing;
+    }
     return undefined;
   },
 }));
 
 vi.mock("@/convex/_generated/api", () => ({
   api: {
-    publicTracking: { scanPage: "publicTracking:scanPage" },
+    publicTracking: { scanPage: "publicTracking:scanPage", packingList: "publicTracking:packingList" },
     publicProfile: { getPublicProfileByUsername: "publicProfile:getPublicProfileByUsername" },
   },
 }));
@@ -76,6 +83,8 @@ function renderAt(path: string) {
 beforeEach(() => {
   queries.scanPage = undefined;
   queries.scanPageArgs = [];
+  queries.packing = undefined;
+  queries.packingArgs = [];
 });
 
 afterEach(() => {
@@ -210,7 +219,9 @@ describe("a letter with scans", () => {
 
   it("carries no Check button, name, address, tracking number, cost or weight", () => {
     renderAt(`/track/${TOKEN}`);
-    expect(screen.queryByRole("button")).toBeNull();
+    // NEO-800: the one button is the order box's own.
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Show my cards"]);
+    expect(screen.queryByRole("button", { name: /check/i })).toBeNull();
     expect(document.body.textContent).not.toMatch(/\$\d|\boz\b|tracking number/i);
   });
 
@@ -520,5 +531,247 @@ describe("a link that goes nowhere", () => {
     queries.scanPage = null;
     renderAt(`/track/${TOKEN}`);
     expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex");
+  });
+});
+
+/**
+ * NEO-800 — the packing list: an order number in a box (or in `?order=`) shows
+ * that order's cards. One miss message for every miss; Back steps back to the
+ * bare page.
+ */
+describe("the packing list", () => {
+  const CARD_LINE = {
+    quantity: 2,
+    card: {
+      season: "2024",
+      setName: "Topps Chrome",
+      cardNumber: "13",
+      players: [{ name: "Elly De La Cruz" }],
+      variant: { level: "insert", kind: "parallel", name: "Gold Refractor", insertName: null },
+    },
+    photo: { thumbUrl: "https://storage.example/thumb.jpg", imageUrl: "https://storage.example/full.jpg" },
+  };
+  const LISTED_LINE = { quantity: 1, listed: { year: "2021", setName: "Score", players: "Justin Fields", cardNo: "TB2", variant: "Insert", variantName: "1991 Throwback" } };
+  const BARE_LINE = { quantity: 3 };
+  const ANSWER = { orderNo: "1234", lines: [CARD_LINE, LISTED_LINE, BARE_LINE], more: 0 };
+
+  /** Shows where the router is, and steps back, so a test can watch the history. */
+  function Where() {
+    const location = useLocation();
+    const navigate = useNavigate();
+    return (
+      <>
+        <output aria-label="location">{location.pathname + location.search}</output>
+        <button type="button" onClick={() => void navigate(-1)}>
+          history back
+        </button>
+      </>
+    );
+  }
+
+  function renderWithHistory(path: string) {
+    return render(
+      <MemoryRouter initialEntries={[`/track/${TOKEN}`, path]} initialIndex={1}>
+        <Where />
+        <Routes>
+          <Route path="/track/:token" element={<BuyerScanPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+
+  const box = () => screen.getByRole("textbox", { name: "Order number" }) as HTMLInputElement;
+
+  beforeEach(() => {
+    queries.scanPage = OUT_FOR_DELIVERY;
+  });
+
+  it("shows the box and its button, and asks nothing until an order is named", () => {
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByRole("heading", { level: 2, name: "What's in your envelope" })).toBeTruthy();
+    expect(box().value).toBe("");
+    expect(screen.getByRole("button", { name: "Show my cards" })).toBeTruthy();
+    expect(queries.packingArgs.every((a) => a === "skip")).toBe(true);
+  });
+
+  it("asks on submit, never per keystroke, with the token and the order as typed", () => {
+    queries.packing = ANSWER;
+    renderAt(`/track/${TOKEN}`);
+    fireEvent.change(box(), { target: { value: "12" } });
+    fireEvent.change(box(), { target: { value: "#1234" } });
+    expect(queries.packingArgs.every((a) => a === "skip")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Show my cards" }));
+    expect(queries.packingArgs.at(-1)).toEqual({ token: TOKEN, order: "1234" });
+    expect(box().value).toBe("1234");
+  });
+
+  it("opens the list from ?order= with the box filled in", () => {
+    queries.packing = ANSWER;
+    renderAt(`/track/${TOKEN}?order=1234`);
+    expect(box().value).toBe("1234");
+    expect(queries.packingArgs.at(-1)).toEqual({ token: TOKEN, order: "1234" });
+    expect(screen.getByRole("heading", { level: 3, name: "Order 1234" })).toBeTruthy();
+  });
+
+  it("pushes the order into the URL, so Back returns to the bare page", () => {
+    queries.packing = ANSWER;
+    renderWithHistory(`/track/${TOKEN}`);
+    fireEvent.change(box(), { target: { value: "1234" } });
+    fireEvent.submit(box().closest("form")!);
+    expect(screen.getByLabelText("location").textContent).toBe(`/track/${TOKEN}?order=1234`);
+    fireEvent.click(screen.getByRole("button", { name: "history back" }));
+    expect(screen.getByLabelText("location").textContent).toBe(`/track/${TOKEN}`);
+    expect(box().value).toBe("");
+  });
+
+  it("lists each line's card: the set, the number, the players and the copies going", () => {
+    queries.packing = ANSWER;
+    renderAt(`/track/${TOKEN}?order=1234`);
+    const items = within(screen.getByRole("list", { name: "" })).getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    expect(items[0].textContent).toContain("Elly De La Cruz");
+    expect(items[0].textContent).toContain("2024 Topps Chrome Gold Refractor");
+    expect(items[0].textContent).toContain("#13");
+    expect(items[0].textContent).toContain("Quantity: 2");
+    // The seller's photo of the copy sold stands in for the drawn card.
+    expect(items[0].querySelector("img")?.getAttribute("src")).toBe("https://storage.example/thumb.jpg");
+    // A line NB has no card for is worded from the sale, through the Pick List's own rule.
+    expect(items[1].textContent).toContain("2021 Score 1991 Throwback #TB2 · Justin Fields");
+    // A line with nothing to say shows its count beside the drawn card.
+    expect(items[2].textContent).toContain("An item from this order");
+    expect(items[2].textContent).toContain("Quantity: 3");
+    // A line NB has no card for is never called a card: the count says items.
+    expect(screen.getByText("6 items")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Start your own binder" })).toBeTruthy();
+  });
+
+  it("shows no price, however the order was priced", () => {
+    queries.packing = ANSWER;
+    renderAt(`/track/${TOKEN}?order=1234`);
+    expect(document.body.textContent).not.toMatch(/\$\d/);
+  });
+
+  it("says how many more items are not shown, always as items, and leaves the count off", () => {
+    queries.packing = { ...ANSWER, lines: [CARD_LINE], more: 4 };
+    renderAt(`/track/${TOKEN}?order=1234`);
+    expect(screen.getByText("4 more items in this order aren't shown here.")).toBeTruthy();
+    expect(screen.queryByText(/^\d+ (cards?|items?)$/)).toBeNull();
+  });
+
+  it("counts cards when every line is a card, and items when any line is not (the Pick List's sectionCount)", () => {
+    queries.packing = { orderNo: "1234", lines: [CARD_LINE, { ...CARD_LINE, quantity: 1 }], more: 0 };
+    renderAt(`/track/${TOKEN}?order=1234`);
+    expect(screen.getByText("3 cards")).toBeTruthy();
+    expect(screen.getByText("Order 1234: 3 cards.")).toBeTruthy();
+  });
+
+  it("says one item, not one cards, for a single unmatched copy", () => {
+    queries.packing = { orderNo: "1234", lines: [{ quantity: 1 }], more: 0 };
+    renderAt(`/track/${TOKEN}?order=1234`);
+    expect(screen.getByText("1 item")).toBeTruthy();
+    expect(screen.getByText("Order 1234: 1 item.")).toBeTruthy();
+  });
+
+  it("answers every miss with the one message, which never says whether the order exists", () => {
+    queries.packing = null;
+    renderAt(`/track/${TOKEN}?order=9999`);
+    const miss = screen.getByText("We can't find that order number. Check it and try again.");
+    expect(miss).toBeTruthy();
+    expect(miss.textContent).not.toMatch(/exist|not on|another|wrong label|someone/i);
+    expect(screen.queryByRole("list", { name: "" })).toBeNull();
+  });
+
+  it("keeps the scans when the order is missed", () => {
+    queries.packing = null;
+    renderAt(`/track/${TOKEN}?order=9999`);
+    expect(screen.getByRole("heading", { level: 1, name: "Your cards are in the mail" })).toBeTruthy();
+    expect(scanItems()).toHaveLength(4);
+  });
+
+  it("asks for a number rather than asking the server with nothing", () => {
+    renderAt(`/track/${TOKEN}`);
+    fireEvent.click(screen.getByRole("button", { name: "Show my cards" }));
+    expect(screen.getByText("Type your order number to see your cards.")).toBeTruthy();
+    expect(queries.packingArgs.every((a) => a === "skip")).toBe(true);
+  });
+
+  it("names the box with a real label, still called Order number", () => {
+    renderAt(`/track/${TOKEN}`);
+    const label = screen.getByText("Order number", { selector: "label" }) as HTMLLabelElement;
+    expect(label.htmlFor).toBe(box().id);
+    expect(box().id).not.toBe("");
+    expect(box().hasAttribute("aria-labelledby")).toBe(false);
+  });
+
+  it("describes the box by the blank message, and marks it invalid", () => {
+    renderAt(`/track/${TOKEN}`);
+    expect(box().hasAttribute("aria-invalid")).toBe(false);
+    expect(box().hasAttribute("aria-describedby")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Show my cards" }));
+    const blank = screen.getByText("Type your order number to see your cards.");
+    expect(box().getAttribute("aria-invalid")).toBe("true");
+    expect(box().getAttribute("aria-describedby")).toBe(blank.id);
+    expect(blank.closest("form")).toBe(box().closest("form"));
+  });
+
+  it("describes the box by the miss message, inside the form, and marks it invalid", () => {
+    queries.packing = null;
+    renderAt(`/track/${TOKEN}?order=9999`);
+    const miss = screen.getByText("We can't find that order number. Check it and try again.");
+    expect(miss.getAttribute("role")).toBe("alert");
+    expect(miss.closest("form")).toBe(box().closest("form"));
+    expect(box().getAttribute("aria-invalid")).toBe("true");
+    expect(box().getAttribute("aria-describedby")).toBe(miss.id);
+  });
+
+  it("answers a number over 64 characters with the miss message, not the blank one, and asks nothing", () => {
+    renderAt(`/track/${TOKEN}`);
+    fireEvent.change(box(), { target: { value: "9".repeat(65) } });
+    fireEvent.click(screen.getByRole("button", { name: "Show my cards" }));
+    expect(screen.getByText("We can't find that order number. Check it and try again.")).toBeTruthy();
+    expect(screen.queryByText("Type your order number to see your cards.")).toBeNull();
+    expect(queries.packingArgs.every((a) => a === "skip")).toBe(true);
+    // Nothing but a "#" is still blank.
+    fireEvent.change(box(), { target: { value: " # " } });
+    fireEvent.click(screen.getByRole("button", { name: "Show my cards" }));
+    expect(screen.getByText("Type your order number to see your cards.")).toBeTruthy();
+    expect(screen.queryByText("We can't find that order number. Check it and try again.")).toBeNull();
+  });
+
+  it("re-mounts the miss alert on a repeat submit, so it is read again, with no new history entry", () => {
+    queries.packing = null;
+    renderWithHistory(`/track/${TOKEN}?order=9999`);
+    const first = screen.getByText("We can't find that order number. Check it and try again.");
+    fireEvent.submit(box().closest("form")!);
+    const second = screen.getByText("We can't find that order number. Check it and try again.");
+    expect(second).not.toBe(first);
+    expect(first.isConnected).toBe(false);
+    expect(screen.getByLabelText("location").textContent).toBe(`/track/${TOKEN}?order=9999`);
+    fireEvent.click(screen.getByRole("button", { name: "history back" }));
+    expect(screen.getByLabelText("location").textContent).toBe(`/track/${TOKEN}`);
+  });
+
+  it("reads the summary again on a repeat hit: cleared for a beat, then said again", () => {
+    vi.useFakeTimers();
+    try {
+      queries.packing = ANSWER;
+      renderAt(`/track/${TOKEN}?order=1234`);
+      const said = "Order 1234: 6 items.";
+      expect(screen.getByText(said)).toBeTruthy();
+      fireEvent.submit(box().closest("form")!);
+      expect(screen.queryByText(said)).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(screen.getByText(said)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is not shown on the not-found screen, which asks nothing", () => {
+    queries.scanPage = null;
+    renderAt(`/track/${TOKEN}?order=1234`);
+    expect(screen.queryByRole("textbox", { name: "Order number" })).toBeNull();
   });
 });

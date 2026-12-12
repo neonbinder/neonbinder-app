@@ -53,3 +53,11 @@ resolved before push, not left for CI to find.
 **NEO-358 (2026-10-23):** to typecheck client code against a module codegen hasn't listed yet, a temporary shim using `ApiFromModules<{ collection: typeof import("../convex/collection") }>` gives real types for a one-off `tsc` run; delete the shim afterwards. When a deployment is configured, `npx convex codegen --typecheck disable` from `apps/web` regenerates `api.d.ts` properly.
 
 **NEO-359 (2026-10-24):** in a ticket worktree with no `CONVEX_DEPLOYMENT`, `npx convex codegen --typecheck disable` refuses ("No CONVEX_DEPLOYMENT set") before doing anything, so the two-line hand edit above is the codegen step there.
+
+**Adding functions to an EXISTING module needs no codegen at all (NEO-800).**
+`convex/_generated/api.d.ts` is tracked and declares each module as
+`typeof shipping`, so a new `export const` in `shipping.ts` shows up in `api.*` /
+`internal.*` types the moment it is written (the convex typecheck proves it). Only
+a brand-new module file needs a new `import type` line there. A brief that says
+"make sure the generated API types exist" is satisfied without a deployment when
+the change only adds functions to existing modules and schema fields.

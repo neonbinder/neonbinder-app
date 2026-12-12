@@ -4,6 +4,8 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import NeonButton from "@/components/modules/NeonButton";
+import OrderPicker from "@/components/modules/OrderPicker";
+import type { Id } from "@/convex/_generated/dataModel";
 import { ShippingLabel } from "@/components/modules/ShippingLabel";
 import { Input } from "@/components/primitives/Input";
 import { Textarea } from "@/components/primitives/Textarea";
@@ -78,6 +80,14 @@ export default function ShippingLabelsPage() {
   const [quotes, setQuotes] = useState<Partial<Record<number, LetterQuote>>>({});
   const [rating, setRating] = useState(false);
   const [buying, setBuying] = useState(false);
+  /**
+   * NEO-800 — the orders this envelope ships, ticked in the picker above Buy.
+   * Sent with the purchase, cleared after every successful buy (the next
+   * package is a different envelope), and not reset by clearForm().
+   */
+  const [orderIds, setOrderIds] = useState<Array<Id<"marketplaceSales">>>([]);
+  /** True after a buy whose orders were asked for and did not end up on the label. */
+  const [ordersNotLinked, setOrdersNotLinked] = useState(false);
   /**
    * True after a purchase whose print dialog failed. Blocks auto-rating so the
    * page cannot cheerfully re-price and offer to buy a SECOND label for a
@@ -323,13 +333,19 @@ export default function ShippingLabelsPage() {
     if (!quote) return;
     setBuying(true);
     setPostageError("");
+    setOrdersNotLinked(false);
     try {
       const bought = await buyLetterLabel({
         shipmentId: quote.shipmentId,
         rateId: quote.rateId,
         weightOz,
         to,
+        ...(orderIds.length > 0 ? { saleIds: orderIds } : {}),
       });
+      // The label is bought: the next one starts with no orders ticked, and a
+      // link that did not take is said while the seller is still here.
+      setOrderIds([]);
+      setOrdersNotLinked(!bought.ordersLinked);
       // The purchase exists from here on, whatever printing does next — the
       // tracking note must show on the print-failure path too.
       setLastPurchase({
@@ -385,7 +401,7 @@ export default function ShippingLabelsPage() {
     } finally {
       setBuying(false);
     }
-  }, [buyLetterLabel, clearForm, quotes, to, weightOz]);
+  }, [buyLetterLabel, clearForm, orderIds, quotes, to, weightOz]);
 
   // Waiting on the return address query.
   if (saved === undefined) {
@@ -710,6 +726,13 @@ export default function ShippingLabelsPage() {
               </p>
             </fieldset>
 
+            <OrderPicker
+              legend="Orders in this envelope"
+              selected={orderIds}
+              onChange={setOrderIds}
+              disabled={buying}
+            />
+
             <div className="flex flex-col items-center">
               {/* One button, and it never shows without its price: it is inert
                   until the selected weight's quote is in hand, so the money is
@@ -776,6 +799,25 @@ export default function ShippingLabelsPage() {
             ? "Heads up — the label's ready, but it couldn't be saved to your Label History. Print or save it now; it won't be reprintable from here."
             : ""}
         </p>
+
+        {/* NEO-800 — the label is bought but its orders did not attach. Said
+            here, with the way out beside it, while the seller is looking. Always
+            mounted so the announcement is reliable. */}
+        <p role="status" aria-live="polite" className="text-sm text-neon-yellow-text text-center">
+          {ordersNotLinked
+            ? "Heads up — the label's bought, but its orders didn't link. Add them from Label History."
+            : ""}
+        </p>
+        {ordersNotLinked && (
+          <p className="text-sm text-center">
+            <Link
+              to="/print/labels"
+              className="text-neon-teal-text hover:decoration-2 underline focus-outline rounded-sm"
+            >
+              Open Label History
+            </Link>
+          </p>
+        )}
 
         {/* Always mounted so the announcement is reliable. Postage failures are
             seller-actionable ("address not found", "insufficient funds"), so the

@@ -40,7 +40,20 @@ describe("PrivacyPage", () => {
 
   it("shows the last-updated date", () => {
     renderPrivacy();
-    expect(screen.getByText("December 10, 2026").getAttribute("datetime")).toBe("2026-12-10");
+    expect(screen.getByText("December 11, 2026").getAttribute("datetime")).toBe("2026-12-11");
+  });
+
+  it("says what a buyer with the link and an order number sees, and that a linked order joins the label's address (NEO-800)", () => {
+    renderPrivacy();
+    const labels = screen;
+    expect(labels.getByText(/types the number of an order linked to it sees that order.s cards/)).toBeTruthy();
+    expect(
+      labels.getByText(/For a card NeonBinder couldn.t match, they see the listing.s own title and description of it instead\. They never see prices\./),
+    ).toBeTruthy();
+    expect(labels.queryByText(/and nothing else/)).toBeNull();
+    // The old "nothing else" closing the scan-page line is gone: it was no longer all they see.
+    expect(labels.queryByText(/may load from a web address you chose\), nothing else/)).toBeNull();
+    expect(screen.getByText(/the order is joined to the address on that label, which you typed in yourself/)).toBeTruthy();
   });
 
   it("says a scan cropped by hand is read again by the same services (NEO-481)", () => {

@@ -2841,6 +2841,89 @@ describe("NEO-764: the buyer scan page read is public by intent, and answers a s
   });
 });
 
+describe("NEO-800: the packing list read is public by intent; the label-order functions are the signed-in seller's own", () => {
+  test("publicTracking.packingList answers an anonymous caller, and a malformed token or order as the same null", async () => {
+    const t = convexTest(schema, modules);
+    await expect(
+      t.query(api.publicTracking.packingList, { token: "Zz9_-Yy8Xx7Ww6Vv5Uu4Tt", order: "1234" }),
+    ).resolves.toBeNull();
+    await expect(t.query(api.publicTracking.packingList, { token: "", order: "1234" })).resolves.toBeNull();
+    await expect(
+      t.query(api.publicTracking.packingList, { token: "Zz9_-Yy8Xx7Ww6Vv5Uu4Tt", order: "" }),
+    ).resolves.toBeNull();
+  });
+
+  test("the seller's reads answer an anonymous caller with nothing", async () => {
+    const t = convexTest(schema, modules);
+    await expect(t.query(api.shipping.recentOrdersForLabels, {})).resolves.toEqual([]);
+    await expect(t.query(api.shipping.listMyLabelOrders, {})).resolves.toEqual([]);
+  });
+
+  test("shipping.setLabelOrders rejects an anonymous caller and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { purchaseId, saleId } = await t.run(async (ctx) => ({
+      purchaseId: await ctx.db.insert("labelPurchases", {
+        userId: "someone",
+        easypostShipmentId: "shp_anon_800",
+        trackingCode: "t",
+        costCents: 1,
+        weightOz: 1,
+        toAddress: { name: "N", line1: "1", city: "C", state: "TX", postalCode: "1", country: "US" },
+        labelUrl: "https://easypost-files.invalid/a.png",
+        purchasedAt: 1,
+      }),
+      saleId: await ctx.db.insert("marketplaceSales", {
+        ownerId: "someone",
+        platform: "bsc",
+        orderId: "o",
+        orderNo: "1",
+        orderDate: 1,
+        status: "READY_TO_SHIP",
+        totals: {},
+        items: [],
+        firstSeenAt: 1,
+        lastUpdated: 1,
+      }),
+    }));
+    await expect(t.mutation(api.shipping.setLabelOrders, { purchaseId, saleIds: [saleId] })).rejects.toThrow(
+      /Not authenticated/,
+    );
+    expect((await t.run(async (ctx) => ctx.db.get(saleId)))?.labelPurchaseId).toBeUndefined();
+  });
+
+  describe("testing.seedMyTestPackingOrder is locked like the other testing seeds", () => {
+    const args = { orderNo: "PK1", cards: [{ cardNumber: "2", quantity: 1 }] };
+    const written = (t: ReturnType<typeof convexTest>) =>
+      t.run(async (ctx) => (await ctx.db.query("marketplaceSales").collect()).length);
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    test("refuses an anonymous caller", async () => {
+      vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+      const t = convexTest(schema, modules);
+      await expect(t.mutation(api.testing.seedMyTestPackingOrder, args)).rejects.toThrow(/Not authenticated/);
+      expect(await written(t)).toBe(0);
+    });
+
+    test("throws and writes nothing when TESTING_RESET_SECRET is unset", async () => {
+      vi.stubEnv("TESTING_RESET_SECRET", "");
+      const t = convexTest(schema, modules);
+      await expect(t.withIdentity(SIGNED_IN).mutation(api.testing.seedMyTestPackingOrder, args)).rejects.toThrow(
+        /not enabled on this deployment/,
+      );
+      expect(await written(t)).toBe(0);
+    });
+  });
+
+  test("linkOrdersAtPurchase and recordLabelPurchase are not public functions", () => {
+    const src = readFileSync(join(__dirname, "shipping.ts"), "utf8");
+    expect(src).toMatch(/export const linkOrdersAtPurchase = internalMutation\(/);
+    expect(src).toMatch(/export const recordLabelPurchase = internalMutation\(/);
+  });
+});
+
 describe("NEO-379: the intake run functions are signed-in, and the reads answer a stranger with nothing", () => {
   test("the writes reject an anonymous caller; the reads return null or empty", async () => {
     const t = convexTest(schema, modules);

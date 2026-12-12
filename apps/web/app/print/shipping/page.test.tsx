@@ -18,7 +18,7 @@
  * state a flow can produce on demand.
  */
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
@@ -67,9 +67,18 @@ function renderPage() {
   );
 }
 
+/** NEO-800 — the seller's recent orders, as the picker lists them. */
+const recentOrders = [
+  { saleId: "sale_1", orderNo: "1001", venue: "eBay", orderDate: Date.UTC(2026, 11, 4), itemCount: 2, unit: "item", onLabel: null },
+  { saleId: "sale_2", orderNo: "1002", venue: "BSC", orderDate: Date.UTC(2026, 11, 3), itemCount: 1, unit: "card", onLabel: null },
+  { saleId: "sale_3", orderNo: "1003", venue: "eBay", orderDate: Date.UTC(2026, 11, 2), itemCount: 4, unit: "card", onLabel: { recipient: "Pat Taken" } },
+];
+
 beforeEach(() => {
   vi.clearAllMocks();
-  (useQuery as Mock).mockReturnValue(savedAddress);
+  (useQuery as Mock).mockImplementation((ref: FunctionReference<"query">) =>
+    getFunctionName(ref) === "shipping:recentOrdersForLabels" ? recentOrders : savedAddress,
+  );
   // The page calls useAction for three refs; only the key check needs real
   // behavior per test. Dispatch by getFunctionName, NOT by identity — the
   // generated `api` is a proxy that mints a fresh reference per property
@@ -108,10 +117,16 @@ const buyerAddress = {
  * has to be faked to get there. Timers are restored before the assertions so
  * the async `findBy*` helpers behave normally.
  */
-async function buyPostage(bought: {
-  trackingCode: string;
-  historySaved: boolean;
-}) {
+async function buyPostage(
+  bought: {
+    trackingCode: string;
+    historySaved: boolean;
+    /** NEO-800 — what the purchase says about the orders it was sent. Defaults to linked. */
+    ordersLinked?: boolean;
+  },
+  /** NEO-800 — orders to tick in the picker before pressing Buy. */
+  tick: string[] = [],
+) {
   hasKeyMock.mockResolvedValue(true);
   quoteMock.mockResolvedValue({
     shipmentId: "shp_1",
@@ -125,6 +140,7 @@ async function buyPostage(bought: {
     labelUrl: "https://easypost.example/label.png",
     amountCents: 80,
     historySaved: bought.historySaved,
+    ordersLinked: bought.ordersLinked ?? true,
   });
 
   vi.useFakeTimers();
@@ -145,6 +161,10 @@ async function buyPostage(bought: {
     await vi.advanceTimersByTimeAsync(1_000);
   });
   vi.useRealTimers();
+
+  for (const orderNo of tick) {
+    fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(`Order ${orderNo}\\b`) }));
+  }
 
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: /buy postage — \$0\.80/i }));
@@ -297,5 +317,85 @@ describe("ShippingLabelsPage print orientation (NEO-365)", () => {
     const [options] = (printHtmlDocument as Mock).mock.calls[0];
     expect(options.bodyHtml).toContain("JANE BUYER");
     expectTurnedOntoPortraitStock(options);
+  });
+});
+
+// NEO-800: the seller names the orders an envelope ships, above Buy.
+describe("ShippingLabelsPage orders on the label (NEO-800)", () => {
+  const picker = () => screen.getByRole("group", { name: /orders in this envelope/i });
+
+  it("lists the recent orders above the Buy button, and shows an order on another label as taken", async () => {
+    hasKeyMock.mockResolvedValue(true);
+    renderPage();
+    const buy = await screen.findByRole("button", { name: /buy postage/i });
+
+    const box = screen.getByRole("checkbox", { name: /Order 1001\b/ });
+    expect(box.compareDocumentPosition(buy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+    expect(screen.getByText("On Pat Taken\u2019s label")).toBeTruthy();
+    const taken = screen.getByRole("checkbox", { name: /Order 1003\b/ }) as HTMLInputElement;
+    // aria-disabled, not disabled: a keyboard user reaches it and hears whose label it is on.
+    expect(taken.disabled).toBe(false);
+    expect(taken.getAttribute("aria-disabled")).toBe("true");
+    expect(taken.getAttribute("aria-describedby")).toBeTruthy();
+    taken.focus();
+    expect(document.activeElement).toBe(taken);
+    fireEvent.click(taken);
+    expect(taken.checked).toBe(false);
+    expect(picker()).toBeTruthy();
+  });
+
+  it("says loading and empty in a status region", async () => {
+    hasKeyMock.mockResolvedValue(true);
+    const answer = (orders: unknown) =>
+      (useQuery as Mock).mockImplementation((ref: FunctionReference<"query">) =>
+        getFunctionName(ref) === "shipping:recentOrdersForLabels" ? orders : savedAddress,
+      );
+    answer(undefined);
+    const first = renderPage();
+    await screen.findByRole("button", { name: /buy postage/i });
+    expect(within(picker()).getByRole("status").textContent).toBe("Loading your orders…");
+    first.unmount();
+
+    answer([]);
+    renderPage();
+    await screen.findByRole("button", { name: /buy postage/i });
+    expect(within(picker()).getByRole("status").textContent).toBe("No orders yet.");
+  });
+
+  it("counts copies, in the order's own unit", async () => {
+    hasKeyMock.mockResolvedValue(true);
+    renderPage();
+    await screen.findByRole("button", { name: /buy postage/i });
+
+    expect(within(screen.getByRole("checkbox", { name: /Order 1001\b/ }).closest("li")!).getByText(/2 items/)).toBeTruthy();
+    expect(within(screen.getByRole("checkbox", { name: /Order 1002\b/ }).closest("li")!).getByText(/1 card\b/)).toBeTruthy();
+  });
+
+  it("sends the ticked orders with the purchase, and clears the ticks once it is bought", async () => {
+    await buyPostage({ trackingCode: "9400555", historySaved: true }, ["1001", "1002"]);
+
+    await vi.waitFor(() => expect(buyMock).toHaveBeenCalled());
+    expect(buyMock.mock.calls[0][0]).toMatchObject({ saleIds: ["sale_1", "sale_2"] });
+    await vi.waitFor(() => {
+      for (const box of screen.getAllByRole("checkbox")) expect((box as HTMLInputElement).checked).toBe(false);
+    });
+    expect(screen.queryByText(/orders didn't link/i)).toBeNull();
+  });
+
+  it("sends no saleIds when nothing is ticked", async () => {
+    await buyPostage({ trackingCode: "9400666", historySaved: true });
+    await vi.waitFor(() => expect(buyMock).toHaveBeenCalled());
+    expect(buyMock.mock.calls[0][0]).not.toHaveProperty("saleIds");
+  });
+
+  it("warns, and points at Label History, when the orders did not link", async () => {
+    await buyPostage({ trackingCode: "9400777", historySaved: true, ordersLinked: false }, ["1001"]);
+
+    expect(await screen.findByText(/orders didn't link\. add them from label history/i)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open Label History" }).getAttribute("href")).toBe("/print/labels");
+    // The purchase itself stands, and so is the selection cleared.
+    expect(screen.getByText("9400777")).toBeTruthy();
+    expect((screen.getByRole("checkbox", { name: /Order 1001\b/ }) as HTMLInputElement).checked).toBe(false);
   });
 });

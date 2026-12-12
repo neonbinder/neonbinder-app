@@ -91,6 +91,13 @@ enqueue.
      its Occurrences bumped and, after that checklist, is re-enqueued unchanged
      with `gh pr merge <PR> --squash`, every time (a merge-group run cannot be
      rerun); no new audit is needed because the code is unchanged;
+   - **a test your own change made stale** (the failing assertion pins
+     copy, a label, a role or behaviour your diff deliberately changed, and
+     the product is right): update the test to match your work, run it
+     locally on desktop and mobile, push and re-enqueue after the checklist,
+     **without asking Jason** (Jason, 2026-12-11: "you must always update
+     tests to match your work. You should not need to ask me that"). Also
+     grep the specs for any other copy your diff changed;
    - anything else goes to `feature-planner`; report to Jason and wait for
      his lead before any fix or re-enqueue;
    - a fix he approves is made locally and pushed (free), but
@@ -335,8 +342,14 @@ still be open when it starts.
         often (Jason, 2026-11-13: "always"). Add the occurrence and bump
         the ticket's `## Occurrences: N` count, then join the queue again,
         at the back, unchanged.
+      - **Stale test from your own change:** the failing assertion pins
+        copy, a label, a role or behaviour your diff deliberately changed,
+        and the product is right. Update the test to match your work, run
+        it locally on desktop and mobile, and join again, without asking
+        Jason (Jason, 2026-12-11: "you must always update tests to match
+        your work. You should not need to ask me that").
       - **Anything else** (no match, or a spec or the code under it touched
-        by your diff): brief
+        by your diff in a way that is not a stale test): brief
         `feature-planner` with the artifacts. It says whether this is an
         outside outage (rerun on a later turn) or something to fix, and
         what. Report its verdict to Jason and wait for

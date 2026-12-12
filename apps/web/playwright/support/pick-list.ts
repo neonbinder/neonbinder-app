@@ -14,6 +14,7 @@
  * those take the project's `isMobile` and end in hard asserts either way.
  */
 import { expect, type Locator, type Page } from "@playwright/test";
+import { LAUNCH_GATE, test } from "./fixtures";
 
 /**
  * A run-time name, safe inside a regex (support/... "runtime names need
@@ -332,6 +333,72 @@ export async function seedEbayOrder(
 export async function shipEbayOrder(page: Page, orderNo: string, redirect = PICK_LIST_PATH): Promise<void> {
   const query = new URLSearchParams({ platform: "ebay", order: orderNo, ship: "1", redirect });
   await page.goto(`/testing/seed-pick-order?${query.toString()}`);
+}
+
+/**
+ * Seeds one SHIPPED BuySportsCards order for the buyer's packing list (NEO-800,
+ * `/testing/seed-pick-order?packing=1`, testing deployments only): the caller's
+ * own order over cards of the reference seed's 2024 Topps Chrome, written
+ * already applied and shipped, so it takes no copy, needs no box and never
+ * reaches the Pick List, and on no label (linking it is the seller's step).
+ * Each `cards` entry is a card number and its quantity on the set's Base, or,
+ * with `insert`, on that Insert row ("Future Stars"); each card must be exactly
+ * one in its row. `listed` (`"<card number>:<players>"`, up to 3) adds a line
+ * NB has no card for, carrying the sale's own words. `orderNo` must be one
+ * token. Opens `page` on the hop, so the browser does a full load (callers gate
+ * on the destination with `LAUNCH_GATE`).
+ */
+export async function seedPackingOrder(
+  page: Page,
+  order: {
+    orderNo: string;
+    cards: ReadonlyArray<{ cardNumber: string; quantity: number; insert?: string }>;
+    listed?: readonly string[];
+  },
+  redirect: string,
+): Promise<void> {
+  const query = new URLSearchParams({ packing: "1", order: order.orderNo, redirect });
+  // Repeated params, one per line, in the order given.
+  for (const card of order.cards) {
+    query.append("card", [card.cardNumber, String(card.quantity), ...(card.insert ? [card.insert] : [])].join(":"));
+  }
+  for (const entry of order.listed ?? []) query.append("listed", entry);
+  await page.goto(`/testing/seed-pick-order?${query.toString()}`);
+}
+
+/**
+ * NEO-800, R7: takes the orders a spec seeded back off the signed-in account,
+ * so no sale it wrote is left for a later spec on this worker (the Sales tab's
+ * empty state in profile/ebay-connect-and-setup reads the same `new-profile`
+ * account). Run it in the spec's `finally`, pass or fail.
+ *
+ * It goes through the existing clear hop, `/testing/seed-dashboard?clear=1`
+ * (`clearMyTestDashboardSeeds`: the caller's own seeded rows only, refused off
+ * testing deployments), which deletes every seeded sale on the account, these
+ * among them, and forwards to Sales. A deleted sale takes its label link with
+ * it (the link lives on the sale). On a second page, so a failing page stays
+ * as the screenshot saw it. Sales then shows its list or its empty line (R2:
+ * the list has loaded) and none of `orderNos`.
+ *
+ * `passed` is whether the body got to its end: a leftover after a green body
+ * throws (a leak is a red), after a red one it is an annotation, never thrown
+ * over the body's own error.
+ */
+export async function removeSeededOrders(page: Page, orderNos: readonly string[], { passed }: { passed: boolean }): Promise<void> {
+  const clean = await page.context().newPage();
+  try {
+    const query = new URLSearchParams({ clear: "1", redirect: "/inventory?tab=sales" });
+    await clean.goto(`/testing/seed-dashboard?${query.toString()}`);
+    await expect(clean.getByRole("heading", { level: 2, name: "What sold", exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
+    const orders = clean.getByRole("list", { name: "Orders, newest first", exact: true });
+    await expect(orders.or(clean.getByText(/^No sales yet\./))).toBeVisible();
+    for (const orderNo of orderNos) await expect(clean.getByText(orderNo)).toHaveCount(0);
+  } catch (error) {
+    if (passed) throw error;
+    test.info().annotations.push({ type: "cleanup", description: `a seeded order may be left: ${String(error)}` });
+  } finally {
+    await clean.close();
+  }
 }
 
 /** The table's group (a set, Can't find it, Sold since you started) under the heading `title`. */

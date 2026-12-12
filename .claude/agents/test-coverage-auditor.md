@@ -75,7 +75,14 @@ listing commands; never run the suite, a seed, or anything that writes.
 5. **No coverage lost.** For every deleted, renamed, skipped or restructured
    test (unit or E2E), find the replacement covering the same behaviour;
    retiring a spec without one is eliminating tests. A spec whose visible
-   strings, roles or labels the diff changed must be updated. Flag weakened
+   strings, roles or labels the diff changed must be updated. Find them
+   mechanically, not from memory: for every user-visible string the diff
+   removes or rewrites (copy, headings, button and field labels, `/privacy`
+   and other static pages included), grep `apps/web/playwright/` and the
+   unit tests for a distinctive fragment of the old text, and list each hit
+   as a stale-spec finding (NEO-800: a `/privacy` rewrite left
+   `privacy-policy-page.spec.ts` pinning the old sentence and got the PR
+   ejected from the merge queue). Flag weakened
    assertions: deleted `expect`s, broadened regexes or `exact` dropped,
    raised timeouts, new `test.skip` / `fixme` / `only`, `.or()` branches
    that can pass without exercising the feature. A green suite can mean the

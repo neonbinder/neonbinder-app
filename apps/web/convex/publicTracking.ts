@@ -40,11 +40,32 @@
  *
  * Only stored scans are read: a buyer's view never triggers a refresh. The
  * live query picks up whatever the webhooks write.
+ *
+ * ## The packing list (NEO-800): `packingList`, a second read
+ *
+ * A buyer who holds the token AND names one of the label's orders by its
+ * number sees the cards in that order: season, set, number, players, variant
+ * and a photo of the copy sold, per line. It is a separate query from
+ * `scanPage` so a wrong order number never turns the tracking page into a not
+ * found. The same rules hold: the token's shape is checked first, a miss of
+ * any kind (bad token, unknown token, bad order, order not on this label, an
+ * order of someone else's) answers the SAME `null`, nothing is logged, and
+ * the answer is built field by field from an allowlist. It carries no order
+ * id, platform, owner, status, price, condition, serial, team or Convex id.
+ * No rate limiter exists in the repo. The token is the credential for the
+ * tracking page, and the order number is a second input a buyer is told on the
+ * packing slip; together they do NOT stop someone who only holds the envelope
+ * (the link a seller prints on it) from guessing order numbers. A future
+ * QR-on-envelope ticket needs a real second factor or a rate-limited path
+ * before it puts the token where a stranger can read it.
  */
 
 import { v } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
 import { query } from "./_generated/server";
-import { SCAN_PAGE_TOKEN_RE } from "../lib/shipping/scan-page-link";
+import { ownerPhotoUrlsByCopyId } from "./copyPhotos";
+import { CatalogReader, catalogLevelValidator, variantKindValidator } from "./lib/catalogView";
+import { SCAN_PAGE_TOKEN_RE, normalisePackingOrder } from "../lib/shipping/scan-page-link";
 import { describeTrackingStatus } from "../lib/shipping/tracking-status";
 
 /**
@@ -219,5 +240,181 @@ export const scanPage = query({
       ...(name !== "" ? { seller: { name, ...(photoUrl !== undefined ? { photoUrl } : {}) } } : {}),
       scans,
     };
+  },
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// packingList (NEO-800)
+// ───────────────────────────────────────────────────────────────────────────
+
+/** Orders one label may carry (`shipping.MAX_ORDERS_PER_LABEL`), the most this read looks at. */
+const PACKING_ORDERS_READ = 20;
+/** Lines one answer carries; the rest are counted in `more`. */
+export const MAX_PACKING_LINES = 300;
+
+/**
+ * A card as the buyer sees it, from NB's own catalog data and never an id.
+ * `variant` holds the row's raw words (its level, its type's kind, its own
+ * name and the insert above it) for the page to turn into a label, the way the
+ * collection screens do.
+ */
+const packingCardValidator = v.object({
+  season: v.string(),
+  setName: v.string(),
+  cardNumber: v.string(),
+  players: v.array(v.object({ name: v.string(), nameOnCard: v.optional(v.string()) })),
+  cardName: v.optional(v.string()),
+  variant: v.object({
+    level: catalogLevelValidator,
+    kind: variantKindValidator,
+    name: v.string(),
+    insertName: v.union(v.string(), v.null()),
+  }),
+});
+
+/** The sale's own words for a card NB has none for: no sport fields. */
+const packingListedValidator = v.object({
+  year: v.optional(v.string()),
+  setName: v.optional(v.string()),
+  players: v.optional(v.string()),
+  cardNo: v.optional(v.string()),
+  variant: v.optional(v.string()),
+  variantName: v.optional(v.string()),
+  title: v.optional(v.string()),
+});
+
+const packingLineValidator = v.object({
+  quantity: v.number(),
+  /** NB's card: the line is tied to a card NB still holds. */
+  card: v.optional(packingCardValidator),
+  /** The sale's words: only when the line has no NB card. */
+  listed: v.optional(packingListedValidator),
+  /** The front photo of the copy sold (else its back); absent draws the card. */
+  photo: v.optional(v.object({ thumbUrl: v.string(), imageUrl: v.string() })),
+});
+
+export const packingListValidator = v.union(
+  v.null(),
+  v.object({
+    orderNo: v.string(),
+    lines: v.array(packingLineValidator),
+    /** Lines past the cap, not carried. */
+    more: v.number(),
+  }),
+);
+
+type SaleItem = Doc<"marketplaceSales">["items"][number];
+type PackingLine = typeof packingLineValidator.type;
+
+const LISTED_KEYS = ["year", "setName", "players", "cardNo", "variant", "variantName", "title"] as const;
+
+/** The listed words a buyer may see, or undefined when the sale said none of them. */
+function packingListed(listed: SaleItem["listed"]): typeof packingListedValidator.type | undefined {
+  if (!listed) return undefined;
+  const out: typeof packingListedValidator.type = {};
+  for (const key of LISTED_KEYS) {
+    const text = listed[key];
+    if (text !== undefined) out[key] = text;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export const packingList = query({
+  args: { token: v.string(), order: v.string() },
+  returns: packingListValidator,
+  handler: async (ctx, args) => {
+    if (!SCAN_PAGE_TOKEN_RE.test(args.token)) return null;
+    const order = normalisePackingOrder(args.order);
+    if (order === null) return null;
+
+    const label = await ctx.db
+      .query("labelPurchases")
+      .withIndex("by_scan_page_token", (q) => q.eq("scanPageToken", args.token))
+      .first();
+    if (!label) return null;
+
+    const wanted = order.toLowerCase();
+    const linked = await ctx.db
+      .query("marketplaceSales")
+      .withIndex("by_label", (q) => q.eq("labelPurchaseId", label._id))
+      .take(PACKING_ORDERS_READ);
+    // The owner is checked here, never trusted from the index.
+    const sales = linked.filter(
+      (sale) => sale.ownerId === label.userId && sale.orderNo.toLowerCase() === wanted,
+    );
+    if (sales.length === 0) return null;
+
+    // Same decision as the Pick List's `toSaleLines`: NB's card, unless the
+    // line is unmatched (not applied), has no card, or its card is gone; only
+    // then the sale's own words.
+    const reader = new CatalogReader(ctx);
+    const photos = new Map<string, PackingLine["photo"]>();
+    const photoOf = async (copyId: Id<"collectionCopies"> | undefined): Promise<PackingLine["photo"]> => {
+      if (copyId === undefined) return undefined;
+      if (!photos.has(copyId)) {
+        const urls = await ownerPhotoUrlsByCopyId(ctx, label.userId, copyId);
+        const side = urls.front ?? urls.back;
+        photos.set(copyId, side ? { thumbUrl: side.thumbUrl, imageUrl: side.imageUrl } : undefined);
+      }
+      return photos.get(copyId);
+    };
+    const lines: PackingLine[] = [];
+    let more = 0;
+    // Every pushed line counts against the cap; past it, lines are only counted.
+    const push = (line: PackingLine) => {
+      if (lines.length >= MAX_PACKING_LINES) more += 1;
+      else lines.push(line);
+    };
+    for (const sale of sales) {
+      for (const item of sale.items) {
+        if (lines.length >= MAX_PACKING_LINES) {
+          // Past the cap a line is only counted: one per copy entry when the
+          // item is split (as `push` would), else one.
+          more += item.from && item.from.length >= 2 ? item.from.length : 1;
+          continue;
+        }
+        const row = item.applied && item.cardId !== undefined ? await ctx.db.get(item.cardId) : null;
+        const card = row ? await reader.cardWithPath(row) : null;
+        if (card && card.set && card.variant) {
+          const { set, variant } = card;
+          const cardName = card.cardName.trim();
+          const cardOf = () => ({
+            season: set.season,
+            setName: set.name,
+            cardNumber: card.cardNumber,
+            players: card.players.map((p) => ({
+              name: p.name,
+              ...(p.nameOnCard ? { nameOnCard: p.nameOnCard } : {}),
+            })),
+            ...(cardName ? { cardName } : {}),
+            variant: {
+              level: variant.level,
+              kind: variant.kind,
+              name: variant.name,
+              insertName: variant.insert?.name ?? null,
+            },
+          });
+          if (item.from && item.from.length >= 2) {
+            // Same as the Pick List's `toSaleLines`: one line per copy sold,
+            // each with its own quantity and its own copy's photo.
+            for (const entry of item.from) {
+              if (lines.length >= MAX_PACKING_LINES) {
+                more += 1;
+                continue;
+              }
+              const photo = await photoOf(entry.copyId);
+              push({ quantity: entry.quantity, card: cardOf(), ...(photo ? { photo } : {}) });
+            }
+            continue;
+          }
+          const photo = await photoOf(item.from?.[0]?.copyId);
+          push({ quantity: item.quantity, card: cardOf(), ...(photo ? { photo } : {}) });
+          continue;
+        }
+        const listed = packingListed(item.listed);
+        push({ quantity: item.quantity, ...(listed ? { listed } : {}) });
+      }
+    }
+    return { orderNo: sales[0].orderNo, lines, more };
   },
 });

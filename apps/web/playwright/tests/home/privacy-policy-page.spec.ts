@@ -1,6 +1,6 @@
 // R1: the public, signed-out Privacy Policy at /privacy (NEO-421) is reachable
 // from the landing page footer and from the About page, and reads as a policy:
-// one h1, eBay and MySlabs sections, a contact address, and it passes axe in light and dark.
+// one h1, the shipping labels copy (NEO-764, NEO-800), eBay and MySlabs sections, a contact address, and it passes axe in light and dark.
 import { test, expect, expectAccessible } from "../../support/fixtures";
 
 test(
@@ -24,9 +24,13 @@ test(
     // NEO-764: the buyer's tracking link, in the shipping labels part of the policy.
     await expect(
       page.getByText(
-        "Each label also gets its own private link, and whoever holds that link can see the label's USPS scan times and towns, the date the label was bought, and your public store name and logo (the logo may load from a web address you chose), nothing else.",
+        "Each label also gets its own private link, and whoever holds that link can see the label's USPS scan times and towns, the date the label was bought, and your public store name and logo (the logo may load from a web address you chose).",
       ),
     ).toBeVisible();
+    // NEO-800: orders linked to a label, what a buyer holding its link sees of them, and never prices.
+    const linkedOrders = page.getByText("You can also link orders to a label.");
+    await expect(linkedOrders).toBeVisible();
+    await expect(linkedOrders).toContainText("They never see prices.");
 
     // The eBay section, and the in-page nav reaching it.
     const ebay = page.getByRole("region", { name: "eBay", exact: true });

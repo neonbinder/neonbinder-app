@@ -7,7 +7,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 export const PRIVACY_CONTACT_EMAIL = "support@neonbinder.io";
 
 /** The date this policy last changed, shown at the top. Update it with the text. */
-const LAST_UPDATED = { iso: "2026-12-10", label: "December 10, 2026" };
+const LAST_UPDATED = { iso: "2026-12-11", label: "December 11, 2026" };
 
 /**
  * NEO-421 — the public privacy policy at /privacy. eBay asks for its URL
@@ -183,6 +183,11 @@ export default function PrivacyPage() {
                 price. We don&apos;t store the buyer&apos;s name, address, email or phone number.
               </P>
               <P>
+                If you link an order to a postage label you bought, the order is joined to the address on
+                that label, which you typed in yourself. Take the order off the label in Label History and
+                the link is gone.
+              </P>
+              <P>
                 MySlabs sales come back the same way: the slab, its price and its status. None of the
                 buyer&apos;s details are kept.
               </P>
@@ -254,7 +259,14 @@ export default function PrivacyPage() {
                 tracking code, cost, weight, the address it was sent to, the return address you saved, and
                 the tracking scans EasyPost reports. Each label also gets its own private link, and whoever holds
                 that link can see the label&apos;s USPS scan times and towns, the date the label was bought, and your public
-                store name and logo (the logo may load from a web address you chose), nothing else.
+                store name and logo (the logo may load from a web address you chose).
+              </P>
+              <P>
+                You can also link orders to a label. A buyer who holds the link and types the number of an
+                order linked to it sees that order&apos;s cards: each card&apos;s set, number, players and
+                variant, a photo of the copy you sold if you have one, and how many. For a card NeonBinder
+                couldn&apos;t match, they see the listing&apos;s own title and description of it instead.
+                They never see prices.
               </P>
             </Sub>
             <Sub title="Your public profile">
