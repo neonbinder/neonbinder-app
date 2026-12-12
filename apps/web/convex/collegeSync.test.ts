@@ -373,6 +373,98 @@ describe("collegeSync: the id bridge", () => {
     expect(row?.teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S }]);
   });
 
+  test("NEO-806: one person listed twice on a team, the NFL-id row bridges and its name twin adds nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const dexter = await seedPlayer(t, sportId, "Dexter Quillfeather", { slots: { espnAthleteId: "9000001", gsisId: "00-0090001" } });
+    const twin = { id: "9000099", firstName: "Dexter", lastName: "Quillfeather", team: "Northern Plinth", year: S };
+    const roster = (fixture("roster_2025.json") as Array<Record<string, unknown>>).concat([twin]);
+    installCfbd({ bodies: { [`/roster?year=${S}`]: roster } });
+    await night(t);
+    expect((await holderOf(t, "cfbdAthleteId", "9000001"))?._id).toBe(dexter);
+    expect(await holderOf(t, "cfbdAthleteId", "9000099")).toBeNull();
+    expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(1);
+    expect((await suggestionsOf(t)).filter((r) => r.sourceId?.slot === "cfbdAthleteId")).toEqual([]);
+    const row = await t.run(async (ctx) => ctx.db.get(dexter));
+    expect(row?.teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S }]);
+
+    // Night 2: the bridged row is found by his cfbd slot now, and the loader sets
+    // him aside as a name candidate for the twin. The twin still adds nothing.
+    await night(t);
+    expect((await holderOf(t, "cfbdAthleteId", "9000001"))?._id).toBe(dexter);
+    expect(await holderOf(t, "cfbdAthleteId", "9000099")).toBeNull();
+    expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(1);
+    expect((await suggestionsOf(t)).filter((r) => r.sourceId?.slot === "cfbdAthleteId")).toEqual([]);
+    const again = await t.run(async (ctx) => ctx.db.get(dexter));
+    expect(again?.teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S }]);
+  });
+
+  test("NEO-806: a same-name row beside a player with no NFL id is created as before, on the second night", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedWorld(t);
+    // The cfbd id sits in his slot already (as after a first night), but he holds no NFL id.
+    await seedPlayer(t, sportId, "Dexter Quillfeather", { slots: { cfbdAthleteId: "9000001" } });
+    const twin = { id: "9000099", firstName: "Dexter", lastName: "Quillfeather", team: "Northern Plinth", year: S };
+    const roster = (fixture("roster_2025.json") as Array<Record<string, unknown>>).concat([twin]);
+    installCfbd({ bodies: { [`/roster?year=${S}`]: roster } });
+    await night(t);
+    expect((await holderOf(t, "cfbdAthleteId", "9000099"))).not.toBeNull();
+    expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(2);
+  });
+
+  test("NEO-806: clearCollegeTwinQuestions lists, then deletes only the doubled NFL-id questions, and the next night applies the rule", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const dexter = await seedPlayer(t, sportId, "Dexter Quillfeather", { slots: { espnAthleteId: "9000001", gsisId: "00-0090001" } });
+    const lone = await seedPlayer(t, sportId, "Corbin Hatherley", { slots: { gsisId: "00-0090002" } });
+    const ask = (targetId: Id<"players">, value: string, mlbName: string) =>
+      t.run(async (ctx) =>
+        ctx.db.insert("mlbSyncSuggestions", {
+          kind: "playerIdentity",
+          targetId,
+          season: S,
+          syncSource: "cfbd",
+          reason: "nameTie",
+          sourceId: { slot: "cfbdAthleteId", value },
+          mlbName,
+          otherPlayerIds: [],
+          rosterTeamId: teamOf[9000101],
+          updatedAt: 1_700_000_000_000,
+        }),
+      );
+    await ask(dexter, "9000001", "Dexter Quillfeather");
+    await ask(dexter, "9000099", "Dexter Quillfeather");
+    await ask(lone, "9000050", "Corbin Hatherley");
+    const run = (apply: boolean) =>
+      t.mutation(internal.mlbSyncSuggestions.clearCollegeTwinQuestions, {
+        confirm: "BULK_LOAD",
+        apply,
+        cursor: null,
+        numItems: 50,
+      });
+    // Unarmed: nothing runs.
+    await expect(run(false)).rejects.toThrow(/not armed/);
+    vi.stubEnv("ALLOW_BULK_LOAD", "true");
+    const listed = await run(false);
+    expect(listed.rows.map((r) => [r.cfbdId, r.deleted]).sort()).toEqual([
+      ["9000001", false],
+      ["9000099", false],
+    ]);
+    expect(await suggestionsOf(t)).toHaveLength(3);
+    const done = await run(true);
+    expect(done.rows.map((r) => r.cfbdId).sort()).toEqual(["9000001", "9000099"]);
+    expect((await suggestionsOf(t)).map((r) => (r.kind === "playerIdentity" ? r.sourceId?.value : null))).toEqual(["9000050"]);
+
+    const twin = { id: "9000099", firstName: "Dexter", lastName: "Quillfeather", team: "Northern Plinth", year: S };
+    const roster = (fixture("roster_2025.json") as Array<Record<string, unknown>>).concat([twin]);
+    installCfbd({ bodies: { [`/roster?year=${S}`]: roster } });
+    await night(t);
+    expect((await holderOf(t, "cfbdAthleteId", "9000001"))?._id).toBe(dexter);
+    expect(await holderOf(t, "cfbdAthleteId", "9000099")).toBeNull();
+    expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(1);
+    expect((await suggestionsOf(t, dexter))).toEqual([]);
+  });
+
   test("the id held with a different name is a question, never an adopt or a create", async () => {
     const t = convexTest(schema, modules);
     const { sportId } = await seedWorld(t);

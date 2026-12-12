@@ -12,6 +12,8 @@ import {
   collegeIdentityDrafts,
   decideCollegeBridge,
   planCollegePlayerLinks,
+  slotTwinKeys,
+  type TwinAnchorPlayer,
   type CollegeBridgeHolder,
   type CollegeIncomingPerson,
   type RosterLinkResult,
@@ -20,6 +22,53 @@ import {
 const p = (s: string) => s as Id<"players">;
 const tm = (s: string) => s as Id<"teams">;
 const S = 2025;
+
+describe("slotTwinKeys (NEO-806, later nights)", () => {
+  const dexter = (hasNflId: boolean): TwinAnchorPlayer => ({
+    nameNormalized: normalizePlayerName("Dexter Quillfeather"),
+    hasNflId,
+  });
+  const slotRow: RosterLinkResult = { key: "A1", playerId: p("x"), status: "would-adopt", matchedBy: "cfbdAthleteId" };
+  const create: RosterLinkResult = { key: "T1", playerId: null, status: "would-create" };
+  const names = new Map([
+    ["A1", "Dexter Quillfeather"],
+    ["T1", "Dexter Quillfeather"],
+  ]);
+
+  test("a would-create row named like the one slot-found NFL-id player is a twin", () => {
+    expect([...slotTwinKeys([slotRow, create], names, new Map([[p("x"), dexter(true)]]))]).toEqual(["T1"]);
+  });
+
+  test("the anchor may be the bridged row too", () => {
+    const bridged: RosterLinkResult = { ...slotRow, matchedBy: "decision" };
+    expect([...slotTwinKeys([bridged, create], names, new Map([[p("x"), dexter(false)]]))]).toEqual(["T1"]);
+  });
+
+  test("a slot-found player with no NFL id anchors nothing", () => {
+    expect(slotTwinKeys([slotRow, create], names, new Map([[p("x"), dexter(false)]])).size).toBe(0);
+  });
+
+  test("two anchor rows on one player anchor nothing", () => {
+    const second: RosterLinkResult = { key: "A2", playerId: p("x"), status: "would-adopt", matchedBy: "decision" };
+    expect(slotTwinKeys([slotRow, second, create], names, new Map([[p("x"), dexter(true)]])).size).toBe(0);
+  });
+
+  test("a different name is not a twin; a name that fits two anchors is not either", () => {
+    const other = new Map([["T1", "Corbin Hatherley"]]);
+    expect(slotTwinKeys([slotRow, create], other, new Map([[p("x"), dexter(true)]])).size).toBe(0);
+    const y: RosterLinkResult = { key: "A2", playerId: p("y"), status: "would-adopt", matchedBy: "cfbdAthleteId" };
+    const both = new Map([
+      [p("x"), dexter(true)],
+      [p("y"), dexter(true)],
+    ]);
+    expect(slotTwinKeys([slotRow, y, create], names, both).size).toBe(0);
+  });
+
+  test("only a row the loader would create is a twin: a name adopt of another player stays", () => {
+    const adopt: RosterLinkResult = { key: "T1", playerId: p("z"), status: "would-adopt", matchedBy: "name" };
+    expect(slotTwinKeys([slotRow, adopt], names, new Map([[p("x"), dexter(true)]])).size).toBe(0);
+  });
+});
 
 describe("planCollegePlayerLinks", () => {
   test("a person the loader found by his cfbdAthleteId slot is his own player: not a target, never blocked by a standing tie", () => {
@@ -62,6 +111,86 @@ describe("planCollegePlayerLinks", () => {
     ]);
     expect(plan.send).toEqual([]);
     expect(plan.shared).toEqual([[p("x"), ["A", "B"]]]);
+  });
+
+  describe("NEO-806: a bridged row and its name-found twin", () => {
+    const bridged: RosterLinkResult = { key: "B1", playerId: p("x"), status: "would-adopt", matchedBy: "decision" };
+
+    test("the twin (held, one candidate) is left out: the bridged row links, no question, no create", () => {
+      const plan = planCollegePlayerLinks([
+        bridged,
+        { key: "T1", playerId: null, status: "held", candidates: [{ id: p("x") }] },
+      ]);
+      expect(plan.send).toEqual([{ key: "B1", id: "x", how: "adopt" }]);
+      expect(plan.shared).toEqual([]);
+      expect(plan.ambiguous).toEqual([]);
+      expect(plan.noMatch).toEqual([]);
+      expect(plan.targets).toEqual([{ key: "B1", id: "x" }]);
+      const incoming = new Map<string, CollegeIncomingPerson>([
+        ["B1", { sourceId: { slot: "cfbdAthleteId", value: "B1" }, mlbName: "Alden Marsfield", rosterTeamId: tm("npl") }],
+        ["T1", { sourceId: { slot: "cfbdAthleteId", value: "T1" }, mlbName: "Alden Marsfield", rosterTeamId: tm("npl") }],
+      ]);
+      expect(collegeIdentityDrafts(plan, incoming, S)).toEqual([]);
+    });
+
+    test("a twin the loader reports as a name adopt is left out too, several twins alike", () => {
+      const plan = planCollegePlayerLinks([
+        bridged,
+        { key: "T1", playerId: p("x"), status: "would-adopt", matchedBy: "name" },
+        { key: "T2", playerId: p("x"), status: "would-adopt", matchedBy: "alias" },
+      ]);
+      expect(plan.send).toEqual([{ key: "B1", id: "x", how: "adopt" }]);
+      expect(plan.shared).toEqual([]);
+    });
+
+    test("the bridged row is still blocked by the night's shared list; the twin stays out either way", () => {
+      const plan = planCollegePlayerLinks(
+        [bridged, { key: "T1", playerId: null, status: "held", candidates: [{ id: p("x") }] }],
+        new Set(["x"]),
+      );
+      expect(plan.send).toEqual([]);
+      expect(plan.shared).toEqual([[p("x"), ["B1"]]]);
+    });
+
+    test("two name matches on one player are still a question for both", () => {
+      const plan = planCollegePlayerLinks([
+        { key: "A", playerId: null, status: "held", candidates: [{ id: p("x") }] },
+        { key: "B", playerId: p("x"), status: "would-adopt", matchedBy: "name" },
+      ]);
+      expect(plan.send).toEqual([]);
+      expect(plan.shared).toEqual([[p("x"), ["A", "B"]]]);
+    });
+
+    test("two bridged rows on one player are still a question for both", () => {
+      const plan = planCollegePlayerLinks([
+        bridged,
+        { key: "B2", playerId: p("x"), status: "would-adopt", matchedBy: "decision" },
+      ]);
+      expect(plan.send).toEqual([]);
+      expect(plan.shared).toEqual([[p("x"), ["B1", "B2"]]]);
+    });
+
+    test("a bridged row, a name twin and a slot-linked row on one player stay a shared target", () => {
+      const plan = planCollegePlayerLinks([
+        bridged,
+        { key: "T1", playerId: null, status: "held", candidates: [{ id: p("x") }] },
+        { key: "S1", playerId: p("x"), status: "would-adopt", matchedBy: "cfbdAthleteId" },
+      ]);
+      expect(plan.shared).toHaveLength(1);
+      expect(plan.shared[0][1].sort()).toEqual(["B1", "S1", "T1"]);
+      expect(plan.send).toEqual([]);
+    });
+
+    test("a name match on a different player is untouched", () => {
+      const plan = planCollegePlayerLinks([
+        bridged,
+        { key: "T1", playerId: null, status: "held", candidates: [{ id: p("y") }] },
+      ]);
+      expect(plan.send).toEqual([
+        { key: "B1", id: "x", how: "adopt" },
+        { key: "T1", id: "y", how: "held" },
+      ]);
+    });
   });
 
   test("a would-create row is a no-match, for the writer to create when his team creates people", () => {

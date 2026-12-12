@@ -51,8 +51,11 @@ import {
   collegeIdentityDrafts,
   decideCollegeBridge,
   planCollegePlayerLinks,
+  slotTwinKeys,
   type CollegeBridgeHolder,
   type CollegeIncomingPerson,
+  type RosterLinkResult,
+  type TwinAnchorPlayer,
 } from "./lib/collegeSync/identity";
 import { collegeLoaderRow, type CollegeCoachEntry } from "./lib/collegeSync/rows";
 import {
@@ -167,6 +170,33 @@ type CorePlan = {
   planned?: boolean;
   leftAlone?: boolean;
 };
+
+/**
+ * NEO-806: read what `slotTwinKeys` needs of the players this chunk's rows
+ * reached by the bridge or the cfbd slot, and run it. Nothing is read when no
+ * row would be created (there is no twin to find).
+ */
+async function collegeSlotTwinKeys(
+  ctx: MutationCtx,
+  results: ReadonlyArray<RosterLinkResult>,
+  rows: ReadonlyArray<CorePlan>,
+): Promise<Set<string>> {
+  if (!results.some((r) => r.status === "would-create")) return new Set();
+  const players = new Map<Id<"players">, TwinAnchorPlayer>();
+  for (const r of results) {
+    if ((r.status !== "would-adopt" && r.status !== "adopted") || !r.playerId) continue;
+    if (r.matchedBy !== "decision" && r.matchedBy !== COLLEGE_ROSTER_SLOT) continue;
+    if (players.has(r.playerId)) continue;
+    const player = await ctx.db.get(r.playerId);
+    if (!player) continue;
+    players.set(r.playerId, {
+      nameNormalized: player.nameNormalized,
+      ...(player.aliases ? { aliases: player.aliases } : {}),
+      hasNflId: (await sourceIdsOfPlayer(ctx, r.playerId)).gsisId !== undefined,
+    });
+  }
+  return slotTwinKeys(results, new Map(rows.map((p) => [p.wire.key, p.row.name] as const)), players);
+}
 
 /**
  * One team's roster rows for the season. The port of
@@ -300,7 +330,11 @@ export const applyCollegeRoster = internalMutation({
           false,
         );
         if (preview.processed < toLoad.length) consumed = toLoad[preview.processed].index;
-        const link = planCollegePlayerLinks(preview.results, new Set((args.nightShared ?? []).map(String)));
+        // NEO-806: a row the loader would create that is the name twin of the one
+        // NFL-id row of this run is left out entirely (see `slotTwinKeys`).
+        const twinKeys = await collegeSlotTwinKeys(ctx, preview.results, toLoad);
+        const results = preview.results.filter((r) => !twinKeys.has(r.key));
+        const link = planCollegePlayerLinks(results, new Set((args.nightShared ?? []).map(String)));
         planTargets.push(...link.targets.map((t) => ({ playerId: t.id, key: t.key })));
         const incoming = new Map<string, CollegeIncomingPerson>(
           toLoad.map((p) => [
@@ -318,7 +352,7 @@ export const applyCollegeRoster = internalMutation({
 
         const adoptBy = new Map(link.send.map((s) => [s.key, s] as const));
         const creates = new Set(
-          preview.results.filter((r) => r.status === "would-create").map((r) => r.key),
+          results.filter((r) => r.status === "would-create").map((r) => r.key),
         );
         // Another classification creates no one (D8 step 4): only an adopt is sent.
         const sendPlans = toLoad
@@ -333,7 +367,7 @@ export const applyCollegeRoster = internalMutation({
         // Risk 1 (build plan §7): how many adopts were by name, and how many of
         // those onto a player with no college stint. Read before the write.
         const byNameIds = new Set<Id<"players">>();
-        for (const r of preview.results) {
+        for (const r of results) {
           if (
             (r.status === "would-adopt" || r.status === "adopted") &&
             (r.matchedBy === "name" || r.matchedBy === "alias") &&
