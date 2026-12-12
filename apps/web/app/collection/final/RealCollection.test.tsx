@@ -276,6 +276,19 @@ function makeStore({
         truncated: false,
       });
     },
+    // The cards held on a side that the text matches, the way `useSearch` matches (newest first: boxes, then Gold, then Ohtani).
+    useOwnedSearch: (text, { side }) => {
+      if (text.trim().length < 2) return { cardIds: [], complete: true };
+      const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+      const held = [...boxCopies, COPY_GOLD, COPY_OHTANI].filter((c) =>
+        side === "any" ? true : side === "inventory" ? c.homeKind === "box" : c.homeKind !== "box",
+      );
+      const ids = [...new Set(held.map((c) => c.cardId))].filter((id) => {
+        const card = CARDS.find((c) => c.id === id);
+        return !!card && words.every((w) => cardLabel(card).toLowerCase().includes(w));
+      });
+      return L({ cardIds: ids, complete: true });
+    },
     useEntityCards: (pick) => {
       if (!pick) return undefined;
       log.entity.push(pick);

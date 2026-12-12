@@ -87,7 +87,7 @@ const openWindow = (t: ReturnType<typeof convexTest>, until: number, streak = 1)
   });
 
 const SKIPPED = (bscCardId: string) => ({
-  bscCardId, rawTeamName: "", teamNames: [], success: false, attributeTokens: [], skipped: true,
+  bscCardId, rawTeamName: "", teamNames: [], success: false, attributeTokens: [], teamAttributeTokens: [], skipped: true,
 });
 
 let undoGateWaits: () => void;

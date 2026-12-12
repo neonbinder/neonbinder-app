@@ -45,7 +45,7 @@
  * REPLACES a copy's details, so a patch here is merged onto the copy first.
  */
 
-import { createElement, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { createElement, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   useAction,
   useConvex,
@@ -88,6 +88,7 @@ import {
   copiesOnSide,
   completionOf,
   CONTAINER_COPIES_DEFAULT_LIMIT,
+  MAX_OWNED_SEARCH_LINES,
   OWNED_CARDS_DEFAULT_LIMIT,
   searchable,
   SET_CARDS_DEFAULT_LIMIT,
@@ -97,6 +98,7 @@ import {
   type CollectionData,
   type CollectionStoreValue,
   type CopyPhotosExtension,
+  type OwnedSearchResult,
   type SharingExtension,
   type BinderMemoryExtension,
   type ListingExtension,
@@ -184,6 +186,10 @@ const OWNED_LINES_PER_PAGE = 60;
 const REMOVE_BATCH = 200;
 /** Card ids per `copiesOfMany` call (the server's cap). */
 const COPIES_OF_MANY = 50;
+/** Line items one `collectionOwnedSearch.ownedMatches` page reads (the server's cap). */
+const OWNED_SEARCH_PAGE_LINES = 200;
+/** Card ids per `inventoryCards` call (the server's `MAX_INVENTORY_CARD_IDS`). */
+const INVENTORY_CARD_IDS = 200;
 /** Rows a container / trade / set page asks for. */
 const PAGE_SIZE = 100;
 /** `empty` calls `deleteContainer` makes before it gives up (200 copies each). */
@@ -814,6 +820,45 @@ export const CONVEX_DATA: CollectionData = {
     }, [q, raw]);
   },
 
+  useOwnedSearch(text, options) {
+    const q = text.trim();
+    const side = options.side;
+    const on = searchable(q);
+    const key = `${side}|${q}`;
+    const pages = usePaginatedQuery(
+      api.collectionOwnedSearch.ownedMatches,
+      on ? { q, side } : "skip",
+      { initialNumItems: OWNED_SEARCH_PAGE_LINES },
+    );
+    // Lines asked for so far, per search: the pages answer matches, not lines read.
+    const [asked, setAsked] = useState({ key, lines: OWNED_SEARCH_PAGE_LINES });
+    const lines = asked.key === key ? asked.lines : OWNED_SEARCH_PAGE_LINES;
+    const canLoadMore = pages.status === "CanLoadMore";
+    const { loadMore } = pages;
+    useEffect(() => {
+      if (!canLoadMore || lines >= MAX_OWNED_SEARCH_LINES) return;
+      setAsked({ key, lines: lines + OWNED_SEARCH_PAGE_LINES });
+      loadMore(OWNED_SEARCH_PAGE_LINES);
+    }, [canLoadMore, lines, key, loadMore]);
+    const results = pages.results;
+    const status = pages.status;
+    return useMemo((): OwnedSearchResult | undefined => {
+      if (!on) return { cardIds: [], complete: true };
+      if (status === "LoadingFirstPage" || status === "LoadingMore") return undefined;
+      const capped = status === "CanLoadMore";
+      // A page boundary can hand the same card to two pages: once, at its newest line.
+      if (capped && lines < MAX_OWNED_SEARCH_LINES) return undefined;
+      const seen = new Set<string>();
+      const cardIds: string[] = [];
+      for (const row of results) {
+        if (seen.has(row.cardId)) continue;
+        seen.add(row.cardId);
+        cardIds.push(row.cardId);
+      }
+      return { cardIds, complete: !capped };
+    }, [on, status, results, lines]);
+  },
+
   useEntityCards(pick) {
     const byPlayer = useQuery(
       api.collectionCatalog.cardsByPlayer,
@@ -953,10 +998,25 @@ export const CONVEX_DATA: CollectionData = {
     const boxId = options?.boxId ?? null;
     const boxKnown = boxId === null || homes !== undefined;
     const isBox = boxId !== null && homes?.get(boxId)?.kind === "box";
-    const all = useQuery(api.collectionInventory.inventoryCards, boxId === null ? {} : "skip");
-    const inBox = useBoxInventory(isBox ? boxId : null, limit);
-    const raw: RawInventory | undefined =
-      boxId === null ? all : !boxKnown ? undefined : isBox ? inBox : { items: [], goneCardIds: [], truncated: false };
+    const matching = options?.matching;
+    const all = useQuery(api.collectionInventory.inventoryCards, boxId === null && !matching ? {} : "skip");
+    const inBox = useBoxInventory(isBox && !matching ? boxId : null, limit);
+    // NEO-794: a filter asks for its matches by id (the server reads each card's own
+    // lines), so a match is listed wherever it sits, never cut by a walk's budget.
+    const matched = useMatchedInventory(boxKnown && (boxId === null || isBox) ? matching : undefined, limit, boxId);
+    const raw: RawInventory | undefined = matching
+      ? !boxKnown
+        ? undefined
+        : boxId === null || isBox
+          ? matched
+          : { items: [], goneCardIds: [], truncated: false }
+      : boxId === null
+        ? all
+        : !boxKnown
+          ? undefined
+          : isBox
+            ? inBox
+            : { items: [], goneCardIds: [], truncated: false };
     const listed = useMemo(() => raw?.items.slice(0, limit), [raw, limit]);
     const known = useCardCache(useMemo(() => listed?.map((i) => i.cardId as string) ?? null, [listed]));
     return useMemo((): InventoryCards | undefined => {
@@ -1233,6 +1293,58 @@ function useCardCache(ids: readonly string[] | null): ReadonlyMap<string, Card |
     else if (sorted.length > 0 && seen.current.size === 0) return undefined;
     return new Map(seen.current);
   }, [sorted, hydrated]);
+}
+
+/**
+ * NEO-794: the Inventory items of the cards in `matching` (an owned search's
+ * matches, newest touched first), asked of the server by id in its own call
+ * size. Every card: the first `limit` of them. `boxId` narrows to one box, and
+ * only the server knows which matches sit there, so every id is asked (up to
+ * the owned search's line ceiling) and the caller cuts at `limit` after the
+ * merge. `undefined` while any call loads, or when `matching` is absent.
+ * Truncated when `matching` holds more ids than were asked, or the server
+ * stopped at its own line budget.
+ */
+function useMatchedInventory(
+  matching: ReadonlySet<string> | undefined,
+  limit: number,
+  boxId: string | null,
+): RawInventory | undefined {
+  const asked = useMemo(
+    () => (matching ? [...matching].slice(0, boxId ? MAX_OWNED_SEARCH_LINES : limit) : null),
+    [matching, limit, boxId],
+  );
+  const requests = useMemo(
+    () =>
+      Object.fromEntries(
+        chunk(asked ?? [], INVENTORY_CARD_IDS).map((part, i) => [
+          String(i),
+          {
+            query: api.collectionInventory.inventoryCards,
+            args: {
+              cardIds: part as Id<"cardChecklist">[],
+              ...(boxId ? { boxId: boxId as Id<"collectionContainers"> } : {}),
+            },
+          },
+        ]),
+      ),
+    [asked, boxId],
+  );
+  const results = useQueries(requests);
+  return useMemo((): RawInventory | undefined => {
+    if (!matching || !asked) return undefined;
+    const merged: RawInventory = { items: [], goneCardIds: [], truncated: matching.size > asked.length };
+    for (let i = 0; i < Object.keys(requests).length; i++) {
+      const part = results[String(i)] as RawInventory | undefined | Error;
+      if (part === undefined) return undefined;
+      if (part instanceof Error) throw part;
+      merged.items.push(...part.items);
+      merged.goneCardIds.push(...part.goneCardIds);
+      if (part.truncated) merged.truncated = true;
+    }
+    merged.items.sort((x, y) => y.lastUpdated - x.lastUpdated);
+    return merged;
+  }, [matching, asked, requests, results]);
 }
 
 /**

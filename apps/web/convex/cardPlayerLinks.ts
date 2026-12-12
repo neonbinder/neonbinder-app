@@ -43,6 +43,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { findSportForSelectorOption } from "./cardChecklist";
+import { newCardLeagueCache, settleCardLeagueAfterPlayerChange } from "./cardLeague";
 
 /**
  * What one card's rows must change by to match its `playerIds`.
@@ -98,16 +99,25 @@ export function planCardPlayerLinks(
  * to `CARDS_PER_COMMIT_CHUNK` cards per transaction and every read there is
  * counted against the system-operation budget.
  *
+ * `repair: true` is for a caller that only brings the index in line with a
+ * card whose player set did not change (the backfill, a stale row): it never
+ * settles the card's league.
+ *
  * `sportId` undefined (an orphaned ancestor chain) writes no rows and removes
  * any the card had; the structured log line says which card, so the orphan can
  * be found.
+ *
+ * NEO-792 — and the seam where a teamless card's league follows its players:
+ * when the player set actually changed on a stored card, the league is
+ * re-derived (`cardLeague.settleCardLeagueAfterPlayerChange`), which acts only
+ * when the card has no team and a player in the old or new set carries a league.
  */
 export async function syncCardPlayerLinks(
   ctx: MutationCtx,
   cardId: Id<"cardChecklist">,
   playerIds: ReadonlyArray<Id<"players">> | undefined,
   sportId: Id<"selectorOptions"> | undefined,
-  opts: { fresh?: boolean } = {},
+  opts: { fresh?: boolean; repair?: boolean } = {},
 ): Promise<void> {
   if (opts.fresh && (playerIds ?? []).length === 0) return;
   const existing = opts.fresh
@@ -132,6 +142,25 @@ export async function syncCardPlayerLinks(
       playerId,
       sportId,
     });
+  }
+  // NEO-792 — the card's league follows its players when it has no team.
+  // `repair` is a caller bringing the index in line with a card whose players
+  // did not change (the backfill, a stale row): nothing to settle.
+  if (!opts.fresh && !opts.repair && (toDelete.length > 0 || toInsert.length > 0)) {
+    const before = new Set(existing.map((row) => row.playerId as string));
+    const after = new Set((playerIds ?? []) as ReadonlyArray<string>);
+    // A repair that only moves or de-duplicates rows is not a player change.
+    const changed =
+      before.size !== after.size || [...after].some((id) => !before.has(id));
+    if (changed) {
+      await settleCardLeagueAfterPlayerChange(
+        ctx,
+        cardId,
+        [...before] as Array<Id<"players">>,
+        playerIds,
+        newCardLeagueCache(),
+      );
+    }
   }
 }
 
@@ -216,6 +245,43 @@ export async function cardPlayerLinkPage(
     )
     .take(limit - rest.length);
   return rest.concat(next);
+}
+
+/**
+ * NEO-792 — does any card carry this player (in any sport)? One indexed
+ * `.first()`, so a player's league edit schedules `cardLeague.recomputePlayerCards`
+ * only when there is a card to recompute.
+ */
+export async function playerHasCardLinks(
+  ctx: Pick<QueryCtx, "db">,
+  playerId: Id<"players">,
+): Promise<boolean> {
+  const first = await ctx.db
+    .query("cardPlayerLinks")
+    .withIndex("by_player_and_sport", (q) => q.eq("playerId", playerId))
+    .first();
+  return first !== null;
+}
+
+/**
+ * NEO-792 — one page of the cards carrying a player, across sports, for
+ * `cardLeague.recomputePlayerCards`. Ids only; the caller reads the cards.
+ */
+export async function pageCardPlayerLinksForPlayer(
+  ctx: Pick<QueryCtx, "db">,
+  playerId: Id<"players">,
+  cursor: string | null,
+  numItems: number,
+): Promise<{ cardIds: Array<Id<"cardChecklist">>; isDone: boolean; continueCursor: string }> {
+  const page = await ctx.db
+    .query("cardPlayerLinks")
+    .withIndex("by_player_and_sport", (q) => q.eq("playerId", playerId))
+    .paginate({ cursor, numItems });
+  return {
+    cardIds: page.page.map((row) => row.cardChecklistId),
+    isDone: page.isDone,
+    continueCursor: page.continueCursor,
+  };
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -304,7 +370,7 @@ export const backfillCardPlayerLinksPage = internalMutation({
       rowsInserted += sportId ? plan.toInsert.length : 0;
       rowsDeleted += plan.toDelete.length;
       if (args.apply) {
-        await syncCardPlayerLinks(ctx, card._id, card.playerIds, sportId);
+        await syncCardPlayerLinks(ctx, card._id, card.playerIds, sportId, { repair: true });
       }
     }
     return {

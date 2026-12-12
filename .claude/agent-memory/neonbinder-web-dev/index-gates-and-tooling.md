@@ -37,3 +37,4 @@ Typecheck, lint, worktree, node/shell and macOS tooling gotchas that make gates 
 - [Split a mixed file into part commits](split-a-mixed-file-into-part-commits-by-reverse-edits.md) — reverse-replace each part's blocks from a scratchpad copy; commit states in order
 - [Real tab reusing a dashboard hook needs a test mock](reference_real_tab_hook_into_dashboard_needs_test_mock.md) — mock useRealCrew, stub PageApi; grep every test that draws the tab
 - [Client pin forbids source slot names](reference_client_pin_forbids_source_slot_names.md) — mlbam/gsisId/espnAthleteId/nflverseCoach in any client file (tests too) fails the pin; slots stay opaque, tests destructure PLAYER_SOURCE_SLOTS
+- [Tracked api.d.ts needs a hand-added module line](reference_generated_api_dts_is_tracked_add_new_module.md) — new convex module: add import + entry to _generated/api.d.ts or root tsc fails on `api.x`

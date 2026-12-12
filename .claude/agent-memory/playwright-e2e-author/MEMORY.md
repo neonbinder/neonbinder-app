@@ -102,7 +102,7 @@
 - [Exec medians](patterns_window_vs_rest_exec_medians.md) — loaded deployment vs slow code
 - [Find one NNO card](patterns_find_one_card_among_nno_cards.md) — drawer Next/Previous by Card name
 - [Cross-sport resurface](pattern_cross_sport_player_resurfaces_on_resync.md) — New player row on re-sync
-- [Fake-BSC recordings](reference_survey_fake_bsc_recordings_for_a_fixture.md) — join results to teamName
+- [Fake-BSC recordings](reference_survey_fake_bsc_recordings_for_a_fixture.md) — join results to teamName; no custom playerAttribute, find a real set (PR tokens listed)
 - [Teamless sport](patterns_teamless_sport_spec_and_review_batch_cleanup.md) — NEO-426 helpers, fixture, proofs
 - [Plant in HEAD snapshot](patterns_plant_product_breaks_in_a_head_snapshot.md) — plant/restore, cmp vs HEAD
 - [Sibling plant collision](patterns_planted_break_collides_with_a_sibling_plant.md) — baseline red = sibling mid-plant
@@ -125,6 +125,7 @@
 - [Scroll box outside the region](patterns_inner_scroll_box_outside_the_named_region.md) — `within` misses a wrapping scroller; heading-passes-block proof; Tab reach
 - [Hold a read](patterns_hold_a_read_to_prove_a_wait_line.md) — slow read = no dialog yet
 - [e2e-run in practice](patterns_e2e_run_tool_in_practice.md) — 180 s auto-background, plant re-seeds, PW_FAILURE_RESET for plants, no --setup on warm seed
+- [Script seed, setup red](patterns_script_seed_setup_red_and_convex_log_capture.md) — Years pause-notice red: --fresh; capture convex logs with alarm on node
 - [Pre-fix snapshot](patterns_pre_fix_snapshot_is_the_planted_break.md) — serve pre-fix for the red
 - [Teams chips, failed lookup](patterns_teams_step_chip_years_and_failed_lookup.md) — NEO-639 chip years
 - [Fixer preselect](patterns_fixer_preselect_on_a_custom_sport_set.md) — NEO-639 list/chip names
@@ -156,6 +157,7 @@
 - [Local prod build + sign-in](patterns_local_production_build_with_testing_sign_in.md) — vite preview lacks /api/auth/testing; hook it in
 - [Players row: sport + year](patterns_players_admin_row_needs_sport_and_born_year.md) — cross-sport namesakes; scope row regex by sport
 - [Confirm-to-Saved chain](patterns_confirm_to_saved_chain_timing.md) — 7 s window: pairs+resolve+commit; setHistory batches at 1 s on a loaded deploy
+- [Setup red after reseed](patterns_setup_red_db_bound_exec_after_reseed.md) — executionTime vs userExecutionTime splits storage stall from code
 - [External links: read, never followed](patterns_external_links_read_never_followed.md) — regex family + nth toHaveAccessibleName for order; href/target/rel; hard-code URLs
 - [Name-fold specs on a discard-only fixtu…](patterns_name_fold_specs_on_a_discard_only_fixture.md) — NEO-643: full-row CSV, toggle conflict cl…
 - [Key-chain change vs the reference seed](patterns_key_chain_change_vs_reference_seed.md) — seed imports old nameNormalized; known na…
@@ -282,6 +284,12 @@
 - [NEO-774 lost create](patterns_neo774_myslabs_lost_create_and_held_panel.md) — fault before listable, run-1 gate, held line only via dashboard tile
 - [dl stats, global seed rows](patterns_dl_stats_and_global_seed_rows.md) — term/definition toHaveText arrays; sole-writer singleton seed + afterEach; live error-context shows cleanup
 - [Shared capped list](patterns_shared_capped_list_judged_by_a_pre_sync_snapshot.md) — NEO-788: judge reads vs a pre-sync snapshot; crowded asserts exact cap; first read hard; label+sport keys
+- [No-Base set in the Set Up wizard](patterns_set_up_wizard_no_base_set_fixture.md) — hand-made, no recording; section pends in both Reconcile steps; make it its own parallel
+- [Plant a fresh-only spec after the other project](patterns_plant_a_fresh_only_spec_after_the_other_project.md) — plant skips the re-seed; run `seed` first or plant before mobile --fresh
 - [aria-hidden chart + sr-only table](patterns_aria_hidden_chart_with_sr_only_table.md) — NEO-787: cells by role, chart by text, sr-only cell boxes overflow
 - [listitem name is author-only](patterns_listitem_name_is_author_only.md) — li never named by its text; title wins; use toHaveText
 - [Listed on chips (NEO-793)](patterns_listed_on_panel_chips_neo793.md) — exact "Listed on" list, toHaveText array, queued vs poll, /collection absence, client plant
+- [Text filter whole while answering](patterns_text_filter_whole_list_while_answering.md) — collection filters show the whole list until answered; gate on the tally count, share the question
+- [Collection scope follows the opened binder](patterns_collection_scope_follows_the_opened_binder.md) — opening Main re-scopes My Cards; catalog hits are other specs' sets; `page*` names trip prefer-locator
+- [Plant the fix on a product red](patterns_plant_the_fix_to_prove_a_spec_red_on_a_product_bug.md) — bug assert last; plant the fix (--project both, STAYED GREEN = tail proven); plant a break too
+- [Perceivable re-match](patterns_make_a_rematch_perceivable_with_fixture_numbers.md) — intake re-match: second checklist numbers cards differently so the tile name changes

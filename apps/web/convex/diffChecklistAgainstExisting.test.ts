@@ -119,6 +119,7 @@ function card(opts: {
   isRookie?: boolean;
   isRelic?: boolean;
   printRun?: number;
+  unnumberedPrintRun?: number;
   autographType?: string;
   cardVariation?: string;
   players?: string[];
@@ -160,6 +161,11 @@ function card(opts: {
     isRookie: opts.isRookie,
     isRelic: opts.isRelic,
     printRun: opts.printRun,
+    // Spread: `previewCardValidator` is strict, an explicit `undefined` is not
+    // an absent optional.
+    ...(opts.unnumberedPrintRun !== undefined
+      ? { unnumberedPrintRun: opts.unnumberedPrintRun }
+      : {}),
     autographType: opts.autographType,
     cardVariation: opts.cardVariation,
     platformData,
@@ -1694,5 +1700,147 @@ describe("diffChecklistAgainstExisting — name bounds (NEO-251)", () => {
         }),
       ]),
     ).rejects.toThrow(/roster conflict/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe("diffChecklistAgainstExisting — print run that is not numbered (NEO-797)", () => {
+  async function seedStored(
+    t: ReturnType<typeof convexTest>,
+    stored?: { unnumberedPrintRun?: number; attributes?: string[] },
+  ) {
+    const { sportId, leafId } = await seedTree(t);
+    await t
+      .withIdentity(ADMIN_IDENTITY)
+      .action(api.selectorOptions.commitCardChecklist, {
+        selectorOptionId: leafId,
+        sportId,
+        cards: [card({ cardNumber: "1", cardName: "Curated", bscRef: "bsc-1" })],
+      });
+    const [row] = await storedRows(t, leafId);
+    if (stored) {
+      await t.run(async (ctx) => {
+        await ctx.db.patch(row._id, stored);
+      });
+    }
+    return { leafId };
+  }
+
+  test("an empty stored value and a valid incoming one is a tier-1 content change", async () => {
+    const t = convexTest(schema, modules);
+    const { leafId } = await seedStored(t);
+
+    const result = await diff(t, leafId, [
+      card({
+        cardNumber: "1",
+        cardName: "Curated",
+        bscRef: "bsc-1",
+        unnumberedPrintRun: 921,
+      }),
+    ]);
+
+    expect(result.cards[0].bucket).toBe("contentChanges");
+    expect(result.cards[0].fields).toEqual([
+      {
+        name: "unnumberedPrintRun",
+        tier: 1,
+        oldValue: "",
+        newValue: "921",
+        source: "bsc",
+        foldEqual: false,
+      },
+    ]);
+    await drainScheduled(t);
+    await cancelScheduled(t);
+  });
+
+  test("a stored run is never overwritten: no entry, whatever the incoming value", async () => {
+    const t = convexTest(schema, modules);
+    const { leafId } = await seedStored(t, { unnumberedPrintRun: 100 });
+
+    const result = await diff(t, leafId, [
+      card({
+        cardNumber: "1",
+        cardName: "Curated",
+        bscRef: "bsc-1",
+        unnumberedPrintRun: 921,
+      }),
+    ]);
+
+    expect(result.cards[0].fields).toEqual([]);
+    expect(result.cards[0].bucket).toBe("identical");
+    await drainScheduled(t);
+    await cancelScheduled(t);
+  });
+
+  test.each([0, 2.5, 1_000_001])(
+    "an invalid incoming %s against an empty field is not offered",
+    async (bad) => {
+      const t = convexTest(schema, modules);
+      const { leafId } = await seedStored(t);
+
+      const result = await diff(t, leafId, [
+        card({
+          cardNumber: "1",
+          cardName: "Curated",
+          bscRef: "bsc-1",
+          unnumberedPrintRun: bad,
+        }),
+      ]);
+
+      expect(result.cards[0].fields).toEqual([]);
+      expect(result.cards[0].bucket).toBe("identical");
+      await drainScheduled(t);
+      await cancelScheduled(t);
+    },
+  );
+
+  test("only an attributes entry carries the raw tokens", async () => {
+    const t = convexTest(schema, modules);
+    const { leafId } = await seedStored(t, { attributes: ["RC", "SP"] });
+
+    const result = await diff(t, leafId, [
+      card({
+        cardNumber: "1",
+        cardName: "Curated",
+        bscRef: "bsc-1",
+        attributes: ["RC", "NUM"],
+        printRun: 99,
+        unnumberedPrintRun: 921,
+      }),
+    ]);
+
+    const byName = new Map(result.cards[0].fields.map((f) => [f.name, f]));
+    expect(byName.get("attributes")?.oldTokens).toEqual(["RC", "SP"]);
+    expect(byName.get("attributes")?.newTokens).toEqual(["RC", "NUM"]);
+    for (const name of ["printRun", "unnumberedPrintRun"]) {
+      const field = byName.get(name);
+      expect(field).toBeDefined();
+      expect(field).not.toHaveProperty("oldTokens");
+      expect(field).not.toHaveProperty("newTokens");
+    }
+    await drainScheduled(t);
+    await cancelScheduled(t);
+  });
+
+  test("an attributes entry whose stored side is absent carries [] for it", async () => {
+    const t = convexTest(schema, modules);
+    const { leafId } = await seedStored(t);
+
+    const result = await diff(t, leafId, [
+      card({
+        cardNumber: "1",
+        cardName: "Curated",
+        bscRef: "bsc-1",
+        attributes: ["RC"],
+      }),
+    ]);
+
+    const attributes = result.cards[0].fields.find((f) => f.name === "attributes");
+    expect(attributes?.oldTokens).toEqual([]);
+    expect(attributes?.newTokens).toEqual(["RC"]);
+    await drainScheduled(t);
+    await cancelScheduled(t);
   });
 });

@@ -1,9 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { useQuery } from "convex/react";
+import { useConvex, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { activateOnEnter } from "@/lib/dom/activate-on-enter";
+import NeonButton from "@/components/modules/NeonButton";
+import { ModeRadioGroup } from "@/components/primitives/ModeRadioGroup";
+import {
+  PICK_SOURCE_QUESTION,
+  copyFromLabel,
+  copyingFromText,
+  pickFailedText,
+  useBaseParallelsPlan,
+} from "@/components/SetSelector/BaseParallelsBuildSection";
 import { liveSearchParams, noteSearchWrite } from "@/components/SetSelector/live-search-params";
 import { resetSitting } from "@/components/SetSelector/tidy/walk-order";
 import BuildLedger, { summarizeBuild, type BuildLedgerRow } from "@/components/SetUp/BuildLedger";
@@ -43,6 +53,8 @@ const NOTHING_BUILDING_TEXT = "Nothing is building yet. Press Build it to start.
 const CARDS_STILL_NEED_LINKING_TEXT = "Some cards still need linking.";
 const LINK_REMAINING_LABEL = "Link remaining cards";
 const COULDNT_START_TEXT = "The build didn't start. Press Build it to try again.";
+/** Beside the held Build it while a set with no Base has not said which parallel the others copy from. */
+const PICK_PARALLEL_FIRST_TEXT = "Pick a parallel to copy from first.";
 
 /**
  * The ledger as it will be the moment the run exists: one Waiting line for each
@@ -60,7 +72,15 @@ function PlannedLedger({ facts }: { facts: SetUpStepProps["facts"] }) {
     api.selectorOptions.getSelectorOptions,
     facts.parallelType ? { level: "insert", parentId: facts.parallelType._id } : "skip",
   );
-  const ready = (!facts.insertType || insertTree !== undefined) && (!facts.parallelType || baseParallels !== undefined);
+  // NEO-791: a set with no Base builds from the parallel the operator picked. That parallel is a
+  // checklist row of its own (unindented); the type's other parallels are built from it (indented).
+  const noBase = !facts.base;
+  const plan = useBaseParallelsPlan(noBase && facts.parallelType ? facts.parallelType._id : null);
+  const chosen = noBase ? plan?.source : undefined;
+  const ready =
+    (!facts.insertType || insertTree !== undefined) &&
+    (!facts.parallelType || baseParallels !== undefined) &&
+    (!(noBase && facts.parallelType) || plan !== undefined);
   const rows = useMemo<BuildLedgerRow[]>(() => {
     const waiting = (key: string, name: string, indented: boolean): BuildLedgerRow => ({
       key,
@@ -75,9 +95,14 @@ function PlannedLedger({ facts }: { facts: SetUpStepProps["facts"] }) {
       out.push(waiting(insert._id, insert.value, false));
       for (const parallel of parallels) out.push(waiting(parallel._id, parallel.value, true));
     }
-    for (const parallel of baseParallels ?? []) out.push(waiting(parallel._id, parallel.value, true));
+    if (chosen) {
+      out.push(waiting(chosen.id, chosen.value, false));
+      for (const parallel of plan?.parallels ?? []) out.push(waiting(parallel._id, parallel.value, true));
+    } else {
+      for (const parallel of baseParallels ?? []) out.push(waiting(parallel._id, parallel.value, true));
+    }
     return out;
-  }, [facts.base, insertTree, baseParallels]);
+  }, [facts.base, insertTree, baseParallels, chosen, plan?.parallels]);
   if (!ready || rows.length === 0) {
     return (
       <p role="status" className="text-sm text-ink-3">
@@ -86,6 +111,80 @@ function PlannedLedger({ facts }: { facts: SetUpStepProps["facts"] }) {
     );
   }
   return <BuildLedger rows={rows} />;
+}
+
+/**
+ * NEO-791 (Jason: "yes the wizard should accept them"): a set with no Base asks which of the Parallel
+ * type's own parallels the others copy from, exactly as the Set Builder does (NEO-673: the same list,
+ * the same `setParallelTypeSource`). Nothing is chosen until the operator does, and the build is held
+ * until then. Focus parks on the step's heading before the write, since this goes away once it lands.
+ */
+function ParallelSourcePick({
+  parallelTypeId,
+  options,
+  parkFocusRef,
+}: {
+  parallelTypeId: Id<"selectorOptions">;
+  options: ReadonlyArray<{ _id: Id<"selectorOptions">; value: string }>;
+  parkFocusRef: RefObject<HTMLElement | null>;
+}) {
+  const convex = useConvex();
+  const [choice, setChoice] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const groupRef = useRef<HTMLDivElement | null>(null);
+  const saveRef = useRef<HTMLButtonElement | null>(null);
+  // A choice that is no longer in the list (a parallel deleted meanwhile) is no choice.
+  const picked = options.find((option) => option._id === choice);
+  const save = () => {
+    if (saving) return;
+    if (!picked) {
+      groupRef.current?.focus();
+      return;
+    }
+    setError(null);
+    setSaving(true);
+    parkFocusRef.current?.focus();
+    convex
+      .mutation(api.parallelTypeSource.setParallelTypeSource, { parallelTypeId, sourceId: picked._id })
+      .catch((failure: unknown) => {
+        setError(pickFailedText(failure));
+        saveRef.current?.focus();
+      })
+      .finally(() => setSaving(false));
+  };
+  return (
+    <div className="space-y-3">
+      <ModeRadioGroup
+        label={PICK_SOURCE_QUESTION}
+        value={picked?._id ?? ""}
+        options={options.map((option) => ({ value: option._id, label: option.value }))}
+        onChange={(next) => {
+          setError(null);
+          setChoice(next);
+        }}
+        required
+        groupRef={groupRef}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <NeonButton
+          ref={saveRef}
+          className="max-w-full"
+          onClick={save}
+          onKeyDown={(event) => activateOnEnter(event, save, saving)}
+          aria-disabled={!picked || saving || undefined}
+          aria-busy={saving || undefined}
+        >
+          <span className="min-w-0 break-words">{copyFromLabel(picked?.value)}</span>
+        </NeonButton>
+      </div>
+      {error && (
+        <p role="alert" className="text-sm text-neon-pink-text">
+          {error}
+        </p>
+      )}
+    </div>
+  );
 }
 
 export default function BuildStep({
@@ -116,6 +215,7 @@ export default function BuildStep({
 
   const actionRefs = useRef(new Map<string, HTMLButtonElement | null>());
   const headingRef = useRef<HTMLParagraphElement | null>(null);
+  const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const openedFor = useRef<string | null>(null);
   // Handed back to when a dialog closes: the row's button if it is still there (a row that
   // finished has none), else the ledger's headline.
@@ -251,17 +351,26 @@ export default function BuildStep({
     }
   }, [start]);
 
+  // NEO-791: a set with no Base builds from a parallel the operator picks. While that pick is owed
+  // nothing starts, on its own or by Build it; the server refuses the same case (`setUp.go`).
+  const noRun = jobs !== undefined && jobs.length === 0;
+  const parallelTypeId = !facts.base ? facts.parallelType?._id : undefined;
+  const plan = useBaseParallelsPlan(parallelTypeId ?? null);
+  const planLoading = parallelTypeId !== undefined && plan === undefined;
+  const pickNeeded = plan?.sourcePickable === true && !plan.source;
+  const pickOwed = pickNeeded && noRun;
+  const picked = plan?.source;
+
   // Safe to start twice (a leaf that has a job is left alone), so a refresh on this step is harmless.
   const autoStarted = useRef(false);
   useEffect(() => {
-    if (!arrivedFromAttributes || autoStarted.current) return;
+    if (!arrivedFromAttributes || autoStarted.current || planLoading || pickNeeded) return;
     autoStarted.current = true;
     void buildIt();
-  }, [arrivedFromAttributes, buildIt]);
+  }, [arrivedFromAttributes, buildIt, planLoading, pickNeeded]);
 
   // One footer at one position in the tree, so focus stays on its button when the jobs arrive
   // and "Build it" becomes "Done".
-  const noRun = jobs !== undefined && jobs.length === 0;
   // NEO-779 (D5): a finished run on a set that still has cards to link is built again from here.
   const rearm =
     eligibility?.eligible === true &&
@@ -276,10 +385,12 @@ export default function BuildStep({
 
   return (
     <div className="space-y-4">
-      <h2 tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus:outline-none">
+      <h2 ref={stepHeadingRef} tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus:outline-none">
         Build
       </h2>
-      {(jobs === undefined || noRun) && starting ? (
+      {pickOwed && parallelTypeId && plan ? (
+        <ParallelSourcePick parallelTypeId={parallelTypeId} options={plan.parallels} parkFocusRef={stepHeadingRef} />
+      ) : (jobs === undefined || noRun) && starting ? (
         <PlannedLedger facts={facts} />
       ) : jobs === undefined ? (
         <p className="text-sm text-ink-3">Loading…</p>
@@ -306,16 +417,25 @@ export default function BuildStep({
         restoreFocusRef={restoreRef}
       />
 
+      {/* NEO-791: the parallel the others copy from, once picked. Always mounted so it is announced. */}
+      {parallelTypeId && noRun && plan?.sourcePickable === true && (
+        <p role="status" className="text-sm text-ink-2">
+          {picked ? copyingFromText(picked.value) : ""}
+        </p>
+      )}
+
       {/* NEO-779: a finished run with cards left to link says why Build it is offered again. */}
       {rearm && <p className="text-sm text-ink-2">{CARDS_STILL_NEED_LINKING_TEXT}</p>}
 
       <StepFooter
         nextLabel={relink ? LINK_REMAINING_LABEL : offersBuild ? "Build it" : "Done"}
         onNext={relink ? onRelink : offersBuild ? () => void buildIt() : () => navigate(facts.builderPath)}
-        held={relink ? false : offersBuild ? starting : !summary.finished}
+        held={relink ? false : offersBuild ? starting || pickOwed : !summary.finished}
         reason={
           offersBuild
-            ? "Starting…"
+            ? pickOwed
+              ? PICK_PARALLEL_FIRST_TEXT
+              : "Starting…"
             : summary.needYou > 0
               ? `${summary.needYou} still ${summary.needYou === 1 ? "needs" : "need"} you.`
               : "Still building."

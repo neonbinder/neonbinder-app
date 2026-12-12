@@ -78,3 +78,37 @@ export function titleMatches(title: string, query: TitleQuery): boolean {
     query.phrases.every((p) => folded.includes(p))
   );
 }
+
+/**
+ * NEO-794 — the words of `text` the way Convex full-text search reads them:
+ * lower-cased, split on anything that is not a letter or a digit. (Convex also
+ * drops tokens over 32 characters; a card description has none.)
+ */
+export function searchWords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length > 0);
+}
+
+/**
+ * NEO-794 — would the `search_listing_description` index have RECALLED this
+ * description for the query? Convex search is OR over the query's words, with
+ * the last word also matching as a prefix. So: some query word equals a word
+ * of the description, or the last query word is a prefix of one. `titleMatches`
+ * is then applied on top, exactly as `collectionCatalog.search` does, so
+ * "lowe" finds "Brandon Lowe" (a prefix of a word) and never "Flowers" (a
+ * substring that is not).
+ *
+ * Lets a reader that walks the caller's own cards (not the index) return the
+ * same set the catalog search would, without its page cap.
+ */
+export function indexWouldRecall(description: string, query: TitleQuery): boolean {
+  const queryWords = searchWords(searchTextFor(query));
+  if (queryWords.length === 0) return false;
+  const docWords = searchWords(description);
+  if (docWords.length === 0) return false;
+  const last = queryWords[queryWords.length - 1];
+  const have = new Set(docWords);
+  return queryWords.some((w) => have.has(w)) || docWords.some((d) => d.startsWith(last));
+}

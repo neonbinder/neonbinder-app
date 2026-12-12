@@ -42,7 +42,15 @@ import {
 } from "@/lib/players/player-description";
 // NEO-254: the birth-year bounds, shared with `players.assertBirthYear` so
 // the field cannot offer a year the round-trip then refuses.
-import { MIN_BIRTH_YEAR, maxBirthYear } from "@/lib/players/career-years";
+import {
+  MIN_BIRTH_YEAR,
+  MIN_CAREER_YEAR,
+  maxBirthYear,
+  maxCareerYear,
+} from "@/lib/players/career-years";
+// NEO-792: whether a sport's people play for no team. Read off the sport row's
+// NB flag, never the sport's name.
+import { isTeamlessSport } from "../../convex/lib/teamlessSport";
 import { birthDateYear, formatBirthDate } from "@/lib/players/birth-date";
 import { stintRange } from "@/lib/players/stint-range";
 // NEO-235: the one rule for painting a team's name in its livery, shared by
@@ -272,6 +280,11 @@ function fieldSignature(fields: {
   // compares the trimmed string. "" and "1960" are the two states that matter
   // and both survive the round-trip through `rowSignature` below.
   birthYear: string;
+  /** NEO-792: the four fields below the identity block, as typed. */
+  country: string;
+  leagueId: string;
+  careerFrom: string;
+  careerTo: string;
   stints: Stint[];
 }): string {
   return JSON.stringify([
@@ -279,6 +292,10 @@ function fieldSignature(fields: {
     fields.isHallOfFame,
     fields.aliases.trim(),
     fields.birthYear.trim(),
+    fields.country.trim(),
+    fields.leagueId,
+    fields.careerFrom.trim(),
+    fields.careerTo.trim(),
     sortStints(fields.stints).map((s) => [
       s.teamId,
       s.fromYear ?? null,
@@ -295,6 +312,12 @@ function rowSignature(row: Player): string {
     isHallOfFame: row.isHallOfFame ?? false,
     aliases: (row.aliases ?? []).join(", "),
     birthYear: row.birthYear === undefined ? "" : String(row.birthYear),
+    country: row.country ?? "",
+    leagueId: row.leagueId ?? "",
+    careerFrom:
+      row.careerYears?.from === undefined ? "" : String(row.careerYears.from),
+    careerTo:
+      row.careerYears?.to === undefined ? "" : String(row.careerYears.to),
     stints: row.teamYears ?? [],
   });
 }
@@ -1527,6 +1550,19 @@ function PlayerDetail({
    * server splits, bounds and de-duplicates it.
    */
   const [aliases, setAliases] = useState((player.aliases ?? []).join(", "));
+  /**
+   * NEO-792 — country, the player's own league and the years the career ran.
+   * Held as strings like every other field here; "" means cleared and is sent
+   * as `null`.
+   */
+  const [country, setCountry] = useState(player.country ?? "");
+  const [leagueId, setLeagueId] = useState<string>(player.leagueId ?? "");
+  const [careerFrom, setCareerFrom] = useState(
+    player.careerYears?.from === undefined ? "" : String(player.careerYears.from),
+  );
+  const [careerTo, setCareerTo] = useState(
+    player.careerYears?.to === undefined ? "" : String(player.careerYears.to),
+  );
   const [stints, setStints] = useState<Stint[]>(
     sortStints(player.teamYears ?? []),
   );
@@ -1611,6 +1647,14 @@ function PlayerDetail({
     setIsHallOfFame(row.isHallOfFame ?? false);
     setBirthYear(row.birthYear === undefined ? "" : String(row.birthYear));
     setAliases((row.aliases ?? []).join(", "));
+    setCountry(row.country ?? "");
+    setLeagueId(row.leagueId ?? "");
+    setCareerFrom(
+      row.careerYears?.from === undefined ? "" : String(row.careerYears.from),
+    );
+    setCareerTo(
+      row.careerYears?.to === undefined ? "" : String(row.careerYears.to),
+    );
     setStints(sortStints(row.teamYears ?? []));
     // NEO-735 — the list under an edit just changed; the edit's index no longer
     // names the same stint, so the edit ends and the row it held is emptied.
@@ -1631,6 +1675,10 @@ function PlayerDetail({
     isHallOfFame,
     birthYear,
     aliases,
+    country,
+    leagueId,
+    careerFrom,
+    careerTo,
     stints,
   });
 
@@ -1738,14 +1786,79 @@ function PlayerDetail({
       : "skip",
   );
 
+  // NEO-792 — Country shows for every player. League and Career years show
+  // when the home sport is flagged teamless (the sport row's NB flag, never its
+  // name) or when the stored row already holds a value. Read off the STORED
+  // row, not the draft, so clearing a value never pulls its field out from
+  // under the cursor.
+  const homeSportRow = sports.find((s) => s._id === player.sportId);
+  const sportIsTeamless = isTeamlessSport(homeSportRow);
+  const showLeague = sportIsTeamless || player.leagueId !== undefined;
+  const showCareerYears = sportIsTeamless || player.careerYears !== undefined;
+  const leagues = useQuery(
+    api.leagues.list,
+    showLeague ? { sportId: player.sportId } : "skip",
+  );
+  const leagueOptions = useMemo(
+    () =>
+      (leagues ?? []).map((league) => ({
+        id: league._id as string,
+        label: league.abbreviation
+          ? `${league.name} (${league.abbreviation})`
+          : league.name,
+      })),
+    [leagues],
+  );
+
+  const trimmedCountry = country.trim();
+  const countryChanged = trimmedCountry !== (player.country ?? "");
+  const leagueChanged = leagueId !== (player.leagueId ?? "");
+  // A controlled <select> whose value names no option renders blank, so the
+  // stored league stays selectable while the list loads.
+  const leagueMissingFromList =
+    leagueId !== "" && !leagueOptions.some((o) => o.id === leagueId);
+
+  const careerBounds = { min: MIN_CAREER_YEAR, max: maxCareerYear() };
+  const yearOf = (text: string) =>
+    text.trim() === "" ? undefined : Number(text.trim());
+  const careerFromNum = yearOf(careerFrom);
+  const careerToNum = yearOf(careerTo);
+  const careerYearOk = (n: number | undefined) =>
+    n === undefined ||
+    (Number.isInteger(n) && n >= careerBounds.min && n <= careerBounds.max);
+  const careerFromValid = careerYearOk(careerFromNum);
+  const careerToRangeValid = careerYearOk(careerToNum);
+  const careerOrderValid =
+    careerFromNum === undefined ||
+    careerToNum === undefined ||
+    careerToNum >= careerFromNum;
+  const careerToValid = careerToRangeValid && careerOrderValid;
+  const careerChanged =
+    careerFrom.trim() !==
+      (player.careerYears?.from === undefined
+        ? ""
+        : String(player.careerYears.from)) ||
+    careerTo.trim() !==
+      (player.careerYears?.to === undefined
+        ? ""
+        : String(player.careerYears.to));
+
   const dirty =
     nameChanged ||
     hofChanged ||
     birthYearChanged ||
     aliasesChanged ||
+    countryChanged ||
+    leagueChanged ||
+    careerChanged ||
     stintsChanged;
   const canSave =
-    dirty && trimmedName.length > 0 && birthYearValid && busy === null;
+    dirty &&
+    trimmedName.length > 0 &&
+    birthYearValid &&
+    careerFromValid &&
+    careerToValid &&
+    busy === null;
 
   /**
    * The pending stint, checked: either the stint "Add stint" would append (or
@@ -2005,6 +2118,26 @@ function PlayerDetail({
         // NEO-254: sent whole, including empty — an empty box is the operator
         // saying "these were wrong", which is a real answer.
         ...(aliasesChanged ? { aliases: parsedAliases } : {}),
+        // NEO-792: `null` clears each of these three.
+        ...(countryChanged
+          ? { country: trimmedCountry === "" ? null : trimmedCountry }
+          : {}),
+        ...(leagueChanged
+          ? { leagueId: leagueId === "" ? null : (leagueId as Id<"leagues">) }
+          : {}),
+        ...(careerChanged
+          ? {
+              careerYears:
+                careerFromNum === undefined && careerToNum === undefined
+                  ? null
+                  : {
+                      ...(careerFromNum !== undefined
+                        ? { from: careerFromNum }
+                        : {}),
+                      ...(careerToNum !== undefined ? { to: careerToNum } : {}),
+                    },
+            }
+          : {}),
         ...(stintsChanged ? { teamYears: sortStints(stints) } : {}),
       });
       setStatus({ text: `Saved ${trimmedName}.`, isError: false });
@@ -2230,6 +2363,87 @@ function PlayerDetail({
             Hall of Fame
           </Checkbox>
         </div>
+
+        {/* NEO-792 — below the identity fields. Country is for every player;
+            League and Career years only where the sport has no team stints to
+            say it for them (or the row already holds a value). */}
+        <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 sm:items-end">
+          <Input
+            label="Country"
+            value={country}
+            onChange={(e) => setCountry(e.target.value)}
+          />
+          {showLeague && (
+            <label className="block">
+              <span className="mb-1 block text-sm font-medium text-ink-2">
+                League
+              </span>
+              <select
+                aria-label="League"
+                value={leagueId}
+                onChange={(e) => setLeagueId(e.target.value)}
+                disabled={busy !== null}
+                className="w-full rounded-md border border-field-rule bg-field px-3 py-2 text-base text-ink focus-outline disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <option value="">— none —</option>
+                {leagueMissingFromList && <option value={leagueId}>Loading…</option>}
+                {leagueOptions.map((league) => (
+                  <option key={league.id} value={league.id}>
+                    {league.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+
+        {showCareerYears && (
+          <fieldset className="min-w-0">
+            <legend className="mb-1 text-sm font-medium text-ink-2">
+              Career years
+            </legend>
+            <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
+              <Input
+                label="Career from year"
+                type="number"
+                inputMode="numeric"
+                min={careerBounds.min}
+                max={careerBounds.max}
+                value={careerFrom}
+                onChange={(e) => setCareerFrom(e.target.value)}
+                error={
+                  careerFromValid
+                    ? undefined
+                    : `Use a whole year between ${careerBounds.min} and ${careerBounds.max}.`
+                }
+              />
+              <Input
+                label="Career to year"
+                type="number"
+                inputMode="numeric"
+                min={careerBounds.min}
+                max={careerBounds.max}
+                value={careerTo}
+                placeholder="present"
+                onChange={(e) => setCareerTo(e.target.value)}
+                error={
+                  careerToValid
+                    ? undefined
+                    : careerToRangeValid
+                      ? "The to year can't be before the from year."
+                      : `Use a whole year between ${careerBounds.min} and ${careerBounds.max}.`
+                }
+              />
+            </div>
+            {/* Input's `error` colours the field and sets `aria-invalid` and
+                `aria-describedby`, but is not a live region. Always mounted and
+                empty when idle (a region inserted with its text is announced
+                unreliably); its words differ from the fields' own messages. */}
+            <p role="alert" className="sr-only">
+              {careerFromValid && careerToValid ? "" : "Career years need a fix."}
+            </p>
+          </fieldset>
+        )}
       </div>
 
       {/* NEO-235 — the row moved while there were unsaved edits on screen.

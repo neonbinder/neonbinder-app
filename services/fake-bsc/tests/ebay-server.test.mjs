@@ -351,6 +351,54 @@ describe("fake eBay: the seller flow NB drives (rows 1-4, 6, 9-12)", () => {
     assert.equal((await ebay(fake, "POST", `${INV}/offer/${offerId}/publish`, { token: other })).body.listingId, pub.body.listingId);
   });
 
+  it("publish: PADDED_BAGS on a CALCULATED USPS policy is refused 25101 \"Invalid <ShippingPackage>.\" (eBay sandbox capture, NEO-798); PACKAGE_THICK_ENVELOPE publishes", async () => {
+    const ns = "flow-pkg";
+    const own = (await connect(fake, ns)).access;
+    const seed = await fake.call("POST", "/__fake/ebay/seller", {
+      body: {
+        ns,
+        optedIn: true,
+        fulfillmentPolicies: [
+          { name: "Calc USPS", costType: "CALCULATED", services: [{ code: "USPSParcel", carrier: "USPS" }] },
+          { name: "Flat USPS", costType: "FLAT_RATE", services: [{ code: "USPSParcel", carrier: "USPS", costCents: 400 }] },
+          { name: "Calc eBay Send", costType: "CALCULATED", services: [{ code: "US_eBayStandardEnvelope", carrier: "EBAY_SEND" }] },
+        ],
+      },
+    });
+    assert.equal(seed.status, 200);
+    const [calcUsps, flatUsps, calcSend] = seed.body.fulfillmentPolicyIds;
+    const pay = await ebay(fake, "POST", `${ACC}/payment_policy`, { token: own, body: { name: "P", marketplaceId: "EBAY_US" } });
+    const ret = await ebay(fake, "POST", `${ACC}/return_policy`, { token: own, body: { name: "R", marketplaceId: "EBAY_US", returnsAccepted: true } });
+    assert.equal((await ebay(fake, "POST", `${INV}/location/neonbinder-main`, { token: own, body: LOCATION })).status, 204);
+    const mailer = (packageType) => ({ packageType, weight: { value: 6, unit: "OUNCE" }, dimensions: { length: 10, width: 6, height: 1, unit: "INCH" } });
+    const publish = async (sku, packageType, fulfillmentPolicyId) => {
+      await ebay(fake, "POST", `${INV}/bulk_create_or_replace_inventory_item`, { token: own, body: { requests: [item(sku, { packageWeightAndSize: mailer(packageType) })] } });
+      const o = await ebay(fake, "POST", `${INV}/bulk_create_offer`, {
+        token: own,
+        body: { requests: [offer(sku, { fulfillmentPolicyId, paymentPolicyId: pay.body.paymentPolicyId, returnPolicyId: ret.body.returnPolicyId }, { pricingSummary: { price: { value: "25.00", currency: "USD" } } })] },
+      });
+      return ebay(fake, "POST", `${INV}/offer/${o.body.responses[0].offerId}/publish`, { token: own });
+    };
+
+    const refused = await publish("NB2-pkg-bags", "PADDED_BAGS", calcUsps);
+    assert.equal(refused.status, 400);
+    assert.equal(refused.body.errors.length, 1);
+    assert.equal(refused.body.errors[0].errorId, 25101);
+    assert.equal(refused.body.errors[0].domain, "API_INVENTORY");
+    assert.equal(refused.body.errors[0].message, "Invalid <ShippingPackage>.");
+    // The refused offer stays unpublished, and the same offer publishes once its item is the accepted package.
+    const read = await ebay(fake, "GET", `${INV}/offer?sku=NB2-pkg-bags&marketplace_id=EBAY_US`, { token: own });
+    assert.equal(read.body.offers[0].status, "UNPUBLISHED");
+
+    const accepted = await publish("NB2-pkg-thick", "PACKAGE_THICK_ENVELOPE", calcUsps);
+    assert.equal(accepted.status, 200);
+    assert.match(accepted.body.listingId, /^\d{12}$/);
+    assert.equal((await publish("NB2-pkg-letter", "LETTER", calcUsps)).status, 200);
+    // Only the probed combination is refused: a flat-rate policy, or a calculated eBay Send one, was not tried.
+    assert.equal((await publish("NB2-pkg-flat", "PADDED_BAGS", flatUsps)).status, 200);
+    assert.equal((await publish("NB2-pkg-send", "PADDED_BAGS", calcSend)).status, 200);
+  });
+
   it("a published offer reads back with listing.listingId and status PUBLISHED; an unpublished one has no listing", async () => {
     await ebay(fake, "POST", `${INV}/bulk_create_or_replace_inventory_item`, { token: tok, body: { requests: [item("NB2-pub-NM")] } });
     const created = await ebay(fake, "POST", `${INV}/bulk_create_offer`, { token: tok, body: { requests: [offer("NB2-pub-NM", policies)] } });

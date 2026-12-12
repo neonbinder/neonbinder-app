@@ -128,9 +128,9 @@ describe("readMyEbayItem", () => {
     expect(await read(t, "TC-1")).toEqual({ packageType: null, weightOz: null, cardThickness: null });
     ebay.item.mockResolvedValue({
       ok: true,
-      value: { packageType: "PADDED_BAGS", weight: { value: 170, unit: "GRAM" }, aspects: { "Card Thickness": [] } },
+      value: { packageType: "PACKAGE_THICK_ENVELOPE", weight: { value: 170, unit: "GRAM" }, aspects: { "Card Thickness": [] } },
     });
-    expect(await read(t, "TC-1")).toEqual({ packageType: "PADDED_BAGS", weightOz: null, cardThickness: null });
+    expect(await read(t, "TC-1")).toEqual({ packageType: "PACKAGE_THICK_ENVELOPE", weightOz: null, cardThickness: null });
   });
 
   test("refuses with no eBay call when no listing, an ended one only, or several listings carry the number", async () => {

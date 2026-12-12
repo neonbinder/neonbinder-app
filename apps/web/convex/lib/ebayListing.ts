@@ -463,8 +463,13 @@ export function ebayLeagueValue(league: { name: string; abbreviation?: string } 
  * `noLeague` (a live listing stays up, untouched, as for every hold); it
  * never guesses a league, and BuySportsCards never reads this.
  */
-export function ebayLeagueMissing(input: { league: string | undefined; sportHasLeagues: boolean }): boolean {
-  return input.sportHasLeagues && clean(input.league) === null;
+export function ebayLeagueMissing(input: {
+  league: string | undefined;
+  sportHasLeagues: boolean;
+  /** NEO-792: the sport row carries the teamless flag (`isTeamlessSport`); such a card lists without a League. */
+  sportIsTeamless: boolean;
+}): boolean {
+  return input.sportHasLeagues && !input.sportIsTeamless && clean(input.league) === null;
 }
 
 /** Names of required aspects (`requiredAspectNames`) the built aspects leave empty. */
@@ -795,20 +800,20 @@ export function isValidCardWeightOz(ounces: number): boolean {
 
 /** Sell Inventory `packageWeightAndSize` as NB sends it. */
 export interface EbayPackage {
-  packageType: "LETTER" | "PADDED_BAGS";
+  packageType: "LETTER" | "PACKAGE_THICK_ENVELOPE";
   weight: { value: number; unit: "OUNCE" };
   dimensions: { length: number; width: number; height: number; unit: "INCH" };
 }
 
 /**
  * `packageWeightAndSize` for a raw card under $20: a letter, 6 x 4 x 1 in,
- * weighing the collector's card weight. The dimensions are the ones Jason's
- * working production listings carry (Trading API: Letter, 6 x 4 x 1 in; the
+ * weighing the collector's card weight. The dimensions are the ones the
+ * operator's working production listings carry (Trading API: Letter, 6 x 4 x 1 in; the
  * thickness is a whole number there, and 1 is what eBay took). `packageType`
  * values are PackageTypeEnum's; the enum's values are not in the published
- * OpenAPI document (it links out), so LETTER and PADDED_BAGS are UNVERIFIED
- * against the contract (they match eBay's Trading ShippingPackageCodeType
- * Letter / PaddedBags). eBay says calculated shipping needs dimensions.
+ * OpenAPI document (it links out). LETTER is what the operator's production
+ * listings carry (under $20, accepted). eBay says calculated shipping needs
+ * dimensions.
  */
 export function ebayEnvelopePackage(cardWeightOz: number = EBAY_DEFAULT_CARD_WEIGHT_OZ): EbayPackage {
   const ounces = isValidCardWeightOz(cardWeightOz) ? cardWeightOz : EBAY_DEFAULT_CARD_WEIGHT_OZ;
@@ -822,9 +827,19 @@ export function ebayEnvelopePackage(cardWeightOz: number = EBAY_DEFAULT_CARD_WEI
 /** The letter at the default weight (1 oz). */
 export const EBAY_ENVELOPE_PACKAGE: EbayPackage = ebayEnvelopePackage();
 
-/** `packageWeightAndSize` for a raw card at $20 and up: a padded (bubble) mailer, tracked, 6 oz whatever the card weight. */
+/**
+ * `packageWeightAndSize` for a raw card at $20 and up: a bubble mailer,
+ * tracked, 6 oz whatever the card weight, 10 x 6 x 1 in.
+ *
+ * `PACKAGE_THICK_ENVELOPE` (NEO-798, eBay sandbox capture 2026-12-11, offer on a
+ * CALCULATED "USPS Ground Advantage" fulfillment policy, this exact weight
+ * and size): publishOffer answered 200 with a listingId. `PADDED_BAGS` on the
+ * same item, offer and policy was refused at publishOffer, HTTP 400, errorId
+ * 25101 "Invalid <ShippingPackage>.". Not probed: other package types, or a
+ * FLAT_RATE policy.
+ */
 export const EBAY_MAILER_PACKAGE: EbayPackage = {
-  packageType: "PADDED_BAGS",
+  packageType: "PACKAGE_THICK_ENVELOPE",
   weight: { value: EBAY_MAILER_WEIGHT_OZ, unit: "OUNCE" },
   dimensions: { length: 10, width: 6, height: 1, unit: "INCH" },
 };

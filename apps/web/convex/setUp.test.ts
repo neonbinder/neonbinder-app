@@ -29,6 +29,8 @@ import {
   GO_JOBS_PER_PAGE,
   LEASE_MS,
   NOT_A_NEW_SET,
+  NOTHING_TO_BUILD,
+  PICK_PARALLEL_SOURCE_FIRST,
   sweepSetUpStateForDeletedRow,
 } from "./setUp";
 
@@ -176,11 +178,10 @@ describe("eligibility", () => {
     });
   });
 
-  test("a set holding cards, an unknown count, no Base or two Bases is not eligible", async () => {
+  test("a set holding cards, an unknown count or two Bases is not eligible", async () => {
     const t = convexTest(schema, modules);
     const withCards = await seedWorld(t, { subtreeCardCount: 3 });
     const unknown = await seedWorld(t, { subtreeCardCount: null });
-    const noBase = await seedWorld(t, { withBase: false });
     const twoBases = await seedWorld(t);
     await t.run(async (ctx) => {
       await ctx.db.insert("selectorOptions", {
@@ -192,9 +193,15 @@ describe("eligibility", () => {
         lastUpdated: SENTINEL,
       });
     });
-    for (const w of [withCards, unknown, noBase, twoBases]) {
+    for (const w of [withCards, unknown, twoBases]) {
       expect((await asAdmin(t).query(api.setUp.eligibility, { setId: w.set })).eligible).toBe(false);
     }
+  });
+
+  test("NEO-791: a brand-new set with no Base is eligible (the wizard builds whatever types it has)", async () => {
+    const t = convexTest(schema, modules);
+    const noBase = await seedWorld(t, { withBase: false });
+    expect((await asAdmin(t).query(api.setUp.eligibility, { setId: noBase.set })).eligible).toBe(true);
   });
 
   test("a row that is not a set answers not eligible, no run", async () => {
@@ -1354,6 +1361,207 @@ describe("NEO-779 adversarial: door and re-arm", () => {
     // a next page here would read the same jobs, requeue none, and schedule itself again.
     expect((await jobStatuses(t)).filter((s) => s === "queued")).toHaveLength(0);
     expect((await scheduled(t)).filter((j) => j.name === "setUp:continueGo")).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-791 — a set with no Base: eligibility, the source's job, and go's refusals.
+// ---------------------------------------------------------------------------
+
+describe("NEO-791: a set with no Base", () => {
+  /** The no-Base world, with Silver Wave picked as the Parallels type's source (or not). */
+  async function noBaseWorld(t: T, opts: { pick?: "silver" | "bronze" | "none"; subtreeCardCount?: number } = {}) {
+    const w = await seedWorld(t, { withBase: false, subtreeCardCount: opts.subtreeCardCount ?? 0 });
+    const pick = opts.pick ?? "silver";
+    if (pick !== "none") {
+      await t.run(async (ctx) =>
+        ctx.db.patch(w.parallels, { parallelSourceId: pick === "silver" ? w.silver : w.bronze }),
+      );
+    }
+    return w;
+  }
+  const go = (t: T, w: World) => asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+  const statuses = async (t: T, w: World) =>
+    Object.fromEntries((await jobsOf(t, w.set)).map((r) => [r.name, [r.kind, r.status]]));
+
+  describe("eligibility", () => {
+    test("a set with no variant type at all is not eligible, even at zero cards", async () => {
+      const t = convexTest(schema, modules);
+      const w = await noBaseWorld(t);
+      await t.run(async (ctx) => {
+        await ctx.db.delete(w.inserts);
+        await ctx.db.delete(w.parallels);
+      });
+      expect((await eligibilityOf(t, w)).eligible).toBe(false);
+      await expect(go(t, w)).rejects.toThrow(NOT_A_NEW_SET);
+    });
+
+    test("a zero-card set with no Base but its types is eligible and does not link", async () => {
+      const t = convexTest(schema, modules);
+      const w = await noBaseWorld(t);
+      expect(await eligibilityOf(t, w)).toEqual({ eligible: true, hasRun: false, linking: false });
+    });
+
+    test("a no-Base set that holds cards is not eligible", async () => {
+      const t = convexTest(schema, modules);
+      const w = await noBaseWorld(t, { subtreeCardCount: 3 });
+      expect((await eligibilityOf(t, w)).eligible).toBe(false);
+    });
+
+    test("a no-Base set whose card count is unknown is not eligible", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedWorld(t, { withBase: false, subtreeCardCount: null });
+      expect((await eligibilityOf(t, w)).eligible).toBe(false);
+    });
+
+    test("several Bases at zero cards are still not eligible", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedWorld(t);
+      await t.run(async (ctx) =>
+        ctx.db.insert("selectorOptions", {
+          level: "variantType",
+          value: "Bases",
+          parentId: w.set,
+          platformData: {},
+          children: [],
+          lastUpdated: SENTINEL,
+        }),
+      );
+      expect((await eligibilityOf(t, w)).eligible).toBe(false);
+    });
+  });
+
+  describe("enqueueLeaves", () => {
+    test("the picked parallel gets a checklist job, its siblings parallel jobs", async () => {
+      const t = convexTest(schema, modules);
+      const w = await noBaseWorld(t, { pick: "silver" });
+      await go(t, w);
+      const rows = await jobsOf(t, w.set);
+      expect(byName(rows, "Silver Wave")).toMatchObject({ kind: "checklist", level: "insert" });
+      expect(byName(rows, "Bronze Wave")).toMatchObject({ kind: "parallel", level: "insert" });
+      // The sibling reads the picked parallel; the picked one reads nothing.
+      expect(byName(rows, "Bronze Wave").sourceLeafId).toBe(w.silver);
+      expect(byName(rows, "Silver Wave").sourceLeafId).toBeUndefined();
+      // Inserts and an insert's own parallel are untouched by the pick.
+      expect(byName(rows, "Aces")).toMatchObject({ kind: "checklist" });
+      expect(byName(rows, "Gold")).toMatchObject({ kind: "parallel", level: "parallel" });
+    });
+
+    test("the chosen one is whichever the pick names, not the first row", async () => {
+      const t = convexTest(schema, modules);
+      const w = await noBaseWorld(t, { pick: "bronze" });
+      await go(t, w);
+      const rows = await jobsOf(t, w.set);
+      expect(byName(rows, "Bronze Wave").kind).toBe("checklist");
+      expect(byName(rows, "Silver Wave").kind).toBe("parallel");
+    });
+
+    test("a set with a Base ignores a stale pick: every base parallel stays a parallel job", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedWorld(t);
+      await t.run(async (ctx) => ctx.db.patch(w.parallels, { parallelSourceId: w.silver }));
+      await go(t, w);
+      const rows = await jobsOf(t, w.set);
+      expect(byName(rows, "Silver Wave").kind).toBe("parallel");
+      expect(byName(rows, "Silver Wave").sourceLeafId).toBe(w.base);
+    });
+
+    test("a sibling waits on the picked parallel's job and starts once it is built and tidy", async () => {
+      const t = convexTest(schema, modules);
+      const w = await noBaseWorld(t);
+      await go(t, w);
+      const rows = await jobsOf(t, w.set);
+      const claim = (name: string) =>
+        asAdmin(t).mutation(api.setUp.claim, { jobId: byName(rows, name).jobId });
+      expect(await claim("Bronze Wave")).toEqual({ claimed: false, reason: "waitingOnSource" });
+      await markBuilt(t, byName(rows, "Silver Wave").jobId);
+      await addCard(t, w, w.silver);
+      expect(await claim("Bronze Wave")).toMatchObject({ claimed: true, kind: "parallel" });
+    });
+
+    test("skipping the picked parallel's failed job skips its siblings with it", async () => {
+      const t = convexTest(schema, modules);
+      const w = await noBaseWorld(t);
+      await go(t, w);
+      const silver = byName(await jobsOf(t, w.set), "Silver Wave");
+      await t.run(async (ctx) =>
+        ctx.db.patch(silver.jobId, { status: "failed", failure: "BSC would not answer.", attempts: 1 }),
+      );
+      await asAdmin(t).mutation(api.setUp.skip, { jobId: silver.jobId });
+      const s = await statuses(t, w);
+      expect(s["Silver Wave"]).toEqual(["checklist", "skipped"]);
+      expect(s["Bronze Wave"]).toEqual(["parallel", "skipped"]);
+      expect(s["Aces"]).toEqual(["checklist", "queued"]);
+    });
+  });
+
+  describe("go", () => {
+    test("refuses while a Parallel type with rows has no pick, and writes no run and no job", async () => {
+      const t = convexTest(schema, modules);
+      const w = await noBaseWorld(t, { pick: "none" });
+      await expect(go(t, w)).rejects.toThrow(PICK_PARALLEL_SOURCE_FIRST);
+      expect(await runOf(t, w)).toBeNull();
+      expect(await t.run(async (ctx) => (await ctx.db.query("setUpJobs").collect()).length)).toBe(0);
+      expect(await scheduled(t)).toEqual([]);
+    });
+
+    test("a pick that sits under another type reads as none and is refused", async () => {
+      const t = convexTest(schema, modules);
+      const w = await noBaseWorld(t, { pick: "none" });
+      await t.run(async (ctx) => ctx.db.patch(w.parallels, { parallelSourceId: w.aces }));
+      await expect(go(t, w)).rejects.toThrow(PICK_PARALLEL_SOURCE_FIRST);
+    });
+
+    test("a pick whose row is gone reads as none and is refused", async () => {
+      const t = convexTest(schema, modules);
+      const w = await noBaseWorld(t);
+      await t.run(async (ctx) => ctx.db.delete(w.silver));
+      // Bronze remains, so the type still holds rows but the pick is dead.
+      await expect(go(t, w)).rejects.toThrow(PICK_PARALLEL_SOURCE_FIRST);
+    });
+
+    test("goes through once the pick is made", async () => {
+      const t = convexTest(schema, modules);
+      const w = await noBaseWorld(t, { pick: "none" });
+      await expect(go(t, w)).rejects.toThrow(PICK_PARALLEL_SOURCE_FIRST);
+      await t.run(async (ctx) => ctx.db.patch(w.parallels, { parallelSourceId: w.silver }));
+      await expect(go(t, w)).resolves.toMatchObject({ created: 5 });
+    });
+
+    test("an empty Parallel type needs no pick", async () => {
+      const t = convexTest(schema, modules);
+      const w = await noBaseWorld(t, { pick: "none" });
+      await t.run(async (ctx) => {
+        await ctx.db.delete(w.silver);
+        await ctx.db.delete(w.bronze);
+      });
+      await expect(go(t, w)).resolves.toMatchObject({ created: 3 });
+    });
+
+    test("a set with a Base needs no pick for its Parallel type", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedWorld(t);
+      await expect(go(t, w)).resolves.toMatchObject({ created: 6 });
+    });
+
+    test("refuses a set with nothing to build, rolling back the run", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedWorld(t, { withBase: false });
+      await t.run(async (ctx) => {
+        for (const id of [w.aces, w.zeds, w.silver, w.bronze]) await ctx.db.delete(id);
+        await ctx.db.delete(w.gold);
+      });
+      await expect(go(t, w)).rejects.toThrow(NOTHING_TO_BUILD);
+      expect(await runOf(t, w)).toBeNull();
+      expect(await scheduled(t)).toEqual([]);
+    });
+
+    test("a repeat call on a run that already has jobs is not refused as nothing to build", async () => {
+      const t = convexTest(schema, modules);
+      const w = await noBaseWorld(t);
+      await go(t, w);
+      await expect(go(t, w)).resolves.toMatchObject({ created: 0 });
+    });
   });
 });
 

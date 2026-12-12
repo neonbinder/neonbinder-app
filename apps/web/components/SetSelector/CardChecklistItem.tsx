@@ -7,16 +7,11 @@ import { teamFullName } from "../../lib/teams/team-name";
 import type { Id } from "../../convex/_generated/dataModel";
 import CardAttentionBadge from "./CardAttentionBadge";
 import { deriveCardAttention, type LiveCareerGap, type TitleDrops } from "./card-attention";
-import { tagMeaningOf, type AttributeTagMap } from "../../convex/lib/attributeTags";
+import type { AttributeTagMap } from "../../convex/lib/attributeTags";
 import type { CardChecklistRow } from "./card-checklist-row";
 import { NO_TEAM_TEXT } from "./team-picker-labels";
-import {
-  attributeShownText,
-  cardTraits,
-  chipAliasOf,
-  isCodeAttributeToken,
-} from "../../convex/lib/cardAttributes";
-import { readOnlyTagSrSuffix, readOnlyTagTitle } from "./tag-pill-title";
+import { cardTraits } from "../../convex/lib/cardAttributes";
+import { rowBadges } from "./attribute-badges";
 
 type CardChecklistItemProps = {
   card: {
@@ -163,67 +158,6 @@ const DELETE_FAILED_FALLBACK =
 const UNLINK_FAILED_FALLBACK =
   "That unlink didn't go through. Give it another shot.";
 
-/**
- * Map raw attribute tokens to display-friendly badge content. Each attribute
- * wears one hue's fill, edge and ink (`pick-*` roles, app/theme.css), the same
- * family the collection demo's badges use.
- * "unmatched-bsc" / "unmatched-sl" are stored but never badged (NEO-793);
- * `rowBadges` skips them.
- */
-function badgeLabel(token: string): { label: string; cls: string } {
-  switch (token) {
-    case "RC":
-      return { label: "RC", cls: "bg-pick-amber text-pick-amber-ink border-pick-amber-rule" };
-    case "AU":
-      return { label: "AU", cls: "bg-pick-purple text-pick-purple-ink border-pick-purple-rule" };
-    case "RELIC":
-      return { label: "RELIC", cls: "bg-pick-pink text-pick-pink-ink border-pick-pink-rule" };
-    case "SP":
-    case "SSP":
-      return { label: token, cls: "bg-pick-red text-pick-red-ink border-pick-red-rule" };
-    case "NUM":
-      return { label: "#'d", cls: "bg-pick-emerald text-pick-emerald-ink border-pick-emerald-rule" };
-    default:
-      return { label: attributeShownText(token), cls: "bg-chip text-ink-2 border-control" };
-  }
-}
-
-type RowBadge = { key: string; label: string; cls: string; title?: string; spoken: string };
-
-/**
- * NEO-743 — the badges one row prints. A token the vocabulary matches to a chip
- * is that chip's badge (once, with the chip when it is stored too); a tag the
- * admin named reads "HC · Head Coach"; one dropped from listings is dashed and
- * struck through; one nothing defines yet is the plain badge with "No name
- * yet" on hover. A code chip is as it was.
- */
-function rowBadges(attributes: readonly string[], tags: AttributeTagMap | undefined): RowBadge[] {
-  const out: RowBadge[] = [];
-  const seen = new Set<string>();
-  for (const attr of attributes) {
-    const token = chipAliasOf(tags, attr) ?? attr;
-    // NEO-793: the reconciliation tokens are stored, never shown on a row.
-    if (token === "unmatched-bsc" || token === "unmatched-sl") continue;
-    if (seen.has(token)) continue;
-    seen.add(token);
-    const { label, cls } = badgeLabel(token);
-    const isTag = token === attr && attr.trim() !== "" && !isCodeAttributeToken(attr);
-    if (!isTag) {
-      out.push({ key: token, label, cls, spoken: "" });
-      continue;
-    }
-    const meaning = tagMeaningOf(tags, attr);
-    out.push({
-      key: token,
-      label: meaning?.kind === "named" ? `${label} · ${meaning.name}` : label,
-      cls: meaning?.kind === "dropped" ? `${cls} border-dashed line-through` : cls,
-      title: tags === undefined ? undefined : readOnlyTagTitle(tags, attr),
-      spoken: readOnlyTagSrSuffix(tags, attr),
-    });
-  }
-  return out;
-}
-
 export default function CardChecklistItem({
   card,
   sourceLabelMaps,
@@ -253,7 +187,12 @@ export default function CardChecklistItem({
   /** One delete at a time: a second Confirm press while one is in flight is dropped. */
   const deletingRef = useRef(false);
 
-  const attributeBadges = rowBadges(card.attributes ?? [], knownTags);
+  // NEO-793: the reconciliation tokens are stored, never badged on a row (the
+  // Review Changes dialog still words them, NEO-797).
+  const attributeBadges = rowBadges(
+    (card.attributes ?? []).filter((a) => a !== "unmatched-bsc" && a !== "unmatched-sl"),
+    knownTags,
+  );
 
   // Resolve team display names for the row sub-line. Skipped when the card
   // has no teams.

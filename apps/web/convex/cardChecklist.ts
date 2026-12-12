@@ -70,9 +70,8 @@ import { MAX_CARD_TEAMS } from "./features/cardAttention";
 import {
   boundBscAttributeTokens,
   normalizeBscAttributeTokensDetailed,
-  printRunFromToken,
-  MAX_BSC_PRINT_RUN,
 } from "./lib/bscAttributeTokens";
+import { mergeBscAttributeFill } from "./lib/bscAttributeFill";
 import {
   carriesAutographToken,
   isAutographFormat,
@@ -342,11 +341,6 @@ function featureIsEmpty(value: string | undefined): boolean {
   return value === undefined || value === "" || value === "None";
 }
 
-function hasToken(list: ReadonlyArray<string>, token: string): boolean {
-  const key = token.toUpperCase();
-  return list.some((t) => t.trim().toUpperCase() === key);
-}
-
 /**
  * NEO-345 — fill a stored card from BSC's attribute tokens. FILL-EMPTY, NEVER
  * OVERWRITE: a marketplace value only ever lands where NB has nothing, and a
@@ -389,83 +383,9 @@ export async function applyBscAttributeFill(
   printRunDisagreement: boolean;
   autographFormatted: boolean;
 }> {
-  const incoming = normalizeBscAttributeTokensDetailed(
-    boundBscAttributeTokens(opts.tokens).tokens,
-  );
-  const callerPrintRun =
-    opts.printRun !== undefined &&
-    Number.isInteger(opts.printRun) &&
-    opts.printRun >= 1 &&
-    opts.printRun <= MAX_BSC_PRINT_RUN
-      ? opts.printRun
-      : undefined;
-  const incomingPrintRun = callerPrintRun ?? incoming.printRun;
-
   const stored = row.attributes ?? [];
-  // The row's own raw print-run tokens (a pre-NEO-345 parse stored "SN25").
-  const storedRuns = new Set<number>();
-  for (const t of stored) {
-    const n = printRunFromToken(t);
-    if (n !== undefined) storedRuns.add(n);
-  }
-  const storedRun = storedRuns.size === 1 ? [...storedRuns][0] : undefined;
-
-  // ── print run ──────────────────────────────────────────────────────────
-  const offeredRun = incomingPrintRun ?? storedRun;
-  let printRun = row.printRun;
-  let printRunDisagreement = false;
-  if (offeredRun !== undefined) {
-    if (printRun === undefined) {
-      printRun = offeredRun;
-    } else if (printRun !== offeredRun) {
-      printRunDisagreement = true;
-    }
-  }
-  // A stored token that disagrees with the row's run is a disagreement too.
-  if (printRun !== undefined) {
-    for (const n of storedRuns) if (n !== printRun) printRunDisagreement = true;
-  }
-
-  // ── attributes ─────────────────────────────────────────────────────────
-  // A raw print-run token stays only while it disagrees with the row's run
-  // (or no single run could be settled); `NUM` says the rest.
-  const keepRawRun = (t: string): boolean => {
-    const n = printRunFromToken(t);
-    return n !== undefined && (printRun === undefined || n !== printRun);
-  };
-  const merged: string[] = [];
-  const add = (t: string) => {
-    const trimmed = t.trim();
-    if (trimmed && !hasToken(merged, trimmed)) merged.push(trimmed);
-  };
-  let numbered = false;
-  for (const t of stored) {
-    if (printRunFromToken(t) !== undefined) {
-      numbered = true;
-      if (keepRawRun(t)) add(t);
-      continue;
-    }
-    add(t);
-  }
-  for (const t of incoming.attributes) {
-    if (printRunFromToken(t) !== undefined) {
-      numbered = true;
-      if (keepRawRun(t)) add(t);
-      continue;
-    }
-    add(t);
-  }
-  if (incoming.printRun !== undefined || incoming.printRunTokens.length > 0) {
-    numbered = true;
-    for (const t of incoming.printRunTokens) if (keepRawRun(t)) add(t);
-  }
-  if (callerPrintRun !== undefined) {
-    numbered = true;
-    if (printRun !== undefined && callerPrintRun !== printRun) {
-      add(`SN${callerPrintRun}`);
-    }
-  }
-  if (numbered) add("NUM");
+  const { merged, printRun, unnumberedPrintRun, printRunDisagreement } =
+    mergeBscAttributeFill(row, opts);
 
   // ── features ───────────────────────────────────────────────────────────
   // NEO-693: only the autograph FORMAT. Traits are chips (above), never
@@ -509,6 +429,11 @@ export async function applyBscAttributeFill(
     merged.some((t, i) => t !== stored[i]);
   if (attributesChanged) patch.attributes = merged;
   if (printRun !== row.printRun) patch.printRun = printRun;
+  // NEO-790: a "PR5493" token is the card's unnumbered run. Fill-empty, like
+  // every other fill here: a run already on the row is never overwritten.
+  if (row.unnumberedPrintRun === undefined && unnumberedPrintRun !== undefined) {
+    patch.unnumberedPrintRun = unnumberedPrintRun;
+  }
   if (featuresChanged) patch.features = features;
 
   // NEO-535 — a print run, RC, RELIC, SP or autograph the fill adds is a fact

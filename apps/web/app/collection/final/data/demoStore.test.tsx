@@ -20,6 +20,7 @@ import {
   useDemoExtension,
   useDrill,
   useOwnedCards,
+  useOwnedSearch,
   useSearch,
   useSetPath,
   useSetSummary,
@@ -149,6 +150,57 @@ describe("reading the fixture through the contract", () => {
     const { result } = renderHook(() => ({ short: useSearch("o"), hits: useSearch("ohtani gold refractor") }), { wrapper });
     expect(result.current.short).toEqual({ cards: [], truncated: false });
     expect(result.current.hits!.cards[0].variant.id).toBe(GOLD);
+  });
+});
+
+describe("the owned search (NEO-794)", () => {
+  const seed = initialCollectionState().copies;
+  const inBoxes = new Set(seed.filter((c) => c.homeId === SHOW_BOX_ID || c.homeId === UNSORTED_BOX_ID).map((c) => c.cardId));
+  const inBinders = new Set(seed.filter((c) => c.homeId !== SHOW_BOX_ID && c.homeId !== UNSORTED_BOX_ID).map((c) => c.cardId));
+  const word = (cardId: string) => demoCard(cardId)!.players[0].name.split(" ").pop()!;
+
+  it("answers none for text too short to search", () => {
+    const { result } = renderHook(() => useOwnedSearch("o", { side: "any" }), { wrapper });
+    expect(result.current).toEqual({ cardIds: [], complete: true });
+  });
+
+  it("finds the cards held on a side that the catalog search's text matches, each once; never the other side's", () => {
+    const boxCard = [...inBoxes].find((id) => !inBinders.has(id))!;
+    const text = word(boxCard);
+    const { result } = renderHook(
+      () => ({
+        boxes: useOwnedSearch(text, { side: "inventory" }),
+        binders: useOwnedSearch(text, { side: "collection" }),
+        any: useOwnedSearch(text, { side: "any" }),
+        catalog: useSearch(text),
+      }),
+      { wrapper },
+    );
+    const { boxes, binders, any, catalog } = result.current;
+    expect(boxes!.complete).toBe(true);
+    expect(boxes!.cardIds).toContain(boxCard);
+    expect(new Set(boxes!.cardIds).size).toBe(boxes!.cardIds.length);
+    expect(binders!.cardIds).not.toContain(boxCard);
+    expect(any!.cardIds).toContain(boxCard);
+    // Every owned match is a catalog match (one rule), held on that side.
+    const hits = new Set(catalog!.cards.map((c) => c.id));
+    for (const id of boxes!.cardIds) {
+      expect(hits.has(id)).toBe(true);
+      expect(inBoxes.has(id)).toBe(true);
+    }
+    for (const id of binders!.cardIds) expect(inBinders.has(id)).toBe(true);
+  });
+});
+
+describe("useInventoryCards `matching` (NEO-794)", () => {
+  it("keeps only the matches before the limit cuts the list", () => {
+    const all = renderHook(() => useInventoryCards(), { wrapper }).result.current!.items;
+    expect(all.length).toBeGreaterThan(1);
+    // The oldest card is last in the list: a limit of 1 would cut it, a match on it must not be.
+    const last = all[all.length - 1].card.id;
+    const { result } = renderHook(() => useInventoryCards({ limit: 1, matching: new Set([last]) }), { wrapper });
+    expect(result.current!.items.map((i) => i.card.id)).toEqual([last]);
+    expect(result.current!.truncated).toBe(false);
   });
 });
 
