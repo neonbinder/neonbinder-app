@@ -29,6 +29,8 @@ const KNOWN: Record<number, { domain: string; category: EbayErrorDetail["categor
   // The sandbox capture of NEO-798 (2026-12-11): publishOffer of an item whose packageType is PADDED_BAGS, on a CALCULATED USPS policy.
   25101: { domain: "API_INVENTORY", category: "REQUEST", message: "Invalid <ShippingPackage>." },
   25702: { domain: "API_INVENTORY", category: "REQUEST", message: "SKU could not be found." },
+  // Production, seen on updateOffer of an offer whose publish had been refused (NEO-801); eBay documents it as a catch-all.
+  25604: { domain: "API_INVENTORY", category: "REQUEST", message: "Seller Inventory Service can not publish the data. Availability not found." },
   25709: { domain: "API_INVENTORY", category: "REQUEST", message: "Invalid value for a field in the request." },
   25710: { domain: "API_INVENTORY", category: "REQUEST", message: "We didn't find the resource/entity you are requesting." },
   25713: { domain: "API_INVENTORY", category: "REQUEST", message: "This Offer is not available." },

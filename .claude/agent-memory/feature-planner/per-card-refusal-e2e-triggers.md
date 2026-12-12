@@ -11,5 +11,7 @@ A per-card `rejected` problem on the fakes, without new fake code:
 
 Every MySlabs refusal probed 2026-12-08 (required fields, invalid choices, grade > 10, minimum_offer) is pre-empted by NB's body builder or an NB hold, so none is reachable through real data; a 403 on a pending slab is also unreachable once the sales poll marks the link `pending`.
 
+An `ebayError` fault works on ANY route main's fake already models (e.g. `PUT .../offer/:offerId` 400/[25604], NEO-801), so a refusal on an existing call needs no fake deploy; only a NEW op (DELETE offer) forces the fake-first PR. Prefer a fault over a stateful fake model for a marketplace state seen only in prod logs: the fake enforces only what a capture proves.
+
 **Why:** NEO-762 needed a refusal on screen, desktop + mobile, and the obvious routes (bad data, pending slab) never send the PUT.
 **How to apply:** for any refusal-display E2E, plan the fault route first; check the seam accepts the kind before assuming one PR. Related: [[fake-service-code-deploys-only-from-main]], [[listing-specs-race-the-sales-poll]].

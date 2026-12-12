@@ -1430,7 +1430,11 @@ describe("eBay drain: the setup gate and configuration", () => {
     expect(EBAY_CARD_REJECTED.offers).toBe(
       "Its price or your eBay shipping, payment and returns picks didn't pass. Check them in Profile → Credentials → eBay, then press Sync.",
     );
+    // NEO-801: eBay never said "selling limit", so neither fallback does.
+    expect(EBAY_STEP_SAYS.publish.refused).toBe("eBay wouldn't put this set's listings live.");
+    expect(EBAY_CARD_REJECTED.publish).toBe("It didn't go live.");
     const all = [...Object.values(EBAY_STEP_SAYS).flatMap((x) => [x.refused, x.busy]), ...Object.values(EBAY_CARD_REJECTED)];
+    expect(all.filter((line) => line.includes("selling limit"))).toEqual([]);
     expect(all.filter((line) => line.includes("Profile") && !line.includes("Profile → Credentials → eBay"))).toEqual([]);
     // A card's detail is stored capped at 160 characters: every one fits whole.
     expect(Object.values(EBAY_CARD_REJECTED).every((line) => line.length <= 160)).toBe(true);

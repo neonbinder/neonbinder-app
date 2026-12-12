@@ -151,7 +151,10 @@ export function sampleAnswers(): Record<string, EbayAnswer> {
   // sample's offer names a fulfillment policy the seller does not hold.
   call("bulkItems", { body: { requests: [itemBody(SAMPLE_SKU_2)] } });
   const refused = call("bulkOffers", { body: { requests: [offerBody(SAMPLE_SKU_2, { ...policies, fulfillmentPolicyId: "1" })] } });
-  put("publishOffer", call("publishOffer", { params: { offerId: String(first(refused).offerId) } }), REFUSED);
+  const refusedOfferId = String(first(refused).offerId);
+  put("publishOffer", call("publishOffer", { params: { offerId: refusedOfferId } }), REFUSED);
+  // NEO-801: NB deletes a draft offer it cannot update, then creates a fresh one.
+  put("deleteOffer", call("deleteOffer", { params: { offerId: refusedOfferId } }));
 
   put("publishOffer", call("publishOffer", { params: { offerId } }));
   put(
