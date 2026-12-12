@@ -21,6 +21,11 @@ metadata:
   read on for a live card with a pending row (an edit to a live listing), so their
   queued proof needs a card never live there (eBay: the held-for-no-photo card taken to 0).
   A drawer with no copies still shows the row.
+- **MySlabs queued/on live proof** rides the MySlabs listing spec's lost-create release: "Not on
+  MySlabs? List it" ends the unconfirmed link and enqueues with no drain kick, so the panel reads
+  `MySlabs, queued` right after; after the next Sync it reads `MySlabs, on` (reopened from the
+  checklist's `Details for <card>`). Read only that chip (`listitem` filtered `/^MySlabs, /`) where
+  the other sites' chips hang on worker history.
 - **Absence on /collection is non-vacuous only with a copy counted there**: the panel's
   copies read is not side-scoped, so a box copy shows "1 for sale" on /collection too;
   guard with that headline and the `term` "Set", then `toHaveCount(0)` on the list.
