@@ -1,6 +1,6 @@
 ---
 name: patterns-neo800-packing-list-and-label-row-status
-description: NEO-800 packing list specs — row statuses, packing seed, taken-row click (mouse at the box), self-cleaning finally, second label via label-scans-empty, both projects without a reseed
+description: NEO-800 packing list specs — row statuses, packing seed, seeded sales removed in finally (seed-dashboard clear), taken-row click (mouse at the box), focus back after a confirm's Cancel, both projects without a reseed
 metadata:
   type: project
 ---
@@ -34,5 +34,16 @@ metadata:
   leftover, and the next run is green. Leftovers go to annotations, never thrown.
 - `--project both` re-seeds before mobile. When a reseed is off-limits, run `--project desktop`
   and `--project mobile` one after the other (the mobile worker needs no setup of its own).
+
+- A seeded sale left on an account leaks into later specs on that worker (profile/ebay-connect-and-setup
+  reads `new-profile`'s Sales tab as empty). Every spec that seeds an order removes it in its `finally`,
+  pass or fail: `removeSeededOrders(page, orderNos, { passed })` (support/pick-list.ts) opens the existing
+  `/testing/seed-dashboard?clear=1` hop on a second page (it deletes every seeded, test-prefixed sale of the
+  caller, and the label link with it), then proves Sales loaded and none of the orders shows. No new backend
+  removal was needed. Plant: point its goto at `/inventory?tab=sales` and the spec reds at `toHaveCount(0)`.
+- A ConfirmDialog over a modal (discard "Toss your order changes?"): its Cancel hands focus back to the
+  modal in a `requestAnimationFrame`, so asserts that pass inside that frame let the next `keyboard.press`
+  land on body and do nothing. Assert `expect(dialog).toBeFocused()` (role=dialog sits on the scrim, the
+  focus target) before pressing Escape again.
 
 Related: [[patterns-e2e-run-tool-in-practice]] [[patterns_aria_disabled_refusal_by_keyboard]]

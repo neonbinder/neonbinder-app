@@ -29,14 +29,16 @@
 // another label's Edit orders shows A as taken: aria-disabled, its reason as
 // the box's description, and neither a click nor Space ticks it.
 //
-// Writes: the two sales (the per-user reset clears them) and A's link to the
-// label, which the spec takes off again at its end (R7). labels/buyer-scan-page
+// Writes: the two sales and A's link to the label. The spec takes A off again
+// at its end, and its `finally` deletes both sales, pass or fail
+// (`removeSeededOrders`), so neither is left on the account for a later spec
+// (R7). labels/buyer-scan-page
 // covers the rest of the buyer page; labels/get-postage-rate the picker on
 // Print Shipping.
 import type { Locator, Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { escapeRe } from "../../support/cards";
-import { seedPackingOrder } from "../../support/pick-list";
+import { removeSeededOrders, seedPackingOrder } from "../../support/pick-list";
 
 const RECIPIENT = "Packing Fixture Buyer";
 /** The `label-scans-empty` fixture: a second label on the same account, with no orders. */
@@ -88,21 +90,6 @@ test(
     const historyIntro = page.getByText(/newest first\. Reprint one without paying for it twice/);
     await signIn(`/testing/seed-credentials?sites=label-packing,label-scans-empty%26redirect=${LABEL_HISTORY}`);
     await expect(historyIntro).toBeVisible({ timeout: LAUNCH_GATE });
-    await seedPackingOrder(
-      page,
-      {
-        orderNo: orderA,
-        cards: [
-          { cardNumber: "2", quantity: 3 },
-          { cardNumber: "FS-12", quantity: 1, insert: "Future Stars" },
-        ],
-        listed: [`230:${listedName}`],
-      },
-      LABEL_HISTORY,
-    );
-    await expect(historyIntro).toBeVisible({ timeout: LAUNCH_GATE });
-    await seedPackingOrder(page, { orderNo: orderB, cards: [{ cardNumber: "4", quantity: 1 }] }, LABEL_HISTORY);
-    await expect(historyIntro).toBeVisible({ timeout: LAUNCH_GATE });
 
     const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: RECIPIENT, exact: true }) });
     const editOrders = row.getByRole("button", { name: new RegExp(`^Edit orders for ${RECIPIENT}, bought `) });
@@ -112,6 +99,22 @@ test(
     const boxB = picker.getByRole("checkbox", { name: new RegExp(`^Order ${orderB}\\b`) });
     let finished = false;
     try {
+      await seedPackingOrder(
+        page,
+        {
+          orderNo: orderA,
+          cards: [
+            { cardNumber: "2", quantity: 3 },
+            { cardNumber: "FS-12", quantity: 1, insert: "Future Stars" },
+          ],
+          listed: [`230:${listedName}`],
+        },
+        LABEL_HISTORY,
+      );
+      await expect(historyIntro).toBeVisible({ timeout: LAUNCH_GATE });
+      await seedPackingOrder(page, { orderNo: orderB, cards: [{ cardNumber: "4", quantity: 1 }] }, LABEL_HISTORY);
+      await expect(historyIntro).toBeVisible({ timeout: LAUNCH_GATE });
+
       await expect(row.getByText("None yet", { exact: true })).toBeVisible(); // no order on the label yet
       const link = row.getByRole("link", { name: /^Buyer's tracking page/ });
       await expect(link).toHaveAttribute("href", /^\/track\/[A-Za-z0-9_-]{22}$/);
@@ -131,6 +134,8 @@ test(
       await expect(discard).toHaveCount(0);
       await expect(dialog).toBeVisible();
       await expect(boxA).toBeChecked();
+      // Cancel hands the keyboard back to the dialog (a frame after the confirm closes), so Escape reaches it.
+      await expect(dialog).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(discard).toBeVisible();
       await discard.getByRole("button", { name: "Toss 'em", exact: true }).click();
@@ -300,6 +305,8 @@ test(
           test.info().annotations.push({ type: "cleanup", description: String(e) });
         });
       }
+      // R7: the two seeded sales go, pass or fail, so no later spec on this account meets them.
+      await removeSeededOrders(page, [orderA, orderB], { passed: finished });
     }
   },
 );
