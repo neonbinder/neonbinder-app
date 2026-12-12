@@ -37,6 +37,7 @@
 // failure banners must be absent (expectNoSyncFailure).
 import { test, expect, expectAccessible } from "../support/fixtures";
 import { loginToSportLots, openBscCredentials } from "../support/credentials";
+import { editCardButton } from "../support/cards";
 import {
   addCustomManufacturer,
   ANY_COLUMN_SYNC_FAILED,
@@ -488,7 +489,10 @@ test(
       await expect(page.getByText("SL", { exact: true }).first()).toBeVisible();
     } else {
       await expect(page.getByText("BSC", { exact: true }).first()).toBeVisible();
-      await expect(page.getByText("BSC only", { exact: true }).first()).toBeVisible();
+      // R2: the absence below is read with #1's row on screen (built from Base, sorted by number,
+      // so the first row), and no row wears a "BSC only" badge any more (NEO-793).
+      await expect(editCardButton(page, "1")).toBeVisible();
+      await expect(page.getByText("BSC only", { exact: true })).toHaveCount(0);
       await expect(page.getByText("SL", { exact: true })).toHaveCount(0);
     }
 

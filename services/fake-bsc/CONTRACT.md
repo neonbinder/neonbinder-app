@@ -1029,7 +1029,15 @@ extracted from eBay's OpenAPI contracts). Every error answer is eBay's
   package is checked (other types, FLAT_RATE policies: UNVERIFIED).
   `POST offer/:offerId/withdraw` ends the listing (200
   `{listingId}`, no `warnings`: production's answer); an offer that is not live answers 404 errorId
-  25713, which NB reads as already ended (UNVERIFIED). `bulk_update_price_quantity`
+  25713, which NB reads as already ended (UNVERIFIED). `DELETE offer/:offerId`
+  (NEO-801) answers 204 with no body and removes the offer, so the SKU is
+  free for a new `bulk_create_offer` (201, not 25002) and `GET offer?sku=`
+  gives 404 errorId 25713 until then; an unknown or malformed id, or one of
+  another seller or namespace, is 404 errorId 25713. Deleting a PUBLISHED
+  (live) offer just removes it here: UNVERIFIED against eBay, which may refuse
+  it or end the listing first, and the sandbox capture only ever deletes an
+  offer that is not live. NB deletes only a draft offer it cannot update.
+  `bulk_update_price_quantity`
   (1-25) answers one response per offer (`{statusCode, sku, offerId}`) and
   updates the item's and offers' quantity and price.
 - **Media (production only on real eBay).** `POST
@@ -1083,7 +1091,15 @@ only (their template must start `ebay/`):
 
 - `{kind: "ebayError", status: 400-599, errorIds: [1-10 ids]}`: answers that
   status with eBay's error body carrying those ids (25002 publish, 25007
-  shipping, 25717 image, ...). On a bulk path it answers instead `{responses:
+  shipping, 25717 image, ...). Ids the fake knows carry eBay's own text:
+  25604 is "Seller Inventory Service can not publish the data. Availability
+  not found.", the answer production gave to `PUT offer/:offerId` of an offer
+  whose publish had been refused (NEO-801; eBay documents 25604 as a
+  catch-all, so the fake never raises it by itself, only by this fault). An
+  example, one refusal then the real answer:
+  `{"ns": "<ns>", "rules": [{"match": {"method": "PUT", "pathTemplate":
+  "ebay/api/sell/inventory/v1/offer/:offerId"}, "kind": "ebayError", "status":
+  400, "errorIds": [25604], "times": 1}]}`. On a bulk path it answers instead `{responses:
   [...]}`, one entry per request entry carrying the ids and `statusCode:
   status`, as eBay reports a refused batch.
 - `{kind: "unauthorized"}` (use `times`): answers 401 with eBay's OAuth body,
@@ -1141,8 +1157,9 @@ the list is at most fifteen with BSC's two, under Convex's cap of twenty
 (`MAX_MISSING_CAPTURES`). Not required: reads and the token endpoint, and the
 writes the sandbox stores only when eBay accepts them
 (`EBAY_CONDITIONAL_WRITE_CAPTURES`: the opt-in in either answer, 200 or 409
-by account state, and the payment and return policy creates, which the first
-sandbox capture did not store). A unit test runs both captures against stubs and fails when a
+by account state, the payment and return policy creates, which the first
+sandbox capture did not store, and `DELETE .../offer/:offerId`, stored only on a 2xx
+after a refused publish; promote it once a sandbox run is seen to store it). A unit test runs both captures against stubs and fails when a
 required name is not stored by either run, or when a stored write is neither
 required nor conditional, so a renamed capture goes red. A name may carry a
 ` #variant` after the path; Convex's `narrowMissingCaptures` reads it.
@@ -1328,8 +1345,9 @@ access token per run, plus one app token where row 16 needs it.
   read captures (rows 1, 3 ×3, 6, 10 GET, 13 with `limit=1`, 15, 16 when a
   key id is given, both token grants) and write captures (opt_in, payment and
   return policy create, location create, update and enable, one bulk item,
-  one bulk offer, PUT offer, the publish refusal, DELETE inventory item, and
-  withdraw if the sandbox does publish). SKU `NBCAPTURE-SBX-<yyyymmdd>`,
+  one bulk offer, PUT offer, the publish refusal, DELETE offer (never a live
+  one, after the publish step), DELETE inventory item, and withdraw if the
+  sandbox does publish). SKU `NBCAPTURE-SBX-<yyyymmdd>`,
   policies `NBCAPTURE-SBX-<yyyymmdd>-pay|-ret`, location
   `nbcapture-sbx-<yyyymmdd>`; all removed at the end (those deletes are not
   captured). Dry run unless `--yes`.

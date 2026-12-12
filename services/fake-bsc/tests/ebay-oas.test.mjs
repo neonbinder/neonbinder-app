@@ -47,6 +47,15 @@ describe("eBay OpenAPI conformance", () => {
     });
   }
 
+  it("the sample walk covers DELETE offer: a 204 with no body, so it adds nothing to the schema count below", () => {
+    const del = answers["DELETE ebay/api/sell/inventory/v1/offer/:offerId"];
+    assert.ok(del, "the walk answers deleteOffer");
+    assert.equal(del.status, 204);
+    assert.equal(del.body, undefined);
+    // The offer it deletes is the one whose publish was refused (it also stays 400 in the refusal check).
+    assert.equal(answers["POST ebay/api/sell/inventory/v1/offer/:offerId/publish #refused"].status, 400);
+  });
+
   it("covers the operations NB reads (no silent skip)", () => {
     const checked = Object.entries(answers).filter(([n, a]) => a.status >= 200 && a.status < 300 && a.body !== undefined && oasFor(n));
     // 2xx answers with a body and a published schema: everything but the token endpoint, the opt_in 409

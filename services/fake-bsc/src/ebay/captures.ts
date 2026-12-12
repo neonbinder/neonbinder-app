@@ -38,6 +38,7 @@ export const EBAY_CAPTURE_ENDPOINTS: readonly string[] = Object.freeze([
   endpointName("bulkOffers"),
   endpointName("updateOffer"),
   endpointName("publishOffer", REFUSED),
+  endpointName("deleteOffer"),
   endpointName("deleteItem"),
   // Writes only production accepts (`ebay-capture --prod`)
   endpointName("uploadImage"),
@@ -86,14 +87,16 @@ export const EBAY_REQUIRED_CAPTURES: readonly string[] = Object.freeze([
  * and return policy creates were not stored by the first sandbox capture
  * (the sandbox refused them), and stored captures persist, so requiring them
  * would hold `missing[]` red for good. The location create was stored (HTTP
- * 204) and is required. Promote one of these only once a sandbox run is seen
- * to store it.
+ * 204) and is required. The offer delete is stored only on a 2xx after a
+ * refused publish. Promote one of these only once a sandbox run is seen to
+ * store it.
  */
 export const EBAY_CONDITIONAL_WRITE_CAPTURES: readonly string[] = Object.freeze([
   endpointName("optIn"),
   endpointName("optIn", "409"),
   endpointName("createPaymentPolicy"),
   endpointName("createReturnPolicy"),
+  endpointName("deleteOffer"),
 ]);
 
 export function isEbayCaptureEndpoint(v: unknown): v is string {

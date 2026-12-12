@@ -1,6 +1,7 @@
 // Origin: .maestro/flows/set-selector/checklist-bsc-team-enrichment.yaml (Maestro suite retired in NEO-341; see git history)
 // A synced BSC Base card (2024 Topps Chrome #300, Julio Rodriguez) carries its
-// real, marketplace-resolved team into the card detail drawer. READ-ONLY on
+// real, marketplace-resolved team into the card detail drawer, where its BSC
+// link also shows as the "Listable" BSC chip, on (NEO-793). READ-ONLY on
 // the shared, pre-synced checklist: nothing is typed, toggled or picked, so
 // closing the drawer leaves it exactly as found.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -43,6 +44,15 @@ test(
     const answered = await mariners.isVisible();
     bscLookupOutcome(answered ? "answered" : "cooldown", "2024 Topps Chrome #300");
     await expect(drawer.getByRole("button", { name: /^Remove team / })).toHaveCount(answered ? 1 : 0);
+    // NEO-793: the drawer's Listable chips on a card that really carries a BSC link. #300 came
+    // from BSC alone (the seed's checklist leaves it out), so it has one, and its BSC chip is on
+    // in both branches above (a lookup that waits changes the team, never the link). Each chip
+    // reads "<name>, on|off" (BSC with its long form between); the text matchers read the whole
+    // text, sr-only spans included. Exactly three, in order, and none is off. The hand-made card's
+    // off state is card-type-chips-team-card-born-tc-and-only-in-the-description's.
+    const listedChips = drawer.getByRole("list", { name: "Listable", exact: true }).getByRole("listitem");
+    await expect(listedChips).toHaveText(["BSC (BuySportsCards), on", "eBay, on", "MySlabs, on"]);
+    await expect(listedChips.filter({ hasText: /, off$/ })).toHaveCount(0);
     await expectAccessible(page, { within: drawer, label: "Card detail drawer with resolved team" });
 
     await drawer.getByRole("button", { name: "Done editing card" }).click();

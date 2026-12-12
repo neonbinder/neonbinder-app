@@ -45,14 +45,15 @@
 //      2026-12-09). The spec ends that slab on the fake as the collector would
 //      on MySlabs, presses List it (on a phone, a 44 px tall target), and the
 //      panel says "Queued for MySlabs. It goes up on your next sync."
-//      (focused), the held line gone; Back closes the panel to Sync status
-//      with no `held=`. "Show all N" (past the cards the server names per set)
+//      (focused), the held line gone, and its "Listed on" chip reads "MySlabs,
+//      queued" (NEO-793); Back closes the panel to Sync status with no `held=`. "Show all N" (past the cards the server names per set)
 //      is left to SyncStatusScreen.test.tsx: one held card never shows it.
 //   4b. Sync: Sync status, followed to rest, reads the set "Synced, 2 listed"
 //      under Recent syncs, no error. The fake holds two slabs for sale, one
 //      titled for each card (A's a new one, not the ended slab), each at its
 //      copy's $12.00 with a minimum offer of $8.00 (NEO-774: 70% of $12 is
-//      $8.40, sent in whole dollars rounded down).
+//      $8.40, sent in whole dollars rounded down). A's Inventory card panel,
+//      opened from its checklist on /inventory, reads "MySlabs, on" (NEO-793).
 //   4c. The minimum offer raised from the default 70% to 80% (NEO-761; Jason:
 //      "lets set as a percent. Default it to 70% and make it editable in the
 //      MySlabs settings."): the save re-sends every live slab. Walked to rest,
@@ -115,7 +116,7 @@
 //      (which takes B's slab down). The afterEach restores the minimum and the
 //      minimum offer and disconnects on a failure.
 // axe (light and dark) on Sync status with a card held back from MySlabs, on the Inventory card panel held back as
-// maybe listed, on that panel queued for MySlabs, on Sync status with the cards listed, on Sync status with
+// maybe listed, on that panel queued for MySlabs, on Sync status with the cards listed, on A's panel listed on MySlabs, on Sync status with
 // the one refusal, on the dashboard's Sync status with it, on Sales with the order, on Out the Door with it, on the Pick
 // List and on Sync status after the minimum's run.
 //
@@ -161,7 +162,7 @@
 // Minted names (set, box, players, display name) are single tokens from `env.ATTEMPT_TOKEN`.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { addCardViaForm, addCustomCard } from "../../support/cards";
 import {
   backToBoxes,
@@ -239,6 +240,14 @@ const HELD_MAY_BE_LISTED =
 const HELD_LEAD = "1 card held back from MySlabs. Fix what it says and it goes up next sync:";
 const LIST_IT = "Not on MySlabs? List it";
 const QUEUED_FOR_MYSLABS = "Queued for MySlabs. It goes up on your next sync.";
+/**
+ * NEO-793: the Inventory card panel's "Listed on" list, MySlabs' chip. The list's name is exact (a box's
+ * checkbox is "Listed on marketplaces"); a chip (an li) is named by its author only, so its words, the
+ * site then its state, are read with toHaveText. Only MySlabs' chip is this spec's: the other two sites'
+ * chips hang on what earlier specs left on the worker (the BSC and eBay listing specs read them).
+ */
+const myslabsChip = (panel: Locator) =>
+  panel.getByRole("list", { name: "Listed on", exact: true }).getByRole("listitem").filter({ hasText: /^MySlabs, / });
 /** `neon-pink-text` in dark mode (app/theme.css): the ink of an error line on Sync status. */
 const ERROR_PINK = "rgb(255, 64, 163)";
 
@@ -623,6 +632,10 @@ test(
     // R2: the positive above, then the held line and its button are gone.
     await expect(listIt).toHaveCount(0);
     await expect(heldLine).toHaveCount(0);
+    // NEO-793, MySlabs queued: the release ended A's unconfirmed link and queued the card (no drain kick),
+    // so with no live link and a pending row the panel's chip reads queued (blue). Read in the same
+    // seconds-long window as the release, before the press that drains it (a poll inside it is a rare red).
+    await expect(myslabsChip(panelA)).toHaveText("MySlabs, queued");
     await expectAccessible(page, { within: panelA, label: "Inventory card panel, queued for MySlabs" });
     // Back closes the panel the tile opened: Sync status without it, and without `held=`.
     await page.goBack();
@@ -656,6 +669,21 @@ test(
     // NEO-774: the minimum offer is whole dollars, rounded down: 70% of $12 is $8.40, sent as $8.00.
     expect(slabA.minimumOfferCents, "card A's minimum offer at 70% of $12, whole dollars").toBe(DEFAULT_OFFER_CENTS);
     expect(slabB.minimumOfferCents, "card B's minimum offer at 70% of $12, whole dollars").toBe(DEFAULT_OFFER_CENTS);
+
+    // NEO-793, MySlabs on: A's slab is live, so its Inventory card panel, opened from its checklist on
+    // /inventory, reads MySlabs on (green). Back closes the panel to the checklist.
+    await page.goto("/inventory?tab=checklists");
+    await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+    const listedChecklist = await drillToCollectorChecklist(page, target);
+    await listedChecklist.getByRole("button", { name: `Details for ${short.a}`, exact: true }).click();
+    await expect(panelA).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`[?&]detail=${escapeRe(cardIdA)}(&|$)`));
+    await expect(myslabsChip(panelA)).toHaveText("MySlabs, on");
+    await expectAccessible(page, { within: panelA, label: "Inventory card panel, listed on MySlabs" });
+    await page.goBack();
+    await expect(panelA).toBeHidden();
+    await expect(listedChecklist.getByRole("button", { name: `Details for ${short.a}`, exact: true })).toBeVisible();
+    await expect(page).not.toHaveURL(/[?&]detail=/);
 
     // --- 4c. The minimum offer raised: every live slab is sent again -------------------------------------
     // NB sends each slab's minimum offer as a percent of its price while offers are on, so a new percent

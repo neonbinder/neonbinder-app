@@ -1071,6 +1071,19 @@ export interface EbaySetupView {
 }
 
 /**
+ * NEO-793 — where one card is listed, as the Inventory card panel reads it
+ * (`cardListedOn.forCard`): `listed` (live there), `queued` (NB sends it on
+ * the next sync) or `off` (not listed: never listed, held, ended, or not
+ * confirmable). Always all three sites.
+ */
+export type SiteListedState = "listed" | "queued" | "off";
+export interface CardListedOnView {
+  bsc: SiteListedState;
+  ebay: SiteListedState;
+  myslabs: SiteListedState;
+}
+
+/**
  * NEO-370 — the listing gate as a screen reads it (`convex/listingGate.ts`
  * `forHome`): whether the collector is set up for syncing at all, whether
  * adds into the home need a price and a condition first (it lists on

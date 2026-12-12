@@ -166,6 +166,9 @@ export const MAX_PHOTO_REFRESH_ATTEMPTS = 5;
 /** The problem a refresh that gave up leaves on the Sync status tab. */
 export const PHOTO_REFRESH_GAVE_UP_DETAIL =
   "NeonBinder couldn't send this card's new photo after several tries. Edit or replace the photo to try again.";
+/** The problem stored for a `duplicate_sheet_row`; `cardListedOn.ts` matches on it. */
+export const DUPLICATE_SHEET_ROW_DETAIL =
+  "BuySportsCards shows this card twice in one condition, so NeonBinder left it alone.";
 const MAX_DETAIL = 160;
 const MAX_ERROR = 300;
 
@@ -1509,7 +1512,7 @@ export function toStoredProblem(p: ListingProblem, cardIds: ReadonlySet<string>)
     case "graded":
       return withDetail("graded");
     case "duplicate_sheet_row":
-      return withDetail("rejected", "BuySportsCards shows this card twice in one condition, so NeonBinder left it alone.");
+      return withDetail("rejected", DUPLICATE_SHEET_ROW_DETAIL);
     case "unreadable_sheet_row":
       return withDetail("rejected", `Some BuySportsCards rows couldn't be read (${p.detail ?? "unknown"}).`);
     case "private_card":

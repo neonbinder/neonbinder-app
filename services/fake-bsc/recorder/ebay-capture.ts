@@ -119,6 +119,7 @@ const C = {
     token: "user",
   }),
   location: (key: string): EbayCall => ({ label: `GET sell/inventory/v1/location/${key}`, method: "GET", host: "api", path: `/sell/inventory/v1/location/${enc(key)}`, token: "user" }),
+  deleteOffer: (offerId: string): EbayCall => ({ label: "DELETE sell/inventory/v1/offer/<offerId>", method: "DELETE", host: "api", path: `/sell/inventory/v1/offer/${enc(offerId)}`, token: "user" }),
   withdraw: (offerId: string): EbayCall => ({ label: "POST sell/inventory/v1/offer/<offerId>/withdraw", method: "POST", host: "api", path: `/sell/inventory/v1/offer/${enc(offerId)}/withdraw`, token: "user" }),
   publish: (offerId: string): EbayCall => ({ label: "POST sell/inventory/v1/offer/<offerId>/publish", method: "POST", host: "api", path: `/sell/inventory/v1/offer/${enc(offerId)}/publish`, token: "user" }),
   bulkItems: (item: unknown): EbayCall => ({ label: "POST sell/inventory/v1/bulk_create_or_replace_inventory_item (1 item)", method: "POST", host: "api", path: "/sell/inventory/v1/bulk_create_or_replace_inventory_item", json: { requests: [item] }, token: "user" }),
@@ -522,7 +523,7 @@ export async function runSandboxCapture(deps: SandboxDeps): Promise<SandboxOutco
   const locKey = `nbcapture-sbx-${date}`;
   const captures: StoredCapture[] = [];
   const keep = (op: EbayOp, r: EbayResponse, variant?: string) => captures.push({ endpoint: endpointName(op, variant), status: r.status, shape: shapeOfBody(r) });
-  const made = { payment: null as string | null, ret: null as string | null, location: false, item: false, offerId: null as string | null, live: false, deleted: false };
+  const made = { payment: null as string | null, ret: null as string | null, location: false, item: false, offerId: null as string | null, live: false, offerDeleted: false, deleted: false };
   let reason: string | null = null;
   const leftovers: string[] = [];
 
@@ -617,6 +618,14 @@ export async function runSandboxCapture(deps: SandboxDeps): Promise<SandboxOutco
           report(`publish refused as expected (HTTP ${pub.status}, errorIds ${errorIdsOf(pub.body).join(",") || "none"})`);
           keep("publishOffer", pub, REFUSED);
         }
+        // NEO-801: the offer itself, before the item (an item delete would take it with it). Never a live one.
+        if (!made.live) {
+          const delOffer = await api.call(C.deleteOffer(made.offerId));
+          if (ok2xx(delOffer.status)) {
+            keep("deleteOffer", delOffer);
+            made.offerDeleted = true;
+          }
+        }
       }
     }
     const since = new Date(deps.now - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
@@ -647,6 +656,8 @@ export async function runSandboxCapture(deps: SandboxDeps): Promise<SandboxOutco
       }
     };
     if (made.live && made.offerId && !(await tryOnce(C.withdraw(made.offerId), (s) => ok2xx(s) || s === 404))) leftovers.push(`live offer for ${sku}`);
+    // Best effort, and only while the item stands: the item delete below removes its offers too, so a failure here is no leftover.
+    if (made.offerId && !made.live && !made.offerDeleted && !made.deleted) await tryOnce(C.deleteOffer(made.offerId), (s) => ok2xx(s) || s === 404);
     if (made.item && !made.deleted && !(await tryOnce(C.deleteItem(sku), (s) => ok2xx(s) || s === 404))) leftovers.push(`inventory item ${sku}`);
     for (const [kind, id] of [["payment", made.payment], ["return", made.ret]] as const) {
       if (id && !(await tryOnce({ label: `DELETE sell/account/v1/${kind}_policy/<id>`, method: "DELETE", host: "api", path: `/sell/account/v1/${kind}_policy/${enc(id)}`, token: "user" }, (s) => ok2xx(s) || s === 404))) {

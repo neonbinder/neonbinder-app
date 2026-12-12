@@ -206,23 +206,44 @@ describe("Card attributes toggles (NEO-743)", () => {
     );
   });
 
-  it("Listable is a list of two items: BSC is On when the card carries a BSC link, and eBay is always On", () => {
+  it("Listable is a list of three chips named by marketplace: BSC is on when the card carries a BSC link, eBay and MySlabs are always on (NEO-793)", () => {
     const { unmount } = render(
       <Host attributes={[]} card={{ platformData: { bsc: { ref: "bsc-1" } } }} />,
     );
     const items = () => within(listableList()).getAllByRole("listitem");
-    expect(items().map((i) => i.textContent)).toEqual(["BSC: On (BuySportsCards)", "eBay: On"]);
-    expect(items().map((i) => i.getAttribute("title"))).toEqual(["BuySportsCards", "eBay"]);
-    // The long form is screen-reader-only text, not a hand-written label or role.
-    expect(items()[0].querySelector(".sr-only")?.textContent).toBe(" (BuySportsCards)");
-    expect(items()[1].querySelector(".sr-only")).toBeNull();
+    // No visible "On" / "Off": the state is colour, plus screen-reader-only words.
+    expect(items().map((i) => i.textContent)).toEqual([
+      "BSC (BuySportsCards), on",
+      "eBay, on",
+      "MySlabs, on",
+    ]);
+    expect(items().map((i) => i.getAttribute("title"))).toEqual(["BuySportsCards", "eBay", "MySlabs"]);
+    expect(screen.getByText("MySlabs", { exact: false })).toBeTruthy();
+    // The state and long form are screen-reader-only text, not a hand-written label or role.
+    expect([...items()[0].querySelectorAll(".sr-only")].map((e) => e.textContent)).toEqual([" (BuySportsCards)", ", on"]);
+    expect(items()[1].querySelector(".sr-only")?.textContent).toBe(", on");
+    // On is a green fill as well as green text and border (WCAG 1.4.1: not
+    // border style alone).
+    expect(items()[0].className).toContain("text-neon-green-text");
+    expect(items()[0].className).toContain("border-neon-green-text");
+    expect(items()[0].className).toContain("bg-neon-green/15");
     expect(listableList().getAttribute("role")).toBe("list");
     expect(within(listableList()).queryAllByRole("img")).toHaveLength(0);
     unmount();
 
     render(<Host attributes={[]} />);
-    expect(items().map((i) => i.textContent)).toEqual(["BSC: Off (BuySportsCards)", "eBay: On"]);
-    expect(items()).toHaveLength(2);
+    expect(items().map((i) => i.textContent)).toEqual([
+      "BSC (BuySportsCards), off",
+      "eBay, on",
+      "MySlabs, on",
+    ]);
+    // Off is a plain chip: no green, no fill, a dashed grey border.
+    expect(items()[0].className).not.toContain("neon-green");
+    expect(items()[0].className).not.toContain("bg-");
+    expect(items()[0].className).toContain("border-dashed");
+    expect(items()[1].className).toContain("text-neon-green-text");
+    expect(items()[1].className).toContain("bg-neon-green/15");
+    expect(items()).toHaveLength(3);
     expect(within(listableList()).queryAllByRole("button")).toHaveLength(0);
   });
 

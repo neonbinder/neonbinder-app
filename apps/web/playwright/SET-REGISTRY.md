@@ -1432,8 +1432,8 @@ not change; none of them can express the =1 half.
    `Saved 32 cards.` → header `Cards (32)`.
 7. **The badge — NOT YET OBSERVED.** `candidateToPairingCard` maps bucket
    `bscOnly` → `unmatched: "sl"`, `commitCardChecklist` writes the
-   `unmatched-sl` attribute and `CardChecklistItem.badgeLabel` renders it as
-   `BSC only`, so the assertion is right by construction — but the checklist's
+   `unmatched-sl` attribute, which the row no longer badges (NEO-793: the
+   spec now asserts no `BSC only` on the row), so the assertion is right by construction — but the checklist's
    Virtuoso list renders no rows in the probe browser (it renders none for
    2024 Topps Chrome's 335 cards either, so that is the probe harness, not the
    product), and the Maestro run is blocked before it (below). **The one

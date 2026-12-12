@@ -287,8 +287,11 @@
 - [No-Base set in the Set Up wizard](patterns_set_up_wizard_no_base_set_fixture.md) — hand-made, no recording; section pends in both Reconcile steps; make it its own parallel
 - [Plant a fresh-only spec after the other project](patterns_plant_a_fresh_only_spec_after_the_other_project.md) — plant skips the re-seed; run `seed` first or plant before mobile --fresh
 - [aria-hidden chart + sr-only table](patterns_aria_hidden_chart_with_sr_only_table.md) — NEO-787: cells by role, chart by text, sr-only cell boxes overflow
+- [listitem name is author-only](patterns_listitem_name_is_author_only.md) — li never named by its text; title wins; use toHaveText
+- [Listed on chips (NEO-793)](patterns_listed_on_panel_chips_neo793.md) — exact "Listed on" list, toHaveText array, queued vs poll, /collection absence, client plant
 - [Text filter whole while answering](patterns_text_filter_whole_list_while_answering.md) — collection filters show the whole list until answered; gate on the tally count, share the question
 - [Collection scope follows the opened binder](patterns_collection_scope_follows_the_opened_binder.md) — opening Main re-scopes My Cards; catalog hits are other specs' sets; `page*` names trip prefer-locator
 - [Plant the fix on a product red](patterns_plant_the_fix_to_prove_a_spec_red_on_a_product_bug.md) — bug assert last; plant the fix (--project both, STAYED GREEN = tail proven); plant a break too
 - [Perceivable re-match](patterns_make_a_rematch_perceivable_with_fixture_numbers.md) — intake re-match: second checklist numbers cards differently so the tile name changes
 - [NEO-800 packing list](patterns_neo800_packing_list_and_label_row_status.md) — row multi-status, seeded sales removed in finally, taken box via mouse, focus after confirm Cancel
+- [eBay Disconnect vs offer id](patterns_ebay_disconnect_does_not_prove_the_offer_id.md) — withdraw 404 = ended; no DELETE/offer-id readback; EBAY_PATH.offer (NEO-801)

@@ -54,8 +54,9 @@
  *
  * ## Keep in step
  *
- * `badgeTerms` mirrors `badgeLabel` in `components/SetSelector/CardChecklistItem.tsx`
- * (the row's badge text). CardChecklist.search.test.tsx renders the REAL row and
+ * `badgeTerms` mirrors `badgeLabel` in `components/SetSelector/attribute-badges.ts`
+ * (the row's badge text), except the reconciliation tokens the row filters out
+ * (NEO-793). CardChecklist.search.test.tsx renders the REAL row and
  * checks that every badge it prints is findable, so a new badge that is not
  * added here fails a test rather than silently becoming unsearchable.
  *
@@ -148,7 +149,7 @@ export function parseCardSearchTerms(query: string): string[] {
 /**
  * The words one attribute badge answers to: the badge text the row prints,
  * plus the collector's words for it. Mirrors `badgeLabel` in
- * CardChecklistItem.tsx — see the module note.
+ * attribute-badges.ts — see the module note.
  */
 function badgeTerms(token: string): string[] {
   switch (token) {
@@ -164,11 +165,10 @@ function badgeTerms(token: string): string[] {
       return ["SSP", "super short print"];
     case "NUM":
       return ["#'d", "numbered"];
-    // The row prints the side the card IS on, not the token's name.
+    // The row prints no badge for these (NEO-793), so there is nothing to find.
     case "unmatched-bsc":
-      return ["SL only"];
     case "unmatched-sl":
-      return ["BSC only"];
+      return [];
     default:
       return [attributeShownText(token)];
   }
