@@ -334,6 +334,37 @@ export async function shipEbayOrder(page: Page, orderNo: string, redirect = PICK
   await page.goto(`/testing/seed-pick-order?${query.toString()}`);
 }
 
+/**
+ * Seeds one SHIPPED BuySportsCards order for the buyer's packing list (NEO-800,
+ * `/testing/seed-pick-order?packing=1`, testing deployments only): the caller's
+ * own order over cards of the reference seed's 2024 Topps Chrome, written
+ * already applied and shipped, so it takes no copy, needs no box and never
+ * reaches the Pick List, and on no label (linking it is the seller's step).
+ * Each `cards` entry is a card number and its quantity on the set's Base, or,
+ * with `insert`, on that Insert row ("Future Stars"); each card must be exactly
+ * one in its row. `listed` (`"<card number>:<players>"`, up to 3) adds a line
+ * NB has no card for, carrying the sale's own words. `orderNo` must be one
+ * token. Opens `page` on the hop, so the browser does a full load (callers gate
+ * on the destination with `LAUNCH_GATE`).
+ */
+export async function seedPackingOrder(
+  page: Page,
+  order: {
+    orderNo: string;
+    cards: ReadonlyArray<{ cardNumber: string; quantity: number; insert?: string }>;
+    listed?: readonly string[];
+  },
+  redirect: string,
+): Promise<void> {
+  const query = new URLSearchParams({ packing: "1", order: order.orderNo, redirect });
+  // Repeated params, one per line, in the order given.
+  for (const card of order.cards) {
+    query.append("card", [card.cardNumber, String(card.quantity), ...(card.insert ? [card.insert] : [])].join(":"));
+  }
+  for (const entry of order.listed ?? []) query.append("listed", entry);
+  await page.goto(`/testing/seed-pick-order?${query.toString()}`);
+}
+
 /** The table's group (a set, Can't find it, Sold since you started) under the heading `title`. */
 export function pickGroup(table: Locator, title: string): Locator {
   return table.getByRole("rowgroup").filter({ has: table.page().getByRole("heading", { level: 3, name: title, exact: true }) });

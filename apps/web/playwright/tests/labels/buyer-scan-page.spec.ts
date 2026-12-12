@@ -1,7 +1,8 @@
 // R1 (NEO-764): a buyer opens the seller's "Buyer's tracking page" link signed
 // out and sees the seller's public store name, the day the label was bought and
 // the letter's USPS scans, and nothing private of the seller's: no recipient,
-// address, zip, tracking number, cost or weight, no control and no EasyPost
+// address, zip, tracking number, cost or weight, no control but the packing
+// list's order box (NEO-800; labels/packing-list covers it) and no EasyPost
 // link. A label with no scans says so; a letter in trouble (returned, or a
 // failed tracker) says it hit a snag and to ask the seller; a wrong or unknown
 // link is one not-found screen.
@@ -49,8 +50,9 @@ const UNKNOWN_TOKEN = "notARealEnvelopeToken0";
 
 /**
  * What every buyer page must never show, whatever its state: nothing private of
- * the seller's (the public store name is the one thing it may show). Paired with
- * a positive assert at each call (R2).
+ * the seller's (the public store name is the one thing it may show), and no
+ * control but the packing list's "Show my cards" (NEO-800). Paired with a
+ * positive assert at each call (R2).
  */
 async function expectNothingOfTheSeller(p: Page) {
   await expect(p.getByText(/Scan Fixture/)).toHaveCount(0);
@@ -59,7 +61,9 @@ async function expectNothingOfTheSeller(p: Page) {
   await expect(p.getByText(/Capitol Way/)).toHaveCount(0);
   await expect(p.getByText(/\$\d|\boz\b/)).toHaveCount(0);
   await expect(p.getByText(/EasyPost/i)).toHaveCount(0);
-  await expect(p.getByRole("button")).toHaveCount(0);
+  const buttons = p.getByRole("button");
+  await expect(buttons).toHaveCount(1);
+  await expect(buttons).toHaveAccessibleName("Show my cards");
 }
 
 /** Which envelope this is: the seller's public store name and the day the label was bought, as plain text. */
@@ -70,7 +74,8 @@ async function expectTheSellerAndBoughtDay(p: Page) {
 
 /**
  * The shell's two header links, and that they are the page's only links: so no
- * link (an EasyPost tracker included) leads anywhere else.
+ * link (an EasyPost tracker included) leads anywhere else. No order is asked
+ * here, so the packing list's "Start your own binder" link never shows (NEO-800).
  */
 async function expectOnlyTheShellLinks(p: Page) {
   const banner = p.getByRole("banner");
