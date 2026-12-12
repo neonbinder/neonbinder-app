@@ -12,22 +12,27 @@
  *   - A binder the collector made AND switched public, by its link name
  *     (`/u/<username>/binders/<slug>`). Binders start private; a private
  *     binder's link reads as not found.
+ *   - NEO-804: a box the collector made AND switched public, the same way
+ *     (`/u/<username>/boxes/<slug>`). Boxes start private. The box's own
+ *     switch rules its link, whatever the for-sale switch says.
  *   - The Want List, once switched public. It starts private.
  *   - Up for Trade and the for-sale stock (every copy whose home is a box)
  *     unless the collector switched them private. They start public.
- *   - The profile's shelf (`shelves`): the PUBLIC binders' names and links,
- *     and which public shelves have anything on them. Never a private one.
- *   - Never Main, a single box or a set.
+ *   - The profile's shelf (`shelves`): the PUBLIC binders' and boxes' names
+ *     and links, and which public shelves have anything on them. Never a
+ *     private one.
+ *   - Never Main, Unsorted, a private box or a set.
  *
  * ## The steps every handler takes
  *
- *  1. Check `username` (and a binder's `path`) against their shapes before any
+ *  1. Check `username` (and a binder's or box's `path`) against their shapes before any
  *     read. A bad value reads as not found.
  *  2. Resolve the username to its owner inside the handler. The owner's Clerk
  *     subject never leaves it; no returned field carries `ownerId`.
  *  3. Answer the SAME not-found (null, or an empty page) for a missing user, a
- *     private page, a wrong link name, Main, a box and a system row, so
- *     probing a link cannot tell a private binder from a missing one.
+ *     private page, a wrong link name, Main, a binder link asked as a box (and
+ *     the reverse) and a system row, so probing a link cannot tell a private
+ *     binder or box from a missing one.
  *  4. Read with the owner's indexes only, at most `MAX_PUBLIC_PAGE` lines a
  *     page whatever the client asks.
  *  5. Map every copy through `publicCopyOut`, built field by field from an
@@ -42,8 +47,10 @@
  * on it.
  *
  * Never public: cost, acquired date, location, notes, grading cert, serial
- * number, a copy's home or its id, a box's name, any other binder's link, and
- * timestamps, a private binder's name or link. Counts are the stored ones only (null when absent): a visitor
+ * number, a copy's home or its id, a box's name (except a box its owner
+ * switched public, through `box` and `shelves`; `trade` and `forSale` still
+ * never name a box), any other binder's or box's link, and timestamps, a
+ * private binder's or box's name or link. Counts are the stored ones only (null when absent): a visitor
  * can never trigger a recount.
  */
 
@@ -167,6 +174,20 @@ export const publicBinderValidator = v.object({
   ),
 });
 
+/**
+ * NEO-804 — a public box's header: the allowlist. Never `listedOnMarketplaces`
+ * or its queue stamp, the link name, an id or a timestamp.
+ */
+export const publicBoxValidator = v.object({
+  name: v.string(),
+  description: v.optional(v.string()),
+  label: v.optional(collectionLabelValidator),
+  /** The stored count; null when it was never counted. */
+  count: v.union(collectionCountValidator, v.null()),
+  /** The owner sorts it by set (the page draws the same flow). Absent otherwise. */
+  sortBySet: v.optional(v.literal(true)),
+});
+
 const shelfValidator = v.union(v.literal("want"), v.literal("trade"), v.literal("forSale"));
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -183,14 +204,16 @@ async function profileOf(ctx: QueryCtx, username: string): Promise<Doc<"publicPr
 }
 
 /**
- * The binder a public path names, or null: unknown user, malformed or
- * unknown link name, private, or not a binder the collector made (Main, a box, a system shelf, even one with `visibility` written on
+ * The binder or box a public path names, or null: unknown user, malformed or
+ * unknown link name, private, or not a `kind` the collector made (Main, the
+ * other kind, a system shelf, Unsorted, even one with `visibility` written on
  * it by hand). Every one of those is the same null.
  */
-async function publicBinder(
+async function publicContainer(
   ctx: QueryCtx,
   username: string,
   path: string,
+  kind: "binder" | "box",
 ): Promise<{ ownerId: string; row: ContainerRow; tradePublic: boolean } | null> {
   if (!isSlug(path)) return null;
   const profile = await profileOf(ctx, username);
@@ -201,9 +224,19 @@ async function publicBinder(
     .withIndex("by_owner_and_slug", (q) => q.eq("ownerId", ownerId).eq("slug", path))
     .first();
   if (!row || row.ownerId !== ownerId) return null;
-  if (row.system !== undefined || row.kind !== "binder") return null;
+  if (row.system !== undefined || row.kind !== kind) return null;
   if (row.visibility !== "public") return null;
   return { ownerId, row, tradePublic: !profile.tradePrivate };
+}
+
+/** The public binder a path names, or null (see `publicContainer`). */
+async function publicBinder(ctx: QueryCtx, username: string, path: string) {
+  return await publicContainer(ctx, username, path, "binder");
+}
+
+/** NEO-804 — the public box a path names, or null (see `publicContainer`). */
+async function publicBox(ctx: QueryCtx, username: string, path: string) {
+  return await publicContainer(ctx, username, path, "box");
 }
 
 async function systemRow(
@@ -433,6 +466,48 @@ export const binderCopies = query({
 });
 
 /**
+ * NEO-804 — a public box's header, or null (see `publicContainer` for every
+ * reason). Built field by field: never `listedOnMarketplaces`, its queue stamp,
+ * the link name or an id.
+ */
+export const box = query({
+  args: { username: v.string(), path: v.string() },
+  returns: v.union(publicBoxValidator, v.null()),
+  handler: async (ctx, args) => {
+    const found = await publicBox(ctx, args.username, args.path);
+    if (!found) return null;
+    const { row } = found;
+    return {
+      name: row.name,
+      ...(row.description ? { description: row.description } : {}),
+      ...(row.label ? { label: row.label } : {}),
+      count: row.count ?? null,
+      ...(row.sortBySet === true ? { sortBySet: true as const } : {}),
+    };
+  },
+});
+
+/**
+ * NEO-804 — a public box's copies in row order, a page at a time. No `forSale`
+ * flag: the whole page is for sale. The Trade flag follows the Up for Trade
+ * switch, as on every list.
+ */
+export const boxCopies = query({
+  args: { username: v.string(), path: v.string(), paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(publicCopyValidator),
+  handler: async (ctx, args) => {
+    const found = await publicBox(ctx, args.username, args.path);
+    if (!found) return EMPTY_PAGE;
+    const { ownerId, row, tradePublic } = found;
+    const result = await ctx.db
+      .query("collectionCopies")
+      .withIndex("by_owner_home_slot", (q) => q.eq("ownerId", ownerId).eq("homeId", row._id))
+      .paginate(capped(args.paginationOpts));
+    return { ...result, page: await mapCopies(ctx, result.page, async () => ({ slot: true, tradePublic })) };
+  },
+});
+
+/**
  * Whether a shelf is public, and its stored count: null when it is private
  * or the user is unknown. `count` is null when never counted.
  */
@@ -451,22 +526,25 @@ export const shelf = query({
   },
 });
 
-const publicBinderLinkValidator = v.object({
+const publicContainerLinkValidator = v.object({
   name: v.string(),
   slug: v.string(),
   count: v.union(collectionCountValidator, v.null()),
 });
 
 /**
- * The public profile's shelf: the collector's PUBLIC binders (name, link
- * name, stored count), by name, and each public shelf that is not known to
- * be empty. A private binder is never listed. Null for an unknown user.
+ * The public profile's shelf: the collector's PUBLIC binders and (NEO-804)
+ * PUBLIC boxes (name, link name, stored count), each by name, and each public
+ * shelf that is not known to be empty. A private binder or box, Unsorted and
+ * Up for Trade are never listed as one. A public box is listed whatever the
+ * for-sale switch says. Null for an unknown user.
  */
 export const shelves = query({
   args: { username: v.string() },
   returns: v.union(
     v.object({
-      binders: v.array(publicBinderLinkValidator),
+      binders: v.array(publicContainerLinkValidator),
+      boxes: v.array(publicContainerLinkValidator),
       wantList: v.boolean(),
       trade: v.boolean(),
       forSale: v.boolean(),
@@ -486,11 +564,16 @@ export const shelves = query({
       .filter((row) => row.kind === "binder" && row.visibility === "public" && row.slug)
       .map((row) => ({ name: row.name, slug: row.slug!, count: row.count ?? null }))
       .sort((a, b) => a.name.localeCompare(b.name));
+    const publicBoxes = own
+      .filter((row) => row.kind === "box" && row.visibility === "public" && row.slug)
+      .map((row) => ({ name: row.name, slug: row.slug!, count: row.count ?? null }))
+      .sort((a, b) => a.name.localeCompare(b.name));
     const want = await systemRow(ctx, ownerId, "want");
     const trade = profile.tradePrivate ? null : await systemRow(ctx, ownerId, "trade");
     const boxes = profile.forSalePrivate ? [] : own.filter((row) => row.kind === "box");
     return {
       binders,
+      boxes: publicBoxes,
       wantList: want?.visibility === "public" && hasAny(want.count),
       trade: !!trade && hasAny(trade.count),
       forSale: boxes.length > 0 && hasAny(sumCounts(boxes.map((box) => box.count))),

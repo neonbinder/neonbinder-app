@@ -123,6 +123,11 @@ describe("the forbidden-key scan", () => {
     await s.me.mutation(api.collectionWants.set, { cardId: s.fx.gooden1, binderId: b.id, on: true });
     await s.me.mutation(api.collectionContainers.setVisibility, { containerId: b.id, visibility: "public" });
     await s.me.mutation(api.collectionContainers.setVisibility, { containerId: s.system.wantId, visibility: "public" });
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId: box, visibility: "public" });
+    const boxPath = (await s.t.run(async (ctx) => ctx.db.get(box)))!.slug!;
+    // NEO-804 — the box's own owner-only settings are set, so a leak would show.
+    await s.me.mutation(api.collectionContainers.setContainerListed, { containerId: box, listed: false });
+    await s.me.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: true });
 
     const answers = {
       binder: await s.anon.query(api.publicCollection.binder, { username: "ace", path: b.path }),
@@ -130,6 +135,8 @@ describe("the forbidden-key scan", () => {
       wantList: await s.anon.query(api.publicCollection.wantList, { username: "ace", paginationOpts: PAGE }),
       trade: await s.anon.query(api.publicCollection.trade, { username: "ace", paginationOpts: PAGE }),
       forSale: await s.anon.query(api.publicCollection.forSale, { username: "ace", paginationOpts: PAGE }),
+      box: await s.anon.query(api.publicCollection.box, { username: "ace", path: boxPath }),
+      boxCopies: await s.anon.query(api.publicCollection.boxCopies, { username: "ace", path: boxPath, paginationOpts: PAGE }),
       shelves: await s.anon.query(api.publicCollection.shelves, { username: "ace" }),
       shelfWant: await s.anon.query(api.publicCollection.shelf, { username: "ace", shelf: "want" }),
       shelfTrade: await s.anon.query(api.publicCollection.shelf, { username: "ace", shelf: "trade" }),
@@ -141,6 +148,9 @@ describe("the forbidden-key scan", () => {
     expect(answers.wantList.page).toHaveLength(1);
     expect(answers.trade.page).toHaveLength(2);
     expect(answers.forSale.page).toHaveLength(1);
+    expect(answers.box).not.toBeNull();
+    expect(answers.boxCopies.page).toHaveLength(1);
+    expect(answers.shelves?.boxes).toHaveLength(1);
     expect(answers.binderCopies.page[0]).toMatchObject({
       condition: "Near Mint",
       grading: { grader: "PSA", grade: "10" },
@@ -238,6 +248,7 @@ describe("defaults", () => {
     expect((await s.anon.query(api.publicCollection.forSale, { username: "ace", paginationOpts: PAGE })).page).toHaveLength(1);
     expect(await s.anon.query(api.publicCollection.shelves, { username: "ace" })).toEqual({
       binders: [],
+      boxes: [],
       wantList: false,
       trade: true,
       forSale: true,
@@ -250,6 +261,7 @@ describe("defaults", () => {
     expect((await s.anon.query(api.publicCollection.forSale, { username: "ace", paginationOpts: PAGE })).page).toEqual([]);
     expect(await s.anon.query(api.publicCollection.shelves, { username: "ace" })).toEqual({
       binders: [],
+      boxes: [],
       wantList: false,
       trade: false,
       forSale: false,
@@ -285,20 +297,239 @@ describe("Main, boxes and the system shelves", () => {
     expect(await s.anon.query(api.publicCollection.binder, { username: "ace", path: "main" })).toBeNull();
   });
 
-  test("a box and Up for Trade take no visibility, and a hand-written public box reads as not found", async () => {
+  test("a box takes visibility; Unsorted and Up for Trade refuse it", async () => {
     const s = await setup();
     const { containerId: box } = await s.me.mutation(api.collectionContainers.create, { kind: "box", name: "Show box" });
     const row = await s.t.run(async (ctx) => ctx.db.get(box));
-    expect(row?.slug).toBeUndefined();
-    await expect(
-      s.me.mutation(api.collectionContainers.setVisibility, { containerId: box, visibility: "public" }),
-    ).rejects.toThrow(/box/);
+    // NEO-804 — a box is born with a link name and starts private, like a binder.
+    expect(row?.slug).toBe("show-box");
+    expect(row?.visibility).toBeUndefined();
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId: box, visibility: "public" });
+    expect((await s.t.run(async (ctx) => ctx.db.get(box)))?.visibility).toBe("public");
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId: box, visibility: "private" });
+    expect((await s.t.run(async (ctx) => ctx.db.get(box)))?.visibility).toBeUndefined();
+
+    const unsorted = s.system.unsortedId;
+    for (const call of [
+      () => s.me.mutation(api.collectionContainers.setVisibility, { containerId: unsorted, visibility: "public" }),
+      () => s.me.mutation(api.collectionContainers.setSlug, { containerId: unsorted, slug: "unsorted-stuff" }),
+      () => s.me.mutation(api.collectionContainers.ensureLink, { containerId: unsorted }),
+    ]) {
+      await expect(call()).rejects.toThrow(/Unsorted doesn't get a link of its own/);
+    }
     await expect(
       s.me.mutation(api.collectionContainers.setVisibility, { containerId: s.system.tradeId, visibility: "public" }),
-    ).rejects.toThrow();
-    await s.t.run(async (ctx) => ctx.db.patch(box, { slug: "show-box", visibility: "public" }));
+    ).rejects.toThrow(/Up for Trade's switch/);
+    const after = await s.t.run(async (ctx) => ctx.db.get(unsorted));
+    expect(after?.slug).toBeUndefined();
+    expect(after?.visibility).toBeUndefined();
+  });
+
+  test("a private box, Unsorted and a box link asked as a binder all read as not found", async () => {
+    const s = await setup();
+    const { containerId: box } = await s.me.mutation(api.collectionContainers.create, { kind: "box", name: "Show box" });
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { quantity: 1, homeId: box } });
+    const ask = async (path: string) => ({
+      header: await s.anon.query(api.publicCollection.box, { username: "ace", path }),
+      copies: (await s.anon.query(api.publicCollection.boxCopies, { username: "ace", path, paginationOpts: PAGE })).page,
+    });
+    // Private: not found, header and copies alike.
+    expect(await ask("show-box")).toEqual({ header: null, copies: [] });
+
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId: box, visibility: "public" });
+    expect((await ask("show-box")).header).not.toBeNull();
+    expect((await ask("show-box")).copies).toHaveLength(1);
+    // The box's link read as a binder is the same null; `binder` and `binderCopies` refuse a box.
     expect(await s.anon.query(api.publicCollection.binder, { username: "ace", path: "show-box" })).toBeNull();
-    expect((await s.anon.query(api.publicCollection.shelves, { username: "ace" }))?.binders).toEqual([]);
+    expect(
+      (await s.anon.query(api.publicCollection.binderCopies, { username: "ace", path: "show-box", paginationOpts: PAGE })).page,
+    ).toEqual([]);
+    // A binder's link read as a box is the same null too.
+    const b = await binder(s);
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId: b.id, visibility: "public" });
+    expect(await ask(b.path)).toEqual({ header: null, copies: [] });
+
+    // Unsorted, even hand-written public with a link name, is never a box page.
+    await s.t.run(async (ctx) => ctx.db.patch(s.system.unsortedId, { slug: "unsorted", visibility: "public" }));
+    expect(await ask("unsorted")).toEqual({ header: null, copies: [] });
+    // Nor is Up for Trade or the Want List.
+    await s.t.run(async (ctx) => ctx.db.patch(s.system.tradeId, { slug: "up-for-trade-x", visibility: "public" }));
+    expect(await ask("up-for-trade-x")).toEqual({ header: null, copies: [] });
+    // Main hand-written public: not found as a box either.
+    await s.t.run(async (ctx) => ctx.db.patch(s.system.mainId, { slug: "main", visibility: "public" }));
+    expect(await ask("main")).toEqual({ header: null, copies: [] });
+  });
+
+  test("a public box's header is the allowlist only, and its copies follow the page rules", async () => {
+    const s = await setup();
+    const { containerId: box } = await s.me.mutation(api.collectionContainers.create, {
+      kind: "box",
+      name: "Show box",
+      description: "Dime box finds",
+    });
+    await s.me.mutation(api.collection.addLineItem, {
+      cardId: s.fx.gooden1,
+      details: { quantity: 2, homeId: box, upForTrade: true, notes: PRIVATE_VALUES.notes, costCents: PRIVATE_VALUES.costCents },
+    });
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId: box, visibility: "public" });
+    expect(await s.anon.query(api.publicCollection.box, { username: "ace", path: "show-box" })).toEqual({
+      name: "Show box",
+      description: "Dime box finds",
+      count: { copies: 2, lines: 1 },
+    });
+
+    // The owner-only settings never leave.
+    await s.me.mutation(api.collectionContainers.setContainerListed, { containerId: box, listed: false });
+    await s.me.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: true });
+    const header = await s.anon.query(api.publicCollection.box, { username: "ace", path: "show-box" });
+    expect(header).toEqual({
+      name: "Show box",
+      description: "Dime box finds",
+      count: { copies: 2, lines: 1 },
+      sortBySet: true,
+    });
+    expect(Object.keys(header!).sort()).toEqual(["count", "description", "name", "sortBySet"]);
+
+    const { page } = await s.anon.query(api.publicCollection.boxCopies, { username: "ace", path: "show-box", paginationOpts: PAGE });
+    expect(page).toHaveLength(1);
+    // The whole page is for sale, so no flag says so; the copy carries the allowlist only.
+    expect(page[0]).not.toHaveProperty("forSale");
+    expect(page[0]).toMatchObject({ quantity: 2, upForTrade: true });
+    expect(JSON.stringify(page)).not.toContain(PRIVATE_VALUES.notes);
+    expect(JSON.stringify(page)).not.toContain(String(PRIVATE_VALUES.costCents));
+
+    // The Trade flag follows the Up for Trade switch.
+    await s.me.mutation(api.publicProfile.setShelfVisibility, { shelf: "trade", private: true });
+    const closed = await s.anon.query(api.publicCollection.boxCopies, { username: "ace", path: "show-box", paginationOpts: PAGE });
+    expect(Object.keys(closed.page[0])).not.toContain("upForTrade");
+
+    // The box's own switch rules its link, whatever the for-sale switch says.
+    await s.me.mutation(api.publicProfile.setShelfVisibility, { shelf: "forSale", private: true });
+    expect(await s.anon.query(api.publicCollection.box, { username: "ace", path: "show-box" })).not.toBeNull();
+    expect(
+      (await s.anon.query(api.publicCollection.boxCopies, { username: "ace", path: "show-box", paginationOpts: PAGE })).page,
+    ).toHaveLength(1);
+  });
+
+  test("a box's name leaves only through its own public page, never through trade or for-sale", async () => {
+    const s = await setup();
+    const { containerId: box } = await s.me.mutation(api.collectionContainers.create, { kind: "box", name: "Secret box name" });
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { quantity: 1, homeId: box, upForTrade: true } });
+    const lists = async () =>
+      JSON.stringify([
+        await s.anon.query(api.publicCollection.trade, { username: "ace", paginationOpts: PAGE }),
+        await s.anon.query(api.publicCollection.forSale, { username: "ace", paginationOpts: PAGE }),
+        await s.anon.query(api.publicCollection.shelf, { username: "ace", shelf: "forSale" }),
+      ]);
+    expect(await lists()).not.toContain("Secret box name");
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId: box, visibility: "public" });
+    expect(await lists()).not.toContain("Secret box name");
+    expect(await lists()).not.toContain("secret-box-name");
+  });
+
+  test("another collector's box under my username reads as not found", async () => {
+    const s = await setup();
+    const { containerId } = await s.them.mutation(api.collectionContainers.create, { kind: "box", name: "Their box" });
+    await s.them.mutation(api.collectionContainers.setVisibility, { containerId, visibility: "public" });
+    expect(await s.anon.query(api.publicCollection.box, { username: "deuce", path: "their-box" })).not.toBeNull();
+    expect(await s.anon.query(api.publicCollection.box, { username: "ace", path: "their-box" })).toBeNull();
+    expect(
+      (await s.anon.query(api.publicCollection.boxCopies, { username: "ace", path: "their-box", paginationOpts: PAGE })).page,
+    ).toEqual([]);
+  });
+
+  test("boxCopies caps a page at the public page size and pages to the end", async () => {
+    const s = await setup();
+    const { containerId: box } = await s.me.mutation(api.collectionContainers.create, { kind: "box", name: "Big box" });
+    const cardIds = await s.t.run(async (ctx) => {
+      const ids: Id<"cardChecklist">[] = [];
+      const base = await ctx.db.get(s.fx.gooden1);
+      for (let i = 0; i < MAX_PUBLIC_PAGE + 5; i++) {
+        const { _id: _ignored, _creationTime: _c, ...rest } = base!;
+        ids.push(await ctx.db.insert("cardChecklist", { ...rest, cardNumber: `P${i}`, sortOrder: 1000 + i }));
+      }
+      return ids;
+    });
+    for (const cardId of cardIds) {
+      await s.me.mutation(api.collection.addLineItem, { cardId, details: { quantity: 1, homeId: box } });
+    }
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId: box, visibility: "public" });
+    const first = await s.anon.query(api.publicCollection.boxCopies, {
+      username: "ace",
+      path: "big-box",
+      paginationOpts: { numItems: 10_000, cursor: null },
+    });
+    expect(first.page).toHaveLength(MAX_PUBLIC_PAGE);
+    expect(first.isDone).toBe(false);
+    const rest = await s.anon.query(api.publicCollection.boxCopies, {
+      username: "ace",
+      path: "big-box",
+      paginationOpts: { numItems: 10_000, cursor: first.continueCursor },
+    });
+    expect(rest.page).toHaveLength(5);
+  });
+
+  test("an absent stored count on a public box reads as null, never a recount", async () => {
+    const s = await setup();
+    const { containerId: box } = await s.me.mutation(api.collectionContainers.create, { kind: "box", name: "Show box" });
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { quantity: 1, homeId: box } });
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId: box, visibility: "public" });
+    await s.t.run(async (ctx) => ctx.db.patch(box, { count: undefined }));
+    expect((await s.anon.query(api.publicCollection.box, { username: "ace", path: "show-box" }))?.count).toBeNull();
+    expect((await s.t.run(async (ctx) => ctx.db.get(box)))?.count).toBeUndefined();
+  });
+});
+
+describe("NEO-804: the profile lists public boxes", () => {
+  test("a public box is listed beside public binders, by name; a private box, Unsorted and Up for Trade are not", async () => {
+    const s = await setup();
+    const zed = await s.me.mutation(api.collectionContainers.create, { kind: "box", name: "Zed box" });
+    const ace = await s.me.mutation(api.collectionContainers.create, { kind: "box", name: "Ace box" });
+    await s.me.mutation(api.collectionContainers.create, { kind: "box", name: "Private box" });
+    const pub = await binder(s, "Public binder");
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { quantity: 1, homeId: ace.containerId } });
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.strawberry2, details: { quantity: 1, homeId: s.system.unsortedId } });
+    for (const id of [zed.containerId, ace.containerId]) {
+      await s.me.mutation(api.collectionContainers.setVisibility, { containerId: id, visibility: "public" });
+    }
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId: pub.id, visibility: "public" });
+    // Hand-written public Unsorted and Up for Trade rows are still never listed.
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(s.system.unsortedId, { slug: "unsorted", visibility: "public" });
+      await ctx.db.patch(s.system.tradeId, { slug: "up-for-trade-x", visibility: "public" });
+    });
+
+    const shelves = await s.anon.query(api.publicCollection.shelves, { username: "ace" });
+    expect(shelves?.boxes).toEqual([
+      { name: "Ace box", slug: "ace-box", count: { copies: 1, lines: 1 } },
+      { name: "Zed box", slug: "zed-box", count: { copies: 0, lines: 0 } },
+    ]);
+    expect(shelves?.binders.map((b) => b.name)).toEqual(["Public binder"]);
+    expect(JSON.stringify(shelves)).not.toContain("Private box");
+    expect(JSON.stringify(shelves)).not.toContain("Unsorted");
+    expect(JSON.stringify(shelves)).not.toContain("Up for Trade");
+  });
+
+  test("a box listing carries name, link name and count only, and follows its own switch not for-sale's", async () => {
+    const s = await setup();
+    const { containerId } = await s.me.mutation(api.collectionContainers.create, { kind: "box", name: "Show box" });
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId, visibility: "public" });
+    await s.me.mutation(api.publicProfile.setShelfVisibility, { shelf: "forSale", private: true });
+    const shelves = await s.anon.query(api.publicCollection.shelves, { username: "ace" });
+    expect(shelves?.forSale).toBe(false);
+    expect(shelves?.boxes).toHaveLength(1);
+    expect(Object.keys(shelves!.boxes[0]).sort()).toEqual(["count", "name", "slug"]);
+
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId, visibility: "private" });
+    expect((await s.anon.query(api.publicCollection.shelves, { username: "ace" }))?.boxes).toEqual([]);
+  });
+
+  test("another collector's public box is not on my profile", async () => {
+    const s = await setup();
+    const { containerId } = await s.them.mutation(api.collectionContainers.create, { kind: "box", name: "Their box" });
+    await s.them.mutation(api.collectionContainers.setVisibility, { containerId, visibility: "public" });
+    expect((await s.anon.query(api.publicCollection.shelves, { username: "ace" }))?.boxes).toEqual([]);
+    expect((await s.anon.query(api.publicCollection.shelves, { username: "deuce" }))?.boxes).toHaveLength(1);
   });
 });
 
@@ -550,6 +781,54 @@ describe("links", () => {
     ]);
   });
 
+  test("a box shares the binders' link-name namespace: twin names get -2, setSlug refuses either kind's name", async () => {
+    const s = await setup();
+    const b = await binder(s, "Ohtani rainbow");
+    const { containerId: box } = await s.me.mutation(api.collectionContainers.create, { kind: "box", name: "Ohtani rainbow" });
+    expect((await s.t.run(async (ctx) => ctx.db.get(box)))?.slug).toBe("ohtani-rainbow-2");
+    await expect(s.me.mutation(api.collectionContainers.setSlug, { containerId: box, slug: b.path })).rejects.toThrow(
+      /Another of your binders or boxes already uses ohtani-rainbow\./,
+    );
+    await expect(
+      s.me.mutation(api.collectionContainers.setSlug, { containerId: b.id, slug: "ohtani-rainbow-2" }),
+    ).rejects.toThrow(/Another of your binders or boxes already uses ohtani-rainbow-2\./);
+    // Another collector's names never count.
+    const theirs = await s.them.mutation(api.collectionContainers.create, { kind: "box", name: "Ohtani rainbow" });
+    expect((await s.t.run(async (ctx) => ctx.db.get(theirs.containerId)))?.slug).toBe("ohtani-rainbow");
+    // A rename keeps the box's link; setSlug moves it and kills the old one.
+    await s.me.mutation(api.collectionContainers.update, { containerId: box, name: "Shohei box" });
+    expect((await s.t.run(async (ctx) => ctx.db.get(box)))?.slug).toBe("ohtani-rainbow-2");
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId: box, visibility: "public" });
+    const { link, previous } = await s.me.mutation(api.collectionContainers.setSlug, { containerId: box, slug: "Shohei Box" });
+    expect(link.slug).toBe("shohei-box");
+    expect(previous).toBe("ohtani-rainbow-2");
+    expect(await s.anon.query(api.publicCollection.box, { username: "ace", path: "ohtani-rainbow-2" })).toBeNull();
+    expect(await s.anon.query(api.publicCollection.box, { username: "ace", path: "shohei-box" })).not.toBeNull();
+  });
+
+  test("ensureLink and setVisibility mint a link for a box made before NEO-804, once", async () => {
+    const s = await setup();
+    const insertOld = async (name: string) =>
+      await s.t.run(async (ctx) =>
+        ctx.db.insert("collectionContainers", {
+          ownerId: ME.subject,
+          kind: "box",
+          name,
+          count: { copies: 0, lines: 0 },
+          lastUpdated: 0,
+        }),
+      );
+    const old = await insertOld("Dime Box");
+    const a = await s.me.mutation(api.collectionContainers.ensureLink, { containerId: old });
+    const b = await s.me.mutation(api.collectionContainers.ensureLink, { containerId: old });
+    expect(a.slug).toBe("dime-box");
+    expect(b).toEqual(a);
+
+    const other = await insertOld("Quarter Box");
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId: other, visibility: "public" });
+    expect(await s.t.run(async (ctx) => ctx.db.get(other))).toMatchObject({ slug: "quarter-box", visibility: "public" });
+  });
+
   test("ensureLink mints a link for a binder made before NEO-360, once", async () => {
     const s = await setup();
     const old = await s.t.run(async (ctx) =>
@@ -572,10 +851,12 @@ describe("the switches are the owner's", () => {
   test("setVisibility, setSlug, ensureLink and setShelfVisibility refuse signed-out callers and other collectors' rows", async () => {
     const s = await setup();
     const b = await binder(s);
+    const { containerId: box } = await s.me.mutation(api.collectionContainers.create, { kind: "box", name: "Show box" });
     const anonCalls = [
       () => s.anon.mutation(api.collectionContainers.setVisibility, { containerId: b.id, visibility: "public" }),
       () => s.anon.mutation(api.collectionContainers.setSlug, { containerId: b.id, slug: "mine-now" }),
       () => s.anon.mutation(api.collectionContainers.ensureLink, { containerId: b.id }),
+      () => s.anon.mutation(api.collectionContainers.setVisibility, { containerId: box, visibility: "public" }),
       () => s.anon.mutation(api.publicProfile.setShelfVisibility, { shelf: "trade", private: true }),
     ];
     for (const call of anonCalls) await expect(call()).rejects.toThrow(/Not authenticated/);
@@ -583,11 +864,17 @@ describe("the switches are the owner's", () => {
       () => s.them.mutation(api.collectionContainers.setVisibility, { containerId: b.id, visibility: "public" }),
       () => s.them.mutation(api.collectionContainers.setSlug, { containerId: b.id, slug: "mine-now" }),
       () => s.them.mutation(api.collectionContainers.ensureLink, { containerId: b.id }),
+      () => s.them.mutation(api.collectionContainers.setVisibility, { containerId: box, visibility: "public" }),
+      () => s.them.mutation(api.collectionContainers.setSlug, { containerId: box, slug: "mine-now" }),
+      () => s.them.mutation(api.collectionContainers.ensureLink, { containerId: box }),
     ];
     for (const call of theirCalls) await expect(call()).rejects.toThrow(/isn't in your collection/);
     const row = await s.t.run(async (ctx) => ctx.db.get(b.id));
     expect(row).toMatchObject({ slug: b.row.slug });
     expect(row?.visibility).toBeUndefined();
+    const boxRow = await s.t.run(async (ctx) => ctx.db.get(box));
+    expect(boxRow).toMatchObject({ slug: "show-box" });
+    expect(boxRow?.visibility).toBeUndefined();
   });
 
   test("setShelfVisibility needs a public name first", async () => {

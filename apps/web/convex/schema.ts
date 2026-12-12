@@ -5056,12 +5056,14 @@ export default defineSchema({
     count: v.optional(collectionCountValidator),
     tally: v.optional(collectionTallyValidator),
     /**
-     * NEO-360 — a binder's public link is `/u/<username>/binders/<slug>`.
+     * NEO-360 — a binder's public link is `/u/<username>/binders/<slug>`;
+     * NEO-804 — a box's is `/u/<username>/boxes/<slug>`.
      * `slug` is the link name the collector controls (lowercase `[a-z0-9-]`,
      * 3 to 50 characters, suggested from the name at create; a rename never
-     * touches it), unique among the owner's binders. Only the collector's
-     * own binders carry it (never Main, a box, Up for Trade or the Want
-     * List). Absent on a binder made before NEO-360 until its owner first
+     * touches it), unique among the owner's binders and boxes together (one
+     * namespace, one `by_owner_and_slug` index). Only the collector's own
+     * binders and boxes carry it (never Main, Unsorted, Up for Trade or the
+     * Want List). Absent on a binder or box made before until its owner first
      * opens Share (`collectionContainers.ensureLink`).
      */
     slug: v.optional(v.string()),
@@ -5073,12 +5075,14 @@ export default defineSchema({
     slugKey: v.optional(v.string()),
     /**
      * NEO-360 — readable by anyone with the link. Only `"public"` is ever
-     * stored; private is ABSENT, so every binder and the Want List start
-     * private. Only a collector's own binder and the Want List row take it;
-     * every write refuses Main, a box and Up for Trade, and the public reads
-     * ignore it on any row that is not a binder or the Want List. Up for
-     * Trade and for-sale are public by default, so their switches live on
-     * `publicProfiles` (`tradePrivate`, `forSalePrivate`).
+     * stored; private is ABSENT, so every binder, box and the Want List start
+     * private. Only a collector's own binder or box and the Want List row take
+     * it (NEO-804: boxes); every write refuses Main, Unsorted and Up for
+     * Trade, and the public reads ignore it on any row that is not a
+     * collector-made binder or box, or the Want List. Up for Trade and
+     * for-sale are public by default, so their switches live on
+     * `publicProfiles` (`tradePrivate`, `forSalePrivate`). A public box is
+     * read through `publicCollection.box`, whatever the for-sale switch says.
      */
     visibility: v.optional(v.literal("public")),
     /**
