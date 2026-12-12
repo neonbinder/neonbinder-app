@@ -132,6 +132,8 @@ class FakeEbay {
   deleteStatus = 204;
   /** Refuses every new offer (an entry answered 400 with this error id) while set. */
   createRefusal: number | null = null;
+  /** Answers every read of an offer by SKU with this status (and an eBay error body) while set. */
+  offerReadStatus: number | null = null;
 
   fetch = (async (url: string | URL | Request, init?: RequestInit) => {
     const u = new URL(String(url));
@@ -228,6 +230,9 @@ class FakeEbay {
       });
     }
     if (p === "/sell/inventory/v1/offer" && call.method === "GET") {
+      if (this.offerReadStatus !== null) {
+        return json({ errors: [{ errorId: 25001, message: "RAW-READ-TEXT" }] }, this.offerReadStatus);
+      }
       const sku = u.searchParams.get("sku");
       const found = [...this.offers.values()].filter((o) => o.sku === sku);
       return json(
@@ -2745,6 +2750,12 @@ describe("eBay drain: a stuck draft offer is recreated (NEO-801)", () => {
     const rec = await record(s, v.variantId);
     expect(rec?.problems ?? []).toEqual([]);
     expect(rec?.counts).toMatchObject({ listed: 1 });
+    // The offer is read right before the delete.
+    expect(
+      ebay.calls
+        .filter((c) => c.path.startsWith("/sell/inventory/v1/offer") && !c.path.endsWith("/publish"))
+        .map((c) => `${c.method} ${c.path}`.replace(/O\d+/g, "O")),
+    ).toEqual(["PUT /sell/inventory/v1/offer/O", "GET /sell/inventory/v1/offer", "DELETE /sell/inventory/v1/offer/O"]);
     // The order: update refused, delete, create, publish.
     expect(sentLines().map((l) => l.replace(/O\d+/g, "O"))).toEqual([
       "POST /sell/inventory/v1/bulk_create_or_replace_inventory_item",
@@ -2830,6 +2841,56 @@ describe("eBay drain: a stuck draft offer is recreated (NEO-801)", () => {
     expect((await record(s, v.variantId))?.problems).toEqual([
       expect.objectContaining({ cardId: card, reason: "rejected", detail: "RAW-EBAY-TEXT." }),
     ]);
+  });
+
+  test("a draft link whose offer eBay holds as PUBLISHED with a listing id, refused 25604, gets no DELETE and the card is rejected", async () => {
+    const s = await setup();
+    const { v, card, oldOffer, sku } = await draftCard(s);
+    const held = ebay.offers.get(oldOffer)!;
+    held.status = "PUBLISHED";
+    held.listingId = "L-LIVE";
+    ebay.updateRefusal = STUCK;
+
+    await drain(s);
+
+    expect(ebay.deletes()).toEqual([]);
+    expect(ebay.to("/sell/inventory/v1/bulk_create_offer")).toEqual([]);
+    expect(ebay.publishes()).toEqual([]);
+    expect(ebay.offerFor(sku)?.offerId).toBe(oldOffer);
+    expect(await linkOf(s, card, "NM")).toMatchObject({ status: "draft", offerId: oldOffer });
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      expect.objectContaining({ cardId: card, reason: "rejected", detail: "RAW-EBAY-TEXT." }),
+    ]);
+  });
+
+  test("an offer read that fails gives no DELETE and rejects the card with the update's refusal", async () => {
+    const s = await setup();
+    const { v, card, oldOffer, sku } = await draftCard(s);
+    ebay.updateRefusal = STUCK;
+    ebay.offerReadStatus = 400;
+
+    await drain(s);
+
+    expect(ebay.deletes()).toEqual([]);
+    expect(ebay.to("/sell/inventory/v1/bulk_create_offer")).toEqual([]);
+    expect(ebay.offerFor(sku)?.offerId).toBe(oldOffer);
+    expect(await linkOf(s, card, "NM")).toMatchObject({ status: "draft", offerId: oldOffer });
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      expect.objectContaining({ cardId: card, reason: "rejected", detail: "RAW-EBAY-TEXT." }),
+    ]);
+  });
+
+  test("an offer eBay no longer holds for the SKU (the read finds none) gives no DELETE", async () => {
+    const s = await setup();
+    const { card, oldOffer, sku } = await draftCard(s);
+    ebay.offers.get(oldOffer)!.sku = "OTHER-SKU";
+    ebay.updateRefusal = STUCK;
+
+    await drain(s);
+
+    expect(ebay.deletes()).toEqual([]);
+    expect(ebay.offerFor(sku)).toBeUndefined();
+    expect(await linkOf(s, card, "NM")).toMatchObject({ status: "draft", offerId: oldOffer });
   });
 
   test("a delete eBay refuses (400) rejects the card with the delete's text, makes no new offer, and keeps the old offer id", async () => {

@@ -1576,6 +1576,29 @@ async function syncEbayVariant(
       console.log(
         JSON.stringify({ msg: "ebay_offer_recreated", platform: "ebay", outcome, errorIds: errorIds.slice(0, 5) }),
       );
+    // Delete only an offer eBay itself still holds as unpublished with no
+    // listing: read it right before the delete. Anything else (published, a
+    // listing id, another or no offer, a read that failed) keeps the original
+    // refusal and deletes nothing.
+    const current = await getOfferBySku(ctx, session, plan.target.sku);
+    if (!current.ok && STOPPING.has(current.failure.kind)) return (await stopOn(current)) as VariantResult;
+    if (
+      !current.ok ||
+      !current.value ||
+      current.value.offerId !== plan.offerId ||
+      current.value.published ||
+      current.value.listingId !== null
+    ) {
+      logRecreate("not_unpublished", r.failure.errorIds ?? []);
+      reject(plan, "offers", r.failure.errorIds ?? [], r.failure.errors);
+      continue;
+    }
+    // The run's lease can be lost during the read: stop before deleting.
+    if (!(await drainHeld())) {
+      await flushLinks();
+      await finish({ kind: "error", error: STOPPED_ERROR }, false);
+      return { kind: "off" };
+    }
     const deleted = await deleteOffer(ctx, session, plan.offerId as string);
     if (!deleted.ok) {
       logRecreate("delete_failed", deleted.failure.errorIds ?? []);
