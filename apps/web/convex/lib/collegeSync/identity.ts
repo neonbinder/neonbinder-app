@@ -52,20 +52,125 @@ export const CFBD_SOURCE: SyncSource = "cfbd";
 export const COLLEGE_ROSTER_SLOT = "cfbdAthleteId" satisfies PlayerSourceSlot;
 
 /**
+ * The NB player one preview row aims at, as `planPlayerLinks` reads it
+ * (mlbSync/identity.ts 83-95): an adopt with a player, or a `held` row with
+ * exactly one candidate. `undefined` for every other row.
+ */
+function aimOf(r: RosterLinkResult): Id<"players"> | undefined {
+  if (r.status === "would-adopt" || r.status === "adopted") return r.playerId ?? undefined;
+  if (r.status === "held" && r.candidates?.length === 1) return r.candidates[0].id;
+  return undefined;
+}
+
+/**
+ * NEO-806 (Jason, 2026-12-12: "the people that have duplicates; they should
+ * just match to the ones with the NFL ids. Since we are just tracking stints
+ * for the purpose of matching to cards I wouldn't expect updates to happen for
+ * a player that is already in the nfl"): CFBD sometimes lists one person twice
+ * on a team and season under two athlete ids. When two or more rows of one run
+ * aim at the same NB player and EXACTLY ONE of them got there through the NFL
+ * id bridge, the other rows reached him by name and are the same person. They
+ * are returned here so the plan leaves them out: no question, no create, no
+ * write (the bridged row writes the player's cfbd id slot and the stint).
+ *
+ * The bridge is the only thing that gives a college row a `decision`, so
+ * `matchedBy === "decision"` is the bridge. Any other mix (two name matches,
+ * two bridges, a row already linked by the slot) is not a twin group and stays
+ * a shared target for the operator.
+ */
+function bridgeTwinKeys(results: ReadonlyArray<RosterLinkResult>): Set<string> {
+  const byTarget = new Map<Id<"players">, RosterLinkResult[]>();
+  for (const r of results) {
+    const id = aimOf(r);
+    if (id === undefined) continue;
+    const rows = byTarget.get(id);
+    if (rows) rows.push(r);
+    else byTarget.set(id, [r]);
+  }
+  const twins = new Set<string>();
+  for (const rows of byTarget.values()) {
+    if (rows.length < 2) continue;
+    const bridged = rows.filter((r) => r.matchedBy === "decision");
+    if (bridged.length !== 1) continue;
+    const others = rows.filter((r) => r.matchedBy !== "decision");
+    if (others.some((r) => r.matchedBy === COLLEGE_ROSTER_SLOT)) continue;
+    for (const r of others) twins.add(r.key);
+  }
+  return twins;
+}
+
+/** An NB player one of the run's rows reached by the bridge or the slot, as the twin rule reads him. */
+export type TwinAnchorPlayer = {
+  nameNormalized: string;
+  aliases?: ReadonlyArray<string>;
+  /** He holds a `gsisId` (an NFL id). Only read for a row found by the cfbd slot. */
+  hasNflId: boolean;
+};
+
+/**
+ * NEO-806, later nights (Jason, 2026-12-12: "the people that have
+ * duplicates; they should just match to the ones with the NFL ids. Since we
+ * are just tracking stints for the purpose of matching to cards I wouldn't
+ * expect updates to happen for a player that is already in the nfl"). After
+ * the first night the bridged row's cfbd id sits in the player's slot, so the
+ * row is found by the slot, and the loader's `candidateDrop: "cfbd"` sets that
+ * player aside for the twin: the twin would be created as a second player.
+ *
+ * The anchor is the ONE row of the run that reached NB player P through the
+ * bridge (`matchedBy === "decision"`), or through the cfbd slot when P holds
+ * an NFL id. A twin is another row of the run (same team and season) the
+ * loader would CREATE whose name `namesAgree` with exactly one anchor player.
+ * Nothing is raised or written for a twin. No anchor, a player without an NFL
+ * id, two anchors on one player, a name that fits two anchors or none, and a
+ * row the loader matched to someone else (its status is not `would-create`)
+ * all stay as they were.
+ *
+ * `nameOf` maps a row key to its CFBD name; `players` holds each player a row
+ * aims at through the bridge or the slot (`aimOf`).
+ */
+export function slotTwinKeys(
+  results: ReadonlyArray<RosterLinkResult>,
+  nameOf: ReadonlyMap<string, string>,
+  players: ReadonlyMap<Id<"players">, TwinAnchorPlayer>,
+): Set<string> {
+  const anchorRows = new Map<Id<"players">, number>();
+  for (const r of results) {
+    const id = aimOf(r);
+    const player = id === undefined ? undefined : players.get(id);
+    if (id === undefined || !player) continue;
+    const anchors =
+      r.matchedBy === "decision" || (r.matchedBy === COLLEGE_ROSTER_SLOT && player.hasNflId);
+    if (anchors) anchorRows.set(id, (anchorRows.get(id) ?? 0) + 1);
+  }
+  const anchored = [...anchorRows].filter(([, n]) => n === 1).map(([id]) => players.get(id) as TwinAnchorPlayer);
+  const twins = new Set<string>();
+  if (anchored.length === 0) return twins;
+  for (const r of results) {
+    if (r.status !== "would-create") continue;
+    const name = nameOf.get(r.key);
+    if (name === undefined) continue;
+    if (anchored.filter((p) => namesAgree(name, p)).length === 1) twins.add(r.key);
+  }
+  return twins;
+}
+
+/**
  * `planPlayerLinks` over the college loader's preview rows, as
  * `planNflPlayerLinks` runs it: a row the loader found by the `cfbdAthleteId`
  * slot is translated to the "already linked by id" marker `planPlayerLinks`
  * reads (`matchedBy === "mlbamId"`, mlbSync/identity.ts 79); every other
- * `matchedBy` passes through untouched.
+ * `matchedBy` passes through untouched. A row that is the name-found twin of a
+ * bridged row (`bridgeTwinKeys`) is left out of the plan altogether.
  */
 export function planCollegePlayerLinks(
   results: ReadonlyArray<RosterLinkResult>,
   nightShared: ReadonlySet<string> = new Set(),
   standingShared: ReadonlySet<string> = new Set(),
 ): LinkPlan {
-  const asMlb = results.map((r) =>
-    r.matchedBy === COLLEGE_ROSTER_SLOT ? { ...r, matchedBy: "mlbamId" } : r,
-  );
+  const twins = bridgeTwinKeys(results);
+  const asMlb = results
+    .filter((r) => !twins.has(r.key))
+    .map((r) => (r.matchedBy === COLLEGE_ROSTER_SLOT ? { ...r, matchedBy: "mlbamId" } : r));
   return planPlayerLinks(asMlb, nightShared, standingShared);
 }
 

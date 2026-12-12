@@ -19,6 +19,7 @@
  */
 import type { Id } from "../../_generated/dataModel";
 import { rosterNameIsUsable } from "../../mlbSyncWrites";
+import { normalizePlayerName } from "../../players";
 import { isCfbdCoachId } from "../sourceSlots";
 import { routeCollegeTeam, type CollegeTeamRoute } from "./classification";
 import type { CollegeCoachRow, CollegeRosterRow } from "./types";
@@ -98,6 +99,64 @@ export function collegeRosterByTeam(
     linked,
   );
   return { ...routed, held };
+}
+
+// ---------------------------------------------------------------------------
+// NEO-806: a same-name run is never cut between two calls
+// ---------------------------------------------------------------------------
+
+/** The shared normaliser's key for a name, or `null` for a name it refuses or empties (which equals nothing). */
+function nameKey(name: string): string | null {
+  try {
+    return normalizePlayerName(name) || null;
+  } catch {
+    return null;
+  }
+}
+
+function sameNameAt<T>(rows: ReadonlyArray<T>, nameOf: (r: T) => string, i: number): boolean {
+  const a = nameKey(nameOf(rows[i - 1]));
+  return a !== null && a === nameKey(nameOf(rows[i]));
+}
+
+/**
+ * Rows with the same normalised name made adjacent (the first row of a name
+ * keeps its place, the rest of that name follow it, input order kept inside a
+ * name). A twin the college rule must see beside its anchor (`slotTwinKeys`,
+ * `bridgeTwinKeys`) then lands in the same call; CFBD's own order is unsorted.
+ */
+export function groupSameNameRows<T>(rows: ReadonlyArray<T>, nameOf: (r: T) => string): T[] {
+  const slots: T[][] = [];
+  const slotOfName = new Map<string, number>();
+  for (const r of rows) {
+    const key = nameKey(nameOf(r));
+    const at = key === null ? undefined : slotOfName.get(key);
+    if (at !== undefined) {
+      slots[at].push(r);
+      continue;
+    }
+    if (key !== null) slotOfName.set(key, slots.length);
+    slots.push([r]);
+  }
+  return slots.flat();
+}
+
+/** `end` moved forward past the rest of the same-name run it would cut (a part runs over its size to finish one). */
+export function sameNameRunEnd<T>(rows: ReadonlyArray<T>, nameOf: (r: T) => string, end: number): number {
+  let at = end;
+  while (at > 0 && at < rows.length && sameNameAt(rows, nameOf, at)) at += 1;
+  return at;
+}
+
+/**
+ * `at` (the first row NOT taken) moved back to the start of the same-name run
+ * it would cut. When the run starts at the first row, `at` stays: a call must
+ * always take a row or the chunk loop would stop.
+ */
+export function sameNameRunStart<T>(rows: ReadonlyArray<T>, nameOf: (r: T) => string, at: number): number {
+  let start = at;
+  while (start > 0 && start < rows.length && sameNameAt(rows, nameOf, start)) start -= 1;
+  return start === 0 ? at : start;
 }
 
 /** One head coach's season on one team (D17, D19). */

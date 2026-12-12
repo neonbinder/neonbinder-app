@@ -59,11 +59,14 @@ import {
   collegeCoachEntries,
   collegeCoachesByTeam,
   collegeRosterByTeam,
+  groupSameNameRows,
+  sameNameRunEnd,
   type CollegeCoachEntry,
   type CollegeRouted,
   type CollegeTeamGroup,
 } from "./lib/collegeSync/rows";
 import type { CollegeRosterRow } from "./lib/collegeSync/types";
+import { FOOTBALL_ROWS_PER_CALL } from "./footballSyncWrites";
 import {
   freshNightCarry,
   makeTally,
@@ -191,11 +194,13 @@ export async function writeTeamRoster(
   seenPairs: Set<string>,
 ): Promise<void> {
   const { carry, tally, plan, season, loadStartedAt } = args;
+  // NEO-806: one person CFBD lists twice must reach one call whole, in plan and in apply.
+  const rows = groupSameNameRows(group.rows, (r) => r.name);
   await writeChunks(
     carry,
     tally,
     plan,
-    group.rows,
+    rows,
     false,
     seenPairs,
     "collegeRosters",
@@ -210,6 +215,7 @@ export async function writeTeamRoster(
         rows: part.map((r) => ({ cfbdId: r.cfbdId, name: r.name })),
         ...planCarryArgs(carry, plan),
       }),
+    (offset) => sameNameRunEnd(rows, (r) => r.name, offset + FOOTBALL_ROWS_PER_CALL),
   );
 }
 

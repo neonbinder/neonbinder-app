@@ -134,3 +134,5 @@
 - [Bracket readers collide with note droppers](reference_bracket_readers_collide_with_note_droppers.md) — read raw before cleaners drop brackets; SL `[..]` is the variation marker; team chips trailing-only
 - [Shared pure fill core](reference_shared_pure_fill_core_for_stored_row_and_candidate.md) — one pure merge in convex/lib for stored row + fresh candidate; thread the arg and the answerKey
 - [eBay packageType needs a sandbox publish](reference_ebay_package_type_needs_a_sandbox_publish.md) — create answers 200; only publishOffer refuses (25101); probe via recorder build
+- [Suggestions table pin: owner module only](reference_mlb_sync_suggestions_pin_owner_module.md) — one-off row tools go in mlbSyncSuggestions.ts; delete a doubled group together
+- [College twin rule needs same-name runs in one call](reference_college_twin_rule_needs_same_name_runs_in_one_call.md) — group rows by name, cut parts at runs, snap the preview not consumed; paged group deletes from lowest id
