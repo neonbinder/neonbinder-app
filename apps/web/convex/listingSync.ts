@@ -1253,6 +1253,10 @@ async function platformStatus(
   // here is reused below, never read twice.
   const named = new Map<Doc<"marketplaceListingSyncs">["problems"][number], SyncProblem>();
   const errorsOf = new Map<Id<"marketplaceListingSyncs">, { errors: SyncProblem[]; total: number }>();
+  // NEO-803: a record stored by an older run may hold a retired hold; the row and its header read
+  // the live ones, the same as "Show all" (`setProblemsOf`).
+  const liveOf = new Map<Id<"marketplaceListingSyncs">, ReturnType<typeof liveHoldsOf<Doc<"marketplaceListingSyncs">["problems"][number]>>>();
+  for (const r of records) liveOf.set(r._id, liveHoldsOf(platform, r.problems, r.problemsTotal ?? r.problems.length));
   for (const r of records) {
     const reportable = r.problems.filter((p) => isReportableSyncReason(p.reason));
     const errors: SyncProblem[] = [];
@@ -1265,8 +1269,9 @@ async function platformStatus(
   }
   const sets: PlatformStatus["sets"] = [];
   for (const r of records) {
+    const liveSet = liveOf.get(r._id)!;
     const problems: SyncProblem[] = [];
-    for (const p of r.problems.slice(0, caps.problemsPerSet)) {
+    for (const p of liveSet.problems.slice(0, caps.problemsPerSet)) {
       const shown = named.get(p) ?? (await publicProblem(labels, p, budget));
       named.set(p, shown);
       problems.push(shown);
@@ -1274,7 +1279,7 @@ async function platformStatus(
     const { errors, total: errorsTotal } = errorsOf.get(r._id) ?? { errors: [], total: 0 };
     // NEO-774: an error-type hold that is not a reportable one (`isTabHeldSyncReason`); an NB decision never shows.
     const held: SyncProblem[] = [];
-    for (const p of r.problems) {
+    for (const p of liveSet.problems) {
       if (held.length >= caps.problemsPerSet) break;
       if (p.cardId === undefined || !isTabHeldSyncReason(p.reason)) continue;
       const shown = named.get(p) ?? (await publicProblem(labels, p, budget));
@@ -1291,11 +1296,11 @@ async function platformStatus(
       ...(r.lastSuccessAt !== undefined ? { lastSuccessAt: r.lastSuccessAt } : {}),
       ...(r.lastError !== undefined ? { lastError: r.lastError } : {}),
       ...(r.counts !== undefined ? { counts: r.counts } : {}),
-      problemsTotal: r.problemsTotal ?? r.problems.length,
+      problemsTotal: liveSet.total,
       problems,
       errors,
       errorsTotal,
-      heldBack: tabHeldBackOf(r.problems),
+      heldBack: tabHeldBackOf(liveSet.problems),
       held,
       steps: stepsOf(r, r.status === "running" && !live(r)),
     });
