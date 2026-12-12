@@ -198,3 +198,4 @@
 - [Path-segment bearers in logs](patterns_path_segment_bearers_in_logs.md) — query-strip is not enough: /track/:token is a path bearer
 - [Neo772 keyed budgeted source](patterns_neo772_keyed_budgeted_source.md) — CFBD: key scrub, reserve hook, staged blob id stays internal; cap carried upstream strings
 - [paginate endCursor bypasses numItems clamp](patterns_paginate_endcursor_bypasses_numitems_clamp.md) — spread paginationOpts keeps client endCursor; cap with maximumRowsRead
+- [Neo801 destructive recovery](patterns_neo801_destructive_recovery_on_catchall.md) — DELETE on a catch-all error id: fresh upstream read first

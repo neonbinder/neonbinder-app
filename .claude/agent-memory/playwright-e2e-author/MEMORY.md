@@ -291,3 +291,4 @@
 - [Collection scope follows the opened binder](patterns_collection_scope_follows_the_opened_binder.md) — opening Main re-scopes My Cards; catalog hits are other specs' sets; `page*` names trip prefer-locator
 - [Plant the fix on a product red](patterns_plant_the_fix_to_prove_a_spec_red_on_a_product_bug.md) — bug assert last; plant the fix (--project both, STAYED GREEN = tail proven); plant a break too
 - [Perceivable re-match](patterns_make_a_rematch_perceivable_with_fixture_numbers.md) — intake re-match: second checklist numbers cards differently so the tile name changes
+- [eBay Disconnect vs offer id](patterns_ebay_disconnect_does_not_prove_the_offer_id.md) — withdraw 404 = ended; no DELETE/offer-id readback; EBAY_PATH.offer (NEO-801)
