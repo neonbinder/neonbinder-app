@@ -20,3 +20,10 @@ tab negative for such a hold is a regression guard, not the red; the dashboard's
 (`syncAlerts`, `heldBackOf`) is where a seller-fix hold surfaces. The dashboard gates all its sections on
 the sync read, so any drawn section (Out the Door) is the positive before a negative there. Related:
 [[a-green-suite-can-mean-the-test-stopped-testing]].
+
+**Before calling a plant "green at step N", check the red line is AFTER step N.** NEO-803: a plant
+run went red at L821 and was read as "step 6 passed, it failed later", but L821 sat in step 5
+(markers `// --- 6.` at L887): step 6 never ran. `grep -n -- "// ---" <spec>` against the digest's
+failing line settles it. That red was the MySlabs pending-poll seed exhaustion (third local run on
+one seed, fixed code red the same way), see [[myslabs-refusal-reason-and-pending-poll-history]]:
+a plant of this spec needs a fresh seed first, or it never reaches the planted step.
