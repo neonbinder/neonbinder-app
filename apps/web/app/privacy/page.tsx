@@ -264,8 +264,9 @@ export default function PrivacyPage() {
               <P>
                 You can also link orders to a label. A buyer who holds the link and types the number of an
                 order linked to it sees that order&apos;s cards: each card&apos;s set, number, players and
-                variant, a photo of the copy you sold if you have one, and how many. They never see prices,
-                and nothing else.
+                variant, a photo of the copy you sold if you have one, and how many. For a card NeonBinder
+                couldn&apos;t match, they see the listing&apos;s own title and description of it instead.
+                They never see prices.
               </P>
             </Sub>
             <Sub title="Your public profile">

@@ -52,12 +52,16 @@
  * order of someone else's) answers the SAME `null`, nothing is logged, and
  * the answer is built field by field from an allowlist. It carries no order
  * id, platform, owner, status, price, condition, serial, team or Convex id.
- * No rate limiter exists in the repo; the 128-bit token bounds guessing to
- * one envelope's few orders.
+ * No rate limiter exists in the repo. The token is the credential for the
+ * tracking page, and the order number is a second input a buyer is told on the
+ * packing slip; together they do NOT stop someone who only holds the envelope
+ * (the link a seller prints on it) from guessing order numbers. A future
+ * QR-on-envelope ticket needs a real second factor or a rate-limited path
+ * before it puts the token where a stranger can read it.
  */
 
 import { v } from "convex/values";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { query } from "./_generated/server";
 import { ownerPhotoUrlsByCopyId } from "./copyPhotos";
 import { CatalogReader, catalogLevelValidator, variantKindValidator } from "./lib/catalogView";
@@ -345,52 +349,70 @@ export const packingList = query({
     // then the sale's own words.
     const reader = new CatalogReader(ctx);
     const photos = new Map<string, PackingLine["photo"]>();
+    const photoOf = async (copyId: Id<"collectionCopies"> | undefined): Promise<PackingLine["photo"]> => {
+      if (copyId === undefined) return undefined;
+      if (!photos.has(copyId)) {
+        const urls = await ownerPhotoUrlsByCopyId(ctx, label.userId, copyId);
+        const side = urls.front ?? urls.back;
+        photos.set(copyId, side ? { thumbUrl: side.thumbUrl, imageUrl: side.imageUrl } : undefined);
+      }
+      return photos.get(copyId);
+    };
     const lines: PackingLine[] = [];
     let more = 0;
+    // Every pushed line counts against the cap; past it, lines are only counted.
+    const push = (line: PackingLine) => {
+      if (lines.length >= MAX_PACKING_LINES) more += 1;
+      else lines.push(line);
+    };
     for (const sale of sales) {
       for (const item of sale.items) {
         if (lines.length >= MAX_PACKING_LINES) {
-          more += 1;
+          // Past the cap a line is only counted: one per copy entry when the
+          // item is split (as `push` would), else one.
+          more += item.from && item.from.length >= 2 ? item.from.length : 1;
           continue;
         }
         const row = item.applied && item.cardId !== undefined ? await ctx.db.get(item.cardId) : null;
         const card = row ? await reader.cardWithPath(row) : null;
         if (card && card.set && card.variant) {
-          const copyId = item.from?.[0]?.copyId;
-          let photo: PackingLine["photo"];
-          if (copyId !== undefined) {
-            if (!photos.has(copyId)) {
-              const urls = await ownerPhotoUrlsByCopyId(ctx, label.userId, copyId);
-              const side = urls.front ?? urls.back;
-              photos.set(copyId, side ? { thumbUrl: side.thumbUrl, imageUrl: side.imageUrl } : undefined);
-            }
-            photo = photos.get(copyId);
-          }
+          const { set, variant } = card;
           const cardName = card.cardName.trim();
-          lines.push({
-            quantity: item.quantity,
-            card: {
-              season: card.set.season,
-              setName: card.set.name,
-              cardNumber: card.cardNumber,
-              players: card.players.map((p) => ({
-                name: p.name,
-                ...(p.nameOnCard ? { nameOnCard: p.nameOnCard } : {}),
-              })),
-              ...(cardName ? { cardName } : {}),
-              variant: {
-                level: card.variant.level,
-                kind: card.variant.kind,
-                name: card.variant.name,
-                insertName: card.variant.insert?.name ?? null,
-              },
+          const cardOf = () => ({
+            season: set.season,
+            setName: set.name,
+            cardNumber: card.cardNumber,
+            players: card.players.map((p) => ({
+              name: p.name,
+              ...(p.nameOnCard ? { nameOnCard: p.nameOnCard } : {}),
+            })),
+            ...(cardName ? { cardName } : {}),
+            variant: {
+              level: variant.level,
+              kind: variant.kind,
+              name: variant.name,
+              insertName: variant.insert?.name ?? null,
             },
-            ...(photo ? { photo } : {}),
           });
+          if (item.from && item.from.length >= 2) {
+            // Same as the Pick List's `toSaleLines`: one line per copy sold,
+            // each with its own quantity and its own copy's photo.
+            for (const entry of item.from) {
+              if (lines.length >= MAX_PACKING_LINES) {
+                more += 1;
+                continue;
+              }
+              const photo = await photoOf(entry.copyId);
+              push({ quantity: entry.quantity, card: cardOf(), ...(photo ? { photo } : {}) });
+            }
+            continue;
+          }
+          const photo = await photoOf(item.from?.[0]?.copyId);
+          push({ quantity: item.quantity, card: cardOf(), ...(photo ? { photo } : {}) });
           continue;
         }
         const listed = packingListed(item.listed);
-        lines.push({ quantity: item.quantity, ...(listed ? { listed } : {}) });
+        push({ quantity: item.quantity, ...(listed ? { listed } : {}) });
       }
     }
     return { orderNo: sales[0].orderNo, lines, more };

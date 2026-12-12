@@ -18,7 +18,7 @@
  * state a flow can produce on demand.
  */
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
@@ -69,9 +69,9 @@ function renderPage() {
 
 /** NEO-800 — the seller's recent orders, as the picker lists them. */
 const recentOrders = [
-  { saleId: "sale_1", orderNo: "1001", venue: "eBay", orderDate: Date.UTC(2026, 11, 4), itemCount: 2, onLabel: null },
-  { saleId: "sale_2", orderNo: "1002", venue: "BSC", orderDate: Date.UTC(2026, 11, 3), itemCount: 1, onLabel: null },
-  { saleId: "sale_3", orderNo: "1003", venue: "eBay", orderDate: Date.UTC(2026, 11, 2), itemCount: 4, onLabel: { recipient: "Pat Taken" } },
+  { saleId: "sale_1", orderNo: "1001", venue: "eBay", orderDate: Date.UTC(2026, 11, 4), itemCount: 2, unit: "item", onLabel: null },
+  { saleId: "sale_2", orderNo: "1002", venue: "BSC", orderDate: Date.UTC(2026, 11, 3), itemCount: 1, unit: "card", onLabel: null },
+  { saleId: "sale_3", orderNo: "1003", venue: "eBay", orderDate: Date.UTC(2026, 11, 2), itemCount: 4, unit: "card", onLabel: { recipient: "Pat Taken" } },
 ];
 
 beforeEach(() => {
@@ -334,8 +334,42 @@ describe("ShippingLabelsPage orders on the label (NEO-800)", () => {
     expect(screen.getAllByRole("checkbox")).toHaveLength(3);
     expect(screen.getByText("On Pat Taken\u2019s label")).toBeTruthy();
     const taken = screen.getByRole("checkbox", { name: /Order 1003\b/ }) as HTMLInputElement;
-    expect(taken.disabled).toBe(true);
+    // aria-disabled, not disabled: a keyboard user reaches it and hears whose label it is on.
+    expect(taken.disabled).toBe(false);
+    expect(taken.getAttribute("aria-disabled")).toBe("true");
+    expect(taken.getAttribute("aria-describedby")).toBeTruthy();
+    taken.focus();
+    expect(document.activeElement).toBe(taken);
+    fireEvent.click(taken);
+    expect(taken.checked).toBe(false);
     expect(picker()).toBeTruthy();
+  });
+
+  it("says loading and empty in a status region", async () => {
+    hasKeyMock.mockResolvedValue(true);
+    const answer = (orders: unknown) =>
+      (useQuery as Mock).mockImplementation((ref: FunctionReference<"query">) =>
+        getFunctionName(ref) === "shipping:recentOrdersForLabels" ? orders : savedAddress,
+      );
+    answer(undefined);
+    const first = renderPage();
+    await screen.findByRole("button", { name: /buy postage/i });
+    expect(within(picker()).getByRole("status").textContent).toBe("Loading your orders…");
+    first.unmount();
+
+    answer([]);
+    renderPage();
+    await screen.findByRole("button", { name: /buy postage/i });
+    expect(within(picker()).getByRole("status").textContent).toBe("No orders yet.");
+  });
+
+  it("counts copies, in the order's own unit", async () => {
+    hasKeyMock.mockResolvedValue(true);
+    renderPage();
+    await screen.findByRole("button", { name: /buy postage/i });
+
+    expect(within(screen.getByRole("checkbox", { name: /Order 1001\b/ }).closest("li")!).getByText(/2 items/)).toBeTruthy();
+    expect(within(screen.getByRole("checkbox", { name: /Order 1002\b/ }).closest("li")!).getByText(/1 card\b/)).toBeTruthy();
   });
 
   it("sends the ticked orders with the purchase, and clears the ticks once it is bought", async () => {

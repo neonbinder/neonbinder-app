@@ -26,6 +26,8 @@ export interface PinnedOrder {
   venue: string;
   orderDate: number;
   itemCount: number;
+  /** What `itemCount` counts (`shipping.ts`'s `unitOf`). */
+  unit: "card" | "item";
 }
 
 export interface OrderPickerProps {
@@ -53,8 +55,8 @@ function takenText(onLabel: { recipient: string }): string {
   return name ? `On ${name}’s label` : "On another label";
 }
 
-function itemsText(count: number): string {
-  return `${count} ${count === 1 ? "item" : "items"}`;
+function countText(count: number, unit: "card" | "item"): string {
+  return `${count} ${count === 1 ? unit : `${unit}s`}`;
 }
 
 export default function OrderPicker({
@@ -92,8 +94,13 @@ export default function OrderPicker({
             <Checkbox
               className="px-1 py-0.5"
               checked={!taken && selected.includes(row.saleId)}
-              disabled={disabled || taken}
-              onChange={(e) => toggle(row.saleId, e.target.checked)}
+              disabled={disabled}
+              // A taken row stays reachable by keyboard so its reason is heard
+              // ("On Pat's label"); the change is ignored, not blocked.
+              aria-disabled={taken || undefined}
+              onChange={(e) => {
+                if (!taken) toggle(row.saleId, e.target.checked);
+              }}
               // Beside the label, not in it: a taken row dims, and the reason must not.
               variant="withText"
               description={row.onLabel !== null && row.onLabel !== "this" ? takenText(row.onLabel) : undefined}
@@ -107,7 +114,7 @@ export default function OrderPicker({
                   {new Date(row.orderDate).toLocaleDateString(undefined, { dateStyle: "medium" })}
                   <span aria-hidden="true"> · </span>
                   <span className="sr-only">, </span>
-                  {itemsText(row.itemCount)}
+                  {countText(row.itemCount, row.unit)}
                 </span>
               </span>
             </Checkbox>
@@ -121,9 +128,13 @@ export default function OrderPicker({
     <fieldset className={`rounded-lg border border-rule-strong p-3 ${className}`}>
       <legend className="px-1 text-sm font-medium text-ink-2">{legend}</legend>
       {rows === undefined ? (
-        <p className="text-sm text-ink-3">Loading your orders…</p>
+        <p role="status" className="text-sm text-ink-3">
+          Loading your orders…
+        </p>
       ) : rows.length === 0 ? (
-        <p className="text-sm text-ink-3">No orders yet.</p>
+        <p role="status" className="text-sm text-ink-3">
+          No orders yet.
+        </p>
       ) : scrolls ? (
         <div
           // A scroller is a tab stop, so the keyboard can pan it (WCAG 2.1.1).

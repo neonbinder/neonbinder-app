@@ -11,6 +11,7 @@ import { describe, expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import schema from "./schema";
+import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { MAX_ORDERS_PER_LABEL, RECENT_ORDERS_FOR_LABELS } from "./shipping";
 import { recordOrderCore, type ProjectedOrder } from "./listingSales";
 
@@ -84,10 +85,35 @@ describe("recentOrdersForLabels", () => {
     const out = await me.query(api.shipping.recentOrdersForLabels, {});
 
     expect(out).toEqual([
-      { saleId: fresh, orderNo: "NEW", venue: "eBay", orderDate: NOW, itemCount: 2, onLabel: null },
-      { saleId: old, orderNo: "OLD", venue: "BSC", orderDate: NOW - 5000, itemCount: 2, onLabel: null },
+      // Two lines of 1 and 5 copies: six copies. An eBay line with no NB card is an item, never a card.
+      { saleId: fresh, orderNo: "NEW", venue: "eBay", orderDate: NOW, itemCount: 6, unit: "item", onLabel: null },
+      { saleId: old, orderNo: "OLD", venue: "BSC", orderDate: NOW - 5000, itemCount: 6, unit: "card", onLabel: null },
     ]);
-    expect(Object.keys(out[0]).sort()).toEqual(["itemCount", "onLabel", "orderDate", "orderNo", "saleId", "venue"]);
+    expect(Object.keys(out[0]).sort()).toEqual(["itemCount", "onLabel", "orderDate", "orderNo", "saleId", "unit", "venue"]);
+  });
+
+  test("itemCount is the copies (sum of quantities) and unit follows SalesTab's unitOf", async () => {
+    const { t, me, sale } = setup();
+    const fx = await seedCollectionCatalog(t);
+    const item = (quantity: number, withCard: boolean) => ({
+      platformCardId: "x", condition: "near_mint" as const, quantity, priceCents: 1, applied: true,
+      ...(withCard ? { cardId: fx.gooden1 } : {}),
+    });
+    await sale(ME, "BSC-NOCARD", NOW - 1, { items: [item(3, false)] });
+    await sale(ME, "EBAY-CARDS", NOW - 2, { platform: "ebay", items: [item(2, true), item(4, true)] });
+    await sale(ME, "EBAY-MIXED", NOW - 3, { platform: "ebay", items: [item(1, true), item(1, false)] });
+    await sale(ME, "SLAB", NOW - 4, { platform: "myslabs", items: [item(1, false)] });
+    await sale(ME, "SLAB-CARD", NOW - 5, { platform: "myslabs", items: [item(1, true)] });
+
+    const out = await me.query(api.shipping.recentOrdersForLabels, {});
+
+    expect(out.map((o) => [o.orderNo, o.itemCount, o.unit])).toEqual([
+      ["BSC-NOCARD", 3, "card"],
+      ["EBAY-CARDS", 6, "card"],
+      ["EBAY-MIXED", 2, "item"],
+      ["SLAB", 1, "item"],
+      ["SLAB-CARD", 1, "card"],
+    ]);
   });
 
   test("onLabel says this label, another label's recipient, or none", async () => {
@@ -159,7 +185,7 @@ describe("listMyLabelOrders", () => {
     expect(byLabel.get(first)?.map((o) => [o.saleId, o.orderNo])).toEqual([[b, "B"], [a, "A"]]);
     expect(byLabel.get(second)?.map((o) => o.saleId)).toEqual([c]);
     expect(byLabel.get(bare)).toEqual([]);
-    expect(Object.keys(byLabel.get(first)![0]).sort()).toEqual(["itemCount", "orderDate", "orderNo", "saleId", "venue"]);
+    expect(Object.keys(byLabel.get(first)![0]).sort()).toEqual(["itemCount", "orderDate", "orderNo", "saleId", "unit", "venue"]);
   });
 
   test("a sale of another owner linked to my label is left out", async () => {
@@ -275,6 +301,27 @@ describe("setLabelOrders", () => {
 
     await me.mutation(api.shipping.setLabelOrders, { purchaseId: mine, saleIds: ids.slice(0, MAX_ORDERS_PER_LABEL) });
     expect(await link(ids[MAX_ORDERS_PER_LABEL - 1])).toBe(mine);
+  });
+
+  test("a list of more than twice the cap is refused before anything is read, even when it is all duplicates", async () => {
+    const { me, label, sale, link } = setup();
+    const mine = await label(ME, "Mine");
+    const one = await sale(ME, "ONE", NOW);
+
+    await expect(
+      me.mutation(api.shipping.setLabelOrders, {
+        purchaseId: mine,
+        saleIds: Array.from({ length: MAX_ORDERS_PER_LABEL * 2 + 1 }, () => one),
+      }),
+    ).rejects.toThrow(/up to 20 orders/);
+    expect(await link(one)).toBeNull();
+
+    // Duplicates inside the allowance still collapse to one order.
+    await me.mutation(api.shipping.setLabelOrders, {
+      purchaseId: mine,
+      saleIds: Array.from({ length: MAX_ORDERS_PER_LABEL * 2 }, () => one),
+    });
+    expect(await link(one)).toBe(mine);
   });
 
   test("a set of another owner's order that was linked here is never touched when replacing", async () => {

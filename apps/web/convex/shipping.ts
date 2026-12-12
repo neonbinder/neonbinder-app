@@ -344,9 +344,31 @@ const labelOrderValidator = v.object({
   /** The platform's short name: "BSC", "eBay", "MySlabs". */
   venue: v.string(),
   orderDate: v.number(),
-  /** Lines on the order (not copies). */
+  /** Copies on the order: the sum of its lines' quantities. */
   itemCount: v.number(),
+  /** What `itemCount` counts: "item" when a line has no NB card, else "card" (SalesTab's `unitOf`). */
+  unit: v.union(v.literal("card"), v.literal("item")),
 });
+
+/**
+ * NEO-520: an eBay line with no NB card may not be a card at all, so the count
+ * says items. NEO-749: MySlabs reads the same way. BuySportsCards lines are
+ * always cards. A port of SalesTab's `unitOf`, which is the dashboard's Out the
+ * Door rule too.
+ */
+function unitOf(sale: Doc<"marketplaceSales">): "card" | "item" {
+  switch (sale.platform) {
+    case "bsc":
+      return "card";
+    case "ebay":
+    case "myslabs":
+      return sale.items.some((item) => item.cardId === undefined) ? "item" : "card";
+    default: {
+      const unreachable: never = sale.platform;
+      return unreachable;
+    }
+  }
+}
 
 function labelOrderOf(sale: Doc<"marketplaceSales">): typeof labelOrderValidator.type {
   return {
@@ -354,7 +376,8 @@ function labelOrderOf(sale: Doc<"marketplaceSales">): typeof labelOrderValidator
     orderNo: sale.orderNo,
     venue: VENUE[sale.platform],
     orderDate: sale.orderDate,
-    itemCount: sale.items.length,
+    itemCount: sale.items.reduce((n, item) => n + item.quantity, 0),
+    unit: unitOf(sale),
   };
 }
 
@@ -371,6 +394,8 @@ async function replaceLabelOrders(
   purchaseId: Id<"labelPurchases">,
   saleIds: ReadonlyArray<Id<"marketplaceSales">>,
 ): Promise<void> {
+  // Refuse an absurd list before building anything from it.
+  if (saleIds.length > MAX_ORDERS_PER_LABEL * 2) throw new ConvexError(TOO_MANY_ORDERS);
   const wanted = [...new Set(saleIds)];
   if (wanted.length > MAX_ORDERS_PER_LABEL) throw new ConvexError(TOO_MANY_ORDERS);
 
@@ -417,6 +442,7 @@ export const recentOrdersForLabels = query({
       venue: v.string(),
       orderDate: v.number(),
       itemCount: v.number(),
+      unit: v.union(v.literal("card"), v.literal("item")),
       onLabel: v.union(v.literal("this"), v.object({ recipient: v.string() }), v.null()),
     }),
   ),

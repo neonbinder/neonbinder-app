@@ -430,6 +430,81 @@ describe("publicTracking.packingList", () => {
     expect(result!.lines[MAX_PACKING_LINES - 1].quantity).toBe(MAX_PACKING_LINES);
   });
 
+  test("a card sold from two or more copies is one line per copy, each with its own quantity and photo", async () => {
+    const { t, fx, sale, applied, packing } = await setup();
+    const copyOf = () =>
+      t.run(async (ctx) => {
+        const box = await ctx.db.insert("collectionContainers", { ownerId: SELLER, kind: "box", name: "B", lastUpdated: 0 });
+        const id = await ctx.db.insert("collectionCopies", {
+          ownerId: SELLER, cardId: fx.gooden1, variantId: fx.baseId, setId: fx.setId, homeId: box,
+          quantity: 1, condition: "Near Mint", hasPhotos: true, lastUpdated: 0,
+        });
+        return { id, box };
+      });
+    const photo = (copyId: Id<"collectionCopies">, side: "front" | "back", token: string) =>
+      t.run(async (ctx) =>
+        ctx.db.insert("collectionCopyPhotos", {
+          ownerId: SELLER, copyId, side, token, contentType: "image/jpeg", imageBytes: 1, thumbBytes: 1, status: "live", since: 0,
+        }),
+      );
+    const a = await copyOf();
+    const b = await copyOf();
+    const c = await copyOf();
+    await photo(a.id, "front", "a".repeat(32));
+    await photo(b.id, "back", "b".repeat(32));
+    await sale("SPLIT", [
+      applied({
+        quantity: 3,
+        from: [
+          { homeId: a.box, copyId: a.id, quantity: 2 },
+          { homeId: b.box, copyId: b.id, quantity: 1 },
+          { homeId: c.box, copyId: c.id, quantity: 4 },
+        ],
+      }),
+      // One entry stays one line, carrying the item's quantity.
+      applied({ quantity: 5, from: [{ homeId: a.box, copyId: a.id, quantity: 5 }] }),
+    ]);
+
+    const result = await packing("SPLIT");
+
+    expect(result!.lines.map((line) => line.quantity)).toEqual([2, 1, 4, 5]);
+    expect(result!.lines[0].photo?.thumbUrl).toMatch(/\/copy-photo\/a{32}\/thumb$/);
+    expect(result!.lines[1].photo?.thumbUrl).toMatch(/\/copy-photo\/b{32}\/thumb$/);
+    expect(result!.lines[2].photo).toBeUndefined();
+    expect(result!.lines[3].photo?.thumbUrl).toMatch(/\/copy-photo\/a{32}\/thumb$/);
+    expect(result!.lines.every((line) => line.card?.cardNumber === result!.lines[0].card?.cardNumber)).toBe(true);
+    expect(result!.more).toBe(0);
+  });
+
+  test("every split line counts against the cap and more", async () => {
+    const { t, fx, sale, applied, packing } = await setup();
+    const home = await t.run(async (ctx) => {
+      const box = await ctx.db.insert("collectionContainers", { ownerId: SELLER, kind: "box", name: "B", lastUpdated: 0 });
+      const id = await ctx.db.insert("collectionCopies", {
+        ownerId: SELLER, cardId: fx.gooden1, variantId: fx.baseId, setId: fx.setId, homeId: box,
+        quantity: 1, condition: "Near Mint", hasPhotos: true, lastUpdated: 0,
+      });
+      return { id, box };
+    });
+    const entry = { homeId: home.box, copyId: home.id, quantity: 1 };
+    const listed: SaleItem[] = Array.from({ length: MAX_PACKING_LINES - 1 }, (_, i) => ({
+      platformCardId: `p${i}`, condition: "near_mint", quantity: 1, priceCents: 1, applied: false,
+      problem: "unmatched" as const, listed: { cardNo: String(i) },
+    }));
+    await sale("SPLITCAP", [
+      ...listed,
+      applied({ quantity: 3, from: [entry, entry, entry] }),
+      applied({ quantity: 2, from: [entry, entry] }),
+      applied({ quantity: 1 }),
+    ]);
+
+    const result = await packing("SPLITCAP");
+
+    expect(result!.lines).toHaveLength(MAX_PACKING_LINES);
+    // 2 of the first split item, 2 of the second, 1 whole item.
+    expect(result!.more).toBe(5);
+  });
+
   test("an order with no lines is an empty list, not null", async () => {
     const { sale, packing } = await setup();
     await sale("EMPTY", []);

@@ -638,9 +638,10 @@ describe("the packing list", () => {
     // A line NB has no card for is worded from the sale, through the Pick List's own rule.
     expect(items[1].textContent).toContain("2021 Score 1991 Throwback #TB2 · Justin Fields");
     // A line with nothing to say shows its count beside the drawn card.
-    expect(items[2].textContent).toContain("A card from this order");
+    expect(items[2].textContent).toContain("An item from this order");
     expect(items[2].textContent).toContain("Quantity: 3");
-    expect(screen.getByText("6 cards")).toBeTruthy();
+    // A line NB has no card for is never called a card: the count says items.
+    expect(screen.getByText("6 items")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Start your own binder" })).toBeTruthy();
   });
 
@@ -650,11 +651,25 @@ describe("the packing list", () => {
     expect(document.body.textContent).not.toMatch(/\$\d/);
   });
 
-  it("says how many more cards are not shown, and leaves the count off", () => {
-    queries.packing = { ...ANSWER, more: 4 };
+  it("says how many more items are not shown, always as items, and leaves the count off", () => {
+    queries.packing = { ...ANSWER, lines: [CARD_LINE], more: 4 };
     renderAt(`/track/${TOKEN}?order=1234`);
-    expect(screen.getByText("4 more cards in this order aren't shown here.")).toBeTruthy();
-    expect(screen.queryByText(/^\d+ cards?$/)).toBeNull();
+    expect(screen.getByText("4 more items in this order aren't shown here.")).toBeTruthy();
+    expect(screen.queryByText(/^\d+ (cards?|items?)$/)).toBeNull();
+  });
+
+  it("counts cards when every line is a card, and items when any line is not (the Pick List's sectionCount)", () => {
+    queries.packing = { orderNo: "1234", lines: [CARD_LINE, { ...CARD_LINE, quantity: 1 }], more: 0 };
+    renderAt(`/track/${TOKEN}?order=1234`);
+    expect(screen.getByText("3 cards")).toBeTruthy();
+    expect(screen.getByText("Order 1234: 3 cards.")).toBeTruthy();
+  });
+
+  it("says one item, not one cards, for a single unmatched copy", () => {
+    queries.packing = { orderNo: "1234", lines: [{ quantity: 1 }], more: 0 };
+    renderAt(`/track/${TOKEN}?order=1234`);
+    expect(screen.getByText("1 item")).toBeTruthy();
+    expect(screen.getByText("Order 1234: 1 item.")).toBeTruthy();
   });
 
   it("answers every miss with the one message, which never says whether the order exists", () => {
@@ -678,6 +693,80 @@ describe("the packing list", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show my cards" }));
     expect(screen.getByText("Type your order number to see your cards.")).toBeTruthy();
     expect(queries.packingArgs.every((a) => a === "skip")).toBe(true);
+  });
+
+  it("names the box with a real label, still called Order number", () => {
+    renderAt(`/track/${TOKEN}`);
+    const label = screen.getByText("Order number", { selector: "label" }) as HTMLLabelElement;
+    expect(label.htmlFor).toBe(box().id);
+    expect(box().id).not.toBe("");
+    expect(box().hasAttribute("aria-labelledby")).toBe(false);
+  });
+
+  it("describes the box by the blank message, and marks it invalid", () => {
+    renderAt(`/track/${TOKEN}`);
+    expect(box().hasAttribute("aria-invalid")).toBe(false);
+    expect(box().hasAttribute("aria-describedby")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Show my cards" }));
+    const blank = screen.getByText("Type your order number to see your cards.");
+    expect(box().getAttribute("aria-invalid")).toBe("true");
+    expect(box().getAttribute("aria-describedby")).toBe(blank.id);
+    expect(blank.closest("form")).toBe(box().closest("form"));
+  });
+
+  it("describes the box by the miss message, inside the form, and marks it invalid", () => {
+    queries.packing = null;
+    renderAt(`/track/${TOKEN}?order=9999`);
+    const miss = screen.getByText("We can't find that order number. Check it and try again.");
+    expect(miss.getAttribute("role")).toBe("alert");
+    expect(miss.closest("form")).toBe(box().closest("form"));
+    expect(box().getAttribute("aria-invalid")).toBe("true");
+    expect(box().getAttribute("aria-describedby")).toBe(miss.id);
+  });
+
+  it("answers a number over 64 characters with the miss message, not the blank one, and asks nothing", () => {
+    renderAt(`/track/${TOKEN}`);
+    fireEvent.change(box(), { target: { value: "9".repeat(65) } });
+    fireEvent.click(screen.getByRole("button", { name: "Show my cards" }));
+    expect(screen.getByText("We can't find that order number. Check it and try again.")).toBeTruthy();
+    expect(screen.queryByText("Type your order number to see your cards.")).toBeNull();
+    expect(queries.packingArgs.every((a) => a === "skip")).toBe(true);
+    // Nothing but a "#" is still blank.
+    fireEvent.change(box(), { target: { value: " # " } });
+    fireEvent.click(screen.getByRole("button", { name: "Show my cards" }));
+    expect(screen.getByText("Type your order number to see your cards.")).toBeTruthy();
+    expect(screen.queryByText("We can't find that order number. Check it and try again.")).toBeNull();
+  });
+
+  it("re-mounts the miss alert on a repeat submit, so it is read again, with no new history entry", () => {
+    queries.packing = null;
+    renderWithHistory(`/track/${TOKEN}?order=9999`);
+    const first = screen.getByText("We can't find that order number. Check it and try again.");
+    fireEvent.submit(box().closest("form")!);
+    const second = screen.getByText("We can't find that order number. Check it and try again.");
+    expect(second).not.toBe(first);
+    expect(first.isConnected).toBe(false);
+    expect(screen.getByLabelText("location").textContent).toBe(`/track/${TOKEN}?order=9999`);
+    fireEvent.click(screen.getByRole("button", { name: "history back" }));
+    expect(screen.getByLabelText("location").textContent).toBe(`/track/${TOKEN}`);
+  });
+
+  it("reads the summary again on a repeat hit: cleared for a beat, then said again", () => {
+    vi.useFakeTimers();
+    try {
+      queries.packing = ANSWER;
+      renderAt(`/track/${TOKEN}?order=1234`);
+      const said = "Order 1234: 6 items.";
+      expect(screen.getByText(said)).toBeTruthy();
+      fireEvent.submit(box().closest("form")!);
+      expect(screen.queryByText(said)).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(screen.getByText(said)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("is not shown on the not-found screen, which asks nothing", () => {

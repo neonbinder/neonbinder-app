@@ -25,6 +25,7 @@ import { browserAuthHeaders, browserFetch, credKey } from "./credentials";
 import { postalAddressValidator } from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { TrackerSnapshot } from "./shipmentTracking";
+import { MAX_ORDERS_PER_LABEL } from "./shipping";
 import { recordUsageEvent } from "./usageEvents";
 
 const EASYPOST_SITE = "easypost";
@@ -666,7 +667,9 @@ export const buyLetterLabel = action({
     // already spent, so a failure here is reported (`ordersLinked`), never thrown.
     const saleIds = args.saleIds ?? [];
     let ordersLinked = saleIds.length === 0;
-    if (saleIds.length > 0 && purchaseId !== null) {
+    // More than twice the cap is no real selection: skip the link (reported as
+    // not linked), never fail the purchase, and never build a Set of it.
+    if (saleIds.length > 0 && saleIds.length <= MAX_ORDERS_PER_LABEL * 2 && purchaseId !== null) {
       try {
         await ctx.runMutation(internal.shipping.linkOrdersAtPurchase, { userId, purchaseId, saleIds });
         ordersLinked = true;

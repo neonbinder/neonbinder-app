@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { Link, useSearchParams } from "react-router";
@@ -30,6 +30,13 @@ import { Input } from "@/components/primitives/Input";
  * never per keystroke. A miss of any kind is the one message, which says
  * nothing about whether the order exists.
  *
+ * ## What the token does and does not protect
+ * The link's token is the credential for the tracking page. The order number
+ * is a second input, not a second factor: someone who holds the envelope (or
+ * the link printed on it) can still try order numbers, and nothing limits
+ * their rate. A future QR-on-envelope ticket needs a real second factor, or a
+ * rate-limited path, before it puts the token where a stranger can read it.
+ *
  * ## The look
  * The binder's pocket page: each card sits in its own sleeve, the quantity a
  * tab on the sleeve's corner when more than one copy is going.
@@ -40,7 +47,7 @@ type Line = PackingAnswer["lines"][number];
 
 const MISS = "We can't find that order number. Check it and try again.";
 const BLANK = "Type your order number to see your cards.";
-const UNNAMED = "A card from this order";
+const UNNAMED = "An item from this order";
 
 /** A stand-in `Card` the drawn face can draw, from words alone: no ids, no livery. */
 function standIn(parts: {
@@ -184,17 +191,24 @@ function cardCount(lines: readonly Line[]): number {
   return lines.reduce((sum, line) => sum + line.quantity, 0);
 }
 
+/**
+ * The Pick List's `sectionCount` rule (NEO-520): a line with no NB card is
+ * never called a card, so an order holding one counts items; otherwise cards.
+ */
+function countText(lines: readonly Line[]): string {
+  const count = cardCount(lines);
+  const items = lines.some((line) => !line.card);
+  return `${count} ${items ? (count === 1 ? "item" : "items") : count === 1 ? "card" : "cards"}`;
+}
+
 /** The buyer's list for one order, from the answer the server sent. */
 function List({ answer }: { answer: PackingAnswer }) {
-  const total = cardCount(answer.lines);
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h3 className="wrap-anywhere text-lg font-semibold">Order {answer.orderNo}</h3>
         {answer.more === 0 && (
-          <p className="text-sm text-ink-2">
-            {total} {total === 1 ? "card" : "cards"}
-          </p>
+          <p className="text-sm text-ink-2">{countText(answer.lines)}</p>
         )}
       </div>
       <ul className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4">
@@ -205,7 +219,7 @@ function List({ answer }: { answer: PackingAnswer }) {
       </ul>
       {answer.more > 0 && (
         <p className="text-sm text-ink-2">
-          {answer.more} more {answer.more === 1 ? "card" : "cards"} in this order{" "}
+          {answer.more} more {answer.more === 1 ? "item" : "items"} in this order{" "}
           {answer.more === 1 ? "isn't" : "aren't"} shown here.
         </p>
       )}
@@ -228,26 +242,56 @@ export default function PackingList({ token }: { token: string }) {
   const [draft, setDraft] = useState(asked);
   const [seen, setSeen] = useState(asked);
   const [blank, setBlank] = useState(false);
-  const labelId = useId();
+  /** A number over the longest one an order has: the same miss as an unknown one. */
+  const [tooLong, setTooLong] = useState(false);
+  /** Counts every submit, so a repeat of the same order is still a new event to announce. */
+  const [submits, setSubmits] = useState(0);
+  /** The summary is cleared for a beat on a repeat hit, so the same words are read again. */
+  const [muted, setMuted] = useState(false);
+  const unmute = useRef<number | undefined>(undefined);
+  const inputId = useId();
+  const blankId = useId();
+  const missId = useId();
+
+  useEffect(() => () => window.clearTimeout(unmute.current), []);
 
   // Back, Forward or a pasted link moves the parameter: the box follows it.
   if (asked !== seen) {
     setSeen(asked);
     setDraft(asked);
     setBlank(false);
+    setTooLong(false);
   }
 
   const answer = useQuery(api.publicTracking.packingList, order ? { token, order } : "skip");
 
   const submit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setSubmits((n) => n + 1);
     const next = normalisePackingOrder(draft);
     if (next === null) {
-      setBlank(true);
+      // Nothing typed is a blank; a number longer than any order has is a miss.
+      if (draft.trim().replace(/^#/, "").trim() === "") {
+        setBlank(true);
+        setTooLong(false);
+      } else {
+        setTooLong(true);
+        setBlank(false);
+      }
       return;
     }
+    setTooLong(false);
     setDraft(next);
-    if (next === order) return;
+    if (next === order) {
+      // The same order again: no history entry. A hit is read out again; a miss
+      // re-mounts its alert (keyed on `submits`).
+      if (answer) {
+        setMuted(true);
+        window.clearTimeout(unmute.current);
+        unmute.current = window.setTimeout(() => setMuted(false), 150);
+      }
+      return;
+    }
     // A push, not a replace: Back returns to the bare page.
     setParams((prev) => {
       const out = new URLSearchParams(prev);
@@ -257,18 +301,20 @@ export default function PackingList({ token }: { token: string }) {
   };
 
   const waiting = order !== null && answer === undefined;
-  const missed = order !== null && answer === null;
-  const summary = answer
-    ? `Order ${answer.orderNo}: ${cardCount(answer.lines)} ${cardCount(answer.lines) === 1 ? "card" : "cards"}${answer.more > 0 ? ", and more not shown" : ""}.`
-    : "";
+  const missed = tooLong || (order !== null && answer === null);
+  const summary =
+    answer && !muted
+      ? `Order ${answer.orderNo}: ${countText(answer.lines)}${answer.more > 0 ? ", and more not shown" : ""}.`
+      : "";
+  const describedBy = [blank ? blankId : null, missed ? missId : null].filter(Boolean).join(" ") || undefined;
 
   return (
     <section className="flex flex-col gap-4 rounded-lg border border-panel-rule bg-panel p-4 shadow-offset sm:p-5 lg:col-span-full">
       <h2 className="text-lg font-semibold">What&apos;s in your envelope</h2>
       <form onSubmit={submit} className="flex max-w-md flex-col gap-1.5">
-        <span id={labelId} className="text-sm font-medium text-ink-2">
+        <label htmlFor={inputId} className="text-sm font-medium text-ink-2">
           Order number
-        </span>
+        </label>
         {/* Stacked on a narrow phone, so the box keeps room to type. */}
         <div className="flex flex-col gap-2 min-[420px]:flex-row">
           <Input
@@ -279,8 +325,9 @@ export default function PackingList({ token }: { token: string }) {
               setDraft(e.target.value);
               setBlank(false);
             }}
-            aria-labelledby={labelId}
-            aria-invalid={blank || undefined}
+            id={inputId}
+            aria-describedby={describedBy}
+            aria-invalid={blank || missed || undefined}
             autoComplete="off"
             autoCapitalize="off"
             spellCheck={false}
@@ -291,8 +338,13 @@ export default function PackingList({ token }: { token: string }) {
           </NeonButton>
         </div>
         {blank && (
-          <p role="alert" className="text-sm text-notice-danger-ink">
+          <p id={blankId} role="alert" className="text-sm text-notice-danger-ink">
             {BLANK}
+          </p>
+        )}
+        {missed && (
+          <p key={submits} id={missId} role="alert" className="text-sm text-notice-danger-ink">
+            {MISS}
           </p>
         )}
       </form>
@@ -305,11 +357,6 @@ export default function PackingList({ token }: { token: string }) {
       {waiting && (
         <p className="text-sm text-ink-2" aria-hidden="true">
           Finding your cards…
-        </p>
-      )}
-      {missed && (
-        <p role="alert" className="text-sm text-notice-danger-ink">
-          {MISS}
         </p>
       )}
       {answer && <List answer={answer} />}

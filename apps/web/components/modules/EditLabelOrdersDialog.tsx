@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { ConfirmDialog } from "@/components/modules/confirm-dialog";
 import DialogFrame, { trapTab } from "@/components/modules/DialogFrame";
 import NeonButton from "@/components/modules/NeonButton";
 import OrderPicker, { type PinnedOrder } from "@/components/modules/OrderPicker";
@@ -18,7 +19,18 @@ import { sellerMessage } from "@/lib/shipping/postage-error";
  * Not part of the URL: editing a label's orders is an in-view tweak, not
  * somewhere the seller went. Keyboard: Escape cancels from anywhere inside,
  * Tab stays inside, and focus goes back to the button that opened it.
+ *
+ * Leaving with a changed selection (Escape, a click on the scrim or Cancel)
+ * asks first, the NEO-220 discard confirm the Set Builder's dialogs use; with
+ * nothing changed it closes at once.
  */
+
+/** Copy (NB voice; Jason reviews while testing). */
+export const DISCARD_ORDERS_TITLE = "Toss your order changes?";
+const DISCARD_ORDERS_DESCRIPTION = "Nothing you changed here gets saved. The label keeps the orders it has now.";
+export const DISCARD_ORDERS_CONFIRM = "Toss 'em";
+const DISCARD_ORDERS_BUSY = "Tossing…";
+
 export default function EditLabelOrdersDialog({
   purchaseId,
   recipient,
@@ -39,6 +51,7 @@ export default function EditLabelOrdersDialog({
   const [selected, setSelected] = useState<Array<Id<"marketplaceSales">>>(() => current.map((o) => o.saleId));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [confirming, setConfirming] = useState(false);
   const titleId = useId();
   const errorId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -61,6 +74,17 @@ export default function EditLabelOrdersDialog({
     if (saving) dialogRef.current?.focus();
   }, [saving]);
 
+  /** The selection differs from the saved set (order does not matter). */
+  const changed =
+    selected.length !== current.length || selected.some((id) => !current.some((o) => o.saleId === id));
+
+  /** Escape, the scrim and Cancel all come through here. */
+  const leave = () => {
+    if (saving || confirming) return;
+    if (changed) setConfirming(true);
+    else onClose();
+  };
+
   const save = async () => {
     if (saving) return;
     setSaving(true);
@@ -79,7 +103,7 @@ export default function EditLabelOrdersDialog({
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
-      if (!saving) onClose();
+      leave();
       return;
     }
     trapTab(event, dialogRef.current, {
@@ -100,11 +124,29 @@ export default function EditLabelOrdersDialog({
       scrimProps={{
         tabIndex: -1,
         onKeyDown,
-        onClick: () => {
-          if (!saving) onClose();
-        },
+        onClick: leave,
+        // The discard confirm is a sibling and owns the page while it is up.
+        inert: confirming || undefined,
       }}
       panelProps={{ onClick: (event) => event.stopPropagation() }}
+      beside={
+        confirming && (
+          <ConfirmDialog
+            title={DISCARD_ORDERS_TITLE}
+            description={DISCARD_ORDERS_DESCRIPTION}
+            confirmLabel={DISCARD_ORDERS_CONFIRM}
+            busyLabel={DISCARD_ORDERS_BUSY}
+            busy={false}
+            onConfirm={() => onClose()}
+            onCancel={() => {
+              setConfirming(false);
+              // The confirm's own focus restore aimed at a control that was
+              // inert; land back on the dialog once it is live again.
+              requestAnimationFrame(() => dialogRef.current?.focus());
+            }}
+          />
+        )
+      }
     >
       <h2 id={titleId} className="shrink-0 px-5 pt-5 pb-4 text-lg font-semibold text-ink">
         {name ? `Orders for ${name}` : "Orders for this label"}
@@ -130,7 +172,7 @@ export default function EditLabelOrdersDialog({
           <NeonButton variant="primary" type="button" onClick={() => void save()} aria-disabled={saving || undefined}>
             {saving ? "Saving…" : "Save orders"}
           </NeonButton>
-          <NeonButton variant="negative" type="button" onClick={onClose} disabled={saving}>
+          <NeonButton variant="negative" type="button" onClick={leave} disabled={saving}>
             Cancel
           </NeonButton>
         </div>

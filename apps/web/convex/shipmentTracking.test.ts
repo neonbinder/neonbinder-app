@@ -1769,6 +1769,17 @@ describe("postage.buyLetterLabel", () => {
       expect(labels).toHaveLength(1);
       expect((await t.run(async (ctx: Ctx) => ctx.db.get(theirs)))?.labelPurchaseId).toBeUndefined();
     });
+
+    test("more than twice the per-label cap is skipped, not linked, and the purchase stands", async () => {
+      const t = convexTest(schema, modules);
+      const a = await t.run(async (ctx: Ctx) => ctx.db.insert("marketplaceSales", { ...ORDER_DOC, ownerId: USER }));
+
+      const bought = await buyWith(Array.from({ length: 41 }, () => a), t);
+
+      expect(bought.historySaved).toBe(true);
+      expect(bought.ordersLinked).toBe(false);
+      expect((await t.run(async (ctx: Ctx) => ctx.db.get(a)))?.labelPurchaseId).toBeUndefined();
+    });
   });
 
   test("a buy response without a tracker still records the purchase", async () => {

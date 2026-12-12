@@ -59,7 +59,7 @@ const refreshMock = vi.fn();
 const refreshTrackingMock = vi.fn();
 
 type Row = ReturnType<typeof makeRow>;
-type LabelOrder = { saleId: string; orderNo: string; venue: string; orderDate: number; itemCount: number };
+type LabelOrder = { saleId: string; orderNo: string; venue: string; orderDate: number; itemCount: number; unit: "card" | "item" };
 type RecentOrder = LabelOrder & { onLabel: "this" | { recipient: string } | null };
 type TrackingSetup = {
   connected: boolean;
@@ -1187,9 +1187,9 @@ describe("25 rows that share one recipient name", () => {
 
 // NEO-800: which orders a label ships, read in the row and edited in a dialog.
 describe("LabelHistoryPage orders (NEO-800)", () => {
-  const ORDER_A: LabelOrder = { saleId: "sale_a", orderNo: "5001", venue: "eBay", orderDate: Date.UTC(2026, 11, 4), itemCount: 2 };
-  const ORDER_B: LabelOrder = { saleId: "sale_b", orderNo: "5002", venue: "BSC", orderDate: Date.UTC(2026, 11, 3), itemCount: 1 };
-  const ORDER_C: LabelOrder = { saleId: "sale_c", orderNo: "5003", venue: "eBay", orderDate: Date.UTC(2026, 11, 2), itemCount: 3 };
+  const ORDER_A: LabelOrder = { saleId: "sale_a", orderNo: "5001", venue: "eBay", orderDate: Date.UTC(2026, 11, 4), itemCount: 2, unit: "card" };
+  const ORDER_B: LabelOrder = { saleId: "sale_b", orderNo: "5002", venue: "BSC", orderDate: Date.UTC(2026, 11, 3), itemCount: 1, unit: "card" };
+  const ORDER_C: LabelOrder = { saleId: "sale_c", orderNo: "5003", venue: "eBay", orderDate: Date.UTC(2026, 11, 2), itemCount: 3, unit: "item" };
   const recent: RecentOrder[] = [
     { ...ORDER_A, onLabel: "this" },
     { ...ORDER_B, onLabel: null },
@@ -1228,7 +1228,8 @@ describe("LabelHistoryPage orders (NEO-800)", () => {
     const boxes = within(dialog).getAllByRole("checkbox") as HTMLInputElement[];
     expect(boxes).toHaveLength(3);
     expect(boxes.map((b) => b.checked)).toEqual([true, false, false]);
-    expect(boxes[2].disabled).toBe(true);
+    expect(boxes[2].disabled).toBe(false);
+    expect(boxes[2].getAttribute("aria-disabled")).toBe("true");
     expect(within(dialog).getByText("On Pat Taken\u2019s label")).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "Save orders" })).toBeTruthy();
   });
@@ -1283,5 +1284,50 @@ describe("LabelHistoryPage orders (NEO-800)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(setLabelOrdersMock).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(editButton());
+  });
+
+  describe("leaving with a changed selection asks first", () => {
+    const opened = () => {
+      renderPage([makeRow()], CONNECTED, [{ purchaseId: "purchase_1", orders: [ORDER_A] }], recent);
+      editButton().focus();
+      fireEvent.click(editButton());
+      const dialog = screen.getByRole("dialog", { name: "Orders for Jane Buyer" });
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /Order 5002\b/ }));
+      return dialog;
+    };
+    const discard = () => screen.getByRole("dialog", { name: "Toss your order changes?" });
+
+    it("on Escape, and Cancel in the confirm keeps the dialog and its ticks", () => {
+      const dialog = opened();
+      fireEvent.keyDown(dialog, { key: "Escape" });
+      expect(within(discard()).getByText("Nothing you changed here gets saved. The label keeps the orders it has now.")).toBeTruthy();
+      expect(setLabelOrdersMock).not.toHaveBeenCalled();
+
+      fireEvent.click(within(discard()).getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog", { name: "Toss your order changes?" })).toBeNull();
+      expect(screen.getByRole("dialog", { name: "Orders for Jane Buyer" })).toBeTruthy();
+      expect((within(dialog).getByRole("checkbox", { name: /Order 5002\b/ }) as HTMLInputElement).checked).toBe(true);
+    });
+
+    it("on a scrim click, and Toss 'em closes without saving", () => {
+      const dialog = opened();
+      fireEvent.click(dialog);
+      fireEvent.click(within(discard()).getByRole("button", { name: "Toss 'em" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(setLabelOrdersMock).not.toHaveBeenCalled();
+    });
+
+    it("on Cancel", () => {
+      const dialog = opened();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(discard()).toBeTruthy();
+    });
+
+    it("not at all once the selection is back to what is saved", () => {
+      const dialog = opened();
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /Order 5002\b/ }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
   });
 });
