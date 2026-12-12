@@ -131,7 +131,10 @@ function bscProblemEffect(p: BscStoredProblem): "card" | "condition" | "none" {
 
 /**
  * BSC keeps no per-card record, so the state is derived. The card is off
- * unless it carries a BSC link and NB holds at least one copy BSC would
+ * unless the owner's BSC sign-in is syncing (`syncing`: the account's state row
+ * passes `listingOutbox.pushesCounts`, the drain's own gate: a run earlier on
+ * the account leaves a sync record behind, so a record alone proves nothing),
+ * it carries a BSC link and NB holds at least one copy BSC would
  * actually push (`pushableConditions`: the distinct BSC conditions of its
  * non-graded, conditioned copies in LISTED boxes, the drain's own fold; a
  * graded or condition-less copy is never pushed). Past that:
@@ -155,10 +158,13 @@ export function bscListedOn(input: {
   /** The card's own BSC slot ref; undefined when it has none. */
   bscRef: string | undefined;
   hasBscLink: boolean;
+  /** The owner's BSC state row passes `pushesCounts` (one setting per account, not per box). */
+  syncing: boolean;
   pushableConditions: number;
   outboxPending: boolean;
   sync: BscSyncFacts | null;
 }): ListedOn {
+  if (!input.syncing) return "off";
   if (!input.hasBscLink) return "off";
   if (!(input.pushableConditions > 0)) return "off";
   const sync = input.sync;

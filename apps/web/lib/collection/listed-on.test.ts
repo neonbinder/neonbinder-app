@@ -58,7 +58,7 @@ describe("myslabsListedOn (NEO-793)", () => {
 
 describe("bscListedOn (NEO-793)", () => {
   const sync: BscSyncFacts = { lastSuccessAt: 1000, status: "idle", problems: [], problemsTotal: 0 };
-  const base = { cardId: "card1", bscRef: "ref1", hasBscLink: true, pushableConditions: 2, outboxPending: false, sync };
+  const base = { cardId: "card1", bscRef: "ref1", hasBscLink: true, syncing: true, pushableConditions: 2, outboxPending: false, sync };
 
   it("every condition holding and no pending row is listed", () => {
     expect(bscListedOn(base)).toBe("listed");
@@ -66,6 +66,12 @@ describe("bscListedOn (NEO-793)", () => {
 
   it("every condition holding and a pending row is queued", () => {
     expect(bscListedOn({ ...base, outboxPending: true })).toBe("queued");
+  });
+
+  it("a BSC sign-in that is not syncing is off, whatever the record or a pending row says", () => {
+    expect(bscListedOn({ ...base, syncing: false })).toBe("off");
+    expect(bscListedOn({ ...base, syncing: false, outboxPending: true })).toBe("off");
+    expect(bscListedOn({ ...base, syncing: false, sync: null, outboxPending: true })).toBe("off");
   });
 
   it("no BSC link is off, pending row or not", () => {

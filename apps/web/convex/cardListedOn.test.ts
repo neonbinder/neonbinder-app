@@ -23,7 +23,16 @@ const THEM = { subject: "collector_them_793" };
 async function setup() {
   const t = convexTest(schema, modules);
   const fx = await seedCollectionCatalog(t);
-  return { t, fx, me: t.withIdentity(ME) };
+  // The owner's BSC sign-in is syncing (`pushesCounts`): the BSC chip reads nothing otherwise.
+  const bscState = await t.run((ctx) =>
+    ctx.db.insert("marketplaceListingStates", {
+      ownerId: ME.subject,
+      platform: "bsc",
+      listingStartedAt: 1,
+      lastUpdated: 0,
+    }),
+  );
+  return { t, fx, me: t.withIdentity(ME), bscState };
 }
 type S = Awaited<ReturnType<typeof setup>>;
 
@@ -364,6 +373,90 @@ describe("cardListedOn.forCard (NEO-793)", () => {
     await copyIn(s, await box(s));
     await bscRecord(s, { problems: [{ cardId: s.fx.strawberry2, reason: "rejected" }], problemsTotal: 300 });
     expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
+  });
+
+  test("BSC: an owner whose BSC sign-in is not syncing reads off, with a clean record or a pending row", async () => {
+    const s = await setup();
+    await copyIn(s, await box(s));
+    await bscRecord(s);
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("listed");
+    // Each way the state row stops pushing counts (`pushesCounts`).
+    const notSyncing = [
+      { listingStartedAt: undefined },
+      { testListingOff: true },
+      { dormant: "noCredentials" as const },
+      { dormant: "sellerConflict" as const },
+    ];
+    for (const patch of notSyncing) {
+      await s.t.run((ctx) =>
+        ctx.db.replace(s.bscState, {
+          ownerId: ME.subject,
+          platform: "bsc",
+          listingStartedAt: 1,
+          lastUpdated: 0,
+          ...patch,
+        }),
+      );
+      expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
+      await outbox(s, "bsc");
+      expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
+      await s.t.run(async (ctx) => {
+        for (const row of await ctx.db.query("listingOutbox").collect()) await ctx.db.delete(row._id);
+      });
+    }
+    // Syncing again (the sign-in saved): the record that was left behind reads listed again.
+    await s.t.run((ctx) =>
+      ctx.db.replace(s.bscState, { ownerId: ME.subject, platform: "bsc", listingStartedAt: 2, lastUpdated: 0 }),
+    );
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("listed");
+  });
+
+  test("BSC: an owner with no BSC state row at all reads off", async () => {
+    const s = await setup();
+    await copyIn(s, await box(s));
+    await bscRecord(s);
+    await s.t.run((ctx) => ctx.db.delete(s.bscState));
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
+  });
+
+  test("BSC: another owner's syncing state row does not make mine sync", async () => {
+    const s = await setup();
+    await copyIn(s, await box(s));
+    await bscRecord(s);
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(s.bscState);
+      await ctx.db.insert("marketplaceListingStates", {
+        ownerId: THEM.subject,
+        platform: "bsc",
+        listingStartedAt: 1,
+        lastUpdated: 0,
+      });
+    });
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
+  });
+
+  test("eBay and MySlabs: a live link stays listed, and a pending row stays queued, while that site's syncing is off", async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      for (const platform of ["ebay", "myslabs"] as const) {
+        await ctx.db.insert("marketplaceListingStates", {
+          ownerId: ME.subject,
+          platform,
+          testListingOff: true,
+          lastUpdated: 0,
+        });
+      }
+    });
+    const eLink = await ebayLink(s, "live");
+    const mLink = await myslabsLink(s, "live");
+    expect(await read(s, s.fx.gooden1)).toEqual({ bsc: "off", ebay: "listed", myslabs: "listed" });
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(eLink, { status: "ended" });
+      await ctx.db.patch(mLink, { status: "ended" });
+    });
+    await outbox(s, "ebay");
+    await outbox(s, "myslabs");
+    expect(await read(s, s.fx.gooden1)).toEqual({ bsc: "off", ebay: "queued", myslabs: "queued" });
   });
 
   test("only the three states come back, never an id, SKU or listing id", async () => {

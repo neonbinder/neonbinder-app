@@ -16,14 +16,21 @@
  *               BSC would push (the drain's own fold: non-graded, with a
  *               condition, in LISTED boxes, `listingOutbox.listsOnMarketplaces`),
  *               the variant's year (the era), its set's BSC sync record and the
- *               card's `listingOutbox` row.
+ *               card's `listingOutbox` row, and the owner's BSC state row
+ *               (`listingOutbox.pushesCounts`: not syncing reads `off`).
  */
 import { v } from "convex/values";
 import { query } from "./_generated/server";
 import type { QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { requireSignedIn } from "./auth";
-import { carriesPlatformRef, listsOnMarketplaces, type ListingPlatform } from "./listingOutbox";
+import {
+  carriesPlatformRef,
+  listingStateOf,
+  listsOnMarketplaces,
+  pushesCounts,
+  type ListingPlatform,
+} from "./listingOutbox";
 import { PHOTO_REFRESH_GAVE_UP_DETAIL } from "./listingDrain";
 import { bscConditionFor, bscEraForYear, type BscEra } from "./lib/bscConditions";
 import { hasListingCondition } from "./lib/listingReadiness";
@@ -131,9 +138,13 @@ export const forCard = query({
       outboxPending: await outboxPending(ctx, ownerId, "myslabs", args.cardId),
     });
 
-    // BSC: nothing else is read for a card with no BSC link or nothing BSC would push.
+    // BSC: nothing else is read for an owner whose BSC sign-in is not syncing (the
+    // drain's own gate, `pushesCounts`: one state row per account, not per box), or
+    // a card with no BSC link or nothing BSC would push.
     let bsc: "listed" | "queued" | "off" = "off";
-    const card = await ctx.db.get(args.cardId);
+    const bscState = await listingStateOf(ctx, ownerId, "bsc");
+    const bscSyncing = bscState !== null && pushesCounts(bscState);
+    const card = bscSyncing ? await ctx.db.get(args.cardId) : null;
     if (card && carriesPlatformRef(card, "bsc")) {
       const pushable = await pushableBscConditions(ctx, ownerId, args.cardId, card.selectorOptionId);
       if (pushable.size > 0) {
@@ -147,6 +158,7 @@ export const forCard = query({
           cardId: args.cardId,
           bscRef: card.platformData?.bsc?.ref,
           hasBscLink: true,
+          syncing: bscSyncing,
           pushableConditions: pushable.size,
           outboxPending: await outboxPending(ctx, ownerId, "bsc", args.cardId),
           sync: record
