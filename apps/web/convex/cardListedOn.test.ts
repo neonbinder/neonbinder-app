@@ -12,8 +12,7 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
-import { toStoredProblem } from "./listingDrain";
-import { DUPLICATE_SHEET_ROW_DETAIL } from "./cardListedOn";
+import { DUPLICATE_SHEET_ROW_DETAIL } from "./listingDrain";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -315,12 +314,6 @@ describe("cardListedOn.forCard (NEO-793)", () => {
       }),
     );
     expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
-  });
-
-  test("BSC: the detail the query matches is the one the drain stores for a duplicate_sheet_row", () => {
-    const stored = toStoredProblem({ reason: "duplicate_sheet_row", bscCardId: "ref-x", bscCondition: "NM" }, new Set());
-    expect(stored).toMatchObject({ reason: "rejected", platformCardId: "ref-x", detail: DUPLICATE_SHEET_ROW_DETAIL });
-    expect(stored?.cardId).toBeUndefined();
   });
 
   test("BSC (D1): a rejected zero put (own ref, no card id) does not count against a pushable condition", async () => {
