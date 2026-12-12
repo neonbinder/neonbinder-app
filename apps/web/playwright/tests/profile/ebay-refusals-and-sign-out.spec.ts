@@ -1,6 +1,7 @@
 // NEO-555 (R1): when eBay says no, the collector is told why, card by card, and
 // nothing is chopped or guessed; when eBay's sign-in lapses mid-run NeonBinder
-// renews it by itself; and a collector can sign out of eBay and come back as
+// renews it by itself; a draft offer eBay will not update is deleted and made
+// again (NEO-801); and a collector can sign out of eBay and come back as
 // another eBay account. Every step runs on the stand-in eBay (the worker's own
 // fake seller), whose fault rules are the only way to make eBay refuse on cue
 // (`ebayFake.setFaults`, ./support/ebayFake.ts). The flow:
@@ -35,14 +36,18 @@
 //      sentence, and the set has one "Open eBay settings" link to Credentials
 //      (axe on the section). Then on from the checklist again.
 //   5. eBay's sign-in lapses once (`unauthorized`: one 401 on the next write
-//      of the cards' details, a request only a listing push makes). The quick
-//      counts back to 1 queue the cards again; Sync: the cards were never live
-//      (step 4 stopped them before going live), so the run writes their details
-//      again and meets the 401; NeonBinder renews the token and sends the write
-//      once more. The line reads "Synced, 2 listed" with no error, and Profile
-//      still reads connected (no sign-in asked). Without the renewal the write
-//      would fail signed out and the cards would not list, so "2 listed" is the
-//      proof the 401 was met and recovered from.
+//      of the cards' details, a request only a listing push makes), and eBay
+//      will not take an update to either card's draft offer (NEO-801: `ebayError`
+//      400 / 25604 on every PUT of an offer). The quick counts back to 1 queue
+//      the cards again; Sync: the cards were never live (step 4 left them as
+//      draft offers, refused at publish), so the run writes their details again
+//      and meets the 401; NeonBinder renews the token and sends the write once
+//      more. It then updates each draft offer, meets 25604, deletes that offer,
+//      makes a fresh one and publishes it. The line reads "Synced, 2 listed" with
+//      no error, and Profile still reads connected (no sign-in asked). Without
+//      the renewal the write would fail signed out, and without the recreate
+//      each card would show 25604 ("0 listed, 2 errors"), so "2 listed" is the
+//      proof of both.
 //   6. Disconnect (it takes the two down). The box tidied (counts to 0, the
 //      common price cleared, the box deleted). Then the hand-pick: the same main
 //      seller connected and set up again, now holding the payment and returns
@@ -59,7 +64,9 @@
 // refusal and the line reads the same: the spec asserts the line and the cards'
 // errors, never which run wrote them. Step 5's single 401 sits on the details
 // write, which the poll's own sales read never makes, so whichever run lists the
-// cards (the press's or the poll's drain) is the one that meets it.
+// cards (the press's or the poll's drain) is the one that meets it; its 25604 has
+// no `times` (an offer update is likewise a listing push's alone), so that same
+// run meets it on both cards' offers, and the fresh offers are never updated.
 //
 // Desktop only (project-scope.mjs PROJECT_IGNORE, NEO-555). The reason: what
 // this spec proves is server behaviour on the stand-in eBay (an `ebayError`
@@ -163,7 +170,7 @@ test.afterEach(async ({ context }, testInfo) => {
 });
 
 test(
-  "eBay refusals: card details and going live turned down show on Sync status as errors with their reasons, a lapsed sign-in renews by itself, and Disconnect then another eBay account connects",
+  "eBay refusals: card details and going live turned down show on Sync status as errors with their reasons, a lapsed sign-in renews by itself, a draft offer eBay will not update is made again, and Disconnect then another eBay account connects",
   { tag: ["@profile", "@collection"] },
   async ({ page, signIn, env, ebayFake }) => {
     written.connected = false;
@@ -382,7 +389,14 @@ test(
     // nothing held back then proves the renewal and the retried write; a broken
     // renewal fails the write signed out and nothing lists.
     // No readback that the 401 was spent: the fake's control cannot read a rule's remaining `times`, and the fake cannot change in B2.
-    await ebayFake.setFaults([ebayFault.unauthorized(EBAY_PATH.bulkItems, { times: 1 })]);
+    // NEO-801 (Jason: "when updating a draft (unpublished) offer is refused with 25604, delete that offer and
+    // create a fresh one, then publish, at most once per card per run"): every offer update is refused with
+    // 25604, so each card lists only through the delete, the fresh offer and its publish. The support layer has
+    // no readback of the DELETE or of the link's new offer id; "2 listed" with no error is the proof.
+    await ebayFake.setFaults([
+      ebayFault.unauthorized(EBAY_PATH.bulkItems, { times: 1 }),
+      ebayFault.error(EBAY_PATH.offer, 400, [25604]),
+    ]);
     await countBoth("1");
     await syncAndRead();
     // "Synced, 2 listed": the line with no error. Then no card's error and no report

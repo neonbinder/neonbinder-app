@@ -102,6 +102,7 @@ import {
   bulkCreateOffers,
   bulkCreateOrReplaceInventoryItems,
   bulkUpdatePriceQuantity,
+  deleteOffer,
   ebayRefusalLine,
   getCardCategoryAspects,
   getOfferBySku,
@@ -136,6 +137,8 @@ const READ_CHUNK = 100;
 const MAX_DETAIL = 160;
 /** eBay's "an offer already exists for this SKU" (Sell Inventory error 25002). */
 const OFFER_EXISTS_ERROR_IDS = new Set([25002]);
+/** eBay's refusal of an update to a draft offer it will not take (Sell Inventory error 25604): the offer is deleted and made again. */
+const DRAFT_OFFER_STUCK_ERROR_IDS = new Set([25604]);
 /** A picture is re-uploaded when an unused one expires within this long. */
 const IMAGE_FRESH_MS = 24 * 60 * 60 * 1000;
 /**
@@ -517,7 +520,8 @@ const linkWriteValidator = v.object({
   cardId: v.id("cardChecklist"),
   conditionCode: ebayConditionCodeValidator,
   sku: v.string(),
-  offerId: v.optional(v.string()),
+  /** null clears the stored offer id (a draft offer eBay no longer holds). */
+  offerId: v.optional(v.union(v.string(), v.null())),
   listingId: v.optional(v.string()),
   /** The listing id a republish just replaced; kept in `previousListingIds` so a late sale on it still routes. */
   retiredListingId: v.optional(v.string()),
@@ -582,7 +586,6 @@ export const recordEbayLinks = internalMutation({
         sku: link.sku,
         status: link.status,
         ...retired,
-        ...(link.offerId !== undefined ? { offerId: link.offerId } : {}),
         ...(link.listingId !== undefined ? { listingId: link.listingId } : {}),
         ...(link.pushed !== undefined ? { pushed: link.pushed } : {}),
         ...(link.images !== undefined ? { images: link.images } : {}),
@@ -590,13 +593,14 @@ export const recordEbayLinks = internalMutation({
         lastUpdated: now,
       };
       if (existing) {
-        await ctx.db.patch(existing._id, fields);
-      } else if (leaseHeld || link.offerId !== undefined) {
+        await ctx.db.patch(existing._id, link.offerId === undefined ? fields : { ...fields, offerId: link.offerId ?? undefined });
+      } else if (leaseHeld || (link.offerId !== undefined && link.offerId !== null)) {
         await ctx.db.insert("marketplaceListingLinks", {
           ownerId: args.ownerId,
           platform: "ebay",
           cardId: link.cardId,
           conditionCode: link.conditionCode,
+          ...(link.offerId ? { offerId: link.offerId } : {}),
           ...fields,
         });
       } else {
@@ -884,6 +888,8 @@ interface Plan {
   listingId: string | null;
   /** The listing id a publish in this run replaced (a republish), for `previousListingIds`. */
   retiredListingId: string | null;
+  /** The stuck draft offer was deleted and made again this run (at most once). */
+  recreated: boolean;
   failed: boolean;
 }
 
@@ -1284,6 +1290,7 @@ async function syncEbayVariant(
       offerId: link?.offerId ?? null,
       listingId: link?.listingId ?? null,
       retiredListingId: null,
+      recreated: false,
       failed: false,
     };
     if (live) {
@@ -1550,7 +1557,89 @@ async function syncEbayVariant(
     }
     const r = await updateOffer(ctx, session, plan.offerId as string, offerBody(plan, false));
     if (!r.ok && STOPPING.has(r.failure.kind)) return (await stopOn(r)) as VariantResult;
-    if (!r.ok) reject(plan, "offers", r.failure.errorIds ?? [], r.failure.errors);
+    if (r.ok) continue;
+    const stuckDraft =
+      !plan.recreated &&
+      plan.listingId === null &&
+      (plan.link === null || plan.link.status === "draft") &&
+      (r.failure.errorIds ?? []).some((id) => DRAFT_OFFER_STUCK_ERROR_IDS.has(id));
+    if (!stuckDraft) {
+      reject(plan, "offers", r.failure.errorIds ?? [], r.failure.errors);
+      continue;
+    }
+
+    // eBay will not take an update to this never-published offer (25604):
+    // delete it, make a fresh one with the current values and let the
+    // publish step take it live. Once per card per run (NEO-801).
+    plan.recreated = true;
+    const logRecreate = (outcome: string, errorIds: readonly number[]) =>
+      console.log(
+        JSON.stringify({ msg: "ebay_offer_recreated", platform: "ebay", outcome, errorIds: errorIds.slice(0, 5) }),
+      );
+    // Delete only an offer eBay itself positively reports as UNPUBLISHED with no
+    // listing: read it right before the delete. Anything else (published, a
+    // listing id, another or no offer, a read that failed) keeps the original
+    // refusal and deletes nothing.
+    const current = await getOfferBySku(ctx, session, plan.target.sku);
+    if (!current.ok && STOPPING.has(current.failure.kind)) return (await stopOn(current)) as VariantResult;
+    if (
+      !current.ok ||
+      !current.value ||
+      current.value.offerId !== plan.offerId ||
+      current.value.unpublished !== true ||
+      current.value.listingId !== null
+    ) {
+      logRecreate("not_unpublished", r.failure.errorIds ?? []);
+      reject(plan, "offers", r.failure.errorIds ?? [], r.failure.errors);
+      continue;
+    }
+    // The run's lease can be lost during the read: stop before deleting.
+    if (!(await drainHeld())) {
+      await flushLinks();
+      await finish({ kind: "error", error: STOPPED_ERROR }, false);
+      return { kind: "off" };
+    }
+    const deleted = await deleteOffer(ctx, session, plan.offerId as string);
+    if (!deleted.ok) {
+      logRecreate("delete_failed", deleted.failure.errorIds ?? []);
+      if (STOPPING.has(deleted.failure.kind)) return (await stopOn(deleted)) as VariantResult;
+      reject(plan, "offers", deleted.failure.errorIds ?? [], deleted.failure.errors);
+      continue;
+    }
+    plan.offerId = null;
+    linkWrites.push({
+      cardId: plan.target.cardId,
+      conditionCode: plan.target.conditionCode,
+      sku: plan.target.sku,
+      offerId: null,
+      status: "draft",
+    });
+    await flushLinks();
+    const created = await bulkCreateOffers(ctx, session, [offerBody(plan, true)]);
+    if (!created.ok) {
+      logRecreate("create_failed", created.failure.errorIds ?? []);
+      const stop = await stopOn(created);
+      if (stop) return stop;
+      continue;
+    }
+    const entry = created.value.find((e) => e.sku === plan.target.sku);
+    if (entry && entry.statusCode >= 200 && entry.statusCode < 300 && entry.offerId) {
+      plan.offerId = entry.offerId;
+      plan.needsOffer = null;
+      linkWrites.push({
+        cardId: plan.target.cardId,
+        conditionCode: plan.target.conditionCode,
+        sku: plan.target.sku,
+        offerId: plan.offerId,
+        status: "draft",
+        ...(plan.images ? { images: plan.images } : {}),
+      });
+      await flushLinks();
+      logRecreate("recreated", r.failure.errorIds ?? []);
+    } else {
+      logRecreate("create_failed", entry?.errorIds ?? []);
+      reject(plan, "offers", entry?.errorIds ?? [], entry?.errors);
+    }
   }
 
   // 5. Price and quantity on live listings that changed only those (the

@@ -47,6 +47,8 @@ export const EBAY_PATH = {
   bulkItems: "ebay/api/sell/inventory/v1/bulk_create_or_replace_inventory_item",
   /** Going live, one offer at a time: POST. */
   publish: "ebay/api/sell/inventory/v1/offer/:offerId/publish",
+  /** One offer, by its id: PUT updates it (the drain's offer replace). DELETE is the same template; name it in `method`. */
+  offer: "ebay/api/sell/inventory/v1/offer/:offerId",
   /** Every seller call under the Sell APIs (a prefix rule). */
   sell: "ebay/api/sell/*",
 } as const;
@@ -57,6 +59,7 @@ type Method = FakeFaultRule["match"]["method"];
 const METHOD_OF: Readonly<Record<string, Method>> = {
   [EBAY_PATH.bulkItems]: "POST",
   [EBAY_PATH.publish]: "POST",
+  [EBAY_PATH.offer]: "PUT",
 };
 
 interface RuleOptions {
