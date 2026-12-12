@@ -2445,15 +2445,21 @@ export const removeSyncLinks = mutation({
  * people were raised as `nameTie` questions, one open row per CFBD id, both on
  * the player who holds the NFL id. An open question makes `askedOpen` leave a
  * person alone every night, so the rule never sees them. This deletes exactly
- * those rows (the same delete `mlbSyncSuggestions.dismiss` does for a
- * `playerIdentity` row, which needs an admin session a script does not have);
- * the next night then applies the rule. Nothing on a player is touched.
+ * those rows, each through `deleteIdentityRows` (the delete `dismiss` does for
+ * a `playerIdentity` row, which needs an admin session a script does not have).
+ * Nothing on a player is touched.
  *
- * A row qualifies when it is a `cfbd` `nameTie` for a `cfbdAthleteId`, its
- * target holds a `gsisId` (an NFL id) and its name, and at least one other
- * such row sits on the same target under another CFBD id; the group goes
- * together. `apply: false` only lists. Armed like the bulk tools: `confirm: "BULK_LOAD"` and
- * `ALLOW_BULK_LOAD=true` on the deployment.
+ * A group is the open `cfbd` `nameTie` questions for a `cfbdAthleteId` on one
+ * target in one season and for one roster team, whose name agrees with the
+ * target's. It goes, whole, when the target holds a `gsisId` (an NFL id), the
+ * group has two or more CFBD ids, and exactly one member's CFBD id is the one
+ * the target holds in `espnAthleteId` (the NFL-id bridge, `decideCollegeBridge`).
+ * `apply: false` only lists. Armed like the bulk tools: `confirm: "BULK_LOAD"`
+ * and `ALLOW_BULK_LOAD=true` on the deployment.
+ *
+ * After clearing, the nightly applies the rule to the CURRENT season only. A
+ * question from a past season is not re-read by the nightly: rerun the history
+ * run for those seasons once the rows are cleared.
  */
 export const clearCollegeTwinQuestions = internalMutation({
   args: {
@@ -2469,6 +2475,8 @@ export const clearCollegeTwinQuestions = internalMutation({
         cfbdId: v.string(),
         name: v.string(),
         targetId: v.id("players"),
+        season: v.number(),
+        rosterTeamId: v.optional(v.id("teams")),
         deleted: v.boolean(),
       }),
     ),
@@ -2489,34 +2497,56 @@ export const clearCollegeTwinQuestions = internalMutation({
       cfbdId: string;
       name: string;
       targetId: Id<"players">;
+      season: number;
+      rosterTeamId?: Id<"teams">;
       deleted: boolean;
     }> = [];
-    const handled = new Set<Id<"mlbSyncSuggestions">>();
     for (const row of page.page) {
-      if (handled.has(row._id) || row.kind !== "playerIdentity") continue;
+      // Cheap checks first: nothing is read for a row that cannot be a doubled person's question.
+      if (
+        row.kind !== "playerIdentity" ||
+        row.syncSource !== CFBD_SOURCE ||
+        row.reason !== "nameTie" ||
+        row.sourceId?.slot !== COLLEGE_ROSTER_SLOT
+      ) {
+        continue;
+      }
       const target = await ctx.db.get(row.targetId);
-      if (!target || (await sourceIdsOfPlayer(ctx, target._id)).gsisId === undefined) continue;
+      if (!target) continue;
+      const held = await sourceIdsOfPlayer(ctx, target._id);
+      if (held.gsisId === undefined || held.espnAthleteId === undefined) continue;
       const onTarget = await ctx.db
         .query("mlbSyncSuggestions")
         .withIndex("by_target_kind_and_source", (q) =>
           q.eq("targetId", target._id).eq("kind", "playerIdentity").eq("syncSource", CFBD_SOURCE),
         )
-        .take(50);
-      // Every such question on this player; two or more under different CFBD ids is a doubled person.
+        .take(IDENTITY_ROWS_PER_TARGET);
       const group = onTarget.flatMap((o) =>
         o.kind === "playerIdentity" &&
         o.reason === "nameTie" &&
         o.sourceId?.slot === COLLEGE_ROSTER_SLOT &&
+        o.season === row.season &&
+        o.rosterTeamId === row.rosterTeamId &&
         namesAgree(o.mlbName, target)
-          ? [{ id: o._id, cfbdId: o.sourceId.value, name: o.mlbName }]
+          ? [{ row: o, cfbdId: o.sourceId.value }]
           : [],
       );
+      if (!group.some((g) => g.row._id === row._id)) continue;
       if (new Set(group.map((g) => g.cfbdId)).size < 2) continue;
-      // The whole group goes together, so a later page never finds half of it.
+      if (group.filter((g) => g.cfbdId === held.espnAthleteId).length !== 1) continue;
+      // The group is handled once, from its lowest id, wherever the page boundary falls.
+      if (group.some((g) => g.row._id < row._id)) continue;
       for (const g of group) {
-        handled.add(g.id);
-        if (args.apply) await ctx.db.delete(g.id);
-        rows.push({ suggestionId: g.id, cfbdId: g.cfbdId, name: g.name, targetId: target._id, deleted: args.apply });
+        if (args.apply) await deleteIdentityRows(ctx, g.row);
+        rows.push({
+          suggestionId: g.row._id,
+          cfbdId: g.cfbdId,
+          name: g.row.mlbName,
+          targetId: target._id,
+          season: g.row.season,
+          ...(g.row.rosterTeamId !== undefined ? { rosterTeamId: g.row.rosterTeamId } : {}),
+          deleted: args.apply,
+        });
       }
     }
     return { rows, isDone: page.isDone, continueCursor: page.continueCursor };

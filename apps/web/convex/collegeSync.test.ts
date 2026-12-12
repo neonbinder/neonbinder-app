@@ -933,3 +933,179 @@ describe("collegeSync: adversarial (NEO-772)", () => {
     expect(mine.map((r) => r.value)).toEqual(["9199999"]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// NEO-806: a person CFBD lists twice
+// ---------------------------------------------------------------------------
+
+describe("collegeSync: clearCollegeTwinQuestions (NEO-806)", () => {
+  type AskArgs = {
+    targetId: Id<"players">;
+    value: string;
+    name: string;
+    teamId?: Id<"teams">;
+    season?: number;
+    reason?: "nameTie" | "holderOutsideSport";
+    slot?: "cfbdAthleteId" | "espnAthleteId";
+    syncSource?: "cfbd" | "nflverse";
+  };
+  const ask = (t: T, a: AskArgs) =>
+    t.run(async (ctx) =>
+      ctx.db.insert("mlbSyncSuggestions", {
+        kind: "playerIdentity",
+        targetId: a.targetId,
+        season: a.season ?? S,
+        syncSource: a.syncSource ?? "cfbd",
+        reason: a.reason ?? "nameTie",
+        sourceId: { slot: a.slot ?? "cfbdAthleteId", value: a.value },
+        mlbName: a.name,
+        otherPlayerIds: [],
+        ...(a.teamId ? { rosterTeamId: a.teamId } : {}),
+        updatedAt: 1_700_000_000_000,
+      }),
+    );
+  const run = (t: T, args: { apply: boolean; cursor?: string | null; numItems?: number }) =>
+    t.mutation(internal.mlbSyncSuggestions.clearCollegeTwinQuestions, {
+      confirm: "BULK_LOAD",
+      apply: args.apply,
+      cursor: args.cursor ?? null,
+      numItems: args.numItems ?? 50,
+    });
+  const openIds = async (t: T) =>
+    (await suggestionsOf(t)).flatMap((r) => (r.kind === "playerIdentity" && r.sourceId ? [r.sourceId.value] : [])).sort();
+
+  beforeEach(() => {
+    vi.stubEnv("ALLOW_BULK_LOAD", "true");
+  });
+
+  /** One doubled person on an NFL-id holder (the bridged id 9000001 and its twin 9000099), then decoys. */
+  async function seedPair(t: T) {
+    const { sportId, teamOf } = await seedWorld(t);
+    const target = await seedPlayer(t, sportId, "Dexter Quillfeather", { slots: { espnAthleteId: "9000001", gsisId: "00-0090001" } });
+    const team = teamOf[9000101];
+    await ask(t, { targetId: target, value: "9000001", name: "Dexter Quillfeather", teamId: team });
+    await ask(t, { targetId: target, value: "9000099", name: "Dexter Quillfeather", teamId: team });
+    return { sportId, teamOf, target, team };
+  }
+
+  /** Two questions on a decoy target; `shape` bends one thing about them. */
+  async function decoyPair(
+    t: T,
+    sportId: Id<"selectorOptions">,
+    team: Id<"teams">,
+    ids: [string, string],
+    tweak: {
+      slots?: Partial<Record<PlayerSourceSlot, string>>;
+      name?: string;
+      second?: Partial<AskArgs>;
+      both?: Partial<AskArgs>;
+    },
+  ) {
+    const name = tweak.name ?? "Corbin Hatherley";
+    const target = await seedPlayer(t, sportId, "Corbin Hatherley", {
+      slots: tweak.slots ?? { espnAthleteId: ids[0], gsisId: "00-0090002" },
+    });
+    await ask(t, { targetId: target, value: ids[0], name, teamId: team, ...tweak.both });
+    await ask(t, { targetId: target, value: ids[1], name, teamId: team, ...tweak.both, ...tweak.second });
+    return target;
+  }
+
+  test("apply:true deletes the qualifying pair and leaves every look-alike", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf, team } = await seedPair(t);
+    // Each decoy has its own ids, so a survivor names the case that was kept.
+    await decoyPair(t, sportId, team, ["9000201", "9000202"], { slots: { espnAthleteId: "9000201" } }); // no gsisId
+    await decoyPair(t, sportId, team, ["9000211", "9000212"], { name: "Somebody Else" }); // names disagree
+    await decoyPair(t, sportId, team, ["9000221", "9000222"], { both: { reason: "holderOutsideSport" } }); // reason
+    await decoyPair(t, sportId, team, ["9000231", "9000232"], { both: { slot: "espnAthleteId" } }); // slot
+    await decoyPair(t, sportId, team, ["9000241", "9000242"], { both: { syncSource: "nflverse" } }); // source
+    await decoyPair(t, sportId, team, ["9000251", "9000252"], { second: { season: S - 1 } }); // other season
+    await decoyPair(t, sportId, team, ["9000261", "9000262"], { second: { teamId: teamOf[9000102] } }); // other team
+    await decoyPair(t, sportId, team, ["9000271", "9000272"], { slots: { espnAthleteId: "9000999", gsisId: "00-0090003" } }); // no member holds the bridged id
+    // A lone question is not a pair.
+    const lone = await seedPlayer(t, sportId, "Marlo Fenwick", { slots: { espnAthleteId: "9000301", gsisId: "00-0090009" } });
+    await ask(t, { targetId: lone, value: "9000301", name: "Marlo Fenwick", teamId: team });
+    const before = await openIds(t);
+    expect(before).toHaveLength(2 + 16 + 1);
+
+    const listed = await run(t, { apply: false });
+    expect(listed.rows.map((r) => [r.cfbdId, r.deleted])).toEqual([
+      ["9000001", false],
+      ["9000099", false],
+    ]);
+    expect(await openIds(t)).toEqual(before);
+
+    const done = await run(t, { apply: true });
+    expect(done.rows.map((r) => r.cfbdId).sort()).toEqual(["9000001", "9000099"]);
+    expect(done.rows.every((r) => r.deleted && r.season === S && r.rosterTeamId === team)).toBe(true);
+    expect(await openIds(t)).toEqual(before.filter((id) => id !== "9000001" && id !== "9000099"));
+  });
+
+  test("numItems must be a whole number from 1 to 200", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    for (const numItems of [0, 201, 1.5]) {
+      await expect(run(t, { apply: false, numItems })).rejects.toThrow(/numItems must be a whole number from 1 to 200/);
+    }
+    await expect(run(t, { apply: false, numItems: 200 })).resolves.toMatchObject({ isDone: true });
+  });
+
+  test("paged one row at a time, each group row is listed once and deleted, never a half group", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, team } = await seedPair(t);
+    // A second doubled person and a lone decoy between them, so the pages interleave.
+    const second = await seedPlayer(t, sportId, "Marlo Fenwick", { slots: { espnAthleteId: "9000401", gsisId: "00-0090004" } });
+    await ask(t, { targetId: second, value: "9000401", name: "Marlo Fenwick", teamId: team });
+    await decoyPair(t, sportId, team, ["9000501", "9000502"], { name: "Somebody Else" });
+    await ask(t, { targetId: second, value: "9000499", name: "Marlo Fenwick", teamId: team });
+
+    for (const apply of [false, true]) {
+      const listed: string[] = [];
+      let cursor: string | null = null;
+      for (let pages = 0; pages < 20; pages++) {
+        const page = await run(t, { apply, cursor, numItems: 1 });
+        listed.push(...page.rows.map((r) => r.cfbdId));
+        if (page.isDone) break;
+        cursor = page.continueCursor;
+        if (apply) {
+          // After a page, no target is left holding part of a group.
+          const left = await openIds(t);
+          const has = (id: string) => left.includes(id);
+          expect(has("9000001")).toBe(has("9000099"));
+          expect(has("9000401")).toBe(has("9000499"));
+        }
+      }
+      expect(listed.sort()).toEqual(["9000001", "9000099", "9000401", "9000499"]);
+    }
+    expect(await openIds(t)).toEqual(["9000501", "9000502"]);
+  });
+});
+
+describe("collegeSync: a same-name pair across a call boundary (NEO-806)", () => {
+  /** 28 other people, the NFL-id person first and his twin last: 29 rows between them. */
+  const rosterWithFarTwin = () => {
+    const row = (id: string, first: string, last: string) => ({ id, firstName: first, lastName: last, team: "Northern Plinth", year: S });
+    const fillers = Array.from({ length: 28 }, (_, i) => row(String(9000300 + i), `Filler${String.fromCharCode(97 + (i % 26))}${i}`, `Rosterman${i}`));
+    return [row("9000001", "Dexter", "Quillfeather"), ...fillers, row("9000099", "Dexter", "Quillfeather")];
+  };
+
+  test("the twin 25 rows away still adds no player and raises no question, on the first night and the next", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const dexter = await seedPlayer(t, sportId, "Dexter Quillfeather", { slots: { espnAthleteId: "9000001", gsisId: "00-0090001" } });
+    installCfbd({ bodies: { [`/roster?year=${S}`]: rosterWithFarTwin() } });
+    await night(t);
+    expect((await holderOf(t, "cfbdAthleteId", "9000001"))?._id).toBe(dexter);
+    expect(await holderOf(t, "cfbdAthleteId", "9000099")).toBeNull();
+    expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(1);
+    expect((await suggestionsOf(t)).filter((r) => r.sourceId?.slot === "cfbdAthleteId")).toEqual([]);
+    expect((await t.run(async (ctx) => ctx.db.get(dexter)))?.teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S }]);
+    // The fillers were written: the sync really ran past the first call.
+    expect(await playersNamed(t, "Fillera0 Rosterman0")).toHaveLength(1);
+
+    await night(t);
+    expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(1);
+    expect(await holderOf(t, "cfbdAthleteId", "9000099")).toBeNull();
+    expect((await suggestionsOf(t)).filter((r) => r.sourceId?.slot === "cfbdAthleteId")).toEqual([]);
+  });
+});

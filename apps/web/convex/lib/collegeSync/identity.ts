@@ -63,7 +63,7 @@ function aimOf(r: RosterLinkResult): Id<"players"> | undefined {
 }
 
 /**
- * NEO-806 (Jason, 2026-12-12: "the 15 people that have duplicates; they should
+ * NEO-806 (Jason, 2026-12-12: "the people that have duplicates; they should
  * just match to the ones with the NFL ids. Since we are just tracking stints
  * for the purpose of matching to cards I wouldn't expect updates to happen for
  * a player that is already in the nfl"): CFBD sometimes lists one person twice
@@ -108,7 +108,7 @@ export type TwinAnchorPlayer = {
 };
 
 /**
- * NEO-806, later nights (Jason, 2026-12-12: "the 15 people that have
+ * NEO-806, later nights (Jason, 2026-12-12: "the people that have
  * duplicates; they should just match to the ones with the NFL ids. Since we
  * are just tracking stints for the purpose of matching to cards I wouldn't
  * expect updates to happen for a player that is already in the nfl"). After

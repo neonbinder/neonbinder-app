@@ -57,7 +57,7 @@ import {
   type RosterLinkResult,
   type TwinAnchorPlayer,
 } from "./lib/collegeSync/identity";
-import { collegeLoaderRow, type CollegeCoachEntry } from "./lib/collegeSync/rows";
+import { collegeLoaderRow, sameNameRunStart, type CollegeCoachEntry } from "./lib/collegeSync/rows";
 import {
   applyBackOrBridge,
   applyUndatedFill,
@@ -329,11 +329,19 @@ export const applyCollegeRoster = internalMutation({
           { sport: FOOTBALL_SYNC_SPORT, loadStartedAt: args.loadStartedAt, players: toLoad.map((p) => p.wire) },
           false,
         );
-        if (preview.processed < toLoad.length) consumed = toLoad[preview.processed].index;
+        // NEO-806: the loader's own budget may stop inside a run of one name; the call
+        // then stops before the run, so a twin is never planned apart from its anchor.
+        const processed =
+          preview.processed < toLoad.length
+            ? sameNameRunStart(toLoad, (p) => p.row.name, preview.processed)
+            : preview.processed;
+        if (processed < toLoad.length) consumed = toLoad[processed].index;
+        const loadedKeys = new Set(toLoad.slice(0, processed).map((p) => p.wire.key));
+        const previewResults = preview.results.filter((r) => loadedKeys.has(r.key));
         // NEO-806: a row the loader would create that is the name twin of the one
         // NFL-id row of this run is left out entirely (see `slotTwinKeys`).
-        const twinKeys = await collegeSlotTwinKeys(ctx, preview.results, toLoad);
-        const results = preview.results.filter((r) => !twinKeys.has(r.key));
+        const twinKeys = await collegeSlotTwinKeys(ctx, previewResults, toLoad);
+        const results = previewResults.filter((r) => !twinKeys.has(r.key));
         const link = planCollegePlayerLinks(results, new Set((args.nightShared ?? []).map(String)));
         planTargets.push(...link.targets.map((t) => ({ playerId: t.id, key: t.key })));
         const incoming = new Map<string, CollegeIncomingPerson>(
@@ -356,13 +364,13 @@ export const applyCollegeRoster = internalMutation({
         );
         // Another classification creates no one (D8 step 4): only an adopt is sent.
         const sendPlans = toLoad
-          .slice(0, preview.processed)
+          .slice(0, processed)
           .filter((p) => (args.creates && creates.has(p.wire.key)) || adoptBy.has(p.wire.key));
         const notCreated = toLoad
-          .slice(0, preview.processed)
+          .slice(0, processed)
           .filter((p) => !args.creates && creates.has(p.wire.key)).length;
         bump(counts, "skippedNotFbsFcs", notCreated);
-        bump(counts, "held", preview.processed - sendPlans.length - notCreated);
+        bump(counts, "held", processed - sendPlans.length - notCreated);
 
         // Risk 1 (build plan §7): how many adopts were by name, and how many of
         // those onto a player with no college stint. Read before the write.

@@ -64,6 +64,19 @@ describe("slotTwinKeys (NEO-806, later nights)", () => {
     expect(slotTwinKeys([slotRow, y, create], names, both).size).toBe(0);
   });
 
+  test("an anchor whose alias is the twin's name makes the row a twin", () => {
+    const aliased: TwinAnchorPlayer = {
+      nameNormalized: normalizePlayerName("Dex Quillfeather"),
+      aliases: ["Dexter Quillfeather"],
+      hasNflId: true,
+    };
+    expect([...slotTwinKeys([slotRow, create], names, new Map([[p("x"), aliased]]))]).toEqual(["T1"]);
+  });
+
+  test("a would-create row with no name on hand is kept, not a twin", () => {
+    expect(slotTwinKeys([slotRow, create], new Map(), new Map([[p("x"), dexter(true)]])).size).toBe(0);
+  });
+
   test("only a row the loader would create is a twin: a name adopt of another player stays", () => {
     const adopt: RosterLinkResult = { key: "T1", playerId: p("z"), status: "would-adopt", matchedBy: "name" };
     expect(slotTwinKeys([slotRow, adopt], names, new Map([[p("x"), dexter(true)]])).size).toBe(0);

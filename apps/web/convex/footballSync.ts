@@ -274,11 +274,13 @@ export async function writeChunks<R, P extends string = FootballNightPass>(
   seenPairs: Set<string>,
   pass: P,
   call: (part: R[], first: boolean) => Promise<FootballChunkResult>,
+  /** NEO-806: where a part ends (exclusive), given its first row; the college roster pass keeps a same-name run whole. */
+  partEnd: (offset: number) => number = (offset) => offset + FOOTBALL_ROWS_PER_CALL,
 ): Promise<void> {
   let offset = 0;
   let first = true;
   while (!carry.halted && (first ? rows.length > 0 || leading : offset < rows.length)) {
-    const part = rows.slice(offset, offset + FOOTBALL_ROWS_PER_CALL);
+    const part = rows.slice(offset, partEnd(offset));
     const out = await callChunk(plan, () => call(part, first));
     first = false;
     if (plan && out.createdKeys) {
