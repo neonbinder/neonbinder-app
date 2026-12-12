@@ -1,0 +1,272 @@
+// NEO-804 (R1): a box's settings live in one "Box settings" dialog, and a box
+// the collector made shares like a binder. Signed in with a public name, the
+// collector opens Unsorted: its header has Box settings and no Share, and its
+// dialog ("Unsorted settings") has Sort by set and a Done button but no name
+// field and no Delete. They make a box and rename it in its dialog ("<box>
+// settings": Sort by set, Listed on marketplaces, Edit label, Print label, Box
+// name, What's in it, Delete this box, Close and Save): Close drops an unsaved
+// rename, Save keeps one. They file one priced copy into the box from the
+// drawer and put it in Row 1. The open box's header has "Share <box>" right
+// beside "Box settings" and reads "1 Card for Sale"; the old "Everything in
+// here is for sale." line and every setting the dialog took over are gone from
+// the page. Share starts Private; they pick Public and read the link
+// (`/u/<user>/boxes/<link name>`).
+//
+// A visitor (a fresh, signed-out context on the same device) opens the link:
+// the box's name as the h1, "1 Card for Sale", the card in the box's region,
+// no Box settings, no Share and no price anywhere. The card opens in its top
+// loader and Back puts it down. The visitor's profile lists the box beside the
+// binders. The collector switches the box back to Private, and the visitor's
+// reload reads "Nothing to see here".
+//
+// R7/R7a: writes only the signed-in user's own rows (`publicProfiles`,
+// `collectionContainers`, `collectionCopies`; the bootstrap reset clears the
+// account) on the FIRST ordinary row of the seed's 2024 Topps Chrome Base,
+// registered in SET-REGISTRY.md. Never writes the set, its cards, players or
+// teams. Self-cleaning: the copy is removed through the drawer and the box is
+// deleted through its Box settings. The username is `env.TEST_USERNAME`, fresh
+// per test (the public-name step follows public-share-link.spec.ts).
+//
+// R3: the cascade and the box helpers (`createBox`, `openBoxSettings`,
+// `deleteOpenBox`, `backToBoxes`, `confirmRemoved`) come from
+// `support/collection.ts`. Minted names are single tokens from `env.ATTEMPT_TOKEN`.
+import type { Locator, Page } from "@playwright/test";
+import {
+  backToBoxes,
+  confirmRemoved,
+  createBox,
+  deleteOpenBox,
+  drillToCollectorBase,
+  inventoryTabs,
+  openBoxSettings,
+  ordinaryBaseRows,
+  shortNameOf,
+} from "../../support/collection";
+import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+test(
+  "Inventory: Box settings hold a box's settings, and a box the collector made shares publicly, read-only, until it goes private",
+  { tag: ["@smoke", "@collection"] },
+  async ({ page, browser, baseURL, signIn, env, isMobile }) => {
+    const firstName = `Bx${env.ATTEMPT_TOKEN}`;
+    const boxName = `Shr${env.ATTEMPT_TOKEN}`;
+    const username = env.TEST_USERNAME;
+
+    // --- A public name: every link carries it -------------------------------
+    await signIn("/profile/public");
+    await expect(page.getByRole("heading", { name: "Profile Settings" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await page.getByLabel(/^Username/).fill(username);
+    await page.getByRole("button", { name: "Save Public Profile" }).click();
+    // Past the 7 s budget, as in public-share-link.spec.ts: the save is a server round trip that first checks the name is free.
+    await expect(page.getByText(/^Profile saved/)).toBeVisible({ timeout: 10_000 });
+
+    // --- Unsorted: Box settings with no name or Delete, and no Share ----------
+    await page.goto("/inventory?tab=boxes");
+    await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+    const tabs = inventoryTabs(page);
+    const boxes = page.getByRole("list", { name: "Your boxes" });
+    const places = page.getByRole("list", { name: "Special places" });
+    await places.getByRole("button", { name: /^Unsorted, box, / }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "Unsorted", exact: true })).toBeVisible();
+    const boxSettings = page.getByRole("button", { name: "Box settings", exact: true });
+    await expect(boxSettings).toBeVisible();
+    // Whatever earlier stock it holds, Unsorted's tally is cards for sale.
+    await expect(page.getByText(/^[\d,]+ Cards? for Sale$/)).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Share / })).toHaveCount(0);
+    const unsorted = await openBoxSettings(page, "Unsorted");
+    await expect(unsorted.getByRole("checkbox", { name: "Sort by set", exact: true })).toBeVisible();
+    const done = unsorted.getByRole("button", { name: "Done", exact: true });
+    await expect(done).toBeVisible();
+    await expect(unsorted.getByRole("textbox", { name: "Box name" })).toHaveCount(0);
+    await expect(unsorted.getByRole("button", { name: /^Delete/ })).toHaveCount(0);
+    await expect(unsorted.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+    await done.click();
+    await expect(unsorted).toBeHidden();
+    await backToBoxes(page);
+
+    // --- A box of my own, and its Box settings --------------------------------
+    await createBox(page, firstName);
+    const heading = (name: string) => page.getByRole("heading", { level: 2, name, exact: true });
+    const settings = await openBoxSettings(page, firstName);
+    await expect(settings.getByRole("heading", { name: `${firstName} settings`, exact: true })).toBeVisible();
+    await expect(settings.getByRole("checkbox", { name: "Sort by set", exact: true })).toBeVisible();
+    // The real collection lists on marketplaces, so its setting is here.
+    await expect(settings.getByRole("checkbox", { name: "Listed on marketplaces", exact: true })).toBeVisible();
+    await expect(settings.getByRole("button", { name: `Edit label for ${firstName}`, exact: true })).toBeVisible();
+    await expect(settings.getByRole("link", { name: new RegExp(`^Print label for ${escapeRegExp(firstName)}`) })).toBeVisible();
+    const nameField = settings.getByRole("textbox", { name: "Box name" });
+    await expect(nameField).toHaveValue(firstName);
+    await expect(settings.getByRole("textbox", { name: /^What's in it/ })).toBeVisible();
+    await expect(settings.getByRole("button", { name: "Delete this box", exact: true })).toBeVisible();
+    await expect(settings.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+    const close = settings.getByRole("button", { name: "Close", exact: true });
+    await expect(close).toBeVisible();
+    await expectAccessible(page, { within: settings, label: "Box settings dialog" });
+
+    // Close drops a rename that was never saved.
+    await nameField.fill(boxName);
+    await close.click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(heading(firstName)).toBeVisible();
+    await expect(heading(boxName)).toHaveCount(0);
+    // Save keeps it.
+    const again = await openBoxSettings(page, firstName);
+    await expect(nameField).toHaveValue(firstName);
+    await nameField.fill(boxName);
+    await again.getByRole("button", { name: "Save", exact: true }).click();
+    // Saved, the dialog closes (not merely retitled with the new name).
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(heading(boxName)).toBeVisible();
+    await expect(heading(firstName)).toHaveCount(0);
+
+    // --- One priced copy into the box, from the drawer -------------------------
+    await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=checklists/);
+    const checklist = await drillToCollectorBase(page);
+    const one = await shortNameOf(ordinaryBaseRows(checklist).first());
+    const drawer = page.getByRole("dialog", {
+      name: new RegExp(`^2024 Topps Chrome #${escapeRegExp(one.number)} ${escapeRegExp(one.player)}`),
+    });
+    await checklist.getByRole("button", { name: `Details for ${one.short}`, exact: true }).click();
+    const yourCopies = drawer.getByRole("region", { name: `Your copies of ${one.short}`, exact: true });
+    await expect(yourCopies.getByText("None yet. Fill in what you know below and add it.")).toBeVisible();
+    const addForm = drawer.getByRole("form", { name: "Add a copy", exact: true });
+    await addForm.getByRole("combobox", { name: "Where it lives" }).selectOption({ label: `${boxName} (box, for sale)` });
+    // A price of its own: the owner sees it, a visitor never does.
+    await addForm.getByRole("spinbutton", { name: "Price", exact: true }).fill("1.50");
+    await addForm.getByRole("button", { name: "Add to inventory" }).click();
+    await expect(drawer.getByRole("status").filter({ hasText: `Added ${one.short}, Raw, Excellent` })).toBeVisible();
+    const line = yourCopies.getByRole("listitem").filter({ has: page.getByText("Raw, Excellent", { exact: true }) });
+    await expect(line.getByText(/\$1\.50/)).toBeVisible();
+    await drawer.getByRole("button", { name: "Close card detail" }).click();
+    await expect(drawer).toBeHidden();
+
+    // --- The open box: Share beside Box settings, "1 Card for Sale" ----------
+    await tabs.getByRole("link", { name: "My Boxes", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=boxes/);
+    await boxes.getByRole("button", { name: `${boxName}, box, 1 card for sale`, exact: true }).click();
+    await expect(heading(boxName)).toBeVisible();
+    const cardName = new RegExp(`#${escapeRegExp(one.number)} ${escapeRegExp(one.player)}`);
+    // A card lands unfiled; Row 1 puts it inside the box's own region.
+    await page.getByRole("combobox", { name: new RegExp(`^Row for .*${cardName.source}`) }).selectOption({ label: "Row 1" });
+    const open = page.getByRole("region", { name: `${boxName}, open`, exact: true });
+    const rowOne = open.getByRole("group", { name: "Row 1, 1 card", exact: true });
+    await expect(rowOne.getByRole("button", { name: cardName })).toBeVisible();
+    // The move has landed once it is said and focus has followed the card to its new picker
+    // (a picked row keeps focus on the picker). Until then focus may still jump there, out of
+    // whatever was opened next (Share's panel closes when focus leaves it).
+    await expect(page.getByRole("status").filter({ hasText: `${one.short} is in Row 1.` })).toBeVisible();
+    await expect(rowOne.getByRole("combobox", { name: /^Row for / })).toBeFocused();
+
+    const share = page.getByRole("button", { name: `Share ${boxName}`, exact: true });
+    await expect(share).toBeVisible();
+    await expect(boxSettings).toBeVisible();
+    // Right beside each other: one line, Share first, only the toolbar's gap between them.
+    const shareBox = (await share.boundingBox())!;
+    const settingsBox = (await boxSettings.boundingBox())!;
+    expect(Math.abs(shareBox.y + shareBox.height / 2 - (settingsBox.y + settingsBox.height / 2)), "Share and Box settings share a line").toBeLessThan(2);
+    const gap = settingsBox.x - (shareBox.x + shareBox.width);
+    expect(gap, "Box settings sits right after Share").toBeGreaterThanOrEqual(0);
+    expect(gap, "nothing stands between Share and Box settings").toBeLessThan(16);
+    await expect(page.getByText("1 Card for Sale", { exact: true })).toBeVisible();
+    // The page no longer says it, nor carries what Box settings took over (paired with the tally above).
+    await expect(page.getByText("Everything in here is for sale.")).toHaveCount(0);
+    await expect(page.getByRole("checkbox", { name: "Sort by set" })).toHaveCount(0);
+    await expect(page.getByRole("checkbox", { name: "Listed on marketplaces" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Edit label/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /^Print label/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Rename or delete/ })).toHaveCount(0);
+
+    // --- Share: Private at first; pick Public and read the link ---------------
+    await share.click();
+    const visibility = page.getByRole("group", { name: "Who can see this box" });
+    const privateChoice = visibility.getByRole("radio", { name: /^Private/ });
+    const publicChoice = visibility.getByRole("radio", { name: /^Public/ });
+    await expect(privateChoice).toBeChecked();
+    await expect(page.getByText("Nobody else can open the link below until you pick Public.")).toBeVisible();
+    const linkText = page.getByText(new RegExp(`/u/${escapeRegExp(username)}/boxes/[a-z0-9-]+$`));
+    await expect(linkText).toBeVisible();
+    await publicChoice.check();
+    await expect(publicChoice).toBeChecked();
+    const link = new URL((await linkText.textContent())!.trim());
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(visibility).toBeHidden();
+
+    // --- A visitor: signed out, same device as this project -----------------
+    const { viewport, userAgent, deviceScaleFactor, hasTouch } = test.info().project.use;
+    const visitorContext = await browser.newContext({ baseURL, viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });
+    const visitor = await visitorContext.newPage();
+    try {
+      await visitor.goto(link.pathname);
+      await expect(visitor.getByRole("heading", { level: 1, name: boxName, exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(visitor.getByText("1 Card for Sale", { exact: true })).toBeVisible();
+      const visitorBox = visitor.getByRole("region", { name: `${boxName}, open`, exact: true });
+      const visitorCard = visitorBox.getByRole("button", { name: cardName });
+      await expect(visitorCard).toBeVisible();
+      await expectReadOnly(visitor, visitorBox);
+      await expectAccessible(visitor, { label: "Public box page" });
+
+      // The card pops into its top loader; Back puts it down.
+      await visitorCard.click();
+      const loader = visitor.getByRole("dialog");
+      await expect(loader.getByRole("button", { name: "Close the top loader", exact: true })).toBeVisible();
+      await expect(visitor).toHaveURL(/[?&]card=/);
+      await expect(loader.getByText(/\$/)).toHaveCount(0);
+      await visitor.goBack();
+      await expect(loader).toHaveCount(0);
+      await expect(visitor).not.toHaveURL(/[?&]card=/);
+      await expect(visitorCard).toBeVisible();
+
+      // The profile lists the box beside the binders, named as a box (its swatch is hidden;
+      // the name reads "<box>, box" plus its count, so match it by pattern, never exactly).
+      await visitor.goto(`/u/${username}`);
+      const profileShelf = visitor.getByRole("region", { name: "Collection" });
+      const boxTile = profileShelf.getByRole("link", { name: new RegExp(`^${escapeRegExp(boxName)}\\s*, box\\b`) });
+      await expect(boxTile).toBeVisible({ timeout: LAUNCH_GATE });
+      // Into the box from the profile, and Back to the profile.
+      await boxTile.click();
+      await expect(visitor.getByRole("heading", { level: 1, name: boxName, exact: true })).toBeVisible();
+      await expect(visitor).toHaveURL(new RegExp(`${escapeRegExp(link.pathname)}$`));
+      await visitor.goBack();
+      await expect(boxTile).toBeVisible();
+
+      // --- Back to private: the visitor's reload is not found -------------------
+      await share.click();
+      await expect(publicChoice).toBeChecked();
+      await privateChoice.check();
+      await expect(privateChoice).toBeChecked();
+      await page.getByRole("button", { name: "Done", exact: true }).click();
+      await expect(visibility).toBeHidden();
+      await visitor.goto(link.pathname);
+      await visitor.reload();
+      await expect(visitor.getByRole("heading", { level: 1, name: "Nothing to see here" })).toBeVisible();
+      await expect(visitor.getByRole("heading", { level: 1, name: boxName })).toHaveCount(0);
+    } finally {
+      await visitorContext.close();
+    }
+
+    // --- Cleanup through the UI: remove the copy, delete the box (R7) -------------
+    await open.getByRole("button", { name: cardName }).click();
+    await expect(drawer).toBeVisible();
+    await yourCopies.getByRole("button", { name: `Remove ${one.short}, Raw, Excellent`, exact: true }).click();
+    await expect(yourCopies.getByText("None yet. Fill in what you know below and add it.")).toBeVisible();
+    await confirmRemoved(drawer, `Removed ${one.short}, Raw, Excellent`);
+    await drawer.getByRole("button", { name: "Close card detail" }).click();
+    await expect(drawer).toBeHidden();
+    await expect(heading(boxName)).toBeVisible();
+    await deleteOpenBox(page, boxName);
+    await expect(boxes.getByRole("button", { name: new RegExp(`^${escapeRegExp(boxName)},`) })).toHaveCount(0);
+  },
+);
+
+/** Nothing an owner can do, and no price, reaches a visitor. Paired with the box's region and card (R2). */
+async function expectReadOnly(visitor: Page, region: Locator): Promise<void> {
+  await expect(region).toBeVisible();
+  await expect(visitor.getByRole("button", { name: /Box settings|^Share |Back to the shelf|^Row for / })).toHaveCount(0);
+  await expect(visitor.getByRole("combobox")).toHaveCount(0);
+  await expect(visitor.getByText(/\$/)).toHaveCount(0);
+  const tree = await visitor.getByRole("main").ariaSnapshot();
+  expect(tree, "no price in anything a screen reader would read").not.toContain("$");
+}

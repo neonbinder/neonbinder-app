@@ -24,6 +24,20 @@ settings", Done only, no name fields or Delete). Binders keep "Binder settings" 
 - Plant for the sort specs: make the dialog's BoxSortToggle `onChange` a no-op in
   MyBindersTab; the status line "is sorted by set." never comes.
 
+- A made box has "Share <box>" (Unsorted and Up for Trade none). Its live panel closes when focus
+  leaves it, and a row pick's focus-follow (BoxDesk `focusTo`) lands when the move resolves: after a
+  "Row for ..." pick, assert the "<card> is in Row N." status AND the new row's picker `toBeFocused()`
+  before opening Share, or the late focus jump closes the panel (radio "detached").
+- Public profile tile for a box reads "<box> , box 1 card" (sr-only span adds a space): match
+  `^<box>\s*, box\b`, never exact.
+- Planting "Share on Unsorted" needs both guards: `openView.ts` (`!container.system`) and
+  `containerShareTarget` in model.ts; one alone stays green.
+- `--expect` matches the error text, where a locator prints as `name: 'X', exact: true, level: 1`
+  (options reordered): write the regex on the box name alone.
+- Locally, run with `PW_FAILURE_RESET=1` when another author shares worker 8: a mid-spec red otherwise
+  leaves box copies that turn the next spec's "None yet" precondition red. `--setup` on a seed whose
+  setup already passed reruns the global-reset setup spec and fails; use `--fresh`.
+
 **Why:** the old specs asserted the status line with the toggle still on the page; inside a
 modal that read fails or hangs.
 **How to apply:** any spec touching a box's settings. Related: [[patterns-aria-disabled-refusal-by-keyboard]].
