@@ -166,6 +166,24 @@ export interface SearchOptions {
   sportId?: string;
 }
 
+/** Which of the collector's copies an owned search looks through: binders, boxes, or both (Up for Trade). */
+export type OwnedSearchSide = "collection" | "inventory" | "any";
+
+export interface OwnedSearchOptions {
+  side: OwnedSearchSide;
+}
+
+/** What `useOwnedSearch` answers. */
+export interface OwnedSearchResult {
+  /** Every card held on that side that the text matches, each once, newest touched first. */
+  cardIds: CardId[];
+  /** False when the walk stopped at its ceiling (`MAX_OWNED_SEARCH_LINES`): older matches may be missing. */
+  complete: boolean;
+}
+
+/** Copy lines an owned search reads at most (the `MAX_SUMMARY_LINES` precedent). */
+export const MAX_OWNED_SEARCH_LINES = 5000;
+
 /**
  * The reads. Each member is a React hook: call it unconditionally at the top
  * of a component, through the wrappers below (`useCard(id)`), never off the
@@ -203,6 +221,14 @@ export interface CollectionData {
   useTeam(teamId: TeamId | null): CardTeam | null | undefined;
   /** Cards whose title matches the text: every word, quoted phrases verbatim. */
   useSearch(text: string, options?: SearchOptions): SearchResult | undefined;
+  /**
+   * NEO-794: every card the collector HOLDS on `side` that the text matches
+   * (the catalog search's own matching, read over the collector's copies, so
+   * a card the capped catalog page dropped is still found). Newest touched
+   * first. `undefined` until every page is in; text too short to search
+   * answers none. Pass settled text (`useSearchText`).
+   */
+  useOwnedSearch(text: string, options: OwnedSearchOptions): OwnedSearchResult | undefined;
   /** The cards of a picked player, or of a team printed on the card (optionally its whole franchise). */
   useEntityCards(pick: EntityPick | null): SearchResult | undefined;
   /** "Sets I'm building", as the collector chose them (never inferred). */
@@ -333,6 +359,13 @@ export interface InventoryCardsOptions {
   limit?: number;
   /** One box's cards only (Unsorted or one of the collector's boxes). Absent: every box. */
   boxId?: ContainerId;
+  /**
+   * NEO-794: list only these cards (an owned search's matches, newest touched
+   * first). The Convex store asks the server for just these cards' own box
+   * lines (the first `limit` of them), so a match is listed wherever it sits,
+   * never cut off by a walk's line budget; the demo filters before `limit`.
+   */
+  matching?: ReadonlySet<CardId>;
 }
 
 /**
@@ -802,6 +835,9 @@ export function useTeam(teamId: TeamId | null): CardTeam | null | undefined {
 }
 export function useSearch(text: string, options?: SearchOptions): SearchResult | undefined {
   return useCollectionStore().data.useSearch(text, options);
+}
+export function useOwnedSearch(text: string, options: OwnedSearchOptions): OwnedSearchResult | undefined {
+  return useCollectionStore().data.useOwnedSearch(text, options);
 }
 export function useEntityCards(pick: EntityPick | null): SearchResult | undefined {
   return useCollectionStore().data.useEntityCards(pick);

@@ -61,6 +61,7 @@ import {
   COLLECTION_ERRORS,
   MAX_COPY_QUANTITY,
   MAX_LINES_PER_CARD,
+  HomeSides,
   TOO_MANY_LINES,
   foldTargetOf,
   applyCopyChanges,
@@ -89,6 +90,8 @@ type ContainerRow = Doc<"collectionContainers">;
 
 /** Box line items one `inventoryCards` call reads, at most. */
 export const MAX_INVENTORY_LINES = 2000;
+/** NEO-794: cards one `inventoryCards` call takes in `cardIds`. */
+export const MAX_INVENTORY_CARD_IDS = 200;
 
 // ───────────────────────────────────────────────────────────────────────────
 // Validators
@@ -602,7 +605,17 @@ export const undoBoxQuantity = mutation({
  * (`collection.copiesInContainer`, paged).
  */
 export const inventoryCards = query({
-  args: { limit: v.optional(v.number()) },
+  args: {
+    limit: v.optional(v.number()),
+    /**
+     * NEO-794: list only these cards (an owned search's matches), at most
+     * `MAX_INVENTORY_CARD_IDS`. The box walk is skipped: each card's own lines
+     * are read, so a match is found wherever its box line sits.
+     */
+    cardIds: v.optional(v.array(v.id("cardChecklist"))),
+    /** With `cardIds`: only the lines in this box. */
+    boxId: v.optional(v.id("collectionContainers")),
+  },
   returns: v.object({
     items: v.array(inventoryCardValidator),
     goneCardIds: v.array(v.id("cardChecklist")),
@@ -626,56 +639,99 @@ export const inventoryCards = query({
 
     type Entry = typeof inventoryCardValidator.type;
     const byCard = new Map<string, Entry>();
-    let read = 0;
+    /** Folds one box line into its card's entry. */
+    const addLine = (row: CopyRow, cardId: Id<"cardChecklist">) => {
+      const entry =
+        byCard.get(cardId) ??
+        ({
+          cardId,
+          quantity: 0,
+          lines: 0,
+          graded: false,
+          gradedQuantity: 0,
+          upForTrade: false,
+          lastUpdated: 0,
+          boxes: [],
+        } satisfies Entry);
+      entry.quantity += row.quantity;
+      entry.lines += 1;
+      const slabs = row.grading ? row.quantity : 0;
+      if (row.grading) entry.graded = true;
+      entry.gradedQuantity += slabs;
+      if (row.upForTrade === true) entry.upForTrade = true;
+      if (row.lastUpdated > entry.lastUpdated) entry.lastUpdated = row.lastUpdated;
+      const inBox = entry.boxes.find((b) => b.boxId === row.homeId);
+      if (inBox) {
+        inBox.quantity += row.quantity;
+        inBox.gradedQuantity += slabs;
+      } else entry.boxes.push({ boxId: row.homeId, quantity: row.quantity, gradedQuantity: slabs });
+      byCard.set(cardId, entry);
+    };
+
     let truncated = false;
-    for (let i = 0; i < boxes.length; i += 1) {
-      const box = boxes[i];
-      const left = budget - read;
-      if (left <= 0) {
-        // Out of budget: more lines exist if any box still to walk holds one
-        // (by its kept count; an uncounted box may).
-        truncated = boxes.slice(i).some((b) => b.count === undefined || b.count.lines > 0);
-        break;
+    if (args.cardIds !== undefined) {
+      // NEO-794: just these cards (an owned search's matches), read from the
+      // caller's own copies of each: a match is listed wherever the card
+      // sits, however many lines the walk below would have read first.
+      if (args.cardIds.length > MAX_INVENTORY_CARD_IDS) {
+        refuse(
+          COLLECTION_ERRORS.limit,
+          `That's more than ${MAX_INVENTORY_CARD_IDS} cards at once. Look them up in smaller bites.`,
+        );
       }
-      const rows = await ctx.db
-        .query("collectionCopies")
-        .withIndex("by_owner_home_slot", (q) => q.eq("ownerId", ownerId).eq("homeId", box._id))
-        .take(left + 1);
-      const kept = rows.length > left ? rows.slice(0, left) : rows;
-      if (rows.length > left) truncated = true;
-      read += kept.length;
-      for (const row of kept) {
-        // NEO-361: the inventory list is of catalog cards. A private card's
-        // copy (one put in a box) is counted by its box but not listed here.
-        const cardId = ctx.db.normalizeId("cardChecklist", row.cardId);
-        if (!cardId) continue;
-        const entry =
-          byCard.get(cardId) ??
-          ({
-            cardId,
-            quantity: 0,
-            lines: 0,
-            graded: false,
-            gradedQuantity: 0,
-            upForTrade: false,
-            lastUpdated: 0,
-            boxes: [],
-          } satisfies Entry);
-        entry.quantity += row.quantity;
-        entry.lines += 1;
-        const slabs = row.grading ? row.quantity : 0;
-        if (row.grading) entry.graded = true;
-        entry.gradedQuantity += slabs;
-        if (row.upForTrade === true) entry.upForTrade = true;
-        if (row.lastUpdated > entry.lastUpdated) entry.lastUpdated = row.lastUpdated;
-        const inBox = entry.boxes.find((b) => b.boxId === box._id);
-        if (inBox) {
-          inBox.quantity += row.quantity;
-          inBox.gradedQuantity += slabs;
-        } else entry.boxes.push({ boxId: box._id, quantity: row.quantity, gradedQuantity: slabs });
-        byCard.set(cardId, entry);
+      const sides = new HomeSides(ctx, ownerId);
+      let read = 0;
+      for (const cardId of new Set(args.cardIds)) {
+        // A card holds at most MAX_LINES_PER_CARD lines; the walk's own line
+        // budget still bounds the whole call.
+        if (read >= budget) {
+          truncated = true;
+          break;
+        }
+        const rows = await ctx.db
+          .query("collectionCopies")
+          .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
+          .take(MAX_LINES_PER_CARD);
+        read += rows.length;
+        for (const row of rows) {
+          if (args.boxId !== undefined && row.homeId !== args.boxId) continue;
+          if ((await sides.of(row.homeId)) !== "inventory") continue;
+          addLine(row, cardId);
+        }
       }
-      if (truncated) break;
+      // The walk meets boxes in shelf order, so a card's `boxes` read that way;
+      // this branch meets them in line order. Put them in the walk's order.
+      const place = new Map<string, number>(boxes.map((box, i) => [box._id, i]));
+      for (const entry of byCard.values()) {
+        entry.boxes.sort((a, b) => (place.get(a.boxId) ?? 0) - (place.get(b.boxId) ?? 0));
+      }
+    } else {
+      let read = 0;
+      for (let i = 0; i < boxes.length; i += 1) {
+        const box = boxes[i];
+        const left = budget - read;
+        if (left <= 0) {
+          // Out of budget: more lines exist if any box still to walk holds one
+          // (by its kept count; an uncounted box may).
+          truncated = boxes.slice(i).some((b) => b.count === undefined || b.count.lines > 0);
+          break;
+        }
+        const rows = await ctx.db
+          .query("collectionCopies")
+          .withIndex("by_owner_home_slot", (q) => q.eq("ownerId", ownerId).eq("homeId", box._id))
+          .take(left + 1);
+        const kept = rows.length > left ? rows.slice(0, left) : rows;
+        if (rows.length > left) truncated = true;
+        read += kept.length;
+        for (const row of kept) {
+          // NEO-361: the inventory list is of catalog cards. A private card's
+          // copy (one put in a box) is counted by its box but not listed here.
+          const cardId = ctx.db.normalizeId("cardChecklist", row.cardId);
+          if (!cardId) continue;
+          addLine(row, cardId);
+        }
+        if (truncated) break;
+      }
     }
 
     const items: Entry[] = [];
