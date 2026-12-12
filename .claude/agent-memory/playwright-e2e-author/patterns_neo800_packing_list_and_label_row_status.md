@@ -1,6 +1,6 @@
 ---
 name: patterns-neo800-packing-list-and-label-row-status
-description: NEO-800 packing list specs — Label History row has several role=status (row line + each Copy button), the packing order seed, and a buyer context reading ?order=
+description: NEO-800 packing list specs — row statuses, packing seed, taken-row click (mouse at the box), self-cleaning finally, second label via label-scans-empty, both projects without a reseed
 metadata:
   type: project
 ---
@@ -19,4 +19,20 @@ metadata:
   checkbox did not change its state" at the check line: a plant's `--expect` should match
   that text, not "toBeChecked".
 
-Related: [[patterns-e2e-run-tool-in-practice]]
+- A taken row (`aria-disabled="true"` checkbox in OrderPicker): Playwright refuses `click()` on the
+  box AND on the text of its label (it inherits the control's disabled state: "element is not
+  enabled"). Prove "a click leaves it unchecked" with `page.mouse.click` at the box's
+  `boundingBox()` centre, plus `focus()` + Space; assert `toBeDisabled()`,
+  `toHaveAccessibleDescription("On <name>’s label")` (curly apostrophe).
+- A second label to show a taken row: add `label-scans-empty` to the sign-in's `sites=` ("Scan
+  Fixture Empty Buyer", idempotent). The Print Shipping picker is gated on a return address (or a
+  display name) as well as the EasyPost key, so the main worker account never reaches it
+  without a profile write.
+- Locally the failure reset is off, and turning it on may be refused when someone else is using
+  the deployment. The spec is the label's sole writer, so a `finally` (flag set at the body's last
+  line) reloads Label History, unticks every ticked box and saves: one red at "None yet" cleans a
+  leftover, and the next run is green. Leftovers go to annotations, never thrown.
+- `--project both` re-seeds before mobile. When a reseed is off-limits, run `--project desktop`
+  and `--project mobile` one after the other (the mobile worker needs no setup of its own).
+
+Related: [[patterns-e2e-run-tool-in-practice]] [[patterns_aria_disabled_refusal_by_keyboard]]
