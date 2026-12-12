@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { Theme } from "@radix-ui/themes";
 import type { DragEndEvent } from "@dnd-kit/core";
@@ -49,6 +49,16 @@ function heldOnce() {
   return { copy, card: demoCard(copy.cardId)! };
 }
 
+/** NEO-804: Sort by set lives in the box's settings dialog; flip it there and close the dialog. */
+async function sortBoxBySet() {
+  fireEvent.click(await screen.findByRole("button", { name: "Box settings" }));
+  const dialog = screen.getByRole("dialog", { name: "Show box settings" });
+  fireEvent.click(within(dialog).getByRole("checkbox", { name: "Sort by set" }));
+  await waitFor(() => expect((within(dialog).getByRole("checkbox", { name: "Sort by set" }) as HTMLInputElement).checked).toBe(true));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+}
+
 async function openSortedBoxHunting(cardId: string) {
   const card = demoCard(cardId)!;
   render(
@@ -60,8 +70,7 @@ async function openSortedBoxHunting(cardId: string) {
       </MemoryRouter>
     </Theme>,
   );
-  fireEvent.click(await screen.findByRole("checkbox", { name: "Sort by set" }));
-  await waitFor(() => expect((screen.getByRole("checkbox", { name: "Sort by set" }) as HTMLInputElement).checked).toBe(true));
+  await sortBoxBySet();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: `${card.set.name} ${card.players[0].name}` } });
   await waitFor(() => expect(screen.getAllByRole("button", { name: /^Find / }).length).toBeGreaterThan(0));
   return card;
@@ -110,7 +119,7 @@ describe("dropping a hunted card on a box sorted by set", () => {
     const hunt = await screen.findByRole("searchbox");
     fireEvent.change(hunt, { target: { value: query } });
     await waitFor(() => expect(statusSays(/in the catalog: drag one into a row, or press Slot in\./)).toBe(true));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Sort by set" }));
+    await sortBoxBySet();
     await waitFor(() => expect(statusSays(/in the catalog: drag one into the box, or press Slot in\./)).toBe(true));
   });
 });

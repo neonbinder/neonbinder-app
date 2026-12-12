@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Input } from "@/components/primitives/Input";
 import Modal from "../../prototypes/p2/Modal";
 import type { Container, ContainerPatch } from "../data/types";
@@ -14,6 +14,12 @@ import NeonButton from "@/components/modules/NeonButton";
  * (out of their pockets or rows, trade flags kept), and there is no undo,
  * because the store keeps none.
  *
+ * NEO-804: a box opens here as its **settings** (heading `{name} settings`):
+ * `settings` is what the caller puts ahead of the name (Sort by set, Listed
+ * on marketplaces, Edit label, Print label), then the name and Delete as
+ * above. Unsorted has no name or delete (`container.system`): it shows the
+ * settings and a Done button.
+ *
  * Both writes wait in the dialog: while one is out its buttons say busy and
  * ignore presses (`aria-disabled`, never native `disabled`, so focus stays
  * put), and a refusal is said inside the dialog, tied to the button that
@@ -22,11 +28,14 @@ import NeonButton from "@/components/modules/NeonButton";
 
 export default function EditContainerDialog({
   container,
+  settings,
   onSave,
   onDelete,
   onClose,
 }: {
   container: Container;
+  /** A box's settings (see above). Absent: a binder's "Rename or delete". */
+  settings?: ReactNode;
   /** Resolves with null when saved (the caller closes the dialog), or why it was refused. */
   onSave: (patch: ContainerPatch) => Promise<string | null>;
   /** Resolves with null when deleted (the caller closes the dialog), or why it was refused. */
@@ -48,6 +57,8 @@ export default function EditContainerDialog({
   const noun = container.kind === "box" ? "box" : "binder";
   const trimmed = name.trim();
   const n = container.count?.copies ?? null;
+  // A system box (Unsorted) has settings but no name or delete.
+  const nameless = !!settings && !!container.system;
 
   // Into the confirm, focus its safe answer; back out of it, the button that opened it.
   useEffect(() => {
@@ -144,53 +155,64 @@ export default function EditContainerDialog({
       ) : (
         <form onSubmit={(e) => void submit(e)} className="p-5" noValidate>
           <h2 id={titleId} className="text-xl font-bold text-ink">
-            Rename or delete {container.name}
+            {settings ? `${container.name} settings` : `Rename or delete ${container.name}`}
           </h2>
-          <div className="mt-4 space-y-3">
-            <Input
-              label={container.kind === "box" ? "Box name" : "Binder name"}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              error={tried && !trimmed ? `Give the ${noun} a name.` : undefined}
-              data-autofocus
-            />
-            <Input
-              label="What's in it (optional)"
-              placeholder={container.kind === "box" ? "Dupes for the card show" : "My Packers PC, every year"}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-            {/* NEO-360 — a binder's share link is its own; a rename never moves it. */}
-            {container.slug && (
-              <p className="text-sm text-ink-2">Renaming keeps its share link. Change the link from Share.</p>
-            )}
-          </div>
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            <NeonButton
-              ref={deleteRef}
-              type="button"
-              variant="negative"
-              outline
-              onClick={() => {
-                if (busy) return;
-                setError(null);
-                setConfirming(true);
-              }}
-              aria-disabled={busy ? true : undefined}
-              className="min-h-10 max-sm:min-h-11"
-            >
-              Delete this {noun}
-            </NeonButton>
-            <div className="ml-auto flex flex-wrap gap-3">
-              <NeonButton type="button" variant="negative" outline onClick={onClose} className="min-h-10 max-sm:min-h-11">
-                Cancel
-              </NeonButton>
-              <NeonButton type="submit" {...waiting("save")} className="min-h-10 max-sm:min-h-11">
-                Save
+          {settings && <div className="mt-4 space-y-3">{settings}</div>}
+          {nameless ? (
+            <div className="mt-6 flex justify-end border-t border-rule-strong pt-4">
+              <NeonButton type="button" variant="secondary" outline onClick={onClose} className="min-h-10 max-sm:min-h-11">
+                Done
               </NeonButton>
             </div>
-          </div>
-          {errorLine}
+          ) : (
+            <>
+              <div className={`${settings ? "mt-4 border-t border-rule-strong pt-4" : "mt-4"} space-y-3`}>
+                <Input
+                  label={container.kind === "box" ? "Box name" : "Binder name"}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  error={tried && !trimmed ? `Give the ${noun} a name.` : undefined}
+                  data-autofocus={settings ? undefined : true}
+                />
+                <Input
+                  label="What's in it (optional)"
+                  placeholder={container.kind === "box" ? "Dupes for the card show" : "My Packers PC, every year"}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+                {/* NEO-360 — a binder's share link is its own; a rename never moves it. */}
+                {container.slug && (
+                  <p className="text-sm text-ink-2">Renaming keeps its share link. Change the link from Share.</p>
+                )}
+              </div>
+              <div className="mt-6 flex flex-wrap items-center gap-3">
+                <NeonButton
+                  ref={deleteRef}
+                  type="button"
+                  variant="negative"
+                  outline
+                  onClick={() => {
+                    if (busy) return;
+                    setError(null);
+                    setConfirming(true);
+                  }}
+                  aria-disabled={busy ? true : undefined}
+                  className="min-h-10 max-sm:min-h-11"
+                >
+                  Delete this {noun}
+                </NeonButton>
+                <div className="ml-auto flex flex-wrap gap-3">
+                  <NeonButton type="button" variant="negative" outline onClick={onClose} className="min-h-10 max-sm:min-h-11">
+                    Cancel
+                  </NeonButton>
+                  <NeonButton type="submit" {...waiting("save")} className="min-h-10 max-sm:min-h-11">
+                    Save
+                  </NeonButton>
+                </div>
+              </div>
+              {errorLine}
+            </>
+          )}
         </form>
       )}
     </Modal>

@@ -33,6 +33,7 @@ import {
   pocketHop,
 } from "./binders/dnd";
 import EditContainerDialog from "./binders/EditContainerDialog";
+import { EditLabelButton, PrintLabelLink } from "./binders/parts";
 import FindCardsDialog from "./binders/FindCardsDialog";
 import { useCardMap, useLabelHints } from "./binders/hooks";
 import { labelOf, PLAIN_LABEL } from "./binders/label";
@@ -306,7 +307,7 @@ export default function MyBindersTab({
   const [query, setQuery] = useState("");
   const [aimed, setAimed] = useState<SlotRef | null>(null);
   const [dialog, setDialog] = useState<
-    "new" | "label" | "edit" | "settings" | "find" | null
+    "new" | "label" | "edit" | "settings" | "boxSettings" | "find" | null
   >(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   /** The pocket a hunt led to: ringed (and focused) until the binder closes. */
@@ -1537,6 +1538,7 @@ export default function MyBindersTab({
             onTurn={turn}
             onBack={() => goTo(null)}
             onSettings={() => setDialog("settings")}
+            onBoxSettings={() => setDialog("boxSettings")}
             onFindCards={() => setDialog("find")}
             onEditLabel={() => setDialog("label")}
             onEditContainer={() => setDialog("edit")}
@@ -1587,34 +1589,28 @@ export default function MyBindersTab({
                 <p className="py-8 text-center text-ink-2">Lifting the lid…</p>
               )
             ) : isBox && container ? (
-              <>
-                <div className="flex flex-wrap items-start gap-x-3">
-                  <BoxSortToggle box={container} onChange={(on) => sortBox(container, on)} />
-                  {listing && <BoxListedToggle box={container} listing={listing} notify={(text) => notify(text)} />}
-                </div>
-                {listCopies && cards ? (
-                  <BoxDesk
-                    box={container}
-                    copies={listCopies}
-                    cards={cards}
-                    truncated={!!listPage?.truncated}
-                    onMore={more}
-                    onOpen={(card, copy) =>
-                      openCard(card.id, {
-                        copyId: copy.id,
-                        seed: card,
-                        list: listCopies.map((c) => c.cardId),
-                      })
-                    }
-                    onPlace={placeInBox}
-                    found={foundCopy}
-                    draggingId={activeId}
-                    sorted={boxSorted}
-                  />
-                ) : (
-                  <p className="py-8 text-center text-ink-2">Lifting the lid…</p>
-                )}
-              </>
+              listCopies && cards ? (
+                <BoxDesk
+                  box={container}
+                  copies={listCopies}
+                  cards={cards}
+                  truncated={!!listPage?.truncated}
+                  onMore={more}
+                  onOpen={(card, copy) =>
+                    openCard(card.id, {
+                      copyId: copy.id,
+                      seed: card,
+                      list: listCopies.map((c) => c.cardId),
+                    })
+                  }
+                  onPlace={placeInBox}
+                  found={foundCopy}
+                  draggingId={activeId}
+                  sorted={boxSorted}
+                />
+              ) : (
+                <p className="py-8 text-center text-ink-2">Lifting the lid…</p>
+              )
             ) : undefined}
           </BinderView>
         )}
@@ -1739,6 +1735,25 @@ export default function MyBindersTab({
           onAdd={addFound}
           onDecline={declineFound}
           onUndecline={undeclineFound}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === "boxSettings" && container && isBox && (
+        // NEO-804: a box's sort, listing, label and name in one dialog; Unsorted has no name or delete.
+        <EditContainerDialog
+          container={container}
+          settings={
+            <>
+              <BoxSortToggle box={container} onChange={(on) => sortBox(container, on)} />
+              {listing && <BoxListedToggle box={container} listing={listing} notify={(text) => notify(text)} />}
+              <div className="flex flex-wrap items-center gap-2">
+                <EditLabelButton name={container.name} onClick={() => setDialog("label")} />
+                <PrintLabelLink name={container.name} label={label} />
+              </div>
+            </>
+          }
+          onSave={saveContainer}
+          onDelete={deleteContainer}
           onClose={() => setDialog(null)}
         />
       )}

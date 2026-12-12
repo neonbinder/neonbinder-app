@@ -960,12 +960,13 @@ export function slugify(name: string): string {
 }
 
 /**
- * What a Share button shares. A binder and the Want List carry their
- * container (its switch and, for a binder, its link parts); Up for Trade's
- * switch is the profile's; a set is the demo's example only.
+ * What a Share button shares. A binder, a box and the Want List carry their
+ * container (its switch and, for a binder or box, its link parts); Up for
+ * Trade's switch is the profile's; a set is the demo's example only.
  */
 export type ShareSubject =
   | { kind: "binder"; container: Container }
+  | { kind: "box"; container: Container }
   | { kind: "want"; container: Container }
   | { kind: "trade" }
   | { kind: "set" };
@@ -981,11 +982,15 @@ export interface ShareTarget {
 
 /**
  * A container's Share target, or null: Main is never shared (build a binder
- * to share some of it), and a box is shared through the for-sale page, not
- * on its own.
+ * to share some of it), and neither is Unsorted. A box the collector made
+ * (NEO-804) is shared on its own, like a binder.
  */
 export function containerShareTarget(container: Container): ShareTarget | null {
-  if (container.system === "main" || container.kind === "box") return null;
+  if (container.system === "main") return null;
+  if (container.kind === "box") {
+    if (container.system) return null;
+    return { what: container.name, path: `boxes/${slugify(container.name)}`, subject: { kind: "box", container } };
+  }
   if (container.system === "want") {
     return { what: "your Want List", path: "want-list", subject: { kind: "want", container } };
   }

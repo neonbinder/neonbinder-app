@@ -11,7 +11,7 @@ import NeonButton from "@/components/modules/NeonButton";
 
 /**
  * NEO-350 — the one open-binder view of My Binders: the header (back, title,
- * badge, where you are, Share, Find cards and Binder settings, the pile's tools), the
+ * badge, where you are, Share, Find cards and Binder or Box settings, the pile's tools), the
  * scope line, the cover and the spread of pockets. A binder, a smart
  * binder, the Want List, All my cards and a set you are browsing all render
  * here; what differs between them arrives in `open` (see `openView.ts`), so
@@ -36,6 +36,8 @@ interface BinderViewProps extends PocketHandlers {
   onBack: () => void;
   /** NEO-362 — opens the binder's settings (order, empty slots, its rule). */
   onSettings: () => void;
+  /** NEO-804 — opens the box's settings (sort, listing, label, name). */
+  onBoxSettings: () => void;
   /** NEO-362 — opens Find cards (a smart binder). */
   onFindCards: () => void;
   onEditLabel: () => void;
@@ -63,6 +65,7 @@ export default function BinderView({
   onTurn,
   onBack,
   onSettings,
+  onBoxSettings,
   onFindCards,
   onEditLabel,
   onEditContainer,
@@ -125,6 +128,12 @@ export default function BinderView({
             <NeonButton type="button" variant="secondary" outline onClick={onSettings} className="min-h-10">
               <AdjustmentsHorizontalIcon aria-hidden="true" className="h-4 w-4" />
               Binder settings
+            </NeonButton>
+          )}
+          {open.boxSettings && (
+            <NeonButton type="button" variant="secondary" outline onClick={onBoxSettings} className="min-h-10">
+              <AdjustmentsHorizontalIcon aria-hidden="true" className="h-4 w-4" />
+              Box settings
             </NeonButton>
           )}
           {open.pileTools && <PileTools {...pile} />}

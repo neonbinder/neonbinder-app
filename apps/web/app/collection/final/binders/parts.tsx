@@ -69,7 +69,7 @@ export function PileTools({
  * ("12 have, 30 need", the green bar), then the cameos on a line of their own
  * ("Cameos: 2 have, 5 need", a thinner teal bar under the brooch mark).
  */
-function TallyLine({ tally, want }: { tally: Tally; want: boolean }) {
+function TallyLine({ tally, want, forSale }: { tally: Tally; want: boolean; forSale: boolean }) {
   const { have, need, cards, cameos } = tally;
   if (have !== null && need !== null) {
     const total = have + need;
@@ -105,7 +105,11 @@ function TallyLine({ tally, want }: { tally: Tally; want: boolean }) {
   }
   return (
     <p className="text-lg font-bold text-ink tabular-nums">
-      {cards === null ? "Counting cards" : `${cards.toLocaleString("en-US")} ${cards === 1 ? "card" : "cards"}`}
+      {cards === null
+        ? "Counting cards"
+        : forSale
+          ? `${cards.toLocaleString("en-US")} ${cards === 1 ? "Card" : "Cards"} for Sale`
+          : `${cards.toLocaleString("en-US")} ${cards === 1 ? "card" : "cards"}`}
     </p>
   );
 }
@@ -145,7 +149,7 @@ export function PrintLabelLink({ name, label }: { name: string; label: Container
   );
 }
 
-/** The cover's "Rename or delete": the collector's own binders and boxes only. */
+/** The cover's "Rename or delete": the collector's own binders only (a box's is in its Box settings). */
 export function EditContainerButton({ name, onClick }: { name: string; onClick: () => void }) {
   return (
     <NeonButton
@@ -169,11 +173,12 @@ export interface CoverActions {
 
 /**
  * The label and rename controls, on the cover only where there are no binder
- * settings to hold them (a box, the Want List, Up for Trade, a store without
+ * settings to hold them (the Want List, Up for Trade, a store without
  * settings). NEO-362: a binder with settings keeps them in its settings.
+ * NEO-804: a box keeps them in its Box settings.
  */
 function LabelControls({ open, actions }: { open: OpenView; actions: CoverActions }) {
-  if (!open.label || open.settings) return null;
+  if (!open.label || open.settings || open.boxSettings) return null;
   const { container, label } = open.label;
   return (
     <div className="flex flex-wrap items-center gap-2 self-start">
@@ -195,7 +200,7 @@ export function Cover({ open, actions, rearrange = false }: { open: OpenView; ac
         {open.title}
       </p>
       <LabelControls open={open} actions={actions} />
-      <TallyLine tally={open.tally} want={open.want} />
+      <TallyLine tally={open.tally} want={open.want} forSale={open.forSale} />
       {open.blurb.map((line) => (
         <p key={line}>{line}</p>
       ))}
@@ -213,12 +218,12 @@ export function Cover({ open, actions, rearrange = false }: { open: OpenView; ac
 export function MobileSummary({ open, actions }: { open: OpenView; actions: CoverActions }) {
   return (
     <div className="mb-3 space-y-1 text-sm text-ink-2">
-      {open.label && !open.settings && (
+      {open.label && !open.settings && !open.boxSettings && (
         <div className="float-right ml-3">
           <LabelControls open={open} actions={actions} />
         </div>
       )}
-      <TallyLine tally={open.tally} want={open.want} />
+      <TallyLine tally={open.tally} want={open.want} forSale={open.forSale} />
       {/* NEO-362: every line, so a phone also says when the binder keeps itself sorted (dragging is off). */}
       {open.blurb.map((line) => (
         <p key={line}>{line}</p>
