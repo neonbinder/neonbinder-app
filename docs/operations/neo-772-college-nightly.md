@@ -119,14 +119,18 @@ not, or two players hold the id: it asks).
 ```bash
 # dry run: plans every season, writes only its record
 npx convex run collegeHistory:start \
-  '{"confirm": "BULK_LOAD", "dryRun": true, "fromSeason": 2004, "toSeason": <last year>}'
+  '{"confirm": "BULK_LOAD", "dryRun": true, "fromSeason": 2004, "toSeason": <this year>}'
 # real run: also ALLOW_BULK_LOAD=true and COLLEGE_SYNC_ENABLED=true;
 # production also needs "confirmProd": "COLLEGE_HISTORY_PROD"
 npx convex run collegeHistory:start \
-  '{"confirm": "BULK_LOAD", "fromSeason": 2004, "toSeason": <last year>}'
+  '{"confirm": "BULK_LOAD", "fromSeason": 2004, "toSeason": <this year>}'
 # read it
 npx convex run collegeSyncWrites:readHistory '{}'
 ```
+
+The history run includes the current season (`toSeason` may be this year), because
+a night that plans more than 8,000 new people halts outright, and the history
+backfill, which walks team by team, has no such cap.
 
 A production history dry run needs no `confirmProd`, but it is not free: it
 fetches every season, 3 CFBD calls per season from the shared pool.

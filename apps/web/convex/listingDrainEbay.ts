@@ -123,6 +123,7 @@ import { parseCardThickness } from "./features/deriveCardFeatures";
 import { refusalDetail } from "./lib/refusalDetail";
 import { EBAY_NO_SHIPPING_SERVICE_REFUSAL } from "../lib/marketplace/listing-copy";
 import { tagMapForTokens } from "./lib/attributeTags";
+import { isTeamlessSport } from "./lib/teamlessSport";
 import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
 import { newAttributeTagReadCache, tagMapForAttributes } from "./lib/attributeTagStore";
 
@@ -393,7 +394,7 @@ export const ebayCardFacts = internalQuery({
       return out;
     };
     const tagCache = newAttributeTagReadCache();
-    const sports = new Map<string, string | undefined>();
+    const sports = new Map<string, Doc<"selectorOptions"> | null>();
     const sportHasLeagues = new Map<string, boolean>();
     const leagues = new Map<string, string | undefined>();
     const out: CardFacts[] = [];
@@ -401,7 +402,7 @@ export const ebayCardFacts = internalQuery({
       const card = await ctx.db.get(cardId);
       if (!card) continue;
       const chain = await chainOf(card.selectorOptionId);
-      if (!sports.has(card.sportId)) sports.set(card.sportId, (await ctx.db.get(card.sportId))?.value);
+      if (!sports.has(card.sportId)) sports.set(card.sportId, await ctx.db.get(card.sportId));
       const playerNames: string[] = [];
       for (const id of (card.playerIds ?? []).slice(0, 10)) {
         const player = await ctx.db.get(id);
@@ -426,7 +427,11 @@ export const ebayCardFacts = internalQuery({
             .first();
           sportHasLeagues.set(card.sportId, first !== null);
         }
-        noLeague = ebayLeagueMissing({ league, sportHasLeagues: sportHasLeagues.get(card.sportId) === true });
+        noLeague = ebayLeagueMissing({
+          league,
+          sportHasLeagues: sportHasLeagues.get(card.sportId) === true,
+          sportIsTeamless: isTeamlessSport(sports.get(card.sportId)),
+        });
       }
       // NEO-743 — the card-tag vocabulary for a card with a chip the code does
       // not name: read once per call, through its one reader.
@@ -436,7 +441,7 @@ export const ebayCardFacts = internalQuery({
       );
       const features = card.features ?? {};
       const parallel = features.parallelName?.trim() ? features.parallelName : chain.parallelLeaf;
-      const sport = sports.get(card.sportId);
+      const sport = sports.get(card.sportId)?.value;
       out.push({
         cardId,
         listingTitle: card.listingTitle,

@@ -238,16 +238,16 @@ export const start = internalAction({
       if (!collegeFlagOn()) return { started: false, reason: "COLLEGE_SYNC_ENABLED is not true." };
     }
     const { fromSeason, toSeason } = args;
-    const lastSeason = new Date().getUTCFullYear() - 1;
+    const latestSeason = new Date().getUTCFullYear();
     if (
       !Number.isInteger(fromSeason) ||
       fromSeason < COLLEGE_HISTORY_FIRST_SEASON ||
       !Number.isInteger(toSeason) ||
       fromSeason > toSeason ||
-      toSeason > lastSeason
+      toSeason > latestSeason
     ) {
       throw new ConvexError(
-        `fromSeason and toSeason must be whole years, in order, at least ${COLLEGE_HISTORY_FIRST_SEASON} and at most ${lastSeason}.`,
+        `fromSeason and toSeason must be whole years, in order, at least ${COLLEGE_HISTORY_FIRST_SEASON} and at most ${latestSeason}.`,
       );
     }
     const now = Date.now();

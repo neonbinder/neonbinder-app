@@ -236,6 +236,20 @@ describe("CardLeagueRow", () => {
     expect(options()[0].textContent).toBe("✓No league");
   });
 
+  it("a blank with no reason (a teamless sport) shows no can't-list line", () => {
+    currentData = data({ current: null, blankReason: null });
+    renderRow();
+    expect(field().value).toBe("");
+    expect(screen.queryByText(/can't list until it has one/)).toBeNull();
+    expect(field().getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("a blank with the noTeam reason still shows its line", () => {
+    currentData = data({ current: null, blankReason: "noTeam" });
+    renderRow();
+    expect(screen.getByText("No team, so no league. Pick one. It can't list until it has one.")).toBeTruthy();
+  });
+
   it("a refusal shows the commit's words and marks the field invalid", async () => {
     const onCommit = vi.fn().mockRejectedValue(new Error("That league isn't in this card's sport."));
     renderRow(onCommit);
