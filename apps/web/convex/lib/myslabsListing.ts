@@ -198,8 +198,9 @@ export interface MyslabsListingCopy extends AgedCopy {
 /**
  * Why a target is not listed yet. NB's own: the target still exists, so a LIVE
  * listing is left as it is (production's rule: a hold is "NB can't say", never
- * zero). `belowMinimum` is the owner's own minimum; it is counted, never
- * reported card by card.
+ * zero). `noPrice` and `belowMinimum` are NB's own decisions not to list a
+ * card (MySlabs never takes the common price): neither is reported card by
+ * card, and `belowMinimum` is counted.
  */
 export type MyslabsTargetHold = "noPrice" | "belowMinimum" | "noPhoto";
 
@@ -213,7 +214,7 @@ export interface MyslabsTarget {
   count: number;
   /**
    * The highest OWN price among the copies, raw or graded alike: a slab never
-   * takes the common price (Jason, Q1). Null = none (held `noPrice`).
+   * takes the common price (Jason, Q1). Null = none (held `noPrice`, never reported).
    */
   priceCents: number | null;
   /** The oldest copy folded in that has photos: they are the listing's. Null when none has any. */
@@ -223,7 +224,9 @@ export interface MyslabsTarget {
 
 /**
  * Why the drain held a copy or card back with a reason the Sync status tab
- * names. `graderNotTaken`: no longer produced (TAG now lists as OTHER, NEO-761); kept for stored records.
+ * names. `noPrice` is no longer produced for MySlabs (NEO-803: a card with no
+ * price of its own is a common NB does not send, not an error); kept so stored
+ * records still validate. `graderNotTaken`: no longer produced (TAG now lists as OTHER, NEO-761); kept for stored records.
  * `noCondition` also covers a graded copy whose grade is not a number MySlabs
  * takes and one whose cert cannot be written into a SKU. `missingAspect`
  * (detail "Year") and `titleTooLong` are decided later, with the card's facts.
@@ -254,7 +257,9 @@ export interface MyslabsHold {
  * (`noPrice`; a slab never takes the common price), a price under the owner's
  * minimum (`belowMinimum`, counted once per card), or no photo (`noPhoto`).
  * Held targets come back too (`targets`), so the drain leaves a live listing
- * alone rather than read a hold as zero; `ready` is what may be sent.
+ * alone rather than read a hold as zero; `ready` is what may be sent. A
+ * `noPrice` target produces no entry in `holds`: it is NB's decision not to
+ * list a common, never reported card by card (NEO-803, NEO-762).
  */
 export function foldMyslabsTargets(input: {
   /** `myslabsSkuOwnerPart(ownerId)`: the owner's part of every SKU. */
@@ -328,8 +333,10 @@ export function foldMyslabsTargets(input: {
     const photoCopyId = sorted.find((c) => c.hasPhotos)?.copyId ?? null;
     const t: MyslabsTarget = { cardId, listingKey, target, sku, count, priceCents: price, photoCopyId };
     if (price === null) {
+      // NB's own decision not to list a common (MySlabs never takes the common
+      // price): the target is held, so a live listing stays, and nothing is
+      // reported card by card (NEO-762, NEO-803).
       t.held = "noPrice";
-      hold({ cardId, reason: "noPrice", listingKey });
     } else if (price < input.minimumCents) {
       t.held = "belowMinimum";
       belowCards.add(cardId);

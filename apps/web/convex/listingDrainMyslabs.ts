@@ -20,9 +20,11 @@
  *
  *   1. folds the owner's copies into targets (`foldMyslabsTargets`: listed
  *      boxes only, grouped per card and key) and holds back a card with no
- *      condition, no own price (a slab), no photo, a grader MySlabs does not
- *      take, no year or a too-long title; a price under the owner's minimum is
- *      not listed and only counted (`belowMinimum`, one summary number);
+ *      condition, no photo, a grader MySlabs does not take, no year or a
+ *      too-long title; a card with no price of its own (MySlabs never takes the
+ *      common price) is not listed and not reported (NEO-803), and a price under
+ *      the owner's minimum is not listed and only counted (`belowMinimum`, one
+ *      summary number);
  *   2. reads NB's link rows for the cards in play and decides per listing
  *      what changed: nothing, a full PUT (only when what NB last sent
  *      differs), a POST (a new listing, or one after a sale or a withdraw);

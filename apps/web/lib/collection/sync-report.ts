@@ -99,6 +99,18 @@ export function isTabHeldSyncReason(reason: string): boolean {
   return !isReportableSyncReason(reason) && !isNbDecisionSyncReason(reason);
 }
 
+/**
+ * NEO-803 — MySlabs no longer reports a card with no price of its own: it never
+ * takes the common price, so such a card is a common NB does not send, not an
+ * error (NEO-762: an NB decision not to list is never reported card by card).
+ * A record stored before then may still carry those holds until its variant's
+ * next run rewrites it, so the readers drop them (BSC and eBay take the common
+ * price, so their `noPrice` stays).
+ */
+export function isRetiredHold(platform: string, reason: string): boolean {
+  return platform === "myslabs" && reason === "noPrice";
+}
+
 /** How many of a record's kept problems the Sync status tab counts as held back (`isTabHeldSyncReason`). */
 export function tabHeldBackOf(problems: ReadonlyArray<{ reason: string }>): number {
   return problems.filter((p) => isTabHeldSyncReason(p.reason)).length;

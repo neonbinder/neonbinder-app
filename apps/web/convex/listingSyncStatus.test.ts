@@ -655,6 +655,20 @@ describe("syncSetProblems", () => {
     expect(JSON.stringify(got)).not.toContain("bsc-secret");
   });
 
+  test("NEO-803: a MySlabs noPrice stored by an older run is neither listed nor counted", async () => {
+    const s = await setup();
+    await record(s, s.fx.baseId, {
+      platform: "myslabs",
+      problems: [
+        { cardId: s.fx.strawberry2, reason: "noPrice" as const },
+        { reason: "sharedLink" as const, detail: "Two cards" },
+      ],
+      problemsTotal: 2,
+    });
+    const got = await s.me.query(api.listingSync.syncSetProblems, { variantId: s.fx.baseId, platform: "myslabs" });
+    expect(got).toEqual({ problems: [{ reason: "sharedLink", detail: "Two cards" }], problemsTotal: 1 });
+  });
+
   test("no record, or another collector's: empty", async () => {
     const s = await setup();
     await record(s, s.fx.baseId, { problems: [{ reason: "noPrice" }], problemsTotal: 1 }, THEM.subject);

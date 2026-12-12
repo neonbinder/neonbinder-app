@@ -62,7 +62,7 @@ import { CatalogReader, setRefValidator, variantRefValidator, type SetRef, type 
 import { awaitingShipment } from "./listingSales";
 import { LISTING_PLATFORMS } from "./listingOutbox";
 import { ListingLabels, brandedSetLabel } from "./lib/listingLabels";
-import { heldBackOf, isInformationalSyncReason, isReportableSyncReason, storedProblems } from "../lib/collection/sync-report";
+import { heldBackOf, isInformationalSyncReason, isReportableSyncReason, isRetiredHold, storedProblems } from "../lib/collection/sync-report";
 import { listingPlatformValidator, listingProblemReasonValidator, saleItemListedValidator } from "./schema";
 import { variantTypeKind } from "./variantRole";
 import { MAX_SORTED_LINES, type StoredRule } from "../lib/collection/binder-rule";
@@ -1276,7 +1276,9 @@ export const syncAlerts = query({
         const outcome = syncOutcome(record, now);
         // NEO-759: a purely informational hold is not counted, so a set holding
         // only those no longer appears.
-        const heldBack = heldBackOf(outcome.heldBack, record.problems);
+        // NEO-803: a MySlabs `noPrice` stored by an older run is not counted either.
+        const retired = record.problems.filter((p) => isRetiredHold(record.platform, p.reason)).length;
+        const heldBack = Math.max(0, heldBackOf(outcome.heldBack, record.problems) - retired);
         const error = outcome.failed || record.problems.some((p) => isReportableSyncReason(p.reason));
         if (outcome.failed || heldBack > 0) found.push({ record, failed: outcome.failed, heldBack, error });
       }
@@ -1299,7 +1301,9 @@ export const syncAlerts = query({
         heldBack,
         // NEO-759: informational holds are left out, and cards only our crew can fix are named first.
         cards: storedProblems(
-          record.problems.filter((p) => p.cardId !== undefined && !isInformationalSyncReason(p.reason)),
+          record.problems.filter(
+            (p) => p.cardId !== undefined && !isInformationalSyncReason(p.reason) && !isRetiredHold(record.platform, p.reason),
+          ),
           SYNC_CARDS_NAMED,
         ).flatMap((p) =>
           p.cardId === undefined
