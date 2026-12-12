@@ -19,18 +19,24 @@
  * seller reads as a voided label unless the page glosses it.
  */
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { ConvexError } from "convex/values";
 
 const recordUsageMock = vi.hoisted(() => vi.fn(() => Promise.resolve(null)));
+/** NEO-800 — `shipping.setLabelOrders`. */
+const setLabelOrdersMock = vi.hoisted(() => vi.fn());
 
-vi.mock("convex/react", () => ({
-  useQuery: vi.fn(),
-  useAction: vi.fn(),
-  useMutation: () => recordUsageMock,
-}));
+vi.mock("convex/react", async () => {
+  const { getFunctionName } = await import("convex/server");
+  return {
+    useQuery: vi.fn(),
+    useAction: vi.fn(),
+    useMutation: (ref: Parameters<typeof getFunctionName>[0]) =>
+      getFunctionName(ref) === "shipping:setLabelOrders" ? setLabelOrdersMock : recordUsageMock,
+  };
+});
 
 // Only the print CALL is faked. `imageBodyHtml` stays real so the body these
 // tests assert on is the markup the seller would actually print, escaping and
@@ -53,6 +59,8 @@ const refreshMock = vi.fn();
 const refreshTrackingMock = vi.fn();
 
 type Row = ReturnType<typeof makeRow>;
+type LabelOrder = { saleId: string; orderNo: string; venue: string; orderDate: number; itemCount: number };
+type RecentOrder = LabelOrder & { onLabel: "this" | { recipient: string } | null };
 type TrackingSetup = {
   connected: boolean;
   pending: boolean;
@@ -169,16 +177,23 @@ function bareRow(overrides: Record<string, unknown> = {}) {
 function renderPage(
   rows: Row[] | undefined,
   setup: TrackingSetup | "loading" = CONNECTED,
+  labelOrders: Array<{ purchaseId: string; orders: LabelOrder[] }> = [],
+  recent: RecentOrder[] = [],
 ) {
-  // Dispatch by getFunctionName: the page runs TWO queries now, and a bare
+  // Dispatch by getFunctionName: the page runs several queries, and a bare
   // mockReturnValue would hand the purchase list to the setup chip.
-  (useQuery as Mock).mockImplementation((ref: FunctionReference<"query">) =>
-    getFunctionName(ref) === "shipping:listMyLabelPurchases"
-      ? rows
-      : setup === "loading"
-        ? undefined
-        : setup,
-  );
+  (useQuery as Mock).mockImplementation((ref: FunctionReference<"query">) => {
+    switch (getFunctionName(ref)) {
+      case "shipping:listMyLabelPurchases":
+        return rows;
+      case "shipping:listMyLabelOrders":
+        return rows === undefined ? undefined : labelOrders;
+      case "shipping:recentOrdersForLabels":
+        return recent;
+      default:
+        return setup === "loading" ? undefined : setup;
+    }
+  });
   return render(
     <MemoryRouter>
       <LabelHistoryPage />
@@ -1167,5 +1182,106 @@ describe("25 rows that share one recipient name", () => {
       screen.getAllByRole("button", { name: /^Reprint the label for/ })[0]
         .textContent,
     ).toBe("Reprint");
+  });
+});
+
+// NEO-800: which orders a label ships, read in the row and edited in a dialog.
+describe("LabelHistoryPage orders (NEO-800)", () => {
+  const ORDER_A: LabelOrder = { saleId: "sale_a", orderNo: "5001", venue: "eBay", orderDate: Date.UTC(2026, 11, 4), itemCount: 2 };
+  const ORDER_B: LabelOrder = { saleId: "sale_b", orderNo: "5002", venue: "BSC", orderDate: Date.UTC(2026, 11, 3), itemCount: 1 };
+  const ORDER_C: LabelOrder = { saleId: "sale_c", orderNo: "5003", venue: "eBay", orderDate: Date.UTC(2026, 11, 2), itemCount: 3 };
+  const recent: RecentOrder[] = [
+    { ...ORDER_A, onLabel: "this" },
+    { ...ORDER_B, onLabel: null },
+    { ...ORDER_C, onLabel: { recipient: "Pat Taken" } },
+  ];
+  const editButton = () => screen.getByRole("button", { name: /^edit orders for jane buyer/i });
+
+  beforeEach(() => {
+    setLabelOrdersMock.mockResolvedValue(null);
+  });
+
+  it("writes each label's orders on its row, and None yet for a label with none", () => {
+    renderPage(
+      [makeRow({ _id: "purchase_1" }), makeRow({ _id: "purchase_2", toAddress: { ...baseRow().toAddress, name: "Sam Second" } })],
+      CONNECTED,
+      [
+        { purchaseId: "purchase_1", orders: [ORDER_A, ORDER_B] },
+        { purchaseId: "purchase_2", orders: [] },
+      ],
+    );
+    expect(screen.getByText("5001 (eBay), 5002 (BSC)")).toBeTruthy();
+    expect(screen.getByText("None yet")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /^edit orders for/i })).toHaveLength(2);
+  });
+
+  it("names the label in the button, so no two rows read alike", () => {
+    renderPage([makeRow()], CONNECTED, [{ purchaseId: "purchase_1", orders: [] }]);
+    expect(editButton().getAttribute("aria-label")).toMatch(/^Edit orders for Jane Buyer, bought .+, tracking …3456$/);
+  });
+
+  it("opens the picker in a dialog with this label's orders ticked, and shows another label's as taken", () => {
+    renderPage([makeRow()], CONNECTED, [{ purchaseId: "purchase_1", orders: [ORDER_A] }], recent);
+    fireEvent.click(editButton());
+
+    const dialog = screen.getByRole("dialog", { name: "Orders for Jane Buyer" });
+    const boxes = within(dialog).getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes).toHaveLength(3);
+    expect(boxes.map((b) => b.checked)).toEqual([true, false, false]);
+    expect(boxes[2].disabled).toBe(true);
+    expect(within(dialog).getByText("On Pat Taken\u2019s label")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Save orders" })).toBeTruthy();
+  });
+
+  it("saves the label's whole set, closes, and says so on the row", async () => {
+    renderPage([makeRow()], CONNECTED, [{ purchaseId: "purchase_1", orders: [ORDER_A] }], recent);
+    fireEvent.click(editButton());
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Order 5002\b/ }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Order 5001\b/ }));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save orders" }));
+    });
+
+    expect(setLabelOrdersMock).toHaveBeenCalledWith({ purchaseId: "purchase_1", saleIds: ["sale_b"] });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("Orders saved.")).toBeTruthy();
+  });
+
+  it("shows the server's refusal in the dialog and keeps it open", async () => {
+    setLabelOrdersMock.mockRejectedValue(new ConvexError("One of those orders is already on another label. Take it off that label first."));
+    renderPage([makeRow()], CONNECTED, [{ purchaseId: "purchase_1", orders: [] }], recent);
+    fireEvent.click(editButton());
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Order 5002\b/ }));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save orders" }));
+    });
+
+    expect(within(dialog).getByRole("alert").textContent).toBe(
+      "One of those orders is already on another label. Take it off that label first.",
+    );
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("keeps an order older than the newest 50 ticked, so a save never drops what it cannot show", async () => {
+    renderPage([makeRow()], CONNECTED, [{ purchaseId: "purchase_1", orders: [ORDER_C] }], [{ ...ORDER_B, onLabel: null }]);
+    fireEvent.click(editButton());
+    const dialog = screen.getByRole("dialog");
+    expect((within(dialog).getByRole("checkbox", { name: /Order 5003\b/ }) as HTMLInputElement).checked).toBe(true);
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save orders" }));
+    });
+    expect(setLabelOrdersMock).toHaveBeenCalledWith({ purchaseId: "purchase_1", saleIds: ["sale_c"] });
+  });
+
+  it("cancels on Escape without saving, and gives focus back to the button", () => {
+    renderPage([makeRow()], CONNECTED, [{ purchaseId: "purchase_1", orders: [] }], recent);
+    editButton().focus();
+    fireEvent.click(editButton());
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(setLabelOrdersMock).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(editButton());
   });
 });

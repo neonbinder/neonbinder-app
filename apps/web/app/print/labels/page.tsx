@@ -7,6 +7,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import CopyButton from "@/components/modules/CopyButton";
 import TrackingCode from "@/components/modules/TrackingCode";
 import NeonButton from "@/components/modules/NeonButton";
+import EditLabelOrdersDialog from "@/components/modules/EditLabelOrdersDialog";
 import { formatUsd } from "@/lib/format/money";
 import { formatAbsoluteTime, formatRelativeTime } from "@/lib/time/relative-time";
 import { imageBodyHtml, printHtmlDocument } from "@/lib/print/print-html";
@@ -178,6 +179,8 @@ function refreshResultText(result: {
 
 export default function LabelHistoryPage() {
   const purchases = useQuery(api.shipping.listMyLabelPurchases);
+  /** NEO-800 — the orders on each label, in the same order as `purchases`. */
+  const labelOrders = useQuery(api.shipping.listMyLabelOrders);
   const refreshLabelUrl = useAction(api.postage.refreshLabelUrl);
   const refreshTracking = useAction(api.postage.refreshTracking);
   const recordUsage = useMutation(api.usageEvents.record);
@@ -192,6 +195,8 @@ export default function LabelHistoryPage() {
   );
   /** Per-row status text, keyed by row id. */
   const [statuses, setStatuses] = useState<Record<string, RowStatus>>({});
+  /** NEO-800 — the row whose orders are being edited in the dialog. */
+  const [editingId, setEditingId] = useState<Id<"labelPurchases"> | null>(null);
   /** Which rows have their scan timeline open. */
   const [openScans, setOpenScans] = useState<Record<string, boolean>>({});
 
@@ -385,6 +390,7 @@ export default function LabelHistoryPage() {
             const scansOpen = Boolean(openScans[row._id]);
             const scansId = `scans-${row._id}`;
             const rowStatus = statuses[row._id];
+            const orders = labelOrders?.find((entry) => entry.purchaseId === row._id)?.orders;
             return (
               <li
                 key={row._id}
@@ -554,6 +560,30 @@ export default function LabelHistoryPage() {
                       )}
                     </dd>
                   </div>
+                  {orders !== undefined && (
+                    // NEO-800: the orders this label ships, and the way to change them.
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:col-span-2">
+                      <dt className="text-ink-3">Orders</dt>
+                      <dd className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ink-2">
+                        <span className="wrap-anywhere">
+                          {orders.length === 0
+                            ? "None yet"
+                            : orders.map((order) => `${order.orderNo} (${order.venue})`).join(", ")}
+                        </span>
+                        <NeonButton
+                          variant="secondary"
+                          outline
+                          size="1"
+                          type="button"
+                          onClick={() => setEditingId(row._id)}
+                          // Every row says the same words, so the name says which label.
+                          aria-label={`Edit orders for ${rowLabel}`}
+                        >
+                          Edit orders
+                        </NeonButton>
+                      </dd>
+                    </div>
+                  )}
                   {newest && (
                     // Full width: USPS's message plus a town plus an age does
                     // not fit in a half-column at 1024px, and this is the line
@@ -655,6 +685,23 @@ export default function LabelHistoryPage() {
           })}
         </ul>
       )}
+
+      {editingId !== null &&
+        (() => {
+          const row = purchases?.find((p) => p._id === editingId);
+          if (!row) return null;
+          return (
+            <EditLabelOrdersDialog
+              purchaseId={row._id}
+              recipient={row.toAddress.name}
+              current={labelOrders?.find((entry) => entry.purchaseId === row._id)?.orders ?? []}
+              onClose={() => setEditingId(null)}
+              onSaved={() =>
+                setStatuses((prev) => ({ ...prev, [row._id]: { text: "Orders saved.", tone: "info" } }))
+              }
+            />
+          );
+        })()}
     </section>
   );
 }

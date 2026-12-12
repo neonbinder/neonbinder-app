@@ -72,6 +72,7 @@ import type {
 } from "@/convex/lib/catalogView";
 import { setLabel } from "@/convex/lib/catalogView";
 import { isOptimisticId, OPTIMISTIC_ID_PREFIX } from "../lineKeys";
+import { variantWords } from "@/lib/collection/variant-words";
 import { finishForVariant } from "./finish";
 import { printRunLabel, printRunSpoken } from "./labels";
 import { resizeCopyPhoto, type ResizedPhoto } from "@/lib/collection/copy-photo-resize";
@@ -231,24 +232,19 @@ type RawVariantish = Pick<RawVariantRef, "_id" | "level" | "name" | "kind" | "va
  * `parallel`-level row.
  */
 function toVariantRef(raw: RawVariantish, order = 0): VariantRef {
-  const typeKind = raw.kind;
   const typeId = raw.variantType?._id ?? raw._id;
-  let kind: VariantKind;
-  let name: string | null;
-  let insertName: string | null = null;
+  const { kind, name, insertName } = variantWords({
+    level: raw.level,
+    kind: raw.kind,
+    name: raw.name,
+    insertName: raw.insert?.name ?? null,
+  });
   let path: VariantRef["path"];
   if (raw.level === "variantType") {
-    kind = typeKind === "base" ? "base" : (typeKind ?? "other");
-    name = kind === "base" ? null : raw.name;
     path = { typeId: raw._id, variantId: null, subVariantId: null };
   } else if (raw.level === "parallel") {
-    kind = "parallel";
-    name = raw.name;
-    insertName = raw.insert?.name ?? null;
     path = { typeId, variantId: raw.insert?._id ?? null, subVariantId: raw._id };
   } else {
-    kind = typeKind === "parallel" ? "parallel" : typeKind === "insert" ? "insert" : "other";
-    name = raw.name;
     path = { typeId, variantId: raw._id, subVariantId: null };
   }
   return {

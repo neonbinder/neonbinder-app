@@ -5,6 +5,7 @@ import { api } from "@/convex/_generated/api";
 import { Loading, PublicNotFound, Shell } from "@/components/modules/PublicShell";
 import DeliveryRail from "@/components/modules/DeliveryRail";
 import MailEnvelope from "@/components/modules/MailEnvelope";
+import PackingList from "@/components/modules/PackingList";
 import ScanHistory from "@/components/modules/ScanHistory";
 import { sortScansOldestFirst } from "@/components/modules/ScanTimeline";
 import TrackingStatusPill from "@/components/modules/TrackingStatusPill";
@@ -26,8 +27,10 @@ import { describeTrackingStatus } from "@/lib/shipping/tracking-status";
  * The token is a bearer credential: it never reaches a log, a title or an
  * error, and a bad shape never reaches the query at all. Every dead end (a
  * mistyped link, an unknown token) is the same not-found screen. `noindex`
- * comes with the shared shell. The view is one URL with no state of its own,
- * so a refresh or a pasted link shows the same thing.
+ * comes with the shared shell. The view is one URL, so a refresh or a pasted
+ * link shows the same thing. NEO-800: the one thing a buyer can add to it is
+ * `?order=<number>`, which opens that order's packing list under the scans
+ * (`PackingList`); the scan timeline above it is unchanged.
  */
 
 /** A small line icon in a quiet tile, beside a note. Decorative. */
@@ -160,6 +163,7 @@ export default function BuyerScanPage() {
           <StatusAnnouncer text={described.label} />
         </div>
         {rightColumn && <div className="flex flex-col gap-6">{rightColumn}</div>}
+        <PackingList token={token} />
       </article>
     </Shell>
   );
