@@ -16,6 +16,7 @@ import {
   isCrewFixSyncReason,
   isInformationalSyncReason,
   isReportableSyncReason,
+  liveHoldsOf,
   QUEUE_SET_LINE_FROM,
   reportableProblems,
   storedProblems,
@@ -247,5 +248,29 @@ describe("NB decisions never show on the Sync status tab (NEO-774)", () => {
     expect(tabHeldBackOf(problems)).toBe(1);
     expect(tabHeldBackOf([{ reason: "noPrice" }, { reason: "graded" }])).toBe(0);
     expect(heldBackOf(problems.length, problems)).toBe(problems.length - 2);
+  });
+});
+
+describe("liveHoldsOf (NEO-803)", () => {
+  const noPrice = (n: number) => Array.from({ length: n }, () => ({ reason: "noPrice" }));
+
+  test("an old MySlabs record cut short counts only what it kept, less the retired holds", () => {
+    const stored = [...noPrice(199), { reason: "noCondition" }];
+    expect(liveHoldsOf("myslabs", stored, 305)).toEqual({ problems: [{ reason: "noCondition" }], total: 1 });
+    expect(liveHoldsOf("myslabs", noPrice(200), 305)).toEqual({ problems: [], total: 0 });
+  });
+
+  test("an old MySlabs record that was not cut short loses exactly its retired holds", () => {
+    const stored = [...noPrice(2), { reason: "noCondition" }];
+    expect(liveHoldsOf("myslabs", stored, 3)).toEqual({ problems: [{ reason: "noCondition" }], total: 1 });
+  });
+
+  test("a new MySlabs record, cut short, is left as it is", () => {
+    const stored = [{ reason: "noCondition" }, { reason: "sharedLink" }];
+    expect(liveHoldsOf("myslabs", stored, 305)).toEqual({ problems: stored, total: 305 });
+  });
+
+  test("a BSC record cut short with noPrice is left as it is", () => {
+    expect(liveHoldsOf("bsc", noPrice(200), 305)).toEqual({ problems: noPrice(200), total: 305 });
   });
 });

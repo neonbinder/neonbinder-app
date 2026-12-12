@@ -437,7 +437,7 @@ describe("MySlabs drain: the first list", () => {
     expect(myslabs.bySku(sku)?.body).not.toHaveProperty("condition");
   });
 
-  test("a slab without its own price is held noPrice and never takes the common price", async () => {
+  test("a slab without its own price is not listed, never takes the common price, and is not reported (NEO-803)", async () => {
     const s = await setup();
     const v = await seedVariant(s.t, { cards: [{ number: "7" }] });
     await addWithPhoto(s, v.cardIds[0], { homeId: s.box, grading: { grader: "PSA", grade: "10" } });
@@ -448,10 +448,11 @@ describe("MySlabs drain: the first list", () => {
     await drain(s);
     expect(myslabs.callsTo("POST")).toEqual([]);
     const rec = await record(s, v.variantId);
-    expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], reason: "noPrice" }]);
+    expect(rec?.problems).toEqual([]);
+    expect(rec?.counts?.skipped).toBe(0);
   });
 
-  test("a raw card with only the common price is held noPrice, never listed at it", async () => {
+  test("a raw card with only the common price is not listed at it and is not reported (NEO-803)", async () => {
     const s = await setup();
     const v = await seedVariant(s.t, { cards: [{ number: "7" }] });
     // The box's listing gate wants a price at add time, so the common price goes in first.
@@ -463,7 +464,8 @@ describe("MySlabs drain: the first list", () => {
     await drain(s);
     expect(myslabs.callsTo("POST")).toEqual([]);
     const rec = await record(s, v.variantId);
-    expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], reason: "noPrice" }]);
+    expect(rec?.problems).toEqual([]);
+    expect(rec?.counts?.skipped).toBe(0);
   });
 
   test("TAG is listed with card_type OTHER (NEO-761)", async () => {
@@ -748,6 +750,21 @@ describe("MySlabs drain: withdraw, relist, and what is never touched", () => {
     expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
     expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
     expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "noPhoto" })]);
+  });
+
+  test("a price that is taken away leaves the live slab alone and reports nothing (NEO-803)", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    await drain(s);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { minPriceCents: undefined });
+    });
+    myslabs.calls = [];
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
+    expect((await record(s, v.variantId))?.problems).toEqual([]);
   });
 
   test("a price that falls under the minimum leaves the live slab alone (the count is only a number)", async () => {
