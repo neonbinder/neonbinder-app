@@ -41,7 +41,6 @@ const REQUIRED_CAPTURE_NAMES = [
   "POST ebay/api/sell/inventory/v1/offer/:offerId/publish",
   "POST ebay/api/sell/inventory/v1/bulk_update_price_quantity",
   "POST ebay/api/sell/inventory/v1/offer/:offerId/withdraw",
-  "DELETE ebay/api/sell/inventory/v1/offer/:offerId",
 ];
 
 
@@ -162,9 +161,9 @@ describe("narrowMissingCaptures", () => {
     expect(narrowMissingCaptures({ writeCaptures: { missing: ["PUT a{b}"] } })).toBeNull();
   });
 
-  test("keeps the eBay capture names, variant suffix included (the fake's full required list is sixteen names)", () => {
+  test("keeps the eBay capture names, variant suffix included (the fake's full required list is fifteen names)", () => {
     const all = REQUIRED_CAPTURE_NAMES;
-    expect(all).toHaveLength(16);
+    expect(all).toHaveLength(15);
     expect(narrowMissingCaptures({ writeCaptures: { missing: all } })).toEqual(all);
     // Only a lower-case word after ` #` is a variant; anything else stays unreadable.
     expect(narrowMissingCaptures({ writeCaptures: { missing: ["POST ebay/api/x #Re fused"] } })).toBeNull();

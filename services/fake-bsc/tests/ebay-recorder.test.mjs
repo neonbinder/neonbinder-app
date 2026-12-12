@@ -569,6 +569,9 @@ describe("the required eBay captures are exactly what the recorder stores", () =
     for (const name of [...stored].filter(isWrite)) assert.ok(known.has(name), `${name} is stored by the recorder but neither required nor listed as conditional`);
     for (const name of EBAY_CONDITIONAL_WRITE_CAPTURES) assert.ok(stored.has(name), `${name} is listed as conditional but no run stores it any more`);
     for (const name of EBAY_CONDITIONAL_WRITE_CAPTURES) assert.ok(!EBAY_REQUIRED_CAPTURES.includes(name), `${name} is both`);
+    // The offer delete is stored only on a 2xx, so it is conditional (never held in missing[]), but accepted for upload.
+    const del = "DELETE ebay/api/sell/inventory/v1/offer/:offerId";
+    assert.ok(EBAY_CONDITIONAL_WRITE_CAPTURES.includes(del) && !EBAY_REQUIRED_CAPTURES.includes(del) && EBAY_CAPTURE_ENDPOINTS.includes(del));
   });
 
   it("a sandbox that refuses the policy creates still stores every sandbox-side required capture", async () => {

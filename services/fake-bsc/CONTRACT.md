@@ -1144,7 +1144,6 @@ Sandbox only:   POST .../location/:merchantLocationKey
                 POST .../location/:merchantLocationKey/enable
                 PUT  .../offer/:offerId
                 POST .../offer/:offerId/publish #refused      (the sandbox's refusal)
-                DELETE .../offer/:offerId                     (NEO-801; the offer that refusal left)
 Production only (`ebay-capture --prod`, manual, the account owner only):
                 POST .../commerce/media/v1_beta/image/create_image_from_file
                 GET  .../commerce/media/v1_beta/image/:imageId
@@ -1153,13 +1152,14 @@ Production only (`ebay-capture --prod`, manual, the account owner only):
                 POST .../offer/:offerId/withdraw
 ```
 
-(The full names carry the `ebay/api` or `ebay/apim` prefix.) Fourteen names, so
-the list is at most sixteen with BSC's two, under Convex's cap of twenty
+(The full names carry the `ebay/api` or `ebay/apim` prefix.) Thirteen names, so
+the list is at most fifteen with BSC's two, under Convex's cap of twenty
 (`MAX_MISSING_CAPTURES`). Not required: reads and the token endpoint, and the
 writes the sandbox stores only when eBay accepts them
 (`EBAY_CONDITIONAL_WRITE_CAPTURES`: the opt-in in either answer, 200 or 409
-by account state, and the payment and return policy creates, which the first
-sandbox capture did not store). A unit test runs both captures against stubs and fails when a
+by account state, the payment and return policy creates, which the first
+sandbox capture did not store, and `DELETE .../offer/:offerId`, stored only on a 2xx
+after a refused publish; promote it once a sandbox run is seen to store it). A unit test runs both captures against stubs and fails when a
 required name is not stored by either run, or when a stored write is neither
 required nor conditional, so a renamed capture goes red. A name may carry a
 ` #variant` after the path; Convex's `narrowMissingCaptures` reads it.
