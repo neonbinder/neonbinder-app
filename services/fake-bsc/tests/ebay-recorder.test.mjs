@@ -439,6 +439,7 @@ function sandboxRoutes(over = {}) {
     "PUT /sell/inventory/v1/offer/9": () => ({ status: 204 }),
     "GET /sell/inventory/v1/offer": () => ({ status: 200, body: { offers: [{ offerId: "9", sku: SBX_SKU, status: "UNPUBLISHED" }] } }),
     "POST /sell/inventory/v1/offer/9/publish": () => ({ status: 400, body: { errors: [{ errorId: 25007 }] } }),
+    "DELETE /sell/inventory/v1/offer/9": () => (deleted.push("offer"), { status: 204 }),
     "GET /sell/fulfillment/v1/order": () => ({ status: 200, body: { total: 0, orders: [] } }),
     "GET /sell/inventory/v1/inventory_item": () => ({ status: 200, body: { total: 0, inventoryItems: [] } }),
     [`DELETE /sell/inventory/v1/inventory_item/${SBX_SKU}`]: () => (deleted.push("item"), { status: 204 }),
@@ -457,7 +458,7 @@ describe("ebay-capture (sandbox)", () => {
     const s = sink();
     const out = await runSandboxCapture({ api: a, sink: s, now: NOW, publicKeyId: null, report: () => {} });
     assert.equal(out.ok, true, JSON.stringify(out));
-    assert.deepEqual(deleted.sort(), ["item", "loc", "pay", "ret"]);
+    assert.deepEqual(deleted.sort(), ["item", "loc", "offer", "pay", "ret"]);
     const names = s.stored.map((c) => c.endpoint);
     for (const n of [
       "POST ebay/api/identity/v1/oauth2/token #refresh_token",
@@ -465,6 +466,7 @@ describe("ebay-capture (sandbox)", () => {
       "POST ebay/api/sell/account/v1/program/opt_in #409",
       "POST ebay/api/sell/inventory/v1/offer/:offerId/publish #refused",
       "PUT ebay/api/sell/inventory/v1/offer/:offerId",
+      "DELETE ebay/api/sell/inventory/v1/offer/:offerId",
       "DELETE ebay/api/sell/inventory/v1/inventory_item/:sku",
       "GET ebay/api/sell/fulfillment/v1/order",
     ]) {
@@ -473,6 +475,44 @@ describe("ebay-capture (sandbox)", () => {
     assert.ok(stub.calls.every((c) => c.host.includes("sandbox")));
     assert.ok(!JSON.stringify(s.stored).includes("ACCESS"), "a token value never reaches the fake");
     assert.equal(stub.calls.find((c) => c.path === "/sell/fulfillment/v1/order").query.limit, "1");
+  });
+
+  it("deletes the offer before the item, and a refused (400) or missing (404) offer delete stores nothing and fails nothing (the item delete removes the offer)", async () => {
+    for (const status of [404, 400]) {
+      const order = [];
+      const { routes } = sandboxRoutes({
+        "DELETE /sell/inventory/v1/offer/9": () => (order.push("offer"), { status, body: { errors: [{ errorId: 25713 }] } }),
+        [`DELETE /sell/inventory/v1/inventory_item/${SBX_SKU}`]: () => (order.push("item"), { status: 204 }),
+      });
+      const { api: a } = api("sandbox", routes);
+      const s = sink();
+      const out = await runSandboxCapture({ api: a, sink: s, now: NOW, publicKeyId: null, report: () => {} });
+      assert.equal(out.ok, true, JSON.stringify(out));
+      assert.deepEqual(out.leftovers, []);
+      assert.ok(!s.stored.some((c) => c.endpoint === "DELETE ebay/api/sell/inventory/v1/offer/:offerId"), `HTTP ${status} is not stored`);
+      // one try, then the item (whose delete takes the offer with it, so the cleanup does not try again)
+      assert.deepEqual(order, ["offer", "item"]);
+    }
+    const order = [];
+    const { routes } = sandboxRoutes({ "DELETE /sell/inventory/v1/offer/9": () => (order.push("offer"), { status: 204 }), [`DELETE /sell/inventory/v1/inventory_item/${SBX_SKU}`]: () => (order.push("item"), { status: 204 }) });
+    const { api: a } = api("sandbox", routes);
+    await runSandboxCapture({ api: a, sink: sink(), now: NOW, publicKeyId: null, report: () => {} });
+    assert.deepEqual(order, ["offer", "item"], "a deleted offer is not deleted again in the cleanup");
+  });
+
+  it("a run that stops after the offer was made still tries the offer delete once in the cleanup, 404 tolerated", async () => {
+    const order = [];
+    const { routes } = sandboxRoutes({
+      "GET /sell/fulfillment/v1/order": () => ({ status: 401, body: { errors: [{ errorId: 1001 }] } }),
+      "POST /sell/inventory/v1/offer/9/publish": () => ({ status: 400, body: { errors: [{ errorId: 25007 }] } }),
+      "DELETE /sell/inventory/v1/offer/9": () => (order.push("offer"), { status: order.length === 1 ? 400 : 404, body: { errors: [{ errorId: 25713 }] } }),
+    });
+    const { api: a } = api("sandbox", routes);
+    const out = await runSandboxCapture({ api: a, sink: sink(), now: NOW, publicKeyId: null, report: () => {} });
+    assert.equal(out.ok, false);
+    assert.match(out.reason, /unauthorized/);
+    assert.deepEqual(out.leftovers, []);
+    assert.equal(order.length, 2, "once in the run (refused), once in the cleanup (404 is fine)");
   });
 
   it("stops on the first 401, still removes what it made, and stores nothing", async () => {

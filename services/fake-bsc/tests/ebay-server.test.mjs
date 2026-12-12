@@ -483,6 +483,53 @@ describe("fake eBay: the seller flow NB drives (rows 1-4, 6, 9-12)", () => {
     assert.equal((await ebay(fake, "GET", `${INV}/offer?sku=NB2-w-NM`, { token: tok })).status, 404);
   });
 
+  it("DELETE offer: 204 with no body removes the offer; a fresh bulk create for the SKU is 201, not 25002; a second delete is 404/25713", async () => {
+    const sku = "NB2-del-NM";
+    assert.equal((await ebay(fake, "POST", `${INV}/bulk_create_or_replace_inventory_item`, { token: tok, body: { requests: [item(sku)] } })).status, 200);
+    const first = await ebay(fake, "POST", `${INV}/bulk_create_offer`, { token: tok, body: { requests: [offer(sku, policies)] } });
+    const offerId = first.body.responses[0].offerId;
+    // While the offer stands, a second create for the SKU is 25002 (NB adopts it).
+    const dup = await ebay(fake, "POST", `${INV}/bulk_create_offer`, { token: tok, body: { requests: [offer(sku, policies)] } });
+    assert.equal(dup.body.responses[0].errors[0].errorId, 25002);
+    const del = await ebay(fake, "DELETE", `${INV}/offer/${offerId}`, { token: tok });
+    assert.equal(del.status, 204);
+    assert.ok(del.body === undefined || del.body === null || del.body === "", "no body");
+    assert.equal((await ebay(fake, "GET", `${INV}/offer?sku=${sku}`, { token: tok })).status, 404);
+    // The SKU can take a new offer, and the item is untouched.
+    assert.equal((await ebay(fake, "GET", `${INV}/inventory_item/${sku}`, { token: tok })).status, 200);
+    const again = await ebay(fake, "POST", `${INV}/bulk_create_offer`, { token: tok, body: { requests: [offer(sku, policies)] } });
+    assert.equal(again.status, 200);
+    assert.equal(again.body.responses[0].statusCode, 201);
+    const newId = again.body.responses[0].offerId;
+    assert.notEqual(newId, offerId);
+    // The deleted id is gone: update, publish and a second delete all say so; the new offer is not touched.
+    const { sku: _s, marketplaceId: _m, format: _f, ...update } = offer(sku, policies);
+    const refused = (r, label) => {
+      assert.equal(r.status, 404, label);
+      assert.equal(r.body.errors[0].errorId, 25713, label);
+    };
+    refused(await ebay(fake, "DELETE", `${INV}/offer/${offerId}`, { token: tok }), "second delete");
+    refused(await ebay(fake, "PUT", `${INV}/offer/${offerId}`, { token: tok, body: update }), "update of the deleted id");
+    refused(await ebay(fake, "POST", `${INV}/offer/${offerId}/publish`, { token: tok }), "publish of the deleted id");
+    assert.equal((await ebay(fake, "GET", `${INV}/offer?sku=${sku}`, { token: tok })).body.offers[0].offerId, newId);
+  });
+
+  it("DELETE offer: an unknown id is 404/25713; an offer of the other seller or namespace is not found either", async () => {
+    const r = await ebay(fake, "DELETE", `${INV}/offer/4040404040`, { token: tok });
+    assert.equal(r.status, 404);
+    assert.equal(r.body.errors[0].errorId, 25713);
+    const { offerId } = await list(fake, tok, "NB2-del-own-NM", policies);
+    const stranger = (await connect(fake, "flow-del-other")).access;
+    assert.equal((await ebay(fake, "DELETE", `${INV}/offer/${offerId}`, { token: stranger })).status, 404);
+    assert.equal((await ebay(fake, "GET", `${INV}/offer?sku=NB2-del-own-NM`, { token: tok })).body.offers[0].offerId, offerId);
+  });
+
+  it("DELETE offer of a published offer just removes it (UNVERIFIED against eBay; CONTRACT says so)", async () => {
+    const { offerId } = await list(fake, tok, "NB2-del-live-NM", policies);
+    assert.equal((await ebay(fake, "DELETE", `${INV}/offer/${offerId}`, { token: tok })).status, 204);
+    assert.equal((await ebay(fake, "GET", `${INV}/offer?sku=NB2-del-live-NM`, { token: tok })).status, 404);
+  });
+
   it("inventory_item lists by PAGE offset, as eBay does", async () => {
     const own = (await connect(fake, "flow-page")).access;
     await ebay(fake, "POST", `${INV}/bulk_create_or_replace_inventory_item`, { token: own, body: { requests: ["A", "B", "C"].map((s) => item(`NB2-${s}-NM`)) } });
@@ -681,6 +728,21 @@ describe("fake eBay: faults", () => {
     assert.equal(bulk.status, 400);
     assert.deepEqual(bulk.body.responses.map((e) => e.sku), ["A", "B"]);
     assert.deepEqual(bulk.body.responses[1].errors.map((e) => e.errorId), [25007, 25001]);
+  });
+
+  it("a 25604 fault on PUT offer answers eBay's envelope with production's text (NEO-801: a draft offer NB cannot update)", async () => {
+    await faults([{ match: { method: "PUT", pathTemplate: "ebay/api/sell/inventory/v1/offer/:offerId" }, kind: "ebayError", status: 400, errorIds: [25604], times: 1 }]);
+    const r = await ebay(fake, "PUT", `${INV}/offer/123`, { token: tok, body: {} });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.errors.length, 1);
+    const e = r.body.errors[0];
+    assert.equal(e.errorId, 25604);
+    assert.equal(e.domain, "API_INVENTORY");
+    assert.equal(e.message, "Seller Inventory Service can not publish the data. Availability not found.");
+    // The DELETE the recovery then sends is a different method: the fault does not match it.
+    assert.equal((await ebay(fake, "DELETE", `${INV}/offer/123`, { token: tok })).body.errors[0].errorId, 25713);
+    // times: 1, so the next PUT is the real answer (no such offer).
+    assert.equal((await ebay(fake, "PUT", `${INV}/offer/123`, { token: tok, body: {} })).body.errors[0].errorId, 25713);
   });
 
   it("unauthorized answers 401 for `times`, then the call goes through (NB refreshes and retries)", async () => {
@@ -1236,6 +1298,8 @@ describe("fake eBay (audit): error ids and caps", () => {
     refused(await ebay(fake, "PUT", `${INV}/offer/4040404040`, { token: tok, body: update }), 404, 25713, "PUT offer");
     refused(await ebay(fake, "POST", `${INV}/offer/4040404040/publish`, { token: tok }), 404, 25713, "publish");
     refused(await ebay(fake, "POST", `${INV}/offer/4040404040/withdraw`, { token: tok }), 404, 25713, "withdraw");
+    refused(await ebay(fake, "DELETE", `${INV}/offer/4040404040`, { token: tok }), 404, 25713, "DELETE offer");
+    refused(await ebay(fake, "DELETE", `${INV}/offer/${"x".repeat(65)}`, { token: tok }), 404, 25713, "DELETE offer, a bad id");
     refused(await ebay(fake, "GET", `${INV}/offer?sku=NB2-nope-NM`, { token: tok }), 404, 25713, "GET offer?sku=");
   });
 

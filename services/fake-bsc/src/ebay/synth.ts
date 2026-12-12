@@ -424,6 +424,18 @@ function updateOffer(s: EbaySellerState, offerId: string, body: unknown): EbayAn
   return { status: 204 };
 }
 
+/**
+ * DELETE offer/{offerId}: 204 with no body. Deleting a PUBLISHED offer just
+ * removes it here (UNVERIFIED: eBay may refuse, or end the listing first).
+ */
+function deleteOffer(s: EbaySellerState, offerId: string): EbayAnswer {
+  const o = s.offers.get(offerId);
+  if (!o) return err(404, 25713);
+  s.offers.delete(offerId);
+  if (s.offerBySku.get(o.sku) === offerId) s.offerBySku.delete(o.sku);
+  return { status: 204 };
+}
+
 function getOffers(s: EbaySellerState, query: URLSearchParams): EbayAnswer {
   const sku = query.get("sku");
   if (!isStr(sku, SKU_MAX)) return err(400, 25709);
@@ -824,6 +836,8 @@ export function answerSeller(s: EbaySellerState, call: SellerCall): SellerResult
       return getOffers(s, call.query);
     case "updateOffer":
       return ID_RE.test(p.offerId) ? updateOffer(s, p.offerId, call.body) : err(404, 25713);
+    case "deleteOffer":
+      return ID_RE.test(p.offerId) ? deleteOffer(s, p.offerId) : err(404, 25713);
     case "publishOffer":
       return ID_RE.test(p.offerId) ? publish(s, p.offerId) : err(404, 25713);
     case "withdrawOffer":

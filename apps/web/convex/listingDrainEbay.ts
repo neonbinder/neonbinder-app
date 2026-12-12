@@ -656,7 +656,7 @@ export const EBAY_STEP_SAYS: Record<EbayStep | "aspects", { refused: string; bus
     busy: "eBay wasn't taking prices just now. This set catches up on the next sync, or press Sync.",
   },
   publish: {
-    refused: "eBay wouldn't put this set's listings live. Check eBay's Seller Hub for a selling limit or an account hold, then press Sync.",
+    refused: "eBay wouldn't put this set's listings live.",
     busy: "eBay wasn't putting listings live just now. They go up on the next sync, or press Sync.",
   },
   withdraw: {
@@ -674,7 +674,7 @@ export const EBAY_CARD_REJECTED: Record<EbayStep, string> = {
   photos: "Its photos didn't go through. Check them on the card, then press Sync.",
   items: "Its card details (title, photos or facts) didn't pass. Check the card, then press Sync.",
   offers: "Its price or your eBay shipping, payment and returns picks didn't pass. Check them in Profile → Credentials → eBay, then press Sync.",
-  publish: "It didn't go live. Check eBay's Seller Hub for a selling limit, then press Sync.",
+  publish: "It didn't go live.",
   withdraw: "eBay didn't take NeonBinder's zero for this listing.",
 };
 

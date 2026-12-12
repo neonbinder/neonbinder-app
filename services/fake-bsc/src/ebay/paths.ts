@@ -28,6 +28,7 @@ export type EbayOp =
   | "bulkPriceQuantity"
   | "getOffers"
   | "updateOffer"
+  | "deleteOffer"
   | "publishOffer"
   | "withdrawOffer"
   | "listItems"
@@ -67,6 +68,7 @@ export const EBAY_ROUTES: readonly Route[] = [
   { op: "bulkPriceQuantity", method: "POST", template: `${API}/sell/inventory/v1/bulk_update_price_quantity` },
   { op: "getOffers", method: "GET", template: `${API}/sell/inventory/v1/offer` },
   { op: "updateOffer", method: "PUT", template: `${API}/sell/inventory/v1/offer/:offerId` },
+  { op: "deleteOffer", method: "DELETE", template: `${API}/sell/inventory/v1/offer/:offerId` },
   { op: "publishOffer", method: "POST", template: `${API}/sell/inventory/v1/offer/:offerId/publish` },
   { op: "withdrawOffer", method: "POST", template: `${API}/sell/inventory/v1/offer/:offerId/withdraw` },
   { op: "listItems", method: "GET", template: `${API}/sell/inventory/v1/inventory_item` },

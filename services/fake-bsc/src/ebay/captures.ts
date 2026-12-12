@@ -38,6 +38,7 @@ export const EBAY_CAPTURE_ENDPOINTS: readonly string[] = Object.freeze([
   endpointName("bulkOffers"),
   endpointName("updateOffer"),
   endpointName("publishOffer", REFUSED),
+  endpointName("deleteOffer"),
   endpointName("deleteItem"),
   // Writes only production accepts (`ebay-capture --prod`)
   endpointName("uploadImage"),
@@ -70,6 +71,7 @@ export const EBAY_REQUIRED_CAPTURES: readonly string[] = Object.freeze([
   endpointName("enableLocation"),
   endpointName("updateOffer"),
   endpointName("publishOffer", REFUSED),
+  endpointName("deleteOffer"),
   // Production only (`ebay-capture --prod`)
   endpointName("uploadImage"),
   endpointName("getImage"),
