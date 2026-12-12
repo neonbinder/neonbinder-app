@@ -521,6 +521,8 @@ describe("fake eBay: the seller flow NB drives (rows 1-4, 6, 9-12)", () => {
     const { offerId } = await list(fake, tok, "NB2-del-own-NM", policies);
     const stranger = (await connect(fake, "flow-del-other")).access;
     assert.equal((await ebay(fake, "DELETE", `${INV}/offer/${offerId}`, { token: stranger })).status, 404);
+    const otherSeller = (await connect(fake, NS, "alt")).access;
+    assert.equal((await ebay(fake, "DELETE", `${INV}/offer/${offerId}`, { token: otherSeller })).status, 404);
     assert.equal((await ebay(fake, "GET", `${INV}/offer?sku=NB2-del-own-NM`, { token: tok })).body.offers[0].offerId, offerId);
   });
 
