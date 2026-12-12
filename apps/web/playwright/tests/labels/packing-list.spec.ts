@@ -46,15 +46,26 @@ const OTHER_RECIPIENT = "Scan Fixture Empty Buyer";
 const LABEL_HISTORY = "/print/labels";
 const MISS = "We can't find that order number. Check it and try again.";
 
-/** Phone only: every sleeve of the list lies wholly inside the screen's width, none cut off or pushed sideways. */
+/**
+ * Phone only: every sleeve of the list lies wholly inside the screen's width, none cut off or pushed sideways.
+ * Width only: a sleeve may run past the fold (the page scrolls down to it), so each line's box is read against
+ * the screen's left and right edges, not `toBeInViewport({ ratio: 1 })`, which also demands its whole height.
+ * Nothing is scrolled first, so a line pushed past the right edge is read where the layout put it.
+ */
 async function expectListFitsThePhone(lines: Locator) {
+  const { width } = lines.page().viewportSize()!;
   const count = await lines.count();
   expect(count).toBeGreaterThan(0);
-  for (let i = 0; i < count; i++) {
-    const line = lines.nth(i);
-    await line.scrollIntoViewIfNeeded();
-    await expect(line).toBeInViewport({ ratio: 1 });
-  }
+  const offTheScreen = async () => {
+    const out: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const box = await lines.nth(i).boundingBox();
+      if (!box) out.push(`line ${i + 1} is not drawn`);
+      else if (box.x < 0 || box.x + box.width > width) out.push(`line ${i + 1} spans ${box.x}..${box.x + box.width}`);
+    }
+    return out;
+  };
+  await expect.poll(offTheScreen, { message: `every line lies within the screen's 0..${width} px` }).toEqual([]);
 }
 
 /**
