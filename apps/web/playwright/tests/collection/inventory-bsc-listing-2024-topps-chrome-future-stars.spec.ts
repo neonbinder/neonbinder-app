@@ -1022,6 +1022,14 @@ test(
       await expect(viewerSaid(EDIT_LANDED)).toBeVisible({ timeout: EDIT_LANDS });
       await page.keyboard.press("Escape");
       await expect(viewer).toBeHidden();
+      // NEO-793, queued proven on every run: the landed edit queued A again, and
+      // BuySportsCards has no per-card record, so a pending row reads queued (blue)
+      // even on a card the run listed (`bscListedOn`). This is the same few-second
+      // window the queue read below asserts hard (a poll inside it is a rare red,
+      // read as such from the ledger), so it does not hang on the poll losing the
+      // race the way the pre-Sync read above does (that one is held to its branch).
+      await expect(listedOnChips(line.drawer)).toHaveText([BSC_QUEUED, "eBay, off", "MySlabs, off"]);
+      await expectAccessible(page, { within: line.drawer, label: "Card drawer, Listed on: queued for BuySportsCards" });
       await line.drawer.getByRole("button", { name: "Close card detail" }).click();
       await expect(line.drawer).toBeHidden();
     }

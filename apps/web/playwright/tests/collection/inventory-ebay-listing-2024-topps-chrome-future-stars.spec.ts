@@ -987,6 +987,20 @@ test(
     await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=checklists/);
     await emptyBoxCards(page, FUTURE_STARS, boxName, [c], isMobile, "reopened");
+    // NEO-793, eBay queued: the write queued the third card, which was never live on
+    // eBay (held for its photo), so its panel reads queued (blue). A card live there
+    // reads on even with a row pending (an edit to a listing that is up,
+    // `ebayListedOn`), so 5a's relisted card cannot show it. Read in the same
+    // seconds-long window the queue read below asserts hard (a poll inside it is a
+    // rare red), and before the press, which drains the row.
+    {
+      const drawer = page.getByRole("dialog", { name: new RegExp(`^${escapeRegExp(SET_LABEL)} ${escapeRegExp(c)}`) });
+      await checklist.getByRole("button", { name: `Details for ${c}`, exact: true }).click();
+      await expect(listedOnChips(drawer)).toHaveText([BSC_NOT_SYNCING, "eBay, queued", MYSLABS_OFF]);
+      await expectAccessible(page, { within: drawer, label: "Card drawer, Listed on: queued for eBay" });
+      await drawer.getByRole("button", { name: "Close card detail" }).click();
+      await expect(drawer).toBeHidden();
+    }
     await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=sync/);
     const queuedList = tab.queue();
