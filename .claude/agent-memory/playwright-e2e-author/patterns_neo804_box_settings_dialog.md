@@ -1,6 +1,6 @@
 ---
 name: patterns-neo804-box-settings-dialog
-description: NEO-804 box settings dialog handles - openBoxSettings, toggles inside a modal, status/Undo only after the dialog closes, Escape to close
+description: NEO-804 box settings dialog handles - openBoxSettings, toggles inside a modal, in-dialog status/alert, focus before selectOption, Escape to close
 metadata:
   type: project
 ---
@@ -28,6 +28,17 @@ settings", Done only, no name fields or Delete). Binders keep "Binder settings" 
   leaves it, and a row pick's focus-follow (BoxDesk `focusTo`) lands when the move resolves: after a
   "Row for ..." pick, assert the "<card> is in Row N." status AND the new row's picker `toBeFocused()`
   before opening Share, or the late focus jump closes the panel (radio "detached").
+- Since the desk guards its focus-follow (it moves focus to the new picker only when focus was still
+  in the desk or on body), `selectOption` alone leaves focus where the last click put it (a shelf spine,
+  a tab) and `toBeFocused()` on the picker goes red. Focus the picker first (`picker.focus()`), as a
+  user does, then `selectOption`.
+- In-dialog live regions: `dialog.getByRole("status")` is exactly one node, so a flip is
+  `toHaveText("<box> is sorted by set.")` while open. Two alert nodes (a flip's and a save's): filter by
+  text. Box names are NOT unique (no sibling-name refusal); the cheap Save refusal is a name over 60
+  characters ("That name is too long. Keep it under 60 characters.").
+- Edit label in Box settings swaps the dialog for "Tape label for <box>" (Cancel / Save label); Print
+  label's href carries `?name=<box>`. Binders and boxes share one link-name space: a box's Share "Link
+  name" set to a binder's says "Another of your binders or boxes already uses <slug>. ..." as an alert.
 - Public profile tile for a box reads "<box> , box 1 card" (sr-only span adds a space): match
   `^<box>\s*, box\b`, never exact.
 - Planting "Share on Unsorted" needs both guards: `openView.ts` (`!container.system`) and
