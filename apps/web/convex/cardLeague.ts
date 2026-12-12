@@ -9,6 +9,9 @@
  * operator is asked; never guessed." So, from NB rows only:
  *
  *   - the card's teams all carry one league → that league;
+ *   - the card has no team and its players carry exactly one league between
+ *     them (NEO-792, a tennis player's tour) → that league; two or more →
+ *     none; none carry one → the set rule below;
  *   - the card has no team and its set has exactly one league → that league;
  *   - anything else — teams in two leagues, any team without a league, no
  *     team in a many-league (or league-less) set → no league, for an admin to
@@ -70,6 +73,8 @@ import {
   type SelectorLeagueCache,
 } from "./lib/selectorLeagues";
 import { pageCardTeamLinksForTeam, teamHasCardTeamLinks } from "./cardTeamLinks";
+import { pageCardPlayerLinksForPlayer, playerHasCardLinks } from "./cardPlayerLinks";
+import { isTeamlessSport } from "./lib/teamlessSport";
 
 // ───────────────────────────────────────────────────────────────────────────
 // The pure rules
@@ -83,9 +88,19 @@ import { pageCardTeamLinksForTeam, teamHasCardTeamLinks } from "./cardTeamLinks"
 export function deriveCardLeagueId<L extends string>(input: {
   teamLeagueIds: ReadonlyArray<L | null>;
   setLeagueIds: ReadonlyArray<L>;
+  /**
+   * NEO-792 — the leagues of the card's players that carry one (a player
+   * with none contributes nothing). Read only when the card has no team:
+   * exactly one distinct league → it; two or more → none; none → the set rule.
+   */
+  playerLeagueIds?: ReadonlyArray<L>;
 }): L | undefined {
-  const { teamLeagueIds, setLeagueIds } = input;
+  const { teamLeagueIds, setLeagueIds, playerLeagueIds } = input;
   if (teamLeagueIds.length === 0) {
+    const distinctPlayer = [...new Set(playerLeagueIds ?? [])];
+    if (distinctPlayer.length > 0) {
+      return distinctPlayer.length === 1 ? distinctPlayer[0] : undefined;
+    }
     const distinctSet = [...new Set(setLeagueIds)];
     return distinctSet.length === 1 ? distinctSet[0] : undefined;
   }
@@ -120,11 +135,13 @@ export function cardLeagueBlankReason(
  */
 export type CardLeagueCache = {
   teamLeague: Map<string, Id<"leagues"> | null>;
+  /** NEO-792 — each player's own league (`null` = none, or the player is gone). */
+  playerLeague: Map<string, Id<"leagues"> | null>;
   setLeagues: SelectorLeagueCache;
 };
 
 export function newCardLeagueCache(): CardLeagueCache {
-  return { teamLeague: new Map(), setLeagues: newSelectorLeagueCache() };
+  return { teamLeague: new Map(), playerLeague: new Map(), setLeagues: newSelectorLeagueCache() };
 }
 
 type ReadCtx = Pick<QueryCtx, "db">;
@@ -145,22 +162,65 @@ export async function teamLeagueIdsFor(
   return out;
 }
 
-/** The league a NEW card under `selectorOptionId` with these teams is born with. */
-export async function deriveNewCardLeagueId(
+/**
+ * NEO-792 — the leagues the given players carry (a player with none, or one
+ * that is gone, contributes nothing), one read per player per transaction.
+ */
+export async function playerLeagueIdsFor(
   ctx: ReadCtx,
-  card: { selectorOptionId: Id<"selectorOptions">; teamOnCardIds?: ReadonlyArray<Id<"teams">> },
+  playerIds: ReadonlyArray<Id<"players">> | undefined,
+  cache: CardLeagueCache,
+): Promise<Array<Id<"leagues">>> {
+  const out: Array<Id<"leagues">> = [];
+  for (const playerId of new Set(playerIds ?? [])) {
+    if (!cache.playerLeague.has(playerId)) {
+      const player = await ctx.db.get(playerId);
+      cache.playerLeague.set(playerId, player?.leagueId ?? null);
+    }
+    const leagueId = cache.playerLeague.get(playerId);
+    if (leagueId) out.push(leagueId);
+  }
+  return out;
+}
+
+/**
+ * The league a card with these teams and players takes: the one rule behind
+ * insert, the settle seam and the cascades. The set and the players are read
+ * only when they can decide: a card with teams never asks either.
+ */
+async function deriveLeagueFor(
+  ctx: ReadCtx,
+  card: {
+    selectorOptionId: Id<"selectorOptions">;
+    teamOnCardIds?: ReadonlyArray<Id<"teams">>;
+    playerIds?: ReadonlyArray<Id<"players">>;
+  },
   cache: CardLeagueCache,
 ): Promise<Id<"leagues"> | undefined> {
   const teamLeagueIds = await teamLeagueIdsFor(ctx, card.teamOnCardIds, cache);
-  // The set is read only when it can decide: a card with teams never asks it.
-  const setLeagueIds =
-    teamLeagueIds.length === 0
-      ? await effectiveSetLeagueIds(ctx, card.selectorOptionId, cache.setLeagues)
-      : [];
-  return deriveCardLeagueId({ teamLeagueIds, setLeagueIds });
+  if (teamLeagueIds.length > 0) return deriveCardLeagueId({ teamLeagueIds, setLeagueIds: [] });
+  const playerLeagueIds = await playerLeagueIdsFor(ctx, card.playerIds, cache);
+  const setLeagueIds = await effectiveSetLeagueIds(ctx, card.selectorOptionId, cache.setLeagues);
+  return deriveCardLeagueId({ teamLeagueIds, setLeagueIds, playerLeagueIds });
 }
 
-export type LeagueSettleCard = Pick<Doc<"cardChecklist">, "_id" | "selectorOptionId" | "leagueId">;
+/** The league a NEW card under `selectorOptionId` with these teams and players is born with. */
+export async function deriveNewCardLeagueId(
+  ctx: ReadCtx,
+  card: {
+    selectorOptionId: Id<"selectorOptions">;
+    teamOnCardIds?: ReadonlyArray<Id<"teams">>;
+    playerIds?: ReadonlyArray<Id<"players">>;
+  },
+  cache: CardLeagueCache,
+): Promise<Id<"leagues"> | undefined> {
+  return deriveLeagueFor(ctx, card, cache);
+}
+
+export type LeagueSettleCard = Pick<Doc<"cardChecklist">, "_id" | "selectorOptionId" | "leagueId"> &
+  // NEO-792 — read when the card has no team; a caller that passes none asks
+  // the rule as it stood (set only).
+  Partial<Pick<Doc<"cardChecklist">, "playerIds">>;
 
 /**
  * The league a stored card takes once it carries `teamOnCardIds` — always
@@ -175,12 +235,11 @@ export async function settledCardLeagueId(
   teamOnCardIds: ReadonlyArray<Id<"teams">> | undefined,
   cache: CardLeagueCache,
 ): Promise<Id<"leagues"> | undefined> {
-  const teamLeagueIds = await teamLeagueIdsFor(ctx, teamOnCardIds, cache);
-  const setLeagueIds =
-    teamLeagueIds.length === 0
-      ? await effectiveSetLeagueIds(ctx, card.selectorOptionId, cache.setLeagues)
-      : [];
-  return deriveCardLeagueId({ teamLeagueIds, setLeagueIds });
+  return deriveLeagueFor(
+    ctx,
+    { selectorOptionId: card.selectorOptionId, teamOnCardIds, playerIds: card.playerIds },
+    cache,
+  );
 }
 
 /**
@@ -201,6 +260,32 @@ export async function settleCardLeague(
     await ctx.db.patch(card._id, { leagueId: next });
   }
   return next;
+}
+
+/**
+ * NEO-792 — re-derive a stored card's league after its PLAYER set changed
+ * (`syncCardPlayerLinks`, the one seam every `playerIds` writer passes).
+ * Runs only when the card has no team and a player in the old or the new set
+ * carries a league, so an admin's pick on a teamless card whose players carry
+ * none is never overwritten. Patches only when the answer differs.
+ */
+export async function settleCardLeagueAfterPlayerChange(
+  ctx: Pick<MutationCtx, "db">,
+  cardId: Id<"cardChecklist">,
+  oldPlayerIds: ReadonlyArray<Id<"players">>,
+  newPlayerIds: ReadonlyArray<Id<"players">> | undefined,
+  cache: CardLeagueCache,
+): Promise<void> {
+  const card = await ctx.db.get(cardId);
+  if (!card || (card.teamOnCardIds ?? []).length > 0) return;
+  const carried = await playerLeagueIdsFor(ctx, [...oldPlayerIds, ...(newPlayerIds ?? [])], cache);
+  if (carried.length === 0) return;
+  const next = await deriveLeagueFor(
+    ctx,
+    { selectorOptionId: card.selectorOptionId, teamOnCardIds: [], playerIds: newPlayerIds },
+    cache,
+  );
+  if (next !== card.leagueId) await ctx.db.patch(card._id, { leagueId: next });
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -236,7 +321,8 @@ async function summariesFor(
  *    the set's included (the select de-duplicates);
  *  - `blankReason`: when `current` is null, why the teams gave no answer
  *    ("noTeam", "teamsInDifferentLeagues", "teamWithoutLeague"); null
- *    otherwise.
+ *    otherwise, and null for a card in a teamless sport (NEO-792: it lists
+ *    without a League).
  *
  * Admin: the card panel is operator tooling, as `getCardChecklist` is. A card
  * that is gone answers an empty shape rather than throwing, so a panel open on
@@ -258,11 +344,15 @@ export const cardLeagueOptions = query({
     const currentRow = card.leagueId ? await ctx.db.get(card.leagueId) : null;
     const setLeagueIds = await effectiveSetLeagueIds(ctx, card.selectorOptionId, cache.setLeagues);
     const teamLeagueIds = await teamLeagueIdsFor(ctx, card.teamOnCardIds, cache);
+    // NEO-792 — a teamless sport's cards list without a League, so there is
+    // nothing to explain: no blank reason. Read off the sport's NB flag.
+    const sportRow = currentRow ? null : await ctx.db.get(card.sportId);
     return {
       current: currentRow ? toLeagueSummary(currentRow) : null,
       setLeagues: await summariesFor(ctx, setLeagueIds),
       sportLeagues: await sportLeagueSummaries(ctx, card.sportId),
-      blankReason: currentRow ? null : cardLeagueBlankReason(teamLeagueIds),
+      blankReason:
+        currentRow || isTeamlessSport(sportRow) ? null : cardLeagueBlankReason(teamLeagueIds),
     };
   },
 });
@@ -496,6 +586,8 @@ export const cascadeSetLeagues = internalMutation({
     let nodeIndex = args.nodeIndex ?? 0;
     let cursor = args.cursor;
     let budget = LEAGUE_CASCADE_CARD_PAGE;
+    // NEO-792 — the players' leagues, read once per player for the page.
+    const cache = newCardLeagueCache();
     while (nodeIndex < nodeIds.length && budget > 0) {
       const nodeId = nodeIds[nodeIndex];
       const after = cursor;
@@ -508,18 +600,42 @@ export const cascadeSetLeagues = internalMutation({
             : q.eq("selectorOptionId", nodeId).gt("_creationTime", after),
         )
         .take(requested);
+      let last: (typeof rows)[number] | undefined;
+      let stopped = false;
       for (const card of rows) {
+        // NEO-792 — the player reads below spend the same budget as the card
+        // reads, so a page of teamless cards cannot read more than the budget.
+        if (budget <= 0) {
+          stopped = true;
+          break;
+        }
+        last = card;
         budget -= 1;
         if ((card.teamOnCardIds ?? []).length > 0) continue;
         const follows = card.leagueId === undefined || card.leagueId === args.previousLeagueId;
-        if (!follows || card.leagueId === args.nextLeagueId) continue;
-        await ctx.db.patch(card._id, { leagueId: args.nextLeagueId });
+        if (!follows) continue;
+        // NEO-792 — a card whose players carry a league keeps what they say
+        // (one → it, two or more → none); the set's league decides only when
+        // none of them carries one.
+        const playersRead = cache.playerLeague.size;
+        const playerLeagueIds = await playerLeagueIdsFor(ctx, card.playerIds, cache);
+        budget -= cache.playerLeague.size - playersRead;
+        const target =
+          playerLeagueIds.length > 0
+            ? deriveCardLeagueId({
+                teamLeagueIds: [],
+                setLeagueIds: [],
+                playerLeagueIds,
+              })
+            : args.nextLeagueId;
+        if (card.leagueId === target) continue;
+        await ctx.db.patch(card._id, { leagueId: target });
       }
-      if (rows.length < requested) {
+      if (!stopped && rows.length < requested) {
         nodeIndex += 1;
         cursor = undefined;
-      } else {
-        cursor = rows[rows.length - 1]._creationTime;
+      } else if (last) {
+        cursor = last._creationTime;
       }
     }
     if (nodeIndex < nodeIds.length) {
@@ -604,6 +720,82 @@ export const recomputeTeamCards = internalMutation({
     if (!page.isDone) {
       await ctx.scheduler.runAfter(0, internal.cardLeague.recomputeTeamCards, {
         teamId: args.teamId,
+        ...(args.previousLeagueId ? { previousLeagueId: args.previousLeagueId } : {}),
+        cursor: page.continueCursor,
+      });
+    }
+    return null;
+  },
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// A player's own league changed (NEO-792)
+// ───────────────────────────────────────────────────────────────────────────
+
+/** Links examined per `recomputePlayerCards` invocation (a card read + at most a patch, plus its players). */
+export const PLAYER_LEAGUE_RECOMPUTE_PAGE = 150;
+
+/**
+ * Schedule `recomputePlayerCards` for a player whose `leagueId` just changed,
+ * only when some card carries the player (one indexed `.first()`), as
+ * `scheduleTeamLeagueRecompute` does for a team. Called by every writer of
+ * `players.leagueId` (`savePlayerFields`, the loader, the merge).
+ */
+export async function schedulePlayerLeagueRecompute(
+  ctx: MutationCtx,
+  playerId: Id<"players">,
+  previousLeagueId: Id<"leagues"> | undefined,
+): Promise<void> {
+  if (!(await playerHasCardLinks(ctx, playerId))) return;
+  await ctx.scheduler.runAfter(0, internal.cardLeague.recomputePlayerCards, {
+    playerId,
+    ...(previousLeagueId ? { previousLeagueId } : {}),
+  });
+}
+
+/**
+ * Re-settle the cards carrying one player after that player's league changed.
+ * Pages `cardPlayerLinks.by_player_and_sport`; a card with NO team follows when
+ * its league is absent, equals `previousLeagueId`, or is a league one of its
+ * own players currently carries, and is re-derived from ALL its LIVE players
+ * and set. A card with teams is never touched (its teams decide), and
+ * anything else is an admin's pick and stays.
+ */
+export const recomputePlayerCards = internalMutation({
+  args: {
+    playerId: v.id("players"),
+    previousLeagueId: v.optional(v.id("leagues")),
+    cursor: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const page = await pageCardPlayerLinksForPlayer(
+      ctx,
+      args.playerId,
+      args.cursor ?? null,
+      PLAYER_LEAGUE_RECOMPUTE_PAGE,
+    );
+    const cache = newCardLeagueCache();
+    for (const cardId of page.cardIds) {
+      const card = await ctx.db.get(cardId);
+      if (!card) continue;
+      if ((card.teamOnCardIds ?? []).length > 0) continue;
+      // A card follows when its league is absent, was this player's previous
+      // league, or is one of its own players' current leagues (so two players
+      // gaining leagues in sequence reach the full rule). Any other league is
+      // an admin's pick and stays.
+      const follows =
+        card.leagueId === undefined ||
+        card.leagueId === args.previousLeagueId ||
+        (await playerLeagueIdsFor(ctx, card.playerIds, cache)).includes(card.leagueId);
+      if (!follows) continue;
+      // The full rule over ALL of the card's players, never just this one.
+      const next = await deriveNewCardLeagueId(ctx, card, cache);
+      if (next !== card.leagueId) await ctx.db.patch(card._id, { leagueId: next });
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.cardLeague.recomputePlayerCards, {
+        playerId: args.playerId,
         ...(args.previousLeagueId ? { previousLeagueId: args.previousLeagueId } : {}),
         cursor: page.continueCursor,
       });

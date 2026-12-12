@@ -11,6 +11,7 @@ import { describe, expect, test } from "vitest";
 import {
   CARD_YEAR_TOLERANCE,
   careerSpan,
+  playerCareerSpan,
   spanCoversCardYear,
   stintCoversYear,
 } from "./career-span";
@@ -120,5 +121,67 @@ describe("NEO-285 — an undated stint carries no year evidence", () => {
 
   test("stintCoversYear is false for it", () => {
     expect(stintCoversYear({}, 2010, NOW)).toBe(false);
+  });
+});
+
+describe("NEO-792 — playerCareerSpan counts careerYears as one more stint", () => {
+  const stints = [
+    { fromYear: 1982, toYear: 1990 },
+    { fromYear: 1995, toYear: 2001 },
+  ];
+
+  test("stints only is identical to careerSpan", () => {
+    expect(playerCareerSpan({ teamYears: stints }, NOW)).toEqual(careerSpan(stints, NOW));
+    expect(playerCareerSpan({ teamYears: [{ fromYear: 2011 }] }, NOW)).toEqual(
+      careerSpan([{ fromYear: 2011 }], NOW),
+    );
+    expect(playerCareerSpan({}, NOW)).toBeNull();
+    expect(playerCareerSpan({ teamYears: [] }, NOW)).toBeNull();
+  });
+
+  test("careerYears only is its own bounds", () => {
+    expect(playerCareerSpan({ careerYears: { from: 2005, to: 2019 } }, NOW)).toEqual({
+      fromYear: 2005,
+      toYear: 2019,
+    });
+  });
+
+  test("an open to runs to the current year", () => {
+    expect(playerCareerSpan({ careerYears: { from: 2015 } }, NOW)).toEqual({
+      fromYear: 2015,
+      toYear: NOW,
+    });
+  });
+
+  test("a to without a from carries no year evidence, so no span (careerSpan skips it)", () => {
+    expect(playerCareerSpan({ careerYears: { to: 2010 } }, NOW)).toBeNull();
+    expect(playerCareerSpan({ teamYears: stints, careerYears: { to: 2030 } }, NOW)).toEqual(
+      careerSpan(stints, NOW),
+    );
+  });
+
+  test("an empty careerYears adds nothing", () => {
+    expect(playerCareerSpan({ teamYears: stints, careerYears: {} }, NOW)).toEqual(
+      careerSpan(stints, NOW),
+    );
+  });
+
+  test("careerYears widens the stints' outer bounds, never narrows them", () => {
+    expect(
+      playerCareerSpan({ teamYears: stints, careerYears: { from: 1979, to: 1985 } }, NOW),
+    ).toEqual({ fromYear: 1979, toYear: 2001 });
+    expect(
+      playerCareerSpan({ teamYears: stints, careerYears: { from: 1990, to: 2010 } }, NOW),
+    ).toEqual({ fromYear: 1982, toYear: 2010 });
+    expect(
+      playerCareerSpan({ teamYears: stints, careerYears: { from: 1990, to: 1992 } }, NOW),
+    ).toEqual({ fromYear: 1982, toYear: 2001 });
+  });
+
+  test("a stored from > to is widened to the pair, as careerSpan does", () => {
+    expect(playerCareerSpan({ careerYears: { from: 2010, to: 2004 } }, NOW)).toEqual({
+      fromYear: 2004,
+      toYear: 2010,
+    });
   });
 });

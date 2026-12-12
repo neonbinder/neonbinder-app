@@ -91,8 +91,16 @@ interface PackTrayProps {
   side?: TraySide;
   query: string;
   onQuery: (q: string) => void;
-  /** Every match, best first (the tray shows the first few); undefined while searching. */
+  /** The catalog page's matches, best first (the tray shows the first few); undefined while searching. */
   hits: readonly Card[] | undefined;
+  /**
+   * NEO-794: the cards held on this screen's side that the text matches (the
+   * first few of them, from the collector's own copies): the ones on the
+   * catalog page first, in catalog rank, then the rest newest touched.
+   */
+  owned: readonly Card[];
+  /** How many cards the collector holds on this side that match: all of them, not just `owned`. */
+  ownedCount: number;
   /** True when the store stopped at its cap. */
   truncated: boolean;
   /** The collector's copies of each hit, by card id; undefined while they load. */
@@ -150,6 +158,8 @@ export default function PackTray(props: PackTrayProps) {
     query,
     onQuery,
     hits,
+    owned: heldCards,
+    ownedCount,
     truncated,
     copiesByCard,
     containers,
@@ -273,8 +283,10 @@ export default function PackTray(props: PackTrayProps) {
   };
 
   const trimmed = query.trim();
-  const mine = list.filter((c) => owned(c.id));
-  const others = list.filter((c) => !owned(c.id));
+  // What you hold comes from your own copies (`owned`); the catalog page lists the rest.
+  const mine = heldCards;
+  const heldIds = new Set(mine.map((c) => c.id));
+  const others = list.filter((c) => !heldIds.has(c.id));
   const verb = wantMode ? "Want it" : aimedAt ? "Put here" : "Slot in";
   const registerAct = (card: Card) => (el: HTMLButtonElement | null) => {
     if (el) actButtons.current.set(card.id, el);
@@ -284,19 +296,19 @@ export default function PackTray(props: PackTrayProps) {
   let summary = "";
   if (trimmed) {
     const more = truncated ? ` Showing the first ${list.length}: add a word to narrow it.` : "";
-    if (!hits || (copiesByCard === undefined && list.length > 0)) summary = "Hunting…";
-    else if (list.length === 0) summary = `Nothing matches "${trimmed}". Try a year, a set and a last name.`;
+    if (!hits || (copiesByCard === undefined && (list.length > 0 || mine.length > 0))) summary = "Hunting…";
+    else if (list.length === 0 && ownedCount === 0) summary = `Nothing matches "${trimmed}". Try a year, a set and a last name.`;
     else if (wantMode)
       summary = `${list.length} ${list.length === 1 ? "card matches" : "cards match"}. Press Want it to put one on your Want List.${more}`;
     else if (tradeMode)
       summary =
-        mine.length === 0
+        ownedCount === 0
           ? `None of these are yours yet. Only cards you own can go up for trade.${more}`
-          : `${mine.length} in ${yours}. Press Up for trade on the one you'd swap.${more}`;
-    else if (mine.length === 0)
+          : `${ownedCount} in ${yours}. Press Up for trade on the one you'd swap.${more}`;
+    else if (ownedCount === 0)
       summary = `None in ${held} yet. ${others.length} in the catalog: drag one into ${props.sortedBox ? "the box" : `a ${stock ? "row" : "pocket"}`}, or press Slot in.${more}`;
     else
-      summary = `${mine.length} in ${held}${
+      summary = `${ownedCount} in ${held}${
         others.length ? `, ${others.length} more in the catalog` : ""
       }. Press where one lives to go straight to it.${more}`;
   }
@@ -446,6 +458,7 @@ export default function PackTray(props: PackTrayProps) {
                           card={card}
                           places={placesOf(copies, containers)}
                           quantity={copies.reduce((n, c) => n + c.quantity, 0)}
+                          loading={copiesByCard === undefined}
                           mode={mode}
                           wanted={wantMode && props.isWanted(card.id)}
                           moveTo={mode === "file" ? moveTo : null}
@@ -588,6 +601,7 @@ function OwnedCard({
   card,
   places,
   quantity,
+  loading,
   mode,
   wanted,
   moveTo,
@@ -603,6 +617,8 @@ function OwnedCard({
   card: Card;
   places: Place[];
   quantity: number;
+  /** The collector's copies of this card are still loading: nothing here may claim a count or act on them yet. */
+  loading: boolean;
   mode: TrayMode;
   wanted: boolean;
   moveTo: MoveTarget | null;
@@ -625,7 +641,7 @@ function OwnedCard({
       <div className="w-[88px] flex-none">
         <DragFace
           card={card}
-          name={`${label}, have ${quantity}${moves ? `. Drag to move it to ${moveTo.name}` : ""}`}
+          name={`${label}${loading ? "" : `, have ${quantity}`}${moves ? `. Drag to move it to ${moveTo.name}` : ""}`}
           lifted={lifted}
           disabled={mode === "trade"}
         />
@@ -673,12 +689,14 @@ function OwnedCard({
               type="button"
               variant="tertiary"
               size="1"
-              onClick={onTrade}
-              disabled={!canTrade}
-              aria-label={canTrade ? `Put ${label} up for trade` : `On the pile: ${label} is up for trade`}
-              className={ACT}
+              onClick={loading ? undefined : onTrade}
+              disabled={!canTrade && !loading}
+              // Stays focusable while the copies load; a press does nothing until they are in.
+              aria-disabled={loading || undefined}
+              aria-label={canTrade || loading ? `Put ${label} up for trade` : `On the pile: ${label} is up for trade`}
+              className={`${ACT} aria-disabled:cursor-wait aria-disabled:opacity-60`}
             >
-              {canTrade ? "Up for trade" : "On the pile"}
+              {canTrade || loading ? "Up for trade" : "On the pile"}
             </NeonButton>
           ) : (
             <>

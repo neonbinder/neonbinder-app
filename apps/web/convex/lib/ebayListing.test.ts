@@ -349,11 +349,18 @@ describe("League (NEO-569)", () => {
   });
 
   test("ebayLeagueMissing: only when the sport has leagues and the card has none", () => {
-    expect(ebayLeagueMissing({ league: undefined, sportHasLeagues: true })).toBe(true);
-    expect(ebayLeagueMissing({ league: "  ", sportHasLeagues: true })).toBe(true);
-    expect(ebayLeagueMissing({ league: "MLB", sportHasLeagues: true })).toBe(false);
+    const team = { sportIsTeamless: false };
+    expect(ebayLeagueMissing({ league: undefined, sportHasLeagues: true, ...team })).toBe(true);
+    expect(ebayLeagueMissing({ league: "  ", sportHasLeagues: true, ...team })).toBe(true);
+    expect(ebayLeagueMissing({ league: "MLB", sportHasLeagues: true, ...team })).toBe(false);
     // A sport with no leagues at all lists without the aspect, as before NEO-569.
-    expect(ebayLeagueMissing({ league: undefined, sportHasLeagues: false })).toBe(false);
+    expect(ebayLeagueMissing({ league: undefined, sportHasLeagues: false, ...team })).toBe(false);
+  });
+
+  test("ebayLeagueMissing: a teamless sport lists without a League (NEO-792)", () => {
+    expect(ebayLeagueMissing({ league: undefined, sportHasLeagues: true, sportIsTeamless: true })).toBe(false);
+    expect(ebayLeagueMissing({ league: "ATP", sportHasLeagues: true, sportIsTeamless: true })).toBe(false);
+    expect(ebayLeagueMissing({ league: undefined, sportHasLeagues: true, sportIsTeamless: false })).toBe(true);
   });
 
   test("adding the League aspect changes a listing's content fingerprint (each live listing is re-sent once)", () => {

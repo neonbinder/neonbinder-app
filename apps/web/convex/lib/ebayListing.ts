@@ -463,8 +463,13 @@ export function ebayLeagueValue(league: { name: string; abbreviation?: string } 
  * `noLeague` (a live listing stays up, untouched, as for every hold); it
  * never guesses a league, and BuySportsCards never reads this.
  */
-export function ebayLeagueMissing(input: { league: string | undefined; sportHasLeagues: boolean }): boolean {
-  return input.sportHasLeagues && clean(input.league) === null;
+export function ebayLeagueMissing(input: {
+  league: string | undefined;
+  sportHasLeagues: boolean;
+  /** NEO-792: the sport row carries the teamless flag (`isTeamlessSport`); such a card lists without a League. */
+  sportIsTeamless: boolean;
+}): boolean {
+  return input.sportHasLeagues && !input.sportIsTeamless && clean(input.league) === null;
 }
 
 /** Names of required aspects (`requiredAspectNames`) the built aspects leave empty. */

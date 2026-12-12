@@ -3246,6 +3246,29 @@ export default defineSchema({
     // is left for an operator to review.
     birthDate: v.optional(v.string()),
     /**
+     * NEO-792: the player's country, as English display text ("Czechoslovakia"
+     * is a real answer, which is why this is not an ISO code). NB data an
+     * operator edits; never a marketplace value and read by no rule.
+     */
+    country: v.optional(v.string()),
+    /**
+     * NEO-792: the years the player's career ran, for a sport whose people
+     * have no team stints to date them (tennis). Either end may be absent
+     * (`to` absent = still active). NB data an operator edits.
+     */
+    careerYears: v.optional(v.object({
+      from: v.optional(v.number()),
+      to: v.optional(v.number()),
+    })),
+    /**
+     * NEO-792: the player's own league (a tennis player's tour). NB data an
+     * operator edits, never a marketplace value. Read ONLY for a card with no
+     * team: such a card takes the one league its players share
+     * (`cardLeague.deriveCardLeagueId`); a card with teams never asks it. No
+     * index: the cascade walks `cardPlayerLinks.by_player_and_sport`.
+     */
+    leagueId: v.optional(v.id("leagues")),
+    /**
      * NEO-318: a DERIVED copy of this player's `playerSports` sport ids, in
      * that table's `by_player_id` order, so the Players admin list renders its
      * "Also: Football" chip from the row it already holds instead of one

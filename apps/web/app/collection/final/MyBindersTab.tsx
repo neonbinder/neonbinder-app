@@ -108,6 +108,7 @@ import {
   systemContainer,
   useBinderNeeds,
   useCapabilities,
+  useCards,
   useCollectionActions,
   useContainerCopies,
   useContainers,
@@ -115,6 +116,7 @@ import {
   useDemoExtension,
   useListing,
   useOwnedCards,
+  useOwnedSearch,
   useRuleMatches,
   useScope,
   useSearch,
@@ -200,7 +202,7 @@ export interface MyBindersTabProps {
   onDismissNotice: () => void;
 }
 
-/** The tray asks for the copies of this many hits at once (one store chunk). */
+/** The tray asks for the copies of this many catalog hits (and of this many owned cards) at once (one store chunk). */
 const TRAY_COPIES = 50;
 
 const NO_CARDS: Card[] = [];
@@ -687,10 +689,43 @@ export default function MyBindersTab({
   // -- the hunt -----------------------------------------------------------------
   const settled = useSearchText(query);
   const search = useSearch(searchable(settled) ? settled : "");
+  // NEO-794: what you hold comes from your own copies, never from the capped
+  // catalog page. Binders look at binders, boxes at boxes; Up for Trade at both.
+  const ownedSearch = useOwnedSearch(settled, {
+    side: isTrade ? "any" : inventory ? "inventory" : "collection",
+  });
   const trimmed = query.trim();
   const allHits = searchable(settled) ? search?.cards : NO_CARDS;
   const trayHits = useMemo(() => allHits?.slice(0, TRAY_COPIES), [allHits]);
-  const trayIds = useMemo(() => trayHits?.map((c) => c.id) ?? null, [trayHits]);
+  // Owned cards on the catalog page first, in catalog rank; the rest newest touched.
+  const ownedIds = useMemo(() => {
+    if (!ownedSearch || !trayHits) return undefined;
+    const heldIds = new Set(ownedSearch.cardIds);
+    const onPage = trayHits.filter((c) => heldIds.has(c.id)).map((c) => c.id);
+    const placed = new Set(onPage);
+    return [...onPage, ...ownedSearch.cardIds.filter((id) => !placed.has(id))];
+  }, [ownedSearch, trayHits]);
+  // The tray lists the first few; the rest are counted.
+  const ownedShown = useMemo(() => ownedIds?.slice(0, TRAY_COPIES), [ownedIds]);
+  const offPageIds = useMemo(() => {
+    if (!ownedShown || !trayHits) return null;
+    const onPage = new Set(trayHits.map((c) => c.id));
+    return ownedShown.filter((id) => !onPage.has(id));
+  }, [ownedShown, trayHits]);
+  const offPageCards = useCards(offPageIds);
+  const ownedCards = useMemo(() => {
+    if (!ownedShown || !trayHits || !offPageIds || !offPageCards) return undefined;
+    const byId = new Map<string, Card>(trayHits.map((c) => [c.id, c]));
+    offPageIds.forEach((id, i) => {
+      const card = offPageCards[i];
+      if (card) byId.set(id, card);
+    });
+    return ownedShown.map((id) => byId.get(id)).filter((c): c is Card => c !== undefined);
+  }, [ownedShown, trayHits, offPageIds, offPageCards]);
+  const trayIds = useMemo(() => {
+    if (!trayHits || !ownedShown) return null;
+    return [...new Set([...trayHits.map((c) => c.id), ...ownedShown])];
+  }, [trayHits, ownedShown]);
   // Each side's hunt lists only its own places (hard line, NEO-364): My
   // Binders never a box (a card for sale is the inventory's), My Boxes never
   // a binder. The Up for Trade pile is the exception on both: trade spans
@@ -708,7 +743,9 @@ export default function MyBindersTab({
     [inventory, isTrade, huntCopies],
   );
   const trayTruncated =
-    !!search?.truncated || (allHits?.length ?? 0) > TRAY_COPIES;
+    !!search?.truncated ||
+    (allHits?.length ?? 0) > TRAY_COPIES ||
+    ownedSearch?.complete === false;
   const mine = (cardId: CardId) =>
     (trayCopies?.[cardId] ?? []).filter((c) => c.quantity > 0);
   /**
@@ -1072,7 +1109,8 @@ export default function MyBindersTab({
   const cardOf = (id: UniqueIdentifier): Card | null => {
     const raw = String(id);
     if (!raw.startsWith("card:")) return null;
-    return trayHits?.find((c) => c.id === raw.slice(5)) ?? null;
+    const cardId = raw.slice(5);
+    return trayHits?.find((c) => c.id === cardId) ?? ownedCards?.find((c) => c.id === cardId) ?? null;
   };
   const copyOf = (id: UniqueIdentifier): Copy | null => {
     const raw = String(id);
@@ -1619,7 +1657,9 @@ export default function MyBindersTab({
             sortedBox={boxSorted}
             query={query}
             onQuery={setQuery}
-            hits={trimmed ? trayHits : NO_CARDS}
+            hits={trimmed ? (ownedCards ? trayHits : undefined) : NO_CARDS}
+            owned={ownedCards ?? NO_CARDS}
+            ownedCount={ownedIds?.length ?? 0}
             truncated={trayTruncated}
             copiesByCard={trayIds && trayIds.length ? trayCopies : {}}
             containers={containers ?? []}

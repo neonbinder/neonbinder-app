@@ -2322,6 +2322,10 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
     ["collectionCatalog.cards", (t) => t.query(api.collectionCatalog.cards, { cardIds: [] })],
     ["collectionCatalog.suggest", (t) => t.query(api.collectionCatalog.suggest, { q: "Gooden" })],
     ["collectionCatalog.search", (t) => t.query(api.collectionCatalog.search, { q: "Gooden" })],
+    [
+      "collectionOwnedSearch.ownedMatches",
+      (t) => t.query(api.collectionOwnedSearch.ownedMatches, { q: "Gooden", side: "any", paginationOpts: { numItems: 10, cursor: null } }),
+    ],
     ["collectionCatalog.cardsByPlayer", (t) => t.query(api.collectionCatalog.cardsByPlayer, { playerId: NOT_AN_ID })],
     ["collectionCatalog.cardsByTeam", (t) => t.query(api.collectionCatalog.cardsByTeam, { teamId: NOT_AN_ID })],
     ["collectionCatalog.team", (t) => t.query(api.collectionCatalog.team, { teamId: NOT_AN_ID })],

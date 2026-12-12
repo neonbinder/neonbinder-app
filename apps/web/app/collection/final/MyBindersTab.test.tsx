@@ -8,7 +8,7 @@ import { cardLabel, shortCardName } from "./data/labels";
 import { shortName as trayName } from "./binders/model";
 import { initialCollectionState, MAIN_BINDER_ID, SHOW_BOX_ID } from "./store";
 import { DemoCollectionProvider } from "./data/demoStore";
-import { CollectionStoreContext, useCollectionStore } from "./data/store";
+import { CollectionStoreContext, useCollectionStore, type CollectionData } from "./data/store";
 import type { NewContainer } from "./data/types";
 import type { ReactNode } from "react";
 
@@ -58,6 +58,52 @@ function renderBinders(start = "/collection?tab=binders") {
                 <FinalCollectionPage surface="inventory" />
                 <HistoryProbe />
               </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </Theme>,
+  );
+}
+
+/**
+ * NEO-794: the demo store with the catalog search answering a capped page: a
+ * truncated one that has dropped every card in `drop` (the cards held), the
+ * way the real catalog drops a card that ranks past its page. What the hunt
+ * reads from the collector's own copies is untouched.
+ */
+/** What the capped catalog page dropped and kept on its last answer. */
+const capSeen = { dropped: 0, kept: 0 };
+
+function CappedCatalog({ drop, children }: { drop: ReadonlySet<string>; children: ReactNode }) {
+  const base = useCollectionStore();
+  const data = {
+    ...base.data,
+    useSearch: (text: string, options?: Parameters<typeof base.data.useSearch>[1]) => {
+      const found = base.data.useSearch(text, options);
+      if (!found || found.cards.length === 0) return found;
+      const cards = found.cards.filter((c) => !drop.has(c.id));
+      capSeen.dropped = found.cards.length - cards.length;
+      capSeen.kept = cards.length;
+      return { cards, truncated: true };
+    },
+  };
+  return <CollectionStoreContext.Provider value={{ ...base, data }}>{children}</CollectionStoreContext.Provider>;
+}
+
+function renderCapped(start: string, drop: ReadonlySet<string>) {
+  return render(
+    <Theme>
+      <MemoryRouter initialEntries={[start]}>
+        <Routes>
+          <Route
+            path="/collection"
+            element={
+              <DemoCollectionProvider>
+                <CappedCatalog drop={drop}>
+                  <FinalCollectionPage />
+                </CappedCatalog>
+              </DemoCollectionProvider>
             }
           />
         </Routes>
@@ -328,6 +374,24 @@ describe("the hunt tray", () => {
     // On the shelf no binder is open, so there is nothing to move into.
     expect(within(mine).queryByRole("button", { name: /^Move here/ })).toBeNull();
     expect(within(mine).getAllByRole("button", { name: /^Add another / }).length).toBeGreaterThan(0);
+  });
+
+  it("NEO-794: a card you hold that the capped catalog page dropped is still listed, and counted from your copies", async () => {
+    // Every card in a binder is dropped from the catalog page: only the owned search can find them.
+    const heldInBinders = new Set(
+      initialCollectionState().copies.filter((c) => c.homeId !== SHOW_BOX_ID).map((c) => c.cardId),
+    );
+    renderCapped("/collection?tab=binders", heldInBinders);
+    fireEvent.change(hunt(), { target: { value: "96 contenders reggie white" } });
+    const mine = await screen.findByRole("list", { name: "In your binders" });
+    expect(within(mine).getByRole("button", { name: "Find #4 Reggie White in '96 Contenders, page 1, pocket 4" })).toBeTruthy();
+    expect(capSeen.dropped).toBeGreaterThan(0);
+    expect(capSeen.kept).toBeGreaterThan(0);
+    // N = every card you hold that matches; M = the catalog page's hits you don't hold; X = that page's length.
+    const says = new RegExp(
+      `^${capSeen.dropped} in your binders, ${capSeen.kept} more in the catalog\\. Press where one lives to go straight to it\\. Showing the first ${capSeen.kept}: add a word to narrow it\\.$`,
+    );
+    await waitFor(() => expect(statusSays(says)).toBe(true));
   });
 
   it("a place with a pocket opens that binder there and rings the pocket", async () => {
@@ -1323,5 +1387,127 @@ describe("the status line while a shelf write saves (NEO-460)", () => {
     await act(async () => hold.release!());
     await waitFor(() => expect(statusSays(/^Dime box is now Nickel box\./)).toBe(true));
     expect(screen.getAllByRole("button", { name: "Undo" }).length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * NEO-794: the demo store with some reads replaced, to put the hunt where the
+ * real store can put it: a catalog page that holds only some of what you own,
+ * an owned search that stopped at its ceiling, copies that are still loading.
+ */
+const huntSides: string[] = [];
+
+function Tuned({ patch, children }: { patch: (base: CollectionData) => Partial<CollectionData>; children: ReactNode }) {
+  const base = useCollectionStore();
+  const data: CollectionData = {
+    ...base.data,
+    useOwnedSearch: (text, o) => {
+      huntSides.push(o.side);
+      return base.data.useOwnedSearch(text, o);
+    },
+    ...patch(base.data),
+  };
+  return <CollectionStoreContext.Provider value={{ ...base, data }}>{children}</CollectionStoreContext.Provider>;
+}
+
+function renderTuned(start: string, patch: (base: CollectionData) => Partial<CollectionData>) {
+  return render(
+    <Theme>
+      <MemoryRouter initialEntries={[start]}>
+        <Routes>
+          <Route
+            path="/collection"
+            element={
+              <DemoCollectionProvider>
+                <Tuned patch={patch}>
+                  <FinalCollectionPage />
+                </Tuned>
+              </DemoCollectionProvider>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </Theme>,
+  );
+}
+
+describe("the hunt tray reads what you hold from your own copies (NEO-794)", () => {
+  const hunt = () => screen.getByRole("searchbox", { name: "Hunt for one of your cards" });
+  const status = () => screen.getAllByRole("status").map((s) => s.textContent ?? "");
+  const statusSays = (re: RegExp) => status().some((t) => re.test(t));
+  const TEXT = "96 contenders";
+
+  beforeEach(() => {
+    huntSides.length = 0;
+  });
+
+  it("an owned search that stopped at its ceiling says the list is cut short", async () => {
+    renderTuned("/collection?tab=binders", (base) => ({
+      useOwnedSearch: (text, o) => {
+        const found = base.useOwnedSearch(text, o);
+        return found && { ...found, complete: false };
+      },
+    }));
+    fireEvent.change(hunt(), { target: { value: TEXT } });
+    await waitFor(() => expect(statusSays(/ Showing the first \d+: add a word to narrow it\.$/)).toBe(true));
+  });
+
+  it("a card you hold that the catalog page does not list still counts: a count, never 'Nothing matches'", async () => {
+    renderTuned("/collection?tab=binders", () => ({ useSearch: () => ({ cards: [], truncated: false }) }));
+    fireEvent.change(hunt(), { target: { value: TEXT } });
+    const mine = await screen.findByRole("list", { name: "In your binders" });
+    expect(within(mine).getAllByRole("button", { name: /^Add another / }).length).toBeGreaterThan(0);
+    await waitFor(() => expect(statusSays(/^\d+ in your binders\. Press where one lives to go straight to it\.$/)).toBe(true));
+    expect(statusSays(/Nothing matches/)).toBe(false);
+    expect(screen.queryByRole("list", { name: "Not in your binders yet" })).toBeNull();
+  });
+
+  it("owned cards on the catalog page come first, in its order; the rest follow, newest touched first", async () => {
+    // The catalog page keeps only the OLDEST card you hold that matches; the owned search answers newest first.
+    let onPage: string | undefined;
+    renderTuned("/collection?tab=binders", (base) => ({
+      useSearch: (text, o) => {
+        const found = base.useSearch(text, o);
+        const held = base.useOwnedSearch(text, { side: "collection" });
+        onPage = held?.cardIds[held.cardIds.length - 1];
+        return found && onPage ? { ...found, cards: found.cards.filter((c) => c.id === onPage) } : found;
+      },
+    }));
+    fireEvent.change(hunt(), { target: { value: TEXT } });
+    const mine = await screen.findByRole("list", { name: "In your binders" });
+    expect(onPage).toBeDefined();
+    const labels = within(mine)
+      .getAllByRole("button", { name: /, have \d+/ })
+      .map((b) => b.getAttribute("aria-label")!);
+    expect(labels.length).toBeGreaterThan(1);
+    // The on-page card leads, though it is the last the owned search listed.
+    expect(labels[0]).toContain(cardLabel(demoCard(onPage!)!));
+  });
+
+  it("Up for Trade hunts your copies on both sides; a binder's hunt, the binders' side", async () => {
+    renderTuned("/collection?tab=binders&b=binder-trade-bait", () => ({}));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Hunt for a card to trade" }), { target: { value: TEXT } });
+    await screen.findByRole("list", { name: "In your binders and boxes" });
+    expect(new Set(huntSides)).toEqual(new Set(["any"]));
+    cleanup();
+    huntSides.length = 0;
+    renderTuned("/collection?tab=binders", () => ({}));
+    fireEvent.change(hunt(), { target: { value: TEXT } });
+    await screen.findByRole("list", { name: "In your binders" });
+    expect(new Set(huntSides)).toEqual(new Set(["collection"]));
+  });
+
+  it("says it is hunting while your copies load, and an owned card's Up for trade waits for them", async () => {
+    renderTuned("/collection?tab=binders&b=binder-trade-bait", () => ({ useCopiesOfCards: () => undefined }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Hunt for a card to trade" }), { target: { value: TEXT } });
+    await waitFor(() => expect(status()).toContain("Hunting…"));
+    const mine = await screen.findByRole("list", { name: "In your binders and boxes" });
+    const pending = within(mine).getAllByRole("button", { name: /^Put .* up for trade$/ });
+    expect(pending.length).toBeGreaterThan(0);
+    for (const b of pending) expect(b.getAttribute("aria-disabled")).toBe("true");
+    // No count is claimed before the copies are in.
+    expect(within(mine).queryByRole("button", { name: /, have \d+/ })).toBeNull();
+    fireEvent.click(pending[0]);
+    expect(status().some((t) => / is up for trade\./.test(t))).toBe(false);
   });
 });

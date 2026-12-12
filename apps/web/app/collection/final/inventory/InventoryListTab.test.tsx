@@ -29,15 +29,41 @@ function Probe() {
   );
 }
 
+/** Every options object the list passed `useInventoryCards`, in order. */
+const listOptions: unknown[] = [];
+/** The side of every owned search the list asked for, in order. */
+const ownedSides: string[] = [];
+
 type Change = (inv: InventoryCards) => InventoryCards;
 type TradeChange = (pile: ContainerCopies) => ContainerCopies;
 
 /** The demo store with the Inventory list's answer (and the trade pile's) replaced by `change(real answer)`. */
-function Changed({ change, trade, children }: { change?: Change; trade?: TradeChange; children: ReactNode }) {
+function Changed({
+  change,
+  trade,
+  capped,
+  pending,
+  children,
+}: {
+  change?: Change;
+  trade?: TradeChange;
+  capped?: boolean;
+  /** The owned search never answers: the typed text is still waiting for its matches. */
+  pending?: boolean;
+  children: ReactNode;
+}) {
   const base = useCollectionStore();
   const data = {
     ...base.data,
+    // NEO-794: the catalog search answers an empty, cut-off page, whatever the text.
+    ...(capped ? { useSearch: () => ({ cards: [], truncated: true }) } : {}),
+    useOwnedSearch: (text: string, o: Parameters<typeof base.data.useOwnedSearch>[1]) => {
+      ownedSides.push(o.side);
+      const found = base.data.useOwnedSearch(text, o);
+      return pending ? undefined : found;
+    },
     useInventoryCards: (o?: Parameters<typeof base.data.useInventoryCards>[0]) => {
+      listOptions.push(o);
       const inv = base.data.useInventoryCards(o);
       return inv && change ? change(inv) : inv;
     },
@@ -49,7 +75,7 @@ function Changed({ change, trade, children }: { change?: Change; trade?: TradeCh
   return <CollectionStoreContext.Provider value={{ ...base, data }}>{children}</CollectionStoreContext.Provider>;
 }
 
-function renderList(start = "/inventory", change?: Change, trade?: TradeChange) {
+function renderList(start = "/inventory", change?: Change, trade?: TradeChange, capped = false, pending = false) {
   const page = (
     <>
       <FinalCollectionPage surface="inventory" />
@@ -64,13 +90,9 @@ function renderList(start = "/inventory", change?: Change, trade?: TradeChange) 
             path="/inventory"
             element={
               <DemoCollectionProvider>
-                {change || trade ? (
-                  <Changed change={change} trade={trade}>
-                    {page}
-                  </Changed>
-                ) : (
-                  page
-                )}
+                <Changed change={change} trade={trade} capped={capped} pending={pending}>
+                  {page}
+                </Changed>
               </DemoCollectionProvider>
             }
           />
@@ -86,6 +108,8 @@ const items = () => within(screen.getByRole("list", { name: /, \d+ cards?/ })).g
 const hasItems = () => screen.queryByRole("list", { name: /, \d+ cards?/ }) !== null;
 const sortBy = (value: string) => fireEvent.change(screen.getByRole("combobox", { name: "Sort by" }), { target: { value } });
 const chip = (name: string) => within(screen.getByRole("group", { name: "Only show" })).getByRole("button", { name });
+/** The list's own count line (the live region next to its title). */
+const tally = () => within(screen.getByRole("heading", { level: 3 }).parentElement!).getByRole("status").textContent;
 const filter = (text: string) => fireEvent.change(screen.getByRole("textbox", { name: "Filter these cards" }), { target: { value: text } });
 const names = (labels: string[]) => labels.map((l) => /#\S+ ([^,]+),/.exec(l)![1]);
 
@@ -302,6 +326,110 @@ describe("the Inventory list", () => {
       expect(items()[0]).toMatch(/Skenes/);
       filter("zzzzzz nothing");
       expect(screen.getByText("Nothing here matches. Loosen a filter.")).toBeTruthy();
+    });
+
+    it("NEO-794: the filter lists a card you hold that the capped catalog page dropped", () => {
+      // The catalog search finds nothing (a cut-off page): the matches come from the copies on the boxes' side.
+      renderList("/inventory", undefined, undefined, true);
+      filter("skenes");
+      expect(items()).toHaveLength(1);
+      expect(items()[0]).toMatch(/Skenes/);
+      filter("zzzzzz nothing");
+      expect(screen.getByText("Nothing here matches. Loosen a filter.")).toBeTruthy();
+    });
+
+    it("NEO-794: the matches go to the list's source, so its limit cuts only the matches, in a picked box too", () => {
+      listOptions.length = 0;
+      renderList("/inventory?tab=cards&box=box-show", undefined, undefined, true);
+      expect(listOptions.every((o) => (o as { matching?: unknown }).matching === undefined)).toBe(true);
+      filter("skenes");
+      const last = listOptions[listOptions.length - 1] as { boxId?: string; matching?: ReadonlySet<string> };
+      expect(last.boxId).toBe("box-show");
+      expect(last.matching).toBeInstanceOf(Set);
+      expect(last.matching!.size).toBeGreaterThan(0);
+      for (const id of last.matching!) expect(typeof id).toBe("string");
+    });
+
+    it("NEO-794: text still waiting for its matches leaves the list whole, says it is searching, and marks the list busy", () => {
+      renderList("/inventory", undefined, undefined, false, true);
+      expect(tally()).toBe("5 cards, 3 different");
+      filter("skenes");
+      expect(items()).toHaveLength(3);
+      expect(tally()).toBe("Searching…");
+      expect(screen.getByRole("list", { name: "Every box, 5 cards, 3 different" }).getAttribute("aria-busy")).toBe("true");
+      // The list's own name does not say "Searching…": it keeps the count.
+      expect(screen.queryByText("Nothing here matches. Loosen a filter.")).toBeNull();
+    });
+
+    it("NEO-794: a filter that matches nothing says so in the empty state and in the tally", () => {
+      renderList();
+      filter("zzzzzz nothing");
+      expect(hasItems()).toBe(false);
+      expect(screen.getByText("Nothing here matches. Loosen a filter.")).toBeTruthy();
+      expect(tally()).toBe("No matches. Loosen a filter.");
+      // Back to a match: the count returns, the list is not busy.
+      filter("skenes");
+      expect(tally()).toBe("1 card");
+      expect(screen.getByRole("list", { name: "Every box, 1 card" }).getAttribute("aria-busy")).toBeNull();
+    });
+
+    it("NEO-794: an empty box with a text filter still says it is empty (the filter did not empty it)", () => {
+      renderList("/inventory?tab=cards&box=box-unsorted");
+      filter("skenes");
+      expect(screen.getByText(/Empty box\. Fill it from Checklists/)).toBeTruthy();
+      expect(screen.queryByText("Nothing here matches. Loosen a filter.")).toBeNull();
+      expect(tally()).toBe("No cards");
+    });
+
+    it("NEO-794: a box holding cards, filtered to none, says nothing here matches", () => {
+      renderList("/inventory?tab=cards&box=box-show");
+      filter("zzzzzz nothing");
+      expect(screen.getByText("Nothing here matches. Loosen a filter.")).toBeTruthy();
+      expect(screen.queryByText(/Empty box/)).toBeNull();
+    });
+
+    it("NEO-794: the Up for Trade pile asks the owned search across both sides, and filters its pile by the matches", () => {
+      renderList("/inventory?tab=cards&box=binder-trade-bait");
+      const all = items();
+      expect(all.length).toBeGreaterThan(0);
+      ownedSides.length = 0;
+      const first = /#\S+ ([^,]+),/.exec(all[0])![1].split(" ").pop()!;
+      filter(first);
+      expect(new Set(ownedSides)).toEqual(new Set(["any"]));
+      expect(items().length).toBeGreaterThan(0);
+      expect(items().length).toBeLessThanOrEqual(all.length);
+      expect(items()).toContain(all[0]);
+      filter("zzzzzz nothing");
+      expect(screen.getByText("Nothing here matches. Loosen a filter.")).toBeTruthy();
+      expect(tally()).toBe("No matches. Loosen a filter.");
+    });
+
+    it("Up for Trade with a filter and nothing up for trade says so, not that nothing matches", () => {
+      renderList("/inventory?tab=cards&box=binder-trade-bait", undefined, (pile) => ({ ...pile, copies: [] }));
+      filter("skenes");
+      expect(screen.getByText("Nothing up for trade yet. Flag a card from its Details.")).toBeTruthy();
+      expect(screen.queryByText("Nothing here matches. Loosen a filter.")).toBeNull();
+    });
+
+    it("NEO-794: a filter offers Show more when the store says more matches remain, however few it listed", () => {
+      renderList("/inventory", (inv) => ({ ...inv, truncated: true }));
+      filter("skenes");
+      expect(items()).toHaveLength(1);
+      expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
+    });
+
+    it("NEO-794: a filter offers no Show more when the store holds every match", () => {
+      renderList("/inventory", (inv) => ({ ...inv, truncated: false }));
+      filter("skenes");
+      expect(items()).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    });
+
+    it("NEO-794: every box and a picked box search the boxes' side only", () => {
+      renderList();
+      ownedSides.length = 0;
+      filter("skenes");
+      expect(new Set(ownedSides)).toEqual(new Set(["inventory"]));
     });
 
     it("the tally follows the filters", () => {

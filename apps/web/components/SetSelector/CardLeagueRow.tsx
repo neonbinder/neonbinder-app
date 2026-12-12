@@ -146,7 +146,8 @@ export default function CardLeagueRow({
       : pending.label
     : (current?.name ?? "");
   // The why-blank line describes the stored answer, so it waits out a save.
-  const showHelp = !pending && current === null;
+  // A null reason with no league is a teamless sport: nothing waits on a pick.
+  const showHelp = !pending && current === null && data.blankReason !== null;
 
   const pick = async (option: Option) => {
     setTyped(null);

@@ -103,6 +103,7 @@ import {
   type CollectionStoreValue,
   type CopyPhotosExtension,
   type DemoExtension,
+  type OwnedSearchResult,
 } from "./store";
 import {
   ALL_CAPABILITIES,
@@ -409,7 +410,12 @@ function touchedAt(copy: DemoCopy, index: number): number {
  * item per card (its box lines together), most recently touched first;
  * `boxId` narrows to one box. Never a binder copy.
  */
-function inventoryCardsOf(state: CollectionState, limit: number, boxId: string | undefined): InventoryCards {
+function inventoryCardsOf(
+  state: CollectionState,
+  limit: number,
+  boxId: string | undefined,
+  matching?: ReadonlySet<string>,
+): InventoryCards {
   const index = new Map(state.copies.map((c, i) => [c.id, i]));
   // The shelf is sorted system first, so Unsorted leads the collector's boxes.
   const order = new Map(state.containers.map((c, i) => [c.id, i]));
@@ -440,7 +446,10 @@ function inventoryCardsOf(state: CollectionState, limit: number, boxId: string |
     } else item.boxes.push({ boxId: copy.homeId, quantity: copy.quantity, gradedQuantity: slabs });
     held.set(copy.cardId, item);
   }
-  const ranked = [...held.entries()].sort(([, a], [, b]) => b.lastUpdated - a.lastUpdated);
+  // NEO-794: the matches only, before `limit` cuts the list.
+  const ranked = [...held.entries()]
+    .filter(([id]) => !matching || matching.has(id))
+    .sort(([, a], [, b]) => b.lastUpdated - a.lastUpdated);
   const items: InventoryItem[] = [];
   const goneCardIds: string[] = [];
   for (const [id, item] of ranked.slice(0, limit)) {
@@ -714,6 +723,26 @@ export const DEMO_DATA: CollectionData = {
     }, [text, sportId]);
   },
 
+  useOwnedSearch(text, options) {
+    const state = useDemoState().state;
+    const side = options.side;
+    return useMemo((): OwnedSearchResult => {
+      if (!searchable(text)) return { cardIds: [], complete: true };
+      const hits = new Set(searchCards(text).map((h) => h.card.id as string));
+      const copies = side === "any" ? state.copies : side === "inventory" ? inventoryOf(state) : collectionOf(state);
+      // The reducer appends each new copy, so the newest copies are last.
+      const seen = new Set<string>();
+      const cardIds: string[] = [];
+      for (let i = copies.length - 1; i >= 0; i--) {
+        const copy = copies[i];
+        if (copy.quantity <= 0 || seen.has(copy.cardId) || !hits.has(copy.cardId)) continue;
+        seen.add(copy.cardId);
+        cardIds.push(copy.cardId);
+      }
+      return { cardIds, complete: true };
+    }, [text, side, state]);
+  },
+
   useEntityCards(pick) {
     const key = pick ? `${pick.kind}|${pick.id}` : null;
     return useMemo(() => {
@@ -803,8 +832,9 @@ export const DEMO_DATA: CollectionData = {
   useInventoryCards(options) {
     const limit = Math.max(1, Math.floor(options?.limit ?? OWNED_CARDS_DEFAULT_LIMIT));
     const boxId = options?.boxId;
+    const matching = options?.matching;
     const state = useDemoState().state;
-    return useMemo(() => inventoryCardsOf(state, limit, boxId), [state, limit, boxId]);
+    return useMemo(() => inventoryCardsOf(state, limit, boxId, matching), [state, limit, boxId, matching]);
   },
 
   useSummary() {

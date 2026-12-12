@@ -660,6 +660,8 @@ export async function insertCardRow(
   // any required field the build forgot) off this object is a type error.
   // NEO-569 — born with its league, never patched in after the insert.
   const leagueCache = indexing.leagueCache ?? newCardLeagueCache();
+  // NEO-792 — `card` carries its `playerIds`, so a teamless card also takes
+  // the one league its players share.
   const leagueId =
     card.leagueId ?? (await deriveNewCardLeagueId(ctx, card, leagueCache));
   const row = {

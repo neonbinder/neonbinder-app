@@ -7605,7 +7605,8 @@ export const addCustomCard = mutation({
     const addLeagueCache = newCardLeagueCache();
     const insertLeagueId = await deriveNewCardLeagueId(
       ctx,
-      { selectorOptionId: args.selectorOptionId, teamOnCardIds },
+      // NEO-792 — a teamless card also asks its players' leagues.
+      { selectorOptionId: args.selectorOptionId, teamOnCardIds, playerIds },
       addLeagueCache,
     );
 

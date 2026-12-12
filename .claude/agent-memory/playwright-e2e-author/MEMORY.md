@@ -125,6 +125,7 @@
 - [Scroll box outside the region](patterns_inner_scroll_box_outside_the_named_region.md) — `within` misses a wrapping scroller; heading-passes-block proof; Tab reach
 - [Hold a read](patterns_hold_a_read_to_prove_a_wait_line.md) — slow read = no dialog yet
 - [e2e-run in practice](patterns_e2e_run_tool_in_practice.md) — 180 s auto-background, plant re-seeds, PW_FAILURE_RESET for plants, no --setup on warm seed
+- [Script seed, setup red](patterns_script_seed_setup_red_and_convex_log_capture.md) — Years pause-notice red: --fresh; capture convex logs with alarm on node
 - [Pre-fix snapshot](patterns_pre_fix_snapshot_is_the_planted_break.md) — serve pre-fix for the red
 - [Teams chips, failed lookup](patterns_teams_step_chip_years_and_failed_lookup.md) — NEO-639 chip years
 - [Fixer preselect](patterns_fixer_preselect_on_a_custom_sport_set.md) — NEO-639 list/chip names
@@ -286,5 +287,8 @@
 - [No-Base set in the Set Up wizard](patterns_set_up_wizard_no_base_set_fixture.md) — hand-made, no recording; section pends in both Reconcile steps; make it its own parallel
 - [Plant a fresh-only spec after the other project](patterns_plant_a_fresh_only_spec_after_the_other_project.md) — plant skips the re-seed; run `seed` first or plant before mobile --fresh
 - [aria-hidden chart + sr-only table](patterns_aria_hidden_chart_with_sr_only_table.md) — NEO-787: cells by role, chart by text, sr-only cell boxes overflow
+- [Text filter whole while answering](patterns_text_filter_whole_list_while_answering.md) — collection filters show the whole list until answered; gate on the tally count, share the question
+- [Collection scope follows the opened binder](patterns_collection_scope_follows_the_opened_binder.md) — opening Main re-scopes My Cards; catalog hits are other specs' sets; `page*` names trip prefer-locator
+- [Plant the fix on a product red](patterns_plant_the_fix_to_prove_a_spec_red_on_a_product_bug.md) — bug assert last; plant the fix (--project both, STAYED GREEN = tail proven); plant a break too
 - [Perceivable re-match](patterns_make_a_rematch_perceivable_with_fixture_numbers.md) — intake re-match: second checklist numbers cards differently so the tile name changes
 - [NEO-800 packing list](patterns_neo800_packing_list_and_label_row_status.md) — row multi-status, seed reset, taken box via mouse, self-cleaning finally, both projects w/o reseed
