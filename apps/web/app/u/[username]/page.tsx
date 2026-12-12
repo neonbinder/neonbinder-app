@@ -2,7 +2,7 @@ import React from "react";
 import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
-import { binderHref, shelfHref } from "@/lib/collection/share-links";
+import { binderHref, boxHref, shelfHref } from "@/lib/collection/share-links";
 import { Link, useParams } from "react-router";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 
@@ -123,7 +123,7 @@ function cardCount(count: { copies: number } | null): string | null {
 
 /**
  * NEO-360 — the profile's shelf: one tile per public binder (by name), then
- * Up for Trade, For sale and the Want List when they are public and not
+ * one per public box (NEO-804), then Up for Trade, For sale and the Want List when they are public and not
  * empty. Nothing at all when there is nothing to show.
  */
 export function ProfileShelf({ username, shelves }: { username: string; shelves: Shelves }) {
@@ -134,6 +134,14 @@ export function ProfileShelf({ username, shelves }: { username: string; shelves:
       title: b.name,
       note: cardCount(b.count),
       tone: "bg-neon-blue",
+    })),
+    // NEO-804 — a box its owner switched public, beside the binders.
+    ...shelves.boxes.map((b) => ({
+      key: `x:${b.slug}`,
+      to: boxHref(username, b.slug),
+      title: b.name,
+      note: cardCount(b.count),
+      tone: "bg-neon-purple",
     })),
     ...[
       { show: shelves.trade, path: "up-for-trade" as const, title: "Up for Trade", tone: "bg-neon-green" },
@@ -176,7 +184,7 @@ export default function PublicProfilePage() {
     username: username!,
   });
 
-  // NEO-360 — the shelf at the bottom: the collector's public binders, Up for
+  // NEO-360 — the shelf at the bottom: the collector's public binders and boxes, Up for
   // Trade, For sale and the Want List. Never a private binder.
   const shelves = useQuery(api.publicCollection.shelves, { username: username! });
   useDocumentTitle(

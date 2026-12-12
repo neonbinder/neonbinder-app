@@ -54,6 +54,14 @@ export const PREVIEWS = [
     description: "Flip through this collector's binder.",
     image: "/og/binder.png",
   },
+  {
+    // /u/*/boxes/* (NEO-804): a box a collector switched public.
+    id: "box",
+    file: "og/box.html",
+    title: "A box on Neon Binder",
+    description: "Dig through this collector's box.",
+    image: "/og/binder.png",
+  },
 ];
 
 /** Text between tags: `&`, `<` and `>` would read as markup. */

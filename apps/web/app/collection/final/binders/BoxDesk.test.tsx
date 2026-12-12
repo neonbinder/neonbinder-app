@@ -9,7 +9,7 @@ import { demoCard, DemoCollectionProvider } from "../data/demoStore";
 import { compareCards } from "../data/labels";
 import { useCollectionActions, useContainers } from "../data/store";
 import type { Card, Container, Copy } from "../data/types";
-import BoxDesk from "./BoxDesk";
+import BoxDesk, { ReadOnlyBoxDesk } from "./BoxDesk";
 
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true }) }));
 
@@ -331,5 +331,58 @@ describe("an open box sorted by set (NEO-765)", () => {
     expect(rows).toHaveLength(5);
     expect(within(rows[0]).getByText(note)).toBeTruthy();
     expect(screen.queryByRole("listitem")).toBeNull();
+  });
+});
+
+describe("a box for a visitor (NEO-804)", () => {
+  /** Outside any DndContext: a visitor's box owns no drag or drop. */
+  function renderVisitor(copies: Copy[], extra: Partial<Parameters<typeof ReadOnlyBoxDesk>[0]> = {}) {
+    const props = { onOpen: vi.fn(), onMore: vi.fn() };
+    render(
+      <Theme>
+        <ReadOnlyBoxDesk box={BOX} copies={copies} cards={byId} truncated={false} {...props} {...extra} />
+      </Theme>,
+    );
+    return props;
+  }
+
+  it("draws the five rows with their counts, and a card press opens that copy", () => {
+    const { onOpen } = renderVisitor([line("a", c0, 0), line("b", c1, 0, { quantity: 3 }), line("c", c2, 4)]);
+    const region = screen.getByRole("region", { name: "Show box, open" });
+    expect(within(region).getAllByRole("group").map((g) => g.getAttribute("aria-label"))).toEqual([
+      "Row 1, 4 cards",
+      "Row 2, 0 cards",
+      "Row 3, 0 cards",
+      "Row 4, 0 cards",
+      "Row 5, 1 card",
+    ]);
+    fireEvent.click(cardButton(new RegExp(c2.players[0].name)));
+    expect(onOpen).toHaveBeenCalledWith(c2, expect.objectContaining({ id: "c" }));
+  });
+
+  it("gives a visitor no row picker, no Alt+arrows, no drop wording and no empty-row coaching", () => {
+    renderVisitor([line("a", c0, 0), line("b", c1)]);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    const card = cardButton(new RegExp(c0.players[0].name));
+    expect(card.getAttribute("aria-keyshortcuts")).toBeNull();
+    const text = document.body.textContent ?? "";
+    expect(text).not.toMatch(/Drag a card|Hunt for a card|pick Row/);
+  });
+
+  it("shows the strip for cards in no row only when there are some", () => {
+    renderVisitor([line("a", c0, 0)]);
+    expect(screen.queryByRole("group", { name: "Not sorted into a row yet" })).toBeNull();
+    cleanup();
+    renderVisitor([line("a", c0)]);
+    expect(within(screen.getByRole("group", { name: "Not sorted into a row yet" })).getAllByRole("button")).toHaveLength(1);
+  });
+
+  it("Dig deeper only while there is more", () => {
+    renderVisitor([line("a", c0, 0)]);
+    expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
+    cleanup();
+    const { onMore } = renderVisitor([line("a", c0, 0)], { truncated: true });
+    fireEvent.click(screen.getByRole("button", { name: "Dig deeper into Show box" }));
+    expect(onMore).toHaveBeenCalledTimes(1);
   });
 });

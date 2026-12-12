@@ -8,7 +8,7 @@ import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { ProfileShelf } from "./page";
 
-const EMPTY = { binders: [], wantList: false, trade: false, forSale: false };
+const EMPTY = { binders: [], boxes: [], wantList: false, trade: false, forSale: false };
 
 function renderShelf(shelves: Parameters<typeof ProfileShelf>[0]["shelves"]) {
   return render(
@@ -22,6 +22,7 @@ describe("ProfileShelf", () => {
   it("lists each public binder, then the public shelves, each linked", () => {
     renderShelf({
       binders: [{ name: "Ohtani rainbow", slug: "ohtani-rainbow", count: { copies: 3, lines: 2 } }],
+      boxes: [],
       wantList: false,
       trade: true,
       forSale: true,
@@ -35,6 +36,35 @@ describe("ProfileShelf", () => {
     ]);
     expect(links[0].textContent).toBe("Ohtani rainbow3 cards");
     expect(shelf.queryByRole("link", { name: "Want List" })).toBeNull();
+  });
+
+  it("lists each public box beside the binders, linked to its box page", () => {
+    renderShelf({
+      ...EMPTY,
+      binders: [{ name: "Ohtani rainbow", slug: "ohtani-rainbow", count: { copies: 3, lines: 2 } }],
+      boxes: [
+        { name: "Show box", slug: "show-box", count: { copies: 259, lines: 200 } },
+        { name: "Dime box", slug: "dime-box", count: null },
+      ],
+      forSale: true,
+    });
+    const shelf = within(screen.getByRole("region", { name: "Collection" }));
+    const links = shelf.getAllByRole("link");
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      "/u/ace/binders/ohtani-rainbow",
+      "/u/ace/boxes/show-box",
+      "/u/ace/boxes/dime-box",
+      "/u/ace/for-sale",
+    ]);
+    expect(links[1].textContent).toBe("Show box259 cards");
+    // A box never counted has no tally to show.
+    expect(links[2].textContent).toBe("Dime box");
+  });
+
+  it("a collector with only a public box still gets a shelf", () => {
+    renderShelf({ ...EMPTY, boxes: [{ name: "Show box", slug: "show-box", count: { copies: 1, lines: 1 } }] });
+    expect(screen.getByRole("link", { name: /Show box/ }).getAttribute("href")).toBe("/u/ace/boxes/show-box");
+    expect(screen.getByText("1 card")).toBeTruthy();
   });
 
   it("a single card reads as one card", () => {

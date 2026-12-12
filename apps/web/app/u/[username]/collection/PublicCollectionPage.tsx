@@ -10,9 +10,10 @@ import { hydrateCatalogCard, hydratePublicOwnCard } from "@/app/collection/final
 import { cardLabel } from "@/app/collection/final/data/labels";
 import { POCKETS_PER_PAGE, type Card, type Copy, type CopyPhotos } from "@/app/collection/final/data/types";
 import BinderDesk, { stepCount, stepOfPage, usePageTurnKeys, whereLabel } from "@/app/collection/final/binders/BinderDesk";
+import { ReadOnlyBoxDesk } from "@/app/collection/final/binders/BoxDesk";
 import "@/app/collection/final/binders/binders.css";
 import { PLAIN_LABEL } from "@/app/collection/final/binders/label";
-import { sortedPages, type PageModel, type PocketModel } from "@/app/collection/final/binders/model";
+import { sortedPages, type CardsById, type PageModel, type PocketModel } from "@/app/collection/final/binders/model";
 import NeonButton from "@/components/modules/NeonButton";
 import { USERNAME_RE } from "@/lib/collection/share-links";
 import { useOverflows } from "@/src/hooks/useOverflows";
@@ -178,8 +179,8 @@ function publicCard(copy: PublicCopy): Card | null {
   return copy.card ? hydrateCatalogCard(copy.card) : copy.unlisted ? hydratePublicOwnCard(copy.key, copy.unlisted) : null;
 }
 
-/** A public copy in the shape the binder draws. The rest of a `Copy` is private and never reaches this page. */
-function asCopy(item: PublicCopy, card: Card): Copy {
+/** A public copy in the shape the binder (or box) draws. The rest of a `Copy` is private and never reaches this page. */
+function asCopy(item: PublicCopy, card: Card, homeKind: "binder" | "box" = "binder"): Copy {
   return {
     id: item.key,
     cardId: card.id,
@@ -187,7 +188,7 @@ function asCopy(item: PublicCopy, card: Card): Copy {
     slot: item.slot,
     graded: item.grading,
     upForTrade: item.upForTrade === true,
-    homeKind: "binder",
+    homeKind,
   } as Copy;
 }
 
@@ -593,6 +594,176 @@ function StillNeeds({ username, path }: { username: string; path: string }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// A box (NEO-804)
+// ───────────────────────────────────────────────────────────────────────────
+
+type PublicBox = NonNullable<FunctionReturnType<typeof api.publicCollection.box>>;
+
+/** "259 Cards for Sale": the owner's tally, from the stored count. Null when the box was never counted. */
+function forSaleLine(count: { copies: number } | null): string | null {
+  if (!count) return null;
+  return `${count.copies.toLocaleString("en-US")} ${count.copies === 1 ? "Card" : "Cards"} for Sale`;
+}
+
+/**
+ * `/u/:username/boxes/:path`: a box its owner switched public, read-only, for
+ * a visitor who never signs in. No prices and no marketplace links (the server
+ * never sends either). The card popped out into its top loader is in the URL
+ * (`card`, pushed, so Back puts it down), like the binder's.
+ */
+export function PublicBoxPage() {
+  const username = useUsername();
+  const { path = "" } = useParams<{ path: string }>();
+  const header = useQuery(api.publicCollection.box, username ? { username, path } : "skip");
+  if (!username) {
+    return (
+      <Shell username="" title={null}>
+        <PublicNotFound />
+      </Shell>
+    );
+  }
+  if (header === undefined) {
+    return (
+      <Shell username={username}>
+        <Loading progress="Digging through the box…" />
+      </Shell>
+    );
+  }
+  if (header === null) {
+    return (
+      <Shell username={username} title={null}>
+        <PublicNotFound />
+      </Shell>
+    );
+  }
+  return (
+    <Shell username={username} title={header.name} wide>
+      <OpenBox username={username} path={path} header={header} />
+    </Shell>
+  );
+}
+
+function OpenBox({ username, path, header }: { username: string; path: string; header: PublicBox }) {
+  // The owner's model: one page, then "Dig deeper" for the next.
+  const { results, status, loadMore } = usePaginatedQuery(
+    api.publicCollection.boxCopies,
+    { username, path },
+    { initialNumItems: PAGE_SIZE },
+  );
+  const loading = status === "LoadingFirstPage";
+  const [cards, copies] = useMemo(() => {
+    const byId = new Map<string, Card>();
+    const list: Copy[] = [];
+    for (const item of results) {
+      const card = publicCard(item);
+      if (!card) continue;
+      byId.set(card.id, card);
+      list.push(asCopy(item, card, "box"));
+    }
+    return [byId as CardsById, list] as const;
+  }, [results]);
+
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const openKey = params.get(CARD_PARAM);
+  const opened = useMemo(() => {
+    if (!openKey) return null;
+    const copy = results.find((c) => c.key === openKey);
+    const card = copy ? publicCard(copy) : null;
+    return copy && card ? { copy, card } : null;
+  }, [openKey, results]);
+
+  const openCard = (_card: Card, copy: Copy) => {
+    const next = new URLSearchParams(params);
+    next.set(CARD_PARAM, copy.id);
+    void navigate({ search: next.toString() }, { state: { card: true } satisfies CardHistoryState });
+  };
+  const pushed = (location.state as CardHistoryState | null)?.card === true;
+  const closeCard = () => {
+    if (pushed) {
+      void navigate(-1);
+      return;
+    }
+    // A shared link or a refresh: nothing to step back to. Stay on the box.
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete(CARD_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+  };
+  // A card that isn't here (a stale link, or the owner just took it out): the
+  // URL stops asking for it, once the first page is in.
+  useEffect(() => {
+    if (loading || !openKey || opened) return;
+    // A card past the first page may still be on its way: only a finished read can say it is gone.
+    if (status !== "Exhausted") return;
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete(CARD_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+  }, [loading, status, openKey, opened, setParams]);
+
+  // However the card was put down (Escape, Back), focus returns to its card.
+  // `Overlay` does this when it was opened by a press; a shared link has no
+  // opener. With the card gone, the heading.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const lastOpen = useRef<string | null>(null);
+  useEffect(() => {
+    const key = opened?.copy.key ?? null;
+    const closed = lastOpen.current;
+    lastOpen.current = key;
+    if (key || !closed) return;
+    const target =
+      rootRef.current?.querySelector<HTMLElement>(`[data-box-copy="${CSS.escape(closed)}"]`) ?? headingRef.current;
+    if (target) focusInView(target);
+  }, [opened]);
+
+  const line = forSaleLine(header.count);
+  const more = status === "CanLoadMore" || status === "LoadingMore";
+  return (
+    <>
+      <div className="mb-4 space-y-1">
+        <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold focus:outline-none">
+          {header.name}
+        </h1>
+        {header.description && <p className="whitespace-pre-line text-ink-2 [overflow-wrap:anywhere]">{header.description}</p>}
+        {line && <p className="text-sm text-ink-3">{line}</p>}
+      </div>
+      {loading ? (
+        <Loading progress="Digging through the box…" />
+      ) : copies.length === 0 ? (
+        <p className="mt-6 text-ink-2">This box is empty for now.</p>
+      ) : (
+        <div ref={rootRef}>
+          <ReadOnlyBoxDesk
+            box={header}
+            copies={copies}
+            cards={cards}
+            truncated={more}
+            onMore={() => status === "CanLoadMore" && loadMore(PAGE_SIZE)}
+            onOpen={openCard}
+            sorted={header.sortBySet === true}
+          />
+          <p role="status" className="mt-2 text-sm text-ink-3">
+            {status === "LoadingMore" ? "Loading more cards…" : ""}
+          </p>
+        </div>
+      )}
+      {opened && <PublicCardOverlay key={opened.copy.key} copy={opened.copy} card={opened.card} onClose={closeCard} />}
+    </>
   );
 }
 
