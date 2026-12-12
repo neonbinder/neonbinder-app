@@ -1205,7 +1205,7 @@ export async function getOfferBySku(
   ctx: SessionCtx,
   session: EbaySellerSession,
   sku: string,
-): Promise<EbayResult<{ offerId: string; listingId: string | null; published: boolean } | null>> {
+): Promise<EbayResult<{ offerId: string; listingId: string | null; published: boolean; unpublished: boolean } | null>> {
   const r = await send(ctx, session, {
     operation: "getOffers",
     method: "GET",
@@ -1229,6 +1229,8 @@ export async function getOfferBySku(
         offerId: o.offerId.slice(0, 64),
         listingId: typeof listing.listingId === "string" ? listing.listingId.slice(0, 40) : null,
         published: o.status === "PUBLISHED",
+        // A positive read: an offer with no (or another) status is neither.
+        unpublished: o.status === "UNPUBLISHED",
       },
     };
   }

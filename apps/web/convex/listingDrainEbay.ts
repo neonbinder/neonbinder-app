@@ -1576,7 +1576,7 @@ async function syncEbayVariant(
       console.log(
         JSON.stringify({ msg: "ebay_offer_recreated", platform: "ebay", outcome, errorIds: errorIds.slice(0, 5) }),
       );
-    // Delete only an offer eBay itself still holds as unpublished with no
+    // Delete only an offer eBay itself positively reports as UNPUBLISHED with no
     // listing: read it right before the delete. Anything else (published, a
     // listing id, another or no offer, a read that failed) keeps the original
     // refusal and deletes nothing.
@@ -1586,7 +1586,7 @@ async function syncEbayVariant(
       !current.ok ||
       !current.value ||
       current.value.offerId !== plan.offerId ||
-      current.value.published ||
+      current.value.unpublished !== true ||
       current.value.listingId !== null
     ) {
       logRecreate("not_unpublished", r.failure.errorIds ?? []);

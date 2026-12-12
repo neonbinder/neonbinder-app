@@ -2863,6 +2863,24 @@ describe("eBay drain: a stuck draft offer is recreated (NEO-801)", () => {
     ]);
   });
 
+  test("an offer eBay holds with no status gets no DELETE and the card is rejected", async () => {
+    const s = await setup();
+    const { v, card, oldOffer, sku } = await draftCard(s);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (ebay.offers.get(oldOffer) as any).status = undefined;
+    ebay.updateRefusal = STUCK;
+
+    await drain(s);
+
+    expect(ebay.deletes()).toEqual([]);
+    expect(ebay.to("/sell/inventory/v1/bulk_create_offer")).toEqual([]);
+    expect(ebay.offerFor(sku)?.offerId).toBe(oldOffer);
+    expect(await linkOf(s, card, "NM")).toMatchObject({ status: "draft", offerId: oldOffer });
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      expect.objectContaining({ cardId: card, reason: "rejected", detail: "RAW-EBAY-TEXT." }),
+    ]);
+  });
+
   test("an offer read that fails gives no DELETE and rejects the card with the update's refusal", async () => {
     const s = await setup();
     const { v, card, oldOffer, sku } = await draftCard(s);

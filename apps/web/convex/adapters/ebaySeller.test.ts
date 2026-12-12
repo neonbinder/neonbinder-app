@@ -611,9 +611,29 @@ describe("request shapes and headers", () => {
       }),
     );
     const r = await getOfferBySku(noCredentialCalls, session(), "S");
-    expect(r).toEqual({ ok: true, value: { offerId: "O1", listingId: "L1", published: true } });
+    expect(r).toEqual({ ok: true, value: { offerId: "O1", listingId: "L1", published: true, unpublished: false } });
     expect(seen[0].url.searchParams.get("sku")).toBe("S");
     expect(seen[0].url.searchParams.get("format")).toBe("FIXED_PRICE");
+  });
+
+  test("getOfferBySku reports unpublished only for a positive UNPUBLISHED status", async () => {
+    answers.push(
+      json({ offers: [{ offerId: "O1", sku: "S", status: "UNPUBLISHED" }] }),
+      json({ offers: [{ offerId: "O2", sku: "S" }] }),
+      json({ offers: [{ offerId: "O3", sku: "S", status: "ENDED" }] }),
+    );
+    expect(await getOfferBySku(noCredentialCalls, session(), "S")).toEqual({
+      ok: true,
+      value: { offerId: "O1", listingId: null, published: false, unpublished: true },
+    });
+    expect(await getOfferBySku(noCredentialCalls, session(), "S")).toEqual({
+      ok: true,
+      value: { offerId: "O2", listingId: null, published: false, unpublished: false },
+    });
+    expect(await getOfferBySku(noCredentialCalls, session(), "S")).toEqual({
+      ok: true,
+      value: { offerId: "O3", listingId: null, published: false, unpublished: false },
+    });
   });
 
   test("getOfferBySku: a 404 and an empty list both mean no offer", async () => {
