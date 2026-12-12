@@ -17,6 +17,7 @@ import {
   getInventoryItem,
   getOfferBySku,
   getOptedInPrograms,
+  deleteOffer,
   getOrdersPage,
   getPolicies,
   getShippingServices,
@@ -691,6 +692,34 @@ describe("request shapes and headers", () => {
     expect(seen[0].json).toEqual({ a: 1 });
     expect(seen[1].url.pathname).toBe("/sell/inventory/v1/offer/O1/withdraw");
     expect(seen[1].init.method).toBe("POST");
+  });
+
+  test("deleteOffer DELETEs the offer's path (id URL-encoded) and refuses redirects; 204 is ok", async () => {
+    answers.push(new Response(null, { status: 204 }));
+    expect(await deleteOffer(noCredentialCalls, session(), "O/1")).toEqual({ ok: true, value: null });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].init.method).toBe("DELETE");
+    expect(seen[0].url.pathname).toBe("/sell/inventory/v1/offer/O%2F1");
+    expect(seen[0].init.redirect).toBe("error");
+  });
+
+  test("deleteOffer: a 404 (the offer is already gone) is ok", async () => {
+    answers.push(json({ errors: [{ errorId: 25713 }] }, 404));
+    expect(await deleteOffer(noCredentialCalls, session(), "O1")).toEqual({ ok: true, value: null });
+  });
+
+  test("deleteOffer: a 400 carries eBay's error ids and message", async () => {
+    answers.push(json({ errors: [{ errorId: 25001, message: "RAW-EBAY-TEXT" }] }, 400));
+    expect(await deleteOffer(noCredentialCalls, session(), "O1")).toMatchObject({
+      ok: false,
+      failure: { kind: "http", httpStatus: 400, errorIds: [25001], errors: [expect.objectContaining({ message: "RAW-EBAY-TEXT" })] },
+    });
+  });
+
+  test("deleteOffer: a 5xx is a failure (retried per the write policy or not, never ok)", async () => {
+    answers.push(json({ errors: [{ errorId: 25001 }] }, 500), json({ errors: [{ errorId: 25001 }] }, 500));
+    const r = await deleteOffer(noCredentialCalls, session(), "O1");
+    expect(r).toMatchObject({ ok: false, failure: { httpStatus: 500 } });
   });
 
   test("getOrdersPage passes the filter, page size and offset and reports whether more follow", async () => {

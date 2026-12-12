@@ -126,6 +126,12 @@ class FakeEbay {
   publishGate?: (offerId: string) => Promise<void>;
   publishing = 0;
   maxPublishing = 0;
+  /** Answers every offer update 400 with this error id (eBay's 25604 on a draft it will not take), while set. */
+  updateRefusal: number | null = null;
+  /** The status a DELETE of an offer gets: 204 deletes it, 404 means it was already gone, anything else refuses and keeps it. */
+  deleteStatus = 204;
+  /** Refuses every new offer (an entry answered 400 with this error id) while set. */
+  createRefusal: number | null = null;
 
   fetch = (async (url: string | URL | Request, init?: RequestInit) => {
     const u = new URL(String(url));
@@ -179,6 +185,9 @@ class FakeEbay {
     if (p === "/sell/inventory/v1/bulk_create_offer") {
       return json({
         responses: (call.json.requests as any[]).map((r) => {
+          if (this.createRefusal !== null) {
+            return { sku: r.sku, statusCode: 400, errors: [{ errorId: this.createRefusal, message: "RAW-EBAY-TEXT" }] };
+          }
           if ([...this.offers.values()].some((o) => o.sku === r.sku)) {
             return { sku: r.sku, statusCode: 400, errors: [{ errorId: 25002 }] };
           }
@@ -226,7 +235,18 @@ class FakeEbay {
       );
     }
     const put = /^\/sell\/inventory\/v1\/offer\/([^/]+)$/.exec(p);
+    if (put && call.method === "DELETE") {
+      const id = decodeURIComponent(put[1]);
+      if (this.deleteStatus === 204 || this.deleteStatus === 404) {
+        this.offers.delete(id);
+        return this.deleteStatus === 204 ? new Response(null, { status: 204 }) : json({ errors: [{ errorId: 25713 }] }, 404);
+      }
+      return json({ errors: [{ errorId: 25001, message: "RAW-DELETE-TEXT" }] }, this.deleteStatus);
+    }
     if (put && call.method === "PUT") {
+      if (this.updateRefusal !== null) {
+        return json({ errors: [{ errorId: this.updateRefusal, message: "RAW-EBAY-TEXT" }] }, 400);
+      }
       const offer = this.offers.get(decodeURIComponent(put[1]));
       if (!offer) return json({ errors: [{ errorId: 25713 }] }, 404);
       offer.body = { ...offer.body, ...call.json };
@@ -254,6 +274,10 @@ class FakeEbay {
   }
   writes() {
     return this.calls.filter((c) => c.method !== "GET");
+  }
+  /** Every single-offer DELETE, in the order sent. */
+  deletes() {
+    return this.calls.filter((c) => c.method === "DELETE");
   }
   offerFor(sku: string) {
     return [...this.offers.values()].find((o) => o.sku === sku);
@@ -2677,5 +2701,253 @@ describe("inPool", () => {
     const one: number[] = [];
     await inPool([9], 0, async (i) => void one.push(i));
     expect(one).toEqual([9]);
+  });
+});
+
+// ── NEO-801: a draft offer eBay will not update (25604) is deleted and made again ──
+
+describe("eBay drain: a stuck draft offer is recreated (NEO-801)", () => {
+  const STUCK = 25604;
+
+  /** A card whose first publish eBay refused: a draft link on offer O1. Returns with a clean fake, queued again. */
+  async function draftCard(s: S, priceCents = 500) {
+    const { v, card, copy } = await oneCard(s, priceCents);
+    publishAnswers(() => 400);
+    await drain(s);
+    vi.stubGlobal("fetch", ebay.fetch);
+    const link = await linkOf(s, card, "NM");
+    expect(link).toMatchObject({ status: "draft" });
+    expect(link?.offerId).toBeTypeOf("string");
+    ebay.calls = [];
+    let seq = 2;
+    const again = async () => {
+      await queue(s, [{ cardId: card, variantId: v.variantId, seq: seq++ }]);
+    };
+    await again();
+    return { v, card, copy, oldOffer: link!.offerId as string, sku: `NB2-${card}-NM`, again };
+  }
+  const sentLines = () => ebay.writes().map((c) => `${c.method} ${c.path}`);
+
+  test("a draft refused 25604 is deleted once, made again, published, and the link goes live on the NEW offer id", async () => {
+    const s = await setup();
+    const { v, card, oldOffer, sku } = await draftCard(s);
+    ebay.updateRefusal = STUCK;
+
+    await drain(s);
+
+    expect(ebay.deletes().map((c) => c.path)).toEqual([`/sell/inventory/v1/offer/${oldOffer}`]);
+    const offer = ebay.offerFor(sku)!;
+    expect(offer.offerId).not.toBe(oldOffer);
+    expect(offer.status).toBe("PUBLISHED");
+    expect(ebay.publishes().map((c) => c.path)).toEqual([`/sell/inventory/v1/offer/${offer.offerId}/publish`]);
+    expect(ebay.to("/sell/inventory/v1/bulk_create_offer")).toHaveLength(1);
+    expect(await linkOf(s, card, "NM")).toMatchObject({ status: "live", offerId: offer.offerId, listingId: offer.listingId });
+    const rec = await record(s, v.variantId);
+    expect(rec?.problems ?? []).toEqual([]);
+    expect(rec?.counts).toMatchObject({ listed: 1 });
+    // The order: update refused, delete, create, publish.
+    expect(sentLines().map((l) => l.replace(/O\d+/g, "O"))).toEqual([
+      "POST /sell/inventory/v1/bulk_create_or_replace_inventory_item",
+      "PUT /sell/inventory/v1/offer/O",
+      "DELETE /sell/inventory/v1/offer/O",
+      "POST /sell/inventory/v1/bulk_create_offer",
+      "POST /sell/inventory/v1/offer/O/publish",
+    ]);
+  });
+
+  test("the fresh offer is built from the card's current values", async () => {
+    const s = await setup();
+    const { card, copy, sku, again } = await draftCard(s);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { minPriceCents: 777 });
+    });
+    await again();
+    ebay.updateRefusal = STUCK;
+
+    await drain(s);
+
+    expect(ebay.offerFor(sku)?.body.pricingSummary.price.value).toBe("7.77");
+    expect((await linkOf(s, card, "NM"))?.pushed?.priceCents).toBe(777);
+  });
+
+  test("a live link refused 25604 is rejected as before: no DELETE, the offer and link stay", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s, 1999);
+    await drain(s);
+    const before = await linkOf(s, card, "NM");
+    expect(before).toMatchObject({ status: "live" });
+    // Crossing $20 swaps the shipping policy: a live listing takes the offer-replace path.
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { minPriceCents: 2000 });
+    });
+    await queue(s, [{ cardId: card, variantId: v.variantId, seq: 2 }]);
+    ebay.calls = [];
+    ebay.updateRefusal = STUCK;
+
+    await drain(s);
+
+    expect(ebay.deletes()).toEqual([]);
+    expect(ebay.to("/sell/inventory/v1/bulk_create_offer")).toEqual([]);
+    expect(await linkOf(s, card, "NM")).toMatchObject({ status: "live", offerId: before!.offerId, listingId: before!.listingId });
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      expect.objectContaining({ cardId: card, reason: "rejected", detail: "RAW-EBAY-TEXT." }),
+    ]);
+  });
+
+  test("an ended link refused 25604 gets no DELETE", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    await drain(s);
+    const offerId = (await linkOf(s, card, "NM"))!.offerId;
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(copy.copyId as Id<"collectionCopies">);
+    });
+    await queue(s, [{ cardId: card, variantId: v.variantId, seq: 2 }]);
+    await drain(s);
+    expect(await linkOf(s, card, "NM")).toMatchObject({ status: "ended", offerId });
+    await addWithPhoto(s, card, { homeId: s.box, condition: "Near Mint", minPriceCents: 500 }, "tokBack");
+    await queue(s, [{ cardId: card, variantId: v.variantId, seq: 3 }]);
+    ebay.calls = [];
+    ebay.updateRefusal = STUCK;
+
+    await drain(s);
+
+    expect(ebay.deletes()).toEqual([]);
+    expect(ebay.to("/sell/inventory/v1/bulk_create_offer")).toEqual([]);
+    expect(await linkOf(s, card, "NM")).toMatchObject({ status: "ended", offerId });
+    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ cardId: card, reason: "rejected" })]);
+  });
+
+  test("a draft refused for another reason (25709) gets no DELETE and shows eBay's text", async () => {
+    const s = await setup();
+    const { v, card, oldOffer } = await draftCard(s);
+    ebay.updateRefusal = 25709;
+
+    await drain(s);
+
+    expect(ebay.deletes()).toEqual([]);
+    expect(await linkOf(s, card, "NM")).toMatchObject({ status: "draft", offerId: oldOffer });
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      expect.objectContaining({ cardId: card, reason: "rejected", detail: "RAW-EBAY-TEXT." }),
+    ]);
+  });
+
+  test("a delete eBay refuses (400) rejects the card with the delete's text, makes no new offer, and keeps the old offer id", async () => {
+    const s = await setup();
+    const { v, card, oldOffer, sku } = await draftCard(s);
+    ebay.updateRefusal = STUCK;
+    ebay.deleteStatus = 400;
+
+    await drain(s);
+
+    expect(ebay.deletes()).toHaveLength(1);
+    expect(ebay.to("/sell/inventory/v1/bulk_create_offer")).toEqual([]);
+    expect(ebay.publishes()).toEqual([]);
+    expect(ebay.offerFor(sku)?.offerId).toBe(oldOffer);
+    expect(await linkOf(s, card, "NM")).toMatchObject({ status: "draft", offerId: oldOffer });
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      expect.objectContaining({ cardId: card, reason: "rejected", detail: "RAW-DELETE-TEXT." }),
+    ]);
+  });
+
+  test("a delete eBay answers 404 (the offer is already gone) still recreates", async () => {
+    const s = await setup();
+    const { card, oldOffer, sku } = await draftCard(s);
+    ebay.updateRefusal = STUCK;
+    ebay.deleteStatus = 404;
+
+    await drain(s);
+
+    const offer = ebay.offerFor(sku)!;
+    expect(offer.offerId).not.toBe(oldOffer);
+    expect(offer.status).toBe("PUBLISHED");
+    expect(await linkOf(s, card, "NM")).toMatchObject({ status: "live", offerId: offer.offerId });
+  });
+
+  test("a fresh offer eBay refuses shows eBay's own text; the link is a draft with the offer id cleared; the next run creates without a DELETE", async () => {
+    const s = await setup();
+    const { v, card, sku, again } = await draftCard(s);
+    ebay.updateRefusal = STUCK;
+    ebay.createRefusal = 25709;
+
+    await drain(s);
+
+    expect(ebay.deletes()).toHaveLength(1);
+    expect(ebay.publishes()).toEqual([]);
+    const link = await linkOf(s, card, "NM");
+    expect(link).toMatchObject({ status: "draft" });
+    expect(link?.offerId).toBeUndefined();
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      expect.objectContaining({ cardId: card, reason: "rejected", detail: "RAW-EBAY-TEXT." }),
+    ]);
+
+    ebay.createRefusal = null;
+    ebay.updateRefusal = null;
+    ebay.calls = [];
+    await again();
+    await drain(s);
+
+    expect(ebay.deletes()).toEqual([]);
+    expect(ebay.offerFor(sku)?.status).toBe("PUBLISHED");
+    expect(await linkOf(s, card, "NM")).toMatchObject({ status: "live", offerId: ebay.offerFor(sku)?.offerId });
+  });
+
+  test("a fresh offer whose publish eBay refuses leaves the link a draft on the NEW offer id with eBay's text", async () => {
+    const s = await setup();
+    const { v, card, oldOffer, sku } = await draftCard(s);
+    ebay.updateRefusal = STUCK;
+    publishAnswers(() => 400);
+
+    await drain(s);
+
+    expect(ebay.deletes()).toHaveLength(1);
+    const offer = ebay.offerFor(sku)!;
+    expect(offer.offerId).not.toBe(oldOffer);
+    expect(offer.status).toBe("UNPUBLISHED");
+    expect(await linkOf(s, card, "NM")).toMatchObject({ status: "draft", offerId: offer.offerId });
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      expect.objectContaining({ cardId: card, reason: "rejected", detail: "RAW-EBAY-TEXT." }),
+    ]);
+  });
+
+  test("a delete that stops the run (eBay signs NeonBinder out, 401) stops it and keeps the old offer id on the link", async () => {
+    const s = await setup();
+    const { v, card, oldOffer } = await draftCard(s);
+    ebay.updateRefusal = STUCK;
+    ebay.deleteStatus = 401; // still 401 after the token refresh: eBay signed NeonBinder out
+
+    await drain(s);
+
+    // The 401 is retried once after a token refresh, the same DELETE; then the run stops.
+    expect(new Set(ebay.deletes().map((c) => c.path)).size).toBe(1);
+    expect(ebay.deletes().length).toBeLessThanOrEqual(2);
+    expect(ebay.to("/sell/inventory/v1/bulk_create_offer")).toEqual([]);
+    expect(await linkOf(s, card, "NM")).toMatchObject({ status: "draft", offerId: oldOffer });
+    expect((await record(s, v.variantId))?.status).toBe("error");
+    expect((await record(s, v.variantId))?.lastError).toBeTypeOf("string");
+  });
+
+  test("once per card per run: a persistent 25604 deletes each card's offer once, and the run does not loop", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }, { number: "2" }] });
+    for (const cardId of v.cardIds) await addWithPhoto(s, cardId, { homeId: s.box, condition: "Near Mint", minPriceCents: 500 });
+    await listOnEbay(s);
+    const rows = v.cardIds.map((cardId) => ({ cardId, variantId: v.variantId }));
+    await queue(s, rows);
+    publishAnswers(() => 400);
+    await drain(s);
+    vi.stubGlobal("fetch", ebay.fetch);
+    ebay.calls = [];
+    await queue(s, rows.map((r) => ({ ...r, seq: 2 })));
+    ebay.updateRefusal = STUCK;
+    // The fresh offers' publish is refused too, so each card ends a draft on its new offer.
+    publishAnswers(() => 400);
+
+    await drain(s);
+
+    expect(ebay.deletes()).toHaveLength(2);
+    expect(new Set(ebay.deletes().map((c) => c.path)).size).toBe(2);
+    expect(ebay.calls.filter((c) => c.method === "PUT")).toHaveLength(2);
+    expect(ebay.to("/sell/inventory/v1/bulk_create_offer")).toHaveLength(2);
   });
 });
