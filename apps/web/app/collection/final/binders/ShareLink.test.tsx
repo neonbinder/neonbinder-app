@@ -111,7 +111,7 @@ describe("ShareLink", () => {
   it("a link name already in use: the refusal is announced and the field points at it", async () => {
     const sharing = sharingWith(ME);
     sharing.setSlug = vi.fn(async () => {
-      throw new Error("Another of your binders already uses taken. Pick a different link name.");
+      throw new Error("Another of your binders or boxes already uses taken. Pick a different link name.");
     });
     renderWith(BINDER, sharing);
     const input = screen.getByLabelText("Link name");
@@ -120,7 +120,7 @@ describe("ShareLink", () => {
       fireEvent.submit(input.closest("form")!);
     });
     const alert = screen.getByRole("alert");
-    expect(alert.textContent).toBe("Another of your binders already uses taken. Pick a different link name.");
+    expect(alert.textContent).toBe("Another of your binders or boxes already uses taken. Pick a different link name.");
     expect(input.getAttribute("aria-describedby")).toContain(alert.id);
     expect((input as HTMLInputElement).value).toBe("taken");
   });

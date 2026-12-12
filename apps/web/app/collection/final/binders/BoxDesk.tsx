@@ -104,13 +104,20 @@ export default function BoxDesk({
   // follows it there by id: the line it moved into, which can be a twin it
   // folded into. A move made with the row picker lands on the moved card's
   // picker (the control the collector was using); a hop, on the card.
+  // Only if focus is still where they left it: inside the desk, or parked on
+  // <body> because the control they used left with the old row. If it has
+  // moved elsewhere since (an open Share panel, Box settings), it stays there.
   useEffect(() => {
     if (!focusTo) return;
     const attr = focusTo.via === "select" ? "data-box-pick" : "data-box-copy";
     const el = rootRef.current?.querySelector<HTMLElement>(`[${attr}="${CSS.escape(focusTo.id)}"]`);
     if (el) {
-      el.focus({ preventScroll: true });
-      el.scrollIntoView({ block: "nearest" });
+      const held = document.activeElement;
+      const stillHere = !held || held === document.body || !!rootRef.current?.contains(held);
+      if (stillHere) {
+        el.focus({ preventScroll: true });
+        el.scrollIntoView({ block: "nearest" });
+      }
       setFocusTo(null);
     }
   }, [focusTo, copies]);

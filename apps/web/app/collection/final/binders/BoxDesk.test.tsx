@@ -221,6 +221,63 @@ describe("moving a card between rows", () => {
     );
   });
 
+  describe("a pick that resolves later (NEO-804)", () => {
+    // A header button beside the desk stands for Share / Box settings.
+    function renderSlow() {
+      let release: () => void = () => {};
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      const view = (cs: Copy[]) => (
+        <Theme>
+          <button type="button">Share</button>
+          <DndContext>
+            <BoxDesk
+              box={BOX}
+              copies={cs}
+              cards={byId}
+              truncated={false}
+              found={null}
+              draggingId={null}
+              onPlace={onPlace}
+              onOpen={vi.fn()}
+              onMore={vi.fn()}
+            />
+          </DndContext>
+        </Theme>
+      );
+      const onPlace = vi.fn(async (copy: Copy, row: number | null) => {
+        await gate;
+        rr(view([{ ...copy, slot: row ?? undefined }]));
+        return copy.id;
+      });
+      const { rerender: rr } = render(view([line("a", c0, 1)]));
+      return { release, share: screen.getByRole("button", { name: "Share" }) };
+    }
+    const pick = () => screen.getByRole("combobox", { name: /^Row for / });
+
+    it("puts the keyboard on the card's picker when focus stayed in the desk", async () => {
+      const { release } = renderSlow();
+      pick().focus();
+      fireEvent.change(pick(), { target: { value: "3" } });
+      await act(async () => release());
+      await waitFor(() => expect(document.activeElement).toBe(pick()));
+      expect(within(screen.getByRole("group", { name: /^Row 4,/ })).getByRole("combobox")).toBe(document.activeElement);
+    });
+
+    it("leaves focus alone when it moved out of the desk before the move resolved", async () => {
+      const { release, share } = renderSlow();
+      pick().focus();
+      fireEvent.change(pick(), { target: { value: "3" } });
+      share.focus();
+      await act(async () => release());
+      await waitFor(() =>
+        expect(within(screen.getByRole("group", { name: /^Row 4,/ })).getByRole("combobox")).toBeTruthy(),
+      );
+      expect(document.activeElement).toBe(share);
+    });
+  });
+
   it("does not move focus when the write is refused", async () => {
     const onPlace = vi.fn(async (_c: Copy, _row: number | null) => null);
     renderBox([line("a", c0, 1)], onPlace);
