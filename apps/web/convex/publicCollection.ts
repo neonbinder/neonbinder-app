@@ -123,7 +123,7 @@ export const publicCopyValidator = v.object({
   quantity: v.number(),
   condition: v.optional(collectionCopyConditionValidator),
   grading: v.optional(publicGradingValidator),
-  /** Binder pages only: `page * 9 + pocket`. */
+  /** Binder and box pages only: `page * 9 + pocket`. */
   slot: v.optional(v.number()),
   /** On the collector's Up for Trade shelf. */
   upForTrade: v.optional(v.literal(true)),
@@ -181,7 +181,6 @@ export const publicBinderValidator = v.object({
 export const publicBoxValidator = v.object({
   name: v.string(),
   description: v.optional(v.string()),
-  label: v.optional(collectionLabelValidator),
   /** The stored count; null when it was never counted. */
   count: v.union(collectionCountValidator, v.null()),
   /** The owner sorts it by set (the page draws the same flow). Absent otherwise. */
@@ -480,7 +479,6 @@ export const box = query({
     return {
       name: row.name,
       ...(row.description ? { description: row.description } : {}),
-      ...(row.label ? { label: row.label } : {}),
       count: row.count ?? null,
       ...(row.sortBySet === true ? { sortBySet: true as const } : {}),
     };

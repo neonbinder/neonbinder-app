@@ -32,7 +32,7 @@ import {
   parseSlotId,
   pocketHop,
 } from "./binders/dnd";
-import EditContainerDialog from "./binders/EditContainerDialog";
+import EditContainerDialog, { type SettingsSay } from "./binders/EditContainerDialog";
 import { EditLabelButton, PrintLabelLink } from "./binders/parts";
 import FindCardsDialog from "./binders/FindCardsDialog";
 import { useCardMap, useLabelHints } from "./binders/hooks";
@@ -1275,10 +1275,22 @@ export default function MyBindersTab({
   };
 
   /** NEO-765: Sort by set on the open box. Resolves once it landed or was refused. */
-  const sortBox = (box: Container, on: boolean) =>
+  const sortBox = (box: Container, on: boolean, say?: SettingsSay) =>
     run(
-      () => actions.setBoxSort(box, on),
-      () => (on ? `${box.name} is sorted by set.` : `${box.name} is back to your rows.`),
+      async () => {
+        try {
+          return await actions.setBoxSort(box, on);
+        } catch (error) {
+          // The page's status line is inert behind the settings dialog: say it there too.
+          say?.(writeErrorMessage(error), true);
+          throw error;
+        }
+      },
+      () => {
+        const words = on ? `${box.name} is sorted by set.` : `${box.name} is back to your rows.`;
+        say?.(words);
+        return words;
+      },
     );
 
   const saveContainer = async (
@@ -1742,16 +1754,25 @@ export default function MyBindersTab({
         // NEO-804: a box's sort, listing, label and name in one dialog; Unsorted has no name or delete.
         <EditContainerDialog
           container={container}
-          settings={
+          settings={(say) => (
             <>
-              <BoxSortToggle box={container} onChange={(on) => sortBox(container, on)} />
-              {listing && <BoxListedToggle box={container} listing={listing} notify={(text) => notify(text)} />}
+              <BoxSortToggle box={container} onChange={(on) => sortBox(container, on, say)} />
+              {listing && (
+                <BoxListedToggle
+                  box={container}
+                  listing={listing}
+                  notify={(text, refused) => {
+                    notify(text);
+                    say(text, refused);
+                  }}
+                />
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 <EditLabelButton name={container.name} onClick={() => setDialog("label")} />
                 <PrintLabelLink name={container.name} label={label} />
               </div>
             </>
-          }
+          )}
           onSave={saveContainer}
           onDelete={deleteContainer}
           onClose={() => setDialog(null)}

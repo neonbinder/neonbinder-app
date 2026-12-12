@@ -36,13 +36,11 @@ export default function BoxListedToggle({
   box,
   listing,
   notify,
-  className = "",
 }: {
   box: Container;
-  /** Spacing and width from where it is drawn (the box's settings dialog). */
-  className?: string;
   listing: ListingExtension;
-  notify: (message: string) => void;
+  /** Says the outcome; `refused` is true when the write was refused (the dialog says it as an alert). */
+  notify: (message: string, refused?: boolean) => void;
 }) {
   const noteId = useId();
   const titleId = useId();
@@ -59,13 +57,13 @@ export default function BoxListedToggle({
       .setContainerListed(box.id, next)
       .then(
         () => notify(listedToast(box.name, next)),
-        (error: unknown) => notify(writeErrorMessage(error)),
+        (error: unknown) => notify(writeErrorMessage(error), true),
       )
       .finally(() => setSaving(null));
   };
 
   return (
-    <label className={`${CHOICE} max-sm:min-h-11 ${className}`}>
+    <label className={`${CHOICE} max-sm:min-h-11`}>
       <Checkbox
         className="mt-0.5"
         checked={shown}

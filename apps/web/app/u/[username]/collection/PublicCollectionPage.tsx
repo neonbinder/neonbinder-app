@@ -731,6 +731,23 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
     if (target) focusInView(target);
   }, [opened]);
 
+  // Dig deeper unmounts once the last page lands. If it held focus, focus goes to the first card the
+  // page added, or the heading when nothing was added, never to <body>.
+  const before = useRef<Set<string> | null>(null);
+  const parkFocus = () => {
+    const known = before.current;
+    before.current = null;
+    requestAnimationFrame(() => {
+      const added = known
+        ? [...(rootRef.current?.querySelectorAll<HTMLElement>("[data-box-copy]") ?? [])].find(
+            (el) => !known.has(el.getAttribute("data-box-copy") ?? ""),
+          )
+        : undefined;
+      const target = added ?? headingRef.current;
+      if (target) focusInView(target);
+    });
+  };
+
   const line = forSaleLine(header.count);
   const more = status === "CanLoadMore" || status === "LoadingMore";
   return (
@@ -753,7 +770,13 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
             copies={copies}
             cards={cards}
             truncated={more}
-            onMore={() => status === "CanLoadMore" && loadMore(PAGE_SIZE)}
+            onMore={() => {
+              if (status !== "CanLoadMore") return;
+              before.current = new Set(copies.map((c) => c.id));
+              loadMore(PAGE_SIZE);
+            }}
+            loadingMore={status === "LoadingMore"}
+            onMoreGone={parkFocus}
             onOpen={openCard}
             sorted={header.sortBySet === true}
           />

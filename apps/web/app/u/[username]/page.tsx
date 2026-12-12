@@ -142,6 +142,7 @@ export function ProfileShelf({ username, shelves }: { username: string; shelves:
       title: b.name,
       note: cardCount(b.count),
       tone: "bg-neon-purple",
+      box: true,
     })),
     ...[
       { show: shelves.trade, path: "up-for-trade" as const, title: "Up for Trade", tone: "bg-neon-green" },
@@ -167,7 +168,11 @@ export function ProfileShelf({ username, shelves }: { username: string; shelves:
               >
                 {/* A swatch says which kind of shelf the tile is. */}
                 <span aria-hidden="true" className={`block h-1 w-8 rounded-full ${tile.tone}`} />
-                <span className="font-semibold text-ink break-words">{tile.title}</span>
+                <span className="font-semibold text-ink break-words">
+                  {tile.title}
+                  {/* The swatch is hidden from a screen reader: a box and a binder named alike must not read alike. */}
+                  {"box" in tile && <span className="sr-only">, box</span>}
+                </span>
                 {tile.note && <span className="text-xs text-ink-2">{tile.note}</span>}
               </Link>
             </li>

@@ -369,7 +369,14 @@ describe("Main, boxes and the system shelves", () => {
     });
     await s.me.mutation(api.collection.addLineItem, {
       cardId: s.fx.gooden1,
-      details: { quantity: 2, homeId: box, upForTrade: true, notes: PRIVATE_VALUES.notes, costCents: PRIVATE_VALUES.costCents },
+      details: {
+        quantity: 2,
+        homeId: box,
+        upForTrade: true,
+        notes: PRIVATE_VALUES.notes,
+        costCents: PRIVATE_VALUES.costCents,
+        minPriceCents: PRIVATE_VALUES.minPriceCents,
+      },
     });
     await s.me.mutation(api.collectionContainers.setVisibility, { containerId: box, visibility: "public" });
     expect(await s.anon.query(api.publicCollection.box, { username: "ace", path: "show-box" })).toEqual({
@@ -381,6 +388,8 @@ describe("Main, boxes and the system shelves", () => {
     // The owner-only settings never leave.
     await s.me.mutation(api.collectionContainers.setContainerListed, { containerId: box, listed: false });
     await s.me.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: true });
+    // A label is the owner's too: the box header never carries it.
+    await s.t.run(async (ctx) => ctx.db.patch(box, { label: { background: "#112233", text: "#ffffff", fontId: "mono" } }));
     const header = await s.anon.query(api.publicCollection.box, { username: "ace", path: "show-box" });
     expect(header).toEqual({
       name: "Show box",
@@ -397,6 +406,7 @@ describe("Main, boxes and the system shelves", () => {
     expect(page[0]).toMatchObject({ quantity: 2, upForTrade: true });
     expect(JSON.stringify(page)).not.toContain(PRIVATE_VALUES.notes);
     expect(JSON.stringify(page)).not.toContain(String(PRIVATE_VALUES.costCents));
+    expect(JSON.stringify(page)).not.toContain(String(PRIVATE_VALUES.minPriceCents));
 
     // The Trade flag follows the Up for Trade switch.
     await s.me.mutation(api.publicProfile.setShelfVisibility, { shelf: "trade", private: true });

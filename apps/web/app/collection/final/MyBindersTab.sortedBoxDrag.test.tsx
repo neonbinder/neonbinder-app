@@ -55,7 +55,7 @@ async function sortBoxBySet() {
   const dialog = screen.getByRole("dialog", { name: "Show box settings" });
   fireEvent.click(within(dialog).getByRole("checkbox", { name: "Sort by set" }));
   await waitFor(() => expect((within(dialog).getByRole("checkbox", { name: "Sort by set" }) as HTMLInputElement).checked).toBe(true));
-  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 }
 

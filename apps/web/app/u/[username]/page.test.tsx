@@ -56,9 +56,25 @@ describe("ProfileShelf", () => {
       "/u/ace/boxes/dime-box",
       "/u/ace/for-sale",
     ]);
-    expect(links[1].textContent).toBe("Show box259 cards");
+    expect(links[1].textContent).toBe("Show box, box259 cards");
     // A box never counted has no tally to show.
-    expect(links[2].textContent).toBe("Dime box");
+    expect(links[2].textContent).toBe("Dime box, box");
+  });
+
+  it("a box tile says it is a box to a screen reader, so a box and a binder with one name read apart", () => {
+    renderShelf({
+      ...EMPTY,
+      binders: [{ name: "Dupes", slug: "dupes", count: { copies: 2, lines: 2 } }],
+      boxes: [{ name: "Dupes", slug: "dupes-box", count: { copies: 2, lines: 2 } }],
+      trade: true,
+    });
+    const shelf = within(screen.getByRole("region", { name: "Collection" }));
+    expect(shelf.getByRole("link", { name: /^Dupes\s*, box/ }).getAttribute("href")).toBe("/u/ace/boxes/dupes-box");
+    expect(shelf.getByRole("link", { name: /^Dupes(?!\s*, box)/ }).getAttribute("href")).toBe("/u/ace/binders/dupes");
+    const hidden = shelf.getByText(", box");
+    expect(hidden.className).toContain("sr-only");
+    // Only a box says it: a shelf tile keeps its own name.
+    expect(shelf.getByRole("link", { name: "Up for Trade" })).toBeTruthy();
   });
 
   it("a collector with only a public box still gets a shelf", () => {

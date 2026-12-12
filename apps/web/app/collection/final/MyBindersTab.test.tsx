@@ -978,6 +978,48 @@ describe("boxes and binders you make", () => {
     expect(screen.queryByText(/Everything in here is for sale/)).toBeNull();
   });
 
+  it("says a flip inside the dialog, since the page's status line is inert behind it", async () => {
+    renderBinders("/inventory?tab=boxes&b=box-show");
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Show box settings" });
+    // The regions are there before anything is said.
+    expect(within(dialog).getByRole("status").textContent).toBe("");
+    const toggleAlert = () => within(dialog).getAllByRole("alert").find((el) => el.classList.contains("sr-only"))!;
+    expect(toggleAlert().textContent).toBe("");
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Sort by set" }));
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("Show box is sorted by set."));
+    // The page's own line says the same words.
+    expect(statusSays(/^Show box is sorted by set\.$/)).toBe(true);
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Sort by set" }));
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("Show box is back to your rows."));
+    expect(toggleAlert().textContent).toBe("");
+  });
+
+  it("names the dismiss button Close, since the toggles save on their own; Unsorted keeps Done and a binder keeps Cancel", () => {
+    renderBinders("/inventory?tab=boxes&b=box-show");
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Show box settings" });
+    expect(within(dialog).queryByRole("button", { name: "Cancel" })).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText("Box name"), { target: { value: "Dime box" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    // Close drops the unsaved name, as Escape does.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("region", { name: "Show box, open" })).toBeTruthy();
+    cleanup();
+    renderBinders("/inventory?tab=boxes&b=box-unsorted");
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
+    const unsorted = screen.getByRole("dialog", { name: "Unsorted settings" });
+    expect(within(unsorted).queryByRole("button", { name: "Close" })).toBeNull();
+    expect(within(unsorted).getByRole("button", { name: "Done" })).toBeTruthy();
+    cleanup();
+    renderBinders("/collection?tab=binders&b=binder-slab-case");
+    fireEvent.click(screen.getByRole("button", { name: "Binder settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rename or delete Slab case" }));
+    const rename = screen.getByRole("dialog", { name: "Rename or delete Slab case" });
+    expect(within(rename).getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(within(rename).queryByRole("button", { name: "Close" })).toBeNull();
+  });
+
   it("Escape closes Box settings", () => {
     renderBinders("/inventory?tab=boxes&b=box-show");
     fireEvent.click(screen.getByRole("button", { name: "Box settings" }));

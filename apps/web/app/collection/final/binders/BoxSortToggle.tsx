@@ -20,11 +20,8 @@ import { CHOICE } from "./BoxListedToggle";
 export default function BoxSortToggle({
   box,
   onChange,
-  className = "",
 }: {
   box: Container;
-  /** Spacing and width from where it is drawn (the box's settings dialog). */
-  className?: string;
   /** Saves the setting; resolves once it landed or was refused. */
   onChange: (on: boolean) => Promise<unknown>;
 }) {
@@ -45,7 +42,7 @@ export default function BoxSortToggle({
   };
 
   return (
-    <label className={`${CHOICE} max-sm:min-h-11 ${className}`}>
+    <label className={`${CHOICE} max-sm:min-h-11`}>
       <Checkbox
         className="mt-0.5"
         checked={shown}

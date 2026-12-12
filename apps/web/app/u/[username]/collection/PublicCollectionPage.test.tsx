@@ -1087,6 +1087,44 @@ describe("a shared box is the open box, read-only (NEO-804)", () => {
     expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
   });
 
+  describe("Dig deeper holds focus as the last page lands", () => {
+    const FIRST = { key: "a", quantity: 1, slot: 0, card: CARD };
+    const frame = () => act(async () => { await new Promise<void>((r) => requestAnimationFrame(() => r())); });
+    /** Dig deeper focused and pressed, the page loading, then the last page in (with `landed`, or nothing new). */
+    async function digTo(landed: unknown[], { focused = true }: { focused?: boolean } = {}) {
+      queries.status = "CanLoadMore";
+      shareBox([FIRST]);
+      const redraw = renderAt(BOX_URL);
+      const dig = screen.getByRole("button", { name: "Dig deeper into Show box" });
+      expect(dig.getAttribute("aria-busy")).toBeNull();
+      if (focused) act(() => dig.focus());
+      fireEvent.click(dig);
+      queries.status = "LoadingMore";
+      redraw();
+      expect(dig.getAttribute("aria-busy")).toBe("true");
+      queries.status = "Exhausted";
+      shareBox([FIRST, ...landed]);
+      redraw();
+      await frame();
+    }
+
+    it("is busy while the next page loads, and puts focus on the first card that page added", async () => {
+      await digTo([SECOND]);
+      expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: /Darryl Strawberry/ }));
+    });
+
+    it("puts focus on the heading when the last page added nothing", async () => {
+      await digTo([]);
+      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Show box" }));
+    });
+
+    it("leaves focus alone when Dig deeper was not the focused control", async () => {
+      await digTo([SECOND], { focused: false });
+      expect(document.activeElement).toBe(document.body);
+    });
+  });
+
   describe("the top loader", () => {
     const COPY = {
       key: "a",

@@ -20,11 +20,21 @@ import NeonButton from "@/components/modules/NeonButton";
  * above. Unsorted has no name or delete (`container.system`): it shows the
  * settings and a Done button.
  *
+ * The box toggles save on their own, so the dialog's dismiss button reads
+ * "Close" (a binder's rename form keeps "Cancel"), and what a flip says
+ * reaches the dialog itself: the page behind a modal is inert, so its status
+ * line is not heard while it is open. `settings` may be a function of `say`,
+ * which speaks into the dialog's own always-mounted status region (or its
+ * alert, for a refusal).
+ *
  * Both writes wait in the dialog: while one is out its buttons say busy and
  * ignore presses (`aria-disabled`, never native `disabled`, so focus stays
  * put), and a refusal is said inside the dialog, tied to the button that
  * asked. On success the caller closes it.
  */
+
+/** Speaks into a box settings dialog's own live regions; `refused` goes to the alert. */
+export type SettingsSay = (message: string, refused?: boolean) => void;
 
 export default function EditContainerDialog({
   container,
@@ -35,7 +45,7 @@ export default function EditContainerDialog({
 }: {
   container: Container;
   /** A box's settings (see above). Absent: a binder's "Rename or delete". */
-  settings?: ReactNode;
+  settings?: ReactNode | ((say: SettingsSay) => ReactNode);
   /** Resolves with null when saved (the caller closes the dialog), or why it was refused. */
   onSave: (patch: ContainerPatch) => Promise<string | null>;
   /** Resolves with null when deleted (the caller closes the dialog), or why it was refused. */
@@ -50,6 +60,9 @@ export default function EditContainerDialog({
   const [name, setName] = useState(container.name);
   const [description, setDescription] = useState(container.description ?? "");
   const [tried, setTried] = useState(false);
+  // What a settings toggle last said, for the dialog's own live regions (the page's are inert behind it).
+  const [said, setSaid] = useState<{ id: number; text: string; refused: boolean } | null>(null);
+  const say: SettingsSay = (text, refused = false) => setSaid((last) => ({ id: (last?.id ?? 0) + 1, text, refused }));
   const [confirming, setConfirming] = useState(false);
   const keepRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
@@ -157,7 +170,18 @@ export default function EditContainerDialog({
           <h2 id={titleId} className="text-xl font-bold text-ink">
             {settings ? `${container.name} settings` : `Rename or delete ${container.name}`}
           </h2>
-          {settings && <div className="mt-4 space-y-3">{settings}</div>}
+          {settings && (
+            <>
+              {/* Always mounted (a live region inserted with words says nothing); a new key re-says the same words. */}
+              <p role="status" className="sr-only">
+                {said && !said.refused && <span key={said.id}>{said.text}</span>}
+              </p>
+              <p role="alert" className="sr-only">
+                {said?.refused && <span key={said.id}>{said.text}</span>}
+              </p>
+              <div className="mt-4 space-y-3">{typeof settings === "function" ? settings(say) : settings}</div>
+            </>
+          )}
           {nameless ? (
             <div className="mt-6 flex justify-end border-t border-rule-strong pt-4">
               <NeonButton type="button" variant="secondary" outline onClick={onClose} className="min-h-10 max-sm:min-h-11">
@@ -203,7 +227,7 @@ export default function EditContainerDialog({
                 </NeonButton>
                 <div className="ml-auto flex flex-wrap gap-3">
                   <NeonButton type="button" variant="negative" outline onClick={onClose} className="min-h-10 max-sm:min-h-11">
-                    Cancel
+                    {settings ? "Close" : "Cancel"}
                   </NeonButton>
                   <NeonButton type="submit" {...waiting("save")} className="min-h-10 max-sm:min-h-11">
                     Save

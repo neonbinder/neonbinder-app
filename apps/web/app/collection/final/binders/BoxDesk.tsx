@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -435,6 +436,13 @@ interface ReadOnlyBoxDeskProps {
   /** More copies than `copies` holds: offer to load more. */
   truncated: boolean;
   onMore: () => void;
+  /** The next page is being read: Dig deeper says it is busy. */
+  loadingMore?: boolean;
+  /**
+   * Dig deeper left the page (the last page landed) while it held focus: the
+   * page puts focus somewhere that is still there.
+   */
+  onMoreGone?: () => void;
   /** Open the card on this copy. */
   onOpen: (card: Card, copy: Copy) => void;
   /** The box is sorted by set: its cards flow in set order, with dividers. */
@@ -448,7 +456,29 @@ interface ReadOnlyBoxDeskProps {
  * button opens it, and "Dig deeper" reads the next page. No row pickers, no
  * Alt+arrows, no hunt-tray drop wording, no id tooltips.
  */
-export function ReadOnlyBoxDesk({ box, copies, cards, truncated, onMore, onOpen, sorted = false }: ReadOnlyBoxDeskProps) {
+export function ReadOnlyBoxDesk({
+  box,
+  copies,
+  cards,
+  truncated,
+  onMore,
+  loadingMore = false,
+  onMoreGone,
+  onOpen,
+  sorted = false,
+}: ReadOnlyBoxDeskProps) {
+  const goneRef = useRef(onMoreGone);
+  useEffect(() => {
+    goneRef.current = onMoreGone;
+  });
+  // A stable callback ref (a new one every render would run its cleanup every render): the cleanup
+  // runs as the button leaves, while focus is still on it, and says so.
+  const watchDig = useCallback((el: HTMLButtonElement | null) => {
+    if (!el) return;
+    return () => {
+      if (document.activeElement === el) goneRef.current?.();
+    };
+  }, []);
   const { rows, unsorted } = boxRows(copies, cards);
   const flow = sorted ? flowRows(setFlow(copies, cards)) : null;
   const tile = (t: FlowTile) =>
@@ -487,7 +517,15 @@ export function ReadOnlyBoxDesk({ box, copies, cards, truncated, onMore, onOpen,
         </div>
       )}
       {truncated && (
-        <NeonButton type="button" variant="secondary" outline onClick={onMore} className="mt-3 min-h-10 max-sm:min-h-11">
+        <NeonButton
+          ref={watchDig}
+          type="button"
+          variant="secondary"
+          outline
+          onClick={onMore}
+          aria-busy={loadingMore || undefined}
+          className="mt-3 min-h-10 max-sm:min-h-11"
+        >
           Dig deeper into {box.name}
         </NeonButton>
       )}
