@@ -1253,6 +1253,19 @@ export async function updateOffer(
   return r.ok ? { ok: true, value: null } : r;
 }
 
+/** `DELETE /sell/inventory/v1/offer/{offerId}`: 204 on success; a 404 means the offer is already gone. */
+export async function deleteOffer(ctx: SessionCtx, session: EbaySellerSession, offerId: string): Promise<EbayResult<null>> {
+  const r = await send(ctx, session, {
+    operation: "deleteOffer",
+    method: "DELETE",
+    path: `/sell/inventory/v1/offer/${encodeURIComponent(offerId)}`,
+    timeoutMs: EBAY_TIMEOUTS_MS.write,
+    maxBytes: EBAY_MAX_BYTES.small,
+  });
+  if (r.ok) return { ok: true, value: null };
+  return r.failure.httpStatus === 404 ? { ok: true, value: null } : r;
+}
+
 /** `POST /sell/inventory/v1/offer/{offerId}/withdraw`: ends the listing, keeps the offer. */
 export async function withdrawOffer(ctx: SessionCtx, session: EbaySellerSession, offerId: string): Promise<EbayResult<null>> {
   const r = await send(ctx, session, {
