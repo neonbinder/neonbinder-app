@@ -117,3 +117,5 @@
 - [Base BSC variant only from Variant Types sync](base-bsc-variant-comes-only-from-the-variant-type-sync.md) — Map Base writes setName only; sync after Map Base clobbers the primary; faulted sync stores no Base
 - [Other users' admin role comes from Clerk](admin-role-of-other-users-comes-from-clerk.md) — role only in caller JWT; read Clerk BAPI in an admin action, never a profile flag (NEO-787)
 - [Usage events: server-side, prod-only](usage-events-are-server-side-and-prod-only.md) — browser is anonymous; captureEvent scheduled, prod gate, $set is_admin; E2E can't see them
+- [Inventory-only drawer UI gates on surface](inventory-only-drawer-ui-gates-on-surface-not-side.md) — useSide() is also inventory on the dashboard panel; gate on CollectionModeProvider surface
+- [Per-card listed state, BSC derived](per-card-listed-state-is-derived-for-bsc.md) — eBay/MySlabs link rows; BSC = sync record + outbox + listed-box count; SL never lists
