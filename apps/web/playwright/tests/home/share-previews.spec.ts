@@ -1,6 +1,7 @@
 // R1 (NEO-764): a link pasted into a chat or a feed unfurls with a preview for
-// its kind (the home page, a buyer's tracking link, a public binder), and a
-// tracking link's page is kept out of search and sends no Referer.
+// its kind (the home page, a buyer's tracking link, a public binder, a public
+// box: NEO-804), and a tracking link's page is kept out of search and sends no
+// Referer.
 //
 // Request-level only: an unfurler reads the raw HTML and the headers, never
 // runs the app, so no page boots here. The previews are written by the build's
@@ -105,6 +106,14 @@ test(
       image: "/og/binder.png",
     });
     images.add(binder.image);
+
+    // --- A public box (NEO-804): its own preview, not the binder's -----------------
+    const box = await expectPreview(request, "/u/x/boxes/y", {
+      title: "A box on Neon Binder",
+      description: "Dig through this collector's box.",
+      image: "/og/binder.png",
+    });
+    images.add(box.image);
 
     // --- Every picture a preview names is served -------------------------------------
     // Fetched by path through baseURL: on a protected preview only the bypass proxy
