@@ -1,6 +1,7 @@
 // NEO-749 (R1): a collector's boxed cards go up on MySlabs as slabs, one per
 // card and condition, at the card's own price; a card priced under the
-// collector's MySlabs minimum is no error and is not on Sync status (NEO-759);
+// collector's MySlabs minimum is no error and is not on Sync status (NEO-759),
+// nor is a card with no price of its own, which stays off MySlabs (NEO-803);
 // and a paid MySlabs sale lands on Sales and the Pick List under MySlabs, while a
 // sale still waiting on payment does not. On a test deployment MySlabs is the
 // stand-in (services/fake-bsc, `MYSLABS_ENVIRONMENT=fake`), one seller per test
@@ -12,13 +13,14 @@
 //      break and offers no key field, a hard end (R2).
 //   0b. A display name on the public profile, so Admin -> Sync Status can be
 //      read for this worker's collector (step 4c).
-//   1. Two cards in a per-attempt hand-made set (Set Builder), each for a
-//      minted player in the worker's own sport (no lookup is made).
+//   1. Three cards in a per-attempt hand-made set (Set Builder), each for a
+//      minted player in the worker's own sport (no lookup is made). Card C is
+//      boxed only in step 6.
 //   2. A box of their own, every other box set to in-person BEFORE MySlabs
 //      connects (connecting lists every card in a listed box), then MySlabs
 //      connected (the hop: the same connect and drain kick as Save key).
-//   3. The checklist given a common price of $20, then one copy of each card in
-//      the box, each with its own price ($12, over the $10 default minimum) and a
+//   3. The checklist given a common price of $20, then one copy of cards A and B
+//      in the box, each with its own price ($12, over the $10 default minimum) and a
 //      front photo (a slab needs one).
 //   4. NEO-774, a lost create: the fake makes card A's slab and answers its
 //      create 503, once (`myslabsLostCreate`, targeted by A's card id), so NB
@@ -101,24 +103,36 @@
 //      of the order pulled the order counts as shipped (Jason, 2026-12-08): on a
 //      fresh load the dashboard's Out the Door no longer holds it, and Back, nor
 //      does the Pick List.
-//   6. The minimum raised to $15 (card B at its own $12, not the $20 common
+//   6. Card C boxed: one copy with a front photo and NO price of its own (its
+//      Price field blank, "Blank sells at your common price, $20.00."). Then
+//      the minimum raised to $15 (card B at its own $12, not the $20 common
 //      price, is now under it; A sold its only copy). The save re-queues the
 //      box and runs MySlabs' sync; walked to rest, the set reads "Synced, 1
 //      listed" (B's live slab stays up: a hold never takes a live slab down,
-//      and A's sold slab is not live), and NOTHING on Sync status speaks of
-//      the minimum. NEO-759, Jason's ruling 2: "Cards that do not meet our
-//      criteria for listing do not qualify as errors or even information that
-//      the user wants to see." So no "under your $N MySlabs minimum" line, no
-//      "Change your minimum" link, and no error on the set's line.
+//      A's sold slab is not live, and C is held), and NOTHING on Sync status
+//      speaks of the minimum. NEO-759, Jason's ruling 2: "Cards that do not
+//      meet our criteria for listing do not qualify as errors or even
+//      information that the user wants to see." So no "under your $N MySlabs
+//      minimum" line, no "Change your minimum" link, and no error on the set's
+//      line. Card C (NEO-803): MySlabs never takes the common price, so C is
+//      held, and a hold of that kind is no error either (Jason: "only errors
+//      should show there and these are not errors, they are simply commons
+//      which don't go on MySlabs."): the fake holds no slab for C (B's is still
+//      up), Sync status names C nowhere (no held lead, no tile, no error list
+//      on the set's line), and the dashboard's Sync status has no article for
+//      the set at all: after this run the set holds nothing that counts (B's
+//      minimum hold is a summary number, never a stored hold; A sold), so a
+//      reported C would be the only thing to bring it back.
 //   7. Tidy up: the minimum back to $10 and the minimum offer to 70% (A's box count already 0: the sale
-//      took its only copy), B's copy out through its drawer, the common price
+//      took its only copy), B's and C's copies out through their drawers, the common price
 //      cleared, the box deleted, and MySlabs disconnected
 //      (which takes B's slab down). The afterEach restores the minimum and the
 //      minimum offer and disconnects on a failure.
 // axe (light and dark) on Sync status with a card held back from MySlabs, on the Inventory card panel held back as
 // maybe listed, on that panel queued for MySlabs, on Sync status with the cards listed, on A's panel listed on MySlabs, on Sync status with
 // the one refusal, on the dashboard's Sync status with it, on Sales with the order, on Out the Door with it, on the Pick
-// List and on Sync status after the minimum's run.
+// List and on Sync status after the minimum's run (card C held there too: no new state, the same clean line). Card
+// C's drawer is the same edit form A's and B's were, and the dashboard after step 6 only lacks one article.
 //
 // What would turn this red: a card left off MySlabs (no "2 listed", a slab
 // missing on the fake), a lost create posted again (a second slab for A) or not
@@ -131,7 +145,8 @@
 // line is pulled, a slab listed at anything but its copy's own $12.00 (the $20
 // common price, say), a new minimum offer percent that re-sends no live slab,
 // a card under the minimum shown on Sync status (a line, a link or an error on
-// the set), a refused update that says nothing of MySlabs' own reason (the
+// the set), a card with no price of its own listed on MySlabs (at the $20
+// common price, say) or named on Sync status or the dashboard, a refused update that says nothing of MySlabs' own reason (the
 // stock "didn't take the update" sentence) or is no error on the set's line, a
 // refusal of one card pinned on the other too, a refused card on the dashboard
 // without its reason or wearing "On our crew".
@@ -139,8 +154,10 @@
 // Price: the hop lists each slab's price as NB sent it, so both slabs are read
 // at $12.00, their copies' own price, with the checklist's common price at $20
 // (Jason, NEO-749 Q1: "a slab with no price of its own is HELD; never the
-// common price"). The HELD half is pinned by the unit tests
-// (convex/lib/myslabsListing.test.ts): it would need a third copy here.
+// common price"). The HELD half is card C's copy (step 6): no price of its
+// own on that same $20 checklist, so no slab is made for it, and since
+// NEO-803 nothing reports it (convex/lib/myslabsListing.test.ts pins the
+// fold; lib/collection/sync-report.test.ts the readers' drop of a stored one).
 //
 // Waits. Every step gets the standard 7 s budget (GUIDE hard rule 3), the
 // MySlabs calls included (the fake answers at once, as the eBay and BSC fakes
@@ -148,11 +165,11 @@
 //
 // R7/R7a. Writes NO real set: its set is per-attempt and hand-made
 // (`msl<token>`, under `E2E Test Sport <w>` › 2026 › `Topps`, `Insert` ›
-// `Slabs`, cards `1` and `2`, prefix registered in SET-REGISTRY.md), no
+// `Slabs`, cards `1`, `2` and `3`, prefix registered in SET-REGISTRY.md), no
 // marketplace ids. Its MySlabs writes land on the worker's own fake seller. Its
 // NB writes are the signed-in user's own rows: the public profile's username and
 // display name (left that way: Admin names the collector by it), the MySlabs
-// connection, its minimum and minimum offer (restored), a minted box (deleted), two copies with photos
+// connection, its minimum and minimum offer (restored), a minted box (deleted), three copies with photos
 // (removed), and ONE paid MySlabs order, which stays stored until the pass's
 // reset (MySlabs reports no shipped state, so pulling its line is what ships it
 // and takes it off the Pick List and the dashboard's Out the Door). The set and
@@ -345,7 +362,7 @@ test.afterEach(async ({ context }) => {
 });
 
 test(
-  "Inventory: boxed cards list on MySlabs at their own price, a card under the MySlabs minimum is no error on Sync status, and a MySlabs sale shows on Sales as payment pending until it is paid, then on the Pick List",
+  "Inventory: boxed cards list on MySlabs at their own price, a card under the MySlabs minimum or with no price of its own is no error on Sync status, and a MySlabs sale shows on Sales as payment pending until it is paid, then on the Pick List",
   { tag: ["@collection"] },
   async ({ page, signIn, env, isMobile, myslabsFake }) => {
     written.connected = false;
@@ -356,7 +373,8 @@ test(
 
     const set = `msl${env.ATTEMPT_TOKEN}`;
     const boxName = `Msl${env.ATTEMPT_TOKEN}`;
-    const players = { a: `Msla${env.ATTEMPT_TOKEN}`, b: `Mslb${env.ATTEMPT_TOKEN}` } as const;
+    // Msla/Mslb/Mslc: none inside another, nor inside the box's Msl<token>.
+    const players = { a: `Msla${env.ATTEMPT_TOKEN}`, b: `Mslb${env.ATTEMPT_TOKEN}`, c: `Mslc${env.ATTEMPT_TOKEN}` } as const;
     const target: CollectorSet = { sport: customSport(env), year: YEAR, manufacturer: MANUFACTURER, set, checklist: { type: "Insert", name: INSERT } };
     const TITLE = checklistTitle(target);
     // An insert reads as part of the set's name on Sync status and in the card drawer.
@@ -405,10 +423,11 @@ test(
     await page.getByRole("button", { name: "Save Public Profile" }).click();
     await expect(page.getByText(/^Profile saved/)).toBeVisible();
 
-    // --- 1. Two cards in a hand-made set of the worker's own sport ----------------------------------
-    // R9: the Set Builder drill helper (inside addCustomCard), then the second card in the same checklist.
+    // --- 1. Three cards in a hand-made set of the worker's own sport --------------------------------
+    // R9: the Set Builder drill helper (inside addCustomCard), then the other two cards in the same checklist.
     await addCustomCard(page, env, { set, variantType: "Insert", insertName: INSERT, cardNumber: "1", playerName: players.a });
     await addCardViaForm(page, { cardNumber: "2", playerName: players.b });
+    await addCardViaForm(page, { cardNumber: "3", playerName: players.c });
 
     // --- 2. A box, every other box in-person, then MySlabs connected ---------------------------------
     await page.goto("/inventory?tab=boxes");
@@ -437,7 +456,7 @@ test(
     await adding.selectOption({ label: boxName });
     await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
     const boxList = checklist.getByRole("list", { name: `Quantities in ${boxName}` });
-    await expect(boxList.getByRole("textbox")).toHaveCount(2);
+    await expect(boxList.getByRole("textbox")).toHaveCount(3);
     await expect(sync).not.toHaveAttribute("aria-disabled", "true");
 
     // The checklist's common price, different from (and over) each copy's own: Q1, never the common price.
@@ -454,7 +473,7 @@ test(
     // field's name carries the number alone (`shortCardName`, NEO-528): find the field through its row.
     // `hasText` reads the row's textContent, where the name runs straight into the next element's text
     // ("…Msla<token>Details"), so no word boundary: a plain substring, which the minted tokens make unique
-    // (Msla/Mslb, neither inside the other nor the box's Msl<token>).
+    // (Msla/Mslb/Mslc, none inside another nor inside the box's Msl<token>).
     const shortOf = async (player: string): Promise<string> => {
       const row = boxList.getByRole("listitem").filter({ hasText: player });
       const field = row.getByRole("textbox", { name: new RegExp(`^Quantity of .+ in ${escapeRe(boxName)}$`) });
@@ -462,15 +481,21 @@ test(
       expect(named, `a quantity field for ${player}`).not.toBeNull();
       return named![1];
     };
-    const short = { a: await shortOf(players.a), b: await shortOf(players.b) };
+    const short = { a: await shortOf(players.a), b: await shortOf(players.b), c: await shortOf(players.c) };
 
     const cardDrawer = (s: string) => page.getByRole("dialog", { name: new RegExp(`^${escapeRe(SET_LABEL)} ${escapeRe(s)}`) });
     /**
      * Boxes one copy of the card with its photo and own price, and returns the card's id as the address bar
      * shows it while its drawer is open (`detail=<cardId>`, app/collection/final/drawerParams.ts): the id
      * NB sends MySlabs inside the slab's `external_id`, which step 4d's card-targeted refusal names.
+     * `ownPrice: false` (card C, step 6) leaves the copy's Price blank, so it has no price of its own and
+     * only the checklist's $20 common price stands behind it; the form is cancelled, the photo already saved.
      */
-    const stock = async (s: string, beforeListable?: (cardId: string) => Promise<void>): Promise<string> => {
+    const stock = async (
+      s: string,
+      beforeListable?: (cardId: string) => Promise<void>,
+      { ownPrice = true }: { ownPrice?: boolean } = {},
+    ): Promise<string> => {
       const field = quantityField(boxList, s, boxName);
       await expect(field).toHaveValue("0");
       await field.fill("1");
@@ -492,9 +517,18 @@ test(
       await expect(photos.getByText("No front photo yet")).toBeAttached();
       await photos.getByLabel("Front photo file", { exact: true }).setInputFiles(path.join(FIXTURES, PHOTO));
       await expect(photos.getByRole("status")).toHaveText("Front photo saved.");
-      await editForm.getByRole("spinbutton", { name: "Price", exact: true }).fill(PRICE);
-      await editForm.getByRole("button", { name: "Save copy" }).click();
-      await expect(drawer.getByRole("status").filter({ hasText: `Saved ${s}` })).toBeVisible();
+      const price = editForm.getByRole("spinbutton", { name: "Price", exact: true });
+      if (ownPrice) {
+        await price.fill(PRICE);
+        await editForm.getByRole("button", { name: "Save copy" }).click();
+        await expect(drawer.getByRole("status").filter({ hasText: `Saved ${s}` })).toBeVisible();
+      } else {
+        // R2, the precondition: no price of its own, and the checklist's common price is the one behind it.
+        await expect(price).toHaveValue("");
+        await expect(price).toHaveAccessibleDescription(`Blank sells at your common price, $${COMMON_PRICE}.00.`);
+        await editForm.getByRole("button", { name: "Cancel", exact: true }).click();
+        await expect(editForm).toBeHidden();
+      }
       await drawer.getByRole("button", { name: "Close card detail" }).click();
       await expect(drawer).toBeHidden();
       return cardId;
@@ -850,7 +884,19 @@ test(
     await expect(pick.region.getByText(/^\d+ of \d+ pulled$/)).toBeVisible();
     await expect(pick.region.getByText(orderNamed, { exact: true })).toHaveCount(0);
 
-    // --- 6. The minimum raised over card B's price: no error, and not on Sync status ----------------------
+    // --- 6. Card C boxed with no price of its own, then the minimum raised over card B's price -----------
+    // C's copy goes in before the save, so the save's run (which re-queues the listed boxes) takes C too.
+    // The checklist still has its $20 common price (step 3; cleared in step 7), which C must NOT go up at.
+    await page.goto("/inventory?tab=checklists");
+    await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(adding).toBeVisible();
+    // The same region `checklist` (and so `boxList`) names, drawn again.
+    await drillToCollectorChecklist(page, target);
+    await adding.selectOption({ label: boxName });
+    await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
+    await expect(boxList.getByRole("textbox")).toHaveCount(3);
+    await stock(short.c, undefined, { ownPrice: false });
+
     await page.goto(CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     written.minimumRaised = true;
@@ -874,7 +920,36 @@ test(
     // no "1 card under your $15 MySlabs minimum." line, no "Change your minimum" link.
     await expect(tab.main.getByText(/minimum/i)).toHaveCount(0);
     await expect(tab.main.getByRole("link", { name: /minimum/i })).toHaveCount(0);
+    // NEO-803, card C: held (no price of its own; MySlabs never takes the common price) and not reported.
+    // Jason: "only errors should show there and these are not errors, they are simply commons which don't
+    // go on MySlabs." The clean "Synced, 1 listed" above is the positive; under it, no held lead, no tile
+    // and no error list, and C's name nowhere on the tab.
+    await expect(minimumRun.line.getByText(new RegExp(`held back from ${MYSLABS}`))).toHaveCount(0);
+    await expect(minimumRun.line.getByRole("link")).toHaveCount(0);
+    await expect(minimumRun.line.getByRole("list", { name: `Errors in ${SET_LABEL} on ${MYSLABS}`, exact: true })).toHaveCount(0);
+    await expect(tab.main.getByText(players.c)).toHaveCount(0);
     await expectAccessible(page, { label: "Inventory Sync status, a card under the MySlabs minimum left off" });
+    // MySlabs' side, read after the run's walk to rest (its queued rows cleared, so any create is in): B's
+    // slab is still up (the positive), and no slab of any status was ever made for C: not at the $20 common
+    // price, not at all.
+    const afterMinimum = await myslabsFake.slabs();
+    const slabsB = slabsFor(afterMinimum, players.b);
+    expect(slabsB, "card B's one slab is still on the fake").toHaveLength(1);
+    expect(slabsB[0].status, "card B's slab is still for sale (a hold never takes a live slab down)").toBe("ON_SALE");
+    expect(
+      slabsFor(afterMinimum, players.c).map((s) => `${s.title} ${s.status} ${s.priceCents}`),
+      "no slab on the fake for card C, which has no price of its own (never the $20 common price)",
+    ).toEqual([]);
+    // The dashboard's Sync status: after this run the set holds nothing that counts (B's minimum hold is a
+    // summary number, never a stored hold; A sold), so it has no article for the set, and no tile anywhere
+    // names C. The dashboard draws none of its sections until its sync read is in (useRealDashboard: "The
+    // sync status leads the page: wait for it"), so Out the Door standing (as in step 5) is the positive
+    // that the read is in, and the negatives below are not read off a page still loading.
+    await page.goto("/dashboard");
+    await expect(dashboardHeading).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(outTheDoor).toBeVisible();
+    await expect(dashSync.getByRole("link").filter({ hasText: players.c })).toHaveCount(0);
+    await expect(setOnDash).toHaveCount(0);
 
     // --- 7. Tidy up: the minimum and minimum offer, the copies, the box, MySlabs -------------------------------------------
     await page.goto(CREDENTIALS);
@@ -889,22 +964,22 @@ test(
     const tidyBox = tidy.getByRole("list", { name: `Quantities in ${boxName}` });
     // The paid sale took card A's only copy out of the box (a sold copy's line is deleted).
     await expect(quantityField(tidyBox, short.a, boxName)).toHaveValue("0");
-    {
-      // Card B's only line goes out through its drawer's Remove, photo and all (so no copy falls into Unsorted).
-      const drawer = cardDrawer(short.b);
-      await tidy.getByRole("button", { name: `Details for ${short.b}`, exact: true }).click();
-      const yourCopies = drawer.getByRole("region", { name: `Your copies of ${short.b}`, exact: true });
+    // Cards B's and C's only lines go out through their drawers' Remove, photo and all (so no copy falls into Unsorted).
+    for (const s of [short.b, short.c]) {
+      const drawer = cardDrawer(s);
+      await tidy.getByRole("button", { name: `Details for ${s}`, exact: true }).click();
+      const yourCopies = drawer.getByRole("region", { name: `Your copies of ${s}`, exact: true });
       await expect(yourCopies.getByRole("heading", { name: "Your copies (1 line)", exact: true })).toBeVisible();
       const editForm = yourCopies.getByRole("form", { name: /^Edit Raw, / });
       await expect(editForm).toBeVisible();
       await editForm.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect(editForm).toBeHidden();
-      await yourCopies.getByRole("button", { name: new RegExp(`^Remove ${escapeRe(short.b)}, Raw, `) }).click();
+      await yourCopies.getByRole("button", { name: new RegExp(`^Remove ${escapeRe(s)}, Raw, `) }).click();
       await expect(yourCopies.getByText("None yet. Fill in what you know below and add it.")).toBeVisible();
-      await confirmRemoved(drawer, `Removed ${short.b}, Raw, `);
+      await confirmRemoved(drawer, `Removed ${s}, Raw, `);
       await drawer.getByRole("button", { name: "Close card detail" }).click();
       await expect(drawer).toBeHidden();
-      await expect(quantityField(tidyBox, short.b, boxName)).toHaveValue("0");
+      await expect(quantityField(tidyBox, s, boxName)).toHaveValue("0");
     }
     // The common price cleared (R7): still the $20 set in step 3.
     await tidy.getByRole("button", { name: `Change the common price for ${TITLE}`, exact: true }).click();

@@ -296,3 +296,4 @@
 - [NEO-800 packing list](patterns_neo800_packing_list_and_label_row_status.md) — row multi-status, seeded sales removed in finally, taken box via mouse, focus after confirm Cancel
 - [eBay Disconnect vs offer id](patterns_ebay_disconnect_does_not_prove_the_offer_id.md) — withdraw 404 = ended; no DELETE/offer-id readback; EBAY_PATH.offer (NEO-801)
 - [Width fit, not ratio 1](patterns_width_fit_is_not_tobeinviewport_ratio_1.md) — horizontal fit = boundingBox vs viewportSize in expect.poll, no scroll; ratio:1 also checks height
+- [Writer plant masked by reader filter](patterns_writer_plant_masked_by_reader_filter.md) — "no longer reported" fixes filter on read too: plant both halves; tab never shows NB holds
