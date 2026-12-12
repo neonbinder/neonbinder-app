@@ -307,7 +307,23 @@ export async function backToBoxes(page: Page): Promise<void> {
 }
 
 /**
- * Delete an open box through its "Rename or delete" dialog and confirm.
+ * On an open box (one of the collector's, or Unsorted): press the header's
+ * "Box settings" and return its dialog, named "<name> settings" (NEO-804).
+ * It holds Sort by set, Listed on marketplaces (where listing exists), the
+ * label buttons and, on a box the collector made, the name fields and
+ * "Delete this box". The checkboxes save as they are flipped, but their status
+ * line and Undo sit behind the modal: close it (Escape closes every version)
+ * before asserting either.
+ */
+export async function openBoxSettings(page: Page, name: string): Promise<Locator> {
+  await page.getByRole("button", { name: "Box settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: `${name} settings`, exact: true });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/**
+ * Delete an open box: Box settings, "Delete this box", then confirm.
  * `confirmed` runs on the confirm dialog while it shows (copy, axe); the box
  * is deleted after it. Returns when the confirm has closed.
  */
@@ -316,11 +332,8 @@ export async function deleteOpenBox(
   name: string,
   confirmed?: (confirm: Locator) => Promise<void>,
 ): Promise<void> {
-  await page.getByRole("button", { name: `Rename or delete ${name}`, exact: true }).click();
-  await page
-    .getByRole("dialog", { name: `Rename or delete ${name}`, exact: true })
-    .getByRole("button", { name: "Delete this box" })
-    .click();
+  const settings = await openBoxSettings(page, name);
+  await settings.getByRole("button", { name: "Delete this box", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: `Delete ${name}?`, exact: true });
   await expect(confirm).toBeVisible();
   if (confirmed) await confirmed(confirm);
@@ -330,7 +343,7 @@ export async function deleteOpenBox(
 
 /**
  * From anywhere: open My Boxes, open the box with this name and delete it
- * through its "Rename or delete" dialog (an empty box; the spec has emptied it).
+ * through its Box settings (an empty box; the spec has emptied it).
  * The box must exist: a hook calls it only for a box whose creation the body saw
  * finish (`createBox` returned), and the click waits for the box like any other.
  * (A "skip it when it is not listed" branch was tried and leaked boxes: a shelf
@@ -370,9 +383,9 @@ export async function openListFilters(page: Page, isMobile: boolean): Promise<vo
  * `keep` goes in-person, BEFORE a marketplace connection starts listing
  * (saving one walks every card in a listed box, so stock an earlier spec left
  * on this worker must not reach a real marketplace). The boxes on the shelf
- * and Unsorted in "Special places" are each opened and their "Listed on
- * marketplaces" turned off (a box starts on), and each ends unchecked,
- * asserted. They are left in-person afterwards: putting them back would queue
+ * and Unsorted in "Special places" are each opened and, in their Box
+ * settings, their "Listed on marketplaces" turned off (a box starts on), and
+ * each ends unchecked, asserted, with the dialog closed. They are left in-person afterwards: putting them back would queue
  * their cards. The Up for Trade pile is not a box that lists. Used by the
  * listing specs (BuySportsCards, eBay); one implementation.
  */
@@ -382,8 +395,8 @@ export async function putOtherBoxesInPerson(page: Page, keep: string): Promise<v
   const said = (text: string | RegExp) => page.getByRole("status").filter({ hasText: text });
   // Every other box the worker has: the boxes on the shelf and Unsorted in
   // "Special places" (the Up for Trade pile is not a box that lists). Each is
-  // opened and its "Listed on marketplaces" turned off (a box starts on), and
-  // each ends unchecked, asserted. They are left in-person afterwards:
+  // opened and its "Listed on marketplaces" turned off in its Box settings (a
+  // box starts on), and each ends unchecked, asserted. They are left in-person afterwards:
   // putting them back would queue their cards.
   const special = page.getByRole("list", { name: "Special places" });
   const spineRe = /^(.+), box, (?!.*up for trade)/;
@@ -407,13 +420,18 @@ export async function putOtherBoxesInPerson(page: Page, keep: string): Promise<v
     const box = boxNameOf(spineName);
     await boxes.getByRole("button", { name: spineName, exact: true }).or(special.getByRole("button", { name: spineName, exact: true })).click();
     await expect(page).toHaveURL(/[?&]b=[^&]+/);
-    const toggle = page.getByRole("checkbox", { name: "Listed on marketplaces", exact: true });
+    // NEO-804: the setting lives in the box's settings dialog. It saves as it is
+    // flipped, but the status line saying so sits behind the modal: close it first.
+    const settings = await openBoxSettings(page, box);
+    const toggle = settings.getByRole("checkbox", { name: "Listed on marketplaces", exact: true });
     await expect(toggle).toBeVisible();
-    if (await toggle.isChecked()) {
-      await toggle.uncheck();
-      await expect(said(`${box} is in-person only now.`)).toBeVisible();
-    }
+    const flipped = await toggle.isChecked();
+    if (flipped) await toggle.uncheck();
     await expect(toggle).not.toBeChecked();
+    // Escape closes either dialog (a box the collector made, or Unsorted's), focus inside it.
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeHidden();
+    if (flipped) await expect(said(`${box} is in-person only now.`)).toBeVisible();
     await backToBoxes(page);
   }
   // Nothing arrived on the shelf while they were handled: a late box fails here, never skipped.
