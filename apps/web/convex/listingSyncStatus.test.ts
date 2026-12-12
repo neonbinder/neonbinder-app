@@ -669,6 +669,20 @@ describe("syncSetProblems", () => {
     expect(got).toEqual({ problems: [{ reason: "sharedLink", detail: "Two cards" }], problemsTotal: 1 });
   });
 
+  test("NEO-803: an old MySlabs record cut at the store cap counts only what it kept", async () => {
+    const s = await setup();
+    await record(s, s.fx.baseId, {
+      platform: "myslabs",
+      problems: [
+        ...Array.from({ length: 199 }, () => ({ cardId: s.fx.strawberry2, reason: "noPrice" as const })),
+        { reason: "sharedLink" as const, detail: "Two cards" },
+      ],
+      problemsTotal: 305,
+    });
+    const got = await s.me.query(api.listingSync.syncSetProblems, { variantId: s.fx.baseId, platform: "myslabs" });
+    expect(got).toEqual({ problems: [{ reason: "sharedLink", detail: "Two cards" }], problemsTotal: 1 });
+  });
+
   test("no record, or another collector's: empty", async () => {
     const s = await setup();
     await record(s, s.fx.baseId, { problems: [{ reason: "noPrice" }], problemsTotal: 1 }, THEM.subject);

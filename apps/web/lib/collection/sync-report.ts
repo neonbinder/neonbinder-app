@@ -111,6 +111,27 @@ export function isRetiredHold(platform: string, reason: string): boolean {
   return platform === "myslabs" && reason === "noPrice";
 }
 
+/**
+ * NEO-803 — a record's held-back list and total with its retired holds
+ * (`isRetiredHold`) taken out. A record with none is returned as it is. An old
+ * record that is also cut short (`total` past what it kept; the cut is
+ * `MAX_STORED_PROBLEMS`) counts only the problems it kept: the unseen rest is
+ * almost certainly the same retired holds, and the variant's next run rewrites
+ * the record. An old record that was not cut short loses exactly its retired
+ * holds. Both readers (`syncAlerts`, `syncSetProblems`) count through this, so
+ * they cannot disagree.
+ */
+export function liveHoldsOf<P extends { reason: string }>(
+  platform: string,
+  problems: readonly P[],
+  total: number,
+): { problems: P[]; total: number } {
+  const kept = problems.filter((p) => !isRetiredHold(platform, p.reason));
+  if (kept.length === problems.length) return { problems: problems.slice(), total };
+  const truncated = total > problems.length;
+  return { problems: kept, total: truncated ? kept.length : Math.max(0, total - (problems.length - kept.length)) };
+}
+
 /** How many of a record's kept problems the Sync status tab counts as held back (`isTabHeldSyncReason`). */
 export function tabHeldBackOf(problems: ReadonlyArray<{ reason: string }>): number {
   return problems.filter((p) => isTabHeldSyncReason(p.reason)).length;

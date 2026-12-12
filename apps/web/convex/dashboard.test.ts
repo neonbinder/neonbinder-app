@@ -2083,6 +2083,35 @@ describe("syncAlerts", () => {
     ]);
   });
 
+  test("NEO-803: an old MySlabs record cut at the store cap counts only what it kept, never the unseen rest", async () => {
+    const s = await setup();
+    const noPrice = { cardId: s.fx.gooden1, reason: "noPrice" as const };
+    // 305 holds, 200 stored, all retired: the 105 unseen are the same holds, so nothing is alerted.
+    await record(s, {
+      platform: "myslabs",
+      variantId: s.fx.baseId,
+      status: "idle",
+      lastRunAt: NOW,
+      lastSuccessAt: NOW,
+      problems: Array.from({ length: 200 }, () => noPrice),
+      problemsTotal: 305,
+    });
+    // One stored hold is still live: it counts 1, not 106.
+    await record(s, {
+      platform: "myslabs",
+      variantId: s.fx.goldId,
+      status: "idle",
+      lastRunAt: NOW - 1,
+      lastSuccessAt: NOW - 1,
+      problems: [...Array.from({ length: 199 }, () => noPrice), { cardId: s.fx.gold1, reason: "noCondition" as const }],
+      problemsTotal: 305,
+    });
+    const out = await s.me.query(api.dashboard.syncAlerts, {});
+    expect(out.sets.map((x) => [x.platform, x.variantId, x.heldBack, x.cards.map((c) => c.reason)])).toEqual([
+      ["myslabs", s.fx.goldId, 1, ["noCondition"]],
+    ]);
+  });
+
   test("a held-back set is named with its brand, as its cards' listing titles do (NEO-464)", async () => {
     const s = await setup();
     await s.t.run((ctx) => ctx.db.patch(s.fx.setId, { value: "Chrome" }));

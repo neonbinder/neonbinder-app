@@ -35,7 +35,7 @@ import { requireAdmin, requireSignedIn } from "./auth";
 import { HomeSides, MAX_CONTAINERS, MAX_SYSTEM_CONTAINERS } from "./collection";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import { ListingLabels } from "./lib/listingLabels";
-import { QUEUE_SET_LINE_FROM, isReportableSyncReason, isRetiredHold, isTabHeldSyncReason, tabHeldBackOf } from "../lib/collection/sync-report";
+import { QUEUE_SET_LINE_FROM, isReportableSyncReason, isTabHeldSyncReason, liveHoldsOf, tabHeldBackOf } from "../lib/collection/sync-report";
 import { myslabsSettingsOf } from "./lib/myslabsSettings";
 import { isPlatformPaused } from "./marketplacePause";
 import { DRAIN_LEASE_MS, MAX_STORED_PROBLEMS, storedBscSellerId } from "./listingDrain";
@@ -1394,12 +1394,9 @@ async function setProblemsOf(
   const budget = { left: MAX_STORED_PROBLEMS };
   const problems: SyncProblem[] = [];
   // NEO-803: a MySlabs `noPrice` stored by an older run is not listed, nor counted.
-  const kept = record.problems.filter((p) => !isRetiredHold(platform, p.reason));
-  for (const p of kept.slice(0, MAX_STORED_PROBLEMS)) problems.push(await publicProblem(labels, p, budget));
-  return {
-    problems,
-    problemsTotal: Math.max(0, (record.problemsTotal ?? record.problems.length) - (record.problems.length - kept.length)),
-  };
+  const live = liveHoldsOf(platform, record.problems, record.problemsTotal ?? record.problems.length);
+  for (const p of live.problems.slice(0, MAX_STORED_PROBLEMS)) problems.push(await publicProblem(labels, p, budget));
+  return { problems, problemsTotal: live.total };
 }
 
 const setProblemsValidator = v.object({ problems: v.array(syncProblemValidator), problemsTotal: v.number() });

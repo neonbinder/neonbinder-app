@@ -62,7 +62,7 @@ import { CatalogReader, setRefValidator, variantRefValidator, type SetRef, type 
 import { awaitingShipment } from "./listingSales";
 import { LISTING_PLATFORMS } from "./listingOutbox";
 import { ListingLabels, brandedSetLabel } from "./lib/listingLabels";
-import { heldBackOf, isInformationalSyncReason, isReportableSyncReason, isRetiredHold, storedProblems } from "../lib/collection/sync-report";
+import { heldBackOf, isInformationalSyncReason, isReportableSyncReason, isRetiredHold, liveHoldsOf, storedProblems } from "../lib/collection/sync-report";
 import { listingPlatformValidator, listingProblemReasonValidator, saleItemListedValidator } from "./schema";
 import { variantTypeKind } from "./variantRole";
 import { MAX_SORTED_LINES, type StoredRule } from "../lib/collection/binder-rule";
@@ -1277,8 +1277,8 @@ export const syncAlerts = query({
         // NEO-759: a purely informational hold is not counted, so a set holding
         // only those no longer appears.
         // NEO-803: a MySlabs `noPrice` stored by an older run is not counted either.
-        const retired = record.problems.filter((p) => isRetiredHold(record.platform, p.reason)).length;
-        const heldBack = Math.max(0, heldBackOf(outcome.heldBack, record.problems) - retired);
+        const live = liveHoldsOf(record.platform, record.problems, outcome.heldBack);
+        const heldBack = heldBackOf(live.total, live.problems);
         const error = outcome.failed || record.problems.some((p) => isReportableSyncReason(p.reason));
         if (outcome.failed || heldBack > 0) found.push({ record, failed: outcome.failed, heldBack, error });
       }
