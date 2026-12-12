@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { ConvexCollectionProvider, UNSAVED_LINE_MESSAGE, __test, ownStatusOf, toCardWithPath } from "./convexStore";
-import { isOptimisticId } from "../lineKeys";
+import { isOptimisticId, OPTIMISTIC_ID_PREFIX } from "../lineKeys";
 import {
   collectionCopiesIn,
   collectionCopiesOfCards,
@@ -2817,6 +2817,139 @@ describe("addPhoto uploads both files side by side (NEO-466)", () => {
       expect(lines[0]).toMatchObject({ outcome: "saved" });
       expect(lines[0].puts.find((p: { file: string }) => p.file === "image").tries).toHaveLength(2);
       expect(JSON.stringify(lines)).not.toContain("r2.example");
+    });
+  });
+});
+
+describe("NEO-802 card pictures are read in chunks of 60", () => {
+  const photo = (cardId: string) => ({ cardId, front: { image: `${cardId}-f`, thumb: `${cardId}-ft` }, source: "own" as const });
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => `card${String(i).padStart(4, "0")}`);
+
+  it("a box of 150 cards asks in three reads of at most 60 and every card gets its picture", () => {
+    const asked: string[][] = [];
+    loaded.set("copyPhotos:cardPhotos", (args: { cardIds: string[] }) => {
+      asked.push(args.cardIds);
+      return args.cardIds.map(photo);
+    });
+    const all = ids(150);
+    const { result } = renderHook(() => useCopyPhotos()!.useCardImages(all), { wrapper });
+    expect(new Set(asked.map((a) => a.length))).toEqual(new Set([60, 30]));
+    expect(asked.every((a) => a.length <= 60)).toBe(true);
+    expect(asked.flat().sort()).toEqual(all);
+    expect([...result.current!.keys()].sort()).toEqual(all);
+    expect(result.current!.get("card0149")).toMatchObject({ front: { image: "card0149-f" }, source: "own" });
+  });
+
+  const answerAll = (asked: string[][]) =>
+    loaded.set("copyPhotos:cardPhotos", (args: { cardIds: string[] }) => {
+      asked.push(args.cardIds);
+      return args.cardIds.map(photo);
+    });
+
+  it("no cards is an empty map without a read", () => {
+    const asked: string[][] = [];
+    answerAll(asked);
+    const { result } = renderHook(() => useCopyPhotos()!.useCardImages([]), { wrapper });
+    expect(asked).toEqual([]);
+    expect(result.current!.size).toBe(0);
+  });
+
+  it("optimistic ids are never asked about, and the real ids still split 60 + 1", () => {
+    const asked: string[][] = [];
+    answerAll(asked);
+    const real = ids(61);
+    const withOptimistic = [`${OPTIMISTIC_ID_PREFIX}a`, ...real, `${OPTIMISTIC_ID_PREFIX}b`];
+    const { result } = renderHook(() => useCopyPhotos()!.useCardImages(withOptimistic), { wrapper });
+    expect(asked.flat().some((id) => id.startsWith(OPTIMISTIC_ID_PREFIX))).toBe(false);
+    expect(asked.map((a) => a.length).sort((a, b) => a - b)).toEqual([1, 60]);
+    expect([...result.current!.keys()].sort()).toEqual(real);
+  });
+
+  it("only optimistic ids is an empty map without a read", () => {
+    const asked: string[][] = [];
+    answerAll(asked);
+    const { result } = renderHook(() => useCopyPhotos()!.useCardImages([`${OPTIMISTIC_ID_PREFIX}a`]), { wrapper });
+    expect(asked).toEqual([]);
+    expect(result.current!.size).toBe(0);
+  });
+
+  it("exactly 60 cards is one read", () => {
+    const asked: string[][] = [];
+    answerAll(asked);
+    const { result } = renderHook(() => useCopyPhotos()!.useCardImages(ids(60)), { wrapper });
+    expect(asked.map((a) => a.length)).toEqual([60]);
+    expect(result.current!.size).toBe(60);
+  });
+
+  it("61 cards is a read of 60 and a read of 1", () => {
+    const asked: string[][] = [];
+    answerAll(asked);
+    const { result } = renderHook(() => useCopyPhotos()!.useCardImages(ids(61)), { wrapper });
+    expect(asked.map((a) => a.length).sort((a, b) => a - b)).toEqual([1, 60]);
+    expect(result.current!.size).toBe(61);
+  });
+
+  it("a read that fails throws, so the screen's error boundary catches it", () => {
+    loaded.set("copyPhotos:cardPhotos", () => new Error("photos read failed"));
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect(() => renderHook(() => useCopyPhotos()!.useCardImages(ids(3)), { wrapper })).toThrow("photos read failed");
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+
+  it("one failed chunk throws even when the other chunk answered", () => {
+    loaded.set("copyPhotos:cardPhotos", (args: { cardIds: string[] }) =>
+      args.cardIds.length === 1 ? new Error("second chunk failed") : args.cardIds.map(photo),
+    );
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect(() => renderHook(() => useCopyPhotos()!.useCardImages(ids(61)), { wrapper })).toThrow("second chunk failed");
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+
+  it("a new card added while its chunk loads keeps every earlier picture on screen", () => {
+    const asked: string[][] = [];
+    loaded.set("copyPhotos:cardPhotos", (args: { cardIds: string[] }) => {
+      asked.push(args.cardIds);
+      // The changed second chunk (now two cards) has not answered yet.
+      return args.cardIds.length === 2 ? undefined : args.cardIds.map(photo);
+    });
+    const { result, rerender } = renderHook(({ list }: { list: string[] }) => useCopyPhotos()!.useCardImages(list), {
+      wrapper,
+      initialProps: { list: ids(61) },
+    });
+    expect(result.current!.size).toBe(61);
+    rerender({ list: ids(62) });
+    // The first chunk (unchanged) answered; the 61st card kept its picture; the new 62nd has none yet.
+    expect(result.current!.size).toBe(61);
+    expect(result.current!.get("card0000")).toMatchObject({ front: { image: "card0000-f" } });
+    expect(result.current!.get("card0060")).toMatchObject({ front: { image: "card0060-f" } });
+    expect(result.current!.has("card0061")).toBe(false);
+  });
+
+  describe("mergeCardImages", () => {
+    const { mergeCardImages } = __test;
+    const shown = (id: string) => ({ front: { image: `${id}-old`, thumb: `${id}-old` }, source: "own" as const });
+
+    it("keeps what was shown for a chunk still loading, and takes the new answer for one that arrived", () => {
+      const previous = new Map([["a", shown("a")], ["b", shown("b")]]);
+      const out = mergeCardImages([["a"], ["b"]], [undefined, [photo("b")]], previous)!;
+      expect(out.get("a")).toEqual(shown("a"));
+      expect(out.get("b")).toMatchObject({ front: { image: "b-f" } });
+    });
+
+    it("with every chunk loading the previous map stands, or nothing yet", () => {
+      const previous = new Map([["a", shown("a")]]);
+      expect(mergeCardImages([["a"]], [undefined], previous)).toBe(previous);
+      expect(mergeCardImages([["a"]], [undefined], undefined)).toBeUndefined();
+    });
+
+    it("no ids is an empty map", () => {
+      expect(mergeCardImages([], [], new Map([["a", shown("a")]]))!.size).toBe(0);
     });
   });
 });

@@ -2917,6 +2917,7 @@ function useShareProfile(): ShareProfile | undefined {
 const MAX_PHOTOS_OF = 100;
 /** Cards one card-picture read asks about (the server's `MAX_CARD_PHOTOS`). */
 const MAX_CARD_PHOTOS = 60;
+type RawCardPhotos = FunctionReturnType<typeof api.copyPhotos.cardPhotos>;
 
 /** NEO-377 — the photos of the lines given that have any (a stable empty skip). */
 function useLinePhotos(copies: readonly Copy[]): ReadonlyMap<CopyId, CopyPhotos> | undefined {
@@ -3013,23 +3014,54 @@ function useConvexCopyPhotoSource(copy: Pick<Copy, "id">, label: string, photos:
  * the server's `source` says.
  */
 function useCardImages(cardIds: readonly string[]): ReadonlyMap<string, CardImage> | undefined {
-  const ids = cardIds.filter((id) => !isOptimisticId(id)).slice(0, MAX_CARD_PHOTOS);
-  const key = ids.join(",");
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` is `ids`, spelled stably
-  const args = useMemo(() => (ids.length > 0 ? { cardIds: ids } : "skip"), [key]);
-  const rows = useQuery(api.copyPhotos.cardPhotos, args);
+  const key = cardIds.filter((id) => !isOptimisticId(id)).join(",");
+  const parts = useMemo(() => chunk(key ? key.split(",") : [], MAX_CARD_PHOTOS), [key]);
+  const requests = useMemo(
+    () => Object.fromEntries(parts.map((part, i) => [String(i), { query: api.copyPhotos.cardPhotos, args: { cardIds: part } }])),
+    [parts],
+  );
+  const results = useQueries(requests);
   // Keep the last answer while a new set of cards loads, so pictures don't blink.
   const last = useRef<ReadonlyMap<string, CardImage> | undefined>(undefined);
   return useMemo(() => {
-    if (args === "skip") return (last.current = new Map());
-    if (rows === undefined) return last.current;
-    return (last.current = new Map(
-      rows.map((r) => [
-        r.cardId,
-        { ...(r.front ? { front: r.front } : {}), ...(r.back ? { back: r.back } : {}), source: r.source },
-      ]),
-    ));
-  }, [args, rows]);
+    const answers = parts.map((_, i) => results[String(i)] as RawCardPhotos | undefined | Error);
+    for (const answer of answers) if (answer instanceof Error) throw answer;
+    return (last.current = mergeCardImages(parts, answers as (RawCardPhotos | undefined)[], last.current));
+  }, [parts, results]);
+}
+
+/**
+ * The pictures of `parts` (the ids asked about, one list per read) from the
+ * reads that have answered. An id whose read is still loading keeps the
+ * picture `previous` showed, so pictures don't blink; with every read
+ * loading, `previous` stands. No ids at all is an empty map.
+ */
+function mergeCardImages(
+  parts: readonly (readonly string[])[],
+  answers: readonly (RawCardPhotos | undefined)[],
+  previous: ReadonlyMap<string, CardImage> | undefined,
+): ReadonlyMap<string, CardImage> | undefined {
+  if (parts.length === 0) return new Map();
+  if (answers.every((a) => a === undefined)) return previous;
+  const out = new Map<string, CardImage>();
+  parts.forEach((ids, i) => {
+    const rows = answers[i];
+    if (rows === undefined) {
+      for (const id of ids) {
+        const shown = previous?.get(id);
+        if (shown) out.set(id, shown);
+      }
+      return;
+    }
+    for (const r of rows) {
+      out.set(r.cardId, {
+        ...(r.front ? { front: r.front } : {}),
+        ...(r.back ? { back: r.back } : {}),
+        source: r.source,
+      });
+    }
+  });
+  return out;
 }
 
 /**
@@ -3420,6 +3452,7 @@ export const __test = {
   toWant,
   toRawDetails,
   fromRawDetails,
+  mergeCardImages,
   toDrillItem,
   toSummaryVariant,
   foldsInto,
