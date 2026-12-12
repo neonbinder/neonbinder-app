@@ -12,6 +12,8 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { toStoredProblem } from "./listingDrain";
+import { DUPLICATE_SHEET_ROW_DETAIL } from "./cardListedOn";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -307,8 +309,34 @@ describe("cardListedOn.forCard (NEO-793)", () => {
     const ref = (await s.t.run((ctx) => ctx.db.get(s.fx.gooden1)))!.platformData!.bsc!.ref!;
     const record = await bscRecord(s, { problems: [{ platformCardId: "someone-elses-ref", reason: "rejected" }], problemsTotal: 1 });
     expect((await read(s, s.fx.gooden1)).bsc).toBe("listed");
-    await s.t.run((ctx) => ctx.db.patch(record, { problems: [{ platformCardId: ref, reason: "rejected" }] }));
+    await s.t.run((ctx) =>
+      ctx.db.patch(record, {
+        problems: [{ platformCardId: ref, reason: "rejected", detail: DUPLICATE_SHEET_ROW_DETAIL }],
+      }),
+    );
     expect((await read(s, s.fx.gooden1)).bsc).toBe("off");
+  });
+
+  test("BSC: the detail the query matches is the one the drain stores for a duplicate_sheet_row", () => {
+    const stored = toStoredProblem({ reason: "duplicate_sheet_row", bscCardId: "ref-x", bscCondition: "NM" }, new Set());
+    expect(stored).toMatchObject({ reason: "rejected", platformCardId: "ref-x", detail: DUPLICATE_SHEET_ROW_DETAIL });
+    expect(stored?.cardId).toBeUndefined();
+  });
+
+  test("BSC (D1): a rejected zero put (own ref, no card id) does not count against a pushable condition", async () => {
+    const s = await setup();
+    const home = await box(s);
+    await copyIn(s, home, { condition: "Near Mint" });
+    await copyIn(s, home, { condition: "Excellent" });
+    const ref = (await s.t.run((ctx) => ctx.db.get(s.fx.gooden1)))!.platformData!.bsc!.ref!;
+    await bscRecord(s, {
+      problems: [
+        { cardId: s.fx.gooden1, platformCardId: ref, reason: "noPrice" },
+        { platformCardId: ref, reason: "rejected", detail: "NeonBinder sent 0, but the listing didn't take it." },
+      ],
+      problemsTotal: 2,
+    });
+    expect((await read(s, s.fx.gooden1)).bsc).toBe("listed");
   });
 
   test("BSC: graded and condition-less copies are never pushed, so they are off alone and ignored beside a raw copy", async () => {

@@ -32,7 +32,8 @@ import {
   type ListingPlatform,
 } from "./listingOutbox";
 import { PHOTO_REFRESH_GAVE_UP_DETAIL } from "./listingDrain";
-import { bscConditionFor, bscEraForYear, type BscEra } from "./lib/bscConditions";
+import { bscConditionFor, type BscEra } from "./lib/bscConditions";
+import { eraOfVariant } from "./listingSales";
 import { hasListingCondition } from "./lib/listingReadiness";
 import { bscListedOn, ebayListedOn, myslabsListedOn } from "../lib/collection/listed-on";
 
@@ -58,8 +59,13 @@ async function outboxPending(
   return row !== null;
 }
 
-/** The deepest selector chain walked up to a variant's year row. */
-const YEAR_WALK_DEPTH = 16;
+/**
+ * The detail `toStoredProblem` (`listingDrain.ts`) stores for a
+ * `duplicate_sheet_row`, the one `rejected` problem that has no card id and still
+ * blocks a condition. (Written inline there, so it is pinned by a test here.)
+ */
+export const DUPLICATE_SHEET_ROW_DETAIL =
+  "BuySportsCards shows this card twice in one condition, so NeonBinder left it alone.";
 
 /**
  * The BSC raw conditions the drain would push for this card: the distinct
@@ -95,15 +101,7 @@ async function pushableBscConditions(
   }
   if (nbConditions.size === 0) return new Set();
 
-  let era: BscEra | null = null;
-  let cursor = await ctx.db.get(variantId);
-  for (let depth = 0; cursor && depth < YEAR_WALK_DEPTH; depth += 1) {
-    if (cursor.level === "year") {
-      era = bscEraForYear(cursor.value);
-      break;
-    }
-    cursor = cursor.parentId ? await ctx.db.get(cursor.parentId) : null;
-  }
+  const era = await eraOfVariant(ctx, variantId, new Map());
   if (era === null) return new Set();
   return new Set([...nbConditions].map((c) => bscConditionFor(c, era as BscEra) as string));
 }
@@ -170,6 +168,7 @@ export const forCard = query({
                   ...(p.platformCardId !== undefined ? { platformCardId: p.platformCardId } : {}),
                   reason: p.reason,
                   photoRefreshGaveUp: p.reason === "rejected" && p.detail === PHOTO_REFRESH_GAVE_UP_DETAIL,
+                  duplicateSheetRow: p.reason === "rejected" && p.detail === DUPLICATE_SHEET_ROW_DETAIL,
                 })),
                 problemsTotal: record.problemsTotal,
               }

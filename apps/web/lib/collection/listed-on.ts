@@ -76,6 +76,8 @@ export interface BscStoredProblem {
   reason: string;
   /** A `rejected` problem the photo refresh left when it gave up (the stock stayed listed). */
   photoRefreshGaveUp?: boolean;
+  /** A `rejected` problem the drain stored for a `duplicate_sheet_row` (BSC shows the card twice in one condition). */
+  duplicateSheetRow?: boolean;
 }
 
 /** The slice of the set's BSC sync record (`marketplaceListingSyncs`) the rule reads. */
@@ -102,7 +104,8 @@ export interface BscSyncFacts {
  *   condition  one condition (BSC row) is not pushed, the card's others are:
  *                notOnSheet  `not_on_bsc_sheet` / `condition_not_read`
  *                noPrice, priceTooHigh   the price guard on that row
- *                rejected    BSC's read-back disagreed with the push, or a
+ *                rejected    BSC's read-back disagreed with a push for this
+ *                            card (it names the card id), or a
  *                            `duplicate_sheet_row` (stored with only the BSC
  *                            slot ref, no card id)
  *   none       the stock stayed listed, or the copy never counted:
@@ -111,6 +114,10 @@ export interface BscSyncFacts {
  *                            query drops them from the pushable count itself)
  *                rejected with `photoRefreshGaveUp`   the photo refresh gave
  *                            up; the stock was already pushed
+ *                rejected with no card id (and not a duplicate sheet row)   the
+ *                            read-back of a ZERO put: it carries only the BSC
+ *                            slot ref and is always for a condition NB does not
+ *                            hold, so it never blocks a pushable one
  *                every other reason   BSC never writes it
  */
 function bscProblemEffect(p: BscStoredProblem): "card" | "condition" | "none" {
@@ -123,7 +130,9 @@ function bscProblemEffect(p: BscStoredProblem): "card" | "condition" | "none" {
     case "priceTooHigh":
       return "condition";
     case "rejected":
-      return p.photoRefreshGaveUp === true ? "none" : "condition";
+      if (p.photoRefreshGaveUp === true) return "none";
+      if (p.cardId === undefined && p.duplicateSheetRow !== true) return "none";
+      return "condition";
     default:
       return "none";
   }

@@ -129,9 +129,28 @@ describe("bscListedOn (NEO-793)", () => {
   ): BscSyncFacts => ({ ...sync, problems, problemsTotal: problems.length, ...over });
 
   it("W1: a duplicate_sheet_row (stored with only the card's own BSC ref, no card id) is off for a one-condition card", () => {
-    const dup = withProblems([{ platformCardId: "ref1", reason: "rejected" }]);
+    const dup = withProblems([{ platformCardId: "ref1", reason: "rejected", duplicateSheetRow: true }]);
     expect(bscListedOn({ ...base, pushableConditions: 1, sync: dup })).toBe("off");
     expect(bscListedOn({ ...base, pushableConditions: 1, sync: dup, outboxPending: true })).toBe("off");
+  });
+
+  it("D1: a rejected ZERO put (own ref, no card id) never blocks a pushable condition", () => {
+    // pushable {NM, EX}: priceTooHigh on NM, plus a rejected zero for a condition NB does not hold.
+    const withZero = withProblems([
+      { cardId: "card1", platformCardId: "ref1", reason: "priceTooHigh" },
+      { platformCardId: "ref1", reason: "rejected" },
+    ]);
+    expect(bscListedOn({ ...base, pushableConditions: 2, sync: withZero })).toBe("listed");
+    expect(bscListedOn({ ...base, pushableConditions: 2, sync: withZero, outboxPending: true })).toBe("queued");
+    // A zero alone is no block even on a one-condition card.
+    const zeroOnly = withProblems([{ platformCardId: "ref1", reason: "rejected" }]);
+    expect(bscListedOn({ ...base, pushableConditions: 1, sync: zeroOnly })).toBe("listed");
+    // A duplicate sheet row still counts as a blocked condition.
+    const withDup = withProblems([
+      { cardId: "card1", platformCardId: "ref1", reason: "priceTooHigh" },
+      { platformCardId: "ref1", reason: "rejected", duplicateSheetRow: true },
+    ]);
+    expect(bscListedOn({ ...base, pushableConditions: 2, sync: withDup })).toBe("off");
   });
 
   it("W1: a problem naming another card's ref does not touch this card", () => {
