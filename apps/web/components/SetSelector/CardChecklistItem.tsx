@@ -187,6 +187,13 @@ export default function CardChecklistItem({
   /** One delete at a time: a second Confirm press while one is in flight is dropped. */
   const deletingRef = useRef(false);
 
+  // NEO-793: the reconciliation tokens are stored, never badged on a row (the
+  // Review Changes dialog still words them, NEO-797).
+  const attributeBadges = rowBadges(
+    (card.attributes ?? []).filter((a) => a !== "unmatched-bsc" && a !== "unmatched-sl"),
+    knownTags,
+  );
+
   // Resolve team display names for the row sub-line. Skipped when the card
   // has no teams.
   const teamsToShow = card.teamOnCardIds ?? [];
@@ -470,9 +477,9 @@ export default function CardChecklistItem({
         </div>
       </div>
       {/* Attribute badges */}
-      {card.attributes && card.attributes.length > 0 && (
+      {attributeBadges.length > 0 && (
         <div className="flex gap-1 shrink-0 flex-wrap max-w-[40%] justify-end">
-          {rowBadges(card.attributes, knownTags).map(({ key, label, cls, title, spoken }) => (
+          {attributeBadges.map(({ key, label, cls, title, spoken }) => (
             <span
               key={key}
               title={title}

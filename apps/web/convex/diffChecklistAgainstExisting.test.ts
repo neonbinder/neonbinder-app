@@ -398,6 +398,35 @@ describe("diffChecklistAgainstExisting — bucketing", () => {
     await cancelScheduled(t);
   });
 
+  test("the commit still stores the `unmatched-<side>` attribute token on a kept single (NEO-793: the row badge is gone, the data is not)", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, leafId } = await seedTree(t);
+    await t
+      .withIdentity(ADMIN_IDENTITY)
+      .action(api.selectorOptions.commitCardChecklist, {
+        selectorOptionId: leafId,
+        sportId,
+        cards: [
+          // BSC-only: no SportLots half, so the missing side is "sl".
+          card({ cardNumber: "1", cardName: "Bsc Only", bscRef: "bsc-1", attributes: ["RC"], unmatched: "sl" }),
+          // SportLots-only: no BSC half, so the missing side is "bsc".
+          card({ cardNumber: "2", cardName: "Sl Only", slRef: "sl-2", unmatched: "bsc" }),
+          // A paired card carries no marker.
+          card({ cardNumber: "3", cardName: "Paired", bscRef: "bsc-3", slRef: "sl-3" }),
+        ],
+      });
+
+    const byNumber = new Map(
+      (await storedRows(t, leafId)).map((r) => [r.cardNumber, r.attributes ?? []]),
+    );
+    expect(byNumber.get("1")).toEqual(["RC", "unmatched-sl"]);
+    expect(byNumber.get("2")).toEqual(["unmatched-bsc"]);
+    expect(byNumber.get("3")).not.toContain("unmatched-sl");
+    expect(byNumber.get("3")).not.toContain("unmatched-bsc");
+    await drainScheduled(t);
+    await cancelScheduled(t);
+  });
+
   test("the `unmatched-<side>` marker the commit adds is not reported as an attributes change", async () => {
     const t = convexTest(schema, modules);
     const { sportId, leafId } = await seedTree(t);

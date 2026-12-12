@@ -483,31 +483,34 @@ describe("CardChecklist — search (NEO-343)", () => {
 describe("what the row shows is what search finds (NEO-343)", () => {
   // Every attribute token `badgeLabel` in CardChecklistItem.tsx gives its own
   // text. A new one there that the matcher does not know fails here.
-  const TOKENS = ["RC", "AU", "RELIC", "SP", "SSP", "NUM", "unmatched-bsc", "unmatched-sl", "VAR"];
+  const TOKENS = ["RC", "AU", "RELIC", "SP", "SSP", "NUM", "VAR"];
 
   beforeEach(() => {
     state.teams = [{ _id: "team-ne", name: "Patriots", location: "New England" }];
   });
 
   it.each(TOKENS)("the '%s' badge's text finds its card", (token) => {
-    // An "SL only" / "BSC only" card is linked on that side, as a synced
-    // one always is: an exact "sl" / "bsc" term reads the platform slot.
-    const platformData =
-      token === "unmatched-bsc"
-        ? { sportlots: { ref: "s1" } }
-        : token === "unmatched-sl"
-          ? { bsc: { ref: "b1" } }
-          : {};
     const c = card("1", "Somebody", {
       attributes: [token],
       teamOnCardIds: [],
-      platformData,
     });
     const { container } = render(<CardChecklistItem card={asRow(c)} onEdit={() => {}} onDeleteFailed={() => {}} />);
     const badges = [...container.querySelectorAll("span.rounded.border")];
     expect(badges).toHaveLength(1);
     const text = badges[0].textContent!;
     expect(cardMatchesSearch(c, text)).toBe(true);
+  });
+
+  it("the unmatched-bsc / unmatched-sl tokens print no badge and add no search words (NEO-793)", () => {
+    const c = card("1", "Somebody", {
+      attributes: ["unmatched-bsc", "unmatched-sl"],
+      teamOnCardIds: [],
+    });
+    const { container } = render(<CardChecklistItem card={asRow(c)} onEdit={() => {}} onDeleteFailed={() => {}} />);
+    expect(container.querySelectorAll("span.rounded.border")).toHaveLength(0);
+    expect(within(container as HTMLElement).queryByText(/(BSC|SL) only/)).toBeNull();
+    expect(cardMatchesSearch(c, "SL only")).toBe(false);
+    expect(cardMatchesSearch(c, "BSC only")).toBe(false);
   });
 
   it("each part of the sub-line, and each platform badge, finds its card", () => {

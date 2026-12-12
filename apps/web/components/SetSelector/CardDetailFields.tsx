@@ -43,6 +43,7 @@ import {
 import { LISTING_DESCRIPTION_MAX } from "../../convex/features/listingLimits";
 import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
 import NeonButton from "@/components/modules/NeonButton";
+import MarketplaceChips, { MARKETPLACE_SITES } from "@/components/modules/MarketplaceChips";
 import CatalogPhotosField from "@/components/modules/PhotoPairField/CatalogPhotosField";
 import {
   ATTRIBUTE_TOKENS,
@@ -185,21 +186,6 @@ const CHIP_FULL_NAME: Record<string, string> = {
   PROSPECT: "Prospect",
   MGR: "Manager",
 };
-
-/**
- * NEO-743 — the two places a card can be listed. `label` is what the status
- * reads and is named by; `fullName` is the hover text.
- */
-const LISTABLE_MARKETPLACES: ReadonlyArray<{
-  key: "bsc" | "ebay";
-  label: string;
-  fullName: string;
-  /** Screen-reader-only long form after the visible text; none when the label already says it. */
-  srLongForm?: string;
-}> = [
-  { key: "bsc", label: "BSC", fullName: "BuySportsCards", srLongForm: " (BuySportsCards)" },
-  { key: "ebay", label: "eBay", fullName: "eBay" },
-];
 
 /**
  * The tokens that used to show as read-only "BSC only" / "SL only" pills. The
@@ -1649,32 +1635,30 @@ export function CardDetailFields({
               />
             </div>
           )}
-          {/* NEO-743 (Jason, 2026-12-07) — where this card can be listed,
-              replacing the read-only "BSC only" / "SL only" pills. Status
-              only: nothing here is pressed and nothing is stored. BSC is on
-              when the card carries a BSC link; eBay is always on, because
-              this drawer is the admin's. Each state is in words ("On" /
-              "Off") as well as colour. */}
+          {/* NEO-743 (Jason, 2026-12-07), NEO-793 (Jason, 2026-12-10) — where
+              this card can be listed, replacing the read-only "BSC only" /
+              "SL only" pills. Status only: nothing here is pressed and
+              nothing is stored. BSC is on when the card carries a BSC link;
+              eBay and MySlabs are always on, because this drawer is the
+              admin's catalogue view (MySlabs has no card-level link; its
+              holds belong to inventory). Jason: "Just green is on and not
+              colored is off." The chip shows only its name; the state is
+              a green fill + border + text when on, and an unfilled dashed
+              grey chip when off (the fill, not just the border style, is the
+              non-text cue: WCAG 1.4.1); sr-only ", on" / ", off" for the rest,
+              after the long form (name, long form, state). The fill is the
+              same selected-chip tint as ChecklistSourceFilter. */}
           <div className="mt-3 mb-1 text-[10px] uppercase tracking-wide text-ink-3">Listable</div>
-          <ul role="list" aria-label="Listable" className="m-0 flex list-none flex-wrap gap-1.5 p-0">
-            {LISTABLE_MARKETPLACES.map(({ key, label, fullName, srLongForm }) => {
-              const on = key === "bsc" ? Boolean(card.platformData?.bsc) : true;
-              return (
-                <li
-                  key={key}
-                  title={fullName}
-                  className={`text-xs px-2 py-0.5 rounded border cursor-default ${
-                    on
-                      ? "border-neon-green-text/60 text-neon-green-text"
-                      : "border-dashed border-control text-ink-3"
-                  }`}
-                >
-                  {label}: {on ? "On" : "Off"}
-                  {srLongForm && <span className="sr-only">{srLongForm}</span>}
-                </li>
-              );
-            })}
-          </ul>
+          <MarketplaceChips
+            label="Listable"
+            items={MARKETPLACE_SITES.map(({ key, label, fullName, srLongForm }) => ({
+              key,
+              label,
+              fullName,
+              ...(srLongForm ? { srLongForm } : {}),
+              state: (key === "bsc" ? Boolean(card.platformData?.bsc) : true) ? "on" : "off",
+            }))}
+          />
         </div>
       )}
 

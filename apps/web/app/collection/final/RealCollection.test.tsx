@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { Theme } from "@radix-ui/themes";
 import FinalCollectionPage from "./FinalCollectionPage";
+import CardPanelHost from "@/app/dashboard/screen/CardPanelHost";
 import { cardLabel } from "./data/labels";
 import {
   CollectionStoreContext,
@@ -1667,6 +1668,95 @@ describe("the Sales tab (NEO-370)", () => {
   it("the flag alone is not enough: capabilities on but no listing half still hides the tab", () => {
     renderAt("/inventory", makeStore({ capabilities: { ...REAL_CAPABILITIES, marketplaceListing: true } }));
     expect(inventoryTabs()).not.toContain("Sales");
+  });
+});
+
+/**
+ * NEO-793 (Jason, 2026-12-10: "Only on the Inventory screen we should show on
+ * this slide out panel exactly what sites a card is listed on") — the card
+ * panel's "Listed on" row: only on the Inventory page, only in a store that
+ * lists, whatever the copy count; always all three sites.
+ */
+describe("the card panel's Listed on row (NEO-793)", () => {
+  const LISTED_ON = { bsc: "listed", ebay: "queued", myslabs: "off" } as const;
+  const withListedOn = (useCardListedOn: ListingExtension["useCardListedOn"]): ListingExtension => ({
+    ...LISTING,
+    useCardListedOn,
+  });
+  const reads = vi.fn();
+  /** The real hook: a null id is "skip", which reads as undefined. */
+  const answers = (id: string | null) => (reads(id), id === null ? undefined : LISTED_ON);
+  const listedOnList = (panel: HTMLElement) => within(panel).queryByRole("list", { name: "Listed on" });
+
+  it("on the Inventory page it lists BSC, eBay and MySlabs, green, blue and grey", async () => {
+    reads.mockReset();
+    renderAt(
+      "/inventory?detail=c-1",
+      makeStore({
+        listing: withListedOn(answers),
+      }),
+    );
+    const panel = await screen.findByRole("dialog");
+    const list = listedOnList(panel)!;
+    expect(list).toBeTruthy();
+    expect(within(panel).getByText("Listed on").tagName).toBe("DT");
+    const items = within(list).getAllByRole("listitem");
+    expect(items.map((i) => i.textContent)).toEqual(["BSC (BuySportsCards), on", "eBay, queued", "MySlabs, off"]);
+    expect(items[0].className).toContain("bg-neon-green/15");
+    expect(items[1].className).toContain("border-neon-blue-text bg-neon-blue/15 text-neon-blue-text");
+    expect(items[2].className).toContain("border-dashed");
+    expect(reads).toHaveBeenCalledWith("c-1");
+    // The Listable list is the admin drawer's; this panel never says it.
+    expect(within(panel).queryByRole("list", { name: "Listable" })).toBeNull();
+  });
+
+  it("renders nothing while the read loads", async () => {
+    renderAt("/inventory?detail=c-1", makeStore({ listing: withListedOn(() => undefined) }));
+    const panel = await screen.findByRole("dialog");
+    expect(listedOnList(panel)).toBeNull();
+    expect(within(panel).queryByText("Listed on")).toBeNull();
+  });
+
+  it("is not on the Collection page", async () => {
+    reads.mockReset();
+    renderAt("/collection?detail=c-1", makeStore({ listing: withListedOn(answers) }));
+    const panel = await screen.findByRole("dialog");
+    expect(listedOnList(panel)).toBeNull();
+    expect(reads.mock.calls.every(([id]) => id === null)).toBe(true);
+  });
+
+  it("is not in a store with no listing (the demo's case)", async () => {
+    renderAt("/inventory?detail=c-1", makeStore());
+    const panel = await screen.findByRole("dialog");
+    expect(listedOnList(panel)).toBeNull();
+  });
+
+  it("is on a card with no copy too", async () => {
+    reads.mockReset();
+    renderAt("/inventory?detail=c-2", makeStore({ listing: withListedOn(answers) }));
+    const panel = await screen.findByRole("dialog");
+    expect(listedOnList(panel)).toBeTruthy();
+    expect(reads).toHaveBeenCalledWith("c-2");
+  });
+
+  it("is not in the dashboard's panel, even on its inventory side", async () => {
+    reads.mockReset();
+    const store = makeStore({ listing: withListedOn(answers) });
+    render(
+      <Theme>
+        <MemoryRouter initialEntries={["/demo?detail=c-1&side=inventory"]}>
+          <CollectionStoreContext.Provider value={store.value}>
+            <Routes>
+              <Route path="/demo" element={<CardPanelHost />} />
+            </Routes>
+          </CollectionStoreContext.Provider>
+        </MemoryRouter>
+      </Theme>,
+    );
+    const panel = await screen.findByRole("dialog");
+    expect(within(panel).getByText("Set")).toBeTruthy();
+    expect(listedOnList(panel)).toBeNull();
+    expect(reads.mock.calls.every(([id]) => id === null)).toBe(true);
   });
 });
 

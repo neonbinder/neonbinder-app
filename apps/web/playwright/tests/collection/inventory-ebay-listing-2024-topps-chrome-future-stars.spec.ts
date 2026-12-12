@@ -210,7 +210,7 @@
 // Minted box name, display name and order id: single tokens from `env.ATTEMPT_TOKEN`.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { backToBoxes, cardsWord, checklistTitle, clearChecklistCommonPrice, confirmRemoved, createBox, deleteOpenBox, drillToCollectorChecklist, emptyBoxCards, expectNothingSent, finishedRun, followRunToEnd, followRunToRest, inventoryTabs, listedNowCount, nameOf, openAdminSyncStatus, pickIntakeSet, pressSync, putOtherBoxesInPerson, quantityField, queueSettled, syncRun, syncStatusTab, TOPPS_CHROME_2024_FUTURE_STARS, walkForCleanup, type FinishedRun } from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection, saveEbayConnection } from "../../support/credentials";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -227,6 +227,22 @@ const TITLE = checklistTitle(FUTURE_STARS);
  */
 const SET_LABEL = TITLE;
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * NEO-793: the Inventory card panel's "Listed on" list, its chips in the
+ * panel's order (BuySportsCards, eBay, MySlabs). The name is exact: a box's
+ * checkbox is "Listed on marketplaces". A chip (an li) takes its accessible
+ * name from its author only, so its words (the sr-only long form and state
+ * included) are read with toHaveText.
+ */
+const listedOnChips = (drawer: Locator) => drawer.getByRole("list", { name: "Listed on", exact: true }).getByRole("listitem");
+/**
+ * BuySportsCards on this account: the bootstrap seeds its sign-in "not
+ * syncing" and this spec never starts it, so no card is on BuySportsCards and
+ * its chip reads off. MySlabs is never connected here: off too.
+ */
+const BSC_NOT_SYNCING = "BSC (BuySportsCards), off";
+const MYSLABS_OFF = "MySlabs, off";
 
 /** Real card scans the intake specs already commit (about 1000 px wide; eBay wants at least 500). */
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake");
@@ -604,13 +620,15 @@ test(
     // The tidy-up's half of the same drawer (step 7): Details opens editing the
     // card's one line, Cancel puts its Edit and Remove back, and Remove takes
     // the copy, photo and all, out of the box.
-    const removeOnlyCopy = async (short: string, axe = false) => {
+    // `chips`, when given, is the card's "Listed on" read before the copy goes (NEO-793).
+    const removeOnlyCopy = async (short: string, axe = false, chips?: readonly string[]) => {
       const drawer = page.getByRole("dialog", { name: new RegExp(`^${escapeRegExp(SET_LABEL)} ${escapeRegExp(short)}`) });
       await checklist.getByRole("button", { name: `Details for ${short}`, exact: true }).click();
       const yourCopies = drawer.getByRole("region", { name: `Your copies of ${short}`, exact: true });
       await expect(yourCopies.getByRole("heading", { name: "Your copies (1 line)", exact: true })).toBeVisible();
       const editForm = yourCopies.getByRole("form", { name: /^Edit Raw, / });
       await expect(editForm).toBeVisible();
+      if (chips) await expect(listedOnChips(drawer)).toHaveText(chips);
       if (axe) await expectAccessible(page, { within: drawer, label: "Card drawer, a boxed copy with its photo, editing" });
       await editForm.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect(editForm).toBeHidden();
@@ -714,6 +732,20 @@ test(
     // field state as before the Sync (the slow whole-page check waits for the press to be done).
     await expectAccessible(page, { within: boxList, label: "Inventory checklist, boxed copies with their photos counted" });
 
+    // --- NEO-793: the card panel's "Listed on" for the card held back ----------------------
+    // The third card, held back for its missing photo, is not on eBay: its chip
+    // reads off (grey), like every site it is not on. The run is at rest (the walk
+    // above waited for the queue to empty), so nothing is queued.
+    {
+      const drawer = page.getByRole("dialog", { name: new RegExp(`^${escapeRegExp(SET_LABEL)} ${escapeRegExp(c)}`) });
+      await checklist.getByRole("button", { name: `Details for ${c}`, exact: true }).click();
+      await expect(drawer.getByRole("region", { name: `Your copies of ${c}`, exact: true }).getByRole("heading", { name: "Your copies (1 line)", exact: true })).toBeVisible();
+      await expect(listedOnChips(drawer)).toHaveText([BSC_NOT_SYNCING, "eBay, off", MYSLABS_OFF]);
+      await expectAccessible(page, { within: drawer, label: "Card drawer, Listed on: off eBay, held for no photo" });
+      await drawer.getByRole("button", { name: "Close card detail" }).click();
+      await expect(drawer).toBeHidden();
+    }
+
     // --- 5a. NEO-481: the second card's photo, turned in the viewer, re-lists it ----------
     {
       const drawer = page.getByRole("dialog", { name: new RegExp(`^${escapeRegExp(SET_LABEL)} ${escapeRegExp(b)}`) });
@@ -722,6 +754,9 @@ test(
       await expect(yourCopies.getByRole("heading", { name: "Your copies (1 line)", exact: true })).toBeVisible();
       const editForm = yourCopies.getByRole("form", { name: /^Edit Raw, / });
       await expect(editForm).toBeVisible();
+      // NEO-793: the run listed the second card (it has a photo), so its panel reads on (green) for eBay.
+      await expect(listedOnChips(drawer)).toHaveText([BSC_NOT_SYNCING, "eBay, on", MYSLABS_OFF]);
+      await expectAccessible(page, { within: drawer, label: "Card drawer, Listed on: on eBay" });
       await editForm.getByRole("button", { name: /^Open front of Raw, / }).click();
       const viewer = photoViewer(page, "front", b);
       await expect(viewer).toBeVisible();
@@ -952,6 +987,20 @@ test(
     await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=checklists/);
     await emptyBoxCards(page, FUTURE_STARS, boxName, [c], isMobile, "reopened");
+    // NEO-793, eBay queued: the write queued the third card, which was never live on
+    // eBay (held for its photo), so its panel reads queued (blue). A card live there
+    // reads on even with a row pending (an edit to a listing that is up,
+    // `ebayListedOn`), so 5a's relisted card cannot show it. Read in the same
+    // seconds-long window the queue read below asserts hard (a poll inside it is a
+    // rare red), and before the press, which drains the row.
+    {
+      const drawer = page.getByRole("dialog", { name: new RegExp(`^${escapeRegExp(SET_LABEL)} ${escapeRegExp(c)}`) });
+      await checklist.getByRole("button", { name: `Details for ${c}`, exact: true }).click();
+      await expect(listedOnChips(drawer)).toHaveText([BSC_NOT_SYNCING, "eBay, queued", MYSLABS_OFF]);
+      await expectAccessible(page, { within: drawer, label: "Card drawer, Listed on: queued for eBay" });
+      await drawer.getByRole("button", { name: "Close card detail" }).click();
+      await expect(drawer).toBeHidden();
+    }
     await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=sync/);
     const queuedList = tab.queue();
@@ -995,7 +1044,9 @@ test(
     // The two cards' photo lines (the first card's is its scanned line, the one the
     // sale left): each goes the way a collector removes a copy they photographed, from the card's drawer (the same drawer that added the
     // second's photo), which keeps the drawer's editing and removed states under axe.
-    await removeOnlyCopy(a, true);
+    // NEO-793: the first card was listed until step 6 turned its box's "Listed on
+    // marketplaces" off and the Sync took it down: its panel reads off for eBay now.
+    await removeOnlyCopy(a, true, [BSC_NOT_SYNCING, "eBay, off", MYSLABS_OFF]);
     await removeOnlyCopy(b);
     await clearChecklistCommonPrice(page, checklist, TITLE, COMMON_PRICE);
     written.priced = false;

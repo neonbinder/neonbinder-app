@@ -74,7 +74,10 @@ test(
       // told why.
       await expect(page.getByText(/#FS-[0-9]/).first()).toBeVisible();
       await expect(page.getByText("BSC", { exact: true }).first()).toBeVisible();
-      await expect(page.getByText("BSC only", { exact: true }).first()).toBeVisible();
+      // R2: the absence below is read with the kept FS rows on screen, and no row
+      // wears a "BSC only" badge any more (NEO-793).
+      await expect(page.getByRole("button", { name: /^Edit card FS-\d+, / }).first()).toBeVisible();
+      await expect(page.getByText("BSC only", { exact: true })).toBeHidden();
       await expect(page.getByText("SL", { exact: true })).toBeHidden();
       await expect(page.getByText("SportLots is on pause.")).toBeVisible();
       await expect(

@@ -12,6 +12,7 @@ import {
 } from "react";
 import { ArchiveBoxIcon, BookOpenIcon, ExclamationTriangleIcon, PlusIcon, StarIcon as StarSolid } from "@heroicons/react/20/solid";
 import { StarIcon as StarOutline } from "@heroicons/react/24/outline";
+import MarketplaceChips, { MARKETPLACE_SITES, type MarketplaceChipState } from "@/components/modules/MarketplaceChips";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
 import { attributeLongForm, CARD_TYPE_CHIP_TOKENS } from "@/convex/lib/cardAttributes";
@@ -22,6 +23,7 @@ import CopyDetailsForm, { type FormHome } from "../prototypes/_shared/CopyDetail
 import { FOCUS, LABEL, QUIET_BUTTON, SELECT, shortDate, useLiverySurface } from "../prototypes/p1/ui";
 import { FeatureBadges, TradeBadge } from "./CardRows";
 import { useScopedName } from "./catalog/home";
+import { useCollectionMode } from "./mode";
 import { LoadingNote, SkeletonBars } from "./catalog/Skeleton";
 import { printRunLabel, setLabel, shortCardName, teamTextColor, variantLabel } from "./data/labels";
 import {
@@ -32,12 +34,14 @@ import {
   isWantedIn,
   systemContainer,
   useCapabilities,
+  useCardListedOn,
   useCollectionActions,
   useCommonPrices,
   useContainers,
   useCopiesOf,
   useCopyPhotos,
   useDefaultCondition,
+  useListing,
   usePhotosOf,
   useScope,
   useSide,
@@ -48,6 +52,7 @@ import {
 } from "./data/store";
 import type {
   Card,
+  CardListedOnView,
   Container,
   ContainerId,
   Copy,
@@ -277,6 +282,13 @@ export default function CardDetail({
       ? homesOnSide(containers, side)
       : bindersOf(containers);
   const onInventory = capabilities.inventory && side === "inventory";
+  // NEO-793 (Jason, 2026-12-10: "Only on the Inventory screen we should show on
+  // this slide out panel exactly what sites a card is listed on"): the Inventory
+  // page's own surface (the dashboard's panel opens on the inventory side with
+  // no surface) and a store that lists. Nothing renders while the read loads.
+  const onInventorySurface = useCollectionMode().surface === "inventory";
+  const listsHere = useListing() !== undefined;
+  const listedOn = useCardListedOn(onInventorySurface && listsHere ? card.id : null);
   // Where an add lands unless the collector picks otherwise: the opener's
   // home (on this side), else the collection's scope, else the side's
   // catch-all (Main, or Unsorted).
@@ -689,6 +701,7 @@ export default function CardDetail({
             )}
             <CardTypesRow features={card.features} />
             <CardNotesRow notes={card.notes} />
+            {listedOn && <ListedOnRow listedOn={listedOn} />}
             {want && (
               <>
                 <dt className="text-ink-3">Wanted</dt>
@@ -989,6 +1002,40 @@ export function CardNotesRow({ notes }: { notes?: string }) {
     <>
       <dt className="text-ink-3">Notes</dt>
       <dd className="min-w-0 text-ink-2 whitespace-pre-line [overflow-wrap:anywhere]">{notes}</dd>
+    </>
+  );
+}
+
+const LISTED_STATE: Record<CardListedOnView["bsc"], MarketplaceChipState> = {
+  listed: "on",
+  queued: "queued",
+  off: "off",
+};
+
+/**
+ * NEO-793 (Jason, 2026-12-10: "Lets add a blue queued styling, however held by
+ * NB is exactly what I want to show as grey to indicate to the user that for
+ * some reason that card is not or cannot be listed on a platform") — the
+ * Inventory panel's "Listed on": always all three sites, green when listed,
+ * blue when queued, grey when not listed (held, ended, never listed). Status
+ * only: nothing here is pressed and nothing is stored.
+ */
+export function ListedOnRow({ listedOn }: { listedOn: CardListedOnView }) {
+  return (
+    <>
+      <dt className="text-ink-3">Listed on</dt>
+      <dd className="min-w-0">
+        <MarketplaceChips
+          label="Listed on"
+          items={MARKETPLACE_SITES.map(({ key, label, fullName, srLongForm }) => ({
+            key,
+            label,
+            fullName,
+            ...(srLongForm ? { srLongForm } : {}),
+            state: LISTED_STATE[listedOn[key]],
+          }))}
+        />
+      </dd>
     </>
   );
 }
