@@ -23,6 +23,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { __resetContractCache } from "./credentials";
 import {
@@ -1677,9 +1678,12 @@ describe("postage.buyLetterLabel", () => {
       "amountCents",
       "historySaved",
       "labelUrl",
+      "ordersLinked",
       "shipmentId",
       "trackingCode",
     ]);
+    // No orders asked for: nothing failed to link.
+    expect(bought.ordersLinked).toBe(true);
 
     const row = await t.run(async (ctx: Ctx) =>
       ctx.db
@@ -1695,6 +1699,76 @@ describe("postage.buyLetterLabel", () => {
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect((await readWebhook(t))?.webhookId).toBe("hook_new");
     expect(calls.some((c) => c.url.includes("/buy"))).toBe(true);
+  });
+
+  describe("orders linked at purchase (NEO-800)", () => {
+    const ORDER_DOC = {
+      platform: "bsc" as const,
+      orderId: "o-1",
+      orderNo: "1001",
+      orderDate: 1,
+      status: "READY_TO_SHIP",
+      totals: {},
+      items: [],
+      firstSeenAt: 1,
+      lastUpdated: 1,
+    };
+    async function buyWith(saleIds: Array<Id<"marketplaceSales">> | undefined, t: ReturnType<typeof convexTest>) {
+      await t.run(async (ctx: Ctx) =>
+        ctx.db.insert("userProfiles", { userId: USER, returnAddress: { ...ADDRESS, name: "Seller" } }),
+      );
+      await seedWebhookRow(t, { webhookId: "hook_1" });
+      stubFetch(async () =>
+        jsonResponse({
+          shipmentId: SHIPMENT,
+          trackingCode: "9400100000000000000000",
+          labelUrl: "https://easypost-files.example/label.png",
+          amountCents: 78,
+        }),
+      );
+      return await t.withIdentity({ subject: USER }).action(api.postage.buyLetterLabel, {
+        shipmentId: SHIPMENT,
+        rateId: "rate_1",
+        weightOz: 1,
+        to: ADDRESS,
+        ...(saleIds ? { saleIds } : {}),
+      });
+    }
+
+    test("the orders end up on the new label", async () => {
+      const t = convexTest(schema, modules);
+      const a = await t.run(async (ctx: Ctx) => ctx.db.insert("marketplaceSales", { ...ORDER_DOC, ownerId: USER }));
+
+      const bought = await buyWith([a], t);
+
+      expect(bought.historySaved).toBe(true);
+      expect(bought.ordersLinked).toBe(true);
+      const label = await t.run(async (ctx: Ctx) =>
+        ctx.db.query("labelPurchases").withIndex("by_user", (q) => q.eq("userId", USER)).first(),
+      );
+      const sale = await t.run(async (ctx: Ctx) => ctx.db.get(a));
+      expect(sale?.labelPurchaseId).toBe(label?._id);
+    });
+
+    test("a link that is refused never fails or loses the purchase, and says so", async () => {
+      const t = convexTest(schema, modules);
+      const theirs = await t.run(async (ctx: Ctx) =>
+        ctx.db.insert("marketplaceSales", { ...ORDER_DOC, ownerId: "someone_else" }),
+      );
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const bought = await buyWith([theirs], t);
+      error.mockRestore();
+
+      expect(bought.historySaved).toBe(true);
+      expect(bought.ordersLinked).toBe(false);
+      expect(bought.trackingCode).toBe("9400100000000000000000");
+      const labels = await t.run(async (ctx: Ctx) =>
+        ctx.db.query("labelPurchases").withIndex("by_user", (q) => q.eq("userId", USER)).collect(),
+      );
+      expect(labels).toHaveLength(1);
+      expect((await t.run(async (ctx: Ctx) => ctx.db.get(theirs)))?.labelPurchaseId).toBeUndefined();
+    });
   });
 
   test("a buy response without a tracker still records the purchase", async () => {

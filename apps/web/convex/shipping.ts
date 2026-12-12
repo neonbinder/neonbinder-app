@@ -20,7 +20,9 @@ import {
   internalQuery,
   internalMutation,
 } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
 import { getCurrentUserId } from "./auth";
 import {
   postalAddressValidator,
@@ -190,8 +192,9 @@ export const saveMyReturnAddress = mutation({
  * purchase, so the caller logs rather than throws.
  *
  * Minimal by design — this is not NEO-121's `shipments` table. No scan events,
- * no status machine, no sale linkage. It exists so a seller can see what they
- * spent and reprint a label they have already bought.
+ * no status machine; orders link from the order's side (NEO-800, below). It
+ * exists so a seller can see what they spent and reprint a label they have
+ * already bought.
  *
  * ## Why `internalMutation` with an explicit `userId` (NEO-213)
  * A row here is not just history any more — `getLabelPurchaseForUser` treats it
@@ -221,9 +224,10 @@ export const recordLabelPurchase = internalMutation({
     // one, and the purchase must record either way.
     tracker: v.optional(trackerSnapshotValidator),
   },
-  returns: v.null(),
+  // NEO-800: the new label's id, so the seller can link orders to it.
+  returns: v.id("labelPurchases"),
   handler: async (ctx, args) => {
-    await ctx.db.insert("labelPurchases", {
+    return await ctx.db.insert("labelPurchases", {
       userId: args.userId,
       easypostShipmentId: args.easypostShipmentId,
       trackingCode: args.trackingCode,
@@ -241,8 +245,6 @@ export const recordLabelPurchase = internalMutation({
       // the two write paths cannot disagree about what a snapshot becomes.
       ...(args.tracker ? withoutUndefined(sanitizeSnapshot(args.tracker)) : {}),
     });
-
-    return null;
   },
 });
 
@@ -305,5 +307,222 @@ export const getLabelPurchaseForUser = internalQuery({
     const row = await ctx.db.get(args.purchaseId);
     if (!row || row.userId !== args.userId) return null;
     return row;
+  },
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-800 — the orders a label ships
+//
+// A label carries one or more of the seller's orders, and an order sits on at
+// most one label: the link is `marketplaceSales.labelPurchaseId`. Everything
+// here is the caller's own. A label or an order that is not the caller's is
+// refused as not found, the same words either way, so no id can be probed.
+// ───────────────────────────────────────────────────────────────────────────
+
+/** Orders one label may carry (`publicTracking` reads no more). */
+export const MAX_ORDERS_PER_LABEL = 20;
+/** Orders the picker offers: the newest, any status. */
+export const RECENT_ORDERS_FOR_LABELS = 50;
+
+/** The platform's short name, as the Pick List's Order column writes it. */
+const VENUE: Record<Doc<"marketplaceSales">["platform"], string> = {
+  bsc: "BSC",
+  ebay: "eBay",
+  myslabs: "MySlabs",
+};
+
+const LABEL_NOT_FOUND = "We couldn't find that label in your history.";
+const ORDER_NOT_FOUND = "We couldn't find one of those orders in your sales.";
+const ORDER_TAKEN = "One of those orders is already on another label. Take it off that label first.";
+const TOO_MANY_ORDERS = `A label can carry up to ${MAX_ORDERS_PER_LABEL} orders.`;
+
+/** One order, as the picker and Label History list it: no buyer, items or money. */
+const labelOrderValidator = v.object({
+  saleId: v.id("marketplaceSales"),
+  /** The number the platform shows the seller. */
+  orderNo: v.string(),
+  /** The platform's short name: "BSC", "eBay", "MySlabs". */
+  venue: v.string(),
+  orderDate: v.number(),
+  /** Lines on the order (not copies). */
+  itemCount: v.number(),
+});
+
+function labelOrderOf(sale: Doc<"marketplaceSales">): typeof labelOrderValidator.type {
+  return {
+    saleId: sale._id,
+    orderNo: sale.orderNo,
+    venue: VENUE[sale.platform],
+    orderDate: sale.orderDate,
+    itemCount: sale.items.length,
+  };
+}
+
+/**
+ * Replace the set of orders on one label with `saleIds`: the label's whole set,
+ * not an addition. Refused (nothing written) when the label or any order is not
+ * the caller's, when an order is on another label, or when more than
+ * {@link MAX_ORDERS_PER_LABEL} are given. The orders it leaves out come off the
+ * label. Shared by {@link setLabelOrders} and {@link linkOrdersAtPurchase}.
+ */
+async function replaceLabelOrders(
+  ctx: MutationCtx,
+  userId: string,
+  purchaseId: Id<"labelPurchases">,
+  saleIds: ReadonlyArray<Id<"marketplaceSales">>,
+): Promise<void> {
+  const wanted = [...new Set(saleIds)];
+  if (wanted.length > MAX_ORDERS_PER_LABEL) throw new ConvexError(TOO_MANY_ORDERS);
+
+  const label = await ctx.db.get(purchaseId);
+  if (!label || label.userId !== userId) throw new ConvexError(LABEL_NOT_FOUND);
+
+  const sales: Array<Doc<"marketplaceSales">> = [];
+  for (const saleId of wanted) {
+    const sale = await ctx.db.get(saleId);
+    if (!sale || sale.ownerId !== userId) throw new ConvexError(ORDER_NOT_FOUND);
+    if (sale.labelPurchaseId !== undefined && sale.labelPurchaseId !== purchaseId) {
+      throw new ConvexError(ORDER_TAKEN);
+    }
+    sales.push(sale);
+  }
+
+  const keep = new Set<string>(wanted);
+  const current = await ctx.db
+    .query("marketplaceSales")
+    .withIndex("by_label", (q) => q.eq("labelPurchaseId", purchaseId))
+    .take(MAX_ORDERS_PER_LABEL + 1);
+  for (const sale of current) {
+    if (sale.ownerId === userId && !keep.has(sale._id)) {
+      await ctx.db.patch(sale._id, { labelPurchaseId: undefined });
+    }
+  }
+  for (const sale of sales) {
+    if (sale.labelPurchaseId !== purchaseId) await ctx.db.patch(sale._id, { labelPurchaseId: purchaseId });
+  }
+}
+
+/**
+ * The seller's 50 newest orders (any status), for the picker that links orders
+ * to a label. `onLabel` says where each one sits: `"this"` on the label named
+ * by `purchaseId` (when given), `{ recipient }` on another of the caller's
+ * labels (the name on it), `null` on none.
+ */
+export const recentOrdersForLabels = query({
+  args: { purchaseId: v.optional(v.id("labelPurchases")) },
+  returns: v.array(
+    v.object({
+      saleId: v.id("marketplaceSales"),
+      orderNo: v.string(),
+      venue: v.string(),
+      orderDate: v.number(),
+      itemCount: v.number(),
+      onLabel: v.union(v.literal("this"), v.object({ recipient: v.string() }), v.null()),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) return [];
+
+    const sales = await ctx.db
+      .query("marketplaceSales")
+      .withIndex("by_owner_date", (q) => q.eq("ownerId", userId))
+      .order("desc")
+      .take(RECENT_ORDERS_FOR_LABELS);
+
+    const recipients = new Map<string, string>();
+    const out: Array<typeof labelOrderValidator.type & { onLabel: "this" | { recipient: string } | null }> = [];
+    for (const sale of sales) {
+      let onLabel: "this" | { recipient: string } | null = null;
+      if (sale.labelPurchaseId !== undefined) {
+        if (sale.labelPurchaseId === args.purchaseId) {
+          onLabel = "this";
+        } else {
+          if (!recipients.has(sale.labelPurchaseId)) {
+            const other = await ctx.db.get(sale.labelPurchaseId);
+            recipients.set(sale.labelPurchaseId, other && other.userId === userId ? other.toAddress.name : "");
+          }
+          onLabel = { recipient: recipients.get(sale.labelPurchaseId) ?? "" };
+        }
+      }
+      out.push({ ...labelOrderOf(sale), onLabel });
+    }
+    return out;
+  },
+});
+
+/**
+ * The orders on each of the history's labels ({@link PURCHASE_HISTORY_LIMIT}),
+ * one entry per label in the order {@link listMyLabelPurchases} lists them
+ * (an empty `orders` when a label carries none), newest order first within a
+ * label. At most {@link MAX_ORDERS_PER_LABEL} each.
+ */
+export const listMyLabelOrders = query({
+  args: {},
+  returns: v.array(
+    v.object({ purchaseId: v.id("labelPurchases"), orders: v.array(labelOrderValidator) }),
+  ),
+  handler: async (ctx) => {
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) return [];
+
+    const labels = await ctx.db
+      .query("labelPurchases")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .order("desc")
+      .take(PURCHASE_HISTORY_LIMIT);
+
+    const out: Array<{ purchaseId: Id<"labelPurchases">; orders: Array<typeof labelOrderValidator.type> }> = [];
+    for (const label of labels) {
+      const sales = await ctx.db
+        .query("marketplaceSales")
+        .withIndex("by_label", (q) => q.eq("labelPurchaseId", label._id))
+        .take(MAX_ORDERS_PER_LABEL);
+      out.push({
+        purchaseId: label._id,
+        orders: sales
+          .filter((sale) => sale.ownerId === userId)
+          .sort((a, b) => b.orderDate - a.orderDate || b._creationTime - a._creationTime)
+          .map(labelOrderOf),
+      });
+    }
+    return out;
+  },
+});
+
+/**
+ * Replace the orders on one of the caller's labels with exactly `saleIds`
+ * (an empty list takes them all off). Refused as not found when the label or
+ * any order is not the caller's; refused when an order is on another label
+ * (the seller takes it off there first) or more than
+ * {@link MAX_ORDERS_PER_LABEL} are given. Nothing is written on a refusal.
+ */
+export const setLabelOrders = mutation({
+  args: { purchaseId: v.id("labelPurchases"), saleIds: v.array(v.id("marketplaceSales")) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    await replaceLabelOrders(ctx, userId, args.purchaseId, args.saleIds);
+    return null;
+  },
+});
+
+/**
+ * The same link as {@link setLabelOrders}, for a label just bought:
+ * `postage.buyLetterLabel` calls it after the history row is written, with the
+ * owner it already verified. Internal, so the owner is an argument; the label
+ * and every order are still checked against it.
+ */
+export const linkOrdersAtPurchase = internalMutation({
+  args: {
+    userId: v.string(),
+    purchaseId: v.id("labelPurchases"),
+    saleIds: v.array(v.id("marketplaceSales")),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await replaceLabelOrders(ctx, args.userId, args.purchaseId, args.saleIds);
+    return null;
   },
 });

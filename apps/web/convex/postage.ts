@@ -23,7 +23,7 @@ import { ConvexError, v } from "convex/values";
 import { getCurrentUserId } from "./auth";
 import { browserAuthHeaders, browserFetch, credKey } from "./credentials";
 import { postalAddressValidator } from "./schema";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { TrackerSnapshot } from "./shipmentTracking";
 import { recordUsageEvent } from "./usageEvents";
 
@@ -584,6 +584,9 @@ export const buyLetterLabel = action({
     rateId: v.string(),
     weightOz: v.number(),
     to: postalAddressValidator,
+    // NEO-800 — the seller's orders this label ships. Linked after the history
+    // row is written; a failed link never fails or loses the purchase.
+    saleIds: v.optional(v.array(v.id("marketplaceSales"))),
   },
   returns: v.object({
     shipmentId: v.string(),
@@ -591,6 +594,9 @@ export const buyLetterLabel = action({
     labelUrl: v.string(),
     amountCents: v.number(),
     historySaved: v.boolean(),
+    // NEO-800 — false only when orders were asked for and did not end up on
+    // the label (the history row or the link failed). True when none were asked.
+    ordersLinked: v.boolean(),
   }),
   handler: async (ctx, args) => {
     const userId = await getCurrentUserId(ctx);
@@ -628,8 +634,9 @@ export const buyLetterLabel = action({
     // is already spent, so it must never be able to reject the label — hence a
     // separate mutation whose failure is logged, not thrown.
     let historySaved = false;
+    let purchaseId: Id<"labelPurchases"> | null = null;
     try {
-      await ctx.runMutation(internal.shipping.recordLabelPurchase, {
+      purchaseId = await ctx.runMutation(internal.shipping.recordLabelPurchase, {
         // Internal, so the row's owner is passed rather than re-derived: the
         // subject this action already verified. A public write here would let a
         // seller file a purchase row naming someone else's shipment id, which
@@ -652,6 +659,26 @@ export const buyLetterLabel = action({
           error: err instanceof Error ? err.message : String(err),
         }),
       );
+    }
+
+    // NEO-800 — link the seller's orders to the new label, after the history
+    // row exists and under the same rule as the record above: the money is
+    // already spent, so a failure here is reported (`ordersLinked`), never thrown.
+    const saleIds = args.saleIds ?? [];
+    let ordersLinked = saleIds.length === 0;
+    if (saleIds.length > 0 && purchaseId !== null) {
+      try {
+        await ctx.runMutation(internal.shipping.linkOrdersAtPurchase, { userId, purchaseId, saleIds });
+        ordersLinked = true;
+      } catch (err) {
+        console.error(
+          JSON.stringify({
+            msg: "label_orders_link_failed",
+            shipmentId: bought.shipmentId,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        );
+      }
     }
 
     // NEO-121 — a purchase is the second self-healing trigger for registration
@@ -687,6 +714,7 @@ export const buyLetterLabel = action({
       labelUrl: bought.labelUrl,
       amountCents: bought.amountCents,
       historySaved,
+      ordersLinked,
     };
   },
 });

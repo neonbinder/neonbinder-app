@@ -2156,10 +2156,12 @@ export default defineSchema({
    * retry policy into a loop. Scans are a snapshot on the row rather than a
    * table because every event carries the full history (decision 3).
    *
-   * **No sale linkage yet** (decision 7). Convex optional fields are additive
-   * with no migration, so the day sales exist this gains `saleId?:
-   * v.id("sales")` in one line. A field that is never written is a reader
-   * trap, so there is deliberately no placeholder here.
+   * **Orders link from the order's side** (NEO-800, replacing decision 7's
+   * "no sale linkage yet"). A label carries one or more orders, and an order
+   * sits on at most one label, so the link is ONE optional field on the sale:
+   * `marketplaceSales.labelPurchaseId` (index `by_label`). Nothing is stored
+   * here: the label row, its validator and every reader of it are unchanged,
+   * and a label's orders are read through `marketplaceSales.by_label`.
    */
   labelPurchases: defineTable({
     userId: v.string(), // Clerk user ID
@@ -6157,8 +6159,8 @@ export default defineSchema({
    *
    * One doc per (owner, platform, orderId), upserted by the order poll from
    * the platform's order history. The Sales screen lists them (read-only:
-   * order no., date, status, items, totals). Shipping and fulfilment are a
-   * later ticket.
+   * order no., date, status, items, totals). The seller can link an order to
+   * the postage label that ships it (`labelPurchaseId`, NEO-800).
    *
    * THE IDEMPOTENCY RECORD for applying a sale to NB: applying one item
    * (lowering the oldest matching box copy, the SKU's box preferred) and
@@ -6265,6 +6267,18 @@ export default defineSchema({
      * to the items or status (`lib/pickLines.pullOpenOf`).
      */
     pullOpen: v.optional(v.literal(true)),
+    /**
+     * NEO-800 — the postage label this order ships on, set by the seller
+     * (`shipping.setLabelOrders`, or at purchase `shipping.linkOrdersAtPurchase`).
+     * One field per sale, so "an order sits on at most one label" holds by
+     * construction; a label carries several orders through `by_label`.
+     * Absent = on no label. The order poll PATCHES the row and never replaces
+     * it, and its patch never names this field, so a re-poll keeps the link.
+     * The per-user test reset deletes sales and keeps labels, so it leaves no
+     * dangling id behind. The owner of a linked label is the sale's `ownerId`:
+     * every writer checks it, and the buyer's read re-checks it.
+     */
+    labelPurchaseId: v.optional(v.id("labelPurchases")),
     firstSeenAt: v.number(),
     lastUpdated: v.number(),
   })
@@ -6276,7 +6290,10 @@ export default defineSchema({
     // NEO-500 — the Pick List: the owner's orders with something to pull
     // (prefix ownerId + pullOpen `true`; absent is the other value), oldest
     // or newest order first.
-    .index("by_owner_pull_open", ["ownerId", "pullOpen", "orderDate"]),
+    .index("by_owner_pull_open", ["ownerId", "pullOpen", "orderDate"])
+    // NEO-800 — the orders on one label (the buyer's packing list, Label
+    // History). The owner is checked in code, never trusted from the index.
+    .index("by_label", ["labelPurchaseId"]),
 
   /**
    * ── NEO-415: one collector's eBay listing settings ──────────────────────

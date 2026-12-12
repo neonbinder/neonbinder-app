@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { api } from "@/convex/_generated/api";
 import { parseEbayLines } from "./parseEbayLines";
+import { parsePackingCards } from "./parsePackingCards";
 
 // Test-only seed hop (NEO-500). An E2E spec visits
 //   /testing/seed-pick-order?order=<orderNo>&box=<box name>&cards=<no>:<qty>,<no>:<qty>[&bad=1][&listed=<no>:<players>]...&redirect=<final>
@@ -17,8 +18,14 @@ import { parseEbayLines } from "./parseEbayLines";
 // (each `line`, up to 3, repeated, is one line with that quantity and eBay
 // title; an empty title, `line=1:`, sends none), and
 //   /testing/seed-pick-order?platform=ebay&order=<orderNo>&ship=1&redirect=<final>
-// marks it shipped (FULFILLED). This page waits for the Convex client to pick
-// up the Clerk session, calls the auth-scoped seedMyTestPickOrder mutation
+// marks it shipped (FULFILLED). NEO-800: with `packing=1` it seeds a SHIPPED
+// order for the buyer's packing list instead (seedMyTestPackingOrder), over
+// cards of the reference seed's 2024 Topps Chrome, no box needed:
+//   /testing/seed-pick-order?packing=1&order=<orderNo>&card=<no>:<qty>[:<insert>][&card=...][&listed=<no>:<players>]...&redirect=<final>
+// (each `card`, repeated, is a card number and quantity on the set's Base, or,
+// with a third part, on the Insert row of that name, "FS-1:1:Future Stars";
+// each `listed`, up to 3, adds a line NB has no card for, as above). This page
+// waits for the Convex client to pick up the Clerk session, calls the auth-scoped seedMyTestPickOrder mutation
 // (the caller's own rows only; no marketplace is called), then forwards.
 //
 // It exists because a sale cannot be made on cue: the seller accounts are
@@ -67,6 +74,7 @@ export default function TestingSeedPickOrderPage() {
   const { isAuthenticated, isLoading } = useConvexAuth();
   const seed = useMutation(api.testing.seedMyTestPickOrder);
   const seedEbay = useMutation(api.testing.seedMyTestEbayOrder);
+  const seedPacking = useMutation(api.testing.seedMyTestPackingOrder);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirect = searchParams.get("redirect") || "/dashboard";
@@ -82,6 +90,9 @@ export default function TestingSeedPickOrderPage() {
   // NEO-520: `platform=ebay` seeds an eBay order NB didn't list; anything else is BuySportsCards.
   const ebay = searchParams.get("platform") === "ebay";
   const ebayLineParams = JSON.stringify(searchParams.getAll("line"));
+  // NEO-800: `packing=1` seeds a shipped order for the buyer's packing list.
+  const packing = searchParams.get("packing") === "1";
+  const packingCardParams = JSON.stringify(searchParams.getAll("card"));
   const [status, setStatus] = useState("Initializing...");
   const ranRef = useRef(false);
 
@@ -100,8 +111,13 @@ export default function TestingSeedPickOrderPage() {
       setStatus("Missing or malformed ?line= parameter (want <qty>:<title>, or <qty>: for no title).");
       return;
     }
+    const packingCards = packing ? parsePackingCards(JSON.parse(packingCardParams) as string[]) : null;
+    if (packing && !packingCards) {
+      setStatus("Malformed ?card= parameter (want <no>:<qty>, or <no>:<qty>:<insert name>).");
+      return;
+    }
     const cards = parseCards(cardsParam);
-    if (!ebay && !ship && (!boxName || !cards)) {
+    if (!ebay && !packing && !ship && (!boxName || !cards)) {
       setStatus("Missing or malformed ?box= / ?cards= parameter.");
       return;
     }
@@ -119,7 +135,15 @@ export default function TestingSeedPickOrderPage() {
     ranRef.current = true;
     (async () => {
       try {
-        if (ebay) {
+        if (packing) {
+          setStatus(`Seeding packing order ${orderNo}...`);
+          const result = await seedPacking({
+            orderNo,
+            cards: packingCards ?? [],
+            ...(listedLines.length > 0 ? { listedLines } : {}),
+          });
+          setStatus(`Seeded packing order ${orderNo}: ${result.lines} lines.`);
+        } else if (ebay) {
           setStatus(ship ? `Shipping eBay order ${orderNo}...` : `Seeding eBay order ${orderNo}...`);
           const result = ship ? await seedEbay({ orderNo, ship: true }) : await seedEbay({ orderNo, lines: ebayLines ?? [] });
           setStatus(`Seeded eBay order ${orderNo}: ${result.applied} of ${result.lines} lines applied.`);
@@ -153,9 +177,12 @@ export default function TestingSeedPickOrderPage() {
     listedParams,
     navigate,
     orderNo,
+    packing,
+    packingCardParams,
     redirect,
     seed,
     seedEbay,
+    seedPacking,
     ship,
   ]);
 

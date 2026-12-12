@@ -20,3 +20,24 @@ export function scanPagePath(token: string): string {
 export function scanPageUrl(origin: string, token: string): string {
   return `${origin}${scanPagePath(token)}`;
 }
+
+/**
+ * NEO-800 — the query parameter that carries the buyer's order number
+ * (`/track/<token>?order=1234`). The page and the Convex read share it.
+ */
+export const PACKING_ORDER_PARAM = "order";
+
+/** Longest order number the packing list read accepts, once normalised. */
+export const PACKING_ORDER_MAX = 64;
+
+/**
+ * An order number as the buyer typed it, made ready to compare: trimmed, a
+ * leading `#` dropped (the number's own sign, as in "#1234"), and held to 1-64
+ * characters. Null when nothing is left or it is too long. The comparison
+ * against a stored order number is case-insensitive and happens where the
+ * orders are read (`publicTracking.packingList`).
+ */
+export function normalisePackingOrder(raw: string): string | null {
+  const text = raw.trim().replace(/^#/, "").trim();
+  return text.length >= 1 && text.length <= PACKING_ORDER_MAX ? text : null;
+}
