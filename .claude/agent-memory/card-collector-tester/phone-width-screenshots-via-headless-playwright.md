@@ -16,3 +16,10 @@ viewport stays desktop-sized (window tiled/maximised). Don't fight it.
 interactive tab), drills the Set Builder columns with `getByText(label, {exact:true})`
 (the column items are not role=button by that name), then screenshots. Headless renders
 the light theme (system default), so say which theme each shot is in.
+
+**Signed-out /demo pages, interactive at phone width (NEO-805):** serve a one-line
+HTML page holding `<iframe src="http://localhost:<vite port>/demo/..." style="width:400px">`
+from `python3 -I -m http.server <spare port> --bind 127.0.0.1` in the session scratchpad
+(the extension refuses file:// URLs). The iframe gets its own partitioned storage, so the demo
+starts fresh there and edits don't leak to the top-level tab. `find`/`read_page` can't see inside
+the frame, so drive it by coordinates + `zoom`. Kill the server by its port when done.
