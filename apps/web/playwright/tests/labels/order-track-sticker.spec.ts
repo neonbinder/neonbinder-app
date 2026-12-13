@@ -2,7 +2,9 @@
 // and opens the order's private tracking page, which follows the order from "Not
 // marked shipped yet" to "Shipped" once NeonBinder reads BuySportsCards' tracking
 // back: the shipped date, the number, and a USPS link NeonBinder picks from the
-// number's shape (BuySportsCards names no carrier).
+// number's shape (BuySportsCards names no carrier). A second order, cancelled on
+// BuySportsCards before NB reads it, prints a sticker too, and its page says the
+// order was cancelled, with nothing to track.
 //
 // Fixtures:
 // - `sites=label-logo` (GUIDE "Seeding a fixture that no UI can create") names
@@ -17,6 +19,9 @@
 //   history would bring it. Then the seller ships it on BuySportsCards
 //   (`bscFake.shipOrder`, NEO-810) with a USPS-shaped number and a shipped date,
 //   and the next poll reads that back.
+// - A second order on the same seller, its number minted the same way, placed
+//   already CANCELLED (the fake takes any status on `addOrder`, CONTRACT.md
+//   "Orders"; a cancelled one lowers no listing) and read in by the next poll.
 // - NB reads a seller's orders only while it lists there (`pollsSales`, NEO-370
 //   Rev 5: a saved sign-in is listing AND selling), and the suite's seeded
 //   sign-ins list nowhere. So, as the BuySportsCards listing specs do, every box
@@ -25,9 +30,9 @@
 //   (`saveBscSignIn(page, { listing: true })`).
 //
 // Writes: the boxes left in-person (the listing specs' rule: putting them back
-// would queue their cards), the fake order and NB's copy of it (a polled sale).
-// Neither order has a delete (bscFake.ts "ORDERS"); it names no NB card and
-// ends SHIPPED, so it never sits on the Pick List. The `finally` ships it if the
+// would queue their cards), the two fake orders and NB's copies of them (polled
+// sales). No order has a delete (bscFake.ts "ORDERS"); they name no NB card, and
+// one ends SHIPPED and the other CANCELLED, so neither sits on the Pick List. The `finally` ships it if the
 // body stopped before it did, then stops listing as the listing specs do (the
 // sign-in removed and saved again without listing), so the worker keeps its
 // sign-in and lists nowhere (R7).
@@ -54,10 +59,11 @@ const SHIPPED_ON = "Dec 10, 2026";
 const BSC_CARD_ID = "e2e810card";
 
 test(
-  "Order QR sticker: a BuySportsCards order's sticker prints the shop logo and its page goes from not shipped to shipped with a USPS link",
+  "Order QR sticker: a BuySportsCards order's sticker prints the shop logo and its page goes from not shipped to shipped with a USPS link, and a cancelled order's page says so",
   { tag: ["@labels"] },
   async ({ page, browser, baseURL, signIn, env, bscFake, isMobile }) => {
     const orderNo = `qrbsc${env.ATTEMPT_TOKEN}`.toLowerCase();
+    const cancelledNo = `qrbscx${env.ATTEMPT_TOKEN}`.toLowerCase();
     const origin = new URL(env.APP_URL).origin;
     const whatSold = page.getByRole("heading", { level: 2, name: "What sold", exact: true });
 
@@ -136,6 +142,38 @@ test(
         await expect(usps).toHaveAttribute("target", "_blank");
         await expect(usps).toHaveAttribute("rel", "noopener noreferrer");
         await expectAccessible(buyer, { label: "Order tracking page, BuySportsCards order shipped with USPS tracking" });
+
+        // --- A second order, cancelled on BuySportsCards; NB reads it in ----------
+        await bscFake.addOrder({
+          orderNo: cancelledNo,
+          status: "CANCELLED",
+          items: [{ cardId: BSC_CARD_ID, condition: "near_mint", quantity: 1 }],
+        });
+        await bscFake.pollNow();
+        await page.reload();
+        await expect(whatSold).toBeVisible({ timeout: LAUNCH_GATE });
+        const cancelledOrder = page.getByRole("article", { name: `BuySportsCards order ${cancelledNo}`, exact: true });
+        await expect(cancelledOrder.getByText("Cancelled", { exact: true })).toBeVisible();
+        const cancelledSticker = await printOrderSticker(page, browser, origin, cancelledOrder, {
+          platform: "BuySportsCards",
+          orderNo: cancelledNo,
+        });
+        expect(cancelledSticker.link).not.toBe(sticker.link); // each order its own page
+
+        // --- Its page: cancelled, nothing in the mail, nothing to track ------------
+        await buyer.goto(cancelledSticker.link);
+        await expect(
+          buyer.getByRole("heading", { level: 1, name: "This order was cancelled", exact: true }),
+        ).toBeVisible({ timeout: LAUNCH_GATE });
+        await expect(buyer.getByRole("heading", { level: 1 })).toHaveCount(1);
+        const cancelledCard = buyer.getByRole("region", { name: `Order ${cancelledNo}`, exact: true });
+        await expect(cancelledCard.getByRole("paragraph").filter({ hasText: /^Shipping: Cancelled$/ })).toBeVisible();
+        // Nothing shipped: no shipped date or tracking number, no carrier link, no delivery rail.
+        await expect(cancelledCard.getByRole("term")).toHaveCount(0);
+        await expect(cancelledCard.getByRole("definition")).toHaveCount(0);
+        await expect(buyer.getByRole("link", { name: /^Track with / })).toHaveCount(0);
+        await expect(buyer.getByRole("list", { name: "Delivery progress", exact: true })).toHaveCount(0);
+        await expectAccessible(buyer, { label: "Order tracking page, BuySportsCards order cancelled" });
       } finally {
         await buyerSide.close();
       }
