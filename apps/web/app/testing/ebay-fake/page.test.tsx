@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   addOrder: vi.fn(),
   pollNow: vi.fn(),
   readItem: vi.fn(),
+  fulfilOrder: vi.fn(),
 }));
 
 vi.mock("@/convex/_generated/api", () => ({
@@ -27,6 +28,7 @@ vi.mock("@/convex/_generated/api", () => ({
       addMyEbayOrder: "testing:addMyEbayOrder",
       pollMySalesNow: "testing:pollMySalesNow",
       readMyEbayItem: "testing:readMyEbayItem",
+      fulfilMyEbayOrder: "testing:fulfilMyEbayOrder",
     },
   },
 }));
@@ -39,13 +41,14 @@ vi.mock("convex/react", () => ({
       "testing:addMyEbayOrder": mocks.addOrder,
       "testing:pollMySalesNow": mocks.pollNow,
       "testing:readMyEbayItem": mocks.readItem,
+      "testing:fulfilMyEbayOrder": mocks.fulfilOrder,
     })[ref],
 }));
 
 import TestingEbayFakePage from "./page";
 
-const DONE = /^\[testing-ebay-fake\] (Seller set|Order added|Polled|Item read)/;
-const FAILED = /^\[testing-ebay-fake\] (Error:|Give exactly|\?(seller|order|poll|item)=|Testing mode)/;
+const DONE = /^\[testing-ebay-fake\] (Seller set|Order added|Order fulfilled|Polled|Item read)/;
+const FAILED = /^\[testing-ebay-fake\] (Error:|Give exactly|\?(seller|order|poll|item|fulfil)=|Testing mode)/;
 const enc = (v: unknown) => encodeURIComponent(JSON.stringify(v));
 
 function renderPage(query: string) {
@@ -68,6 +71,7 @@ const noAction = () => {
   expect(mocks.addOrder).not.toHaveBeenCalled();
   expect(mocks.pollNow).not.toHaveBeenCalled();
   expect(mocks.readItem).not.toHaveBeenCalled();
+  expect(mocks.fulfilOrder).not.toHaveBeenCalled();
 };
 
 describe("TestingEbayFakePage", () => {
@@ -78,6 +82,7 @@ describe("TestingEbayFakePage", () => {
     mocks.addOrder = vi.fn(async (a: { order: { lines: unknown[] } }) => ({ lines: a.order.lines.length }));
     mocks.pollNow = vi.fn(async () => ({ ordersRead: 2, ordersStored: 1, linesApplied: 3 }));
     mocks.readItem = vi.fn(async () => ({ packageType: "LETTER", weightOz: 3, cardThickness: "35pt" }));
+    mocks.fulfilOrder = vi.fn(async () => ({ fulfilled: true }));
     vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "true");
   });
 
@@ -112,6 +117,17 @@ describe("TestingEbayFakePage", () => {
       renderPage(`?order=${enc({ seller: "alt", lines })}`);
       await statusText();
       expect(mocks.addOrder).toHaveBeenCalledWith({ order: { lines }, seller: "alt" });
+    });
+
+    it("?fulfil= passes the fulfilment through and says the order was fulfilled (NEO-810)", async () => {
+      const fulfil = { orderId: "11-1", trackingNumber: "123456789012", carrierCode: "FEDEX", shippedDateMs: 1_765_000_000_000 };
+      renderPage(`?fulfil=${enc(fulfil)}`);
+      const line = await statusText();
+      expect(line).toBe("[testing-ebay-fake] Order fulfilled.");
+      expect(DONE.test(line)).toBe(true);
+      expect(FAILED.test(line)).toBe(false);
+      expect(mocks.fulfilOrder).toHaveBeenCalledWith(fulfil);
+      expect(mocks.addOrder).not.toHaveBeenCalled();
     });
 
     it("?poll=1 polls the ebay platform and says what it read", async () => {
@@ -152,7 +168,7 @@ describe("TestingEbayFakePage", () => {
     ])("%s: exactly one of seller, order, poll or item", async (_name, query) => {
       renderPage(query);
       const line = await statusText();
-      expect(line).toBe("[testing-ebay-fake] Give exactly one of ?seller=, ?order=, ?poll=1 or ?item=.");
+      expect(line).toBe("[testing-ebay-fake] Give exactly one of ?seller=, ?order=, ?poll=1, ?item= or ?fulfil=.");
       expect(FAILED.test(line)).toBe(true);
       expect(DONE.test(line)).toBe(false);
       noAction();

@@ -300,3 +300,4 @@
 - [Plant behind a same-action helper](patterns_plant_a_site_behind_a_helper_doing_the_same.md) — key the plant on the spec's minted prefix; seed first; read the > line
 - [Writer plant masked by reader filter](patterns_writer_plant_masked_by_reader_filter.md) — filter on read too: plant both halves; check the red line is past the planted step
 - [Decode a printed QR](patterns_decode_a_printed_qr_sticker.md) — frame.content() of the print iframe, 8x re-render, jsQR resample sweep; isMobile:false on own context
+- [Sales poll needs listing on](patterns_sales_poll_needs_listing_on.md) — pollNow stores nothing unless the platform lists; on/off recipe; buyer-page ARIA diag

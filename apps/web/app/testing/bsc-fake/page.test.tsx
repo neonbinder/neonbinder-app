@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   clearGate: vi.fn(),
   pollNow: vi.fn(),
   cancelLane: vi.fn(),
+  shipOrder: vi.fn(),
 }));
 
 vi.mock("@/convex/_generated/api", () => ({
@@ -32,6 +33,7 @@ vi.mock("@/convex/_generated/api", () => ({
       clearBscCallGate: "testing:clearBscCallGate",
       pollMySalesNow: "testing:pollMySalesNow",
       cancelMyBscTeamChecks: "testing:cancelMyBscTeamChecks",
+      shipMyBscOrder: "testing:shipMyBscOrder",
     },
   },
 }));
@@ -49,6 +51,7 @@ vi.mock("convex/react", () => ({
       "testing:clearMyBscFaults": mocks.clearFaults,
       "testing:clearBscCallGate": mocks.clearGate,
       "testing:pollMySalesNow": mocks.pollNow,
+      "testing:shipMyBscOrder": mocks.shipOrder,
     })[ref],
   useMutation: (ref: string) =>
     ({
@@ -83,6 +86,7 @@ const noAction = () => {
   expect(mocks.clearGate).not.toHaveBeenCalled();
   expect(mocks.pollNow).not.toHaveBeenCalled();
   expect(mocks.cancelLane).not.toHaveBeenCalled();
+  expect(mocks.shipOrder).not.toHaveBeenCalled();
 };
 
 describe("TestingBscFakePage", () => {
@@ -95,6 +99,7 @@ describe("TestingBscFakePage", () => {
     mocks.clearGate = vi.fn(async () => ({}));
     mocks.pollNow = vi.fn(async () => ({ ordersRead: 2, ordersStored: 1, linesApplied: 3 }));
     mocks.cancelLane = vi.fn(async () => ({ cancelled: 28 }));
+    mocks.shipOrder = vi.fn(async () => ({ shipped: true }));
     vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "true");
   });
 
@@ -120,6 +125,25 @@ describe("TestingBscFakePage", () => {
       expect(DONE.test(line)).toBe(true);
       expect(FAILED.test(line)).toBe(false);
       expect(mocks.addOrder).toHaveBeenCalledWith({ order });
+    });
+
+    it("?ship= passes the shipment through and says the order shipped (NEO-810)", async () => {
+      const ship = { orderNo: "qr1", trackingNumber: "9400111899223197428490", shippedDateMs: 1_765_000_000_000 };
+      renderPage(`?ship=${enc(ship)}`);
+      const line = await statusText();
+      expect(line).toBe("[testing-bsc-fake] Order shipped.");
+      expect(DONE.test(line)).toBe(true);
+      expect(FAILED.test(line)).toBe(false);
+      expect(mocks.shipOrder).toHaveBeenCalledWith(ship);
+      expect(mocks.addOrder).not.toHaveBeenCalled();
+    });
+
+    it("?ship= that is not a JSON object calls nothing", async () => {
+      renderPage(`?ship=${enc([1])}`);
+      const line = await statusText();
+      expect(line).toBe("[testing-bsc-fake] ?ship= wants a JSON object.");
+      expect(FAILED.test(line)).toBe(true);
+      noAction();
     });
 
     it.each([
@@ -204,7 +228,7 @@ describe("TestingBscFakePage", () => {
     ])("%s: exactly one of rules, order or clear", async (_name, query) => {
       renderPage(query);
       const line = await statusText();
-      expect(line).toBe("[testing-bsc-fake] Give exactly one of ?rules=, ?order=, ?clear= or ?poll=1.");
+      expect(line).toBe("[testing-bsc-fake] Give exactly one of ?rules=, ?order=, ?clear=, ?poll=1 or ?ship=.");
       expect(FAILED.test(line)).toBe(true);
       expect(DONE.test(line)).toBe(false);
       noAction();

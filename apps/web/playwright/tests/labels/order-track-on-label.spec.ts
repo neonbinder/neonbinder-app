@@ -29,13 +29,10 @@
 //
 // Writes: the sale and its link to the label. The `finally` deletes the sale,
 // pass or fail (`removeSeededOrders`), which takes the link with it (R7).
-import type { Browser, Page } from "@playwright/test";
-import jsQR from "jsqr";
-import { PNG } from "pngjs";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { escapeRe } from "../../support/cards";
-import { capturePrint, stubPrintDialog } from "../../support/print-capture";
+import { stubPrintDialog } from "../../support/print-capture";
 import { removeSeededOrders } from "../../support/pick-list";
+import { buyerContext as openBuyerContext, printOrderSticker } from "./order-sticker";
 
 const RECIPIENT = "Scan Fixture Buyer";
 const LABEL_HISTORY = "/print/labels";
@@ -43,92 +40,11 @@ const SALES = "/inventory?tab=sales";
 /** A UPS number's shape ("1Z" + 16): NB guesses UPS from it (lib/shipping/carrier-links.ts). */
 const TRACKING = "1Z999AA10123456784";
 const STORE_NAME = "Dugout Card Shop";
-/** The print document's title (lib/print/order-sticker-html.ts). */
-const STICKER_TITLE = "Order QR sticker";
 /** The "what USPS scans mean" note, shown beside a letter on its way. */
 const HEADS_UP = /^Heads up: USPS scans letters in their sorting machines/;
 /** "Label bought Dec 4, 2026": the envelope's line, only when the order is on a label. */
 const LABEL_BOUGHT = /^Label bought [A-Z][a-z]{2} \d{1,2}, \d{4}$/;
 const RAIL_STOPS = ["Label bought", "Postmarked", "Moving through USPS", "Out for delivery"] as const;
-
-/**
- * The sticker's print document, by its title, among the page's frames. The print
- * iframe stays until `afterprint`, which the stubbed dialog never fires (it is
- * removed 120 s later), so it is still there when the capture returns.
- */
-async function stickerDocument(page: Page): Promise<string> {
-  for (const frame of page.frames()) {
-    if (frame === page.mainFrame()) continue;
-    if ((await frame.title()) === STICKER_TITLE) return frame.content();
-  }
-  throw new Error(`No print document titled "${STICKER_TITLE}" among the page's frames`);
-}
-
-/**
- * A phone camera sees the 1in sticker at a few pixels per module, so the star
- * dots (each smaller than its module) blur into solid modules. jsQR reads the
- * full-size render as scattered sparkles and finds no code; the same image
- * area-averaged down to `size` px square, and optionally cut to black and
- * white at `cut`, reads as a plain grid. Returns RGBA for jsQR.
- */
-function shrink(png: PNG, size: number, cut?: number): Uint8ClampedArray {
-  const out = new Uint8ClampedArray(size * size * 4);
-  const step = png.width / size;
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const x0 = x * step;
-      const y0 = y * step;
-      let sum = 0;
-      let area = 0;
-      for (let py = Math.floor(y0); py < Math.ceil(y0 + step); py++) {
-        const wy = Math.min(y0 + step, py + 1) - Math.max(y0, py);
-        for (let px = Math.floor(x0); px < Math.ceil(x0 + step); px++) {
-          const wx = Math.min(x0 + step, px + 1) - Math.max(x0, px);
-          sum += png.data[(py * png.width + px) * 4] * wx * wy; // the print is black on white: red is enough
-          area += wx * wy;
-        }
-      }
-      const grey = sum / area;
-      const value = cut === undefined ? grey : grey < cut ? 0 : 255;
-      const o = (y * size + x) * 4;
-      out[o] = out[o + 1] = out[o + 2] = value;
-      out[o + 3] = 255;
-    }
-  }
-  return out;
-}
-
-/**
- * Render the print document as the printer would (print media, the 1in page at
- * 96 px/in, 8 device pixels per CSS pixel: 768 px) in a page of its own, and
- * decode its QR code the way a scanner does, over a range of sizes and cuts
- * (110 .. 210 px, as grey and cut at 230/240/248), first read wins. Measured on
- * 16 random tokens before this spec landed: every one read at 3 or more of
- * these 44 tries, none at the full-size render. `<base>` lets the centre's
- * `/logo-mark.svg` load from the app. A code that encodes anything else
- * decodes to that, never to the order's link, so trying sizes cannot make a
- * wrong sticker pass.
- */
-async function decodeSticker(browser: Browser, origin: string, html: string): Promise<string | null> {
-  // `isMobile: false` on both projects: the phone project's defaults reach this context too, and a mobile
-  // viewport lays a page with no viewport meta out at 980 px, shrinking the 1in sticker to a corner.
-  const context = await browser.newContext({ viewport: { width: 96, height: 96 }, deviceScaleFactor: 8, isMobile: false, hasTouch: false });
-  try {
-    const sheet = await context.newPage();
-    await sheet.emulateMedia({ media: "print" });
-    await sheet.setContent(html.replace(/<head>/i, `<head><base href="${origin}/">`));
-    const png = PNG.sync.read(await sheet.screenshot());
-    for (let size = 110; size <= 210; size += 10) {
-      for (const cut of [undefined, 230, 240, 248]) {
-        const code = jsQR(shrink(png, size, cut), size, size, { inversionAttempts: "dontInvert" });
-        if (code) return code.data;
-      }
-    }
-    return null;
-  } finally {
-    await context.close();
-  }
-}
 
 test(
   "Order QR sticker: Print QR sticker on a Sales order prints a 1in code that opens the order's tracking page, label scans included",
@@ -170,47 +86,22 @@ test(
       await page.goto(SALES);
       await expect(page.getByRole("heading", { level: 2, name: "What sold", exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
       const order = page.getByRole("article", { name: `BuySportsCards order ${orderNo}`, exact: true });
-      const printQr = order.getByRole("button", { name: `Print QR sticker for BuySportsCards order ${orderNo}`, exact: true });
-      await expect(printQr).toHaveText("Print QR sticker");
-      const salesUrl = page.url();
-
-      const printed = await capturePrint(page, () => printQr.click());
-      // The print document was printed, never the app page; nothing failed; no navigation.
-      expect(printed.inFrame).toBe(true);
-      await expect(order.getByRole("alert")).toHaveCount(0);
-      expect(page.url()).toBe(salesUrl);
-      // One 1in × 1in page with no margin, filled by the sticker, and no text on it.
-      expect(printed.pageRules).toHaveLength(1);
-      expect(printed.pageRules[0]).toMatch(/size: 1in 1in/);
-      expect(printed.pageRules[0]).toMatch(/margin: 0(px)?;/);
-      expect(printed.paper).not.toBeNull();
-      expect(printed.paper!.x).toBeCloseTo(0, 1);
-      expect(printed.paper!.y).toBeCloseTo(0, 1);
-      expect(printed.paper!.width).toBeCloseTo(96, 1);
-      expect(printed.paper!.height).toBeCloseTo(96, 1);
-      expect(printed.text).toBe("");
-
-      // The centre: the Mark, since this shop has no logo. Then the code itself.
-      const sticker = await stickerDocument(page);
-      const centre = [...sticker.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
-      expect(centre).toHaveLength(1);
-      expect(centre[0]).toMatch(/\bsrc="\/logo-mark\.svg"/);
-      expect(sticker).toMatch(/<svg\b/i);
-      const encoded = await decodeSticker(browser, origin, sticker);
-      expect(encoded, "the printed sticker's QR code decodes").not.toBeNull();
-      expect(encoded).toMatch(new RegExp(`^${escapeRe(origin)}/track/[A-Za-z0-9_-]{22}$`));
+      // The sticker (./order-sticker.ts): a 1in page with no text, one centre image, a code that decodes to the
+      // order's link. The centre is the Mark, since this shop has no logo.
+      const sticker = await printOrderSticker(page, browser, origin, order, { platform: "BuySportsCards", orderNo });
+      expect(sticker.centreSrc).toBe("/logo-mark.svg");
+      const encoded = sticker.link;
 
       // --- A buyer scans it: signed out, same device as this project ------------
-      const { viewport, userAgent, deviceScaleFactor, hasTouch } = test.info().project.use;
-      const buyerContext = await browser.newContext({ baseURL, viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });
+      const buyerContext = await openBuyerContext(browser, baseURL, isMobile);
       try {
         const buyer = await buyerContext.newPage();
-        await buyer.goto(encoded!);
+        await buyer.goto(encoded);
         // An order's link is read after the envelope is open: the heading is about what came from the shop.
         await expect(buyer.getByRole("heading", { level: 1, name: `Your cards from ${STORE_NAME}`, exact: true })).toBeVisible({
           timeout: LAUNCH_GATE,
         });
-        await expect(buyer).toHaveURL(encoded!); // no redirect: the link is the page
+        await expect(buyer).toHaveURL(encoded); // no redirect: the link is the page
         await expect(buyer).toHaveTitle("Your order · NeonBinder");
 
         // The envelope: the shop, and the day the label was bought (the order is on a label).
