@@ -976,6 +976,8 @@ describe("a shared box is the open box, read-only (NEO-804)", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Show box" })).toBeTruthy();
     expect(screen.getByText("Dime-box finds")).toBeTruthy();
     expect(screen.getByText("259 Cards for Sale")).toBeTruthy();
+    // The owner's tally style: a large bold line, not small grey text.
+    expect(screen.getByText("259 Cards for Sale").className).toMatch(/text-lg.*font-bold|font-bold.*text-lg/);
     expect(document.head.querySelector('meta[name="robots"][content="noindex"]')).not.toBeNull();
   });
 

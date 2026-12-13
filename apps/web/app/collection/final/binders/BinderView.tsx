@@ -117,7 +117,8 @@ export default function BinderView({
         <p aria-live="polite" className="text-sm tabular-nums text-ink-2">
           {status ?? whereLabel(pages.length, wide, at)}
         </p>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        {/* On a phone the row wraps under the title: it starts at the left, so Box settings never sits alone at the right. */}
+        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
           {open.share && <ShareLink key={open.key} target={open.share} />}
           {open.findCards && (
             <NeonButton type="button" variant="tertiary" onClick={onFindCards} className="min-h-10">

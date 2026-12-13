@@ -309,6 +309,11 @@ export default function MyBindersTab({
   const [dialog, setDialog] = useState<
     "new" | "label" | "edit" | "settings" | "boxSettings" | "find" | null
   >(null);
+  // Which dialog is open as a write lands (a toggle's answer comes after the press).
+  const dialogRef = useRef(dialog);
+  useEffect(() => {
+    dialogRef.current = dialog;
+  });
   const [activeId, setActiveId] = useState<string | null>(null);
   /** The pocket a hunt led to: ringed (and focused) until the binder closes. */
   const [found, setFound] = useState<SlotRef | null>(null);
@@ -1274,24 +1279,27 @@ export default function MyBindersTab({
     );
   };
 
-  /** NEO-765: Sort by set on the open box. Resolves once it landed or was refused. */
-  const sortBox = (box: Container, on: boolean, say?: SettingsSay) =>
-    run(
-      async () => {
-        try {
-          return await actions.setBoxSort(box, on);
-        } catch (error) {
-          // The page's status line is inert behind the settings dialog: say it there too.
-          say?.(writeErrorMessage(error), true);
-          throw error;
-        }
-      },
-      () => {
-        const words = on ? `${box.name} is sorted by set.` : `${box.name} is back to your rows.`;
-        say?.(words);
-        return words;
-      },
-    );
+  /**
+   * NEO-765: Sort by set on the open box. Resolves once it landed or was refused.
+   * NEO-804: while the box's settings dialog is open its scrim hides the page's
+   * Undo, and the dialog says the change itself, so the toast carries none.
+   */
+  const sortBox = async (box: Container, on: boolean, say?: SettingsSay) => {
+    const ticket = startWrite(pageApi);
+    try {
+      const result = await actions.setBoxSort(box, on);
+      const words = on ? `${box.name} is sorted by set.` : `${box.name} is back to your rows.`;
+      say?.(words);
+      ticket.done(words, dialogRef.current === "boxSettings" ? undefined : result.undo);
+      return result;
+    } catch (error) {
+      // The page's status line is inert behind the settings dialog: say it there too.
+      const why = writeErrorMessage(error);
+      say?.(why, true);
+      ticket.refused(why);
+      return null;
+    }
+  };
 
   const saveContainer = async (
     patch: ContainerPatch,

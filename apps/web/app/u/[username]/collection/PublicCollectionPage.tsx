@@ -15,6 +15,7 @@ import "@/app/collection/final/binders/binders.css";
 import { PLAIN_LABEL } from "@/app/collection/final/binders/label";
 import { sortedPages, type CardsById, type PageModel, type PocketModel } from "@/app/collection/final/binders/model";
 import NeonButton from "@/components/modules/NeonButton";
+import { forSaleLine } from "@/lib/collection/for-sale-line";
 import { USERNAME_RE } from "@/lib/collection/share-links";
 import { useOverflows } from "@/src/hooks/useOverflows";
 import { Loading, PublicNotFound, Shell } from "@/components/modules/PublicShell";
@@ -603,12 +604,6 @@ function StillNeeds({ username, path }: { username: string; path: string }) {
 
 type PublicBox = NonNullable<FunctionReturnType<typeof api.publicCollection.box>>;
 
-/** "259 Cards for Sale": the owner's tally, from the stored count. Null when the box was never counted. */
-function forSaleLine(count: { copies: number } | null): string | null {
-  if (!count) return null;
-  return `${count.copies.toLocaleString("en-US")} ${count.copies === 1 ? "Card" : "Cards"} for Sale`;
-}
-
 /**
  * `/u/:username/boxes/:path`: a box its owner switched public, read-only, for
  * a visitor who never signs in. No prices and no marketplace links (the server
@@ -757,7 +752,7 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
           {header.name}
         </h1>
         {header.description && <p className="whitespace-pre-line text-ink-2 [overflow-wrap:anywhere]">{header.description}</p>}
-        {line && <p className="text-sm text-ink-3">{line}</p>}
+        {line && <p className="text-lg font-bold text-ink tabular-nums">{line}</p>}
       </div>
       {loading ? (
         <Loading progress="Digging through the box…" />

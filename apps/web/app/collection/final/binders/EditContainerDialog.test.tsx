@@ -1,14 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
 import EditContainerDialog, { type SettingsSay } from "./EditContainerDialog";
 import type { Container } from "../data/types";
 
 /**
- * NEO-804 — a box opens here as its settings. The toggles save on their own,
- * so the dismiss button is "Close" (a binder's rename form keeps "Cancel"),
- * and what a toggle says reaches the dialog's own live regions, because the
- * page's status line is inert behind a modal.
+ * NEO-804 — a box opens here as its settings, and the whole dialog saves as you
+ * go (Jason, 2026-12-13): the toggles save as they flip, a changed name or
+ * description is saved when the dialog closes (Done, Escape, the scrim), and
+ * there is no Save. A binder's rename form keeps "Cancel" and "Save". What a
+ * toggle says reaches the dialog's own live regions, because the page's status
+ * line is inert behind a modal.
  */
 
 const BOX: Container = { id: "box1", kind: "box", name: "Show box", count: null };
@@ -41,22 +43,99 @@ function draw(container: Container, { settings = false, onClose = vi.fn(), onSav
 afterEach(cleanup);
 
 describe("a box's settings dialog", () => {
-  it("dismisses with Close, which drops an unsaved rename; a binder's form keeps Cancel", () => {
-    const { onClose, onSave } = draw(BOX, { settings: true });
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "Dime box" } });
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onSave).not.toHaveBeenCalled();
+  it("has one dismiss button, Done, and no Save, Cancel or Close; a binder's form keeps Cancel and Save", () => {
+    draw(BOX, { settings: true });
+    expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+    for (const name of ["Save", "Cancel", "Close"]) expect(screen.queryByRole("button", { name })).toBeNull();
     cleanup();
     draw(BINDER);
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
   });
 
-  it("keeps Done on a system box, which has no name to edit", () => {
-    draw({ ...BOX, system: "unsorted" as const }, { settings: true });
-    expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+  it("Done saves a changed name, then the caller closes", async () => {
+    const { onClose, onSave } = draw(BOX, { settings: true });
+    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "  Dime box " } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledWith({ name: "Dime box" });
+    // The caller closes on a save; the dialog does not close itself as well.
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("Escape saves a changed description", async () => {
+    const { onClose, onSave } = draw(BOX, { settings: true });
+    fireEvent.change(screen.getByLabelText("What's in it (optional)"), { target: { value: "Dupes for Saturday" } });
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Show box settings" }), { key: "Escape" });
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledWith({ description: "Dupes for Saturday" });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("a click on the scrim saves a changed name too", async () => {
+    const { onSave } = draw(BOX, { settings: true });
+    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "Dime box" } });
+    fireEvent.mouseDown(screen.getByRole("dialog", { name: "Show box settings" }).parentElement!);
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ name: "Dime box" }));
+  });
+
+  it("an unchanged name and description close with no write, by Done, Escape or the scrim", () => {
+    const { onClose, onSave } = draw(BOX, { settings: true });
+    const dialog = screen.getByRole("dialog", { name: "Show box settings" });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    fireEvent.mouseDown(dialog.parentElement!);
+    expect(onClose).toHaveBeenCalledTimes(3);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("a refused save keeps the dialog open and says why in its error line", async () => {
+    const refusal = "That name is too long. Keep it under 60 characters.";
+    const onSave = vi.fn(async () => refusal);
+    const { onClose } = draw(BOX, { settings: true, onSave });
+    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "Dime box" } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    const line = await screen.findByText(refusal);
+    expect(line.getAttribute("role")).toBe("alert");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Show box settings" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Done" }).getAttribute("aria-describedby")).toBe(line.id);
+  });
+
+  it("an empty name is not saved: the dialog stays open and asks for one", () => {
+    const { onClose, onSave } = draw(BOX, { settings: true });
+    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByText("Give the box a name.")).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("a binder's Escape closes without saving a rename; its Save still saves", async () => {
+    const { onClose, onSave } = draw(BINDER);
+    fireEvent.change(screen.getByLabelText("Binder name"), { target: { value: "Slabs" } });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onSave).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ name: "Slabs" }));
+  });
+
+  it("leaves out the share-link line in a box's settings, and keeps it on a binder's form", () => {
+    const line = /Renaming keeps its share link/;
+    draw({ ...BOX, slug: "show-box" }, { settings: true });
+    expect(screen.queryByText(line)).toBeNull();
+    cleanup();
+    draw({ ...BINDER, slug: "slab-case" });
+    expect(screen.getByText(line)).toBeTruthy();
+  });
+
+  it("keeps Done on a system box, which has no name to edit, and it just closes", () => {
+    const { onClose, onSave } = draw({ ...BOX, system: "unsorted" as const }, { settings: true });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onSave).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
   });
 

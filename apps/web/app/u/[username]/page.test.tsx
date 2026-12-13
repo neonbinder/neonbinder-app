@@ -56,12 +56,12 @@ describe("ProfileShelf", () => {
       "/u/ace/boxes/dime-box",
       "/u/ace/for-sale",
     ]);
-    expect(links[1].textContent).toBe("Show box, box259 cards");
-    // A box never counted has no tally to show.
-    expect(links[2].textContent).toBe("Dime box, box");
+    expect(links[1].textContent).toBe("Show boxBox · 259 Cards for Sale");
+    // A box never counted has no tally to show: just its kind.
+    expect(links[2].textContent).toBe("Dime boxBox");
   });
 
-  it("a box tile says it is a box to a screen reader, so a box and a binder with one name read apart", () => {
+  it("a box tile says it is a box in plain text, so a box and a binder with one name read apart", () => {
     renderShelf({
       ...EMPTY,
       binders: [{ name: "Dupes", slug: "dupes", count: { copies: 2, lines: 2 } }],
@@ -69,18 +69,20 @@ describe("ProfileShelf", () => {
       trade: true,
     });
     const shelf = within(screen.getByRole("region", { name: "Collection" }));
-    expect(shelf.getByRole("link", { name: /^Dupes\s*, box/ }).getAttribute("href")).toBe("/u/ace/boxes/dupes-box");
-    expect(shelf.getByRole("link", { name: /^Dupes(?!\s*, box)/ }).getAttribute("href")).toBe("/u/ace/binders/dupes");
-    const hidden = shelf.getByText(", box");
-    expect(hidden.className).toContain("sr-only");
-    // Only a box says it: a shelf tile keeps its own name.
+    const box = shelf.getByRole("link", { name: "Dupes Box · 2 Cards for Sale" });
+    expect(box.getAttribute("href")).toBe("/u/ace/boxes/dupes-box");
+    // The kind is visible text now, not an sr-only aside.
+    expect(shelf.getByText("Box · 2 Cards for Sale").className).not.toContain("sr-only");
+    expect(box.querySelector(".sr-only")).toBeNull();
+    // A binder tile is unchanged: its name and its card count.
+    expect(shelf.getByRole("link", { name: "Dupes 2 cards" }).getAttribute("href")).toBe("/u/ace/binders/dupes");
     expect(shelf.getByRole("link", { name: "Up for Trade" })).toBeTruthy();
   });
 
   it("a collector with only a public box still gets a shelf", () => {
     renderShelf({ ...EMPTY, boxes: [{ name: "Show box", slug: "show-box", count: { copies: 1, lines: 1 } }] });
     expect(screen.getByRole("link", { name: /Show box/ }).getAttribute("href")).toBe("/u/ace/boxes/show-box");
-    expect(screen.getByText("1 card")).toBeTruthy();
+    expect(screen.getByText("Box · 1 Card for Sale")).toBeTruthy();
   });
 
   it("a single card reads as one card", () => {

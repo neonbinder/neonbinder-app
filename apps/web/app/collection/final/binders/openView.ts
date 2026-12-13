@@ -39,7 +39,7 @@ export interface OpenView {
   /** Stable per view: the container id, `set:<id>` or `all`. */
   key: string;
   title: string;
-  /** The chip beside the title. `sale`: the yellow tag (a box, or the trade pile drawn as one). */
+  /** The chip beside the title. `sale`: the yellow tag (the trade pile drawn as a box; a box says it in its tally, NEO-804). */
   badge: { text: string; tone: "smart" | "browse" | "sale" } | null;
   /** What Share shares; null: nothing to share (or no share links here). */
   share: ShareTarget | null;
@@ -157,9 +157,7 @@ export function openView(input: OpenInput): OpenView {
         ? { text: "Smart", tone: "smart" }
         : tradeBox
           ? { text: "Trade", tone: "sale" }
-          : box
-            ? { text: "For sale", tone: "sale" }
-            : null,
+          : null,
     share,
     settings: !!input.layout && side !== "inventory" && view.kind === "binder" && isHome(container),
     findCards: !!input.layout && !!container?.smartRule && side !== "inventory",

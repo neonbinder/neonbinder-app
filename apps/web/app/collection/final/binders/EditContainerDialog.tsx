@@ -20,12 +20,15 @@ import NeonButton from "@/components/modules/NeonButton";
  * above. Unsorted has no name or delete (`container.system`): it shows the
  * settings and a Done button.
  *
- * The box toggles save on their own, so the dialog's dismiss button reads
- * "Close" (a binder's rename form keeps "Cancel"), and what a flip says
- * reaches the dialog itself: the page behind a modal is inert, so its status
- * line is not heard while it is open. `settings` may be a function of `say`,
- * which speaks into the dialog's own always-mounted status region (or its
- * alert, for a refusal).
+ * The whole box dialog saves as you go (Jason, 2026-12-13): the toggles save
+ * as they are flipped, and a changed name or description is saved when the
+ * dialog closes, by "Done", Escape or a click on the scrim, so there is no
+ * Save. An unchanged name and description make no write. A refusal keeps the
+ * dialog open and is said in its error line. What a flip says reaches the
+ * dialog itself: the page behind a modal is inert, so its status line is not
+ * heard while it is open. `settings` may be a function of `say`, which speaks
+ * into the dialog's own always-mounted status region (or its alert, for a
+ * refusal). A binder's rename form keeps "Cancel" and "Save".
  *
  * Both writes wait in the dialog: while one is out its buttons say busy and
  * ignore presses (`aria-disabled`, never native `disabled`, so focus stays
@@ -80,8 +83,9 @@ export default function EditContainerDialog({
     wasConfirming.current = confirming;
   }, [confirming]);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  /** Saves a changed name or description, then the caller closes; unchanged, it just closes. A refusal stays open. */
+  async function submit(e?: FormEvent) {
+    e?.preventDefault();
     if (busy) return;
     setTried(true);
     if (!trimmed) return;
@@ -105,6 +109,13 @@ export default function EditContainerDialog({
     if (refused) setError(refused);
   }
 
+  // A box's dialog saves as it closes (Done, Escape, the scrim); the delete confirm and Unsorted just close.
+  const closeSaving = settings && !nameless && !confirming;
+  const dismiss = () => {
+    if (closeSaving) void submit();
+    else onClose();
+  };
+
   const errorLine = (
     <p id={errorId} role="alert" className="mt-3 text-sm text-neon-pink-text empty:hidden">
       {error ?? ""}
@@ -127,7 +138,7 @@ export default function EditContainerDialog({
         : `${n === null ? "Every card in it goes" : n === 1 ? "Its 1 card goes" : `Its ${cardCount(n)} go`} back to Main.`;
 
   return (
-    <Modal labelledBy={titleId} onClose={onClose} className="max-w-lg">
+    <Modal labelledBy={titleId} onClose={dismiss} className="max-w-lg">
       {confirming ? (
         <div
           className="p-5"
@@ -204,8 +215,8 @@ export default function EditContainerDialog({
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                 />
-                {/* NEO-360 — a binder's share link is its own; a rename never moves it. */}
-                {container.slug && (
+                {/* NEO-360 — a binder's share link is its own; a rename never moves it. A box's settings leave it out. */}
+                {container.slug && !settings && (
                   <p className="text-sm text-ink-2">Renaming keeps its share link. Change the link from Share.</p>
                 )}
               </div>
@@ -226,12 +237,20 @@ export default function EditContainerDialog({
                   Delete this {noun}
                 </NeonButton>
                 <div className="ml-auto flex flex-wrap gap-3">
-                  <NeonButton type="button" variant="negative" outline onClick={onClose} className="min-h-10 max-sm:min-h-11">
-                    {settings ? "Close" : "Cancel"}
-                  </NeonButton>
-                  <NeonButton type="submit" {...waiting("save")} className="min-h-10 max-sm:min-h-11">
-                    Save
-                  </NeonButton>
+                  {settings ? (
+                    <NeonButton type="button" variant="secondary" outline onClick={dismiss} {...waiting("save")} className="min-h-10 max-sm:min-h-11">
+                      Done
+                    </NeonButton>
+                  ) : (
+                    <>
+                      <NeonButton type="button" variant="negative" outline onClick={onClose} className="min-h-10 max-sm:min-h-11">
+                        Cancel
+                      </NeonButton>
+                      <NeonButton type="submit" {...waiting("save")} className="min-h-10 max-sm:min-h-11">
+                        Save
+                      </NeonButton>
+                    </>
+                  )}
                 </div>
               </div>
               {errorLine}
