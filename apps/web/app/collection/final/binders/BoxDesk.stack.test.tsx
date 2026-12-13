@@ -419,6 +419,8 @@ describe("a stacked row in a box sorted by set", () => {
   it("a divider spreads only the cards behind it, and says so", () => {
     render(<Desk copies={copies} cards={cards} handlers={handlers()} sorted />);
     fireEvent.click(within(row(3)).getByRole("button", { name: "Green Foil" }));
+    // A press on the button itself focuses it too (Safari and macOS Firefox don't), so Escape finds it.
+    expect(document.activeElement).toBe(within(row(3)).getByRole("button", { name: "Green Foil" }));
     const tiles = [...row(3).querySelectorAll("li")];
     expect(tiles.map((li) => (li.hasAttribute("data-spread") ? "spread" : li.hasAttribute("data-pile") ? "pile" : "?"))).toEqual([
       "pile",

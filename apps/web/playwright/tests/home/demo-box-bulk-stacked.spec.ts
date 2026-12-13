@@ -99,7 +99,11 @@ test(
     const huntY = huntBox.y + huntBox.height / 2;
     // A card in the stacked row whose face covers the box's centre, once the row is scrolled under it.
     const cardIdx = await filedRow5.getByRole("button", { name: /#/ }).evaluateAll(
-      (els, x) => els.findIndex((el) => el.getBoundingClientRect().left <= x - 20 && el.getBoundingClientRect().left + 72 >= x + 20),
+      (els, x) =>
+        els.findIndex((el) => {
+          const r = el.getBoundingClientRect();
+          return r.left <= x - 20 && r.right >= x + 20;
+        }),
       huntX,
     );
     expect(cardIdx, "a card of the stacked row can stand under the hunt box").toBeGreaterThanOrEqual(0);
@@ -192,6 +196,14 @@ test(
     await expect(after[0]).toHaveAttribute("aria-expanded", "false");
     await expect(after[0]).toBeFocused();
     await expect(daniels).not.toHaveAttribute("aria-haspopup", "dialog");
+    // Enter spreads it again and Space stacks it: one toggle per key, the keyboard staying on the divider.
+    await page.keyboard.press("Enter");
+    await expect(after[0]).toHaveAttribute("aria-expanded", "true");
+    await expect(said("2024 Score Gold Zone is spread out.")).toHaveCount(1);
+    await page.keyboard.press(" ");
+    await expect(after[0]).toHaveAttribute("aria-expanded", "false");
+    await expect(after[0]).toBeFocused();
+    await expect(daniels).not.toHaveAttribute("aria-haspopup", "dialog");
 
     // --- Any press on a later divider's card spreads only its section, never the whole row (Lava, Red, ...) ---
     // The card's padding and tab stand outside its button: pressing there is a press on the divider too.
@@ -205,7 +217,7 @@ test(
     await expect(daniels).not.toHaveAttribute("aria-haspopup", "dialog");
     await expect(sortedRow2.getByRole("button", { name: /^2024 Score #1 Patrick Mahomes, .*, Lava,/ })).toHaveAttribute("aria-haspopup", "dialog");
     for (const other of [after[0], after[2], after[3]]) await expect(other).toHaveAttribute("aria-expanded", "false");
-    // The row's column spreads the whole row from there, presses back to stack it, and spreads it again.
+    // The row's button spreads the whole row from there; a press on its empty kraft stacks it again.
     await sortedRow2Button.click();
     await expect(sortedRow2Button).toHaveAttribute("aria-expanded", "true");
     await expect(said("Row 2 is spread out.")).toHaveCount(1);
