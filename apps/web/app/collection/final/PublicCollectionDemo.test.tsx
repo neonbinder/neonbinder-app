@@ -5,7 +5,8 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-rou
 import { Theme } from "@radix-ui/themes";
 import PublicCollectionDemo from "./PublicCollectionDemo";
 import { PUBLIC_DESTINATIONS } from "./mode";
-import { PUBLIC_STORAGE_KEY } from "./store";
+import { initialCollectionState, PUBLIC_STORAGE_KEY } from "./store";
+import { BULK_BOX_ID } from "./data/sample/bulkBox";
 
 /**
  * NEO-350 — the public collection demo on `/binder-tracking`: it renders for a
@@ -311,6 +312,27 @@ describe("the public collection demo", () => {
     renderDemo();
     expect(window.sessionStorage.getItem(PUBLIC_STORAGE_KEY)).not.toBeNull();
     expect(window.sessionStorage.getItem("nb-collection-final")).toBeNull();
+  });
+
+  it("throws away a version-8 session (no Bulk box) and reseeds with the Bulk box's lines (NEO-805)", () => {
+    const seed = initialCollectionState();
+    const old = {
+      ...seed,
+      version: 8,
+      containers: seed.containers.filter((c) => c.id !== BULK_BOX_ID),
+      copies: seed.copies.filter((c) => c.homeId !== BULK_BOX_ID),
+      // A stale mark that only the old session carries: a reseed drops it.
+      buildingSetIds: ["stale-session-marker"],
+    };
+    window.sessionStorage.setItem(PUBLIC_STORAGE_KEY, JSON.stringify(old));
+    renderDemo();
+    const saved = JSON.parse(window.sessionStorage.getItem(PUBLIC_STORAGE_KEY)!) as typeof seed;
+    expect(saved.version).toBe(seed.version);
+    expect(saved.version).toBeGreaterThan(8);
+    expect(saved.buildingSetIds).not.toContain("stale-session-marker");
+    expect(saved.containers.some((c) => c.id === BULK_BOX_ID)).toBe(true);
+    expect(saved.copies.filter((c) => c.homeId === BULK_BOX_ID).length).toBe(seed.copies.filter((c) => c.homeId === BULK_BOX_ID).length);
+    expect(saved.copies.filter((c) => c.homeId === BULK_BOX_ID).length).toBeGreaterThan(0);
   });
 });
 
