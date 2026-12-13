@@ -297,4 +297,4 @@
 - [eBay Disconnect vs offer id](patterns_ebay_disconnect_does_not_prove_the_offer_id.md) — withdraw 404 = ended; no DELETE/offer-id readback; EBAY_PATH.offer (NEO-801)
 - [Width fit, not ratio 1](patterns_width_fit_is_not_tobeinviewport_ratio_1.md) — horizontal fit = boundingBox vs viewportSize in expect.poll, no scroll; ratio:1 also checks height
 - [Writer plant masked by reader filter](patterns_writer_plant_masked_by_reader_filter.md) — filter on read too: plant both halves; check the red line is past the planted step
-- [NEO-805 stacked box rows](patterns_neo805_stacked_box_rows_specs.md) — row button = group name; click covered card at its edge; IdTooltip eats 1st Escape; wrapped section squeeze
+- [NEO-805 stacked box rows](patterns_neo805_stacked_box_rows_specs.md) — row button = group name; click covered card at its edge; IdTooltip eats 1st Escape; wrapped squeeze; Every box capped, use the rail

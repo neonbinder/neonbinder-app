@@ -1,6 +1,6 @@
 ---
 name: patterns-neo805-stacked-box-rows-specs
-description: NEO-805 stacked box rows on the demo Show box - row button vs group name, pressing a covered stacked card, IdTooltip eats the first Escape, a wrapped section squeezing the pile to 0px
+description: NEO-805 stacked box rows on the demo Show box - row button vs group name, pressing a covered stacked card, IdTooltip eats the first Escape, a wrapped section squeezing the pile to 0px; Every box list is capped, find a box line via the rail
 metadata:
   type: feedback
 ---
@@ -27,6 +27,13 @@ Specs: `tests/home/demo-box-stacked-rows.spec.ts`, `demo-box-stacked-sections.sp
   so only the layout assert catches it.
 - **The coverage audit predicted demo-box-sort-by-set would break on mobile; it didn't**:
   a sorted box has no pickers anyway, and edge-on dividers still pass `toBeInViewport(0.99)`.
+
+- **The Inventory list's Every box is capped, by design:** it reads the 200 most recently
+  touched cards (FETCH_FLOOR), sorts them by set and shows 50 (PAGE), with a "stops short of
+  every box; pick one on the rail" note. Growing demo data (the Bulk box) pushed a Show box
+  line off it. To prove one box's line, press that box on the "Boxes" rail (list name
+  `/^<box>, /`, the stop gets aria-current), then Back to All boxes. Plant: drop the `boxId`
+  pass-through in InventoryListTab and the line goes missing.
 
 **Why:** NEO-805 (2026-12-13). **How to apply:** any spec on My Boxes rows at phone width.
 Related: [[patterns_sr_only_counts_as_visible_and_caret_proof]], [[probe-vite-from-a-head-snapshot]].
