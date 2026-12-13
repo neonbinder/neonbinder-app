@@ -63,6 +63,7 @@ import {
   type CopyId,
   type SetId,
 } from "../prototypes/_shared/data";
+import { BULK_BOX_DESCRIPTION, BULK_BOX_ID, BULK_BOX_NAME, bulkBoxRow } from "./data/sample/bulkBox";
 import {
   BOX_ROWS,
   DEFAULT_CONDITION,
@@ -274,7 +275,12 @@ function seedCopy(copy: FixtureCopy, pockets: Map<CopyId, [ContainerId, number]>
   let slot: number | undefined;
   // A card for sale carries its own price into the box: the seed's asking price.
   const price = forSale && !upForTrade ? (details.minPrice ?? askPrice) : undefined;
-  if (forSale && !upForTrade) {
+  const bulkRow = bulkBoxRow(copy.id);
+  if (bulkRow !== undefined) {
+    // NEO-805: the Bulk box's own dupes, a row each (the public demo's sample).
+    homeId = BULK_BOX_ID;
+    slot = bulkRow;
+  } else if (forSale && !upForTrade) {
     homeId = SHOW_BOX_ID;
     slot = showBoxRow(copy);
   } else {
@@ -343,6 +349,10 @@ function seedState(): CollectionState {
     name: "Show box",
     description: "Priced and sorted for the next card show.",
   });
+  // NEO-805: with the public demo's sample loaded, the Bulk box right after it.
+  if (seeded.some((c) => c.homeId === BULK_BOX_ID)) {
+    own.splice(at + 1, 0, { id: BULK_BOX_ID, kind: "box", name: BULK_BOX_NAME, description: BULK_BOX_DESCRIPTION });
+  }
 
   const system: DemoContainer[] = [
     {

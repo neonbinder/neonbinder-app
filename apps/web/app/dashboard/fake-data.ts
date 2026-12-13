@@ -40,7 +40,7 @@
  */
 
 // First: the sample adds its sets and copies before anything below reads them.
-import { SCORE_1989_FOOTBALL_ID, SCORE_1989_LAST_CARD, SCORE_1989_TODAY } from "@/app/collection/final/data/sample";
+import { BULK_BOX_ID, SCORE_1989_FOOTBALL_ID, SCORE_1989_LAST_CARD, SCORE_1989_TODAY } from "@/app/collection/final/data/sample";
 import { demoCard } from "@/app/collection/final/data/demoStore";
 import { initialCollectionState, MAIN_BINDER_ID } from "@/app/collection/final/store";
 import { problemSentence } from "@/app/collection/final/inventory/listing/copy";
@@ -722,7 +722,9 @@ export interface NewListing extends DashCard {
 const LISTED_DAYS_AGO = [0, 1, 1, 1, 1, 3, 5];
 
 /** The store's box lines, newest first (by when they came in; ties in the store's order): what the card panel shows in the box, price and all. */
-const NEW_LISTINGS: NewListing[] = [...BOX_LINES]
+const NEW_LISTINGS: NewListing[] = BOX_LINES
+  // NEO-805: the Bulk box was filed long ago (it is there to show a long box), so none of it landed lately.
+  .filter((line) => line.homeId !== BULK_BOX_ID)
   .sort((a, b) => b.acquiredAt.localeCompare(a.acquiredAt))
   .map((line, i) => {
   const card = dashCard(line.cardId);

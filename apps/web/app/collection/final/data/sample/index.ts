@@ -19,6 +19,7 @@
 import {
   binders,
   cards,
+  compareCards,
   extendCatalog,
   myCopies,
   refreshDataIndexes,
@@ -30,10 +31,12 @@ import {
   type SetId,
   type Team,
 } from "@/app/collection/prototypes/_shared/data";
+import { bulkCopyId } from "./bulkBox";
 import { REGGIE_WHITE_SETS } from "./reggie-white";
 import { SCORE_1989_FOOTBALL, SCORE_1989_FOOTBALL_ID } from "./score-1989-football";
 
 export { SCORE_1989_FOOTBALL_ID } from "./score-1989-football";
+export { BULK_BOX_ID } from "./bulkBox";
 
 /** The binder the finished 1989 Score set lives in, in number order. */
 export const SCORE_1989_BINDER_ID = "binder-89-score";
@@ -94,6 +97,81 @@ function own(id: string, cardId: CardId, details: Partial<CopyDetails>): void {
     forSale: false,
     ...details,
   } satisfies Copy);
+}
+
+/**
+ * NEO-805 — the Bulk box's pulls, row by row (0-4): the set, the variant (null
+ * is Base), every `every`th card of it in checklist order, at most `max`, and
+ * the card numbers `left` out. A set stands as Base, an insert and a parallel
+ * where the checklist has them, so Sort by set shows its dividers; the 1989
+ * Score pull (every fourth card of the finished set build, its `dupes`) is the
+ * longest row, so a row stacks at desktop width too.
+ *
+ * Every other pull takes only cards the collector owns nowhere yet, so a card's
+ * checklist and drawer read as they did before the box; `left` keeps two such
+ * cards back for the dashboard's scan hopper (a guess is only at a card not yet
+ * owned).
+ */
+const BULK_PULLS: [row: number, setId: SetId, variant: string | null, every: number, max: number, opts?: { dupes?: true; left?: string[] }][] = [
+  [0, SCORE_1989_FOOTBALL_ID, null, 4, 110, { dupes: true }],
+  [1, "2024-score-football", null, 1, 40],
+  [1, "2024-score-football", "Gridiron Heritage", 1, 4, { left: ["3"] }],
+  [1, "2024-score-football", "Red", 1, 4],
+  [1, "2024-score-football", "Lava", 1, 4],
+  [1, "2024-score-football", "Gold Zone", 1, 4],
+  [2, "2024-topps-chrome-baseball", null, 1, 40],
+  [2, "2024-topps-chrome-baseball", "Chrome Rookie Autographs", 1, 3],
+  [2, "2024-topps-chrome-baseball", "Refractor", 1, 3],
+  [2, "2024-topps-chrome-baseball", "Prism Refractor", 1, 3],
+  [2, "2024-topps-chrome-baseball", "Aqua Refractor", 1, 3],
+  [3, "1996-playoff-contenders", null, 1, 40],
+  [3, "1996-playoff-contenders", "Pennant Flyers", 1, 6],
+  [3, "1996-playoff-contenders", "Blue Foil", 1, 5],
+  [3, "1996-97-upper-deck-hockey", null, 3, 15],
+  [3, "1996-97-upper-deck-hockey", "Legends", 1, 4, { left: ["4"] }],
+  [3, "1996-97-upper-deck-hockey", "Game Jerseys", 1, 3],
+  [4, "1993-finest-baseball", null, 1, 33],
+  [4, "1993-finest-baseball", "Refractor", 1, 10],
+  [4, "2000-topps-football", null, 1, 27],
+];
+
+/** Bulk quantities by place in the pull: mostly one, a few doubles, the odd stack of commons. */
+const BULK_BASE_QUANTITY = [1, 1, 1, 2, 1, 1, 3, 1, 1, 2, 1, 1, 4, 1];
+/** A set build's dupes: mostly the one spare, a double now and then. */
+const BULK_DUPE_QUANTITY = [1, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 3];
+/** Inserts and parallels are seldom doubled. */
+const BULK_PREMIUM_QUANTITY = [1, 1, 1, 2];
+const BULK_BASE_PRICE = [0.25, 0.25, 0.5, 0.25, 0.35, 0.5, 0.25, 1, 0.25, 0.5];
+const BULK_INSERT_PRICE = [1.5, 2, 3, 2.5];
+const BULK_PARALLEL_PRICE = [3, 4, 5, 6, 8];
+
+/** The Bulk box (NEO-805): five rows of dupes, deterministic, from the catalog above. A card the Show box already holds is left out (the orders and counts built on it stay as they are), and so is any other the collector already owns, but the 1989 Score dupes. */
+function loadBulkBox(): void {
+  const held = new Set(myCopies.filter((c) => c.forSale).map((c) => c.cardId));
+  const owned = new Set(myCopies.map((c) => c.cardId));
+  const nextInRow = [0, 0, 0, 0, 0];
+  for (const [row, setId, variant, every, max, opts] of BULK_PULLS) {
+    const taken = opts?.dupes ? held : owned;
+    const pulled = cards
+      .filter((c: Card) => c.setId === setId && c.variantPath.name === variant && c.variation === null)
+      .sort(compareCards)
+      .filter((c) => !taken.has(c.id) && !opts?.left?.includes(c.cardNumber))
+      .filter((_, i) => i % every === 0)
+      .slice(0, max);
+    pulled.forEach((card, i) => {
+      const quantities = variant !== null ? BULK_PREMIUM_QUANTITY : opts?.dupes ? BULK_DUPE_QUANTITY : BULK_BASE_QUANTITY;
+      const prices = variant === null ? BULK_BASE_PRICE : card.variantPath.type === "Inserts" ? BULK_INSERT_PRICE : BULK_PARALLEL_PRICE;
+      nextInRow[row] += 1;
+      own(bulkCopyId(row, nextInRow[row]), card.id, {
+        quantity: quantities[i % quantities.length],
+        condition: i % 7 === 3 ? "Excellent" : "Near Mint",
+        location: "Bulk box",
+        forSale: true,
+        minPrice: prices[i % prices.length],
+        acquiredAt: dayIn2025(i + row * 5),
+      });
+    });
+  }
 }
 
 let loaded = false;
@@ -171,6 +249,8 @@ function load(): void {
   forSale("copy-box-13", variantCard("2024-score-football", "Gold Zone", "301"), 6);
   forSale("copy-box-14", variantCard("2024-topps-chrome-baseball", "Chrome Rookie Autographs", "RA-JH"), 25);
   forSale("copy-box-15", variantCard("1993-finest-baseball", "Refractor", "5"), 9);
+
+  loadBulkBox();
 }
 
 load();
