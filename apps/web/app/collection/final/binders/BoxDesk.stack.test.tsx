@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { DndContext, MouseSensor, useSensor, useSensors, type DragStartEvent } from "@dnd-kit/core";
 import { Theme } from "@radix-ui/themes";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { demoCard } from "../data/demoStore";
 import type { Card, Container, Copy } from "../data/types";
 import BoxDesk from "./BoxDesk";
@@ -479,6 +481,102 @@ describe("a stacked row in a box sorted by set", () => {
     expect(screen.queryByRole("button", { name: TOGGLE })).toBeNull();
     expect(screen.queryByRole("button", { name: SET_A })).toBeNull();
     expect(screen.getByRole("listitem", { name: `Set divider: ${SET_A}` }).textContent).toBe(SET_A);
+  });
+});
+
+// The stylesheet as text: ?raw on a .css comes back empty under the test CSS handling.
+const boxCss = readFileSync(join(__dirname, "box.css"), "utf8");
+
+describe("a stacked row, what the first audit left open", () => {
+  const sortedCards = [...base, ...foil, ...hockey];
+  const sortedCopies = sortedCards.map((c, i) => line(`s${i}`, c, 0));
+
+  it("refits when the measured width grows, with no stale button on a row that was never spread", () => {
+    const h = handlers();
+    const view = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={h} />);
+    expect(screen.getByRole("button", { name: "Row 1, 4 cards" })).toBeTruthy();
+    measured.width = 5000;
+    view.rerender(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={h} />);
+    expect(screen.queryByRole("button", { name: TOGGLE })).toBeNull();
+    expect(within(row(1)).getAllByRole("combobox")).toHaveLength(4);
+    expect(cardsIn(row(1))[0].getAttribute("tabindex")).toBeNull();
+  });
+
+  it("the row's aria-controls names a list that exists, and aria-expanded flips with each press", () => {
+    render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
+    const button = () => toggle("Row 1, 4 cards");
+    const target = document.getElementById(button().getAttribute("aria-controls")!);
+    expect(target).not.toBeNull();
+    expect(target!.tagName).toBe("UL");
+    expect(row(1).contains(target)).toBe(true);
+    fireEvent.click(button());
+    expect(button().getAttribute("aria-expanded")).toBe("true");
+    expect(document.getElementById(button().getAttribute("aria-controls")!)).toBe(target);
+    fireEvent.click(button());
+    expect(button().getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("in a box sorted by set, the row button and the divider button each flip aria-expanded on their own", () => {
+    render(<Desk copies={sortedCopies} cards={sortedCards} handlers={handlers()} sorted />);
+    const rowButton = () => toggle("Row 2, 3 cards");
+    expect(document.getElementById(rowButton().getAttribute("aria-controls")!)).not.toBeNull();
+    const divider = () => within(row(2)).getByRole("button", { name: "Blue Foil" });
+    fireEvent.click(divider());
+    expect(divider().getAttribute("aria-expanded")).toBe("true");
+    expect(rowButton().getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(rowButton());
+    expect(rowButton().getAttribute("aria-expanded")).toBe("true");
+    // A row spread whole is drawn open: its dividers are plain again, with nothing left to press.
+    expect(within(row(2)).queryByRole("button", { name: "Blue Foil" })).toBeNull();
+    fireEvent.click(rowButton());
+    expect(rowButton().getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("says exactly 'Row 2 is spread out.' for a row, and '<divider text> is spread out.' for a section", () => {
+    render(<Desk copies={sortedCopies} cards={sortedCards} handlers={handlers()} sorted />);
+    fireEvent.click(toggle("Row 2, 3 cards"));
+    expect(said()).toBe("Row 2 is spread out.");
+    fireEvent.click(toggle("Row 2, 3 cards"));
+    fireEvent.click(within(row(2)).getByRole("button", { name: "Blue Foil" }));
+    expect(said()).toBe("Blue Foil is spread out.");
+    fireEvent.click(within(row(3)).getByRole("button", { name: "1996-97 Upper Deck" }));
+    expect(said()).toBe("1996-97 Upper Deck is spread out.");
+  });
+
+  it("a card moved into a stacked row by Alt+Arrow leaves that row stacked", () => {
+    // The drop onto a row is dnd-kit's pointer sensor (jsdom has no layout to hit-test), so the reachable
+    // path into onPlace is the keyboard hop: it must not spread the destination.
+    const h = handlers();
+    render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={h} />);
+    fireEvent.keyDown(cardsIn(row(2))[0], { key: "ArrowUp", altKey: true });
+    expect(h.onPlace).toHaveBeenCalled();
+    expect(toggle("Row 1, 4 cards").getAttribute("aria-expanded")).toBe("false");
+    expect(said()).toBe("");
+  });
+
+  it("the card the hunt landed on carries the hook the stylesheet lifts to the top of the pile", () => {
+    render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} found="a1" />);
+    const found = cardsIn(row(1)).find((el) => el.getAttribute("data-box-copy") === "a1")!;
+    expect(found.querySelector('[data-found="true"]') ?? found.closest('[data-found="true"]') ?? found.matches('[data-found="true"]')).toBeTruthy();
+    expect(cardsIn(row(1)).filter((el) => el.matches('[data-found="true"]') || el.querySelector('[data-found="true"]'))).toHaveLength(1);
+    // The tiles carry their own --z, the front on top, and the rule that lifts the found or focused one above all of them.
+    const zs = [...row(1).querySelectorAll<HTMLElement>("ul > li")].map((li) => Number(li.style.getPropertyValue("--z")));
+    expect(zs).toEqual([4, 3, 2, 1]);
+    expect(Math.max(...zs)).toBeLessThan(1000);
+    expect(boxCss).toMatch(/\.nb-box-cards--stacked > li:focus-within,\s*\.nb-box-cards--stacked > li:has\(\[data-found="true"\]\)\s*\{\s*z-index: 1000;/);
+  });
+
+  it("stays spread out when the card drawer opens and closes: the parent re-renders around it", () => {
+    const h = handlers();
+    const view = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={h} />);
+    fireEvent.click(cardsIn(row(1))[0]);
+    fireEvent.click(cardsIn(row(1))[0]);
+    expect(h.onOpen).toHaveBeenCalledTimes(1);
+    // The drawer opens over the desk (the parent re-renders with fresh arrays), then closes.
+    view.rerender(<Desk copies={[...unsortedCopies]} cards={[...unsortedCards]} handlers={h} />);
+    view.rerender(<Desk copies={[...unsortedCopies]} cards={[...unsortedCards]} handlers={h} />);
+    expect(toggle("Row 1, 4 cards").getAttribute("aria-expanded")).toBe("true");
+    expect(said()).toBe("Row 1 is spread out.");
   });
 });
 

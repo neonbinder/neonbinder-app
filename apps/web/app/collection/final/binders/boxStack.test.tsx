@@ -76,6 +76,20 @@ describe("whether a row fits", () => {
   });
 });
 
+describe("odd widths", () => {
+  it("a negative or NaN width is not a measure: the row fits", () => {
+    expect(fits(50, -10)).toBe(true);
+    expect(fits(50, -Infinity)).toBe(true);
+    expect(planRow(cards(50), -10, false, null)).toEqual({ mode: "fit" });
+  });
+
+  // KNOWN GAP (NEO-805): `width <= 0` is false for NaN, so a NaN width stacks the row instead of "not measured".
+  // Unreachable today (useRowWidth only ever yields a finite whole number >= 0); flips to a pass when fits() guards it.
+  it.fails("a NaN width is not a measure either: the row fits", () => {
+    expect(fits(50, Number.NaN)).toBe(true);
+  });
+});
+
 describe("the overlap", () => {
   it("fills the width: each card behind a card advances the step", () => {
     // 92 for the first card whole, then nine cards sharing what is left.
@@ -315,6 +329,27 @@ describe("the section a divider opens", () => {
   });
 });
 
+describe("sections at the edges of a row", () => {
+  it("an open section ending at the row's last tile runs to the row's end", () => {
+    const kinds = parse("ccdcc");
+    expect(sectionOf(kinds, 2)).toEqual({ start: 2, end: 5 });
+    const plan = planRow(kinds, 330, false, 2);
+    expect(plan).toMatchObject({ mode: "stacked", spread: { start: 2, end: 5 } });
+    if (plan.mode === "stacked") expect(drawn(kinds, plan, plan.spread)).toBeLessThanOrEqual(330 + 0.5);
+  });
+
+  it("a spread section at index 0 keeps its tiles whole and the pile after it fits", () => {
+    const kinds = parse("dccccccc");
+    const plan = planRow(kinds, 250, false, 0);
+    expect(plan).toMatchObject({ mode: "stacked", spread: { start: 0, end: 8 } });
+    // The section is the whole row, so the pile is empty and there is nothing to solve.
+    expect(stackLayout(kinds, 250, { start: 0, end: 8 })).toEqual({ step: FULL, head: TILE, edge: null });
+    const mixed = parse("dcccdccccc");
+    const layout = stackLayout(mixed, 450, { start: 0, end: 4 });
+    expect(drawn(mixed, layout, { start: 0, end: 4 })).toBeLessThanOrEqual(450 + 0.5);
+  });
+});
+
 describe("how a row is drawn", () => {
   const kinds = parse("dcccccdccccc");
 
@@ -335,5 +370,7 @@ describe("how a row is drawn", () => {
   it("ignores a section that is not at a divider", () => {
     expect(planRow(kinds, 300, false, 2)).toMatchObject({ mode: "stacked", spread: null });
     expect(planRow(cards(12), 300, false, 3)).toMatchObject({ mode: "stacked", spread: null });
+    // Past the row's end is no section either.
+    expect(planRow(kinds, 300, false, 99)).toMatchObject({ mode: "stacked", spread: null });
   });
 });
