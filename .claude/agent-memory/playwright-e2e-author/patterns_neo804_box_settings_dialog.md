@@ -18,8 +18,15 @@ settings", Done only, no name fields or Delete). Binders keep "Binder settings" 
 - An audit fix gave the dialog its own sr-only status and alert (what a flip says, heard while
   open); the page's status line still says it once the dialog closes. Scope a status read to
   the dialog or to the page with the dialog closed, never both open (duplicate live regions).
-- Close with Escape (focus sits inside on the checkbox): the box-mode dismiss button was
-  renamed mid-ticket (Cancel → Close), Unsorted's is Done; Escape works on all of them.
+- Since 04bde5f1 the box dialog saves as you go: Done (type=submit) is its only dismiss button,
+  no Save/Close/Cancel. Done, Enter in a field, Escape and the scrim all save a changed name or
+  description first ("<old> is now <new>." / "Saved <box>."). Blank name: "Give the box a name.",
+  focus back on Box name; a server refusal (61+ chars) parks focus on Done, whose description is
+  the refusal. Edit label swaps dialogs WITHOUT saving (not a dismiss). Unsorted: plain Done.
+- A flip made with the dialog open carries no Undo (`dialogRef`), but only if it LANDED before
+  the close: the checkbox is optimistic, so wait for `dialog.getByRole("status")` text, then Escape.
+- The "For sale" header badge is gone (assert `getByText("For sale", { exact: true })` count 0 next
+  to the tally). Profile box tile: link name starts with the box name; note "Box · 1 Card for Sale".
 - The dialog opens with focus on "Sort by set" (`toBeFocused()` is a cheap proof it opened).
 - Plant for the sort specs: make the dialog's BoxSortToggle `onChange` a no-op in
   MyBindersTab; the status line "is sorted by set." never comes.
@@ -39,12 +46,15 @@ settings", Done only, no name fields or Delete). Binders keep "Binder settings" 
 - Edit label in Box settings swaps the dialog for "Tape label for <box>" (Cancel / Save label); Print
   label's href carries `?name=<box>`. Binders and boxes share one link-name space: a box's Share "Link
   name" set to a binder's says "Another of your binders or boxes already uses <slug>. ..." as an alert.
-- Public profile tile for a box reads "<box> , box 1 card" (sr-only span adds a space): match
-  `^<box>\s*, box\b`, never exact.
 - Planting "Share on Unsorted" needs both guards: `openView.ts` (`!container.system`) and
   `containerShareTarget` in model.ts; one alone stays green.
 - `--expect` matches the error text, where a locator prints as `name: 'X', exact: true, level: 1`
   (options reordered): write the regex on the box name alone.
+- Locally workers 3-11 are ONE `TEST_EMAIL` user: "a collector is on worker 3" means worker 8 is
+  taken too (its copies break "None yet"; its profile save changes the username, so the visitor's
+  link reads "Nothing to see here"), and `PW_FAILURE_RESET=1` then wipes the collector's state.
+  e2e-run tracks setup per worker, so `--worker 0-2` on a warm seed reruns setup (it resets that
+  user, then fails on warm columns) and needs `--fresh`, a deployment-wide reset. Stop and ask.
 - Locally, run with `PW_FAILURE_RESET=1` when another author shares worker 8: a mid-spec red otherwise
   leaves box copies that turn the next spec's "None yet" precondition red. `--setup` on a seed whose
   setup already passed reruns the global-reset setup spec and fails; use `--fresh`.

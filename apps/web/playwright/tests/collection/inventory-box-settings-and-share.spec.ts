@@ -5,15 +5,20 @@
 // ("Unsorted settings") has Sort by set and a Done button but no name field and
 // no Delete. They make a box and open its dialog ("<box> settings": Sort by set,
 // Listed on marketplaces, Edit label, Print label, Box name, What's in it,
-// Delete this box, Close and Save). Sort by set is said inside the dialog while
-// it is open; a refused rename (a name past the 60-character cap) is said in
-// the dialog's alert with the dialog still open; Close drops an unsaved rename;
-// Print label carries the box's name; Edit label opens the tape-label editor;
-// Save keeps a rename. They file one priced copy with a note and a location
+// Delete this box, and Done as its only dismiss button: the whole dialog saves
+// as you go, so there is no Save, Close or Cancel). Sort by set is said inside
+// the dialog while it is open; a refused rename (an empty name, then a name past
+// the 60-character cap) is said in the dialog with the dialog still open and
+// Done still there; Print label carries the box's name; Edit label opens the
+// tape-label editor; Enter in Box name, then Done, each save a rename
+// ("<old> is now <new>."), and Escape
+// saves a changed description ("Saved <box>.", read back on reopening). They
+// file one priced copy with a note and a location
 // into the box from the drawer and put it in Row 1. The open box's header has
-// "Share <box>" right beside "Box settings" and reads "1 Card for Sale"; the
-// old "Everything in here is for sale." line and every setting the dialog took
-// over are gone from the page. Share starts Private; the binder's link name is
+// "Share <box>" right beside "Box settings" (on a phone the row starts at the
+// left, under the title) and reads "1 Card for Sale", with no yellow "For sale"
+// badge; the old "Everything in here is for sale." line and every setting the
+// dialog took over are gone from the page. Share starts Private; the binder's link name is
 // refused (binders and boxes share one link-name space); they pick Public and
 // read the link (`/u/<user>/boxes/<link name>`).
 //
@@ -21,7 +26,8 @@
 // the box's name as the h1, "1 Card for Sale", the card in the box's region,
 // no Box settings, no Share, and no price, note or location anywhere. The card
 // opens in its top loader (none of them there either) and Back puts it down.
-// The visitor's profile lists the box beside the binders. The collector
+// The visitor's profile lists the box beside the binders, its note "Box · 1 Card
+// for Sale". The collector
 // switches the box back to Private, and the visitor's reload reads "Nothing to
 // see here". Every state is axe-checked in light and dark.
 //
@@ -58,11 +64,13 @@ test(
   { tag: ["@smoke", "@collection"] },
   async ({ page, browser, baseURL, signIn, env, isMobile }) => {
     const firstName = `Bx${env.ATTEMPT_TOKEN}`;
+    const midName = `Md${env.ATTEMPT_TOKEN}`;
     const boxName = `Shr${env.ATTEMPT_TOKEN}`;
     const binderName = `Lnk${env.ATTEMPT_TOKEN}`;
     // What only the owner may read: the visitor sees none of it (paired with the owner's own read).
     const noteText = `Nt${env.ATTEMPT_TOKEN}`;
     const placeText = `Lc${env.ATTEMPT_TOKEN}`;
+    const describedAs = `Ds${env.ATTEMPT_TOKEN}`;
     const username = env.TEST_USERNAME;
 
     // --- A public name: every link carries it -------------------------------
@@ -100,8 +108,10 @@ test(
     await expect(page.getByRole("heading", { level: 2, name: "Unsorted", exact: true })).toBeVisible();
     const boxSettings = page.getByRole("button", { name: "Box settings", exact: true });
     await expect(boxSettings).toBeVisible();
-    // Whatever earlier stock it holds, Unsorted's tally is cards for sale.
+    // Whatever earlier stock it holds, Unsorted's tally is cards for sale; the tally says it,
+    // so the header wears no yellow "For sale" badge (paired with the tally).
     await expect(page.getByText(/^[\d,]+ Cards? for Sale$/)).toBeVisible();
+    await expect(page.getByText("For sale", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Share / })).toHaveCount(0);
     const unsorted = await openBoxSettings(page, "Unsorted");
     await expect(unsorted.getByRole("checkbox", { name: "Sort by set", exact: true })).toBeVisible();
@@ -129,9 +139,12 @@ test(
     await expect(nameField).toHaveValue(firstName);
     await expect(settings.getByRole("textbox", { name: /^What's in it/ })).toBeVisible();
     await expect(settings.getByRole("button", { name: "Delete this box", exact: true })).toBeVisible();
-    await expect(settings.getByRole("button", { name: "Save", exact: true })).toBeVisible();
-    const close = settings.getByRole("button", { name: "Close", exact: true });
-    await expect(close).toBeVisible();
+    // The whole dialog saves as you go: Done is its only dismiss button (paired with Done showing).
+    const doneButton = (dialog: Locator) => dialog.getByRole("button", { name: "Done", exact: true });
+    await expect(doneButton(settings)).toBeVisible();
+    for (const gone of ["Save", "Close", "Cancel"]) {
+      await expect(settings.getByRole("button", { name: gone, exact: true }), `no ${gone} in a box's settings`).toHaveCount(0);
+    }
     await expectAccessible(page, { within: settings, label: "Box settings dialog" });
 
     // A flip is said inside the dialog while it is open (the page's status line is inert behind it).
@@ -146,46 +159,78 @@ test(
     await expect(sortBySet).not.toBeChecked();
     await expect(said).toHaveText(`${firstName} is back to your rows.`);
 
-    // A refused rename is said in the dialog's alert, the dialog still open. Names
-    // need not be unique, so the refusal is the 60-character cap. The dialog holds
-    // two alerts (a flip's and a save's): locate by text.
+    // Every way out saves first, so a name it cannot save keeps the dialog open, with Done
+    // still there. A blank name is refused on Escape too, and focus goes back to the field...
+    await nameField.fill("");
+    await page.keyboard.press("Escape");
+    await expect(settings.getByText("Give the box a name.", { exact: true })).toBeVisible();
+    await expect(settings.getByRole("heading", { name: `${firstName} settings`, exact: true })).toBeVisible();
+    await expect(nameField).toBeFocused();
+    await expect(doneButton(settings)).toBeVisible();
+    // ...and so is a name past the 60-character cap (names need not be unique, so the
+    // cap is the cheap server refusal), said in the dialog's visible alert line. The
+    // dialog holds two alerts (a flip's and a save's): locate by text.
     await nameField.fill(`${firstName}${"x".repeat(61)}`);
-    await settings.getByRole("button", { name: "Save", exact: true }).click();
+    await doneButton(settings).click();
     await expect(settings.getByRole("alert").filter({ hasText: "That name is too long. Keep it under 60 characters." })).toBeVisible();
     await expect(settings.getByRole("heading", { name: `${firstName} settings`, exact: true })).toBeVisible();
-
-    // Close drops a rename that was never saved.
-    await nameField.fill(boxName);
-    await close.click();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // The refusal parks focus on Done, which reads the refusal as its description.
+    await expect(doneButton(settings)).toBeFocused();
+    await expect(doneButton(settings)).toHaveAccessibleDescription("That name is too long. Keep it under 60 characters.");
     await expect(heading(firstName)).toBeVisible();
-    await expect(heading(boxName)).toHaveCount(0);
 
-    // Print label carries the box's name; Edit label opens the tape-label editor in the dialog's place.
-    const labels = await openBoxSettings(page, firstName);
-    await expect(nameField).toHaveValue(firstName);
-    await expect(labels.getByRole("link", { name: new RegExp(`^Print label for ${escapeRegExp(firstName)}`) })).toHaveAttribute(
+    // Print label carries the box's name; Edit label opens the tape-label editor in the dialog's
+    // place (the name is put back first: the label swap is not a dismiss, so it saves nothing).
+    await nameField.fill(firstName);
+    await expect(settings.getByRole("link", { name: new RegExp(`^Print label for ${escapeRegExp(firstName)}`) })).toHaveAttribute(
       "href",
       new RegExp(`[?&]name=${escapeRegExp(firstName)}(&|$)`),
     );
-    await labels.getByRole("button", { name: `Edit label for ${firstName}`, exact: true }).click();
+    await settings.getByRole("button", { name: `Edit label for ${firstName}`, exact: true }).click();
     const labelEditor = page.getByRole("dialog", { name: `Tape label for ${firstName}`, exact: true });
     await expect(labelEditor.getByRole("button", { name: "Save label", exact: true })).toBeVisible();
-    await expect(labels).toBeHidden();
+    await expect(settings).toBeHidden();
     await expectAccessible(page, { within: labelEditor, label: "Tape label editor" });
     await labelEditor.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(heading(firstName)).toBeVisible();
 
-    // Save keeps a rename.
-    const again = await openBoxSettings(page, firstName);
+    // Enter in Box name saves a rename from the keyboard: the dialog closes (not merely
+    // retitled with the new name) and the page says it. The refused names above never
+    // landed: it still opens on the first name.
+    await openBoxSettings(page, firstName);
     await expect(nameField).toHaveValue(firstName);
-    await nameField.fill(boxName);
-    await again.getByRole("button", { name: "Save", exact: true }).click();
-    // Saved, the dialog closes (not merely retitled with the new name).
+    await nameField.fill(midName);
+    await nameField.press("Enter");
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(heading(boxName)).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: `${firstName} is now ${midName}.` })).toBeVisible();
+    await expect(heading(midName)).toBeVisible();
     await expect(heading(firstName)).toHaveCount(0);
+
+    // Done saves a rename the same way.
+    const again = await openBoxSettings(page, midName);
+    const midField = again.getByRole("textbox", { name: "Box name" });
+    await expect(midField).toHaveValue(midName);
+    await midField.fill(boxName);
+    await doneButton(again).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: `${midName} is now ${boxName}.` })).toBeVisible();
+    await expect(heading(boxName)).toBeVisible();
+    await expect(heading(midName)).toHaveCount(0);
+
+    // Escape saves a changed description too ("Saved <box>."), read back when the dialog opens again.
+    const describe = await openBoxSettings(page, boxName);
+    const whatsInIt = describe.getByRole("textbox", { name: /^What's in it/ });
+    await expect(whatsInIt).toHaveValue("");
+    await whatsInIt.fill(describedAs);
+    await page.keyboard.press("Escape");
+    await expect(describe).toBeHidden();
+    await expect(page.getByRole("status").filter({ hasText: `Saved ${boxName}.` })).toBeVisible();
+    const reread = await openBoxSettings(page, boxName);
+    await expect(reread.getByRole("textbox", { name: /^What's in it/ })).toHaveValue(describedAs);
+    await expect(reread.getByRole("textbox", { name: "Box name" })).toHaveValue(boxName);
+    await doneButton(reread).click();
+    await expect(reread).toBeHidden();
 
     // --- One priced copy into the box, from the drawer -------------------------
     await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
@@ -243,8 +288,17 @@ test(
     const gap = settingsBox.x - (shareBox.x + shareBox.width);
     expect(gap, "Box settings sits right after Share").toBeGreaterThanOrEqual(0);
     expect(gap, "nothing stands between Share and Box settings").toBeLessThan(16);
+    if (isMobile) {
+      // On a phone the row wraps under the title and starts at the left (Box settings never sits
+      // alone at the right): Share lines up with the header's first control, "Back to the shelf".
+      const backBox = (await page.getByRole("button", { name: "Back to the shelf" }).boundingBox())!;
+      expect(Math.abs(shareBox.x - backBox.x), "on a phone, Share starts the row at the left").toBeLessThan(2);
+      expect(shareBox.y, "on a phone, the row sits under the title").toBeGreaterThan(backBox.y + backBox.height / 2);
+    }
     await expect(page.getByText("1 Card for Sale", { exact: true })).toBeVisible();
-    // The page no longer says it, nor carries what Box settings took over (paired with the tally above).
+    // The page no longer says it, nor carries what Box settings took over (paired with the tally above):
+    // no yellow "For sale" badge by the title either, since the tally says it.
+    await expect(page.getByText("For sale", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Everything in here is for sale.")).toHaveCount(0);
     await expect(page.getByRole("checkbox", { name: "Sort by set" })).toHaveCount(0);
     await expect(page.getByRole("checkbox", { name: "Listed on marketplaces" })).toHaveCount(0);
@@ -302,12 +356,13 @@ test(
       await expect(visitor).not.toHaveURL(/[?&]card=/);
       await expect(visitorCard).toBeVisible();
 
-      // The profile lists the box beside the binders, named as a box (its swatch is hidden;
-      // the name reads "<box>, box" plus its count, so match it by pattern, never exactly).
+      // The profile lists the box beside the binders, its kind said in words under its name:
+      // "Box · 1 Card for Sale" (the link's name is the box's name, then that note).
       await visitor.goto(`/u/${username}`);
       const profileShelf = visitor.getByRole("region", { name: "Collection" });
-      const boxTile = profileShelf.getByRole("link", { name: new RegExp(`^${escapeRegExp(boxName)}\\s*, box\\b`) });
+      const boxTile = profileShelf.getByRole("link", { name: new RegExp(`^${escapeRegExp(boxName)}\\b`) });
       await expect(boxTile).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(boxTile.getByText("Box · 1 Card for Sale", { exact: true })).toBeVisible();
       await expectAccessible(visitor, { label: "Public profile with a box" });
       // Into the box from the profile, and Back to the profile.
       await boxTile.click();
