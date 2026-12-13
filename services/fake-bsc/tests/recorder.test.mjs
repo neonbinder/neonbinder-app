@@ -691,9 +691,13 @@ describe("capture-write", () => {
   it("refuses a PUT with a hand-written body, and an intent a capture must never send", async () => {
     await assert.rejects(loadWriteRequest(await writeJson("body.json", { method: "PUT", path: "seller/bulk-upload", body: { sellerId: "s", listings: [] } })), /names the listing, not a body/);
     const bad = async (over, re) => assert.rejects(loadWriteRequest(await writeJson("bad.json", { ...intentFile, listing: { ...intentFile.listing, ...over } })), re);
-    await bad({ price: 999.99 }, /500 to 999/);
-    await bad({ price: 499.99 }, /500 to 999/);
-    await bad({ price: 1 }, /500 to 999/);
+    await bad({ price: 100000.01 }, /500 to 100000/);
+    await bad({ price: 499.99 }, /500 to 100000/);
+    await bad({ price: 1 }, /500 to 100000/);
+    // The bounds are inclusive: $500, NB's $999 cap and above it, and $100,000.
+    for (const [price, cents] of [[500, 50_000], [999, 99_900], [999.99, 99_999], [5000, 500_000], [100000, 10_000_000]]) {
+      assert.equal((await loadWriteRequest(await writeJson("ok.json", { ...intentFile, listing: { ...intentFile.listing, price } }))).intent.priceCents, cents, String(price));
+    }
     await bad({ price: 600.001 }, /whole cents/);
     await bad({ quantity: 2 }, /exactly 1 copy/);
     await bad({ quantity: 0 }, /exactly 1 copy/);
@@ -760,9 +764,9 @@ describe("capture-write", () => {
     for (const refusal of [{ step: "profile", reason: "no_seller_id" }, { step: "sheet", reason: "card_on_sheet_more_than_once", rows: 2 }, { step: "sheet", reason: "http", status: 500 }, { step: "sheet", reason: "oversized_row" }]) {
       lines.push(...captureOutcomeLines({ ok: false, sent: 2, writeSent: false, reason: "read_refused", refusal }, "f", true));
       lines.push(...undoOutcomeLines({ ok: false, sent: 2, writeSent: false, reason: "read_refused", refusal }));
-      lines.push(...undoOutcomeLines({ ok: true, sent: 4, writeSent: true, status: 200, check: { state: "unchecked", refusal } }));
+      lines.push(...undoOutcomeLines({ ok: true, sent: 4, writeSent: true, status: 200, check: { state: "unchecked", refusal }, priceMatch: "unknown" }));
     }
-    for (const state of ["down", "down_other_sku", "still_listed", "listed_other_sku"]) lines.push(...undoOutcomeLines({ ok: true, sent: 4, writeSent: true, status: 200, check: { state } }));
+    for (const state of ["down", "down_other_sku", "still_listed", "listed_other_sku"]) lines.push(...undoOutcomeLines({ ok: true, sent: 4, writeSent: true, status: 200, check: { state }, priceMatch: "yes" }));
     lines.push(...undoOutcomeLines({ ok: false, sent: 2, writeSent: false, reason: "not_ours" }));
     assert.ok(lines.length > 20);
     assertNoSecrets(lines.join("\n"), "the printed lines");
@@ -955,10 +959,41 @@ describe("capture-write", () => {
     const live = listedRow();
     const bsc = bscStub({ sheets: [[otherRow(), live], [otherRow(), sheetRow({ productId: "new-template" })]] });
     const r = await runUndoWrite({ ...bsc.deps, request: putRequest });
-    assert.deepEqual(r, { ok: true, sent: 4, writeSent: true, status: 200, check: { state: "down" } });
+    assert.deepEqual(r, { ok: true, sent: 4, writeSent: true, status: 200, check: { state: "down" }, priceMatch: "yes" });
     assert.ok(undoSucceeded(r));
     assert.deepEqual(bsc.calls.map((c) => `${c.method} ${c.path}`), ["GET marketplace/user/profile", "POST seller/bulk-upload/results", "PUT seller/bulk-upload", "POST seller/bulk-upload/results"]);
     assert.deepEqual(bsc.calls[2].body, { sellerId: SELLER, listings: [{ ...live, condition: "near_mint", availableQuantity: 0 }] });
+  });
+
+  it("says whether the listed row's price equals the request's, in cents, and never prints a price", async () => {
+    const cases = [
+      ["999.00", "yes", "price on BSC matches the capture request: yes"],
+      [999, "yes", "price on BSC matches the capture request: yes"],
+      ["999", "yes", "price on BSC matches the capture request: yes"],
+      ["12.34", "no", "price on BSC matches the capture request: no (BSC shows a different price)"],
+      ["999.01", "no", "price on BSC matches the capture request: no (BSC shows a different price)"],
+      [undefined, "unknown", "price on BSC matches the capture request: unknown (no price on the row)"],
+      [null, "unknown", "price on BSC matches the capture request: unknown (no price on the row)"],
+      ["", "unknown", "price on BSC matches the capture request: unknown (no price on the row)"],
+      ["n/a", "unknown", "price on BSC matches the capture request: unknown (no price on the row)"],
+    ];
+    for (const [price, verdict, line] of cases) {
+      const bsc = bscStub({ sheets: [[listedRow({ price })], [sheetRow()]] });
+      const r = await runUndoWrite({ ...bsc.deps, request: putRequest });
+      assert.equal(r.priceMatch, verdict, String(price));
+      const lines = undoOutcomeLines(r);
+      assert.ok(lines.includes(line), String(price));
+      assert.equal(lines.filter((l) => l.startsWith("price on BSC")).length, 1);
+      assertNoSecrets(lines.join("\n"), "the undo lines");
+      assert.ok(!lines.join("\n").includes("999"), "the price itself is not printed");
+    }
+    // A request priced at $12,345.67 matches "12345.67" (compared in cents, not as text).
+    const high = bscStub({ sheets: [[listedRow({ price: "12345.670" })], [sheetRow()]] });
+    const r = await runUndoWrite({ ...high.deps, request: { ...putRequest, intent: { ...intent, priceCents: 1_234_567 } } });
+    assert.equal(r.priceMatch, "yes");
+    // A timed-out undo PUT still carries the verdict.
+    const hung = bscStub({ sheets: [[listedRow({ price: "1.00" })], [sheetRow()]], write: "hang" });
+    assert.equal((await runUndoWrite({ ...hung.deps, request: putRequest })).priceMatch, "no");
   });
 
   it("tells the operator when the check read finds the row still up, under another SKU, or cannot read it", async () => {
@@ -981,7 +1016,7 @@ describe("capture-write", () => {
     // The undo's PUT timing out still gets its check read.
     const hung = bscStub({ sheets: [[listedRow()], [sheetRow()]], write: "hang" });
     const h = await runUndoWrite({ ...hung.deps, request: putRequest });
-    assert.deepEqual(h, { ok: false, sent: 4, writeSent: true, reason: "timeout", check: { state: "down" } });
+    assert.deepEqual(h, { ok: false, sent: 4, writeSent: true, reason: "timeout", check: { state: "down" }, priceMatch: "yes" });
     assert.equal(writes(hung).length, 1);
   });
 
@@ -1008,7 +1043,8 @@ describe("capture-write", () => {
       assert.ok(seller.includes(`${k}: ${mb},`), `BSC_SELLER_MAX_BYTES.${k}`);
     }
     const money = await readFile(path.join(web, "lib", "bscMoney.ts"), "utf8");
-    assert.ok(money.includes(`BSC_MAX_PRICE_CENTS = ${cw.BSC_MAX_PRICE_CENTS.toLocaleString("en-US").replace(/,/g, "_")};`), "max price");
+    assert.equal(cw.CAPTURE_MAX_PRICE_CENTS, 10_000_000, "a capture may go up to $100,000 to probe BSC's ceiling (NEO-809)");
+    assert.equal(cw.BSC_MAX_PRICE_CENTS, undefined, "NB's own cap is not copied: captures deliberately exceed it");
     const plan = await readFile(path.join(web, "lib", "bscSheetPlan.ts"), "utf8");
     assert.ok(plan.includes(`MAX_SHEET_ROW_BYTES = ${cw.MAX_SHEET_ROW_BYTES / 1024} * 1024;`), "MAX_SHEET_ROW_BYTES");
     const conditions = await readFile(path.join(web, "lib", "bscConditions.ts"), "utf8");

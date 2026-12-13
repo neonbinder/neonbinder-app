@@ -421,6 +421,48 @@ describe("seller synthesis", () => {
     assert.equal(otherSheet.status, 200);
   });
 
+  it("accepts any non-negative price whose cents are a safe integer and reads it back unchanged (NEO-809)", async () => {
+    // Real BSC kept $1,500 and $100,000 (PUT 200, sheet re-read matched), so the fake has no price ceiling.
+    fake.catalogue.primeForTests([
+      { key: requestKey({ method: "POST", path: RESULTS_PATH, body: resultsBody(FILTERS) }), allowlistVersion: 1, endpoint: "results", request: { method: "POST", path: RESULTS_PATH, query: [], body: resultsBody(FILTERS) }, response: { status: 200, body: cleanRows() }, recordedAt: new Date().toISOString() },
+    ]);
+    const id = await sellerId();
+    const template = (await sheet("near_mint")).body.find((r) => r.cardId === "c1");
+    for (const price of [1500, 100_000, 1_000_000]) {
+      const put = await fake.call("PUT", "/api/seller/bulk-upload", {
+        bsc: BSC,
+        body: { sellerId: id, listings: [{ ...template, availableQuantity: 1, price, sellerSku: "NBCAPTURE-neo-809" }] },
+      });
+      assert.equal(put.status, 200, `PUT at $${price}`);
+      const listed = (await sheet("near_mint")).body.find((r) => r.cardId === "c1");
+      assert.equal(listed.availableQuantity, 1);
+      assert.equal(Number(listed.price), price, `re-read at $${price}`);
+    }
+    // A string price is read the same way.
+    const asString = await fake.call("PUT", "/api/seller/bulk-upload", {
+      bsc: BSC,
+      body: { sellerId: id, listings: [{ ...template, availableQuantity: 1, price: "250000.00", sellerSku: "NBCAPTURE-neo-809" }] },
+    });
+    assert.equal(asString.status, 200);
+    assert.equal(Number((await sheet("near_mint")).body.find((r) => r.cardId === "c1").price), 250_000);
+    // A price whose cents overflow a safe integer is a bad row, not a stored Infinity.
+    for (const price of [1e307, "9".repeat(300)]) {
+      const huge = await fake.call("PUT", "/api/seller/bulk-upload", {
+        bsc: BSC,
+        body: { sellerId: id, listings: [{ ...template, availableQuantity: 1, price }] },
+      });
+      assert.equal(huge.status, 400, `price ${String(price).slice(0, 12)}`);
+    }
+    // Negative or not a number is still a bad row.
+    for (const price of [-1, "abc", null]) {
+      const bad = await fake.call("PUT", "/api/seller/bulk-upload", {
+        bsc: BSC,
+        body: { sellerId: id, listings: [{ ...template, availableQuantity: 1, price }] },
+      });
+      assert.equal(bad.status, 400, `price ${String(price)}`);
+    }
+  });
+
   it("refuses a PUT for another seller, a bad row, and too many rows", async () => {
     const id = await sellerId();
     const row = { cardId: "c1", condition: "near_mint", availableQuantity: 1, price: "0.25" };

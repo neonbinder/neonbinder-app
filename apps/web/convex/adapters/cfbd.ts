@@ -172,6 +172,10 @@ const retryable = (status: number): boolean => status === 429 || status >= 500;
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** `AbortSignal.timeout` aborts with a `TimeoutError` (its message is "The operation was aborted due to timeout"); a body read raises the same one. */
+const isTimeout = (error: unknown): boolean =>
+  typeof error === "object" && error !== null && (error as { name?: unknown }).name === "TimeoutError";
+
 /** Whatever happens, the key is not in the text. */
 function scrub(text: string, key: string | undefined): string {
   const k = key?.trim();
@@ -188,8 +192,10 @@ const failure = (
 });
 
 /**
- * One counted-or-free GET with a timeout and a single retry on 429 / 5xx.
- * Never throws. `counted` calls reserve before EVERY attempt.
+ * One counted-or-free GET with a timeout and a single retry on 429 / 5xx or a
+ * timeout. Never throws. `counted` calls reserve before EVERY attempt.
+ * `firstAttempt` is 1 when the caller already spent the retry (a body-read
+ * timeout), so that call is the last. `attempt` says which one answered.
  */
 async function getResponse(
   path: string,
@@ -197,13 +203,14 @@ async function getResponse(
   defaultTimeoutMs: number,
   counted: boolean,
   opts: CfbdOptions,
-): Promise<{ ok: true; response: Response } | { ok: false; error: string }> {
+  firstAttempt = 0,
+): Promise<{ ok: true; response: Response; attempt: number } | { ok: false; error: string }> {
   const key = opts.apiKey?.trim();
   if (!key) return { ok: false, error: "CFBD_API_KEY is not set" };
   const doFetch = opts.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? defaultTimeoutMs;
   const sleep = opts.sleep ?? defaultSleep;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = firstAttempt; attempt < 2; attempt++) {
     if (counted) {
       let reserved = false;
       try {
@@ -228,6 +235,10 @@ async function getResponse(
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
+      if (attempt === 0 && isTimeout(error)) {
+        await sleep(opts.retryDelayMs ?? RETRY_DELAY_MS);
+        continue;
+      }
       return failure(label, message(error), key);
     }
     if (!response.ok) {
@@ -238,7 +249,7 @@ async function getResponse(
       }
       return failure(label, `HTTP ${response.status}`, key);
     }
-    return { ok: true, response };
+    return { ok: true, response, attempt };
   }
   /* c8 ignore next: the loop returns on both attempts. */
   return failure(label, "no answer", key);
@@ -286,13 +297,23 @@ async function getJson(
   opts: CfbdOptions,
 ): Promise<CfbdResult<unknown>> {
   const key = opts.apiKey?.trim();
-  const got = await getResponse(path, label, defaultTimeoutMs, counted, opts);
+  const maxBytes = opts.maxBytes ?? MAX_RESPONSE_BYTES;
+  let got = await getResponse(path, label, defaultTimeoutMs, counted, opts);
   if (!got.ok) return got;
   let read: Awaited<ReturnType<typeof readBoundedText>>;
   try {
-    read = await readBoundedText(got.response, opts.maxBytes ?? MAX_RESPONSE_BYTES);
+    read = await readBoundedText(got.response, maxBytes);
   } catch (error) {
-    return failure(label, message(error), key);
+    // The timeout covers the body too: one retry per request, so only when the request itself has not used it.
+    if (!(got.attempt === 0 && isTimeout(error))) return failure(label, message(error), key);
+    await (opts.sleep ?? defaultSleep)(opts.retryDelayMs ?? RETRY_DELAY_MS);
+    got = await getResponse(path, label, defaultTimeoutMs, counted, opts, 1);
+    if (!got.ok) return got;
+    try {
+      read = await readBoundedText(got.response, maxBytes);
+    } catch (second) {
+      return failure(label, message(second), key);
+    }
   }
   if (!read.ok) return failure(label, "the response was over the size limit", key);
   try {

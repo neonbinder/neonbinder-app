@@ -110,15 +110,9 @@ function titleCapWords(platform: ListingPlatform): string {
   }
 }
 
-/** NEO-749 — the price ceiling's sentence: only BSC's cap is known. */
-function priceTooHighWords(platform: ListingPlatform, name: string): string {
-  switch (platform) {
-    case "bsc":
-      return `Priced over $999, the most ${name} takes.`;
-    case "ebay":
-    case "myslabs":
-      return `Priced over the most ${name} takes.`;
-  }
+/** NEO-749 — the price ceiling's sentence. NEO-809: no platform names a cap now; only an old record shows it. */
+function priceTooHighWords(name: string): string {
+  return `Priced over the most ${name} takes.`;
 }
 
 /** Why a card didn't list on a platform, in a collector's words. */
@@ -129,7 +123,7 @@ export function problemCopy(platform: ListingPlatform): Record<ListingProblemRea
     sharedLink: `Its ${name} link points at another card too. We won't guess which one is yours.`,
     numberMismatch: `${name} numbers this card differently. We held it back so the wrong card can't list.`,
     noPrice: "No price yet. Set a common price above, or a minimum price on the card.",
-    priceTooHigh: priceTooHighWords(platform, name),
+    priceTooHigh: priceTooHighWords(name),
     noCondition: "A copy has no condition. Pick one on the card.",
     graded: "Graded cards don't list here yet. Raw copies only for now.",
     notOnSheet: `${name} doesn't show this card for this set, so it can't list there.`,
