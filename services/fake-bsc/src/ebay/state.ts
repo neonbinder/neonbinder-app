@@ -80,6 +80,16 @@ export interface EbayOrderLine {
   legacyItemId: string;
 }
 
+/** One shipping fulfilment of an order (`getShippingFulfillments`): a package with its tracking number. */
+export interface EbayFulfillment {
+  fulfillmentId: string;
+  shipmentTrackingNumber: string;
+  shippingCarrierCode: string;
+  /** ISO 8601 UTC with milliseconds. */
+  shippedDate: string;
+  lineItems: Array<{ lineItemId: string; quantity: number }>;
+}
+
 export interface EbayOrder {
   orderId: string;
   creationDate: string;
@@ -88,6 +98,7 @@ export interface EbayOrder {
   fulfillmentStatus: string;
   cancelled: boolean;
   lines: EbayOrderLine[];
+  fulfillments: EbayFulfillment[];
 }
 
 export interface EbaySellerState {
@@ -112,6 +123,8 @@ export const MAX_LOCATIONS = 20;
 export const MAX_ITEMS = 20_000;
 export const MAX_IMAGES = 5_000;
 export const MAX_ORDERS = 500;
+/** Most fulfilments the fake keeps on one order. */
+export const MAX_FULFILLMENTS = 10;
 /**
  * The JSON size the fake stores of an item's free-form `conditionDescriptors`
  * and `packageWeightAndSize` (each). NB sends well under 200 bytes; past this

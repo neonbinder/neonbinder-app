@@ -87,6 +87,33 @@ export function mountMyslabsControls(router: Router, deps: { state: StateStore; 
     res.json({ ok: true, slabId, pendingOffers: count });
   });
 
+  /**
+   * Sets `payment.tracking_number` on a paid slab, as a seller adds it after the sale. MySlabs names no
+   * carrier and no shipped date (swagger `payment`), so there is nowhere to put either. The API shows the
+   * payment only once paid, so a slab not yet paid is refused; `updated_date` moves with the change.
+   */
+  router.post("/myslabs/tracking", json, (req, res) => {
+    const b = isObj(req.body) ? req.body : {};
+    const slabId = readSlabId(b.slabId);
+    const tracking = typeof b.trackingNumber === "string" && /^[\x20-\x7e]{1,64}$/.test(b.trackingNumber) ? b.trackingNumber : null;
+    if (!isNamespace(b.ns) || slabId === null || tracking === null) {
+      res.status(400).json({ error: "body needs {ns, slabId, trackingNumber: 1-64 printable characters}" });
+      return;
+    }
+    const slab = accountOf(state.get(b.ns)).slabs.get(slabId);
+    if (!slab) {
+      res.status(404).json({ error: "no such slab" });
+      return;
+    }
+    if (slab.status !== "SOLD" || !slab.payment || slab.payment.completionDate === null) {
+      res.status(409).json({ error: "the slab is not paid" });
+      return;
+    }
+    slab.payment.trackingNumber = tracking;
+    slab.updatedAt = now();
+    res.json({ ok: true, slabId, trackingNumber: tracking });
+  });
+
   /** A namespace's slabs, newest first, as the API shows them (a paid sale's payment included, with its synthetic buyer). */
   router.get("/myslabs/slabs", (req, res) => {
     if (!isNamespace(req.query.ns)) {
