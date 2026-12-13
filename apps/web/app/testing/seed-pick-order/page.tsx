@@ -24,7 +24,10 @@ import { parsePackingCards } from "./parsePackingCards";
 //   /testing/seed-pick-order?packing=1&order=<orderNo>&card=<no>:<qty>[:<insert>][&card=...][&listed=<no>:<players>]...&redirect=<final>
 // (each `card`, repeated, is a card number and quantity on the set's Base, or,
 // with a third part, on the Insert row of that name, "FS-1:1:Future Stars";
-// each `listed`, up to 3, adds a line NB has no card for, as above). This page
+// each `listed`, up to 3, adds a line NB has no card for, as above). NEO-810:
+// `&tracking=<number>` gives that order one shipment with that tracking number
+// (8-40 letters and digits; no carrier, so the read guesses it from the number).
+// This page
 // waits for the Convex client to pick up the Clerk session, calls the auth-scoped seedMyTestPickOrder mutation
 // (the caller's own rows only; no marketplace is called), then forwards.
 //
@@ -93,6 +96,8 @@ export default function TestingSeedPickOrderPage() {
   // NEO-800: `packing=1` seeds a shipped order for the buyer's packing list.
   const packing = searchParams.get("packing") === "1";
   const packingCardParams = JSON.stringify(searchParams.getAll("card"));
+  // NEO-810: `tracking=<number>` puts one shipment on the packing order.
+  const trackingNumber = searchParams.get("tracking");
   const [status, setStatus] = useState("Initializing...");
   const ranRef = useRef(false);
 
@@ -141,6 +146,7 @@ export default function TestingSeedPickOrderPage() {
             orderNo,
             cards: packingCards ?? [],
             ...(listedLines.length > 0 ? { listedLines } : {}),
+            ...(trackingNumber ? { shipment: { trackingNumber } } : {}),
           });
           setStatus(`Seeded packing order ${orderNo}: ${result.lines} lines.`);
         } else if (ebay) {
@@ -184,6 +190,7 @@ export default function TestingSeedPickOrderPage() {
     seedEbay,
     seedPacking,
     ship,
+    trackingNumber,
   ]);
 
   return (
