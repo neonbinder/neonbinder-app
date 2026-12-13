@@ -2097,6 +2097,20 @@ describe("syncAlerts", () => {
     expect(out.sets).toEqual([]);
   });
 
+  test("NEO-809: dashboard ignores a stored eBay priceTooHigh", async () => {
+    const s = await setup();
+    await record(s, {
+      platform: "ebay",
+      variantId: s.fx.baseId,
+      status: "idle",
+      lastRunAt: NOW,
+      lastSuccessAt: NOW,
+      problems: [{ cardId: s.fx.gooden1, reason: "priceTooHigh" }],
+    });
+    const out = await s.me.query(api.dashboard.syncAlerts, {});
+    expect(out.sets).toEqual([]);
+  });
+
   test("NEO-809: priceTooHigh beside a noPrice counts 1 and names only the noPrice", async () => {
     const s = await setup();
     await record(s, {
