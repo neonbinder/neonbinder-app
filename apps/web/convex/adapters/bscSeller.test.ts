@@ -202,10 +202,10 @@ describe("the seller client's calls", () => {
     // never a stop).
     for (const body of ["", "  \n"]) {
       const r = await read(() => new Response(body, { status: 200 }));
-      expect(r).toEqual({ ok: false, failure: { kind: "bad_response", message: BSC_SELLER_COPY.variantGone, httpStatus: 200 } });
+      expect(r).toEqual({ ok: false, failure: { kind: "bad_response", message: BSC_SELLER_COPY.variantGone } });
     }
     expect(BSC_SELLER_COPY.variantGone).toMatch(/doesn't recognise this variant any more/);
-    expect(BSC_SELLER_COPY.variantGone).toMatch(/Re-link it to BuySportsCards under Multi-source sets with Attach more…/);
+    expect(BSC_SELLER_COPY.variantGone).toMatch(/Re-link it with Attach more… under Multi-source sets\.$/);
     expect(BSC_SELLER_COPY.variantGone).not.toMatch(/shape/);
 
     // A real empty array is an empty sheet, as before.
@@ -217,6 +217,13 @@ describe("the seller client's calls", () => {
     // A body that is JSON but not a sheet keeps the shape message.
     const wrongShape = await read(() => Response.json({ rows: [] }));
     expect(wrongShape).toEqual({
+      ok: false,
+      failure: { kind: "bad_response", message: "BuySportsCards' listing sheet came back in a shape NeonBinder can't read." },
+    });
+
+    // The JSON literal `null` is a body, not an absent one: shape message.
+    const jsonNull = await read(() => new Response("null", { status: 200 }));
+    expect(jsonNull).toEqual({
       ok: false,
       failure: { kind: "bad_response", message: "BuySportsCards' listing sheet came back in a shape NeonBinder can't read." },
     });
