@@ -228,6 +228,7 @@ test(
     await skipCard(page);
     // The second row's blue card: the one the run counted up front, before this row opened.
     await expectBlueCard(BLUE_INSERT);
+    await expectAccessible(page, { within: walk, label: "Set Up wizard: Tidy Up All on a blue (career gap) card" });
     await expectWalkProgress(page, 5, RUN_CARDS);
     await tidyFooterButton(page, "skip", { usable: true }).click();
     await expect(walk).toHaveCount(0);
