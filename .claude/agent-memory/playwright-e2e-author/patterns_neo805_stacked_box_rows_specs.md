@@ -1,6 +1,6 @@
 ---
 name: patterns-neo805-stacked-box-rows-specs
-description: NEO-805 stacked box rows on the demo Show box - row button vs group name, pressing a covered stacked card, IdTooltip eats the first Escape, a wrapped section squeezing the pile to 0px; Every box list is capped, find a box line via the rail
+description: NEO-805 stacked box rows on the demo Show box and Bulk box (section-whole membership proof, vitest data probe) - row button vs group name, pressing a covered stacked card, IdTooltip eats the first Escape, a wrapped section squeezing the pile to 0px; Every box list is capped, find a box line via the rail
 metadata:
   type: feedback
 ---
@@ -34,6 +34,20 @@ Specs: `tests/home/demo-box-stacked-rows.spec.ts`, `demo-box-stacked-sections.sp
   line off it. To prove one box's line, press that box on the "Boxes" rail (list name
   `/^<box>, /`, the stop gets aria-current), then Back to All boxes. Plant: drop the `boxId`
   pass-through in InventoryListTab and the line goes missing.
+
+- **Bulk box (desktop stacking), `demo-box-bulk-stacked.spec.ts`:** 1280px on both projects.
+  Prove "a section stays whole" by row membership, not by group name: locate rows by number
+  (`group` name `/^Row N, \d+ cards?$/`), assert the set divider listitem and the set's card
+  count in that row equal the count in the whole region, THEN the exact row names. A split
+  plant (each copy its own section in `flowRows`) then reds on membership, not on a renamed
+  row. Card names end ", for sale"; a parallel's name carries ", <Parallel>[ /N]," after the
+  team, so Base is `(?!.*, Refractor,)`.
+- **Probe demo data with a throwaway vitest file under `app/`** (vitest only includes app/,
+  src/, components/; console output is swallowed, so `appendFileSync` to scratchpad), then
+  `rm` it: `initialCollectionState()` + `demoCard` + `setFlow`/`flowRows` + `havePocketLabel`
+  give every row and accessible name before the first run.
+- **Show box sorted Row 5 fits at 400px** (divider + one x3 stack, 170px): no row button,
+  its divider a label; plant `fits` -> always false reds it.
 
 **Why:** NEO-805 (2026-12-13). **How to apply:** any spec on My Boxes rows at phone width.
 Related: [[patterns_sr_only_counts_as_visible_and_caret_proof]], [[probe-vite-from-a-head-snapshot]].

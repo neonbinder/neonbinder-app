@@ -12,7 +12,9 @@
 // 326px: stacked) and nothing else; Row 2 the 1993 Finest set divider and its nine cards
 // (stacked); Row 3 the Refractor, 2024 Score (with its Artist's Proof) and Gold Zone
 // sections, three sections in one stacked row (7 units, the only row with more than one
-// section); Row 4 is 1989 Score and Row 5 1996-97 Upper Deck, none of the five rows empty.
+// section); Row 4 is 1989 Score; Row 5 the 1996-97 Upper Deck divider and its one line, a
+// stack of 3 (two tiles, 170px: fits, so the row has no button and its divider stays a
+// label), none of the five rows empty.
 //
 // Nothing writes anywhere (the demo lives in sessionStorage, R7); the spec unticks Sort by
 // set at the end, leaving the demo as it found it. Public: signed out (R4).
@@ -42,6 +44,7 @@ test(
     const row1 = open.getByRole("group", { name: "Row 1, 2 cards", exact: true });
     const row2 = open.getByRole("group", { name: "Row 2, 9 cards", exact: true });
     const row3 = open.getByRole("group", { name: "Row 3, 3 cards", exact: true });
+    const row5 = open.getByRole("group", { name: "Row 5, 3 cards", exact: true });
     const row1Button = row1.getByRole("button", { name: "Row 1, 2 cards", exact: true });
     const row2Button = row2.getByRole("button", { name: "Row 2, 9 cards", exact: true });
     const chromeDivider = row1
@@ -72,6 +75,13 @@ test(
     await expect(chromeDivider).toHaveAttribute("aria-expanded", "false");
     await expect(finestDivider).toHaveAttribute("aria-expanded", "false");
     await expect(row1.getByRole("button", { name: "Chrome Rookie Autographs", exact: true })).toHaveAttribute("aria-expanded", "false");
+    // Row 5 fits: no row button, and its divider is a label, not a button; its card is a
+    // card as ever, opening its drawer on the first press.
+    const deckDivider = row5.getByRole("listitem", { name: "Set divider: 1996-97 Upper Deck", exact: true });
+    await expect(deckDivider).toBeVisible();
+    await expect(deckDivider.getByRole("button")).toHaveCount(0);
+    await expect(row5.getByRole("button", { name: "Row 5, 3 cards" })).toHaveCount(0);
+    await expect(row5.getByRole("button", { name: /^1996-97 Upper Deck #/ })).toHaveAttribute("aria-haspopup", "dialog");
     // A stacked card opens no drawer on its first press.
     await expect(raPS).not.toHaveAttribute("aria-haspopup", "dialog");
     await expectAccessible(page, { label: "Demo box sorted by set, rows stacked" });
