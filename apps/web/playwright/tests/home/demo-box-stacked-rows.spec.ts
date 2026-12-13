@@ -4,6 +4,8 @@
 // its cards overlap, front on top, with no row picker; the first press on a stacked card
 // spreads the row (no drawer), the next opens the card; Escape stacks it and hands the
 // keyboard back to the row's button. A row that fits is drawn as before: no button, pickers.
+// A spread row that a resize makes fit keeps its button until it is pressed, which stacks
+// the row and hands the keyboard to its first card.
 // The section spread of a sorted box is demo-box-stacked-sections.spec.ts.
 //
 // The Show box as the collector filed it (the demo's seed, NEO-765's notes in
@@ -151,5 +153,24 @@ test(
     await page.keyboard.press("Escape");
     await expect(row4Button).toHaveAttribute("aria-expanded", "false");
     await expect(row4Button).toBeFocused();
+
+    // --- Spread, then widened until it fits: the button stays (the keyboard is not lost);
+    // pressing it stacks the row, the button goes and the keyboard lands on its first card.
+    await page.keyboard.press("Enter");
+    await expect(row4Button).toHaveAttribute("aria-expanded", "true");
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(row4Button).toBeVisible();
+    await expect(row4Button).toHaveAttribute("aria-expanded", "true");
+    await expect(row4Button).toBeFocused();
+    await expect(row4Pickers).toHaveCount(10);
+    await row4Button.click();
+    await expect(row4Button).toHaveCount(0);
+    await expect(row4Cards.first()).toBeFocused();
+    await expect(row4Pickers).toHaveCount(10);
+    // Narrow again: the row stacks, its button back and collapsed.
+    await page.setViewportSize({ width: 400, height: 900 });
+    await expect(row4Button).toBeVisible();
+    await expect(row4Button).toHaveAttribute("aria-expanded", "false");
+    await expect(row4Pickers).toHaveCount(0);
   },
 );
