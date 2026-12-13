@@ -58,7 +58,8 @@ import "./box.css";
  *
  * NEO-765 — a box sorted by set (`box.sortBySet`) is drawn another way: its
  * cards and card-size dividers (the set's title, then each variant that has
- * cards) flow Row 1 to Row 5 in set order, split evenly. Display only, and
+ * cards) flow Row 1 to Row 5 in set order, a divider's section kept whole in
+ * one row and the rows as balanced as that allows (`flowRows`). Display only, and
  * nothing in it is moved by hand: no dragging, no row pickers, no Alt+arrows,
  * no table strip. The whole box is one drop target for a card from the hunt
  * tray. Pressing a card still opens the drawer.

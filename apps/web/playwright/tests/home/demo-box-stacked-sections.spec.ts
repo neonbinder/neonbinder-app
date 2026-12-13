@@ -6,11 +6,12 @@
 // collector filed it is demo-box-stacked-rows.spec.ts; the sort itself is
 // demo-box-sort-by-set.spec.ts, whose notes give the walk order and the rows.
 //
-// Sorted, at a 400px viewport (rows' cards column 268px, measured): Row 1 holds the 2024
-// Topps Chrome set divider, its Chrome Rookie Autographs insert divider, #RA-JH and #RA-PS,
-// then the 1993 Finest set divider and Finest #1 (six tiles, 466px: stacked); Row 2 Finest
-// #2-#8 (six cards: stacked); Row 5 1989 Score #270, the 1996-97 Upper Deck divider and its
-// card (three tiles, 248px: fits, so its divider stays a label).
+// Sorted, at a 400px viewport (rows' cards column 268px, measured), a divider's section is
+// whole in one row (NEO-805, Jason 2026-12-13): Row 1 holds the 2024 Topps Chrome set
+// divider, its Chrome Rookie Autographs insert divider, #RA-JH and #RA-PS (four tiles,
+// 326px: stacked) and nothing else; Row 2 the 1993 Finest set divider and its nine cards
+// (stacked); Row 3 the Refractor, 2024 Score (with its Artist's Proof) and Gold Zone
+// sections, three sections in one stacked row; Row 5 is empty, with no row button.
 //
 // Nothing writes anywhere (the demo lives in sessionStorage, R7); the spec unticks Sort by
 // set at the end, leaving the demo as it found it. Public: signed out (R4).
@@ -37,20 +38,29 @@ test(
     const sortBySet = page.getByRole("checkbox", { name: "Sort by set", exact: true });
     const said = (text: string) => page.getByRole("status").filter({ hasText: text });
 
-    const row1 = open.getByRole("group", { name: "Row 1, 3 cards", exact: true });
-    const row2 = open.getByRole("group", { name: "Row 2, 6 cards", exact: true });
-    const row5 = open.getByRole("group", { name: "Row 5, 4 cards", exact: true });
-    const row1Button = row1.getByRole("button", { name: "Row 1, 3 cards", exact: true });
-    const row2Button = row2.getByRole("button", { name: "Row 2, 6 cards", exact: true });
+    const row1 = open.getByRole("group", { name: "Row 1, 2 cards", exact: true });
+    const row2 = open.getByRole("group", { name: "Row 2, 9 cards", exact: true });
+    const row3 = open.getByRole("group", { name: "Row 3, 3 cards", exact: true });
+    const row5 = open.getByRole("group", { name: "Row 5, 0 cards", exact: true });
+    const row1Button = row1.getByRole("button", { name: "Row 1, 2 cards", exact: true });
+    const row2Button = row2.getByRole("button", { name: "Row 2, 9 cards", exact: true });
     const chromeDivider = row1
       .getByRole("listitem", { name: "Set divider: 2024 Topps Chrome", exact: true })
       .getByRole("button", { name: "2024 Topps Chrome", exact: true });
-    const finestDivider = row1
+    const finestDivider = row2
       .getByRole("listitem", { name: "Set divider: 1993 Finest", exact: true })
       .getByRole("button", { name: "1993 Finest", exact: true });
+    const refractorDivider = row3
+      .getByRole("listitem", { name: "Parallel divider: Refractor", exact: true })
+      .getByRole("button", { name: "Refractor", exact: true });
+    const scoreDivider = row3
+      .getByRole("listitem", { name: "Set divider: 2024 Score", exact: true })
+      .getByRole("button", { name: "2024 Score", exact: true });
     const raJH = row1.getByRole("button", { name: /^2024 Topps Chrome Chrome Rookie Autographs #RA-JH / });
     const raPS = row1.getByRole("button", { name: /^2024 Topps Chrome Chrome Rookie Autographs #RA-PS / });
-    const finest1 = row1.getByRole("button", { name: /^1993 Finest #1 / });
+    const finest1 = row2.getByRole("button", { name: /^1993 Finest #1 / });
+    const finest5Refractor = row3.getByRole("button", { name: /^1993 Finest #5 .*, Refractor/ });
+    const score301AP = row3.getByRole("button", { name: /^2024 Score #301 .*, Artist's Proof / });
     const chromeSaid = said("2024 Topps Chrome is spread out.");
 
     await sortBySet.check();
@@ -62,11 +72,9 @@ test(
     await expect(chromeDivider).toHaveAttribute("aria-expanded", "false");
     await expect(finestDivider).toHaveAttribute("aria-expanded", "false");
     await expect(row1.getByRole("button", { name: "Chrome Rookie Autographs", exact: true })).toHaveAttribute("aria-expanded", "false");
-    // Row 5 fits: no row button, and its divider is a label, not a button.
-    const deckDivider = row5.getByRole("listitem", { name: "Set divider: 1996-97 Upper Deck", exact: true });
-    await expect(deckDivider).toBeVisible();
-    await expect(deckDivider.getByRole("button")).toHaveCount(0);
-    await expect(row5.getByRole("button", { name: "Row 5, 4 cards" })).toHaveCount(0);
+    // Row 5 is empty: nothing to stack, so no row button.
+    await expect(row5).toBeVisible();
+    await expect(row5.getByRole("button")).toHaveCount(0);
     // A stacked card opens no drawer on its first press.
     await expect(raPS).not.toHaveAttribute("aria-haspopup", "dialog");
     await expectAccessible(page, { label: "Demo box sorted by set, rows stacked" });
@@ -82,7 +90,7 @@ test(
     await expect(chromeSaid).toHaveCount(1);
 
     // --- Only the section is spread: its cards stand side by side and open drawers; the
-    // next section (1993 Finest and #1) and the row itself stay stacked.
+    // next section (1993 Finest, in Row 2) and the row itself stay stacked.
     await expect(raJH).toHaveAttribute("aria-haspopup", "dialog");
     await expect(raPS).toHaveAttribute("aria-haspopup", "dialog");
     // A section wider than the row wraps and grows the row downward, so "side by side" is
@@ -122,23 +130,30 @@ test(
     await expect(chromeSaid).toHaveCount(0);
     await expect(raPS).not.toHaveAttribute("aria-haspopup", "dialog");
 
-    // --- One at a time across sections: with 2024 Topps Chrome spread, the next section's
-    // divider is still there to read and press (the rest of the row stays stacked, never
-    // squeezed away), and pressing it moves the spread to its section. 24px is the product's
-    // own floor for a divider's edge (boxStack.ts MIN_DIVIDER_EDGE, the WCAG 2.5.8 target);
-    // its last resort below that is for a row that must stay one line, and a row with a
-    // section spread wider than itself has already wrapped onto a second line.
-    await chromeDivider.click();
-    await expect(chromeDivider).toHaveAttribute("aria-expanded", "true");
-    await expect(finestDivider).toBeVisible();
-    const next = await box(finestDivider);
-    expect(next.width, "the next section's divider keeps a 24px target while a section is spread").toBeGreaterThanOrEqual(24);
-    await finestDivider.click();
-    await expect(finestDivider).toHaveAttribute("aria-expanded", "true");
+    // --- One at a time across sections: Row 3 holds three sections. With Refractor spread,
+    // the next section's divider is still there to read and press (the rest of the row stays
+    // stacked, never squeezed away), and pressing it moves the spread to its section. 24px is
+    // the product's own floor for a divider's edge (boxStack.ts MIN_DIVIDER_EDGE, the WCAG
+    // 2.5.8 target); its last resort below that is for a row that must stay one line, and a
+    // row with a section spread wider than itself has already wrapped onto a second line.
+    await refractorDivider.click();
+    await expect(refractorDivider).toHaveAttribute("aria-expanded", "true");
+    await expect(said("1993 Finest Refractor is spread out.")).toHaveCount(1);
     await expect(chromeDivider).toHaveAttribute("aria-expanded", "false");
-    await expect(said("1993 Finest is spread out.")).toHaveCount(1);
-    await expect(finest1).toHaveAttribute("aria-haspopup", "dialog");
-    await expect(raPS).not.toHaveAttribute("aria-haspopup", "dialog");
+    await expect(finest5Refractor).toHaveAttribute("aria-haspopup", "dialog");
+    await expect(score301AP).not.toHaveAttribute("aria-haspopup", "dialog");
+    await expect(scoreDivider).toBeVisible();
+    const next = await box(scoreDivider);
+    expect(next.width, "the next section's divider keeps a 24px target while a section is spread").toBeGreaterThanOrEqual(24);
+    await scoreDivider.click();
+    await expect(scoreDivider).toHaveAttribute("aria-expanded", "true");
+    await expect(refractorDivider).toHaveAttribute("aria-expanded", "false");
+    await expect(said("2024 Score is spread out.")).toHaveCount(1);
+    await expect(score301AP).toHaveAttribute("aria-haspopup", "dialog");
+    await expect(finest5Refractor).not.toHaveAttribute("aria-haspopup", "dialog");
+    // Row 2's section (Finest and its cards) is untouched throughout.
+    await expect(finestDivider).toHaveAttribute("aria-expanded", "false");
+    await expect(finest1).not.toHaveAttribute("aria-haspopup", "dialog");
 
     // --- Leave the demo as it was found ---------------------------------------------------
     await sortBySet.uncheck();

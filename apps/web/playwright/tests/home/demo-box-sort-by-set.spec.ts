@@ -2,7 +2,8 @@
 // Ticking it shows the box's cards in the Pick List's walk order (sport A-Z,
 // year newest first, set name; inside a set Base, then parallels, then each
 // insert), with a card-size divider naming each set and each variant that has
-// cards, dealt evenly over the five rows, each divider seen whole (the phone
+// cards, dealt over the five rows with each divider's section (the divider run
+// and the cards behind it) whole in one row, each divider seen whole (the phone
 // is the narrow case); the row pickers and the "Not sorted
 // into a row yet" strip go, since nothing is moved by hand while it is on. A
 // sorted box's card still opens its drawer. Undo, and unticking, bring the
@@ -14,7 +15,7 @@
 // 1993 Finest (nine base dupes, then a Refractor #5); Football 2024 Score (two
 // #301 parallels, Artist's Proof before Gold Zone by name), 1989 Score (three
 // base dupes, one a stack of 2); Hockey 1996-97 Upper Deck (a stack of 3).
-// 18 tiles of cards (21 copies) and 9 dividers: 27 tiles, 30 units, 6 a row.
+// 18 tiles of cards (21 copies) and 9 dividers: 27 tiles, 30 units, 7 sections.
 //
 // The demo is hard-coded data in the browser's sessionStorage, never Convex,
 // so nothing here writes anywhere (R7); the spec still unticks the box at the
@@ -60,17 +61,18 @@ const WALK: Tile[] = [
   card("1996-97 Upper Deck #1"),
 ];
 
-// Split evenly (Jason, 2026-12-08): 30 units (a divider is 1, a stack its
-// quantity), ceil(30 / 5) = 6 a row, a run of dividers dealt together with the
-// card it heads (a block); a block joins a row while it holds fewer than 6; a
-// row's name counts its copies only. The blocks, in units: Chrome #RA-JH 3,
-// #RA-PS 1, Finest #1 2, Finest #2-#10 one each, Refractor 2, 2024 Score
-// Artist's Proof 3, Gold Zone 2, 1989 Score #211 3, #257 and #270 one each,
-// Upper Deck 4. Row 1 takes the first three blocks (6: #RA-JH, #RA-PS, #1),
-// Row 2 Finest #2-#8 (6), Row 3 #9, #10, Refractor and Artist's Proof (7),
-// Row 4 Gold Zone, the 1989 Score block and #257 (6), Row 5 #270 and Upper
-// Deck (5).
-const ROWS = ["Row 1, 3 cards", "Row 2, 6 cards", "Row 3, 4 cards", "Row 4, 4 cards", "Row 5, 4 cards"];
+// Sections stay whole (Jason, 2026-12-13: "once a divider is in place we
+// should complete it in that row ... We should still lean towards balance, but
+// we should treat full stacks as priority over balance."): a section is a run
+// of dividers plus every card up to the next divider, in units (a divider is 1,
+// a stack its quantity): Chrome and its insert 4 (#RA-JH, #RA-PS), Finest 10
+// (#1-#10, nine cards), Refractor 2, 2024 Score with Artist's Proof 3, Gold
+// Zone 2, 1989 Score 5 (#211 a stack of 2, #257, #270), Upper Deck 4. Split
+// into five contiguous rows so the fullest is as small as it can be (10, the
+// Finest section), the front rows fullest on a tie: Row 1 Chrome (4), Row 2
+// Finest (10), Row 3 Refractor, Score and Gold Zone (7), Row 4 1989 Score and
+// Upper Deck (9), Row 5 empty. A row's name counts its copies only.
+const ROWS = ["Row 1, 2 cards", "Row 2, 9 cards", "Row 3, 3 cards", "Row 4, 7 cards", "Row 5, 0 cards"];
 
 async function expectWalk(open: Locator): Promise<void> {
   const tiles = open.getByRole("listitem");
@@ -112,9 +114,13 @@ test(
     await expect(
       open.getByRole("group", { name: ROWS[0], exact: true }).getByRole("listitem", { name: "Set divider: 2024 Topps Chrome" }),
     ).toBeVisible();
-    // A divider stands in the same row as the card it heads, never at a row's end: dealt
-    // tile by tile, Row 3 would end on the Artist's Proof divider (its 6th unit), and the
-    // Gold Zone divider would close Row 3 rather than open Row 4.
+    // A section is never split: Finest's set divider and all nine of its base cards stand in Row 2.
+    await expect(
+      open.getByRole("group", { name: ROWS[1], exact: true }).getByRole("listitem", { name: "Set divider: 1993 Finest" }),
+    ).toBeVisible();
+    await expect(open.getByRole("group", { name: ROWS[1], exact: true }).getByRole("button", { name: /^1993 Finest #\d+ / })).toHaveCount(9);
+    // A divider stands in the same row as the card it heads, and so do the sections that
+    // fit beside it: Row 3 holds Refractor, Artist's Proof and Gold Zone with their cards.
     await expect(
       open.getByRole("group", { name: ROWS[2], exact: true }).getByRole("listitem", { name: "Parallel divider: Artist's Proof" }),
     ).toBeVisible();
@@ -122,10 +128,10 @@ test(
       open.getByRole("group", { name: ROWS[2], exact: true }).getByRole("button", { name: /^2024 Score #301 .*, Artist's Proof / }),
     ).toBeVisible();
     await expect(
-      open.getByRole("group", { name: ROWS[3], exact: true }).getByRole("listitem", { name: "Parallel divider: Gold Zone" }),
+      open.getByRole("group", { name: ROWS[2], exact: true }).getByRole("listitem", { name: "Parallel divider: Gold Zone" }),
     ).toBeVisible();
     await expect(
-      open.getByRole("group", { name: ROWS[3], exact: true }).getByRole("button", { name: /^2024 Score #301 .*, Gold Zone / }),
+      open.getByRole("group", { name: ROWS[2], exact: true }).getByRole("button", { name: /^2024 Score #301 .*, Gold Zone / }),
     ).toBeVisible();
     // Every divider can be seen whole: scrolled to, it sits inside the viewport, nothing
     // clipping it. The phone (e2e-mobile) is the narrow case; the desktop must hold too.

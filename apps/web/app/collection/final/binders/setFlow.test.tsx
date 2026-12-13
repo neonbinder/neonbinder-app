@@ -1,6 +1,6 @@
 /**
  * NEO-765 — a box sorted by set: the walking order with dividers, and the
- * "Split evenly" dealing into rows. Pure logic, named `.test.tsx` so the
+ * dealing into rows, a divider's section kept whole. Pure logic, named `.test.tsx` so the
  * `app/` project collects it (no glob collects a `.test.ts` under `app/`).
  */
 import { describe, expect, it } from "vitest";
@@ -190,63 +190,80 @@ describe("setFlow: unloaded cards", () => {
   });
 });
 
-describe("flowRows: Split evenly", () => {
+describe("flowRows: sections stay whole, balance within that", () => {
   const copyTile = (quantity = 1): FlowTile => ({ kind: "copy", copy: copyOf(card({}), quantity) });
   const divider = (): FlowTile => ({ kind: "divider", key: "d", role: "base", text: "t", label: "l" });
-  const sizes = (rows: FlowTile[][]) => rows.map((r) => r.length);
+  /** A section: its divider then `n` single-copy tiles. */
+  const section = (n: number): FlowTile[] => [divider(), ...Array.from({ length: n }, () => copyTile())];
+  const units = (rows: FlowTile[][]) => rows.map((r) => r.reduce((sum, t) => sum + (t.kind === "divider" ? 1 : t.copy.quantity), 0));
 
-  it("deals perRow = ceil(units / 5) units to each row, the last row taking the rest", () => {
-    const rows = flowRows(Array.from({ length: 11 }, () => copyTile()));
-    // ceil(11 / 5) = 3
-    expect(sizes(rows)).toEqual([3, 3, 3, 2, 0]);
+  it("never splits a section across rows, a divider and all its cards share one", () => {
+    // Even units would cut the first section (6 units) in two; it stays whole.
+    const [a, b, c] = [section(5), section(1), section(1)];
+    const rows = flowRows([...a, ...b, ...c], 2);
+    expect(rows).toEqual([a, [...b, ...c]]);
+  });
+
+  it("keeps a run of dividers with the cards after it as one section", () => {
+    const [d1, d2, head, x] = [divider(), divider(), copyTile(), copyTile()];
+    const a = copyTile();
+    expect(flowRows([a, d1, d2, head, x], 2)).toEqual([[a], [d1, d2, head, x]]);
+  });
+
+  it("stands dividers with no cards after them as a section of their own", () => {
+    const [a, d1, d2] = [copyTile(), divider(), divider()];
+    expect(flowRows([a, d1, d2], 2)).toEqual([[a], [d1, d2]]);
+  });
+
+  it("leans towards balance: the largest row is as small as the sections allow", () => {
+    // Units 3, 3, 3, 3 over 3 rows: any split has a 6-unit row, and 6 is the least.
+    const rows = flowRows([...section(2), ...section(2), ...section(2), ...section(2)], 3);
+    expect(Math.max(...units(rows))).toBe(6);
+    // Units 4, 2, 2, 4 over 2 rows: 6 / 6 beats 4 / 8 and 8 / 4.
+    const balanced = flowRows([...section(3), ...section(1), ...section(1), ...section(3)], 2);
+    expect(units(balanced)).toEqual([6, 6]);
+  });
+
+  it("fills the front first when splits tie", () => {
+    // Units 2, 2, 2, 2 over 3 rows: the largest row is 4 either way, 4 / 4 / 0
+    // fills the front first (2 / 4 / 2 and 4 / 2 / 2 also hold 4 at most).
+    const rows = flowRows([...section(1), ...section(1), ...section(1), ...section(1)], 3);
+    expect(units(rows)).toEqual([4, 4, 0]);
+  });
+
+  it("keeps a section bigger than an even share whole and lets its row stack", () => {
+    const [big, s1, s2] = [section(10), section(1), section(1)];
+    const rows = flowRows([...big, ...s1, ...s2], 5);
+    expect(rows[0]).toEqual(big);
+    expect(rows.flat()).toEqual([...big, ...s1, ...s2]);
+    expect(units(rows)[0]).toBe(11);
   });
 
   it("counts a divider as one unit and a stack as its quantity", () => {
-    // 1 + 4 + 1 + 4 = 10 units, perRow 2: a divider and its 4-stack fill a row past 2 units.
-    const rows = flowRows([divider(), copyTile(4), divider(), copyTile(4)]);
-    expect(sizes(rows)).toEqual([2, 2, 0, 0, 0]);
+    // Sections of 5, 5 and 2 units over 2 rows: 5 / 7 (a stack counted as one tile would give 2 / 4).
+    const rows = flowRows([divider(), copyTile(4), divider(), copyTile(4), divider(), copyTile(1)], 2);
+    expect(units(rows)).toEqual([5, 7]);
   });
 
   it("never splits a stack, even one bigger than a row", () => {
     const big = copyTile(20);
     const rows = flowRows([copyTile(), big, copyTile()]);
-    expect(rows.flat()).toContain(big);
     expect(rows.filter((r) => r.includes(big))).toHaveLength(1);
   });
 
-  it("gives a small box one tile per row and leaves the rest empty, always 5 rows", () => {
-    const rows = flowRows([copyTile(), copyTile(), copyTile()]);
-    expect(rows).toHaveLength(5);
-    expect(sizes(rows)).toEqual([1, 1, 1, 0, 0]);
+  it("leaves rows empty when there are fewer sections than rows, always 5 rows", () => {
+    const [a, b] = [section(2), section(3)];
+    const rows = flowRows([...a, ...b]);
+    expect(rows).toEqual([a, b, [], [], []]);
   });
 
-  it("keeps a divider with the card it heads, even at a row boundary", () => {
-    // 4 stacks + 1 divider = 5 units over 2 rows, perRow 3. Dealt tile by tile the
-    // divider would end row 1 (3 units held) with its card on row 2.
-    const [a, b, head, c] = [copyTile(), copyTile(), copyTile(), copyTile()];
-    const div = divider();
-    const rows = flowRows([a, b, div, head, c], 2);
-    expect(rows).toEqual([[a, b, div, head], [c]]);
-  });
-
-  it("deals a run of dividers together with the first card after it", () => {
-    const [a, head, x] = [copyTile(), copyTile(), copyTile()];
-    const [d1, d2] = [divider(), divider()];
-    // 5 units over 2 rows, perRow 3: a, d1, d2 would fill row 1 and strand head.
-    expect(flowRows([a, d1, d2, head, x], 2)).toEqual([[a, d1, d2, head], [x]]);
-  });
-
-  it("returns 5 empty rows for no tiles", () => {
+  it("returns 5 empty rows for no tiles, and as many rows as asked for", () => {
     expect(flowRows([])).toEqual([[], [], [], [], []]);
+    expect(flowRows([], 2)).toEqual([[], []]);
   });
 
   it("keeps every tile in order across the rows", () => {
-    const tiles = Array.from({ length: 13 }, () => copyTile());
+    const tiles = [...section(4), ...section(0), ...section(7), ...section(2), ...section(5), ...section(1)];
     expect(flowRows(tiles).flat()).toEqual(tiles);
-  });
-
-  it("deals into the number of rows asked for", () => {
-    const rows = flowRows(Array.from({ length: 6 }, () => copyTile()), 2);
-    expect(sizes(rows)).toEqual([3, 3]);
   });
 });
