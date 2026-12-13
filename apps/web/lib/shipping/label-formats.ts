@@ -40,3 +40,17 @@ export const LABEL_4X6_LANDSCAPE: LabelFormat = {
 };
 
 export const DEFAULT_LABEL_FORMAT = LABEL_4X6_LANDSCAPE;
+
+/**
+ * NEO-810 — a 1×1 inch thermal sticker: the order QR that goes inside the
+ * envelope. Square, so print-html neither turns nor rotates it. The 0.05in
+ * padding keeps the code off the edge a roll printer clips; check it in print
+ * preview on the real roll.
+ */
+export const STICKER_1X1: LabelFormat = {
+  id: "1x1-sticker",
+  label: '1" × 1" (sticker)',
+  widthIn: 1,
+  heightIn: 1,
+  paddingIn: 0.05,
+};

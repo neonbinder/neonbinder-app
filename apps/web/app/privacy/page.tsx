@@ -7,7 +7,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 export const PRIVACY_CONTACT_EMAIL = "support@neonbinder.io";
 
 /** The date this policy last changed, shown at the top. Update it with the text. */
-const LAST_UPDATED = { iso: "2026-12-11", label: "December 11, 2026" };
+const LAST_UPDATED = { iso: "2026-12-13", label: "December 13, 2026" };
 
 /**
  * NEO-421 — the public privacy policy at /privacy. eBay asks for its URL
@@ -180,7 +180,8 @@ export default function PrivacyPage() {
                 counts stay right: the order number, date, status, the cards sold, their prices and the
                 totals. Things you sell on eBay that NeonBinder didn&apos;t list come back too, so you can
                 pack them. For those we keep the order number and the listing&apos;s title, quantity and
-                price. We don&apos;t store the buyer&apos;s name, address, email or phone number.
+                price. We keep the tracking number a marketplace reports for an order. We don&apos;t store the buyer&apos;s
+                name, address, email or phone number.
               </P>
               <P>
                 If you link an order to a postage label you bought, the order is joined to the address on

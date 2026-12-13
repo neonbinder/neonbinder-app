@@ -251,6 +251,7 @@ import type * as lib_publishedChecklistSections from "../lib/publishedChecklistS
 import type * as lib_r2 from "../lib/r2.js";
 import type * as lib_redactMarketplaceText from "../lib/redactMarketplaceText.js";
 import type * as lib_refusalDetail from "../lib/refusalDetail.js";
+import type * as lib_saleShipments from "../lib/saleShipments.js";
 import type * as lib_searchQueryClamp from "../lib/searchQueryClamp.js";
 import type * as lib_selectorAncestry from "../lib/selectorAncestry.js";
 import type * as lib_selectorLeagues from "../lib/selectorLeagues.js";
@@ -297,6 +298,7 @@ import type * as mlbSyncWrites from "../mlbSyncWrites.js";
 import type * as myslabsConnect from "../myslabsConnect.js";
 import type * as myslabsWebhook from "../myslabsWebhook.js";
 import type * as observability from "../observability.js";
+import type * as orderSticker from "../orderSticker.js";
 import type * as parallelChecklistBuild from "../parallelChecklistBuild.js";
 import type * as parallelCopyTitles from "../parallelCopyTitles.js";
 import type * as parallelGroupingPlan from "../parallelGroupingPlan.js";
@@ -630,6 +632,7 @@ declare const fullApi: ApiFromModules<{
   "lib/r2": typeof lib_r2;
   "lib/redactMarketplaceText": typeof lib_redactMarketplaceText;
   "lib/refusalDetail": typeof lib_refusalDetail;
+  "lib/saleShipments": typeof lib_saleShipments;
   "lib/searchQueryClamp": typeof lib_searchQueryClamp;
   "lib/selectorAncestry": typeof lib_selectorAncestry;
   "lib/selectorLeagues": typeof lib_selectorLeagues;
@@ -676,6 +679,7 @@ declare const fullApi: ApiFromModules<{
   myslabsConnect: typeof myslabsConnect;
   myslabsWebhook: typeof myslabsWebhook;
   observability: typeof observability;
+  orderSticker: typeof orderSticker;
   parallelChecklistBuild: typeof parallelChecklistBuild;
   parallelCopyTitles: typeof parallelCopyTitles;
   parallelGroupingPlan: typeof parallelGroupingPlan;

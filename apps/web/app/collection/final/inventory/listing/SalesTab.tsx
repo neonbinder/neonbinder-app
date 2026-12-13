@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowTopRightOnSquareIcon } from "@heroicons/react/24/outline";
+import { ArrowTopRightOnSquareIcon, PrinterIcon } from "@heroicons/react/24/outline";
 import NeonButton from "@/components/modules/NeonButton";
+import { printOrderSticker } from "@/lib/print/order-sticker-html";
+import { scanPageUrl } from "@/lib/shipping/scan-page-link";
 import { FOCUS } from "../../../prototypes/p1/ui";
 import { SkeletonBars } from "../../catalog/Skeleton";
 import { cardLabel } from "../../data/labels";
@@ -61,6 +63,12 @@ function either(platforms: ListingPlatform[]): string {
  * NEO-520: every eBay line shows, listed by NB or not. A line with no NB
  * card is named by the listing's own title (never called a card), and an
  * order with such a line counts "items", not "cards".
+ *
+ * NEO-810: each order's header has "Print QR": a 1 inch thermal sticker for
+ * the envelope, whose code opens the order on the buyer's tracking page
+ * (`/track/<token>`). The press asks the store for the order's token (made the
+ * first time) and shop logo, then prints; it changes no URL. A store that
+ * can't make one leaves the button out; a refusal says so beside the button.
  *
  * Hidden in a store with no listing (the demo): the page leaves the tab out.
  */
@@ -130,6 +138,19 @@ function Sales({ listing }: { listing: ListingExtension }) {
     loadMore();
   }, [wanted, found, loaded, canLoadMore, loadingMore, loadMore]);
 
+  // "Print QR": the token and logo from the store, then the sticker's print dialog.
+  const makeSticker = listing.orderSticker;
+  const printSticker = useMemo(
+    () =>
+      makeSticker
+        ? async (saleId: string) => {
+            const { token, logoUrl } = await makeSticker(saleId);
+            await printOrderSticker({ url: scanPageUrl(window.location.origin, token), logoUrl });
+          }
+        : undefined,
+    [makeSticker],
+  );
+
   const showMore = () => {
     if (page.loadingMore) return;
     asked.current = { from: shown, sawLoading: false };
@@ -180,7 +201,14 @@ function Sales({ listing }: { listing: ListingExtension }) {
         ) : (
           <ol ref={listRef} aria-label="Orders, newest first" className="space-y-3">
             {page.sales.map((sale) => (
-              <Order key={sale.id} sale={sale} cards={byId} sandbox={sandbox} picked={sale.id === wanted} />
+              <Order
+                key={sale.id}
+                sale={sale}
+                cards={byId}
+                sandbox={sandbox}
+                picked={sale.id === wanted}
+                printSticker={printSticker}
+              />
             ))}
           </ol>
         )}
@@ -226,19 +254,38 @@ function unitOf(sale: Sale): "card" | "item" {
   }
 }
 
+const STICKER_FAILED = "Couldn't print that QR. Try again.";
+
 function Order({
   sale,
   cards,
   sandbox,
   picked,
+  printSticker,
 }: {
   sale: Sale;
   cards: ReadonlyMap<CardId, Card>;
   sandbox: boolean;
   /** The order a one-order link asked for: marked, its heading focused once it shows. */
   picked: boolean;
+  /** Prints the order's QR sticker; absent where the store can't make one. */
+  printSticker?: (saleId: string) => Promise<void>;
 }) {
   const titleId = useId();
+  const [printing, setPrinting] = useState(false);
+  const [printFailed, setPrintFailed] = useState(false);
+  const print = async () => {
+    if (!printSticker || printing) return;
+    setPrinting(true);
+    setPrintFailed(false);
+    try {
+      await printSticker(sale.id);
+    } catch {
+      setPrintFailed(true);
+    } finally {
+      setPrinting(false);
+    }
+  };
   const headRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (picked) headRef.current?.focus();
@@ -275,6 +322,27 @@ function Order({
               <span className="text-ink-3">, you keep {dollars(sale.totals.netCents)}</span>
             )}
           </span>
+          {printSticker && (
+            <NeonButton
+              type="button"
+              variant="secondary"
+              outline
+              size="2"
+              aria-label={`Print QR for ${name} order ${sale.orderNo}`}
+              aria-disabled={printing || undefined}
+              aria-busy={printing || undefined}
+              onClick={() => void print()}
+              className={`${FOCUS} max-sm:min-h-11`}
+            >
+              <PrinterIcon aria-hidden="true" className="h-4 w-4" />
+              Print QR
+            </NeonButton>
+          )}
+          {printFailed && (
+            <p role="alert" className="basis-full text-sm text-notice-danger-ink">
+              {STICKER_FAILED}
+            </p>
+          )}
           {sale.platform === "myslabs" && (
             <a
               href={myslabsSlabUrl(sale.orderNo)}

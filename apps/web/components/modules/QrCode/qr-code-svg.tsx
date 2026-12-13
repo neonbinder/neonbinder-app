@@ -1,5 +1,3 @@
-"use client";
-
 import { forwardRef, useMemo } from "react";
 import qrcode from "qrcode-generator";
 import type { DotShape, FinderPatternRenderer } from "./types";
@@ -18,8 +16,40 @@ interface QrCodeSvgProps {
   centerImage?: string;
   centerText?: string;
   centerImageSize?: number;
+  /**
+   * NEO-810 — clear and pad the centre exactly as a centre image or text does,
+   * but draw nothing in it. For a caller that layers its own content over the
+   * cleared zone (the order sticker lays an HTML `<img>` there, because a
+   * printed SVG `<image>` can come out blank). Place it with `qrCenterBox`.
+   */
+  clearCenter?: boolean;
   errorCorrectionLevel?: "L" | "M" | "Q" | "H";
   className?: string;
+}
+
+/**
+ * Where the cleared centre sits, as fractions of the SVG's side (so it holds at
+ * any rendered size): `start` is the left and top edge, `size` the width and
+ * height of the square the centre image or text fills (the white pad is half a
+ * module beyond it). Computed from the same numbers the component uses.
+ */
+export function qrCenterBox({
+  data,
+  margin = 2,
+  centerImageSize = 0.3,
+  errorCorrectionLevel = "H",
+}: Pick<QrCodeSvgProps, "data" | "margin" | "centerImageSize" | "errorCorrectionLevel">): {
+  start: number;
+  size: number;
+} {
+  const qr = qrcode(0, errorCorrectionLevel);
+  qr.addData(data);
+  qr.make();
+  const count = qr.getModuleCount();
+  const total = count + margin * 2;
+  const content = count / total;
+  const size = content * centerImageSize;
+  return { start: margin / total + (content - size) / 2, size };
 }
 
 function isInFinderZone(
@@ -87,11 +117,13 @@ export const QrCodeSvg = forwardRef<SVGSVGElement, QrCodeSvgProps>(
       centerImage,
       centerText,
       centerImageSize = 0.3,
+      clearCenter = false,
       errorCorrectionLevel = "H",
       className,
     },
     ref,
   ) {
+    const hasCenter = Boolean(centerImage || centerText || clearCenter);
     const { dots, finders, moduleCount, cellSize } = useMemo(() => {
       const qr = qrcode(0, errorCorrectionLevel);
       qr.addData(data);
@@ -119,7 +151,7 @@ export const QrCodeSvg = forwardRef<SVGSVGElement, QrCodeSvgProps>(
 
           // Skip dots under center content
           if (
-            (centerImage || centerText) &&
+            hasCenter &&
             cx >= centerStart &&
             cx <= centerEnd &&
             cy >= centerStart &&
@@ -148,7 +180,7 @@ export const QrCodeSvg = forwardRef<SVGSVGElement, QrCodeSvgProps>(
         moduleCount: count,
         cellSize: cell,
       };
-    }, [data, size, margin, dotShape, dotScale, dotColor, centerImage, centerText, centerImageSize, errorCorrectionLevel]);
+    }, [data, size, margin, dotShape, dotScale, dotColor, hasCenter, centerImageSize, errorCorrectionLevel]);
 
     // Center image geometry
     const qrContentSize = moduleCount * cellSize;
@@ -179,7 +211,7 @@ export const QrCodeSvg = forwardRef<SVGSVGElement, QrCodeSvgProps>(
             rotation={pos.rotation}
           />
         ))}
-        {(centerImage || centerText) && (
+        {hasCenter && (
           <g>
             <rect
               x={imgX - imgPad}

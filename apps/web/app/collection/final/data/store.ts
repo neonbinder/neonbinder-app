@@ -629,6 +629,13 @@ export interface ListingExtension {
   /** The Sales list, newest first. Call it every render, like a hook. */
   useSales(): SalesPage;
   /**
+   * NEO-810 — the order's QR sticker: hands the signed-in owner the order's
+   * buyer-page token (made on the first press, never changed after) and their
+   * shop logo, so the Sales tab can print it. Rejects with the server's words.
+   * Optional: a store without it hides "Print QR".
+   */
+  orderSticker?(saleId: string): Promise<{ token: string; logoUrl?: string }>;
+  /**
    * The listing gate for adds into `homeId` (a variant's common price
    * included), and whether the collector syncs at all; `undefined` while
    * loading. Call it every render, like a hook.

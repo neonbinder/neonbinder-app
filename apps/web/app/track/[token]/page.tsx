@@ -5,6 +5,7 @@ import { api } from "@/convex/_generated/api";
 import { Loading, PublicNotFound, Shell } from "@/components/modules/PublicShell";
 import DeliveryRail from "@/components/modules/DeliveryRail";
 import MailEnvelope from "@/components/modules/MailEnvelope";
+import OrderShipment, { describeShipState } from "@/components/modules/OrderShipment";
 import PackingList from "@/components/modules/PackingList";
 import ScanHistory from "@/components/modules/ScanHistory";
 import { sortScansOldestFirst } from "@/components/modules/ScanTimeline";
@@ -31,6 +32,15 @@ import { describeTrackingStatus } from "@/lib/shipping/tracking-status";
  * link shows the same thing. NEO-800: the one thing a buyer can add to it is
  * `?order=<number>`, which opens that order's packing list under the scans
  * (`PackingList`); the scan timeline above it is unchanged.
+ *
+ * NEO-810: the same page and the same query also answer an order's own token
+ * (the QR sticker a seller puts inside the envelope). The answer then carries
+ * `order`, and the page adds the order's number and date, its shipping state
+ * (`OrderShipment`: preparing, shipped with the tracking number and the
+ * carrier's link, or cancelled) and its cards (`PackingList`, straight from
+ * the answer). An order on no NB label has no label view: no rail, no scans. An
+ * order on one of the seller's NB labels shows today's label view as well. A
+ * label's token answers with no `order`, and the page is exactly what it was.
  */
 
 /** A small line icon in a quiet tile, beside a note. Decorative. */
@@ -114,15 +124,18 @@ export default function BuyerScanPage() {
     );
   }
 
+  const order = page.order;
+  // The label view (envelope postmark, rail, scans) is there when the label is:
+  // always for a label's token, and for an order only when it sits on one.
+  const hasLabel = page.purchasedAt !== undefined;
   const scans = sortScansOldestFirst(page.scans);
   const described = describeTrackingStatus(page.status, "buyer");
-  const problem = described.tone === "warn";
+  const problem = hasLabel && described.tone === "warn";
   // The right-hand column holds the scans (or the no-scans note) and the "what
   // USPS scans mean" note. A problem with no scans leaves it empty, so it is not
   // rendered then and the left column takes the whole width.
   const hasScans = scans.length > 0;
-  const rightColumn =
-    hasScans || !problem ? (
+  const rightColumn = !hasLabel ? null : hasScans || !problem ? (
       <>
         {hasScans ? (
           <section className="flex flex-col gap-4 rounded-lg border border-panel-rule bg-panel p-4 shadow-offset sm:p-5">
@@ -143,27 +156,47 @@ export default function BuyerScanPage() {
         {!problem && <Expectation />}
       </>
     ) : null;
+  const shipping = order ? describeShipState(order.shipState) : undefined;
+  const heading =
+    order?.shipState === "cancelled"
+      ? "This order was cancelled"
+      : problem
+        ? "Your envelope hit a snag"
+        : order && !hasLabel
+          ? order.shipState === "shipped"
+            ? "Your cards are on the way"
+            : "Your cards are getting packed"
+          : "Your cards are in the mail";
   return (
     <Shell username="" title="Mail tracking">
       <article
         className={`grid grid-cols-[minmax(0,1fr)] gap-6 lg:gap-x-10 ${rightColumn ? "lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]" : "lg:mx-auto lg:w-full lg:max-w-2xl"}`}
       >
-        <h1 className="text-2xl font-bold lg:col-span-full">
-          {problem ? "Your envelope hit a snag" : "Your cards are in the mail"}
-        </h1>
+        <h1 className="text-2xl font-bold lg:col-span-full">{heading}</h1>
         <div className="flex flex-col gap-6">
           <MailEnvelope seller={page.seller} purchasedAt={page.purchasedAt} firstScan={scans[0]} />
-          <div className="flex flex-col gap-5 rounded-lg border border-panel-rule bg-panel p-3 shadow-offset min-[360px]:p-4 sm:p-5">
-            <p>
-              <span className="sr-only">Status: </span>
-              <TrackingStatusPill status={page.status} audience="buyer" />
-            </p>
-            <DeliveryRail status={page.status} scanCount={scans.length} problem={problem} />
-          </div>
-          <StatusAnnouncer text={described.label} />
+          {order && (
+            <OrderShipment
+              orderNo={order.orderNo}
+              orderDate={order.orderDate}
+              shipState={order.shipState}
+              shippedAt={order.shippedAt}
+              tracking={order.tracking}
+            />
+          )}
+          {hasLabel && (
+            <div className="flex flex-col gap-5 rounded-lg border border-panel-rule bg-panel p-3 shadow-offset min-[360px]:p-4 sm:p-5">
+              <p>
+                <span className="sr-only">Status: </span>
+                <TrackingStatusPill status={page.status} audience="buyer" />
+              </p>
+              <DeliveryRail status={page.status} scanCount={scans.length} problem={problem} />
+            </div>
+          )}
+          <StatusAnnouncer text={hasLabel ? described.label : (shipping?.label ?? "")} />
         </div>
         {rightColumn && <div className="flex flex-col gap-6">{rightColumn}</div>}
-        <PackingList token={token} />
+        <PackingList token={token} order={order} />
       </article>
     </Shell>
   );
