@@ -1315,7 +1315,8 @@ export const myslabsListingTargetValidator = v.union(
  *   numberMismatch historical only (NEO-719): old sync records carry it;
  *                  nothing produces it now, the card's link is trusted
  *   noPrice        no floor: no `minPriceCents` and no common price
- *   priceTooHigh   the floor is above what the platform accepts
+ *   priceTooHigh   historical only (NEO-809): nothing produces it now, BSC has
+ *                  no price ceiling; old sync records carry it
  *   noCondition    a copy with no condition NB can map to the platform's
  *   graded         a graded copy (raw only, NEO-373 does slabs)
  *   notOnSheet     the platform's sheet for this variant has no row for it

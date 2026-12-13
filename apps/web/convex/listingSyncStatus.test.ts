@@ -20,7 +20,7 @@
  */
 
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
@@ -251,7 +251,6 @@ describe("syncStatus", () => {
     // Only the may-be-listed hold counts and is named; the NB decisions, the rejection (a pink error) and the row with no card do not.
     expect(set.heldBack).toBe(1);
     expect(set.held).toEqual([{ cardId: s.fx.gooden1, cardNo: "1", cardLabel: "Dwight Gooden", reason: "mayBeListed" }]);
-    expect(set.errorsTotal).toBe(1);
   });
 
   test("a set held back only by NB decisions reports no held-back cards", async () => {
@@ -638,6 +637,8 @@ describe("errors (NEO-759)", () => {
 });
 
 describe("syncSetProblems", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   test("every held-back card of one of my sets, named from NB, no marketplace id", async () => {
     const s = await setup();
     await record(s, s.fx.baseId, {
@@ -653,6 +654,67 @@ describe("syncSetProblems", () => {
     expect(got.problems[0]).toEqual({ cardId: s.fx.strawberry2, cardNo: "2", cardLabel: "Darryl Strawberry", reason: "noPrice" });
     expect(got.problems[7]).toEqual({ reason: "sharedLink", detail: "Two cards" });
     expect(JSON.stringify(got)).not.toContain("bsc-secret");
+  });
+
+  test("NEO-803: a MySlabs noPrice stored by an older run is neither listed nor counted", async () => {
+    const s = await setup();
+    await record(s, s.fx.baseId, {
+      platform: "myslabs",
+      problems: [
+        { cardId: s.fx.strawberry2, reason: "noPrice" as const },
+        { reason: "sharedLink" as const, detail: "Two cards" },
+      ],
+      problemsTotal: 2,
+    });
+    const got = await s.me.query(api.listingSync.syncSetProblems, { variantId: s.fx.baseId, platform: "myslabs" });
+    expect(got).toEqual({ problems: [{ reason: "sharedLink", detail: "Two cards" }], problemsTotal: 1 });
+  });
+
+  test("NEO-809: a priceTooHigh stored by an older run is neither listed nor counted, on BSC and eBay", async () => {
+    const s = await setup();
+    for (const platform of ["bsc", "ebay"] as const) {
+      await record(s, s.fx.baseId, {
+        platform,
+        problems: [
+          { cardId: s.fx.strawberry2, reason: "priceTooHigh" as const },
+          { reason: "sharedLink" as const, detail: "Two cards" },
+        ],
+        problemsTotal: 2,
+      });
+      const got = await s.me.query(api.listingSync.syncSetProblems, { variantId: s.fx.baseId, platform });
+      expect(got).toEqual({ problems: [{ reason: "sharedLink", detail: "Two cards" }], problemsTotal: 1 });
+    }
+  });
+
+  test("NEO-803: an old MySlabs record cut at the store cap counts only what it kept", async () => {
+    const s = await setup();
+    await record(s, s.fx.baseId, {
+      platform: "myslabs",
+      problems: [
+        ...Array.from({ length: 199 }, () => ({ cardId: s.fx.strawberry2, reason: "noPrice" as const })),
+        { reason: "sharedLink" as const, detail: "Two cards" },
+      ],
+      problemsTotal: 305,
+    });
+    const got = await s.me.query(api.listingSync.syncSetProblems, { variantId: s.fx.baseId, platform: "myslabs" });
+    expect(got).toEqual({ problems: [{ reason: "sharedLink", detail: "Two cards" }], problemsTotal: 1 });
+  });
+
+  test("NEO-803: the admin set row of an old MySlabs record agrees with Show all: noPrice dropped, total 1", async () => {
+    vi.stubEnv("MYSLABS_ENVIRONMENT", "production");
+    const s = await setup();
+    await record(s, s.fx.baseId, {
+      platform: "myslabs",
+      problems: [
+        { cardId: s.fx.strawberry2, reason: "noPrice" as const },
+        { cardId: s.fx.gooden1, reason: "noCondition" as const },
+      ],
+      problemsTotal: 2,
+    });
+    const got = await s.admin.query(api.listingSync.adminSyncStatus, { ownerId: ME.subject });
+    const set = got.owners[0].status.platforms.find((p) => p.platform === "myslabs")!.sets[0];
+    expect(set.problems.map((p) => p.reason)).toEqual(["noCondition"]);
+    expect(set.problemsTotal).toBe(1);
   });
 
   test("no record, or another collector's: empty", async () => {

@@ -166,13 +166,18 @@ export function sheetAnswer(rows: Record<string, unknown>[]): { results: Record<
 
 // ── PUT seller/bulk-upload ─────────────────────────────────────────────────
 
-/** Dollars (string or number) → a dollar number, or null. */
+/**
+ * Dollars (string or number) → a dollar number, or null. Any finite,
+ * non-negative price is accepted: real BSC kept $1,500 and $100,000 (NEO-809),
+ * so the fake has no ceiling and never 400s a high price.
+ */
 export function readDollars(v: unknown): number | null {
   let n: number;
   if (typeof v === "number") n = v;
   else if (typeof v === "string" && /^\s*\d*\.?\d+\s*$/.test(v)) n = Number(v);
   else return null;
-  return Number.isFinite(n) && n >= 0 && n <= 100_000 ? Math.round(n * 100) / 100 : null;
+  const cents = Math.round(n * 100);
+  return Number.isFinite(n) && n >= 0 && Number.isSafeInteger(cents) ? cents / 100 : null;
 }
 
 export type PutOutcome =

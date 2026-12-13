@@ -1964,7 +1964,7 @@ describe("syncAlerts", () => {
   function record(
     s: S,
     o: {
-      platform?: "bsc" | "ebay";
+      platform?: "bsc" | "ebay" | "myslabs";
       variantId?: Id<"selectorOptions">;
       status: "idle" | "running" | "error";
       lastRunAt: number;
@@ -2054,6 +2054,107 @@ describe("syncAlerts", () => {
     // The reportable card is named first, ahead of the seller-fix holds stored before it.
     expect(out.sets[1].cards[0]).toEqual({ cardId: s.fx.gold1, reason: "rejected", detail: "Too blurry" });
     expect(typeof out.sets[0].setLabel).toBe("string");
+  });
+
+  test("NEO-803: a MySlabs noPrice stored by an older run is neither counted nor named; BSC and eBay noPrice stay", async () => {
+    const s = await setup();
+    const problems = [
+      { cardId: s.fx.gooden1, reason: "noPrice" as const },
+      { cardId: s.fx.gold1, reason: "noPrice" as const },
+    ];
+    await record(s, { platform: "myslabs", variantId: s.fx.baseId, status: "idle", lastRunAt: NOW, lastSuccessAt: NOW, problems });
+    await record(s, { platform: "bsc", variantId: s.fx.baseId, status: "idle", lastRunAt: NOW - 1, lastSuccessAt: NOW - 1, problems });
+    // A MySlabs set holding a noPrice and a may-be-listed hold keeps only the second.
+    await record(s, {
+      platform: "myslabs",
+      variantId: s.fx.goldId,
+      status: "idle",
+      lastRunAt: NOW - 2,
+      lastSuccessAt: NOW - 2,
+      problems: [
+        { cardId: s.fx.gooden1, reason: "noPrice" },
+        { cardId: s.fx.gold1, reason: "noCondition" },
+      ],
+    });
+    const out = await s.me.query(api.dashboard.syncAlerts, {});
+    expect(out.sets.map((x) => [x.platform, x.variantId, x.heldBack, x.cards.map((c) => c.reason)])).toEqual([
+      ["bsc", s.fx.baseId, 2, ["noPrice", "noPrice"]],
+      ["myslabs", s.fx.goldId, 1, ["noCondition"]],
+    ]);
+  });
+
+  test("NEO-809: a BSC record holding only priceTooHigh is not alerted", async () => {
+    const s = await setup();
+    await record(s, {
+      platform: "bsc",
+      variantId: s.fx.baseId,
+      status: "idle",
+      lastRunAt: NOW,
+      lastSuccessAt: NOW,
+      problems: [{ cardId: s.fx.gooden1, reason: "priceTooHigh" }],
+    });
+    const out = await s.me.query(api.dashboard.syncAlerts, {});
+    expect(out.sets).toEqual([]);
+  });
+
+  test("NEO-809: dashboard ignores a stored eBay priceTooHigh", async () => {
+    const s = await setup();
+    await record(s, {
+      platform: "ebay",
+      variantId: s.fx.baseId,
+      status: "idle",
+      lastRunAt: NOW,
+      lastSuccessAt: NOW,
+      problems: [{ cardId: s.fx.gooden1, reason: "priceTooHigh" }],
+    });
+    const out = await s.me.query(api.dashboard.syncAlerts, {});
+    expect(out.sets).toEqual([]);
+  });
+
+  test("NEO-809: priceTooHigh beside a noPrice counts 1 and names only the noPrice", async () => {
+    const s = await setup();
+    await record(s, {
+      platform: "bsc",
+      variantId: s.fx.baseId,
+      status: "idle",
+      lastRunAt: NOW,
+      lastSuccessAt: NOW,
+      problems: [
+        { cardId: s.fx.gooden1, reason: "priceTooHigh" },
+        { cardId: s.fx.gold1, reason: "noPrice" },
+      ],
+    });
+    const out = await s.me.query(api.dashboard.syncAlerts, {});
+    expect(out.sets.map((x) => [x.platform, x.heldBack, x.cards.map((c) => c.reason)])).toEqual([["bsc", 1, ["noPrice"]]]);
+  });
+
+  test("NEO-803: an old MySlabs record cut at the store cap counts only what it kept, never the unseen rest", async () => {
+    const s = await setup();
+    const noPrice = { cardId: s.fx.gooden1, reason: "noPrice" as const };
+    // 305 holds, 200 stored, all retired: the 105 unseen are the same holds, so nothing is alerted.
+    await record(s, {
+      platform: "myslabs",
+      variantId: s.fx.baseId,
+      status: "idle",
+      lastRunAt: NOW,
+      lastSuccessAt: NOW,
+      problems: Array.from({ length: 200 }, () => noPrice),
+      problemsTotal: 305,
+    });
+    // One stored hold is still live: it counts 1, not 106.
+    await record(s, {
+      platform: "myslabs",
+      variantId: s.fx.goldId,
+      status: "idle",
+      lastRunAt: NOW - 1,
+      lastSuccessAt: NOW - 1,
+      problems: [...Array.from({ length: 199 }, () => noPrice), { cardId: s.fx.gold1, reason: "noCondition" as const }],
+      problemsTotal: 305,
+    });
+    const out = await s.me.query(api.dashboard.syncAlerts, {});
+    expect(out.sets.map((x) => [x.platform, x.variantId, x.heldBack, x.cards.map((c) => c.reason)])).toEqual([
+      ["myslabs", s.fx.goldId, 1, ["noCondition"]],
+    ]);
   });
 
   test("a held-back set is named with its brand, as its cards' listing titles do (NEO-464)", async () => {

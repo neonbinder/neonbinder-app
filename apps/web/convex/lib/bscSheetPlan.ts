@@ -62,7 +62,6 @@ export type ListingProblemReason =
   /** A target for a card that is not in the variant's card list. */
   | "card_not_in_variant"
   | "no_price"
-  | "price_too_high"
   /** A for-sale copy with no condition. */
   | "no_condition"
   /** A graded copy (slabs list another way, NEO-373). */

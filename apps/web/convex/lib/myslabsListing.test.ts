@@ -186,11 +186,11 @@ describe("the fold: one listing per (card, key)", () => {
     expect(g.targets[0].priceCents).toBe(1200);
   });
 
-  test("a raw copy without its own price is held noPrice; the fold has no common price to fall back on (Jason Q1)", () => {
+  test("a raw copy without its own price is held noPrice and reported as nothing; the fold has no common price to fall back on (Jason Q1, NEO-803)", () => {
     const f = fold([copy({ minPriceCents: undefined })]);
     expect(f.ready).toEqual([]);
     expect(f.targets[0]).toMatchObject({ held: "noPrice", priceCents: null });
-    expect(f.holds).toEqual([{ cardId: card(1), reason: "noPrice", listingKey: "R-A" }]);
+    expect(f.holds).toEqual([]);
   });
 
   test("a raw copy with its own price lists at that price", () => {
@@ -214,11 +214,11 @@ describe("the fold: one listing per (card, key)", () => {
     ]);
   });
 
-  test("a slab without its own price is held noPrice, never the common price (Jason Q1)", () => {
+  test("a slab without its own price is held noPrice, never the common price, and reported as nothing (Jason Q1, NEO-803)", () => {
     const f = fold([copy({ graded: true, grading: { grader: "PSA", grade: "10" }, condition: undefined, minPriceCents: undefined })]);
     expect(f.ready).toEqual([]);
     expect(f.targets[0]).toMatchObject({ held: "noPrice", priceCents: null });
-    expect(f.holds).toEqual([{ cardId: card(1), reason: "noPrice", listingKey: "G-PSA-10" }]);
+    expect(f.holds).toEqual([]);
   });
 
   test("TAG makes a graded target, listed as OTHER (NEO-761)", () => {

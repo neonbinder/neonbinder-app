@@ -21,7 +21,7 @@ import { readCredentials } from "./credentials";
 import { FakeClient, assertFakeUrl, idTokenSource, isLoopback } from "./fake-client";
 import { bscSession, loadBrowserModules } from "./bsc";
 import { MAX_REQUESTS_PER_SESSION, bscCaller, describeRequest, planMisses, runRecordSession } from "./record";
-import { describeRefusal, describeUndo, describeUndoCheck, describeWrite, loadWriteRequest, runCaptureWrite, runUndoWrite, type CaptureResult, type UndoResult } from "./capture-write";
+import { describePriceVerdict, describeRefusal, describeUndo, describeUndoCheck, describeWrite, loadWriteRequest, runCaptureWrite, runUndoWrite, type CaptureResult, type UndoResult } from "./capture-write";
 import { askOnTerminal, typeOnTerminal } from "./confirm";
 import { EbayApi, EbayStop, type EbayEnv } from "./ebay-api";
 import { promptEbayCreds, readCredsFile, readProductionCreds } from "./ebay-credentials";
@@ -281,7 +281,7 @@ export function undoOutcomeLines(r: UndoResult): string[] {
     return [`nothing written: ${r.reason}`];
   }
   const first = r.ok ? `sent ${r.sent} request(s); the undo answered ${r.status}` : `the undo was sent but its answer was not read (${r.reason}); ${r.sent} request(s) sent`;
-  return [first, describeUndoCheck(r.check)];
+  return [first, describePriceVerdict(r.priceMatch), describeUndoCheck(r.check)];
 }
 
 /** True when the undo is known to have taken the row down. */

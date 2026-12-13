@@ -276,6 +276,13 @@ export function createApp(deps: AppDeps): express.Express {
       next();
       return;
     }
+    // NEO-807: emptyBody is BuySportsCards' answer alone (readFaultRules). A wildcard
+    // template that reaches another site's path answers normally there and spends
+    // no use: a counted rule is decremented only when its fault is applied.
+    if (rule.kind === "emptyBody" && area !== "api") {
+      next();
+      return;
+    }
     if (rule.timesLeft !== null) rule.timesLeft -= 1;
     log("fault_applied", { kind: rule.kind, template: target.templates[0].slice(0, 120) });
     switch (rule.kind) {
@@ -318,6 +325,12 @@ export function createApp(deps: AppDeps): express.Express {
       case "reset":
         // Same reason as the hang cap: a real socket drop restarts the instance.
         answerUnavailable(res);
+        return;
+      case "emptyBody":
+        // BuySportsCards paths only (readFaultRules, and the pass-through above),
+        // NEO-807: a 200 with no body and no content type, as BSC answers a seller
+        // sheet read for a variant slug it no longer knows.
+        res.status(200).end();
         return;
       case "unauthorized":
         // eBay and MySlabs paths only (readFaultRules): NB refreshes its token and retries.

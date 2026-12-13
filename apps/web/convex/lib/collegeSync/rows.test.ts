@@ -12,6 +12,9 @@ import {
   collegeCoachesByTeam,
   collegeLoaderRow,
   collegeRosterByTeam,
+  groupSameNameRows,
+  sameNameRunEnd,
+  sameNameRunStart,
 } from "./rows";
 import type { CollegeCoachRow, CollegeRosterRow } from "./types";
 
@@ -287,5 +290,39 @@ describe("rows adversarial (NEO-772)", () => {
       [5, 13],
       [6, 1],
     ]);
+  });
+});
+
+describe("same-name runs (NEO-806)", () => {
+  const nameOf = (r: { name: string }) => r.name;
+  const people = (...names: string[]) => names.map((name, i) => ({ name, i }));
+
+  test("rows of one normalised name become adjacent, the first of a name keeping its place", () => {
+    const rows = people("Dexter Quillfeather", "Marlo Fenwick", "dexter  QUILLFEATHER", "Ada Lowe", "Marlo Fenwick");
+    expect(groupSameNameRows(rows, nameOf).map((r) => r.i)).toEqual([0, 2, 1, 4, 3]);
+  });
+
+  test("a name the normaliser refuses equals nothing, even itself", () => {
+    const rows = people("", "Ada Lowe", "");
+    expect(groupSameNameRows(rows, nameOf).map((r) => r.i)).toEqual([0, 1, 2]);
+    expect(sameNameRunEnd(rows, nameOf, 1)).toBe(1);
+    expect(sameNameRunStart(rows, nameOf, 1)).toBe(1);
+  });
+
+  test("a part end moves forward past the run it would cut, and stays when it cuts none", () => {
+    const rows = people("A One", "B Two", "B Two", "B Two", "C Three");
+    expect(sameNameRunEnd(rows, nameOf, 2)).toBe(4);
+    expect(sameNameRunEnd(rows, nameOf, 1)).toBe(1);
+    expect(sameNameRunEnd(rows, nameOf, 4)).toBe(4);
+    expect(sameNameRunEnd(rows, nameOf, 5)).toBe(5);
+  });
+
+  test("a stop moves back to the start of the run it would cut, never to zero", () => {
+    const rows = people("A One", "B Two", "B Two", "B Two", "C Three");
+    expect(sameNameRunStart(rows, nameOf, 3)).toBe(1);
+    expect(sameNameRunStart(rows, nameOf, 1)).toBe(1);
+    expect(sameNameRunStart(rows, nameOf, 4)).toBe(4);
+    const first = people("B Two", "B Two", "C Three");
+    expect(sameNameRunStart(first, nameOf, 1)).toBe(1);
   });
 });

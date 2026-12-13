@@ -238,9 +238,9 @@ const SET_LABEL = TITLE;
  * The common price the cards list at, as typed, as the toast and the line read it,
  * and as the field reads it once saved. These are real cards on a real seller
  * account, and a killed run can leave them for sale until a later run takes them
- * down, so the price is far above what any buyer pays and under BSC's $999
- * ceiling (`checkBscPrice`, `BSC_MAX_PRICE_CENTS`); Jason, 2026-11-09, as the
- * 2026 Bowman Chrome prefix spec does. The Add cards Min price (2b) uses it too:
+ * down, so the price is far above what any buyer pays (Jason, 2026-11-09).
+ * BuySportsCards has no price cap (NEO-809); the 2026 Bowman Chrome prefix spec
+ * lists over $999 and proves it. The Add cards Min price (2b) uses it too:
  * that run saves nothing, but a copy it did save would list at it.
  */
 const PRICE = "900";

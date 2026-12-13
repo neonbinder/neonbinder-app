@@ -59,7 +59,7 @@ export function isCrewFixSyncReason(reason: string): reason is ReportableSyncRea
  * Sync status and the dashboard leave them out (Jason: "Those should stay in
  * the sync dashboard. The ones that are purely informational should go
  * away."). The seller-fix reasons (noPrice, noCondition, noPhoto,
- * priceTooHigh, setupIncomplete) are not in this list.
+ * setupIncomplete) are not in this list.
  */
 export const INFORMATIONAL_SYNC_REASONS = ["graded", "graderNotTaken"] as const;
 
@@ -72,9 +72,9 @@ export function isInformationalSyncReason(reason: string): boolean {
 
 /**
  * NEO-774 — reasons that are NB's own decision not to list a card: no price,
- * a price outside what the marketplace takes, no condition, no photo, setup
- * unfinished. The dashboard tells the seller to fix these; Inventory's Sync
- * status tab never shows them (Jason, 2026-12-10: "The same rules as
+ * no condition, no photo, setup unfinished (`priceTooHigh` is historical,
+ * NEO-809: old records carry it, `isRetiredHold` drops it). The dashboard
+ * tells the seller to fix these; Inventory's Sync status tab never shows them (Jason, 2026-12-10: "The same rules as
  * everything else. If it is an NB decision, ie missing price, price to low,
  * etc then it does not show up. However if it is an error of any sort,
  * including May be on MySlabs then it does"; NEO-759/NEO-762: NB holds are not
@@ -97,6 +97,44 @@ export function isNbDecisionSyncReason(reason: string): boolean {
  */
 export function isTabHeldSyncReason(reason: string): boolean {
   return !isReportableSyncReason(reason) && !isNbDecisionSyncReason(reason);
+}
+
+/**
+ * NEO-803 — MySlabs no longer reports a card with no price of its own: it never
+ * takes the common price, so such a card is a common NB does not send, not an
+ * error (NEO-762: an NB decision not to list is never reported card by card).
+ * A record stored before then may still carry those holds until its variant's
+ * next run rewrites it, so the readers drop them (BSC and eBay take the common
+ * price, so their `noPrice` stays).
+ *
+ * NEO-809 — `priceTooHigh`, on every platform: BSC has no price ceiling (real
+ * BSC kept $1,500 and $100,000) and no other platform produced it, so a stored
+ * one is a retired hold too. Jason: "These should not be errors. They are just
+ * the listing rules."
+ */
+export function isRetiredHold(platform: string, reason: string): boolean {
+  return (platform === "myslabs" && reason === "noPrice") || reason === "priceTooHigh";
+}
+
+/**
+ * NEO-803 — a record's held-back list and total with its retired holds
+ * (`isRetiredHold`) taken out. A record with none is returned as it is. An old
+ * record that is also cut short (`total` past what it kept; the cut is
+ * `MAX_STORED_PROBLEMS`) counts only the problems it kept: the unseen rest is
+ * almost certainly the same retired holds, and the variant's next run rewrites
+ * the record. An old record that was not cut short loses exactly its retired
+ * holds. Both readers (`syncAlerts`, `syncSetProblems`) count through this, so
+ * they cannot disagree.
+ */
+export function liveHoldsOf<P extends { reason: string }>(
+  platform: string,
+  problems: readonly P[],
+  total: number,
+): { problems: P[]; total: number } {
+  const kept = problems.filter((p) => !isRetiredHold(platform, p.reason));
+  if (kept.length === problems.length) return { problems: problems.slice(), total };
+  const truncated = total > problems.length;
+  return { problems: kept, total: truncated ? kept.length : Math.max(0, total - (problems.length - kept.length)) };
 }
 
 /** How many of a record's kept problems the Sync status tab counts as held back (`isTabHeldSyncReason`). */
@@ -210,14 +248,8 @@ function titleCapWords(platform: ListingPlatformKey): string {
   }
 }
 
-function priceTooHighWords(platform: ListingPlatformKey, name: string): string {
-  switch (platform) {
-    case "bsc":
-      return `Priced over $999, the most ${name} takes.`;
-    case "ebay":
-    case "myslabs":
-      return `Priced over the most ${name} takes.`;
-  }
+function priceTooHighWords(name: string): string {
+  return `Priced over the most ${name} takes.`;
 }
 
 export function heldBackSentence(
@@ -236,7 +268,7 @@ export function heldBackSentence(
     sharedLink: `Its ${name} link points at another card too. We won't guess which one is yours.`,
     numberMismatch: `${name} numbers this card differently. We held it back so the wrong card can't list.`,
     noPrice: "No price yet. Set a common price above, or a minimum price on the card.",
-    priceTooHigh: priceTooHighWords(platform, name),
+    priceTooHigh: priceTooHighWords(name),
     noCondition: "A copy has no condition. Pick one on the card.",
     graded: "Graded cards don't list here yet. Raw copies only for now.",
     notOnSheet: `${name} doesn't show this card for this set, so it can't list there.`,

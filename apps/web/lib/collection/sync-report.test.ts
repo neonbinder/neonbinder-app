@@ -16,6 +16,8 @@ import {
   isCrewFixSyncReason,
   isInformationalSyncReason,
   isReportableSyncReason,
+  isRetiredHold,
+  liveHoldsOf,
   QUEUE_SET_LINE_FROM,
   reportableProblems,
   storedProblems,
@@ -247,5 +249,58 @@ describe("NB decisions never show on the Sync status tab (NEO-774)", () => {
     expect(tabHeldBackOf(problems)).toBe(1);
     expect(tabHeldBackOf([{ reason: "noPrice" }, { reason: "graded" }])).toBe(0);
     expect(heldBackOf(problems.length, problems)).toBe(problems.length - 2);
+  });
+});
+
+describe("liveHoldsOf (NEO-803)", () => {
+  const noPrice = (n: number) => Array.from({ length: n }, () => ({ reason: "noPrice" }));
+
+  test("an old MySlabs record cut short counts only what it kept, less the retired holds", () => {
+    const stored = [...noPrice(199), { reason: "noCondition" }];
+    expect(liveHoldsOf("myslabs", stored, 305)).toEqual({ problems: [{ reason: "noCondition" }], total: 1 });
+    expect(liveHoldsOf("myslabs", noPrice(200), 305)).toEqual({ problems: [], total: 0 });
+  });
+
+  test("an old MySlabs record that was not cut short loses exactly its retired holds", () => {
+    const stored = [...noPrice(2), { reason: "noCondition" }];
+    expect(liveHoldsOf("myslabs", stored, 3)).toEqual({ problems: [{ reason: "noCondition" }], total: 1 });
+  });
+
+  test("a new MySlabs record, cut short, is left as it is", () => {
+    const stored = [{ reason: "noCondition" }, { reason: "sharedLink" }];
+    expect(liveHoldsOf("myslabs", stored, 305)).toEqual({ problems: stored, total: 305 });
+  });
+
+  test("a BSC record cut short with noPrice is left as it is", () => {
+    expect(liveHoldsOf("bsc", noPrice(200), 305)).toEqual({ problems: noPrice(200), total: 305 });
+  });
+});
+
+describe("priceTooHigh is retired on every platform (NEO-809)", () => {
+  test("isRetiredHold is true for priceTooHigh on bsc, ebay and myslabs, and for no other reason there", () => {
+    for (const platform of ["bsc", "ebay", "myslabs"]) {
+      expect(isRetiredHold(platform, "priceTooHigh")).toBe(true);
+      expect(isRetiredHold(platform, "noCondition")).toBe(false);
+    }
+    expect(isRetiredHold("bsc", "noPrice")).toBe(false);
+    expect(isRetiredHold("ebay", "noPrice")).toBe(false);
+  });
+
+  test("liveHoldsOf drops an old priceTooHigh on bsc and ebay, and keeps the rest", () => {
+    for (const platform of ["bsc", "ebay"]) {
+      expect(liveHoldsOf(platform, [{ reason: "priceTooHigh" }, { reason: "noPrice" }], 2)).toEqual({
+        problems: [{ reason: "noPrice" }],
+        total: 1,
+      });
+    }
+  });
+
+  test("an old record cut short that kept only priceTooHigh counts nothing, never the unseen rest", () => {
+    const stored = Array.from({ length: 200 }, () => ({ reason: "priceTooHigh" }));
+    expect(liveHoldsOf("bsc", stored, 305)).toEqual({ problems: [], total: 0 });
+  });
+
+  test("the BSC sentence for it no longer names a dollar cap", () => {
+    expect(heldBackSentence({ reason: "priceTooHigh" }, "bsc")).toBe("Priced over the most BuySportsCards takes.");
   });
 });

@@ -30,7 +30,7 @@ describe("listing copy, per platform (NEO-415)", () => {
     expect(Object.keys(problemCopy("ebay")).sort()).toEqual(reasons.sort());
     expect(PROBLEM_COPY).toEqual(problemCopy("bsc"));
     expect(PROBLEM_COPY.noLink).toBe("BuySportsCards has no match for this card yet, so there's nowhere to list it.");
-    expect(PROBLEM_COPY.priceTooHigh).toBe("Priced over $999, the most BuySportsCards takes.");
+    expect(PROBLEM_COPY.priceTooHigh).toBe("Priced over the most BuySportsCards takes.");
     expect(PROBLEM_COPY_READ_ONLY).toEqual(problemCopyReadOnly("bsc"));
   });
 

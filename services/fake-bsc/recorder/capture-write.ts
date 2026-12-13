@@ -20,9 +20,10 @@
  * undo can never take down a listing that was there before, and when the
  * sheet does not hold exactly one row for the card.
  *
- * A capture lists ONE copy at $500 or more (nobody buys it in the minutes it
- * is live) under a `NBCAPTURE-` SKU, which NB's `parseListingSku` never
- * accepts: an account later connected to NB can never mistake it for an NB
+ * A capture lists ONE copy at $500 to $100,000 (nobody buys it in the minutes
+ * it is live; the high end lets a capture probe BSC's real price ceiling,
+ * NEO-809: real BSC kept $1,500 and $100,000) under a `NBCAPTURE-` SKU, which
+ * NB's `parseListingSku` never accepts: an account later connected to NB can never mistake it for an NB
  * listing.
  *
  * `undo-write` mirrors NB's delist: the same two reads, then the fresh row at
@@ -48,8 +49,6 @@ import { shapeOf, type Shape } from "../src/shape";
 export const SELLER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 /** `SHEET_MAX_ROWS` in bscSeller.ts: the sheet read's `size`. */
 export const SHEET_MAX_ROWS = 5000;
-/** `BSC_MAX_PRICE_CENTS` in apps/web/convex/lib/bscMoney.ts: NB never sends more. */
-export const BSC_MAX_PRICE_CENTS = 99_900;
 /** `MAX_SHEET_ROW_BYTES` in apps/web/convex/lib/bscSheetPlan.ts: a longer row is unreadable. */
 export const MAX_SHEET_ROW_BYTES = 16 * 1024;
 /** `MAX_SHEET_CARD_ID` in bscSheetPlan.ts. */
@@ -75,8 +74,10 @@ const TIMEOUT_MS = { profile: 20_000, sheet: 90_000, put: 90_000, photo: 45_000 
 export const CAPTURE_SKU_RE = /^NBCAPTURE-[A-Za-z0-9_-]{1,80}$/;
 /** A capture lists exactly one copy. */
 export const CAPTURE_QUANTITY = 1;
-/** Nobody should buy a capture in the minutes it is live: $500 to NB's $999 ceiling. */
+/** Nobody should buy a capture in the minutes it is live: from $500 ... */
 export const CAPTURE_MIN_PRICE_CENTS = 50_000;
+/** ... up to $100,000, so a capture can probe BSC's real price ceiling (NEO-809; real BSC kept $1,500 and $100,000). */
+export const CAPTURE_MAX_PRICE_CENTS = 10_000_000;
 /** The only photo upload path BSC's seller app posts to, literally. */
 export const PHOTO_PATH = "common/card/undefined/product/undefined/attachment";
 
@@ -158,8 +159,8 @@ export function readListingIntent(v: unknown): ListingIntent {
   if (typeof price !== "number" || !Number.isFinite(price)) throw new Error("listing.price must be a number of dollars");
   const priceCents = Math.round(price * 100);
   if (Math.abs(priceCents - price * 100) > 1e-6) throw new Error("listing.price must be whole cents");
-  if (priceCents < CAPTURE_MIN_PRICE_CENTS || priceCents > BSC_MAX_PRICE_CENTS) {
-    throw new Error("listing.price must be from 500 to 999 dollars (high enough that nobody buys it; NB never sends more than 999)");
+  if (priceCents < CAPTURE_MIN_PRICE_CENTS || priceCents > CAPTURE_MAX_PRICE_CENTS) {
+    throw new Error("listing.price must be from 500 to 100000 dollars (high enough that nobody buys it)");
   }
   if (typeof sellerSku !== "string" || !CAPTURE_SKU_RE.test(sellerSku)) {
     throw new Error("listing.sellerSku must be a capture SKU: NBCAPTURE- then 1 to 80 letters, digits, - or _ (never an NB SKU)");
@@ -572,11 +573,25 @@ export type UndoCheck =
   | { state: "listed_other_sku" }
   | { state: "unchecked"; refusal: ReadRefusal };
 
+/** Whether the listed row's price equals the capture request's (NEO-809). Never carries the price. */
+export type PriceVerdict = "yes" | "no" | "unknown";
+
 export type UndoResult =
-  | { ok: true; sent: number; writeSent: true; status: number; check: UndoCheck }
-  | { ok: false; sent: number; writeSent: true; reason: "timeout" | "network" | "too_large"; check: UndoCheck }
+  | { ok: true; sent: number; writeSent: true; status: number; check: UndoCheck; priceMatch: PriceVerdict }
+  | { ok: false; sent: number; writeSent: true; reason: "timeout" | "network" | "too_large"; check: UndoCheck; priceMatch: PriceVerdict }
   | { ok: false; sent: number; writeSent: false; reason: "nothing_to_undo" | "not_listed" | "not_ours" }
   | { ok: false; sent: number; writeSent: false; reason: "read_refused"; refusal: ReadRefusal };
+
+/**
+ * Does the listed row's `price` (dollars, a number or a numeric string) equal
+ * the request's, compared in cents? `unknown` when the row carries no
+ * readable price. Tells whether BSC kept a high price or quietly changed it.
+ */
+export function priceVerdict(rowPrice: unknown, priceCents: number): PriceVerdict {
+  const dollars = typeof rowPrice === "number" ? rowPrice : typeof rowPrice === "string" && rowPrice.trim() !== "" ? Number(rowPrice) : NaN;
+  if (!Number.isFinite(dollars)) return "unknown";
+  return Math.round(dollars * 100) === priceCents ? "yes" : "no";
+}
 
 async function checkUndone(deps: BscDeps, intent: ListingIntent): Promise<UndoCheck> {
   const after = await readCardSheetRow(deps, intent);
@@ -606,11 +621,12 @@ export async function runUndoWrite(deps: BscDeps & { request: WriteRequest }): P
   if (sheet.row.sellerSku === null || !CAPTURE_SKU_RE.test(sheet.row.sellerSku) || sheet.row.sellerSku !== intent.sellerSku) {
     return { ok: false, sent, writeSent: false, reason: "not_ours" };
   }
+  const priceMatch = priceVerdict(sheet.row.raw.price, intent.priceCents);
   sent += 1;
   const r = await sendOnce(deps, { method: req.method, path: req.path, json: buildDelistPut(seller.sellerId, sheet.row) }, { timeoutMs: TIMEOUT_MS.put, maxBytes: MAX_BYTES.put });
   sent += 1;
   const check = await checkUndone(deps, intent);
-  return r.ok ? { ok: true, sent, writeSent: true, status: r.status, check } : { ok: false, sent, writeSent: true, reason: r.reason, check };
+  return r.ok ? { ok: true, sent, writeSent: true, status: r.status, check, priceMatch } : { ok: false, sent, writeSent: true, reason: r.reason, check, priceMatch };
 }
 
 /** One line for a read refusal, with no BSC value in it. */
@@ -636,6 +652,18 @@ export function describeRefusal(r: ReadRefusal): string {
       return "the card's sheet row carries no readable quantity";
     case "oversized_row":
       return "the card's sheet row is longer than NB reads";
+  }
+}
+
+/** One line for the price verdict: the verdict only, never a price. */
+export function describePriceVerdict(v: PriceVerdict): string {
+  switch (v) {
+    case "yes":
+      return "price on BSC matches the capture request: yes";
+    case "no":
+      return "price on BSC matches the capture request: no (BSC shows a different price)";
+    case "unknown":
+      return "price on BSC matches the capture request: unknown (no price on the row)";
   }
 }
 
