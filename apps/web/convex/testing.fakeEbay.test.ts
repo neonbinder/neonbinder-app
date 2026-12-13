@@ -458,6 +458,7 @@ describe("setMyBscFaults and the eBay fault kinds", () => {
     ["an ebayError aimed at a MySlabs path", { ...rule, match: { ...rule.match, pathTemplate: "myslabs/api/v2/slabs/:slabId" } }],
     ["an emptyBody aimed at an eBay path", { ...rule, kind: "emptyBody" as const, status: undefined, errorIds: undefined }],
     ["an emptyBody aimed at a MySlabs path", { ...rule, kind: "emptyBody" as const, status: undefined, errorIds: undefined, match: { method: "POST" as const, pathTemplate: "myslabs/api/v2/slabs" } }],
+    ["an emptyBody aimed at an identity path", { ...rule, kind: "emptyBody" as const, status: undefined, errorIds: undefined, match: { method: "POST" as const, pathTemplate: "identity/token" } }],
     ["a status on a kind that has none", { ...rule, kind: "503" as const }],
     ["a bare star", { ...rule, kind: "503" as const, status: undefined, errorIds: undefined, match: { ...rule.match, pathTemplate: "*" } }],
     ["a star that is not the last segment", { ...rule, kind: "503" as const, status: undefined, errorIds: undefined, match: { ...rule.match, pathTemplate: "ebay/*/publish" } }],

@@ -239,7 +239,7 @@ export const setFaults = internalAction({
         }
       } else if (rule.status !== undefined || rule.errorIds !== undefined) {
         return notFormed("rules");
-      } else if (rule.kind === "emptyBody" && (template.startsWith("ebay/") || template.startsWith("myslabs/"))) {
+      } else if (rule.kind === "emptyBody" && (template.startsWith("ebay/") || template.startsWith("myslabs/") || template.startsWith("identity/"))) {
         // NEO-807: a 200 with no body is BuySportsCards' answer only.
         return notFormed("rules");
       }

@@ -660,8 +660,8 @@ export function checkFakeBscFaultRules(rules: FakeBscFaultRule[]): void {
     if ((rule.kind === "myslabsRefusal" || rule.kind === "myslabsLostCreate") && !template.startsWith("myslabs/")) {
       throw new Error(`A ${rule.kind} fault's pathTemplate must start with myslabs/`);
     }
-    if (rule.kind === "emptyBody" && (template.startsWith("ebay/") || template.startsWith("myslabs/"))) {
-      throw new Error("An emptyBody fault is BuySportsCards' answer: its pathTemplate must not start with ebay/ or myslabs/");
+    if (rule.kind === "emptyBody" && (template.startsWith("ebay/") || template.startsWith("myslabs/") || template.startsWith("identity/"))) {
+      throw new Error("An emptyBody fault is BuySportsCards' answer: its pathTemplate must not start with ebay/, myslabs/ or identity/");
     }
     if (rule.kind === "ebayError") {
       if (!isWholeIn(rule.status, 400, 599) || rule.status === undefined) {

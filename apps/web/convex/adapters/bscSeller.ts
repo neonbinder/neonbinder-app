@@ -169,10 +169,12 @@ export const BSC_SELLER_COPY = {
    * "no such variant": it re-slugged the variant and the slug NB holds matches
    * nothing. The remedy is the operator's, and it names the control as the
    * panel shows it (`MULTI_SOURCE_HEADING`, `ATTACH_MORE_LABEL` in
-   * components/SetSelector/control-labels.ts).
+   * components/SetSelector/control-labels.ts; below set level the copy also
+   * names "Edit attributes"). It ends in an ASCII full stop: SyncStatusView's
+   * setLine strips only `.` before it appends its suffix.
    */
   variantGone:
-    "BuySportsCards doesn't recognise this variant any more. Re-link it with Attach more… under Multi-source sets.",
+    "BuySportsCards doesn't recognise this variant any more. Re-link it with Attach more… in Edit attributes, under Multi-source sets.",
   /** A body past `BSC_SELLER_MAX_BYTES`. */
   tooBig: "BuySportsCards sent back way more than NeonBinder can carry.",
   /** NEO-552: NB's own call gate held the call back; BSC was never asked. */

@@ -205,7 +205,7 @@ describe("the seller client's calls", () => {
       expect(r).toEqual({ ok: false, failure: { kind: "bad_response", message: BSC_SELLER_COPY.variantGone } });
     }
     expect(BSC_SELLER_COPY.variantGone).toMatch(/doesn't recognise this variant any more/);
-    expect(BSC_SELLER_COPY.variantGone).toMatch(/Re-link it with Attach more… under Multi-source sets\.$/);
+    expect(BSC_SELLER_COPY.variantGone).toMatch(/Re-link it with Attach more… in Edit attributes, under Multi-source sets\.$/);
     expect(BSC_SELLER_COPY.variantGone).not.toMatch(/shape/);
 
     // A real empty array is an empty sheet, as before.

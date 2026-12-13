@@ -441,6 +441,7 @@ describe("setFaults for eBay paths", () => {
     ["ebayError on a MySlabs template", { match: { method: "PUT", pathTemplate: "myslabs/api/v2/slabs/:slabId" } }],
     ["emptyBody on an eBay template", { kind: "emptyBody", status: undefined, errorIds: undefined }],
     ["emptyBody on a MySlabs template", { kind: "emptyBody", status: undefined, errorIds: undefined, match: { method: "POST", pathTemplate: "myslabs/api/v2/slabs" } }],
+    ["emptyBody on an identity template", { kind: "emptyBody", status: undefined, errorIds: undefined, match: { method: "POST", pathTemplate: "identity/token" } }],
     ["status on an emptyBody rule", { kind: "emptyBody", errorIds: undefined, match: { method: "POST", pathTemplate: "seller/bulk-upload/results" } }],
     ["status on a 429 rule", { kind: "429", errorIds: undefined }],
     ["errorIds on a 503 rule", { kind: "503", status: undefined }],
