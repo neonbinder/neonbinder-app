@@ -542,6 +542,50 @@ describe("faults and resets", () => {
     assert.equal((await fake.call("GET", "/api/marketplace/user/profile", { bsc: BSC })).status, 200);
   });
 
+  it("NEO-807: emptyBody answers the seller sheet 200 with no body, only in its own namespace, for `times` reads", async () => {
+    const read = (bsc) =>
+      fake.call("POST", "/api/seller/bulk-upload/results", {
+        bsc,
+        body: { condition: "near_mint", currentListings: true, productType: "raw", page: 0, size: 5000, sort: "default", filters: FILTERS },
+      });
+    assert.equal((await setFaults([{ match: { method: "POST", pathTemplate: "seller/bulk-upload/results" }, kind: "emptyBody", times: 2 }])).status, 200);
+    for (let i = 0; i < 2; i++) {
+      const r = await read(BSC);
+      assert.equal(r.status, 200);
+      assert.equal(r.body, null, "no body at all");
+      assert.equal(r.headers.get("content-length"), "0");
+      assert.equal(r.headers.get("content-type"), null);
+    }
+    // Spent (times: 2): the fake's own answer again (501, the filters are unrecorded here).
+    assert.equal((await read(BSC)).status, 501);
+    // Another test user's namespace never meets the rule.
+    await setFaults([{ match: { method: "POST", pathTemplate: "seller/bulk-upload/results" }, kind: "emptyBody" }]);
+    assert.equal((await read("tok-other-slug-w1")).status, 501);
+    // Another route of the same namespace is untouched.
+    assert.equal((await fake.call("GET", "/api/marketplace/user/profile", { bsc: BSC })).status, 200);
+  });
+
+  it("NEO-807: a counted emptyBody wildcard spends a use only where it answers, not on another site's path", async () => {
+    const read = () => fake.call("GET", "/api/i-probe", { bsc: BSC });
+    // "i*" reaches both an identity path and a BuySportsCards path.
+    assert.equal((await setFaults([{ match: { method: "*", pathTemplate: "i*" }, kind: "emptyBody", times: 1 }])).status, 200);
+    // Identity is another site's path: the rule neither answers it nor spends its use.
+    const other = await fake.call("GET", "/identity/anything", { extra: { "x-nb-fake-ns": NS } });
+    assert.notEqual(other.headers.get("content-length"), "0", "the rule did not answer an identity path");
+    // The one use is still there for BuySportsCards' own path.
+    const first = await read();
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get("content-length"), "0");
+    // Now spent: the fake's own answer.
+    assert.notEqual((await read()).headers.get("content-length"), "0");
+  });
+
+  it("NEO-807: emptyBody is a BuySportsCards answer, refused on another site's template", async () => {
+    for (const pathTemplate of ["ebay/api/sell/inventory/v1/offer", "myslabs/api/v2/slabs", "identity/x"]) {
+      assert.equal((await setFaults([{ match: { method: "GET", pathTemplate }, kind: "emptyBody" }])).status, 400, pathTemplate);
+    }
+  });
+
   it("hangs until the client gives up", async () => {
     await setFaults([{ match: { method: "GET", pathTemplate: "marketplace/user/profile" }, kind: "hang", times: 1 }]);
     await assert.rejects(

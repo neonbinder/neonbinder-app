@@ -153,6 +153,9 @@ also reads a bare array).
   the keys changes no NB behaviour. The probe's read-path list
   (`READ_PATHS` in `src/drift.ts`, `SHAPE_PATHS` in services/browser) is
   unchanged: no browser-service change and no contract bump.
+- A variant slug BSC no longer knows is answered 200 with an empty body, not
+  `{results: []}`. The fake answers it only when a spec asks, through the
+  `emptyBody` fault ("Faults", NEO-807).
 
 ### Durable misses
 
@@ -234,7 +237,7 @@ so the ones the recorder could replay are also kept in the recordings bucket.
 ## Faults
 
 `POST /__fake/faults {ns, rules:[{match:{method, pathTemplate, cardId?},
-kind: "429"|"503"|"delay"|"hang"|"reset", delayMs?, retryAfterS?, times?,
+kind: "429"|"503"|"delay"|"hang"|"reset"|"emptyBody", delayMs?, retryAfterS?, times?,
 ttlS?}]}`. eBay templates and the eBay-only kinds `ebayError` and
 `unauthorized`: "Fake eBay", "Faults on eBay paths"; MySlabs templates and the
 MySlabs kinds `forbidden` and `myslabsRefusal`: "Faults on MySlabs paths". Default TTL 10 minutes. Replaces
@@ -243,7 +246,14 @@ MySlabs kinds `forbidden` and `myslabsRefusal`: "Faults on MySlabs paths". Defau
 at once. Neither drops the socket: on Cloud Run a container-side drop
 mid-request makes the platform replace the only instance, which wipes every
 namespace's state and answers 429 while the new one starts (NEO-582), and a
-client behind Cloud Run never sees a real TCP reset anyway. Held sockets are capped per scope (namespace, prefix, or no
+client behind Cloud Run never sees a real TCP reset anyway. `emptyBody`
+(NEO-807) answers 200 with no body and no content type, which is how
+BuySportsCards answers `POST seller/bulk-upload/results` for a variant slug it
+no longer knows (it re-slugged the variant). It is a BuySportsCards answer
+only: a rule with it on an `ebay/`, `myslabs/` or `identity/` template is
+refused (400), and a wildcard that reaches another site's path answers that
+path normally. It answers before the catalogue is consulted, so the variant
+needs no recording, and it is not a failure to NB's call gate (a 200). Held sockets are capped per scope (namespace, prefix, or no
 namespace): 4 in a `hang`, 24 in a `delay` (`bscFault.slow` delays
 card-listing in waves of 10 per namespace, and a 503 there would count as a
 BSC failure). Hangs and delays together are capped at 64 for the whole
