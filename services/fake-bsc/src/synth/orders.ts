@@ -240,7 +240,14 @@ export type ShipResult =
  * added, as BSC lowers them when it is paid.
  */
 export function shipOrder(state: NamespaceState, ref: { orderId: string } | { orderNo: string }, shipment: FakeShipment, nowMs: number): ShipResult {
-  const wire = "orderId" in ref ? state.orders.get(ref.orderId) : [...state.orders.values()].find((o) => o.orderNo === ref.orderNo);
+  let wire: Record<string, unknown> | undefined;
+  if ("orderId" in ref) wire = state.orders.get(ref.orderId);
+  else {
+    // orderNo is not unique per namespace: more than one match is refused, never the first one.
+    const matches = [...state.orders.values()].filter((o) => o.orderNo === ref.orderNo);
+    if (matches.length > 1) return { ok: false, status: 409, error: "orderNo matches more than one order; use orderId" };
+    wire = matches[0];
+  }
   if (!wire) return { ok: false, status: 404, error: "no such order" };
   const next = SHIPPED_OF[wire.orderStatus as string];
   if (next === undefined) return { ok: false, status: 409, error: "the order is not in a status that ships" };
