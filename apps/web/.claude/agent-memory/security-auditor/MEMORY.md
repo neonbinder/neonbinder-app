@@ -1,1 +1,0 @@
-- [Dropped cap can overflow after scaling](dropping-an-upper-bound-can-overflow-after-scaling.md) — removing a ceiling: check isFinite after dollars*100, not before
