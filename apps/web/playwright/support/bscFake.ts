@@ -85,7 +85,7 @@ export const BSC_PATH = {
 } as const;
 
 export type BscMethod = "GET" | "POST" | "PUT" | "DELETE";
-export type BscFaultKind = "429" | "503" | "delay" | "hang" | "reset";
+export type BscFaultKind = "429" | "503" | "delay" | "hang" | "reset" | "emptyBody";
 
 /**
  * One fault rule on the worker's list, either site's, as `api.testing.setMyBscFaults`
@@ -190,6 +190,12 @@ export const bscFault = {
   hangs: (pathTemplate: string, o: RuleOptions = {}): BscFaultRule => ruleOf("hang", pathTemplate, o),
   /** Answer 503 at once, with no `Retry-After` (the fake's `reset` kind; it never drops the socket). Counts as a failure to the worker's gate. */
   answersUnavailable: (pathTemplate: string, o: RuleOptions = {}): BscFaultRule => ruleOf("reset", pathTemplate, o),
+  /**
+   * NEO-807: answer 200 with no body at all, BuySportsCards' answer to a seller sheet read
+   * (`BSC_PATH.sellerSheet`) for a variant slug it no longer knows. A 200, so it never opens
+   * the worker's call gate.
+   */
+  answersEmpty: (pathTemplate: string, o: RuleOptions = {}): BscFaultRule => ruleOf("emptyBody", pathTemplate, o),
 };
 
 /**

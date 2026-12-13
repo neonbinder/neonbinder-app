@@ -432,6 +432,14 @@ describe("setMyBscFaults and the eBay fault kinds", () => {
     expect(calls).toEqual([{ fn: "setFaults", args: { ns: fakeBscNamespaceFor(USER_B, CLOUD_URL), rules } }]);
   });
 
+  test("passes an emptyBody rule on the BSC seller sheet through to the caller's namespace (NEO-807)", async () => {
+    useFakeEnv();
+    const t = convexTest(schema, modules);
+    const rules = [{ match: { method: "POST" as const, pathTemplate: "seller/bulk-upload/results" }, kind: "emptyBody" as const, ttlS: 3600 }];
+    expect(await as(t, USER_B).action(api.testing.setMyBscFaults, { rules })).toEqual({ rules: 1 });
+    expect(calls).toEqual([{ fn: "setFaults", args: { ns: fakeBscNamespaceFor(USER_B, CLOUD_URL), rules } }]);
+  });
+
   test.each([
     ["an ebayError with a status below 400", { ...rule, status: 200 }],
     ["an ebayError with a status above 599", { ...rule, status: 600 }],
@@ -448,6 +456,9 @@ describe("setMyBscFaults and the eBay fault kinds", () => {
     ["a myslabsLostCreate carrying a status", { ...rule, kind: "myslabsLostCreate" as const, errorIds: undefined, match: { method: "POST" as const, pathTemplate: "myslabs/api/v2/slabs" } }],
     ["a myslabsRefusal carrying a status", { ...rule, kind: "myslabsRefusal" as const, errorIds: undefined, match: { method: "POST" as const, pathTemplate: "myslabs/api/v2/slabs" } }],
     ["an ebayError aimed at a MySlabs path", { ...rule, match: { ...rule.match, pathTemplate: "myslabs/api/v2/slabs/:slabId" } }],
+    ["an emptyBody aimed at an eBay path", { ...rule, kind: "emptyBody" as const, status: undefined, errorIds: undefined }],
+    ["an emptyBody aimed at a MySlabs path", { ...rule, kind: "emptyBody" as const, status: undefined, errorIds: undefined, match: { method: "POST" as const, pathTemplate: "myslabs/api/v2/slabs" } }],
+    ["an emptyBody aimed at an identity path", { ...rule, kind: "emptyBody" as const, status: undefined, errorIds: undefined, match: { method: "POST" as const, pathTemplate: "identity/token" } }],
     ["a status on a kind that has none", { ...rule, kind: "503" as const }],
     ["a bare star", { ...rule, kind: "503" as const, status: undefined, errorIds: undefined, match: { ...rule.match, pathTemplate: "*" } }],
     ["a star that is not the last segment", { ...rule, kind: "503" as const, status: undefined, errorIds: undefined, match: { ...rule.match, pathTemplate: "ebay/*/publish" } }],
