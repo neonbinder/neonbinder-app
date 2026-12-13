@@ -4,10 +4,17 @@
 // Sales -> "Print QR sticker for <Platform> order <no>" prints a 1in x 1in page
 // through a hidden print iframe the user never sees (support/print-capture.ts
 // captures it). `printOrderSticker` proves the page is that sticker, reads its
-// document as markup (`frame.content()`, no locator) for the centre image, and
-// re-renders it as printed in a page of its own so jsQR decodes the code: the
+// document as markup (`frame.content()`, no locator: a printed page has no
+// accessibility tree, so its markup is what reaches the printer) for the centre,
+// and re-renders it as printed in a page of its own so jsQR decodes the code: the
 // decoded URL is the only way a spec learns the buyer's link, so a sticker that
 // encodes the wrong thing fails there.
+//
+// The centre is one of two things, each 1-bit and opaque because a thermal head
+// prints anything transparent or filtered as a black box (Jason's first real
+// print): no shop logo, NeonBinder's Mark drawn as vector paths inside the code's
+// own SVG (black strokes on a white square, no `<img>`); a shop logo, one opaque
+// PNG `<img>` flattened to black and white in a canvas, under no CSS `filter`.
 //
 // `openAsBuyer` opens that link signed out, on the same device as the project.
 import type { Browser, BrowserContext, Locator, Page } from "@playwright/test";
@@ -73,8 +80,8 @@ function shrink(png: PNG, size: number, cut?: number): Uint8ClampedArray {
  * decode its QR code the way a scanner does, over a range of sizes and cuts
  * (110 .. 210 px, as grey and cut at 230/240/248), first read wins. Measured on
  * 16 random tokens before this helper landed: every one read at 3 or more of
- * these 44 tries, none at the full-size render. `<base>` lets a centre of
- * `/logo-mark.svg` load from the app. A code that encodes anything else
+ * these 44 tries, none at the full-size render. `<base>` resolves any relative
+ * address the document holds against the app. A code that encodes anything else
  * decodes to that, never to the order's link, so trying sizes cannot make a
  * wrong sticker pass.
  */
@@ -101,8 +108,14 @@ export async function decodeSticker(browser: Browser, origin: string, html: stri
 
 /** What `printOrderSticker` read off the printed sticker. */
 export interface PrintedSticker {
-  /** The `src` of the sticker's one centre image, as printed. */
-  centreSrc: string;
+  /** The `src` of the sticker's one centre image (a shop logo), as printed; `null` when the sticker has no image. */
+  centreSrc: string | null;
+  /**
+   * Whether the code's SVG draws NeonBinder's Mark in its centre: the
+   * `nb-sticker-mark` group with its white square (`fill="#FFFFFF"`) and black
+   * strokes (`stroke="#000000"`).
+   */
+  markDrawn: boolean;
   /** The buyer's link the QR code decodes to: `<origin>/track/<22-char token>`. */
   link: string;
 }
@@ -110,8 +123,12 @@ export interface PrintedSticker {
 /**
  * Press the order's "Print QR sticker" and prove what reached the printer: the
  * print document (never the app page), one 1in x 1in page with no margin and no
- * text, nothing failed, no navigation, one centre image over an SVG code that
- * decodes to `<origin>/track/<token>`. Returns the centre's `src` and the link.
+ * text, nothing failed, no navigation, an SVG code that decodes to
+ * `<origin>/track/<token>`, and a print-safe centre: no image at all and no
+ * `/logo-mark.svg` (the Mark is in the SVG), or exactly one `nb-sticker-logo`
+ * image that is an inline PNG under no CSS `filter`. Returns the centre image's
+ * `src` (or `null`), whether the Mark is drawn, and the link; the spec says
+ * which centre its shop should get.
  *
  * Contract: ENTRY the page is on Sales showing `order` (the order's article), with
  * `stubPrintDialog(page)` installed before the app loaded. EXIT the page is unmoved.
@@ -142,15 +159,26 @@ export async function printOrderSticker(
   expect(printed.text).toBe("");
 
   const sticker = await stickerDocument(page);
-  const centre = [...sticker.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
-  expect(centre).toHaveLength(1);
-  const src = /\bsrc="([^"]*)"/.exec(centre[0])?.[1];
-  expect(src, "the sticker's centre image has a src").toBeDefined();
   expect(sticker).toMatch(/<svg\b/i);
+  const images = [...sticker.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
+  expect(images.length, "the sticker has at most one centre image").toBeLessThanOrEqual(1);
+  let src: string | null = null;
+  if (images.length === 1) {
+    // A shop logo: flattened to an opaque PNG in a canvas, and nothing in the CSS re-filters it.
+    expect(images[0]).toMatch(/\bclass="nb-sticker-logo"/);
+    src = /\bsrc="([^"]*)"/.exec(images[0])?.[1]?.replace(/&amp;/g, "&") ?? null;
+    expect(src, "the sticker's logo is an inline PNG").toMatch(/^data:image\/png;base64,/);
+    const css = [...sticker.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1]).join("\n");
+    expect(css, "no CSS filter reaches the printed logo").not.toMatch(/\bfilter\s*:/i);
+  } else {
+    expect(sticker, "the Mark is drawn in the code, never loaded as a file").not.toContain("/logo-mark.svg");
+  }
+  const mark = /<g class="nb-sticker-mark">([\s\S]*?)<\/g><\/g>/.exec(sticker)?.[1];
+  const markDrawn = mark !== undefined && mark.includes('fill="#FFFFFF"') && mark.includes('stroke="#000000"');
   const encoded = await decodeSticker(browser, origin, sticker);
   expect(encoded, "the printed sticker's QR code decodes").not.toBeNull();
   expect(encoded).toMatch(new RegExp(`^${escapeRe(origin)}/track/[A-Za-z0-9_-]{22}$`));
-  return { centreSrc: src!.replace(/&amp;/g, "&"), link: encoded! };
+  return { centreSrc: src, markDrawn, link: encoded! };
 }
 
 /**

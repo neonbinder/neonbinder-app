@@ -10,7 +10,7 @@
 // - `sites=label-logo` (GUIDE "Seeding a fixture that no UI can create") names
 //   this worker's public profile "Dugout Card Shop" with a fixed 1x1 PNG data URI
 //   as its photo (`SCAN_FIXTURE_LOGO_URL`, convex/testing.ts), so the sticker's
-//   centre prints that logo, not NeonBinder's Mark. No label: the order is on no
+//   centre prints that logo (flattened to a black-and-white PNG), not NeonBinder's Mark. No label: the order is on no
 //   NB label, so the buyer page has no rail or scans.
 // - One order placed on the worker's own fake BuySportsCards seller (`bscFake`,
 //   NEO-552), its number minted from `env.ATTEMPT_TOKEN`, one item that names a
@@ -93,7 +93,10 @@ test(
 
       // --- The sticker: the shop's logo in the centre, the order's link in the code
       const sticker = await printOrderSticker(page, browser, origin, order, { platform: "BuySportsCards", orderNo });
-      expect(sticker.centreSrc).toBe(LOGO);
+      // Printed flattened (1-bit black and white, opaque, from a canvas), so never the photo's own bytes; no Mark.
+      expect(sticker.centreSrc).toMatch(/^data:image\/png;base64,/);
+      expect(sticker.centreSrc).not.toBe(LOGO);
+      expect(sticker.markDrawn).toBe(false);
 
       // --- A buyer scans it: signed out, same device as this project ------------
       const buyerSide = await buyerContext(browser, baseURL, isMobile);

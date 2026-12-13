@@ -9,7 +9,7 @@
 // - `sites=label-scans` files "Scan Fixture Buyer" on this worker's main account:
 //   a label with four USPS scans ending "Delivery, OLYMPIA, WA"
 //   (out_for_delivery), and names the public profile "Dugout Card Shop" with NO
-//   photo, so the sticker's centre is NeonBinder's Mark (`/logo-mark.svg`).
+//   photo, so the sticker's centre is NeonBinder's Mark, drawn in the code's SVG.
 //   (The brief named `label-packing`; that label has no scans, so "Every scan"
 //   could never show. labels/buyer-scan-page reads this label too, read-only.)
 // - `/testing/seed-pick-order?packing=1&tracking=<number>` (seedMyTestPackingOrder)
@@ -87,10 +87,11 @@ test(
       await page.goto(SALES);
       await expect(page.getByRole("heading", { level: 2, name: "What sold", exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
       const order = page.getByRole("article", { name: `BuySportsCards order ${orderNo}`, exact: true });
-      // The sticker (./order-sticker.ts): a 1in page with no text, one centre image, a code that decodes to the
-      // order's link. The centre is the Mark, since this shop has no logo.
+      // The sticker (./order-sticker.ts): a 1in page with no text and a code that decodes to the order's link.
+      // This shop has no logo, so the centre is the Mark drawn in the SVG (black strokes on white), with no image.
       const sticker = await printOrderSticker(page, browser, origin, order, { platform: "BuySportsCards", orderNo });
-      expect(sticker.centreSrc).toBe("/logo-mark.svg");
+      expect(sticker.centreSrc).toBeNull();
+      expect(sticker.markDrawn).toBe(true);
       const encoded = sticker.link;
 
       // --- A buyer scans it: signed out, same device as this project ------------
