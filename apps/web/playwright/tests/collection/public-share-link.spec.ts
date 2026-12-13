@@ -702,7 +702,10 @@ test(
     await linkName.fill(readable);
     await linkName.press("Enter");
     await expect(
-      page.getByRole("alert").filter({ hasText: `Another of your binders already uses ${readable}. Pick a different link name.` }),
+      // NEO-804: binders and boxes share one link-name space per owner.
+      page
+        .getByRole("alert")
+        .filter({ hasText: `Another of your binders or boxes already uses ${readable}. Pick a different link name.` }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Done", exact: true }).click();
     // NEO-362: label and rename controls live in the binder's settings.

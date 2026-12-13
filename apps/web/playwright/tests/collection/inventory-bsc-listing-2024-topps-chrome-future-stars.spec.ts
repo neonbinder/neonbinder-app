@@ -81,7 +81,7 @@
 //      testing control resolves it to this worker's own BuySportsCards listing
 //      of that card (exactly one, else it refuses), since BuySportsCards' own
 //      card id is on no screen.
-//   4. They turn the box's "Listed on marketplaces" off, Sync again, and the
+//   4. They turn the box's "Listed on marketplaces" off in its Box settings, Sync again, and the
 //      set reads "Synced, 0 listed", the tile is back at the baseline, and
 //      Admin's count line has the second card taken to 0 (the first is already
 //      0 on both sides: the sale lowered it).
@@ -216,7 +216,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
-import { backToBoxes, cardsWord, checklistTitle, clearChecklistCommonPrice, confirmRemoved, createBox, deleteOpenBox, drillToCollectorChecklist, emptyBoxCards, expectNothingSent, expectRunOrSellerWait, finishedRun, followRunToRest, goViaShell, intakeDropzone, inventoryTabs, listedNowCount, nameOf, openAdminSyncStatus, ordinaryBaseRows, pickIntakeSet, pressSync, putOtherBoxesInPerson, quantityField, queueSettled, shortNameOf, syncRun, syncStatusTab, TOPPS_CHROME_2024_FUTURE_STARS, walkForCleanup, type FinishedRun } from "../../support/collection";
+import { backToBoxes, cardsWord, checklistTitle, clearChecklistCommonPrice, confirmRemoved, createBox, deleteOpenBox, drillToCollectorChecklist, emptyBoxCards, expectNothingSent, expectRunOrSellerWait, finishedRun, followRunToRest, goViaShell, intakeDropzone, inventoryTabs, listedNowCount, nameOf, openAdminSyncStatus, openBoxSettings, ordinaryBaseRows, pickIntakeSet, pressSync, putOtherBoxesInPerson, quantityField, queueSettled, shortNameOf, syncRun, syncStatusTab, TOPPS_CHROME_2024_FUTURE_STARS, walkForCleanup, type FinishedRun } from "../../support/collection";
 import { BSC_PATH, bscFault } from "../../support/bscFake";
 import { removeBscSignIn, saveBscSignIn } from "../../support/credentials";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -1135,16 +1135,22 @@ test(
     await expect(boxSpine(1)).toBeVisible();
     await boxSpine(1).click();
     await expect(page.getByRole("heading", { level: 2, name: boxName, exact: true })).toBeVisible();
-    const listed = page.getByRole("checkbox", { name: "Listed on marketplaces", exact: true });
+    // NEO-804: the setting lives in the box's Box settings dialog, off the page. It saves
+    // as flipped; the page's status line is heard once the dialog has closed (Escape).
+    await expect(page.getByRole("checkbox", { name: "Listed on marketplaces" })).toHaveCount(0);
+    const settings = await openBoxSettings(page, boxName);
+    const listed = settings.getByRole("checkbox", { name: "Listed on marketplaces", exact: true });
     // On by default.
     await expect(listed).toBeChecked();
-    await expect(page.getByText("Everything in this box lists on the marketplaces you sell on.")).toBeVisible();
-    await expectAccessible(page, { label: "My Boxes, box listed on marketplaces" });
+    await expect(listed).toHaveAccessibleDescription("Everything in this box lists on the marketplaces you sell on.");
+    await expectAccessible(page, { within: settings, label: "Box settings, box listed on marketplaces" });
     await listed.uncheck();
-    await expect(said(`${boxName} is in-person only now.`)).toBeVisible();
     await expect(listed).not.toBeChecked();
-    await expect(page.getByText(/^In-person only\. Nothing in this box lists online/)).toBeVisible();
-    await expectAccessible(page, { label: "My Boxes, box in-person only" });
+    await expect(listed).toHaveAccessibleDescription(/^In-person only\. Nothing in this box lists online/);
+    await expectAccessible(page, { within: settings, label: "Box settings, box in-person only" });
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeHidden();
+    await expect(said(`${boxName} is in-person only now.`)).toBeVisible();
 
     await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=checklists/);

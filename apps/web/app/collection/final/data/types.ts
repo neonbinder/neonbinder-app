@@ -607,11 +607,11 @@ export interface Container {
    */
   count: ContainerCount | null;
   /**
-   * NEO-360 — a binder's link name (the real collection only; absent
-   * until minted, and never on Main, a box or a system shelf).
+   * NEO-360 — a binder's or box's link name (the real collection only; absent
+   * until minted, and never on Main, Unsorted or another system shelf).
    */
   slug?: string;
-  /** NEO-360 — anyone with the link can read it (a binder or the Want List). */
+  /** NEO-360 — anyone with the link can read it (a binder, a box or the Want List). */
   isPublic?: boolean;
   /**
    * NEO-370 — a box only: false when it is in-person inventory, whose copies
@@ -887,14 +887,14 @@ export interface Capabilities {
    */
   binderSettings: boolean;
   /**
-   * The demo's example Share button for a binder, the Want List, Up for Trade
-   * or a set: it shows what a link would look like and makes no page.
+   * The demo's example Share button for a binder, a box you made (NEO-804),
+   * the Want List, Up for Trade or a set: it shows what a link would look like and makes no page.
    */
   share: boolean;
   /**
-   * NEO-360 — real share links (`useSharing()`): a binder's, the Want List's
-   * and Up for Trade's public pages, each with its own switch. Never Main, a
-   * box or a set.
+   * NEO-360 — real share links (`useSharing()`): a binder's, a box's you made
+   * (NEO-804), the Want List's and Up for Trade's public pages, each with its
+   * own switch. Never Main, Unsorted or a set.
    */
   shareLinks: boolean;
   /**

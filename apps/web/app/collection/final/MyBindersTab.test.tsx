@@ -851,7 +851,7 @@ describe("boxes and binders you make", () => {
 
   it("deleting a box with cards in it sends them to Unsorted, still for sale, and can't be undone", async () => {
     renderBinders("/inventory?tab=boxes&b=box-show");
-    fireEvent.click(screen.getByRole("button", { name: "Rename or delete Show box" }));
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete this box" }));
     expect(screen.getByRole("heading", { name: "Delete Show box?" })).toBeTruthy();
     expect(screen.getByText(/You can't undo this\./)).toBeTruthy();
@@ -878,7 +878,7 @@ describe("boxes and binders you make", () => {
     fireEvent.click(within(screen.getByRole("navigation", { name: "Inventory sections" })).getByRole("link", { name: "My Boxes" }));
     fireEvent.click(screen.getByRole("button", { name: /^Show box, box,/ }));
     expect(search()).toBe("?tab=boxes&b=box-show");
-    fireEvent.click(screen.getByRole("button", { name: "Rename or delete Show box" }));
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete this box" }));
     fireEvent.click(screen.getByRole("button", { name: "Yes, delete it" }));
     await waitFor(() => expect(statusSays(/^Show box is off the shelf\./)).toBe(true));
@@ -910,17 +910,17 @@ describe("boxes and binders you make", () => {
 
   it("the delete confirm for a box says its cards go to Unsorted", () => {
     renderBinders("/inventory?tab=boxes&b=box-show");
-    fireEvent.click(screen.getByRole("button", { name: "Rename or delete Show box" }));
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete this box" }));
     expect(screen.getByText(/go(es)? into Unsorted, still for sale\./)).toBeTruthy();
   });
 
   it("'Keep it' backs out of the delete confirm without deleting", () => {
     renderBinders("/inventory?tab=boxes&b=box-show");
-    fireEvent.click(screen.getByRole("button", { name: "Rename or delete Show box" }));
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete this box" }));
     fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
-    expect(screen.getByRole("heading", { name: "Rename or delete Show box" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Show box settings" })).toBeTruthy();
   });
 
   it("offers no rename or delete on a system container", () => {
@@ -931,10 +931,146 @@ describe("boxes and binders you make", () => {
     expect(screen.getByRole("button", { name: "Edit label for Main" })).toBeTruthy();
   });
 
-  it("offers no rename or delete on Unsorted, the inventory's Main", () => {
+  it("offers no rename or delete on Unsorted, the inventory's Main: its Box settings are the toggles and the label", () => {
     renderBinders("/inventory?tab=boxes&b=box-unsorted");
     expect(screen.getByRole("region", { name: "Unsorted, open" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Rename or delete/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Unsorted settings" });
+    expect(within(dialog).getByRole("checkbox", { name: "Sort by set" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Edit label for Unsorted" })).toBeTruthy();
+    expect(within(dialog).getByRole("link", { name: "Print label for Unsorted" })).toBeTruthy();
+    expect(within(dialog).queryByLabelText("Box name")).toBeNull();
+    expect(within(dialog).queryByLabelText("What's in it (optional)")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /^Delete this/ })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Save" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a box's Box settings hold, in order, Sort by set, Edit label, Print label, the name and Delete", () => {
+    renderBinders("/inventory?tab=boxes&b=box-show");
+    // None of it is on the page behind the dialog.
+    expect(screen.queryByRole("checkbox", { name: "Sort by set" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit label for Show box" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Print label for Show box" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Show box settings" });
+    const order = [
+      within(dialog).getByRole("checkbox", { name: "Sort by set" }),
+      within(dialog).getByRole("button", { name: "Edit label for Show box" }),
+      within(dialog).getByRole("link", { name: "Print label for Show box" }),
+      within(dialog).getByLabelText("Box name"),
+      within(dialog).getByRole("button", { name: "Delete this box" }),
+    ];
+    order.slice(1).forEach((el, i) => {
+      expect(order[i].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+    // The name saves as the dialog closes: Done is the one dismiss button, and there is no Save.
+    expect(within(dialog).getByRole("button", { name: "Done" })).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Save" })).toBeNull();
+  });
+
+  it("an open box says N Cards for Sale, and never says everything in it is for sale", () => {
+    renderBinders("/inventory?tab=boxes&b=box-show");
+    const cards = initialCollectionState()
+      .copies.filter((c) => c.homeId === SHOW_BOX_ID)
+      .reduce((n, c) => n + c.quantity, 0);
+    expect(screen.getAllByText(`${cards} Cards for Sale`).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Everything in here is for sale/)).toBeNull();
+  });
+
+  // The settings status is first in the dialog; the name-limit status sits after the name field.
+  it("says a flip inside the dialog, since the page's status line is inert behind it", async () => {
+    renderBinders("/inventory?tab=boxes&b=box-show");
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Show box settings" });
+    // The regions are there before anything is said.
+    expect(within(dialog).getAllByRole("status")[0].textContent).toBe("");
+    const toggleAlert = () => within(dialog).getAllByRole("alert").find((el) => el.classList.contains("sr-only"))!;
+    expect(toggleAlert().textContent).toBe("");
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Sort by set" }));
+    await waitFor(() => expect(within(dialog).getAllByRole("status")[0].textContent).toBe("Show box is sorted by set."));
+    // The page's own line says the same words.
+    expect(statusSays(/^Show box is sorted by set\.$/)).toBe(true);
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Sort by set" }));
+    await waitFor(() => expect(within(dialog).getAllByRole("status")[0].textContent).toBe("Show box is back to your rows."));
+    expect(toggleAlert().textContent).toBe("");
+  });
+
+  it("names the dismiss button Done, with no Save or Close; Unsorted keeps Done and a binder keeps Cancel and Save", () => {
+    renderBinders("/inventory?tab=boxes&b=box-show");
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Show box settings" });
+    expect(within(dialog).getByRole("button", { name: "Done" })).toBeTruthy();
+    for (const name of ["Save", "Cancel", "Close"]) expect(within(dialog).queryByRole("button", { name })).toBeNull();
+    // The share-link line is a binder's: a box's settings leave it out.
+    expect(within(dialog).queryByText(/Renaming keeps its share link/)).toBeNull();
+    cleanup();
+    renderBinders("/inventory?tab=boxes&b=box-unsorted");
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
+    const unsorted = screen.getByRole("dialog", { name: "Unsorted settings" });
+    expect(within(unsorted).queryByRole("button", { name: "Close" })).toBeNull();
+    expect(within(unsorted).getByRole("button", { name: "Done" })).toBeTruthy();
+    cleanup();
+    renderBinders("/collection?tab=binders&b=binder-slab-case");
+    fireEvent.click(screen.getByRole("button", { name: "Binder settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rename or delete Slab case" }));
+    const rename = screen.getByRole("dialog", { name: "Rename or delete Slab case" });
+    expect(within(rename).getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(within(rename).getByRole("button", { name: "Save" })).toBeTruthy();
+    expect(within(rename).queryByRole("button", { name: "Done" })).toBeNull();
+  });
+
+  it("Done saves a changed name as it closes, and the box reads by its new name", async () => {
+    renderBinders("/inventory?tab=boxes&b=box-show");
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Show box settings" });
+    fireEvent.change(within(dialog).getByLabelText("Box name"), { target: { value: "Dime box" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(statusSays(/^Show box is now Dime box\./)).toBe(true));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("region", { name: "Dime box, open" })).toBeTruthy();
+  });
+
+  it("Escape saves a changed description as it closes", async () => {
+    renderBinders("/inventory?tab=boxes&b=box-show");
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Show box settings" });
+    fireEvent.change(within(dialog).getByLabelText("What's in it (optional)"), { target: { value: "Dupes for Saturday" } });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(statusSays(/^Saved Show box\./)).toBe(true));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("closing Box settings with the name and description as they were makes no write", async () => {
+    renderBinders("/inventory?tab=boxes&b=box-show");
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Show box settings" })).getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // A write would have said so on the status line.
+    await act(async () => {});
+    expect(statusSays(/^Saved Show box\.|^Show box is now/)).toBe(false);
+  });
+
+  it("a toggle's toast carries no Undo while Box settings is open (the scrim hides it; the dialog says the change)", async () => {
+    renderBinders("/inventory?tab=boxes&b=box-show");
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Show box settings" });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Sort by set" }));
+    await waitFor(() => expect(statusSays(/^Show box is sorted by set\.$/)).toBe(true));
+    expect(screen.queryAllByRole("button", { name: "Undo" })).toHaveLength(0);
+    // Still none once the dialog is closed: the write landed while it was open.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryAllByRole("button", { name: "Undo" })).toHaveLength(0);
+  });
+
+  it("Escape closes Box settings", () => {
+    renderBinders("/inventory?tab=boxes&b=box-show");
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 
@@ -1304,17 +1440,22 @@ describe("My Boxes (NEO-364)", () => {
     expect(screen.queryByText(/Not in your binders/)).toBeNull();
   });
 
-  it("offers no Share on a box, Unsorted, or Up for Trade drawn as a box", () => {
+  it("a box you made has Share, next to Box settings; Unsorted and Up for Trade drawn as a box have none", () => {
     renderBinders("/inventory?tab=boxes&b=box-show");
     expect(screen.getByRole("region", { name: "Show box, open" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Share / })).toBeNull();
+    const share = screen.getByRole("button", { name: "Share Show box" });
+    const settings = screen.getByRole("button", { name: "Box settings" });
+    expect(share.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(share.closest("div.ml-auto")).toBe(settings.closest("div.ml-auto"));
     cleanup();
     renderBinders("/inventory?tab=boxes&b=box-unsorted");
     expect(screen.queryByRole("button", { name: /^Share / })).toBeNull();
+    expect(screen.getByRole("button", { name: "Box settings" })).toBeTruthy();
     cleanup();
     renderBinders("/inventory?tab=boxes&b=binder-trade-bait");
     expect(screen.getByRole("group", { name: /^Up for Trade, \d+ cards?$/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Share / })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Box settings" })).toBeNull();
   });
 
   it("a sale from a box's drawer is said once, in the drawer, not again on the page behind it", async () => {
@@ -1375,10 +1516,10 @@ describe("the status line while a shelf write saves (NEO-460)", () => {
     expect(screen.getAllByRole("button", { name: "Undo" }).length).toBeGreaterThan(0);
 
     // The create navigates into the new box after it says so: wait for its desk.
-    fireEvent.click(await screen.findByRole("button", { name: "Rename or delete Dime box" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Box settings" }));
     const edit = screen.getByRole("dialog");
     fireEvent.change(within(edit).getByLabelText("Box name"), { target: { value: "Nickel box" } });
-    fireEvent.click(within(edit).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(edit).getByRole("button", { name: "Done" }));
     // Saving: the create's words stay, its Undo does not.
     await waitFor(() => expect(hold.release).toBeDefined());
     expect(statusSays(/^Dime box is on the shelf/)).toBe(true);
@@ -1387,6 +1528,65 @@ describe("the status line while a shelf write saves (NEO-460)", () => {
     await act(async () => hold.release!());
     await waitFor(() => expect(statusSays(/^Dime box is now Nickel box\./)).toBe(true));
     expect(screen.getAllByRole("button", { name: "Undo" }).length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * NEO-804 — Box settings saves a changed name as it closes; a refusal keeps it
+ * open. The demo store never refuses a name, so the store is wrapped to.
+ */
+describe("a refused save from Box settings (NEO-804)", () => {
+  const REFUSAL = "That name is too long. Keep it under 60 characters.";
+  function RefuseWrites({ children }: { children: ReactNode }) {
+    const store = useCollectionStore();
+    const actions = {
+      ...store.actions,
+      updateContainer: () => Promise.reject(Object.assign(new Error("refused"), { data: { message: REFUSAL } })),
+    };
+    return <CollectionStoreContext.Provider value={{ ...store, actions }}>{children}</CollectionStoreContext.Provider>;
+  }
+
+  function open() {
+    render(
+      <Theme>
+        <MemoryRouter initialEntries={["/inventory?tab=boxes&b=box-show"]}>
+          <DemoCollectionProvider>
+            <RefuseWrites>
+              <FinalCollectionPage surface="inventory" />
+            </RefuseWrites>
+          </DemoCollectionProvider>
+        </MemoryRouter>
+      </Theme>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
+    return screen.getByRole("dialog", { name: "Show box settings" });
+  }
+
+  it("Done keeps the dialog open and says why in its error line", async () => {
+    const dialog = open();
+    fireEvent.change(within(dialog).getByLabelText("Box name"), { target: { value: "x".repeat(61) } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+    const line = await within(dialog).findByText(REFUSAL);
+    expect(line.getAttribute("role")).toBe("alert");
+    expect(screen.getByRole("dialog", { name: "Show box settings" })).toBeTruthy();
+  });
+
+  it("Escape with a refused name closes, then the page says the saved name was kept", async () => {
+    const dialog = open();
+    fireEvent.change(within(dialog).getByLabelText("Box name"), { target: { value: "x".repeat(61) } });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Show box settings" })).toBeNull());
+    await waitFor(() =>
+      expect(screen.getAllByRole("status").some((st) => st.textContent === "Kept the name Show box.")).toBe(true),
+    );
+  });
+
+  it("Escape with only the description changed keeps it open and says why in its error line", async () => {
+    const dialog = open();
+    fireEvent.change(within(dialog).getByLabelText("What's in it (optional)"), { target: { value: "Dupes" } });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(await within(dialog).findByText(REFUSAL)).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Show box settings" })).toBeTruthy();
   });
 });
 

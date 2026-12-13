@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SLUG_MAX_CHARS, binderHref, cleanSlug, freeSlug, isSlug, suggestSlug } from "./share-links";
+import { SLUG_MAX_CHARS, binderHref, boxHref, cleanSlug, freeSlug, isSlug, suggestSlug } from "./share-links";
 
 describe("share links (NEO-360)", () => {
   it("suggests a readable part from a binder's name, always valid", () => {
@@ -33,6 +33,7 @@ describe("share links (NEO-360)", () => {
 
   it("builds a plain path, and knows a well-formed link name", () => {
     expect(binderHref("ace", "ohtani-rainbow")).toBe("/u/ace/binders/ohtani-rainbow");
+    expect(boxHref("ace", "dime-box")).toBe("/u/ace/boxes/dime-box");
     expect(isSlug("ohtani-rainbow")).toBe(true);
     for (const bad of ["ab", "Ohtani", "-ab", "a--b", "x".repeat(SLUG_MAX_CHARS + 1)]) {
       expect(isSlug(bad)).toBe(false);

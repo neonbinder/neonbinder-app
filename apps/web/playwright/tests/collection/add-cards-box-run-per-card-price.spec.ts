@@ -56,7 +56,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator } from "@playwright/test";
 import { addCardViaForm, escapeRe } from "../../support/cards";
-import { collectorCascade, confirmRemoved, createBox, deleteOpenBox, intakeDropzone, inventoryTabs, pickIntakeSet } from "../../support/collection";
+import { collectorCascade, confirmRemoved, createBox, deleteOpenBox, intakeDropzone, inventoryTabs, openBoxSettings, pickIntakeSet } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { VARIANT_TYPES_SYNC, columnHeading, drillToCustom, selectOrCreate, setBuilderReady } from "../../support/set-builder";
 
@@ -151,8 +151,14 @@ test(
       await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
       await createBox(page, boxName);
       tidyBox = true;
-      const listed = page.getByRole("checkbox", { name: "Listed on marketplaces", exact: true });
+      // NEO-804: the box's listing setting lives in its Box settings dialog. It saves as
+      // flipped; the page's status line is heard once the dialog has closed (Escape).
+      const settings = await openBoxSettings(page, boxName);
+      const listed = settings.getByRole("checkbox", { name: "Listed on marketplaces", exact: true });
       await listed.uncheck();
+      await expect(listed).not.toBeChecked();
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
       await expect(said(`${boxName} is in-person only now.`)).toBeVisible();
 
       await inventoryTabs(page).getByRole("link", { name: "Add cards", exact: true }).click();

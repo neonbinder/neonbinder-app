@@ -1647,8 +1647,11 @@ describe("the Sales tab (NEO-370)", () => {
     expect(inventoryTabs()).not.toContain("Sales");
   });
 
-  it("an open box carries Listed on marketplaces; a binder never does", async () => {
+  it("an open box's settings carry Listed on marketplaces, not the page; a binder never has it", async () => {
     renderAt("/inventory?tab=boxes&b=box-show", makeStore({ listing: LISTING }));
+    await screen.findByRole("heading", { level: 2, name: "Show box" });
+    expect(screen.queryByRole("checkbox", { name: "Listed on marketplaces" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
     const toggle = (await screen.findByRole("checkbox", { name: "Listed on marketplaces" })) as HTMLInputElement;
     expect(toggle.checked).toBe(true);
     fireEvent.click(toggle);
@@ -1656,12 +1659,15 @@ describe("the Sales tab (NEO-370)", () => {
     cleanup();
     renderAt("/collection?tab=binders&b=binder-rainbow", makeStore({ listing: LISTING }));
     await screen.findByRole("heading", { level: 2, name: "Ohtani rainbow" });
+    expect(screen.queryByRole("button", { name: "Box settings" })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: "Listed on marketplaces" })).toBeNull();
   });
 
   it("without a listing half (the demo's case) an open box has no Listed on marketplaces", async () => {
     renderAt("/inventory?tab=boxes&b=box-show", makeStore());
     await screen.findByRole("heading", { level: 2, name: "Show box" });
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
+    expect(screen.getByRole("checkbox", { name: "Sort by set" })).toBeTruthy();
     expect(screen.queryByRole("checkbox", { name: "Listed on marketplaces" })).toBeNull();
   });
 

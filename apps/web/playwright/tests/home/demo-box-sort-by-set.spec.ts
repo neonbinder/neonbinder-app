@@ -1,12 +1,16 @@
 // NEO-765 (R1): a box's "Sort by set" setting, on the public demo's Show box.
-// Ticking it shows the box's cards in the Pick List's walk order (sport A-Z,
+// NEO-804: the setting lives in the box's settings (the header's "Box settings"
+// dialog, "Show box settings"), no longer on the page. It saves as it is
+// flipped and the dialog says so while open; the page's status line sits behind
+// the modal, so the dialog closes before it is read. A flip made in the dialog
+// carries no Undo (the dialog said it; its scrim hid the page's Undo). Ticking it shows the box's cards in the Pick List's walk order (sport A-Z,
 // year newest first, set name; inside a set Base, then parallels, then each
 // insert), with a card-size divider naming each set and each variant that has
 // cards, dealt evenly over the five rows, each divider seen whole (the phone
 // is the narrow case); the row pickers and the "Not sorted
 // into a row yet" strip go, since nothing is moved by hand while it is on. A
-// sorted box's card still opens its drawer. Undo, and unticking, bring the
-// collector's own rows back. Display only: no card's row changes either way.
+// sorted box's card still opens its drawer. Unticking brings the collector's
+// own rows back. Display only: no card's row changes either way.
 //
 // The Show box's cards (the demo's seed and `final/data/sample`, NEO-759's
 // three Sync status dupes included), as the walk orders them: Baseball 2024
@@ -19,6 +23,7 @@
 // The demo is hard-coded data in the browser's sessionStorage, never Convex,
 // so nothing here writes anywhere (R7); the spec still unticks the box at the
 // end, leaving the demo as it found it. Public: signed out (R4).
+import { openBoxSettings } from "../../support/collection";
 import { test, expect, expectAccessible } from "../../support/fixtures";
 import type { Locator } from "@playwright/test";
 
@@ -82,20 +87,43 @@ async function expectWalk(open: Locator): Promise<void> {
 }
 
 test(
-  "Demo: Sort by set on the Show box walks its cards by set with dividers, and Undo or unticking brings the rows back",
+  "Demo: Sort by set on the Show box walks its cards by set with dividers, and unticking brings the rows back",
   { tag: ["@smoke", "@home"] },
   async ({ page }) => {
     await page.goto("/demo/inventory?tab=boxes&b=box-show");
     await expect(page.getByRole("heading", { level: 2, name: "Show box", exact: true })).toBeVisible();
     const open = page.getByRole("region", { name: "Show box, open", exact: true });
-    const sortBySet = page.getByRole("checkbox", { name: "Sort by set", exact: true });
+    const settings = page.getByRole("dialog", { name: "Show box settings", exact: true });
+    const sortBySet = settings.getByRole("checkbox", { name: "Sort by set", exact: true });
+    /** Flip Sort by set in Box settings (it opens as `from`), then close the dialog. */
+    const flip = async (from: boolean) => {
+      await openBoxSettings(page, "Show box");
+      await expect(sortBySet).toBeFocused();
+      if (from) {
+        await expect(sortBySet).toBeChecked();
+        await sortBySet.uncheck();
+        await expect(sortBySet).not.toBeChecked();
+      } else {
+        await expect(sortBySet).not.toBeChecked();
+        await sortBySet.check();
+        await expect(sortBySet).toBeChecked();
+      }
+      // Closed once the flip has landed (the dialog says it), so the page's line carries no Undo.
+      // The dialog has two status lines (a flip's, and Box name's limit line): the flip's by its words.
+      const landed = from ? "Show box is back to your rows." : "Show box is sorted by set.";
+      await expect(settings.getByRole("status").filter({ hasText: landed })).toHaveText(landed);
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+    };
     const pickers = open.getByRole("combobox", { name: /^Row for / });
     const strip = page.getByRole("group", { name: "Not sorted into a row yet", exact: true });
     const dividers = open.getByRole("listitem", { name: /divider: / });
     const said = (text: string) => page.getByRole("status").filter({ hasText: text });
 
     // --- As the collector filed it: rows with their pickers, the strip, no dividers ---
-    await expect(sortBySet).not.toBeChecked();
+    // The setting is off the page (paired with the open box), in Box settings.
+    await expect(open).toBeVisible();
+    await expect(page.getByRole("checkbox", { name: "Sort by set" })).toHaveCount(0);
     await expect(open.getByRole("group", { name: /^Row \d, \d+ cards?$/ })).toHaveCount(5);
     await expect(strip).toBeVisible();
     await expect(pickers.first()).toBeVisible();
@@ -103,9 +131,8 @@ test(
     await expect(dividers).toHaveCount(0);
 
     // --- Tick: saved at once, the box walks by set ------------------------------------
-    await sortBySet.check();
+    await flip(false);
     await expect(said("Show box is sorted by set.")).toBeVisible();
-    await expect(sortBySet).toBeChecked();
     await expectWalk(open);
     for (const name of ROWS) await expect(open.getByRole("group", { name, exact: true })).toBeVisible();
     // The front row opens on the first set's divider, its insert's divider behind it.
@@ -156,24 +183,14 @@ test(
     await expect(drawer).toBeVisible();
     await page.goBack();
     await expect(drawer).toBeHidden();
-    await expect(sortBySet).toBeChecked();
     await expect(dividers).toHaveCount(labels.length);
 
-    // --- Undo: the rows the collector filed, pickers and strip back ------------------
-    await page.getByRole("button", { name: "Undo", exact: true }).click();
-    await expect(sortBySet).not.toBeChecked();
-    await expect(strip).toBeVisible();
-    await expect(pickers).toHaveCount(filed);
-    await expect(dividers).toHaveCount(0);
-
-    // --- Tick again, then untick: "is back to your rows", and the rows are back ----------
-    await sortBySet.check();
-    await expect(said("Show box is sorted by set.")).toBeVisible();
-    await expect(dividers).toHaveCount(labels.length);
-    await expect(pickers).toHaveCount(0);
-    await sortBySet.uncheck();
+    // --- Untick: "is back to your rows", and the rows the collector filed are back ----------
+    // The dialog opens ticked: the flip was saved, not just drawn. No Undo rides on a flip
+    // made in the dialog (paired with the status line).
+    await flip(true);
     await expect(said("Show box is back to your rows.")).toBeVisible();
-    await expect(sortBySet).not.toBeChecked();
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toHaveCount(0);
     await expect(strip).toBeVisible();
     await expect(pickers).toHaveCount(filed);
     await expect(dividers).toHaveCount(0);

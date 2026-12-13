@@ -26,6 +26,14 @@ const BINDER: Container = {
   slug: "ohtani-rainbow",
 };
 
+const BOX: Container = {
+  id: "b1",
+  kind: "box",
+  name: "Show box",
+  count: { copies: 1, lines: 1 },
+  slug: "show-box",
+};
+
 function sharingWith(profile: ShareProfile | undefined): SharingExtension {
   return {
     useShareProfile: () => profile,
@@ -85,6 +93,15 @@ describe("ShareLink", () => {
     expect(screen.getByText(/Never what you paid/)).toBeTruthy();
   });
 
+  it("the explainer holds the same minimum height Private or Public, so Copy link stays put when the choice flips", () => {
+    renderWith(BINDER, sharingWith(ME));
+    const height = (re: RegExp) => screen.getByText(re).className.split(" ").filter((c) => c.startsWith("min-h-"));
+    const privateTall = height(/Nobody else can open the link below/);
+    expect(privateTall.length).toBe(1);
+    fireEvent.click(choice("Public"));
+    expect(height(/Never what you paid/)).toEqual(privateTall);
+  });
+
   it("edits the readable part; Enter saves it", async () => {
     const sharing = sharingWith(ME);
     renderWith(BINDER, sharing);
@@ -103,7 +120,7 @@ describe("ShareLink", () => {
   it("a link name already in use: the refusal is announced and the field points at it", async () => {
     const sharing = sharingWith(ME);
     sharing.setSlug = vi.fn(async () => {
-      throw new Error("Another of your binders already uses taken. Pick a different link name.");
+      throw new Error("Another of your binders or boxes already uses taken. Pick a different link name.");
     });
     renderWith(BINDER, sharing);
     const input = screen.getByLabelText("Link name");
@@ -112,7 +129,7 @@ describe("ShareLink", () => {
       fireEvent.submit(input.closest("form")!);
     });
     const alert = screen.getByRole("alert");
-    expect(alert.textContent).toBe("Another of your binders already uses taken. Pick a different link name.");
+    expect(alert.textContent).toBe("Another of your binders or boxes already uses taken. Pick a different link name.");
     expect(input.getAttribute("aria-describedby")).toContain(alert.id);
     expect((input as HTMLInputElement).value).toBe("taken");
   });
@@ -203,5 +220,59 @@ describe("ShareLink", () => {
     expect(choice("Private").checked).toBe(true);
     expect(screen.getByText(`${window.location.origin}/u/ace/want-list`)).toBeTruthy();
     expect(screen.queryByLabelText("Link name")).toBeNull();
+  });
+
+  describe("a box (NEO-804)", () => {
+    it("demo: an example link under boxes, and says demo boxes get no page", () => {
+      renderWith(BOX);
+      expect(screen.getByText("neonbinder.io/u/you/boxes/show-box")).toBeTruthy();
+      expect(screen.getByText("Just an example: share links arrive when your real collection does.")).toBeTruthy();
+    });
+
+    it("a private box: Private is picked, and the link is /u/<username>/boxes/<link name>", () => {
+      const sharing = sharingWith(ME);
+      renderWith(BOX, sharing);
+      expect(screen.getByRole("group", { name: "Who can see this box" })).toBeTruthy();
+      expect(choice("Private").checked).toBe(true);
+      expect(screen.getByText(`${window.location.origin}/u/ace/boxes/show-box`)).toBeTruthy();
+      fireEvent.click(choice("Public"));
+      expect(sharing.setVisibility).toHaveBeenCalledWith(BOX, true);
+      expect(choice("Public").checked).toBe(true);
+    });
+
+    it("edits the box's link name; Enter saves it through setSlug", async () => {
+      const sharing = sharingWith(ME);
+      renderWith(BOX, sharing);
+      expect(screen.getByText(/Renaming the box never changes its link/)).toBeTruthy();
+      const input = screen.getByLabelText("Link name");
+      fireEvent.change(input, { target: { value: "dupes" } });
+      await act(async () => {
+        fireEvent.submit(input.closest("form")!);
+      });
+      expect(sharing.setSlug).toHaveBeenCalledWith(BOX, "dupes");
+    });
+
+    it("a box made before share links gets its link minted on open", () => {
+      const sharing = sharingWith(ME);
+      const old = { ...BOX, slug: undefined };
+      renderWith(old, sharing);
+      expect(sharing.ensureLink).toHaveBeenCalledWith(old);
+    });
+
+    it("a name a binder already uses is refused in the server's words", async () => {
+      const sharing = sharingWith(ME);
+      sharing.setSlug = vi.fn(async () => {
+        throw new Error("Another of your binders or boxes already uses taken. Pick a different link name.");
+      });
+      renderWith(BOX, sharing);
+      const input = screen.getByLabelText("Link name");
+      fireEvent.change(input, { target: { value: "taken" } });
+      await act(async () => {
+        fireEvent.submit(input.closest("form")!);
+      });
+      expect(screen.getByRole("alert").textContent).toBe(
+        "Another of your binders or boxes already uses taken. Pick a different link name.",
+      );
+    });
   });
 });
