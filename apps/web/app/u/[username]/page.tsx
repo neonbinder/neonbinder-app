@@ -2,7 +2,8 @@ import React from "react";
 import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
-import { binderHref, shelfHref } from "@/lib/collection/share-links";
+import { forSaleLine } from "@/lib/collection/for-sale-line";
+import { binderHref, boxHref, shelfHref } from "@/lib/collection/share-links";
 import { Link, useParams } from "react-router";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 
@@ -123,7 +124,7 @@ function cardCount(count: { copies: number } | null): string | null {
 
 /**
  * NEO-360 — the profile's shelf: one tile per public binder (by name), then
- * Up for Trade, For sale and the Want List when they are public and not
+ * one per public box (NEO-804), then Up for Trade, For sale and the Want List when they are public and not
  * empty. Nothing at all when there is nothing to show.
  */
 export function ProfileShelf({ username, shelves }: { username: string; shelves: Shelves }) {
@@ -135,9 +136,19 @@ export function ProfileShelf({ username, shelves }: { username: string; shelves:
       note: cardCount(b.count),
       tone: "bg-neon-blue",
     })),
+    // NEO-804 — a box its owner switched public, beside the binders.
+    ...shelves.boxes.map((b) => ({
+      key: `x:${b.slug}`,
+      to: boxHref(username, b.slug),
+      title: b.name,
+      // The kind is said in words: "Box", then the owner's tally when it was counted.
+      note: ["Box", forSaleLine(b.count)].filter(Boolean).join(" · "),
+      tone: "bg-neon-purple",
+    })),
     ...[
       { show: shelves.trade, path: "up-for-trade" as const, title: "Up for Trade", tone: "bg-neon-green" },
-      { show: shelves.forSale, path: "for-sale" as const, title: "For sale", tone: "bg-neon-yellow" },
+      // Jason, 2026-12-13: with a box public, only the shared boxes show, not the For sale tile.
+      { show: shelves.forSale && shelves.boxes.length === 0, path: "for-sale" as const, title: "For sale", tone: "bg-neon-yellow" },
       { show: shelves.wantList, path: "want-list" as const, title: "Want List", tone: "bg-neon-pink" },
     ]
       .filter((shelf) => shelf.show)
@@ -159,7 +170,9 @@ export function ProfileShelf({ username, shelves }: { username: string; shelves:
               >
                 {/* A swatch says which kind of shelf the tile is. */}
                 <span aria-hidden="true" className={`block h-1 w-8 rounded-full ${tile.tone}`} />
-                <span className="font-semibold text-ink break-words">{tile.title}</span>
+                <span className="font-semibold text-ink break-words">
+                  {tile.title}
+                </span>
                 {tile.note && <span className="text-xs text-ink-2">{tile.note}</span>}
               </Link>
             </li>
@@ -176,7 +189,7 @@ export default function PublicProfilePage() {
     username: username!,
   });
 
-  // NEO-360 — the shelf at the bottom: the collector's public binders, Up for
+  // NEO-360 — the shelf at the bottom: the collector's public binders and boxes, Up for
   // Trade, For sale and the Want List. Never a private binder.
   const shelves = useQuery(api.publicCollection.shelves, { username: username! });
   useDocumentTitle(

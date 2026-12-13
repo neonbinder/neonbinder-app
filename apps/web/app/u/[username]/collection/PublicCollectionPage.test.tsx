@@ -12,6 +12,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-rou
 
 const queries = vi.hoisted(() => ({
   binder: undefined as unknown,
+  box: undefined as unknown,
   needs: undefined as unknown,
   shelf: undefined as unknown,
   profile: null as unknown,
@@ -25,6 +26,7 @@ vi.mock("convex/react", () => ({
     if (args === "skip") return undefined;
     const name = String((ref as { _name?: string })?._name ?? ref);
     if (name.includes("getPublicProfile")) return queries.profile;
+    if (name.includes("publicCollection:box")) return queries.box;
     if (name.includes("binderNeeds")) return queries.needs;
     if (name.includes("binder")) return queries.binder;
     if (name.includes("shelf")) return queries.shelf;
@@ -39,6 +41,8 @@ vi.mock("@/convex/_generated/api", () => ({
       binder: "publicCollection:binder",
       binderCopies: "publicCollection:binderCopies",
       binderNeeds: "publicCollection:binderNeeds",
+      box: "publicCollection:box",
+      boxCopies: "publicCollection:boxCopies",
       shelf: "publicCollection:shelf",
       wantList: "publicCollection:wantList",
       trade: "publicCollection:trade",
@@ -48,7 +52,7 @@ vi.mock("@/convex/_generated/api", () => ({
   },
 }));
 
-import { PublicBinderPage, PublicTradePage, PublicWantListPage } from "./PublicCollectionPage";
+import { PublicBinderPage, PublicBoxPage, PublicTradePage, PublicWantListPage } from "./PublicCollectionPage";
 
 /** Where the router is, and a way to press the browser's Back. */
 const router: { search: string; back: () => void } = { search: "", back: () => undefined };
@@ -70,6 +74,7 @@ function renderAt(path: string) {
         <RouterProbe />
         <Routes>
           <Route path="/u/:username/binders/:path" element={<PublicBinderPage />} />
+          <Route path="/u/:username/boxes/:path" element={<PublicBoxPage />} />
           <Route path="/u/:username/want-list" element={<PublicWantListPage />} />
           <Route path="/u/:username/up-for-trade" element={<PublicTradePage />} />
         </Routes>
@@ -117,6 +122,7 @@ const CARD = {
 
 beforeEach(() => {
   queries.binder = undefined;
+  queries.box = undefined;
   queries.needs = undefined;
   queries.shelf = undefined;
   queries.profile = null;
@@ -928,5 +934,252 @@ describe("the top loader (NEO-444)", () => {
     fireEvent.click(pocket(/pocket 1 on page 1/));
     fireEvent.keyDown(document.body, { key: "PageDown" });
     expect(router.search).toBe("?card=a");
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// A shared box (NEO-804)
+// ───────────────────────────────────────────────────────────────────────────
+
+describe("a shared box is the open box, read-only (NEO-804)", () => {
+  const BOX_URL = "/u/ace/boxes/show-box-k7f3q2";
+  const SECOND = {
+    key: "b",
+    quantity: 3,
+    slot: 4,
+    card: { ...CARD, _id: "card2", cardNumber: "2", players: [{ _id: "p2", name: "Darryl Strawberry" }] },
+  };
+
+  function shareBox(copies: unknown[], header: Record<string, unknown> = {}) {
+    queries.box = { name: "Show box", count: { copies: copies.length, lines: copies.length }, ...header };
+    queries.copies = copies;
+  }
+
+  it("a private, mistyped or missing box shows the same not-found", () => {
+    queries.box = null;
+    renderAt(BOX_URL);
+    expect(screen.getByRole("heading", { name: "Nothing to see here" })).toBeTruthy();
+    expect(screen.getByText(/This page is private, or the link isn't quite right/)).toBeTruthy();
+    expect(document.title).toBe("Nothing to see here · NeonBinder");
+  });
+
+  it("a bad username is not-found without asking the server", () => {
+    queries.box = { name: "Should not show", count: null };
+    renderAt("/u/NOT%20OK/boxes/show-box-k7f3q2");
+    expect(screen.getByRole("heading", { name: "Nothing to see here" })).toBeTruthy();
+    expect(screen.queryByText("Should not show")).toBeNull();
+  });
+
+  it("names the box, its description and its tally", () => {
+    shareBox([{ key: "a", quantity: 2, slot: 0, card: CARD }], { description: "Dime-box finds", count: { copies: 259, lines: 40 } });
+    renderAt(BOX_URL);
+    expect(screen.getByRole("heading", { level: 1, name: "Show box" })).toBeTruthy();
+    expect(screen.getByText("Dime-box finds")).toBeTruthy();
+    expect(screen.getByText("259 Cards for Sale")).toBeTruthy();
+    // The owner's tally style: a large bold line, not small grey text.
+    expect(screen.getByText("259 Cards for Sale").className).toMatch(/text-lg.*font-bold|font-bold.*text-lg/);
+    expect(document.head.querySelector('meta[name="robots"][content="noindex"]')).not.toBeNull();
+  });
+
+  it("reads one card as 1 Card for Sale, and says nothing for a box never counted", () => {
+    shareBox([{ key: "a", quantity: 1, slot: 0, card: CARD }], { count: { copies: 1, lines: 1 } });
+    renderAt(BOX_URL);
+    expect(screen.getByText("1 Card for Sale")).toBeTruthy();
+    cleanup();
+    shareBox([{ key: "a", quantity: 1, slot: 0, card: CARD }], { count: null });
+    renderAt(BOX_URL);
+    expect(screen.queryByText(/for Sale/)).toBeNull();
+  });
+
+  it("draws only the rows that hold cards, each counting them, with the cards in the rows the owner filed them in", () => {
+    shareBox([{ key: "a", quantity: 1, slot: 0, card: CARD }, SECOND]);
+    renderAt(BOX_URL);
+    const region = screen.getByRole("region", { name: "Show box, open" });
+    const rows = within(region).getAllByRole("group");
+    expect(rows.map((r) => r.getAttribute("aria-label"))).toEqual(["Row 1, 1 card", "Row 5, 3 cards"]);
+    expect(within(rows[0]).getByRole("button", { name: /Dwight Gooden/ })).toBeTruthy();
+    expect(within(rows[1]).getByRole("button", { name: /Darryl Strawberry/ })).toBeTruthy();
+    expect(within(rows[1]).getByText("×3")).toBeTruthy();
+    // No tray for cards in no row when there are none.
+    expect(screen.queryByRole("group", { name: "Cards not in a row" })).toBeNull();
+  });
+
+  it("a box whose cards are all in no row shows just the cards, with no rows and no heading", () => {
+    shareBox([{ key: "loose", quantity: 1, card: CARD }]);
+    renderAt(BOX_URL);
+    // No rows, so the group carries no label.
+    const cards = screen.getByRole("region", { name: "Show box, open" });
+    expect(within(cards).getByRole("button", { name: /Dwight Gooden/ })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: /^Cards/ })).toBeNull();
+    expect(screen.queryByRole("group", { name: /^Row / })).toBeNull();
+    expect(document.body.textContent).not.toContain("Not sorted into a row yet");
+  });
+
+  it("has nothing for a visitor to do but press a card: no picker, no Alt+arrows, no owner's words", () => {
+    shareBox([{ key: "a", quantity: 1, slot: 0, card: CARD }]);
+    renderAt(BOX_URL);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([expect.stringMatching(/Dwight Gooden, for sale$/)]);
+    const card = screen.getByRole("button", { name: /Dwight Gooden/ });
+    expect(card.getAttribute("aria-keyshortcuts")).toBeNull();
+    const text = document.body.textContent ?? "";
+    for (const word of ["Box settings", "Share", "Hunt for a card", "Drag a card", "Listed on", "Sort by set", "Edit label", "Print label", "Rename or delete"]) {
+      expect(text).not.toContain(word);
+    }
+    // No price and no marketplace link, ever.
+    expect(text).not.toMatch(/\$\d/);
+    expect(document.querySelector("a[href*='ebay'], a[href*='buysportscards'], a[href*='sportlots']")).toBeNull();
+  });
+
+  it("a box sorted by set flows in set order with its set divider, and still only a card to press", () => {
+    shareBox([{ key: "a", quantity: 1, slot: 3, card: CARD }], { sortBySet: true });
+    renderAt(BOX_URL);
+    expect(screen.getByRole("listitem", { name: /^Set divider: / })).toBeTruthy();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.queryByRole("group", { name: "Cards not in a row" })).toBeNull();
+  });
+
+  it("an empty box says so", () => {
+    shareBox([]);
+    renderAt(BOX_URL);
+    expect(screen.getByText("This box is empty for now.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /open$/ })).toBeNull();
+  });
+
+  it("says it is digging before the first page is in", () => {
+    queries.status = "LoadingFirstPage";
+    shareBox([]);
+    renderAt(BOX_URL);
+    expect(screen.getByText("Digging through the box…")).toBeTruthy();
+    cleanup();
+    queries.box = undefined;
+    renderAt(BOX_URL);
+    expect(screen.getByText("Digging through the box…")).toBeTruthy();
+  });
+
+  it("pages the owner's way: one page, then Dig deeper reads the next", () => {
+    const loadMore = vi.fn();
+    queries.status = "CanLoadMore";
+    queries.loadMore = loadMore;
+    shareBox([{ key: "a", quantity: 1, slot: 0, card: CARD }]);
+    renderAt(BOX_URL);
+    // The box draws now: nothing waits for every page.
+    expect(loadMore).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Dig deeper into Show box" }));
+    expect(loadMore).toHaveBeenCalledWith(60);
+  });
+
+  it("while the next page loads, Dig deeper stays (it is only a no-op) and the wait is announced", () => {
+    const loadMore = vi.fn();
+    queries.status = "LoadingMore";
+    queries.loadMore = loadMore;
+    shareBox([{ key: "a", quantity: 1, slot: 0, card: CARD }]);
+    renderAt(BOX_URL);
+    fireEvent.click(screen.getByRole("button", { name: "Dig deeper into Show box" }));
+    expect(loadMore).not.toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toBe("Loading more cards…");
+  });
+
+  it("an exhausted box offers no Dig deeper", () => {
+    shareBox([{ key: "a", quantity: 1, slot: 0, card: CARD }]);
+    renderAt(BOX_URL);
+    expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
+  });
+
+  describe("Dig deeper holds focus as the last page lands", () => {
+    const FIRST = { key: "a", quantity: 1, slot: 0, card: CARD };
+    const frame = () => act(async () => { await new Promise<void>((r) => requestAnimationFrame(() => r())); });
+    /** Dig deeper focused and pressed, the page loading, then the last page in (with `landed`, or nothing new). */
+    async function digTo(landed: unknown[], { focused = true }: { focused?: boolean } = {}) {
+      queries.status = "CanLoadMore";
+      shareBox([FIRST]);
+      const redraw = renderAt(BOX_URL);
+      const dig = screen.getByRole("button", { name: "Dig deeper into Show box" });
+      expect(dig.getAttribute("aria-busy")).toBeNull();
+      if (focused) act(() => dig.focus());
+      fireEvent.click(dig);
+      queries.status = "LoadingMore";
+      redraw();
+      expect(dig.getAttribute("aria-busy")).toBe("true");
+      queries.status = "Exhausted";
+      shareBox([FIRST, ...landed]);
+      redraw();
+      await frame();
+    }
+
+    it("is busy while the next page loads, and puts focus on the first card that page added", async () => {
+      await digTo([SECOND]);
+      expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: /Darryl Strawberry/ }));
+    });
+
+    it("puts focus on the heading when the last page added nothing", async () => {
+      await digTo([]);
+      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Show box" }));
+    });
+
+    it("leaves focus alone when Dig deeper was not the focused control", async () => {
+      await digTo([SECOND], { focused: false });
+      expect(document.activeElement).toBe(document.body);
+    });
+  });
+
+  describe("the top loader", () => {
+    const COPY = {
+      key: "a",
+      quantity: 3,
+      condition: "Near Mint",
+      grading: { grader: "PSA", grade: "10" },
+      slot: 0,
+      card: { ...CARD, notes: "Short print, about 1:120 packs" },
+      photos: { front: FRONT, back: BACK },
+    };
+    const open = () => screen.getByRole("button", { name: new RegExp(`^${LABEL}`) });
+
+    it("pressing a card pushes ?card= and pops it out, with no price or owner's note", () => {
+      shareBox([COPY]);
+      renderAt(BOX_URL);
+      fireEvent.click(open());
+      expect(router.search).toBe("?card=a");
+      const dialog = screen.getByRole("dialog", { name: new RegExp(`^${LABEL}`) });
+      expect(within(dialog).getByText("PSA 10")).toBeTruthy();
+      expect(within(dialog).getByText("Short print, about 1:120 packs")).toBeTruthy();
+      expect(dialog.textContent).not.toMatch(/\$\d/);
+    });
+
+    it.each([
+      ["Escape", () => fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" })],
+      ["the close button", () => fireEvent.click(screen.getByRole("button", { name: "Close the top loader" }))],
+      ["Back", () => act(() => router.back())],
+    ])("%s puts it down and hands focus back to the card", (_how, close) => {
+      shareBox([COPY]);
+      renderAt(BOX_URL);
+      const opener = open();
+      opener.focus();
+      fireEvent.click(opener);
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      close();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(router.search).toBe("");
+      expect(document.activeElement).toBe(open());
+    });
+
+    it("a shared link opens the card, and closing stays on the box", () => {
+      shareBox([COPY]);
+      renderAt(`${BOX_URL}?card=a`);
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(router.search).toBe("");
+      expect(screen.getByRole("heading", { level: 1, name: "Show box" })).toBeTruthy();
+    });
+
+    it("a card key that isn't in this box opens nothing and leaves the URL", () => {
+      shareBox([COPY]);
+      renderAt(`${BOX_URL}?card=nope`);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(router.search).toBe("");
+    });
   });
 });

@@ -9,7 +9,7 @@ import { demoCard, DemoCollectionProvider } from "../data/demoStore";
 import { compareCards } from "../data/labels";
 import { useCollectionActions, useContainers } from "../data/store";
 import type { Card, Container, Copy } from "../data/types";
-import BoxDesk from "./BoxDesk";
+import BoxDesk, { ReadOnlyBoxDesk } from "./BoxDesk";
 
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true }) }));
 
@@ -221,6 +221,63 @@ describe("moving a card between rows", () => {
     );
   });
 
+  describe("a pick that resolves later (NEO-804)", () => {
+    // A header button beside the desk stands for Share / Box settings.
+    function renderSlow() {
+      let release: () => void = () => {};
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      const view = (cs: Copy[]) => (
+        <Theme>
+          <button type="button">Share</button>
+          <DndContext>
+            <BoxDesk
+              box={BOX}
+              copies={cs}
+              cards={byId}
+              truncated={false}
+              found={null}
+              draggingId={null}
+              onPlace={onPlace}
+              onOpen={vi.fn()}
+              onMore={vi.fn()}
+            />
+          </DndContext>
+        </Theme>
+      );
+      const onPlace = vi.fn(async (copy: Copy, row: number | null) => {
+        await gate;
+        rr(view([{ ...copy, slot: row ?? undefined }]));
+        return copy.id;
+      });
+      const { rerender: rr } = render(view([line("a", c0, 1)]));
+      return { release, share: screen.getByRole("button", { name: "Share" }) };
+    }
+    const pick = () => screen.getByRole("combobox", { name: /^Row for / });
+
+    it("puts the keyboard on the card's picker when focus stayed in the desk", async () => {
+      const { release } = renderSlow();
+      pick().focus();
+      fireEvent.change(pick(), { target: { value: "3" } });
+      await act(async () => release());
+      await waitFor(() => expect(document.activeElement).toBe(pick()));
+      expect(within(screen.getByRole("group", { name: /^Row 4,/ })).getByRole("combobox")).toBe(document.activeElement);
+    });
+
+    it("leaves focus alone when it moved out of the desk before the move resolved", async () => {
+      const { release, share } = renderSlow();
+      pick().focus();
+      fireEvent.change(pick(), { target: { value: "3" } });
+      share.focus();
+      await act(async () => release());
+      await waitFor(() =>
+        expect(within(screen.getByRole("group", { name: /^Row 4,/ })).getByRole("combobox")).toBeTruthy(),
+      );
+      expect(document.activeElement).toBe(share);
+    });
+  });
+
   it("does not move focus when the write is refused", async () => {
     const onPlace = vi.fn(async (_c: Copy, _row: number | null) => null);
     renderBox([line("a", c0, 1)], onPlace);
@@ -331,5 +388,79 @@ describe("an open box sorted by set (NEO-765)", () => {
     expect(rows).toHaveLength(5);
     expect(within(rows[0]).getByText(note)).toBeTruthy();
     expect(screen.queryByRole("listitem")).toBeNull();
+  });
+});
+
+describe("a box for a visitor (NEO-804)", () => {
+  /** Outside any DndContext: a visitor's box owns no drag or drop. */
+  function renderVisitor(copies: Copy[], extra: Partial<Parameters<typeof ReadOnlyBoxDesk>[0]> = {}) {
+    const props = { onOpen: vi.fn(), onMore: vi.fn() };
+    render(
+      <Theme>
+        <ReadOnlyBoxDesk box={BOX} copies={copies} cards={byId} truncated={false} {...props} {...extra} />
+      </Theme>,
+    );
+    return props;
+  }
+
+  it("draws only the rows that hold something, each with its count, and a card press opens that copy", () => {
+    const { onOpen } = renderVisitor([line("a", c0, 0), line("b", c1, 0, { quantity: 3 }), line("c", c2, 4)]);
+    const region = screen.getByRole("region", { name: "Show box, open" });
+    // Rows 2 to 4 are empty: a visitor never sees them, or their "0".
+    expect(within(region).getAllByRole("group").map((g) => g.getAttribute("aria-label"))).toEqual(["Row 1, 4 cards", "Row 5, 1 card"]);
+    expect(region.textContent).not.toContain("Row 2");
+    expect(region.textContent).not.toMatch(/(^|\D)0(\D|$)/);
+    fireEvent.click(cardButton(new RegExp(c2.players[0].name)));
+    expect(onOpen).toHaveBeenCalledWith(c2, expect.objectContaining({ id: "c" }));
+  });
+
+  it("gives a visitor no row picker, no Alt+arrows, no drop wording and no empty-row coaching", () => {
+    renderVisitor([line("a", c0, 0), line("b", c1)]);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    const card = cardButton(new RegExp(c0.players[0].name));
+    expect(card.getAttribute("aria-keyshortcuts")).toBeNull();
+    const text = document.body.textContent ?? "";
+    expect(text).not.toMatch(/Drag a card|Hunt for a card|pick Row/);
+  });
+
+  it("shows cards in no row as plain cards under the rows, with no heading, only when there are some", () => {
+    renderVisitor([line("a", c0, 0)]);
+    expect(screen.queryByRole("group", { name: "Cards not in a row" })).toBeNull();
+    cleanup();
+    renderVisitor([line("a", c0, 0), line("b", c1)]);
+    expect(within(screen.getByRole("group", { name: "Cards not in a row" })).getAllByRole("button")).toHaveLength(1);
+    expect(screen.getByRole("group", { name: "Row 1, 1 card" })).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Not sorted into a row yet");
+    expect(screen.queryByRole("group", { name: "Not sorted into a row yet" })).toBeNull();
+  });
+
+  it("when every card is in no row the visitor sees just the cards: no rows, no heading, no kraft box", () => {
+    renderVisitor([line("a", c0), line("b", c1)]);
+    expect(screen.queryByRole("group", { name: /^Row / })).toBeNull();
+    // No rows, so nothing for the group to be "not in": it carries no label.
+    expect(screen.queryByRole("group", { name: "Cards not in a row" })).toBeNull();
+    expect(screen.queryByRole("group", { name: /^Cards/ })).toBeNull();
+    expect(document.querySelector("[role='group'][aria-label]")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Show box, open" })).getAllByRole("button")).toHaveLength(2);
+    expect(document.body.textContent).not.toContain("Not sorted into a row yet");
+    expect(document.querySelector(".nb-box")).toBeNull();
+    expect(document.querySelector(".nb-box-unsorted")).toBeNull();
+  });
+
+  it("a box sorted by set drops its empty rows too, and keeps its set dividers", () => {
+    renderVisitor([line("a", c0, 1), line("b", c1, 3)], { sorted: true });
+    const rows = screen.getAllByRole("group").map((g) => g.getAttribute("aria-label"));
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((r) => !/, 0 cards$/.test(r ?? ""))).toBe(true);
+    expect(screen.getAllByRole("listitem", { name: /^Set divider: / }).length).toBeGreaterThan(0);
+  });
+
+  it("Dig deeper only while there is more", () => {
+    renderVisitor([line("a", c0, 0)]);
+    expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
+    cleanup();
+    const { onMore } = renderVisitor([line("a", c0, 0)], { truncated: true });
+    fireEvent.click(screen.getByRole("button", { name: "Dig deeper into Show box" }));
+    expect(onMore).toHaveBeenCalledTimes(1);
   });
 });

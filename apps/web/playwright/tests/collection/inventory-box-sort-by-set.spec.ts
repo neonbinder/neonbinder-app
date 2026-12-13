@@ -1,13 +1,15 @@
 // NEO-765 (R1): a box's "Sort by set" setting, signed in. An empty box sorted
 // by set says so in one line. The collector boxes two base cards of different
-// numbers and one Future Stars insert card, ticks Sort by set on the open box,
-// and the box shows the set's divider (its title), the two base cards in number
+// numbers and one Future Stars insert card, ticks Sort by set in the open box's
+// settings (NEO-804: a dialog off the header's "Box settings", no longer on the
+// page), and once the dialog closes the box shows the set's divider (its title), the two base cards in number
 // order, then the insert's divider directly before the insert card, with no row
 // pickers and no "Not sorted into a row yet" strip. Every divider can be seen
 // whole (the phone is the narrow case). The setting is saved: a reload keeps it
 // ticked. Unticking says "is back to your rows" and brings the collector's own
-// rows back; Undo sorts it again. Display only: no card's row changes either
-// way (the cards sit unfiled before and after).
+// rows back. A flip made in the dialog carries no Undo (NEO-804: the dialog
+// says it, and its scrim hid the page's Undo). Display only: no card's row
+// changes either way (the cards sit unfiled before and after).
 //
 // The cards are boxed insert first, then the higher number, so the sorted order
 // is the walk's doing, not the order they were boxed in.
@@ -19,8 +21,13 @@
 // #FS-17). It never writes the set, its cards, players or teams. Self-cleaning:
 // every count is typed back to 0 and the minted box is deleted through the UI.
 //
-// R3: the collector's cascade, the box helpers and the quantity field come from
-// `support/collection.ts`. Minted names are single tokens from `env.ATTEMPT_TOKEN`.
+// The setting saves as it is flipped and the dialog says so while open; the
+// page's status line sits behind the modal, so the dialog closes (Escape, focus
+// inside it; Escape also saves the name and description, unchanged here) before
+// it is read.
+//
+// R3: the collector's cascade, the box helpers (`openBoxSettings`, `deleteOpenBox`)
+// and the quantity field come from `support/collection.ts`. Minted names are single tokens from `env.ATTEMPT_TOKEN`.
 import {
   backToBoxes,
   cardsWord,
@@ -29,6 +36,7 @@ import {
   createBox,
   deleteOpenBox,
   drillToCollectorBase,
+  openBoxSettings,
   inventoryTabs,
   ordinaryBaseRows,
   quantityField,
@@ -44,7 +52,7 @@ const INSERT = TOPPS_CHROME_2024_FUTURE_STARS.checklist!.name;
 const INSERT_TYPE = TOPPS_CHROME_2024_FUTURE_STARS.checklist!.type;
 
 test(
-  "Inventory: Sort by set on a box shows the set's and the insert's dividers before their cards in walk order, saved across a reload, with Undo",
+  "Inventory: Sort by set on a box shows the set's and the insert's dividers before their cards in walk order, saved across a reload",
   { tag: ["@smoke", "@collection"] },
   async ({ page, signIn, env, isMobile }) => {
     const boxName = `Sort${env.ATTEMPT_TOKEN}`;
@@ -62,24 +70,45 @@ test(
     // createBox lands in the new box, open and empty.
     await createBox(page, boxName);
     const open = page.getByRole("region", { name: `${boxName}, open`, exact: true });
-    const sortBySet = page.getByRole("checkbox", { name: "Sort by set", exact: true });
+    const settings = page.getByRole("dialog", { name: `${boxName} settings`, exact: true });
+    const sortBySet = settings.getByRole("checkbox", { name: "Sort by set", exact: true });
+    /** Box settings open, its Sort by set as `ticked` says: the dialog opens on it. */
+    const openSettings = async (ticked: boolean) => {
+      await openBoxSettings(page, boxName);
+      await expect(sortBySet).toBeFocused();
+      if (ticked) await expect(sortBySet).toBeChecked();
+      else await expect(sortBySet).not.toBeChecked();
+    };
+    /** Close once the flip has landed (the dialog says it): a flip made in the dialog carries no Undo. */
+    const closeSettings = async (landed: string) => {
+      // The dialog has two status lines (a flip's, and Box name's limit line): the flip's by its words.
+      await expect(settings.getByRole("status").filter({ hasText: landed })).toHaveText(landed);
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+    };
     const strip = page.getByRole("group", { name: "Not sorted into a row yet", exact: true });
     const rowGroups = open.getByRole("group", { name: /^Row \d, \d+ cards?$/ });
 
     // --- An empty box sorted by set: its one line, and no strip ----------------------
-    await expect(sortBySet).not.toBeChecked();
+    // NEO-804: the setting is off the page (paired with the box's open region), in Box settings.
+    await expect(open).toBeVisible();
+    await expect(page.getByRole("checkbox", { name: "Sort by set" })).toHaveCount(0);
+    await openSettings(false);
     await sortBySet.check();
-    await expect(said(`${boxName} is sorted by set.`)).toBeVisible();
     await expect(sortBySet).toBeChecked();
+    await closeSettings(`${boxName} is sorted by set.`);
+    await expect(said(`${boxName} is sorted by set.`)).toBeVisible();
     await expect(
       open.getByText("This box is empty. Hunt for a card below and drop it in the box.", { exact: true }),
     ).toBeVisible();
     await expect(open.getByRole("group", { name: /^Row \d, 0 cards$/ })).toHaveCount(5);
     await expect(strip).toHaveCount(0);
     await expectAccessible(page, { label: "My Boxes, an empty box sorted by set" });
+    await openSettings(true);
     await sortBySet.uncheck();
-    await expect(said(`${boxName} is back to your rows.`)).toBeVisible();
     await expect(sortBySet).not.toBeChecked();
+    await closeSettings(`${boxName} is back to your rows.`);
+    await expect(said(`${boxName} is back to your rows.`)).toBeVisible();
     await expect(strip).toBeVisible();
 
     await backToBoxes(page);
@@ -134,7 +163,6 @@ test(
     const insertDivider = page.getByRole("listitem", { name: `Insert divider: ${INSERT}`, exact: true });
     const dividers = open.getByRole("listitem", { name: /divider: / });
     await expect(open).toBeVisible();
-    await expect(sortBySet).not.toBeChecked();
     await expect(strip).toBeVisible();
     await expect(pickers).toHaveCount(3);
     await expect(dividers).toHaveCount(0);
@@ -175,9 +203,11 @@ test(
         await expect(one, label).toBeInViewport({ ratio: 0.99 });
       }
     };
+    await openSettings(false);
     await sortBySet.check();
-    await expect(said(`${boxName} is sorted by set.`)).toBeVisible();
     await expect(sortBySet).toBeChecked();
+    await closeSettings(`${boxName} is sorted by set.`);
+    await expect(said(`${boxName} is sorted by set.`)).toBeVisible();
     await expectSorted();
     await expectDividersWhole();
     await expectAccessible(page, { label: "My Boxes, a box sorted by set" });
@@ -185,29 +215,23 @@ test(
     // --- Saved: a reload keeps it sorted ---------------------------------------------
     await page.reload();
     await expect(page.getByRole("heading", { level: 2, name: boxName, exact: true })).toBeVisible();
-    await expect(sortBySet).toBeChecked();
     await expectSorted();
 
     // --- Untick: the collector's own rows come back, nothing refiled -------------------
+    // The reloaded settings read ticked: the setting was saved, not just drawn.
+    await openSettings(true);
     await sortBySet.uncheck();
-    await expect(said(`${boxName} is back to your rows.`)).toBeVisible();
     await expect(sortBySet).not.toBeChecked();
+    await closeSettings(`${boxName} is back to your rows.`);
+    await expect(said(`${boxName} is back to your rows.`)).toBeVisible();
     await expect(strip).toBeVisible();
     await expect(strip.getByRole("combobox", { name: /^Row for / })).toHaveCount(3);
     await expect(setDivider).toHaveCount(0);
     // The insert card is back on the strip, unfiled, like the base cards.
     await expect(strip.getByRole("button", { name: cardTile(insert, INSERT) })).toBeVisible();
 
-    // --- Undo: sorted again, the dividers back ----------------------------------------
-    await page.getByRole("button", { name: "Undo", exact: true }).click();
-    await expect(sortBySet).toBeChecked();
-    await expectSorted();
-
-    // --- Untick again before cleanup -----------------------------------------------------
-    await sortBySet.uncheck();
-    await expect(sortBySet).not.toBeChecked();
-    await expect(said(`${boxName} is back to your rows.`)).toBeVisible();
-    await expect(strip.getByRole("combobox", { name: /^Row for / })).toHaveCount(3);
+    // NEO-804: a flip made in the dialog carries no Undo (paired with the status line above).
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toHaveCount(0);
     await expect(dividers).toHaveCount(0);
 
     // --- Cleanup: every count back to 0, delete the box (R7) ----------------------------

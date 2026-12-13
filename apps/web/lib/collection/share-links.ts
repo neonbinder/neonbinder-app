@@ -5,11 +5,12 @@
  * about what a link looks like.
  *
  * A binder's link is `/u/<username>/binders/<slug>`, plain and readable
- * ("ohtani-rainbow"). The collector controls `slug`; it is unique among their
- * binders and a rename never moves it. A private binder's link reads as not
- * found, so the switch, not the link, is what keeps a binder private.
+ * ("ohtani-rainbow"); a box's (NEO-804) is `/u/<username>/boxes/<slug>`. The
+ * collector controls `slug`; it is unique among their binders and boxes
+ * together and a rename never moves it. A private binder's or box's link reads
+ * as not found, so the switch, not the link, is what keeps it private.
  * The shelves have fixed paths: `want-list`, `up-for-trade`, `for-sale`.
- * Main, a single box and a set have no link at all.
+ * Main, Unsorted and a set have no link at all.
  */
 
 export const SLUG_MIN_CHARS = 3;
@@ -44,7 +45,7 @@ function cut(slug: string): string {
   return trimmed.replace(/-+$/g, "");
 }
 
-/** The readable part suggested for a binder's name. Always valid. */
+/** The readable part suggested for a binder's or box's name. Always valid. */
 export function suggestSlug(name: string): string {
   const slug = cut(fold(name));
   if (slug.length >= SLUG_MIN_CHARS) return slug;
@@ -67,7 +68,7 @@ export function cleanSlug(raw: string): string | null {
 export const SLUG_RULE =
   `Use ${SLUG_MIN_CHARS} to ${SLUG_MAX_CHARS} lowercase letters, numbers and single hyphens, like ohtani-rainbow.`;
 
-/** Is `path` a well-formed binder link name? */
+/** Is `path` a well-formed binder or box link name? */
 export function isSlug(path: string): boolean {
   return path.length >= SLUG_MIN_CHARS && path.length <= SLUG_MAX_CHARS && SLUG_RE.test(path);
 }
@@ -75,7 +76,7 @@ export function isSlug(path: string): boolean {
 /**
  * `base`, or `base-2`, `base-3`, ... : the first one `taken` says is free,
  * cut so the suffix still fits. Callers pass a bounded set (one collector's
- * binders), so this always ends.
+ * binders and boxes), so this always ends.
  */
 export function freeSlug(base: string, taken: ReadonlySet<string>): string {
   if (!taken.has(base)) return base;
@@ -90,6 +91,11 @@ export function freeSlug(base: string, taken: ReadonlySet<string>): string {
 /** A binder's public path under the site root. */
 export function binderHref(username: string, slug: string): string {
   return `/u/${username}/binders/${slug}`;
+}
+
+/** A box's public path under the site root. */
+export function boxHref(username: string, slug: string): string {
+  return `/u/${username}/boxes/${slug}`;
 }
 
 /** A shelf's public path under the site root. */

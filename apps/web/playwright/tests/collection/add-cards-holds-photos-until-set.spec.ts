@@ -70,6 +70,7 @@ import {
   emptyBoxCards,
   intakeDropzone,
   inventoryTabs,
+  openBoxSettings,
   ordinaryBaseRows,
   pickIntakeSet,
   quantityField,
@@ -141,11 +142,16 @@ test(
       await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
       await createBox(page, boxName);
       tidyBox = true;
-      const listed = page.getByRole("checkbox", { name: "Listed on marketplaces", exact: true });
+      // NEO-804: the box's listing setting lives in its Box settings dialog. It saves as
+      // flipped; the page's status line is heard once the dialog has closed (Escape).
+      const settings = await openBoxSettings(page, boxName);
+      const listed = settings.getByRole("checkbox", { name: "Listed on marketplaces", exact: true });
       await expect(listed).toBeChecked();
       await listed.uncheck();
-      await expect(said(`${boxName} is in-person only now.`)).toBeVisible();
       await expect(listed).not.toBeChecked();
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+      await expect(said(`${boxName} is in-person only now.`)).toBeVisible();
 
       await inventoryTabs(page).getByRole("link", { name: "Add cards", exact: true }).click();
       await expect(page).toHaveURL(/[?&]tab=add/);

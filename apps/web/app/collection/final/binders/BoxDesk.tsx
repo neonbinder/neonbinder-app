@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -103,13 +104,20 @@ export default function BoxDesk({
   // follows it there by id: the line it moved into, which can be a twin it
   // folded into. A move made with the row picker lands on the moved card's
   // picker (the control the collector was using); a hop, on the card.
+  // Only if focus is still where they left it: inside the desk, or parked on
+  // <body> because the control they used left with the old row. If it has
+  // moved elsewhere since (an open Share panel, Box settings), it stays there.
   useEffect(() => {
     if (!focusTo) return;
     const attr = focusTo.via === "select" ? "data-box-pick" : "data-box-copy";
     const el = rootRef.current?.querySelector<HTMLElement>(`[${attr}="${CSS.escape(focusTo.id)}"]`);
     if (el) {
-      el.focus({ preventScroll: true });
-      el.scrollIntoView({ block: "nearest" });
+      const held = document.activeElement;
+      const stillHere = !held || held === document.body || !!rootRef.current?.contains(held);
+      if (stillHere) {
+        el.focus({ preventScroll: true });
+        el.scrollIntoView({ block: "nearest" });
+      }
       setFocusTo(null);
     }
   }, [focusTo, copies]);
@@ -419,6 +427,181 @@ function BoxCard({
           <option value="">Not in a row</option>
         </select>
       )}
+    </li>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// A box for a visitor (NEO-804)
+// ---------------------------------------------------------------------------
+
+interface ReadOnlyBoxDeskProps {
+  box: Pick<Container, "name">;
+  /** The box's copies, up to what the page has read. */
+  copies: readonly Copy[];
+  cards: CardsById;
+  /** More copies than `copies` holds: offer to load more. */
+  truncated: boolean;
+  onMore: () => void;
+  /** The next page is being read: Dig deeper says it is busy. */
+  loadingMore?: boolean;
+  /**
+   * Dig deeper left the page (the last page landed) while it held focus: the
+   * page puts focus somewhere that is still there.
+   */
+  onMoreGone?: () => void;
+  /** Open the card on this copy. */
+  onOpen: (card: Card, copy: Copy) => void;
+  /** The box is sorted by set: its cards flow in set order, with dividers. */
+  sorted?: boolean;
+}
+
+/**
+ * NEO-804 — the open box for a visitor on a share link: the same kraft box
+ * and rows (`BoxDesk`), read only. It takes none of the owner's handlers, and
+ * calls no drag hook, so nothing a visitor presses can move a card: a card
+ * button opens it, and "Dig deeper" reads the next page. No row pickers, no
+ * Alt+arrows, no hunt-tray drop wording, no id tooltips.
+ */
+export function ReadOnlyBoxDesk({
+  box,
+  copies,
+  cards,
+  truncated,
+  onMore,
+  loadingMore = false,
+  onMoreGone,
+  onOpen,
+  sorted = false,
+}: ReadOnlyBoxDeskProps) {
+  const goneRef = useRef(onMoreGone);
+  useEffect(() => {
+    goneRef.current = onMoreGone;
+  });
+  // A stable callback ref (a new one every render would run its cleanup every render): the cleanup
+  // runs as the button leaves, while focus is still on it, and says so.
+  const watchDig = useCallback((el: HTMLButtonElement | null) => {
+    if (!el) return;
+    return () => {
+      if (document.activeElement === el) goneRef.current?.();
+    };
+  }, []);
+  const { rows, unsorted } = boxRows(copies, cards);
+  const flow = sorted ? flowRows(setFlow(copies, cards)) : null;
+  const tile = (t: FlowTile) =>
+    t.kind === "divider" ? <BoxDividerTile key={t.key} tile={t} /> : <VisitorCard key={t.copy.id} copy={t.copy} card={cards.get(t.copy.cardId)} onOpen={onOpen} />;
+  const cardsIn = (list: Copy[]) => list.reduce((n, c) => n + c.quantity, 0);
+  // A visitor sees what is in the box, not its furniture: an empty row is left out, and the cards
+  // that sit in no row are just cards, with no heading (Jason, 2026-12-13, collector pass).
+  const filledRows = flow
+    ? flow
+        .map((list, row) => ({
+          row,
+          filled: list.length > 0,
+          count: list.reduce((n, t) => (t.kind === "copy" ? n + t.copy.quantity : n), 0),
+          body: list.map(tile),
+        }))
+        .filter((r) => r.filled)
+    : rows
+        .map((list, row) => ({
+          row,
+          filled: list.length > 0,
+          count: cardsIn(list),
+          body: list.map((copy) => <VisitorCard key={copy.id} copy={copy} card={cards.get(copy.cardId)} onOpen={onOpen} />),
+        }))
+        .filter((r) => r.filled);
+  const looseCards = !flow && unsorted.length > 0 && (
+    <div
+      role="group"
+      aria-label={filledRows.length > 0 ? "Cards not in a row" : undefined}
+      className={filledRows.length > 0 ? "nb-box-plain mt-4" : "nb-box-plain"}
+    >
+      <ul className="nb-box-cards !px-0">
+        {unsorted.map((copy) => (
+          <VisitorCard key={copy.id} copy={copy} card={cards.get(copy.cardId)} onOpen={onOpen} />
+        ))}
+      </ul>
+    </div>
+  );
+  return (
+    <div>
+      {filledRows.length > 0 ? (
+        <div role="region" aria-label={`${box.name}, open`} className={flow ? "nb-box nb-box--sorted" : "nb-box"}>
+          {filledRows.map(({ row, count, body }) => (
+            <VisitorRow key={row} row={row} count={count}>
+              {body}
+            </VisitorRow>
+          ))}
+        </div>
+      ) : (
+        // Every card is unsorted: no box, just the cards.
+        <div role="region" aria-label={`${box.name}, open`}>
+          {looseCards}
+        </div>
+      )}
+      {filledRows.length > 0 && looseCards}
+      {truncated && (
+        <NeonButton
+          ref={watchDig}
+          type="button"
+          variant="secondary"
+          outline
+          onClick={onMore}
+          aria-busy={loadingMore || undefined}
+          className="mt-3 min-h-10 max-sm:min-h-11"
+        >
+          Dig deeper into {box.name}
+        </NeonButton>
+      )}
+    </div>
+  );
+}
+
+/** A row for a visitor: the divider and its cards. Only a row with something in it is drawn. */
+function VisitorRow({ row, count, children }: { row: number; count: number; children: ReactNode }) {
+  const name = rowName(row);
+  return (
+    <div role="group" aria-label={`${name}, ${count} ${count === 1 ? "card" : "cards"}`} className="nb-box-row">
+      <div aria-hidden="true" className="nb-box-divider">
+        <span className="nb-box-tab" style={{ "--tab": TABS[row] } as CSSProperties}>
+          {name}
+        </span>
+        {count}
+      </div>
+      <ul className="nb-box-cards">{children}</ul>
+    </div>
+  );
+}
+
+function VisitorCard({
+  copy,
+  card,
+  onOpen,
+}: {
+  copy: Copy;
+  card: Card | undefined;
+  onOpen: (card: Card, copy: Copy) => void;
+}) {
+  if (!card) return null;
+  return (
+    <li className="nb-box-card">
+      <button
+        type="button"
+        onClick={() => onOpen(card, copy)}
+        data-box-copy={copy.id}
+        aria-haspopup="dialog"
+        aria-label={havePocketLabel(card, [copy])}
+        className="nb-box-face"
+      >
+        <span className="block">
+          <CardFace model={card} size="fill" />
+        </span>
+        {copy.quantity > 1 && (
+          <span aria-hidden="true" className="nb-box-qty">
+            ×{copy.quantity}
+          </span>
+        )}
+      </button>
     </li>
   );
 }

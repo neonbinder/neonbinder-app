@@ -4,8 +4,8 @@ import type { Container } from "../data/types";
 import { CHOICE } from "./BoxListedToggle";
 
 /**
- * NEO-765 — a box's "Sort by set" setting, on the open box in My Boxes and
- * Inventory. On: the box shows its cards in set order, with a divider card
+ * NEO-765 — a box's "Sort by set" setting, in the open box's settings dialog (NEO-804:
+ * it used to sit on the page) in My Boxes and Inventory. On: the box shows its cards in set order, with a divider card
  * for each set and variant, flowing Row 1 to Row 5. Off: the rows the
  * collector filed them in. Display only: no card's row changes either way.
  *
@@ -42,7 +42,7 @@ export default function BoxSortToggle({
   };
 
   return (
-    <label className={`${CHOICE} mb-3 max-w-xl max-sm:min-h-11`}>
+    <label className={`${CHOICE} max-sm:min-h-11`}>
       <Checkbox
         className="mt-0.5"
         checked={shown}

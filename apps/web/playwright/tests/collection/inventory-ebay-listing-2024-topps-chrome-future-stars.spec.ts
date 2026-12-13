@@ -71,7 +71,7 @@
 //      untouched. Pull it by hand." eBay's orders page is one link away, Back
 //      returns to Sync status, and the first card's quick count reads 1 (the
 //      sale lowered its oldest line, the plain copy; the scanned line stays).
-//   6. They turn the box's "Listed on marketplaces" off. NEO-433: Sync status,
+//   6. They turn the box's "Listed on marketplaces" off in its Box settings. NEO-433: Sync status,
 //      left open, shows a run the platform killed under "Syncing now", then
 //      flips by itself to the set's last result, "Synced, 2 listed" (a seed hop
 //      in a second tab makes the kill; no spec can make the platform do it);
@@ -211,7 +211,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
-import { backToBoxes, cardsWord, checklistTitle, clearChecklistCommonPrice, confirmRemoved, createBox, deleteOpenBox, drillToCollectorChecklist, emptyBoxCards, expectNothingSent, finishedRun, followRunToEnd, followRunToRest, inventoryTabs, listedNowCount, nameOf, openAdminSyncStatus, pickIntakeSet, pressSync, putOtherBoxesInPerson, quantityField, queueSettled, syncRun, syncStatusTab, TOPPS_CHROME_2024_FUTURE_STARS, walkForCleanup, type FinishedRun } from "../../support/collection";
+import { backToBoxes, cardsWord, checklistTitle, clearChecklistCommonPrice, confirmRemoved, createBox, deleteOpenBox, drillToCollectorChecklist, emptyBoxCards, expectNothingSent, finishedRun, followRunToEnd, followRunToRest, inventoryTabs, listedNowCount, nameOf, openAdminSyncStatus, openBoxSettings, pickIntakeSet, pressSync, putOtherBoxesInPerson, quantityField, queueSettled, syncRun, syncStatusTab, TOPPS_CHROME_2024_FUTURE_STARS, walkForCleanup, type FinishedRun } from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection, saveEbayConnection } from "../../support/credentials";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { EDIT_LANDED, EDIT_LANDS, photoViewer } from "../../support/photo-viewer";
@@ -895,12 +895,17 @@ test(
     await expect(boxSpine(3)).toBeVisible();
     await boxSpine(3).click();
     await expect(page.getByRole("heading", { level: 2, name: boxName, exact: true })).toBeVisible();
-    const listed = page.getByRole("checkbox", { name: "Listed on marketplaces", exact: true });
+    // NEO-804: the setting lives in the box's Box settings dialog. It saves as flipped;
+    // the page's status line is heard once the dialog has closed (Escape).
+    const settings = await openBoxSettings(page, boxName);
+    const listed = settings.getByRole("checkbox", { name: "Listed on marketplaces", exact: true });
     // On by default.
     await expect(listed).toBeChecked();
     await listed.uncheck();
-    await expect(said(`${boxName} is in-person only now.`)).toBeVisible();
     await expect(listed).not.toBeChecked();
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeHidden();
+    await expect(said(`${boxName} is in-person only now.`)).toBeVisible();
 
     // --- 6a. NEO-433: a run the platform killed lets go by itself ---------------------------
     // No spec can make the platform kill a run, so a second tab's seed hop makes

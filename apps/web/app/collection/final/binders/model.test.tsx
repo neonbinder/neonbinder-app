@@ -534,12 +534,19 @@ describe("share links (demo only)", () => {
     expect(containerShareTarget(shelfRow({ system: "trade" }))?.path).toBe("up-for-trade");
   });
 
-  it("never shares Main or a single box (NEO-360); a binder goes under binders at /u/", () => {
+  it("never shares Main or Unsorted; a binder goes under binders at /u/", () => {
     expect(containerShareTarget(shelfRow({ system: "main", name: "Main" }))).toBeNull();
-    expect(containerShareTarget(shelfRow({ kind: "box", name: "Show box" }))).toBeNull();
+    expect(containerShareTarget(shelfRow({ kind: "box", system: "unsorted", name: "Unsorted" }))).toBeNull();
     const binder = containerShareTarget(shelfRow({ name: "Ohtani rainbow" }))!;
     expect(binder.path).toBe("binders/ohtani-rainbow");
     expect(shareUrl(binder)).toBe("neonbinder.io/u/you/binders/ohtani-rainbow");
+  });
+
+  it("shares a box the collector made under boxes at /u/ (NEO-804)", () => {
+    const box = shelfRow({ kind: "box", name: "Show box" });
+    const target = containerShareTarget(box)!;
+    expect(target).toEqual({ what: "Show box", path: "boxes/show-box", subject: { kind: "box", container: box } });
+    expect(shareUrl(target)).toBe("neonbinder.io/u/you/boxes/show-box");
   });
 
   it("shares a set by its label", () => {
