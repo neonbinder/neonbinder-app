@@ -300,6 +300,21 @@ describe("a spread section wider than the row", () => {
     expect(drawn(kinds, layout, section) - sectionTiles(section)).toBeLessThanOrEqual(500 + 1e-6);
   });
 
+  it("a row that starts mid-section: the cards before the first divider keep a normal overlap step, and nothing overflows", () => {
+    // Thirty cards, then a divider whose section (sixty cards, 4,800px of whole tiles) is the open one.
+    const kinds = parse(`${"c".repeat(30)}d${"c".repeat(60)}`);
+    const section = sectionOf(kinds, 30);
+    expect(section).toEqual({ start: 30, end: 91 });
+    for (const width of [900, 600, 400]) {
+      const layout = stackLayout(kinds, width, section);
+      // The thirty leading cards solved against the whole row: the first whole, the other twenty-nine sharing the rest.
+      expect(layout, `width=${width}`).toEqual({ step: Math.floor(((width - PAD - TILE) / 29) * 100) / 100, head: TILE, edge: null, gap: GAP });
+      expect(layout.step, `width=${width}`).toBeGreaterThanOrEqual(MIN_EDGE);
+      // The leading cards as drawn, apart from the section that wraps on its own lines.
+      expect(PAD + TILE + 29 * layout.step, `width=${width}`).toBeLessThanOrEqual(width + 1e-6);
+    }
+  });
+
   it("goes down as far as a pile of its own would when the room is short, never to nothing", () => {
     const kinds = parse(`d${"c".repeat(40)}d${"c".repeat(10)}`);
     const section = sectionOf(kinds, 0);

@@ -154,6 +154,12 @@ export function stackLayout(kinds: readonly TileKind[], width: number, spread: S
 
   // No dividers outside the section: only the cards give, as a fraction. Nothing to overlap means nothing to solve.
   if (dividers === 0) {
+    // A wide open section wraps onto lines of its own: leave it out and solve the cards before it against the whole row.
+    if (wide) {
+      if (strips <= 1) return { step: FULL, head: TILE, edge: null, gap: GAP };
+      const step = floor2((width - PAD - TILE) / (strips - 1));
+      return { step: Math.max(TINY, Math.min(step, FULL)), head: TILE, edge: null, gap: GAP };
+    }
     if (overlapped === 0) return { step: FULL, head: TILE, edge: null, gap: GAP };
     return { step: Math.max(TINY, floor2((width - fixed) / overlapped)), head: TILE, edge: null, gap: GAP };
   }
