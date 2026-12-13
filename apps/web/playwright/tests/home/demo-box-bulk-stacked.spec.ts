@@ -164,6 +164,36 @@ test(
     await expect(after[0]).toBeFocused();
     await expect(daniels).not.toHaveAttribute("aria-haspopup", "dialog");
 
+    // --- Any press on a later divider's card spreads only its section, never the whole row (Lava, Red, ...) ---
+    // The card's padding and tab stand outside its button: pressing there is a press on the divider too.
+    const lavaCard = sortedRow2.getByRole("listitem", { name: "Parallel divider: Lava", exact: true });
+    const lava = after[1];
+    await lavaCard.click({ position: { x: 36, y: 3 } });
+    await expect(lava).toHaveAttribute("aria-expanded", "true");
+    await expect(said("2024 Score Lava is spread out.")).toHaveCount(1);
+    await expect(sortedRow2Button).toHaveAttribute("aria-expanded", "false");
+    await expect(refractorDivider).toHaveAttribute("aria-expanded", "false");
+    await expect(daniels).not.toHaveAttribute("aria-haspopup", "dialog");
+    await expect(sortedRow2.getByRole("button", { name: /^2024 Score #1 Patrick Mahomes, .*, Lava,/ })).toHaveAttribute("aria-haspopup", "dialog");
+    for (const other of [after[0], after[2], after[3]]) await expect(other).toHaveAttribute("aria-expanded", "false");
+    // The row's column spreads the whole row from there, presses back to stack it, and spreads it again.
+    await sortedRow2Button.click();
+    await expect(sortedRow2Button).toHaveAttribute("aria-expanded", "true");
+    await expect(said("Row 2 is spread out.")).toHaveCount(1);
+    await expect(lava).toHaveCount(0);
+    await sortedRow2Button.click();
+    await expect(sortedRow2Button).toHaveAttribute("aria-expanded", "false");
+    await expect(lava).toHaveAttribute("aria-expanded", "false");
+    await after[2].click();
+    await expect(after[2]).toHaveAttribute("aria-expanded", "true");
+    await expect(sortedRow2Button).toHaveAttribute("aria-expanded", "false");
+    await after[3].click();
+    await expect(after[3]).toHaveAttribute("aria-expanded", "true");
+    await expect(after[2]).toHaveAttribute("aria-expanded", "false");
+    await expect(sortedRow2Button).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("Escape");
+    await expect(after[3]).toHaveAttribute("aria-expanded", "false");
+
     // --- Leave the demo as it was found ------------------------------------------------------
     await sortBySet.uncheck();
     await expect(said("Bulk box is back to your rows.")).toBeVisible();

@@ -464,6 +464,83 @@ describe("a stacked row in a box sorted by set", () => {
     expect(row(3).querySelectorAll("li[data-spread]")).toHaveLength(2);
   });
 
+  it("every divider in a stacked row spreads only its own section, and leaves the rest of that row in the pile", () => {
+    render(<Desk copies={copies} cards={cards} handlers={handlers()} sorted />);
+    for (const [n, names, spreadTiles, pileTiles] of [
+      [1, [SET_A], 5, 0],
+      [2, ["Blue Foil"], 3, 0],
+      [3, ["Gold Foil", "Green Foil"], 2, 2],
+      [4, ["Red Foil"], 2, 0],
+      [5, ["1996-97 Upper Deck"], 4, 0],
+    ] as const) {
+      for (const name of names) {
+        fireEvent.click(within(row(n)).getByRole("button", { name }));
+        const open = [...row(n).querySelectorAll("ul button[aria-expanded=true]")].map((b) => b.getAttribute("aria-label"));
+        expect(open).toEqual([name]);
+        expect(row(n).querySelectorAll("li[data-spread]")).toHaveLength(spreadTiles);
+        expect(row(n).querySelectorAll("li[data-pile]")).toHaveLength(pileTiles);
+        // The row's own button is true only for the whole row.
+        expect(row(n).querySelector("button[aria-controls]")!.getAttribute("aria-expanded")).toBe("false");
+      }
+    }
+  });
+
+  it("a press anywhere on a divider's card (its padding, its tab) spreads that section, never the whole row", () => {
+    // The card's padding and its tab stand outside the button, so a press there lands on the list item: it used
+    // to fall through to the row's own press, which spread the whole row instead of this divider's section.
+    render(<Desk copies={copies} cards={cards} handlers={handlers()} sorted />);
+    const card = () => within(row(3)).getByRole("button", { name: "Green Foil" }).closest("li")!;
+    fireEvent.click(card());
+    expect(row(3).querySelector("button[aria-controls]")!.getAttribute("aria-expanded")).toBe("false");
+    expect(within(row(3)).getByRole("button", { name: "Green Foil" }).getAttribute("aria-expanded")).toBe("true");
+    expect(row(3).querySelectorAll("li[data-spread]")).toHaveLength(2);
+    expect(row(3).querySelectorAll("li[data-pile]")).toHaveLength(2);
+    expect(said()).toBe("1996 Playoff Contenders Green Foil is spread out.");
+    // The keyboard is on the divider's button (Escape works from there), and pressing the card again stacks it.
+    expect(document.activeElement).toBe(within(row(3)).getByRole("button", { name: "Green Foil" }));
+    fireEvent.click(card());
+    expect(row(3).querySelectorAll("li[data-spread]")).toHaveLength(0);
+  });
+
+  it("the row's column spreads the whole row from stacked and from a spread section, and stacks it from spread", () => {
+    render(<Desk copies={copies} cards={cards} handlers={handlers()} sorted />);
+    const column = () => toggle("Row 3, 2 cards");
+    const spreadTiles = () => row(3).querySelectorAll("li[data-spread]").length;
+    // A row spread whole is drawn as a row that fits: no pile, no stacked list.
+    const stacked = () => row(3).querySelector("ul")!.classList.contains("nb-box-cards--stacked");
+    // Stacked -> the whole row, aria-expanded true.
+    fireEvent.click(column());
+    expect(column().getAttribute("aria-expanded")).toBe("true");
+    expect(stacked()).toBe(false);
+    expect(said()).toBe("Row 3 is spread out.");
+    // The whole row -> stacked again.
+    fireEvent.click(column());
+    expect(column().getAttribute("aria-expanded")).toBe("false");
+    expect(stacked()).toBe(true);
+    expect(row(3).querySelectorAll("li[data-pile]")).toHaveLength(4);
+    // A section open -> the whole row (aria-expanded was false: only the whole row is true).
+    fireEvent.click(within(row(3)).getByRole("button", { name: "Green Foil" }));
+    expect(column().getAttribute("aria-expanded")).toBe("false");
+    expect(spreadTiles()).toBe(2);
+    fireEvent.click(column());
+    expect(column().getAttribute("aria-expanded")).toBe("true");
+    expect(stacked()).toBe(false);
+    expect(said()).toBe("Row 3 is spread out.");
+    // And once more, stacked.
+    fireEvent.click(column());
+    expect(stacked()).toBe(true);
+    expect(spreadTiles()).toBe(0);
+    expect(said()).toBe("");
+  });
+
+  it("the kraft between a stacked row's tiles spreads the whole row, also while a section is open", () => {
+    render(<Desk copies={copies} cards={cards} handlers={handlers()} sorted />);
+    fireEvent.click(within(row(3)).getByRole("button", { name: "Green Foil" }));
+    fireEvent.click(row(3).querySelector("ul")!);
+    expect(toggle("Row 3, 2 cards").getAttribute("aria-expanded")).toBe("true");
+    expect(row(3).querySelectorAll("li[data-pile]")).toHaveLength(0);
+  });
+
   it("a card pressed in a row whose section is open spreads the whole row", () => {
     render(<Desk copies={copies} cards={cards} handlers={handlers()} sorted />);
     fireEvent.click(within(row(3)).getByRole("button", { name: "Green Foil" }));

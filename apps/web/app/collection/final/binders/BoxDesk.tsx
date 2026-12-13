@@ -52,8 +52,8 @@ import "./box.css";
  * them like cards standing in a real box (`boxStack.ts`): overlapped, each
  * showing its edge, collapsing as the row fills until only the edges and the
  * dividers' names show. Pressing the row's left column, or a card in it,
- * spreads that row out as it always was; pressing a divider spreads just the
- * cards behind it. One is spread at a time, in this component's state only
+ * spreads that row out as it always was (and presses back to stack it); pressing
+ * anywhere on a divider's card spreads just the cards behind it. One is spread at a time, in this component's state only
  * (nothing in the URL), and Escape stacks it again.
  *
  * NEO-765 — a box sorted by set (`box.sortBySet`) is drawn another way: its
@@ -407,6 +407,15 @@ function BoxDividerTile({
       if (document.activeElement === node) firstCardIn(node.closest("ul"))?.focus({ preventScroll: true });
     };
   }, []);
+  // The whole card is the press, not only the button inside it: the card's padding and its tab are outside the button,
+  // and a press there must spread this section, never fall through to the row's own press (which spreads the whole
+  // row). The button's own click (and Enter or Space on it) bubbles here, so the button carries no handler.
+  const press = (e: MouseEvent<HTMLLIElement>) => {
+    e.stopPropagation();
+    const button = e.currentTarget.querySelector("button");
+    if (button && e.target !== button && !button.contains(e.target as Node)) button.focus({ preventScroll: true });
+    spread?.onPress();
+  };
   return (
     <li
       aria-label={tile.label}
@@ -414,6 +423,7 @@ function BoxDividerTile({
       data-pile={spread?.pile ? "true" : undefined}
       data-spread={spread && !spread.pile ? "true" : undefined}
       style={spread ? ({ "--z": spread.z } as CSSProperties) : undefined}
+      onClick={spread ? press : undefined}
     >
       {spread ? (
         <button
@@ -421,7 +431,6 @@ function BoxDividerTile({
           type="button"
           aria-expanded={spread.open}
           aria-label={tile.text}
-          onClick={spread.onPress}
           className="nb-box-divcard-press"
         >
           <span className="nb-box-divcard-text">{tile.text}</span>

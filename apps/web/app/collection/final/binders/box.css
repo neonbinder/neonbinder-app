@@ -153,6 +153,8 @@ button.nb-longbox {
 
 .nb-box {
   position: relative;
+  /* NEO-805: the cards' --z (and 1000 for a focused or found card) stay inside the box, under the page's sticky chrome (the hunt tray). */
+  isolation: isolate;
   padding: 14px 14px 18px;
   border-radius: 6px;
   background:
