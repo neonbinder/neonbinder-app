@@ -459,6 +459,72 @@ describe("fake eBay: the seller flow NB drives (rows 1-4, 6, 9-12)", () => {
     assert.equal(m.path, "ebay/api/sell/fulfillment/v1/order");
   });
 
+  it("shipping fulfilments: an order has none until one is added, then the poll sees it and the read returns it (NEO-810)", async () => {
+    const injected = await fake.call("POST", "/__fake/ebay/orders", { body: { ns: NS, order: { lines: [{ title: "Ship me", quantity: 2, priceCents: 100 }, { title: "And me", quantity: 1, priceCents: 100 }] } } });
+    const orderId = injected.body.orderIds[0];
+    const FUL = `/ebay/api/sell/fulfillment/v1/order/${orderId}/shipping_fulfillment`;
+    const poll = async (since) => (await ebay(fake, "GET", `/ebay/api/sell/fulfillment/v1/order?filter=${encodeURIComponent(`lastmodifieddate:[${since}..]`)}&limit=100&offset=0`, { token: tok })).body.orders.find((o) => o.orderId === orderId);
+    const before = await poll("2020-01-01T00:00:00.000Z");
+    assert.equal(before.orderFulfillmentStatus, "NOT_STARTED");
+    assert.deepEqual(before.lineItems.map((l) => l.lineItemFulfillmentStatus), ["NOT_STARTED", "NOT_STARTED"]);
+    assert.equal(before.fulfillmentHrefs, undefined);
+    assert.deepEqual((await ebay(fake, "GET", FUL, { token: tok })).body, { fulfillments: [], total: 0 });
+
+    const add = await fake.call("POST", "/__fake/ebay/fulfillments", { body: { ns: NS, orderId, trackingNumber: "1Z999AA10123456784", carrierCode: "UPS", shippedDateMs: Date.UTC(2026, 11, 14, 15, 30, 5, 123) } });
+    assert.equal(add.status, 200);
+    assert.equal(add.body.fulfillmentStatus, "FULFILLED");
+    assert.ok(Date.parse(add.body.lastModifiedDate) > Date.parse(before.lastModifiedDate) - 1);
+    // A poll "modified since" the order's old time returns it again, now fulfilled and pointing at the fulfilment.
+    const after = await poll(before.lastModifiedDate);
+    assert.equal(after.orderFulfillmentStatus, "FULFILLED");
+    assert.deepEqual(after.lineItems.map((l) => l.lineItemFulfillmentStatus), ["FULFILLED", "FULFILLED"]);
+    assert.deepEqual(after.fulfillmentHrefs, [`/sell/fulfillment/v1/order/${orderId}/shipping_fulfillment/${add.body.fulfillmentId}`]);
+
+    const got = await ebay(fake, "GET", FUL, { token: tok });
+    assert.equal(got.status, 200);
+    assert.equal(got.body.total, 1);
+    assert.deepEqual(Object.keys(got.body).sort(), ["fulfillments", "total"]);
+    const f = got.body.fulfillments[0];
+    assert.deepEqual(Object.keys(f).sort(), ["fulfillmentId", "lineItems", "shipmentTrackingNumber", "shippedDate", "shippingCarrierCode"]);
+    assert.equal(f.fulfillmentId, add.body.fulfillmentId);
+    assert.equal(f.shipmentTrackingNumber, "1Z999AA10123456784");
+    assert.equal(f.shippingCarrierCode, "UPS");
+    assert.equal(f.shippedDate, "2026-12-14T15:30:05.123Z");
+    assert.deepEqual(f.lineItems, after.lineItems.map((l) => ({ lineItemId: l.lineItemId, quantity: l.quantity })));
+
+    // A second package; a replaced order keeps its fulfilments and its line ids.
+    await fake.call("POST", "/__fake/ebay/fulfillments", { body: { ns: NS, orderId, trackingNumber: "9400111899223197428490", carrierCode: "USPS" } });
+    assert.equal((await ebay(fake, "GET", FUL, { token: tok })).body.total, 2);
+    await fake.call("POST", "/__fake/ebay/orders", { body: { ns: NS, order: { orderId, lines: [{ title: "Ship me", quantity: 2, priceCents: 100 }, { title: "And me", quantity: 1, priceCents: 100 }] } } });
+    const replaced = await poll("2020-01-01T00:00:00.000Z");
+    assert.equal(replaced.fulfillmentHrefs.length, 2);
+    assert.equal(replaced.orderFulfillmentStatus, "FULFILLED");
+    assert.deepEqual(replaced.lineItems.map((l) => l.lineItemId), after.lineItems.map((l) => l.lineItemId));
+  });
+
+  it("shipping fulfilments: an unknown order is 404 (32100) on both calls, a bad request 400, and another seller sees nothing", async () => {
+    const miss = await ebay(fake, "GET", "/ebay/api/sell/fulfillment/v1/order/00-00000-00000/shipping_fulfillment", { token: tok });
+    assert.equal(miss.status, 404);
+    assert.equal(miss.body.errors[0].errorId, 32100);
+    assert.equal((await fake.call("POST", "/__fake/ebay/fulfillments", { body: { ns: NS, orderId: "00-00000-00000", trackingNumber: "TRACK0001", carrierCode: "UPS" } })).status, 404);
+    const injected = await fake.call("POST", "/__fake/ebay/orders", { body: { ns: NS, order: { lines: [{ title: "x", quantity: 1 }] } } });
+    const orderId = injected.body.orderIds[0];
+    for (const body of [
+      { ns: NS, orderId, carrierCode: "UPS" },
+      { ns: NS, orderId, trackingNumber: "TRACK0001" },
+      { ns: NS, orderId, trackingNumber: "TRACK0001", carrierCode: "not a code" },
+      { ns: NS, orderId, trackingNumber: "TRACK0001", carrierCode: "UPS", shippedDateMs: "now" },
+      { ns: NS, orderId: "../x", trackingNumber: "TRACK0001", carrierCode: "UPS" },
+      { ns: NS, seller: "third", orderId, trackingNumber: "TRACK0001", carrierCode: "UPS" },
+    ]) {
+      assert.equal((await fake.call("POST", "/__fake/ebay/fulfillments", { body })).status, 400, JSON.stringify(body));
+    }
+    // The alt seller of the namespace has no such order.
+    assert.equal((await fake.call("POST", "/__fake/ebay/fulfillments", { body: { ns: NS, seller: "alt", orderId, trackingNumber: "TRACK0001", carrierCode: "UPS" } })).status, 404);
+    // No token, no read.
+    assert.equal((await ebay(fake, "GET", `/ebay/api/sell/fulfillment/v1/order/${orderId}/shipping_fulfillment`, {})).status, 401);
+  });
+
   it("price and quantity update by offer; withdraw ends the listing (404 the second time); delete removes item and offer", async () => {
     const { offerId } = await list(fake, tok, "NB2-w-NM", policies);
     const upd = await ebay(fake, "POST", `${INV}/bulk_update_price_quantity`, {

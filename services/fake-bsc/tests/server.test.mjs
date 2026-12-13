@@ -536,6 +536,84 @@ describe("seller synthesis", () => {
     }
     assert.equal((await fake.call("POST", "/__fake/orders", { body: { ns: "Bad NS", order: { items: [{ cardId: "c1", condition: "nm", quantity: 1 }] } } })).status, 400);
   });
+
+  describe("shipments (NEO-810)", () => {
+    const item = { cardId: "c1", condition: "near_mint", quantity: 1 };
+    const detail = async (orderId) => (await fake.call("GET", `/api/seller/order/${orderId}`, { bsc: BSC })).body;
+    const add = async (order) => (await fake.call("POST", "/__fake/orders", { body: { ns: NS, order: { items: [item], ...order } } })).body;
+
+    it("an order carries shipments[] (empty until shipped), shaped like the recorded fixture", async () => {
+      const { orderId } = await add({});
+      assert.deepEqual((await detail(orderId)).shipments, []);
+      const ship = await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId, trackingNumber: "9400111899223197428490", shippedDateMs: Date.UTC(2026, 11, 14, 15, 30, 5, 123) } });
+      assert.equal(ship.status, 200);
+      assert.deepEqual(ship.body, { ok: true, orderId, orderNo: ship.body.orderNo, status: "SHIPPED", shipments: 1 });
+      const d = await detail(orderId);
+      assert.equal(d.orderStatus, "SHIPPED");
+      assert.equal(d.shipments.length, 1);
+      const sh = d.shipments[0];
+      // The keys of bsc-order-redacted.json's shipment, plus the label the real payload carries; no carrier field.
+      assert.deepEqual(Object.keys(sh).sort(), ["active", "bscShipped", "shippedDate", "shippingLabel", "trackingNumber"]);
+      assert.equal(sh.trackingNumber, "9400111899223197428490");
+      assert.equal(sh.shippedDate, "2026-12-14T15:30:05.123000");
+      assert.equal(sh.bscShipped, true);
+      assert.equal(sh.active, true);
+      assert.equal(typeof sh.shippingLabel.street1, "string");
+      // The change the poll watches shows on the history page.
+      const hist = (await fake.call("POST", "/api/seller/order/history", { bsc: BSC, body: { page: 0, size: 50, status: ["SHIPPED"] } })).body;
+      assert.deepEqual(hist.results.map((r) => r.orderId), [orderId]);
+    });
+
+    it("ships by orderNo, maps a refunded order's status, and adds a second package to a shipped one", async () => {
+      const a = await add({ orderNo: "SHIP-A" });
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderNo: "SHIP-A", trackingNumber: "TRACK0001" } })).body.status, "SHIPPED");
+      const again = await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId: a.orderId, trackingNumber: "TRACK0002" } });
+      assert.equal(again.body.shipments, 2);
+      assert.deepEqual((await detail(a.orderId)).shipments.map((s) => s.trackingNumber), ["TRACK0001", "TRACK0002"]);
+      const r = await add({ status: "PARTIALLY_REFUNDED_READY_TO_SHIP" });
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId: r.orderId, trackingNumber: "TRACK0003" } })).body.status, "PARTIALLY_REFUNDED_SHIPPED");
+    });
+
+    it("refuses an orderNo that matches more than one order, and ships by orderId", async () => {
+      const a = await add({ orderNo: "DUP-1" });
+      await add({ orderNo: "DUP-1" });
+      const r = await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderNo: "DUP-1", trackingNumber: "TRACK0007" } });
+      assert.equal(r.status, 409);
+      assert.match(JSON.stringify(r.body), /orderNo matches more than one order; use orderId/);
+      assert.equal((await detail(a.orderId)).orderStatus, "READY_TO_SHIP");
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderNo: "NO-SUCH", trackingNumber: "TRACK0007" } })).status, 404);
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId: a.orderId, trackingNumber: "TRACK0007" } })).status, 200);
+    });
+
+    it("an order can arrive already shipped; shipments need a SHIPPED status", async () => {
+      const { orderId } = await add({ status: "SHIPPED", shipments: [{ trackingNumber: "TRACK0004", shippedDateMs: Date.UTC(2026, 0, 2, 3, 4, 5) }] });
+      assert.equal((await detail(orderId)).shipments[0].shippedDate, "2026-01-02T03:04:05.000000");
+      const bad = await fake.call("POST", "/__fake/orders", { body: { ns: NS, order: { items: [item], shipments: [{ trackingNumber: "TRACK0005" }] } } });
+      assert.equal(bad.status, 400);
+    });
+
+    it("refuses what cannot ship, and a malformed or foreign request", async () => {
+      const { orderId } = await add({ status: "CANCELLED" });
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId, trackingNumber: "TRACK0006" } })).status, 409);
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId: "nope", trackingNumber: "TRACK0006" } })).status, 404);
+      for (const body of [
+        { ns: NS, trackingNumber: "TRACK0006" },
+        { ns: NS, orderId, orderNo: "X", trackingNumber: "TRACK0006" },
+        { ns: NS, orderId },
+        { ns: NS, orderId, trackingNumber: "" },
+        { ns: NS, orderId, trackingNumber: "TRACK0006", shippedDateMs: -1 },
+        { ns: "Bad NS", orderId, trackingNumber: "TRACK0006" },
+      ]) {
+        assert.equal((await fake.call("POST", "/__fake/orders/ship", { body })).status, 400, JSON.stringify(body));
+      }
+      // Another namespace cannot ship this one's order.
+      const ok = await add({});
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: "other-ns-w1", orderId: ok.orderId, trackingNumber: "TRACK0006" } })).status, 404);
+      // The cap on packages.
+      for (let i = 0; i < 5; i++) assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId: ok.orderId, trackingNumber: `TRACKCAP${i}` } })).status, 200);
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId: ok.orderId, trackingNumber: "TRACKCAP5" } })).status, 409);
+    });
+  });
 });
 
 describe("faults and resets", () => {
