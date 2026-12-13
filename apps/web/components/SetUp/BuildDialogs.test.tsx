@@ -324,6 +324,34 @@ describe("Tidy Up's walk", () => {
       expect(screen.getByRole("progressbar", { name: "Wizard progress" }).getAttribute("aria-valuenow")).toBe("100");
     });
 
+    it("draws the bar against the run's held total when it is larger than what is measured now", () => {
+      hoisted.queries = {};
+      render(
+        <TidyWalkHost
+          leafId={job.leafId}
+          onClose={vi.fn()}
+          onFinished={vi.fn()}
+          run={{ before: 2, own: 1, here: 3, after: 4, total: 10, raiseTotal: vi.fn() }}
+        />,
+      );
+      // Still to do: (3 - 1) from the open row + 4 after = 6. Measured total is 9, the held 10 wins: (10 - 6) / 10.
+      expect(screen.getByRole("progressbar", { name: "Wizard progress" }).getAttribute("aria-valuenow")).toBe("40");
+    });
+
+    it("counts nothing from the open row as still to do when its own cleared cards outnumber its pink ones", () => {
+      hoisted.queries = {};
+      render(
+        <TidyWalkHost
+          leafId={job.leafId}
+          onClose={vi.fn()}
+          onFinished={vi.fn()}
+          run={{ before: 1, own: 5, here: 2, after: 3, total: 20, raiseTotal: vi.fn() }}
+        />,
+      );
+      // The open row adds 0 (not -3) to what is left: remaining is the 3 after it, so (20 - 3) / 20.
+      expect(screen.getByRole("progressbar", { name: "Wizard progress" }).getAttribute("aria-valuenow")).toBe("85");
+    });
+
     it("Escape on it closes the run and gives focus back to the opener", async () => {
       hoisted.queries = {};
       const opener = document.createElement("button");
