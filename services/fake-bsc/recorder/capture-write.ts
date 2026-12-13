@@ -22,8 +22,8 @@
  *
  * A capture lists ONE copy at $500 to $100,000 (nobody buys it in the minutes
  * it is live; the high end lets a capture probe BSC's real price ceiling,
- * NEO-809, which NB's own $999 cap never reaches) under a `NBCAPTURE-` SKU, which NB's `parseListingSku` never
- * accepts: an account later connected to NB can never mistake it for an NB
+ * NEO-809: real BSC kept $1,500 and $100,000) under a `NBCAPTURE-` SKU, which
+ * NB's `parseListingSku` never accepts: an account later connected to NB can never mistake it for an NB
  * listing.
  *
  * `undo-write` mirrors NB's delist: the same two reads, then the fresh row at
@@ -76,7 +76,7 @@ export const CAPTURE_SKU_RE = /^NBCAPTURE-[A-Za-z0-9_-]{1,80}$/;
 export const CAPTURE_QUANTITY = 1;
 /** Nobody should buy a capture in the minutes it is live: from $500 ... */
 export const CAPTURE_MIN_PRICE_CENTS = 50_000;
-/** ... up to $100,000, so a capture can probe BSC's real price ceiling (NEO-809); NB itself never sends more than $999. */
+/** ... up to $100,000, so a capture can probe BSC's real price ceiling (NEO-809; real BSC kept $1,500 and $100,000). */
 export const CAPTURE_MAX_PRICE_CENTS = 10_000_000;
 /** The only photo upload path BSC's seller app posts to, literally. */
 export const PHOTO_PATH = "common/card/undefined/product/undefined/attachment";

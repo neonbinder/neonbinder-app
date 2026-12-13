@@ -154,6 +154,16 @@ also reads a bare array).
   (`READ_PATHS` in `src/drift.ts`, `SHAPE_PATHS` in services/browser) is
   unchanged: no browser-service change and no contract bump.
 
+### Listing prices have no ceiling (NEO-809)
+
+Real BSC accepted and kept listing prices of $1,500 and $100,000: `PUT
+seller/bulk-upload` answered 200 and the sheet re-read returned the same price
+(measured 2026-12-13 with `capture-write`). NB therefore sends no price cap, and
+the fake's `PUT seller/bulk-upload` accepts any finite, non-negative price
+(`readDollars` in `src/synth/sheet.ts`), never a 400 for a high one. A negative
+or non-numeric price is still a bad row (400). Real BSC above $100,000 was not
+probed; the fake does not invent a limit there.
+
 ### Durable misses
 
 Catalogue misses are the recorder's to-do list, and the fake scales to zero,

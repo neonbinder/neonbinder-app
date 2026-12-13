@@ -266,8 +266,9 @@ FAKE_BSC_CALLER_KEY=... FAKE_BSC_ADMIN_KEY=... \
   (`apps/web/convex/lib/bscConditions.ts`).
 - A capture lists **exactly one copy** (leave `quantity` out; anything but 1
   is refused) at **$500 to $100,000** (`price`, dollars in whole cents), so nobody
-  buys it in the minutes it is live. NB itself never sends more than $999;
-  captures run higher so the real BSC ceiling can be probed (NEO-809).
+  buys it in the minutes it is live. Real BSC kept $1,500
+  and $100,000 (NEO-809), and the fake accepts any finite, non-negative
+  price; the capture bound stays at $100,000.
 - `sellerSku` must be `NBCAPTURE-` then 1 to 80 letters, digits, `-` or `_`.
   NB's listing SKU (`NB1-...`, `parseListingSku` in
   `apps/web/convex/lib/listingSku.ts`) is refused, and NB can never read a
