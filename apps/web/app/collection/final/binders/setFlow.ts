@@ -129,43 +129,55 @@ export function flowRows(tiles: readonly FlowTile[], rows = 5): FlowTile[][] {
     else lo = mid + 1;
   }
   // Among the splits whose rows all fit the cap: fewest squared units, then the
-  // earlier rows fuller. best[i][k] is the best way to hold the first i sections in k rows.
+  // earlier rows fuller. best[i][k] is the best way to hold the first i sections in
+  // k rows, kept as a back-pointer plus its squared-units score; the row sizes are
+  // rebuilt only to settle a tie on that score.
   const prefix = [0];
   units.forEach((u, i) => prefix.push(prefix[i] + u));
-  const squares = (v: readonly number[]) => v.reduce((n, u) => n + u * u, 0);
-  const better = (a: readonly number[], b: readonly number[] | undefined): boolean => {
-    if (!b) return true;
-    const [sa, sb] = [squares(a), squares(b)];
-    if (sa !== sb) return sa < sb;
-    for (let i = 0; i < Math.max(a.length, b.length); i++) {
-      const [x, y] = [a[i] ?? 0, b[i] ?? 0];
-      if (x !== y) return x > y;
-    }
-    return false;
+  type Split = { squares: number; from: number; held: number; prev: Split | undefined };
+  const sizesOf = (split: Split): number[] => {
+    const sizes: number[] = [];
+    for (let s: Split | undefined = split; s; s = s.prev) sizes.unshift(s.held);
+    return sizes;
   };
-  type Split = { sizes: number[]; starts: number[] };
+  /** Positive when `a` is the better split, negative when `b` is, 0 when they are the same. */
+  const compare = (a: Split, b: Split): number => {
+    if (a.squares !== b.squares) return b.squares - a.squares;
+    const [va, vb] = [sizesOf(a), sizesOf(b)];
+    for (let i = 0; i < Math.max(va.length, vb.length); i++) {
+      const [x, y] = [va[i] ?? 0, vb[i] ?? 0];
+      if (x !== y) return x - y;
+    }
+    return 0;
+  };
   const n = sections.length;
   const best: (Split | undefined)[][] = Array.from({ length: n + 1 }, () => Array<Split | undefined>(rows + 1).fill(undefined));
-  best[0][0] = { sizes: [], starts: [] };
+  best[0][0] = { squares: 0, from: 0, held: 0, prev: undefined };
   for (let i = 1; i <= n; i++) {
     for (let k = 1; k <= Math.min(rows, i); k++) {
-      for (let j = k - 1; j < i; j++) {
-        const prev = best[j][k - 1];
+      // The last row takes sections j..i-1; going back from i-1 its units only grow, so stop at the cap.
+      for (let j = i - 1; j >= k - 1; j--) {
         const held = prefix[i] - prefix[j];
-        if (!prev || held > lo) continue;
-        const sizes = [...prev.sizes, held];
-        if (better(sizes, best[i][k]?.sizes)) best[i][k] = { sizes, starts: [...prev.starts, j] };
+        if (held > lo) break;
+        const prev = best[j][k - 1];
+        if (!prev) continue;
+        const candidate: Split = { squares: prev.squares + held * held, from: j, held, prev: k === 1 ? undefined : prev };
+        const current = best[i][k];
+        // Walking j downwards, an exact tie goes to the later visit: the smaller j, the front-first split.
+        if (!current || compare(candidate, current) >= 0) best[i][k] = candidate;
       }
     }
   }
-  let split: Split = { sizes: [], starts: [] };
+  let split: Split | undefined;
   for (let k = 1; k <= Math.min(rows, n); k++) {
     const candidate = best[n][k];
-    if (candidate && better(candidate.sizes, split.sizes.length ? split.sizes : undefined)) split = candidate;
+    if (candidate && (!split || compare(candidate, split) > 0)) split = candidate;
   }
+  const starts: number[] = [];
+  for (let s = split; s; s = s.prev) starts.unshift(s.from);
   const out: FlowTile[][] = Array.from({ length: rows }, () => []);
-  split.starts.forEach((start, r) => {
-    const end = split.starts[r + 1] ?? n;
+  starts.forEach((start, r) => {
+    const end = starts[r + 1] ?? n;
     out[r].push(...sections.slice(start, end).flat());
   });
   return out;

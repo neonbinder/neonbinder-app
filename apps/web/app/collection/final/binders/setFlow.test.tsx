@@ -279,6 +279,82 @@ describe("flowRows: sections stay whole, balance within that", () => {
     expect(flowRows([], 2)).toEqual([[], []]);
   });
 
+  /** Every way to cut the sections into at most `rows` contiguous groups, as the group sizes in units. */
+  const allSplits = (sizes: number[], rows: number): number[][] => {
+    const out: number[][] = [];
+    const walk = (from: number, groups: number[]) => {
+      if (from === sizes.length) return void out.push(groups);
+      if (groups.length === rows) return;
+      let held = 0;
+      for (let end = from; end < sizes.length; end++) {
+        held += sizes[end];
+        walk(end + 1, [...groups, held]);
+      }
+    };
+    walk(0, []);
+    return out;
+  };
+  /** The smallest fullest row, then the smallest sum of squares, then the earlier rows fuller. */
+  const bruteForce = (sizes: number[], rows: number): number[] => {
+    const squares = (v: number[]) => v.reduce((n, u) => n + u * u, 0);
+    const pad = (v: number[]) => [...v, ...Array<number>(rows - v.length).fill(0)];
+    let best: number[] | undefined;
+    for (const split of allSplits(sizes, rows)) {
+      const [a, b] = [pad(split), best && pad(best)];
+      if (!b) {
+        best = split;
+        continue;
+      }
+      const [ma, mb] = [Math.max(...a), Math.max(...b)];
+      if (ma !== mb ? ma < mb : squares(a) !== squares(b) ? squares(a) < squares(b) : a.some((x, i) => x !== b[i] && x > b[i] && a.slice(0, i).every((y, j) => y === b[j]))) best = split;
+    }
+    return pad(best ?? []);
+  };
+  /** A seeded generator, so a failure names the sizes that broke it and reruns the same. */
+  const seeded = (seed: number) => () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+
+  it("matches a brute force over every split: smallest fullest row, then smallest squares, front first", () => {
+    const next = seeded(805);
+    for (let trial = 0; trial < 400; trial++) {
+      const count = 1 + Math.floor(next() * 8);
+      const rows = 1 + Math.floor(next() * 5);
+      // A section of `size` units is a divider plus size-1 copies; with no copy it would join the next section.
+      const sizes = Array.from({ length: count }, () => 2 + Math.floor(next() * 9));
+      const tiles = sizes.flatMap((size) => section(size - 1));
+      const dealt = flowRows(tiles, rows);
+      expect(units(dealt), `sections ${sizes.join(",")} over ${rows} rows`).toEqual(bruteForce(sizes, rows));
+      expect(dealt.flat()).toEqual(tiles);
+    }
+  });
+
+  it("deals 1,000 sections in order, loses nothing and holds no more than the least cap allows", () => {
+    const next = seeded(1000);
+    const sizes = Array.from({ length: 1000 }, () => 2 + Math.floor(next() * 12));
+    const tiles = sizes.flatMap((size) => section(size - 1));
+    const dealt = flowRows(tiles, 5);
+    expect(dealt).toHaveLength(5);
+    expect(dealt.flat()).toEqual(tiles);
+    // The least cap: the smallest one the sections fit in within 5 rows, by the greedy deal.
+    const fits = (cap: number) => {
+      let rowsUsed = 1;
+      let held = 0;
+      for (const u of sizes) {
+        if (held + u > cap) {
+          rowsUsed += 1;
+          held = 0;
+        }
+        held += u;
+      }
+      return rowsUsed <= 5;
+    };
+    let cap = Math.max(...sizes);
+    while (!fits(cap)) cap += 1;
+    expect(Math.max(...units(dealt))).toBe(cap);
+  });
+
   it("keeps every tile in order across the rows", () => {
     const tiles = [...section(4), ...section(0), ...section(7), ...section(2), ...section(5), ...section(1)];
     expect(flowRows(tiles).flat()).toEqual(tiles);

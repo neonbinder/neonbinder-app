@@ -138,6 +138,8 @@ describe("a stacked row in an unsorted box", () => {
     expect(only.getAttribute("tabindex")).toBeNull();
     expect(only.getAttribute("aria-haspopup")).toBe("dialog");
     expect(within(row(2)).getByRole("combobox")).toBeTruthy();
+    // Row 3 holds nothing, so it has no button to spread.
+    expect(within(row(3)).queryByRole("button", { name: TOGGLE })).toBeNull();
   });
 
   it("when every row fits, or the width is not known, draws no buttons at all", () => {
@@ -523,7 +525,7 @@ describe("a stacked row in a box sorted by set", () => {
     for (let width = 20; width <= 400; width += 5) {
       measured.width = width;
       view.rerender(<Desk copies={copies} cards={cards} handlers={handlers()} sorted />);
-      for (let n = 1; n <= 4; n++) {
+      for (let n = 1; n <= 5; n++) {
         const edge = parseFloat(row(n).querySelector("ul")?.style.getPropertyValue("--edge") ?? "");
         if (!(edge < 24)) continue;
         narrow += 1;
