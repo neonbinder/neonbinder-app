@@ -302,3 +302,4 @@
 - [Decode a printed QR](patterns_decode_a_printed_qr_sticker.md) — frame.content() of the print iframe, 8x re-render, jsQR resample sweep; isMobile:false on own context
 - [Sales poll needs listing on](patterns_sales_poll_needs_listing_on.md) — pollNow stores nothing unless the platform lists; on/off recipe; buyer-page ARIA diag
 - [MySlabs tracking read-back](patterns_myslabs_tracking_read_back.md) — NEO-810 setTracking hop; no Shipped on row; shipments leave Out the Door alone
+- [Row vanishes, use a stale chunk](patterns_press_failure_via_stale_chunk_when_the_row_vanishes.md) — deleted row drops from a subscribed list; fail the lazy import instead (NEO-810)

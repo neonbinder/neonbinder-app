@@ -32,6 +32,7 @@
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { stubPrintDialog } from "../../support/print-capture";
 import { removeSeededOrders } from "../../support/pick-list";
+import { watchStaleChunks } from "../../support/stale-chunks";
 import { buyerContext as openBuyerContext, printOrderSticker } from "./order-sticker";
 
 const RECIPIENT = "Scan Fixture Buyer";
@@ -155,6 +156,68 @@ test(
       }
       finished = true;
     } finally {
+      await removeSeededOrders(page, [orderNo], { passed: finished });
+    }
+  },
+);
+
+// R1 (NEO-810), the refusal: a press that fails prints nothing and says so beside
+// the button, as the button's description. The failure is a real one: the tab
+// was left open across a deploy, so the code that draws the sticker (loaded on
+// the first press) is gone (support/stale-chunks.ts, NEO-434; no file named).
+// `orderSticker.forSale`'s own "Order not found" cannot be reached from the
+// page: an order deleted while Sales is open leaves the list at once (Convex
+// subscription; measured, the order's article was gone within the 7 s budget
+// of a second tab deleting it), so there is nothing left to press.
+//
+// Writes: one seeded sale, and the token its press mints; the `finally` deletes
+// the sale, pass or fail (`removeSeededOrders`, R7).
+test(
+  "Order QR sticker: when the sticker can't be drawn, Print QR sticker says it couldn't print, and prints nothing",
+  { tag: ["@labels"] },
+  async ({ page, signIn, env }) => {
+    const orderNo = `qrfail${env.ATTEMPT_TOKEN}`.toLowerCase();
+    const whatSold = page.getByRole("heading", { level: 2, name: "What sold", exact: true });
+
+    // Every print reaches the stubbed dialog as one console line (support/print-capture.ts PRINT_REPORT).
+    let prints = 0;
+    page.on("console", (message) => {
+      if (message.text().startsWith("[e2e-print] ")) prints += 1;
+    });
+    await stubPrintDialog(page);
+    const stale = watchStaleChunks(page); // listeners before the first load
+    await signIn(SALES);
+    await expect(whatSold).toBeVisible({ timeout: LAUNCH_GATE });
+
+    let finished = false;
+    try {
+      const seed = new URLSearchParams({ packing: "1", order: orderNo, card: "2:2", redirect: SALES });
+      await page.goto(`/testing/seed-pick-order?${seed.toString()}`);
+      await expect(whatSold).toBeVisible({ timeout: LAUNCH_GATE });
+      const order = page.getByRole("article", { name: `BuySportsCards order ${orderNo}`, exact: true });
+      const printQr = order.getByRole("button", { name: `Print QR sticker for BuySportsCards order ${orderNo}`, exact: true });
+      await expect(printQr).toBeVisible();
+      await expect(order.getByRole("alert")).toHaveCount(0);
+      await expect(printQr).toHaveAccessibleDescription("");
+
+      // The press: the code it needs answers 404 (a deploy since the tab opened).
+      const blocked = stale.firstBlocked();
+      await stale.injectDuring("fail-always", () => printQr.click());
+      await blocked;
+      expect(stale.blockedUrls().length, "the press asked for code the tab had not loaded").toBeGreaterThan(0);
+
+      const refusal = order.getByRole("alert");
+      await expect(refusal).toHaveText("Couldn't print that QR. Try again.");
+      await expect(printQr).toHaveAccessibleDescription("Couldn't print that QR. Try again.");
+      await expect(printQr).toBeEnabled(); // the press is over: "Try again" is a press away
+      expect(prints, "nothing reached the printer").toBe(0);
+      expect(stale.navigations(), "the page did not reload").toBe(0);
+
+      stale.disarm();
+      await expectAccessible(page, { label: "Sales, an order's QR sticker that couldn't print" });
+      finished = true;
+    } finally {
+      stale.disarm();
       await removeSeededOrders(page, [orderNo], { passed: finished });
     }
   },
