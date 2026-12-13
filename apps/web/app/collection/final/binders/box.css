@@ -512,13 +512,15 @@ button.nb-longbox {
 /*
  * A row with more tiles than fit in a line stands them like cards in a real
  * box (`boxStack.ts` solves the numbers; the row sets --step, --head and, once
- * the cards are strips, --edge). Each tile carries --z, the front on top.
+ * the cards are strips, --edge and --gap). Each tile carries --z, the front on top.
  *
  * Overlap: a card behind a card slides under it by --step, so only its edge
  * shows past the one in front; dividers stay full size.
  * Edge (class --edge): cards are strips --step wide, except each section's
  * front card, --head wide (it narrows first), and dividers are strips --edge
- * wide. Only when they are narrower than a card (class --sideways) are their
+ * wide. The 6px in front of a divider and a front card shrinks to 0 (--gap)
+ * before the front cards narrow, so strips replace the overlap in no jump.
+ * Only when dividers are narrower than a card (class --sideways) are their
  * names written sideways. The row never wraps, however many cards: the step
  * is a fraction of a pixel when it has to be.
  * A tile in a spread-out section (data-spread) keeps its own size and gap;
@@ -570,7 +572,12 @@ button.nb-longbox {
 .nb-box-cards--edge > li[data-pile] {
   margin-left: 0;
 }
-.nb-box-cards--edge > li[data-spread] + li[data-pile] {
+.nb-box-cards--edge > .nb-box-divcard[data-pile]:not(:first-child),
+.nb-box-cards--edge > .nb-box-divcard[data-pile] + .nb-box-card[data-pile] {
+  margin-left: var(--gap);
+}
+.nb-box-cards--edge > li[data-spread] + .nb-box-divcard[data-pile],
+.nb-box-cards--edge > li[data-spread] + .nb-box-card[data-pile] {
   margin-left: 6px;
 }
 .nb-box-cards--edge > .nb-box-card[data-pile] {

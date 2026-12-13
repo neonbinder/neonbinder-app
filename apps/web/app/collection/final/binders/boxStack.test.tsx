@@ -28,8 +28,9 @@ const parse = (s: string): TileKind[] => [...s].map((c) => (c === "d" ? "divider
  * The width a solved row takes as the stylesheet draws it: overlapped cards
  * (edge null) advance `step`, every other tile a whole tile and its gap; in
  * the strips (edge set) a section's front card is `head` wide, any other pile
- * card `step`, a divider `edge`, none with a gap, and the open section's tiles
- * stay whole with a gap before each.
+ * card `step`, a divider `edge`, a divider and a front card with `gap` in
+ * front of them (6 after an open section), and the open section's tiles stay
+ * whole with a gap before each.
  */
 function drawn(kinds: readonly TileKind[], layout: StackLayout, spread: Section | null = null): number {
   const inSpread = (i: number) => spread !== null && i >= spread.start && i < spread.end;
@@ -42,14 +43,15 @@ function drawn(kinds: readonly TileKind[], layout: StackLayout, spread: Section 
       total += i === 0 ? TILE : behindCard ? layout.step : FULL;
     } else {
       const front = i === 0 || kinds[i - 1] === "divider";
-      total += (i > 0 && inSpread(i - 1) ? GAP : 0) + (kind === "divider" ? layout.edge : front ? layout.head : layout.step);
+      const lead = i === 0 ? 0 : inSpread(i - 1) ? GAP : kind === "divider" || front ? layout.gap : 0;
+      total += lead + (kind === "divider" ? layout.edge : front ? layout.head : layout.step);
     }
   });
   return total;
 }
 
 /** How far a layout has collapsed, as one tuple that can only fall as tiles are added: the dividers' edge null is a whole TILE. */
-const collapse = (l: StackLayout) => [l.step, l.head, l.edge ?? TILE] as const;
+const collapse = (l: StackLayout) => [l.step, l.head, l.edge ?? TILE, l.gap] as const;
 /** Which phase a layout is in, in the order a row passes through them. */
 function phaseOf(l: StackLayout): 1 | 2 | 3 | 4 {
   if (l.edge === null) return 1;
@@ -92,19 +94,19 @@ describe("odd widths", () => {
 describe("the overlap", () => {
   it("fills the width: each card behind a card advances the step", () => {
     // 92 for the first card whole, then nine cards sharing what is left.
-    expect(stackLayout(cards(10), 600)).toEqual({ step: 56, head: TILE, edge: null });
+    expect(stackLayout(cards(10), 600)).toEqual({ step: 56.44, head: TILE, edge: null, gap: GAP });
   });
 
   it("never advances more than a whole tile and its gap", () => {
-    expect(stackLayout(cards(10), 793)).toEqual({ step: 77, head: TILE, edge: null });
-    expect(stackLayout(cards(10), 794)).toEqual({ step: FULL, head: TILE, edge: null });
-    expect(stackLayout(cards(10), 5000)).toEqual({ step: FULL, head: TILE, edge: null });
+    expect(stackLayout(cards(10), 793)).toEqual({ step: 77.88, head: TILE, edge: null, gap: GAP });
+    expect(stackLayout(cards(10), 794)).toEqual({ step: FULL, head: TILE, edge: null, gap: GAP });
+    expect(stackLayout(cards(10), 5000)).toEqual({ step: FULL, head: TILE, edge: null, gap: GAP });
   });
 
   it("goes down to a 3px edge, then on as a fraction of a pixel: no card is ever clipped", () => {
-    expect(stackLayout(cards(10), PAD + TILE + 9 * MIN_EDGE)).toEqual({ step: MIN_EDGE, head: TILE, edge: null });
+    expect(stackLayout(cards(10), PAD + TILE + 9 * MIN_EDGE)).toEqual({ step: MIN_EDGE, head: TILE, edge: null, gap: GAP });
     // One pixel narrower: 26px shared by nine cards, no floor.
-    expect(stackLayout(cards(10), PAD + TILE + 9 * MIN_EDGE - 1)).toEqual({ step: 2.88, head: TILE, edge: null });
+    expect(stackLayout(cards(10), PAD + TILE + 9 * MIN_EDGE - 1)).toEqual({ step: 2.88, head: TILE, edge: null, gap: GAP });
     // Never zero, however little room there is.
     const crowded = stackLayout(cards(400), 40);
     expect(crowded.step).toBeGreaterThan(0);
@@ -116,9 +118,9 @@ describe("the overlap", () => {
     const kinds = parse("dcccccdcccccdccccc");
     expect(kinds).toHaveLength(18);
     // 92 + five whole advances (390) = 482 fixed; 12 overlapped.
-    expect(stackLayout(kinds, 600)).toEqual({ step: Math.floor((600 - 482) / 12), head: TILE, edge: null });
+    expect(stackLayout(kinds, 600)).toEqual({ step: 9.83, head: TILE, edge: null, gap: GAP });
     // A lone card between dividers never overlaps: nine tiles that fit stand as they are, and one pixel short goes edge-on.
-    expect(stackLayout(parse("dcdcdcdcd"), fullWidth(9))).toEqual({ step: FULL, head: TILE, edge: null });
+    expect(stackLayout(parse("dcdcdcdcd"), fullWidth(9))).toEqual({ step: FULL, head: TILE, edge: null, gap: GAP });
     expect(stackLayout(parse("dcdcdcdcd"), fullWidth(9) - 1).edge).not.toBeNull();
   });
 });
@@ -137,36 +139,36 @@ describe("the front cards narrow first, then the dividers go edge-on", () => {
 
   it("never makes a front card wider than a card", () => {
     // The overlap ends at 518; one pixel under it, the front cards still have more than a card to spare.
-    expect(stackLayout(kinds, 517)).toEqual({ step: MIN_EDGE, head: TILE, edge: TILE });
+    expect(stackLayout(kinds, 517)).toEqual({ step: MIN_EDGE, head: TILE, edge: TILE, gap: 5.8 });
   });
 
   it("keeps the dividers whole until the front cards are down to the card step", () => {
     // 137 = padding, fifteen 3px cards and three 24px dividers: raw edge 24 → 72 at width 20 + 45 + 216 = 281.
-    expect(stackLayout(kinds, 281)).toEqual({ step: MIN_EDGE, head: MIN_EDGE, edge: TILE });
-    expect(stackLayout(kinds, 280)).toEqual({ step: MIN_EDGE, head: MIN_EDGE, edge: 71 });
+    expect(stackLayout(kinds, 281)).toEqual({ step: MIN_EDGE, head: MIN_EDGE, edge: TILE, gap: 0 });
+    expect(stackLayout(kinds, 280)).toEqual({ step: MIN_EDGE, head: MIN_EDGE, edge: 71.66, gap: 0 });
   });
 
   it("then shrinks the dividers to share what the cards' edges leave", () => {
-    expect(stackLayout(kinds, 150)).toEqual({ step: MIN_EDGE, head: MIN_EDGE, edge: 28 });
-    expect(stackLayout(kinds, 200)).toEqual({ step: MIN_EDGE, head: MIN_EDGE, edge: 45 });
+    expect(stackLayout(kinds, 150)).toEqual({ step: MIN_EDGE, head: MIN_EDGE, edge: 28.33, gap: 0 });
+    expect(stackLayout(kinds, 200)).toEqual({ step: MIN_EDGE, head: MIN_EDGE, edge: 45, gap: 0 });
   });
 
   it("holds the dividers at 24px, a target a finger or a pointer can hit", () => {
     expect(MIN_DIVIDER_EDGE).toBe(24);
-    expect(stackLayout(kinds, 137)).toEqual({ step: MIN_EDGE, head: MIN_EDGE, edge: MIN_DIVIDER_EDGE });
+    expect(stackLayout(kinds, 137)).toEqual({ step: MIN_EDGE, head: MIN_EDGE, edge: MIN_DIVIDER_EDGE, gap: 0 });
   });
 
   it("below that, the cards' edges give, as a fraction of a pixel, and the front cards with them", () => {
     // 136: padding 20, three 24px dividers 72, the 44px left shared by fifteen cards.
-    expect(stackLayout(kinds, 136)).toEqual({ step: 2.93, head: 2.93, edge: MIN_DIVIDER_EDGE });
+    expect(stackLayout(kinds, 136)).toEqual({ step: 2.93, head: 2.93, edge: MIN_DIVIDER_EDGE, gap: 0 });
     // Just before the cards hit their floor: still 24px dividers, the step a hundredth.
-    expect(stackLayout(kinds, 92.2)).toEqual({ step: 0.01, head: 0.01, edge: MIN_DIVIDER_EDGE });
+    expect(stackLayout(kinds, 92.2)).toEqual({ step: 0.01, head: 0.01, edge: MIN_DIVIDER_EDGE, gap: 0 });
   });
 
   it("only below that, with the cards at their floor, do the dividers give: the row stays on one line", () => {
     // Padding 20, fifteen strips at 0.01, the rest shared by the three dividers.
     const l = stackLayout(kinds, 90);
-    expect(l).toEqual({ step: 0.01, head: 0.01, edge: 23.28 });
+    expect(l).toEqual({ step: 0.01, head: 0.01, edge: 23.28, gap: 0 });
     expect(drawn(kinds, l)).toBeLessThanOrEqual(90);
     // Many dividers at a narrow width: the edge keeps falling and the row never overflows.
     const many = parse("dc".repeat(40));
@@ -240,7 +242,7 @@ describe("one continuous collapse", () => {
       if (fits(n, width)) continue;
       const layout = stackLayout(kinds, width);
       const now = collapse(layout);
-      if (previous) for (let k = 0; k < 3; k++) expect(now[k], `n=${n}`).toBeLessThanOrEqual(previous[k]);
+      if (previous) for (let k = 0; k < 4; k++) expect(now[k], `n=${n}`).toBeLessThanOrEqual(previous[k]);
       expect(phaseOf(layout), `n=${n}`).toBeGreaterThanOrEqual(phase);
       phase = phaseOf(layout);
       seen.add(phase);
@@ -260,7 +262,7 @@ describe("one continuous collapse", () => {
       const layout = stackLayout(kinds, width);
       const now = collapse(layout);
       if (previous) {
-        for (let k = 0; k < 3; k++) expect(now[k], `width=${width}`).toBeLessThanOrEqual(previous[k]);
+        for (let k = 0; k < 4; k++) expect(now[k], `width=${width}`).toBeLessThanOrEqual(previous[k]);
         // A pixel less room never costs a front card or a divider more than the share of a pixel it must give up
         // (the dividers' whole pixel shared by the four sections' worth of strips, rounded).
         expect(previous[0] - now[0], `step at ${width}`).toBeLessThan(4);
@@ -275,16 +277,80 @@ describe("one continuous collapse", () => {
 });
 
 describe("a spread section wider than the row", () => {
-  it("leaves the pile as thin as it goes, positive card and divider edges, and the section whole to wrap", () => {
-    // A divider, forty cards (the open section: 3,120px of whole tiles), another divider and ten cards.
-    const kinds = parse(`d${"c".repeat(40)}d${"c".repeat(10)}`);
+  // The section's own tiles as drawn: whole, with a gap before each but the row's first.
+  const sectionTiles = (section: Section) => (section.end - section.start) * TILE + (section.end - section.start - (section.start === 0 ? 1 : 0)) * GAP;
+
+  it("takes nothing from the pile: the other dividers stay 24px or more and the pile fits the row", () => {
+    // A divider and forty cards (the open section: 3,120px of whole tiles) and ten sections of four cards.
+    const kinds = parse(`d${"c".repeat(40)}${"dcccc".repeat(10)}`);
     const section = sectionOf(kinds, 0);
     expect(section).toEqual({ start: 0, end: 41 });
-    const layout = stackLayout(kinds, 400, section);
+    for (const width of [900, 500, 420, 400]) {
+      const layout = stackLayout(kinds, width, section);
+      expect(layout.edge, `width=${width}`).toBeGreaterThanOrEqual(MIN_DIVIDER_EDGE);
+      expect(drawn(kinds, layout, section) - sectionTiles(section), `width=${width}`).toBeLessThanOrEqual(width + 1e-6);
+    }
+  });
+
+  it("with the section in the middle, the pile around it still fits the row and keeps its dividers", () => {
+    const kinds = parse(`${"dcccc".repeat(4)}d${"c".repeat(60)}${"dcccc".repeat(4)}`);
+    const section = sectionOf(kinds, 20);
+    const layout = stackLayout(kinds, 500, section);
+    expect(layout.edge).toBeGreaterThanOrEqual(MIN_DIVIDER_EDGE);
+    expect(drawn(kinds, layout, section) - sectionTiles(section)).toBeLessThanOrEqual(500 + 1e-6);
+  });
+
+  it("goes down as far as a pile of its own would when the room is short, never to nothing", () => {
+    const kinds = parse(`d${"c".repeat(40)}d${"c".repeat(10)}`);
+    const section = sectionOf(kinds, 0);
+    const layout = stackLayout(kinds, 60, section);
     expect(layout.edge).toBeGreaterThan(0);
-    expect(layout.edge).toBeLessThanOrEqual(MIN_DIVIDER_EDGE);
-    expect(layout.step).toBeGreaterThan(0);
-    expect(layout.step).toBeLessThan(MIN_EDGE);
+    expect(drawn(kinds, layout, section) - sectionTiles(section)).toBeLessThanOrEqual(60 + 1e-6);
+  });
+});
+
+describe("no jump anywhere", () => {
+  // The sorted row, ten sections; and the unsorted row, nothing but cards.
+  const patterns: [string, string][] = [
+    ["sorted", "dcccccccc"],
+    ["sorted, short sections", "dccc"],
+    ["unsorted", "c"],
+  ];
+  const row = (pattern: string, n: number) => parse(pattern.repeat(Math.ceil(n / pattern.length)).slice(0, n));
+
+  it.each(patterns)("%s: a card added changes the drawn row by no more than 2px, in every phase", (_name, pattern) => {
+    for (const width of [600, 794, 1000, 1280]) {
+      let previous: number | null = null;
+      for (let n = 1; n <= 150; n++) {
+        const kinds = row(pattern, n);
+        if (fits(n, width)) continue;
+        const now = drawn(kinds, stackLayout(kinds, width));
+        if (previous !== null) expect(Math.abs(now - previous), `width=${width} n=${n}`).toBeLessThanOrEqual(2);
+        previous = now;
+      }
+    }
+  });
+
+  it.each(patterns)("%s: a pixel of resize changes the drawn row by no more than 2px, in every phase", (_name, pattern) => {
+    for (const n of [60, 100, 200]) {
+      const kinds = row(pattern, n);
+      let previous: number | null = null;
+      for (let width = 1600; width >= 60; width -= 1) {
+        if (fits(n, width)) continue;
+        const now = drawn(kinds, stackLayout(kinds, width));
+        if (previous !== null) expect(Math.abs(previous - now), `n=${n} width=${width}`).toBeLessThanOrEqual(2);
+        previous = now;
+      }
+    }
+  });
+
+  it("the gap in front of the dividers and front cards falls from 6 to 0 before the front cards narrow", () => {
+    const kinds = parse("dcccccdcccccdccccc");
+    // The overlap ends at 518; the strips start with the gaps whole, and 5 gaps give up 30px by 488.
+    expect(stackLayout(kinds, 517)).toEqual({ step: MIN_EDGE, head: TILE, edge: TILE, gap: 5.8 });
+    expect(stackLayout(kinds, 503)).toMatchObject({ head: TILE, edge: TILE, gap: 3 });
+    expect(stackLayout(kinds, 488)).toEqual({ step: MIN_EDGE, head: TILE, edge: TILE, gap: 0 });
+    expect(stackLayout(kinds, 487).head).toBeLessThan(TILE);
   });
 });
 
@@ -295,13 +361,13 @@ describe("a spread-out section", () => {
     // Tiles 6..11 stand whole: fixed grows to 794, with 8 overlapped.
     const section = sectionOf(kinds, 6);
     expect(section).toEqual({ start: 6, end: 12 });
-    expect(stackLayout(kinds, 900, section)).toEqual({ step: Math.floor((900 - 794) / 8), head: TILE, edge: null });
+    expect(stackLayout(kinds, 900, section)).toEqual({ step: 13.25, head: TILE, edge: null, gap: GAP });
   });
 
   it("counts its tiles whole when the rest goes edge-on", () => {
     // Padding 20, the six tiles of the section at 78 each (468), ten cards at 3px (30) and the 6px gap
     // before the divider that follows the section: 524. The two dividers still in the pile share the rest.
-    expect(stackLayout(kinds, 600, sectionOf(kinds, 6))).toEqual({ step: MIN_EDGE, head: MIN_EDGE, edge: 38 });
+    expect(stackLayout(kinds, 600, sectionOf(kinds, 6))).toEqual({ step: MIN_EDGE, head: MIN_EDGE, edge: 38, gap: 0 });
   });
 });
 
@@ -342,7 +408,7 @@ describe("sections at the edges of a row", () => {
     const plan = planRow(kinds, 250, false, 0);
     expect(plan).toMatchObject({ mode: "stacked", spread: { start: 0, end: 8 } });
     // The section is the whole row, so the pile is empty and there is nothing to solve.
-    expect(stackLayout(kinds, 250, { start: 0, end: 8 })).toEqual({ step: FULL, head: TILE, edge: null });
+    expect(stackLayout(kinds, 250, { start: 0, end: 8 })).toEqual({ step: FULL, head: TILE, edge: null, gap: GAP });
     const mixed = parse("dcccdccccc");
     const layout = stackLayout(mixed, 450, { start: 0, end: 4 });
     expect(drawn(mixed, layout, { start: 0, end: 4 })).toBeLessThanOrEqual(450 + 0.5);

@@ -21,21 +21,26 @@
  * 1. Overlap: dividers stay full size; a card standing right after a card
  *    advances by `step` (not the whole `FULL`), every other tile advances by
  *    `FULL`. `step` is solved to fill the width, down to `MIN_EDGE`.
- * 2. Front cards narrow: the cards are strips `MIN_EDGE` wide and the
- *    dividers still full size; the width left over goes to each section's
- *    front card (the card first in the row or right after a divider), its
- *    `head`, which narrows from `TILE` to `MIN_EDGE` as tiles are added.
- * 3. Dividers edge-on: the dividers share what the strips leave, each
+ * 2. The cards become strips `MIN_EDGE` wide, the dividers and each section's
+ *    front card (the card first in the row or right after a divider) still
+ *    full size; the `GAP` in front of every divider and front card shrinks
+ *    from 6px to 0 as tiles are added, so turning overlap into strips is no
+ *    jump.
+ * 3. Front cards narrow: the width left over goes to each front card, its
+ *    `head`, which narrows from `TILE` to `MIN_EDGE`.
+ * 4. Dividers edge-on: the dividers share what the strips leave, each
  *    shrinking from `TILE` to `MIN_DIVIDER_EDGE`, its name written sideways.
- * 4. Card edges: the dividers hold at `MIN_DIVIDER_EDGE` and the card step is
+ * 5. Card edges: the dividers hold at `MIN_DIVIDER_EDGE` and the card step is
  *    solved as a fraction of a pixel from what is left.
- * 5. Last resort, once the cards are at that fractional floor: the dividers go
+ * 6. Last resort, once the cards are at that fractional floor: the dividers go
  *    below `MIN_DIVIDER_EDGE` too (Jason, 2026-12-13: "the dividers go edge-on
  *    too, with their names written sideways. The row always stays on one
  *    line."). The row's button is the equivalent, larger control then.
  * Nothing is ever clipped: the row always fits one line (or, with a section
  * spread wider than the row, wraps).
- * Tiles in an open section (`spread`) keep their full size and gap in all.
+ * Tiles in an open section (`spread`) keep their full size and gap in all. An
+ * open section wider than the row wraps onto lines of its own, so it takes no
+ * room from the pile, which is solved against the whole row.
  */
 
 /** A tile's width, today's card and divider. */
@@ -86,13 +91,16 @@ export function sectionOf(kinds: readonly TileKind[], index: number): Section {
 
 /**
  * What the CSS needs: the card advance, the width of each section's front
- * card, and the divider's width once the cards are strips (null while the
- * cards still overlap and the dividers are full size).
+ * card, the divider's width once the cards are strips (null while the cards
+ * still overlap and the dividers are full size), and the gap in front of a
+ * divider and a front card (`GAP` until the cards are strips, then it falls to
+ * 0 before the front cards narrow).
  */
 export interface StackLayout {
   step: number;
   head: number;
   edge: number | null;
+  gap: number;
 }
 
 /** Rounds down to a hundredth of a pixel, so the sum of the pieces never passes the width. */
@@ -114,22 +122,28 @@ export function stackLayout(kinds: readonly TileKind[], width: number, spread: S
     else fixed += FULL;
   }
   if (overlapped === 0) {
-    if (fixed <= width) return { step: FULL, head: TILE, edge: null };
+    if (fixed <= width) return { step: FULL, head: TILE, edge: null, gap: GAP };
   } else {
-    const step = Math.floor((width - fixed) / overlapped);
-    if (step >= MIN_EDGE) return { step: Math.min(step, FULL), head: TILE, edge: null };
+    const step = floor2((width - fixed) / overlapped);
+    if (step >= MIN_EDGE) return { step: Math.min(step, FULL), head: TILE, edge: null, gap: GAP };
   }
 
-  // What the cards and dividers outside the open section leave to share.
+  // What the cards and dividers outside the open section leave to share. A section wider than the row wraps onto
+  // lines of its own, so it takes none of the row from the pile.
+  const wide = spread !== null && (spread.end - spread.start) * TILE + (spread.end - spread.start - 1) * GAP > width - PAD;
   let rest = PAD;
   let dividers = 0;
   let heads = 0;
   let strips = 0;
+  let gaps = 0;
   for (let i = 0; i < n; i++) {
     const afterSpread = i > 0 && inSpread(i - 1);
-    if (inSpread(i)) rest += i === 0 ? TILE : FULL;
-    else {
+    if (inSpread(i)) {
+      if (!wide) rest += i === 0 ? TILE : FULL;
+    } else {
       if (afterSpread) rest += GAP;
+      // A divider and a front card carry the gap in front of them (never the row's first tile).
+      else if (i > 0 && (kinds[i] === "divider" || kinds[i - 1] === "divider")) gaps += 1;
       if (kinds[i] === "divider") dividers += 1;
       else {
         strips += 1;
@@ -140,29 +154,36 @@ export function stackLayout(kinds: readonly TileKind[], width: number, spread: S
 
   // No dividers outside the section: only the cards give, as a fraction. Nothing to overlap means nothing to solve.
   if (dividers === 0) {
-    if (overlapped === 0) return { step: FULL, head: TILE, edge: null };
-    return { step: Math.max(TINY, floor2((width - fixed) / overlapped)), head: TILE, edge: null };
+    if (overlapped === 0) return { step: FULL, head: TILE, edge: null, gap: GAP };
+    return { step: Math.max(TINY, floor2((width - fixed) / overlapped)), head: TILE, edge: null, gap: GAP };
   }
 
-  // The dividers' edge if every card outside the section were a bare strip, before any clamp.
-  const raw = (width - rest - strips * MIN_EDGE) / dividers;
+  // What is left once every card outside the section is a bare strip.
+  const base = width - rest - strips * MIN_EDGE;
+  // The gaps shrink first: the dividers and front cards stay whole, and the gap takes what is over.
+  const gapRoom = base - dividers * TILE - heads * (TILE - MIN_EDGE);
+  if (gapRoom >= 0) {
+    return { step: MIN_EDGE, head: TILE, edge: TILE, gap: gaps === 0 ? GAP : Math.min(GAP, floor2(gapRoom / gaps)) };
+  }
+  // The dividers' edge if the strips were all there is, before any clamp.
+  const raw = base / dividers;
   // Front cards narrow: the dividers stay whole, and each front card takes its share of what is over.
   if (raw >= TILE) {
-    const head = heads === 0 ? MIN_EDGE : Math.min(TILE, MIN_EDGE + floor2(((raw - TILE) * dividers) / heads));
-    return { step: MIN_EDGE, head, edge: TILE };
+    const head = heads === 0 ? MIN_EDGE : Math.min(TILE, MIN_EDGE + floor2((base - dividers * TILE) / heads));
+    return { step: MIN_EDGE, head, edge: TILE, gap: 0 };
   }
   // Dividers edge-on.
-  if (raw >= MIN_DIVIDER_EDGE) return { step: MIN_EDGE, head: MIN_EDGE, edge: Math.floor(raw) };
+  if (raw >= MIN_DIVIDER_EDGE) return { step: MIN_EDGE, head: MIN_EDGE, edge: floor2(raw), gap: 0 };
   // Card edges: the dividers hold, and the strips share what is left, as a fraction of a pixel.
   const cardRoom = width - rest - dividers * MIN_DIVIDER_EDGE;
   if (strips === 0) {
-    if (cardRoom >= 0) return { step: MIN_EDGE, head: MIN_EDGE, edge: MIN_DIVIDER_EDGE };
-    return { step: MIN_EDGE, head: MIN_EDGE, edge: Math.max(TINY, floor2((width - rest) / dividers)) };
+    if (cardRoom >= 0) return { step: MIN_EDGE, head: MIN_EDGE, edge: MIN_DIVIDER_EDGE, gap: 0 };
+    return { step: MIN_EDGE, head: MIN_EDGE, edge: Math.max(TINY, floor2((width - rest) / dividers)), gap: 0 };
   }
   const step = floor2(cardRoom / strips);
-  if (step >= TINY) return { step: Math.min(MIN_EDGE, step), head: Math.min(MIN_EDGE, step), edge: MIN_DIVIDER_EDGE };
+  if (step >= TINY) return { step: Math.min(MIN_EDGE, step), head: Math.min(MIN_EDGE, step), edge: MIN_DIVIDER_EDGE, gap: 0 };
   // Last resort, the cards already at their floor: the dividers go below 24px too, so the row stays one line.
-  return { step: TINY, head: TINY, edge: Math.max(TINY, floor2((width - rest - strips * TINY) / dividers)) };
+  return { step: TINY, head: TINY, edge: Math.max(TINY, floor2((width - rest - strips * TINY) / dividers)), gap: 0 };
 }
 
 /** How a row is drawn. */

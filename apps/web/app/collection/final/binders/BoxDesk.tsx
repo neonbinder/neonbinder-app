@@ -513,7 +513,7 @@ function BoxRow({
           ? ({
               "--step": `${stacked.step}px`,
               "--head": `${stacked.head}px`,
-              ...(stacked.edge !== null ? { "--edge": `${stacked.edge}px` } : {}),
+              ...(stacked.edge !== null ? { "--edge": `${stacked.edge}px`, "--gap": `${stacked.gap}px` } : {}),
             } as CSSProperties)
           : undefined
       }
