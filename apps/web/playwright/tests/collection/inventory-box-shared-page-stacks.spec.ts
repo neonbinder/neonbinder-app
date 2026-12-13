@@ -233,6 +233,7 @@ test(
       await expect(visitor).not.toHaveURL(/[?&]card=/);
       await front.click();
       await expect(visitor.getByRole("dialog")).toBeVisible();
+      await expectAccessible(visitor, { label: "Shared box, a card opened by the second press" });
       await expect(visitor).toHaveURL(/[?&]card=/);
       await visitor.goBack();
       await expect(visitor.getByRole("dialog")).toHaveCount(0);

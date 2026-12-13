@@ -25,7 +25,8 @@
 // button spreads it with its 38 pickers back (the Show box at phone width is
 // demo-box-stacked-rows.spec.ts; this is the Bulk box's own phone check). The demo is hard-coded data in the browser's
 // sessionStorage, never Convex: nothing writes anywhere (R7); the spec unticks Sort by set
-// at the end, leaving the demo as it found it. Public: signed out (R4).
+// (in Box settings, NEO-804) at the end, leaving the demo as it found it. Public: signed out (R4).
+import { openBoxSettings } from "../../support/collection";
 import { test, expect, expectAccessible } from "../../support/fixtures";
 import { devices, type Locator } from "@playwright/test";
 
@@ -43,8 +44,23 @@ test(
     await page.goto("/demo/inventory?tab=boxes&b=box-bulk");
     await expect(page.getByRole("heading", { level: 2, name: "Bulk box", exact: true })).toBeVisible();
     const open = page.getByRole("region", { name: "Bulk box, open", exact: true });
-    const sortBySet = page.getByRole("checkbox", { name: "Sort by set", exact: true });
+    const settings = page.getByRole("dialog", { name: "Bulk box settings", exact: true });
+    const sortBySet = settings.getByRole("checkbox", { name: "Sort by set", exact: true });
     const said = (text: string) => page.getByRole("status").filter({ hasText: text });
+    /** Flip Sort by set in Box settings (NEO-804; it opens as `from`), then close the dialog once the flip landed. */
+    const flip = async (from: boolean) => {
+      await openBoxSettings(page, "Bulk box");
+      await expect(sortBySet).toBeFocused();
+      await expect(sortBySet).toBeChecked({ checked: from });
+      if (from) await sortBySet.uncheck();
+      else await sortBySet.check();
+      await expect(sortBySet).toBeChecked({ checked: !from });
+      // The dialog has two status lines (the flip's and Box name's limit line): the flip's by its words.
+      const landed = from ? "Bulk box is back to your rows." : "Bulk box is sorted by set.";
+      await expect(settings.getByRole("status").filter({ hasText: landed })).toHaveText(landed);
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+    };
     /** A row's group, by its number only: whatever it holds, the membership checks read it. */
     const rowNo = (n: number) => open.getByRole("group", { name: new RegExp(`^Row ${n}, \\d+ cards?$`) });
 
@@ -139,7 +155,7 @@ test(
       .toBeLessThanOrEqual(1);
 
     // --- Sorted by set: each divider's section stands whole in one row ---------------------
-    await sortBySet.check();
+    await flip(false);
     await expect(said("Bulk box is sorted by set.")).toBeVisible();
     // 1989 Score (the old split cut it over Rows 3-5): its set divider and all 82 lines in Row 4.
     const score89 = /^1989 Score #/;
@@ -281,6 +297,7 @@ test(
     await lamarSorted.click();
     const lamarDrawer = page.getByRole("dialog", { name: /^2024 Score #3 Lamar Jackson/ });
     await expect(lamarDrawer).toBeVisible();
+    await expectAccessible(page, { label: "Demo Bulk box sorted by set, a card's drawer opened from a spread section" });
     await page.keyboard.press("Escape");
     await expect(lamarDrawer).toBeHidden();
     await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -290,9 +307,8 @@ test(
     await expect(lamarSorted).not.toHaveAttribute("aria-haspopup", "dialog");
 
     // --- Leave the demo as it was found ------------------------------------------------------
-    await sortBySet.uncheck();
+    await flip(true);
     await expect(said("Bulk box is back to your rows.")).toBeVisible();
-    await expect(sortBySet).not.toBeChecked();
 
     // --- Phone width (the mobile project's own viewport): the rows stack, a row button spreads one ---
     await page.setViewportSize(devices["Pixel 7"].viewport);

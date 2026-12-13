@@ -17,7 +17,8 @@
 // label), none of the five rows empty.
 //
 // Nothing writes anywhere (the demo lives in sessionStorage, R7); the spec unticks Sort by
-// set at the end, leaving the demo as it found it. Public: signed out (R4).
+// set (in Box settings, NEO-804) at the end, leaving the demo as it found it. Public: signed out (R4).
+import { openBoxSettings } from "../../support/collection";
 import { test, expect, expectAccessible } from "../../support/fixtures";
 import type { Locator } from "@playwright/test";
 
@@ -38,8 +39,23 @@ test(
     await page.goto("/demo/inventory?tab=boxes&b=box-show");
     await expect(page.getByRole("heading", { level: 2, name: "Show box", exact: true })).toBeVisible();
     const open = page.getByRole("region", { name: "Show box, open", exact: true });
-    const sortBySet = page.getByRole("checkbox", { name: "Sort by set", exact: true });
+    const settings = page.getByRole("dialog", { name: "Show box settings", exact: true });
+    const sortBySet = settings.getByRole("checkbox", { name: "Sort by set", exact: true });
     const said = (text: string) => page.getByRole("status").filter({ hasText: text });
+    /** Flip Sort by set in Box settings (NEO-804; it opens as `from`), then close the dialog once the flip landed. */
+    const flip = async (from: boolean) => {
+      await openBoxSettings(page, "Show box");
+      await expect(sortBySet).toBeFocused();
+      await expect(sortBySet).toBeChecked({ checked: from });
+      if (from) await sortBySet.uncheck();
+      else await sortBySet.check();
+      await expect(sortBySet).toBeChecked({ checked: !from });
+      // The dialog has two status lines (the flip's and Box name's limit line): the flip's by its words.
+      const landed = from ? "Show box is back to your rows." : "Show box is sorted by set.";
+      await expect(settings.getByRole("status").filter({ hasText: landed })).toHaveText(landed);
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+    };
 
     const row1 = open.getByRole("group", { name: "Row 1, 2 cards", exact: true });
     const row2 = open.getByRole("group", { name: "Row 2, 9 cards", exact: true });
@@ -66,7 +82,7 @@ test(
     const score301AP = row3.getByRole("button", { name: /^2024 Score #301 .*, Artist's Proof / });
     const chromeSaid = said("2024 Topps Chrome is spread out.");
 
-    await sortBySet.check();
+    await flip(false);
     await expect(said("Show box is sorted by set.")).toBeVisible();
 
     // --- Stacked rows: the row's button and a button on each divider --------------------
@@ -163,8 +179,7 @@ test(
     await expect(finest1).not.toHaveAttribute("aria-haspopup", "dialog");
 
     // --- Leave the demo as it was found ---------------------------------------------------
-    await sortBySet.uncheck();
+    await flip(true);
     await expect(said("Show box is back to your rows.")).toBeVisible();
-    await expect(sortBySet).not.toBeChecked();
   },
 );
