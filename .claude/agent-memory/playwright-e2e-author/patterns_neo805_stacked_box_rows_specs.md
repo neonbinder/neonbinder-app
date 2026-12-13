@@ -51,3 +51,11 @@ Specs: `tests/home/demo-box-stacked-rows.spec.ts`, `demo-box-stacked-sections.sp
 
 **Why:** NEO-805 (2026-12-13). **How to apply:** any spec on My Boxes rows at phone width.
 Related: [[patterns_sr_only_counts_as_visible_and_caret_proof]], [[probe-vite-from-a-head-snapshot]].
+
+- **Phone step inside a 1280px spec:** narrow at the end with `page.setViewportSize(devices["Pixel 7"].viewport)`
+  (`devices` from `@playwright/test` is lint-allowed; only `test` is restricted), so both projects check the
+  mobile project's own width without an `isMobile` branch. Phone-only plant: in `boxStack.ts` `fits`, add
+  `if (width < 600) return true;` (958px desktop column untouched): the phone step's row button goes missing.
+- **Every box cap notice** is a plain `<p>`: `getByText(<whole sentence>, { exact: true })`; it is gone with a
+  box picked on the rail (that box is not truncated) and back after Back, a paired positive/negative.
+- Axe with a row spread, the card drawer open (whole page) and a section spread all pass in both modes.

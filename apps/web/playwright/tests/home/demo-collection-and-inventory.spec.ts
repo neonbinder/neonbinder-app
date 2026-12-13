@@ -131,6 +131,12 @@ test(
     await expect(rail.getByRole("button", { name: /^Bulk box/ })).toBeVisible();
     const stock = page.getByRole("list", { name: /^Every box, / });
     await expect(stock).toBeVisible();
+    // The list is capped (NEO-805) and says so, pointing at the rail.
+    const capNotice = page.getByText(
+      "That's a lot of cardboard. This list stops short of every box; pick one on the rail to see all of it.",
+      { exact: true },
+    );
+    await expect(capNotice).toBeVisible();
     await expectAccessible(page, { label: "Collection demo, the Inventory list" });
     // NEO-805: with the Bulk box in, Every box reads only the most recently touched cards and pages them by set,
     // saying so and pointing at the rail; a box picked on the rail lists all of its own cards. So the Show box's
@@ -140,9 +146,12 @@ test(
     await expect(showBoxStop).toHaveAttribute("aria-current", "true");
     const showBoxStock = page.getByRole("list", { name: /^Show box, / });
     await expect(showBoxStock.getByRole("button", { name: /^×3 .*Steve Yzerman.*, in Show box$/ })).toBeVisible();
+    // A box picked on the rail lists all of it, so the Every box notice is gone.
+    await expect(capNotice).toHaveCount(0);
     await page.goBack();
     await expect(rail.getByRole("button", { name: /^All boxes/ })).toHaveAttribute("aria-current", "true");
     await expect(stock).toBeVisible();
+    await expect(capNotice).toBeVisible();
 
     // Tab 2, My Boxes: the Show box, the Bulk box (NEO-805) and New box on the shelf; Special places holds
     // Unsorted first, then Up for Trade drawn as a box. No long box: the Inventory

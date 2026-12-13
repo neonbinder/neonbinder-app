@@ -17,11 +17,15 @@
 // 1993 Finest Base over Rows 1 and 2; this spec proves both stand whole.
 //
 // Both projects at the same 1280px viewport (as demo-box-stacked-rows.spec.ts widens to
-// it), so the rows above hold on mobile too. The demo is hard-coded data in the browser's
+// it), so the rows above hold on mobile too. The last step narrows both projects to the
+// mobile project's own viewport (Pixel 7, 412px): the rows as filed don't depend on width
+// and each stacks at 958px, so each stacks at a phone's narrower column too, and Row 2's
+// button spreads it with its 38 pickers back (the Show box at phone width is
+// demo-box-stacked-rows.spec.ts; this is the Bulk box's own phone check). The demo is hard-coded data in the browser's
 // sessionStorage, never Convex: nothing writes anywhere (R7); the spec unticks Sort by set
 // at the end, leaving the demo as it found it. Public: signed out (R4).
 import { test, expect, expectAccessible } from "../../support/fixtures";
-import type { Locator } from "@playwright/test";
+import { devices, type Locator } from "@playwright/test";
 
 async function box(locator: Locator) {
   const b = await locator.boundingBox();
@@ -30,7 +34,7 @@ async function box(locator: Locator) {
 }
 
 test(
-  "Demo: the Bulk box stacks its long rows at desktop width, sorted by set each divider's section stays whole in one row and spreads on its own",
+  "Demo: the Bulk box stacks its long rows at desktop and phone width, sorted by set each divider's section stays whole in one row and spreads on its own",
   { tag: ["@smoke", "@home"] },
   async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -65,9 +69,11 @@ test(
     await expect(row2Said).toHaveCount(1);
     await expect(row2Pickers).toHaveCount(38);
     await expect(lamar).toHaveAttribute("aria-haspopup", "dialog");
+    await expectAccessible(page, { label: "Demo Bulk box, Row 2 spread out" });
     await lamar.click();
     const drawer = page.getByRole("dialog", { name: /^2024 Score #3 Lamar Jackson/ });
     await expect(drawer).toBeVisible();
+    await expectAccessible(page, { label: "Demo Bulk box, a card's drawer opened from a spread row" });
     // Closing the drawer (Back) leaves the row spread out.
     await page.goBack();
     await expect(drawer).toBeHidden();
@@ -135,6 +141,7 @@ test(
     await expect(bonds).not.toHaveAttribute("aria-haspopup", "dialog");
     await expect(refractorDivider).toHaveAttribute("aria-expanded", "false");
     await expect(sortedRow2Button).toHaveAttribute("aria-expanded", "false");
+    await expectAccessible(page, { label: "Demo Bulk box sorted by set, the 2024 Score section spread" });
     // Each later divider is still there to read and press, never squeezed away: 24px is the
     // product's own floor for a divider's edge (boxStack.ts MIN_DIVIDER_EDGE, WCAG 2.5.8).
     for (const next of after) {
@@ -161,5 +168,28 @@ test(
     await sortBySet.uncheck();
     await expect(said("Bulk box is back to your rows.")).toBeVisible();
     await expect(sortBySet).not.toBeChecked();
+
+    // --- Phone width (the mobile project's own viewport): the rows stack, a row button spreads one ---
+    await page.setViewportSize(devices["Pixel 7"].viewport);
+    for (const name of filed) {
+      const rowButton = open.getByRole("group", { name, exact: true }).getByRole("button", { name, exact: true });
+      await expect(rowButton).toBeVisible();
+      await expect(rowButton).toHaveAttribute("aria-expanded", "false");
+    }
+    await expect(row2Pickers).toHaveCount(0);
+    await expect(lamar).not.toHaveAttribute("aria-haspopup", "dialog");
+    await row2Button.click();
+    await expect(row2Button).toHaveAttribute("aria-expanded", "true");
+    await expect(row2Said).toHaveCount(1);
+    await expect(row2Pickers).toHaveCount(38);
+    await expect(row2Pickers.first()).toBeVisible();
+    await expect(lamar).toHaveAttribute("aria-haspopup", "dialog");
+    await expectAccessible(page, { label: "Demo Bulk box at phone width, Row 2 spread out" });
+    // Escape stacks it again, the keyboard on its button.
+    await row2Button.focus();
+    await page.keyboard.press("Escape");
+    await expect(row2Button).toHaveAttribute("aria-expanded", "false");
+    await expect(row2Button).toBeFocused();
+    await expect(row2Pickers).toHaveCount(0);
   },
 );
