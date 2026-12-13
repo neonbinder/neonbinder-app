@@ -224,11 +224,28 @@ describe("flowRows: sections stay whole, balance within that", () => {
     expect(units(balanced)).toEqual([6, 6]);
   });
 
-  it("fills the front first when splits tie", () => {
-    // Units 2, 2, 2, 2 over 3 rows: the largest row is 4 either way, 4 / 4 / 0
-    // fills the front first (2 / 4 / 2 and 4 / 2 / 2 also hold 4 at most).
+  it("breaks a tie on the largest row toward the most even rows", () => {
+    // Units 2, 2, 2, 2 over 3 rows: every split holds 4 at most; 4 / 2 / 2 is the
+    // most even (4 / 4 / 0 is not).
     const rows = flowRows([...section(1), ...section(1), ...section(1), ...section(1)], 3);
-    expect(units(rows)).toEqual([4, 4, 0]);
+    expect(units(rows)).toEqual([4, 2, 2]);
+    // Units 6, 2, 2 over 5 rows: one section per row, none empty while another holds two.
+    const [a, b, c] = [section(5), section(1), section(1)];
+    expect(flowRows([...a, ...b, ...c])).toEqual([a, b, c, [], []]);
+  });
+
+  it("deals the Show box's sections (4, 10, 2, 3, 2, 5, 4 units) 4 / 10 / 7 / 5 / 4", () => {
+    // The fullest row is 10 (the 10-unit section alone); of the ways to hold the other five
+    // sections in three rows, 7 / 5 / 4 and 5 / 7 / 4 tie on evenness, and the front takes 7.
+    const sizes = [3, 9, 1, 2, 1, 4, 3];
+    const tiles = sizes.flatMap((n) => section(n));
+    expect(units(flowRows(tiles))).toEqual([4, 10, 7, 5, 4]);
+  });
+
+  it("fills the earlier rows first when evenness ties", () => {
+    // Units 2, 2, 2 over 2 rows: 4 / 2 and 2 / 4 are equally even, the earlier row takes two.
+    const [a, b, c] = [section(1), section(1), section(1)];
+    expect(flowRows([...a, ...b, ...c], 2)).toEqual([[...a, ...b], c]);
   });
 
   it("keeps a section bigger than an even share whole and lets its row stack", () => {

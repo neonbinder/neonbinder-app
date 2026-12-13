@@ -89,11 +89,14 @@ function unitsOf(tile: FlowTile): number {
  * A section is a run of consecutive dividers plus every copy tile up to the next
  * divider (a set divider and its first variant's divider travel with that
  * variant's cards; dividers with no cards after them stand as a section of their
- * own). The sections stay in order and are split into `rows` contiguous groups
- * so the fullest row holds as few units as possible (a divider is one unit, a
- * stack its quantity). Ties go to the split whose earlier rows are fuller, so
- * the front fills first. A section bigger than an even share stays whole and its
- * row simply stacks. Always `rows` arrays, empty ones included.
+ * own). The sections stay in order and are split into at most `rows` contiguous
+ * groups. First goal: the fullest row holds as few units as possible (a divider
+ * is one unit, a stack its quantity). Among the splits that reach it, the most
+ * even one wins, the smallest sum of squared row units (so 2,2,2,2 over 3 rows
+ * is 4/2/2, and 5,1,1 over 5 rows is [5][1][1][][], never a row empty while
+ * another holds two sections). A tie there fills the earlier rows first. A
+ * section bigger than an even share stays whole and its row simply stacks.
+ * Always `rows` arrays, empty ones included.
  */
 export function flowRows(tiles: readonly FlowTile[], rows = 5): FlowTile[][] {
   const sections: FlowTile[][] = [];
@@ -125,10 +128,44 @@ export function flowRows(tiles: readonly FlowTile[], rows = 5): FlowTile[][] {
     if (deal(mid).length <= rows) hi = mid;
     else lo = mid + 1;
   }
-  const starts = deal(lo);
+  // Among the splits whose rows all fit the cap: fewest squared units, then the
+  // earlier rows fuller. best[i][k] is the best way to hold the first i sections in k rows.
+  const prefix = [0];
+  units.forEach((u, i) => prefix.push(prefix[i] + u));
+  const squares = (v: readonly number[]) => v.reduce((n, u) => n + u * u, 0);
+  const better = (a: readonly number[], b: readonly number[] | undefined): boolean => {
+    if (!b) return true;
+    const [sa, sb] = [squares(a), squares(b)];
+    if (sa !== sb) return sa < sb;
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      const [x, y] = [a[i] ?? 0, b[i] ?? 0];
+      if (x !== y) return x > y;
+    }
+    return false;
+  };
+  type Split = { sizes: number[]; starts: number[] };
+  const n = sections.length;
+  const best: (Split | undefined)[][] = Array.from({ length: n + 1 }, () => Array<Split | undefined>(rows + 1).fill(undefined));
+  best[0][0] = { sizes: [], starts: [] };
+  for (let i = 1; i <= n; i++) {
+    for (let k = 1; k <= Math.min(rows, i); k++) {
+      for (let j = k - 1; j < i; j++) {
+        const prev = best[j][k - 1];
+        const held = prefix[i] - prefix[j];
+        if (!prev || held > lo) continue;
+        const sizes = [...prev.sizes, held];
+        if (better(sizes, best[i][k]?.sizes)) best[i][k] = { sizes, starts: [...prev.starts, j] };
+      }
+    }
+  }
+  let split: Split = { sizes: [], starts: [] };
+  for (let k = 1; k <= Math.min(rows, n); k++) {
+    const candidate = best[n][k];
+    if (candidate && better(candidate.sizes, split.sizes.length ? split.sizes : undefined)) split = candidate;
+  }
   const out: FlowTile[][] = Array.from({ length: rows }, () => []);
-  starts.forEach((start, r) => {
-    const end = starts[r + 1] ?? sections.length;
+  split.starts.forEach((start, r) => {
+    const end = split.starts[r + 1] ?? n;
     out[r].push(...sections.slice(start, end).flat());
   });
   return out;

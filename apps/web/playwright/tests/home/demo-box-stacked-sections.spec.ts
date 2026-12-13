@@ -11,7 +11,8 @@
 // divider, its Chrome Rookie Autographs insert divider, #RA-JH and #RA-PS (four tiles,
 // 326px: stacked) and nothing else; Row 2 the 1993 Finest set divider and its nine cards
 // (stacked); Row 3 the Refractor, 2024 Score (with its Artist's Proof) and Gold Zone
-// sections, three sections in one stacked row; Row 5 is empty, with no row button.
+// sections, three sections in one stacked row (7 units, the only row with more than one
+// section); Row 4 is 1989 Score and Row 5 1996-97 Upper Deck, none of the five rows empty.
 //
 // Nothing writes anywhere (the demo lives in sessionStorage, R7); the spec unticks Sort by
 // set at the end, leaving the demo as it found it. Public: signed out (R4).
@@ -41,7 +42,6 @@ test(
     const row1 = open.getByRole("group", { name: "Row 1, 2 cards", exact: true });
     const row2 = open.getByRole("group", { name: "Row 2, 9 cards", exact: true });
     const row3 = open.getByRole("group", { name: "Row 3, 3 cards", exact: true });
-    const row5 = open.getByRole("group", { name: "Row 5, 0 cards", exact: true });
     const row1Button = row1.getByRole("button", { name: "Row 1, 2 cards", exact: true });
     const row2Button = row2.getByRole("button", { name: "Row 2, 9 cards", exact: true });
     const chromeDivider = row1
@@ -72,9 +72,6 @@ test(
     await expect(chromeDivider).toHaveAttribute("aria-expanded", "false");
     await expect(finestDivider).toHaveAttribute("aria-expanded", "false");
     await expect(row1.getByRole("button", { name: "Chrome Rookie Autographs", exact: true })).toHaveAttribute("aria-expanded", "false");
-    // Row 5 is empty: nothing to stack, so no row button.
-    await expect(row5).toBeVisible();
-    await expect(row5.getByRole("button")).toHaveCount(0);
     // A stacked card opens no drawer on its first press.
     await expect(raPS).not.toHaveAttribute("aria-haspopup", "dialog");
     await expectAccessible(page, { label: "Demo box sorted by set, rows stacked" });

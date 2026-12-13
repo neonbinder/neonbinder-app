@@ -69,10 +69,11 @@ const WALK: Tile[] = [
 // (#1-#10, nine cards), Refractor 2, 2024 Score with Artist's Proof 3, Gold
 // Zone 2, 1989 Score 5 (#211 a stack of 2, #257, #270), Upper Deck 4. Split
 // into five contiguous rows so the fullest is as small as it can be (10, the
-// Finest section), the front rows fullest on a tie: Row 1 Chrome (4), Row 2
-// Finest (10), Row 3 Refractor, Score and Gold Zone (7), Row 4 1989 Score and
-// Upper Deck (9), Row 5 empty. A row's name counts its copies only.
-const ROWS = ["Row 1, 2 cards", "Row 2, 9 cards", "Row 3, 3 cards", "Row 4, 7 cards", "Row 5, 0 cards"];
+// Finest section), then as even as that allows (the smallest sum of squared
+// row units), the front rows fuller on a tie: Row 1 Chrome (4), Row 2 Finest
+// (10), Row 3 Refractor, Score and Gold Zone (7), Row 4 1989 Score (5), Row 5
+// Upper Deck (4); no row is empty. A row's name counts its copies only.
+const ROWS = ["Row 1, 2 cards", "Row 2, 9 cards", "Row 3, 3 cards", "Row 4, 4 cards", "Row 5, 3 cards"];
 
 async function expectWalk(open: Locator): Promise<void> {
   const tiles = open.getByRole("listitem");
@@ -132,6 +133,15 @@ test(
     ).toBeVisible();
     await expect(
       open.getByRole("group", { name: ROWS[2], exact: true }).getByRole("button", { name: /^2024 Score #301 .*, Gold Zone / }),
+    ).toBeVisible();
+    // The sections that no longer share a row stand apart: 1989 Score alone in Row 4 (its
+    // stack of 2 counted as two units), Upper Deck alone in Row 5.
+    await expect(
+      open.getByRole("group", { name: ROWS[3], exact: true }).getByRole("listitem", { name: "Set divider: 1989 Score" }),
+    ).toBeVisible();
+    await expect(open.getByRole("group", { name: ROWS[3], exact: true }).getByRole("button", { name: /^1989 Score #\d+ / })).toHaveCount(3);
+    await expect(
+      open.getByRole("group", { name: ROWS[4], exact: true }).getByRole("listitem", { name: "Set divider: 1996-97 Upper Deck" }),
     ).toBeVisible();
     // Every divider can be seen whole: scrolled to, it sits inside the viewport, nothing
     // clipping it. The phone (e2e-mobile) is the narrow case; the desktop must hold too.
