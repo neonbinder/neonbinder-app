@@ -804,3 +804,91 @@ describe("dragging a card", () => {
     }
   });
 });
+
+describe("the kraft of a row spread whole", () => {
+  const list = (n: number) => row(n).querySelector("ul")!;
+  const sortedCopies = base.map((c, i) => line(`s${i}`, c, 0));
+  const sortedCards = base;
+
+  it("a press on it stacks the row again and puts the keyboard on the row's button, as Escape does", () => {
+    render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
+    fireEvent.click(toggle("Row 1, 4 cards"));
+    expect(toggle("Row 1, 4 cards").getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(list(1));
+    const button = toggle("Row 1, 4 cards");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(button);
+    expect(said()).toBe("");
+    expect(cardsIn(row(1))[0].getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("stacks a row of a box sorted by set the same way", () => {
+    render(<Desk copies={sortedCopies} cards={sortedCards} handlers={handlers()} sorted />);
+    fireEvent.click(toggle("Row 1, 4 cards"));
+    expect(toggle("Row 1, 4 cards").getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(list(1));
+    expect(toggle("Row 1, 4 cards").getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(toggle("Row 1, 4 cards"));
+  });
+
+  it("a press on a card there opens its drawer and leaves the row spread", () => {
+    const h = handlers();
+    render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={h} />);
+    fireEvent.click(toggle("Row 1, 4 cards"));
+    const [first] = cardsIn(row(1));
+    fireEvent.click(first);
+    expect(h.onOpen).toHaveBeenCalledTimes(1);
+    expect(toggle("Row 1, 4 cards").getAttribute("aria-expanded")).toBe("true");
+    expect(said()).toBe("Row 1 is spread out.");
+  });
+
+  it("a press on a divider there leaves the row spread", () => {
+    render(<Desk copies={sortedCopies} cards={sortedCards} handlers={handlers()} sorted />);
+    fireEvent.click(toggle("Row 1, 4 cards"));
+    fireEvent.click(row(1).querySelector("li[aria-label^='Set divider']")!);
+    expect(toggle("Row 1, 4 cards").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("a press on a row picker in an unsorted spread row does not stack it", () => {
+    const h = handlers();
+    render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={h} />);
+    fireEvent.click(toggle("Row 1, 4 cards"));
+    const [picker] = within(row(1)).getAllByRole("combobox");
+    fireEvent.click(picker);
+    expect(toggle("Row 1, 4 cards").getAttribute("aria-expanded")).toBe("true");
+    fireEvent.change(picker, { target: { value: "2" } });
+    expect(h.onPlace).toHaveBeenCalledTimes(1);
+    expect(toggle("Row 1, 4 cards").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("the click that ends a drag in an unsorted spread row does not stack it", async () => {
+    const onDragStart = vi.fn();
+    render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} onDragStart={onDragStart} />);
+    fireEvent.click(toggle("Row 1, 4 cards"));
+    const [first] = cardsIn(row(1));
+    fireEvent.mouseDown(first, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.mouseMove(document, { clientX: 40, clientY: 40 });
+    fireEvent.mouseUp(document);
+    expect(onDragStart).toHaveBeenCalledTimes(1);
+    // The click a browser sends when a drag ends over the list itself: dnd-kit swallows it.
+    fireEvent.click(list(1));
+    expect(toggle("Row 1, 4 cards").getAttribute("aria-expanded")).toBe("true");
+    // Wait for dnd-kit to let go of clicks, so a later test's first press is not lost.
+    let reached = false;
+    const probe = () => {
+      reached = true;
+    };
+    document.body.addEventListener("click", probe);
+    try {
+      await waitFor(
+        () => {
+          fireEvent.click(document.body);
+          expect(reached).toBe(true);
+        },
+        { timeout: 2000, interval: 10 },
+      );
+    } finally {
+      document.body.removeEventListener("click", probe);
+    }
+  });
+});

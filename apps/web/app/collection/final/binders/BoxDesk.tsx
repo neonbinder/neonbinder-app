@@ -52,7 +52,8 @@ import "./box.css";
  * them like cards standing in a real box (`boxStack.ts`): overlapped, each
  * showing its edge, collapsing as the row fills until only the edges and the
  * dividers' names show. Pressing the row's left column, or a card in it,
- * spreads that row out as it always was (and presses back to stack it); pressing
+ * spreads that row out as it always was (and presses back to stack it, as does
+ * a press on the empty kraft of the spread row); pressing
  * anywhere on a divider's card spreads just the cards behind it. One is spread at a time, in this component's state only
  * (nothing in the URL), and Escape stacks it again.
  *
@@ -518,8 +519,16 @@ function BoxRow({
     if (spreadHere === "row") keepFocus(null);
     onToggle?.();
   };
-  // The kraft between the cards of a stacked row spreads it, as its cards do.
+  // The kraft between the cards of a stacked row spreads it, as its cards do. The kraft of a row spread whole stacks
+  // it again, as its button does: only the list itself, never a card, divider, picker or anything else inside it. The
+  // click that ends a drag never gets here: dnd-kit swallows it.
   const onBackground = (e: MouseEvent<HTMLUListElement>) => {
+    if (spreadHere === "row") {
+      if (e.target !== e.currentTarget) return;
+      onRestack?.();
+      keepFocus(toggleRef.current);
+      return;
+    }
     if ((e.target as HTMLElement).closest("button")) return;
     onToggle?.();
   };
@@ -542,7 +551,7 @@ function BoxRow({
             } as CSSProperties)
           : undefined
       }
-      onClick={stacked ? onBackground : undefined}
+      onClick={stacked || spreadHere === "row" ? onBackground : undefined}
     >
       {children}
     </ul>

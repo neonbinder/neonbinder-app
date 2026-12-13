@@ -88,6 +88,17 @@ test(
     await expect(row2Said).toHaveCount(0);
     await expect(row2Pickers).toHaveCount(0);
 
+    // --- A press on the empty kraft of a row spread whole stacks it again, as its button does ---
+    // The list's own padding, above the first card: no card, divider or picker there.
+    await row2Button.click();
+    await expect(row2Button).toHaveAttribute("aria-expanded", "true");
+    await expect(row2Pickers).toHaveCount(38);
+    await row2.getByRole("list").click({ position: { x: 4, y: 3 } });
+    await expect(row2Button).toHaveAttribute("aria-expanded", "false");
+    await expect(row2Button).toBeFocused();
+    await expect(row2Said).toHaveCount(0);
+    await expect(row2Pickers).toHaveCount(0);
+
     // --- Sorted by set: each divider's section stands whole in one row ---------------------
     await sortBySet.check();
     await expect(said("Bulk box is sorted by set.")).toBeVisible();
