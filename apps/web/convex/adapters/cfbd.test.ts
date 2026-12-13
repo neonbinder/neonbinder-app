@@ -284,10 +284,10 @@ describe("transport", () => {
     test("a timeout while the body is read, then an answer", async () => {
       const s = sleeps();
       const f = fakeFetch((_c, n) => (n === 1 ? stalledBody() : json(TEAMS)));
-      const r = await getTeams(2026, opts(f.impl, budget(), { sleep: s.sleep }));
+      const r = await getTeams(2026, opts(f.impl, budget(), { sleep: s.sleep, retryDelayMs: 7 }));
       expect(r.ok).toBe(true);
       expect(f.calls).toHaveLength(2);
-      expect(s.waits).toHaveLength(1);
+      expect(s.waits).toEqual([7]);
     });
 
     test("a body timeout twice fails after two requests", async () => {
@@ -307,14 +307,14 @@ describe("transport", () => {
 
       const b = fakeFetch((_c, n) => (n === 1 ? json({}, 503) : stalledBody()));
       const rb = await getTeams(2026, opts(b.impl));
-      expect(rb).toMatchObject({ ok: false });
+      expect(rb).toEqual({ ok: false, error: `CFBD request failed (/teams?year=2026): ${TIMEOUT_MESSAGE}` });
       expect(b.calls).toHaveLength(2);
 
       const c = fakeFetch((_c, n) => {
         if (n === 1) throw timeoutError();
         return stalledBody();
       });
-      expect(await getTeams(2026, opts(c.impl))).toMatchObject({ ok: false });
+      expect(await getTeams(2026, opts(c.impl))).toEqual({ ok: false, error: `CFBD request failed (/teams?year=2026): ${TIMEOUT_MESSAGE}` });
       expect(c.calls).toHaveLength(2);
     });
 
@@ -344,6 +344,28 @@ describe("transport", () => {
       );
       expect((await getTeams(2026, opts(cut.impl))).ok).toBe(false);
       expect(cut.calls).toHaveLength(1);
+    });
+
+    test("a thrown string or null is not a timeout and is not retried", async () => {
+      for (const thrown of ["boom", null]) {
+        const f = fakeFetch(() => {
+          throw thrown;
+        });
+        expect((await getTeams(2026, opts(f.impl))).ok).toBe(false);
+        expect(f.calls).toHaveLength(1);
+      }
+    });
+
+    test("a body timeout, then a timeout at the retry's fetch, fails after exactly two requests", async () => {
+      const s = sleeps();
+      const f = fakeFetch((_c, n) => {
+        if (n === 1) return stalledBody();
+        throw timeoutError();
+      });
+      const r = await getTeams(2026, opts(f.impl, budget(), { sleep: s.sleep }));
+      expect(r).toEqual({ ok: false, error: `CFBD request failed (/teams?year=2026): ${TIMEOUT_MESSAGE}` });
+      expect(f.calls).toHaveLength(2);
+      expect(s.waits).toHaveLength(1);
     });
 
     test("a counted call reserves before both attempts, at the fetch and in the body", async () => {
