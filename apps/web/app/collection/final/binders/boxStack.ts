@@ -66,9 +66,9 @@ export function fullWidth(n: number): number {
   return n <= 0 ? 0 : n * TILE + (n - 1) * GAP + PAD;
 }
 
-/** Whether `n` tiles stand in one line as they are. A width of 0 or less is not measured yet: it fits. */
+/** Whether `n` tiles stand in one line as they are. A width that is not a positive number (0, negative, NaN) is not measured yet: it fits. */
 export function fits(n: number, width: number): boolean {
-  if (width <= 0) return true;
+  if (!Number.isFinite(width) || width <= 0) return true;
   return fullWidth(n) <= width;
 }
 

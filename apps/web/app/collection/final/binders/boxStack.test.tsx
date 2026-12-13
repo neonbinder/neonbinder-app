@@ -83,10 +83,9 @@ describe("odd widths", () => {
     expect(planRow(cards(50), -10, false, null)).toEqual({ mode: "fit" });
   });
 
-  // KNOWN GAP (NEO-805): `width <= 0` is false for NaN, so a NaN width stacks the row instead of "not measured".
-  // Unreachable today (useRowWidth only ever yields a finite whole number >= 0); flips to a pass when fits() guards it.
-  it.fails("a NaN width is not a measure either: the row fits", () => {
+  it("a NaN width is not a measure either: the row fits", () => {
     expect(fits(50, Number.NaN)).toBe(true);
+    expect(planRow(cards(50), Number.NaN, false, null)).toEqual({ mode: "fit" });
   });
 });
 

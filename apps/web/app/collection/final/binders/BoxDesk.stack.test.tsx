@@ -595,9 +595,24 @@ describe("dragging a card", () => {
     // The press that did not start a drag may have spread the row; either way a spread card drags.
     drag(cardsIn(row(2))[0]);
     expect(onDragStart).toHaveBeenCalledTimes(1);
-    // dnd-kit swallows the click that ends a drag, for a tick: let it go before the next test.
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 10));
-    });
+    // dnd-kit swallows the click that ends a drag (a capture listener it removes on a timer), so
+    // a click in a later test would lose its first press. Wait for the actual release, not a guess:
+    // a click that reaches a bubble listener on the body has not been swallowed.
+    let reached = false;
+    const probe = () => {
+      reached = true;
+    };
+    document.body.addEventListener("click", probe);
+    try {
+      await waitFor(
+        () => {
+          fireEvent.click(document.body);
+          expect(reached).toBe(true);
+        },
+        { timeout: 2000, interval: 10 },
+      );
+    } finally {
+      document.body.removeEventListener("click", probe);
+    }
   });
 });
