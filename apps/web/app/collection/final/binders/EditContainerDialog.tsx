@@ -25,12 +25,12 @@ import NeonButton from "@/components/modules/NeonButton";
  * dialog closes, by "Done", Escape or a click on the scrim, so there is no
  * Save. An unchanged name and description make no write. Done is the form's
  * submit button, so Enter in a field saves the same way. Done keeps the dialog
- * open on a refusal: a name the server refuses, or a blank one, is said on the
- * name field itself and focus goes back to it; any other refusal is said in the
- * error line and parks focus on Done. Escape and a click outside **restore**
- * instead (Jason, 2026-12-13): a blank or refused name is dropped, the box keeps
- * its saved name, a valid changed description still saves, and the dialog
- * closes. What a flip says reaches the
+ * open on a refusal: the server's words go in the error line and focus parks on
+ * Done; a blank name keeps it open and puts focus back on the name field with
+ * its own error. Escape and a click outside **restore** instead (Jason,
+ * 2026-12-13): a blank name is dropped, a name the server refuses is dropped
+ * (the box keeps its saved name), a valid changed description still saves, and
+ * the dialog closes. What a flip says reaches the
  * dialog itself: the page behind a modal is inert, so its status line is not
  * heard while it is open. `settings` may be a function of `say`, which speaks
  * into the dialog's own always-mounted status region (or its alert, for a
@@ -47,9 +47,6 @@ export type SettingsSay = (message: string, refused?: boolean) => void;
 
 /** The longest name a box takes (the server's `MAX_CONTAINER_NAME_CHARS`; the field stops typing there). */
 const NAME_MAX = 60;
-
-/** A refusal that is about the name (the server's own words: "That name is too long...", "Give it a name first."). */
-const aboutName = (message: string) => /\bnames?\b/i.test(message);
 
 export default function EditContainerDialog({
   container,
@@ -75,10 +72,6 @@ export default function EditContainerDialog({
   const [name, setName] = useState(container.name);
   const [description, setDescription] = useState(container.description ?? "");
   const [tried, setTried] = useState(false);
-  // The server's refusal of the name, said on the field, and the name it refused.
-  const [nameError, setNameError] = useState<string | null>(null);
-  const refusedName = useRef<string | null>(null);
-  const [nameRefusals, setNameRefusals] = useState(0);
   // What a settings toggle last said, for the dialog's own live regions (the page's are inert behind it).
   const [said, setSaid] = useState<{ id: number; text: string; refused: boolean } | null>(null);
   const say: SettingsSay = (text, refused = false) => setSaid((last) => ({ id: (last?.id ?? 0) + 1, text, refused }));
@@ -108,22 +101,6 @@ export default function EditContainerDialog({
   useEffect(() => {
     if (refusals > 0) doneRef.current?.focus();
   }, [refusals]);
-  // A refused name goes back to the field that says why.
-  useEffect(() => {
-    if (nameRefusals > 0) nameRef.current?.focus();
-  }, [nameRefusals]);
-
-  /** Says why a save was refused: on the name field when the name was sent and the words are about it, else in the error line. */
-  function refuse(why: string, sentName: boolean) {
-    if (sentName && aboutName(why)) {
-      refusedName.current = trimmed;
-      setNameError(why);
-      if (settings) setNameRefusals((n) => n + 1);
-      return;
-    }
-    if (settings) setRefusals((n) => n + 1);
-    setError(why);
-  }
 
   /** Saves a changed name or description, then the caller closes; unchanged, it just closes. A refusal stays open. */
   async function submit(e?: FormEvent) {
@@ -140,33 +117,36 @@ export default function EditContainerDialog({
     if (description.trim() !== (container.description ?? "")) patch.description = description.trim();
     if (Object.keys(patch).length === 0) return onClose();
     setError(null);
-    setNameError(null);
     setBusy("save");
     const refused = await onSave(patch);
     setBusy(null);
-    if (refused) refuse(refused, patch.name !== undefined);
+    if (refused) {
+      if (settings) setRefusals((n) => n + 1);
+      setError(refused);
+    }
   }
 
   /**
-   * Escape or a click outside (Jason, 2026-12-13, "Escape restores and closes"): what can be saved is,
-   * a blank or refused name is dropped (the box keeps its saved name), and the dialog closes. A changed
-   * description that is valid still saves. A refusal that is not about the name stays open.
+   * Escape or a click outside (Jason, 2026-12-13, "Escape restores and closes"): a blank name is
+   * dropped (the box keeps its saved name), a changed name is tried, and a changed description that
+   * is valid still saves. If the save is refused and the patch carried a changed name, the name is
+   * dropped and the description alone is saved when it changed; with no description change the
+   * dialog just closes. Any other refusal stays open, in the error line.
    */
   async function closeRestoring() {
     if (busy) return;
-    const keepsName = trimmed !== "" && trimmed !== container.name && trimmed !== refusedName.current;
-    const redescribes = description.trim() !== (container.description ?? "");
-    if (!keepsName && !redescribes) return onClose();
+    const sendsName = trimmed !== "" && trimmed !== container.name;
+    const sendsDescription = description.trim() !== (container.description ?? "");
+    if (!sendsName && !sendsDescription) return onClose();
     const patch: ContainerPatch = {};
-    if (keepsName) patch.name = trimmed;
-    if (redescribes) patch.description = description.trim();
+    if (sendsName) patch.name = trimmed;
+    if (sendsDescription) patch.description = description.trim();
     setError(null);
-    setNameError(null);
     setBusy("save");
     let refused = await onSave(patch);
-    if (refused && keepsName && aboutName(refused)) {
-      // The name is refused: drop it, and save the description alone if it changed.
-      if (!redescribes) {
+    if (refused && sendsName) {
+      // A refused save that carried a name: drop the name, keep the description if it changed.
+      if (!sendsDescription) {
         setBusy(null);
         return onClose();
       }
@@ -177,7 +157,10 @@ export default function EditContainerDialog({
       }
     }
     setBusy(null);
-    if (refused) refuse(refused, false);
+    if (refused) {
+      setRefusals((n) => n + 1);
+      setError(refused);
+    }
   }
 
   async function remove() {
@@ -290,11 +273,10 @@ export default function EditContainerDialog({
                   onChange={(e) => {
                     setName(e.target.value);
                     setError(null);
-                    setNameError(null);
                   }}
                   // A box's name stops at the server's limit, so its too-long refusal can't be typed.
                   maxLength={container.kind === "box" ? NAME_MAX : undefined}
-                  error={tried && !trimmed ? `Give the ${noun} a name.` : (nameError ?? undefined)}
+                  error={tried && !trimmed ? `Give the ${noun} a name.` : undefined}
                   data-autofocus={settings ? undefined : true}
                 />
                 <Input

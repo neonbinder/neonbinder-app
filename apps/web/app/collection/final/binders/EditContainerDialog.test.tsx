@@ -98,25 +98,24 @@ describe("a box's settings dialog", () => {
   const NAME_REFUSAL = "That name is too long. Keep it under 60 characters.";
   const DESCRIPTION_REFUSAL = "That description is too long. Keep it under 280 characters.";
 
-  it("a refused name keeps the dialog open and says why on the Box name field, not under the footer", async () => {
+  it("a refused name keeps the dialog open and says why in the error line, with focus on Done", async () => {
     const onSave = vi.fn(async () => NAME_REFUSAL);
     const { onClose } = draw(BOX, { settings: true, onSave });
     const name = screen.getByLabelText("Box name");
     fireEvent.change(name, { target: { value: "Dime box" } });
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     const line = await screen.findByText(NAME_REFUSAL);
+    expect(line.getAttribute("role")).toBe("alert");
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog", { name: "Show box settings" })).toBeTruthy();
-    // On the field: its description, and the field is invalid. Not the footer's alert.
-    expect(name.getAttribute("aria-invalid")).toBe("true");
-    expect((name.getAttribute("aria-describedby") ?? "").split(" ")).toContain(line.id);
-    expect(line.getAttribute("role")).not.toBe("alert");
-    expect(screen.getByRole("button", { name: "Done" }).getAttribute("aria-describedby")).toBeNull();
-    // Focus goes back to the field that says why.
-    await waitFor(() => expect(document.activeElement).toBe(name));
+    const done = screen.getByRole("button", { name: "Done" });
+    await waitFor(() => expect(document.activeElement).toBe(done));
+    expect(done.getAttribute("aria-describedby")).toBe(line.id);
+    // The server's words are never read to route them: the field carries no error of its own.
+    expect(name.getAttribute("aria-invalid")).toBeNull();
   });
 
-  it("a refusal that is not about the name stays in the error line and parks focus on Done", async () => {
+  it("a refused description is said the same way: the error line, focus on Done", async () => {
     const onSave = vi.fn(async () => DESCRIPTION_REFUSAL);
     const { onClose } = draw(BOX, { settings: true, onSave });
     fireEvent.change(screen.getByLabelText("What's in it (optional)"), { target: { value: "Dupes" } });
@@ -214,15 +213,30 @@ describe("a box's settings dialog", () => {
     expect(onSave).toHaveBeenCalledTimes(1);
   });
 
-  it("Escape after Done refused the name drops it without asking the server again", async () => {
+  it("Escape after Done refused the name tries it again, and a second refusal drops it and closes", async () => {
     const onSave = vi.fn(async () => NAME_REFUSAL);
     const { onClose } = draw(BOX, { settings: true, onSave });
     fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "Dime box" } });
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await screen.findByText(NAME_REFUSAL);
     fireEvent.keyDown(screen.getByRole("dialog", { name: "Show box settings" }), { key: "Escape" });
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onSave).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledTimes(2);
+  });
+
+  it("Escape with a refused name and a refused description stays open and says why in the error line", async () => {
+    const onSave = vi
+      .fn<(patch: { name?: string; description?: string }) => Promise<string | null>>()
+      .mockResolvedValueOnce(NAME_REFUSAL)
+      .mockResolvedValueOnce(DESCRIPTION_REFUSAL);
+    const { onClose } = draw(BOX, { settings: true, onSave });
+    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "x".repeat(61) } });
+    fireEvent.change(screen.getByLabelText("What's in it (optional)"), { target: { value: "Dupes" } });
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Show box settings" }), { key: "Escape" });
+    const line = await screen.findByText(DESCRIPTION_REFUSAL);
+    expect(line.getAttribute("role")).toBe("alert");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onSave).toHaveBeenCalledTimes(2);
   });
 
   it("Escape with a refusal that is not about the name stays open and says why", async () => {
@@ -247,7 +261,7 @@ describe("a box's settings dialog", () => {
     expect((name.getAttribute("aria-describedby") ?? "").split(" ")).toContain(error.id);
   });
 
-  it("editing the name after a refusal clears the error on the field; editing the description clears the error line", async () => {
+  it("editing the name or the description after a refusal clears the error line and Done's description", async () => {
     draw(BOX, { settings: true, onSave: vi.fn(async () => NAME_REFUSAL) });
     const name = screen.getByLabelText("Box name");
     fireEvent.change(name, { target: { value: "Dime box" } });
@@ -255,7 +269,7 @@ describe("a box's settings dialog", () => {
     await screen.findByText(NAME_REFUSAL);
     fireEvent.change(name, { target: { value: "Nickel box" } });
     expect(screen.queryByText(NAME_REFUSAL)).toBeNull();
-    expect(name.getAttribute("aria-invalid")).toBeNull();
+    expect(screen.getByRole("button", { name: "Done" }).getAttribute("aria-describedby")).toBeNull();
     cleanup();
     draw(BOX, { settings: true, onSave: vi.fn(async () => DESCRIPTION_REFUSAL) });
     fireEvent.change(screen.getByLabelText("What's in it (optional)"), { target: { value: "Dupes" } });

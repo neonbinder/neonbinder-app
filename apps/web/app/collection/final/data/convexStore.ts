@@ -2344,7 +2344,7 @@ function useConvexActions(): CollectionActions {
           shelf.map((c) => {
             if (c._id !== args.containerId) return c;
             const next = { ...c };
-            // The name is not drawn ahead of the server (NEO-804): a refused one would flash in the page and the tab title.
+            if (args.name !== undefined) next.name = args.name.trim();
             if (args.description !== undefined) {
               if (args.description.trim()) next.description = args.description.trim();
               else delete next.description;
