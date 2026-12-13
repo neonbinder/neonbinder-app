@@ -448,7 +448,7 @@ describe("planBscSheet (NEO-370)", () => {
     expect(plan.puts[0].row.sellerImgFront).toBe("seller/front.jpg");
   });
 
-  test("price problems: none and over $999 are refused; under 25¢ is raised", () => {
+  test("price problems: none is refused; $1,500 is sent as it is (NEO-809); under 25¢ is raised", () => {
     const rows = [
       sheetRow("bsc-1", "1", "near_mint", { availableQuantity: 3 }),
       sheetRow("bsc-2", "2", "near_mint", { availableQuantity: 3 }),
@@ -457,17 +457,18 @@ describe("planBscSheet (NEO-370)", () => {
     const plan = planBscSheet({
       sheetRows: rows,
       conditionsRead: MODERN,
-      targets: [target({ cardN: 1, priceCents: null }), target({ cardN: 2, priceCents: 100_000 }), target({ cardN: 3, priceCents: 5 })],
+      targets: [target({ cardN: 1, priceCents: null }), target({ cardN: 2, priceCents: 150_000 }), target({ cardN: 3, priceCents: 5 })],
       cards: [nbCard(1, "1", "bsc-1"), nbCard(2, "2", "bsc-2"), nbCard(3, "3", "bsc-3")],
     });
     expect(plan.problems).toEqual([
       { reason: "no_price", cardId: card(1), bscCardId: "bsc-1", bscCondition: "near_mint" },
-      { reason: "price_too_high", cardId: card(2), bscCardId: "bsc-2", bscCondition: "near_mint" },
     ]);
-    // The refused rows stay as they are on BSC (not zeroed); only card 3 is set, at 25¢.
-    expect(plan.puts).toHaveLength(1);
-    expect(plan.puts[0]).toMatchObject({ kind: "set", bscCardId: "bsc-3" });
-    expect(plan.puts[0].row.price).toBe(0.25);
+    // The refused row stays as it is on BSC (not zeroed); card 2 is set at $1,500 and card 3 at 25¢.
+    expect(plan.puts).toHaveLength(2);
+    expect(plan.puts[0]).toMatchObject({ kind: "set", bscCardId: "bsc-2" });
+    expect(plan.puts[0].row.price).toBe(1500);
+    expect(plan.puts[1]).toMatchObject({ kind: "set", bscCardId: "bsc-3" });
+    expect(plan.puts[1].row.price).toBe(0.25);
   });
 
   test("a target whose BSC id is not on the sheet, or whose condition was not read", () => {

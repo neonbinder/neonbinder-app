@@ -2083,6 +2083,37 @@ describe("syncAlerts", () => {
     ]);
   });
 
+  test("NEO-809: a BSC record holding only priceTooHigh is not alerted", async () => {
+    const s = await setup();
+    await record(s, {
+      platform: "bsc",
+      variantId: s.fx.baseId,
+      status: "idle",
+      lastRunAt: NOW,
+      lastSuccessAt: NOW,
+      problems: [{ cardId: s.fx.gooden1, reason: "priceTooHigh" }],
+    });
+    const out = await s.me.query(api.dashboard.syncAlerts, {});
+    expect(out.sets).toEqual([]);
+  });
+
+  test("NEO-809: priceTooHigh beside a noPrice counts 1 and names only the noPrice", async () => {
+    const s = await setup();
+    await record(s, {
+      platform: "bsc",
+      variantId: s.fx.baseId,
+      status: "idle",
+      lastRunAt: NOW,
+      lastSuccessAt: NOW,
+      problems: [
+        { cardId: s.fx.gooden1, reason: "priceTooHigh" },
+        { cardId: s.fx.gold1, reason: "noPrice" },
+      ],
+    });
+    const out = await s.me.query(api.dashboard.syncAlerts, {});
+    expect(out.sets.map((x) => [x.platform, x.heldBack, x.cards.map((c) => c.reason)])).toEqual([["bsc", 1, ["noPrice"]]]);
+  });
+
   test("NEO-803: an old MySlabs record cut at the store cap counts only what it kept, never the unseen rest", async () => {
     const s = await setup();
     const noPrice = { cardId: s.fx.gooden1, reason: "noPrice" as const };
