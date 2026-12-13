@@ -543,13 +543,36 @@ describe("a stacked row in a box sorted by set", () => {
     expect(row(3).querySelectorAll("li[data-pile]")).toHaveLength(0);
   });
 
-  it("a card pressed in a row whose section is open spreads the whole row", () => {
+  it("a piled card pressed spreads only its section, as its divider does, and the next press on it opens it", () => {
+    const h = handlers();
+    render(<Desk copies={copies} cards={cards} handlers={h} sorted />);
+    // Row 3 is [Gold Foil, g, Green Foil, g]: the second card is in Green Foil's section.
+    const green = cardsIn(row(3))[1];
+    fireEvent.click(green);
+    expect(h.onOpen).not.toHaveBeenCalled();
+    expect(toggle("Row 3, 2 cards").getAttribute("aria-expanded")).toBe("false");
+    expect(within(row(3)).getByRole("button", { name: "Green Foil" }).getAttribute("aria-expanded")).toBe("true");
+    expect(said()).toBe("1996 Playoff Contenders Green Foil is spread out.");
+    expect(document.activeElement).toBe(within(row(3)).getByRole("button", { name: "Green Foil" }));
+    expect(row(3).querySelectorAll("li[data-spread]")).toHaveLength(2);
+    expect(row(3).querySelectorAll("li[data-pile]")).toHaveLength(2);
+    // Now spread, the card opens its drawer.
+    fireEvent.click(green);
+    expect(h.onOpen).toHaveBeenCalledTimes(1);
+    expect(h.onOpen).toHaveBeenCalledWith(extraFoils[1], expect.objectContaining({ id: "s7" }));
+    expect(row(3).querySelectorAll("li[data-spread]")).toHaveLength(2);
+  });
+
+  it("a piled card pressed while another section is open spreads its own section instead", () => {
     render(<Desk copies={copies} cards={cards} handlers={handlers()} sorted />);
     fireEvent.click(within(row(3)).getByRole("button", { name: "Green Foil" }));
+    // The first card is Gold Foil's, still in the pile.
     fireEvent.click(cardsIn(row(3))[0]);
-    expect(toggle("Row 3, 2 cards").getAttribute("aria-expanded")).toBe("true");
-    expect(row(3).querySelectorAll("li[data-pile]")).toHaveLength(0);
-    expect(said()).toBe("Row 3 is spread out.");
+    expect(toggle("Row 3, 2 cards").getAttribute("aria-expanded")).toBe("false");
+    expect(within(row(3)).getByRole("button", { name: "Gold Foil" }).getAttribute("aria-expanded")).toBe("true");
+    expect(within(row(3)).getByRole("button", { name: "Green Foil" }).getAttribute("aria-expanded")).toBe("false");
+    expect(said()).toBe("1996 Playoff Contenders Gold Foil is spread out.");
+    expect(row(3).querySelectorAll("li[data-pile]")).toHaveLength(2);
   });
 
   it("Escape stacks an open section and puts the keyboard back on that divider's button", () => {

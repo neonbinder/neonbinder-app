@@ -55,7 +55,8 @@ import "./box.css";
  * spreads that row out as it always was. The row's tab and left column still
  * toggle it back to stacked; in a box sorted by set, so does a press on the
  * empty kraft of a row spread whole (never a card in it). Pressing
- * anywhere on a divider's card spreads just the cards behind it. One is spread at a time, in this component's state only
+ * anywhere on a divider's card spreads just the cards behind it, and so does
+ * a press on a piled card in a box sorted by set (the divider heading its section). One is spread at a time, in this component's state only
  * (nothing in the URL), and Escape stacks it again.
  *
  * NEO-765 — a box sorted by set (`box.sortBySet`) is drawn another way: its
@@ -242,7 +243,7 @@ export default function BoxDesk({
   const status = spread !== null && fits(tilesIn(spread.row), width) && said === spread.said ? "" : said;
 
   const total = copies.reduce((n, c) => n + c.quantity, 0);
-  const item = (copy: Copy, slot?: StackSlot) => {
+  const item = (copy: Copy, slot?: StackSlot, onSection?: () => void) => {
     const card = cards.get(copy.cardId);
     if (!card) return null;
     return (
@@ -258,6 +259,7 @@ export default function BoxDesk({
         z={slot?.z}
         stackRow={slot?.row ?? -1}
         onSpread={spreadRow}
+        onSection={onSection}
         onOpen={onOpen}
         onPlace={place}
         onStuck={stuck}
@@ -284,7 +286,15 @@ export default function BoxDesk({
   };
   const tile = (t: FlowTile, plan: RowPlan, row: number, i: number, list: readonly FlowTile[]) => {
     const n = list.length;
-    if (t.kind === "copy") return item(t.copy, slotOf(plan, row, i, n));
+    if (t.kind === "copy") {
+      const slot = slotOf(plan, row, i, n);
+      // NEO-805: in a box sorted by set a piled card presses as the divider heading its section does.
+      let d = i - 1;
+      while (d >= 0 && list[d].kind !== "divider") d--;
+      const head = d >= 0 ? list[d] : null;
+      const onSection = sorted && slot?.pile && head?.kind === "divider" ? () => toggleSection(row, head, setBehind(list, d)) : undefined;
+      return item(t.copy, slot, onSection);
+    }
     const slot = slotOf(plan, row, i, n);
     return (
       <BoxDividerTile
@@ -645,6 +655,7 @@ const BoxCard = memo(function BoxCard({
   z,
   stackRow,
   onSpread,
+  onSection,
   onOpen,
   onPlace,
   onStuck,
@@ -663,6 +674,8 @@ const BoxCard = memo(function BoxCard({
   /** The stacked row it stands in. */
   stackRow: number;
   onSpread: (row: number) => void;
+  /** NEO-805: in a box sorted by set, pressing a piled card does what pressing the divider heading its section does. */
+  onSection?: () => void;
   onOpen: (card: Card, copy: Copy) => void;
   onPlace: (copy: Copy, row: number | null, via: Via) => void;
   /** An Alt+arrow hop past the front (-1) or the back (1): nowhere to go. */
@@ -718,6 +731,13 @@ const BoxCard = memo(function BoxCard({
   // The press that spreads the row keeps the keyboard on this card; the next one opens it.
   const onPress = (e: MouseEvent<HTMLButtonElement>) => {
     if (!pile) return onOpen(card, copy);
+    if (onSection) {
+      // As the divider's own press does: the keyboard goes to its button, which Escape finds.
+      let prev = e.currentTarget.closest("li")?.previousElementSibling ?? null;
+      while (prev && !prev.classList.contains("nb-box-divcard")) prev = prev.previousElementSibling;
+      prev?.querySelector("button")?.focus({ preventScroll: true });
+      return onSection();
+    }
     e.currentTarget.focus({ preventScroll: true });
     scrollOnSpread.current = true;
     setPressed(true);
