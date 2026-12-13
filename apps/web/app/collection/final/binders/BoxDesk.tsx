@@ -52,8 +52,9 @@ import "./box.css";
  * them like cards standing in a real box (`boxStack.ts`): overlapped, each
  * showing its edge, collapsing as the row fills until only the edges and the
  * dividers' names show. Pressing the row's left column, or a card in it,
- * spreads that row out as it always was (and presses back to stack it, as does
- * a press on the empty kraft of the spread row, in a box sorted by set); pressing
+ * spreads that row out as it always was. The row's tab and left column still
+ * toggle it back to stacked; in a box sorted by set, so does a press on the
+ * empty kraft of a row spread whole (never a card in it). Pressing
  * anywhere on a divider's card spreads just the cards behind it. One is spread at a time, in this component's state only
  * (nothing in the URL), and Escape stacks it again.
  *

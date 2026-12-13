@@ -94,32 +94,47 @@ test(
     // with Playwright's own actionability (no force): a card over the tray would intercept the press.
     const hunt = page.getByRole("searchbox", { name: "Hunt for one of your cards", exact: true });
     const filedRow5 = open.getByRole("group", { name: "Row 5, 74 cards", exact: true });
+    const row5Cards = filedRow5.getByRole("button", { name: /#/ });
+    const bulkHeading = page.getByRole("heading", { level: 2, name: "Bulk box", exact: true });
     const huntBox = await box(hunt);
     const huntX = huntBox.x + huntBox.width / 2;
     const huntY = huntBox.y + huntBox.height / 2;
-    // A card in the stacked row whose face covers the box's centre, once the row is scrolled under it.
-    const cardIdx = await filedRow5.getByRole("button", { name: /#/ }).evaluateAll(
-      (els, x) =>
-        els.findIndex((el) => {
-          const r = el.getBoundingClientRect();
-          return r.left <= x - 20 && r.right >= x + 20;
-        }),
-      huntX,
-    );
-    expect(cardIdx, "a card of the stacked row can stand under the hunt box").toBeGreaterThanOrEqual(0);
-    const under = filedRow5.getByRole("button", { name: /#/ }).nth(cardIdx);
-    await under.focus();
-    await under.evaluate((el, y) => {
-      const r = el.getBoundingClientRect();
-      window.scrollBy(0, r.top + r.height / 2 - y);
-    }, huntY);
-    const risen = await box(under);
-    expect(risen.y, "the row sits under the hunt box").toBeLessThan(huntY);
-    expect(risen.y + risen.height, "the row sits under the hunt box").toBeGreaterThan(huntY);
+    // Where the page stands now, read off the box's heading, so the step can put it back.
+    const startTop = (await box(bulkHeading)).y;
+    // A card in the stacked row whose face covers the hunt box's centre across (20px either side),
+    // read card by card off its own box; scrolling moves it up and down, never across.
+    const cardCount = await row5Cards.count();
+    let under: Locator | undefined;
+    for (let i = 0; i < cardCount && !under; i++) {
+      const b = await box(row5Cards.nth(i));
+      if (b.x <= huntX - 20 && b.x + b.width >= huntX + 20) under = row5Cards.nth(i);
+    }
+    expect(under, "a card of the stacked row can stand under the hunt box").toBeDefined();
+    await under!.focus();
+    // A wheel turn over the page above the tray moves the page by the card's distance from the hunt box.
+    const at = await box(under!);
+    await page.mouse.move(huntX, huntBox.y / 2);
+    await page.mouse.wheel(0, at.y + at.height / 2 - huntY);
+    // The wheel does not wait for the scroll: wait for the card to span the hunt box's centre line.
+    // The card closes on that line from one side, so once it spans the line it stays across it.
+    await expect
+      .poll(
+        async () => {
+          const b = await box(under!);
+          return b.y < huntY && b.y + b.height > huntY;
+        },
+        { message: "the focused card sits under the hunt box" },
+      )
+      .toBe(true);
+    await expect(under!).toBeFocused();
     await hunt.click();
     await expect(hunt).toBeFocused();
-    // Leave it as found: back to the top, the box emptied of focus.
-    await page.evaluate(() => window.scrollTo(0, 0));
+    // Leave it as found: the page wheeled back to where the step began, the box emptied of focus.
+    await page.mouse.move(huntX, huntBox.y / 2);
+    await page.mouse.wheel(0, (await box(bulkHeading)).y - startTop);
+    await expect
+      .poll(async () => Math.abs((await box(bulkHeading)).y - startTop), { message: "the page is back where it was" })
+      .toBeLessThanOrEqual(1);
 
     // --- Sorted by set: each divider's section stands whole in one row ---------------------
     await sortBySet.check();
