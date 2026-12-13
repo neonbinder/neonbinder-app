@@ -1784,6 +1784,7 @@ export default function MyBindersTab({
           onSave={saveContainer}
           onDelete={deleteContainer}
           onClose={() => setDialog(null)}
+          onKeptName={(saved) => notify(`Kept the name ${saved}.`)}
         />
       )}
       {dialog === "edit" && container && !container.system && (

@@ -425,10 +425,10 @@ describe("a box for a visitor (NEO-804)", () => {
 
   it("shows cards in no row as plain cards under the rows, with no heading, only when there are some", () => {
     renderVisitor([line("a", c0, 0)]);
-    expect(screen.queryByRole("group", { name: "Cards" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Cards not in a row" })).toBeNull();
     cleanup();
     renderVisitor([line("a", c0, 0), line("b", c1)]);
-    expect(within(screen.getByRole("group", { name: "Cards" })).getAllByRole("button")).toHaveLength(1);
+    expect(within(screen.getByRole("group", { name: "Cards not in a row" })).getAllByRole("button")).toHaveLength(1);
     expect(screen.getByRole("group", { name: "Row 1, 1 card" })).toBeTruthy();
     expect(document.body.textContent).not.toContain("Not sorted into a row yet");
     expect(screen.queryByRole("group", { name: "Not sorted into a row yet" })).toBeNull();
@@ -437,7 +437,11 @@ describe("a box for a visitor (NEO-804)", () => {
   it("when every card is in no row the visitor sees just the cards: no rows, no heading, no kraft box", () => {
     renderVisitor([line("a", c0), line("b", c1)]);
     expect(screen.queryByRole("group", { name: /^Row / })).toBeNull();
-    expect(within(screen.getByRole("group", { name: "Cards" })).getAllByRole("button")).toHaveLength(2);
+    // No rows, so nothing for the group to be "not in": it carries no label.
+    expect(screen.queryByRole("group", { name: "Cards not in a row" })).toBeNull();
+    expect(screen.queryByRole("group", { name: /^Cards/ })).toBeNull();
+    expect(document.querySelector("[role='group'][aria-label]")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Show box, open" })).getAllByRole("button")).toHaveLength(2);
     expect(document.body.textContent).not.toContain("Not sorted into a row yet");
     expect(document.querySelector(".nb-box")).toBeNull();
     expect(document.querySelector(".nb-box-unsorted")).toBeNull();

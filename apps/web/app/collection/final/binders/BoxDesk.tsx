@@ -511,7 +511,11 @@ export function ReadOnlyBoxDesk({
         }))
         .filter((r) => r.filled);
   const looseCards = !flow && unsorted.length > 0 && (
-    <div role="group" aria-label="Cards" className={filledRows.length > 0 ? "nb-box-plain mt-4" : "nb-box-plain"}>
+    <div
+      role="group"
+      aria-label={filledRows.length > 0 ? "Cards not in a row" : undefined}
+      className={filledRows.length > 0 ? "nb-box-plain mt-4" : "nb-box-plain"}
+    >
       <ul className="nb-box-cards !px-0">
         {unsorted.map((copy) => (
           <VisitorCard key={copy.id} copy={copy} card={cards.get(copy.cardId)} onOpen={onOpen} />

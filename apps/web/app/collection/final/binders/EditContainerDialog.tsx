@@ -54,6 +54,7 @@ export default function EditContainerDialog({
   onSave,
   onDelete,
   onClose,
+  onKeptName,
 }: {
   container: Container;
   /** A box's settings (see above). Absent: a binder's "Rename or delete". */
@@ -63,6 +64,12 @@ export default function EditContainerDialog({
   /** Resolves with null when deleted (the caller closes the dialog), or why it was refused. */
   onDelete: () => Promise<string | null>;
   onClose: () => void;
+  /**
+   * Called after the dialog has closed because a typed name was refused and dropped (Escape or a
+   * click outside): the caller says "Kept the name {saved name}." in its own status line, which is
+   * inert while the dialog is open. Not called for a blank name restored, which is silent.
+   */
+  onKeptName?: (savedName: string) => void;
 }) {
   const titleId = useId();
   const confirmId = useId();
@@ -83,8 +90,10 @@ export default function EditContainerDialog({
   // Counts a box's refused saves (a counter, so the same words refused twice still moves focus).
   const [refusals, setRefusals] = useState(0);
   const wasConfirming = useRef(false);
+  const limitId = useId();
   const noun = container.kind === "box" ? "box" : "binder";
   const trimmed = name.trim();
+  const atLimit = container.kind === "box" && name.length >= NAME_MAX;
   const n = container.count?.copies ?? null;
   // A system box (Unsorted) has settings but no name or delete.
   const nameless = !!settings && !!container.system;
@@ -131,7 +140,8 @@ export default function EditContainerDialog({
    * dropped (the box keeps its saved name), a changed name is tried, and a changed description that
    * is valid still saves. If the save is refused and the patch carried a changed name, the name is
    * dropped and the description alone is saved when it changed; with no description change the
-   * dialog just closes. Any other refusal stays open, in the error line.
+   * dialog just closes; either way the caller is told the saved name was kept (`onKeptName`), to say
+   * so after the dialog is gone. Any other refusal stays open, in the error line, with focus on Done.
    */
   async function closeRestoring() {
     if (busy) return;
@@ -148,12 +158,16 @@ export default function EditContainerDialog({
       // A refused save that carried a name: drop the name, keep the description if it changed.
       if (!sendsDescription) {
         setBusy(null);
-        return onClose();
+        onClose();
+        onKeptName?.(container.name);
+        return;
       }
       refused = await onSave({ description: patch.description });
       if (!refused) {
         setBusy(null);
-        return onClose();
+        onClose();
+        onKeptName?.(container.name);
+        return;
       }
     }
     setBusy(null);
@@ -276,9 +290,16 @@ export default function EditContainerDialog({
                   }}
                   // A box's name stops at the server's limit, so its too-long refusal can't be typed.
                   maxLength={container.kind === "box" ? NAME_MAX : undefined}
+                  aria-describedby={container.kind === "box" ? limitId : undefined}
                   error={tried && !trimmed ? `Give the ${noun} a name.` : undefined}
                   data-autofocus={settings ? undefined : true}
                 />
+                {container.kind === "box" && (
+                  // Always mounted (a live region inserted with words says nothing); seen and heard only at the limit.
+                  <p id={limitId} role="status" className={atLimit ? "text-sm text-ink-2" : "sr-only"}>
+                    {atLimit ? "That's the most a name takes." : ""}
+                  </p>
+                )}
                 <Input
                   label="What's in it (optional)"
                   placeholder={container.kind === "box" ? "Dupes for the card show" : "My Packers PC, every year"}

@@ -980,20 +980,21 @@ describe("boxes and binders you make", () => {
     expect(screen.queryByText(/Everything in here is for sale/)).toBeNull();
   });
 
+  // The settings status is first in the dialog; the name-limit status sits after the name field.
   it("says a flip inside the dialog, since the page's status line is inert behind it", async () => {
     renderBinders("/inventory?tab=boxes&b=box-show");
     fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
     const dialog = screen.getByRole("dialog", { name: "Show box settings" });
     // The regions are there before anything is said.
-    expect(within(dialog).getByRole("status").textContent).toBe("");
+    expect(within(dialog).getAllByRole("status")[0].textContent).toBe("");
     const toggleAlert = () => within(dialog).getAllByRole("alert").find((el) => el.classList.contains("sr-only"))!;
     expect(toggleAlert().textContent).toBe("");
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Sort by set" }));
-    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("Show box is sorted by set."));
+    await waitFor(() => expect(within(dialog).getAllByRole("status")[0].textContent).toBe("Show box is sorted by set."));
     // The page's own line says the same words.
     expect(statusSays(/^Show box is sorted by set\.$/)).toBe(true);
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Sort by set" }));
-    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("Show box is back to your rows."));
+    await waitFor(() => expect(within(dialog).getAllByRole("status")[0].textContent).toBe("Show box is back to your rows."));
     expect(toggleAlert().textContent).toBe("");
   });
 
@@ -1568,6 +1569,16 @@ describe("a refused save from Box settings (NEO-804)", () => {
     const line = await within(dialog).findByText(REFUSAL);
     expect(line.getAttribute("role")).toBe("alert");
     expect(screen.getByRole("dialog", { name: "Show box settings" })).toBeTruthy();
+  });
+
+  it("Escape with a refused name closes, then the page says the saved name was kept", async () => {
+    const dialog = open();
+    fireEvent.change(within(dialog).getByLabelText("Box name"), { target: { value: "x".repeat(61) } });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Show box settings" })).toBeNull());
+    await waitFor(() =>
+      expect(screen.getAllByRole("status").some((st) => st.textContent === "Kept the name Show box.")).toBe(true),
+    );
   });
 
   it("Escape with only the description changed keeps it open and says why in its error line", async () => {

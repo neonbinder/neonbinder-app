@@ -1001,14 +1001,16 @@ describe("a shared box is the open box, read-only (NEO-804)", () => {
     expect(within(rows[1]).getByRole("button", { name: /Darryl Strawberry/ })).toBeTruthy();
     expect(within(rows[1]).getByText("×3")).toBeTruthy();
     // No tray for cards in no row when there are none.
-    expect(screen.queryByRole("group", { name: "Cards" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Cards not in a row" })).toBeNull();
   });
 
   it("a box whose cards are all in no row shows just the cards, with no rows and no heading", () => {
     shareBox([{ key: "loose", quantity: 1, card: CARD }]);
     renderAt(BOX_URL);
-    const cards = screen.getByRole("group", { name: "Cards" });
+    // No rows, so the group carries no label.
+    const cards = screen.getByRole("region", { name: "Show box, open" });
     expect(within(cards).getByRole("button", { name: /Dwight Gooden/ })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: /^Cards/ })).toBeNull();
     expect(screen.queryByRole("group", { name: /^Row / })).toBeNull();
     expect(document.body.textContent).not.toContain("Not sorted into a row yet");
   });
@@ -1035,7 +1037,7 @@ describe("a shared box is the open box, read-only (NEO-804)", () => {
     expect(screen.getByRole("listitem", { name: /^Set divider: / })).toBeTruthy();
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.getAllByRole("button")).toHaveLength(1);
-    expect(screen.queryByRole("group", { name: "Cards" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Cards not in a row" })).toBeNull();
   });
 
   it("an empty box says so", () => {

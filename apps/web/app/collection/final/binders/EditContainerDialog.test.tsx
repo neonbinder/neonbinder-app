@@ -22,7 +22,12 @@ type Save = (patch: ContainerPatch) => Promise<string | null>;
 
 function draw(
   container: Container,
-  { settings = false, onClose = vi.fn(), onSave = vi.fn<Save>(async () => null) }: { settings?: boolean; onClose?: () => void; onSave?: Save } = {},
+  {
+    settings = false,
+    onClose = vi.fn(),
+    onSave = vi.fn<Save>(async () => null),
+    onKeptName = vi.fn(),
+  }: { settings?: boolean; onClose?: () => void; onSave?: Save; onKeptName?: (name: string) => void } = {},
 ) {
   render(
     <Theme>
@@ -39,10 +44,11 @@ function draw(
         onSave={onSave}
         onDelete={async () => null}
         onClose={onClose}
+        onKeptName={onKeptName}
       />
     </Theme>,
   );
-  return { onClose, onSave };
+  return { onClose, onSave, onKeptName };
 }
 
 afterEach(cleanup);
@@ -239,6 +245,91 @@ describe("a box's settings dialog", () => {
     expect(onSave).toHaveBeenCalledTimes(2);
   });
 
+  it("says the saved name was kept, after closing, when a typed name is refused and dropped", async () => {
+    const order: string[] = [];
+    const onClose = vi.fn(() => void order.push("close"));
+    const onKeptName = vi.fn(() => void order.push("kept"));
+    // Name alone refused: nothing else to save, the dialog just closes.
+    const { onSave } = draw(BOX, { settings: true, onSave: vi.fn(async () => NAME_REFUSAL), onClose, onKeptName });
+    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "x".repeat(61) } });
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Show box settings" }), { key: "Escape" });
+    await waitFor(() => expect(onKeptName).toHaveBeenCalledTimes(1));
+    expect(onKeptName).toHaveBeenCalledWith("Show box");
+    expect(order).toEqual(["close", "kept"]);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    cleanup();
+    // Name refused, description saved on the retry: closes, and the kept name is still said.
+    const retry = vi
+      .fn<Save>()
+      .mockResolvedValueOnce(NAME_REFUSAL)
+      .mockResolvedValueOnce(null);
+    const again = draw(BOX, { settings: true, onSave: retry });
+    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "x".repeat(61) } });
+    fireEvent.change(screen.getByLabelText("What's in it (optional)"), { target: { value: "Dupes" } });
+    fireEvent.mouseDown(screen.getByRole("dialog", { name: "Show box settings" }).parentElement!);
+    await waitFor(() => expect(again.onKeptName).toHaveBeenCalledWith("Show box"));
+  });
+
+  it("says nothing about a kept name when the name was blank, saved, or the dialog stays open", async () => {
+    // Blank name restored: silent.
+    const blank = draw(BOX, { settings: true });
+    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "  " } });
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Show box settings" }), { key: "Escape" });
+    await waitFor(() => expect(blank.onClose).toHaveBeenCalledTimes(1));
+    expect(blank.onKeptName).not.toHaveBeenCalled();
+    cleanup();
+    // Name saved: silent.
+    const saved = draw(BOX, { settings: true });
+    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "Dime box" } });
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Show box settings" }), { key: "Escape" });
+    // A saved name is the caller's to close and say; the dialog says nothing of its own.
+    await waitFor(() => expect(saved.onSave).toHaveBeenCalledWith({ name: "Dime box" }));
+    expect(saved.onKeptName).not.toHaveBeenCalled();
+    cleanup();
+    // Stays open on a refusal: nothing is dropped yet.
+    const open = draw(BOX, { settings: true, onSave: vi.fn(async () => DESCRIPTION_REFUSAL) });
+    fireEvent.change(screen.getByLabelText("What's in it (optional)"), { target: { value: "Dupes" } });
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Show box settings" }), { key: "Escape" });
+    await screen.findByText(DESCRIPTION_REFUSAL);
+    expect(open.onKeptName).not.toHaveBeenCalled();
+  });
+
+  it("Escape that stays open on a refusal parks focus on Done, whose description is the error", async () => {
+    const onSave = vi.fn(async () => DESCRIPTION_REFUSAL);
+    draw(BOX, { settings: true, onSave });
+    fireEvent.change(screen.getByLabelText("What's in it (optional)"), { target: { value: "Dupes" } });
+    screen.getByLabelText("What's in it (optional)").focus();
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Show box settings" }), { key: "Escape" });
+    const line = await screen.findByText(DESCRIPTION_REFUSAL);
+    const done = screen.getByRole("button", { name: "Done" });
+    await waitFor(() => expect(document.activeElement).toBe(done));
+    expect(done.getAttribute("aria-describedby")).toBe(line.id);
+  });
+
+  it("announces the name limit only when it is reached, in an always-mounted status tied to the field", () => {
+    draw(BOX, { settings: true });
+    const name = screen.getByLabelText("Box name");
+    const status = document.getElementById(name.getAttribute("aria-describedby")!)!;
+    expect(status.getAttribute("role")).toBe("status");
+    expect(status.textContent).toBe("");
+    expect(status.classList.contains("sr-only")).toBe(true);
+    fireEvent.change(name, { target: { value: "x".repeat(59) } });
+    expect(status.textContent).toBe("");
+    fireEvent.change(name, { target: { value: "x".repeat(60) } });
+    // The same node, now filled and visible.
+    expect(document.getElementById(name.getAttribute("aria-describedby")!)).toBe(status);
+    expect(status.textContent).toBe("That's the most a name takes.");
+    expect(status.classList.contains("sr-only")).toBe(false);
+    fireEvent.change(name, { target: { value: "x".repeat(40) } });
+    expect(status.textContent).toBe("");
+    expect(status.classList.contains("sr-only")).toBe(true);
+    cleanup();
+    // A binder's name has no limit, so no such line.
+    draw(BINDER);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByLabelText("Binder name").getAttribute("aria-describedby")).toBeNull();
+  });
+
   it("Escape with a refusal that is not about the name stays open and says why", async () => {
     const onSave = vi.fn(async () => DESCRIPTION_REFUSAL);
     const { onClose } = draw(BOX, { settings: true, onSave });
@@ -327,7 +418,8 @@ describe("a box's settings dialog", () => {
   it("has an always-mounted status region and alert, and speaks into them", async () => {
     draw(BOX, { settings: true });
     const dialog = screen.getByRole("dialog", { name: "Show box settings" });
-    const status = within(dialog).getByRole("status");
+    // The settings status comes first; the name-limit status after the name field is a separate region.
+    const status = within(dialog).getAllByRole("status")[0];
     // The visible save/delete error line is an alert too; the toggles' own is the hidden one.
     const alert = within(dialog)
       .getAllByRole("alert")
@@ -336,7 +428,7 @@ describe("a box's settings dialog", () => {
     expect(alert.textContent).toBe("");
     act(() => say("Show box is sorted by set."));
     // The same nodes: a region inserted with words says nothing.
-    expect(within(dialog).getByRole("status")).toBe(status);
+    expect(within(dialog).getAllByRole("status")[0]).toBe(status);
     expect(status.textContent).toBe("Show box is sorted by set.");
     expect(alert.textContent).toBe("");
     act(() => say("Only a box can be listed.", true));
