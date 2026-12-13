@@ -379,6 +379,15 @@ describe("setFaults for eBay paths", () => {
     expect(bodyOf(spy).rules).toMatchObject([{ kind: "myslabsLostCreate", times: 1, match: { cardId: "card1" } }]);
   });
 
+  test("an emptyBody rule on the BSC seller sheet goes through (NEO-807)", async () => {
+    armFake();
+    const spy = stubFetch(() => Response.json({ ok: true }));
+    expect(
+      await set([rule({ kind: "emptyBody", status: undefined, errorIds: undefined, ttlS: 3600, match: { method: "POST", pathTemplate: "seller/bulk-upload/results" } })]),
+    ).toEqual({ ok: true, skipped: false });
+    expect(bodyOf(spy).rules).toMatchObject([{ kind: "emptyBody", ttlS: 3600, match: { method: "POST", pathTemplate: "seller/bulk-upload/results" } }]);
+  });
+
   test("a trailing /* is accepted on an eBay template, and the existing kinds still work on it", async () => {
     armFake();
     const spy = stubFetch(() => Response.json({ ok: true }));
@@ -430,6 +439,9 @@ describe("setFaults for eBay paths", () => {
     ["status on a myslabsLostCreate rule", { kind: "myslabsLostCreate", errorIds: undefined, match: { method: "POST", pathTemplate: "myslabs/api/v2/slabs" } }],
     ["status on a myslabsRefusal rule", { kind: "myslabsRefusal", errorIds: undefined, match: { method: "POST", pathTemplate: "myslabs/api/v2/slabs" } }],
     ["ebayError on a MySlabs template", { match: { method: "PUT", pathTemplate: "myslabs/api/v2/slabs/:slabId" } }],
+    ["emptyBody on an eBay template", { kind: "emptyBody", status: undefined, errorIds: undefined }],
+    ["emptyBody on a MySlabs template", { kind: "emptyBody", status: undefined, errorIds: undefined, match: { method: "POST", pathTemplate: "myslabs/api/v2/slabs" } }],
+    ["status on an emptyBody rule", { kind: "emptyBody", errorIds: undefined, match: { method: "POST", pathTemplate: "seller/bulk-upload/results" } }],
     ["status on a 429 rule", { kind: "429", errorIds: undefined }],
     ["errorIds on a 503 rule", { kind: "503", status: undefined }],
   ])("%s is refused and nothing is sent", async (_name, over) => {

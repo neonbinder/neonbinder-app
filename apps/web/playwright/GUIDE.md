@@ -307,7 +307,8 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   from here, do not re-derive.
 - `support/bscFake.ts` (NEO-552): the fake BuySportsCards controls and the one
   place a spec makes BSC misbehave: `BSC_PATH`, the `bscFault` rule builders
-  (`slow`, `tooManyRequests`, `unavailable`, `hangs`, `answersUnavailable`), and the
+  (`slow`, `tooManyRequests`, `unavailable`, `hangs`, `answersUnavailable`,
+  `answersEmpty`), and the
   `BscFake` class behind the `bscFake` fixture (`setFaults`, `addOrder`, `pollNow`,
   `clear`; teardown is automatic). The fake keeps ONE fault list per worker for both
   sites and each post replaces it, so the class holds each site's rules and always
@@ -945,7 +946,9 @@ this before diagnosing anything that touches BSC:
   The `bscFake` fixture's `setFaults([...])` puts rules on the worker's own
   account (`bscFault.slow`, `.tooManyRequests`, `.unavailable`, `.hangs`,
   `.answersUnavailable` (the `reset` kind: a 503 at once, never a dropped
-  socket), each aimed at a `BSC_PATH`, optionally one `cardId`);
+  socket), `.answersEmpty` (the `emptyBody` kind, NEO-807: a 200 with no body,
+  BSC's answer to a seller sheet read for a variant it no longer knows; never a
+  gate failure), each aimed at a `BSC_PATH`, optionally one `cardId`);
   `addOrder(...)` injects a buyer's order. It goes through the
   `/testing/bsc-fake` hop (`api.testing.setMyBscFaults` / `addMyBscOrder` /
   `clearMyBscFaults` / `clearBscCallGate`), on a second page, so the spec's own

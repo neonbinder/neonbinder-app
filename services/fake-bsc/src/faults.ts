@@ -1,12 +1,19 @@
 /**
  * Faults (CONTRACT.md, "Faults"): per-namespace rules that make a matching
  * request answer 429 or 503, wait, hang (ending in 503) or reset (503), or (eBay
- * paths only) answer eBay's error or 401 body. They replace
+ * paths only) answer eBay's error or 401 body, or (BuySportsCards paths only)
+ * answer a 200 with no body at all (`emptyBody`, NEO-807). They replace
  * NEONBINDER_TEST_BSC_STALL_CARD_IDS. Default TTL 10 minutes.
  */
 
-export type FaultKind = "429" | "503" | "delay" | "hang" | "reset" | "ebayError" | "unauthorized" | "forbidden" | "myslabsRefusal" | "myslabsLostCreate";
-const KINDS: readonly FaultKind[] = ["429", "503", "delay", "hang", "reset", "ebayError", "unauthorized", "forbidden", "myslabsRefusal", "myslabsLostCreate"];
+export type FaultKind = "429" | "503" | "delay" | "hang" | "reset" | "emptyBody" | "ebayError" | "unauthorized" | "forbidden" | "myslabsRefusal" | "myslabsLostCreate";
+const KINDS: readonly FaultKind[] = ["429", "503", "delay", "hang", "reset", "emptyBody", "ebayError", "unauthorized", "forbidden", "myslabsRefusal", "myslabsLostCreate"];
+/**
+ * NEO-807: `emptyBody` answers 200 with no body, which is how BuySportsCards
+ * answers a seller sheet read for a variant slug it no longer knows. A
+ * BuySportsCards answer only: never on another site's template.
+ */
+const NOT_BSC_PREFIXES: readonly string[] = ["ebay/", "myslabs/", "identity/"];
 /** Kinds that answer in eBay's own bodies, so only an eBay template may carry them (CONTRACT.md, "Faults on eBay paths"). */
 const EBAY_ONLY_KINDS: ReadonlySet<FaultKind> = new Set<FaultKind>(["ebayError"]);
 /**
@@ -103,6 +110,7 @@ export function readFaultRules(input: unknown, now: number = Date.now()): FaultR
     }
     if (kind === "delay" && delayMs === undefined) return bad("delay needs delayMs");
     if (EBAY_ONLY_KINDS.has(kind) && !pathTemplate.startsWith("ebay/")) return bad(`${kind} needs an ebay/ template`);
+    if (kind === "emptyBody" && NOT_BSC_PREFIXES.some((p) => pathTemplate.startsWith(p))) return bad("emptyBody needs a BuySportsCards template");
     const authPrefixes = Object.hasOwn(MARKETPLACE_AUTH_PREFIXES, kind) ? MARKETPLACE_AUTH_PREFIXES[kind] : undefined;
     if (authPrefixes && !authPrefixes.some((p) => pathTemplate.startsWith(p))) return bad(`${kind} needs a ${authPrefixes.join(" or ")} template`);
     if (kind === "myslabsLostCreate" && (method !== LOST_CREATE_METHOD || pathTemplate !== LOST_CREATE_TEMPLATE)) {

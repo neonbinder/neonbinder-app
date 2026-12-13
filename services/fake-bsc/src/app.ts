@@ -319,6 +319,17 @@ export function createApp(deps: AppDeps): express.Express {
         // Same reason as the hang cap: a real socket drop restarts the instance.
         answerUnavailable(res);
         return;
+      case "emptyBody":
+        // BuySportsCards paths only (readFaultRules), NEO-807: a 200 with no body
+        // and no content type, as BSC answers a seller sheet read for a variant
+        // slug it no longer knows. A wildcard template that reaches another
+        // site's path ("e*") answers normally there: the kind is BSC's alone.
+        if (area !== "api") {
+          next();
+          return;
+        }
+        res.status(200).end();
+        return;
       case "unauthorized":
         // eBay and MySlabs paths only (readFaultRules): NB refreshes its token and retries.
         res.status(401).json(area === "myslabs" ? NOT_AUTHENTICATED_BODY : UNAUTHORIZED_BODY);

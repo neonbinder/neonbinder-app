@@ -61,7 +61,7 @@
 - [Sibling edits reload Vite](patterns_sibling_edits_reload_a_local_vite_run.md) — one-off red: check the Vite log
 - [Per-attempt sport walk](patterns_tidy_walk_spec_on_a_per_attempt_sport.md) — own sport + pasted checklist
 - [Failure PNG timing](patterns_failure_screenshot_shows_the_finally_end_state.md) — taken after finally, before afterEach
-- [Fake BSC faults](patterns_fake_bsc_faults_and_the_call_gate.md) — bscFake fixture, per-user gate
+- [Fake BSC faults](patterns_fake_bsc_faults_and_the_call_gate.md) — bscFake fixture, per-user gate; new kind = 4 places; failed run keeps rows queued
 - [eBay hold spec](patterns_ebay_hold_spec_on_a_handmade_set.md) — over-80 title fixture, hold-only run
 - [Reseed, fresh-only](patterns_rerun_a_fresh_only_spec_without_a_reseed.md) — restore spec; reset except reference seed
 - [Parallel titles dialog](patterns_parallel_titles_dialog_specs.md) — engineered names, sr-only status

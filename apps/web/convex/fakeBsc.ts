@@ -213,6 +213,7 @@ export const resetPrefix = internalAction({
  * list per namespace for both marketplaces (a post replaces it); eBay rules
  * (`ebay/...` templates, kinds `ebayError` and `unauthorized`) ride in it, and
  * so do `myslabsRefusal` and `myslabsLostCreate` (NEO-774) on a `myslabs/` template.
+ * `emptyBody` (NEO-807) rides a BuySportsCards template only.
  */
 export const setFaults = internalAction({
   args: { ns: v.string(), rules: v.array(fakeBscFaultRuleValidator) },
@@ -237,6 +238,9 @@ export const setFaults = internalAction({
           return notFormed("rules");
         }
       } else if (rule.status !== undefined || rule.errorIds !== undefined) {
+        return notFormed("rules");
+      } else if (rule.kind === "emptyBody" && (template.startsWith("ebay/") || template.startsWith("myslabs/"))) {
+        // NEO-807: a 200 with no body is BuySportsCards' answer only.
         return notFormed("rules");
       }
       if (rule.match.cardId !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(rule.match.cardId)) {
