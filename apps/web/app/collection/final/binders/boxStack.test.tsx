@@ -315,6 +315,43 @@ describe("a spread section wider than the row", () => {
     }
   });
 
+  it("a section that fits the row but leaves the pile no room counts as wide: the other dividers never crush, with no jump across the band", () => {
+    // Eight sections of twelve cards, the fourth open: 13 whole tiles, 1,008px, so it is not wider than the row at 1028-1050,
+    // but with its gaps and the other seven dividers at 24px there is no room left for the pile.
+    const kinds = parse(`d${"c".repeat(12)}`.repeat(8));
+    const section = sectionOf(kinds, 39);
+    expect(section).toEqual({ start: 39, end: 52 });
+    let previous: StackLayout | null = null;
+    for (let width = 1050; width >= 1020; width -= 1) {
+      const layout = stackLayout(kinds, width, section);
+      expect(layout.edge, `width=${width}`).not.toBeNull();
+      expect(layout.edge ?? 0, `width=${width}`).toBeGreaterThanOrEqual(MIN_DIVIDER_EDGE);
+      expect(layout.step, `width=${width}`).toBeGreaterThanOrEqual(MIN_EDGE);
+      expect(drawn(kinds, layout, section) - sectionTiles(section), `width=${width}`).toBeLessThanOrEqual(width + 1e-6);
+      if (previous) {
+        expect(previous.step - layout.step, `step at ${width}`).toBeLessThan(2);
+        expect(previous.head - layout.head, `head at ${width}`).toBeLessThan(4);
+        expect((previous.edge ?? TILE) - (layout.edge ?? TILE), `edge at ${width}`).toBeLessThan(2);
+      }
+      previous = layout;
+    }
+  });
+
+  it("opening a wide section leaves the other sections at their closed overlap step or wider", () => {
+    // Six sections, the third thirty cards (31 whole tiles, 2,394px) and the rest eight.
+    const kinds = parse(Array.from({ length: 6 }, (_, s) => "d" + "c".repeat(s === 2 ? 30 : 8)).join(""));
+    const section = sectionOf(kinds, 18);
+    expect(section).toEqual({ start: 18, end: 49 });
+    for (const width of [1200, 1600, 2000, 2400]) {
+      const closed = stackLayout(kinds, width);
+      const open = stackLayout(kinds, width, section);
+      expect(closed.edge, `width=${width}`).toBeNull();
+      expect(open.edge, `width=${width}`).toBeNull();
+      expect(open.step, `width=${width}`).toBeGreaterThanOrEqual(closed.step);
+      expect(open.step, `width=${width}`).toBeGreaterThanOrEqual(MIN_EDGE);
+    }
+  });
+
   it("goes down as far as a pile of its own would when the room is short, never to nothing", () => {
     const kinds = parse(`d${"c".repeat(40)}d${"c".repeat(10)}`);
     const section = sectionOf(kinds, 0);

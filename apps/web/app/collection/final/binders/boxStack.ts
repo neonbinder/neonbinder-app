@@ -114,24 +114,10 @@ export function stackLayout(kinds: readonly TileKind[], width: number, spread: S
   const n = kinds.length;
   const inSpread = (i: number) => spread !== null && i >= spread.start && i < spread.end;
 
-  // Overlap: the first tile whole, a card after a card advancing `step`, everything else `FULL`.
-  let fixed = PAD + TILE;
-  let overlapped = 0;
-  for (let i = 1; i < n; i++) {
-    if (!inSpread(i) && !inSpread(i - 1) && kinds[i] === "card" && kinds[i - 1] === "card") overlapped += 1;
-    else fixed += FULL;
-  }
-  if (overlapped === 0) {
-    if (fixed <= width) return { step: FULL, head: TILE, edge: null, gap: GAP };
-  } else {
-    const step = floor2((width - fixed) / overlapped);
-    if (step >= MIN_EDGE) return { step: Math.min(step, FULL), head: TILE, edge: null, gap: GAP };
-  }
-
-  // What the cards and dividers outside the open section leave to share. A section wider than the row wraps onto
-  // lines of its own, so it takes none of the row from the pile.
-  const wide = spread !== null && (spread.end - spread.start) * TILE + (spread.end - spread.start - 1) * GAP > width - PAD;
+  // What stands outside the open section, counted once: the padding and the gap after the section (`rest`), the
+  // section's own tiles with the gap before each (`spreadRoom`), and the pile's dividers, front cards and strips.
   let rest = PAD;
+  let spreadRoom = 0;
   let dividers = 0;
   let heads = 0;
   let strips = 0;
@@ -139,7 +125,7 @@ export function stackLayout(kinds: readonly TileKind[], width: number, spread: S
   for (let i = 0; i < n; i++) {
     const afterSpread = i > 0 && inSpread(i - 1);
     if (inSpread(i)) {
-      if (!wide) rest += i === 0 ? TILE : FULL;
+      spreadRoom += i === 0 ? TILE : FULL;
     } else {
       if (afterSpread) rest += GAP;
       // A divider and a front card carry the gap in front of them (never the row's first tile).
@@ -150,6 +136,29 @@ export function stackLayout(kinds: readonly TileKind[], width: number, spread: S
         if (i === 0 || kinds[i - 1] === "divider") heads += 1;
       }
     }
+  }
+
+  // A section wider than the row wraps onto lines of its own, so it takes none of the row from the pile: it is wider
+  // than the row, or it plus the rest of the pile at its least (dividers edge-on, cards a fraction of a pixel) would not fit.
+  const sectionWidth = spread === null ? 0 : (spread.end - spread.start) * TILE + (spread.end - spread.start - 1) * GAP;
+  const wide =
+    spread !== null && (sectionWidth > width - PAD || rest + spreadRoom + dividers * MIN_DIVIDER_EDGE + strips * TINY > width);
+  if (!wide) rest += spreadRoom;
+
+  // Overlap: the first tile whole, a card after a card advancing `step`, everything else `FULL`. A wide section's tiles
+  // stand on lines of their own and are left out.
+  let fixed = PAD + (wide && inSpread(0) ? 0 : TILE);
+  let overlapped = 0;
+  for (let i = 1; i < n; i++) {
+    if (wide && inSpread(i)) continue;
+    if (!inSpread(i) && !inSpread(i - 1) && kinds[i] === "card" && kinds[i - 1] === "card") overlapped += 1;
+    else fixed += FULL;
+  }
+  if (overlapped === 0) {
+    if (fixed <= width) return { step: FULL, head: TILE, edge: null, gap: GAP };
+  } else {
+    const step = floor2((width - fixed) / overlapped);
+    if (step >= MIN_EDGE) return { step: Math.min(step, FULL), head: TILE, edge: null, gap: GAP };
   }
 
   // No dividers outside the section: only the cards give, as a fraction. Nothing to overlap means nothing to solve.
