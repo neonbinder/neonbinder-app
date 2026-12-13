@@ -355,6 +355,40 @@ describe("flowRows: sections stay whole, balance within that", () => {
     expect(Math.max(...units(dealt))).toBe(cap);
   });
 
+  // The invariant behind BoxDesk's whole-row fallback: a piled card in a sorted row with no divider before it
+  // (useBoxStack's `onSection` undefined) spreads the whole row. That is unreachable, because no section is ever
+  // split, so every non-empty row flowRows returns starts with a divider (setFlow always opens with one).
+  const startsWithDivider = (rows: FlowTile[][]) => rows.filter((r) => r.length > 0).every((r) => r[0].kind === "divider");
+
+  it("starts every non-empty row with a divider, so a piled card always has a section before it", () => {
+    const [d1, d2, head, x, d3] = [divider(), divider(), copyTile(), copyTile(4), divider()];
+    const fixtures: [FlowTile[], number][] = [
+      [[...section(2), ...section(2), ...section(2), ...section(2)], 3],
+      [[...section(3), ...section(1), ...section(1), ...section(3)], 2],
+      [[d1, d2, head, x, d3], 2],
+      [[...section(0), ...section(0), ...section(0)], 2],
+      [[...section(5), ...section(1), ...section(1)], 5],
+      [[...section(0), ...section(7), ...section(2), ...section(5), ...section(1)], 5],
+    ];
+    for (const [tiles, rows] of fixtures) expect(startsWithDivider(flowRows(tiles, rows))).toBe(true);
+  });
+
+  it("starts every non-empty row with a divider across the seeded cases", () => {
+    const next = seeded(805);
+    for (let trial = 0; trial < 400; trial++) {
+      const count = 1 + Math.floor(next() * 8);
+      const rows = 1 + Math.floor(next() * 5);
+      const tiles = Array.from({ length: count }, () => 2 + Math.floor(next() * 9)).flatMap((size) => section(size - 1));
+      expect(startsWithDivider(flowRows(tiles, rows)), `trial ${trial}`).toBe(true);
+    }
+  });
+
+  it("starts every non-empty row with a divider across 1,000 sections", () => {
+    const next = seeded(1000);
+    const tiles = Array.from({ length: 1000 }, () => 2 + Math.floor(next() * 12)).flatMap((size) => section(size - 1));
+    expect(startsWithDivider(flowRows(tiles, 5))).toBe(true);
+  });
+
   it("keeps every tile in order across the rows", () => {
     const tiles = [...section(4), ...section(0), ...section(7), ...section(2), ...section(5), ...section(1)];
     expect(flowRows(tiles).flat()).toEqual(tiles);
