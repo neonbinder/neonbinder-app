@@ -297,3 +297,4 @@
 - [eBay Disconnect vs offer id](patterns_ebay_disconnect_does_not_prove_the_offer_id.md) — withdraw 404 = ended; no DELETE/offer-id readback; EBAY_PATH.offer (NEO-801)
 - [Width fit, not ratio 1](patterns_width_fit_is_not_tobeinviewport_ratio_1.md) — horizontal fit = boundingBox vs viewportSize in expect.poll, no scroll; ratio:1 also checks height
 - [Writer plant masked by reader filter](patterns_writer_plant_masked_by_reader_filter.md) — filter on read too: plant both halves; check the red line is past the planted step
+- [Tidy All fixed total: blue on a later row](patterns_tidy_all_fixed_total_needs_a_blue_card_on_the_later_row.md) — NEO-811 plant needs row-2 blue; blue-only card = hand player + team, no stint
