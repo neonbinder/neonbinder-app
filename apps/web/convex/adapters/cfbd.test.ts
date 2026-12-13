@@ -236,6 +236,162 @@ describe("transport", () => {
     expect(boom.calls).toHaveLength(1);
   });
 
+  describe("a timeout takes the one retry", () => {
+    const TIMEOUT_MESSAGE = "The operation was aborted due to timeout";
+    /** What `AbortSignal.timeout` raises, from a fetch or from a body read. */
+    const timeoutError = () => new DOMException(TIMEOUT_MESSAGE, "TimeoutError");
+    /** A 200 whose body times out when it is read. */
+    const stalledBody = () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            controller.error(timeoutError());
+          },
+        }),
+        { status: 200 },
+      );
+    const sleeps = () => {
+      const waits: number[] = [];
+      const sleep = async (ms: number) => {
+        waits.push(ms);
+      };
+      return { waits, sleep };
+    };
+
+    test("a timeout, then an answer: one pause, two requests", async () => {
+      const s = sleeps();
+      const f = fakeFetch((_c, n) => {
+        if (n === 1) throw timeoutError();
+        return json(TEAMS);
+      });
+      const r = await getTeams(2026, opts(f.impl, budget(), { sleep: s.sleep, retryDelayMs: 7 }));
+      expect(r.ok).toBe(true);
+      expect(f.calls).toHaveLength(2);
+      expect(s.waits).toEqual([7]);
+    });
+
+    test("two timeouts fail with the timeout message after exactly two requests", async () => {
+      const s = sleeps();
+      const f = fakeFetch(() => {
+        throw timeoutError();
+      });
+      const r = await getTeams(2026, opts(f.impl, budget(), { sleep: s.sleep }));
+      expect(r).toEqual({ ok: false, error: `CFBD request failed (/teams?year=2026): ${TIMEOUT_MESSAGE}` });
+      expect(f.calls).toHaveLength(2);
+      expect(s.waits).toHaveLength(1);
+    });
+
+    test("a timeout while the body is read, then an answer", async () => {
+      const s = sleeps();
+      const f = fakeFetch((_c, n) => (n === 1 ? stalledBody() : json(TEAMS)));
+      const r = await getTeams(2026, opts(f.impl, budget(), { sleep: s.sleep }));
+      expect(r.ok).toBe(true);
+      expect(f.calls).toHaveLength(2);
+      expect(s.waits).toHaveLength(1);
+    });
+
+    test("a body timeout twice fails after two requests", async () => {
+      const s = sleeps();
+      const f = fakeFetch(() => stalledBody());
+      const r = await getTeams(2026, opts(f.impl, budget(), { sleep: s.sleep }));
+      expect(r).toEqual({ ok: false, error: `CFBD request failed (/teams?year=2026): ${TIMEOUT_MESSAGE}` });
+      expect(f.calls).toHaveLength(2);
+      expect(s.waits).toHaveLength(1);
+    });
+
+    test("one retry per request, not per stage: a timeout then a 503, and a 503 then a body timeout, stop at two requests", async () => {
+      const a = fakeFetch((_c, n) => (n === 1 ? stalledBody() : json({}, 503)));
+      const ra = await getTeams(2026, opts(a.impl));
+      expect(ra).toEqual({ ok: false, error: "CFBD request failed (/teams?year=2026): HTTP 503" });
+      expect(a.calls).toHaveLength(2);
+
+      const b = fakeFetch((_c, n) => (n === 1 ? json({}, 503) : stalledBody()));
+      const rb = await getTeams(2026, opts(b.impl));
+      expect(rb).toMatchObject({ ok: false });
+      expect(b.calls).toHaveLength(2);
+
+      const c = fakeFetch((_c, n) => {
+        if (n === 1) throw timeoutError();
+        return stalledBody();
+      });
+      expect(await getTeams(2026, opts(c.impl))).toMatchObject({ ok: false });
+      expect(c.calls).toHaveLength(2);
+    });
+
+    test("a network error that is not a timeout, at the fetch or in the body, is not retried", async () => {
+      const boom = fakeFetch(() => {
+        throw new TypeError("fetch failed");
+      });
+      expect((await getTeams(2026, opts(boom.impl))).ok).toBe(false);
+      expect(boom.calls).toHaveLength(1);
+
+      const aborted = fakeFetch(() => {
+        throw new DOMException("The operation was aborted", "AbortError");
+      });
+      expect((await getTeams(2026, opts(aborted.impl))).ok).toBe(false);
+      expect(aborted.calls).toHaveLength(1);
+
+      const cut = fakeFetch(
+        () =>
+          new Response(
+            new ReadableStream({
+              pull(controller) {
+                controller.error(new TypeError("terminated"));
+              },
+            }),
+            { status: 200 },
+          ),
+      );
+      expect((await getTeams(2026, opts(cut.impl))).ok).toBe(false);
+      expect(cut.calls).toHaveLength(1);
+    });
+
+    test("a counted call reserves before both attempts, at the fetch and in the body", async () => {
+      const b = budget();
+      const f = fakeFetch((_c, n) => {
+        if (n === 1) throw timeoutError();
+        return json(TEAMS);
+      });
+      expect((await getTeams(2026, opts(f.impl, b))).ok).toBe(true);
+      expect(b.state.reserved).toBe(2);
+
+      const b2 = budget();
+      const g = fakeFetch((_c, n) => (n === 1 ? stalledBody() : json(TEAMS)));
+      expect((await getTeams(2026, opts(g.impl, b2))).ok).toBe(true);
+      expect(b2.state.reserved).toBe(2);
+    });
+
+    test("a budget refusal of the second reserve makes no second request", async () => {
+      const b = budget(2); // the first attempt reserves; the retry is refused
+      const f = fakeFetch(() => {
+        throw timeoutError();
+      });
+      const r = await getTeams(2026, opts(f.impl, b));
+      expect(r).toMatchObject({ ok: false });
+      expect((r as { error: string }).error).toContain("budget refused");
+      expect(f.calls).toHaveLength(1);
+      expect(b.state.reserved).toBe(2);
+
+      const b2 = budget(2);
+      const g = fakeFetch(() => stalledBody());
+      const r2 = await getTeams(2026, opts(g.impl, b2));
+      expect((r2 as { error: string }).error).toContain("budget refused");
+      expect(g.calls).toHaveLength(1);
+      expect(b2.state.reserved).toBe(2);
+    });
+
+    test("/info is free and its timeout retry is free too", async () => {
+      const b = budget();
+      const f = fakeFetch((_c, n) => {
+        if (n === 1) throw timeoutError();
+        return json(INFO_OK);
+      });
+      expect((await getInfo(opts(f.impl, b))).ok).toBe(true);
+      expect(f.calls).toHaveLength(2);
+      expect(b.state.reserved).toBe(0);
+    });
+  });
+
   test("the key is never in an error, even when the host echoes it", async () => {
     const f = fakeFetch(() => {
       throw new Error(`connect failed for Bearer ${KEY}`);
