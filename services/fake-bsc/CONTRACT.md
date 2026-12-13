@@ -159,9 +159,9 @@ also reads a bare array).
 Real BSC accepted and kept listing prices of $1,500 and $100,000: `PUT
 seller/bulk-upload` answered 200 and the sheet re-read returned the same price
 (measured 2026-12-13 with `capture-write`). NB therefore sends no price cap, and
-the fake's `PUT seller/bulk-upload` accepts any finite, non-negative price
-(`readDollars` in `src/synth/sheet.ts`), never a 400 for a high one. A negative
-or non-numeric price is still a bad row (400). Real BSC above $100,000 was not
+the fake's `PUT seller/bulk-upload` accepts any non-negative price whose cents are a
+safe integer (`readDollars` in `src/synth/sheet.ts`), never a 400 for a merely
+high one. A negative, non-numeric or overflowing price is still a bad row (400). Real BSC above $100,000 was not
 probed; the fake does not invent a limit there.
 
 ### Durable misses

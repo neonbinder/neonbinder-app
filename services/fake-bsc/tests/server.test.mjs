@@ -421,7 +421,7 @@ describe("seller synthesis", () => {
     assert.equal(otherSheet.status, 200);
   });
 
-  it("accepts any finite, non-negative price and reads it back unchanged (NEO-809)", async () => {
+  it("accepts any non-negative price whose cents are a safe integer and reads it back unchanged (NEO-809)", async () => {
     // Real BSC kept $1,500 and $100,000 (PUT 200, sheet re-read matched), so the fake has no price ceiling.
     fake.catalogue.primeForTests([
       { key: requestKey({ method: "POST", path: RESULTS_PATH, body: resultsBody(FILTERS) }), allowlistVersion: 1, endpoint: "results", request: { method: "POST", path: RESULTS_PATH, query: [], body: resultsBody(FILTERS) }, response: { status: 200, body: cleanRows() }, recordedAt: new Date().toISOString() },
@@ -445,6 +445,14 @@ describe("seller synthesis", () => {
     });
     assert.equal(asString.status, 200);
     assert.equal(Number((await sheet("near_mint")).body.find((r) => r.cardId === "c1").price), 250_000);
+    // A price whose cents overflow a safe integer is a bad row, not a stored Infinity.
+    for (const price of [1e307, "9".repeat(300)]) {
+      const huge = await fake.call("PUT", "/api/seller/bulk-upload", {
+        bsc: BSC,
+        body: { sellerId: id, listings: [{ ...template, availableQuantity: 1, price }] },
+      });
+      assert.equal(huge.status, 400, `price ${String(price).slice(0, 12)}`);
+    }
     // Negative or not a number is still a bad row.
     for (const price of [-1, "abc", null]) {
       const bad = await fake.call("PUT", "/api/seller/bulk-upload", {

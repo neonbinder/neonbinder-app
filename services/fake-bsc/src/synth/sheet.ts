@@ -176,7 +176,8 @@ export function readDollars(v: unknown): number | null {
   if (typeof v === "number") n = v;
   else if (typeof v === "string" && /^\s*\d*\.?\d+\s*$/.test(v)) n = Number(v);
   else return null;
-  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+  const cents = Math.round(n * 100);
+  return Number.isFinite(n) && n >= 0 && Number.isSafeInteger(cents) ? cents / 100 : null;
 }
 
 export type PutOutcome =
