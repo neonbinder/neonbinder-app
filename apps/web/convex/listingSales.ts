@@ -89,7 +89,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { listingPlatformValidator, saleItemListedValidator } from "./schema";
+import { listingPlatformValidator, saleItemListedValidator, saleShipmentValidator } from "./schema";
 import { slotIds } from "./platformSlots";
 import {
   applyCopyChanges,
@@ -502,6 +502,13 @@ const orderValidator = v.object({
       listed: v.optional(projectedListedValidator),
     }),
   ),
+  /**
+   * NEO-810 — the shipments the marketplace reported, already bounded at the
+   * sync boundary (number shape checked, carrier only when named, at most 5).
+   * Absent = this read carried none, so the stored ones are kept; present
+   * replaces them (`marketplaceSales.shipments`).
+   */
+  shipments: v.optional(v.array(saleShipmentValidator)),
 });
 export type ProjectedOrder = typeof orderValidator.type;
 type ProjectedListed = typeof projectedListedValidator.type;

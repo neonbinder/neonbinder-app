@@ -8,7 +8,9 @@ metadata:
 `apps/web/convex/tsconfig.json` excludes `./**/*.test.ts`, and
 `eslint.config.mjs` only lints `{app,components,src,lib}/**` and playwright, so
 `eslint convex/x.test.ts` prints "File ignored". Vitest transpiles without
-type-checking. A convex test file therefore has NO static gate: an orphaned
+type-checking. (All of `convex/`, `schema.ts` included, is outside the eslint
+globs: `npm run typecheck` is the only static gate for any Convex file.)
+A convex test file therefore has NO static gate: an orphaned
 fixture helper or import after you delete a describe block, or a removed
 literal still seeded in a test, passes `npm run typecheck` and `npm run lint`.
 What catches a stale literal is convex-test's runtime schema validation on
