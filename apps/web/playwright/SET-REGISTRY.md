@@ -3607,8 +3607,10 @@ on the first two checklist rows (typed to 0 before it ends) and
 drawer). NEO-765's `inventory-box-sort-by-set` puts one copy each on the first
 two ordinary Base rows and the 8th ordinary Future Stars row (typed to 0 before
 it ends). NEO-804's `inventory-box-settings-and-share` puts one copy on the first
-ordinary Base row (removed through the drawer). Every box they make is minted from `env.ATTEMPT_TOKEN` (`Sale…`, `Qty…`,
-`Lst…`, `Sort…`, `Bx…`/`Shr…`) and deleted before the spec ends. The same copy-protection and
+ordinary Base row (removed through the drawer). NEO-805's `inventory-box-shared-page-stacks` puts one copy each on
+the 11th to 14th ordinary Base rows and the 11th to 13th ordinary Future Stars rows (typed to 0 before it ends).
+Every box they make is minted from `env.ATTEMPT_TOKEN` (`Sale…`, `Qty…`,
+`Lst…`, `Sort…`, `Bx…`/`Shr…`, `Stk…`) and deleted before the spec ends. The same copy-protection and
 concurrency notes apply: copies are per user, each shard owns one account.
 NEO-378's `inventory-common-price-and-min-price` puts one copy of the first
 ordinary row in Unsorted (removed through the drawer), sells it through the

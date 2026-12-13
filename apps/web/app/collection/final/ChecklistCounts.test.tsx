@@ -173,7 +173,8 @@ describe("a card for sale is out of the checklist (NEO-359)", () => {
   // inventory." A card held only in a box reads as not had in a checklist;
   // taking it off sale from its drawer puts it back in the count.
   const INSERT = demoVariantId(CHROME, { type: "Inserts", name: "Chrome Rookie Autographs" });
-  const seed = initialCollectionState().copies;
+  const { copies: seed, containers } = initialCollectionState();
+  const boxIds = new Set(containers.filter((c) => c.kind === "box").map((c) => c.id));
   const inInsert = (cardId: string) => demoCard(cardId)?.variant.id === INSERT;
   const boxedOnly = seed.find(
     (c) =>
@@ -181,7 +182,7 @@ describe("a card for sale is out of the checklist (NEO-359)", () => {
       inInsert(c.cardId) &&
       !seed.some((o) => o.cardId === c.cardId && o.homeId !== SHOW_BOX_ID),
   )!;
-  const heldInBinders = new Set(seed.filter((c) => c.homeId !== SHOW_BOX_ID && inInsert(c.cardId)).map((c) => c.cardId));
+  const heldInBinders = new Set(seed.filter((c) => !boxIds.has(c.homeId) && inInsert(c.cardId)).map((c) => c.cardId));
 
   it("counts only the binders' copies, and Take off sale brings the card back", async () => {
     expect(boxedOnly, "the seed sells a Chrome rookie auto from the Show box").toBeTruthy();

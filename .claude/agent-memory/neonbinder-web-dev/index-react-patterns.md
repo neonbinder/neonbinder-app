@@ -61,3 +61,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Parity pin greps the panel call literal](pattern_parity_pin_greps_the_panel_call_literal.md) — leaf-build.parity pins `buildParallel({ parallelId, waitKey })` as source text; keep it as its own branch; new gated-button query ref must be answered in test mocks
 - [Deep link naming a set without its chain](reference_deep_link_names_a_set_without_its_chain.md) — `?set=` alone is truncated by the drill; resolve via one-shot getAncestorChain + replace before mounting the cascade
 - [useReactiveField onSave needs its own setValue](reference_useReactiveField_onsave_needs_its_own_setvalue_via_ref.md) — normalise-on-save: setValue via a ref an effect fills; test with Enter, not blur
+- [Read-only twin shares hook and row](reference_read_only_twin_shares_hook_and_row_not_a_copy.md) — split dnd wrapper off the row, share state + press hooks; a 2nd role=status breaks getByRole tests

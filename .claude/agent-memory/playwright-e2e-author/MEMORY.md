@@ -122,6 +122,7 @@
 - [List overflow](patterns_prove_a_list_overflows_its_scroller.md) — last row in view, first not
 - [Container query width proof](patterns_container_query_width_proof.md) — boundingBox the @container, border+padding in the threshold; intake tile widths (NEO-760)
 - [Settle Home/End scroll](patterns_settle_an_animated_scroll_before_two_box_reads.md) — NEO-757 two-box gap skews mid-scroll; stable-boxes poll, no evaluate
+- [Wheel under a fixed overlay](patterns_wheel_a_card_under_a_fixed_overlay_without_evaluate.md) — no evaluate: box loop, mouse.wheel, poll span, restore by heading y
 - [Scroll box outside the region](patterns_inner_scroll_box_outside_the_named_region.md) — `within` misses a wrapping scroller; heading-passes-block proof; Tab reach
 - [Hold a read](patterns_hold_a_read_to_prove_a_wait_line.md) — slow read = no dialog yet
 - [e2e-run in practice](patterns_e2e_run_tool_in_practice.md) — 180 s auto-background, plant re-seeds, PW_FAILURE_RESET for plants, no --setup on warm seed
@@ -299,3 +300,4 @@
 - [Box settings dialog](patterns_neo804_box_settings_dialog.md) — NEO-804 openBoxSettings; close (Escape) before status/Undo
 - [Plant behind a same-action helper](patterns_plant_a_site_behind_a_helper_doing_the_same.md) — key the plant on the spec's minted prefix; seed first; read the > line
 - [Writer plant masked by reader filter](patterns_writer_plant_masked_by_reader_filter.md) — filter on read too: plant both halves; check the red line is past the planted step
+- [NEO-805 stacked box rows](patterns_neo805_stacked_box_rows_specs.md) — row button = group name; click covered card at its edge; IdTooltip eats 1st Escape; wrapped squeeze; Bulk box: prove sections whole by row membership

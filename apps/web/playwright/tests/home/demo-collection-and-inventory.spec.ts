@@ -122,24 +122,45 @@ test(
 
     // Tab 1, Inventory: everything for sale, one item per card, the boxes on a rail.
     await expect(page.getByRole("heading", { level: 2, name: "Everything for sale" })).toBeVisible();
-    await expect(page.getByText(/^\d+ cards? for sale in 1 box\.$/)).toBeVisible();
+    await expect(page.getByText(/^\d+ cards? for sale in 2 boxes\.$/)).toBeVisible();
     const rail = page.getByRole("navigation", { name: "Boxes" });
     await expect(rail.getByRole("button", { name: /^All boxes/ })).toHaveAttribute("aria-current", "true");
     await expect(rail.getByRole("button", { name: /^Unsorted/ })).toBeVisible();
     await expect(rail.getByRole("button", { name: /^Up for Trade/ })).toBeVisible();
     await expect(rail.getByRole("button", { name: /^Show box/ })).toBeVisible();
+    await expect(rail.getByRole("button", { name: /^Bulk box/ })).toBeVisible();
     const stock = page.getByRole("list", { name: /^Every box, / });
-    await expect(stock.getByRole("button", { name: /^×3 .*Steve Yzerman.*, in Show box$/ })).toBeVisible();
+    await expect(stock).toBeVisible();
+    // The list is capped (NEO-805) and says so, pointing at the rail.
+    const capNotice = page.getByText(
+      "That's a lot of cardboard. This list stops short of every box; pick one on the rail to see all of it.",
+      { exact: true },
+    );
+    await expect(capNotice).toBeVisible();
     await expectAccessible(page, { label: "Collection demo, the Inventory list" });
+    // NEO-805: with the Bulk box in, Every box reads only the most recently touched cards and pages them by set,
+    // saying so and pointing at the rail; a box picked on the rail lists all of its own cards. So the Show box's
+    // ×3 Yzerman line is looked for there, and Back returns to Every box.
+    const showBoxStop = rail.getByRole("button", { name: /^Show box/ });
+    await showBoxStop.click();
+    await expect(showBoxStop).toHaveAttribute("aria-current", "true");
+    const showBoxStock = page.getByRole("list", { name: /^Show box, / });
+    await expect(showBoxStock.getByRole("button", { name: /^×3 .*Steve Yzerman.*, in Show box$/ })).toBeVisible();
+    // A box picked on the rail lists all of it, so the Every box notice is gone.
+    await expect(capNotice).toHaveCount(0);
+    await page.goBack();
+    await expect(rail.getByRole("button", { name: /^All boxes/ })).toHaveAttribute("aria-current", "true");
+    await expect(stock).toBeVisible();
+    await expect(capNotice).toBeVisible();
 
-    // Tab 2, My Boxes: the Show box and New box on the shelf; Special places holds
+    // Tab 2, My Boxes: the Show box, the Bulk box (NEO-805) and New box on the shelf; Special places holds
     // Unsorted first, then Up for Trade drawn as a box. No long box: the Inventory
     // tab is already the whole stock in one list.
     await invTabs.getByRole("link", { name: "My Boxes" }).click();
     await expect(page).toHaveURL(/[?&]tab=boxes/);
     const boxes = page.getByRole("list", { name: "Your boxes" });
     await expect(boxes).toBeVisible();
-    await expect(boxes.getByRole("button")).toHaveCount(2);
+    await expect(boxes.getByRole("button")).toHaveCount(3);
     const showBox = boxes.getByRole("button", { name: /^Show box, box, \d+ cards? for sale$/ });
     await expect(showBox).toBeVisible();
     await expect(boxes.getByRole("button", { name: "New box", exact: true })).toBeVisible();
