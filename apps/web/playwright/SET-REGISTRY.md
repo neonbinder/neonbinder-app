@@ -1226,9 +1226,9 @@ Chrome anchor, so it costs no provisioning. 1988 was MODERN on BSC too (the
 vintage cutoff is 1980, `convex/lib/bscConditions.ts`), so no condition or era
 coverage is lost: every copy still sits at Excellent and a run reads the one
 Excellent sheet. **The BuySportsCards spec lists at a $900 common price**, far
-above anything a buyer pays and under BSC's $999 ceiling (`BSC_MAX_PRICE_CENTS`),
-so a card a killed run leaves up does not sell (the 2026 Bowman Chrome prefix
-spec's pattern). The eBay specs keep $1.00: the fake has no buyers but the
+above anything a buyer pays, so a card a killed run leaves up does not sell (the
+2026 Bowman Chrome prefix spec's pattern; that spec lists at $1,500, since
+BuySportsCards has no price cap, NEO-809). The eBay specs keep $1.00: the fake has no buyers but the
 orders a spec injects, and the price sits in the free Cards under $20 slot.
 
 | | |

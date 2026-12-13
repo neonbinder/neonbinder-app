@@ -1504,8 +1504,6 @@ export function toStoredProblem(p: ListingProblem, cardIds: ReadonlySet<string>)
       return withDetail("notOnSheet", "NeonBinder didn't read that condition this time.");
     case "no_price":
       return withDetail("noPrice");
-    case "price_too_high":
-      return withDetail("priceTooHigh");
     case "no_condition":
     case "no_era":
       return withDetail("noCondition");

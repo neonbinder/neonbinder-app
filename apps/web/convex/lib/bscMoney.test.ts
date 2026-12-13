@@ -1,11 +1,11 @@
 import { describe, expect, test } from "vitest";
 import {
-  BSC_MAX_PRICE_CENTS,
   BSC_MIN_PRICE_CENTS,
   bscDollarsToCents,
   centsToBscDollars,
   checkBscPrice,
 } from "./bscMoney";
+import { MAX_PRICE_CENTS } from "../../lib/collection/price-cap";
 
 describe("bscMoney (NEO-370)", () => {
   test("dollars strings and numbers to cents", () => {
@@ -39,13 +39,16 @@ describe("bscMoney (NEO-370)", () => {
     expect(centsToBscDollars(99_900)).toBe(999);
   });
 
-  test("price check: none, below the minimum, in range, above the cap", () => {
+  test("price check: none, below the minimum, in range, and no ceiling above (NEO-809)", () => {
     expect(checkBscPrice(null)).toEqual({ ok: false, reason: "no_price" });
     expect(checkBscPrice(undefined)).toEqual({ ok: false, reason: "no_price" });
     expect(checkBscPrice(0)).toEqual({ ok: true, priceCents: BSC_MIN_PRICE_CENTS, raisedToMinimum: true });
     expect(checkBscPrice(24)).toEqual({ ok: true, priceCents: 25, raisedToMinimum: true });
     expect(checkBscPrice(25)).toEqual({ ok: true, priceCents: 25, raisedToMinimum: false });
-    expect(checkBscPrice(BSC_MAX_PRICE_CENTS)).toEqual({ ok: true, priceCents: 99_900, raisedToMinimum: false });
-    expect(checkBscPrice(BSC_MAX_PRICE_CENTS + 1)).toEqual({ ok: false, reason: "price_too_high" });
+    expect(checkBscPrice(99_900)).toEqual({ ok: true, priceCents: 99_900, raisedToMinimum: false });
+    expect(checkBscPrice(99_901)).toEqual({ ok: true, priceCents: 99_901, raisedToMinimum: false });
+    expect(checkBscPrice(150_000)).toEqual({ ok: true, priceCents: 150_000, raisedToMinimum: false });
+    expect(checkBscPrice(10_000_000)).toEqual({ ok: true, priceCents: 10_000_000, raisedToMinimum: false });
+    expect(checkBscPrice(MAX_PRICE_CENTS)).toEqual({ ok: true, priceCents: MAX_PRICE_CENTS, raisedToMinimum: false });
   });
 });
