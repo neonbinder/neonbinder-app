@@ -201,3 +201,4 @@
 - [paginate endCursor bypasses numItems clamp](patterns_paginate_endcursor_bypasses_numitems_clamp.md) — spread paginationOpts keeps client endCursor; cap with maximumRowsRead
 - [Neo801 destructive recovery](patterns_neo801_destructive_recovery_on_catchall.md) — DELETE on a catch-all error id: fresh upstream read first
 - [Dropped cap can overflow after scaling](dropping-an-upper-bound-can-overflow-after-scaling.md) — removing a ceiling: check isFinite after dollars*100, not before
+- [Neo810 order bearer token](patterns_neo810_order_bearer_token.md) — second token kind on scanPage: held invariants; unused public field; registry-less testing actions
