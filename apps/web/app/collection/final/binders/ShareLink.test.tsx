@@ -93,6 +93,15 @@ describe("ShareLink", () => {
     expect(screen.getByText(/Never what you paid/)).toBeTruthy();
   });
 
+  it("the explainer holds the same minimum height Private or Public, so Copy link stays put when the choice flips", () => {
+    renderWith(BINDER, sharingWith(ME));
+    const height = (re: RegExp) => screen.getByText(re).className.split(" ").filter((c) => c.startsWith("min-h-"));
+    const privateTall = height(/Nobody else can open the link below/);
+    expect(privateTall.length).toBe(1);
+    fireEvent.click(choice("Public"));
+    expect(height(/Never what you paid/)).toEqual(privateTall);
+  });
+
   it("edits the readable part; Enter saves it", async () => {
     const sharing = sharingWith(ME);
     renderWith(BINDER, sharing);

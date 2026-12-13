@@ -114,7 +114,8 @@ export default function BinderView({
             </span>
           )}
         </div>
-        <p aria-live="polite" className="text-sm tabular-nums text-ink-2">
+        {/* Empty, it still takes a flex gap on a phone, which pushed the row below it 16px in from the heading. */}
+        <p aria-live="polite" className="text-sm tabular-nums text-ink-2 max-sm:empty:-mr-4">
           {status ?? whereLabel(pages.length, wide, at)}
         </p>
         {/* On a phone the row wraps under the title: it starts at the left, so Box settings never sits alone at the right. */}

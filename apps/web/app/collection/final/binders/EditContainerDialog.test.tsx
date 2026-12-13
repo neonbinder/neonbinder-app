@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
 import EditContainerDialog, { type SettingsSay } from "./EditContainerDialog";
-import type { Container } from "../data/types";
+import type { Container, ContainerPatch } from "../data/types";
 
 /**
  * NEO-804 — a box opens here as its settings, and the whole dialog saves as you
@@ -18,7 +18,12 @@ const BINDER: Container = { id: "b1", kind: "binder", name: "Slab case", count: 
 
 let say: SettingsSay = () => {};
 
-function draw(container: Container, { settings = false, onClose = vi.fn(), onSave = vi.fn(async () => null) } = {}) {
+type Save = (patch: ContainerPatch) => Promise<string | null>;
+
+function draw(
+  container: Container,
+  { settings = false, onClose = vi.fn(), onSave = vi.fn<Save>(async () => null) }: { settings?: boolean; onClose?: () => void; onSave?: Save } = {},
+) {
   render(
     <Theme>
       <EditContainerDialog
@@ -90,17 +95,49 @@ describe("a box's settings dialog", () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
-  it("a refused save keeps the dialog open and says why in its error line", async () => {
-    const refusal = "That name is too long. Keep it under 60 characters.";
-    const onSave = vi.fn(async () => refusal);
+  const NAME_REFUSAL = "That name is too long. Keep it under 60 characters.";
+  const DESCRIPTION_REFUSAL = "That description is too long. Keep it under 280 characters.";
+
+  it("a refused name keeps the dialog open and says why on the Box name field, not under the footer", async () => {
+    const onSave = vi.fn(async () => NAME_REFUSAL);
     const { onClose } = draw(BOX, { settings: true, onSave });
-    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "Dime box" } });
+    const name = screen.getByLabelText("Box name");
+    fireEvent.change(name, { target: { value: "Dime box" } });
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    const line = await screen.findByText(refusal);
-    expect(line.getAttribute("role")).toBe("alert");
+    const line = await screen.findByText(NAME_REFUSAL);
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog", { name: "Show box settings" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Done" }).getAttribute("aria-describedby")).toBe(line.id);
+    // On the field: its description, and the field is invalid. Not the footer's alert.
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    expect((name.getAttribute("aria-describedby") ?? "").split(" ")).toContain(line.id);
+    expect(line.getAttribute("role")).not.toBe("alert");
+    expect(screen.getByRole("button", { name: "Done" }).getAttribute("aria-describedby")).toBeNull();
+    // Focus goes back to the field that says why.
+    await waitFor(() => expect(document.activeElement).toBe(name));
+  });
+
+  it("a refusal that is not about the name stays in the error line and parks focus on Done", async () => {
+    const onSave = vi.fn(async () => DESCRIPTION_REFUSAL);
+    const { onClose } = draw(BOX, { settings: true, onSave });
+    fireEvent.change(screen.getByLabelText("What's in it (optional)"), { target: { value: "Dupes" } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    const line = await screen.findByText(DESCRIPTION_REFUSAL);
+    expect(line.getAttribute("role")).toBe("alert");
+    expect(onClose).not.toHaveBeenCalled();
+    const done = screen.getByRole("button", { name: "Done" });
+    await waitFor(() => expect(document.activeElement).toBe(done));
+    expect(done.getAttribute("aria-describedby")).toBe(line.id);
+    expect(screen.getByLabelText("Box name").getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("the Box name field stops typing at 60 characters, so the too-long refusal can't be typed; a binder's is untouched", () => {
+    draw(BOX, { settings: true });
+    expect(screen.getByLabelText("Box name").getAttribute("maxlength")).toBe("60");
+    // No counter: nothing says how many characters are left.
+    expect(screen.queryByText(/\b60\b/)).toBeNull();
+    cleanup();
+    draw(BINDER);
+    expect(screen.getByLabelText("Binder name").getAttribute("maxlength")).toBeNull();
   });
 
   it("an empty name is not saved: the dialog stays open and asks for one", () => {
@@ -127,11 +164,81 @@ describe("a box's settings dialog", () => {
     await act(async () => finish(null));
   });
 
-  it("Escape with a blank name stays open, focuses the name and ties the error to it", () => {
+  it("Escape with a blank name restores the saved name and closes, with no write", () => {
+    const { onClose, onSave } = draw(BOX, { settings: true });
+    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: " " } });
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Show box settings" }), { key: "Escape" });
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("a click outside with a blank name does the same", () => {
+    const { onClose, onSave } = draw(BOX, { settings: true });
+    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "" } });
+    fireEvent.mouseDown(screen.getByRole("dialog", { name: "Show box settings" }).parentElement!);
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("Escape with a blank name and a changed description saves only the description", async () => {
+    const { onClose, onSave } = draw(BOX, { settings: true });
+    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "  " } });
+    fireEvent.change(screen.getByLabelText("What's in it (optional)"), { target: { value: "Dupes" } });
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Show box settings" }), { key: "Escape" });
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledWith({ description: "Dupes" });
+    // The caller closes a save.
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("Escape with a name the server refuses and a changed description saves only the description, then closes", async () => {
+    const onSave = vi
+      .fn<(patch: { name?: string; description?: string }) => Promise<string | null>>()
+      .mockResolvedValueOnce(NAME_REFUSAL)
+      .mockResolvedValueOnce(null);
+    const { onClose } = draw(BOX, { settings: true, onSave });
+    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "x".repeat(61) } });
+    fireEvent.change(screen.getByLabelText("What's in it (optional)"), { target: { value: "Dupes" } });
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Show box settings" }), { key: "Escape" });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls.map(([patch]) => patch)).toEqual([{ name: "x".repeat(61), description: "Dupes" }, { description: "Dupes" }]);
+    expect(screen.queryByText(NAME_REFUSAL)).toBeNull();
+  });
+
+  it("Escape with a name the server refuses and nothing else changed drops the name and closes", async () => {
+    const onSave = vi.fn(async () => NAME_REFUSAL);
+    const { onClose } = draw(BOX, { settings: true, onSave });
+    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "x".repeat(61) } });
+    fireEvent.mouseDown(screen.getByRole("dialog", { name: "Show box settings" }).parentElement!);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("Escape after Done refused the name drops it without asking the server again", async () => {
+    const onSave = vi.fn(async () => NAME_REFUSAL);
+    const { onClose } = draw(BOX, { settings: true, onSave });
+    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "Dime box" } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await screen.findByText(NAME_REFUSAL);
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Show box settings" }), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("Escape with a refusal that is not about the name stays open and says why", async () => {
+    const onSave = vi.fn(async () => DESCRIPTION_REFUSAL);
+    const { onClose } = draw(BOX, { settings: true, onSave });
+    fireEvent.change(screen.getByLabelText("What's in it (optional)"), { target: { value: "Dupes" } });
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Show box settings" }), { key: "Escape" });
+    expect(await screen.findByText(DESCRIPTION_REFUSAL)).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("Done with a blank name still errors on the field, focuses it and keeps the dialog open (Enter is Done)", () => {
     const { onClose, onSave } = draw(BOX, { settings: true });
     const name = screen.getByLabelText("Box name");
     fireEvent.change(name, { target: { value: " " } });
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Show box settings" }), { key: "Escape" });
+    fireEvent.submit(name.closest("form")!);
     expect(onSave).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(name);
@@ -140,29 +247,30 @@ describe("a box's settings dialog", () => {
     expect((name.getAttribute("aria-describedby") ?? "").split(" ")).toContain(error.id);
   });
 
-  it("a refused save from the scrim parks focus on Done, whose description is the error", async () => {
-    const refusal = "That name is too long. Keep it under 60 characters.";
-    const onSave = vi.fn(async () => refusal);
-    draw(BOX, { settings: true, onSave });
+  it("editing the name after a refusal clears the error on the field; editing the description clears the error line", async () => {
+    draw(BOX, { settings: true, onSave: vi.fn(async () => NAME_REFUSAL) });
     const name = screen.getByLabelText("Box name");
-    act(() => name.focus());
     fireEvent.change(name, { target: { value: "Dime box" } });
-    fireEvent.mouseDown(screen.getByRole("dialog", { name: "Show box settings" }).parentElement!);
-    const line = await screen.findByText(refusal);
-    const done = screen.getByRole("button", { name: "Done" });
-    await waitFor(() => expect(document.activeElement).toBe(done));
-    expect(done.getAttribute("aria-describedby")).toBe(line.id);
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await screen.findByText(NAME_REFUSAL);
+    fireEvent.change(name, { target: { value: "Nickel box" } });
+    expect(screen.queryByText(NAME_REFUSAL)).toBeNull();
+    expect(name.getAttribute("aria-invalid")).toBeNull();
+    cleanup();
+    draw(BOX, { settings: true, onSave: vi.fn(async () => DESCRIPTION_REFUSAL) });
+    fireEvent.change(screen.getByLabelText("What's in it (optional)"), { target: { value: "Dupes" } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await screen.findByText(DESCRIPTION_REFUSAL);
+    fireEvent.change(screen.getByLabelText("What's in it (optional)"), { target: { value: "Dupes!" } });
+    expect(screen.queryByText(DESCRIPTION_REFUSAL)).toBeNull();
+    expect(screen.getByRole("button", { name: "Done" }).getAttribute("aria-describedby")).toBeNull();
   });
 
-  it("editing after a refusal clears the alert and Done's description", async () => {
-    const refusal = "That name is too long. Keep it under 60 characters.";
-    draw(BOX, { settings: true, onSave: vi.fn(async () => refusal) });
+  it("keeps the saved name in its heading while a draft is typed", () => {
+    draw(BOX, { settings: true });
     fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "Dime box" } });
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    await screen.findByText(refusal);
-    fireEvent.change(screen.getByLabelText("What's in it (optional)"), { target: { value: "Dupes" } });
-    expect(screen.queryByText(refusal)).toBeNull();
-    expect(screen.getByRole("button", { name: "Done" }).getAttribute("aria-describedby")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Show box settings" })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Dime box settings" })).toBeNull();
   });
 
   it("a binder's Escape closes without saving a rename; its Save still saves", async () => {
@@ -182,6 +290,16 @@ describe("a box's settings dialog", () => {
     cleanup();
     draw({ ...BINDER, slug: "slab-case" });
     expect(screen.getByText(line)).toBeTruthy();
+  });
+
+  it("the delete confirm says the share link stops working only when the box is Public", () => {
+    draw({ ...BOX, isPublic: true }, { settings: true });
+    fireEvent.click(screen.getByRole("button", { name: "Delete this box" }));
+    expect(screen.getByText(/You can't undo this\. Its share link stops working\./)).toBeTruthy();
+    cleanup();
+    draw({ ...BOX, isPublic: false }, { settings: true });
+    fireEvent.click(screen.getByRole("button", { name: "Delete this box" }));
+    expect(screen.getByText(/You can't undo this\./).textContent).not.toContain("share link");
   });
 
   it("keeps Done on a system box, which has no name to edit, and it just closes", () => {

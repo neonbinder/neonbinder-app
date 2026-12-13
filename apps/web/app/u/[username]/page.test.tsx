@@ -54,11 +54,33 @@ describe("ProfileShelf", () => {
       "/u/ace/binders/ohtani-rainbow",
       "/u/ace/boxes/show-box",
       "/u/ace/boxes/dime-box",
-      "/u/ace/for-sale",
     ]);
     expect(links[1].textContent).toBe("Show boxBox · 259 Cards for Sale");
     // A box never counted has no tally to show: just its kind.
     expect(links[2].textContent).toBe("Dime boxBox");
+  });
+
+  it("hides the For sale tile when a box is public, because the shared boxes are what is for sale (Jason, 2026-12-13)", () => {
+    renderShelf({
+      ...EMPTY,
+      boxes: [{ name: "Show box", slug: "show-box", count: { copies: 3, lines: 2 } }],
+      trade: true,
+      wantList: true,
+      forSale: true,
+    });
+    const shelf = within(screen.getByRole("region", { name: "Collection" }));
+    expect(shelf.queryByRole("link", { name: "For sale" })).toBeNull();
+    // The other shelves stay.
+    expect(shelf.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
+      "/u/ace/boxes/show-box",
+      "/u/ace/up-for-trade",
+      "/u/ace/want-list",
+    ]);
+  });
+
+  it("shows the For sale tile when no box is public", () => {
+    renderShelf({ ...EMPTY, binders: [{ name: "One", slug: "one-binder", count: { copies: 1, lines: 1 } }], forSale: true });
+    expect(within(screen.getByRole("region", { name: "Collection" })).getByRole("link", { name: "For sale" }).getAttribute("href")).toBe("/u/ace/for-sale");
   });
 
   it("a box tile says it is a box in plain text, so a box and a binder with one name read apart", () => {

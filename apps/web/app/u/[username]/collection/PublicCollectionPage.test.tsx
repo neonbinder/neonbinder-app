@@ -991,30 +991,26 @@ describe("a shared box is the open box, read-only (NEO-804)", () => {
     expect(screen.queryByText(/for Sale/)).toBeNull();
   });
 
-  it("draws five rows, each counting its cards, with the cards in the rows the owner filed them in", () => {
+  it("draws only the rows that hold cards, each counting them, with the cards in the rows the owner filed them in", () => {
     shareBox([{ key: "a", quantity: 1, slot: 0, card: CARD }, SECOND]);
     renderAt(BOX_URL);
     const region = screen.getByRole("region", { name: "Show box, open" });
     const rows = within(region).getAllByRole("group");
-    expect(rows.map((r) => r.getAttribute("aria-label"))).toEqual([
-      "Row 1, 1 card",
-      "Row 2, 0 cards",
-      "Row 3, 0 cards",
-      "Row 4, 0 cards",
-      "Row 5, 3 cards",
-    ]);
+    expect(rows.map((r) => r.getAttribute("aria-label"))).toEqual(["Row 1, 1 card", "Row 5, 3 cards"]);
     expect(within(rows[0]).getByRole("button", { name: /Dwight Gooden/ })).toBeTruthy();
-    expect(within(rows[4]).getByRole("button", { name: /Darryl Strawberry/ })).toBeTruthy();
-    expect(within(rows[4]).getByText("×3")).toBeTruthy();
-    // No strip for cards in no row when there are none.
-    expect(screen.queryByRole("group", { name: "Not sorted into a row yet" })).toBeNull();
+    expect(within(rows[1]).getByRole("button", { name: /Darryl Strawberry/ })).toBeTruthy();
+    expect(within(rows[1]).getByText("×3")).toBeTruthy();
+    // No tray for cards in no row when there are none.
+    expect(screen.queryByRole("group", { name: "Cards" })).toBeNull();
   });
 
-  it("a card filed in no row stands in the strip under the box", () => {
+  it("a box whose cards are all in no row shows just the cards, with no rows and no heading", () => {
     shareBox([{ key: "loose", quantity: 1, card: CARD }]);
     renderAt(BOX_URL);
-    const strip = screen.getByRole("group", { name: "Not sorted into a row yet" });
-    expect(within(strip).getByRole("button", { name: /Dwight Gooden/ })).toBeTruthy();
+    const cards = screen.getByRole("group", { name: "Cards" });
+    expect(within(cards).getByRole("button", { name: /Dwight Gooden/ })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: /^Row / })).toBeNull();
+    expect(document.body.textContent).not.toContain("Not sorted into a row yet");
   });
 
   it("has nothing for a visitor to do but press a card: no picker, no Alt+arrows, no owner's words", () => {
@@ -1039,7 +1035,7 @@ describe("a shared box is the open box, read-only (NEO-804)", () => {
     expect(screen.getByRole("listitem", { name: /^Set divider: / })).toBeTruthy();
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.getAllByRole("button")).toHaveLength(1);
-    expect(screen.queryByRole("group", { name: "Not sorted into a row yet" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Cards" })).toBeNull();
   });
 
   it("an empty box says so", () => {

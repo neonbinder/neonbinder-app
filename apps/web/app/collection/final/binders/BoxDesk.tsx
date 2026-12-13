@@ -491,38 +491,51 @@ export function ReadOnlyBoxDesk({
   const tile = (t: FlowTile) =>
     t.kind === "divider" ? <BoxDividerTile key={t.key} tile={t} /> : <VisitorCard key={t.copy.id} copy={t.copy} card={cards.get(t.copy.cardId)} onOpen={onOpen} />;
   const cardsIn = (list: Copy[]) => list.reduce((n, c) => n + c.quantity, 0);
+  // A visitor sees what is in the box, not its furniture: an empty row is left out, and the cards
+  // that sit in no row are just cards, with no heading (Jason, 2026-12-13, collector pass).
+  const filledRows = flow
+    ? flow
+        .map((list, row) => ({
+          row,
+          filled: list.length > 0,
+          count: list.reduce((n, t) => (t.kind === "copy" ? n + t.copy.quantity : n), 0),
+          body: list.map(tile),
+        }))
+        .filter((r) => r.filled)
+    : rows
+        .map((list, row) => ({
+          row,
+          filled: list.length > 0,
+          count: cardsIn(list),
+          body: list.map((copy) => <VisitorCard key={copy.id} copy={copy} card={cards.get(copy.cardId)} onOpen={onOpen} />),
+        }))
+        .filter((r) => r.filled);
+  const looseCards = !flow && unsorted.length > 0 && (
+    <div role="group" aria-label="Cards" className={filledRows.length > 0 ? "nb-box-plain mt-4" : "nb-box-plain"}>
+      <ul className="nb-box-cards !px-0">
+        {unsorted.map((copy) => (
+          <VisitorCard key={copy.id} copy={copy} card={cards.get(copy.cardId)} onOpen={onOpen} />
+        ))}
+      </ul>
+    </div>
+  );
   return (
     <div>
-      <div role="region" aria-label={`${box.name}, open`} className={flow ? "nb-box nb-box--sorted" : "nb-box"}>
-        {flow
-          ? flow.map((list, row) => (
-              <VisitorRow
-                key={row}
-                row={row}
-                count={list.reduce((n, t) => (t.kind === "copy" ? n + t.copy.quantity : n), 0)}
-                filled={list.length > 0}
-              >
-                {list.map(tile)}
-              </VisitorRow>
-            ))
-          : rows.map((list, row) => (
-              <VisitorRow key={row} row={row} count={cardsIn(list)} filled={list.length > 0}>
-                {list.map((copy) => (
-                  <VisitorCard key={copy.id} copy={copy} card={cards.get(copy.cardId)} onOpen={onOpen} />
-                ))}
-              </VisitorRow>
-            ))}
-      </div>
-      {!flow && unsorted.length > 0 && (
-        <div role="group" aria-label="Not sorted into a row yet" className="nb-box-unsorted">
-          <p className="text-sm font-bold text-ink">Not sorted into a row yet</p>
-          <ul className="nb-box-cards">
-            {unsorted.map((copy) => (
-              <VisitorCard key={copy.id} copy={copy} card={cards.get(copy.cardId)} onOpen={onOpen} />
-            ))}
-          </ul>
+      {filledRows.length > 0 ? (
+        <div role="region" aria-label={`${box.name}, open`} className={flow ? "nb-box nb-box--sorted" : "nb-box"}>
+          {filledRows.map(({ row, count, body }) => (
+            <VisitorRow key={row} row={row} count={count}>
+              {body}
+            </VisitorRow>
+          ))}
+        </div>
+      ) : (
+        // Every card is unsorted: no box, just the cards.
+        <div role="region" aria-label={`${box.name}, open`}>
+          {looseCards}
         </div>
       )}
+      {filledRows.length > 0 && looseCards}
       {truncated && (
         <NeonButton
           ref={watchDig}
@@ -540,8 +553,8 @@ export function ReadOnlyBoxDesk({
   );
 }
 
-/** A row for a visitor: the divider and its cards. An empty row shows only its well. */
-function VisitorRow({ row, count, filled, children }: { row: number; count: number; filled: boolean; children: ReactNode }) {
+/** A row for a visitor: the divider and its cards. Only a row with something in it is drawn. */
+function VisitorRow({ row, count, children }: { row: number; count: number; children: ReactNode }) {
   const name = rowName(row);
   return (
     <div role="group" aria-label={`${name}, ${count} ${count === 1 ? "card" : "cards"}`} className="nb-box-row">
@@ -551,7 +564,7 @@ function VisitorRow({ row, count, filled, children }: { row: number; count: numb
         </span>
         {count}
       </div>
-      {filled && <ul className="nb-box-cards">{children}</ul>}
+      <ul className="nb-box-cards">{children}</ul>
     </div>
   );
 }

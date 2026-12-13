@@ -403,16 +403,13 @@ describe("a box for a visitor (NEO-804)", () => {
     return props;
   }
 
-  it("draws the five rows with their counts, and a card press opens that copy", () => {
+  it("draws only the rows that hold something, each with its count, and a card press opens that copy", () => {
     const { onOpen } = renderVisitor([line("a", c0, 0), line("b", c1, 0, { quantity: 3 }), line("c", c2, 4)]);
     const region = screen.getByRole("region", { name: "Show box, open" });
-    expect(within(region).getAllByRole("group").map((g) => g.getAttribute("aria-label"))).toEqual([
-      "Row 1, 4 cards",
-      "Row 2, 0 cards",
-      "Row 3, 0 cards",
-      "Row 4, 0 cards",
-      "Row 5, 1 card",
-    ]);
+    // Rows 2 to 4 are empty: a visitor never sees them, or their "0".
+    expect(within(region).getAllByRole("group").map((g) => g.getAttribute("aria-label"))).toEqual(["Row 1, 4 cards", "Row 5, 1 card"]);
+    expect(region.textContent).not.toContain("Row 2");
+    expect(region.textContent).not.toMatch(/(^|\D)0(\D|$)/);
     fireEvent.click(cardButton(new RegExp(c2.players[0].name)));
     expect(onOpen).toHaveBeenCalledWith(c2, expect.objectContaining({ id: "c" }));
   });
@@ -426,12 +423,32 @@ describe("a box for a visitor (NEO-804)", () => {
     expect(text).not.toMatch(/Drag a card|Hunt for a card|pick Row/);
   });
 
-  it("shows the strip for cards in no row only when there are some", () => {
+  it("shows cards in no row as plain cards under the rows, with no heading, only when there are some", () => {
     renderVisitor([line("a", c0, 0)]);
-    expect(screen.queryByRole("group", { name: "Not sorted into a row yet" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Cards" })).toBeNull();
     cleanup();
-    renderVisitor([line("a", c0)]);
-    expect(within(screen.getByRole("group", { name: "Not sorted into a row yet" })).getAllByRole("button")).toHaveLength(1);
+    renderVisitor([line("a", c0, 0), line("b", c1)]);
+    expect(within(screen.getByRole("group", { name: "Cards" })).getAllByRole("button")).toHaveLength(1);
+    expect(screen.getByRole("group", { name: "Row 1, 1 card" })).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Not sorted into a row yet");
+    expect(screen.queryByRole("group", { name: "Not sorted into a row yet" })).toBeNull();
+  });
+
+  it("when every card is in no row the visitor sees just the cards: no rows, no heading, no kraft box", () => {
+    renderVisitor([line("a", c0), line("b", c1)]);
+    expect(screen.queryByRole("group", { name: /^Row / })).toBeNull();
+    expect(within(screen.getByRole("group", { name: "Cards" })).getAllByRole("button")).toHaveLength(2);
+    expect(document.body.textContent).not.toContain("Not sorted into a row yet");
+    expect(document.querySelector(".nb-box")).toBeNull();
+    expect(document.querySelector(".nb-box-unsorted")).toBeNull();
+  });
+
+  it("a box sorted by set drops its empty rows too, and keeps its set dividers", () => {
+    renderVisitor([line("a", c0, 1), line("b", c1, 3)], { sorted: true });
+    const rows = screen.getAllByRole("group").map((g) => g.getAttribute("aria-label"));
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((r) => !/, 0 cards$/.test(r ?? ""))).toBe(true);
+    expect(screen.getAllByRole("listitem", { name: /^Set divider: / }).length).toBeGreaterThan(0);
   });
 
   it("Dig deeper only while there is more", () => {

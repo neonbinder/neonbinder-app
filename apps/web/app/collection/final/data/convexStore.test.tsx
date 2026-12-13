@@ -1905,10 +1905,12 @@ describe("optimistic updates: a copy is never shown in two places", () => {
     expect((local.get("collectionContainers:list", {}) as { _id: string }[]).map((c) => c._id)).toEqual(["want"]);
   });
 
-  it("renames a container on the shelf at once", async () => {
+  it("draws a description on the shelf at once, but never a name ahead of the server (NEO-804: a refused name would flash in the title)", async () => {
     local.set("collectionContainers:list", {}, [{ _id: "b1", kind: "binder", name: "Old", count: { copies: 0, lines: 0 } }]);
-    await actions().updateContainer({ id: "b1", kind: "binder", name: "Old", count: null }, { name: " New " });
-    expect((local.get("collectionContainers:list", {}) as { name: string }[])[0].name).toBe("New");
+    await actions().updateContainer({ id: "b1", kind: "binder", name: "Old", count: null }, { name: " New ", description: " Dupes " });
+    const row = (local.get("collectionContainers:list", {}) as { name: string; description?: string }[])[0];
+    expect(row.name).toBe("Old");
+    expect(row.description).toBe("Dupes");
   });
 });
 

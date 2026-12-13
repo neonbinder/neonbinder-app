@@ -307,7 +307,8 @@ function LivePanel({
           ))}
         </div>
       </fieldset>
-      <p className="mt-2 text-ink-2">
+      {/* Three lines tall either way, so Copy link stays put when the choice flips (the panel is pinned to the bottom on a phone). */}
+      <p className="mt-2 min-h-[3.75rem] text-ink-2">
         {isPublic
           ? `Visitors see the cards, their condition and grade. Never what you paid, your notes or where a card is kept.`
           : `Nobody else can open the link below until you pick Public.`}

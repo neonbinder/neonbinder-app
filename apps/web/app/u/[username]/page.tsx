@@ -147,7 +147,8 @@ export function ProfileShelf({ username, shelves }: { username: string; shelves:
     })),
     ...[
       { show: shelves.trade, path: "up-for-trade" as const, title: "Up for Trade", tone: "bg-neon-green" },
-      { show: shelves.forSale, path: "for-sale" as const, title: "For sale", tone: "bg-neon-yellow" },
+      // Jason, 2026-12-13: with a box public, only the shared boxes show, not the For sale tile.
+      { show: shelves.forSale && shelves.boxes.length === 0, path: "for-sale" as const, title: "For sale", tone: "bg-neon-yellow" },
       { show: shelves.wantList, path: "want-list" as const, title: "Want List", tone: "bg-neon-pink" },
     ]
       .filter((shelf) => shelf.show)
