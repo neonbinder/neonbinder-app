@@ -26,3 +26,18 @@ export function bulkBoxRow(copyId: string): number | undefined {
   const row = Number(copyId.slice(PREFIX.length, PREFIX.length + 1)) - 1;
   return Number.isInteger(row) && row >= 0 ? row : undefined;
 }
+
+/**
+ * The demo collector's Want List, as (set, variant name or null for Base, card
+ * number): the cards the Bulk box leaves out, since a want is a card the
+ * collector does not have (the dashboard demo's Want List scan says so too).
+ * It mirrors the wants `seedState` in `../../store` starts with; bulkBox.test.tsx
+ * fails when the two part ways.
+ */
+export const WANT_LIST_CARDS: readonly (readonly [setId: string, variant: string | null, cardNumber: string])[] = [
+  ["2024-topps-chrome-baseball", "Orange Refractor", "1"],
+  ["2024-topps-chrome-baseball", "Red Refractor", "1"],
+  ["2024-topps-chrome-baseball", null, "12"],
+  ["1996-playoff-contenders", null, "13"],
+  ["1989-score-football", null, "257"],
+];

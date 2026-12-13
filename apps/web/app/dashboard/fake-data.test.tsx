@@ -140,4 +140,24 @@ describe("the demo dashboard agrees with the demo store", () => {
     expect(guesses.length).toBeGreaterThan(0);
     for (const guess of guesses) expect(copiesOf(guess.id), guess.title).toHaveLength(0);
   });
+
+  it("counts a Bulk box card as had in no checklist, board or smart binder (a card for sale is not owned, NEO-359)", () => {
+    const bulkOnly = new Set(
+      store.copies
+        .filter((c) => c.homeId === "box-bulk")
+        .map((c) => c.cardId)
+        .filter((id) => copiesOf(id).every((c) => c.homeId === "box-bulk")),
+    );
+    expect(bulkOnly.size).toBeGreaterThan(50);
+    const contenders = data.building.find((b) => b.setId === "1996-playoff-contenders");
+    expect(contenders, "the Contenders board stays").toBeDefined();
+    expect(contenders!.need).toBeGreaterThan(0);
+    for (const b of data.building) {
+      const had = new Set(b.baseBulbs.filter((x) => x.owned).map((x) => x.cardNumber));
+      for (const card of fixtureCards.filter((c) => c.setId === b.setId && c.variantPath.type === "Base" && c.variation === null && bulkOnly.has(c.id))) {
+        expect(had.has(card.cardNumber), `${b.setLabel} #${card.cardNumber}`).toBe(false);
+        expect(b.neededNumbers, `${b.setLabel} #${card.cardNumber}`).toContain(card.cardNumber);
+      }
+    }
+  });
 });

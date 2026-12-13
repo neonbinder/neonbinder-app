@@ -191,8 +191,9 @@ export interface OpResult<T> {
  * v7: every card in a binder sits in a pocket (no "in the binder but not in
  * a pocket"). v8 (NEO-464): the Show box's cards carry their price, and the
  * public demo's sample sets (1989 Score, Reggie White, `./data/sample`).
+ * v9 (NEO-805): the public demo's Bulk box.
  */
-const STATE_VERSION = 8;
+const STATE_VERSION = 9;
 const STORAGE_KEY = "nb-collection-final";
 /** The public demo's own sessionStorage key (never the app's). */
 export const PUBLIC_STORAGE_KEY = "nb-collection-demo-public";

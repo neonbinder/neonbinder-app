@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { cards } from "@/app/collection/prototypes/_shared/data";
 import { BOX_ROWS } from "../types";
 import { initialCollectionState } from "../../store";
-import { BULK_BOX_ID, bulkBoxRow, bulkCopyId } from "./bulkBox";
+import { demoCard } from "../demoStore";
+import { flowRows, setFlow } from "../../binders/setFlow";
+import { BULK_BOX_ID, bulkBoxRow, bulkCopyId, WANT_LIST_CARDS } from "./bulkBox";
 
 describe("NEO-805: the demo's Bulk box", () => {
   const state = initialCollectionState();
@@ -28,12 +30,22 @@ describe("NEO-805: the demo's Bulk box", () => {
     expect(lines.every((l) => l.slot !== undefined && l.slot < BOX_ROWS)).toBe(true);
   });
 
-  it("stands several sets as Base plus an insert and a parallel, for Sort by set", () => {
+  it("stands Base, an insert and a parallel for Sort by set, two sets with all three", () => {
     const base = setsOf((c) => c.variantPath.type === "Base");
     const insert = setsOf((c) => c.variantPath.type === "Inserts");
     const parallel = setsOf((c) => c.variantPath.type === "Parallels");
+    expect(base.size).toBeGreaterThanOrEqual(5);
+    expect(insert.size).toBeGreaterThanOrEqual(2);
+    expect(parallel.size).toBeGreaterThanOrEqual(3);
     const full = [...base].filter((s) => insert.has(s) && parallel.has(s));
-    expect(full.length).toBeGreaterThanOrEqual(3);
+    expect(full.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("fills every row under Sort by set past what fits a line at desktop width, too", () => {
+    const owned = new Map(lines.map((l) => [l.cardId, demoCard(l.cardId)!]));
+    const flow = flowRows(setFlow(lines, owned));
+    expect(flow).toHaveLength(BOX_ROWS);
+    for (const row of flow) expect(row.length).toBeGreaterThan(15);
   });
 
   it("holds no card the Show box holds, and its ids name their row", () => {
@@ -41,6 +53,23 @@ describe("NEO-805: the demo's Bulk box", () => {
     expect(lines.some((l) => show.has(l.cardId))).toBe(false);
     expect(bulkBoxRow(bulkCopyId(3, 7))).toBe(3);
     expect(bulkBoxRow("copy-box-01")).toBeUndefined();
+  });
+
+  it("holds no Want List card, and no autograph or relic (a box of commons and dupes)", () => {
+    const wanted = new Set(state.wants.map((w) => w.cardId));
+    expect(wanted.size).toBeGreaterThan(3);
+    expect(lines.some((l) => wanted.has(l.cardId))).toBe(false);
+    // The leave-out list is the store's Want List: the two must not part ways.
+    const listed = new Set(
+      WANT_LIST_CARDS.flatMap(([setId, variant, cardNumber]) =>
+        cards
+          .filter((c) => c.setId === setId && c.variantPath.name === variant && c.cardNumber === cardNumber && c.variation === null)
+          .map((c) => c.id),
+      ),
+    );
+    expect(listed).toEqual(wanted);
+    const names = new Set(lines.map((l) => cards.find((c) => c.id === l.cardId)!.variantPath.name ?? ""));
+    for (const name of names) expect(name).not.toMatch(/autograph|jersey|relic|patch/i);
   });
 
   it("is the same box every time", () => {

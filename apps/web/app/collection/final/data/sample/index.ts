@@ -31,7 +31,7 @@ import {
   type SetId,
   type Team,
 } from "@/app/collection/prototypes/_shared/data";
-import { bulkCopyId } from "./bulkBox";
+import { bulkCopyId, WANT_LIST_CARDS } from "./bulkBox";
 import { REGGIE_WHITE_SETS } from "./reggie-white";
 import { SCORE_1989_FOOTBALL, SCORE_1989_FOOTBALL_ID } from "./score-1989-football";
 
@@ -110,7 +110,8 @@ function own(id: string, cardId: CardId, details: Partial<CopyDetails>): void {
  * Every other pull takes only cards the collector owns nowhere yet, so a card's
  * checklist and drawer read as they did before the box; `left` keeps two such
  * cards back for the dashboard's scan hopper (a guess is only at a card not yet
- * owned).
+ * owned). No pull takes a Want List card (`WANT_LIST_CARDS`), and the inserts
+ * are plain ones: a box of commons and dupes holds no autographs or relics.
  */
 const BULK_PULLS: [row: number, setId: SetId, variant: string | null, every: number, max: number, opts?: { dupes?: true; left?: string[] }][] = [
   [0, SCORE_1989_FOOTBALL_ID, null, 4, 110, { dupes: true }],
@@ -120,16 +121,16 @@ const BULK_PULLS: [row: number, setId: SetId, variant: string | null, every: num
   [1, "2024-score-football", "Lava", 1, 4],
   [1, "2024-score-football", "Gold Zone", 1, 4],
   [2, "2024-topps-chrome-baseball", null, 1, 40],
-  [2, "2024-topps-chrome-baseball", "Chrome Rookie Autographs", 1, 3],
   [2, "2024-topps-chrome-baseball", "Refractor", 1, 3],
   [2, "2024-topps-chrome-baseball", "Prism Refractor", 1, 3],
   [2, "2024-topps-chrome-baseball", "Aqua Refractor", 1, 3],
+  [2, "2024-topps-chrome-baseball", "Negative Refractor", 1, 3],
+  [2, "2024-topps-chrome-baseball", "Blue Refractor", 1, 3],
   [3, "1996-playoff-contenders", null, 1, 40],
   [3, "1996-playoff-contenders", "Pennant Flyers", 1, 6],
   [3, "1996-playoff-contenders", "Blue Foil", 1, 5],
-  [3, "1996-97-upper-deck-hockey", null, 3, 15],
+  [3, "1996-97-upper-deck-hockey", null, 1, 30],
   [3, "1996-97-upper-deck-hockey", "Legends", 1, 4, { left: ["4"] }],
-  [3, "1996-97-upper-deck-hockey", "Game Jerseys", 1, 3],
   [4, "1993-finest-baseball", null, 1, 33],
   [4, "1993-finest-baseball", "Refractor", 1, 10],
   [4, "2000-topps-football", null, 1, 27],
@@ -149,13 +150,20 @@ const BULK_PARALLEL_PRICE = [3, 4, 5, 6, 8];
 function loadBulkBox(): void {
   const held = new Set(myCopies.filter((c) => c.forSale).map((c) => c.cardId));
   const owned = new Set(myCopies.map((c) => c.cardId));
+  const wanted = new Set(
+    WANT_LIST_CARDS.flatMap(([setId, variant, cardNumber]) =>
+      cards
+        .filter((c: Card) => c.setId === setId && c.variantPath.name === variant && c.cardNumber === cardNumber && c.variation === null)
+        .map((c) => c.id),
+    ),
+  );
   const nextInRow = [0, 0, 0, 0, 0];
   for (const [row, setId, variant, every, max, opts] of BULK_PULLS) {
     const taken = opts?.dupes ? held : owned;
     const pulled = cards
       .filter((c: Card) => c.setId === setId && c.variantPath.name === variant && c.variation === null)
       .sort(compareCards)
-      .filter((c) => !taken.has(c.id) && !opts?.left?.includes(c.cardNumber))
+      .filter((c) => !taken.has(c.id) && !wanted.has(c.id) && !opts?.left?.includes(c.cardNumber))
       .filter((_, i) => i % every === 0)
       .slice(0, max);
     pulled.forEach((card, i) => {
