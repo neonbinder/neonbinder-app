@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   listSlabs: vi.fn(),
   markSlab: vi.fn(),
   endSlab: vi.fn(),
+  setTracking: vi.fn(),
   pollNow: vi.fn(),
 }));
 
@@ -29,6 +30,7 @@ vi.mock("@/convex/_generated/api", () => ({
       listMyMyslabsSlabs: "testing:listMyMyslabsSlabs",
       markMyMyslabsSlab: "testing:markMyMyslabsSlab",
       endMyMyslabsSlab: "testing:endMyMyslabsSlab",
+      setMyMyslabsTracking: "testing:setMyMyslabsTracking",
       pollMySalesNow: "testing:pollMySalesNow",
     },
   },
@@ -43,14 +45,15 @@ vi.mock("convex/react", () => ({
       "testing:listMyMyslabsSlabs": mocks.listSlabs,
       "testing:markMyMyslabsSlab": mocks.markSlab,
       "testing:endMyMyslabsSlab": mocks.endSlab,
+      "testing:setMyMyslabsTracking": mocks.setTracking,
       "testing:pollMySalesNow": mocks.pollNow,
     })[ref],
 }));
 
 import TestingMyslabsFakePage from "./page";
 
-const DONE = /^\[testing-myslabs-fake\] (Seller connected|Seller key|Slabs|Slab \d+ (marked|ended)|Polled)/;
-const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|end|as)=|Testing mode)/;
+const DONE = /^\[testing-myslabs-fake\] (Seller connected|Seller key|Slabs|Slab \d+ (marked|ended|tracking set)|Polled)/;
+const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|end|as|tracking|number)=|Testing mode)/;
 
 function renderPage(query: string) {
   return render(
@@ -73,6 +76,7 @@ const noAction = () => {
   expect(mocks.listSlabs).not.toHaveBeenCalled();
   expect(mocks.markSlab).not.toHaveBeenCalled();
   expect(mocks.endSlab).not.toHaveBeenCalled();
+  expect(mocks.setTracking).not.toHaveBeenCalled();
   expect(mocks.pollNow).not.toHaveBeenCalled();
 };
 
@@ -91,6 +95,7 @@ describe("TestingMyslabsFakePage", () => {
     }));
     mocks.markSlab = vi.fn(async (a: { slabId: string; event: string }) => ({ slabId: a.slabId, event: a.event }));
     mocks.endSlab = vi.fn(async (a: { slabId: string }) => ({ slabId: a.slabId, alreadyGone: false }));
+    mocks.setTracking = vi.fn(async () => ({ set: true }));
     mocks.pollNow = vi.fn(async () => ({ ordersRead: 2, ordersStored: 1, linesApplied: 3 }));
     vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "true");
   });
@@ -141,6 +146,13 @@ describe("TestingMyslabsFakePage", () => {
       expect(mocks.endSlab).toHaveBeenCalledWith({ slabId: "42" });
     });
 
+    it("?tracking=42&number= puts the tracking number on the slab (NEO-810)", async () => {
+      renderPage("?tracking=42&number=1Z999AA10123456784");
+      expect(await statusText()).toBe("[testing-myslabs-fake] Slab 42 tracking set.");
+      expect(mocks.setTracking).toHaveBeenCalledWith({ slabId: "42", trackingNumber: "1Z999AA10123456784" });
+      expect(mocks.markSlab).not.toHaveBeenCalled();
+    });
+
     it("?poll=1 polls MySlabs and says what it read", async () => {
       renderPage("?poll=1");
       expect(await statusText()).toBe("[testing-myslabs-fake] Polled: 2 orders read, 1 stored, 3 lines applied.");
@@ -166,6 +178,11 @@ describe("TestingMyslabsFakePage", () => {
       ["as beside end", "?end=3&as=paid"],
       ["an unknown as", "?sell=3&as=refund"],
       ["as without sell", "?poll=1&as=paid"],
+      ["a tracking that is not a slab id", "?tracking=abc&number=1Z999AA10123456784"],
+      ["a tracking with no number", "?tracking=42"],
+      ["a tracking number with a space", "?tracking=42&number=1Z%20999"],
+      ["a tracking and a sale", "?tracking=42&number=1Z9&sell=42"],
+      ["number without tracking", "?sell=42&number=1Z9"],
     ])("%s", async (_name, query) => {
       renderPage(query);
       const text = await statusText();

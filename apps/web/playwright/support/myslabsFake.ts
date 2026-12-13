@@ -15,6 +15,7 @@
  *     await myslabsFake.sell(slabs[0].id, "paid");
  *     await myslabsFake.pollNow();
  *     await myslabsFake.end(slabs[1].id); // NEO-774: the seller takes a slab down on MySlabs itself
+ *     await myslabsFake.setTracking(slabs[0].id, "1Z999AA10123456784"); // NEO-810: the seller ships it
  *   });
  *
  * HOW. A spec cannot call a Convex action, so the helpers open the signed-in
@@ -116,8 +117,8 @@ export interface FakeSlab {
 export type SlabSale = "pending" | "paid" | "nonpayment";
 
 const STATUS = /^\[testing-myslabs-fake\] /;
-const DONE = /^\[testing-myslabs-fake\] (Seller connected\.|Seller key: |Slabs: |Slab \d+ marked |Slab \d+ ended\.|Polled: )/;
-const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|as|end)=|Testing mode)/;
+const DONE = /^\[testing-myslabs-fake\] (Seller connected\.|Seller key: |Slabs: |Slab \d+ marked |Slab \d+ ended\.|Slab \d+ tracking set\.|Polled: )/;
+const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|as|end|tracking|number)=|Testing mode)/;
 /**
  * One slab in the hop's list: `slab <id> <status> $<price> ship $<shipping>[ min $<minimum offer>] "<title>"`
  * (the `min` part since NEO-774, only when the slab carries a minimum offer).
@@ -202,6 +203,19 @@ export class MyslabsFake {
   async end(slabId: string): Promise<void> {
     if (!/^[1-9][0-9]*$/.test(slabId)) throw new Error(`Not a slab id: ${slabId}`);
     await this.hop(`end=${slabId}`, `Slab ${slabId} ended.`);
+  }
+
+  /**
+   * NEO-810: put `trackingNumber` on one of the worker's paid slabs
+   * (`api.testing.setMyMyslabsTracking`), as the seller would on MySlabs.
+   * MySlabs names no carrier and no shipped date. NB reads it on its next
+   * sales poll (`pollNow`).
+   *
+   * Contract: ENTRY the slab is the worker's and paid. EXIT the fake reports the tracking number on that slab's sale.
+   */
+  async setTracking(slabId: string, trackingNumber: string): Promise<void> {
+    if (!/^[1-9][0-9]*$/.test(slabId)) throw new Error(`Not a slab id: ${slabId}`);
+    await this.hop(`tracking=${slabId}&number=${encodeURIComponent(trackingNumber)}`, `Slab ${slabId} tracking set.`);
   }
 
   /**
