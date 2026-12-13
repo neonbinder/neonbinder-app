@@ -39,7 +39,7 @@ export interface OpenView {
   /** Stable per view: the container id, `set:<id>` or `all`. */
   key: string;
   title: string;
-  /** The chip beside the title. `sale`: the yellow tag (a box, or the trade pile drawn as one). */
+  /** The chip beside the title. `sale`: the yellow tag (the trade pile drawn as a box; a box says it in its tally, NEO-804). */
   badge: { text: string; tone: "smart" | "browse" | "sale" } | null;
   /** What Share shares; null: nothing to share (or no share links here). */
   share: ShareTarget | null;
@@ -73,6 +73,17 @@ export interface OpenView {
    * trade pile from My Boxes) one stack with no rows.
    */
   box: boolean;
+  /**
+   * NEO-804 — a box of cards for sale (a home box, Unsorted): the tally reads
+   * "N Cards for Sale". Not Up for Trade drawn as a box.
+   */
+  forSale: boolean;
+  /**
+   * NEO-804 — the box has a "Box settings" button in its header, holding its
+   * sort, listing, label and name; the cover carries none of them. Same set of
+   * boxes as `forSale`.
+   */
+  boxSettings: boolean;
 }
 
 /** The default layout of a view: pockets for binders, sets and smart binders; a stack for the piles. */
@@ -126,10 +137,12 @@ export function openView(input: OpenInput): OpenView {
       ? "All my cards"
       : (container?.name ?? "Binder");
   let share: ShareTarget | null = null;
-  // The inventory has no Share of its own: no Share on a box, Unsorted, or
-  // Up for Trade drawn as a box (the for-sale stock's page is the profile's).
+  // NEO-804: the inventory shares a box the collector made, like a binder;
+  // never Unsorted or Up for Trade drawn as a box (the for-sale stock's page
+  // is the profile's).
   if (side === "inventory") {
-    share = null;
+    share =
+      input.share && box && !tradeBox && container && !container.system ? containerShareTarget(container) : null;
   } else if (input.share === "example") {
     share = browsing ? (set ? setShareTarget(set) : null) : container ? containerShareTarget(container) : null;
   } else if (input.share === "live" && view.kind === "binder" && container && !container.rule) {
@@ -144,9 +157,7 @@ export function openView(input: OpenInput): OpenView {
         ? { text: "Smart", tone: "smart" }
         : tradeBox
           ? { text: "Trade", tone: "sale" }
-          : box
-            ? { text: "For sale", tone: "sale" }
-            : null,
+          : null,
     share,
     settings: !!input.layout && side !== "inventory" && view.kind === "binder" && isHome(container),
     findCards: !!input.layout && !!container?.smartRule && side !== "inventory",
@@ -160,6 +171,8 @@ export function openView(input: OpenInput): OpenView {
     pockets: browsing ? "browse" : "binder",
     saleTags: view.kind === "binder" && container?.system === "trade" && !tradeBox,
     box,
+    forSale: box && !tradeBox,
+    boxSettings: box && !tradeBox,
   };
 }
 
@@ -196,7 +209,7 @@ function blurbFor({ view, container, mode, layout, describeRule, side }: OpenInp
   }
   if (container.system === "unsorted") {
     return [
-      "Everything in here is for sale. A card lands here when you don't pick a box.",
+      "A card lands here when you don't pick a box.",
       ...(container.sortBySet ? [] : ["Drag a card between rows, or pick its row."]),
     ];
   }
@@ -213,11 +226,7 @@ function blurbFor({ view, container, mode, layout, describeRule, side }: OpenInp
     return lines;
   }
   if (container.kind === "box") {
-    lines.push(
-      container.sortBySet
-        ? "Everything in here is for sale."
-        : "Everything in here is for sale. Drag a card between rows, or pick its row.",
-    );
+    if (!container.sortBySet) lines.push("Drag a card between rows, or pick its row.");
     return lines;
   }
   if (container.smartRule) {

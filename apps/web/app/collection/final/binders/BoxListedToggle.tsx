@@ -5,7 +5,7 @@ import type { Container } from "../data/types";
 
 /**
  * NEO-370 Rev 4 — a box's one listing setting, "Listed on marketplaces", on
- * the open box in My Boxes. On (the default, and what an existing box reads
+ * the open box's settings dialog in My Boxes (NEO-804: it used to sit on the page). On (the default, and what an existing box reads
  * as): everything in it lists on every marketplace the collector lists on.
  * Off: in-person inventory only, every copy in it counts 0 on every
  * marketplace. Per box, never per copy: to hold one card back, move it to an
@@ -39,7 +39,8 @@ export default function BoxListedToggle({
 }: {
   box: Container;
   listing: ListingExtension;
-  notify: (message: string) => void;
+  /** Says the outcome; `refused` is true when the write was refused (the dialog says it as an alert). */
+  notify: (message: string, refused?: boolean) => void;
 }) {
   const noteId = useId();
   const titleId = useId();
@@ -56,13 +57,13 @@ export default function BoxListedToggle({
       .setContainerListed(box.id, next)
       .then(
         () => notify(listedToast(box.name, next)),
-        (error: unknown) => notify(writeErrorMessage(error)),
+        (error: unknown) => notify(writeErrorMessage(error), true),
       )
       .finally(() => setSaving(null));
   };
 
   return (
-    <label className={`${CHOICE} mb-3 max-w-xl max-sm:min-h-11`}>
+    <label className={`${CHOICE} max-sm:min-h-11`}>
       <Checkbox
         className="mt-0.5"
         checked={shown}

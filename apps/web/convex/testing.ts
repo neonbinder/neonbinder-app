@@ -564,6 +564,8 @@ export const fakeBscFaultRuleValidator = v.object({
     v.literal("delay"),
     v.literal("hang"),
     v.literal("reset"),
+    // NEO-807 — a 200 with no body (BSC's answer for a variant slug it no longer knows); BSC templates only.
+    v.literal("emptyBody"),
     // NEO-555 — the two kinds that answer in eBay's own bodies; their template must start `ebay/`.
     v.literal("ebayError"),
     v.literal("unauthorized"),
@@ -657,6 +659,9 @@ export function checkFakeBscFaultRules(rules: FakeBscFaultRule[]): void {
     }
     if ((rule.kind === "myslabsRefusal" || rule.kind === "myslabsLostCreate") && !template.startsWith("myslabs/")) {
       throw new Error(`A ${rule.kind} fault's pathTemplate must start with myslabs/`);
+    }
+    if (rule.kind === "emptyBody" && (template.startsWith("ebay/") || template.startsWith("myslabs/") || template.startsWith("identity/"))) {
+      throw new Error("An emptyBody fault is BuySportsCards' answer: its pathTemplate must not start with ebay/, myslabs/ or identity/");
     }
     if (rule.kind === "ebayError") {
       if (!isWholeIn(rule.status, 400, 599) || rule.status === undefined) {

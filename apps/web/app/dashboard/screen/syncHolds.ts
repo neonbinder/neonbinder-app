@@ -5,7 +5,7 @@
  * The ones that are purely informational should go away." A graded card (or one
  * whose grader NB doesn't list yet) isn't something to fix: the Sync status
  * tab says so, the dashboard doesn't. The seller-fix reasons (noPrice,
- * noCondition, noPhoto, priceTooHigh, setupIncomplete) stay, in yellow; the
+ * noCondition, noPhoto, setupIncomplete) stay, in yellow; the
  * reasons only the crew can fix (`isReportableSyncReason`) are errors, in pink.
  */
 

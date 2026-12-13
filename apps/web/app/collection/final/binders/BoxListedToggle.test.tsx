@@ -88,6 +88,8 @@ describe("a box's Listed on marketplaces", () => {
     await flush();
     expect(box().checked).toBe(true);
     expect(String(notify.mock.calls[0][0])).toMatch(/Only a box can be listed/);
+    // Said as a refusal, so the settings dialog can speak it as an alert.
+    expect(notify.mock.calls[0][1]).toBe(true);
   });
 
   it("passes axe in light and dark, on and off", async () => {

@@ -439,7 +439,10 @@ describe("the demo's inventory side (NEO-364), on fixture data alone", () => {
     fireEvent.click(within(boxes).getByRole("button", { name: /^Show box, box, \d+ cards? for sale$/ }));
     expect(pageUrl()).toBe("/binder-tracking?demo=on&side=inventory&tab=boxes&b=box-show");
     expect(screen.getByRole("region", { name: "Show box, open" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Rename or delete Show box" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Box settings" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Rename or delete Show box" })).toBeNull();
+    // NEO-804: the demo's Show box gets the example Share, next to its settings.
+    expect(screen.getByRole("button", { name: "Share Show box" })).toBeTruthy();
     back();
     expect(pageUrl()).toBe("/binder-tracking?demo=on&side=inventory&tab=boxes");
   });
@@ -457,7 +460,7 @@ describe("the demo's inventory side (NEO-364), on fixture data alone", () => {
 
   it("deleting a box in the demo sends its cards to Unsorted", async () => {
     renderDemo(vi.fn(), ["/binder-tracking?demo=on&side=inventory&tab=boxes&b=box-show"]);
-    fireEvent.click(screen.getByRole("button", { name: "Rename or delete Show box" }));
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete this box" }));
     fireEvent.click(screen.getByRole("button", { name: "Yes, delete it" }));
     await waitFor(() =>

@@ -670,6 +670,22 @@ describe("syncSetProblems", () => {
     expect(got).toEqual({ problems: [{ reason: "sharedLink", detail: "Two cards" }], problemsTotal: 1 });
   });
 
+  test("NEO-809: a priceTooHigh stored by an older run is neither listed nor counted, on BSC and eBay", async () => {
+    const s = await setup();
+    for (const platform of ["bsc", "ebay"] as const) {
+      await record(s, s.fx.baseId, {
+        platform,
+        problems: [
+          { cardId: s.fx.strawberry2, reason: "priceTooHigh" as const },
+          { reason: "sharedLink" as const, detail: "Two cards" },
+        ],
+        problemsTotal: 2,
+      });
+      const got = await s.me.query(api.listingSync.syncSetProblems, { variantId: s.fx.baseId, platform });
+      expect(got).toEqual({ problems: [{ reason: "sharedLink", detail: "Two cards" }], problemsTotal: 1 });
+    }
+  });
+
   test("NEO-803: an old MySlabs record cut at the store cap counts only what it kept", async () => {
     const s = await setup();
     await record(s, s.fx.baseId, {

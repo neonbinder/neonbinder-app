@@ -421,6 +421,48 @@ describe("seller synthesis", () => {
     assert.equal(otherSheet.status, 200);
   });
 
+  it("accepts any non-negative price whose cents are a safe integer and reads it back unchanged (NEO-809)", async () => {
+    // Real BSC kept $1,500 and $100,000 (PUT 200, sheet re-read matched), so the fake has no price ceiling.
+    fake.catalogue.primeForTests([
+      { key: requestKey({ method: "POST", path: RESULTS_PATH, body: resultsBody(FILTERS) }), allowlistVersion: 1, endpoint: "results", request: { method: "POST", path: RESULTS_PATH, query: [], body: resultsBody(FILTERS) }, response: { status: 200, body: cleanRows() }, recordedAt: new Date().toISOString() },
+    ]);
+    const id = await sellerId();
+    const template = (await sheet("near_mint")).body.find((r) => r.cardId === "c1");
+    for (const price of [1500, 100_000, 1_000_000]) {
+      const put = await fake.call("PUT", "/api/seller/bulk-upload", {
+        bsc: BSC,
+        body: { sellerId: id, listings: [{ ...template, availableQuantity: 1, price, sellerSku: "NBCAPTURE-neo-809" }] },
+      });
+      assert.equal(put.status, 200, `PUT at $${price}`);
+      const listed = (await sheet("near_mint")).body.find((r) => r.cardId === "c1");
+      assert.equal(listed.availableQuantity, 1);
+      assert.equal(Number(listed.price), price, `re-read at $${price}`);
+    }
+    // A string price is read the same way.
+    const asString = await fake.call("PUT", "/api/seller/bulk-upload", {
+      bsc: BSC,
+      body: { sellerId: id, listings: [{ ...template, availableQuantity: 1, price: "250000.00", sellerSku: "NBCAPTURE-neo-809" }] },
+    });
+    assert.equal(asString.status, 200);
+    assert.equal(Number((await sheet("near_mint")).body.find((r) => r.cardId === "c1").price), 250_000);
+    // A price whose cents overflow a safe integer is a bad row, not a stored Infinity.
+    for (const price of [1e307, "9".repeat(300)]) {
+      const huge = await fake.call("PUT", "/api/seller/bulk-upload", {
+        bsc: BSC,
+        body: { sellerId: id, listings: [{ ...template, availableQuantity: 1, price }] },
+      });
+      assert.equal(huge.status, 400, `price ${String(price).slice(0, 12)}`);
+    }
+    // Negative or not a number is still a bad row.
+    for (const price of [-1, "abc", null]) {
+      const bad = await fake.call("PUT", "/api/seller/bulk-upload", {
+        bsc: BSC,
+        body: { sellerId: id, listings: [{ ...template, availableQuantity: 1, price }] },
+      });
+      assert.equal(bad.status, 400, `price ${String(price)}`);
+    }
+  });
+
   it("refuses a PUT for another seller, a bad row, and too many rows", async () => {
     const id = await sellerId();
     const row = { cardId: "c1", condition: "near_mint", availableQuantity: 1, price: "0.25" };
@@ -494,6 +536,84 @@ describe("seller synthesis", () => {
     }
     assert.equal((await fake.call("POST", "/__fake/orders", { body: { ns: "Bad NS", order: { items: [{ cardId: "c1", condition: "nm", quantity: 1 }] } } })).status, 400);
   });
+
+  describe("shipments (NEO-810)", () => {
+    const item = { cardId: "c1", condition: "near_mint", quantity: 1 };
+    const detail = async (orderId) => (await fake.call("GET", `/api/seller/order/${orderId}`, { bsc: BSC })).body;
+    const add = async (order) => (await fake.call("POST", "/__fake/orders", { body: { ns: NS, order: { items: [item], ...order } } })).body;
+
+    it("an order carries shipments[] (empty until shipped), shaped like the recorded fixture", async () => {
+      const { orderId } = await add({});
+      assert.deepEqual((await detail(orderId)).shipments, []);
+      const ship = await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId, trackingNumber: "9400111899223197428490", shippedDateMs: Date.UTC(2026, 11, 14, 15, 30, 5, 123) } });
+      assert.equal(ship.status, 200);
+      assert.deepEqual(ship.body, { ok: true, orderId, orderNo: ship.body.orderNo, status: "SHIPPED", shipments: 1 });
+      const d = await detail(orderId);
+      assert.equal(d.orderStatus, "SHIPPED");
+      assert.equal(d.shipments.length, 1);
+      const sh = d.shipments[0];
+      // The keys of bsc-order-redacted.json's shipment, plus the label the real payload carries; no carrier field.
+      assert.deepEqual(Object.keys(sh).sort(), ["active", "bscShipped", "shippedDate", "shippingLabel", "trackingNumber"]);
+      assert.equal(sh.trackingNumber, "9400111899223197428490");
+      assert.equal(sh.shippedDate, "2026-12-14T15:30:05.123000");
+      assert.equal(sh.bscShipped, true);
+      assert.equal(sh.active, true);
+      assert.equal(typeof sh.shippingLabel.street1, "string");
+      // The change the poll watches shows on the history page.
+      const hist = (await fake.call("POST", "/api/seller/order/history", { bsc: BSC, body: { page: 0, size: 50, status: ["SHIPPED"] } })).body;
+      assert.deepEqual(hist.results.map((r) => r.orderId), [orderId]);
+    });
+
+    it("ships by orderNo, maps a refunded order's status, and adds a second package to a shipped one", async () => {
+      const a = await add({ orderNo: "SHIP-A" });
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderNo: "SHIP-A", trackingNumber: "TRACK0001" } })).body.status, "SHIPPED");
+      const again = await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId: a.orderId, trackingNumber: "TRACK0002" } });
+      assert.equal(again.body.shipments, 2);
+      assert.deepEqual((await detail(a.orderId)).shipments.map((s) => s.trackingNumber), ["TRACK0001", "TRACK0002"]);
+      const r = await add({ status: "PARTIALLY_REFUNDED_READY_TO_SHIP" });
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId: r.orderId, trackingNumber: "TRACK0003" } })).body.status, "PARTIALLY_REFUNDED_SHIPPED");
+    });
+
+    it("refuses an orderNo that matches more than one order, and ships by orderId", async () => {
+      const a = await add({ orderNo: "DUP-1" });
+      await add({ orderNo: "DUP-1" });
+      const r = await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderNo: "DUP-1", trackingNumber: "TRACK0007" } });
+      assert.equal(r.status, 409);
+      assert.match(JSON.stringify(r.body), /orderNo matches more than one order; use orderId/);
+      assert.equal((await detail(a.orderId)).orderStatus, "READY_TO_SHIP");
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderNo: "NO-SUCH", trackingNumber: "TRACK0007" } })).status, 404);
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId: a.orderId, trackingNumber: "TRACK0007" } })).status, 200);
+    });
+
+    it("an order can arrive already shipped; shipments need a SHIPPED status", async () => {
+      const { orderId } = await add({ status: "SHIPPED", shipments: [{ trackingNumber: "TRACK0004", shippedDateMs: Date.UTC(2026, 0, 2, 3, 4, 5) }] });
+      assert.equal((await detail(orderId)).shipments[0].shippedDate, "2026-01-02T03:04:05.000000");
+      const bad = await fake.call("POST", "/__fake/orders", { body: { ns: NS, order: { items: [item], shipments: [{ trackingNumber: "TRACK0005" }] } } });
+      assert.equal(bad.status, 400);
+    });
+
+    it("refuses what cannot ship, and a malformed or foreign request", async () => {
+      const { orderId } = await add({ status: "CANCELLED" });
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId, trackingNumber: "TRACK0006" } })).status, 409);
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId: "nope", trackingNumber: "TRACK0006" } })).status, 404);
+      for (const body of [
+        { ns: NS, trackingNumber: "TRACK0006" },
+        { ns: NS, orderId, orderNo: "X", trackingNumber: "TRACK0006" },
+        { ns: NS, orderId },
+        { ns: NS, orderId, trackingNumber: "" },
+        { ns: NS, orderId, trackingNumber: "TRACK0006", shippedDateMs: -1 },
+        { ns: "Bad NS", orderId, trackingNumber: "TRACK0006" },
+      ]) {
+        assert.equal((await fake.call("POST", "/__fake/orders/ship", { body })).status, 400, JSON.stringify(body));
+      }
+      // Another namespace cannot ship this one's order.
+      const ok = await add({});
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: "other-ns-w1", orderId: ok.orderId, trackingNumber: "TRACK0006" } })).status, 404);
+      // The cap on packages.
+      for (let i = 0; i < 5; i++) assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId: ok.orderId, trackingNumber: `TRACKCAP${i}` } })).status, 200);
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId: ok.orderId, trackingNumber: "TRACKCAP5" } })).status, 409);
+    });
+  });
 });
 
 describe("faults and resets", () => {
@@ -540,6 +660,50 @@ describe("faults and resets", () => {
     assert.deepEqual(r.body, { message: "Service Unavailable" });
     // Control: the rule was spent (times: 1), so the next call passes.
     assert.equal((await fake.call("GET", "/api/marketplace/user/profile", { bsc: BSC })).status, 200);
+  });
+
+  it("NEO-807: emptyBody answers the seller sheet 200 with no body, only in its own namespace, for `times` reads", async () => {
+    const read = (bsc) =>
+      fake.call("POST", "/api/seller/bulk-upload/results", {
+        bsc,
+        body: { condition: "near_mint", currentListings: true, productType: "raw", page: 0, size: 5000, sort: "default", filters: FILTERS },
+      });
+    assert.equal((await setFaults([{ match: { method: "POST", pathTemplate: "seller/bulk-upload/results" }, kind: "emptyBody", times: 2 }])).status, 200);
+    for (let i = 0; i < 2; i++) {
+      const r = await read(BSC);
+      assert.equal(r.status, 200);
+      assert.equal(r.body, null, "no body at all");
+      assert.equal(r.headers.get("content-length"), "0");
+      assert.equal(r.headers.get("content-type"), null);
+    }
+    // Spent (times: 2): the fake's own answer again (501, the filters are unrecorded here).
+    assert.equal((await read(BSC)).status, 501);
+    // Another test user's namespace never meets the rule.
+    await setFaults([{ match: { method: "POST", pathTemplate: "seller/bulk-upload/results" }, kind: "emptyBody" }]);
+    assert.equal((await read("tok-other-slug-w1")).status, 501);
+    // Another route of the same namespace is untouched.
+    assert.equal((await fake.call("GET", "/api/marketplace/user/profile", { bsc: BSC })).status, 200);
+  });
+
+  it("NEO-807: a counted emptyBody wildcard spends a use only where it answers, not on another site's path", async () => {
+    const read = () => fake.call("GET", "/api/i-probe", { bsc: BSC });
+    // "i*" reaches both an identity path and a BuySportsCards path.
+    assert.equal((await setFaults([{ match: { method: "*", pathTemplate: "i*" }, kind: "emptyBody", times: 1 }])).status, 200);
+    // Identity is another site's path: the rule neither answers it nor spends its use.
+    const other = await fake.call("GET", "/identity/anything", { extra: { "x-nb-fake-ns": NS } });
+    assert.notEqual(other.headers.get("content-length"), "0", "the rule did not answer an identity path");
+    // The one use is still there for BuySportsCards' own path.
+    const first = await read();
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get("content-length"), "0");
+    // Now spent: the fake's own answer.
+    assert.notEqual((await read()).headers.get("content-length"), "0");
+  });
+
+  it("NEO-807: emptyBody is a BuySportsCards answer, refused on another site's template", async () => {
+    for (const pathTemplate of ["ebay/api/sell/inventory/v1/offer", "myslabs/api/v2/slabs", "identity/x"]) {
+      assert.equal((await setFaults([{ match: { method: "GET", pathTemplate }, kind: "emptyBody" }])).status, 400, pathTemplate);
+    }
   });
 
   it("hangs until the client gives up", async () => {

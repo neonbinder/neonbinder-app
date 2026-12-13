@@ -36,7 +36,8 @@ export type EbayOp =
   | "deleteItem"
   | "uploadImage"
   | "getImage"
-  | "orders";
+  | "orders"
+  | "shippingFulfillments";
 
 interface Route {
   op: EbayOp;
@@ -77,6 +78,7 @@ export const EBAY_ROUTES: readonly Route[] = [
   { op: "uploadImage", method: "POST", template: "ebay/apim/commerce/media/v1_beta/image/create_image_from_file" },
   { op: "getImage", method: "GET", template: "ebay/apim/commerce/media/v1_beta/image/:imageId" },
   { op: "orders", method: "GET", template: `${API}/sell/fulfillment/v1/order` },
+  { op: "shippingFulfillments", method: "GET", template: `${API}/sell/fulfillment/v1/order/:orderId/shipping_fulfillment` },
 ];
 
 /** The bulk calls: a refused batch is answered per entry (`{responses: [...]}`). */

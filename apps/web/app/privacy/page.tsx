@@ -276,6 +276,10 @@ export default function PrivacyPage() {
                 you have for sale show there too, and photos of the copies they show; each shelf has a
                 switch to make it private.
               </P>
+              <P>
+                A binder or box you switch to public can be opened by anyone with its link: its name,
+                description and cards.
+              </P>
             </Sub>
             <Sub title="Set checklists">
               <P>

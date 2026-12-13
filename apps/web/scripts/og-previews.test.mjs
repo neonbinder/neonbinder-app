@@ -46,6 +46,7 @@ test("each kind of link has its own og title, description, image and card, once,
     default: ["Neon Binder", "Your card collection, totally organized: checklists, binders, selling and shipping.", "/og/binder.png"],
     track: ["Track your envelope · Neon Binder", "Follow every USPS scan from the seller&#39;s mailbox to yours.", "/og/label.png"],
     binder: ["A binder on Neon Binder", "Flip through this collector&#39;s binder.", "/og/binder.png"],
+    box: ["A box on Neon Binder", "Dig through this collector&#39;s box.", "/og/binder.png"],
   };
   for (const [id, [title, description, image]] of Object.entries(expected)) {
     const html = applyPreview(INDEX, preview(id), origin);
@@ -102,7 +103,7 @@ test("a page with no title is refused", () => {
 
 test("the build step writes the default in place and a copy per other kind", () => {
   const dir = dist();
-  expect(writePreviews(dir, "https://app.example")).toEqual(["index.html", "og/track.html", "og/binder.html"]);
+  expect(writePreviews(dir, "https://app.example")).toEqual(["index.html", "og/track.html", "og/binder.html", "og/box.html"]);
   const read = (file) => fs.readFileSync(path.join(dir, file), "utf8");
   expect(titleOf(read("index.html"))).toBe("Neon Binder");
   expect(meta(read("index.html"), "og:image")).toBe("https://app.example/og/binder.png");
@@ -111,8 +112,10 @@ test("the build step writes the default in place and a copy per other kind", () 
   expect(meta(read("og/track.html"), "og:image")).toBe("https://app.example/og/label.png");
   expect(titleOf(read("og/binder.html"))).toBe("Neon Binder");
   expect(meta(read("og/binder.html"), "og:title")).toBe("A binder on Neon Binder");
+  expect(titleOf(read("og/box.html"))).toBe("Neon Binder");
+  expect(meta(read("og/box.html"), "og:title")).toBe("A box on Neon Binder");
   // The copies carry the page's own scripts and meta (CI reads x-convex-url from it).
-  for (const file of ["og/track.html", "og/binder.html"]) {
+  for (const file of ["og/track.html", "og/binder.html", "og/box.html"]) {
     expect(read(file)).toContain('src="/assets/index-abc123.js"');
     expect(read(file)).toContain('<meta name="x-convex-url" content="https://example.convex.cloud" />');
   }
@@ -160,10 +163,13 @@ test("the track and binder rewrites come before the SPA catch-all", () => {
   expect(index("/og/track.html")).toBeLessThan(spa);
   expect(index("/og/binder.html")).toBeGreaterThanOrEqual(0);
   expect(index("/og/binder.html")).toBeLessThan(spa);
+  expect(index("/og/box.html")).toBeGreaterThanOrEqual(0);
+  expect(index("/og/box.html")).toBeLessThan(spa);
 });
 
 test("a binder link maps to the binder copy, a collector's page does not", () => {
   expect(rewriteFor("/u/x/binders/y")).toBe("/og/binder.html");
+  expect(rewriteFor("/u/x/boxes/y")).toBe("/og/box.html");
   expect(rewriteFor("/u/x")).toBe("/index.html");
   expect(rewriteFor("/track/AbCdEfGhIjKlMnOpQrStUv")).toBe("/og/track.html");
 });

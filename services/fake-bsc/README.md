@@ -265,8 +265,10 @@ FAKE_BSC_CALLER_KEY=... FAKE_BSC_ADMIN_KEY=... \
   the set); `condition` is one of BSC's raw condition keys
   (`apps/web/convex/lib/bscConditions.ts`).
 - A capture lists **exactly one copy** (leave `quantity` out; anything but 1
-  is refused) at **$500 to $999** (`price`, dollars in whole cents), so nobody
-  buys it in the minutes it is live; NB never sends more than $999.
+  is refused) at **$500 to $100,000** (`price`, dollars in whole cents), so nobody
+  buys it in the minutes it is live. Real BSC kept $1,500
+  and $100,000 (NEO-809), and the fake accepts any finite, non-negative
+  price; the capture bound stays at $100,000.
 - `sellerSku` must be `NBCAPTURE-` then 1 to 80 letters, digits, `-` or `_`.
   NB's listing SKU (`NB1-...`, `parseListingSku` in
   `apps/web/convex/lib/listingSku.ts`) is refused, and NB can never read a
@@ -341,6 +343,11 @@ the capture's listing: take it down by hand if it should go).
 The undone row is left at quantity 0 still carrying the capture's
 `NBCAPTURE-` SKU and price; NB's planner rewrites both the next time NB
 lists that card on the account.
+
+From the row it reads before the PUT, it prints one line saying whether the
+listed `price` equals the request's (`price on BSC matches the capture request: yes`, `no`,
+or `unknown`; compared in cents, never printing the price), which shows
+whether BSC kept a high price or quietly lowered it.
 
 After its PUT it reads the sheet once (no retry) and says what it found:
 `down`; down but carrying another SKU; **still listed**; listed under another

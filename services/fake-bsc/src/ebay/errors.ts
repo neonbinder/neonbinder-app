@@ -37,6 +37,8 @@ const KNOWN: Record<number, { domain: string; category: EbayErrorDetail["categor
   25717: { domain: "API_INVENTORY", category: "REQUEST", message: "imageUrls cannot be null or empty." },
   25803: { domain: "API_INVENTORY", category: "REQUEST", message: "merchantLocationKey already exists." },
   25804: { domain: "API_INVENTORY", category: "REQUEST", message: "Location not found." },
+  // Sell Fulfillment, documented for an order id eBay does not know (UNVERIFIED on the sandbox).
+  32100: { domain: "API_FULFILLMENT", category: "REQUEST", message: "Invalid order ID." },
   190011: { domain: "API_MEDIA", category: "REQUEST", message: "The image was not found." },
   190202: { domain: "API_MEDIA", category: "REQUEST", message: "The 'image' part of the request is missing or invalid." },
   195000: { domain: "API_NOTIFICATION", category: "REQUEST", message: "The public key was not found." },

@@ -2779,6 +2779,16 @@ describe("NEO-360: the public share-link reads are public by intent; the switche
           paginationOpts: { numItems: 10, cursor: null },
         }),
     ],
+    ["publicCollection.box", (t) => t.query(api.publicCollection.box, { username: "nobody", path: "x-abcdef" })],
+    [
+      "publicCollection.boxCopies",
+      (t) =>
+        t.query(api.publicCollection.boxCopies, {
+          username: "nobody",
+          path: "x-abcdef",
+          paginationOpts: { numItems: 10, cursor: null },
+        }),
+    ],
     ["publicCollection.shelf", (t) => t.query(api.publicCollection.shelf, { username: "nobody", shelf: "trade" })],
     ["publicCollection.shelves", (t) => t.query(api.publicCollection.shelves, { username: "nobody" })],
     [

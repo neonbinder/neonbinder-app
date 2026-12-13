@@ -480,6 +480,10 @@ button.nb-longbox {
   border-radius: 8px;
   transition: border-color 120ms ease-out;
 }
+/* A visitor's cards that sit in no row: plain cards on the page, with the focus ring's ink the box would have given. */
+.nb-box-plain {
+  --kraft-ink: #3a3226;
+}
 .nb-box-unsorted[data-over="true"] {
   border-color: var(--neon-green-text);
 }

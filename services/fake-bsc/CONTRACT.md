@@ -28,8 +28,9 @@ first, then in code.
    /__fake/misses?all=1`, every owner's misses at once) also need
    `x-nb-fake-bsc-admin-key` (env `FAKE_BSC_ADMIN_KEY`) AND a caller identity
    on `FAKE_BSC_ADMIN_CALLERS` (the loader SA and the dev deployer).
-   Run-scoped endpoints (`/__fake/reset`, `/__fake/faults`, `/__fake/orders`)
-   and `GET /__fake/misses?prefix=` (or `?ns=`) need only rules 1 and 2, so
+   Run-scoped endpoints (`/__fake/reset`, `/__fake/faults`, `/__fake/orders`,
+   `/__fake/orders/ship`, `/__fake/ebay/fulfillments`,
+   `/__fake/myslabs/tracking`) and `GET /__fake/misses?prefix=` (or `?ns=`) need only rules 1 and 2, so
    Convex can report its own preview's misses. Misses hold only catalogue
    request keys and bodies, which are public; a non-catalogue miss holds only
    its method and path template.
@@ -153,6 +154,19 @@ also reads a bare array).
   the keys changes no NB behaviour. The probe's read-path list
   (`READ_PATHS` in `src/drift.ts`, `SHAPE_PATHS` in services/browser) is
   unchanged: no browser-service change and no contract bump.
+- A variant slug BSC no longer knows is answered 200 with an empty body, not
+  `{results: []}`. The fake answers it only when a spec asks, through the
+  `emptyBody` fault ("Faults", NEO-807).
+
+### Listing prices have no ceiling (NEO-809)
+
+Real BSC accepted and kept listing prices of $1,500 and $100,000: `PUT
+seller/bulk-upload` answered 200 and the sheet re-read returned the same price
+(measured 2026-12-13 with `capture-write`). NB therefore sends no price cap, and
+the fake's `PUT seller/bulk-upload` accepts any non-negative price whose cents are a
+safe integer (`readDollars` in `src/synth/sheet.ts`), never a 400 for a merely
+high one. A negative, non-numeric or overflowing price is still a bad row (400). Real BSC above $100,000 was not
+probed; the fake does not invent a limit there.
 
 ### Durable misses
 
@@ -234,7 +248,7 @@ so the ones the recorder could replay are also kept in the recordings bucket.
 ## Faults
 
 `POST /__fake/faults {ns, rules:[{match:{method, pathTemplate, cardId?},
-kind: "429"|"503"|"delay"|"hang"|"reset", delayMs?, retryAfterS?, times?,
+kind: "429"|"503"|"delay"|"hang"|"reset"|"emptyBody", delayMs?, retryAfterS?, times?,
 ttlS?}]}`. eBay templates and the eBay-only kinds `ebayError` and
 `unauthorized`: "Fake eBay", "Faults on eBay paths"; MySlabs templates and the
 MySlabs kinds `forbidden` and `myslabsRefusal`: "Faults on MySlabs paths". Default TTL 10 minutes. Replaces
@@ -243,7 +257,14 @@ MySlabs kinds `forbidden` and `myslabsRefusal`: "Faults on MySlabs paths". Defau
 at once. Neither drops the socket: on Cloud Run a container-side drop
 mid-request makes the platform replace the only instance, which wipes every
 namespace's state and answers 429 while the new one starts (NEO-582), and a
-client behind Cloud Run never sees a real TCP reset anyway. Held sockets are capped per scope (namespace, prefix, or no
+client behind Cloud Run never sees a real TCP reset anyway. `emptyBody`
+(NEO-807) answers 200 with no body and no content type, which is how
+BuySportsCards answers `POST seller/bulk-upload/results` for a variant slug it
+no longer knows (it re-slugged the variant). It is a BuySportsCards answer
+only: a rule with it on an `ebay/`, `myslabs/` or `identity/` template is
+refused (400), and a wildcard that reaches another site's path answers that
+path normally. It answers before the catalogue is consulted, so the variant
+needs no recording, and it is not a failure to NB's call gate (a 200). Held sockets are capped per scope (namespace, prefix, or no
 namespace): 4 in a `hang`, 24 in a `delay` (`bscFault.slow` delays
 card-listing in waves of 10 per namespace, and a 503 there would count as a
 BSC failure). Hangs and delays together are capped at 64 for the whole
@@ -593,6 +614,36 @@ answers `{ok: true, orderId (when one order), orderIds: string[], orders:
 sellerSku}]}]}`. A selling status (anything but `CANCELLED` and unknown
 statuses) lowers the namespace's matching listing by the quantity, as BSC
 does; the price defaults to the listing's price, else 25 cents.
+
+**Shipments (NEO-810).** Every order detail carries `shipments: []` until it
+ships, and one entry per package after. An entry has exactly the keys of
+`apps/web/convex/lib/__fixtures__/bsc-order-redacted.json`'s shipment:
+`shippedDate` (BSC's six-digit timestamp, `2026-12-14T15:30:05.123000`),
+`bscShipped: true`, `trackingNumber`, `active: true`; there is **no carrier
+field**, because the fixture has none. Beside them the entry carries a
+`shippingLabel` object, which the real payload has (the fixture's note lists
+it) but whose keys no fixture shows: the fake's is a **synthetic address**
+(`{name, street1, city, state, zip, country}`, the keys are the fake's own) so
+NB's parser can prove it drops it. UNVERIFIED: that a not-yet-shipped order
+answers `shipments: []` (the fixture is a shipped order).
+
+```ts
+// POST /__fake/orders/ship {ns, orderId | orderNo, trackingNumber, shippedDateMs?}   (run-scoped, rules 1 and 2)
+//   trackingNumber: 1-64 printable ASCII characters (the fake also takes ones NB must refuse)
+//   shippedDateMs:  default the fake's clock
+// -> 200 {ok: true, orderId, orderNo, status, shipments: <count>}
+```
+
+The order's `orderStatus` becomes `SHIPPED` (`PARTIALLY_REFUNDED_SHIPPED` for
+a partially refunded one), which is the status change NB's poll watches
+(`seller/order/history` lists it, `status: ["SHIPPED"]` filters on it). A
+second call on a shipped order adds another package (at most 5, then 409).
+`404` for an unknown order, `409` for an `orderNo` that matches more than one
+order in the namespace (`"orderNo matches more than one order; use orderId"`;
+`orderNo` is not unique, so the fake never picks the first), `409` for a status
+that does not ship (`CANCELLED`, unknown ones), `400` for a malformed body. `FakeOrder` also takes `shipments?:
+[{trackingNumber, shippedDateMs?}]` (1-5) for an order that arrives already
+shipped; it needs `status: "SHIPPED"` or `"PARTIALLY_REFUNDED_SHIPPED"`.
 
 ### Recorder sign-in (`services/browser`, owned by the browser builder)
 
@@ -956,6 +1007,8 @@ a wrong pair answers 401 `{error: "invalid_client"}`.
   refused 409.
 - `POST /__fake/ebay/orders {ns, seller?, order}` (or `orders`, 1-20). See
   "Orders".
+- `POST /__fake/ebay/fulfillments {ns, seller?, orderId, trackingNumber,
+  carrierCode, shippedDateMs?}`. See "Orders", "Shipping fulfilments".
 - `/__fake/reset {ns}|{prefix}` clears the eBay seller state of the selected
   namespaces with the rest of their run state; tokens survive.
 
@@ -1080,6 +1133,41 @@ type FakeEbayOrder = {
   quantity by the line's quantity, as eBay does; a replaced order changes no
   quantity again but moves `lastModifiedDate` to now (a later poll sees the
   cancel or refund).
+
+- **Shipping fulfilments (NEO-810).** An order carries `orderFulfillmentStatus`
+  and, per line, `lineItems[].lineItemFulfillmentStatus` (`NOT_STARTED`,
+  `IN_PROGRESS`, `FULFILLED`: a line is `FULFILLED` once the order's
+  fulfilments cover its quantity, or when the order was injected `FULFILLED`).
+  Once an order has fulfilments it also carries `fulfillmentHrefs: string[]`,
+  one per fulfilment (`/sell/fulfillment/v1/order/<orderId>/shipping_fulfillment/<fulfillmentId>`,
+  a path on the fake like the page's `href`); an order without any has no
+  `fulfillmentHrefs` key. `GET ebay/api/sell/fulfillment/v1/order/:orderId/shipping_fulfillment`
+  answers, in the order they were added:
+
+```ts
+{ fulfillments: Array<{ fulfillmentId: string; shipmentTrackingNumber: string;
+    shippingCarrierCode: string; shippedDate: string /* ISO UTC, ms */;
+    lineItems: Array<{ lineItemId: string; quantity: number }> }>;
+  total: number }
+// an order the seller does not hold: 404, errorId 32100
+// POST /__fake/ebay/fulfillments {ns, seller?, orderId, trackingNumber, carrierCode, shippedDateMs?}
+//   trackingNumber: 1-64 printable ASCII; carrierCode: [A-Za-z0-9_]{1,32}, any string (eBay's is
+//   an enum such as USPS, UPS, FEDEX, DHL; the fake does not check it); shippedDateMs: default now
+// -> 200 {ok, orderId, fulfillmentId, lastModifiedDate, fulfillmentStatus: "FULFILLED"}
+```
+
+  The control adds one fulfilment covering every line in full (a partial one
+  is not modelled), sets the order `FULFILLED` and moves its `lastModifiedDate`
+  to now, so the next "modified since" poll returns the order with its
+  `fulfillmentHrefs`. At most 10 per order (409), 404 for an unknown order. A
+  replaced order (same `orderId` posted again) keeps its fulfilments and its
+  `lineItemId`s. **The field names come from eBay's published documentation
+  only (`orderFulfillmentStatus`, `fulfillmentHrefs`, the fulfilment fields
+  above): no sandbox capture exists, so they are UNVERIFIED, as are the 32100
+  text and the shape of a `fulfillmentHrefs` entry (eBay's are absolute URLs).**
+  `orders[].fulfillmentHrefs` is in the OpenAPI response paths the conformance
+  test checks; the `shipping_fulfillment` call is not a capture endpoint (no
+  row, no recorder step, no drift probe) until a sandbox answer is recorded.
 
 ### Faults on eBay paths
 
@@ -1573,6 +1661,7 @@ sends it itself.
 |---|---|
 | `POST /__fake/myslabs/mark {ns, slabId, event}` | `SOLD_PAYMENT_PENDING` (slab sold, no payment), `PAYMENT_COMPLETE` (adds `sold_date` and a payment with a synthetic buyer), `NON_PAYMENT` (back for sale). `409`/`404` when the transition does not apply. |
 | `POST /__fake/myslabs/webhook-envelope {ns, slabId, event}` | The exact envelope MySlabs posts, `{slab, event_type, event_timestamp}`, where `slab.publish_type` is the label ("Slabbed Card") and `payment` is null on `SOLD_PAYMENT_PENDING`. `409` if that event was never marked on the slab. |
+| `POST /__fake/myslabs/tracking {ns, slabId, trackingNumber}` | NEO-810. Sets `payment.tracking_number` (1-64 printable ASCII) on a **paid** slab and moves its `updated_date`; the slab read (`GET /slabs/:id`, the sold list) shows it. `409` unless the slab is paid, `404` for an unknown slab. MySlabs' `payment` has **no carrier and no shipped date** (swagger `payment`: `id, completion_date, buyer, buyer_email, invoice_id, price, fee, buyer_shipping_address, tracking_number`), so the fake adds neither. The webhook envelope stored at marking is not changed. Whether the real `GET /slabs/{id}` returns `payment` to the seller is the swagger's reading, not a capture. |
 | `POST /__fake/myslabs/offers {ns, slabId, count}` | Sets the number of pending offers (0-100). |
 | `GET /__fake/myslabs/slabs?ns=&limit=` | The namespace's slabs (ids, titles, status), for assertions. |
 | `POST /__fake/myslabs/client {ns, seller?}` | The fixed client pair for the namespace. |

@@ -47,6 +47,10 @@
       "destination": "/og/binder.html"
     },
     {
+      "source": "/u/([^/]+)/boxes/(.*)",
+      "destination": "/og/box.html"
+    },
+    {
       "source": "/((?!assets|ingest|monitoring|oauth/).*)",
       "destination": "/index.html"
     }

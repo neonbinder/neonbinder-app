@@ -9,7 +9,7 @@ import { isNamespace } from "../namespace";
 import type { StateStore } from "../state";
 import { AUTH_CODE_TTL_S, isSeller, type EbaySeller, type EbayTokens } from "./tokens";
 import { sellerOf } from "./state";
-import { addEbayOrder, readFakeEbayOrder, seedFulfillmentPolicies, SELLING_POLICY_MANAGEMENT, type FakeEbayOrder, type SeedFulfillmentPolicy } from "./synth";
+import { addEbayFulfillment, addEbayOrder, readFakeEbayFulfillment, readFakeEbayOrder, seedFulfillmentPolicies, SELLING_POLICY_MANAGEMENT, type FakeEbayOrder, type SeedFulfillmentPolicy } from "./synth";
 
 const SERVICE_CODE_RE = /^[A-Za-z0-9_]{1,64}$/;
 const NAME_MAX = 64;
@@ -134,5 +134,32 @@ export function mountEbayControls(router: Router, deps: { state: StateStore; tok
       added.push({ orderId: r.order.orderId, lines: r.order.lines.map((l) => ({ sku: l.sku, listingId: l.legacyItemId, quantity: l.quantity, priceCents: l.priceCents })) });
     }
     res.json({ ok: true, orderIds: added.map((o) => o.orderId), orders: added });
+  });
+
+  /** Adds a shipping fulfilment to an order and moves its `lastModifiedDate`, so the next "modified since" poll returns it. */
+  router.post("/ebay/fulfillments", json, (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const seller = readSeller(b.seller);
+    if (!isNamespace(b.ns) || seller === null) {
+      res.status(400).json({ error: "body needs {ns, seller?}" });
+      return;
+    }
+    const read = readFakeEbayFulfillment(b);
+    if (!read.ok) {
+      res.status(400).json({ error: read.error });
+      return;
+    }
+    const r = addEbayFulfillment(sellerOf(state.get(b.ns), seller), read.fulfillment, now());
+    if (!r.ok) {
+      res.status(r.status).json({ error: r.error });
+      return;
+    }
+    res.json({
+      ok: true,
+      orderId: r.order.orderId,
+      fulfillmentId: r.fulfillment.fulfillmentId,
+      lastModifiedDate: r.order.lastModifiedDate,
+      fulfillmentStatus: r.order.fulfillmentStatus,
+    });
   });
 }
