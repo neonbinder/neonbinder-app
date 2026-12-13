@@ -28,8 +28,9 @@ first, then in code.
    /__fake/misses?all=1`, every owner's misses at once) also need
    `x-nb-fake-bsc-admin-key` (env `FAKE_BSC_ADMIN_KEY`) AND a caller identity
    on `FAKE_BSC_ADMIN_CALLERS` (the loader SA and the dev deployer).
-   Run-scoped endpoints (`/__fake/reset`, `/__fake/faults`, `/__fake/orders`)
-   and `GET /__fake/misses?prefix=` (or `?ns=`) need only rules 1 and 2, so
+   Run-scoped endpoints (`/__fake/reset`, `/__fake/faults`, `/__fake/orders`,
+   `/__fake/orders/ship`, `/__fake/ebay/fulfillments`,
+   `/__fake/myslabs/tracking`) and `GET /__fake/misses?prefix=` (or `?ns=`) need only rules 1 and 2, so
    Convex can report its own preview's misses. Misses hold only catalogue
    request keys and bodies, which are public; a non-catalogue miss holds only
    its method and path template.
@@ -637,8 +638,10 @@ The order's `orderStatus` becomes `SHIPPED` (`PARTIALLY_REFUNDED_SHIPPED` for
 a partially refunded one), which is the status change NB's poll watches
 (`seller/order/history` lists it, `status: ["SHIPPED"]` filters on it). A
 second call on a shipped order adds another package (at most 5, then 409).
-`404` for an unknown order, `409` for a status that does not ship (`CANCELLED`,
-unknown ones), `400` for a malformed body. `FakeOrder` also takes `shipments?:
+`404` for an unknown order, `409` for an `orderNo` that matches more than one
+order in the namespace (`"orderNo matches more than one order; use orderId"`;
+`orderNo` is not unique, so the fake never picks the first), `409` for a status
+that does not ship (`CANCELLED`, unknown ones), `400` for a malformed body. `FakeOrder` also takes `shipments?:
 [{trackingNumber, shippedDateMs?}]` (1-5) for an order that arrives already
 shipped; it needs `status: "SHIPPED"` or `"PARTIALLY_REFUNDED_SHIPPED"`.
 

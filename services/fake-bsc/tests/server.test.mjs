@@ -574,6 +574,17 @@ describe("seller synthesis", () => {
       assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId: r.orderId, trackingNumber: "TRACK0003" } })).body.status, "PARTIALLY_REFUNDED_SHIPPED");
     });
 
+    it("refuses an orderNo that matches more than one order, and ships by orderId", async () => {
+      const a = await add({ orderNo: "DUP-1" });
+      await add({ orderNo: "DUP-1" });
+      const r = await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderNo: "DUP-1", trackingNumber: "TRACK0007" } });
+      assert.equal(r.status, 409);
+      assert.match(JSON.stringify(r.body), /orderNo matches more than one order; use orderId/);
+      assert.equal((await detail(a.orderId)).orderStatus, "READY_TO_SHIP");
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderNo: "NO-SUCH", trackingNumber: "TRACK0007" } })).status, 404);
+      assert.equal((await fake.call("POST", "/__fake/orders/ship", { body: { ns: NS, orderId: a.orderId, trackingNumber: "TRACK0007" } })).status, 200);
+    });
+
     it("an order can arrive already shipped; shipments need a SHIPPED status", async () => {
       const { orderId } = await add({ status: "SHIPPED", shipments: [{ trackingNumber: "TRACK0004", shippedDateMs: Date.UTC(2026, 0, 2, 3, 4, 5) }] });
       assert.equal((await detail(orderId)).shipments[0].shippedDate, "2026-01-02T03:04:05.000000");
