@@ -11,6 +11,7 @@ import {
   type MouseEvent,
   type MouseEventHandler,
   type ReactNode,
+  type Ref,
   type TouchEventHandler,
 } from "react";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
@@ -19,15 +20,15 @@ import CardFace from "../../prototypes/_shared/CardFace";
 import { useCardImage } from "../data/cardImages";
 import { cardCaption, cardNumberLine } from "../captions";
 import { BOX_ROWS, type Card, type Container, type Copy, type CopyId } from "../data/types";
-import { setLabel } from "../data/labels";
 import { binderText, lineNames, type NamedBinder } from "../lineItems";
 import { VARIANT_CHIP } from "@/lib/variants/colours";
 import { copyDragId, rowDropId, unsortedDropId } from "./dnd";
 import IdTooltip, { IdLines } from "./IdTooltip";
-import { fits, planRow, SIDEWAYS_AT, type RowPlan, type Section, type TileKind } from "./boxStack";
+import { SIDEWAYS_AT, type RowPlan, type TileKind } from "./boxStack";
 import { boxOrder, boxRows, havePocketLabel, rowName, shortName, type CardsById } from "./model";
 import RowToggle from "./RowToggle";
 import { flowRows, setFlow, type FlowTile } from "./setFlow";
+import { useBoxStack, useCardPress, type DividerSpread, type StackSlot } from "./useBoxStack";
 import { useRowWidth } from "./useRowWidth";
 import "./box.css";
 
@@ -102,25 +103,6 @@ interface BoxDeskProps {
 /** How a move was asked for: the row picker keeps focus on a picker, Alt+arrows on the card. */
 type Via = "select" | "keys";
 
-/** NEO-805: what is spread out in this box: a whole row (`section` null), or the section a divider opens in a row. */
-interface Spread {
-  boxId: string;
-  sorted: boolean;
-  row: number;
-  section: string | null;
-  /** What the status line said when it was spread out, so it can be taken back. */
-  said: string;
-}
-
-/** What a card or divider in a stacked row is told: its place in the pile, and whether it is spread out of it. */
-interface StackSlot {
-  z: number;
-  pile: boolean;
-  row: number;
-}
-
-const inSection = (section: Section | null, i: number) => section !== null && i >= section.start && i < section.end;
-
 export default function BoxDesk({
   box,
   copies,
@@ -136,25 +118,13 @@ export default function BoxDesk({
   const { rows, unsorted } = useMemo(() => boxRows(copies, cards), [copies, cards]);
   const flow = useMemo(() => (sorted ? flowRows(setFlow(copies, cards)) : null), [sorted, copies, cards]);
   const [focusTo, setFocusTo] = useState<{ id: CopyId; via: Via } | null>(null);
-  /** Said when an Alt+arrow hop has nowhere to go, or a row is spread out. */
-  const [said, setSaid] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
   const width = useRowWidth(rootRef, `${box.id}:${sorted ? "set" : "rows"}`);
-  const [spreadState, setSpread] = useState<Spread | null>(null);
   const tilesIn = (row: number) => (flow ? flow[row]?.length : rows[row]?.length) ?? 0;
-  // Another box, or the same box sorted the other way: whatever was spread out is stacked again. So is a section
-  // that a resize has made fit: its divider is a plain label now, and there is nothing behind it to spread.
-  const spread =
-    spreadState &&
-    spreadState.boxId === box.id &&
-    spreadState.sorted === sorted &&
-    !(spreadState.section !== null && fits(tilesIn(spreadState.row), width))
-      ? spreadState
-      : null;
-  if (spreadState && !spread) {
-    setSpread(null);
-    setSaid((now) => (now === spreadState.said ? "" : now));
-  }
+  // What is spread out, said and planned (NEO-805): shared with a visitor's box (`useBoxStack`).
+  // `said` also carries an Alt+arrow hop that has nowhere to go.
+  const stack = useBoxStack({ boxId: box.id, sorted, width, tilesIn, cards });
+  const { setSaid, status, restack, spreadRow, toggleRow, planOf, slotOf, spreadOf } = stack;
 
   // After a move the card is drawn in another row (a new element), so focus
   // follows it there by id: the line it moved into, which can be a twin it
@@ -194,7 +164,7 @@ export default function BoxDesk({
         if (id) setFocusTo({ id, via });
       });
     },
-    [onPlace],
+    [onPlace, setSaid],
   );
 
   const names = useMemo(() => {
@@ -222,32 +192,8 @@ export default function BoxDesk({
           : `${who} is already on the table. Alt+Up files it into ${rowName(BOX_ROWS - 1)}.`,
       );
     },
-    [cards, names],
+    [cards, names, setSaid],
   );
-
-  const spreadRow = useCallback(
-    (row: number) => {
-      const said = `${rowName(row)} is spread out.`;
-      setSpread({ boxId: box.id, sorted, row, section: null, said });
-      setSaid(said);
-    },
-    [box.id, sorted],
-  );
-  const restack = useCallback(() => {
-    setSpread(null);
-    setSaid("");
-  }, []);
-  const toggleRow = (row: number) => (spread?.row === row && spread.section === null ? restack() : spreadRow(row));
-  const toggleSection = (row: number, tile: Extract<FlowTile, { kind: "divider" }>, set: string | null) => {
-    if (spread?.row === row && spread.section === tile.key) return restack();
-    // A set's divider is named by the set; a variant's by the set it stands in and then its own name.
-    const said = `${tile.role !== "base" && set ? `${set} ${tile.text}` : tile.text} is spread out.`;
-    setSpread({ boxId: box.id, sorted, row, section: tile.key, said });
-    setSaid(said);
-  };
-
-  // A spread row that a resize makes fit is drawn as any row that fits; what was said about it goes.
-  const status = spread !== null && fits(tilesIn(spread.row), width) && said === spread.said ? "" : said;
 
   const total = copies.reduce((n, c) => n + c.quantity, 0);
   const item = (copy: Copy, slot?: StackSlot, onSection?: () => void) => {
@@ -274,47 +220,14 @@ export default function BoxDesk({
     );
   };
 
-  /** How a row is drawn: as it always was when it fits (or is spread out), stacked when it does not. */
-  const planOf = (row: number, kinds: readonly TileKind[], at = -1) =>
-    planRow(kinds, width, spread?.row === row && spread.section === null, at >= 0 ? at : null);
-  const slotOf = (plan: RowPlan, row: number, i: number, n: number): StackSlot | undefined =>
-    plan.mode === "stacked" ? { z: n - i, pile: !inSection(plan.spread, i), row } : undefined;
-
-  /** The set a divider stands in: its first card's. */
-  const setBehind = (list: readonly FlowTile[], i: number): string | null => {
-    for (let k = i; k < list.length; k++) {
-      const t = list[k];
-      if (t.kind === "copy") {
-        const card = cards.get(t.copy.cardId);
-        return card ? setLabel(card.set) : null;
-      }
-    }
-    return null;
-  };
   const tile = (t: FlowTile, plan: RowPlan, row: number, i: number, list: readonly FlowTile[]) => {
-    const n = list.length;
     if (t.kind === "copy") {
-      const slot = slotOf(plan, row, i, n);
       // NEO-805: in a box sorted by set a piled card presses as the divider heading its section does.
-      let d = i - 1;
-      while (d >= 0 && list[d].kind !== "divider") d--;
-      const head = d >= 0 ? list[d] : null;
-      const onSection = sorted && slot?.pile && head?.kind === "divider" ? () => toggleSection(row, head, setBehind(list, d)) : undefined;
+      const { slot, onSection } = stack.copyTile(plan, row, i, list);
       return item(t.copy, slot, onSection);
     }
-    const slot = slotOf(plan, row, i, n);
-    return (
-      <BoxDividerTile
-        key={t.key}
-        tile={t}
-        spread={
-          slot ? { z: slot.z, pile: slot.pile, open: spread?.row === row && spread.section === t.key, onPress: () => toggleSection(row, t, setBehind(list, i)) } : undefined
-        }
-      />
-    );
+    return <BoxDividerTile key={t.key} tile={t} spread={stack.dividerSpread(plan, row, i, list, t)} />;
   };
-  /** What is spread out in this row: the whole row, a divider's section, or nothing. */
-  const spreadOf = (row: number) => (spread?.row === row ? (spread.section === null ? "row" : "section") : null);
   const cardsIn = (list: FlowTile[]) => list.reduce((n, t) => (t.kind === "copy" ? n + t.copy.quantity : n), 0);
 
   return (
@@ -326,7 +239,7 @@ export default function BoxDesk({
         <SortedShell boxId={box.id} name={box.name}>
           {flow.map((list, row) => {
             const kinds = list.map((t): TileKind => (t.kind === "divider" ? "divider" : "card"));
-            const at = spread?.row === row && spread.section !== null ? list.findIndex((t) => t.kind === "divider" && t.key === spread.section) : -1;
+            const at = stack.sectionAt(row, list);
             const plan = planOf(row, kinds, at);
             return (
               <BoxRow
@@ -417,7 +330,7 @@ function BoxDividerTile({
 }: {
   tile: Extract<FlowTile, { kind: "divider" }>;
   /** In a stacked row: its place in the pile, whether its section is spread out, and what pressing it does. */
-  spread?: { z: number; pile: boolean; open: boolean; onPress: () => void };
+  spread?: DividerSpread;
 }) {
   // A resize that makes the row fit turns this button into a plain label: the keyboard stays in the row, on its first card.
   const parkFocus = useCallback((node: HTMLButtonElement | null) => {
@@ -499,6 +412,70 @@ function BoxRow({
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: rowDropId(boxId, row), data: { row }, disabled: sorted });
   const name = rowName(row);
+  return (
+    <StackRow
+      row={row}
+      count={count}
+      sorted={sorted}
+      plan={plan}
+      spreadHere={spreadHere}
+      onToggle={onToggle}
+      onRestack={onRestack}
+      rowRef={sorted ? undefined : setNodeRef}
+      over={!sorted && isOver}
+      showList={sorted ? filled : count !== 0}
+      instead={
+        sorted ? (
+          filled ? null : note ? <p className="nb-box-empty">{note}</p> : null
+        ) : count === 0 ? (
+          <p className="nb-box-empty">Empty. Drag a card in, or pick {name} under one.</p>
+        ) : null
+      }
+    >
+      {children}
+    </StackRow>
+  );
+}
+
+/**
+ * NEO-805 — a box row that stacks when its tiles do not fit: the row's left
+ * column (a button once the row stacks), the list of cards, the kraft press
+ * and Escape. The owner's `BoxRow` adds its drop target and empty-row
+ * coaching; a visitor's row (NEO-804) is this alone, so nothing a visitor
+ * presses can move a card.
+ */
+function StackRow({
+  row,
+  count,
+  sorted = false,
+  plan,
+  spreadHere = null,
+  onToggle,
+  onRestack,
+  rowRef,
+  over = false,
+  showList = true,
+  instead = null,
+  children,
+}: {
+  row: number;
+  count: number;
+  /** A box sorted by set: the kraft of a row spread whole stacks it again. */
+  sorted?: boolean;
+  plan?: RowPlan;
+  spreadHere?: "row" | "section" | null;
+  onToggle?: () => void;
+  onRestack?: () => void;
+  /** The owner's drop target. */
+  rowRef?: Ref<HTMLDivElement>;
+  /** A card is being dragged over the row. */
+  over?: boolean;
+  /** The list, or `instead` of it (an empty row's note). */
+  showList?: boolean;
+  instead?: ReactNode;
+  children: ReactNode;
+}) {
+  const name = rowName(row);
   const listId = useId();
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   // The row's button goes when the row fits and nothing is spread out: the keyboard stays in the row, on its first card.
@@ -579,10 +556,10 @@ function BoxRow({
   );
   return (
     <div
-      ref={sorted ? undefined : setNodeRef}
+      ref={rowRef}
       role="group"
       aria-label={`${name}, ${count} ${count === 1 ? "card" : "cards"}`}
-      data-over={!sorted && isOver ? "true" : undefined}
+      data-over={over ? "true" : undefined}
       className="nb-box-row"
       onKeyDown={onKeyDown}
     >
@@ -604,17 +581,7 @@ function BoxRow({
           {count}
         </div>
       )}
-      {sorted ? (
-        filled ? (
-          list
-        ) : note ? (
-          <p className="nb-box-empty">{note}</p>
-        ) : null
-      ) : count === 0 ? (
-        <p className="nb-box-empty">Empty. Drag a card in, or pick {name} under one.</p>
-      ) : (
-        list
-      )}
+      {showList ? list : instead}
     </div>
   );
 }
@@ -696,25 +663,15 @@ const BoxCard = memo(function BoxCard({
   // A photo has no printed corner of its own, so a card in the pile wears the strip a drawn card carries (set and number).
   const image = useCardImage(pile ? card.id : undefined);
   const photo = Boolean(image?.front ?? image?.back);
-  // The press that spread the row: the card is ringed (the keyboard's ring, for a pointer too) until focus leaves it,
-  // and scrolled into view once the row is spread, since the cards below it have moved.
-  const faceRef = useRef<HTMLButtonElement | null>(null);
-  const [pressed, setPressed] = useState(false);
-  const scrollOnSpread = useRef(false);
-  const faceNode = useCallback(
-    (node: HTMLButtonElement | null) => {
-      faceRef.current = node;
-      setActivatorNodeRef(node);
-    },
-    [setActivatorNodeRef],
-  );
-  useEffect(() => {
-    if (pile) return;
-    if (scrollOnSpread.current) {
-      scrollOnSpread.current = false;
-      faceRef.current?.scrollIntoView({ block: "nearest" });
-    }
-  }, [pile]);
+  // The press that spreads the row: shared with a visitor's card (`useCardPress`).
+  const { faceNode, onPress, onBlur, pressed } = useCardPress({
+    pile,
+    stackRow,
+    onSpread,
+    onSection,
+    open: () => onOpen(card, copy),
+    activator: setActivatorNodeRef,
+  });
   // Pointer drags only: the keyboard has the row picker and Alt+arrows, so
   // Enter still opens the card instead of picking it up. A card in a stacked
   // row is not dragged: pressing it spreads the row.
@@ -735,22 +692,6 @@ const BoxCard = memo(function BoxCard({
     if (to !== undefined) onPlace(copy, to, "keys");
     else onStuck(copy, dir);
   };
-  // The press that spreads the row keeps the keyboard on this card; the next one opens it.
-  const onPress = (e: MouseEvent<HTMLButtonElement>) => {
-    if (!pile) return onOpen(card, copy);
-    if (onSection) {
-      // As the divider's own press does: the keyboard goes to its button, which Escape finds.
-      let prev = e.currentTarget.closest("li")?.previousElementSibling ?? null;
-      while (prev && !prev.classList.contains("nb-box-divcard")) prev = prev.previousElementSibling;
-      prev?.querySelector("button")?.focus({ preventScroll: true });
-      return onSection();
-    }
-    e.currentTarget.focus({ preventScroll: true });
-    scrollOnSpread.current = true;
-    setPressed(true);
-    onSpread(stackRow);
-  };
-
   return (
     <li
       ref={setNodeRef}
@@ -766,12 +707,12 @@ const BoxCard = memo(function BoxCard({
           type="button"
           {...pointer}
           onClick={onPress}
-          onBlur={pressed ? () => setPressed(false) : undefined}
+          onBlur={onBlur}
           onKeyDown={sorted ? undefined : onKeyDown}
           tabIndex={pile ? -1 : undefined}
           data-box-copy={copy.id}
           data-found={found ? "true" : undefined}
-          data-pressed={pressed && !pile ? "true" : undefined}
+          data-pressed={pressed ? "true" : undefined}
           aria-haspopup={pile ? undefined : "dialog"}
           aria-label={havePocketLabel(card, [copy])}
           aria-keyshortcuts={sorted ? undefined : "Alt+ArrowUp Alt+ArrowDown"}
@@ -848,6 +789,14 @@ interface ReadOnlyBoxDeskProps {
  * calls no drag hook, so nothing a visitor presses can move a card: a card
  * button opens it, and "Dig deeper" reads the next page. No row pickers, no
  * Alt+arrows, no hunt-tray drop wording, no id tooltips.
+ *
+ * NEO-805 (Jason, 2026-12-13: "stacks too, in the same PR") — its rows stack
+ * exactly as the owner's do, by the same pieces (`useBoxStack`, `StackRow`,
+ * `BoxDividerTile`): a row that fits is drawn as it always was; one that does
+ * not piles its cards, the row's column and a press on the pile spread it, a
+ * divider (or a piled card in a box sorted by set) spreads only its section,
+ * one at a time, and Escape stacks it again. The second press on a card opens
+ * it.
  */
 export function ReadOnlyBoxDesk({
   box,
@@ -872,51 +821,90 @@ export function ReadOnlyBoxDesk({
       if (document.activeElement === el) goneRef.current?.();
     };
   }, []);
-  const { rows, unsorted } = boxRows(copies, cards);
-  const flow = sorted ? flowRows(setFlow(copies, cards)) : null;
-  const tile = (t: FlowTile) =>
-    t.kind === "divider" ? <BoxDividerTile key={t.key} tile={t} /> : <VisitorCard key={t.copy.id} copy={t.copy} card={cards.get(t.copy.cardId)} onOpen={onOpen} />;
-  const cardsIn = (list: Copy[]) => list.reduce((n, c) => n + c.quantity, 0);
+  const { rows, unsorted } = useMemo(() => boxRows(copies, cards), [copies, cards]);
+  const flow = useMemo(() => (sorted ? flowRows(setFlow(copies, cards)) : null), [sorted, copies, cards]);
   // A visitor sees what is in the box, not its furniture: an empty row is left out, and the cards
   // that sit in no row are just cards, with no heading (Jason, 2026-12-13, collector pass).
-  const filledRows = flow
-    ? flow
-        .map((list, row) => ({
-          row,
-          filled: list.length > 0,
-          count: list.reduce((n, t) => (t.kind === "copy" ? n + t.copy.quantity : n), 0),
-          body: list.map(tile),
-        }))
-        .filter((r) => r.filled)
-    : rows
-        .map((list, row) => ({
-          row,
-          filled: list.length > 0,
-          count: cardsIn(list),
-          body: list.map((copy) => <VisitorCard key={copy.id} copy={copy} card={cards.get(copy.cardId)} onOpen={onOpen} />),
-        }))
-        .filter((r) => r.filled);
+  const lists: readonly (readonly unknown[])[] = flow ?? rows;
+  const shown = lists.flatMap((list, row) => (list.length > 0 ? [row] : []));
+  const rootRef = useRef<HTMLDivElement>(null);
+  // The width is read off the first row drawn; with none (every card loose) there is nothing to stack.
+  const width = useRowWidth(rootRef, `${box.name}:${sorted ? "set" : "rows"}:${shown.length > 0}`);
+  const stack = useBoxStack({ boxId: box.name, sorted, width, tilesIn: (row) => lists[row]?.length ?? 0, cards });
+  const { status, restack, spreadRow, toggleRow, planOf, slotOf, spreadOf } = stack;
+  const item = (copy: Copy, slot?: StackSlot, onSection?: () => void) => {
+    const card = cards.get(copy.cardId);
+    if (!card) return null;
+    return (
+      <VisitorCard
+        key={copy.id}
+        copy={copy}
+        card={card}
+        pile={slot?.pile ?? false}
+        z={slot?.z}
+        stackRow={slot?.row ?? -1}
+        onSpread={spreadRow}
+        onSection={onSection}
+        onOpen={onOpen}
+      />
+    );
+  };
+  const filledRows = shown.map((row) => {
+    if (flow) {
+      const list = flow[row];
+      const kinds = list.map((t): TileKind => (t.kind === "divider" ? "divider" : "card"));
+      const plan = planOf(row, kinds, stack.sectionAt(row, list));
+      const body = list.map((t, i) => {
+        if (t.kind === "copy") {
+          const { slot, onSection } = stack.copyTile(plan, row, i, list);
+          return item(t.copy, slot, onSection);
+        }
+        return <BoxDividerTile key={t.key} tile={t} spread={stack.dividerSpread(plan, row, i, list, t)} />;
+      });
+      const count = list.reduce((n, t) => (t.kind === "copy" ? n + t.copy.quantity : n), 0);
+      return { row, count, plan, body };
+    }
+    const list = rows[row];
+    const plan = planOf(
+      row,
+      list.map((): TileKind => "card"),
+    );
+    return {
+      row,
+      count: list.reduce((n, c) => n + c.quantity, 0),
+      plan,
+      body: list.map((copy, i) => item(copy, slotOf(plan, row, i, list.length))),
+    };
+  });
   const looseCards = !flow && unsorted.length > 0 && (
     <div
       role="group"
       aria-label={filledRows.length > 0 ? "Cards not in a row" : undefined}
       className={filledRows.length > 0 ? "nb-box-plain mt-4" : "nb-box-plain"}
     >
-      <ul className="nb-box-cards !px-0">
-        {unsorted.map((copy) => (
-          <VisitorCard key={copy.id} copy={copy} card={cards.get(copy.cardId)} onOpen={onOpen} />
-        ))}
-      </ul>
+      <ul className="nb-box-cards !px-0">{unsorted.map((copy) => item(copy))}</ul>
     </div>
   );
   return (
-    <div>
+    <div ref={rootRef}>
+      <p role="status" className="sr-only">
+        {status}
+      </p>
       {filledRows.length > 0 ? (
         <div role="region" aria-label={`${box.name}, open`} className={flow ? "nb-box nb-box--sorted" : "nb-box"}>
-          {filledRows.map(({ row, count, body }) => (
-            <VisitorRow key={row} row={row} count={count}>
+          {filledRows.map(({ row, count, plan, body }) => (
+            <StackRow
+              key={row}
+              row={row}
+              count={count}
+              sorted={sorted}
+              plan={plan}
+              spreadHere={spreadOf(row)}
+              onToggle={() => toggleRow(row)}
+              onRestack={restack}
+            >
               {body}
-            </VisitorRow>
+            </StackRow>
           ))}
         </div>
       ) : (
@@ -943,39 +931,56 @@ export function ReadOnlyBoxDesk({
   );
 }
 
-/** A row for a visitor: the divider and its cards. Only a row with something in it is drawn. */
-function VisitorRow({ row, count, children }: { row: number; count: number; children: ReactNode }) {
-  const name = rowName(row);
-  return (
-    <div role="group" aria-label={`${name}, ${count} ${count === 1 ? "card" : "cards"}`} className="nb-box-row">
-      <div aria-hidden="true" className="nb-box-divider">
-        <span className="nb-box-tab" style={{ "--tab": TABS[row] } as CSSProperties}>
-          {name}
-        </span>
-        {count}
-      </div>
-      <ul className="nb-box-cards">{children}</ul>
-    </div>
-  );
-}
-
+/**
+ * A card for a visitor: pressed, it opens (a card in a pile of a stacked row spreads first, as the owner's does).
+ * Its quantity shows; it has no drag handle, no row picker and no id tooltip.
+ */
 function VisitorCard({
   copy,
   card,
+  pile = false,
+  z,
+  stackRow = -1,
+  onSpread,
+  onSection,
   onOpen,
 }: {
   copy: Copy;
-  card: Card | undefined;
+  card: Card;
+  /** NEO-805: the card stands in a stacked row's pile: only its edge shows, so the first press spreads. */
+  pile?: boolean;
+  /** Its place in a stacked row's pile (the front card is on top), or undefined in a row that is not stacked. */
+  z?: number;
+  /** The stacked row it stands in. */
+  stackRow?: number;
+  onSpread?: (row: number) => void;
+  /** In a box sorted by set, pressing a piled card does what pressing the divider heading its section does. */
+  onSection?: () => void;
   onOpen: (card: Card, copy: Copy) => void;
 }) {
-  if (!card) return null;
+  const { faceNode, onPress, onBlur, pressed } = useCardPress({
+    pile,
+    stackRow,
+    onSpread: onSpread ?? (() => undefined),
+    onSection,
+    open: () => onOpen(card, copy),
+  });
   return (
-    <li className="nb-box-card">
+    <li
+      className="nb-box-card"
+      data-pile={pile ? "true" : undefined}
+      data-spread={z !== undefined && !pile ? "true" : undefined}
+      style={z === undefined ? undefined : ({ "--z": z } as CSSProperties)}
+    >
       <button
+        ref={faceNode}
         type="button"
-        onClick={() => onOpen(card, copy)}
+        onClick={onPress}
+        onBlur={onBlur}
+        tabIndex={pile ? -1 : undefined}
         data-box-copy={copy.id}
-        aria-haspopup="dialog"
+        data-pressed={pressed ? "true" : undefined}
+        aria-haspopup={pile ? undefined : "dialog"}
         aria-label={havePocketLabel(card, [copy])}
         className="nb-box-face"
       >

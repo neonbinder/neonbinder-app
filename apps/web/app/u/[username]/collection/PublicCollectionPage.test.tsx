@@ -1078,7 +1078,8 @@ describe("a shared box is the open box, read-only (NEO-804)", () => {
     renderAt(BOX_URL);
     fireEvent.click(screen.getByRole("button", { name: "Dig deeper into Show box" }));
     expect(loadMore).not.toHaveBeenCalled();
-    expect(screen.getByRole("status").textContent).toBe("Loading more cards…");
+    // The box has its own status line too (what is spread out, NEO-805): the wait is the one with words.
+    expect(screen.getAllByRole("status").map((el) => el.textContent)).toContain("Loading more cards…");
   });
 
   it("an exhausted box offers no Dig deeper", () => {
