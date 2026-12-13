@@ -259,7 +259,7 @@
 - [BSC token reads/min](patterns_bsc_token_reads_per_minute_and_convex_log_stream.md) — "couldn't sign in to BSC" = browser-service 60/min per key; stream logs before the run
 - [dnd autoscroll hold](patterns_dnd_autoscroll_hold_and_box_gaps.md) — clock.runFor hold; over-nothing scrolls the active pane
 - [Parallel build per tick](patterns_parallel_build_followed_per_tick.md) — followParallelBuild: each k-of-N tick own 7 s + BSC; Stopping… first; end is plain 7 s
-- [Clipboard by paste, Vercel-only specs](patterns_clipboard_by_paste_and_vercel_only_request_specs.md) — paste into setContent field; previews always noindex
+- [Clipboard by paste, Vercel-only specs](patterns_clipboard_by_paste_and_vercel_only_request_specs.md) — paste into setContent; previews noindex; og plants cannot go red locally
 - [Seed hours span variable days](patterns_seed_relative_hours_span_variable_days.md) — now-minus-hours fixtures: day groups vary by clock; derive days from items
 - [Phone-fit rail, aria-hidden marker plants](patterns_phone_fit_rail_and_aria_hidden_marker_plants.md) — scroll list in, toBeInViewport ratio 1 per stop; aria-hidden "!" plant stays green, plant the h1/words
 - [Plant red leaves worker rows](patterns_plant_red_leaves_worker_rows_run_fresh.md) — mid-spec red leaves minted box/copies; final batch --fresh; Checklists tab re-drill

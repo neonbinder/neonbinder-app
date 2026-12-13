@@ -24,4 +24,11 @@ assert's message, and let CI prove it. Never a skip.
 deployment URLs). An "absent on /" negative is red on every preview; prove a path-scoped header
 rule with a header Vercel does not add (e.g. `Referrer-Policy`) instead.
 
+**`plant` cannot prove a new og assert locally** (NEO-804, `share-previews.spec.ts`): the spec is
+red on Vite dev at the FIRST og:title ("/"), so any planted break reads "RED (--expect not
+matched)". Don't spend a run on it. Local evidence instead: a scratchpad node script that imports
+`applyPreview`/`PREVIEWS` from `scripts/og-previews.mjs` and runs the spec's own `meta()` regex on
+the output (catches escaping such as `&#39;`); the rewrite order is pinned by
+`scripts/og-previews.test.mjs`. Say in the report that CI on the preview is the live proof.
+
 **How to apply:** Copy-button specs; og/meta/header specs (`scripts/og-previews.mjs`, `vercel.json`).
