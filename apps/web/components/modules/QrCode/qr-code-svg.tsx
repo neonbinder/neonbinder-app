@@ -1,5 +1,3 @@
-"use client";
-
 import { forwardRef, useMemo } from "react";
 import qrcode from "qrcode-generator";
 import type { DotShape, FinderPatternRenderer } from "./types";
@@ -25,6 +23,13 @@ interface QrCodeSvgProps {
    * printed SVG `<image>` can come out blank). Place it with `qrCenterBox`.
    */
   clearCenter?: boolean;
+  /**
+   * NEO-810 — vector content for the cleared centre, drawn inside the SVG on
+   * top of the white pad. Receives the square it should fill, in SVG units.
+   * Implies `clearCenter`. For a caller that must print with nothing a thermal
+   * driver can mis-rasterise (an HTML layer, transparency, a CSS filter).
+   */
+  renderCenter?: (box: { x: number; y: number; size: number }) => React.ReactNode;
   errorCorrectionLevel?: "L" | "M" | "Q" | "H";
   className?: string;
 }
@@ -120,12 +125,13 @@ export const QrCodeSvg = forwardRef<SVGSVGElement, QrCodeSvgProps>(
       centerText,
       centerImageSize = 0.3,
       clearCenter = false,
+      renderCenter,
       errorCorrectionLevel = "H",
       className,
     },
     ref,
   ) {
-    const hasCenter = Boolean(centerImage || centerText || clearCenter);
+    const hasCenter = Boolean(centerImage || centerText || clearCenter || renderCenter);
     const { dots, finders, moduleCount, cellSize } = useMemo(() => {
       const qr = qrcode(0, errorCorrectionLevel);
       qr.addData(data);
@@ -223,6 +229,7 @@ export const QrCodeSvg = forwardRef<SVGSVGElement, QrCodeSvgProps>(
               rx={cellSize * 0.4}
               fill={bgColor}
             />
+            {renderCenter?.({ x: imgX, y: imgY, size: imgSize })}
             {centerImage && (
               <image
                 href={centerImage}
