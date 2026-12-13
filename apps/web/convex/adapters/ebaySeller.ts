@@ -47,7 +47,9 @@ import {
   EBAY_CONTENT_LANGUAGE,
   EBAY_MARKETPLACE_ID,
   isRecord,
+  readEbayShippingFulfillments,
 } from "../lib/ebayListing";
+import type { SaleShipment } from "../lib/saleShipments";
 import { readCappedText } from "./bscSeller";
 
 /** The `credentials` site key for eBay. */
@@ -1314,4 +1316,27 @@ export async function getOrdersPage(
       total: typeof body.total === "number" ? body.total : null,
     },
   };
+}
+
+/**
+ * NEO-810 — `GET /sell/fulfillment/v1/order/{orderId}/shipping_fulfillment` →
+ * the order's shipments (`lib/ebayListing.readEbayShippingFulfillments`), or
+ * `undefined` when none are readable. A 404 reads as none (the order has no
+ * fulfilments eBay will show); any other failure is returned, so the poll
+ * holds its cursor and tries again.
+ */
+export async function getShippingFulfillments(
+  ctx: SessionCtx,
+  session: EbaySellerSession,
+  orderId: string,
+): Promise<EbayResult<SaleShipment[] | undefined>> {
+  const r = await send(ctx, session, {
+    operation: "getShippingFulfillments",
+    method: "GET",
+    path: `/sell/fulfillment/v1/order/${encodeURIComponent(orderId)}/shipping_fulfillment`,
+    timeoutMs: EBAY_TIMEOUTS_MS.read,
+    maxBytes: EBAY_MAX_BYTES.small,
+  });
+  if (!r.ok) return r.failure.httpStatus === 404 ? { ok: true, value: undefined } : r;
+  return { ok: true, value: readEbayShippingFulfillments(r.value.body) };
 }

@@ -91,6 +91,8 @@ import { internalAction, internalMutation, internalQuery } from "./_generated/se
 import { internal } from "./_generated/api";
 import { listingPlatformValidator, saleItemListedValidator, saleShipmentValidator } from "./schema";
 import { slotIds } from "./platformSlots";
+import { newScanPageToken } from "./shipmentTracking";
+import type { SaleShipment } from "./lib/saleShipments";
 import {
   applyCopyChanges,
   changeOf,
@@ -119,7 +121,7 @@ import {
   projectEbayOrder,
   type EbayProjectedOrder,
 } from "./lib/ebayListing";
-import { getOrdersPage, openEbaySellerSession, EBAY_ORDERS_PAGE } from "./adapters/ebaySeller";
+import { getOrdersPage, getShippingFulfillments, openEbaySellerSession, EBAY_ORDERS_PAGE } from "./adapters/ebaySeller";
 import {
   getSlab,
   listMySlabsPage,
@@ -388,7 +390,17 @@ const pollInputValidator = v.union(
   v.null(),
   v.object({
     cursorAt: v.number(),
-    stored: v.array(v.object({ orderId: v.string(), status: v.string(), orderDate: v.number() })),
+    stored: v.array(
+      v.object({
+        orderId: v.string(),
+        status: v.string(),
+        orderDate: v.number(),
+        /** NEO-810 — the stored order holds at least one shipment. */
+        hasShipments: v.boolean(),
+        /** NEO-810 — when the stored order was last written (MySlabs re-reads the stalest first). */
+        lastUpdated: v.number(),
+      }),
+    ),
     /**
      * NEO-520 — eBay: the date an order with no NB line must be placed on or
      * after to be stored (`ebayOrdersFloor`). Null for BSC, which has no floor.
@@ -460,7 +472,13 @@ export const pollInput = internalQuery({
       // only fail.
       stored: recent
         .filter((s) => s.platform === args.platform && !isTestSaleOrderId(s.orderId))
-        .map((s) => ({ orderId: s.orderId, status: s.status, orderDate: s.orderDate })),
+        .map((s) => ({
+          orderId: s.orderId,
+          status: s.status,
+          orderDate: s.orderDate,
+          hasShipments: (s.shipments?.length ?? 0) > 0,
+          lastUpdated: s.lastUpdated,
+        })),
     };
   },
 });
@@ -542,6 +560,7 @@ export function projectBscOrder(order: BscOrder, fallbackDate: number | null): P
       graded: item.productType !== null && item.productType !== "raw",
       ...(item.listed !== null ? { listed: item.listed } : {}),
     })),
+    ...(order.shipments !== undefined ? { shipments: order.shipments } : {}),
   };
 }
 
@@ -874,6 +893,10 @@ export async function recordOrderCore(
     totals: order.totals,
     items,
     lastUpdated: now,
+    // NEO-810 — shipments only when this read carried some: a read without
+    // them keeps the stored ones (never `shipments: undefined` in a patch,
+    // which would wipe them).
+    ...(order.shipments !== undefined && order.shipments.length > 0 ? { shipments: order.shipments } : {}),
   };
   const pullOpen = pullOpenOf({ platform: args.platform, status: order.status, items });
   let saleId: Id<"marketplaceSales">;
@@ -886,6 +909,8 @@ export async function recordOrderCore(
       ...doc,
       ...(pullOpen ? { pullOpen } : {}),
       firstSeenAt: now,
+      // NEO-810 — the order's own buyer-page token, minted once, here only.
+      trackPageToken: newScanPageToken(),
     });
   }
   const toApply =
@@ -894,6 +919,24 @@ export async function recordOrderCore(
       : [];
   return { saleId, toApply };
 }
+
+/**
+ * NEO-810 — how many shipments the stored order holds (0 when it is not
+ * stored): the eBay poll compares it with the order's `fulfillmentHrefs`.
+ */
+export const storedShipmentCount = internalQuery({
+  args: { ownerId: v.string(), platform: listingPlatformValidator, orderId: v.string() },
+  returns: v.number(),
+  handler: async (ctx, args) => {
+    const row = await ctx.db
+      .query("marketplaceSales")
+      .withIndex("by_owner_platform_order", (q) =>
+        q.eq("ownerId", args.ownerId).eq("platform", args.platform).eq("orderId", args.orderId),
+      )
+      .unique();
+    return row?.shipments?.length ?? 0;
+  },
+});
 
 /** The poll's upsert of one order (`recordOrderCore` behind the poll gate). */
 export const recordOrder = internalMutation({
@@ -1712,6 +1755,10 @@ async function pollEbaySteps(
   let newest = input.cursorAt;
   let complete = false;
   let note: string | null = null;
+  // NEO-810 — a shipping_fulfillment read that failed: the order is stored
+  // without shipments, the rest of the page is still read, and the cursor
+  // stays put so the next poll reads that order again.
+  let shipmentReadFailed: { message: string } | null = null;
   for (let page = 0; page < MAX_HISTORY_PAGES; page += 1) {
     const read = await getOrdersPage(ctx, session, { filter, offset: page * EBAY_ORDERS_PAGE });
     if (!read.ok) return await finish(undefined, read.failure);
@@ -1739,7 +1786,22 @@ async function pollEbaySteps(
       if (projected.unreadableLines > 0) {
         note = `Order ${order.orderNo} has ${projected.unreadableLines} line(s) NeonBinder can't read; the rest were applied.`;
       }
-      const recorded = await ctx.runMutation(internal.listingSales.recordOrder, { ...args, order });
+      // NEO-810 — eBay lists one `fulfillmentHrefs` entry per shipping
+      // fulfilment. The tracking is read only for an order that lists more
+      // than NB holds; none listed, or all held, is no call at all.
+      let shipments: SaleShipment[] | undefined;
+      if (projected.fulfillmentHrefCount > 0) {
+        const held = await ctx.runQuery(internal.listingSales.storedShipmentCount, { ...args, orderId: order.orderId });
+        if (shipmentReadFailed === null && projected.fulfillmentHrefCount > held) {
+          const fulfilled = await getShippingFulfillments(ctx, session, order.orderId);
+          if (fulfilled.ok) shipments = fulfilled.value;
+          else shipmentReadFailed = fulfilled.failure;
+        }
+      }
+      const recorded = await ctx.runMutation(internal.listingSales.recordOrder, {
+        ...args,
+        order: shipments !== undefined ? { ...order, shipments } : order,
+      });
       if (recorded.saleId === null) {
         standDown();
         return report;
@@ -1759,6 +1821,9 @@ async function pollEbaySteps(
       break;
     }
   }
+  // NEO-810 — a failed tracking read holds the cursor (and never stamps the
+  // catch-up): the poll is redone and reads that order's tracking again.
+  if (shipmentReadFailed !== null) return await finish(undefined, shipmentReadFailed);
   if (!complete && input.rewound) {
     // NEO-520: the catch-up ran out of pages with no failure. Give it up:
     // stamp the version, leave the cursor where it was stored.
@@ -1783,6 +1848,8 @@ const myslabsSlabInputValidator = v.object({
   priceCents: v.union(v.number(), v.null()),
   shippingCents: v.union(v.number(), v.null()),
   soldAtMs: v.union(v.number(), v.null()),
+  /** NEO-810 — `payment.tracking_number`, already held to the stored shape (no carrier, no date). */
+  trackingNumber: v.optional(v.string()),
 });
 
 /** How a read slab was taken: not stored, the owner stopped listing under it, or stored with these lines to apply. */
@@ -1885,6 +1952,7 @@ export const recordMyslabsSlab = internalMutation({
           ...(slab.title !== null ? { listed: { title: slab.title } } : {}),
         },
       ],
+      ...(slab.trackingNumber !== undefined ? { shipments: [{ trackingNumber: slab.trackingNumber }] } : {}),
     };
     const recorded = await recordOrderCore(ctx, { ownerId, platform: "myslabs", order });
     if (recorded.saleId === null) return none("standDown");
@@ -1904,6 +1972,7 @@ function myslabsSlabInput(slab: MyslabsSlab): typeof myslabsSlabInputValidator.t
     priceCents: slab.priceCents,
     shippingCents: slab.shippingCents,
     soldAtMs: myslabsSoldDateMs(slab.soldDate),
+    ...(slab.trackingNumber !== undefined ? { trackingNumber: slab.trackingNumber } : {}),
   };
 }
 
@@ -1933,6 +2002,15 @@ export async function recordAndApplyMyslabsSlab(
   return { kind: "stored", applied };
 }
 
+/**
+ * NEO-810 — MySlabs adds a slab's tracking number later and says nothing when
+ * it does, so the poll looks again for a paid sale with no shipment: only
+ * within this window of the sale, and for at most this many sales per poll
+ * (the stalest first), so a seller's old sales cost no calls.
+ */
+export const MYSLABS_TRACKING_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+export const MYSLABS_TRACKING_READS_PER_POLL = 5;
+
 /** A failure that ends the whole poll: every later call would fail the same way. */
 const MYSLABS_POLL_STOPPING: ReadonlySet<string> = new Set(["signed_out", "paused", "no_token", "notConfigured", "notSeller", "throttled"]);
 
@@ -1958,6 +2036,8 @@ async function pollMyslabsSteps(
   if (!opened.ok) return await finish(undefined, opened.failure);
   const session = opened.value;
   const seen = new Set<string>();
+  // NEO-810 — slabs the sold list already carried a tracking number for.
+  const seenWithTracking = new Set<string>();
   let newest = input.cursorAt;
   let reachedCursor = false;
   let failed: { message: string } | null = null;
@@ -1983,6 +2063,7 @@ async function pollMyslabsSteps(
       }
       if (paidAt !== null) newest = Math.max(newest, paidAt);
       seen.add(slab.id);
+      if (slab.trackingNumber !== undefined) seenWithTracking.add(slab.id);
       if ((await take(slab)) === "standDown") {
         standDown();
         return report;
@@ -1991,12 +2072,29 @@ async function pollMyslabsSteps(
     if (read.value.length < MYSLABS_PAGE_COUNT) reachedCursor = true;
   }
 
-  let refreshed = 0;
+  // The stored orders to re-read through `getSlab`: a few still awaiting
+  // payment (`MAX_OPEN_ORDER_REFRESH`), then (NEO-810) a few paid ones with no
+  // shipment yet, so the tracking number MySlabs adds later is picked up.
+  const reread: string[] = [];
   for (const s of input.stored) {
-    if (refreshed >= MAX_OPEN_ORDER_REFRESH) break;
+    if (reread.length >= MAX_OPEN_ORDER_REFRESH) break;
     if (isFinalOrderStatus(s.status, "myslabs") || seen.has(s.orderId)) continue;
-    refreshed += 1;
-    const read = await getSlab(ctx, session, s.orderId);
+    reread.push(s.orderId);
+  }
+  const now = Date.now();
+  const awaitingTracking = input.stored
+    .filter(
+      (s) =>
+        s.status === MYSLABS_SALE_STATUS.paid &&
+        !s.hasShipments &&
+        now - s.orderDate < MYSLABS_TRACKING_WINDOW_MS &&
+        !seenWithTracking.has(s.orderId),
+    )
+    .sort((a, b) => a.lastUpdated - b.lastUpdated)
+    .slice(0, MYSLABS_TRACKING_READS_PER_POLL);
+  for (const s of awaitingTracking) reread.push(s.orderId);
+  for (const orderId of reread) {
+    const read = await getSlab(ctx, session, orderId);
     report.ordersRead += 1;
     if (!read.ok) {
       failed = read.failure;

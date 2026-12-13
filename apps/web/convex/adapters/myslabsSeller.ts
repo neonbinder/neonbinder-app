@@ -41,6 +41,7 @@ import { actionBscIdTokenSource, resolveBscTarget } from "../lib/bscHttp";
 import { signForFake } from "../lib/fakeMarketplace";
 import { COPY_PHOTO_TOKEN_PLACEHOLDER, redactSensitive } from "../lib/redactMarketplaceText";
 import { MYSLABS_PAGE_COUNT, myslabsThrottleWaitMs, myslabsValueToCents } from "../lib/myslabsListing";
+import { readTrackingNumber } from "../lib/saleShipments";
 import { readCappedText } from "./bscSeller";
 
 /** The `credentials` site key for MySlabs. */
@@ -431,8 +432,9 @@ export function isMyslabsSlabId(value: string): boolean {
 }
 
 /**
- * The few fields of a slab NB reads. Never the payment or the buyer: nothing
- * in the drain needs them, and they are not read here.
+ * The few fields of a slab NB reads. Never the buyer, and of the payment only
+ * `tracking_number` (NEO-810): not the buyer, the address, the invoice or the
+ * amounts.
  */
 export interface MyslabsSlab {
   /** Decimal text. */
@@ -449,6 +451,11 @@ export interface MyslabsSlab {
   priceCents: number | null;
   shippingCents: number | null;
   allowOffer: boolean | null;
+  /**
+   * NEO-810 — `payment.tracking_number`, only when it is 8-40 letters and
+   * digits (else absent). MySlabs names no carrier and no shipped date.
+   */
+  trackingNumber?: string;
 }
 
 function idText(value: unknown): string | null {
@@ -462,6 +469,7 @@ export function readMyslabsSlab(raw: unknown): MyslabsSlab | null {
   if (!isRecord(raw)) return null;
   const id = idText(raw.id);
   if (id === null) return null;
+  const trackingNumber = isRecord(raw.payment) ? readTrackingNumber(raw.payment.tracking_number) : null;
   return {
     id,
     externalId: typeof raw.external_id === "string" && raw.external_id.length > 0 ? raw.external_id.slice(0, 255) : null,
@@ -473,6 +481,7 @@ export function readMyslabsSlab(raw: unknown): MyslabsSlab | null {
     priceCents: myslabsValueToCents(raw.price),
     shippingCents: myslabsValueToCents(raw.shipping_cost),
     allowOffer: typeof raw.allow_offer === "boolean" ? raw.allow_offer : null,
+    ...(trackingNumber !== null ? { trackingNumber } : {}),
   };
 }
 

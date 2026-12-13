@@ -189,6 +189,8 @@ interface RawOrder {
   cancel?: string;
   created?: number;
   modified?: number;
+  /** NEO-810 — how many `fulfillmentHrefs` eBay lists (absolute URLs, as eBay's are). */
+  hrefs?: number;
 }
 function raw(o: RawOrder) {
   return {
@@ -198,6 +200,14 @@ function raw(o: RawOrder) {
     orderPaymentStatus: o.payment ?? "PAID",
     orderFulfillmentStatus: o.fulfillment ?? "NOT_STARTED",
     ...(o.cancel ? { cancelStatus: { cancelState: o.cancel } } : {}),
+    ...(o.hrefs
+      ? {
+          fulfillmentHrefs: Array.from(
+            { length: o.hrefs },
+            (_, i) => `https://elsewhere.invalid/sell/fulfillment/v1/order/${o.orderId}/shipping_fulfillment/F${i + 1}`,
+          ),
+        }
+      : {}),
     pricingSummary: { priceSubtotal: { value: "10.00" }, deliveryCost: { value: "1.00" }, total: { value: "11.00" } },
     buyer: { username: "buyer-handle-123" },
     fulfillmentStartInstructions: [{ shippingStep: { shipTo: { fullName: "Hidden Buyer", contactAddress: { addressLine1: "1 Private Rd" } } } }],
@@ -216,10 +226,21 @@ let pages: unknown[][] = [[]];
 let failPage: number | null = null;
 /** When > 0 every page claims another follows. */
 let alwaysMore = false;
+/** NEO-810 — `shipping_fulfillment` answers by order id, every host+path the poll asked, and a switch to fail them. */
+let fulfillments: Record<string, unknown> = {};
+let fulfillmentCalls: string[] = [];
+let failFulfillment: number | null = null;
 
 function stubOrders() {
   vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
     const u = new URL(String(url));
+    const ful = /^\/sell\/fulfillment\/v1\/order\/([^/]+)\/shipping_fulfillment$/.exec(u.pathname);
+    if (ful) {
+      fulfillmentCalls.push(`${u.host}${u.pathname}`);
+      if (failFulfillment !== null) return new Response("{}", { status: failFulfillment });
+      const body = fulfillments[decodeURIComponent(ful[1])];
+      return body === undefined ? new Response("{}", { status: 404 }) : Response.json(body);
+    }
     if (u.pathname !== "/sell/fulfillment/v1/order") throw new Error(`unexpected ${u.pathname}`);
     const offset = Number(u.searchParams.get("offset"));
     requests.push({
@@ -258,6 +279,9 @@ beforeEach(() => {
   pages = [[]];
   failPage = null;
   alwaysMore = false;
+  fulfillments = {};
+  fulfillmentCalls = [];
+  failFulfillment = null;
   vi.stubEnv("EBAY_CLIENT_ID", "cid");
   vi.stubEnv("EBAY_RU_NAME", "ru");
   vi.stubEnv("EBAY_ENVIRONMENT", "sandbox");
@@ -1314,5 +1338,170 @@ describe("a new state row is stamped with the current read version at insert (NE
     });
     await save(t);
     expect(await row(t)).toMatchObject({ dormant: "sellerConflict", orderReadVersion: ORDER_READ_VERSION.ebay });
+  });
+});
+
+
+describe("shipping fulfilments (NEO-810)", () => {
+  clockAt(LEGACY_NOW);
+  async function listed() {
+    const s = await setup();
+    await add(s, s.cardId, { homeId: s.box, condition: "Near Mint", quantity: 10 });
+    await startEbay(s);
+    await link(s, s.cardId, "NM");
+    return s;
+  }
+  const lines = (s: S) => [{ legacyItemId: "L1", sku: SKU(s) }];
+  const ful = (...entries: Array<Record<string, unknown>>) => ({ fulfillments: entries, total: entries.length });
+  const one = { fulfillmentId: "F1", shipmentTrackingNumber: "9400111899223197428490", shippingCarrierCode: "USPS", shippedDate: "2026-12-10T15:30:00.000Z" };
+
+  test("an order with no fulfillmentHrefs costs no call, and stores no shipments", async () => {
+    const s = await listed();
+    pages = [[raw({ orderId: "ORD-1", lines: lines(s) })]];
+    await poll(s);
+    expect(fulfillmentCalls).toEqual([]);
+    expect((await sales(s))[0].shipments).toBeUndefined();
+  });
+
+  test("an order that lists more fulfilments than NB holds is read: number, carrier case-folded and date are stored, nothing else", async () => {
+    const s = await listed();
+    fulfillments["ORD-1"] = ful(one, {
+      fulfillmentId: "F2",
+      shipmentTrackingNumber: "1Z999AA10123456784",
+      shippingCarrierCode: "Ups",
+      shippedDate: "2026-12-11T10:00:00Z",
+      shipTo: { fullName: "Hidden Buyer" },
+    });
+    pages = [[raw({ orderId: "ORD-1", lines: lines(s), hrefs: 2 })]];
+    await poll(s);
+    expect(fulfillmentCalls).toHaveLength(1);
+    expect((await sales(s))[0].shipments).toEqual([
+      { trackingNumber: "9400111899223197428490", carrier: "usps", shippedAt: Date.parse("2026-12-10T15:30:00.000Z") },
+      { trackingNumber: "1Z999AA10123456784", carrier: "ups", shippedAt: Date.parse("2026-12-11T10:00:00Z") },
+    ]);
+    expect(JSON.stringify(await sales(s))).not.toContain("Hidden Buyer");
+  });
+
+  test("the URL is built from the order id on the configured eBay host, never from a fulfillmentHrefs entry", async () => {
+    const s = await listed();
+    fulfillments["ORD-1"] = ful(one);
+    pages = [[raw({ orderId: "ORD-1", lines: lines(s), hrefs: 1 })]];
+    await poll(s);
+    expect(fulfillmentCalls).toEqual(["api.sandbox.ebay.com/sell/fulfillment/v1/order/ORD-1/shipping_fulfillment"]);
+    expect(fulfillmentCalls.join()).not.toContain("elsewhere.invalid");
+  });
+
+  test("an unknown carrier code is stored as other; none at all stores no carrier", async () => {
+    const s = await listed();
+    fulfillments["ORD-1"] = ful(
+      { ...one, shippingCarrierCode: "ONTRAC" },
+      { fulfillmentId: "F2", shipmentTrackingNumber: "ABCDEFGH12" },
+    );
+    pages = [[raw({ orderId: "ORD-1", lines: lines(s), hrefs: 2 })]];
+    await poll(s);
+    const [sale] = await sales(s);
+    expect(sale.shipments?.[0].carrier).toBe("other");
+    expect(sale.shipments?.[1]).toEqual({ trackingNumber: "ABCDEFGH12" });
+  });
+
+  test("read defensively: a missing number or a bad one drops that fulfilment; a missing body field never throws", async () => {
+    const s = await listed();
+    fulfillments["ORD-1"] = ful({ fulfillmentId: "F1" }, { ...one, shipmentTrackingNumber: "short" }, { ...one, shipmentTrackingNumber: 123456789012 });
+    pages = [[raw({ orderId: "ORD-1", lines: lines(s), hrefs: 3 })]];
+    const report = await poll(s);
+    expect(report.error).toBeNull();
+    expect((await sales(s))[0].shipments).toBeUndefined();
+    // A body that is not the documented shape at all.
+    fulfillments["ORD-2"] = { nonsense: true };
+    pages = [[raw({ orderId: "ORD-2", lines: lines(s), hrefs: 1 })]];
+    expect((await poll(s)).error).toBeNull();
+  });
+
+  test("at most 5 shipments are stored", async () => {
+    const s = await listed();
+    fulfillments["ORD-1"] = ful(...Array.from({ length: 8 }, (_, i) => ({ ...one, fulfillmentId: `F${i}`, shipmentTrackingNumber: `TRACK00000${i}` })));
+    pages = [[raw({ orderId: "ORD-1", lines: lines(s), hrefs: 8 })]];
+    await poll(s);
+    expect((await sales(s))[0].shipments).toHaveLength(5);
+  });
+
+  test("no call when the stored shipments already cover the hrefs; one more href reads again and replaces them", async () => {
+    const s = await listed();
+    fulfillments["ORD-1"] = ful(one);
+    pages = [[raw({ orderId: "ORD-1", lines: lines(s), hrefs: 1 })]];
+    await poll(s);
+    expect(fulfillmentCalls).toHaveLength(1);
+    // The order is modified for another reason: same single href, nothing to read.
+    pages = [[raw({ orderId: "ORD-1", lines: lines(s), hrefs: 1, modified: NOW + 50_000 })]];
+    await poll(s);
+    expect(fulfillmentCalls).toHaveLength(1);
+    // A second package: hrefs 2 > stored 1.
+    fulfillments["ORD-1"] = ful(one, { ...one, fulfillmentId: "F2", shipmentTrackingNumber: "ABCDEFGH12" });
+    pages = [[raw({ orderId: "ORD-1", lines: lines(s), hrefs: 2, modified: NOW + 60_000 })]];
+    await poll(s);
+    expect(fulfillmentCalls).toHaveLength(2);
+    expect((await sales(s))[0].shipments?.map((x) => x.trackingNumber)).toEqual(["9400111899223197428490", "ABCDEFGH12"]);
+  });
+
+  test("a failed fulfilment read holds the cursor, still stores the order, and the next poll reads it again", async () => {
+    const s = await listed();
+    const before = (await state(s))?.orderCursorAt;
+    const base = Math.floor((await state(s))!._creationTime);
+    fulfillments["ORD-1"] = ful(one);
+    failFulfillment = 500;
+    pages = [[raw({ orderId: "ORD-1", lines: lines(s), hrefs: 1, modified: base + 100 })]];
+    const report = await poll(s);
+    expect(report.error).toBeTruthy();
+    expect((await state(s))?.orderCursorAt).toBe(before);
+    expect((await sales(s))[0].shipments).toBeUndefined();
+    expect(report.ordersStored).toBe(1);
+    failFulfillment = null;
+    const again = await poll(s);
+    expect(again.error).toBeNull();
+    expect(fulfillmentCalls.length).toBeGreaterThan(1);
+    expect((await sales(s))[0].shipments).toHaveLength(1);
+    expect((await state(s))?.orderCursorAt).toBe(base + 100);
+  });
+
+  test("a failed read never stamps a catch-up as exhausted", async () => {
+    const s = await setup();
+    await add(s, s.cardId, { homeId: s.box, condition: "Near Mint", quantity: 10 });
+    await startEbay(s, { readVersion: null });
+    await link(s, s.cardId, "NM");
+    failFulfillment = 500;
+    pages = [[raw({ orderId: "ORD-1", lines: lines(s), hrefs: 1 })]];
+    alwaysMore = true;
+    const report = await poll(s);
+    expect(report.error).toBeTruthy();
+    expect((await state(s))?.orderReadVersion).toBeUndefined();
+    expect((await state(s))?.orderCursorAt).toBeUndefined();
+    // Control: with no failure the same read is stamped (the catch-up ran out of pages).
+    failFulfillment = null;
+    fulfillments["ORD-1"] = ful(one);
+    await poll(s);
+    expect((await state(s))?.orderReadVersion).toBe(ORDER_READ_VERSION.ebay);
+  });
+
+  test("a 404 reads as no shipments and does not hold the cursor", async () => {
+    const s = await listed();
+    const base = Math.floor((await state(s))!._creationTime);
+    pages = [[raw({ orderId: "ORD-1", lines: lines(s), hrefs: 1, modified: base + 200 })]];
+    const report = await poll(s);
+    expect(report.error).toBeNull();
+    expect((await state(s))?.orderCursorAt).toBe(base + 200);
+  });
+
+  test("a re-read without shipments keeps the stored ones; the order's token is minted once", async () => {
+    const s = await listed();
+    fulfillments["ORD-1"] = ful(one);
+    pages = [[raw({ orderId: "ORD-1", lines: lines(s), hrefs: 1 })]];
+    await poll(s);
+    const first = (await sales(s))[0];
+    expect(first.trackPageToken).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    pages = [[raw({ orderId: "ORD-1", lines: lines(s), fulfillment: "FULFILLED", modified: NOW + 70_000 })]];
+    await poll(s);
+    const after = (await sales(s))[0];
+    expect(after.shipments).toEqual(first.shipments);
+    expect(after.trackPageToken).toBe(first.trackPageToken);
   });
 });

@@ -19,6 +19,7 @@ import {
   getOptedInPrograms,
   deleteOffer,
   getOrdersPage,
+  getShippingFulfillments,
   getPolicies,
   getShippingServices,
   openEbaySellerSession,
@@ -751,6 +752,45 @@ describe("request shapes and headers", () => {
     expect(seen[0].url.searchParams.get("offset")).toBe("200");
     const last = await getOrdersPage(noCredentialCalls, session(), { filter: "f", offset: 0 });
     expect(last).toEqual({ ok: true, value: { orders: [], more: false, total: null } });
+  });
+});
+
+describe("getShippingFulfillments (NEO-810)", () => {
+  const body = {
+    fulfillments: [{ fulfillmentId: "F1", shipmentTrackingNumber: "9400111899223197428490", shippingCarrierCode: "USPS", shippedDate: "2026-12-10T15:30:00.000Z", lineItems: [] }],
+    total: 1,
+  };
+
+  test("asks for the order's own shipping_fulfillment path and narrows the answer", async () => {
+    answers.push(json(body));
+    const r = await getShippingFulfillments(noCredentialCalls, session(), "27-12345-67890");
+    expect(seen[0].url.pathname).toBe("/sell/fulfillment/v1/order/27-12345-67890/shipping_fulfillment");
+    expect(seen[0].init.method).toBe("GET");
+    expect(r).toEqual({
+      ok: true,
+      value: [{ trackingNumber: "9400111899223197428490", carrier: "usps", shippedAt: Date.parse("2026-12-10T15:30:00.000Z") }],
+    });
+  });
+
+  test("the order id is encoded into the path, so it cannot name another route", async () => {
+    answers.push(json(body));
+    await getShippingFulfillments(noCredentialCalls, session(), "a/../b?x=1");
+    expect(seen[0].url.pathname).toBe("/sell/fulfillment/v1/order/a%2F..%2Fb%3Fx%3D1/shipping_fulfillment");
+    expect(seen[0].url.search).toBe("");
+  });
+
+  test("a 404 is no shipments, not a failure; a 500 is a failure", async () => {
+    answers.push(json({ errors: [{ errorId: 32100 }] }, 404));
+    expect(await getShippingFulfillments(noCredentialCalls, session(), "O1")).toEqual({ ok: true, value: undefined });
+    answers.push(json({}, 500), json({}, 500));
+    expect(await getShippingFulfillments(noCredentialCalls, session(), "O1")).toMatchObject({ ok: false, failure: { httpStatus: 500 } });
+  });
+
+  test("an answer that is not the documented shape is no shipments, never a throw", async () => {
+    for (const odd of [{}, { fulfillments: "x" }, [], null, { fulfillments: [null, 5, {}] }]) {
+      answers.push(json(odd));
+      expect(await getShippingFulfillments(noCredentialCalls, session(), "O1")).toEqual({ ok: true, value: undefined });
+    }
   });
 });
 

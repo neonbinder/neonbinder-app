@@ -349,6 +349,22 @@ describe("narrowing", () => {
     });
   });
 
+  test("NEO-810: of the payment only tracking_number is read, held to 8-40 letters and digits; no carrier, no date", () => {
+    const withPay = (payment: unknown) => readMyslabsSlab({ ...SLAB, payment });
+    expect(withPay({ tracking_number: "9400111899223197428490", buyer: "Jane Smith", buyer_shipping_address: { line1: "1 Main" } })).toMatchObject({
+      trackingNumber: "9400111899223197428490",
+    });
+    const text = JSON.stringify(withPay({ tracking_number: "9400111899223197428490", buyer: "Jane Smith", buyer_email: "j@example.com", buyer_shipping_address: { line1: "1 Main" }, invoice_id: "INV9" }));
+    for (const leak of ["Jane Smith", "j@example.com", "1 Main", "INV9", "carrier"]) expect(text).not.toContain(leak);
+    for (const bad of ["1234567", "has space 1234", "x".repeat(41), "", null, 12345678901, undefined]) {
+      expect(withPay({ tracking_number: bad })?.trackingNumber).toBeUndefined();
+    }
+    expect(withPay({ tracking_number: "x".repeat(40) })?.trackingNumber).toBe("x".repeat(40));
+    expect(withPay(null)?.trackingNumber).toBeUndefined();
+    expect(withPay("not an object")?.trackingNumber).toBeUndefined();
+    expect(readMyslabsSlab(SLAB)).not.toHaveProperty("trackingNumber");
+  });
+
   test("a slab with no readable id is not a slab; a list skips such entries and is capped", () => {
     expect(readMyslabsSlab({ title: "x" })).toBeNull();
     expect(readMyslabsSlab({ id: "abc" })).toBeNull();
