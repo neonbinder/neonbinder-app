@@ -16,15 +16,22 @@
  * list padded `PAD` across, so a row fits when
  * `n * TILE + (n - 1) * GAP + PAD <= width`.
  *
- * When it does not, two regimes:
- * - Overlap: dividers stay full size; a card standing right after a card
- *   advances by `step` (not the whole `FULL`), every other tile advances by
- *   `FULL`. `step` is solved to fill the width and clamped to
- *   [`MIN_EDGE`, `FULL`].
- * - Edge-on: when `step` would drop below `MIN_EDGE` the cards are strips
- *   `MIN_EDGE` wide and each divider shrinks to a strip of its own width
- *   (its name written sideways), solved so the row fits.
- * Tiles in an open section (`spread`) keep their full size and gap in both.
+ * When it does not, the row collapses a little more with every tile, in this
+ * order, each phase starting where the last one ends (no jump):
+ * 1. Overlap: dividers stay full size; a card standing right after a card
+ *    advances by `step` (not the whole `FULL`), every other tile advances by
+ *    `FULL`. `step` is solved to fill the width, down to `MIN_EDGE`.
+ * 2. Front cards narrow: the cards are strips `MIN_EDGE` wide and the
+ *    dividers still full size; the width left over goes to each section's
+ *    front card (the card first in the row or right after a divider), its
+ *    `head`, which narrows from `TILE` to `MIN_EDGE` as tiles are added.
+ * 3. Dividers edge-on: the dividers share what the strips leave, each
+ *    shrinking from `TILE` to `MIN_DIVIDER_EDGE`, its name written sideways.
+ * 4. Card edges: the dividers hold at `MIN_DIVIDER_EDGE` and the card step is
+ *    solved as a fraction of a pixel from what is left. Nothing is ever
+ *    clipped: the row always fits one line (or, with a section spread wider
+ *    than the row, wraps).
+ * Tiles in an open section (`spread`) keep their full size and gap in all.
  */
 
 /** A tile's width, today's card and divider. */
@@ -37,8 +44,10 @@ export const PAD = 20;
 export const FULL = TILE + GAP;
 /** The thinnest a card's edge gets. */
 export const MIN_EDGE = 3;
-/** The thinnest an edge-on divider gets: a line of sideways 11px lettering. */
-export const MIN_DIVIDER_EDGE = 14;
+/** The thinnest an edge-on divider gets: a 24px target (WCAG 2.5.8) holding a line of sideways 11px lettering. */
+export const MIN_DIVIDER_EDGE = 24;
+/** A card's step never reaches 0, however many cards stand in a row (it is a fraction of a pixel by then). */
+const TINY = 0.01;
 
 export type TileKind = "card" | "divider";
 
@@ -71,11 +80,19 @@ export function sectionOf(kinds: readonly TileKind[], index: number): Section {
   return { start: index, end: Math.max(end, index + 1) };
 }
 
-/** What the CSS needs: the card advance, and the divider's width once it is edge-on (null while dividers are full size). */
+/**
+ * What the CSS needs: the card advance, the width of each section's front
+ * card, and the divider's width once the cards are strips (null while the
+ * cards still overlap and the dividers are full size).
+ */
 export interface StackLayout {
   step: number;
+  head: number;
   edge: number | null;
 }
+
+/** Rounds down to a hundredth of a pixel, so the sum of the pieces never passes the width. */
+const floor2 = (x: number) => Math.floor(x * 100) / 100;
 
 /**
  * Solves a row that does not fit. `spread` is the open section, whose tiles
@@ -93,27 +110,51 @@ export function stackLayout(kinds: readonly TileKind[], width: number, spread: S
     else fixed += FULL;
   }
   if (overlapped === 0) {
-    if (fixed <= width) return { step: FULL, edge: null };
+    if (fixed <= width) return { step: FULL, head: TILE, edge: null };
   } else {
     const step = Math.floor((width - fixed) / overlapped);
-    if (step >= MIN_EDGE) return { step: Math.min(step, FULL), edge: null };
+    if (step >= MIN_EDGE) return { step: Math.min(step, FULL), head: TILE, edge: null };
   }
 
-  // Edge-on: every card outside the open section is a strip, every divider outside it shares what is left.
-  let strips = PAD;
+  // What the cards and dividers outside the open section leave to share.
+  let rest = PAD;
   let dividers = 0;
+  let heads = 0;
+  let strips = 0;
   for (let i = 0; i < n; i++) {
     const afterSpread = i > 0 && inSpread(i - 1);
-    if (inSpread(i)) strips += i === 0 ? TILE : FULL;
-    else if (kinds[i] === "card") strips += MIN_EDGE + (afterSpread ? GAP : 0);
+    if (inSpread(i)) rest += i === 0 ? TILE : FULL;
     else {
-      dividers += 1;
-      if (afterSpread) strips += GAP;
+      if (afterSpread) rest += GAP;
+      if (kinds[i] === "divider") dividers += 1;
+      else {
+        strips += 1;
+        if (i === 0 || kinds[i - 1] === "divider") heads += 1;
+      }
     }
   }
-  if (dividers === 0) return { step: MIN_EDGE, edge: null };
-  const edge = Math.floor((width - strips) / dividers);
-  return { step: MIN_EDGE, edge: Math.min(TILE, Math.max(MIN_DIVIDER_EDGE, edge)) };
+
+  // No dividers outside the section: only the cards give, as a fraction. Nothing to overlap means nothing to solve.
+  if (dividers === 0) {
+    if (overlapped === 0) return { step: FULL, head: TILE, edge: null };
+    return { step: Math.max(TINY, floor2((width - fixed) / overlapped)), head: TILE, edge: null };
+  }
+
+  // The dividers' edge if every card outside the section were a bare strip, before any clamp.
+  const raw = (width - rest - strips * MIN_EDGE) / dividers;
+  // Front cards narrow: the dividers stay whole, and each front card takes its share of what is over.
+  if (raw >= TILE) {
+    const head = heads === 0 ? MIN_EDGE : Math.min(TILE, MIN_EDGE + floor2(((raw - TILE) * dividers) / heads));
+    return { step: MIN_EDGE, head, edge: TILE };
+  }
+  // Dividers edge-on.
+  if (raw >= MIN_DIVIDER_EDGE) return { step: MIN_EDGE, head: MIN_EDGE, edge: Math.floor(raw) };
+  // Card edges: the dividers hold, and the strips share what is left.
+  const step =
+    strips === 0
+      ? MIN_EDGE
+      : Math.min(MIN_EDGE, Math.max(TINY, floor2((width - rest - dividers * MIN_DIVIDER_EDGE) / strips)));
+  return { step, head: step, edge: MIN_DIVIDER_EDGE };
 }
 
 /** How a row is drawn. */

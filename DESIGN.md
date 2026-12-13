@@ -234,6 +234,7 @@ A notice ink also stands alone as text on a dialog's `raised-deep` ground, with 
 | `notice-danger-ink` | `field` | an error in its own well inside a Match Cards tile | 5.53:1 | 5.92:1 |
 | `notice-danger-ink` | its own `notice-danger-bg` over `surface` / `raised` / `raised-deep` / `field` | a danger banner | 5.96:1 / 4.88:1 / 5.53:1 / 5.56:1 | 5.11:1 |
 | `notice-danger-rule` | `surface` / `raised` | a danger banner's edge (3:1 for a mark) | 4.40:1 / 3.26:1 | 5.58:1 / 5.92:1 |
+| `focus` (#7A2BD9, light) | kraft (#E7DFCC, a box's cardboard) | the focus ring on My Boxes' stacked-row buttons: a row's column, a divider (3:1 for a mark) | n/a (dark rings with `kraft-ink`) | 4.98:1 |
 
 ### State that differs by mode
 
@@ -361,8 +362,8 @@ Crisp, solid and few. One neon fill per decision. Every action button is `NeonBu
 - **Internal Padding:** 16px; 32px on marketing panels.
 
 ### Stacked box rows (My Boxes)
-A box row too full for one line stacks like cards standing in a real box: cards overlap by a step solved to fill the row (down to a 3px edge), and the row's left column and each divider become buttons that spread out that row or just the cards behind that divider, one at a time, Escape stacking it again; a row that fits is never stacked (`boxStack.ts`, NEO-805).
-At the floor the dividers go edge-on (a strip with the name written sideways) so a row is always one line; the kraft stays physical in both themes, and stacked rows add no motion.
+A box row too full for one line stacks like cards standing in a real box, collapsing a little more with every card and never in a jump: cards overlap by a step solved to fill the row (down to a 3px edge); then each section's front card narrows to an edge; then the dividers go edge-on (a strip with the name written sideways, never under 24px, the WCAG 2.5.8 target size); then the card edges themselves go below 3px, so no card is ever clipped and a row stays one line. The row's left column and each divider become buttons that spread out that row or just the cards behind that divider, one at a time, Escape stacking it again and returning the keyboard to the button that spread it; an open section wraps and grows in place, pushing the rows below it down. A row that fits is never stacked (`boxStack.ts`, NEO-805).
+A row's button is named "Row N, X cards" and a divider's by its own text, `aria-expanded` carrying the state; the kraft stays physical in both themes, and stacked rows add no motion.
 
 ### Navigation: Binder Index Tabs (signature)
 The right-edge vertical tab stack is the binder metaphor made literal. Each tab is an icon plus a `text-base` label in `ink-3` at rest. Every tab is 170px wide; a resting tab sits 10px past the right edge and the active one slides fully out (hover pulls a resting tab out 6px), so the movement is a transform, never a width change. The active tab takes its section hue for text; in dark it sits on `raised-deep` and glows, in light every tab carries a 4px edge in its hue and the lit one 6px with a soft drop. A tab can carry an unread count (`tab-count`, NEO-720): text beside the label in a small pill, the tab's hue as the fill with black ink (Requests' amber is too dark for black, so its pill is the lit-ink amber with the page ground as text). The link's name stays its label, and the count is its `aria-describedby` ("3 unread", "99+ unread"); only Requests (the collector's count) and Admin (the crew's, admins only) carry one. On a phone the same count sits on the menu row, and the menu toggle gets a dot while either count is above zero. Below 1024px the same destinations live in a slide-in panel from the right (0.24s, expo ease-out; a 0.15s fade under reduced motion).

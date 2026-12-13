@@ -511,15 +511,20 @@ button.nb-longbox {
 
 /*
  * A row with more tiles than fit in a line stands them like cards in a real
- * box (`boxStack.ts` solves the numbers; the row sets --step and, once its
- * dividers go edge-on, --edge). Each tile carries --z, the front on top.
+ * box (`boxStack.ts` solves the numbers; the row sets --step, --head and, once
+ * the cards are strips, --edge). Each tile carries --z, the front on top.
  *
  * Overlap: a card behind a card slides under it by --step, so only its edge
  * shows past the one in front; dividers stay full size.
- * Edge-on (class --edge): cards are strips --step wide, dividers strips
- * --edge wide with their names written sideways, so the row never wraps.
+ * Edge (class --edge): cards are strips --step wide, except each section's
+ * front card, --head wide (it narrows first), and dividers are strips --edge
+ * wide. Only when they are narrower than a card (class --sideways) are their
+ * names written sideways. The row never wraps, however many cards: the step
+ * is a fraction of a pixel when it has to be.
  * A tile in a spread-out section (data-spread) keeps its own size and gap;
- * a card or divider still in the pile is data-pile.
+ * a card or divider still in the pile is data-pile. A spread section that is
+ * wider than the row wraps (class --wrap) and grows the row downward.
+ * overflow-x: clip below is only a guard against sub-pixel rounding.
  */
 .nb-box-cards--stacked {
   flex-wrap: nowrap;
@@ -548,7 +553,20 @@ button.nb-longbox {
   cursor: pointer;
 }
 
-/* Edge-on: nothing but the cards' edges and the dividers' names. */
+/*
+ * An open section grows in place and pushes what is below it down: when its
+ * tiles are wider than the row they wrap, and every tile stays whole. A pile
+ * card does not start a wrapped line (the pile before the section is far
+ * narrower than the row, and a divider, never a card, follows the section),
+ * so the overlap's negative margin never pulls one off the row's edge; in the
+ * strips (edge) every pile card has margin-left 0 in any case.
+ */
+.nb-box-cards--stacked.nb-box-cards--wrap {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+/* Edge: nothing but the cards' edges and the dividers' names. */
 .nb-box-cards--edge > li[data-pile] {
   margin-left: 0;
 }
@@ -560,6 +578,11 @@ button.nb-longbox {
   align-items: flex-end;
   overflow-x: clip;
 }
+/* A section's front card: the one first in the row, or right after a divider. */
+.nb-box-cards--edge > .nb-box-card[data-pile]:first-child,
+.nb-box-cards--edge > .nb-box-divcard[data-pile] + .nb-box-card[data-pile] {
+  width: var(--head);
+}
 .nb-box-cards--edge > .nb-box-card[data-pile]:focus-within,
 .nb-box-cards--edge > .nb-box-card[data-pile]:has([data-found="true"]) {
   overflow-x: visible;
@@ -569,14 +592,14 @@ button.nb-longbox {
   padding-right: 0;
   padding-left: 0;
 }
-.nb-box-cards--edge > .nb-box-divcard[data-pile]::before {
+.nb-box-cards--sideways > .nb-box-divcard[data-pile]::before {
   left: 0;
   width: 100%;
 }
-.nb-box-cards--edge > .nb-box-divcard[data-pile] .nb-box-divcard-press {
+.nb-box-cards--sideways > .nb-box-divcard[data-pile] .nb-box-divcard-press {
   overflow: hidden;
 }
-.nb-box-cards--edge > .nb-box-divcard[data-pile] .nb-box-divcard-text {
+.nb-box-cards--sideways > .nb-box-divcard[data-pile] .nb-box-divcard-text {
   writing-mode: vertical-rl;
   max-height: calc(72px * 7 / 5 - 1rem);
   line-height: 1.2;

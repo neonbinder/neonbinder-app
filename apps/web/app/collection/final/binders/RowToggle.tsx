@@ -3,7 +3,10 @@ import type { CSSProperties, Ref } from "react";
 /**
  * NEO-805 — the left column of a box row that stacks (its divider with the
  * neon tab and the count), made a button: it spreads the row out, and presses
- * back to stack it again. A row that fits keeps its quiet, hidden column.
+ * back to stack it again. A row that fits keeps its quiet, hidden column,
+ * unless it is spread out (a resize can make it fit while it is): the button
+ * stays then, so the keyboard is not lost. Its name is the row and its count;
+ * `aria-expanded` says whether it is spread out.
  */
 export default function RowToggle({
   name,
@@ -33,7 +36,7 @@ export default function RowToggle({
       type="button"
       aria-expanded={open}
       aria-controls={controls}
-      aria-label={`Spread out ${name}, ${count} ${count === 1 ? "card" : "cards"}`}
+      aria-label={`${name}, ${count} ${count === 1 ? "card" : "cards"}`}
       onClick={onToggle}
       className="nb-box-divider nb-box-divider--toggle"
     >

@@ -22,7 +22,7 @@ import { binderText, lineNames, type NamedBinder } from "../lineItems";
 import { VARIANT_CHIP } from "@/lib/variants/colours";
 import { copyDragId, rowDropId, unsortedDropId } from "./dnd";
 import IdTooltip, { IdLines } from "./IdTooltip";
-import { planRow, type RowPlan, type Section, type TileKind } from "./boxStack";
+import { fits, planRow, TILE, type RowPlan, type Section, type TileKind } from "./boxStack";
 import { boxOrder, boxRows, havePocketLabel, rowName, shortName, type CardsById } from "./model";
 import RowToggle from "./RowToggle";
 import { flowRows, setFlow, type FlowTile } from "./setFlow";
@@ -102,6 +102,8 @@ interface Spread {
   sorted: boolean;
   row: number;
   section: string | null;
+  /** What the status line said when it was spread out, so it can be taken back. */
+  said: string;
 }
 
 /** What a card or divider in a stacked row is told: its place in the pile, and whether it is spread out of it. */
@@ -135,7 +137,10 @@ export default function BoxDesk({
   const [spreadState, setSpread] = useState<Spread | null>(null);
   // Another box, or the same box sorted the other way: whatever was spread out is stacked again.
   const spread = spreadState && spreadState.boxId === box.id && spreadState.sorted === sorted ? spreadState : null;
-  if (spreadState && !spread) setSpread(null);
+  if (spreadState && !spread) {
+    setSpread(null);
+    setSaid((now) => (now === spreadState.said ? "" : now));
+  }
 
   // After a move the card is drawn in another row (a new element), so focus
   // follows it there by id: the line it moved into, which can be a twin it
@@ -201,8 +206,9 @@ export default function BoxDesk({
 
   const spreadRow = useCallback(
     (row: number) => {
-      setSpread({ boxId: box.id, sorted, row, section: null });
-      setSaid(`${rowName(row)} is spread out.`);
+      const said = `${rowName(row)} is spread out.`;
+      setSpread({ boxId: box.id, sorted, row, section: null, said });
+      setSaid(said);
     },
     [box.id, sorted],
   );
@@ -213,9 +219,14 @@ export default function BoxDesk({
   const toggleRow = (row: number) => (spread?.row === row && spread.section === null ? restack() : spreadRow(row));
   const toggleSection = (row: number, tile: Extract<FlowTile, { kind: "divider" }>) => {
     if (spread?.row === row && spread.section === tile.key) return restack();
-    setSpread({ boxId: box.id, sorted, row, section: tile.key });
-    setSaid(`${tile.text} is spread out.`);
+    const said = `${tile.text} is spread out.`;
+    setSpread({ boxId: box.id, sorted, row, section: tile.key, said });
+    setSaid(said);
   };
+
+  // A spread row that a resize makes fit is drawn as any row that fits; what was said about it goes.
+  const spreadTiles = spread ? (flow ? flow[spread.row]?.length : rows[spread.row]?.length) ?? 0 : 0;
+  const status = spread !== null && fits(spreadTiles, width) && said === spread.said ? "" : said;
 
   const total = copies.reduce((n, c) => n + c.quantity, 0);
   const item = (copy: Copy, slot?: StackSlot) => {
@@ -260,12 +271,14 @@ export default function BoxDesk({
       />
     );
   };
+  /** What is spread out in this row: the whole row, a divider's section, or nothing. */
+  const spreadOf = (row: number) => (spread?.row === row ? (spread.section === null ? "row" : "section") : null);
   const cardsIn = (list: FlowTile[]) => list.reduce((n, t) => (t.kind === "copy" ? n + t.copy.quantity : n), 0);
 
   return (
     <div ref={rootRef}>
       <p role="status" className="sr-only">
-        {said}
+        {status}
       </p>
       {flow ? (
         <SortedShell boxId={box.id} name={box.name}>
@@ -283,6 +296,7 @@ export default function BoxDesk({
                 note={row === 0 && flow.every((l) => l.length === 0) ? "This box is empty. Hunt for a card below and drop it in the box." : undefined}
                 filled={list.length > 0}
                 plan={plan}
+                spreadHere={spreadOf(row)}
                 onToggle={() => toggleRow(row)}
                 onRestack={restack}
               >
@@ -307,6 +321,7 @@ export default function BoxDesk({
                   count={list.reduce((n, c) => n + c.quantity, 0)}
                   filled={list.length > 0}
                   plan={plan}
+                  spreadHere={spreadOf(row)}
                   onToggle={() => toggleRow(row)}
                   onRestack={restack}
                 >
@@ -349,9 +364,10 @@ function SortedShell({ boxId, name, children }: { boxId: string; name: string; c
  * A divider card in a sorted box: card-size (72px wide, a card's shape), in the
  * Pick List's colour for its kind, the set's title or the variant's name
  * across it, wrapping. A label, not a control, until its row stacks (NEO-805):
- * then it is a button, "Spread out <its text>", that spreads the cards behind
- * it, and presses back to stack them. Its `aria-label` ("Set divider: ...",
- * "Parallel divider: ...") names it either way.
+ * then it is a button named by its text, with aria-expanded saying whether the
+ * cards behind it are spread out: it spreads them and presses back to stack
+ * them. The item's `aria-label` ("Set divider: ...", "Parallel divider: ...")
+ * names it either way.
  */
 function BoxDividerTile({
   tile,
@@ -373,7 +389,7 @@ function BoxDividerTile({
         <button
           type="button"
           aria-expanded={spread.open}
-          aria-label={`Spread out ${tile.text}`}
+          aria-label={tile.text}
           onClick={spread.onPress}
           className="nb-box-divcard-press"
         >
@@ -394,6 +410,7 @@ function BoxRow({
   sorted = false,
   note,
   plan,
+  spreadHere = null,
   onToggle,
   onRestack,
   children,
@@ -409,6 +426,8 @@ function BoxRow({
   note?: string;
   /** NEO-805: how the row is drawn. Absent, or `fit`: as it always was. */
   plan?: RowPlan;
+  /** What is spread out in it: the whole row, one divider's section, or nothing. Its button stays while it is. */
+  spreadHere?: "row" | "section" | null;
   /** Spread the row out, or stack it again when it is. */
   onToggle?: () => void;
   /** Stack the spread-out row (or section) again. */
@@ -420,16 +439,19 @@ function BoxRow({
   const listId = useId();
   const toggleRef = useRef<HTMLButtonElement>(null);
   const stacked = plan?.mode === "stacked" ? plan : null;
-  const open = plan?.mode === "open";
   const sectionOpen = stacked?.spread != null;
 
-  // Escape stacks what is spread out again, and the keyboard goes to the row's button.
+  // Escape stacks what is spread out again (a tooltip's own Escape has already
+  // closed it and said so by preventing the default, so that press is not ours),
+  // and the keyboard goes back to what spread it: the divider whose section was
+  // open, else the row's button.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "Escape" || e.defaultPrevented || !(open || sectionOpen)) return;
+    if (e.key !== "Escape" || e.defaultPrevented || spreadHere === null) return;
     if ((e.target as HTMLElement).tagName === "SELECT") return;
     e.preventDefault();
+    const divider = sectionOpen ? e.currentTarget.querySelector<HTMLElement>('ul button[aria-expanded="true"]') : null;
     onRestack?.();
-    toggleRef.current?.focus({ preventScroll: true });
+    (divider ?? toggleRef.current)?.focus({ preventScroll: true });
   };
   // The kraft between the cards of a stacked row spreads it, as its cards do.
   const onBackground = (e: MouseEvent<HTMLUListElement>) => {
@@ -439,10 +461,20 @@ function BoxRow({
   const list = (
     <ul
       id={listId}
-      className={`nb-box-cards${stacked ? ` nb-box-cards--stacked${stacked.edge !== null ? " nb-box-cards--edge" : ""}` : ""}`}
+      className={`nb-box-cards${
+        stacked
+          ? ` nb-box-cards--stacked${stacked.edge !== null ? " nb-box-cards--edge" : ""}${
+              stacked.edge !== null && stacked.edge < TILE ? " nb-box-cards--sideways" : ""
+            }${sectionOpen ? " nb-box-cards--wrap" : ""}`
+          : ""
+      }`}
       style={
         stacked
-          ? ({ "--step": `${stacked.step}px`, ...(stacked.edge !== null ? { "--edge": `${stacked.edge}px` } : {}) } as CSSProperties)
+          ? ({
+              "--step": `${stacked.step}px`,
+              "--head": `${stacked.head}px`,
+              ...(stacked.edge !== null ? { "--edge": `${stacked.edge}px` } : {}),
+            } as CSSProperties)
           : undefined
       }
       onClick={stacked ? onBackground : undefined}
@@ -459,12 +491,12 @@ function BoxRow({
       className="nb-box-row"
       onKeyDown={onKeyDown}
     >
-      {plan && plan.mode !== "fit" ? (
+      {(plan && plan.mode !== "fit") || spreadHere !== null ? (
         <RowToggle
           name={name}
           count={count}
           tab={TABS[row]}
-          open={open}
+          open={spreadHere === "row"}
           controls={listId}
           onToggle={() => onToggle?.()}
           buttonRef={toggleRef}
@@ -610,7 +642,6 @@ const BoxCard = memo(function BoxCard({
           data-box-copy={copy.id}
           data-found={found ? "true" : undefined}
           aria-haspopup={pile ? undefined : "dialog"}
-          aria-expanded={pile ? false : undefined}
           aria-label={havePocketLabel(card, [copy])}
           aria-keyshortcuts={sorted ? undefined : "Alt+ArrowUp Alt+ArrowDown"}
           className="nb-box-face"
