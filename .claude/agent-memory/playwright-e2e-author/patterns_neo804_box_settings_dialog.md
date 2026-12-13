@@ -18,6 +18,13 @@ settings", Done only, no name fields or Delete). Binders keep "Binder settings" 
 - An audit fix gave the dialog its own sr-only status and alert (what a flip says, heard while
   open); the page's status line still says it once the dialog closes. Scope a status read to
   the dialog or to the page with the dialog closed, never both open (duplicate live regions).
+- Since 80889025: Box name has maxlength 60 (fill 70 chars leaves 60; the too-long server refusal is
+  untypeable); Escape/scrim with a blank name RESTORES and closes silently (no status); Done/Enter blank
+  still says "Give the box a name." on the field. A Public box's delete confirm adds "Its share link
+  stops working." (read it as Keep it's accessible description). Visitor page: empty rows are not
+  drawn; all-unsorted = an unlabelled group inside "<box>, open"; mixed = group "Cards not in a row".
+  Profile hides the "For sale" tile while any box is public (shelves.forSale = a made box with stock;
+  no UI makes the For sale shelf private, so it is back after Private).
 - Since 04bde5f1 the box dialog saves as you go: Done (type=submit) is its only dismiss button,
   no Save/Close/Cancel. Done, Enter in a field, Escape and the scrim all save a changed name or
   description first ("<old> is now <new>." / "Saved <box>."). Blank name: "Give the box a name.",
@@ -39,8 +46,10 @@ settings", Done only, no name fields or Delete). Binders keep "Binder settings" 
   in the desk or on body), `selectOption` alone leaves focus where the last click put it (a shelf spine,
   a tab) and `toBeFocused()` on the picker goes red. Focus the picker first (`picker.focus()`), as a
   user does, then `selectOption`.
-- In-dialog live regions: `dialog.getByRole("status")` is exactly one node, so a flip is
-  `toHaveText("<box> is sorted by set.")` while open. Two alert nodes (a flip's and a save's): filter by
+- In-dialog live regions: since the a11y fix a made box's dialog has TWO status nodes (the flip's,
+  and Box name's always-mounted limit line "That's the most a name takes."), so read a flip as
+  `dialog.getByRole("status").filter({ hasText: t })` + `toHaveText(t)`; a bare `getByRole("status")`
+  is a strict-mode red. Unsorted (no name field) has one. Two alert nodes (a flip's and a save's): filter by
   text. Box names are NOT unique (no sibling-name refusal); the cheap Save refusal is a name over 60
   characters ("That name is too long. Keep it under 60 characters.").
 - Edit label in Box settings swaps the dialog for "Tape label for <box>" (Cancel / Save label); Print

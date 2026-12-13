@@ -109,7 +109,9 @@ test(
         await expect(sortBySet).toBeChecked();
       }
       // Closed once the flip has landed (the dialog says it), so the page's line carries no Undo.
-      await expect(settings.getByRole("status")).toHaveText(from ? "Show box is back to your rows." : "Show box is sorted by set.");
+      // The dialog has two status lines (a flip's, and Box name's limit line): the flip's by its words.
+      const landed = from ? "Show box is back to your rows." : "Show box is sorted by set.";
+      await expect(settings.getByRole("status").filter({ hasText: landed })).toHaveText(landed);
       await page.keyboard.press("Escape");
       await expect(settings).toBeHidden();
     };

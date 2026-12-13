@@ -81,7 +81,8 @@ test(
     };
     /** Close once the flip has landed (the dialog says it): a flip made in the dialog carries no Undo. */
     const closeSettings = async (landed: string) => {
-      await expect(settings.getByRole("status")).toHaveText(landed);
+      // The dialog has two status lines (a flip's, and Box name's limit line): the flip's by its words.
+      await expect(settings.getByRole("status").filter({ hasText: landed })).toHaveText(landed);
       await page.keyboard.press("Escape");
       await expect(settings).toBeHidden();
     };

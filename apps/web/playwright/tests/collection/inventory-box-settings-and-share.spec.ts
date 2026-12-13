@@ -7,29 +7,37 @@
 // Listed on marketplaces, Edit label, Print label, Box name, What's in it,
 // Delete this box, and Done as its only dismiss button: the whole dialog saves
 // as you go, so there is no Save, Close or Cancel). Sort by set is said inside
-// the dialog while it is open; a refused rename (an empty name, then a name past
-// the 60-character cap) is said in the dialog with the dialog still open and
-// Done still there; Print label carries the box's name; Edit label opens the
+// the dialog while it is open; Done with a blank name is refused on the field
+// ("Give the box a name.", focus on it) with the dialog still open; Escape with a
+// blank name restores the saved name and closes with no write (reopened, it
+// reads the old name); Box name stops at 60 characters (70 typed leave 60, and
+// a status line says it); Print label carries the box's name; Edit label opens the
 // tape-label editor; Enter in Box name, then Done, each save a rename
 // ("<old> is now <new>."), and Escape
 // saves a changed description ("Saved <box>.", read back on reopening). They
 // file one priced copy with a note and a location
-// into the box from the drawer and put it in Row 1. The open box's header has
+// into the box from the drawer; it lands in no row. The open box's header has
 // "Share <box>" right beside "Box settings" (on a phone the row starts at the
 // left, under the title) and reads "1 Card for Sale", with no yellow "For sale"
 // badge; the old "Everything in here is for sale." line and every setting the
 // dialog took over are gone from the page. Share starts Private; the binder's link name is
 // refused (binders and boxes share one link-name space); they pick Public and
-// read the link (`/u/<user>/boxes/<link name>`).
+// read the link (`/u/<user>/boxes/<link name>`). Delete this box, while the box is
+// Public, also says "Its share link stops working."; they keep it.
 //
 // A visitor (a fresh, signed-out context on the same device) opens the link:
-// the box's name as the h1, "1 Card for Sale", the card in the box's region,
-// no Box settings, no Share, and no price, note or location anywhere. The card
-// opens in its top loader (none of them there either) and Back puts it down.
-// The visitor's profile lists the box beside the binders, its note "Box · 1 Card
-// for Sale". The collector
-// switches the box back to Private, and the visitor's reload reads "Nothing to
-// see here". Every state is axe-checked in light and dark.
+// the box's name as the h1, "1 Card for Sale", the card in the box's region
+// with no rows drawn (every card is unsorted, so no empty "Row 1, 0 cards" and
+// no "Not sorted into a row yet"), no Box settings, no Share, and no price, note
+// or location anywhere. The card opens in its top loader (none of them there
+// either) and Back puts it down. The collector files the card into Row 1 and
+// the visitor's box shows "Row 1, 1 card" holding it, with no empty Row 2 and no
+// "Cards not in a row" group. The visitor's profile lists the box beside the
+// binders, its note "Box · 1 Card for Sale", and no "For sale" tile while a box
+// is public. The collector switches the box back to Private: the visitor's
+// reload reads "Nothing to see here", and the profile has the "For sale" tile
+// back (the box still holds a card for sale) and no box tile. Every state is
+// axe-checked in light and dark.
 //
 // R7/R7a: writes only the signed-in user's own rows (`publicProfiles`,
 // `collectionContainers`, `collectionCopies`; the bootstrap reset clears the
@@ -149,39 +157,48 @@ test(
 
     // A flip is said inside the dialog while it is open (the page's status line is inert behind it).
     const sortBySet = settings.getByRole("checkbox", { name: "Sort by set", exact: true });
-    const said = settings.getByRole("status");
+    // The dialog has two status lines (a flip's, and Box name's limit line): each by its words.
+    const said = async (text: string) => expect(settings.getByRole("status").filter({ hasText: text })).toHaveText(text);
     await sortBySet.check();
     await expect(sortBySet).toBeChecked();
-    await expect(said).toHaveText(`${firstName} is sorted by set.`);
+    await said(`${firstName} is sorted by set.`);
     await expect(settings).toBeVisible();
     // Back off, so the box keeps the rows the card is filed into below (R7).
     await sortBySet.uncheck();
     await expect(sortBySet).not.toBeChecked();
-    await expect(said).toHaveText(`${firstName} is back to your rows.`);
+    await said(`${firstName} is back to your rows.`);
 
-    // Every way out saves first, so a name it cannot save keeps the dialog open, with Done
-    // still there. A blank name is refused on Escape too, and focus goes back to the field...
+    // Done saves, so a blank name keeps the dialog open, says so on the field and puts
+    // focus back on it, with Done still there.
     await nameField.fill("");
-    await page.keyboard.press("Escape");
+    await doneButton(settings).click();
     await expect(settings.getByText("Give the box a name.", { exact: true })).toBeVisible();
     await expect(settings.getByRole("heading", { name: `${firstName} settings`, exact: true })).toBeVisible();
     await expect(nameField).toBeFocused();
     await expect(doneButton(settings)).toBeVisible();
-    // ...and so is a name past the 60-character cap (names need not be unique, so the
-    // cap is the cheap server refusal), said in the dialog's visible alert line. The
-    // dialog holds two alerts (a flip's and a save's): locate by text.
-    await nameField.fill(`${firstName}${"x".repeat(61)}`);
-    await doneButton(settings).click();
-    await expect(settings.getByRole("alert").filter({ hasText: "That name is too long. Keep it under 60 characters." })).toBeVisible();
-    await expect(settings.getByRole("heading", { name: `${firstName} settings`, exact: true })).toBeVisible();
-    // The refusal parks focus on Done, which reads the refusal as its description.
-    await expect(doneButton(settings)).toBeFocused();
-    await expect(doneButton(settings)).toHaveAccessibleDescription("That name is too long. Keep it under 60 characters.");
+    // Escape restores instead: the blank name is dropped and the dialog closes with no write
+    // (no rename said, paired with the box's heading still reading the saved name)...
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(heading(firstName)).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: /is now|^Saved / })).toHaveCount(0);
+    // ...and reopened, Box name reads the saved name.
+    await openBoxSettings(page, firstName);
+    await expect(nameField).toHaveValue(firstName);
+
+    // Box name stops at the 60 characters a name takes (so the server's too-long refusal
+    // cannot be typed): 70 typed leave the first 60, and a status line says it is the most.
+    const seventy = `${firstName}${"x".repeat(70 - firstName.length)}`;
+    await nameField.fill(seventy);
+    await expect(nameField).toHaveValue(seventy.slice(0, 60));
+    await said("That's the most a name takes.");
+    await expect(settings.getByText("That's the most a name takes.", { exact: true })).toBeVisible();
+    await expect(nameField).toHaveAccessibleDescription("That's the most a name takes.");
 
     // Print label carries the box's name; Edit label opens the tape-label editor in the dialog's
     // place (the name is put back first: the label swap is not a dismiss, so it saves nothing).
     await nameField.fill(firstName);
+    await expect(settings.getByText("That's the most a name takes.", { exact: true })).toHaveCount(0);
     await expect(settings.getByRole("link", { name: new RegExp(`^Print label for ${escapeRegExp(firstName)}`) })).toHaveAttribute(
       "href",
       new RegExp(`[?&]name=${escapeRegExp(firstName)}(&|$)`),
@@ -264,19 +281,10 @@ test(
     await boxes.getByRole("button", { name: `${boxName}, box, 1 card for sale`, exact: true }).click();
     await expect(heading(boxName)).toBeVisible();
     const cardName = new RegExp(`#${escapeRegExp(one.number)} ${escapeRegExp(one.player)}`);
-    // A card lands unfiled; Row 1 puts it inside the box's own region.
-    // A collector picks a row from the picker they are on: focus it first (`selectOption` alone never
-    // moves focus, and the desk follows a move with focus only when focus was still in the desk).
-    const picker = page.getByRole("combobox", { name: new RegExp(`^Row for .*${cardName.source}`) });
-    await picker.focus();
-    await picker.selectOption({ label: "Row 1" });
+    // A card lands unfiled: the owner sees it in the box's "Not sorted into a row yet" strip.
     const open = page.getByRole("region", { name: `${boxName}, open`, exact: true });
-    const rowOne = open.getByRole("group", { name: "Row 1, 1 card", exact: true });
-    await expect(rowOne.getByRole("button", { name: cardName })).toBeVisible();
-    // The move has landed once it is said and focus has followed the card to its new picker
-    // (a picked row keeps focus on the picker).
-    await expect(page.getByRole("status").filter({ hasText: `${one.short} is in Row 1.` })).toBeVisible();
-    await expect(rowOne.getByRole("combobox", { name: /^Row for / })).toBeFocused();
+    const ownerStrip = page.getByRole("group", { name: "Not sorted into a row yet", exact: true });
+    await expect(ownerStrip.getByRole("button", { name: cardName })).toBeVisible();
 
     const share = page.getByRole("button", { name: `Share ${boxName}`, exact: true });
     await expect(share).toBeVisible();
@@ -330,6 +338,23 @@ test(
     await page.getByRole("button", { name: "Done", exact: true }).click();
     await expect(visibility).toBeHidden();
 
+    // --- Deleting a Public box says its link goes too; Keep it backs out ------
+    const publicSettings = await openBoxSettings(page, boxName);
+    await publicSettings.getByRole("button", { name: "Delete this box", exact: true }).click();
+    const confirmPublic = page.getByRole("dialog", { name: `Delete ${boxName}?`, exact: true });
+    const keepIt = confirmPublic.getByRole("button", { name: "Keep it", exact: true });
+    // Keep it (focused, the safe answer) reads the confirm's words as its description.
+    await expect(keepIt).toBeFocused();
+    await expect(keepIt).toHaveAccessibleDescription(
+      "Its 1 card goes into Unsorted, still for sale. You can't undo this. Its share link stops working.",
+    );
+    await keepIt.click();
+    await expect(confirmPublic).toBeHidden();
+    await expect(publicSettings.getByRole("button", { name: "Delete this box", exact: true })).toBeFocused();
+    await doneButton(publicSettings).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(heading(boxName)).toBeVisible();
+
     // --- A visitor: signed out, same device as this project -----------------
     const { viewport, userAgent, deviceScaleFactor, hasTouch } = test.info().project.use;
     const visitorContext = await browser.newContext({ baseURL, viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });
@@ -341,6 +366,13 @@ test(
       const visitorBox = visitor.getByRole("region", { name: `${boxName}, open`, exact: true });
       const visitorCard = visitorBox.getByRole("button", { name: cardName });
       await expect(visitorCard).toBeVisible();
+      // Every card is unsorted, so a visitor sees just the cards: no row is drawn (not even an
+      // empty "Row 1, 0 cards"), no "Not sorted into a row yet" strip, and the loose cards' group
+      // carries no name of its own here (paired with the card in the region above).
+      const visitorRows = visitor.getByRole("group", { name: /^Row \d+, \d+ cards?$/ });
+      await expect(visitorRows).toHaveCount(0);
+      await expect(visitor.getByRole("group", { name: "Not sorted into a row yet" })).toHaveCount(0);
+      await expect(visitor.getByRole("group", { name: "Cards not in a row" })).toHaveCount(0);
       await expectReadOnly(visitor, visitorBox, visitor.getByRole("main"), [noteText, placeText]);
       await expectAccessible(visitor, { label: "Public box page" });
 
@@ -356,13 +388,36 @@ test(
       await expect(visitor).not.toHaveURL(/[?&]card=/);
       await expect(visitorCard).toBeVisible();
 
+      // --- The collector files the card into Row 1; the visitor sees that row only ---
+      // A collector picks a row from the picker they are on: focus it first (`selectOption` alone never
+      // moves focus, and the desk follows a move with focus only when focus was still in the desk).
+      const picker = ownerStrip.getByRole("combobox", { name: new RegExp(`^Row for .*${cardName.source}`) });
+      await picker.focus();
+      await picker.selectOption({ label: "Row 1" });
+      const rowOne = open.getByRole("group", { name: "Row 1, 1 card", exact: true });
+      await expect(rowOne.getByRole("button", { name: cardName })).toBeVisible();
+      // The move has landed once it is said and focus has followed the card to its new picker.
+      await expect(page.getByRole("status").filter({ hasText: `${one.short} is in Row 1.` })).toBeVisible();
+      await expect(rowOne.getByRole("combobox", { name: /^Row for / })).toBeFocused();
+      // The visitor's box follows live: Row 1 holds the card, and it is the only row drawn (the
+      // owner's empty Row 2 is left out), with no loose-cards group left (paired with Row 1).
+      const visitorRowOne = visitorBox.getByRole("group", { name: "Row 1, 1 card", exact: true });
+      await expect(visitorRowOne.getByRole("button", { name: cardName })).toBeVisible();
+      await expect(visitorRows).toHaveCount(1);
+      await expect(visitor.getByRole("group", { name: "Cards not in a row" })).toHaveCount(0);
+      await expect(visitor.getByRole("group", { name: "Not sorted into a row yet" })).toHaveCount(0);
+      await expectAccessible(visitor, { label: "Public box page, a filed row" });
+
       // The profile lists the box beside the binders, its kind said in words under its name:
-      // "Box · 1 Card for Sale" (the link's name is the box's name, then that note).
+      // "Box · 1 Card for Sale" (the link's name is the box's name, then that note). While a
+      // box is public the profile shows the shared boxes, not the For sale tile (paired with the box tile).
       await visitor.goto(`/u/${username}`);
       const profileShelf = visitor.getByRole("region", { name: "Collection" });
       const boxTile = profileShelf.getByRole("link", { name: new RegExp(`^${escapeRegExp(boxName)}\\b`) });
+      const forSaleTile = profileShelf.getByRole("link", { name: "For sale", exact: true });
       await expect(boxTile).toBeVisible({ timeout: LAUNCH_GATE });
       await expect(boxTile.getByText("Box · 1 Card for Sale", { exact: true })).toBeVisible();
+      await expect(forSaleTile).toHaveCount(0);
       await expectAccessible(visitor, { label: "Public profile with a box" });
       // Into the box from the profile, and Back to the profile.
       await boxTile.click();
@@ -383,6 +438,11 @@ test(
       await expect(visitor.getByRole("heading", { level: 1, name: "Nothing to see here" })).toBeVisible();
       await expect(visitor.getByRole("heading", { level: 1, name: boxName })).toHaveCount(0);
       await expectAccessible(visitor, { label: "A private box's link, not found" });
+      // With no box public the profile's For sale tile is back: the box still holds a card for
+      // sale and nothing in the app makes the For sale shelf private. The box tile is gone.
+      await visitor.goto(`/u/${username}`);
+      await expect(forSaleTile).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(boxTile).toHaveCount(0);
     } finally {
       await visitorContext.close();
     }
@@ -396,7 +456,12 @@ test(
     await drawer.getByRole("button", { name: "Close card detail" }).click();
     await expect(drawer).toBeHidden();
     await expect(heading(boxName)).toBeVisible();
-    await deleteOpenBox(page, boxName);
+    // Private and empty now, so the confirm says only that (no share-link sentence).
+    await deleteOpenBox(page, boxName, async (confirm) => {
+      await expect(confirm.getByRole("button", { name: "Keep it", exact: true })).toHaveAccessibleDescription(
+        "It's empty, so nothing moves. You can't undo this.",
+      );
+    });
     await expect(boxes.getByRole("button", { name: new RegExp(`^${escapeRegExp(boxName)},`) })).toHaveCount(0);
 
     await page.goto("/collection?tab=binders");
