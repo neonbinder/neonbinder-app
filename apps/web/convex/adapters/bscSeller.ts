@@ -164,6 +164,15 @@ export const BSC_SELLER_COPY = {
   http: (status: number) => `BuySportsCards fumbled that one (error ${status}).`,
   /** A 2xx whose body NB could not read or parse. */
   garbled: "BuySportsCards sent back a garbled answer.",
+  /**
+   * NEO-807 — a sheet read BSC answered 200 with NO body. That is how BSC says
+   * "no such variant": it re-slugged the variant and the slug NB holds matches
+   * nothing. The remedy is the operator's, and it names the control as the
+   * panel shows it (`MULTI_SOURCE_HEADING`, `ATTACH_MORE_LABEL` in
+   * components/SetSelector/control-labels.ts).
+   */
+  variantGone:
+    "BuySportsCards doesn't recognise this variant any more. Re-link it to BuySportsCards under Multi-source sets with Attach more…",
   /** A body past `BSC_SELLER_MAX_BYTES`. */
   tooBig: "BuySportsCards sent back way more than NeonBinder can carry.",
   /** NEO-552: NB's own call gate held the call back; BSC was never asked. */
@@ -648,6 +657,14 @@ export async function readBscSellerSheet(
     logFields: { condition: args.condition, attempt: args.attempt ?? 1 },
   });
   if (!r.ok) return r;
+  // NEO-807 — an empty 200 body (`send` reads it as null) is BSC not knowing
+  // the variant any more, not a body NB cannot read. Same kind as an unreadable
+  // body (`bad_response`: an error on the variant's sync line, not retried by
+  // the drain, never a stop), with its own sentence. A real `[]` is an empty
+  // sheet and takes the path below, unchanged.
+  if (r.value === null) {
+    return { ok: false, failure: failure("bad_response", BSC_SELLER_COPY.variantGone, 200) };
+  }
   // A bare array, as `search/bulk-upload/results` answers; `{results}` is
   // accepted too in case the seller route wraps it.
   const rows = Array.isArray(r.value)
