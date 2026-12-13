@@ -112,6 +112,59 @@ describe("a box's settings dialog", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("Enter in the name field saves and closes the same way Done does; a second Enter while it is out does nothing", async () => {
+    let finish: (v: string | null) => void = () => {};
+    const onSave = vi.fn(() => new Promise<string | null>((r) => (finish = r)));
+    draw(BOX, { settings: true, onSave });
+    // Done is the form's submit button, which is what makes Enter in a field submit.
+    expect(screen.getByRole("button", { name: "Done" }).getAttribute("type")).toBe("submit");
+    const name = screen.getByLabelText("Box name");
+    fireEvent.change(name, { target: { value: "Dime box" } });
+    fireEvent.submit(name.closest("form")!);
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ name: "Dime box" }));
+    fireEvent.submit(name.closest("form")!);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    await act(async () => finish(null));
+  });
+
+  it("Escape with a blank name stays open, focuses the name and ties the error to it", () => {
+    const { onClose, onSave } = draw(BOX, { settings: true });
+    const name = screen.getByLabelText("Box name");
+    fireEvent.change(name, { target: { value: " " } });
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Show box settings" }), { key: "Escape" });
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(name);
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    const error = screen.getByText("Give the box a name.");
+    expect((name.getAttribute("aria-describedby") ?? "").split(" ")).toContain(error.id);
+  });
+
+  it("a refused save from the scrim parks focus on Done, whose description is the error", async () => {
+    const refusal = "That name is too long. Keep it under 60 characters.";
+    const onSave = vi.fn(async () => refusal);
+    draw(BOX, { settings: true, onSave });
+    const name = screen.getByLabelText("Box name");
+    act(() => name.focus());
+    fireEvent.change(name, { target: { value: "Dime box" } });
+    fireEvent.mouseDown(screen.getByRole("dialog", { name: "Show box settings" }).parentElement!);
+    const line = await screen.findByText(refusal);
+    const done = screen.getByRole("button", { name: "Done" });
+    await waitFor(() => expect(document.activeElement).toBe(done));
+    expect(done.getAttribute("aria-describedby")).toBe(line.id);
+  });
+
+  it("editing after a refusal clears the alert and Done's description", async () => {
+    const refusal = "That name is too long. Keep it under 60 characters.";
+    draw(BOX, { settings: true, onSave: vi.fn(async () => refusal) });
+    fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "Dime box" } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await screen.findByText(refusal);
+    fireEvent.change(screen.getByLabelText("What's in it (optional)"), { target: { value: "Dupes" } });
+    expect(screen.queryByText(refusal)).toBeNull();
+    expect(screen.getByRole("button", { name: "Done" }).getAttribute("aria-describedby")).toBeNull();
+  });
+
   it("a binder's Escape closes without saving a rename; its Save still saves", async () => {
     const { onClose, onSave } = draw(BINDER);
     fireEvent.change(screen.getByLabelText("Binder name"), { target: { value: "Slabs" } });

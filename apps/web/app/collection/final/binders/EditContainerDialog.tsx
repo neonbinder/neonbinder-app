@@ -23,8 +23,10 @@ import NeonButton from "@/components/modules/NeonButton";
  * The whole box dialog saves as you go (Jason, 2026-12-13): the toggles save
  * as they are flipped, and a changed name or description is saved when the
  * dialog closes, by "Done", Escape or a click on the scrim, so there is no
- * Save. An unchanged name and description make no write. A refusal keeps the
- * dialog open and is said in its error line. What a flip says reaches the
+ * Save. An unchanged name and description make no write. Done is the form's
+ * submit button, so Enter in a field saves the same way. A refusal keeps the
+ * dialog open, is said in its error line and parks focus on Done; a blank name
+ * keeps it open and puts focus back on the name field with its own error. What a flip says reaches the
  * dialog itself: the page behind a modal is inert, so its status line is not
  * heard while it is open. `settings` may be a function of `say`, which speaks
  * into the dialog's own always-mounted status region (or its alert, for a
@@ -69,6 +71,10 @@ export default function EditContainerDialog({
   const [confirming, setConfirming] = useState(false);
   const keepRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const doneRef = useRef<HTMLButtonElement>(null);
+  // Counts a box's refused saves (a counter, so the same words refused twice still moves focus).
+  const [refusals, setRefusals] = useState(0);
   const wasConfirming = useRef(false);
   const noun = container.kind === "box" ? "box" : "binder";
   const trimmed = name.trim();
@@ -83,12 +89,22 @@ export default function EditContainerDialog({
     wasConfirming.current = confirming;
   }, [confirming]);
 
+  // After a refused save, focus Done (so Tab stays in the trap and its aria-describedby reads the error),
+  // once the error line and Done's description have rendered.
+  useEffect(() => {
+    if (refusals > 0) doneRef.current?.focus();
+  }, [refusals]);
+
   /** Saves a changed name or description, then the caller closes; unchanged, it just closes. A refusal stays open. */
   async function submit(e?: FormEvent) {
     e?.preventDefault();
     if (busy) return;
     setTried(true);
-    if (!trimmed) return;
+    if (!trimmed) {
+      // A blank name stays open and says so, on the field.
+      nameRef.current?.focus();
+      return;
+    }
     const patch: ContainerPatch = {};
     if (trimmed !== container.name) patch.name = trimmed;
     if (description.trim() !== (container.description ?? "")) patch.description = description.trim();
@@ -97,7 +113,10 @@ export default function EditContainerDialog({
     setBusy("save");
     const refused = await onSave(patch);
     setBusy(null);
-    if (refused) setError(refused);
+    if (refused) {
+      if (settings) setRefusals((n) => n + 1);
+      setError(refused);
+    }
   }
 
   async function remove() {
@@ -203,9 +222,13 @@ export default function EditContainerDialog({
             <>
               <div className={`${settings ? "mt-4 border-t border-rule-strong pt-4" : "mt-4"} space-y-3`}>
                 <Input
+                  ref={nameRef}
                   label={container.kind === "box" ? "Box name" : "Binder name"}
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    setError(null);
+                  }}
                   error={tried && !trimmed ? `Give the ${noun} a name.` : undefined}
                   data-autofocus={settings ? undefined : true}
                 />
@@ -213,7 +236,10 @@ export default function EditContainerDialog({
                   label="What's in it (optional)"
                   placeholder={container.kind === "box" ? "Dupes for the card show" : "My Packers PC, every year"}
                   value={description}
-                  onChange={(e) => setDescription(e.target.value)}
+                  onChange={(e) => {
+                    setDescription(e.target.value);
+                    setError(null);
+                  }}
                 />
                 {/* NEO-360 — a binder's share link is its own; a rename never moves it. A box's settings leave it out. */}
                 {container.slug && !settings && (
@@ -238,7 +264,8 @@ export default function EditContainerDialog({
                 </NeonButton>
                 <div className="ml-auto flex flex-wrap gap-3">
                   {settings ? (
-                    <NeonButton type="button" variant="secondary" outline onClick={dismiss} {...waiting("save")} className="min-h-10 max-sm:min-h-11">
+                    // A submit button, so Enter in a field saves and closes the same way Done does.
+                    <NeonButton ref={doneRef} type="submit" variant="secondary" outline {...waiting("save")} className="min-h-10 max-sm:min-h-11">
                       Done
                     </NeonButton>
                   ) : (
