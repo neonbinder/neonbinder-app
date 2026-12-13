@@ -230,6 +230,8 @@ let alwaysMore = false;
 let fulfillments: Record<string, unknown> = {};
 let fulfillmentCalls: string[] = [];
 let failFulfillment: number | null = null;
+/** A 200 whose body is not JSON (eBay's answer is unreadable). */
+let garbledFulfillment = false;
 
 function stubOrders() {
   vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
@@ -238,6 +240,7 @@ function stubOrders() {
     if (ful) {
       fulfillmentCalls.push(`${u.host}${u.pathname}`);
       if (failFulfillment !== null) return new Response("{}", { status: failFulfillment });
+      if (garbledFulfillment) return new Response("<html>not json</html>", { status: 200 });
       const body = fulfillments[decodeURIComponent(ful[1])];
       return body === undefined ? new Response("{}", { status: 404 }) : Response.json(body);
     }
@@ -281,6 +284,7 @@ beforeEach(() => {
   alwaysMore = false;
   fulfillments = {};
   fulfillmentCalls = [];
+  garbledFulfillment = false;
   failFulfillment = null;
   vi.stubEnv("EBAY_CLIENT_ID", "cid");
   vi.stubEnv("EBAY_RU_NAME", "ru");
@@ -1461,6 +1465,36 @@ describe("shipping fulfilments (NEO-810)", () => {
     expect(fulfillmentCalls.length).toBeGreaterThan(1);
     expect((await sales(s))[0].shipments).toHaveLength(1);
     expect((await state(s))?.orderCursorAt).toBe(base + 100);
+  });
+
+  test("an order eBay permanently refuses (a 4xx other than 429, or an unreadable body) is stored without shipments, noted, and does not hold the cursor", async () => {
+    for (const refusal of [400, 403, "garbled"] as const) {
+      const s = await listed();
+      const base = Math.floor((await state(s))!._creationTime);
+      fulfillments["ORD-1"] = ful(one);
+      if (refusal === "garbled") garbledFulfillment = true;
+      else failFulfillment = refusal;
+      pages = [[raw({ orderId: "ORD-1", lines: lines(s), hrefs: 1, modified: base + 300 })]];
+      const report = await poll(s);
+      expect(report.error).toContain("tracking couldn't be read");
+      expect(report.ordersStored).toBe(1);
+      expect((await sales(s))[0].shipments).toBeUndefined();
+      expect((await state(s))?.orderCursorAt).toBe(base + 300);
+      failFulfillment = null;
+      garbledFulfillment = false;
+    }
+  });
+
+  test("a 429 holds the cursor like a 5xx does", async () => {
+    const s = await listed();
+    const before = (await state(s))?.orderCursorAt;
+    const base = Math.floor((await state(s))!._creationTime);
+    failFulfillment = 429;
+    pages = [[raw({ orderId: "ORD-1", lines: lines(s), hrefs: 1, modified: base + 100 })]];
+    const report = await poll(s);
+    expect(report.error).toBeTruthy();
+    expect(report.error).not.toContain("tracking couldn't be read");
+    expect((await state(s))?.orderCursorAt).toBe(before);
   });
 
   test("a failed read never stamps a catch-up as exhausted", async () => {

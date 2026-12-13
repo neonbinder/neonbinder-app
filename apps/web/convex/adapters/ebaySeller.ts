@@ -1330,6 +1330,8 @@ export async function getShippingFulfillments(
   session: EbaySellerSession,
   orderId: string,
 ): Promise<EbayResult<SaleShipment[] | undefined>> {
+  // An id that is not an eBay order id never reaches the path: no shipments, no call.
+  if (!/^[0-9A-Za-z-]{1,64}$/.test(orderId)) return { ok: true, value: undefined };
   const r = await send(ctx, session, {
     operation: "getShippingFulfillments",
     method: "GET",

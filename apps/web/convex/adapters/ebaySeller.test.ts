@@ -772,11 +772,11 @@ describe("getShippingFulfillments (NEO-810)", () => {
     });
   });
 
-  test("the order id is encoded into the path, so it cannot name another route", async () => {
-    answers.push(json(body));
-    await getShippingFulfillments(noCredentialCalls, session(), "a/../b?x=1");
-    expect(seen[0].url.pathname).toBe("/sell/fulfillment/v1/order/a%2F..%2Fb%3Fx%3D1/shipping_fulfillment");
-    expect(seen[0].url.search).toBe("");
+  test("an order id that is not an eBay order id is no shipments and makes no call", async () => {
+    for (const bad of ["..", "a/../b?x=1", "", "a b", "O1/", "x".repeat(65)]) {
+      expect(await getShippingFulfillments(noCredentialCalls, session(), bad)).toEqual({ ok: true, value: undefined });
+    }
+    expect(seen).toHaveLength(0);
   });
 
   test("a 404 is no shipments, not a failure; a 500 is a failure", async () => {

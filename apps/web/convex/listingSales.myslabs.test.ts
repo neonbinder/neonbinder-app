@@ -74,6 +74,8 @@ interface FakeSlab {
   price: number;
   /** NEO-810 — `payment.tracking_number`, set once the seller ships. */
   trackingNumber?: string | null;
+  /** Left out of the seller's lists; only a read of the slab itself shows it. */
+  unlisted?: boolean;
 }
 
 class FakeMyslabs {
@@ -141,6 +143,7 @@ class FakeMyslabs {
       const count = Number(u.searchParams.get("page_count") ?? "50");
       // Newest payment first; a sale still awaiting payment has no date and sorts last.
       const rows = [...this.slabs.values()]
+        .filter((s) => !s.unlisted)
         .filter((s) => (u.searchParams.get("status") === "sold" ? s.sold : s.forSale && !s.sold))
         .sort((a, b) => (b.soldDate ? Date.parse(b.soldDate) : 0) - (a.soldDate ? Date.parse(a.soldDate) : 0));
       return this.respond(200, rows.slice((page - 1) * count, page * count).map((s) => this.view(s)));
@@ -775,6 +778,19 @@ describe("MySlabs tracking (NEO-810)", () => {
     myslabs.calls.length = 0;
     await poll(s);
     expect(slabReads()).toEqual([]);
+  });
+
+  test("a re-read that no longer reports paid leaves the stored PAID sale untouched", async () => {
+    const s = own(await setup());
+    await storedPaid(s, 7201, { ageDays: 3, lastUpdated: 1 });
+    await cursorNow(s);
+    // The seller's lists no longer show it; the slab itself now reads as awaiting payment.
+    myslabs.pending(7201);
+    (myslabs.slabs.get(7201) as FakeSlab).unlisted = true;
+    await poll(s);
+    // Control: the slab was read.
+    expect(slabReads()).toEqual([7201]);
+    expect(await saleOf(s, 7201)).toMatchObject({ status: "PAID", lastUpdated: 1 });
   });
 
   test("the window is 14 days: a sale 15 days old, or one that holds a shipment, is never read again", async () => {

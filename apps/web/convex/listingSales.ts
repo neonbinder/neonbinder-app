@@ -1755,9 +1755,9 @@ async function pollEbaySteps(
   let newest = input.cursorAt;
   let complete = false;
   let note: string | null = null;
-  // NEO-810 — a shipping_fulfillment read that failed: the order is stored
-  // without shipments, the rest of the page is still read, and the cursor
-  // stays put so the next poll reads that order again.
+  // NEO-810 — a shipping_fulfillment read that failed on a 429, 5xx or transport
+  // error: the order is stored without shipments, the rest of the page is still
+  // read, and the cursor stays put so the next poll reads that order again.
   let shipmentReadFailed: { message: string } | null = null;
   for (let page = 0; page < MAX_HISTORY_PAGES; page += 1) {
     const read = await getOrdersPage(ctx, session, { filter, offset: page * EBAY_ORDERS_PAGE });
@@ -1795,7 +1795,17 @@ async function pollEbaySteps(
         if (shipmentReadFailed === null && projected.fulfillmentHrefCount > held) {
           const fulfilled = await getShippingFulfillments(ctx, session, order.orderId);
           if (fulfilled.ok) shipments = fulfilled.value;
-          else shipmentReadFailed = fulfilled.failure;
+          else {
+            const f = fulfilled.failure;
+            // As BSC's detail loop: a definite 4xx other than 429, or an unreadable /
+            // over-size body, is final for this order (stored without shipments,
+            // noted); only 429, 5xx and transport failures hold the cursor.
+            const permanent =
+              (f.kind === "http" && f.httpStatus !== undefined && f.httpStatus >= 400 && f.httpStatus < 500 && f.httpStatus !== 429) ||
+              f.kind === "bad_response";
+            if (permanent) note = `Order ${order.orderNo}'s tracking couldn't be read (${f.message})`;
+            else shipmentReadFailed = f;
+          }
         }
       }
       const recorded = await ctx.runMutation(internal.listingSales.recordOrder, {
@@ -2092,7 +2102,11 @@ async function pollMyslabsSteps(
     )
     .sort((a, b) => a.lastUpdated - b.lastUpdated)
     .slice(0, MYSLABS_TRACKING_READS_PER_POLL);
-  for (const s of awaitingTracking) reread.push(s.orderId);
+  const paidReread = new Set<string>();
+  for (const s of awaitingTracking) {
+    reread.push(s.orderId);
+    paidReread.add(s.orderId);
+  }
   for (const orderId of reread) {
     const read = await getSlab(ctx, session, orderId);
     report.ordersRead += 1;
@@ -2103,6 +2117,9 @@ async function pollMyslabsSteps(
     }
     // MySlabs has no such slab any more: nothing to read, and nothing NB changes by itself.
     if (read.value === null) continue;
+    // A paid sale is re-read for its tracking number: only a slab still reading
+    // paid is taken, so a read reporting anything else never moves the stored sale.
+    if (paidReread.has(orderId) && myslabsSlabState(read.value) !== "paid") continue;
     if ((await take(read.value)) === "standDown") {
       standDown();
       return report;
