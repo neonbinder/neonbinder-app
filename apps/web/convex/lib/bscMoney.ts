@@ -2,12 +2,12 @@
  * NEO-370 — BuySportsCards money: BSC sends dollars, as strings ("0.25",
  * "1.3299439999999998") or numbers (0.25); NB keeps integer cents. Pure.
  *
- * BSC's price window for a listing (confirmed 2026-10-27, and the old
- * platform's guard): at least 25¢, at most $999.
+ * BSC's price floor for a listing (confirmed 2026-10-27): at least 25¢. There
+ * is no ceiling: real BSC kept listings at $1,500 and $100,000 (NEO-809,
+ * measured 2026-12-13), so NB sends the price it holds.
  */
 
 export const BSC_MIN_PRICE_CENTS = 25;
-export const BSC_MAX_PRICE_CENTS = 99_900;
 
 /**
  * Dollars (string or number) → integer cents, rounded half away from zero at
@@ -34,18 +34,17 @@ export function centsToBscDollars(cents: number): number {
 
 export type BscPriceCheck =
   | { ok: true; priceCents: number; raisedToMinimum: boolean }
-  | { ok: false; reason: "no_price" | "price_too_high" };
+  | { ok: false; reason: "no_price" };
 
 /**
- * A listing row's price from NB's floor: none → "no_price"; above $999 →
- * "price_too_high" (refused, never clamped down); below 25¢ → raised to 25¢.
+ * A listing row's price from NB's floor: none → "no_price"; below 25¢ →
+ * raised to 25¢; anything above is sent as it is (BSC has no ceiling).
  */
 export function checkBscPrice(floorCents: number | null | undefined): BscPriceCheck {
   if (floorCents === null || floorCents === undefined || !Number.isFinite(floorCents)) {
     return { ok: false, reason: "no_price" };
   }
   const cents = Math.round(floorCents);
-  if (cents > BSC_MAX_PRICE_CENTS) return { ok: false, reason: "price_too_high" };
   if (cents < BSC_MIN_PRICE_CENTS) return { ok: true, priceCents: BSC_MIN_PRICE_CENTS, raisedToMinimum: true };
   return { ok: true, priceCents: cents, raisedToMinimum: false };
 }
