@@ -60,7 +60,7 @@ export const MIN_DIVIDER_EDGE = 24;
  * A divider's name is written sideways only once its strip is narrower than this: above it the name still wraps across
  * the strip (presentation only; the maths above never reads it).
  */
-export const SIDEWAYS_AT = 44;
+export const SIDEWAYS_AT = 64;
 /** A card's step never reaches 0, however many cards stand in a row (it is a fraction of a pixel by then). */
 const TINY = 0.01;
 
