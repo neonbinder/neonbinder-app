@@ -1,6 +1,8 @@
 import { ArrowTopRightOnSquareIcon } from "@heroicons/react/24/outline";
 import { useId } from "react";
+import { CopyButton } from "@/components/primitives/CopyButton";
 import { carrierLabel, carrierTrackingUrl, type TrackingCarrier } from "@/lib/shipping/carrier-links";
+import { TONE_CLASSES } from "./TrackingStatusPill";
 
 /**
  * NEO-810 — an order's own shipping state, on the buyer's tracking page
@@ -33,11 +35,11 @@ export interface OrderShipmentProps {
 export function describeShipState(state: OrderShipState): { label: string; tone: string } {
   switch (state) {
     case "shipped":
-      return { label: "Shipped", tone: "border-neon-green/60 bg-neon-green/10 text-neon-green-text" };
+      return { label: "Shipped", tone: TONE_CLASSES.done };
     case "cancelled":
-      return { label: "Cancelled", tone: "border-neon-yellow/60 bg-neon-yellow/10 text-neon-yellow-text" };
+      return { label: "Cancelled", tone: TONE_CLASSES.warn };
     case "preparing":
-      return { label: "Preparing to ship", tone: "border-control bg-raised/60 text-ink-2" };
+      return { label: "Not marked shipped yet", tone: TONE_CLASSES.idle };
   }
 }
 
@@ -53,7 +55,7 @@ export default function OrderShipment({ orderNo, orderDate, shipState, shippedAt
   return (
     <section
       aria-labelledby={titleId}
-      className="flex flex-col gap-4 rounded-lg border border-panel-rule bg-panel p-3 shadow-offset min-[360px]:p-4 sm:p-5"
+      className="flex flex-col gap-4 rounded-lg border border-panel-rule bg-panel p-4 shadow-offset sm:p-5"
     >
       <div className="flex flex-col gap-0.5">
         <h2 id={titleId} className="wrap-anywhere text-lg font-semibold">
@@ -78,7 +80,10 @@ export default function OrderShipment({ orderNo, orderDate, shipState, shippedAt
           {tracking && (
             <div className="flex flex-col gap-0.5">
               <dt className="text-ink-3">Tracking number</dt>
-              <dd className="wrap-anywhere font-medium tabular-nums text-ink">{tracking.number}</dd>
+              <dd className="flex items-center gap-1">
+                <span className="wrap-anywhere select-all font-medium tabular-nums text-ink">{tracking.number}</span>
+                <CopyButton value={tracking.number} label="tracking number" size="md" />
+              </dd>
             </div>
           )}
         </dl>
@@ -89,7 +94,7 @@ export default function OrderShipment({ orderNo, orderDate, shipState, shippedAt
             href={carrierTrackingUrl(tracking.carrier, tracking.number)}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-sm text-sm font-semibold text-neon-blue-text underline underline-offset-4 focus-outline"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-sm text-sm font-semibold text-neon-blue-text underline underline-offset-4 focus-outline"
           >
             Track with {carrierLabel(tracking.carrier)}
             <ArrowTopRightOnSquareIcon aria-hidden="true" className="h-4 w-4" />

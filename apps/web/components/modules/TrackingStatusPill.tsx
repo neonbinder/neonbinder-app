@@ -7,7 +7,7 @@ import { describeTrackingStatus, type TrackingTone } from "@/lib/shipping/tracki
  * each is set once per mode in theme.css. The idle state sits on a filled chip
  * in `ink-2` rather than dim grey text on the bare page.
  */
-const TONE_CLASSES: Record<TrackingTone, string> = {
+export const TONE_CLASSES: Record<TrackingTone, string> = {
   idle: "border-control bg-raised/60 text-ink-2",
   moving: "border-neon-blue/60 bg-neon-blue/10 text-neon-blue-text",
   done: "border-neon-green/60 bg-neon-green/10 text-neon-green-text",

@@ -77,7 +77,8 @@ const STICKER_CSS = `
       .nb-sticker-code svg { display: block; width: 100%; height: 100%; }
       /* Thermal is 1-bit: the binder finder pattern's two neon fills print black, as on /print/qr. */
       .nb-sticker-code svg rect[fill="#00D558"], .nb-sticker-code svg rect[fill="#00C2FF"] { fill: #000000 !important; }
-      .nb-sticker-logo { position: absolute; display: block; object-fit: contain; }`;
+      /* Thermal is 1-bit: take the colour out and push the contrast so a logo dithers to clean black and white. */
+      .nb-sticker-logo { position: absolute; display: block; object-fit: contain; filter: grayscale(1) contrast(1.4); }`;
 
 export interface OrderStickerOptions {
   /** The link the code carries: `scanPageUrl(origin, token)`. */

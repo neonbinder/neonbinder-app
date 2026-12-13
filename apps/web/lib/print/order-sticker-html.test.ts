@@ -99,6 +99,11 @@ describe("the code", () => {
     expect(css).toContain('rect[fill="#00C2FF"]');
     expect(css).toMatch(/fill: #000000 !important/);
   });
+
+  it("takes the colour out of the logo and lifts its contrast, since thermal is 1-bit", async () => {
+    const { css } = await buildOrderSticker({ url: URL_ });
+    expect(css).toMatch(/\.nb-sticker-logo \{[^}]*filter: grayscale\(1\) contrast\(1\.4\);/);
+  });
 });
 
 describe("the centre", () => {

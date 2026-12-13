@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import OrderShipment from "./OrderShipment";
+import { TONE_CLASSES } from "./TrackingStatusPill";
 import { expectAccessibleInBothModes } from "@/lib/testing/axe";
 
 /** NEO-810 — an order's shipping state on the buyer's page. */
@@ -23,7 +24,7 @@ describe("OrderShipment", () => {
       />,
     );
     expect(screen.getByRole("heading", { name: `Order ${long}` }).className).toContain("wrap-anywhere");
-    expect(screen.getAllByText(long).find((el) => el.tagName === "DD")?.className).toContain("wrap-anywhere");
+    expect(screen.getAllByText(long).find((el) => el.tagName === "SPAN")?.className).toContain("wrap-anywhere");
   });
 
   it("links the carrier's own page for every carrier it names, and says it opens in a new tab", () => {
@@ -43,6 +44,30 @@ describe("OrderShipment", () => {
       );
       view.unmount();
     }
+  });
+
+  it("words each state and reuses the status pill's tones, and the carrier link is a 44px target", () => {
+    const states = [
+      ["preparing", "Not marked shipped yet", TONE_CLASSES.idle],
+      ["shipped", "Shipped", TONE_CLASSES.done],
+      ["cancelled", "Cancelled", TONE_CLASSES.warn],
+    ] as const;
+    for (const [shipState, label, tone] of states) {
+      const view = render(
+        <OrderShipment orderNo="1" orderDate={ORDERED} shipState={shipState} tracking={{ number: "1234567890", carrier: "usps" }} />,
+      );
+      expect(screen.getByText(label).className).toContain(tone);
+      if (shipState === "shipped") {
+        expect(screen.getByRole("link", { name: /^Track with USPS/ }).className).toContain("min-h-11");
+      }
+      view.unmount();
+    }
+  });
+
+  it("shows the tracking number as selectable text beside a copy button", () => {
+    render(<OrderShipment orderNo="1" orderDate={ORDERED} shipState="shipped" tracking={{ number: "1234567890" }} />);
+    expect(screen.getByText("1234567890").className).toContain("select-all");
+    expect(screen.getByRole("button", { name: "Copy tracking number" })).toBeTruthy();
   });
 
   it("shows tracking only for a shipped order", () => {

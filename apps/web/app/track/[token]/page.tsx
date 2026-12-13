@@ -161,33 +161,30 @@ export default function BuyerScanPage() {
       </>
     ) : null;
   const shipping = order ? describeShipState(order.shipState) : undefined;
-  const heading =
-    cancelled
+  // An order's token is scanned from the sticker after the envelope is open, so its
+  // heading is about what came in it. A label's token keeps the mail wording.
+  const storeName = page.seller?.name;
+  const heading = order
+    ? cancelled
       ? "This order was cancelled"
-      : problem
-        ? "Your envelope hit a snag"
-        : order && !hasLabel
-          ? order.shipState === "shipped"
-            ? "Your cards are on the way"
-            : "Your cards are getting packed"
-          : "Your cards are in the mail";
+      : storeName
+        ? `Your cards from ${storeName}`
+        : "Here's what came in your envelope"
+    : problem
+      ? "Your envelope hit a snag"
+      : "Your cards are in the mail";
   return (
-    <Shell username="" title="Mail tracking">
+    <Shell username="" title={order ? "Your order" : "Mail tracking"}>
       <article
         className={`grid grid-cols-[minmax(0,1fr)] gap-6 lg:gap-x-10 ${rightColumn ? "lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]" : "lg:mx-auto lg:w-full lg:max-w-2xl"}`}
       >
         <h1 className="text-2xl font-bold lg:col-span-full">{heading}</h1>
         <div className="flex flex-col gap-6">
-          <MailEnvelope seller={page.seller} purchasedAt={page.purchasedAt} firstScan={scans[0]} />
-          {order && (
-            <OrderShipment
-              orderNo={order.orderNo}
-              orderDate={order.orderDate}
-              shipState={order.shipState}
-              shippedAt={order.shippedAt}
-              tracking={order.tracking}
-            />
-          )}
+          <MailEnvelope
+            seller={page.seller}
+            purchasedAt={showLabel ? page.purchasedAt : undefined}
+            firstScan={showLabel ? scans[0] : undefined}
+          />
           {showLabel && (
             <div className="flex flex-col gap-5 rounded-lg border border-panel-rule bg-panel p-3 shadow-offset min-[360px]:p-4 sm:p-5">
               <p>
@@ -196,6 +193,15 @@ export default function BuyerScanPage() {
               </p>
               <DeliveryRail status={page.status} scanCount={scans.length} problem={problem} />
             </div>
+          )}
+          {order && (
+            <OrderShipment
+              orderNo={order.orderNo}
+              orderDate={order.orderDate}
+              shipState={order.shipState}
+              shippedAt={order.shippedAt}
+              tracking={order.tracking}
+            />
           )}
           <StatusAnnouncer text={[showLabel && described.label, shipping?.label].filter(Boolean).join(". ")} />
         </div>

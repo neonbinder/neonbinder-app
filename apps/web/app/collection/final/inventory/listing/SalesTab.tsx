@@ -64,7 +64,7 @@ function either(platforms: ListingPlatform[]): string {
  * card is named by the listing's own title (never called a card), and an
  * order with such a line counts "items", not "cards".
  *
- * NEO-810: each order's header has "Print QR": a 1 inch thermal sticker for
+ * NEO-810: each order's header has "Print QR sticker": a 1 inch thermal sticker for
  * the envelope, whose code opens the order on the buyer's tracking page
  * (`/track/<token>`). The press asks the store for the order's token (made the
  * first time) and shop logo, then prints; it changes no URL. A store that
@@ -138,7 +138,7 @@ function Sales({ listing }: { listing: ListingExtension }) {
     loadMore();
   }, [wanted, found, loaded, canLoadMore, loadingMore, loadMore]);
 
-  // "Print QR": the token and logo from the store, then the sticker's print dialog.
+  // "Print QR sticker": the token and logo from the store, then the sticker's print dialog.
   const makeSticker = listing.orderSticker;
   const printSticker = useMemo(
     () =>
@@ -329,7 +329,7 @@ function Order({
               variant="secondary"
               outline
               size="2"
-              aria-label={`Print QR for ${name} order ${sale.orderNo}`}
+              aria-label={`Print QR sticker for ${name} order ${sale.orderNo}`}
               aria-describedby={printFailed ? printFailedId : undefined}
               aria-disabled={printing || undefined}
               aria-busy={printing || undefined}
@@ -337,7 +337,7 @@ function Order({
               className={`${FOCUS} max-sm:min-h-11`}
             >
               <PrinterIcon aria-hidden="true" className="h-4 w-4" />
-              Print QR
+              Print QR sticker
             </NeonButton>
           )}
           {printFailed && (

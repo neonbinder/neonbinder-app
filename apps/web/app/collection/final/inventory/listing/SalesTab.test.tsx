@@ -427,10 +427,10 @@ describe("the Sales tab", () => {
 });
 
 /**
- * NEO-810 — "Print QR" on each order: a 1 inch sticker for the envelope, whose
+ * NEO-810 — "Print QR sticker" on each order: a 1 inch sticker for the envelope, whose
  * code is the order's page on /track.
  */
-describe("Print QR", () => {
+describe("Print QR sticker", () => {
   const TOKEN = "AbCdEfGhIjKlMnOpQrStUv";
   const orders = [
     sale({ id: "o1", orderNo: "100245" }),
@@ -441,8 +441,8 @@ describe("Print QR", () => {
 
   it("is on every order, named for its order, and left out when the store can't make one", () => {
     setup({ sales: orders }, { orderSticker: async () => ({ token: TOKEN }) });
-    expect(screen.getByRole("button", { name: "Print QR for BuySportsCards order 100245" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Print QR for eBay order 100198" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Print QR sticker for BuySportsCards order 100245" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Print QR sticker for eBay order 100198" })).toBeTruthy();
     expect(screen.getAllByRole("button", { name: /^Print QR/ })).toHaveLength(2);
     cleanup();
     setup({ sales: orders });
@@ -454,13 +454,13 @@ describe("Print QR", () => {
     const article = screen.getByRole("article", { name: "BuySportsCards order 100245" });
     const button = within(article).getByRole("button", { name: /^Print QR/ });
     expect(button.closest("header")).toBe(article.querySelector("header"));
-    expect(button.textContent).toBe("Print QR");
+    expect(button.textContent).toBe("Print QR sticker");
   });
 
   it("asks the store for that order's sticker, then prints this origin's /track link with the shop's logo", async () => {
     const orderSticker = vi.fn(async () => ({ token: TOKEN, logoUrl: "https://storage.example/shop.png" }));
     setup({ sales: orders }, { orderSticker });
-    fireEvent.click(screen.getByRole("button", { name: "Print QR for eBay order 100198" }));
+    fireEvent.click(screen.getByRole("button", { name: "Print QR sticker for eBay order 100198" }));
     await waitFor(() => expect(printOrderSticker).toHaveBeenCalledTimes(1));
     expect(orderSticker).toHaveBeenCalledWith("o2");
     expect(printOrderSticker).toHaveBeenCalledWith({
@@ -471,7 +471,7 @@ describe("Print QR", () => {
 
   it("prints with no logo when the store returns none", async () => {
     setup({ sales: orders }, { orderSticker: async () => ({ token: TOKEN }) });
-    fireEvent.click(screen.getByRole("button", { name: "Print QR for BuySportsCards order 100245" }));
+    fireEvent.click(screen.getByRole("button", { name: "Print QR sticker for BuySportsCards order 100245" }));
     await waitFor(() => expect(printOrderSticker).toHaveBeenCalledTimes(1));
     expect(vi.mocked(printOrderSticker).mock.calls[0][0].logoUrl).toBeUndefined();
   });
@@ -479,7 +479,7 @@ describe("Print QR", () => {
   it("changes no URL: the tab stays where it is", async () => {
     setup({ sales: orders }, { orderSticker: async () => ({ token: TOKEN }) });
     const before = window.location.href;
-    fireEvent.click(screen.getByRole("button", { name: "Print QR for BuySportsCards order 100245" }));
+    fireEvent.click(screen.getByRole("button", { name: "Print QR sticker for BuySportsCards order 100245" }));
     await waitFor(() => expect(printOrderSticker).toHaveBeenCalled());
     expect(window.location.href).toBe(before);
   });
@@ -488,7 +488,7 @@ describe("Print QR", () => {
     let done: () => void = () => {};
     const orderSticker = vi.fn(() => new Promise<{ token: string }>((resolve) => { done = () => resolve({ token: TOKEN }); }));
     setup({ sales: orders }, { orderSticker });
-    const button = screen.getByRole("button", { name: "Print QR for BuySportsCards order 100245" });
+    const button = screen.getByRole("button", { name: "Print QR sticker for BuySportsCards order 100245" });
     fireEvent.click(button);
     await waitFor(() => expect(button.getAttribute("aria-busy")).toBe("true"));
     expect(button.getAttribute("aria-disabled")).toBe("true");
@@ -501,7 +501,7 @@ describe("Print QR", () => {
   it("says so beside the order when the store refuses, prints nothing, and clears it on the next try", async () => {
     const orderSticker = vi.fn().mockRejectedValueOnce(new Error("Order not found")).mockResolvedValue({ token: TOKEN });
     setup({ sales: orders }, { orderSticker });
-    const button = screen.getByRole("button", { name: "Print QR for BuySportsCards order 100245" });
+    const button = screen.getByRole("button", { name: "Print QR sticker for BuySportsCards order 100245" });
     fireEvent.click(button);
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe("Couldn't print that QR. Try again.");
@@ -510,7 +510,7 @@ describe("Print QR", () => {
     // The button is described by the failure while it shows, and by nothing after.
     expect(button.getAttribute("aria-describedby")).toBe(alert.id);
     expect(alert.id).not.toBe("");
-    expect(button.getAttribute("aria-label")).toBe("Print QR for BuySportsCards order 100245");
+    expect(button.getAttribute("aria-label")).toBe("Print QR sticker for BuySportsCards order 100245");
     expect(printOrderSticker).not.toHaveBeenCalled();
     // The server's own words never reach the page.
     expect(document.body.textContent).not.toContain("Order not found");
@@ -523,7 +523,7 @@ describe("Print QR", () => {
   it("says so when the print itself fails", async () => {
     vi.mocked(printOrderSticker).mockRejectedValueOnce(new Error("no frame"));
     setup({ sales: orders }, { orderSticker: async () => ({ token: TOKEN }) });
-    fireEvent.click(screen.getByRole("button", { name: "Print QR for BuySportsCards order 100245" }));
+    fireEvent.click(screen.getByRole("button", { name: "Print QR sticker for BuySportsCards order 100245" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Couldn't print that QR. Try again.");
   });
 });
