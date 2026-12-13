@@ -5673,3 +5673,57 @@ describe("NEO-793: cardListedOn.forCard is signed-in, the caller's own rows, sta
     expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
   });
 });
+
+describe("NEO-810: an order's sticker is the signed-in owner's, and the buyer's read of its token stays public", () => {
+  async function seedSale(t: ReturnType<typeof convexTest>, ownerId: string) {
+    return t.run(async (ctx) =>
+      ctx.db.insert("marketplaceSales", {
+        ownerId,
+        platform: "bsc",
+        orderId: "o-810",
+        orderNo: "810",
+        orderDate: 1,
+        status: "PAID",
+        totals: {},
+        items: [],
+        firstSeenAt: 1,
+        lastUpdated: 1,
+      }),
+    );
+  }
+
+  test("orderSticker.forSale rejects an anonymous caller and mints nothing", async () => {
+    const t = convexTest(schema, modules);
+    const saleId = await seedSale(t, "someone");
+    await expect(t.mutation(api.orderSticker.forSale, { saleId })).rejects.toThrow(/Not authenticated/);
+    const row = await t.run(async (ctx) => ctx.db.get(saleId));
+    expect(row!.trackPageToken).toBeUndefined();
+  });
+
+  test("orderSticker.forSale refuses another user's order with the same error as a missing one", async () => {
+    const t = convexTest(schema, modules);
+    const saleId = await seedSale(t, "someone");
+    await expect(
+      t.withIdentity(SIGNED_IN).mutation(api.orderSticker.forSale, { saleId }),
+    ).rejects.toThrow(/Order not found/);
+    const row = await t.run(async (ctx) => ctx.db.get(saleId));
+    expect(row!.trackPageToken).toBeUndefined();
+  });
+
+  test("orderSticker.ts exports exactly forSale, and resolves the caller before any read", () => {
+    const src = readFileSync(join(__dirname, "orderSticker.ts"), "utf8");
+    expect([...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1])).toEqual(["forSale"]);
+    const handler = src.indexOf("handler: async (ctx", src.indexOf("export const forSale = "));
+    const body = src.slice(handler);
+    const gateAt = body.indexOf("await getCurrentUserId(ctx)");
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+  });
+
+  test("publicTracking.scanPage answers an anonymous caller a malformed or unknown order token as the same null", async () => {
+    const t = convexTest(schema, modules);
+    await seedSale(t, "someone");
+    await expect(t.query(api.publicTracking.scanPage, { token: "" })).resolves.toBeNull();
+    await expect(t.query(api.publicTracking.scanPage, { token: "Zz9_-Yy8Xx7Ww6Vv5Uu4Tt" })).resolves.toBeNull();
+  });
+});
