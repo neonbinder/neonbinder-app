@@ -506,3 +506,137 @@ button.nb-longbox {
   color: #000;
   box-shadow: 0 0 0 1px #5c4a00;
 }
+
+/* ------------------------------------------- NEO-805: a row that stacks */
+
+/*
+ * A row with more tiles than fit in a line stands them like cards in a real
+ * box (`boxStack.ts` solves the numbers; the row sets --step and, once its
+ * dividers go edge-on, --edge). Each tile carries --z, the front on top.
+ *
+ * Overlap: a card behind a card slides under it by --step, so only its edge
+ * shows past the one in front; dividers stay full size.
+ * Edge-on (class --edge): cards are strips --step wide, dividers strips
+ * --edge wide with their names written sideways, so the row never wraps.
+ * A tile in a spread-out section (data-spread) keeps its own size and gap;
+ * a card or divider still in the pile is data-pile.
+ */
+.nb-box-cards--stacked {
+  flex-wrap: nowrap;
+  gap: 0;
+  overflow-x: clip;
+  cursor: pointer;
+}
+.nb-box-cards--stacked > li {
+  position: relative;
+  z-index: var(--z);
+  flex: none;
+  margin-left: 6px;
+}
+.nb-box-cards--stacked > li:first-child {
+  margin-left: 0;
+}
+.nb-box-cards--stacked:not(.nb-box-cards--edge) > .nb-box-card[data-pile] + .nb-box-card[data-pile] {
+  margin-left: calc(var(--step) - 72px);
+}
+/* The card a hunt landed on, and the one the keyboard is on, stand on top of the pile. */
+.nb-box-cards--stacked > li:focus-within,
+.nb-box-cards--stacked > li:has([data-found="true"]) {
+  z-index: 1000;
+}
+.nb-box-cards--stacked .nb-box-face {
+  cursor: pointer;
+}
+
+/* Edge-on: nothing but the cards' edges and the dividers' names. */
+.nb-box-cards--edge > li[data-pile] {
+  margin-left: 0;
+}
+.nb-box-cards--edge > li[data-spread] + li[data-pile] {
+  margin-left: 6px;
+}
+.nb-box-cards--edge > .nb-box-card[data-pile] {
+  width: var(--step);
+  align-items: flex-end;
+  overflow-x: clip;
+}
+.nb-box-cards--edge > .nb-box-card[data-pile]:focus-within,
+.nb-box-cards--edge > .nb-box-card[data-pile]:has([data-found="true"]) {
+  overflow-x: visible;
+}
+.nb-box-cards--edge > .nb-box-divcard[data-pile] {
+  width: var(--edge);
+  padding-right: 0;
+  padding-left: 0;
+}
+.nb-box-cards--edge > .nb-box-divcard[data-pile]::before {
+  left: 0;
+  width: 100%;
+}
+.nb-box-cards--edge > .nb-box-divcard[data-pile] .nb-box-divcard-press {
+  overflow: hidden;
+}
+.nb-box-cards--edge > .nb-box-divcard[data-pile] .nb-box-divcard-text {
+  writing-mode: vertical-rl;
+  max-height: calc(72px * 7 / 5 - 1rem);
+  line-height: 1.2;
+}
+
+/* A divider in a stacked row is a button that fills its card. */
+.nb-box-divcard-press {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: inherit;
+  hyphens: inherit;
+  overflow-wrap: inherit;
+  cursor: pointer;
+}
+.nb-box-divcard-press[aria-expanded="true"] {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.nb-box-divcard:has(.nb-box-divcard-press:focus-visible) {
+  outline: 3px solid var(--kraft-ink);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px #fff;
+}
+.nb-box-divcard-press:focus-visible {
+  outline: none;
+}
+
+/* The row's left column as a button: the divider, pressable. */
+.nb-box-divider--toggle {
+  width: 100%;
+  margin: 0;
+  padding-top: 0;
+  padding-right: 0;
+  padding-left: 0;
+  border-top: 0;
+  border-bottom: 0;
+  border-left: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+.nb-box-divider--toggle:hover {
+  background: color-mix(in oklab, #eef1f4 82%, var(--kraft-well));
+}
+.nb-box-divider--toggle:focus-visible {
+  outline: 3px solid var(--kraft-ink);
+  outline-offset: -6px;
+  box-shadow: inset 0 0 0 3px #fff;
+}
+[data-theme="light"] .nb-box-divider--toggle:focus-visible,
+[data-theme="light"] .nb-box-divcard:has(.nb-box-divcard-press:focus-visible) {
+  outline-color: var(--focus);
+}

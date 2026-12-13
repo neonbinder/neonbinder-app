@@ -1,9 +1,14 @@
 import {
+  memo,
+  useCallback,
   useEffect,
+  useId,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent,
+  type MouseEvent,
   type MouseEventHandler,
   type ReactNode,
   type TouchEventHandler,
@@ -17,8 +22,11 @@ import { binderText, lineNames, type NamedBinder } from "../lineItems";
 import { VARIANT_CHIP } from "@/lib/variants/colours";
 import { copyDragId, rowDropId, unsortedDropId } from "./dnd";
 import IdTooltip, { IdLines } from "./IdTooltip";
+import { planRow, type RowPlan, type Section, type TileKind } from "./boxStack";
 import { boxOrder, boxRows, havePocketLabel, rowName, shortName, type CardsById } from "./model";
+import RowToggle from "./RowToggle";
 import { flowRows, setFlow, type FlowTile } from "./setFlow";
+import { useRowWidth } from "./useRowWidth";
 import "./box.css";
 
 /**
@@ -37,6 +45,14 @@ import "./box.css";
  * handles that drop, through the same drop ids).
  *
  * Pressing a card opens the page's card drawer on that copy.
+ *
+ * NEO-805 — a row with more cards (and dividers) than fit in a line stacks
+ * them like cards standing in a real box (`boxStack.ts`): overlapped, each
+ * showing its edge, collapsing as the row fills until only the edges and the
+ * dividers' names show. Pressing the row's left column, or a card in it,
+ * spreads that row out as it always was; pressing a divider spreads just the
+ * cards behind it. One is spread at a time, in this component's state only
+ * (nothing in the URL), and Escape stacks it again.
  *
  * NEO-765 — a box sorted by set (`box.sortBySet`) is drawn another way: its
  * cards and card-size dividers (the set's title, then each variant that has
@@ -80,6 +96,23 @@ interface BoxDeskProps {
 /** How a move was asked for: the row picker keeps focus on a picker, Alt+arrows on the card. */
 type Via = "select" | "keys";
 
+/** NEO-805: what is spread out in this box: a whole row (`section` null), or the section a divider opens in a row. */
+interface Spread {
+  boxId: string;
+  sorted: boolean;
+  row: number;
+  section: string | null;
+}
+
+/** What a card or divider in a stacked row is told: its place in the pile, and whether it is spread out of it. */
+interface StackSlot {
+  z: number;
+  pile: boolean;
+  row: number;
+}
+
+const inSection = (section: Section | null, i: number) => section !== null && i >= section.start && i < section.end;
+
 export default function BoxDesk({
   box,
   copies,
@@ -92,21 +125,28 @@ export default function BoxDesk({
   draggingId,
   sorted = false,
 }: BoxDeskProps) {
-  const { rows, unsorted } = boxRows(copies, cards);
-  const flow = sorted ? flowRows(setFlow(copies, cards)) : null;
+  const { rows, unsorted } = useMemo(() => boxRows(copies, cards), [copies, cards]);
+  const flow = useMemo(() => (sorted ? flowRows(setFlow(copies, cards)) : null), [sorted, copies, cards]);
   const [focusTo, setFocusTo] = useState<{ id: CopyId; via: Via } | null>(null);
-  /** Said when an Alt+arrow hop has nowhere to go. */
+  /** Said when an Alt+arrow hop has nowhere to go, or a row is spread out. */
   const [said, setSaid] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
+  const width = useRowWidth(rootRef, `${box.id}:${sorted ? "set" : "rows"}`);
+  const [spreadState, setSpread] = useState<Spread | null>(null);
+  // Another box, or the same box sorted the other way: whatever was spread out is stacked again.
+  const spread = spreadState && spreadState.boxId === box.id && spreadState.sorted === sorted ? spreadState : null;
+  if (spreadState && !spread) setSpread(null);
 
   // After a move the card is drawn in another row (a new element), so focus
   // follows it there by id: the line it moved into, which can be a twin it
   // folded into. A move made with the row picker lands on the moved card's
-  // picker (the control the collector was using); a hop, on the card.
+  // picker (the control the collector was using), or on the card when it
+  // stands in a stacked row, which has no picker; a hop, on the card.
   useEffect(() => {
     if (!focusTo) return;
-    const attr = focusTo.via === "select" ? "data-box-pick" : "data-box-copy";
-    const el = rootRef.current?.querySelector<HTMLElement>(`[${attr}="${CSS.escape(focusTo.id)}"]`);
+    const find = (attr: string) =>
+      rootRef.current?.querySelector<HTMLElement>(`[${attr}="${CSS.escape(focusTo.id)}"]`) ?? null;
+    const el = (focusTo.via === "select" ? find("data-box-pick") : null) ?? find("data-box-copy");
     if (el) {
       el.focus({ preventScroll: true });
       el.scrollIntoView({ block: "nearest" });
@@ -121,25 +161,64 @@ export default function BoxDesk({
     el?.scrollIntoView({ block: "nearest" });
   }, [found]);
 
-  const place = (copy: Copy, row: number | null, via: Via) => {
-    setSaid("");
-    void onPlace(copy, row).then((id) => {
-      if (id) setFocusTo({ id, via });
+  const place = useCallback(
+    (copy: Copy, row: number | null, via: Via) => {
+      setSaid("");
+      void onPlace(copy, row).then((id) => {
+        if (id) setFocusTo({ id, via });
+      });
+    },
+    [onPlace],
+  );
+
+  const names = useMemo(() => {
+    const out = new Map<CopyId, string>();
+    const nameList = lineNames(copies);
+    const lines = new Map<string, number>();
+    for (const c of copies) lines.set(c.cardId, (lines.get(c.cardId) ?? 0) + 1);
+    copies.forEach((c, i) => {
+      const card = cards.get(c.cardId);
+      const who = card ? shortName(card) : "this card";
+      // Two lines of one card read apart by their summary ("Raw, Mint" vs "PSA 9").
+      const twins = (lines.get(c.cardId) ?? 0) > 1;
+      out.set(c.id, twins ? `${who}, ${nameList[i]}` : who);
     });
+    return out;
+  }, [copies, cards]);
+
+  const stuck = useCallback(
+    (copy: Copy, dir: -1 | 1) => {
+      const card = cards.get(copy.cardId);
+      const who = names.get(copy.id) ?? (card ? shortName(card) : "this card");
+      setSaid(
+        dir < 0
+          ? `${who} is already in ${rowName(0)}, the front of the box.`
+          : `${who} is already on the table. Alt+Up files it into ${rowName(BOX_ROWS - 1)}.`,
+      );
+    },
+    [cards, names],
+  );
+
+  const spreadRow = useCallback(
+    (row: number) => {
+      setSpread({ boxId: box.id, sorted, row, section: null });
+      setSaid(`${rowName(row)} is spread out.`);
+    },
+    [box.id, sorted],
+  );
+  const restack = useCallback(() => {
+    setSpread(null);
+    setSaid("");
+  }, []);
+  const toggleRow = (row: number) => (spread?.row === row && spread.section === null ? restack() : spreadRow(row));
+  const toggleSection = (row: number, tile: Extract<FlowTile, { kind: "divider" }>) => {
+    if (spread?.row === row && spread.section === tile.key) return restack();
+    setSpread({ boxId: box.id, sorted, row, section: tile.key });
+    setSaid(`${tile.text} is spread out.`);
   };
 
-  const names = new Map<CopyId, string>();
-  const nameList = lineNames(copies);
-  copies.forEach((c, i) => {
-    const card = cards.get(c.cardId);
-    const who = card ? shortName(card) : "this card";
-    // Two lines of one card read apart by their summary ("Raw, Mint" vs "PSA 9").
-    const twins = copies.filter((o) => o.cardId === c.cardId).length > 1;
-    names.set(c.id, twins ? `${who}, ${nameList[i]}` : who);
-  });
-
   const total = copies.reduce((n, c) => n + c.quantity, 0);
-  const item = (copy: Copy) => {
+  const item = (copy: Copy, slot?: StackSlot) => {
     const card = cards.get(copy.cardId);
     if (!card) return null;
     return (
@@ -151,20 +230,36 @@ export default function BoxDesk({
         found={found === copy.id}
         lifted={draggingId === copyDragId(copy.id)}
         sorted={sorted}
-        onOpen={() => onOpen(card, copy)}
-        onPlace={(row, via) => place(copy, row, via)}
-        onStuck={(dir) =>
-          setSaid(
-            dir < 0
-              ? `${names.get(copy.id) ?? shortName(card)} is already in ${rowName(0)}, the front of the box.`
-              : `${names.get(copy.id) ?? shortName(card)} is already on the table. Alt+Up files it into ${rowName(BOX_ROWS - 1)}.`,
-          )
-        }
+        pile={slot?.pile ?? false}
+        z={slot?.z}
+        stackRow={slot?.row ?? -1}
+        onSpread={spreadRow}
+        onOpen={onOpen}
+        onPlace={place}
+        onStuck={stuck}
       />
     );
   };
 
-  const tile = (t: FlowTile) => (t.kind === "divider" ? <BoxDividerTile key={t.key} tile={t} /> : item(t.copy));
+  /** How a row is drawn: as it always was when it fits (or is spread out), stacked when it does not. */
+  const planOf = (row: number, kinds: readonly TileKind[], at = -1) =>
+    planRow(kinds, width, spread?.row === row && spread.section === null, at >= 0 ? at : null);
+  const slotOf = (plan: RowPlan, row: number, i: number, n: number): StackSlot | undefined =>
+    plan.mode === "stacked" ? { z: n - i, pile: !inSection(plan.spread, i), row } : undefined;
+
+  const tile = (t: FlowTile, plan: RowPlan, row: number, i: number, n: number) => {
+    if (t.kind === "copy") return item(t.copy, slotOf(plan, row, i, n));
+    const slot = slotOf(plan, row, i, n);
+    return (
+      <BoxDividerTile
+        key={t.key}
+        tile={t}
+        spread={
+          slot ? { z: slot.z, pile: slot.pile, open: spread?.row === row && spread.section === t.key, onPress: () => toggleSection(row, t) } : undefined
+        }
+      />
+    );
+  };
   const cardsIn = (list: FlowTile[]) => list.reduce((n, t) => (t.kind === "copy" ? n + t.copy.quantity : n), 0);
 
   return (
@@ -174,37 +269,54 @@ export default function BoxDesk({
       </p>
       {flow ? (
         <SortedShell boxId={box.id} name={box.name}>
-          {flow.map((list, row) => (
-            <BoxRow
-              key={row}
-              boxId={box.id}
-              row={row}
-              count={cardsIn(list)}
-              sorted
-              note={row === 0 && flow.every((l) => l.length === 0) ? "This box is empty. Hunt for a card below and drop it in the box." : undefined}
-              filled={list.length > 0}
-            >
-              {list.map(tile)}
-            </BoxRow>
-          ))}
-        </SortedShell>
-      ) : (
-        <>
-          <div role="region" aria-label={`${box.name}, open`} className="nb-box">
-            {rows.map((list, row) => (
+          {flow.map((list, row) => {
+            const kinds = list.map((t): TileKind => (t.kind === "divider" ? "divider" : "card"));
+            const at = spread?.row === row && spread.section !== null ? list.findIndex((t) => t.kind === "divider" && t.key === spread.section) : -1;
+            const plan = planOf(row, kinds, at);
+            return (
               <BoxRow
                 key={row}
                 boxId={box.id}
                 row={row}
-                count={list.reduce((n, c) => n + c.quantity, 0)}
+                count={cardsIn(list)}
+                sorted
+                note={row === 0 && flow.every((l) => l.length === 0) ? "This box is empty. Hunt for a card below and drop it in the box." : undefined}
                 filled={list.length > 0}
+                plan={plan}
+                onToggle={() => toggleRow(row)}
+                onRestack={restack}
               >
-                {list.map(item)}
+                {list.map((t, i) => tile(t, plan, row, i, list.length))}
               </BoxRow>
-            ))}
+            );
+          })}
+        </SortedShell>
+      ) : (
+        <>
+          <div role="region" aria-label={`${box.name}, open`} className="nb-box">
+            {rows.map((list, row) => {
+              const plan = planOf(
+                row,
+                list.map((): TileKind => "card"),
+              );
+              return (
+                <BoxRow
+                  key={row}
+                  boxId={box.id}
+                  row={row}
+                  count={list.reduce((n, c) => n + c.quantity, 0)}
+                  filled={list.length > 0}
+                  plan={plan}
+                  onToggle={() => toggleRow(row)}
+                  onRestack={restack}
+                >
+                  {list.map((c, i) => item(c, slotOf(plan, row, i, list.length)))}
+                </BoxRow>
+              );
+            })}
           </div>
           <Unsorted boxId={box.id} count={unsorted.length} empty={total === 0}>
-            {unsorted.map(item)}
+            {unsorted.map((c) => item(c))}
           </Unsorted>
         </>
       )}
@@ -236,13 +348,40 @@ function SortedShell({ boxId, name, children }: { boxId: string; name: string; c
 /**
  * A divider card in a sorted box: card-size (72px wide, a card's shape), in the
  * Pick List's colour for its kind, the set's title or the variant's name
- * across it, wrapping. A label, not a control: no focus, no press. Its
- * `aria-label` ("Set divider: ...", "Parallel divider: ...") names it.
+ * across it, wrapping. A label, not a control, until its row stacks (NEO-805):
+ * then it is a button, "Spread out <its text>", that spreads the cards behind
+ * it, and presses back to stack them. Its `aria-label` ("Set divider: ...",
+ * "Parallel divider: ...") names it either way.
  */
-function BoxDividerTile({ tile }: { tile: Extract<FlowTile, { kind: "divider" }> }) {
+function BoxDividerTile({
+  tile,
+  spread,
+}: {
+  tile: Extract<FlowTile, { kind: "divider" }>;
+  /** In a stacked row: its place in the pile, whether its section is spread out, and what pressing it does. */
+  spread?: { z: number; pile: boolean; open: boolean; onPress: () => void };
+}) {
   return (
-    <li aria-label={tile.label} className={`nb-box-divcard ${VARIANT_CHIP[tile.role]}`}>
-      {tile.text}
+    <li
+      aria-label={tile.label}
+      className={`nb-box-divcard ${VARIANT_CHIP[tile.role]}`}
+      data-pile={spread?.pile ? "true" : undefined}
+      data-spread={spread && !spread.pile ? "true" : undefined}
+      style={spread ? ({ "--z": spread.z } as CSSProperties) : undefined}
+    >
+      {spread ? (
+        <button
+          type="button"
+          aria-expanded={spread.open}
+          aria-label={`Spread out ${tile.text}`}
+          onClick={spread.onPress}
+          className="nb-box-divcard-press"
+        >
+          <span className="nb-box-divcard-text">{tile.text}</span>
+        </button>
+      ) : (
+        tile.text
+      )}
     </li>
   );
 }
@@ -254,6 +393,9 @@ function BoxRow({
   filled,
   sorted = false,
   note,
+  plan,
+  onToggle,
+  onRestack,
   children,
 }: {
   boxId: string;
@@ -265,10 +407,49 @@ function BoxRow({
   sorted?: boolean;
   /** A sorted box's one line when it holds nothing. */
   note?: string;
+  /** NEO-805: how the row is drawn. Absent, or `fit`: as it always was. */
+  plan?: RowPlan;
+  /** Spread the row out, or stack it again when it is. */
+  onToggle?: () => void;
+  /** Stack the spread-out row (or section) again. */
+  onRestack?: () => void;
   children: ReactNode;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: rowDropId(boxId, row), data: { row }, disabled: sorted });
   const name = rowName(row);
+  const listId = useId();
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const stacked = plan?.mode === "stacked" ? plan : null;
+  const open = plan?.mode === "open";
+  const sectionOpen = stacked?.spread != null;
+
+  // Escape stacks what is spread out again, and the keyboard goes to the row's button.
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Escape" || e.defaultPrevented || !(open || sectionOpen)) return;
+    if ((e.target as HTMLElement).tagName === "SELECT") return;
+    e.preventDefault();
+    onRestack?.();
+    toggleRef.current?.focus({ preventScroll: true });
+  };
+  // The kraft between the cards of a stacked row spreads it, as its cards do.
+  const onBackground = (e: MouseEvent<HTMLUListElement>) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    onToggle?.();
+  };
+  const list = (
+    <ul
+      id={listId}
+      className={`nb-box-cards${stacked ? ` nb-box-cards--stacked${stacked.edge !== null ? " nb-box-cards--edge" : ""}` : ""}`}
+      style={
+        stacked
+          ? ({ "--step": `${stacked.step}px`, ...(stacked.edge !== null ? { "--edge": `${stacked.edge}px` } : {}) } as CSSProperties)
+          : undefined
+      }
+      onClick={stacked ? onBackground : undefined}
+    >
+      {children}
+    </ul>
+  );
   return (
     <div
       ref={sorted ? undefined : setNodeRef}
@@ -276,23 +457,36 @@ function BoxRow({
       aria-label={`${name}, ${count} ${count === 1 ? "card" : "cards"}`}
       data-over={!sorted && isOver ? "true" : undefined}
       className="nb-box-row"
+      onKeyDown={onKeyDown}
     >
-      <div aria-hidden="true" className="nb-box-divider">
-        <span className="nb-box-tab" style={{ "--tab": TABS[row] } as CSSProperties}>
-          {name}
-        </span>
-        {count}
-      </div>
+      {plan && plan.mode !== "fit" ? (
+        <RowToggle
+          name={name}
+          count={count}
+          tab={TABS[row]}
+          open={open}
+          controls={listId}
+          onToggle={() => onToggle?.()}
+          buttonRef={toggleRef}
+        />
+      ) : (
+        <div aria-hidden="true" className="nb-box-divider">
+          <span className="nb-box-tab" style={{ "--tab": TABS[row] } as CSSProperties}>
+            {name}
+          </span>
+          {count}
+        </div>
+      )}
       {sorted ? (
         filled ? (
-          <ul className="nb-box-cards">{children}</ul>
+          list
         ) : note ? (
           <p className="nb-box-empty">{note}</p>
         ) : null
       ) : count === 0 ? (
         <p className="nb-box-empty">Empty. Drag a card in, or pick {name} under one.</p>
       ) : (
-        <ul className="nb-box-cards">{children}</ul>
+        list
       )}
     </div>
   );
@@ -330,13 +524,17 @@ function hop(slot: number | undefined, dir: -1 | 1): number | null | undefined {
   return to === BOX_ROWS ? null : to;
 }
 
-function BoxCard({
+const BoxCard = memo(function BoxCard({
   copy,
   card,
   name,
   found,
   lifted,
   sorted,
+  pile,
+  z,
+  stackRow,
+  onSpread,
   onOpen,
   onPlace,
   onStuck,
@@ -348,24 +546,33 @@ function BoxCard({
   lifted: boolean;
   /** NEO-765: a sorted box's card is pressed and read, never moved by hand. */
   sorted: boolean;
-  onOpen: () => void;
-  onPlace: (row: number | null, via: Via) => void;
+  /** NEO-805: the card stands in a stacked row: only its edge shows, so the first press spreads the row. */
+  pile: boolean;
+  /** Its place in a stacked row's pile (the front card is on top), or undefined in a row that is not stacked. */
+  z?: number;
+  /** The stacked row it stands in. */
+  stackRow: number;
+  onSpread: (row: number) => void;
+  onOpen: (card: Card, copy: Copy) => void;
+  onPlace: (copy: Copy, row: number | null, via: Via) => void;
   /** An Alt+arrow hop past the front (-1) or the back (1): nowhere to go. */
-  onStuck: (dir: -1 | 1) => void;
+  onStuck: (copy: Copy, dir: -1 | 1) => void;
 }) {
   const { setNodeRef, setActivatorNodeRef, listeners } = useDraggable({
     id: copyDragId(copy.id),
     data: { copyId: copy.id },
-    disabled: sorted,
+    disabled: sorted || pile,
   });
   // Pointer drags only: the keyboard has the row picker and Alt+arrows, so
-  // Enter still opens the card instead of picking it up.
-  const pointer = sorted
-    ? {}
-    : {
-        onMouseDown: listeners?.onMouseDown as MouseEventHandler<HTMLButtonElement> | undefined,
-        onTouchStart: listeners?.onTouchStart as TouchEventHandler<HTMLButtonElement> | undefined,
-      };
+  // Enter still opens the card instead of picking it up. A card in a stacked
+  // row is not dragged: pressing it spreads the row.
+  const pointer =
+    sorted || pile
+      ? {}
+      : {
+          onMouseDown: listeners?.onMouseDown as MouseEventHandler<HTMLButtonElement> | undefined,
+          onTouchStart: listeners?.onTouchStart as TouchEventHandler<HTMLButtonElement> | undefined,
+        };
   const row = copy.slot !== undefined && copy.slot >= 0 && copy.slot < BOX_ROWS ? copy.slot : null;
 
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
@@ -373,22 +580,37 @@ function BoxCard({
     e.preventDefault();
     const dir = e.key === "ArrowUp" ? -1 : 1;
     const to = hop(copy.slot, dir);
-    if (to !== undefined) onPlace(to, "keys");
-    else onStuck(dir);
+    if (to !== undefined) onPlace(copy, to, "keys");
+    else onStuck(copy, dir);
+  };
+  // The press that spreads the row keeps the keyboard on this card; the next one opens it.
+  const onPress = (e: MouseEvent<HTMLButtonElement>) => {
+    if (!pile) return onOpen(card, copy);
+    e.currentTarget.focus({ preventScroll: true });
+    onSpread(stackRow);
   };
 
   return (
-    <li ref={setNodeRef} className="nb-box-card" data-lifted={lifted ? "true" : undefined}>
+    <li
+      ref={setNodeRef}
+      className="nb-box-card"
+      data-lifted={lifted ? "true" : undefined}
+      data-pile={pile ? "true" : undefined}
+      data-spread={z !== undefined && !pile ? "true" : undefined}
+      style={z === undefined ? undefined : ({ "--z": z } as CSSProperties)}
+    >
       <IdTooltip content={<IdLines title={cardCaption(card)} lines={[cardNumberLine(card)]} />}>
         <button
           ref={setActivatorNodeRef}
           type="button"
           {...pointer}
-          onClick={onOpen}
+          onClick={onPress}
           onKeyDown={sorted ? undefined : onKeyDown}
+          tabIndex={pile ? -1 : undefined}
           data-box-copy={copy.id}
           data-found={found ? "true" : undefined}
-          aria-haspopup="dialog"
+          aria-haspopup={pile ? undefined : "dialog"}
+          aria-expanded={pile ? false : undefined}
           aria-label={havePocketLabel(card, [copy])}
           aria-keyshortcuts={sorted ? undefined : "Alt+ArrowUp Alt+ArrowDown"}
           className="nb-box-face"
@@ -403,13 +625,13 @@ function BoxCard({
           )}
         </button>
       </IdTooltip>
-      {!sorted && (
+      {!sorted && !pile && (
         <select
           aria-label={`Row for ${name}`}
           data-box-pick={copy.id}
           className="nb-box-row-pick"
           value={row === null ? "" : String(row)}
-          onChange={(e) => onPlace(e.target.value === "" ? null : Number(e.target.value), "select")}
+          onChange={(e) => onPlace(copy, e.target.value === "" ? null : Number(e.target.value), "select")}
         >
           {Array.from({ length: BOX_ROWS }, (_, r) => (
             <option key={r} value={r}>
@@ -421,7 +643,7 @@ function BoxCard({
       )}
     </li>
   );
-}
+});
 
 // ---------------------------------------------------------------------------
 // The Up for Trade pile, drawn as a box (My Boxes)
