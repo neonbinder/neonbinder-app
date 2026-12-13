@@ -454,6 +454,16 @@ button.nb-longbox {
   .nb-box-row-pick {
     min-height: 44px;
   }
+  /* The tab, its chevron and all, stays inside the 56px column. */
+  .nb-box-tab {
+    left: 2px;
+    padding: 2px 4px 3px;
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+  .nb-box-chev {
+    margin-left: 3px;
+  }
 }
 
 /* --------------------------------------------- on the table: not in a row */
@@ -680,6 +690,20 @@ button.nb-longbox {
 .nb-box-cards--sideways > .nb-box-divcard[data-pile] .nb-box-divcard-text {
   writing-mode: vertical-rl;
   line-height: 1.2;
+}
+
+/*
+ * A strip between sideways (under 44px) and a whole card (72px): the name still wraps across it, so the lettering
+ * follows the strip's width (11px at 64px and wider, smaller below, never under 8px), tighter in line and in tracking,
+ * so a whole word fits. Hyphenation stays on for a word that still cannot.
+ */
+.nb-box-cards--edge:not(.nb-box-cards--sideways) > .nb-box-divcard[data-pile] {
+  padding-right: 0;
+  padding-left: 0;
+  font-size: max(0.5rem, min(0.6875rem, calc(var(--edge) * 0.165)));
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  hyphens: auto;
 }
 
 /* The words give way to the card's width and wrap (a long one breaks) rather than run out past its edge. */
