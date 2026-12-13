@@ -59,3 +59,14 @@ Related: [[patterns_sr_only_counts_as_visible_and_caret_proof]], [[probe-vite-fr
 - **Every box cap notice** is a plain `<p>`: `getByText(<whole sentence>, { exact: true })`; it is gone with a
   box picked on the rail (that box is not truncated) and back after Back, a paired positive/negative.
 - Axe with a row spread, the card drawer open (whole page) and a section spread all pass in both modes.
+
+- **Live visitor box (`inventory-box-shared-page-stacks.spec.ts`):** the visitor context gets a 400x900 viewport on
+  both projects (newContext with the project's userAgent/isMobile/hasTouch), so 4 tiles stack. Share the box Public
+  BEFORE filing rows: a row pick's late focus-follow closes the Share panel, and on a phone the stacked row has no
+  picker to land on. A sorted box with <= 5 sections gives each its own row (flowRows), so "a neighbour still piled"
+  is the next row's section; same-row neighbours need 6+ sections (pinned in ReadOnlyBoxDesk.stack.test.tsx). A press
+  on a section's first card (whole, after its divider) spreads the section and focuses the divider. Plant:
+  `width: 0 * width` in ReadOnlyBoxDesk's `useBoxStack` call reds on the row button.
+- **A box spec red with "A box doesn't get its own link" and a disabled Private radio** = the deployment runs
+  pre-NEO-804 functions: `e2e-run ... --push`. A red mid-spec leaves copies that break the share spec's "None yet":
+  run with `PW_FAILURE_RESET=1`, or `--fresh`.
