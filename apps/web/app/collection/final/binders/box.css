@@ -284,6 +284,7 @@ button.nb-longbox {
   font-weight: 800;
   line-height: 1.2;
   letter-spacing: 0.01em;
+  white-space: nowrap;
   box-shadow: 0 -1px 0 rgba(255, 255, 255, 0.5) inset;
 }
 
@@ -328,6 +329,7 @@ button.nb-longbox {
   touch-action: manipulation;
 }
 .nb-box-face > :first-child {
+  position: relative;
   transition: transform 150ms ease-out;
 }
 .nb-box-face:hover > :first-child,
@@ -364,10 +366,57 @@ button.nb-longbox {
   outline-offset: 2px;
   box-shadow: 0 0 0 2px var(--kraft-ink);
 }
-.nb-box-face:focus-visible {
+.nb-box-face:focus-visible,
+.nb-box-face[data-pressed="true"] {
   outline: 3px solid var(--kraft-ink);
   outline-offset: 2px;
   box-shadow: 0 0 0 2px #fff;
+}
+/* NEO-805: the card pressed to spread its row is scrolled into view clear of the hunt tray pinned along the bottom. */
+.nb-box-face[data-pressed="true"] {
+  scroll-margin-bottom: 150px;
+}
+/*
+ * NEO-805: a stock or own photo has no printed corner, so a card in a stacked pile wears the one a drawn card
+ * has (CardFace): the set across the top, the number in a dark pill, on a scrim. Its sizes are the drawn card's,
+ * in the face's own width.
+ */
+.nb-box-corner {
+  position: absolute;
+  inset: 0 0 auto 0;
+  aspect-ratio: 100 / 22;
+  container-type: inline-size;
+  border-radius: 7% 7% 0 0;
+  background: linear-gradient(rgba(0, 0, 0, 0.6), transparent);
+  pointer-events: none;
+}
+.nb-box-corner-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 2cqw;
+  padding: 3.5cqw 4cqw 0 5cqw;
+  color: #fff;
+  font-weight: 700;
+}
+.nb-box-corner-set {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-top: 1cqw;
+  overflow: hidden;
+  font-size: 6.5cqw;
+  line-height: 1.1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nb-box-corner-num {
+  flex: none;
+  margin-left: auto;
+  padding: 0.8cqw 2.4cqw;
+  border-radius: 2cqw;
+  background: rgba(0, 0, 0, 0.72);
+  font-size: 8cqw;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
 }
 .nb-box-qty {
   position: absolute;
@@ -459,6 +508,7 @@ button.nb-longbox {
     0 10px 24px -12px rgba(0, 0, 0, 0.35);
 }
 [data-theme="light"] .nb-box-face:focus-visible,
+[data-theme="light"] .nb-box-face[data-pressed="true"],
 [data-theme="light"] .nb-box-row-pick:focus-visible {
   outline-color: var(--focus);
 }
@@ -520,8 +570,9 @@ button.nb-longbox {
  * front card, --head wide (it narrows first), and dividers are strips --edge
  * wide. The 6px in front of a divider and a front card shrinks to 0 (--gap)
  * before the front cards narrow, so strips replace the overlap in no jump.
- * Only when dividers are narrower than a card (class --sideways) are their
- * names written sideways. The row never wraps, however many cards: the step
+ * Only when dividers are narrower than SIDEWAYS_AT (class --sideways) are their
+ * names written sideways; wider, they wrap across the strip. A sideways name
+ * is never clipped: its divider grows taller. The row never wraps, however many cards: the step
  * is a fraction of a pixel when it has to be.
  * A tile in a spread-out section (data-spread) keeps its own size and gap;
  * a card or divider still in the pile is data-pile. A spread section that is
@@ -554,6 +605,11 @@ button.nb-longbox {
 .nb-box-cards--stacked .nb-box-face {
   cursor: pointer;
 }
+/* A card in the pile is only an edge: it does not lift when pointed at (the art, and a sorted box's face). */
+.nb-box-cards--stacked > li.nb-box-card[data-pile] .nb-box-face,
+.nb-box-cards--stacked > li.nb-box-card[data-pile] .nb-box-face > :first-child {
+  transform: none;
+}
 
 /*
  * An open section grows in place and pushes what is below it down: when its
@@ -566,6 +622,15 @@ button.nb-longbox {
 .nb-box-cards--stacked.nb-box-cards--wrap {
   flex-wrap: wrap;
   row-gap: 6px;
+  /*
+   * Every tile that can start a line carries the 6px in front of it, and the list gives that 6px back on its
+   * left, so each wrapped line's first tile stands where the first line's does (the padding is 10px).
+   */
+  padding-left: 4px;
+}
+.nb-box-cards--stacked.nb-box-cards--wrap > li:first-child,
+.nb-box-cards--stacked.nb-box-cards--wrap > li[data-spread] {
+  margin-left: 6px;
 }
 
 /* Edge: nothing but the cards' edges and the dividers' names. */
@@ -585,6 +650,15 @@ button.nb-longbox {
   align-items: flex-end;
   overflow-x: clip;
 }
+/* A 1px edge down each strip, so a 3px strip beside a whole front card reads as a card of its own. */
+.nb-box-cards--edge > .nb-box-card[data-pile]::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  border-left: 1px solid var(--kraft-hi);
+  pointer-events: none;
+}
 /* A section's front card: the one first in the row, or right after a divider. */
 .nb-box-cards--edge > .nb-box-card[data-pile]:first-child,
 .nb-box-cards--edge > .nb-box-divcard[data-pile] + .nb-box-card[data-pile] {
@@ -603,13 +677,15 @@ button.nb-longbox {
   left: 0;
   width: 100%;
 }
-.nb-box-cards--sideways > .nb-box-divcard[data-pile] .nb-box-divcard-press {
-  overflow: hidden;
-}
 .nb-box-cards--sideways > .nb-box-divcard[data-pile] .nb-box-divcard-text {
   writing-mode: vertical-rl;
-  max-height: calc(72px * 7 / 5 - 1rem);
   line-height: 1.2;
+}
+
+/* The words give way to the card's width and wrap (a long one breaks) rather than run out past its edge. */
+.nb-box-divcard-text {
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* A divider in a stacked row is a button that fills its card. */
@@ -636,6 +712,25 @@ button.nb-longbox {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+/*
+ * Pointed at: the whole card takes a ring, not just its label. Open: the card is pressed in (a ring inside its
+ * edge as well) and its tab stands taller, like a divider pulled up in a real box. Both are static: no motion.
+ * Declared before the focus ring, which wins on a divider the keyboard is on.
+ */
+@media (hover: hover) {
+  .nb-box-divcard:has(.nb-box-divcard-press:hover) {
+    box-shadow: 0 0 0 2px var(--kraft-ink);
+  }
+}
+.nb-box-divcard:has(.nb-box-divcard-press[aria-expanded="true"]) {
+  box-shadow:
+    0 0 0 2px var(--kraft-ink),
+    inset 0 0 0 2px currentColor;
+}
+.nb-box-divcard:has(.nb-box-divcard-press[aria-expanded="true"])::before {
+  top: -10px;
+  height: 11px;
+}
 .nb-box-divcard:has(.nb-box-divcard-press:focus-visible) {
   outline: 3px solid var(--kraft-ink);
   outline-offset: 2px;
@@ -660,6 +755,34 @@ button.nb-longbox {
 }
 .nb-box-divider--toggle:hover {
   background: color-mix(in oklab, #eef1f4 82%, var(--kraft-well));
+}
+/* Open: the column is pressed in like an open divider (a ring inside its edge, a bar in the tab's colour), and its tab stands taller and glows. */
+.nb-box-divider--toggle[aria-expanded="true"] {
+  background: color-mix(in oklab, #eef1f4 70%, var(--kraft-well));
+  box-shadow:
+    inset 0 0 0 2px var(--kraft-ink),
+    inset 5px 0 0 var(--tab);
+}
+.nb-box-divider--toggle[aria-expanded="true"] .nb-box-tab {
+  top: -18px;
+  padding-bottom: 7px;
+  box-shadow:
+    0 -1px 0 rgba(255, 255, 255, 0.5) inset,
+    0 0 0 2px var(--kraft-ink),
+    0 0 12px 2px var(--tab);
+}
+/* The tab's chevron: down while the row is stacked, up while it is spread. Decorative; aria-expanded says the same. */
+.nb-box-chev {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 6px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+}
+.nb-box-divider--toggle[aria-expanded="true"] .nb-box-chev {
+  transform: translateY(1px) rotate(-135deg);
 }
 .nb-box-divider--toggle:focus-visible {
   outline: 3px solid var(--kraft-ink);

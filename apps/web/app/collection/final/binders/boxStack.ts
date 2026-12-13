@@ -29,7 +29,8 @@
  * 3. Front cards narrow: the width left over goes to each front card, its
  *    `head`, which narrows from `TILE` to `MIN_EDGE`.
  * 4. Dividers edge-on: the dividers share what the strips leave, each
- *    shrinking from `TILE` to `MIN_DIVIDER_EDGE`, its name written sideways.
+ *    shrinking from `TILE` to `MIN_DIVIDER_EDGE`, its name written sideways
+ *    only below `SIDEWAYS_AT`.
  * 5. Card edges: the dividers hold at `MIN_DIVIDER_EDGE` and the card step is
  *    solved as a fraction of a pixel from what is left.
  * 6. Last resort, once the cards are at that fractional floor: the dividers go
@@ -55,6 +56,11 @@ export const FULL = TILE + GAP;
 export const MIN_EDGE = 3;
 /** The thinnest an edge-on divider gets: a 24px target (WCAG 2.5.8) holding a line of sideways 11px lettering. */
 export const MIN_DIVIDER_EDGE = 24;
+/**
+ * A divider's name is written sideways only once its strip is narrower than this: above it the name still wraps across
+ * the strip (presentation only; the maths above never reads it).
+ */
+export const SIDEWAYS_AT = 44;
 /** A card's step never reaches 0, however many cards stand in a row (it is a fraction of a pixel by then). */
 const TINY = 0.01;
 

@@ -6,7 +6,8 @@ import type { CSSProperties, Ref } from "react";
  * back to stack it again. A row that fits keeps its quiet, hidden column,
  * unless it is spread out (a resize can make it fit while it is): the button
  * stays then, so the keyboard is not lost. Its name is the row and its count;
- * `aria-expanded` says whether it is spread out.
+ * `aria-expanded` says whether it is spread out; the tab's chevron (decorative)
+ * shows it, so a touch user sees the button toggles.
  */
 export default function RowToggle({
   name,
@@ -39,9 +40,11 @@ export default function RowToggle({
       aria-label={`${name}, ${count} ${count === 1 ? "card" : "cards"}`}
       onClick={onToggle}
       className="nb-box-divider nb-box-divider--toggle"
+      style={{ "--tab": tab } as CSSProperties}
     >
-      <span className="nb-box-tab" style={{ "--tab": tab } as CSSProperties}>
+      <span className="nb-box-tab">
         {name}
+        <span aria-hidden="true" className="nb-box-chev" />
       </span>
       {count}
     </button>

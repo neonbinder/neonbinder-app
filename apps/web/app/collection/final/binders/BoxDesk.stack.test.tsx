@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { demoCard } from "../data/demoStore";
 import type { Card, Container, Copy } from "../data/types";
 import BoxDesk from "./BoxDesk";
+import { SIDEWAYS_AT } from "./boxStack";
 
 /**
  * NEO-805 — a box row with more tiles than fit in a line stacks, and a press
@@ -160,6 +161,32 @@ describe("a stacked row in an unsorted box", () => {
     fireEvent.click(first);
     expect(h.onOpen).toHaveBeenCalledTimes(1);
     expect(h.onOpen).toHaveBeenCalledWith(base[0], expect.objectContaining({ id: "a0" }));
+  });
+
+  it("scrolls the card pressed to spread its row into view once the row is spread, and rings it until focus leaves", () => {
+    const scroll = vi.fn();
+    const had = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+    Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scroll });
+    try {
+      render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
+      const [, second] = cardsIn(row(1));
+      expect(second.hasAttribute("data-pressed")).toBe(false);
+      fireEvent.click(second);
+      // The element that was pressed survives the spread and is the one scrolled, once.
+      expect(cardsIn(row(1))[1]).toBe(second);
+      expect(scroll).toHaveBeenCalledTimes(1);
+      expect(scroll.mock.contexts[0]).toBe(second);
+      expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+      expect(second.getAttribute("data-pressed")).toBe("true");
+      expect(cardsIn(row(1)).filter((el) => el.hasAttribute("data-pressed"))).toHaveLength(1);
+      // The second press opens it and moves nothing.
+      fireEvent.blur(second);
+      expect(second.hasAttribute("data-pressed")).toBe(false);
+      expect(scroll).toHaveBeenCalledTimes(1);
+    } finally {
+      if (had) Object.defineProperty(Element.prototype, "scrollIntoView", had);
+      else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
   });
 
   it("the row's button spreads it, and pressing it again stacks it", () => {
@@ -389,7 +416,7 @@ describe("a stacked row in a box sorted by set", () => {
       "spread",
     ]);
     expect(within(row(2)).getByRole("button", { name: "Blue Foil" }).getAttribute("aria-expanded")).toBe("true");
-    expect(said()).toBe("Blue Foil is spread out.");
+    expect(said()).toBe("1996 Playoff Contenders Blue Foil is spread out.");
     // The cards in the pile are still stacked, and the other rows are untouched.
     expect(cardsIn(row(2))[0].getAttribute("tabindex")).toBe("-1");
     expect(cardsIn(row(2))[2].getAttribute("tabindex")).toBeNull();
@@ -453,7 +480,7 @@ describe("a stacked row in a box sorted by set", () => {
     const press = within(row(2)).getByRole("button", { name: "Blue Foil" });
     fireEvent.click(press);
     press.focus();
-    expect(said()).toBe("Blue Foil is spread out.");
+    expect(said()).toBe("1996 Playoff Contenders Blue Foil is spread out.");
     measured.width = 5000;
     view.rerender(<Desk copies={copies} cards={cards} handlers={h} sorted />);
     // Nothing is spread out: no row button that spreads with no visible change, no divider button, no stale status.
@@ -509,13 +536,22 @@ describe("a stacked row in a box sorted by set", () => {
     expect(list(2).classList.contains("nb-box-cards--wrap")).toBe(false);
   });
 
-  it("dividers go sideways only once they are narrower than a card", () => {
-    // Row 2 is [a3, a4, Blue Foil, f1]: at 80px the divider is what is left after 3px cards (51px).
-    measured.width = 80;
+  it("dividers go sideways only once they are narrower than SIDEWAYS_AT", () => {
+    // Row 2 is [a3, a4, Blue Foil, f1]: the divider is what is left of the width after the padding and three 3px strips.
     const view = render(<Desk copies={copies} cards={cards} handlers={handlers()} sorted />);
     const list = () => row(2).querySelector("ul")!;
+    const at = (edge: number) => {
+      measured.width = 20 + 9 + edge;
+      view.rerender(<Desk copies={copies} cards={cards} handlers={handlers()} sorted />);
+    };
+    at(SIDEWAYS_AT - 1);
     expect(list().classList.contains("nb-box-cards--edge")).toBe(true);
     expect(list().classList.contains("nb-box-cards--sideways")).toBe(true);
+    // At SIDEWAYS_AT and above the name still wraps across the strip.
+    at(SIDEWAYS_AT);
+    expect(list().classList.contains("nb-box-cards--edge")).toBe(true);
+    expect(list().classList.contains("nb-box-cards--sideways")).toBe(false);
+    expect(list().style.getPropertyValue("--edge")).toBe(`${SIDEWAYS_AT}px`);
     // At 150px the divider stays a whole card and the front cards give: edge-on, the name still read across.
     measured.width = 150;
     view.rerender(<Desk copies={copies} cards={cards} handlers={handlers()} sorted />);
@@ -594,13 +630,13 @@ describe("a stacked row, what the first audit left open", () => {
     expect(rowButton().getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("says exactly 'Row 2 is spread out.' for a row, and '<divider text> is spread out.' for a section", () => {
+  it("says exactly 'Row 2 is spread out.' for a row, '<set> is spread out.' for a set's divider and '<set> <variant> is spread out.' for a variant's", () => {
     render(<Desk copies={sortedCopies} cards={sortedCards} handlers={handlers()} sorted />);
     fireEvent.click(toggle("Row 2, 3 cards"));
     expect(said()).toBe("Row 2 is spread out.");
     fireEvent.click(toggle("Row 2, 3 cards"));
     fireEvent.click(within(row(2)).getByRole("button", { name: "Blue Foil" }));
-    expect(said()).toBe("Blue Foil is spread out.");
+    expect(said()).toBe("1996 Playoff Contenders Blue Foil is spread out.");
     fireEvent.click(within(row(3)).getByRole("button", { name: "1996-97 Upper Deck" }));
     expect(said()).toBe("1996-97 Upper Deck is spread out.");
   });
