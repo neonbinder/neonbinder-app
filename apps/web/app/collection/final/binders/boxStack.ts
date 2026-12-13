@@ -28,9 +28,13 @@
  * 3. Dividers edge-on: the dividers share what the strips leave, each
  *    shrinking from `TILE` to `MIN_DIVIDER_EDGE`, its name written sideways.
  * 4. Card edges: the dividers hold at `MIN_DIVIDER_EDGE` and the card step is
- *    solved as a fraction of a pixel from what is left. Nothing is ever
- *    clipped: the row always fits one line (or, with a section spread wider
- *    than the row, wraps).
+ *    solved as a fraction of a pixel from what is left.
+ * 5. Last resort, once the cards are at that fractional floor: the dividers go
+ *    below `MIN_DIVIDER_EDGE` too (Jason, 2026-12-13: "the dividers go edge-on
+ *    too, with their names written sideways. The row always stays on one
+ *    line."). The row's button is the equivalent, larger control then.
+ * Nothing is ever clipped: the row always fits one line (or, with a section
+ * spread wider than the row, wraps).
  * Tiles in an open section (`spread`) keep their full size and gap in all.
  */
 
@@ -149,12 +153,16 @@ export function stackLayout(kinds: readonly TileKind[], width: number, spread: S
   }
   // Dividers edge-on.
   if (raw >= MIN_DIVIDER_EDGE) return { step: MIN_EDGE, head: MIN_EDGE, edge: Math.floor(raw) };
-  // Card edges: the dividers hold, and the strips share what is left.
-  const step =
-    strips === 0
-      ? MIN_EDGE
-      : Math.min(MIN_EDGE, Math.max(TINY, floor2((width - rest - dividers * MIN_DIVIDER_EDGE) / strips)));
-  return { step, head: step, edge: MIN_DIVIDER_EDGE };
+  // Card edges: the dividers hold, and the strips share what is left, as a fraction of a pixel.
+  const cardRoom = width - rest - dividers * MIN_DIVIDER_EDGE;
+  if (strips === 0) {
+    if (cardRoom >= 0) return { step: MIN_EDGE, head: MIN_EDGE, edge: MIN_DIVIDER_EDGE };
+    return { step: MIN_EDGE, head: MIN_EDGE, edge: Math.max(TINY, floor2((width - rest) / dividers)) };
+  }
+  const step = floor2(cardRoom / strips);
+  if (step >= TINY) return { step: Math.min(MIN_EDGE, step), head: Math.min(MIN_EDGE, step), edge: MIN_DIVIDER_EDGE };
+  // Last resort, the cards already at their floor: the dividers go below 24px too, so the row stays one line.
+  return { step: TINY, head: TINY, edge: Math.max(TINY, floor2((width - rest - strips * TINY) / dividers)) };
 }
 
 /** How a row is drawn. */

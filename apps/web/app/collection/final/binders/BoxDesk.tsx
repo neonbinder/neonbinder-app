@@ -453,6 +453,15 @@ function BoxRow({
     onRestack?.();
     (divider ?? toggleRef.current)?.focus({ preventScroll: true });
   };
+  // A spread row that a resize has since made fit shows its button only for being spread out, so pressing it
+  // stacks the row and the button goes with it. Keep the keyboard in the row first, on its first card (a row
+  // with tiles to stack always has one: a divider only stands in front of cards).
+  const press = () => {
+    if (plan?.mode === "fit" && spreadHere === "row") {
+      document.getElementById(listId)?.querySelector<HTMLElement>("[data-box-copy]")?.focus({ preventScroll: true });
+    }
+    onToggle?.();
+  };
   // The kraft between the cards of a stacked row spreads it, as its cards do.
   const onBackground = (e: MouseEvent<HTMLUListElement>) => {
     if ((e.target as HTMLElement).closest("button")) return;
@@ -498,7 +507,7 @@ function BoxRow({
           tab={TABS[row]}
           open={spreadHere === "row"}
           controls={listId}
-          onToggle={() => onToggle?.()}
+          onToggle={press}
           buttonRef={toggleRef}
         />
       ) : (

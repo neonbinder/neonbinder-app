@@ -261,6 +261,22 @@ describe("a stacked row in an unsorted box", () => {
     expect(screen.queryByRole("button", { name: "Row 1, 4 cards" })).toBeNull();
   });
 
+  it("pressing the button of a spread row that has since refit stacks it and keeps the keyboard in the row, on its first card", () => {
+    const h = handlers();
+    const view = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={h} />);
+    fireEvent.click(toggle("Row 1, 4 cards"));
+    toggle("Row 1, 4 cards").focus();
+    measured.width = 5000;
+    view.rerender(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={h} />);
+    const button = toggle("Row 1, 4 cards");
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    // The button goes with the spread, and the keyboard is on the row's first card, not the body.
+    expect(screen.queryByRole("button", { name: "Row 1, 4 cards" })).toBeNull();
+    expect(document.activeElement).toBe(cardsIn(row(1))[0]);
+    expect(row(1).contains(document.activeElement)).toBe(true);
+  });
+
   it("Alt+Arrow on a stacked card still hops it a row", () => {
     const h = handlers();
     render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={h} />);
