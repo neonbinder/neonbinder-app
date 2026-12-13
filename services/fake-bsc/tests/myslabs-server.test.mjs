@@ -757,6 +757,36 @@ describe("fake MySlabs: sales (test controls)", () => {
     assert.equal(got.publish_type, "SLABBED_CARD");
   });
 
+  it("tracking control sets payment.tracking_number on a paid slab and the slab read shows it (NEO-810)", async () => {
+    const id = await make("NB3-track-1");
+    const track = (body) => fake.call("POST", "/__fake/myslabs/tracking", { body: { ns: NS, slabId: id, ...body } });
+    // Not sold, then sold but unpaid: refused.
+    assert.equal((await track({ trackingNumber: "9400111899223197428490" })).status, 409);
+    await mark(id, "SOLD_PAYMENT_PENDING");
+    assert.equal((await track({ trackingNumber: "9400111899223197428490" })).status, 409);
+    await mark(id, "PAYMENT_COMPLETE");
+    const before = (await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body;
+    assert.equal(before.payment.tracking_number, null);
+    const set = await track({ trackingNumber: "9400111899223197428490" });
+    assert.equal(set.status, 200);
+    assert.deepEqual(set.body, { ok: true, slabId: id, trackingNumber: "9400111899223197428490" });
+    const got = (await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body;
+    assert.equal(got.payment.tracking_number, "9400111899223197428490");
+    // MySlabs' payment has no carrier and no shipped date, and the fake adds none.
+    assert.deepEqual(Object.keys(got.payment).sort(), Object.keys(before.payment).sort());
+    assert.ok(Date.parse(got.updated_date) >= Date.parse(before.updated_date));
+    const sold = (await ms(fake, "GET", `${V2}/my/slabs?status=sold&page_count=50`, { token: tok })).body;
+    assert.equal(sold.find((x) => x.id === id).payment.tracking_number, "9400111899223197428490");
+  });
+
+  it("tracking control refuses an unknown slab and a malformed body", async () => {
+    assert.equal((await fake.call("POST", "/__fake/myslabs/tracking", { body: { ns: NS, slabId: 1, trackingNumber: "TRACK0001" } })).status, 404);
+    const id = await make("NB3-track-2");
+    for (const body of [{ ns: NS, slabId: id }, { ns: NS, slabId: id, trackingNumber: "" }, { ns: NS, slabId: 0, trackingNumber: "T1" }, { ns: "Bad NS", slabId: id, trackingNumber: "T1" }]) {
+      assert.equal((await fake.call("POST", "/__fake/myslabs/tracking", { body })).status, 400, JSON.stringify(body));
+    }
+  });
+
   it("PAYMENT_COMPLETE sets sold_date and a payment with synthetic buyer fields", async () => {
     const id = await make("NB3-sale-2");
     await mark(id, "SOLD_PAYMENT_PENDING");

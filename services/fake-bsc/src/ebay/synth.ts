@@ -13,6 +13,7 @@ import { randomBytes } from "node:crypto";
 import { ebayErrorBody } from "./errors";
 import type { EbayOp } from "./paths";
 import {
+  MAX_FULFILLMENTS,
   MAX_IMAGES,
   MAX_ITEMS,
   MAX_LOCATIONS,
@@ -23,7 +24,9 @@ import {
   digits,
   jsonBytes,
   valueToCents,
+  type EbayFulfillment,
   type EbayOrder,
+  type EbayOrderLine,
   type EbaySellerState,
   type FulfillmentService,
   type InventoryItem,
@@ -615,6 +618,22 @@ function uploadImage(s: EbaySellerState, call: SellerCall): EbayAnswer {
 
 // ── Orders ─────────────────────────────────────────────────────────────────
 
+/** Units of a line that the order's fulfilments cover. */
+function fulfilledQuantity(o: EbayOrder, lineItemId: string): number {
+  let n = 0;
+  for (const f of o.fulfillments) for (const li of f.lineItems) if (li.lineItemId === lineItemId) n += li.quantity;
+  return n;
+}
+
+/** The path eBay's `fulfillmentHrefs` entries point at (`getShippingFulfillment`). */
+const fulfillmentHref = (orderId: string, fulfillmentId: string) => `/sell/fulfillment/v1/order/${orderId}/shipping_fulfillment/${fulfillmentId}`;
+
+function lineFulfillmentStatus(o: EbayOrder, l: EbayOrderLine): "NOT_STARTED" | "IN_PROGRESS" | "FULFILLED" {
+  if (o.fulfillmentStatus === "FULFILLED") return "FULFILLED";
+  const done = fulfilledQuantity(o, l.lineItemId);
+  return done >= l.quantity ? "FULFILLED" : done > 0 ? "IN_PROGRESS" : "NOT_STARTED";
+}
+
 export function renderOrder(o: EbayOrder, username: string): Record<string, unknown> {
   const subtotal = o.lines.reduce((n, l) => n + l.priceCents * l.quantity, 0);
   return {
@@ -627,6 +646,8 @@ export function renderOrder(o: EbayOrder, username: string): Record<string, unkn
     cancelStatus: { cancelState: o.cancelled ? "CANCELED" : "NONE_REQUESTED", cancelRequests: [] },
     pricingSummary: { priceSubtotal: money(subtotal), deliveryCost: money(0), total: money(subtotal) },
     totalMarketplaceFee: money(Math.round(subtotal * 0.1325)),
+    // Documented as present once the order has shipping fulfilments (UNVERIFIED on the sandbox, CONTRACT.md).
+    ...(o.fulfillments.length > 0 ? { fulfillmentHrefs: o.fulfillments.map((f) => fulfillmentHref(o.orderId, f.fulfillmentId)) } : {}),
     lineItems: o.lines.map((l) => ({
       lineItemId: l.lineItemId,
       legacyItemId: l.legacyItemId,
@@ -638,7 +659,7 @@ export function renderOrder(o: EbayOrder, username: string): Record<string, unkn
       soldFormat: "FIXED_PRICE",
       listingMarketplaceId: MARKETPLACE,
       purchaseMarketplaceId: MARKETPLACE,
-      lineItemFulfillmentStatus: o.fulfillmentStatus === "FULFILLED" ? "FULFILLED" : "NOT_STARTED",
+      lineItemFulfillmentStatus: lineFulfillmentStatus(o, l),
     })),
   };
 }
@@ -670,6 +691,78 @@ function orders(s: EbaySellerState, query: URLSearchParams): SellerResult {
       ...(offset + limit < all.length ? { next: href(offset + limit) } : {}),
     },
   };
+}
+
+/** `GET order/{orderId}/shipping_fulfillment`: the order's fulfilments, in the order they were added. */
+function shippingFulfillments(s: EbaySellerState, orderId: string): SellerResult {
+  const o = s.orders.get(orderId);
+  // eBay answers an unknown order 404 with errorId 32100 ("Invalid order ID").
+  if (!o) return err(404, 32100);
+  return {
+    status: 200,
+    body: {
+      fulfillments: o.fulfillments.map((f) => ({
+        fulfillmentId: f.fulfillmentId,
+        shipmentTrackingNumber: f.shipmentTrackingNumber,
+        shippingCarrierCode: f.shippingCarrierCode,
+        shippedDate: f.shippedDate,
+        lineItems: f.lineItems.map((li) => ({ lineItemId: li.lineItemId, quantity: li.quantity })),
+      })),
+      total: o.fulfillments.length,
+    },
+  };
+}
+
+export interface FakeEbayFulfillment {
+  orderId: string;
+  trackingNumber: string;
+  carrierCode: string;
+  /** Default: the fake's clock. */
+  shippedDateMs?: number;
+}
+
+const TRACKING_RE = /^[\x20-\x7e]{1,64}$/;
+const CARRIER_RE = /^[A-Za-z0-9_]{1,32}$/;
+
+export function readFakeEbayFulfillment(input: unknown): { ok: true; fulfillment: FakeEbayFulfillment } | { ok: false; error: string } {
+  if (!isObj(input)) return { ok: false, error: "body must be an object" };
+  if (typeof input.orderId !== "string" || !ORDER_ID_RE.test(input.orderId)) return { ok: false, error: "orderId" };
+  if (typeof input.trackingNumber !== "string" || !TRACKING_RE.test(input.trackingNumber)) return { ok: false, error: "trackingNumber" };
+  if (typeof input.carrierCode !== "string" || !CARRIER_RE.test(input.carrierCode)) return { ok: false, error: "carrierCode" };
+  if (input.shippedDateMs !== undefined && !(typeof input.shippedDateMs === "number" && Number.isFinite(input.shippedDateMs) && input.shippedDateMs > 0 && input.shippedDateMs < 8.64e15)) {
+    return { ok: false, error: "shippedDateMs" };
+  }
+  return {
+    ok: true,
+    fulfillment: {
+      orderId: input.orderId,
+      trackingNumber: input.trackingNumber,
+      carrierCode: input.carrierCode,
+      ...(input.shippedDateMs !== undefined ? { shippedDateMs: input.shippedDateMs as number } : {}),
+    },
+  };
+}
+
+/**
+ * Adds a shipping fulfilment covering every line in full (a partial one is not
+ * modelled), marks the order FULFILLED and moves `lastModifiedDate` to now, so
+ * a "modified since" poll sees it.
+ */
+export function addEbayFulfillment(s: EbaySellerState, input: FakeEbayFulfillment, now: number): { ok: true; fulfillment: EbayFulfillment; order: EbayOrder } | { ok: false; status: 404 | 409; error: string } {
+  const o = s.orders.get(input.orderId);
+  if (!o) return { ok: false, status: 404, error: "no such order" };
+  if (o.fulfillments.length >= MAX_FULFILLMENTS) return { ok: false, status: 409, error: "too many fulfilments on this order" };
+  const fulfillment: EbayFulfillment = {
+    fulfillmentId: digits(22),
+    shipmentTrackingNumber: input.trackingNumber,
+    shippingCarrierCode: input.carrierCode,
+    shippedDate: iso(input.shippedDateMs ?? now),
+    lineItems: o.lines.map((l) => ({ lineItemId: l.lineItemId, quantity: l.quantity })),
+  };
+  o.fulfillments.push(fulfillment);
+  o.fulfillmentStatus = "FULFILLED";
+  o.lastModifiedDate = iso(now);
+  return { ok: true, fulfillment, order: o };
 }
 
 export interface FakeEbayOrderLine {
@@ -740,13 +833,13 @@ export function addEbayOrder(s: EbaySellerState, input: FakeEbayOrder, now: numb
   const prev = input.orderId !== undefined ? s.orders.get(input.orderId) : undefined;
   if (!prev && s.orders.size >= MAX_ORDERS) return { ok: false, error: "too many orders for this seller" };
   const orderId = input.orderId ?? `${digits(2)}-${digits(5)}-${digits(5)}`;
-  const lines = input.lines.map((l) => {
+  const lines = input.lines.map((l, i) => {
     const offerId = l.sku !== undefined ? s.offerBySku.get(l.sku) : undefined;
     const offer = offerId !== undefined ? s.offers.get(offerId) : undefined;
     const listingId = l.listingId ?? offer?.listingId ?? digits(12);
     const priceCents = l.priceCents ?? (offer ? (valueToCents(offer.price.value) ?? 99) : 99);
     return {
-      lineItemId: digits(14),
+      lineItemId: prev?.lines[i]?.lineItemId ?? digits(14),
       sku: l.sku ?? null,
       title: l.title ?? s.items.get(l.sku ?? "")?.product.title ?? "Fake eBay item",
       quantity: l.quantity,
@@ -759,9 +852,11 @@ export function addEbayOrder(s: EbaySellerState, input: FakeEbayOrder, now: numb
     creationDate: prev?.creationDate ?? iso(input.creationDateMs ?? now),
     lastModifiedDate: iso(now),
     paymentStatus: input.paymentStatus ?? "PAID",
-    fulfillmentStatus: input.fulfillmentStatus ?? "NOT_STARTED",
+    fulfillmentStatus: input.fulfillmentStatus ?? (prev && prev.fulfillments.length > 0 ? prev.fulfillmentStatus : "NOT_STARTED"),
     cancelled: input.cancelled ?? false,
     lines,
+    // A replaced order keeps its fulfilments (and, below, its line ids, which they name).
+    fulfillments: prev?.fulfillments ?? [],
   };
   s.orders.set(orderId, order);
   const sells = !order.cancelled && (order.paymentStatus === "PAID" || order.paymentStatus === "PARTIALLY_REFUNDED");
@@ -856,6 +951,8 @@ export function answerSeller(s: EbaySellerState, call: SellerCall): SellerResult
     }
     case "orders":
       return orders(s, call.query);
+    case "shippingFulfillments":
+      return ID_RE.test(p.orderId) ? shippingFulfillments(s, p.orderId) : err(404, 32100);
     default:
       return "needs-model";
   }
