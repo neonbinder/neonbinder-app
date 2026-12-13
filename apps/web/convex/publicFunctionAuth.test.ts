@@ -4532,6 +4532,11 @@ describe("NEO-552: the fake BSC test controls are locked like the other testing 
     // NEO-644 — the lane teardown: cancels the caller's own queued BSC team lookups.
     ["testing.cancelMyBscTeamChecks", (t) => t.mutation(api.testing.cancelMyBscTeamChecks, {})],
     ["testing.resetMyTestState", (t) => t.action(api.testing.resetMyTestState, {})],
+    // NEO-810: ship one of the caller's fake orders with a tracking number.
+    [
+      "testing.shipMyBscOrder",
+      (t) => t.action(api.testing.shipMyBscOrder, { orderNo: "100245", trackingNumber: "9400111899223197428490" }),
+    ],
   ];
 
   afterEach(() => {
@@ -4548,11 +4553,14 @@ describe("NEO-552: the fake BSC test controls are locked like the other testing 
     await expect(call(convexTest(schema, modules).withIdentity(SIGNED_IN))).rejects.toThrow(/not enabled/);
   });
 
-  test.each(cases.slice(0, 6))("%s refuses a deployment on the real BuySportsCards", async (_name, call) => {
-    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
-    vi.stubEnv("NEONBINDER_BSC_API_BASE", "");
-    await expect(call(convexTest(schema, modules).withIdentity(SIGNED_IN))).rejects.toThrow(/real BuySportsCards/);
-  });
+  test.each([...cases.slice(0, 6), cases[cases.length - 1]])(
+    "%s refuses a deployment on the real BuySportsCards",
+    async (_name, call) => {
+      vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+      vi.stubEnv("NEONBINDER_BSC_API_BASE", "");
+      await expect(call(convexTest(schema, modules).withIdentity(SIGNED_IN))).rejects.toThrow(/real BuySportsCards/);
+    },
+  );
 });
 
 /**
@@ -4636,6 +4644,16 @@ describe("NEO-555: the fake eBay test controls are locked like the other testing
     ["testing.pollMySalesNow", (t) => t.action(api.testing.pollMySalesNow, { platform: "ebay" })],
     // NEO-773: the read-only look at what NB sent eBay for one of the caller's listed cards.
     ["testing.readMyEbayItem", (t) => t.action(api.testing.readMyEbayItem, { cardNumber: "1" })],
+    // NEO-810: add a shipping fulfilment to one of the caller's fake orders.
+    [
+      "testing.fulfilMyEbayOrder",
+      (t) =>
+        t.action(api.testing.fulfilMyEbayOrder, {
+          orderId: "order-1",
+          trackingNumber: "9400111899223197428490",
+          carrierCode: "USPS",
+        }),
+    ],
   ];
 
   afterEach(() => {
@@ -4677,6 +4695,11 @@ describe("NEO-749: the fake MySlabs test controls are locked like the other test
     ["testing.markMyMyslabsSlab", (t) => t.action(api.testing.markMyMyslabsSlab, { slabId: "1", event: "PAYMENT_COMPLETE" })],
     ["testing.listMyMyslabsSlabs", (t) => t.action(api.testing.listMyMyslabsSlabs, {})],
     ["testing.endMyMyslabsSlab", (t) => t.action(api.testing.endMyMyslabsSlab, { slabId: "1" })],
+    // NEO-810: set the tracking number on one of the caller's paid fake slabs.
+    [
+      "testing.setMyMyslabsTracking",
+      (t) => t.action(api.testing.setMyMyslabsTracking, { slabId: "1", trackingNumber: "9400111899223197428490" }),
+    ],
     ["testing.pollMySalesNow (myslabs)", (t) => t.action(api.testing.pollMySalesNow, { platform: "myslabs" })],
   ];
 

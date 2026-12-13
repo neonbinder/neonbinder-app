@@ -796,7 +796,6 @@ describe("an order's own link", () => {
     },
   };
   const order = (over: Record<string, unknown> = {}) => ({
-    platform: "bsc",
     orderNo: "100245",
     orderDate: ORDERED,
     shipState: "preparing",
@@ -905,6 +904,35 @@ describe("an order's own link", () => {
     expect(scanItems()).toHaveLength(4);
     expect(labelBought().textContent).toBe(`Label bought ${BOUGHT_TEXT}`);
     expect(screen.getAllByText("Elly De La Cruz").length).toBeGreaterThan(0);
+  });
+
+  it("a cancelled order on a label shows no label view, rail or scans, whatever the label says", () => {
+    queries.scanPage = { ...OUT_FOR_DELIVERY, seller: { name: "Diamond Cards" }, order: order({ shipState: "cancelled" }) };
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByRole("heading", { level: 1, name: "This order was cancelled" })).toBeTruthy();
+    expect(screen.getByText("Cancelled").parentElement?.textContent).toBe("Shipping: Cancelled");
+    expect(screen.queryByText("Status:")).toBeNull();
+    expect(screen.queryByText("Out for delivery — last USPS scan")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Every scan" })).toBeNull();
+    expect(screen.queryByText(/Heads up: USPS/)).toBeNull();
+    expect(screen.queryByText(/No scans yet/)).toBeNull();
+  });
+
+  it("announces the shipping state beside the label status when the order is on a label", () => {
+    const at = (page: unknown) => {
+      queries.scanPage = page;
+      return (
+        <MemoryRouter initialEntries={[`/track/${TOKEN}`]}>
+          <Routes>
+            <Route path="/track/:token" element={<BuyerScanPage />} />
+          </Routes>
+        </MemoryRouter>
+      );
+    };
+    const { rerender } = render(at({ ...OUT_FOR_DELIVERY, status: "in_transit", order: order() }));
+    expect(screen.getByRole("status").textContent).toBe("");
+    rerender(at({ ...OUT_FOR_DELIVERY, order: order({ shipState: "shipped" }) }));
+    expect(screen.getByRole("status").textContent).toBe("Out for delivery — last USPS scan. Shipped");
   });
 
   it("a label token has no order card and still asks the lookup box", () => {

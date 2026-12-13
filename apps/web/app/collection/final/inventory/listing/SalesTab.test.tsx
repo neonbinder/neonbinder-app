@@ -507,12 +507,17 @@ describe("Print QR", () => {
     expect(alert.textContent).toBe("Couldn't print that QR. Try again.");
     expect(within(screen.getByRole("article", { name: "BuySportsCards order 100245" })).getByRole("alert")).toBe(alert);
     expect(screen.getAllByRole("alert")).toHaveLength(1);
+    // The button is described by the failure while it shows, and by nothing after.
+    expect(button.getAttribute("aria-describedby")).toBe(alert.id);
+    expect(alert.id).not.toBe("");
+    expect(button.getAttribute("aria-label")).toBe("Print QR for BuySportsCards order 100245");
     expect(printOrderSticker).not.toHaveBeenCalled();
     // The server's own words never reach the page.
     expect(document.body.textContent).not.toContain("Order not found");
     fireEvent.click(button);
     await waitFor(() => expect(printOrderSticker).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(button.getAttribute("aria-describedby")).toBeNull();
   });
 
   it("says so when the print itself fails", async () => {

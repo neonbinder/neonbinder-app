@@ -113,10 +113,10 @@ describe("publicTracking.scanPage, an order's token", () => {
     expect(result!.scans).toEqual([]);
     expect(result!.seller).toEqual({ name: "Order Seller Cards", photoUrl: "https://img.invalid/logo.png" });
     expect(Object.keys(result!.order!).sort()).toEqual(
-      ["lines", "more", "orderDate", "orderNo", "platform", "shipState"].sort(),
+      ["lines", "more", "orderDate", "orderNo", "shipState"].sort(),
     );
+    expect(result!.order).not.toHaveProperty("platform");
     expect(result!.order).toMatchObject({
-      platform: "bsc",
       orderNo: "ORD-77",
       orderDate: NOW - 5 * HOUR,
       shipState: "preparing",
@@ -148,6 +148,10 @@ describe("publicTracking.scanPage, an order's token", () => {
     ]) {
       expect(text).not.toContain(secret);
     }
+    // No marketplace value: neither the key nor the platform word comes back.
+    expect(text).not.toContain('"platform"');
+    expect(text).not.toContain('"bsc"');
+    expect(Object.keys((JSON.parse(text) as { order: object }).order)).not.toContain("platform");
   });
 
   test("every miss is still the same null: bad shape, unknown, empty, a token on neither table", async () => {

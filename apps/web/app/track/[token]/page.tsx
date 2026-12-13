@@ -128,14 +128,18 @@ export default function BuyerScanPage() {
   // The label view (envelope postmark, rail, scans) is there when the label is:
   // always for a label's token, and for an order only when it sits on one.
   const hasLabel = page.purchasedAt !== undefined;
+  // A cancelled order has nothing in the mail: its label's status, rail and scans
+  // are not shown even when the order sits on a label.
+  const cancelled = order?.shipState === "cancelled";
+  const showLabel = hasLabel && !cancelled;
   const scans = sortScansOldestFirst(page.scans);
   const described = describeTrackingStatus(page.status, "buyer");
-  const problem = hasLabel && described.tone === "warn";
+  const problem = showLabel && described.tone === "warn";
   // The right-hand column holds the scans (or the no-scans note) and the "what
   // USPS scans mean" note. A problem with no scans leaves it empty, so it is not
   // rendered then and the left column takes the whole width.
   const hasScans = scans.length > 0;
-  const rightColumn = !hasLabel ? null : hasScans || !problem ? (
+  const rightColumn = !showLabel ? null : hasScans || !problem ? (
       <>
         {hasScans ? (
           <section className="flex flex-col gap-4 rounded-lg border border-panel-rule bg-panel p-4 shadow-offset sm:p-5">
@@ -158,7 +162,7 @@ export default function BuyerScanPage() {
     ) : null;
   const shipping = order ? describeShipState(order.shipState) : undefined;
   const heading =
-    order?.shipState === "cancelled"
+    cancelled
       ? "This order was cancelled"
       : problem
         ? "Your envelope hit a snag"
@@ -184,7 +188,7 @@ export default function BuyerScanPage() {
               tracking={order.tracking}
             />
           )}
-          {hasLabel && (
+          {showLabel && (
             <div className="flex flex-col gap-5 rounded-lg border border-panel-rule bg-panel p-3 shadow-offset min-[360px]:p-4 sm:p-5">
               <p>
                 <span className="sr-only">Status: </span>
@@ -193,7 +197,7 @@ export default function BuyerScanPage() {
               <DeliveryRail status={page.status} scanCount={scans.length} problem={problem} />
             </div>
           )}
-          <StatusAnnouncer text={hasLabel ? described.label : (shipping?.label ?? "")} />
+          <StatusAnnouncer text={[showLabel && described.label, shipping?.label].filter(Boolean).join(". ")} />
         </div>
         {rightColumn && <div className="flex flex-col gap-6">{rightColumn}</div>}
         <PackingList token={token} order={order} />

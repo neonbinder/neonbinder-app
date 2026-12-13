@@ -272,6 +272,7 @@ function Order({
   printSticker?: (saleId: string) => Promise<void>;
 }) {
   const titleId = useId();
+  const printFailedId = useId();
   const [printing, setPrinting] = useState(false);
   const [printFailed, setPrintFailed] = useState(false);
   const print = async () => {
@@ -329,6 +330,7 @@ function Order({
               outline
               size="2"
               aria-label={`Print QR for ${name} order ${sale.orderNo}`}
+              aria-describedby={printFailed ? printFailedId : undefined}
               aria-disabled={printing || undefined}
               aria-busy={printing || undefined}
               onClick={() => void print()}
@@ -339,7 +341,7 @@ function Order({
             </NeonButton>
           )}
           {printFailed && (
-            <p role="alert" className="basis-full text-sm text-notice-danger-ink">
+            <p id={printFailedId} role="alert" className="basis-full text-sm text-notice-danger-ink">
               {STICKER_FAILED}
             </p>
           )}

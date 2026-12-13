@@ -83,7 +83,6 @@ import { ownerPhotoUrlsByCopyId } from "./copyPhotos";
 import { saleDisposition } from "./listingSales";
 import { CatalogReader, catalogLevelValidator, variantKindValidator } from "./lib/catalogView";
 import { orderShipped } from "./lib/pickLines";
-import { listingPlatformValidator } from "./schema";
 import { resolveCarrier } from "../lib/shipping/carrier-links";
 import { SCAN_PAGE_TOKEN_RE, normalisePackingOrder } from "../lib/shipping/scan-page-link";
 import { describeTrackingStatus } from "../lib/shipping/tracking-status";
@@ -401,7 +400,6 @@ export const scanPageValidator = v.union(
     /** Present only for an order's own token. */
     order: v.optional(
       v.object({
-        platform: listingPlatformValidator,
         orderNo: v.string(),
         orderDate: v.number(),
         shipState: orderShipStateValidator,
@@ -466,7 +464,6 @@ async function orderAnswer(ctx: QueryCtx, sale: Doc<"marketplaceSales">) {
   const carrier = shipment ? resolveCarrier(shipment.carrier, shipment.trackingNumber) : undefined;
   const { lines, more } = await packingLines(ctx, sale.ownerId, [sale]);
   return {
-    platform: sale.platform,
     orderNo: sale.orderNo,
     orderDate: sale.orderDate,
     shipState: orderShipState(sale),
