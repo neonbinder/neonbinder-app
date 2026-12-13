@@ -59,7 +59,7 @@ import { drillToCustom, setBuilderReady } from "../../support/set-builder";
 import { addCardViaForm, editCardButton, escapeRe } from "../../support/cards";
 import { collectorCascade, confirmRemoved } from "../../support/collection";
 import {
-  expectWalkProgress,
+  expectWalkLeft,
   expectTidyEndScreen,
   needsYouPill,
   openTidyWalk,
@@ -135,7 +135,7 @@ test(
     await expect(needsYouPill(page)).toHaveText("3 need you, 3 to fix");
     await openTidyWalk(page, { title });
     await expect(tidyCardHeader(page, header(cardA))).toBeVisible();
-    await expectWalkProgress(page, 0, 3);
+    await expectWalkLeft(page, 3, 3);
     const idA = tidyParam();
     expect(idA, "the walk's position is in the address").not.toBe("");
 
@@ -177,15 +177,15 @@ test(
     await expect(confirmDelete).toHaveCount(0);
     await expect(tidyCardHeader(page, header(cardA))).toBeVisible();
     await expect(page).toHaveURL(tidyAt(idA));
-    await expectWalkProgress(page, 0, 3);
+    await expectWalkLeft(page, 3, 3);
     // axe on the walk with the refusal said (the alert is the new state on screen).
     await expectAccessible(page, { within: walk, label: "Tidy Up walk with a collector's card refused" });
     await expect(refused).toHaveText(refusal);
 
-    // ── Skip #1; on #2, Delete card -> Confirm delete lands on #3 and the plan drops a card ──
+    // ── Skip #1; on #2, Delete card -> Confirm delete lands on #3 and the deleted card's share fills the bar (the total stays three) ──
     await skipCard(page);
     await expect(tidyCardHeader(page, header(cardB))).toBeVisible();
-    await expectWalkProgress(page, 1, 3);
+    await expectWalkLeft(page, 2, 3);
     // A new card starts unarmed, with no refusal said about the one before.
     await expect(refused).toHaveCount(0);
     const idB = tidyParam();
@@ -197,7 +197,7 @@ test(
     await expect(page).not.toHaveURL(tidyAt(idB));
     await expect(page).not.toHaveURL(tidyAt(idA));
     const idC = tidyParam();
-    await expectWalkProgress(page, 1, 2);
+    await expectWalkLeft(page, 1, 3);
     await expect(walk.getByRole("status").filter({ hasText: /^Card #2 deleted\.$/ })).toHaveCount(1);
     // The card that arrives is unarmed.
     await expect(deleteCard).toBeVisible();

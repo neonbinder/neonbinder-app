@@ -622,11 +622,14 @@ Idioms:
   The position is in the URL (`?tidy=<card>|done`), so the browser's Back
   walks back through the cards; the header's progress bar is the only
   progress shown (no count, NEO-681): its `aria-valuenow` is the rounded
-  percent of the cards moved past this sitting over those plus the flagged
-  cards still ahead, spanning every row in a Tidy Up All run, and it can go
-  down when the plan grows (`expectWalkProgress(page, done, planned)`; at
-  `done` 0 it reads 0 whatever is planned, so prove a card leaving the walk by
-  the card that lands). The end screen counts the walked cards by their
+  percent of a total counted when the sitting starts that the cards still to do
+  leave unfilled (NEO-811: fixed, spanning every row in a Tidy Up All run; a
+  card passed or cleared only moves it forward, and it steps back only when the
+  count grows past the total). Use `expectWalkProgress(page, done, planned)`
+  when no card leaves or joins mid-sitting and `expectWalkLeft(page, left,
+  total)` when one does (`total` is the most `done + left` counted so far; at
+  `left` = `total` it reads 0, so prove a card leaving the walk by the card
+  that lands). The end screen counts the walked cards by their
   live level (pink "N cards skipped, not ready to list", else blue "N cards
   still to check", plus the tally; `expectTidyEndScreen`) and has "Done
   (Esc)". A fetch writes its set,

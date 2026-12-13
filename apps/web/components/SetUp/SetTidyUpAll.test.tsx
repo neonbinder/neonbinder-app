@@ -26,6 +26,7 @@ vi.mock("@/components/SetUp/BuildDialogs", async () => {
       }, [leafId, facts, onChange]);
       return null;
     },
+    TidyRunCountProbe: () => null,
     TidyWalkHost: ({
       leafId,
       onClose,

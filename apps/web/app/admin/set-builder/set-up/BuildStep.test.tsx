@@ -29,6 +29,7 @@ const hoisted = vi.hoisted(() => ({
   jobs: undefined as unknown,
   running: false,
   attention: {} as Record<string, { total: number; attention: number; blocking: boolean }>,
+  walkCounts: {} as Record<string, number>,
   retry: vi.fn(async () => undefined),
   skip: vi.fn(async () => true),
   start: vi.fn(async () => undefined),
@@ -93,6 +94,21 @@ vi.mock("@/components/SetUp/BuildDialogs", async () => {
       useEffect(() => {
         onChange(leafId, facts);
       }, [leafId, facts, onChange]);
+      return null;
+    },
+    // NEO-811: what a row's walk would open. A row with none set reads as unread (the ledger's count stands in).
+    TidyRunCountProbe: ({
+      leafId,
+      onChange,
+    }: {
+      leafId: string;
+      onChange: (id: string, count: number | undefined) => void;
+    }) => {
+      const count = hoisted.walkCounts[leafId];
+      useEffect(() => {
+        onChange(leafId, count);
+        return () => onChange(leafId, undefined);
+      }, [leafId, count, onChange]);
       return null;
     },
     MatchCardsDialog: ({ job: j, onClose }: { job: { name: string }; onClose: () => void }) => (
@@ -202,6 +218,7 @@ beforeEach(() => {
   hoisted.jobs = [ROOKIES, PARALLEL];
   hoisted.running = false;
   hoisted.attention = { i1: { total: 20, attention: 0, blocking: false } };
+  hoisted.walkCounts = {};
   hoisted.retry.mockClear();
   hoisted.skip.mockClear();
   hoisted.start.mockClear();
@@ -600,11 +617,25 @@ describe("Tidy Up All (NEO-681, Jason 2026-11-28)", () => {
     renderStep();
     fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
     await waitFor(() => expect(dialog("i1")).toBeTruthy());
-    expect(runOf("i1")).toEqual({ before: 0, own: 0, here: 2, after: 7 });
+    expect(runOf("i1")).toEqual({ before: 0, own: 0, here: 2, after: 7, total: 0 });
     fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
     await waitFor(() => expect(dialog("i2")).toBeTruthy());
     // The first row moved past one card; row 3 is all that is left after row 2.
-    expect(runOf("i2")).toEqual({ before: 1, own: 0, here: 3, after: 4 });
+    expect(runOf("i2")).toEqual({ before: 1, own: 0, here: 3, after: 4, total: 0 });
+  });
+
+  it("counts each row the way its walk does (NEO-811): the walk's count, not the ledger's pink count, once read", async () => {
+    const runOf = (leafId: string) => JSON.parse(screen.getByLabelText(`run for ${leafId}`).textContent ?? "null");
+    // The ledger says 2, 3 and 4 pink cards; each row's walk would open the pink and the blue ones.
+    hoisted.attention = { i1: pink(2), i2: pink(3), i3: pink(4) };
+    hoisted.walkCounts = { i1: 5, i2: 8, i3: 6 };
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    expect(runOf("i1")).toMatchObject({ before: 0, own: 0, here: 5, after: 14 });
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+    expect(runOf("i2")).toMatchObject({ before: 1, own: 0, here: 8, after: 6 });
   });
 
   it("keeps the run's count per row: Back to the finished row and finishing it again never counts its cards twice", async () => {
