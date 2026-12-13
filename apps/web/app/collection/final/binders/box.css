@@ -600,6 +600,10 @@ button.nb-longbox {
   overflow-x: clip;
   cursor: pointer;
 }
+/* The kraft of a sorted box's whole-spread row stacks it when pressed, so it shows the pointer (the cards keep theirs). */
+.nb-box-cards--press {
+  cursor: pointer;
+}
 .nb-box-cards--stacked > li {
   position: relative;
   z-index: var(--z);

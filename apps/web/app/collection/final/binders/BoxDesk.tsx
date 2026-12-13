@@ -53,7 +53,7 @@ import "./box.css";
  * showing its edge, collapsing as the row fills until only the edges and the
  * dividers' names show. Pressing the row's left column, or a card in it,
  * spreads that row out as it always was (and presses back to stack it, as does
- * a press on the empty kraft of the spread row); pressing
+ * a press on the empty kraft of the spread row, in a box sorted by set); pressing
  * anywhere on a divider's card spreads just the cards behind it. One is spread at a time, in this component's state only
  * (nothing in the URL), and Escape stacks it again.
  *
@@ -410,11 +410,12 @@ function BoxDividerTile({
   }, []);
   // The whole card is the press, not only the button inside it: the card's padding and its tab are outside the button,
   // and a press there must spread this section, never fall through to the row's own press (which spreads the whole
-  // row). The button's own click (and Enter or Space on it) bubbles here, so the button carries no handler.
+  // row). The button's own click (and Enter or Space on it) bubbles here, so the button carries no handler. Every
+  // press moves focus to the button: Safari and macOS Firefox don't focus a button a pointer presses, and Escape
+  // must find it.
   const press = (e: MouseEvent<HTMLLIElement>) => {
     e.stopPropagation();
-    const button = e.currentTarget.querySelector("button");
-    if (button && e.target !== button && !button.contains(e.target as Node)) button.focus({ preventScroll: true });
+    e.currentTarget.querySelector("button")?.focus({ preventScroll: true });
     spread?.onPress();
   };
   return (
@@ -520,10 +521,10 @@ function BoxRow({
     onToggle?.();
   };
   // The kraft between the cards of a stacked row spreads it, as its cards do. The kraft of a row spread whole stacks
-  // it again, as its button does: only the list itself, never a card, divider, picker or anything else inside it. The
-  // click that ends a drag never gets here: dnd-kit swallows it.
+  // it again, as its button does, but only in a box sorted by set: only the list itself, never a card, divider, picker
+  // or anything else inside it. The click that ends a drag never gets here: dnd-kit swallows it.
   const onBackground = (e: MouseEvent<HTMLUListElement>) => {
-    if (spreadHere === "row") {
+    if (sorted && spreadHere === "row") {
       if (e.target !== e.currentTarget) return;
       onRestack?.();
       keepFocus(toggleRef.current);
@@ -540,7 +541,9 @@ function BoxRow({
           ? ` nb-box-cards--stacked${stacked.edge !== null ? " nb-box-cards--edge" : ""}${
               stacked.edge !== null && stacked.edge < SIDEWAYS_AT ? " nb-box-cards--sideways" : ""
             }${sectionOpen ? " nb-box-cards--wrap" : ""}`
-          : ""
+          : sorted && spreadHere === "row"
+            ? " nb-box-cards--press"
+            : ""
       }`}
       style={
         stacked
@@ -551,7 +554,7 @@ function BoxRow({
             } as CSSProperties)
           : undefined
       }
-      onClick={stacked || spreadHere === "row" ? onBackground : undefined}
+      onClick={stacked || (sorted && spreadHere === "row") ? onBackground : undefined}
     >
       {children}
     </ul>

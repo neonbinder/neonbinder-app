@@ -88,16 +88,34 @@ test(
     await expect(row2Said).toHaveCount(0);
     await expect(row2Pickers).toHaveCount(0);
 
-    // --- A press on the empty kraft of a row spread whole stacks it again, as its button does ---
-    // The list's own padding, above the first card: no card, divider or picker there.
-    await row2Button.click();
-    await expect(row2Button).toHaveAttribute("aria-expanded", "true");
-    await expect(row2Pickers).toHaveCount(38);
-    await row2.getByRole("list").click({ position: { x: 4, y: 3 } });
-    await expect(row2Button).toHaveAttribute("aria-expanded", "false");
-    await expect(row2Button).toBeFocused();
-    await expect(row2Said).toHaveCount(0);
-    await expect(row2Pickers).toHaveCount(0);
+    // --- A card the keyboard is on rises over its neighbours, but never over the fixed hunt tray ---
+    // The focused card stands at z-index 1000 inside its box; the box is its own stacking context (isolation),
+    // so the tray (z-30, fixed) stays on top. Scroll that card under the tray's search box and click the box,
+    // with Playwright's own actionability (no force): a card over the tray would intercept the press.
+    const hunt = page.getByRole("searchbox", { name: "Hunt for one of your cards", exact: true });
+    const filedRow5 = open.getByRole("group", { name: "Row 5, 74 cards", exact: true });
+    const huntBox = await box(hunt);
+    const huntX = huntBox.x + huntBox.width / 2;
+    const huntY = huntBox.y + huntBox.height / 2;
+    // A card in the stacked row whose face covers the box's centre, once the row is scrolled under it.
+    const cardIdx = await filedRow5.getByRole("button", { name: /#/ }).evaluateAll(
+      (els, x) => els.findIndex((el) => el.getBoundingClientRect().left <= x - 20 && el.getBoundingClientRect().left + 72 >= x + 20),
+      huntX,
+    );
+    expect(cardIdx, "a card of the stacked row can stand under the hunt box").toBeGreaterThanOrEqual(0);
+    const under = filedRow5.getByRole("button", { name: /#/ }).nth(cardIdx);
+    await under.focus();
+    await under.evaluate((el, y) => {
+      const r = el.getBoundingClientRect();
+      window.scrollBy(0, r.top + r.height / 2 - y);
+    }, huntY);
+    const risen = await box(under);
+    expect(risen.y, "the row sits under the hunt box").toBeLessThan(huntY);
+    expect(risen.y + risen.height, "the row sits under the hunt box").toBeGreaterThan(huntY);
+    await hunt.click();
+    await expect(hunt).toBeFocused();
+    // Leave it as found: back to the top, the box emptied of focus.
+    await page.evaluate(() => window.scrollTo(0, 0));
 
     // --- Sorted by set: each divider's section stands whole in one row ---------------------
     await sortBySet.check();
@@ -192,8 +210,11 @@ test(
     await expect(sortedRow2Button).toHaveAttribute("aria-expanded", "true");
     await expect(said("Row 2 is spread out.")).toHaveCount(1);
     await expect(lava).toHaveCount(0);
-    await sortedRow2Button.click();
+    // A press on the empty kraft of a row spread whole stacks it again, in a box sorted by set (the list's own
+    // padding, above the first tile: no card, divider or picker there), the keyboard on the row's button.
+    await sortedRow2.getByRole("list").click({ position: { x: 4, y: 3 } });
     await expect(sortedRow2Button).toHaveAttribute("aria-expanded", "false");
+    await expect(sortedRow2Button).toBeFocused();
     await expect(lava).toHaveAttribute("aria-expanded", "false");
     await after[2].click();
     await expect(after[2]).toHaveAttribute("aria-expanded", "true");

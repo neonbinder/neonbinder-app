@@ -810,22 +810,21 @@ describe("the kraft of a row spread whole", () => {
   const sortedCopies = base.map((c, i) => line(`s${i}`, c, 0));
   const sortedCards = base;
 
-  it("a press on it stacks the row again and puts the keyboard on the row's button, as Escape does", () => {
+  it("a press on it leaves an unsorted row spread", () => {
     render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
     fireEvent.click(toggle("Row 1, 4 cards"));
     expect(toggle("Row 1, 4 cards").getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(list(1));
-    const button = toggle("Row 1, 4 cards");
-    expect(button.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(button);
-    expect(said()).toBe("");
-    expect(cardsIn(row(1))[0].getAttribute("tabindex")).toBe("-1");
+    expect(toggle("Row 1, 4 cards").getAttribute("aria-expanded")).toBe("true");
+    expect(said()).toBe("Row 1 is spread out.");
+    expect(list(1).classList.contains("nb-box-cards--press")).toBe(false);
   });
 
-  it("stacks a row of a box sorted by set the same way", () => {
+  it("a press on it stacks a row of a box sorted by set and puts the keyboard on the row's button, as Escape does", () => {
     render(<Desk copies={sortedCopies} cards={sortedCards} handlers={handlers()} sorted />);
     fireEvent.click(toggle("Row 1, 4 cards"));
     expect(toggle("Row 1, 4 cards").getAttribute("aria-expanded")).toBe("true");
+    expect(list(1).classList.contains("nb-box-cards--press")).toBe(true);
     fireEvent.click(list(1));
     expect(toggle("Row 1, 4 cards").getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(toggle("Row 1, 4 cards"));
