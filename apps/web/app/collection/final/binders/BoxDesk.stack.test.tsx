@@ -279,6 +279,20 @@ describe("a stacked row in an unsorted box", () => {
     expect(row(1).contains(document.activeElement)).toBe(true);
   });
 
+  it("Escape in a spread row that has since refit stacks it and leaves the keyboard on the row's first card", () => {
+    const h = handlers();
+    const view = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={h} />);
+    fireEvent.click(toggle("Row 1, 4 cards"));
+    measured.width = 5000;
+    view.rerender(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={h} />);
+    const [first, second] = cardsIn(row(1));
+    second.focus();
+    fireEvent.keyDown(second, { key: "Escape" });
+    // The button goes with the spread, so the keyboard is on the first card, not the body.
+    expect(screen.queryByRole("button", { name: "Row 1, 4 cards" })).toBeNull();
+    expect(document.activeElement).toBe(first);
+  });
+
   it("Alt+Arrow on a stacked card still hops it a row", () => {
     const h = handlers();
     render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={h} />);
@@ -431,6 +445,54 @@ describe("a stacked row in a box sorted by set", () => {
     expect(press().getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(press());
     expect(said()).toBe("");
+  });
+
+  it("a section spread in a row that a resize then fits is stacked again: no button for it, the keyboard on the row's first card", () => {
+    const h = handlers();
+    const view = render(<Desk copies={copies} cards={cards} handlers={h} sorted />);
+    const press = within(row(2)).getByRole("button", { name: "Blue Foil" });
+    fireEvent.click(press);
+    press.focus();
+    expect(said()).toBe("Blue Foil is spread out.");
+    measured.width = 5000;
+    view.rerender(<Desk copies={copies} cards={cards} handlers={h} sorted />);
+    // Nothing is spread out: no row button that spreads with no visible change, no divider button, no stale status.
+    expect(screen.queryByRole("button", { name: TOGGLE })).toBeNull();
+    expect(within(row(2)).queryByRole("button", { name: "Blue Foil" })).toBeNull();
+    expect(said()).toBe("");
+    expect(document.activeElement).toBe(cardsIn(row(2))[0]);
+    // Narrow again: the row is stacked, with its section no longer spread.
+    measured.width = NARROW;
+    view.rerender(<Desk copies={copies} cards={cards} handlers={h} sorted />);
+    expect(within(row(2)).getByRole("button", { name: "Blue Foil" }).getAttribute("aria-expanded")).toBe("false");
+    expect(row(2).querySelectorAll("li[data-spread]")).toHaveLength(0);
+  });
+
+  it("a section spread in a row that a resize fits, with the keyboard on the row's button, keeps it in the row", () => {
+    const h = handlers();
+    const view = render(<Desk copies={copies} cards={cards} handlers={h} sorted />);
+    fireEvent.click(within(row(2)).getByRole("button", { name: "Blue Foil" }));
+    within(row(2)).getByRole("button", { name: TOGGLE }).focus();
+    measured.width = 5000;
+    view.rerender(<Desk copies={copies} cards={cards} handlers={h} sorted />);
+    expect(screen.queryByRole("button", { name: TOGGLE })).toBeNull();
+    expect(document.activeElement).toBe(cardsIn(row(2))[0]);
+  });
+
+  it("whenever a stacked row's dividers are narrower than 24px, the row's button is there", () => {
+    const view = render(<Desk copies={copies} cards={cards} handlers={handlers()} sorted />);
+    let narrow = 0;
+    for (let width = 20; width <= 400; width += 5) {
+      measured.width = width;
+      view.rerender(<Desk copies={copies} cards={cards} handlers={handlers()} sorted />);
+      for (let n = 1; n <= 4; n++) {
+        const edge = parseFloat(row(n).querySelector("ul")?.style.getPropertyValue("--edge") ?? "");
+        if (!(edge < 24)) continue;
+        narrow += 1;
+        expect(within(row(n)).getAllByRole("button", { name: TOGGLE }), `Row ${n} at ${width}px`).toHaveLength(1);
+      }
+    }
+    expect(narrow).toBeGreaterThan(0);
   });
 
   it("an open section wraps and grows in place, and a stacked row's list carries the front cards' width", () => {

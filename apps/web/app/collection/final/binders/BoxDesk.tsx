@@ -135,8 +135,16 @@ export default function BoxDesk({
   const rootRef = useRef<HTMLDivElement>(null);
   const width = useRowWidth(rootRef, `${box.id}:${sorted ? "set" : "rows"}`);
   const [spreadState, setSpread] = useState<Spread | null>(null);
-  // Another box, or the same box sorted the other way: whatever was spread out is stacked again.
-  const spread = spreadState && spreadState.boxId === box.id && spreadState.sorted === sorted ? spreadState : null;
+  const tilesIn = (row: number) => (flow ? flow[row]?.length : rows[row]?.length) ?? 0;
+  // Another box, or the same box sorted the other way: whatever was spread out is stacked again. So is a section
+  // that a resize has made fit: its divider is a plain label now, and there is nothing behind it to spread.
+  const spread =
+    spreadState &&
+    spreadState.boxId === box.id &&
+    spreadState.sorted === sorted &&
+    !(spreadState.section !== null && fits(tilesIn(spreadState.row), width))
+      ? spreadState
+      : null;
   if (spreadState && !spread) {
     setSpread(null);
     setSaid((now) => (now === spreadState.said ? "" : now));
@@ -225,8 +233,7 @@ export default function BoxDesk({
   };
 
   // A spread row that a resize makes fit is drawn as any row that fits; what was said about it goes.
-  const spreadTiles = spread ? (flow ? flow[spread.row]?.length : rows[spread.row]?.length) ?? 0 : 0;
-  const status = spread !== null && fits(spreadTiles, width) && said === spread.said ? "" : said;
+  const status = spread !== null && fits(tilesIn(spread.row), width) && said === spread.said ? "" : said;
 
   const total = copies.reduce((n, c) => n + c.quantity, 0);
   const item = (copy: Copy, slot?: StackSlot) => {
@@ -377,6 +384,13 @@ function BoxDividerTile({
   /** In a stacked row: its place in the pile, whether its section is spread out, and what pressing it does. */
   spread?: { z: number; pile: boolean; open: boolean; onPress: () => void };
 }) {
+  // A resize that makes the row fit turns this button into a plain label: the keyboard stays in the row, on its first card.
+  const parkFocus = useCallback((node: HTMLButtonElement | null) => {
+    if (!node) return;
+    return () => {
+      if (document.activeElement === node) firstCardIn(node.closest("ul"))?.focus({ preventScroll: true });
+    };
+  }, []);
   return (
     <li
       aria-label={tile.label}
@@ -387,6 +401,7 @@ function BoxDividerTile({
     >
       {spread ? (
         <button
+          ref={parkFocus}
           type="button"
           aria-expanded={spread.open}
           aria-label={tile.text}
@@ -401,6 +416,9 @@ function BoxDividerTile({
     </li>
   );
 }
+
+/** The first card in a row's list (a row with tiles to stack always has one: a divider only stands in front of cards). */
+const firstCardIn = (list: ParentNode | null | undefined) => list?.querySelector<HTMLElement>("[data-box-copy]") ?? null;
 
 function BoxRow({
   boxId,
@@ -426,7 +444,7 @@ function BoxRow({
   note?: string;
   /** NEO-805: how the row is drawn. Absent, or `fit`: as it always was. */
   plan?: RowPlan;
-  /** What is spread out in it: the whole row, one divider's section, or nothing. Its button stays while it is. */
+  /** What is spread out in it: the whole row, one divider's section, or nothing. The row's button stays while the whole row is. */
   spreadHere?: "row" | "section" | null;
   /** Spread the row out, or stack it again when it is. */
   onToggle?: () => void;
@@ -437,10 +455,27 @@ function BoxRow({
   const { setNodeRef, isOver } = useDroppable({ id: rowDropId(boxId, row), data: { row }, disabled: sorted });
   const name = rowName(row);
   const listId = useId();
-  const toggleRef = useRef<HTMLButtonElement>(null);
+  const toggleRef = useRef<HTMLButtonElement | null>(null);
+  // The row's button goes when the row fits and nothing is spread out: the keyboard stays in the row, on its first card.
+  const toggleNode = useCallback(
+    (node: HTMLButtonElement | null) => {
+      toggleRef.current = node;
+      if (!node) return;
+      return () => {
+        if (document.activeElement === node) firstCardIn(document.getElementById(listId))?.focus({ preventScroll: true });
+      };
+    },
+    [listId],
+  );
   const stacked = plan?.mode === "stacked" ? plan : null;
   const sectionOpen = stacked?.spread != null;
 
+  // Where the keyboard goes as what is spread out stacks again. A row that fits is spread out only for its button's
+  // sake, so the button goes with the spread: the keyboard goes to the row's first card. Else it goes to `stay`.
+  const keepFocus = (stay: HTMLElement | null) => {
+    const to = plan?.mode === "fit" ? firstCardIn(document.getElementById(listId)) : stay;
+    to?.focus({ preventScroll: true });
+  };
   // Escape stacks what is spread out again (a tooltip's own Escape has already
   // closed it and said so by preventing the default, so that press is not ours),
   // and the keyboard goes back to what spread it: the divider whose section was
@@ -451,15 +486,11 @@ function BoxRow({
     e.preventDefault();
     const divider = sectionOpen ? e.currentTarget.querySelector<HTMLElement>('ul button[aria-expanded="true"]') : null;
     onRestack?.();
-    (divider ?? toggleRef.current)?.focus({ preventScroll: true });
+    keepFocus(divider ?? toggleRef.current);
   };
-  // A spread row that a resize has since made fit shows its button only for being spread out, so pressing it
-  // stacks the row and the button goes with it. Keep the keyboard in the row first, on its first card (a row
-  // with tiles to stack always has one: a divider only stands in front of cards).
+  // Pressing the button of a spread row that a resize has since made fit stacks it, and the button goes with it.
   const press = () => {
-    if (plan?.mode === "fit" && spreadHere === "row") {
-      document.getElementById(listId)?.querySelector<HTMLElement>("[data-box-copy]")?.focus({ preventScroll: true });
-    }
+    if (spreadHere === "row") keepFocus(null);
     onToggle?.();
   };
   // The kraft between the cards of a stacked row spreads it, as its cards do.
@@ -500,7 +531,7 @@ function BoxRow({
       className="nb-box-row"
       onKeyDown={onKeyDown}
     >
-      {(plan && plan.mode !== "fit") || spreadHere !== null ? (
+      {(plan && plan.mode !== "fit") || spreadHere === "row" ? (
         <RowToggle
           name={name}
           count={count}
@@ -508,7 +539,7 @@ function BoxRow({
           open={spreadHere === "row"}
           controls={listId}
           onToggle={press}
-          buttonRef={toggleRef}
+          buttonRef={toggleNode}
         />
       ) : (
         <div aria-hidden="true" className="nb-box-divider">
