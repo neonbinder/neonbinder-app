@@ -1,8 +1,9 @@
-// R1 (NEO-810): a seller presses "Print QR" on a Sales order and gets a 1×1 inch
-// sticker whose QR code opens that order's own tracking page; a signed-out buyer
-// who scans it sees the order (its number, "Shipped", the tracking number with a
-// UPS link), the order's cards, and, because the order is on an NB label, that
-// label's USPS scans.
+// R1 (NEO-810): a seller presses "Print QR sticker" on a Sales order and gets a
+// 1×1 inch sticker whose QR code opens that order's own tracking page; a
+// signed-out buyer who scans it sees "Your cards from <store>", the order (its
+// number, "Shipped", the tracking number with a copy button and a UPS link), the
+// order's cards, and, because the order is on an NB label, that label's status
+// and rail ahead of the order card, and its USPS scans.
 //
 // Fixtures (GUIDE "Seeding a fixture that no UI can create"):
 // - `sites=label-scans` files "Scan Fixture Buyer" on this worker's main account:
@@ -16,7 +17,7 @@
 //   #2 Colt Keith x2 of the reference seed's 2024 Topps Chrome (read-only,
 //   SET-REGISTRY.md), with one shipment: a UPS-shaped number and no carrier, so
 //   the page's carrier is NB's guess from the number. The seed mints the
-//   order's track token; Print QR reads it back.
+//   order's track token; Print QR sticker reads it back.
 // The order goes on the label through Label History's "Edit orders" (the UI).
 //
 // The sticker is proved where the printer takes it (support/print-capture.ts):
@@ -130,7 +131,7 @@ async function decodeSticker(browser: Browser, origin: string, html: string): Pr
 }
 
 test(
-  "Order QR sticker: Print QR on a Sales order prints a 1in code that opens the order's tracking page, label scans included",
+  "Order QR sticker: Print QR sticker on a Sales order prints a 1in code that opens the order's tracking page, label scans included",
   { tag: ["@labels"] },
   async ({ page, browser, baseURL, signIn, env, isMobile }) => {
     const orderNo = `qr${env.ATTEMPT_TOKEN}`.toLowerCase();
@@ -161,14 +162,16 @@ test(
       await expect(box).toBeChecked();
       await dialog.getByRole("button", { name: "Save orders", exact: true }).click();
       await expect(dialog).toHaveCount(0);
-      await expect(row.getByText(`${orderNo} (BSC)`, { exact: true })).toBeVisible();
+      // The label's "Orders" line lists every order on it, comma-separated, then its "Edit orders" button;
+      // another order may share this label.
+      await expect(row.getByRole("definition").filter({ hasText: new RegExp(`(^|, )${orderNo} \\(BSC\\)(,|\\s*Edit orders$)`) })).toBeVisible();
 
-      // --- Sales: the order's own Print QR --------------------------------------
+      // --- Sales: the order's own Print QR sticker --------------------------------------
       await page.goto(SALES);
       await expect(page.getByRole("heading", { level: 2, name: "What sold", exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
       const order = page.getByRole("article", { name: `BuySportsCards order ${orderNo}`, exact: true });
-      const printQr = order.getByRole("button", { name: `Print QR for BuySportsCards order ${orderNo}`, exact: true });
-      await expect(printQr).toHaveText("Print QR");
+      const printQr = order.getByRole("button", { name: `Print QR sticker for BuySportsCards order ${orderNo}`, exact: true });
+      await expect(printQr).toHaveText("Print QR sticker");
       const salesUrl = page.url();
 
       const printed = await capturePrint(page, () => printQr.click());
@@ -203,10 +206,12 @@ test(
       try {
         const buyer = await buyerContext.newPage();
         await buyer.goto(encoded!);
-        await expect(buyer.getByRole("heading", { level: 1, name: "Your cards are in the mail", exact: true })).toBeVisible({
+        // An order's link is read after the envelope is open: the heading is about what came from the shop.
+        await expect(buyer.getByRole("heading", { level: 1, name: `Your cards from ${STORE_NAME}`, exact: true })).toBeVisible({
           timeout: LAUNCH_GATE,
         });
         await expect(buyer).toHaveURL(encoded!); // no redirect: the link is the page
+        await expect(buyer).toHaveTitle("Your order · NeonBinder");
 
         // The envelope: the shop, and the day the label was bought (the order is on a label).
         await expect(buyer.getByText(STORE_NAME, { exact: true })).toBeVisible();
@@ -218,7 +223,10 @@ test(
         await expect(orderCard.getByText(/^Ordered [A-Z][a-z]{2} \d{1,2}, \d{4}$/)).toBeVisible();
         await expect(orderCard.getByRole("paragraph").filter({ hasText: /^Shipping: Shipped$/ })).toBeVisible();
         await expect(orderCard.getByRole("term").filter({ hasText: /^Tracking number$/ })).toBeVisible();
-        await expect(orderCard.getByRole("definition").filter({ hasText: new RegExp(`^${TRACKING}$`) })).toBeVisible();
+        const trackingNumber = orderCard.getByRole("definition").filter({ hasText: new RegExp(`^${TRACKING}`) });
+        await expect(trackingNumber.getByText(TRACKING, { exact: true })).toBeVisible();
+        // The number has its own copy button beside it (CopyButton; its result status is not asserted here).
+        await expect(trackingNumber.getByRole("button", { name: "Copy tracking number", exact: true })).toBeVisible();
         const ups = orderCard.getByRole("link", { name: "Track with UPS (opens in a new tab)", exact: true });
         await expect(ups).toHaveAttribute("href", new RegExp(`^https://www\\.ups\\.com/track\\?tracknum=${TRACKING}$`));
         await expect(ups).toHaveAttribute("target", "_blank");
@@ -239,6 +247,11 @@ test(
         await expect(buyer.getByRole("paragraph").filter({ hasText: /^Status: Out for delivery — last USPS scan$/ })).toBeVisible();
         const stops = buyer.getByRole("list", { name: "Delivery progress", exact: true }).getByRole("listitem");
         await expect(stops).toHaveText([...RAIL_STOPS.slice(0, 3).map((s) => `${s}, done`), "Out for delivery, current"]);
+        // On a label, the label's status and rail come before the order card. `.or()` is DOM-ordered, so nth is reading order.
+        const railThenOrder = buyer.getByRole("list", { name: "Delivery progress", exact: true }).or(orderCard);
+        await expect(railThenOrder).toHaveCount(2);
+        await expect(railThenOrder.nth(0)).toHaveAccessibleName("Delivery progress");
+        await expect(railThenOrder.nth(1)).toHaveAccessibleName(`Order ${orderNo}`);
         await expect(buyer.getByRole("heading", { level: 2, name: "Every scan", exact: true })).toBeVisible();
         await expect(buyer.getByRole("list", { name: /^USPS scans, / }).getByRole("listitem").first()).toContainText(
           "OLYMPIA, WA",
