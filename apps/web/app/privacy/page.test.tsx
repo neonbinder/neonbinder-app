@@ -97,4 +97,9 @@ describe("PrivacyPage", () => {
     screen.getByText(/A set.s checklist stays until an admin replaces or removes it/);
     screen.getByText(/one left half-added for an hour is deleted too/);
   });
+
+  it("says it keeps the tracking number a marketplace reports for an order (NEO-810)", () => {
+    renderPrivacy();
+    expect(screen.getByText(/We keep the tracking number a marketplace reports for an order\./)).toBeTruthy();
+  });
 });

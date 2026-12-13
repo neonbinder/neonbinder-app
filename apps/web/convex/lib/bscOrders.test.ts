@@ -100,13 +100,26 @@ describe("parseBscOrder (NEO-370) over the recorded payload", () => {
     withPii.seller = { email: "y@example.com" };
     withPii.shippingAddress = { addressLine1: "1 Main" };
     withPii.stripePaymentId = "pi_123";
+    withPii.shipments = [
+      {
+        trackingNumber: "9400111899223197428490",
+        shippedDate: "2026-12-14T15:30:05.123000",
+        carrier: "FedexLeak",
+        shippingLabel: { name: "Leak Name", addressLine1: "9 Leak St", carrierName: "UspsLeak" },
+        recipientName: "Leak Recipient",
+      },
+    ];
     const parsed = parseBscOrder(withPii);
     const text = JSON.stringify(parsed);
     // NEO-509: the card's description words are kept (`listed`); image paths,
     // prices and seller fields on `item.card` and the item are not.
-    for (const leak of ["example.com", "1 Main", "pi_123", "fixtureseller", "stockImg", "/Catalog/", "lowestPrice", "playerAttribute"]) {
+    for (const leak of ["example.com", "1 Main", "FedexLeak", "Leak Name", "9 Leak St", "UspsLeak", "Leak Recipient", "pi_123", "fixtureseller", "stockImg", "/Catalog/", "lowestPrice", "playerAttribute"]) {
       expect(text).not.toContain(leak);
     }
+    for (const shipment of parsed?.shipments ?? []) {
+      expect(Object.keys(shipment).sort()).toEqual(["shippedAt", "trackingNumber"]);
+    }
+    expect(parsed?.shipments).toHaveLength(1);
     expect(Object.keys(parsed ?? {}).sort()).toEqual(
       ["currency", "items", "orderDateMs", "orderId", "orderNo", "shipments", "status", "totals", "unreadableItems"].sort(),
     );
