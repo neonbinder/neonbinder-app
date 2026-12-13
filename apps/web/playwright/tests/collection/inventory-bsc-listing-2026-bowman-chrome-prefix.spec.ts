@@ -132,15 +132,19 @@ const VARIANT_TYPE = "Parallel";
 const TITLE = `${YEAR} ${SET} ${PARALLEL}`;
 const SET_LABEL = TITLE;
 /**
- * The common price the cards list at, as typed and as the toast reads it. These
- * are real 2026 cards on a real seller account, and a killed run can leave them
- * for sale until a later run takes them down, so the price is far above what any
- * buyer pays and under BSC's $999 ceiling (`checkBscPrice`, `BSC_MAX_PRICE_CENTS`).
+ * The common price the cards list at, as typed and as the toast reads it
+ * (`CommonPrice`: `$` plus `toFixed(2)`, no thousands comma). These are real 2026
+ * cards on a real seller account, and a killed run can leave them for sale until a
+ * later run takes them down, so the price is far above what any buyer pays.
+ * NEO-809: it is over $999 on purpose. BuySportsCards has no price cap (real BSC
+ * accepted and kept $1,500 and $100,000), so NB no longer holds a card back as
+ * priced too high; both cards still reading "Synced, 2 listed" with nothing held
+ * back (step 6) is the proof. Before NEO-809 the same spec read 0 listed, 2 skipped.
  */
-const PRICE = "900";
-const PRICE_SHOWN = "$900.00";
+const PRICE = "1500";
+const PRICE_SHOWN = "$1500.00";
 /** What the price field reads once the price is saved. */
-const PRICE_IN_FIELD = "900.00";
+const PRICE_IN_FIELD = "1500.00";
 /** The two cards the owner named: BSC's BCV-26 and BCV-54. NB holds them as #26 and #54. */
 const CARD_A = "#26 Dak Prescott";
 const CARD_B = "#54 Patrick Mahomes II";
