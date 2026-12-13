@@ -1,8 +1,10 @@
 // NEO-805 (R1): at desktop width, the public demo's Bulk box stacks rows too long for a line,
 // as filed and sorted by set; sorted, each divider's section stands whole in one row, and a
-// divider spreads just its section while the dividers after it stay pressable. Jason,
-// 2026-12-13: "there are no stacked examples in the demo" (so the Bulk box), and "once a
-// divider is in place we should complete it in that row".
+// divider spreads just its section while the dividers after it stay pressable, and a press on
+// a piled card does what its divider's press does. Jason, 2026-12-13: "there are no stacked
+// examples in the demo" (so the Bulk box), "once a divider is in place we should complete it
+// in that row", and "sort by set should treat clicking on a specific card the same as
+// clicking on its divider label".
 //
 // The Bulk box (`final/data/sample/bulkBox.ts`, 352 copies) at a 1280px viewport, where a
 // row's cards column is 958px (measured, demo-box-stacked-rows.spec.ts) and fits about 13
@@ -252,6 +254,40 @@ test(
     await expect(sortedRow2Button).toHaveAttribute("aria-expanded", "false");
     await page.keyboard.press("Escape");
     await expect(after[3]).toHaveAttribute("aria-expanded", "false");
+
+    // --- A piled card presses as its divider does: it spreads its own section, never the row ---
+    // Jason, 2026-12-13: "sort by set should treat clicking on a specific card the same as clicking on its
+    // divider label". The row is stacked again (above), every card in it piled.
+    await expect(sortedRow2Button).toHaveAttribute("aria-expanded", "false");
+    await expect(lamarSorted).not.toHaveAttribute("aria-haspopup", "dialog");
+    // Only a piled card's right edge shows past the tile in front of it (the front is on top): press it there.
+    const piled = await box(lamarSorted);
+    await lamarSorted.click({ position: { x: piled.width - 2, y: piled.height / 2 } });
+    // Its section (2024 Score Base, behind the set divider) spreads, exactly as the divider's own press does.
+    await expect(scoreDivider).toHaveAttribute("aria-expanded", "true");
+    await expect(said("2024 Score is spread out.")).toHaveCount(1);
+    await expect(lamarSorted).toHaveAttribute("aria-haspopup", "dialog");
+    // Only that section: the row stays stacked, and the sections either side of it stay in the pile.
+    await expect(sortedRow2Button).toHaveAttribute("aria-expanded", "false");
+    await expect(said("Row 2 is spread out.")).toHaveCount(0);
+    await expect(bonds).not.toHaveAttribute("aria-haspopup", "dialog");
+    await expect(daniels).not.toHaveAttribute("aria-haspopup", "dialog");
+    await expect(refractorDivider).toHaveAttribute("aria-expanded", "false");
+    await expect(after[0]).toHaveAttribute("aria-expanded", "false");
+    // The first press opens nothing, and the keyboard goes to the divider, as the divider's press leaves it.
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(scoreDivider).toBeFocused();
+    // A second press, on the card now spread, opens its drawer; Escape closes it.
+    await lamarSorted.click();
+    const lamarDrawer = page.getByRole("dialog", { name: /^2024 Score #3 Lamar Jackson/ });
+    await expect(lamarDrawer).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(lamarDrawer).toBeHidden();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // Stack it again from its divider before leaving.
+    await scoreDivider.click();
+    await expect(scoreDivider).toHaveAttribute("aria-expanded", "false");
+    await expect(lamarSorted).not.toHaveAttribute("aria-haspopup", "dialog");
 
     // --- Leave the demo as it was found ------------------------------------------------------
     await sortBySet.uncheck();
