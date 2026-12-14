@@ -57,6 +57,8 @@ import {
 } from "../data/store";
 import type { CopyPhotos } from "../data/types";
 import { intakeGateLine, ListingGateNote, SyncStatusLink, useIntakeRunLock } from "../inventory/listing/ListingGate";
+import PrintPriceStickers from "../stickers/PrintPriceStickers";
+import { stickerCaption, type StickerCopy } from "../stickers/stickerPlan";
 import { usePageApi } from "../pageApi";
 import {
   EMPTY_LANES,
@@ -2048,6 +2050,12 @@ function RunWorkspace({
     () => [...new Set(lanes.saved.flatMap((r) => (r.photos === "attached" && r.savedCopyId ? [r.savedCopyId] : [])))].slice(0, MAX_LINE_PHOTOS),
     [lanes.saved],
   );
+  // NEO-831 — the saved lines as stickers: one per copy the run put on each line.
+  const savedStickerCopies: StickerCopy[] = lanes.saved.flatMap((r) =>
+    r.savedCopyId && r.card
+      ? [{ copyId: r.savedCopyId, quantity: r.savedQuantity ?? 1, caption: stickerCaption(r.card.cardNumber, r.card.cardName) }]
+      : [],
+  );
   const savedKey = savedCopyIds.join(",");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `savedKey` is `savedCopyIds`, spelled stably
   const linePhotoArgs = useMemo(() => (savedCopyIds.length > 0 ? { copyIds: savedCopyIds } : "skip"), [savedKey]);
@@ -2436,6 +2444,8 @@ function RunWorkspace({
             </span>
           )}
           {/* Always mounted (a live region announces what lands in it), empty until Done. */}
+          {/* NEO-831 — a finished box run's saved cards, a sticker each. Never a binder run's. */}
+          {done && run.homeKind === "box" && <PrintPriceStickers copies={savedStickerCopies} />}
           <span role="status">{done && syncsHere && <SyncStatusLink className="inline-block max-sm:py-2" />}</span>
         </div>
       </div>

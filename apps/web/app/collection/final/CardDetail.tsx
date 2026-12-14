@@ -76,6 +76,8 @@ import ReleaseMyslabsHold from "./ReleaseMyslabsHold";
 import CopyPhotosField, { HeldPhotosField, LineThumb, PHOTO_SIDES, type HeldPhotos } from "./CopyPhotosField";
 import { usePageApi } from "./pageApi";
 import { parsePrice } from "./inventory/CommonPrice";
+import PrintPriceStickers from "./stickers/PrintPriceStickers";
+import { stickerCaption as stickerCaptionOf } from "./stickers/stickerPlan";
 
 /** What the shared copy form edits (the prototypes' copy shape). */
 type FormValue = ComponentProps<typeof CopyDetailsForm>["value"];
@@ -755,6 +757,7 @@ export default function CardDetail({
         binders={containers}
         focusCopyId={focusCopyId}
         copyRefs={copyRefs}
+        stickerCaption={stickerCaptionOf(card.cardNumber, card.players[0]?.name)}
         editing={editing}
         renderEditor={(copy, i, photos) =>
           editing && (
@@ -1058,6 +1061,7 @@ export function CopyList({
   onMove,
   openEditId,
   photoError,
+  stickerCaption,
 }: {
   name: string;
   copies: Copy[] | undefined;
@@ -1094,6 +1098,8 @@ export function CopyList({
   openEditId?: CopyId | null;
   /** NEO-431 — what this line's photo field says when it opens. */
   photoError?: { copyId: CopyId; message: string } | null;
+  /** NEO-831 — the card's line under a price sticker (`#38 Griffey`); with it, a box line offers "Print price sticker". */
+  stickerCaption?: string;
 }) {
   const lines = useMemo(() => copies ?? [], [copies]);
   const sectionRef = useRef<HTMLElement>(null);
@@ -1270,6 +1276,13 @@ export function CopyList({
                   >
                     Edit
                   </button>
+                )}
+                {stickerCaption !== undefined && copy.homeKind === "box" && (
+                  <PrintPriceStickers
+                    copies={[{ copyId: copy.id, quantity: copy.quantity, caption: stickerCaption }]}
+                    label={copy.quantity === 1 ? "Print price sticker" : "Print price stickers"}
+                    nameFor={`${name}, ${names[i]}`}
+                  />
                 )}
                 {canShift && shiftHomes(copy, shelf, "move").length > 0 && (
                   <button

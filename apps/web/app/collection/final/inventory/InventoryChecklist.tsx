@@ -11,6 +11,8 @@ import { ChecklistGateText, ListingGateNote, useListingLock } from "./listing/Li
 import { checklistCount, isComplete, totalKnown } from "../catalog/format";
 import { copiesByCard, fold } from "../catalog/home";
 import { SkeletonBars, SkeletonPips } from "../catalog/Skeleton";
+import PrintPriceStickers from "../stickers/PrintPriceStickers";
+import { checklistStickerCopies } from "../stickers/stickerPlan";
 import { blockedMessage, pickFirstLabel, runPlan } from "../cards/model";
 import { parseRange } from "../cards/range";
 import { playerNames, shortCardName, teamNames } from "../data/labels";
@@ -124,6 +126,8 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
           if (!ka !== !kb) return ka ? -1 : 1;
           return ka.localeCompare(kb) || byNumber;
         });
+  // NEO-831 — a sticker per copy held, of the cards shown; on "In <box>" only that box's copies (Q2). Box copies only, never a binder's.
+  const stickerCopies = checklistStickerCopies(visible, copies ?? [], show === "in" ? { boxId: box?.id } : null);
   const count =
     cards && copies
       ? checklistCount({
@@ -184,7 +188,10 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
           >
             {title}
           </h3>
-          <SyncButton variantId={variantId} title={title} />
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            <PrintPriceStickers copies={stickerCopies} />
+            <SyncButton variantId={variantId} title={title} />
+          </div>
         </div>
         {box && (
           <p className="flex items-center gap-1.5 text-sm text-ink-2">
