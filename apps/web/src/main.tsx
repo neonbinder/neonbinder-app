@@ -232,9 +232,11 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
           {/* NEO-804 — a box its owner switched public. Dark from the first paint, like the binder. */}
           <Route path="/u/:username/boxes/:path" element={<ForceDark><Deferred fullPage><PublicBox /></Deferred></ForceDark>} />
           <Route path="/u/:username/want-list" element={<Deferred><PublicWantList /></Deferred>} />
-          <Route path="/u/:username/up-for-trade" element={<Deferred><PublicTrade /></Deferred>} />
+          {/* NEO-829 — Up for Trade is a binder now, so dark from the first paint like the other binders. */}
+          <Route path="/u/:username/up-for-trade" element={<ForceDark><Deferred><PublicTrade /></Deferred></ForceDark>} />
           <Route path="/u/:username/for-sale" element={<Deferred><PublicForSale /></Deferred>} />
-          <Route path="/u/:username" element={<Deferred><PublicProfile /></Deferred>} />
+          {/* NEO-829 — dark from the first paint: an open binder's light rules and the card overlay read <html data-theme>. */}
+          <Route path="/u/:username" element={<ForceDark><Deferred><PublicProfile /></Deferred></ForceDark>} />
           {/* NEO-764 — a label's private scan link. Dark from the first paint, like the public binder. */}
           <Route path="/track/:token" caseSensitive element={<ForceDark><Deferred><BuyerScanPage /></Deferred></ForceDark>} />
           <Route path="/testing/sign-in" element={<Deferred><TestSignIn /></Deferred>} />

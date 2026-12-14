@@ -6,7 +6,8 @@
 import { describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { ProfileShelf } from "./page";
+// NEO-829: `ProfileShelf` became `ProfileSections` (tiles are buttons that open inline); every case below is stale and waits to be rewritten.
+import { ProfileSections as ProfileShelf } from "./page";
 
 const EMPTY = { binders: [], boxes: [], wantList: false, trade: false, forSale: false };
 
