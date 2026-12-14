@@ -102,6 +102,27 @@ vi.mock("@google-cloud/storage", () => {
   return { Storage: FakeStorage };
 });
 
+// NEO-810: `uploadProfilePhoto` talks to Vercel Blob. A recording fake makes
+// "refused" assertable as "touched nothing", and shows which prefix is listed.
+const blobCalls: { puts: string[]; lists: Array<string | undefined>; dels: string[][] } = {
+  puts: [],
+  lists: [],
+  dels: [],
+};
+vi.mock("@vercel/blob", () => ({
+  put: async (path: string) => {
+    blobCalls.puts.push(path);
+    return { url: `https://blob.test/${path}`, pathname: path };
+  },
+  list: async (options: { prefix?: string }) => {
+    blobCalls.lists.push(options.prefix);
+    return { blobs: [], hasMore: false, cursor: undefined };
+  },
+  del: async (urls: string[]) => {
+    blobCalls.dels.push(urls);
+  },
+}));
+
 // convex-test v0.0.53 with Vitest uses import.meta.glob to discover modules.
 const modules = (
   import.meta as unknown as {
@@ -3541,5 +3562,37 @@ describe("NEO-787 — an anonymous usageEvents.record is refused and schedules n
     const t = convexTest(schema, modules);
     await expect(t.mutation(api.usageEvents.record, args)).rejects.toThrow(/not authenticated/i);
     expect(await scheduledUsageEvents(t)).toEqual([]);
+  });
+});
+
+describe("NEO-810: uploadProfilePhoto is signed-in only and cleans only the caller's own prefix", () => {
+  const imageBase64 = `data:image/png;base64,${Buffer.from("png").toString("base64")}`;
+
+  beforeEach(() => {
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", "token");
+    blobCalls.puts.length = 0;
+    blobCalls.lists.length = 0;
+    blobCalls.dels.length = 0;
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test("an anonymous caller is refused and nothing is put, listed or deleted", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t.action(api.adapters.gcs.uploadProfilePhoto, { imageBase64 });
+    expect(result.success).toBe(false);
+    expect(blobCalls).toEqual({ puts: [], lists: [], dels: [] });
+  });
+
+  test("a signed-in caller lists only their own profile-photos prefix", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t
+      .withIdentity({ subject: "user_neo810" })
+      .action(api.adapters.gcs.uploadProfilePhoto, { imageBase64 });
+    expect(result.success).toBe(true);
+    expect(blobCalls.puts).toEqual(["profile-photos/user_neo810/profile-photo.png"]);
+    expect(blobCalls.lists.length).toBeGreaterThan(0);
+    expect(blobCalls.lists.every((p) => p === "profile-photos/user_neo810/")).toBe(true);
   });
 });

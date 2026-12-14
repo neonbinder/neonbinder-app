@@ -1,4 +1,4 @@
-import { query, mutation } from "./_generated/server";
+import { query, mutation, internalQuery } from "./_generated/server";
 import { ConvexError, v } from "convex/values";
 import { getCurrentUserId, requireSignedIn } from "./auth";
 
@@ -301,5 +301,22 @@ export const setShelfVisibility = mutation({
       updatedAt: Date.now(),
     });
     return null;
+  },
+});
+
+/**
+ * The caller's stored public photo URL, for the profile-photo upload action to
+ * spare while it cleans up older blobs. Internal: the action passes its own
+ * authenticated user id.
+ */
+export const storedPhotoUrl = internalQuery({
+  args: { userId: v.string() },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx, args) => {
+    const profile = await ctx.db
+      .query("publicProfiles")
+      .withIndex("by_user", (q) => q.eq("userId", args.userId))
+      .unique();
+    return profile?.photoUrl ?? null;
   },
 });

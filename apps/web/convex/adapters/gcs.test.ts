@@ -42,6 +42,7 @@ let delCalls: string[][];
 let stored: BlobEntry[];
 let putError: Error | undefined;
 let delError: Error | undefined;
+let listIgnoresPrefix = false;
 
 vi.mock("@vercel/blob", () => ({
   put: async (path: string, _body: unknown, options: Record<string, unknown>) => {
@@ -53,7 +54,7 @@ vi.mock("@vercel/blob", () => ({
   },
   list: async (options: { prefix?: string; cursor?: string }) => {
     listCalls.push(options);
-    const all = stored.filter((b) => b.pathname.startsWith(options.prefix ?? ""));
+    const all = listIgnoresPrefix ? stored : stored.filter((b) => b.pathname.startsWith(options.prefix ?? ""));
     // Two per page, to exercise paging.
     const start = options.cursor ? Number(options.cursor) : 0;
     const blobs = all.slice(start, start + 2);
@@ -78,6 +79,7 @@ beforeEach(() => {
   stored = [];
   putError = undefined;
   delError = undefined;
+  listIgnoresPrefix = false;
   vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS_B64", Buffer.from("{}").toString("base64"));
 });
 
@@ -136,10 +138,16 @@ describe("objectExists", () => {
 
 describe("uploadProfilePhoto", () => {
   const image = `data:image/png;base64,${Buffer.from("png").toString("base64")}`;
-  const run = (userId: string | null = "user_a") =>
+  const run = (userId: string | null = "user_a", storedPhotoUrl: string | null = null) =>
     (uploadProfilePhoto as unknown as {
       _handler: (c: unknown, a: { imageBase64: string }) => Promise<{ success: boolean; imageUrl?: string; message: string }>;
-    })._handler({ auth: { getUserIdentity: async () => (userId ? { subject: userId } : null) } }, { imageBase64: image });
+    })._handler(
+      {
+        auth: { getUserIdentity: async () => (userId ? { subject: userId } : null) },
+        runQuery: async () => storedPhotoUrl,
+      },
+      { imageBase64: image },
+    );
 
   beforeEach(() => {
     vi.stubEnv("BLOB_READ_WRITE_TOKEN", "token");
@@ -159,7 +167,7 @@ describe("uploadProfilePhoto", () => {
     expect(result.imageUrl).toBe("https://blob.test/profile-photos/user_a/profile-photo-RAND.png");
   });
 
-  test("deletes the user's old blobs, keeps the new one, never lists another user", async () => {
+  test("deletes the user's old blobs, keeps the new one, lists only the user's own prefix", async () => {
     stored.push(
       { url: "https://blob.test/old1", pathname: "profile-photos/user_a/old1.png" },
       { url: "https://blob.test/old2", pathname: "profile-photos/user_a/old2.jpeg" },
@@ -171,6 +179,49 @@ describe("uploadProfilePhoto", () => {
     expect(listCalls.every((c) => c.prefix === "profile-photos/user_a/")).toBe(true);
     expect(listCalls.length).toBeGreaterThan(1);
     expect(delCalls).toEqual([["https://blob.test/old1", "https://blob.test/old2", "https://blob.test/old3"]]);
+  });
+
+  test("never deletes another user's blob, even when the listing returns one (user_a vs user_ab)", async () => {
+    listIgnoresPrefix = true;
+    stored.push(
+      { url: "https://blob.test/a-old", pathname: "profile-photos/user_a/old.png" },
+      { url: "https://blob.test/ab-old1", pathname: "profile-photos/user_ab/old1.png" },
+      { url: "https://blob.test/ab-old2", pathname: "profile-photos/user_ab/old2.png" },
+      { url: "https://blob.test/a-stored", pathname: "profile-photos/user_a/stored.png" },
+    );
+    const result = await run("user_a", "https://blob.test/a-stored");
+    expect(result.success).toBe(true);
+    expect(listCalls.every((c) => c.prefix === "profile-photos/user_a/")).toBe(true);
+    expect(delCalls).toEqual([["https://blob.test/a-old"]]);
+  });
+
+  test("keeps the photo the profile currently points at, and the new one", async () => {
+    stored.push(
+      { url: "https://blob.test/old1", pathname: "profile-photos/user_a/old1.png" },
+      { url: "https://blob.test/current", pathname: "profile-photos/user_a/current.png" },
+    );
+    const result = await run("user_a", "https://blob.test/current");
+    expect(result.success).toBe(true);
+    expect(delCalls).toEqual([["https://blob.test/old1"]]);
+    expect(delCalls.flat()).not.toContain("https://blob.test/current");
+    expect(delCalls.flat()).not.toContain(result.imageUrl);
+  });
+
+  test("a failed lookup of the stored photo deletes nothing and the upload still succeeds", async () => {
+    stored.push({ url: "https://blob.test/old1", pathname: "profile-photos/user_a/old1.png" });
+    const result = await (uploadProfilePhoto as unknown as {
+      _handler: (c: unknown, a: { imageBase64: string }) => Promise<{ success: boolean }>;
+    })._handler(
+      {
+        auth: { getUserIdentity: async () => ({ subject: "user_a" }) },
+        runQuery: async () => {
+          throw new Error("lookup boom");
+        },
+      },
+      { imageBase64: image },
+    );
+    expect(result.success).toBe(true);
+    expect(delCalls).toEqual([]);
   });
 
   test("with nothing older, deletes nothing", async () => {

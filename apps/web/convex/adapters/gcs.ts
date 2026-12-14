@@ -3,6 +3,7 @@
 import { action } from "../_generated/server";
 import { v } from "convex/values";
 import { getCurrentUserId } from "../auth";
+import { internal } from "../_generated/api";
 import { Storage } from "@google-cloud/storage";
 
 /**
@@ -152,7 +153,9 @@ export const uploadPrizeImage = action({
  * `profile-photos/<userId>/` prefix), so a replaced photo is never served from a
  * stale CDN copy. Once the new blob is stored, the user's previous photo blobs
  * under that same prefix are deleted; a failed cleanup is logged and never fails
- * the upload.
+ * the upload. The photo the profile currently points at is never deleted here
+ * (the profile write has not happened yet, so a failed save must leave it
+ * working); the next upload cleans it up.
  */
 export const uploadProfilePhoto = action({
   args: {
@@ -208,12 +211,15 @@ export const uploadProfilePhoto = action({
       // Drop this user's earlier photos. Only the caller's own prefix is listed,
       // and nothing comes from the client.
       try {
+        const storedPhotoUrl = await ctx.runQuery(internal.publicProfile.storedPhotoUrl, { userId });
         const stale: string[] = [];
         let cursor: string | undefined;
         do {
           const page = await list({ prefix, cursor });
           for (const b of page.blobs) {
-            if (b.url !== blob.url && b.pathname.startsWith(prefix)) stale.push(b.url);
+            if (b.url !== blob.url && b.url !== storedPhotoUrl && b.pathname.startsWith(prefix)) {
+              stale.push(b.url);
+            }
           }
           cursor = page.hasMore ? page.cursor : undefined;
         } while (cursor);

@@ -31,12 +31,33 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { convexTest } from "convex-test";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import type { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
+
+// NEO-810: `uploadProfilePhoto` talks to Vercel Blob. A recording fake makes
+// "refused" assertable as "touched nothing", and shows which prefix is listed.
+const blobCalls: { puts: string[]; lists: Array<string | undefined>; dels: string[][] } = {
+  puts: [],
+  lists: [],
+  dels: [],
+};
+vi.mock("@vercel/blob", () => ({
+  put: async (path: string) => {
+    blobCalls.puts.push(path);
+    return { url: `https://blob.test/${path}`, pathname: path };
+  },
+  list: async (options: { prefix?: string }) => {
+    blobCalls.lists.push(options.prefix);
+    return { blobs: [], hasMore: false, cursor: undefined };
+  },
+  del: async (urls: string[]) => {
+    blobCalls.dels.push(urls);
+  },
+}));
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -5758,5 +5779,37 @@ describe("NEO-810: an order's sticker is the signed-in owner's, and the buyer's 
     await seedSale(t, "someone");
     await expect(t.query(api.publicTracking.scanPage, { token: "" })).resolves.toBeNull();
     await expect(t.query(api.publicTracking.scanPage, { token: "Zz9_-Yy8Xx7Ww6Vv5Uu4Tt" })).resolves.toBeNull();
+  });
+});
+
+describe("NEO-810: uploadProfilePhoto is signed-in only and cleans only the caller's own prefix", () => {
+  const imageBase64 = `data:image/png;base64,${Buffer.from("png").toString("base64")}`;
+
+  beforeEach(() => {
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", "token");
+    blobCalls.puts.length = 0;
+    blobCalls.lists.length = 0;
+    blobCalls.dels.length = 0;
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test("an anonymous caller is refused and nothing is put, listed or deleted", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t.action(api.adapters.gcs.uploadProfilePhoto, { imageBase64 });
+    expect(result.success).toBe(false);
+    expect(blobCalls).toEqual({ puts: [], lists: [], dels: [] });
+  });
+
+  test("a signed-in caller lists only their own profile-photos prefix", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t
+      .withIdentity({ subject: "user_neo810" })
+      .action(api.adapters.gcs.uploadProfilePhoto, { imageBase64 });
+    expect(result.success).toBe(true);
+    expect(blobCalls.puts).toEqual(["profile-photos/user_neo810/profile-photo.png"]);
+    expect(blobCalls.lists.length).toBeGreaterThan(0);
+    expect(blobCalls.lists.every((p) => p === "profile-photos/user_neo810/")).toBe(true);
   });
 });
