@@ -76,3 +76,25 @@ describe("NEO-805: the demo's Bulk box", () => {
     expect(initialCollectionState().copies.filter((c) => c.homeId === BULK_BOX_ID)).toEqual(lines);
   });
 });
+
+describe("the public demo's Up for Trade pile", () => {
+  const state = initialCollectionState();
+  const flagged = state.copies.filter((c) => c.upForTrade);
+  const homeKinds = flagged.map((c) => state.containers.find((h) => h.id === c.homeId)?.kind);
+
+  it("holds a handful of copies, some in binders and some in boxes, so its \"In <binder>\" and box tags show", () => {
+    expect(flagged.length).toBeGreaterThanOrEqual(5);
+    expect(flagged.length).toBeLessThanOrEqual(6);
+    expect(homeKinds.filter((k) => k === "binder").length).toBeGreaterThanOrEqual(3);
+    expect(homeKinds.filter((k) => k === "box").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("only flags copies; a boxed one keeps its row and its price", () => {
+    const boxed = flagged.filter((c) => state.containers.find((h) => h.id === c.homeId)?.kind === "box");
+    for (const c of boxed) {
+      expect(c.slot).toBeDefined();
+      expect(c.minPrice ?? 0).toBeGreaterThan(0);
+    }
+    expect(boxed.some((c) => c.homeId === BULK_BOX_ID)).toBe(true);
+  });
+});
