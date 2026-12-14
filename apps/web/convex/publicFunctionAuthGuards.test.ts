@@ -3380,3 +3380,130 @@ describe("NEO-787 — an anonymous usageEvents.record is refused and schedules n
     expect(await scheduledUsageEvents(t)).toEqual([]);
   });
 });
+
+/**
+ * NEO-815 — the big box's two doors a stranger can knock on. `startBoxSort` is
+ * the one anonymous mutation that can start work (a build of a box's section
+ * rows), and `ensureBoxSections({ rebuild: true })` can throw a box's rows away.
+ * What these pin is the property that survives however a refusal is reported:
+ * the box's `sections`, its section rows and the scheduler are exactly as they
+ * were. The fixture holds real section rows (lines added through the writer), so
+ * "unchanged" cannot mean "there was nothing to change".
+ */
+describe("NEO-815 — startBoxSort and ensureBoxSections({ rebuild }) touch nothing they must not", () => {
+  type T = ReturnType<typeof convexTest>;
+  const ME = { subject: "collector_neo815_me" };
+  const THEM = { subject: "collector_neo815_them" };
+  const BIG = { lines: 2001, copies: 2001 };
+  const zero = { lines: 0, copies: 0 };
+  const buildingState = (token: string, lastTime: number) => ({
+    state: "building" as const,
+    token,
+    phase: "walk" as const,
+    slot: 0,
+    time: 0,
+    lastTime,
+    rows: [zero, zero, zero, zero, zero],
+    unplaced: zero,
+    version: 3,
+  });
+
+  async function world() {
+    const t = convexTest(schema, modules);
+    const fx = await seedCollectionCatalog(t);
+    const me = t.withIdentity(ME);
+    await me.mutation(api.collectionContainers.ensureSystem, {});
+    await me.mutation(api.publicProfile.upsertPublicProfile, { username: "ace815" });
+    const makeBox = async (name: string, visibility: "public" | "private") => {
+      const { containerId } = await me.mutation(api.collectionContainers.create, { kind: "box", name });
+      // Lines through the writer: the box's section rows are real and non-empty.
+      await me.mutation(api.collection.addLineItem, { cardId: fx.gooden1, details: { quantity: 1, homeId: containerId, slot: 1 } as never });
+      await me.mutation(api.collection.addLineItem, { cardId: fx.strawberry2, details: { quantity: 2, homeId: containerId, slot: 2 } as never });
+      await me.mutation(api.collectionContainers.setVisibility, { containerId, visibility });
+      const row = await t.run(async (ctx) => (await ctx.db.get(containerId))!);
+      return { id: containerId, path: row.slug! };
+    };
+    return { t, me, makeBox };
+  }
+
+  /** The box's `sections`, every section row and the scheduler: what a refused call must leave as it was. */
+  const snapshot = (t: T) =>
+    t.run(async (ctx) => ({
+      boxes: (await ctx.db.query("collectionContainers").collect()).map((c) => ({ id: c._id, sections: c.sections, count: c.count })),
+      rows: await ctx.db.query("collectionBoxSections").collect(),
+      scheduled: await ctx.db.system.query("_scheduled_functions").collect(),
+    }));
+
+  test("anonymous startBoxSort on a private box, a small box, a built box and an unknown user changes nothing", async () => {
+    const { t, makeBox } = await world();
+    const priv = await makeBox("Private", "private");
+    const small = await makeBox("Small", "public");
+    const built = await makeBox("Built", "public");
+    const open = await makeBox("Open", "public");
+    await t.run(async (ctx) => {
+      // The private and the open box are big with no sections (stale rows stay, as a drift leaves them); the small one is
+      // under the line; the built one is big and built.
+      await ctx.db.patch(priv.id, { sections: undefined, count: BIG });
+      await ctx.db.patch(small.id, { sections: undefined, count: { lines: 5, copies: 5 } });
+      await ctx.db.patch(built.id, { count: BIG });
+      await ctx.db.patch(open.id, { sections: undefined, count: BIG });
+    });
+    const before = await snapshot(t);
+    expect(before.rows.length).toBeGreaterThanOrEqual(8);
+    expect(before.scheduled).toEqual([]);
+
+    await t.mutation(api.publicCollection.startBoxSort, { username: "ace815", path: priv.path });
+    await t.mutation(api.publicCollection.startBoxSort, { username: "ace815", path: small.path });
+    await t.mutation(api.publicCollection.startBoxSort, { username: "ace815", path: built.path });
+    await t.mutation(api.publicCollection.startBoxSort, { username: "nobody815", path: open.path });
+    await t.mutation(api.publicCollection.startBoxSort, { username: "ace815", path: "no-such-box-815" });
+    expect(await snapshot(t)).toEqual(before);
+
+    // Not vacuous: the same call on the open, public, big, unbuilt box does start a build.
+    await t.mutation(api.publicCollection.startBoxSort, { username: "ace815", path: open.path });
+    const after = await snapshot(t);
+    expect(after.boxes.find((b) => b.id === open.id)?.sections).not.toBeUndefined();
+    expect(after).not.toEqual(before);
+  });
+
+  test("startBoxSort on a box whose build is alive leaves its token and the scheduler alone", async () => {
+    const { t, makeBox } = await world();
+    const box = await makeBox("Sorting", "public");
+    await t.run(async (ctx) => {
+      await ctx.db.patch(box.id, { count: BIG, sections: buildingState("live-token", Date.now()) });
+    });
+    const before = await snapshot(t);
+    await t.mutation(api.publicCollection.startBoxSort, { username: "ace815", path: box.path });
+    const after = await snapshot(t);
+    expect(after.boxes.find((b) => b.id === box.id)?.sections).toMatchObject({ state: "building", token: "live-token" });
+    expect(after).toEqual(before);
+    expect(after.scheduled).toEqual([]);
+
+    // A build that has gone quiet is the one a stranger may restart: the control that the call is not inert.
+    await t.run(async (ctx) => {
+      await ctx.db.patch(box.id, { sections: buildingState("dead-token", Date.now() - 3 * 60 * 1000) });
+    });
+    await t.mutation(api.publicCollection.startBoxSort, { username: "ace815", path: box.path });
+    const restarted = (await snapshot(t)).boxes.find((b) => b.id === box.id)?.sections;
+    expect(restarted).not.toMatchObject({ token: "dead-token" });
+  });
+
+  test("ensureBoxSections({ rebuild: true }) from an anonymous caller or a foreign collector is refused and moves nothing", async () => {
+    const { t, makeBox } = await world();
+    const box = await makeBox("Mine", "public");
+    await t.run(async (ctx) => {
+      await ctx.db.patch(box.id, { sections: buildingState("live-token", Date.now()) });
+    });
+    const before = await snapshot(t);
+    expect(before.rows.length).toBeGreaterThan(0);
+
+    await expect(t.mutation(api.collectionBoxSections.ensureBoxSections, { containerId: box.id, rebuild: true })).rejects.toThrow(/not authenticated/i);
+    await expect(
+      t.withIdentity(THEM).mutation(api.collectionBoxSections.ensureBoxSections, { containerId: box.id, rebuild: true }),
+    ).rejects.toThrow(/isn't in your collection/);
+    const after = await snapshot(t);
+    expect(after.boxes.find((b) => b.id === box.id)?.sections).toMatchObject({ token: "live-token" });
+    expect(after).toEqual(before);
+    expect(after.scheduled).toEqual([]);
+  });
+});

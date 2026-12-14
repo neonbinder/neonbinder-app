@@ -175,4 +175,27 @@ describe("a shared big box", () => {
     expect(server.boxCopyArgs).toEqual([]);
     expect(router.search).toBe("");
   });
+
+  it("reads a box with no stored count whole, as the small box: a count that was never taken is not big", () => {
+    server.header = { name: "Show box" };
+    renderAt(BOX_URL);
+    expect(server.startSort).not.toHaveBeenCalled();
+    expect(screen.getByText("This box is empty for now.")).toBeTruthy();
+    expect(screen.queryAllByRole("button", { expanded: false })).toEqual([]);
+  });
+
+  it("says so when a link with no catalog id names a line that is not loaded, and says nothing otherwise", () => {
+    const NOT_IN_VIEW = "That card isn't in view. Open its pile to find it.";
+    renderAt(BOX_URL);
+    expect(screen.queryByText(NOT_IN_VIEW)).toBeNull();
+    cleanup();
+    renderAt(`${BOX_URL}?card=own1`);
+    const line = screen.getByText(NOT_IN_VIEW);
+    expect(line.getAttribute("role")).toBe("status");
+    cleanup();
+    // A link the server did not know (it carries a catalog id) is a stale link, not a pile to open: no such line.
+    server.boxCopy = null;
+    renderAt(`${BOX_URL}?card=nope&of=card1`);
+    expect(screen.queryByText(NOT_IN_VIEW)).toBeNull();
+  });
 });

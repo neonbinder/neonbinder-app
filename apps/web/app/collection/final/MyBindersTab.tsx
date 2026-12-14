@@ -374,11 +374,11 @@ export default function MyBindersTab({
   const more = () => setLimits((l) => ({ ...l, [viewId]: limit + defaultLimit }));
 
   // -- big or small (NEO-815, D2) ------------------------------------------------
-  // Big when the stored count says more than BIG_BOX_LINES lines, or says nothing (never counted). A box that crosses
+  // Big when the stored count says more than BIG_BOX_LINES lines. A box that crosses
   // the line while it is open becomes big at once, and a small read that comes back with more than BIG_BOX_LINES
   // lines is big too. Dropping back under the line stays big until the box is closed and opened again.
   const boxId = isBox && container ? container.id : null;
-  const countBig = !!container && isBox && (!container.count || container.count.lines > BIG_BOX_LINES);
+  const countBig = !!container && isBox && !!container.count && container.count.lines > BIG_BOX_LINES;
   const [bigFor, setBigFor] = useState<string | null>(null);
   if (bigFor !== null && bigFor !== (view?.kind === "binder" ? view.binderId : null)) setBigFor(null);
   const bigWanted = boxId !== null && (countBig || bigFor === boxId);

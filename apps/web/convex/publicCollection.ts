@@ -75,7 +75,7 @@ import {
   readBoxSectionList,
   readBoxSectionsState,
 } from "./boxPages";
-import { sectionLabelValidator, sectionLabelsOf } from "./collectionCatalog";
+import { MAX_SECTION_LABELS, sectionLabelValidator, sectionLabelsOf } from "./collectionCatalog";
 import { photoUrlsOf } from "./copyPhotos";
 import { liveCatalogPhotoUrls } from "./lib/catalogPhotoRows";
 import { binderNeeds as readBinderNeeds, needsResultValidator } from "./binderRules";
@@ -608,7 +608,7 @@ export const boxSectionPage = query({
       const raw = await readBoxPage(
         ctx,
         row,
-        { pile: args.pile, fromSet: args.fromSet ?? null, cursor: args.cursor, numItems: args.numItems },
+        { pile: args.pile, fromSet: args.fromSet ?? null, cursor: args.cursor, numItems: args.numItems, sealed: true },
         cap,
       );
       const copies = await mapCopies(
@@ -628,7 +628,8 @@ export const boxSectionPage = query({
 
 /**
  * What the sections of a public box sorted by set read as, by variant id (at
- * most 200): public catalog data, answered only for a box a visitor may open.
+ * most 200): public catalog data, answered only for a box a visitor may open
+ * and only for a variant the box holds a line of.
  */
 export const boxSectionLabels = query({
   args: { username: v.string(), path: v.string(), variantIds: v.array(v.string()) },
@@ -636,7 +637,23 @@ export const boxSectionLabels = query({
   handler: async (ctx, args) => {
     const found = await publicBox(ctx, args.username, args.path);
     if (!found) return [];
-    return await sectionLabelsOf(ctx, args.variantIds);
+    if (args.variantIds.length > MAX_SECTION_LABELS) throw new Error(`At most ${MAX_SECTION_LABELS} variants per call`);
+    // Only a variant this box holds a line of reads as a label: the box is not a way into the rest of the catalog.
+    const reader = new CatalogReader(ctx);
+    const here: string[] = [];
+    for (const raw of args.variantIds) {
+      const variantId = ctx.db.normalizeId("selectorOptions", raw);
+      const set = variantId ? await reader.setRef(variantId) : null;
+      if (!variantId || !set) continue;
+      const line = await ctx.db
+        .query("collectionCopies")
+        .withIndex("by_owner_home_set_variant", (q) =>
+          q.eq("ownerId", found.ownerId).eq("homeId", found.row._id).eq("setId", set._id).eq("variantId", variantId),
+        )
+        .first();
+      if (line) here.push(variantId);
+    }
+    return await sectionLabelsOf(ctx, here);
   },
 });
 
@@ -670,7 +687,7 @@ export const boxCopy = query({
  * Start sorting a public box's section rows, so a visitor opening a big box
  * does not wait for its owner to. Idempotent and writes nothing a visitor
  * chooses: it acts only on a public box that may be over `BIG_BOX_LINES` lines
- * (a count never taken counts as big, as on the desk) whose sections are
+ * (a count never taken counts as big: the server errs towards building) whose sections are
  * absent, or whose build has been stuck for more than two minutes
  * (`startSortIfNeeded`). Every other call, and every not-found reason, does
  * nothing.

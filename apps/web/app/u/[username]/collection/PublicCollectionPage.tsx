@@ -632,10 +632,10 @@ export function PublicBoxPage() {
 
 function OpenBox({ username, path, header }: { username: string; path: string; header: PublicBox }) {
   const sorted = header.sortBySet === true;
-  // Big when the stored count says more than BIG_BOX_LINES lines, or says nothing; a box that crosses the line while it
+  // Big when the stored count says more than BIG_BOX_LINES lines; a box that crosses the line while it
   // is open is big at once and stays so until the page is opened again (NEO-815, D2).
   const [latched, setLatched] = useState(false);
-  const countBig = !header.count || header.count.lines > BIG_BOX_LINES;
+  const countBig = !!header.count && header.count.lines > BIG_BOX_LINES;
   if (countBig && !latched) setLatched(true);
   const big = countBig || latched;
 
@@ -677,12 +677,16 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
   );
   // The line a press opened, from the page that held it: no second trip to the server.
   const [held, setHeld] = useState<PublicCopy | null>(null);
+  // A link to a line with no card id, which only its spread pile holds: the link is dropped, and this says why.
+  const [notInView, setNotInView] = useState(false);
   const opened = useMemo(() => {
     if (!openKey) return null;
     const copy = big ? (held?.key === openKey ? held : (asked ?? null)) : results.find((c) => c.key === openKey);
     const card = copy ? publicCard(copy) : null;
     return copy && card ? { copy, card } : null;
   }, [openKey, results, big, held, asked]);
+  // Said once the first read is in and no line is held for the link (the effect below drops it).
+  if (big && !loading && openKey && !opened && !ofId && !notInView) setNotInView(true);
 
   // Stable between renders, so the tiles drawn (`VisitorCard` is memoised) are not drawn again by a page that lands.
   const openCard = useCallback(
@@ -693,6 +697,7 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
       else next.delete(OF_PARAM);
       const raw = publicCopyOf(copy);
       if (big && raw) setHeld(raw);
+      setNotInView(false);
       void navigate({ search: next.toString() }, { state: { card: true } satisfies CardHistoryState });
     },
     [params, navigate, big],
@@ -762,6 +767,11 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
         {header.description && <p className="whitespace-pre-line text-ink-2 [overflow-wrap:anywhere]">{header.description}</p>}
         {line && <p className="text-lg font-bold text-ink tabular-nums">{line}</p>}
       </div>
+      {big && (
+        <p role="status" className={notInView ? "mb-3 text-sm text-ink-3" : "sr-only"}>
+          {notInView ? "That card isn't in view. Open its pile to find it." : ""}
+        </p>
+      )}
       {loading ? (
         <Loading progress="Digging through the box…" />
       ) : big && bigBox ? (

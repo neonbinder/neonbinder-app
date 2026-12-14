@@ -97,7 +97,6 @@ function Desk({
           draggingId={null}
           onPlace={handlers.onPlace as never}
           onOpen={handlers.onOpen as never}
-          onMore={vi.fn()}
         />
       </DndContext>
     </Theme>

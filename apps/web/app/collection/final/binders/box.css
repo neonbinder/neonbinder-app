@@ -372,6 +372,8 @@ button.nb-longbox {
 .nb-box-face {
   position: relative;
   display: block;
+  /* NEO-815: a focused card scrolls clear of the hunt tray pinned along the bottom (see binders.css). */
+  scroll-margin-bottom: calc(var(--nb-tray-h, 0px) + 16px);
   width: 72px;
   height: 66px;
   padding: 0;
@@ -486,6 +488,7 @@ button.nb-longbox {
   line-height: 16px;
 }
 .nb-box-row-pick {
+  scroll-margin-bottom: calc(var(--nb-tray-h, 0px) + 16px);
   width: 72px;
   min-height: 28px;
   padding: 0 4px;

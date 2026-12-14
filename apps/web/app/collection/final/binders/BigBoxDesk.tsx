@@ -20,6 +20,7 @@ import { BoxCard, BoxDividerTile, BoxRow, StackRow, TABS, Unsorted, VisitorCard 
 import type { BigBoxDeskProps, BigBoxModel, PileKey, ReadOnlyBigBoxDeskProps, RowTotal } from "./bigBoxTypes";
 import { rowName, shortName } from "./model";
 import { flowSections, orderSections, sectionKey, type SectionEntry } from "./sectionFlow";
+import { focusInView } from "./focusInView";
 import "./big-box.css";
 
 /**
@@ -37,6 +38,8 @@ import "./big-box.css";
 
 /** Where a card lands when no row has it. */
 const UNSORTED = "Not sorted into a row yet";
+/** What a visitor's desk calls the same cards (its group's name): a plural, so its status says "are". */
+const VISITOR_UNSORTED = "Cards not in a row";
 
 const NONE: readonly Copy[] = [];
 
@@ -88,8 +91,6 @@ function useLatest<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) 
 // ---------------------------------------------------------------------------
 
 interface Frame {
-  /** The polite line: the build's progress, then what was last spread. */
-  status: string;
   building: boolean;
   /** The one spread pile and its cards, as of the render the desk is showing. */
   win: BigBoxModel["window"];
@@ -120,13 +121,16 @@ function useFrame({
   model,
   found,
   entries,
+  looseName = UNSORTED,
 }: {
   box: { name: string };
   sorted: boolean;
   model: BigBoxModel;
   found: CopyId | null;
   entries: readonly SectionEntry[];
-}): [Frame, RefObject<HTMLDivElement | null>] {
+  /** What the cards in no row are called on this desk. */
+  looseName?: string;
+}): [Frame, RefObject<HTMLDivElement | null>, RefObject<HTMLParagraphElement | null>] {
   const rootRef = useRef<HTMLDivElement>(null);
   const building = model.sections.state === "building";
   const win = model.window;
@@ -143,10 +147,16 @@ function useFrame({
     if (wasBuilding.current && !building) setSortedNote(true);
     wasBuilding.current = building;
   }, [building]);
-  const status = building ? "Sorting the box…" : said || (sortedNote ? "Sorted." : "");
+  const wanted = building ? "Sorting the box…" : said || (sortedNote ? "Sorted." : "");
+  // The region is on the page empty and is then told its line (written to the element, not drawn with it), so a desk
+  // that mounts already sorting is still announced.
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (statusRef.current) statusRef.current.textContent = wanted;
+  }, [wanted]);
 
   const nameOf = (pile: PileKey): string =>
-    pile.kind === "row" ? (pile.slot === null ? UNSORTED : rowName(pile.slot)) : (entries.find((e) => e.key === sectionKey(pile.setId, pile.variantId))?.text ?? "This section");
+    pile.kind === "row" ? (pile.slot === null ? looseName : rowName(pile.slot)) : (entries.find((e) => e.key === sectionKey(pile.setId, pile.variantId))?.text ?? "This section");
 
   const find = (pile: PileKey): HTMLElement | null => {
     const root = rootRef.current;
@@ -164,7 +174,7 @@ function useFrame({
     if (!want) return;
     const el = find(want.pile);
     if (el && el.getAttribute("aria-expanded") === String(want.open)) {
-      el.focus({ preventScroll: true });
+      focusInView(el);
       toggleFocus.current = null;
     }
   });
@@ -179,7 +189,8 @@ function useFrame({
     if (building) return;
     const open = isSpread(pile);
     setSortedNote(false);
-    setSaid(open ? "" : `${nameOf(pile)} is spread out.`);
+    const name = nameOf(pile);
+    setSaid(open ? "" : `${name} ${name === VISITOR_UNSORTED ? "are" : "is"} spread out.`);
     // A row's own button stays where it is; a section's or the loose cards' pile becomes a chip (or back).
     if (pile.kind === "section" || pile.slot === null) toggleFocus.current = { pile, open: !open };
     model.spread(open ? null : pile);
@@ -197,13 +208,31 @@ function useFrame({
     restack();
   };
 
-  // Show more: the keyboard lands on the first card it added, or on the pile's button once nothing is left.
   const more = useRef<{ from: number; pile: string } | null>(null);
+  // What the press was asking for, until its page lands, fails or ends the pile: the line it says follows from that.
+  const [asked, setAsked] = useState<{ from: number; pile: string } | null>(null);
   const showMore = () => {
     if (!win || win.loading) return;
-    more.current = { from: copies.length, pile: pileId(win.pile) };
+    const press = { from: copies.length, pile: pileId(win.pile) };
+    more.current = press;
+    setAsked(press);
+    setSortedNote(false);
+    setSaid(`Loading more of ${nameOf(win.pile)}…`);
     model.showMore();
   };
+  if (asked && win && settled && !win.loading) {
+    // The press has its answer (the store marks the window loading in the same update as the press).
+    if (pileId(win.pile) === asked.pile) {
+      const n = copies.length - asked.from;
+      if (n > 0) setSaid(`${n} more ${n === 1 ? "card" : "cards"}.`);
+      else if (win.done) setSaid("");
+      // A page that failed, or came back empty with more to read: Show more is still there to press again.
+      else setSaid("Couldn't load more. Try again.");
+    }
+    setAsked(null);
+  }
+  // Show more: the keyboard lands on the first card it added, or on the pile's button once nothing is left; a page that
+  // added nothing (failed, or empty with more to read) lets the press go, so a later arrival is not taken for it.
   useEffect(() => {
     const want = more.current;
     if (!want || !win || !settled) return;
@@ -214,12 +243,11 @@ function useFrame({
     if (win.loading) return;
     const added = copies[want.from];
     if (added) {
-      rootRef.current?.querySelector<HTMLElement>(`[data-box-copy="${CSS.escape(added.id)}"]`)?.focus({ preventScroll: true });
-      more.current = null;
+      focusInView(rootRef.current?.querySelector<HTMLElement>(`[data-box-copy="${CSS.escape(added.id)}"]`));
     } else if (win.done) {
-      find(win.pile)?.focus({ preventScroll: true });
-      more.current = null;
+      focusInView(find(win.pile));
     }
+    more.current = null;
   });
 
   // The copy a hunt led to is ringed by its card; once it is drawn the keyboard goes to it, once.
@@ -233,8 +261,7 @@ function useFrame({
     const el = rootRef.current?.querySelector<HTMLElement>(`[data-box-copy="${CSS.escape(found)}"]`);
     if (!el) return;
     foundDone.current = found;
-    el.focus({ preventScroll: true });
-    el.scrollIntoView({ block: "nearest" });
+    focusInView(el);
   }, [found, copies, settled]);
 
   // A moved card leaves the spread pile at once; the keyboard goes to its neighbour (the picker, if that is what moved it).
@@ -252,7 +279,7 @@ function useFrame({
     const el = (want.via === "select" ? at("data-box-pick") : null) ?? at("data-box-copy") ?? find(win.pile);
     const held = document.activeElement;
     // Only if the keyboard is still here, or parked on <body> because the control it used left with the card.
-    if (el && (!held || held === document.body || root?.contains(held))) el.focus({ preventScroll: true });
+    if (el && (!held || held === document.body || root?.contains(held))) focusInView(el);
     moved.current = null;
   });
   const parkAfterMove = (id: CopyId, via: Via) => {
@@ -302,6 +329,7 @@ function useFrame({
             variant="secondary"
             outline
             aria-busy={win.loading || undefined}
+            aria-disabled={win.loading || undefined}
             onClick={showMore}
             className="min-h-10 max-sm:min-h-11"
           >
@@ -350,7 +378,6 @@ function useFrame({
   );
 
   const frame: Frame = {
-    status,
     building,
     win,
     copies,
@@ -367,7 +394,7 @@ function useFrame({
     stuck,
     names,
   };
-  return [frame, rootRef];
+  return [frame, rootRef, statusRef];
 }
 
 /** A pile's front card, whole, standing at its left end. */
@@ -469,7 +496,7 @@ export function BigBoxDesk({ box, sorted, model, found, onOpen, onPlace, draggin
     [built, sorted, model.labels, model.goneLabels],
   );
   const entries = ordered?.entries ?? NO_ENTRIES;
-  const [d, rootRef] = useFrame({ box, sorted, model, found, entries });
+  const [d, rootRef, statusRef] = useFrame({ box, sorted, model, found, entries });
   const open = useLatest(onOpen);
   const place = useLatest((copy: Copy, row: number | null, via: Via) => {
     d.say("");
@@ -568,9 +595,7 @@ export function BigBoxDesk({ box, sorted, model, found, onOpen, onPlace, draggin
 
   return (
     <div ref={rootRef} onKeyDown={d.onKeyDown}>
-      <p role="status" className="sr-only">
-        {d.status}
-      </p>
+      <p ref={statusRef} role="status" className="sr-only" />
       {body}
     </div>
   );
@@ -603,7 +628,7 @@ export function ReadOnlyBigBoxDesk({ box, sorted, model, found, onOpen }: ReadOn
     () => (built?.sections && sorted ? orderSections(built.sections, model.labels, model.goneLabels) : null),
     [built, sorted, model.labels, model.goneLabels],
   );
-  const [d, rootRef] = useFrame({ box, sorted, model, found, entries: ordered?.entries ?? NO_ENTRIES });
+  const [d, rootRef, statusRef] = useFrame({ box, sorted, model, found, entries: ordered?.entries ?? NO_ENTRIES, looseName: VISITOR_UNSORTED });
 
   const card = (copy: Copy, c: Card) => <VisitorCard key={copy.id} copy={copy} card={c} onOpen={onOpen} />;
 
@@ -616,13 +641,13 @@ export function ReadOnlyBigBoxDesk({ box, sorted, model, found, onOpen }: ReadOn
     const looseCards = totals.unsorted.lines > 0 && (
       <div
         role="group"
-        aria-label={shown.length > 0 ? "Cards not in a row" : undefined}
+        aria-label={shown.length > 0 ? VISITOR_UNSORTED : undefined}
         className={shown.length > 0 ? "nb-box-plain mt-4" : "nb-box-plain"}
       >
         <ul className="nb-box-cards !px-0">
           {d.isSpread(loose)
-            ? [d.chip(loose, UNSORTED, totals.unsorted.copies), ...d.list(loose, UNSORTED, card)]
-            : d.pileButton(loose, UNSORTED, totals.unsorted, model.fronts.get("none"))}
+            ? [d.chip(loose, VISITOR_UNSORTED, totals.unsorted.copies), ...d.list(loose, VISITOR_UNSORTED, card)]
+            : d.pileButton(loose, VISITOR_UNSORTED, totals.unsorted, model.fronts.get("none"))}
         </ul>
       </div>
     );
@@ -679,9 +704,7 @@ export function ReadOnlyBigBoxDesk({ box, sorted, model, found, onOpen }: ReadOn
 
   return (
     <div ref={rootRef} onKeyDown={d.onKeyDown}>
-      <p role="status" className="sr-only">
-        {d.status}
-      </p>
+      <p ref={statusRef} role="status" className="sr-only" />
       {body}
     </div>
   );

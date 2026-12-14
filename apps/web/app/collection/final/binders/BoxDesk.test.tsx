@@ -50,7 +50,7 @@ function renderBox(
   copies: Copy[],
   onPlace: Parameters<typeof BoxDesk>[0]["onPlace"] = vi.fn(async (c: Copy) => c.id),
   extra: Partial<Parameters<typeof BoxDesk>[0]> = {}) {
-  const props = { onOpen: vi.fn(), onMore: vi.fn() };
+  const props = { onOpen: vi.fn() };
   render(
     <Theme>
       <DndContext>
@@ -77,7 +77,7 @@ describe("a box that draws behind its lines (NEO-815)", () => {
   const view = (copies: Copy[], found: string | null) => (
     <Theme>
       <DndContext>
-        <BoxDesk box={BOX} copies={copies} cards={byId} truncated={false} found={found} draggingId={null} onPlace={vi.fn(async (c: Copy) => c.id)} onOpen={vi.fn()} onMore={vi.fn()} />
+        <BoxDesk box={BOX} copies={copies} cards={byId} truncated={false} found={found} draggingId={null} onPlace={vi.fn(async (c: Copy) => c.id)} onOpen={vi.fn()} />
       </DndContext>
     </Theme>
   );
@@ -229,7 +229,7 @@ describe("moving a card between rows", () => {
     const view = (cs: Copy[]) => (
       <Theme>
         <DndContext>
-          <BoxDesk box={BOX} copies={cs} cards={byId} truncated={false} found={null} draggingId={null} onPlace={onPlace} onOpen={vi.fn()} onMore={vi.fn()} />
+          <BoxDesk box={BOX} copies={cs} cards={byId} truncated={false} found={null} draggingId={null} onPlace={onPlace} onOpen={vi.fn()} />
         </DndContext>
       </Theme>
     );
@@ -268,7 +268,6 @@ describe("moving a card between rows", () => {
               draggingId={null}
               onPlace={onPlace}
               onOpen={vi.fn()}
-              onMore={vi.fn()}
             />
           </DndContext>
         </Theme>
@@ -370,7 +369,7 @@ describe("an open box sorted by set (NEO-765)", () => {
     render(
       <Theme>
         <DndContext>
-          <BoxDesk box={{ ...BOX, sortBySet: true }} sorted copies={copies} cards={cardsById} truncated={false} found={null} draggingId={null} onPlace={onPlace} onOpen={vi.fn()} onMore={vi.fn()} />
+          <BoxDesk box={{ ...BOX, sortBySet: true }} sorted copies={copies} cards={cardsById} truncated={false} found={null} draggingId={null} onPlace={onPlace} onOpen={vi.fn()} />
         </DndContext>
       </Theme>,
     );
@@ -421,7 +420,7 @@ describe("an open box sorted by set (NEO-765)", () => {
 describe("a box for a visitor (NEO-804)", () => {
   /** Outside any DndContext: a visitor's box owns no drag or drop. */
   function renderVisitor(copies: Copy[], extra: Partial<Parameters<typeof ReadOnlyBoxDesk>[0]> = {}) {
-    const props = { onOpen: vi.fn(), onMore: vi.fn() };
+    const props = { onOpen: vi.fn() };
     render(
       <Theme>
         <ReadOnlyBoxDesk box={BOX} copies={copies} cards={byId} truncated={false} {...props} {...extra} />

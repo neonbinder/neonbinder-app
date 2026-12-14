@@ -71,7 +71,7 @@ function Visitor({
 }) {
   return (
     <Theme>
-      <ReadOnlyBoxDesk box={count ? { ...BOX, count } : BOX} copies={copies} cards={byId(cards)} truncated={false} loadingMore={reading} onMore={vi.fn()} onOpen={onOpen} sorted={sorted} />
+      <ReadOnlyBoxDesk box={count ? { ...BOX, count } : BOX} copies={copies} cards={byId(cards)} truncated={false} loadingMore={reading} onOpen={onOpen} sorted={sorted} />
     </Theme>
   );
 }

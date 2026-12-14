@@ -418,11 +418,15 @@ export const resetMyTestStateRows = internalMutation({
       await ctx.db.delete(row._id);
     }
     // NEO-815 — their box section rows (the copy batches took most of them), before the boxes.
-    const boxSections = await ctx.db
-      .query("collectionBoxSections")
-      .withIndex("by_owner_home_slot_set_variant", (q) => q.eq("ownerId", userId))
-      .collect();
-    for (const row of boxSections) await ctx.db.delete(row._id);
+    // A big box holds thousands of section rows, so they go in batches, never in one read.
+    for (;;) {
+      const batch = await ctx.db
+        .query("collectionBoxSections")
+        .withIndex("by_owner_home_slot_set_variant", (q) => q.eq("ownerId", userId))
+        .take(500);
+      if (batch.length === 0) break;
+      for (const row of batch) await ctx.db.delete(row._id);
+    }
     // NEO-377 — their photos and files, live or waiting on an Undo.
     await dropOwnerPhotos(ctx, userId);
     // NEO-481 — their photo edit render tickets, so a rerun inside the hour

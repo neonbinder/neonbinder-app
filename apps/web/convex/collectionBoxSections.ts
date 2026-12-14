@@ -480,8 +480,9 @@ export const sweepBoxSections = internalMutation({
  * Idempotent: a built box, or a build whose last step is recent, is left
  * alone; an absent state or a dead build starts a new one (the first
  * `BOX_SECTION_STEP_LINES` lines are counted in this call, the rest in a
- * scheduled chain). `rebuild` starts over whatever the state says: the
- * desk's repair when a page of lines disagrees with the rows.
+ * scheduled chain). `rebuild` starts over whatever the state says (built,
+ * absent or a dead build), except while a build is alive: the desk's repair
+ * when a page of lines disagrees with the rows.
  */
 export const ensureBoxSections = mutation({
   args: { containerId: v.id("collectionContainers"), rebuild: v.optional(v.boolean()) },
@@ -492,8 +493,13 @@ export const ensureBoxSections = mutation({
     if (!home || home.ownerId !== ownerId || home.kind !== "box") {
       refuse(COLLECTION_ERRORS.notFound, "That box isn't in your collection.");
     }
-    if (args.rebuild) await rebuild(ctx, home);
-    else await startSortIfNeeded(ctx, home);
+    if (args.rebuild) {
+      // A build that is alive (its last step is recent) is left to finish: a repair asked for in the meantime would
+      // only start it over and take its token.
+      const state = home.sections;
+      if (state?.state === "building" && Date.now() - state.lastTime <= BOX_SECTION_STUCK_MS) return null;
+      await rebuild(ctx, home);
+    } else await startSortIfNeeded(ctx, home);
     return null;
   },
 });

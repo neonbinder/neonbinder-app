@@ -88,12 +88,8 @@ interface BoxDeskProps {
   cards: CardsById;
   /** More copies than `copies` holds: the box is still being read, so rows that fit are held as piles for the rest. */
   truncated: boolean;
-  /** @deprecated NEO-815: Dig deeper is retired and nothing calls this; the page's wiring drops it. */
-  onMore?: () => void;
   /** The next page is being read. */
   loadingMore?: boolean;
-  /** @deprecated NEO-815: Dig deeper is retired and nothing calls this; the page's wiring drops it. */
-  onMoreGone?: () => void;
   /** Open the card drawer on this copy. */
   onOpen: (card: Card, copy: Copy) => void;
   /** Into a row (0-4), or out of every row (`null`). Resolves with the line the cards are now, or null when refused. */
@@ -816,12 +812,8 @@ interface ReadOnlyBoxDeskProps {
   cards: CardsById;
   /** More copies than `copies` holds: the box is still being read, so rows that fit are held as piles for the rest. */
   truncated: boolean;
-  /** @deprecated NEO-815: Dig deeper is retired and nothing calls this; the page's wiring drops it. */
-  onMore?: () => void;
   /** The next page is being read. */
   loadingMore?: boolean;
-  /** @deprecated NEO-815: Dig deeper is retired and nothing calls this; the page's wiring drops it. */
-  onMoreGone?: () => void;
   /** Open the card on this copy. */
   onOpen: (card: Card, copy: Copy) => void;
   /** The box is sorted by set: its cards flow in set order, with dividers. */

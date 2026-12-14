@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, type FocusEvent, type RefObject } from "react";
+import { focusInView } from "./focusInView";
 
 /**
  * NEO-815 (D2) — a box crossing `BIG_BOX_LINES` while it is open swaps its desk for the big one, and the desk that
@@ -58,10 +59,10 @@ export function useCrossingFocus({
         ? root?.querySelector<HTMLElement>(`[role="group"][aria-label^="Row ${want + 1},"] button[aria-expanded]`)
         : null;
     if (toggle) {
-      toggle.focus({ preventScroll: true });
+      focusInView(toggle);
       pending.current = null;
     } else if (built) {
-      headingRef.current?.focus({ preventScroll: true });
+      focusInView(headingRef.current);
       pending.current = null;
     }
   });
