@@ -4,8 +4,8 @@ import { useSearchParams } from "react-router";
 import { api } from "@/convex/_generated/api";
 
 // Test-only seed hop (NEO-815). An E2E spec visits
-//   /testing/seed-box-lines?box=<containerId>&card=<cardId>&lines=<n>
-// to write <n> (1-1,000) lines of that catalog card into one of the caller's own
+//   /testing/seed-box-lines?box=<containerId>&card=<cardId>&lines=<n>[&unbuilt=1]
+// (`unbuilt=1` leaves the box's section rows unbuilt, as a box that predates them) to write <n> (1-1,000) lines of that catalog card into one of the caller's own
 // boxes (`api.testing.seedMyTestBoxLines`), or
 //   /testing/seed-box-lines?box=<containerId>&clear=1
 // to take up to 1,000 lines back out (`api.testing.clearMyTestBoxLines`), the
@@ -21,7 +21,7 @@ import { api } from "@/convex/_generated/api";
 // themselves fail closed on production Convex (no TESTING_RESET_SECRET there)
 // and touch only the caller's own box.
 
-type Ask = { kind: "seed"; box: string; card: string; lines: number } | { kind: "clear"; box: string };
+type Ask = { kind: "seed"; box: string; card: string; lines: number; unbuilt: boolean } | { kind: "clear"; box: string };
 
 /** What the URL asks for, or the reason it is malformed. */
 function readAsk(params: URLSearchParams): Ask | string {
@@ -32,7 +32,7 @@ function readAsk(params: URLSearchParams): Ask | string {
   if (!card) return "Missing ?card= parameter.";
   const lines = Number(params.get("lines"));
   if (!Number.isInteger(lines) || lines < 1 || lines > 1000) return "?lines= wants a whole number from 1 to 1000.";
-  return { kind: "seed", box, card, lines };
+  return { kind: "seed", box, card, lines, unbuilt: params.get("unbuilt") === "1" };
 }
 
 export default function TestingSeedBoxLinesPage() {
@@ -69,7 +69,11 @@ export default function TestingSeedBoxLinesPage() {
           setStatus(`Cleared ${cleared} lines.`);
         } else {
           setStatus("Seeding...");
-          const { written } = await seed({ containerId: ask.box, cardIds: Array.from({ length: ask.lines }, () => ask.card) });
+          const { written } = await seed({
+            containerId: ask.box,
+            cardIds: Array.from({ length: ask.lines }, () => ask.card),
+            ...(ask.unbuilt ? { unbuilt: true as const } : {}),
+          });
           setStatus(`Seeded ${written} lines.`);
         }
       } catch (e: unknown) {

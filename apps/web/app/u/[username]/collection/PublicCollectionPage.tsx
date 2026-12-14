@@ -14,6 +14,7 @@ import BinderDesk, { stepCount, stepOfPage, usePageTurnKeys, whereLabel } from "
 import { ReadOnlyBigBoxDesk } from "@/app/collection/final/binders/BigBoxDesk";
 import { ReadOnlyBoxDesk } from "@/app/collection/final/binders/BoxDesk";
 import { useCrossingFocus } from "@/app/collection/final/binders/useCrossingFocus";
+import { pileKeyOf } from "@/app/collection/final/binders/useBigBoxWindow";
 import "@/app/collection/final/binders/binders.css";
 import { PLAIN_LABEL } from "@/app/collection/final/binders/label";
 import { sortedPages, type CardsById, type PageModel, type PocketModel } from "@/app/collection/final/binders/model";
@@ -677,8 +678,16 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
   );
   // The line a press opened, from the page that held it: no second trip to the server.
   const [held, setHeld] = useState<PublicCopy | null>(null);
-  // A link to a line with no card id, which only its spread pile holds: the link is dropped, and this says why.
-  const [notInView, setNotInView] = useState(false);
+  // A link to a line with no card id, which only its spread pile holds: the link is dropped, and this says why. It holds
+  // the link's key, and goes when another card is opened (a different key) and when the next pile is spread.
+  const [notInViewFor, setNotInViewFor] = useState<string | null>(null);
+  const notInView = notInViewFor !== null;
+  const spreadKey = bigBox?.window ? pileKeyOf(bigBox.window.pile) : null;
+  const [spreadSeen, setSpreadSeen] = useState(spreadKey);
+  if (spreadSeen !== spreadKey) {
+    setSpreadSeen(spreadKey);
+    if (spreadKey !== null && notInViewFor !== null) setNotInViewFor(null);
+  }
   const opened = useMemo(() => {
     if (!openKey) return null;
     const copy = big ? (held?.key === openKey ? held : (asked ?? null)) : results.find((c) => c.key === openKey);
@@ -686,7 +695,8 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
     return copy && card ? { copy, card } : null;
   }, [openKey, results, big, held, asked]);
   // Said once the first read is in and no line is held for the link (the effect below drops it).
-  if (big && !loading && openKey && !opened && !ofId && !notInView) setNotInView(true);
+  if (big && !loading && openKey && !opened && !ofId && notInViewFor !== openKey) setNotInViewFor(openKey);
+  else if (notInViewFor !== null && openKey !== null && openKey !== notInViewFor) setNotInViewFor(null);
 
   // Stable between renders, so the tiles drawn (`VisitorCard` is memoised) are not drawn again by a page that lands.
   const openCard = useCallback(
@@ -697,7 +707,7 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
       else next.delete(OF_PARAM);
       const raw = publicCopyOf(copy);
       if (big && raw) setHeld(raw);
-      setNotInView(false);
+      setNotInViewFor(null);
       void navigate({ search: next.toString() }, { state: { card: true } satisfies CardHistoryState });
     },
     [params, navigate, big],
@@ -761,7 +771,7 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
   return (
     <>
       <div className="mb-4 space-y-1">
-        <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold focus:outline-none">
+        <h1 ref={headingRef} tabIndex={-1} className="scroll-mb-[calc(var(--nb-tray-h,0px)+16px)] text-2xl font-bold focus:outline-none">
           {header.name}
         </h1>
         {header.description && <p className="whitespace-pre-line text-ink-2 [overflow-wrap:anywhere]">{header.description}</p>}

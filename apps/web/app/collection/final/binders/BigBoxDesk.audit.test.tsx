@@ -155,6 +155,33 @@ describe("Show more says what it is doing", () => {
     expect(status()).toBe("Couldn't load more. Try again.");
   });
 
+  it("does not say it failed when a re-read reset the window under the press, and does not pull the keyboard later", () => {
+    render(<Harness start={{ copies: copies(2) }} pile={ROW2} />);
+    fireEvent.click(showMore());
+    expect(status()).toBe("Loading more of Row 2…");
+    // The window was read again from the start (a line moved under it): it holds fewer lines than the press began with.
+    drive.set({ copies: [], loading: false });
+    expect(status()).toBe("");
+    // The lines read back in are not the press landing: focus stays where the collector put it.
+    screen.getByRole("button", { name: "Row 2, 1000 cards" }).focus();
+    drive.set({ copies: copies(4), loading: false });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Row 2, 1000 cards" }));
+    expect(status()).toBe("");
+  });
+
+  it("takes Show more away once the window holds every line the counts give the pile, before the read says it is done", () => {
+    // Row 2 holds 1000 lines: 800 loaded, then the last 200 land with the read not yet done.
+    render(<Harness start={{ copies: copies(800) }} pile={ROW2} />);
+    fireEvent.click(showMore());
+    drive.set({ copies: copies(1000), done: false });
+    expect(status()).toBe("200 more cards.");
+    expect(screen.queryByRole("button", { name: /^Show more/ })).toBeNull();
+    // Short of the total it is still offered.
+    cleanup();
+    render(<Harness start={{ copies: copies(999) }} pile={ROW2} />);
+    expect(showMore()).toBeTruthy();
+  });
+
   it("does not say it failed when the pile ended without a new card; the keyboard goes back to the row's button", () => {
     render(<Harness start={{ copies: copies(2) }} pile={ROW2} />);
     fireEvent.click(showMore());

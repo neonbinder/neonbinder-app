@@ -259,7 +259,7 @@ export interface RawBoxPage {
 
 const EMPTY_RAW: RawBoxPage = { groups: [], cursor: null, done: true };
 
-type Cursor = { s?: string; p?: Record<string, Pos>; c?: number; k?: string };
+type Cursor = { s?: string; p?: Record<string, Pos>; c?: number; l?: string };
 
 /** The `s` of a cursor that is in the private-card part of a row. */
 const PRIVATE_SET = "~";
@@ -273,11 +273,11 @@ function parseCursor(raw: string | null | undefined): Cursor | null {
   try {
     const x = JSON.parse(raw) as unknown;
     if (!x || typeof x !== "object") return null;
-    const { s, p, c, k } = x as Record<string, unknown>;
+    const { s, p, c, l } = x as Record<string, unknown>;
     const out: Cursor = {};
     if (typeof s === "string") out.s = s;
     if (typeof c === "number") out.c = c;
-    if (typeof k === "string") out.k = k;
+    if (typeof l === "string") out.l = l;
     if (p && typeof p === "object") {
       const map: Record<string, Pos> = {};
       for (const [key, pos] of Object.entries(p)) if (isPos(pos)) map[key] = pos;
@@ -300,8 +300,8 @@ interface Env {
   ownerId: string;
   homeId: Id<"collectionContainers">;
   /**
-   * A visitor's read: where it stands among the private lines is handed back sealed (`sealTime`), never as the
-   * creation time of the last line it read.
+   * A visitor's read: where it stands among the private lines is handed back as the id of the last line it read,
+   * checked on the way back in (`privateAfterOf`), never as that line's creation time.
    */
   sealed: boolean;
   /** Row mode: only lines in this row (undefined: in no row). Section mode: every row. */
@@ -565,44 +565,37 @@ function emit(stream: Stream, state: RunState): void {
   state.lines += item.copies.length;
 }
 
-// A visitor's cursor into a box's private lines. Those lines are read oldest first after a creation time, and a
-// creation time is when the collector added a private card: not the visitor's to read. The visitor's cursor holds it
-// sealed instead: AES-CBC under a key made from the box's own id (which a visitor never sees), so it can be handed
-// back and read here and nowhere else.
-const SEAL_IV = new Uint8Array(16);
-
-async function sealKey(homeId: string, usage: "encrypt" | "decrypt"): Promise<CryptoKey> {
-  const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`private-line-cursor:${homeId}`));
-  return await crypto.subtle.importKey("raw", raw, "AES-CBC", false, [usage]);
-}
-
-async function sealTime(homeId: string, time: number): Promise<string> {
-  const key = await sealKey(homeId, "encrypt");
-  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-CBC", iv: SEAL_IV }, key, new TextEncoder().encode(String(time))));
-  return btoa(String.fromCharCode(...sealed)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-/** The time a sealed cursor holds, or 0 (the start) for one that is not this box's. */
-async function openTime(homeId: string, sealed: string | undefined): Promise<number> {
-  if (!sealed) return 0;
-  try {
-    const bytes = Uint8Array.from(atob(sealed.replace(/-/g, "+").replace(/_/g, "/")), (ch) => ch.charCodeAt(0));
-    const key = await sealKey(homeId, "decrypt");
-    const time = Number(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-CBC", iv: SEAL_IV }, key, bytes)));
-    return Number.isFinite(time) && time >= 0 ? time : 0;
-  } catch {
+/**
+ * Where the private lines resume, as the cursor holds it. The collector's cursor holds a creation time (`c`). A
+ * visitor's holds the id of the last private line it read (`l`), never a time: a creation time is when the collector
+ * added a private card, and is not the visitor's to read. The id is taken only if it is a private line of this box
+ * (this owner, this box, no set, no variant, and this row's slot when a row is read); anything else starts the private
+ * lines over. Without that check a visitor could hand in copies of their own as timing probes.
+ */
+async function privateAfterOf(env: Env, cursor: Cursor | null): Promise<number> {
+  if (!env.sealed) return cursor?.c ?? 0;
+  if (!cursor?.l) return 0;
+  const id = env.ctx.db.normalizeId("collectionCopies", cursor.l);
+  const row = id ? await env.ctx.db.get(id) : null;
+  if (
+    !row ||
+    row.ownerId !== env.ownerId ||
+    row.homeId !== env.homeId ||
+    row.setId !== undefined ||
+    row.variantId !== undefined ||
+    !slotOk(env, row)
+  ) {
     return 0;
   }
+  return row._creationTime;
 }
 
-/** Where the private lines resume, as the cursor holds it. */
-async function privateAfterOf(env: Env, cursor: Cursor | null): Promise<number> {
-  return env.sealed ? await openTime(env.homeId, cursor?.k) : (cursor?.c ?? 0);
-}
-
-/** A cursor into the private lines, past `last` (`inRow`: a row's page, which also says it is past the sets). */
-async function privateCursor(env: Env, last: number, inRow: boolean): Promise<string> {
-  const at = env.sealed ? { k: await sealTime(env.homeId, last) } : { c: last };
+/**
+ * A cursor into the private lines, past `last` (`lastId`: the line it is, which a visitor's cursor holds in its
+ * place; null when no private line has been read). `inRow`: a row's page, which also says it is past the sets.
+ */
+function privateCursor(env: Env, last: number, lastId: Id<"collectionCopies"> | null, inRow: boolean): string {
+  const at = env.sealed ? (lastId ? { l: lastId as string } : {}) : { c: last };
   return JSON.stringify(inRow ? { s: PRIVATE_SET, ...at } : at);
 }
 
@@ -635,9 +628,10 @@ async function privateLines(
   env: Env,
   afterCreated: number,
   room: number,
-): Promise<{ groups: BoxGroup[]; last: number; done: boolean }> {
+): Promise<{ groups: BoxGroup[]; last: number; lastId: Id<"collectionCopies"> | null; done: boolean }> {
   const groups: BoxGroup[] = [];
   let last = afterCreated;
+  let lastId: Id<"collectionCopies"> | null = null;
   let read = 0;
   while (groups.length < room && read < PRIVATE_READ) {
     // A row reads its own private lines only; a section reads every row's.
@@ -668,13 +662,14 @@ async function privateLines(
     read += batch.length;
     for (const line of batch) {
       last = line._creationTime;
+      lastId = line._id;
       if (!slotOk(env, line)) continue;
       groups.push({ card: null, copies: [line] });
-      if (groups.length >= room) return { groups, last, done: false };
+      if (groups.length >= room) return { groups, last, lastId, done: false };
     }
-    if (batch.length < 200) return { groups, last, done: true };
+    if (batch.length < 200) return { groups, last, lastId, done: true };
   }
-  return { groups, last, done: false };
+  return { groups, last, lastId, done: false };
 }
 
 /** A set a row holds lines of, ready to order. */
@@ -709,7 +704,7 @@ export interface BoxPageArgs {
   fromSet?: string | null;
   cursor: string | null;
   numItems: number;
-  /** A visitor's read: the cursor into the private lines is sealed, never a creation time. */
+  /** A visitor's read: the cursor into the private lines is a line's id, checked on the way back in, never a creation time. */
   sealed?: boolean;
 }
 
@@ -868,13 +863,13 @@ async function readRow(
   }
   if (!hasPrivate) return { groups: state.groups, cursor: null, done: true };
   if (state.lines >= room) {
-    return { groups: state.groups, cursor: await privateCursor(env, privateAfter, true), done: false };
+    return { groups: state.groups, cursor: privateCursor(env, privateAfter, null, true), done: false };
   }
   const priv = await privateLines(env, privateAfter, room - state.lines);
   state.groups.push(...priv.groups);
   return priv.done
     ? { groups: state.groups, cursor: null, done: true }
-    : { groups: state.groups, cursor: await privateCursor(env, priv.last, true), done: false };
+    : { groups: state.groups, cursor: privateCursor(env, priv.last, priv.lastId, true), done: false };
 }
 
 async function readSection(
@@ -888,7 +883,7 @@ async function readSection(
     const priv = await privateLines(env, await privateAfterOf(env, cursor), room);
     return priv.done
       ? { groups: priv.groups, cursor: null, done: true }
-      : { groups: priv.groups, cursor: await privateCursor(env, priv.last, false), done: false };
+      : { groups: priv.groups, cursor: privateCursor(env, priv.last, priv.lastId, false), done: false };
   }
   const setId = pile.setId ? ctx.db.normalizeId("selectorOptions", pile.setId) : null;
   const variantId = pile.variantId ? ctx.db.normalizeId("selectorOptions", pile.variantId) : null;

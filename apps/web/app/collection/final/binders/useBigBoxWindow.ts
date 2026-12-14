@@ -100,7 +100,7 @@ function useLatest<T>(value: T): { current: T } {
 }
 
 /** What a pile is meant to hold, by the stored counts: lines and physical cards. */
-function expectedOf(pile: PileKey, rows: readonly RowTotal[] | null, list: readonly BoxSection[] | null): { lines: number; copies: number } | null {
+export function expectedOf(pile: PileKey, rows: readonly RowTotal[] | null, list: readonly BoxSection[] | null): { lines: number; copies: number } | null {
   if (pile.kind === "row") {
     if (!rows) return null;
     const row = rows.find((r) => r.slot === pile.slot);

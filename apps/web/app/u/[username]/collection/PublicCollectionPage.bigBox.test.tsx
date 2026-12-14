@@ -8,9 +8,9 @@
 
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 
 const server = vi.hoisted(() => ({
   header: undefined as unknown,
@@ -58,11 +58,13 @@ vi.mock("@/convex/_generated/api", () => ({
 
 import { PublicBoxPage } from "./PublicCollectionPage";
 
-const router = { search: "" };
+const router = { search: "", go: (_search: string) => {} };
 function RouterProbe() {
   const { search } = useLocation();
+  const navigate = useNavigate();
   useEffect(() => {
     router.search = search;
+    router.go = (next) => void navigate({ search: next });
   });
   return null;
 }
@@ -196,6 +198,25 @@ describe("a shared big box", () => {
     // A link the server did not know (it carries a catalog id) is a stale link, not a pile to open: no such line.
     server.boxCopy = null;
     renderAt(`${BOX_URL}?card=nope&of=card1`);
+    expect(screen.queryByText(NOT_IN_VIEW)).toBeNull();
+  });
+
+  it("takes the 'isn't in view' line away when another card is opened, and when the next pile is spread", () => {
+    const NOT_IN_VIEW = "That card isn't in view. Open its pile to find it.";
+    // The link was dropped but the line stays, until the visitor moves on.
+    renderAt(`${BOX_URL}?card=own1`);
+    expect(screen.getByText(NOT_IN_VIEW)).toBeTruthy();
+    expect(router.search).toBe("");
+    // Another card opened by a link (not through a press on a tile): its key is not the one that was missing.
+    server.boxCopy = { key: "far", quantity: 1, slot: null, card: CARD };
+    act(() => router.go("?card=far&of=card1"));
+    expect(screen.getByRole("dialog", { name: /Dwight Gooden/ })).toBeTruthy();
+    expect(screen.queryByText(NOT_IN_VIEW)).toBeNull();
+    cleanup();
+
+    renderAt(`${BOX_URL}?card=own1`);
+    expect(screen.getByText(NOT_IN_VIEW)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Cards not in a row, 2001 cards$/ }));
     expect(screen.queryByText(NOT_IN_VIEW)).toBeNull();
   });
 });

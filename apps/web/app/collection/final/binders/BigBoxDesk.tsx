@@ -21,6 +21,7 @@ import type { BigBoxDeskProps, BigBoxModel, PileKey, ReadOnlyBigBoxDeskProps, Ro
 import { rowName, shortName } from "./model";
 import { flowSections, orderSections, sectionKey, type SectionEntry } from "./sectionFlow";
 import { focusInView } from "./focusInView";
+import { expectedOf } from "./useBigBoxWindow";
 import "./big-box.css";
 
 /**
@@ -122,6 +123,7 @@ function useFrame({
   found,
   entries,
   looseName = UNSORTED,
+  loosePlural = false,
 }: {
   box: { name: string };
   sorted: boolean;
@@ -130,6 +132,8 @@ function useFrame({
   entries: readonly SectionEntry[];
   /** What the cards in no row are called on this desk. */
   looseName?: string;
+  /** Whether `looseName` reads in the plural ("Cards not in a row are spread out"). */
+  loosePlural?: boolean;
 }): [Frame, RefObject<HTMLDivElement | null>, RefObject<HTMLParagraphElement | null>] {
   const rootRef = useRef<HTMLDivElement>(null);
   const building = model.sections.state === "building";
@@ -190,7 +194,8 @@ function useFrame({
     const open = isSpread(pile);
     setSortedNote(false);
     const name = nameOf(pile);
-    setSaid(open ? "" : `${name} ${name === VISITOR_UNSORTED ? "are" : "is"} spread out.`);
+    const plural = loosePlural && pile.kind === "row" && pile.slot === null;
+    setSaid(open ? "" : `${name} ${plural ? "are" : "is"} spread out.`);
     // A row's own button stays where it is; a section's or the loose cards' pile becomes a chip (or back).
     if (pile.kind === "section" || pile.slot === null) toggleFocus.current = { pile, open: !open };
     model.spread(open ? null : pile);
@@ -225,7 +230,9 @@ function useFrame({
     if (pileId(win.pile) === asked.pile) {
       const n = copies.length - asked.from;
       if (n > 0) setSaid(`${n} more ${n === 1 ? "card" : "cards"}.`);
-      else if (win.done) setSaid("");
+      // The pile ended, or a re-read reset the window under the press (fewer lines than the press began with): nothing
+      // failed, so nothing is said.
+      else if (win.done || n < 0) setSaid("");
       // A page that failed, or came back empty with more to read: Show more is still there to press again.
       else setSaid("Couldn't load more. Try again.");
     }
@@ -237,6 +244,11 @@ function useFrame({
     const want = more.current;
     if (!want || !win || !settled) return;
     if (pileId(win.pile) !== want.pile) {
+      more.current = null;
+      return;
+    }
+    // A re-read reset the window under the press: the line it waited for is gone, so the keyboard stays where it is.
+    if (copies.length < want.from) {
       more.current = null;
       return;
     }
@@ -321,7 +333,10 @@ function useFrame({
     if (win.loading && copies.length === 0) {
       out.push(<li key="loading" aria-hidden="true" className="nb-big-loading" />);
     }
-    if (!win.done) {
+    // Show more goes once the window holds every line the counts give the pile, without a press that reads nothing.
+    const total = model.sections.state === "built" ? expectedOf(win.pile, model.sections.rows, model.sections.sections)?.lines : undefined;
+    const whole = total !== undefined && copies.length > 0 && copies.length >= total;
+    if (!win.done && !whole) {
       out.push(
         <li key="more" data-theme="dark" className="nb-big-more">
           <NeonButton
@@ -628,7 +643,7 @@ export function ReadOnlyBigBoxDesk({ box, sorted, model, found, onOpen }: ReadOn
     () => (built?.sections && sorted ? orderSections(built.sections, model.labels, model.goneLabels) : null),
     [built, sorted, model.labels, model.goneLabels],
   );
-  const [d, rootRef, statusRef] = useFrame({ box, sorted, model, found, entries: ordered?.entries ?? NO_ENTRIES, looseName: VISITOR_UNSORTED });
+  const [d, rootRef, statusRef] = useFrame({ box, sorted, model, found, entries: ordered?.entries ?? NO_ENTRIES, looseName: VISITOR_UNSORTED, loosePlural: true });
 
   const card = (copy: Copy, c: Card) => <VisitorCard key={copy.id} copy={copy} card={c} onOpen={onOpen} />;
 
