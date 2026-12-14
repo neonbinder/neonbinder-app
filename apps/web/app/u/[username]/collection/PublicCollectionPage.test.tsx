@@ -55,15 +55,16 @@ vi.mock("@/convex/_generated/api", () => ({
   },
 }));
 
-import { PublicBinderPage, PublicBoxPage, PublicTradePage, PublicWantListPage } from "./PublicCollectionPage";
+import { ProfileOpenView, PublicBinderPage, PublicBoxPage, PublicTradePage, PublicWantListPage } from "./PublicCollectionPage";
 
 /** Where the router is, and a way to press the browser's Back. */
-const router: { search: string; back: () => void } = { search: "", back: () => undefined };
+const router: { search: string; state: unknown; back: () => void } = { search: "", state: null, back: () => undefined };
 function RouterProbe() {
-  const { search } = useLocation();
+  const { search, state } = useLocation();
   const navigate = useNavigate();
   useEffect(() => {
     router.search = search;
+    router.state = state;
     router.back = () => void navigate(-1);
   });
   return null;
@@ -171,7 +172,7 @@ describe("public share pages", () => {
     expect(document.title).toBe("Nothing to see here · NeonBinder");
   });
 
-  it("a collector's own card shows, marked as not in the catalog (NEO-361)", () => {
+  it("a collector's own card shows in the trade binder, marked as not in the catalog (NEO-361)", () => {
     queries.shelf = { count: { copies: 1, lines: 1 } };
     queries.copies = [
       {
@@ -189,27 +190,80 @@ describe("public share pages", () => {
       },
     ];
     renderAt("/u/ace/up-for-trade");
-    expect(screen.getAllByText(/Rookie Nobody/).length).toBeGreaterThan(0);
-    expect(screen.getByText("Not in the NeonBinder catalog")).toBeTruthy();
-    expect(screen.getAllByText("Unlisted").length).toBeGreaterThan(0);
+    fireEvent.click(pocket(/Rookie Nobody/));
+    expect(within(screen.getByRole("dialog")).getByText("Not in the NeonBinder catalog")).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getAllByText(/Rookie Nobody/).length).toBeGreaterThan(0);
   });
 
-  it("Up for Trade tags a box copy as also for sale", () => {
+  it("Up for Trade is a binder: a named pocket per copy, the page's own heading and no card grid", () => {
     queries.shelf = { count: { copies: 1, lines: 1 } };
-    queries.copies = [{ key: "a", quantity: 1, upForTrade: true, forSale: true, card: CARD }];
+    queries.copies = [{ key: "a", quantity: 1, upForTrade: true, card: CARD }];
     renderAt("/u/ace/up-for-trade");
-    expect(screen.getByRole("heading", { name: "Up for Trade" })).toBeTruthy();
-    expect(screen.getByText("Also for sale")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Up for Trade" })).toBeTruthy();
+    const page = screen.getByRole("group", { name: "Page 1" });
+    expect(within(page).getByRole("button", { name: new RegExp(`^${LABEL}.*pocket 1 on page 1$`) })).toBeTruthy();
+    expect(within(page).getAllByText("Empty pocket")).toHaveLength(8);
+    expect(screen.getByText("Page 1 of 1")).toBeTruthy();
   });
 
-  it("NEO-367: a tile shows the catalog card's Notes, and nothing when it has none", () => {
+  it("Up for Trade puts a For sale sticker on a box copy's pocket and Also for sale in its overlay, and neither on a binder copy", () => {
+    queries.shelf = { count: { copies: 2, lines: 2 } };
+    queries.copies = [
+      { key: "a", quantity: 1, upForTrade: true, forSale: true, card: CARD },
+      { key: "b", quantity: 1, upForTrade: true, card: { ...CARD, _id: "card2", cardNumber: "2", players: [{ _id: "p2", name: "Darryl Strawberry" }] } },
+    ];
+    renderAt("/u/ace/up-for-trade");
+    const boxed = pocket();
+    const binderCopy = pocket(/Darryl Strawberry/);
+    expect(within(boxed).getByText("For sale")).toBeTruthy();
+    expect(within(binderCopy).queryByText("For sale")).toBeNull();
+    fireEvent.click(binderCopy);
+    expect(within(screen.getByRole("dialog")).queryByText("Also for sale")).toBeNull();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.click(boxed);
+    expect(within(screen.getByRole("dialog")).getByText("Also for sale")).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByText("Trade")).toBeTruthy();
+  });
+
+  it("Up for Trade lays copies out in checklist order, nine to a page", () => {
+    queries.shelf = { count: { copies: 10, lines: 10 } };
+    const named = (n: number) => ({
+      key: `k${n}`,
+      quantity: 1,
+      upForTrade: true,
+      card: { ...CARD, _id: `card${n}`, cardNumber: String(n), sortOrder: n, players: [{ _id: `p${n}`, name: `Player${String.fromCharCode(64 + n)}` }] },
+    });
+    // Sent in reverse; the binder is in checklist order.
+    queries.copies = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(named);
+    renderAt("/u/ace/up-for-trade");
+    const first = screen.getByRole("group", { name: "Page 1" });
+    expect(within(first).getAllByRole("button").map((b) => b.getAttribute("aria-label")?.match(/Player\w/)?.[0])).toEqual(
+      "ABCDEFGHI".split("").map((c) => `Player${c}`),
+    );
+    expect(screen.getByText("Page 1 of 2")).toBeTruthy();
+    expect(within(first).queryByRole("button", { name: /PlayerJ/ })).toBeNull();
+  });
+
+  it("Up for Trade with nothing on it says so, and draws no binder", () => {
+    queries.shelf = { count: { copies: 0, lines: 0 } };
+    queries.copies = [];
+    renderAt("/u/ace/up-for-trade");
+    expect(screen.getByText("Nothing up for trade right now.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /open$/ })).toBeNull();
+  });
+
+  it("NEO-367: a pocket's top loader shows the catalog card's Notes, and nothing when it has none", () => {
     queries.shelf = { count: { copies: 2, lines: 2 } };
     queries.copies = [
       { key: "a", quantity: 1, upForTrade: true, card: { ...CARD, notes: "Short print, about 1:120 packs" } },
-      { key: "b", quantity: 1, upForTrade: true, card: { ...CARD, _id: "card2", cardNumber: "2" } },
+      { key: "b", quantity: 1, upForTrade: true, card: { ...CARD, _id: "card2", cardNumber: "2", players: [{ _id: "p2", name: "Darryl Strawberry" }] } },
     ];
     renderAt("/u/ace/up-for-trade");
-    expect(screen.getAllByText("Short print, about 1:120 packs")).toHaveLength(1);
+    fireEvent.click(pocket(/Darryl Strawberry/));
+    expect(within(screen.getByRole("dialog")).queryByText("Short print, about 1:120 packs")).toBeNull();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.click(pocket());
+    expect(within(screen.getByRole("dialog")).getByText("Short print, about 1:120 packs")).toBeTruthy();
   });
 
   it("carries noindex while open", () => {
@@ -520,14 +574,16 @@ describe("a shared binder is the real binder (NEO-444)", () => {
       expect(within(screen.getByRole("dialog")).queryByText("Stock photo")).toBeNull();
     });
 
-    it("NEO-381: on Up for Trade a stock photo's tile has the chip inside its link, and the caption under it", () => {
+    it("NEO-381: on Up for Trade a stock photo's top loader wears the Stock photo chip and caption, as a binder's does", () => {
       queries.shelf = { count: { copies: 1, lines: 1 } };
       queries.copies = [{ key: "a", quantity: 1, upForTrade: true, card: CARD, photos: { front: shot("stock"), source: "catalog" } }];
       renderAt("/u/ace/up-for-trade");
-      const link = screen.getByRole("link", { name: /^Stock photo of .*, full size \(opens a new tab\)$/ });
-      const chip = within(link).getByText("Stock photo");
-      expect(chip.getAttribute("aria-hidden")).toBe("true");
-      expect(screen.getAllByText("Stock photo")).toHaveLength(2);
+      fireEvent.click(pocket());
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByRole("img", { name: /^Stock photo of / })).toBeTruthy();
+      const labels = within(dialog).getAllByText("Stock photo");
+      expect(labels.some((el) => el.getAttribute("aria-hidden") === "true")).toBe(true);
+      expect(labels).toHaveLength(2);
     });
   });
 
@@ -1168,5 +1224,118 @@ describe("a shared box is the open box, read-only (NEO-804)", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(router.search).toBe("");
     });
+  });
+});
+
+describe("embedded on the profile (NEO-829)", () => {
+  type Open = Parameters<typeof ProfileOpenView>[0]["open"];
+  /** The profile's own entry: `open` in the URL and the marker its tile pushed, as `ProfileSections` leaves it. */
+  function renderEmbedded(open: Open, search = "?open=x") {
+    render(
+      <Theme>
+        <MemoryRouter initialEntries={[{ pathname: "/u/ace", search, state: { profileOpen: true } }]}>
+          <RouterProbe />
+          <ProfileOpenView username="ace" open={open} />
+        </MemoryRouter>
+      </Theme>,
+    );
+  }
+  const second = { ...CARD, _id: "card2", cardNumber: "2", players: [{ _id: "p2", name: "Darryl Strawberry" }] };
+
+  it("a binder's page turn replaces the URL and keeps the profileOpen marker", () => {
+    shareBinder([
+      { key: "a", quantity: 1, slot: 0, card: CARD },
+      { key: "b", quantity: 1, slot: 9, card: second },
+    ]);
+    renderEmbedded({ kind: "binder", slug: "ohtani-rainbow-k7f3q2" }, "?open=binder.ohtani-rainbow-k7f3q2");
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(router.search).toBe("?open=binder.ohtani-rainbow-k7f3q2&page=2");
+    expect(router.state).toEqual({ profileOpen: true });
+  });
+
+  it("a binder's card closed from a shared link keeps the marker too", () => {
+    shareBinder([{ key: "a", quantity: 1, slot: 0, card: CARD }]);
+    renderEmbedded({ kind: "binder", slug: "ohtani-rainbow-k7f3q2" }, "?open=binder.ohtani-rainbow-k7f3q2&card=a");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(router.search).toBe("?open=binder.ohtani-rainbow-k7f3q2");
+    expect(router.state).toEqual({ profileOpen: true });
+  });
+
+  it("a stale card in the URL is dropped without losing the marker", () => {
+    shareBinder([{ key: "a", quantity: 1, slot: 0, card: CARD }]);
+    renderEmbedded({ kind: "binder", slug: "ohtani-rainbow-k7f3q2" }, "?open=binder.ohtani-rainbow-k7f3q2&card=gone");
+    expect(router.search).toBe("?open=binder.ohtani-rainbow-k7f3q2");
+    expect(router.state).toEqual({ profileOpen: true });
+  });
+
+  it("a box's dropped card (and its `of`) keeps the marker and the profile's `open`", () => {
+    queries.box = { name: "Show box", count: { copies: 1, lines: 1 } };
+    queries.copies = [{ key: "a", quantity: 1, slot: 0, card: CARD }];
+    renderEmbedded({ kind: "box", slug: "show-box-k7f3q2" }, "?open=box.show-box-k7f3q2&card=a&of=card1");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(router.search).toBe("?open=box.show-box-k7f3q2");
+    expect(router.state).toEqual({ profileOpen: true });
+  });
+
+  it("a card opened here pushes its own entry, and Back returns to the marked profile entry", () => {
+    shareBinder([{ key: "a", quantity: 1, slot: 0, card: CARD }]);
+    renderEmbedded({ kind: "binder", slug: "ohtani-rainbow-k7f3q2" }, "?open=binder.ohtani-rainbow-k7f3q2");
+    fireEvent.click(pocket());
+    expect(router.state).toEqual({ card: true });
+    act(() => router.back());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(router.search).toBe("?open=binder.ohtani-rainbow-k7f3q2");
+    expect(router.state).toEqual({ profileOpen: true });
+  });
+
+  it("a binder, a box, Up for Trade and the Want List each name themselves as an h3 under the profile's h1", () => {
+    shareBinder([{ key: "a", quantity: 1, slot: 0, card: CARD }]);
+    renderEmbedded({ kind: "binder", slug: "ohtani-rainbow-k7f3q2" });
+    expect(screen.getByRole("heading", { level: 3, name: "Ohtani rainbow" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    cleanup();
+
+    queries.box = { name: "Show box", count: { copies: 1, lines: 1 } };
+    renderEmbedded({ kind: "box", slug: "show-box-k7f3q2" });
+    expect(screen.getByRole("heading", { level: 3, name: "Show box" })).toBeTruthy();
+    cleanup();
+
+    queries.shelf = { count: { copies: 1, lines: 1 } };
+    queries.copies = [{ key: "a", quantity: 1, upForTrade: true, card: CARD }];
+    renderEmbedded({ kind: "up-for-trade" });
+    expect(screen.getByRole("heading", { level: 3, name: "Up for Trade" })).toBeTruthy();
+    cleanup();
+
+    renderEmbedded({ kind: "want-list" });
+    expect(screen.getByRole("heading", { level: 3, name: "Want List" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  });
+
+  it("an item the server answers null for draws nothing", () => {
+    queries.binder = null;
+    renderEmbedded({ kind: "binder", slug: "ohtani-rainbow-k7f3q2" });
+    expect(document.body.textContent).toBe("");
+  });
+
+  it("an embedded unsorted binder's Still needs heading is an h4", () => {
+    const need = { ...CARD, _id: "card9", cardNumber: "9", players: [{ _id: "p9", name: "Need Ninety" }] };
+    shareBinder([{ key: "a", quantity: 1, slot: 0, card: CARD }], { layout: { emptySlots: true, smart: true } });
+    queries.needs = { needs: [{ card: need }], supported: true, truncated: false };
+    renderEmbedded({ kind: "binder", slug: "ohtani-rainbow-k7f3q2" });
+    expect(screen.getByRole("heading", { level: 4, name: "Still needs" })).toBeTruthy();
+  });
+
+  it("PageDown from the page body does not turn an embedded binder, and from inside it does", () => {
+    shareBinder([
+      { key: "a", quantity: 1, slot: 0, card: CARD },
+      { key: "b", quantity: 1, slot: 9, card: second },
+    ]);
+    renderEmbedded({ kind: "binder", slug: "ohtani-rainbow-k7f3q2" }, "?open=binder.ohtani-rainbow-k7f3q2");
+    fireEvent.keyDown(document.body, { key: "PageDown" });
+    expect(router.search).toBe("?open=binder.ohtani-rainbow-k7f3q2");
+    fireEvent.keyDown(pocket(), { key: "PageDown" });
+    expect(router.search).toBe("?open=binder.ohtani-rainbow-k7f3q2&page=2");
   });
 });
