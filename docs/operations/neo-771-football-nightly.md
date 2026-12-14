@@ -136,7 +136,7 @@ player carries). Each answer links the coach, so it is asked once.
 
 ## 6. Production
 
-1. Merge with the flag unset: the cron (11:00 UTC) fires and returns at once.
+1. Merge with the flag unset: the cron (07:37 UTC) fires and returns at once.
 2. Take a snapshot (`neo190`).
 3. The link pass, then the coach history (sections 3 and 4).
 4. `npx convex run --prod footballSync:runNow '{"dryRun": true}'`, then

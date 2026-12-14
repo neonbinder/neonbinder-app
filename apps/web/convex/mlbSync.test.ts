@@ -353,10 +353,10 @@ async function snapshot(t: T) {
 // ---------------------------------------------------------------------------
 
 describe("the cron", () => {
-  test("runs daily at 10:00 UTC through mlbSync.nightly", () => {
+  test("runs daily at 06:37 UTC through mlbSync.nightly", () => {
     const job = crons.crons["sync MLB teams, rosters and people"];
     expect(job).toBeDefined();
-    expect(job.schedule).toEqual({ type: "daily", hourUTC: 10, minuteUTC: 0 });
+    expect(job.schedule).toEqual({ type: "daily", hourUTC: 6, minuteUTC: 37 });
     expect(job.name).toBe(getFunctionName(internal.mlbSync.nightly));
     expect(job.args).toEqual([{}]);
   });
