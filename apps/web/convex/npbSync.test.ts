@@ -67,7 +67,7 @@ const enPage = (family: string, given: string | null, birthDate: string | null =
 const missing: NpbResult<never> = { ok: false, error: "npb.jp request failed: HTTP 404", status: 404 };
 const jaPage = (over: Partial<NpbJaPlayer>): NpbResult<NpbJaPlayer> => ({
   ok: true,
-  data: { kanji: "x", kana: null, romajiName: null, birthDate: null, birthDateRaw: "", stints: [], ...over },
+  data: { kanji: "x", kana: null, registeredKana: null, romajiName: null, birthDate: null, birthDateRaw: "", stints: [], ...over },
 });
 
 function installNpb(init: Partial<Omit<FakeNpb, "calls">> = {}): FakeNpb {

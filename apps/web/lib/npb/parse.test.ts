@@ -163,6 +163,7 @@ describe("parsePlayerJa", () => {
     expect(p).toEqual({
       kanji: "山川　太郎",
       kana: "やまかわ・たろう",
+      registeredKana: null,
       romajiName: null,
       birthDate: "1924-04-15",
       birthDateRaw: "1924年4月15日",
@@ -194,6 +195,57 @@ describe("parsePlayerJa", () => {
     expect(p?.kana).toBeNull();
     expect(p?.romajiName).toBe("ALEX TESTER");
     expect(p?.kanji).toBe("Ａ．テスト");
+  });
+
+  test("a registered name with the Latin name in brackets reads the Latin; the katakana is ignored", () => {
+    for (const kana of [
+      "クイル・フェラント　(QUILL FERRENT)",
+      "クイル・フェラント　（QUILL FERRENT）",
+      "クイル・フェラント(QUILL FERRENT)",
+      "クイル・フェラント （QUILL FERRENT)",
+    ]) {
+      const p = parsePlayerJa(jaPage({ kana }));
+      expect(p).toMatchObject({ kana: null, registeredKana: null, romajiName: "QUILL FERRENT" });
+    }
+  });
+
+  test("full-width Latin in the registered part, and a period in the Latin name", () => {
+    const p = parsePlayerJa(jaPage({ kana: "Ｑ・J・フェラント (Q.J. FERRENT)" }));
+    expect(p).toMatchObject({ kana: null, registeredKana: null, romajiName: "Q.J. FERRENT" });
+  });
+
+  test("a hiragana registered name with the real name's kana in brackets", () => {
+    for (const kana of ["くいる（ふぇらんと・くいる）", "くいる(ふぇらんと・くいる)", "くいる　（ふぇらんと・くいる）"]) {
+      expect(parsePlayerJa(jaPage({ kana }))).toMatchObject({
+        kana: "ふぇらんと・くいる",
+        registeredKana: "くいる",
+        romajiName: null,
+      });
+    }
+  });
+
+  test("an empty registered name is no registered kana; a non-kana one is none either", () => {
+    expect(parsePlayerJa(jaPage({ kana: "（ふぇらんと・くいる）" }))).toMatchObject({
+      kana: "ふぇらんと・くいる",
+      registeredKana: null,
+    });
+    expect(parsePlayerJa(jaPage({ kana: "Ｑ（ふぇらんと・くいる）" }))).toMatchObject({
+      kana: "ふぇらんと・くいる",
+      registeredKana: null,
+    });
+  });
+
+  test("a bracket whose inside is neither kana nor Latin is null, as is a quoted nickname or an empty reading", () => {
+    expect(parsePlayerJa(jaPage({ kana: "くいる（１２３）" }))).toBeNull();
+    expect(parsePlayerJa(jaPage({ kana: "くいる（）" }))).toBeNull();
+    expect(parsePlayerJa(jaPage({ kana: "くいる（フェラント 2）" }))).toBeNull();
+    expect(parsePlayerJa(jaPage({ kana: "“QUILL”ALEX FERRENT" }))).toBeNull();
+    expect(parsePlayerJa(jaPage({ kana: "" }))).toBeNull();
+  });
+
+  test("a reading with no bracket keeps registeredKana null", () => {
+    expect(parsePlayerJa(jaPage({}))?.registeredKana).toBeNull();
+    expect(parsePlayerJa(jaPage({ kana: "ALEX TESTER" }))?.registeredKana).toBeNull();
   });
 
   test("a blank birth cell is null, an unreadable one is kept as text", () => {

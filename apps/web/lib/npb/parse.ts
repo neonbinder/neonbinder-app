@@ -50,6 +50,8 @@ export type NpbJaPlayer = {
   kanji: string;
   /** Hiragana "family・given" when the kana field is kana; null for a foreign player. */
   kana: string | null;
+  /** The registered (outer) kana of a `registered（real name）` reading, when it is kana; null otherwise. Only set with `kana`. */
+  registeredKana: string | null;
   /** The Latin text, as printed (not re-cased), when the kana field holds romaji, as it does for foreign players; null otherwise. */
   romajiName: string | null;
   /** ISO `YYYY-MM-DD`, or null when the cell is blank or not a full date. */
@@ -230,6 +232,8 @@ export function parseYearTeamList(html: string): string[] | null {
 
 const KANA_FIELD = /^[ぁ-ゖァ-ヺ・ー･　 ]+$/;
 const LATIN_FIELD = /^[A-Za-z][A-Za-z .'’,-]*$/;
+/** `<outer><spaces>(<inner>)`, brackets full-width or ASCII; every part bounded. */
+const BRACKETED_READING = /^([^()（）]{0,80}?)[ 　]{0,10}[（(]([^()（）]{1,80})[)）]$/;
 
 /** A Japanese player page. Null when the name or the kana/romaji field is missing or is neither. */
 export function parsePlayerJa(html: string): NpbJaPlayer | null {
@@ -241,9 +245,16 @@ export function parsePlayerJa(html: string): NpbJaPlayer | null {
   const reading = textOf(kanaHtml);
   if (kanji === "" || kanji.length > MAX_NAME_CHARS || reading === "" || reading.length > MAX_NAME_CHARS) return null;
   let kana: string | null = null;
+  let registeredKana: string | null = null;
   let romajiName: string | null = null;
-  if (KANA_FIELD.test(reading)) kana = reading;
-  else if (LATIN_FIELD.test(reading)) romajiName = reading;
+  // A bracketed reading is `registered name (real name)`: the inner text is the reading.
+  const bracketed = BRACKETED_READING.exec(reading);
+  const outer = bracketed ? bracketed[1].trim() : "";
+  const field = bracketed ? bracketed[2].trim() : reading;
+  if (KANA_FIELD.test(field)) {
+    kana = field;
+    if (outer !== "" && KANA_FIELD.test(outer)) registeredKana = outer;
+  } else if (LATIN_FIELD.test(field)) romajiName = field;
   else return null;
 
   const birthText = bioCell(html, ["生年月日"]);
@@ -269,7 +280,7 @@ export function parsePlayerJa(html: string): NpbJaPlayer | null {
     stints.push({ year: Number(yearText), team });
     if (stints.length > MAX_STINTS) return null;
   }
-  return { kanji, kana, romajiName, birthDate, birthDateRaw: birthText, stints };
+  return { kanji, kana, registeredKana, romajiName, birthDate, birthDateRaw: birthText, stints };
 }
 
 /** An English player page: `Family, Given` and the `Born` date. Null when the name is missing or unreadable. */

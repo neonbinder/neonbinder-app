@@ -32,14 +32,26 @@ export function titleCaseRomaji(text: string): string | null {
 export type NpbNamed = { name: string; aliases: string[] };
 
 /** The name for a player known only from his Japanese page, or null. */
-export function nameFromJaPage(page: Pick<NpbJaPlayer, "romajiName" | "kana">): NpbNamed | null {
+export function nameFromJaPage(page: Pick<NpbJaPlayer, "romajiName" | "kana" | "registeredKana">): NpbNamed | null {
   if (page.romajiName !== null) {
     const name = titleCaseRomaji(page.romajiName);
     return name === null ? null : { name, aliases: [] };
   }
   if (page.kana !== null) {
     const romanized = romanizeKanaName(page.kana);
-    return romanized === null ? null : { name: romanized.name, aliases: romanized.aliases };
+    if (romanized === null) return null;
+    const aliases = [...romanized.aliases];
+    // A reading like `registered（real name）` also carries the name the player is registered under.
+    const registered = page.registeredKana === null ? null : romanizeKanaName(page.registeredKana);
+    if (registered !== null) {
+      const known = new Set([romanized.name, ...aliases].map((n) => n.toLowerCase()));
+      for (const candidate of [registered.name, ...registered.aliases]) {
+        if (known.has(candidate.toLowerCase())) continue;
+        known.add(candidate.toLowerCase());
+        aliases.push(candidate);
+      }
+    }
+    return { name: romanized.name, aliases };
   }
   return null;
 }
