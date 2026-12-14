@@ -266,8 +266,9 @@ export function ProfileSections({ username, shelves }: { username: string; shelv
   if (sections.length === 0) return null;
   return (
     <div className="mt-6 w-full">
-      {sections.map((section) => {
-        const headingId = `${viewId}-${section.title}`;
+      {sections.map((section, index) => {
+        // An index, not the title: a title with spaces is not a usable id reference.
+        const headingId = `${viewId}-section-${index}`;
         const open = section.items.find((entry) => entry.value === openValue) ?? null;
         return (
           <section key={section.title} aria-labelledby={headingId} className="mt-6 first:mt-0">

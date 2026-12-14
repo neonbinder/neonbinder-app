@@ -55,15 +55,8 @@ function renderSections(
   );
 }
 
-/**
- * A section by its heading. Not `getByRole("region", { name })`: the heading ids are built from the title, so
- * "For Sale" gives an id with a space and `aria-labelledby` reads it as two ids (reported, NEO-829).
- */
-const sectionOf = (title: string) => {
-  const section = screen.getByRole("heading", { level: 2, name: title }).closest("section");
-  if (!section) throw new Error(`no section for ${title}`);
-  return section as HTMLElement;
-};
+/** A section by its name: the landmark the heading labels. */
+const sectionOf = (title: string) => screen.getByRole("region", { name: title });
 
 const tile = (name: string | RegExp) => screen.getByRole("button", { name });
 

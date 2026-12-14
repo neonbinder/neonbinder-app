@@ -1290,7 +1290,7 @@ describe("embedded on the profile (NEO-829)", () => {
     expect(router.state).toEqual({ profileOpen: true });
   });
 
-  it("a binder, a box, Up for Trade and the Want List each name themselves as an h3 under the profile's h1", () => {
+  it("a binder, a box, Up for Trade and the Want List name themselves as an h3 under the profile's h1; Up for Trade and the Want List leave it to the section's h2", () => {
     shareBinder([{ key: "a", quantity: 1, slot: 0, card: CARD }]);
     renderEmbedded({ kind: "binder", slug: "ohtani-rainbow-k7f3q2" });
     expect(screen.getByRole("heading", { level: 3, name: "Ohtani rainbow" })).toBeTruthy();
@@ -1305,12 +1305,20 @@ describe("embedded on the profile (NEO-829)", () => {
     queries.shelf = { count: { copies: 1, lines: 1 } };
     queries.copies = [{ key: "a", quantity: 1, upForTrade: true, card: CARD }];
     renderEmbedded({ kind: "up-for-trade" });
-    expect(screen.getByRole("heading", { level: 3, name: "Up for Trade" })).toBeTruthy();
+    // The profile's section h2 names it; a second heading here would read the same three times over.
+    expect(screen.queryByRole("heading")).toBeNull();
     cleanup();
 
     renderEmbedded({ kind: "want-list" });
-    expect(screen.getByRole("heading", { level: 3, name: "Want List" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.queryByRole("heading")).toBeNull();
+    expect(screen.getByText("1 card")).toBeTruthy();
+  });
+
+  it("the embedded cover says the keys work with focus in the binder", () => {
+    setScreen({ wide: true });
+    shareBinder([{ key: "a", quantity: 1, slot: 0, card: CARD }]);
+    renderEmbedded({ kind: "binder", slug: "ohtani-rainbow-k7f3q2" });
+    expect(screen.getByText("With focus in the binder, PageUp and PageDown turn the pages. Pick a card to pop it out.")).toBeTruthy();
   });
 
   it("an item the server answers null for draws nothing", () => {

@@ -462,6 +462,8 @@ function OpenTradeBinder({
       progress={sleevingLine(results.length, header.count)}
       empty="Nothing up for trade right now."
       embedded={embedded}
+      // Inline, the profile's own "Up for Trade" heading already names it.
+      unnamed={embedded}
       saleTags
     />
   );
@@ -484,6 +486,7 @@ function VisitorBinder({
   progress,
   empty,
   embedded,
+  unnamed = false,
   saleTags,
   footer,
 }: {
@@ -499,6 +502,8 @@ function VisitorBinder({
   progress: string;
   empty: string;
   embedded: boolean;
+  /** No heading of its own: the section's heading above already says what this is (NEO-829). */
+  unnamed?: boolean;
   saleTags?: boolean;
   footer?: ReactNode;
 }) {
@@ -618,9 +623,11 @@ function VisitorBinder({
   return (
     <>
       <div className="mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <Heading ref={headingRef} tabIndex={-1} className="text-2xl font-bold focus:outline-none">
-          {name}
-        </Heading>
+        {!unnamed && (
+          <Heading ref={headingRef} tabIndex={-1} className="text-2xl font-bold focus:outline-none">
+            {name}
+          </Heading>
+        )}
         {hasBinder && (
           <p aria-live="polite" className="text-sm tabular-nums text-ink-2">
             {whereLabel(pages.length, wide, at)}
@@ -655,7 +662,7 @@ function VisitorBinder({
             at={at}
             onTurn={turnTo}
             vinyl={vinyl}
-            cover={<PublicCover name={name} description={description} count={count} swipes={swipes} />}
+            cover={<PublicCover name={name} description={description} count={count} swipes={swipes} embedded={embedded} />}
             reducedMotion={reducedMotion}
             name={name}
             onOpenCopies={openCard}
@@ -675,11 +682,13 @@ function PublicCover({
   description,
   count,
   swipes,
+  embedded,
 }: {
   name: string;
   description?: string | null;
   count: string | null;
   swipes: boolean;
+  embedded: boolean;
 }) {
   // No height of its own (`h-0 min-h-full`), so a long description scrolls here
   // instead of stretching the binder past its pages. A tab stop only when it does.
@@ -699,7 +708,11 @@ function PublicCover({
       {count && <p className="text-ink-3">{count}</p>}
       {description && <p className="whitespace-pre-line [overflow-wrap:anywhere]">{description}</p>}
       <p className="mt-auto text-xs text-ink-3">
-        {swipes ? "Swipe to turn the pages. Tap a card to pop it out." : "PageUp and PageDown turn the pages. Pick a card to pop it out."}
+        {swipes
+          ? "Swipe to turn the pages. Tap a card to pop it out."
+          : embedded
+            ? "With focus in the binder, PageUp and PageDown turn the pages. Pick a card to pop it out."
+            : "PageUp and PageDown turn the pages. Pick a card to pop it out."}
       </p>
     </div>
   );
@@ -1047,7 +1060,7 @@ export function PublicShelfPage({ shelf }: { shelf: Shelf }) {
   );
 }
 
-/** A grid shelf's heading, count and cards. `embedded` (NEO-829) makes the heading an h3 under the profile's own h1. */
+/** A grid shelf's heading, count and cards. `embedded` (NEO-829) drops the heading: the profile's section h2 names it. */
 function ShelfBody({
   shelf,
   username,
@@ -1061,10 +1074,10 @@ function ShelfBody({
 }) {
   const { title, noun } = SHELVES[shelf];
   const line = countLine(header.count, noun);
-  const Heading = embedded ? "h3" : "h1";
   return (
     <>
-      <Heading className="text-2xl font-bold">{title}</Heading>
+      {/* Inline, the profile's own section heading already names the shelf. */}
+      {!embedded && <h1 className="text-2xl font-bold">{title}</h1>}
       {line && <p className="mt-1 text-sm text-ink-3">{line}</p>}
       <ShelfList shelf={shelf} username={username} />
     </>
