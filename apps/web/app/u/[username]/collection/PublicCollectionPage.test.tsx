@@ -1329,6 +1329,15 @@ describe("embedded on the profile (NEO-829)", () => {
     expect(screen.queryByText("Nothing on the Want List right now.")).toBeNull();
   });
 
+  it("an embedded box's count is a quiet line under the h3, not the owner's large bold tally", () => {
+    queries.box = { name: "Show box", count: { copies: 259, lines: 40 } };
+    renderEmbedded({ kind: "box", slug: "show-box-k7f3q2" });
+    expect(screen.getByRole("heading", { level: 3, name: "Show box" })).toBeTruthy();
+    const count = screen.getByText("259 Cards for Sale");
+    expect(count.className).toMatch(/text-sm/);
+    expect(count.className).not.toMatch(/font-bold|text-lg/);
+  });
+
   it("an embedded empty Want List says so and draws no tiles", () => {
     queries.shelf = { count: { copies: 0, lines: 0 } };
     queries.copies = [];

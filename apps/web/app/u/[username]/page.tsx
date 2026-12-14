@@ -154,28 +154,38 @@ interface SectionItem {
   title: string;
   note: string | null;
   tone: string;
+  /** The open tile's ring, in its swatch colour (a whole class name, so Tailwind sees it). */
+  ring: string;
 }
 
+const TONES = {
+  blue: { tone: "bg-neon-blue", ring: "ring-neon-blue" },
+  purple: { tone: "bg-neon-purple", ring: "ring-neon-purple" },
+  green: { tone: "bg-neon-green", ring: "ring-neon-green" },
+  pink: { tone: "bg-neon-pink", ring: "ring-neon-pink" },
+};
+type Tone = keyof typeof TONES;
+
 function sectionsOf(shelves: Shelves): { title: string; items: SectionItem[] }[] {
-  const item = (open: ProfileOpen, title: string, note: string | null, tone: string): SectionItem => ({
+  const item = (open: ProfileOpen, title: string, note: string | null, tone: Tone): SectionItem => ({
     open,
     value: profileOpenValue(open),
     title,
     note,
-    tone,
+    ...TONES[tone],
   });
   return [
     {
       title: "Collection",
-      items: shelves.binders.map((b) => item({ kind: "binder", slug: b.slug }, b.name, cardCount(b.count), "bg-neon-blue")),
+      items: shelves.binders.map((b) => item({ kind: "binder", slug: b.slug }, b.name, cardCount(b.count), "blue")),
     },
     {
       // Jason, 2026-12-14: For Sale is the public boxes only.
       title: "For Sale",
-      items: shelves.boxes.map((b) => item({ kind: "box", slug: b.slug }, b.name, forSaleLine(b.count) || null, "bg-neon-purple")),
+      items: shelves.boxes.map((b) => item({ kind: "box", slug: b.slug }, b.name, forSaleLine(b.count) || null, "purple")),
     },
-    { title: "Up for Trade", items: shelves.trade ? [item({ kind: "up-for-trade" }, "Up for Trade", null, "bg-neon-green")] : [] },
-    { title: "Want List", items: shelves.wantList ? [item({ kind: "want-list" }, "Want List", null, "bg-neon-pink")] : [] },
+    { title: "Up for Trade", items: shelves.trade ? [item({ kind: "up-for-trade" }, "Up for Trade", null, "green")] : [] },
+    { title: "Want List", items: shelves.wantList ? [item({ kind: "want-list" }, "Want List", null, "pink")] : [] },
   ].filter((section) => section.items.length > 0);
 }
 
@@ -276,11 +286,12 @@ export function ProfileSections({ username, shelves }: { username: string; shelv
               <h2 id={headingId} className="text-xs uppercase tracking-widest text-ink-3 font-semibold mb-4">
                 {section.title}
               </h2>
-              <ul className="grid grid-cols-2 gap-3 text-left">
+              {/* Wrapped and centred, so a lone tile sits under its heading and an odd last one is not left in a corner. */}
+              <ul className="flex flex-wrap justify-center gap-3 text-left">
                 {section.items.map((entry) => {
                   const expanded = entry.value === openValue;
                   return (
-                    <li key={entry.value}>
+                    <li key={entry.value} className="flex w-[calc(50%-0.375rem)]">
                       <button
                         type="button"
                         ref={(el) => {
@@ -290,8 +301,11 @@ export function ProfileSections({ username, shelves }: { username: string; shelv
                         aria-expanded={expanded}
                         aria-controls={expanded ? viewId : undefined}
                         onClick={() => press(entry)}
-                        className={`flex min-h-20 w-full flex-col justify-between gap-1 rounded-lg px-3 py-2 text-left transition-colors hover:bg-hover-raised focus-outline ${
-                          expanded ? "bg-hover-raised ring-1 ring-ink-2" : "bg-raised"
+                        // Every tile stacks from the top (swatch, title, then a note when there is one), so a tile with
+                        // no note reads like the rest. Open is a ring in the tile's own swatch colour: hover only
+                        // lifts the fill, so the two never look alike.
+                        className={`flex min-h-20 w-full flex-col gap-2 rounded-lg px-3 py-2 text-left transition-colors hover:bg-hover-raised focus-outline ${
+                          expanded ? `bg-hover-raised ring-2 ${entry.ring}` : "bg-raised"
                         }`}
                       >
                         {/* A swatch says which kind of shelf the tile is. */}

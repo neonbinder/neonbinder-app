@@ -622,7 +622,7 @@ function VisitorBinder({
   const Heading = embedded ? "h3" : "h1";
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+      <div className={`mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1 ${embedded ? "justify-center text-center" : ""}`}>
         {!unnamed && (
           <Heading ref={headingRef} tabIndex={-1} className="text-2xl font-bold focus:outline-none">
             {name}
@@ -636,7 +636,7 @@ function VisitorBinder({
       </div>
       {/* On a wide screen the inside cover says these, once it's there; a phone has no cover. */}
       {(!wide || !hasBinder) && (
-        <div className="mb-4 space-y-1">
+        <div className={`mb-4 space-y-1 ${embedded ? "text-center" : ""}`}>
           {description && <p className="text-ink-2">{description}</p>}
           {/* One line on a short screen: every line here pushes the binder down. */}
           <p className="text-sm text-ink-3">
@@ -652,7 +652,7 @@ function VisitorBinder({
       {!copies ? (
         <Loading progress={progress} />
       ) : !hasBinder ? (
-        <p className="mt-6 text-ink-2">{empty}</p>
+        <p className={`mt-6 text-ink-2 ${embedded ? "text-center" : ""}`}>{empty}</p>
       ) : (
         <div ref={rootRef} className="nb-visitor-desk">
           <BinderDesk
@@ -945,12 +945,13 @@ function OpenBox({
   const loadingMore = !big && (status === "LoadingMore" || status === "CanLoadMore");
   return (
     <>
-      <div className="mb-4 space-y-1">
+      <div className={`mb-4 space-y-1 ${embedded ? "text-center" : ""}`}>
         <Heading ref={headingRef} tabIndex={-1} className="scroll-mb-[calc(var(--nb-tray-h,0px)+16px)] text-2xl font-bold focus:outline-none">
           {header.name}
         </Heading>
         {header.description && <p className="whitespace-pre-line text-ink-2 [overflow-wrap:anywhere]">{header.description}</p>}
-        {line && <p className="text-lg font-bold text-ink tabular-nums">{line}</p>}
+        {/* Inline, the tile above already says it: the count is a quiet line, not a second headline. */}
+        {line && <p className={embedded ? "text-sm text-ink-3 tabular-nums" : "text-lg font-bold text-ink tabular-nums"}>{line}</p>}
       </div>
       {big && (
         <p role="status" className={notInView ? "mb-3 text-sm text-ink-3" : "sr-only"}>
@@ -970,7 +971,7 @@ function OpenBox({
           />
         </div>
       ) : copies.length === 0 ? (
-        <p className="mt-6 text-ink-2">This box is empty for now.</p>
+        <p className={`mt-6 text-ink-2 ${embedded ? "text-center" : ""}`}>This box is empty for now.</p>
       ) : (
         <div ref={rootRef} className="contents" onFocus={crossing.onFocus} onBlur={crossing.onBlur}>
           <ReadOnlyBoxDesk
@@ -1004,7 +1005,7 @@ const SHELVES: Record<Shelf, { title: string; empty: string; noun: string }> = {
   forSale: { title: "For sale", empty: "Nothing for sale right now.", noun: "card" },
 };
 
-function ShelfList({ shelf, username }: { shelf: Shelf; username: string }) {
+function ShelfList({ shelf, username, embedded = false }: { shelf: Shelf; username: string; embedded?: boolean }) {
   const query =
     shelf === "want"
       ? api.publicCollection.wantList
@@ -1013,10 +1014,18 @@ function ShelfList({ shelf, username }: { shelf: Shelf; username: string }) {
         : api.publicCollection.forSale;
   const { results, status, loadMore } = usePaginatedQuery(query, { username }, { initialNumItems: PAGE_SIZE });
   if (status === "LoadingFirstPage") return <Loading />;
-  if (results.length === 0) return <p className="mt-6 text-ink-2">{SHELVES[shelf].empty}</p>;
+  if (results.length === 0) return <p className={`mt-6 text-ink-2 ${embedded ? "text-center" : ""}`}>{SHELVES[shelf].empty}</p>;
   return (
     <>
-      <ul className="mt-6 grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+      <ul
+        className={
+          embedded
+            ? // Inline, a few cards sit centred under the count and a long list wraps: two to a row on a phone so each
+              // caption has room, then a steady width.
+              "mt-6 flex flex-wrap justify-center gap-3 [&>li]:w-[calc(50%-0.375rem)] sm:[&>li]:w-44"
+            : "mt-6 grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6"
+        }
+      >
         {(results as Listed[]).map((item) => (
           <CardTile key={item.key} item={item} tags={shelf === "trade"} />
         ))}
@@ -1078,8 +1087,8 @@ function ShelfBody({
     <>
       {/* Inline, the profile's own section heading already names the shelf. */}
       {!embedded && <h1 className="text-2xl font-bold">{title}</h1>}
-      {line && <p className="mt-1 text-sm text-ink-3">{line}</p>}
-      <ShelfList shelf={shelf} username={username} />
+      {line && <p className={`mt-1 text-sm text-ink-3 ${embedded ? "text-center" : ""}`}>{line}</p>}
+      <ShelfList shelf={shelf} username={username} embedded={embedded} />
     </>
   );
 }
