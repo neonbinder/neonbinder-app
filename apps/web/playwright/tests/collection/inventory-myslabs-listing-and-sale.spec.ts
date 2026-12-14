@@ -635,6 +635,7 @@ test(
     const adoptRun = await syncAgain();
     // "Synced, 1 listed": the set's one live link is B's, and nothing was held or turned down.
     await expect(adoptRun.listed(1)).toBeVisible();
+    await expectAccessible(page, { label: "Inventory Sync status, one card adopted on MySlabs" });
     // R2, beside that positive: no held lead under the line and no tile.
     await expect(adoptRun.line.getByText(/held back from MySlabs/)).toHaveCount(0);
     await expect(adoptRun.line.getByRole("link")).toHaveCount(0);
@@ -657,6 +658,7 @@ test(
     await expect(panelB).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`[?&]detail=${escapeRe(cardIdB)}(&|$)`));
     await expect(myslabsChip(panelB)).toHaveText("MySlabs, on");
+    await expectAccessible(page, { within: panelB, label: "Inventory card panel, adopted slab listed on MySlabs" });
     await page.goBack();
     await expect(panelB).toBeHidden();
     await expect(checklist.getByRole("button", { name: `Details for ${short.b}`, exact: true })).toBeVisible();

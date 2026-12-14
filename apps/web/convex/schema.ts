@@ -1345,8 +1345,8 @@ export const myslabsListingTargetValidator = v.union(
  *                  is left alone
  *   mayBeListed    (MySlabs, NEO-774) the answer to this card's slab create was
  *                  lost and MySlabs' for-sale list came back empty while NB
- *                  holds live slabs on the account (NEO-819: vacation mode),
- *                  so the slab cannot be ruled out; NB never posts a second
+ *                  has a slab on the account that is, or may be, live (NEO-819:
+ *                  vacation mode), so the slab cannot be ruled out; NB never posts a second
  *                  one; the collector checks MySlabs and releases it
  *                  (`releaseMyslabsPosting`)
  * A new reason widens this union (additive, deploy before writing it).
