@@ -168,6 +168,14 @@ export default function AttachSetsDialog({
   const [bscSetLabel, setBscSetLabel] = useState<string | undefined>(undefined);
 
   const [bscCandidates, setBscCandidates] = useState<Candidate[]>([]);
+  /**
+   * NEO-807 — how many options BSC itself returned for the current rung,
+   * BEFORE the already-attached filter. `null` until a fetch answers. An empty
+   * variants list means two different things: BSC listed none ("no variants"),
+   * or it listed some and every one is on the row already. The pane's empty
+   * copy has to say which, so the count is kept apart from `bscCandidates`.
+   */
+  const [bscReturnedCount, setBscReturnedCount] = useState<number | null>(null);
   const [slCandidates, setSlCandidates] = useState<Candidate[]>([]);
   /**
    * NEO-239 — the side was SKIPPED, not asked.
@@ -339,6 +347,7 @@ export default function AttachSetsDialog({
     setBscError(null);
     setBscSkipNote(null);
     setBscPaused(false);
+    setBscReturnedCount(null);
     const waitKey = mintWaitKey();
     setBscWaitKey(waitKey);
     (async () => {
@@ -361,6 +370,7 @@ export default function AttachSetsDialog({
           return;
         }
         if (isSkipMessage(result)) setBscSkipNote(result.message);
+        setBscReturnedCount(result.options.length);
         // NEO-252 — "no BSC set on this path" is a skip, not a failure, and it
         // names its own remedy: the set list. Hopping there is the whole fix —
         // the operator opened this dialog to attach a BSC set, and the rung
@@ -574,10 +584,16 @@ export default function AttachSetsDialog({
 
   if (!isOpen) return null;
 
+  // NEO-807 — "already attached" is only true when BSC returned variants and
+  // the filter took them all. An empty list from BSC itself (a set it no
+  // longer lists, or one it answered empty for) is a different state and must
+  // not claim the variants are attached.
   const bscEmptyText =
     bscView === "sets"
       ? "No BSC sets for this year."
-      : `Every BSC variant in this set is already attached. Browse ${allBscSetsLabel.toLowerCase()} to reach another set.`;
+      : bscReturnedCount === 0
+        ? `BSC returned no variants for this set. Browse ${allBscSetsLabel.toLowerCase()} to reach another set.`
+        : `Every BSC variant in this set is already attached. Browse ${allBscSetsLabel.toLowerCase()} to reach another set.`;
 
   return (
     <DialogFrame
