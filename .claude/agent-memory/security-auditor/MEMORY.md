@@ -205,3 +205,4 @@
 - [Neo819 trusted marketplace list](patterns_neo819_trusted_marketplace_list.md) — trust-unless-empty probe must count the recovered row; check every lookup caller; positive evidence first
 - [Fake BSC fault matching](patterns_fake_bsc_fault_matching.md) — first-match-then-skip shadows later rules; Convex hop can't make cross-site wildcards
 - [Neo822 many-value source slot](patterns_neo822_many_value_source_slot.md) — one-player-per-value lives only in linkPlayerSourceId; collect bound is data-driven
+- [Neo827 npb scrape sync](patterns_neo827_npb_scrape_sync.md) — HTML-scrape nightly: lazy-regex quadratic, redirect follow, real ids in tests; what held

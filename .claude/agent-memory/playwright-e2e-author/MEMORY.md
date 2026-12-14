@@ -302,3 +302,4 @@
 - [Writer plant masked by reader filter](patterns_writer_plant_masked_by_reader_filter.md) — filter on read too: plant both halves; check the red line is past the planted step
 - [Tidy All fixed total: blue on a later row](patterns_tidy_all_fixed_total_needs_a_blue_card_on_the_later_row.md) — NEO-811 plant needs row-2 blue; blue-only card = hand player + team, no stint
 - [NEO-805 stacked box rows](patterns_neo805_stacked_box_rows_specs.md) — row button = group name; click covered card at its edge; IdTooltip eats 1st Escape; wrapped squeeze; Bulk box: prove sections whole by row membership
+- [Sync-source suggestion spec](patterns_sync_source_suggestion_spec_shape.md) — NEO-827 NPB: custom sport ok, S=UTC year, raised question names team, plants

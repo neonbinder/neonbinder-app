@@ -22,6 +22,7 @@ import type * as adapters_mlbStatsApi from "../adapters/mlbStatsApi.js";
 import type * as adapters_mycardpost from "../adapters/mycardpost.js";
 import type * as adapters_myslabsSeller from "../adapters/myslabsSeller.js";
 import type * as adapters_nflverse from "../adapters/nflverse.js";
+import type * as adapters_npb from "../adapters/npb.js";
 import type * as adapters_placeholderUploads from "../adapters/placeholderUploads.js";
 import type * as adapters_preprocess from "../adapters/preprocess.js";
 import type * as adapters_selectorBudgets from "../adapters/selectorBudgets.js";
@@ -409,6 +410,7 @@ declare const fullApi: ApiFromModules<{
   "adapters/mycardpost": typeof adapters_mycardpost;
   "adapters/myslabsSeller": typeof adapters_myslabsSeller;
   "adapters/nflverse": typeof adapters_nflverse;
+  "adapters/npb": typeof adapters_npb;
   "adapters/placeholderUploads": typeof adapters_placeholderUploads;
   "adapters/preprocess": typeof adapters_preprocess;
   "adapters/selectorBudgets": typeof adapters_selectorBudgets;
