@@ -266,6 +266,9 @@ export const getPublicProfileByUsername = query({
       userId: _userId,
       tradePrivate: _tradePrivate,
       forSalePrivate: _forSalePrivate,
+      // NEO-810: the Print QR logo is the owner's own setting, not profile
+      // content, and the `returns` validator above has no field for it.
+      qrLogoUrl: _qrLogoUrl,
       ...publicData
     } = profile;
     return publicData;
