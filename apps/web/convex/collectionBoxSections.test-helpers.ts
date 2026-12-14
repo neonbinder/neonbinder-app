@@ -8,6 +8,9 @@
  *     await expectSectionsMatchRecount(t, "user_1");              // every built box
  *     await expectSectionsMatchRecount(t, "user_1", { homeId });  // one box, built or not
  *
+ * The box's own per-row sums (`sections.rows`, `sections.unplaced`) must equal
+ * the same recount, row by row.
+ *
  * A box whose `sections` is not `built` is skipped when no `homeId` is named
  * (an unbuilt box keeps no rows by design), and with a `homeId` it is an
  * error: name a box you mean to be built.
@@ -57,9 +60,39 @@ export async function sectionsTruth(
   });
 }
 
+/** What a recount says each row of `homeId` holds, and what the box's own sums say. */
+export async function rowTotalsTruth(
+  t: T,
+  ownerId: string,
+  homeId: Id<"collectionContainers">,
+): Promise<{ truth: Record<string, Tally>; stored: Record<string, Tally> | null }> {
+  return await t.run(async (ctx) => {
+    const truth: Record<string, Tally> = {};
+    const home = await ctx.db.get(homeId);
+    const rows: Tally[] = home?.sections?.rows ?? [];
+    // Every row the box has, empty or not, and "in no row".
+    for (let slot = 0; slot < rows.length; slot++) truth[`row ${slot}`] = { lines: 0, copies: 0 };
+    truth["no row"] = { lines: 0, copies: 0 };
+    const copies = (await ctx.db.query("collectionCopies").collect()).filter(
+      (c) => c.ownerId === ownerId && c.homeId === homeId,
+    );
+    for (const copy of copies) {
+      const entry = (truth[copy.slot === undefined ? "no row" : `row ${copy.slot}`] ??= { lines: 0, copies: 0 });
+      entry.lines += 1;
+      entry.copies += copy.quantity;
+    }
+    if (!home?.sections) return { truth, stored: null };
+    const stored: Record<string, Tally> = {};
+    rows.forEach((row, slot) => (stored[`row ${slot}`] = { lines: row.lines, copies: row.copies }));
+    stored["no row"] = { lines: home.sections.unplaced.lines, copies: home.sections.unplaced.copies };
+    return { truth, stored };
+  });
+}
+
 /**
  * The stored section rows equal a recount of each box's copies: same keys,
- * same lines, same copies, no zero row, no row for an empty key.
+ * same lines, same copies, no zero row, no row for an empty key. The box's
+ * per-row sums equal the same recount.
  */
 export async function expectSectionsMatchRecount(
   t: T,
@@ -76,5 +109,7 @@ export async function expectSectionsMatchRecount(
     if (box.state !== "built") continue;
     const { truth, stored } = await sectionsTruth(t, ownerId, box.id);
     expect({ box: box.name, sections: stored }).toEqual({ box: box.name, sections: truth });
+    const rows = await rowTotalsTruth(t, ownerId, box.id);
+    expect({ box: box.name, rowTotals: rows.stored }).toEqual({ box: box.name, rowTotals: rows.truth });
   }
 }

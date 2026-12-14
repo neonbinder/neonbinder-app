@@ -1149,9 +1149,28 @@ export const collectionLabelValidator = v.object({
  * `slot` is -1 for a line in no row. `token` names the chain, so a restart
  * stands the older one down; `lastTime` is the last step's wall clock, for
  * the stuck-chain test. NB's bookkeeping, never shown.
+ *
+ * Both states also carry the sums of the section rows per box row, kept by
+ * the same writer in the same transaction, so the desk's subscribed read is
+ * this one document, never the section rows themselves (the subscribed-query
+ * rule in CLAUDE.md):
+ *   - `rows[s]`: lines and copies in row slot `s` (`BOX_ROWS` entries);
+ *   - `unplaced`: lines and copies in no row;
+ *   - `version`: bumped by every write that moves a section row, and by a
+ *     (re)build, so the desk knows when to read the section list again
+ *     (`boxPages.boxSectionList`) even when no row total moved (a re-point).
+ * Counts of the collector's own copies only, like `count` (product rule 9).
+ * While building, they sum what the walk (and the writes behind its cursor)
+ * has counted so far.
  */
+const collectionBoxRowTotalValidator = v.object({ copies: v.number(), lines: v.number() });
+const collectionBoxSectionTotals = {
+  rows: v.array(collectionBoxRowTotalValidator),
+  unplaced: collectionBoxRowTotalValidator,
+  version: v.number(),
+};
 export const collectionBoxSectionsStateValidator = v.union(
-  v.object({ state: v.literal("built") }),
+  v.object({ state: v.literal("built"), ...collectionBoxSectionTotals }),
   v.object({
     state: v.literal("building"),
     token: v.string(),
@@ -1159,6 +1178,7 @@ export const collectionBoxSectionsStateValidator = v.union(
     slot: v.number(),
     time: v.number(),
     lastTime: v.number(),
+    ...collectionBoxSectionTotals,
   }),
 );
 
@@ -5365,6 +5385,13 @@ export default defineSchema({
     // NEO-359 — scoped reads. copiesInVariant / variantCompletion with homeId
     // (all four fields); setCompletion with homeId (prefix to setId).
     .index("by_owner_home_set_variant", ["ownerId", "homeId", "setId", "variantId"])
+    // NEO-815 — one row of a big box's lines of one variant (all five), so a
+    // row page reads that row's lines only, never the variant's lines in the
+    // box's other rows (`boxPages`: a small stream, and the private lines of a
+    // row, prefix to variantId plus `_creationTime`). Not a replacement for
+    // `by_owner_home_slot`: that one keeps `_creationTime` right after `slot`,
+    // which the section build's cursor and the binder pocket check rely on.
+    .index("by_owner_home_slot_set_variant", ["ownerId", "homeId", "slot", "setId", "variantId"])
     // NEO-359 — tradeCopies (eq true, paged) and the Trade row's recount.
     .index("by_owner_and_trade", ["ownerId", "upForTrade"]),
 
@@ -5395,8 +5422,11 @@ export default defineSchema({
     copies: v.number(),
     lastUpdated: v.number(),
   })
-    // The subscribed read of a box (prefix ownerId + homeId), the writer's
-    // point read (all five fields) and the build's section lookup.
+    // A box's section list read on demand (`boxPages.boxSectionList`, prefix
+    // ownerId + homeId, paged), a row page's sets (prefix to slot), the
+    // writer's point read (all five fields) and the build's section lookup.
+    // Never subscribed: the desk subscribes to the box's own sums
+    // (`collectionContainers.sections`).
     .index("by_owner_home_slot_set_variant", ["ownerId", "homeId", "slot", "setId", "variantId"]),
 
   /**

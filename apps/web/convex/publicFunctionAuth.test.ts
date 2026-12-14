@@ -2404,7 +2404,8 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
         }),
     ],
     // NEO-815 — the big-box desk's readers and the build's entry point: the caller's own boxes only.
-    ["boxPages.boxSections", (t) => t.query(api.boxPages.boxSections, { containerId: NOT_AN_ID })],
+    ["boxPages.boxSectionsState", (t) => t.query(api.boxPages.boxSectionsState, { containerId: NOT_AN_ID })],
+    ["boxPages.boxSectionList", (t) => t.query(api.boxPages.boxSectionList, { containerId: NOT_AN_ID, cursor: null })],
     [
       "boxPages.boxSectionPage",
       (t) =>
@@ -2850,7 +2851,11 @@ describe("NEO-360: the public share-link reads are public by intent; the switche
         }),
     ],
     // NEO-815 — a big public box: counts, pages of lines, labels, one line by its key.
-    ["publicCollection.boxSections", (t) => t.query(api.publicCollection.boxSections, { username: "nobody", path: "x-abcdef" })],
+    ["publicCollection.boxSectionsState", (t) => t.query(api.publicCollection.boxSectionsState, { username: "nobody", path: "x-abcdef" })],
+    [
+      "publicCollection.boxSectionList",
+      (t) => t.query(api.publicCollection.boxSectionList, { username: "nobody", path: "x-abcdef", cursor: null }),
+    ],
     [
       "publicCollection.boxSectionPage",
       (t) =>

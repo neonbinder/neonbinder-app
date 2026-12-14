@@ -42,7 +42,10 @@ describe("collectionBoxSections: the writer keeps the rows equal to a recount", 
       (await ctx.db.query("collectionContainers").collect()).filter((c) => c.kind === "box").map((c) => c.sections),
     );
     expect(states.length).toBeGreaterThan(0);
-    for (const state of states) expect(state).toEqual({ state: "built" });
+    const zero = { lines: 0, copies: 0 };
+    for (const state of states) {
+      expect(state).toEqual({ state: "built", rows: [zero, zero, zero, zero, zero], unplaced: zero, version: 0 });
+    }
     await match(s);
   });
 
@@ -110,6 +113,36 @@ describe("collectionBoxSections: the writer keeps the rows equal to a recount", 
     expect(Object.values((await sectionsTruth(s.t, ME.subject, unsorted!._id)).stored)).toEqual([{ lines: 2, copies: 2 }]);
   });
 
+  test("the box's own per-row sums and version move with every write that moves a section row, and only then", async () => {
+    const s = await setup();
+    const stateOf = async (id: Id<"collectionContainers">) => (await s.t.run(async (ctx) => (await ctx.db.get(id))?.sections))!;
+    const v0 = (await stateOf(s.boxA)).version;
+    const { copyId } = await add(s, s.fx.gooden1, s.boxA, { slot: 1, quantity: 2 });
+    const v1 = await stateOf(s.boxA);
+    expect(v1.version).toBe(v0 + 1);
+    expect(v1.rows[1]).toEqual({ lines: 1, copies: 2 });
+    // A row move inside the box: the box's count stays, its sums and version move.
+    await s.me.mutation(api.collection.placeCopy, { copyId, slot: 4 });
+    const v2 = await stateOf(s.boxA);
+    expect(v2.version).toBe(v1.version + 1);
+    expect(v2.rows[1]).toEqual({ lines: 0, copies: 0 });
+    expect(v2.rows[4]).toEqual({ lines: 1, copies: 2 });
+    await match(s);
+    // Into no row, then out to the other box: both boxes' sums follow.
+    await s.me.mutation(api.collection.placeCopy, { copyId, slot: null });
+    expect((await stateOf(s.boxA)).unplaced).toEqual({ lines: 1, copies: 2 });
+    const b0 = (await stateOf(s.boxB)).version;
+    await s.me.mutation(api.collection.moveCopy, { copyId, toHomeId: s.boxB });
+    expect((await stateOf(s.boxA)).unplaced).toEqual({ lines: 0, copies: 0 });
+    expect((await stateOf(s.boxB)).version).toBe(b0 + 1);
+    await match(s);
+    // A write that moves no count (a note) leaves the version alone.
+    const before = (await stateOf(s.boxB)).version;
+    await s.me.mutation(api.collection.updateCopy, { copyId, details: { quantity: 2, homeId: s.boxB, notes: "corner ding" } as never });
+    expect((await stateOf(s.boxB)).version).toBe(before);
+    await match(s);
+  });
+
   test("a drifted row clears the state instead of going negative", async () => {
     const s = await setup();
     const { copyId } = await add(s, s.fx.gooden1, s.boxA, { slot: 1 });
@@ -168,7 +201,7 @@ describe("collectionBoxSections: the lazy build", () => {
     await s.me.mutation(api.collectionBoxSections.ensureBoxSections, { containerId: s.boxA });
     await drainScheduled(s.t);
     const done = await s.t.run(async (ctx) => (await ctx.db.get(s.boxA))?.sections);
-    expect(done).toEqual({ state: "built" });
+    expect(done).toMatchObject({ state: "built" });
     await expectSectionsMatchRecount(s.t, ME.subject, { homeId: s.boxA });
     await s.me.mutation(api.collectionBoxSections.ensureBoxSections, { containerId: s.boxA });
     await drainScheduled(s.t);
@@ -194,7 +227,7 @@ describe("collectionBoxSections: the lazy build", () => {
     await s.me.mutation(api.collection.removeCopy, { copyId: (await copiesAt(s, 2))[0]._id });
     await s.me.mutation(api.collection.removeCopy, { copyId: (await copiesAt(s, 4))[1]._id });
     await drainScheduled(s.t);
-    expect((await s.t.run(async (ctx) => (await ctx.db.get(s.boxA))?.sections)) ?? null).toEqual({ state: "built" });
+    expect((await s.t.run(async (ctx) => (await ctx.db.get(s.boxA))?.sections)) ?? null).toMatchObject({ state: "built" });
     await expectSectionsMatchRecount(s.t, ME.subject, { homeId: s.boxA });
   });
 

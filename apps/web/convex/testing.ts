@@ -61,7 +61,7 @@ import {
   resolveHome,
   type CountChange,
 } from "./collection";
-import { moveSections } from "./collectionBoxSections";
+import { bornBuilt, moveSections } from "./collectionBoxSections";
 import { ListingGate } from "./listingGate";
 import { intakePhotoFailureValidator, listingPlatformValidator, listingProblemReasonValidator } from "./schema";
 import { DRAIN_LEASE_MS } from "./listingDrain";
@@ -2534,7 +2534,7 @@ export const seedMyTestSavedPhotoFailureRun = mutation({
       kind: "box",
       name: minted,
       listedOnMarketplaces: false,
-      sections: { state: "built" },
+      sections: bornBuilt(),
       lastUpdated: now,
     });
     const { result, change } = await addOne(

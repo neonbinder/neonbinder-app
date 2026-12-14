@@ -19,6 +19,13 @@
  * old key; `expectSectionsMatchRecount` (the `.test-helpers` file) pins
  * every write path against a recount.
  *
+ * The same deltas move the box's own per-row sums (`sections.rows`,
+ * `sections.unplaced`) and bump `sections.version`, in the same transaction,
+ * so the desk subscribes to the box document alone and reads the section
+ * rows only on demand (`boxPages.boxSectionList`, when `version` moves). A
+ * row move inside one box is the one write this adds a container patch to;
+ * every other box write already patches the container's `count`.
+ *
  * ## States (`collectionContainers.sections`)
  *
  *   - absent: not built (an older box, or cleared on drift). Writes touch
@@ -48,12 +55,15 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { requireSignedIn } from "./auth";
-import { COLLECTION_ERRORS, refuse } from "./collection";
+import { BOX_ROWS, COLLECTION_ERRORS, refuse } from "./collection";
 import type { CountChange, Counted } from "./collection";
 
 type ContainerRow = Doc<"collectionContainers">;
 type SectionRow = Doc<"collectionBoxSections">;
 type SectionsState = NonNullable<ContainerRow["sections"]>;
+type Tally = { lines: number; copies: number };
+/** The per-row sums both states carry (`collectionBoxSectionsStateValidator`). */
+export type SectionTotals = Pick<SectionsState, "rows" | "unplaced" | "version">;
 
 /**
  * A box over this many lines opens as piles. The client's `BIG_BOX_LINES`
@@ -71,6 +81,48 @@ export const BOX_SECTION_STUCK_MS = 2 * 60 * 1000;
 
 /** The cursor's `slot` for lines in no row (they sort first on `by_owner_home_slot`). */
 const NO_ROW = -1;
+
+/** Nothing counted yet: every row and "in no row" at zero. */
+function zeroTotals(version: number): SectionTotals {
+  return {
+    rows: Array.from({ length: BOX_ROWS }, () => ({ lines: 0, copies: 0 })),
+    unplaced: { lines: 0, copies: 0 },
+    version,
+  };
+}
+
+/** The `sections` state of a box made empty: built, every total zero. */
+export function bornBuilt(): SectionsState {
+  return { state: "built", ...zeroTotals(0) };
+}
+
+/**
+ * `totals` with `lines` and `copies` added to the row a line at `slot` sits
+ * in (none: in no row). Null when a sum would go below zero (drift).
+ */
+function addToTotals(totals: SectionTotals, slot: number | undefined, delta: Tally): SectionTotals | null {
+  const add = (t: Tally): Tally | null => {
+    const lines = t.lines + delta.lines;
+    const copies = t.copies + delta.copies;
+    return lines < 0 || copies < 0 ? null : { lines, copies };
+  };
+  if (slot === undefined) {
+    const unplaced = add(totals.unplaced);
+    return unplaced ? { ...totals, unplaced } : null;
+  }
+  const rows = [...totals.rows];
+  // A slot past the box's rows (never written by a handler) still sums somewhere visible.
+  while (rows.length <= slot) rows.push({ lines: 0, copies: 0 });
+  const next = add(rows[slot]);
+  if (!next) return null;
+  rows[slot] = next;
+  return { ...totals, rows };
+}
+
+/** The totals a state carries, without its build bookkeeping. */
+function totalsOf(state: SectionsState): SectionTotals {
+  return { rows: state.rows, unplaced: state.unplaced, version: state.version };
+}
 
 /** A random token naming one build chain. */
 function newToken(): string {
@@ -169,9 +221,20 @@ export async function moveSections(
   if (deltas.size === 0) return;
   const now = Date.now();
   const drifted = new Set<Id<"collectionContainers">>();
+  // Each touched home's per-row sums, moved by the same deltas as its section rows.
+  const totals = new Map<Id<"collectionContainers">, SectionTotals>();
   for (const delta of deltas.values()) {
     if (delta.lines === 0 && delta.copies === 0) continue;
     if (drifted.has(delta.homeId)) continue;
+    const home = homes.get(delta.homeId);
+    if (!home?.sections) continue;
+    const moved = addToTotals(totals.get(delta.homeId) ?? totalsOf(home.sections), delta.slot, delta);
+    if (!moved) {
+      console.warn(JSON.stringify({ event: "collection_box_sections_drift", totals: true, delta }));
+      drifted.add(delta.homeId);
+      continue;
+    }
+    totals.set(delta.homeId, moved);
     const row = await sectionRowOf(ctx, ownerId, delta);
     const lines = (row?.lines ?? 0) + delta.lines;
     const copies = (row?.copies ?? 0) + delta.copies;
@@ -200,6 +263,15 @@ export async function moveSections(
   }
   // Drifted: forget the state (the stale rows stay, unread); the next open rebuilds.
   for (const homeId of drifted) await ctx.db.patch(homeId, { sections: undefined });
+  // The sums and a new version, on the container the write already counted
+  // (`moveCounts` patched it for an add or a removal; a row move inside one box
+  // is the one write this adds a container patch to).
+  for (const [homeId, moved] of totals) {
+    if (drifted.has(homeId)) continue;
+    const state = homes.get(homeId)?.sections;
+    if (!state) continue;
+    await ctx.db.patch(homeId, { sections: { ...state, ...moved, version: state.version + 1 } });
+  }
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -214,7 +286,16 @@ export async function moveSections(
 async function startBuild(ctx: MutationCtx, home: ContainerRow): Promise<void> {
   const token = newToken();
   await ctx.db.patch(home._id, {
-    sections: { state: "building", token, phase: "clear", slot: NO_ROW, time: 0, lastTime: Date.now() },
+    sections: {
+      state: "building",
+      token,
+      phase: "clear",
+      slot: NO_ROW,
+      time: 0,
+      lastTime: Date.now(),
+      // Counted from zero by the walk; a new version, so the desk reads afresh.
+      ...zeroTotals((home.sections?.version ?? 0) + 1),
+    },
   });
   await buildStep(ctx, home._id, token);
 }
@@ -320,7 +401,10 @@ async function buildStep(
   }
 
   const stamp = now;
+  let sums: SectionTotals = totalsOf(state);
   for (const entry of counts.values()) {
+    // Only adds: a walk never takes away, so a sum cannot go below zero here.
+    sums = addToTotals(sums, entry.slot, entry) ?? sums;
     const row = await sectionRowOf(ctx, ownerId, entry);
     if (row) {
       await ctx.db.patch(row._id, { lines: row.lines + entry.lines, copies: row.copies + entry.copies, lastUpdated: stamp });
@@ -338,9 +422,10 @@ async function buildStep(
     }
   }
   if (finished) {
-    await ctx.db.patch(containerId, { sections: { state: "built" } });
+    await ctx.db.patch(containerId, { sections: { state: "built", ...sums, version: sums.version + 1 } });
     return;
   }
+  state = { ...state, ...sums };
   await next({ phase: "walk", slot, time });
 }
 

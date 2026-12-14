@@ -68,10 +68,12 @@ import {
   BOX_PAGE_LINES,
   BOX_PAGE_LINES_FALLBACK,
   MAX_PAGE_BYTES,
-  boxSectionsValidator,
+  boxSectionListValidator,
+  boxSectionsStateValidator,
   pileValidator,
   readBoxPage,
-  readBoxSections,
+  readBoxSectionList,
+  readBoxSectionsState,
 } from "./boxPages";
 import { sectionLabelValidator, sectionLabelsOf } from "./collectionCatalog";
 import { photoUrlsOf } from "./copyPhotos";
@@ -546,19 +548,34 @@ export const boxCopies = query({
 // page) for every reason `publicContainer` lists, so probing cannot tell a
 // private box from a missing one. They read the owner's index prefix only and
 // map every line through `publicCopyOut`; a section row is built field by field
-// (`readBoxSections`), never carrying the owner or box id.
+// (`readBoxSectionList`), never carrying the owner or box id.
 
 /**
- * A public box's section rows (counts only), subscribed by the visitor's
- * big-box desk: how many lines of each set and variant each row holds, or how
- * far the build is. Null for every reason `publicContainer` lists.
+ * Where a public box's counts stand (`boxPages.readBoxSectionsState`),
+ * subscribed by the visitor's big-box desk: how far the build is, or each
+ * row's totals and the version to read the section list at. Reads the box
+ * document only. Null for every reason `publicContainer` lists.
  */
-export const boxSections = query({
+export const boxSectionsState = query({
   args: { username: v.string(), path: v.string() },
-  returns: v.union(boxSectionsValidator, v.null()),
+  returns: v.union(boxSectionsStateValidator, v.null()),
   handler: async (ctx, args) => {
     const found = await publicBox(ctx, args.username, args.path);
-    return found ? await readBoxSections(ctx, found.row) : null;
+    return found ? readBoxSectionsState(found.row) : null;
+  },
+});
+
+/**
+ * One page of a public box's section rows (counts only), READ ON DEMAND by the
+ * visitor's desk for the sorted-by-set layout, never subscribed
+ * (`boxPages.boxSectionList`). Null for every reason `publicContainer` lists.
+ */
+export const boxSectionList = query({
+  args: { username: v.string(), path: v.string(), cursor: v.union(v.string(), v.null()) },
+  returns: v.union(boxSectionListValidator, v.null()),
+  handler: async (ctx, args) => {
+    const found = await publicBox(ctx, args.username, args.path);
+    return found ? await readBoxSectionList(ctx, found.row, args.cursor) : null;
   },
 });
 

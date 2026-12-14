@@ -28,6 +28,13 @@ The ids-only shape instead:
   among the streams that still have cards. The merge comparator must be the
   one `sortOrder` was built with, or the frontier is wrong.
 
+**Measured (25.7k lines, 6 rows):** decide "read the stream whole" on the
+PILE's own count (the row's section row), and read it on an index that
+includes the row (`collectionCopies.by_owner_home_slot_set_variant`). Reading
+the variant's lines over the whole box and filtering by row cost 60% of a
+row page (2,400-3,300 docs → 1,000-1,300). The remaining fixed cost is the
+row's section rows (~330) read every page to order its sets.
+
 **Hazard:** `CountChange` / `counted(row)` has about 28 call sites. Several
 build the after side from the pre-patch row (`counted({ ...row, homeId })`
 in `moveCopyCore`), so a new key field such as slot or variantId is stale

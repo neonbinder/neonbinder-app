@@ -1,8 +1,9 @@
 /**
- * NEO-815 — the big-box readers: `boxPages.boxSections` / `boxSectionPage`,
- * `collectionCatalog.boxSectionLabels` and the visitor's twins in
- * `publicCollection` (`boxSections`, `boxSectionPage`, `boxSectionLabels`,
- * `boxCopy`, `startBoxSort`).
+ * NEO-815 — the big-box readers: `boxPages.boxSectionsState` /
+ * `boxSectionList` / `boxSectionPage`, `collectionCatalog.boxSectionLabels`
+ * and the visitor's twins in `publicCollection` (`boxSectionsState`,
+ * `boxSectionList`, `boxSectionPage`, `boxSectionLabels`, `boxCopy`,
+ * `startBoxSort`).
  *
  * The property that matters: a box paged through `boxSectionPage` comes back in
  * the order the small box draws it (the client's `boxRows` for a row, `setFlow`
@@ -17,7 +18,7 @@ import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import schema from "./schema";
-import { SMALL_STREAM_LINES, BOX_PAGE_LINES, BOX_PAGE_LINES_FALLBACK } from "./boxPages";
+import { SMALL_STREAM_LINES, BOX_PAGE_LINES, BOX_PAGE_LINES_FALLBACK, BOX_SECTION_LIST_PAGE } from "./boxPages";
 import { insertTestCard } from "../lib/testing/card-row";
 import { compareCardNumbers } from "../lib/cards/card-number";
 import { compareSectionWalks } from "../lib/collection/box-order";
@@ -103,7 +104,11 @@ interface World {
 }
 
 /** The catalog, one box of lines over it, and the section rows a recount says. */
-async function makeWorld(t: T, seed: number, opts: { cardNumbers?: string[]; extraLines?: number } = {}): Promise<World> {
+async function makeWorld(
+  t: T,
+  seed: number,
+  opts: { cardNumbers?: string[]; extraLines?: number; crowdRow?: number } = {},
+): Promise<World> {
   const next = rng(seed);
   const me = t.withIdentity(ME);
   const { containerId: boxId } = await me.mutation(api.collectionContainers.create, { kind: "box", name: "Big box" });
@@ -216,7 +221,9 @@ async function makeWorld(t: T, seed: number, opts: { cardNumbers?: string[]; ext
           if (next() > v.held) continue;
           const lines = next() < 0.1 ? 2 : 1;
           for (let k = 0; k < lines; k++) {
-            const slot = next() < 0.12 ? undefined : Math.floor(next() * 5);
+            const drawn = next() < 0.12 ? undefined : Math.floor(next() * 5);
+            // `crowdRow`: the first set's Base all in one row, past SMALL_STREAM_LINES there (a big stream in row mode).
+            const slot = opts.crowdRow !== undefined && spec === SPECS[0] && v === spec.variants[0] ? opts.crowdRow : drawn;
             const copyId = await ctx.db.insert("collectionCopies", {
               ownerId,
               cardId,
@@ -280,7 +287,37 @@ async function writeSections(
       lastUpdated: 0,
     });
   }
-  await ctx.db.patch(homeId, { sections: { state: "built" }, count: { lines: lines.length, copies: lines.reduce((n, l) => n + l.quantity, 0) } });
+  const rows = Array.from({ length: 5 }, () => ({ lines: 0, copies: 0 }));
+  const unplaced = { lines: 0, copies: 0 };
+  for (const l of lines) {
+    const at = l.slot === undefined ? unplaced : rows[l.slot];
+    at.lines += 1;
+    at.copies += l.quantity;
+  }
+  const version = ((await ctx.db.get(homeId))!.sections?.version ?? 0) + 1;
+  await ctx.db.patch(homeId, {
+    sections: { state: "built", rows, unplaced, version },
+    count: { lines: lines.length, copies: lines.reduce((n, l) => n + l.quantity, 0) },
+  });
+}
+
+type Section = { slot: number | null; setId: string | null; variantId: string | null; lines: number; copies: number };
+
+/** Every page of a box's section list, read the way the desk reads it on demand. */
+async function listSections(caller: ReturnType<T["withIdentity"]>, boxId: string): Promise<{ sections: Section[]; pages: number; version: number | null }> {
+  const sections: Section[] = [];
+  let cursor: string | null = null;
+  let version: number | null = null;
+  for (let pages = 1; pages < 50; pages++) {
+    const page: Awaited<ReturnType<typeof caller.query<typeof api.boxPages.boxSectionList>>> = await caller.query(api.boxPages.boxSectionList, { containerId: boxId, cursor });
+    if (!page) throw new Error("not the caller's box");
+    if (pages > 1) expect(page.version).toBe(version);
+    version = page.version;
+    sections.push(...page.sections);
+    if (page.done) return { sections, pages, version };
+    cursor = page.cursor;
+  }
+  throw new Error("never finished");
 }
 
 type PileArg = { kind: "row"; slot: number | null } | { kind: "section"; setId: string | null; variantId: string | null };
@@ -348,17 +385,35 @@ describe("boxSectionPage: row mode reads in the order the small box is drawn", (
     expect(slow.ids).toEqual(expected["2"]);
   }, 300_000);
 
+  test("a row holding more than SMALL_STREAM_LINES of one variant walks it through the catalog, and still equals boxRows", async () => {
+    const t = convexTest(schema, modules);
+    const world = await makeWorld(t, 19, { crowdRow: 2 });
+    const me = t.withIdentity(ME);
+    const crowded = world.copies.filter((c) => c.slot === 2 && world.cards.get(c.cardId)!.variant.kind === "base" && world.cards.get(c.cardId)!.set.year === 2024);
+    expect(crowded.length).toBeGreaterThan(SMALL_STREAM_LINES);
+    const expected = clientRows(world);
+    for (const slot of slotsOf) {
+      const want = expected[slot === null ? "none" : String(slot)];
+      expect((await readPile(me, world.boxId, { kind: "row", slot }, 200)).ids).toEqual(want);
+      expect((await readPile(me, world.boxId, { kind: "row", slot }, 37)).ids).toEqual(want);
+    }
+  }, 300_000);
+
   test("a pile's lines are exactly what its section rows count", async () => {
     const t = convexTest(schema, modules);
     const world = await makeWorld(t, 11);
     const me = t.withIdentity(ME);
-    const sections = await me.query(api.boxPages.boxSections, { containerId: world.boxId });
-    expect(sections?.state).toBe("built");
-    if (sections?.state !== "built") return;
+    const state = await me.query(api.boxPages.boxSectionsState, { containerId: world.boxId });
+    expect(state?.state).toBe("built");
+    if (state?.state !== "built") return;
+    const sections = await listSections(me, world.boxId);
+    expect(state.rows.map((r) => r.slot)).toEqual([0, 1, 2, 3, 4, null]);
     for (const slot of slotsOf) {
       const counted = sections.sections.filter((s) => s.slot === slot).reduce((n, s) => n + s.lines, 0);
       const read = await readPile(me, world.boxId, { kind: "row", slot }, 200);
       expect(read.ids).toHaveLength(counted);
+      // The subscribed totals say the same, from the box document alone.
+      expect(state.rows.find((r) => r.slot === slot)!.lines).toBe(counted);
     }
   }, 300_000);
 
@@ -466,8 +521,7 @@ describe("boxSectionPage: section mode reads one variant in the box's flow order
     const t = convexTest(schema, modules);
     const world = await makeWorld(t, 23);
     const me = t.withIdentity(ME);
-    const sections = await me.query(api.boxPages.boxSections, { containerId: world.boxId });
-    if (sections?.state !== "built") throw new Error("not built");
+    const sections = await listSections(me, world.boxId);
     // Sections across rows, one per (set, variant), ordered by the walk keys the labels carry.
     const variants = [...new Set(sections.sections.filter((s) => s.variantId).map((s) => s.variantId as string))];
     const labels = await me.query(api.collectionCatalog.boxSectionLabels, { variantIds: variants });
@@ -495,8 +549,7 @@ describe("boxSectionPage: section mode reads one variant in the box's flow order
     const t = convexTest(schema, modules);
     const world = await makeWorld(t, 29);
     const me = t.withIdentity(ME);
-    const sections = await me.query(api.boxPages.boxSections, { containerId: world.boxId });
-    if (sections?.state !== "built") throw new Error("not built");
+    const sections = await listSections(me, world.boxId);
     const big = [...new Map(sections.sections.filter((s) => s.variantId).map((s) => [s.variantId, s])).values()];
     for (const s of big.slice(0, 6)) {
       const counted = sections.sections.filter((x) => x.variantId === s.variantId).reduce((n, x) => n + x.lines, 0);
@@ -505,6 +558,54 @@ describe("boxSectionPage: section mode reads one variant in the box's flow order
       const sorted = read.cardIds.map((id) => world.cards.get(id)!.sortOrder);
       expect([...sorted].sort((a, b) => a - b)).toEqual(sorted);
     }
+  }, 300_000);
+});
+
+describe("boxSectionsState and boxSectionList: the subscribed read is the box alone; the list pages on demand", () => {
+  test("the subscribed state reads one document however many section rows the box has, and the list pages through them all", async () => {
+    const t = convexTest(schema, modules);
+    const me = t.withIdentity(ME);
+    const { containerId: boxId } = await me.mutation(api.collectionContainers.create, { kind: "box", name: "Wide" });
+    // More section rows than one list page holds (ids only: the list never reads the lines).
+    const total = BOX_SECTION_LIST_PAGE + 250;
+    await t.run(async (ctx) => {
+      const ownerId = (await ctx.db.get(boxId))!.ownerId;
+      const parent = await ctx.db.insert("selectorOptions", { level: "setName", value: "S", platformData: {}, isCustom: false, children: [], lastUpdated: 0 } as never);
+      for (let i = 0; i < total; i++) {
+        const variantId = await ctx.db.insert("selectorOptions", { level: "insert", value: `V${i}`, parentId: parent, platformData: {}, isCustom: false, children: [], lastUpdated: 0 } as never);
+        await ctx.db.insert("collectionBoxSections", { ownerId, homeId: boxId, slot: i % 5, setId: parent, variantId, lines: 1, copies: 1, lastUpdated: 0 });
+      }
+    });
+    // The subscribed read answers from the box document: rows written behind its back do not show,
+    // so it never read them (its sums are the writer's, pinned by expectSectionsMatchRecount).
+    const state = await me.query(api.boxPages.boxSectionsState, { containerId: boxId });
+    const zero = { lines: 0, copies: 0 };
+    expect(state).toEqual({
+      state: "built",
+      rows: [0, 1, 2, 3, 4].map((slot) => ({ slot, ...zero })).concat([{ slot: null as never, ...zero }]),
+      version: 0,
+    });
+    const listed = await listSections(me, boxId);
+    expect(listed.pages).toBe(2);
+    expect(listed.sections).toHaveLength(total);
+    expect(new Set(listed.sections.map((s) => s.variantId)).size).toBe(total);
+  });
+
+  test("version moves with a write to the box's lines, so the desk knows to read the list again", async () => {
+    const t = convexTest(schema, modules);
+    const world = await makeWorld(t, 71);
+    const me = t.withIdentity(ME);
+    const before = await me.query(api.boxPages.boxSectionsState, { containerId: world.boxId });
+    if (before?.state !== "built") throw new Error("not built");
+    const line = world.copies.find((c) => c.slot === 0)!;
+    await me.mutation(api.collection.placeCopy, { copyId: line.id as Id<"collectionCopies">, slot: 3 });
+    const after = await me.query(api.boxPages.boxSectionsState, { containerId: world.boxId });
+    if (after?.state !== "built") throw new Error("not built");
+    expect(after.version).toBeGreaterThan(before.version);
+    const rowOf = (s: typeof before, slot: number) => s.rows.find((r) => r.slot === slot)!;
+    expect(rowOf(after, 0).lines).toBe(rowOf(before, 0).lines - 1);
+    expect(rowOf(after, 3).lines).toBe(rowOf(before, 3).lines + 1);
+    expect((await listSections(me, world.boxId)).version).toBe(after.version);
   }, 300_000);
 });
 
@@ -540,15 +641,18 @@ describe("access and edges", () => {
     const t = convexTest(schema, modules);
     const world = await makeWorld(t, 31);
     const them = t.withIdentity(THEM);
-    await expect(t.query(api.boxPages.boxSections, { containerId: world.boxId })).rejects.toThrow(/Not authenticated/);
+    await expect(t.query(api.boxPages.boxSectionsState, { containerId: world.boxId })).rejects.toThrow(/Not authenticated/);
+    await expect(t.query(api.boxPages.boxSectionList, { containerId: world.boxId, cursor: null })).rejects.toThrow(/Not authenticated/);
     await expect(
       t.query(api.boxPages.boxSectionPage, { containerId: world.boxId, pile: { kind: "row", slot: 0 }, cursor: null, numItems: 10 }),
     ).rejects.toThrow(/Not authenticated/);
-    expect(await them.query(api.boxPages.boxSections, { containerId: world.boxId })).toBeNull();
+    expect(await them.query(api.boxPages.boxSectionsState, { containerId: world.boxId })).toBeNull();
+    expect(await them.query(api.boxPages.boxSectionList, { containerId: world.boxId, cursor: null })).toBeNull();
     const foreign = await them.query(api.boxPages.boxSectionPage, { containerId: world.boxId, pile: { kind: "row", slot: 0 }, cursor: null, numItems: 10 });
     expect(foreign).toEqual({ copies: [], cards: [], ownCardIds: [], cursor: null, done: true });
     const me = t.withIdentity(ME);
-    expect(await me.query(api.boxPages.boxSections, { containerId: "nope" })).toBeNull();
+    expect(await me.query(api.boxPages.boxSectionsState, { containerId: "nope" })).toBeNull();
+    expect(await me.query(api.boxPages.boxSectionList, { containerId: "nope", cursor: null })).toBeNull();
     const bad = await me.query(api.boxPages.boxSectionPage, { containerId: "nope", pile: { kind: "row", slot: 0 }, cursor: null, numItems: 10 });
     expect(bad.done).toBe(true);
     await expect(t.query(api.collectionCatalog.boxSectionLabels, { variantIds: [] })).rejects.toThrow(/Not authenticated/);
@@ -559,14 +663,25 @@ describe("access and edges", () => {
     const world = await makeWorld(t, 37);
     const me = t.withIdentity(ME);
     await t.run(async (ctx) => ctx.db.patch(world.boxId, { sections: undefined }));
-    expect(await me.query(api.boxPages.boxSections, { containerId: world.boxId })).toEqual({ state: "absent" });
+    expect(await me.query(api.boxPages.boxSectionsState, { containerId: world.boxId })).toEqual({ state: "absent" });
+    expect(await me.query(api.boxPages.boxSectionList, { containerId: world.boxId, cursor: null })).toEqual({
+      sections: [],
+      version: null,
+      cursor: null,
+      done: true,
+    });
     const empty = await me.query(api.boxPages.boxSectionPage, { containerId: world.boxId, pile: { kind: "row", slot: 0 }, cursor: null, numItems: 10 });
     expect(empty.done).toBe(true);
     expect(empty.copies).toEqual([]);
-    await t.run(async (ctx) =>
-      ctx.db.patch(world.boxId, { sections: { state: "building", token: "x", phase: "walk", slot: 1, time: 0, lastTime: Date.now() } }),
-    );
-    const building = await me.query(api.boxPages.boxSections, { containerId: world.boxId });
+    // Mid-build, the walk has counted every line (its sums are the recount's).
+    await t.run(async (ctx) => {
+      await writeSections(ctx, world.ownerId, world.boxId);
+      const built = (await ctx.db.get(world.boxId))!.sections!;
+      await ctx.db.patch(world.boxId, {
+        sections: { ...built, state: "building", token: "x", phase: "walk", slot: 1, time: 0, lastTime: Date.now() },
+      });
+    });
+    const building = await me.query(api.boxPages.boxSectionsState, { containerId: world.boxId });
     expect(building?.state).toBe("building");
     if (building?.state === "building") {
       expect(building.totalLines).toBe(world.copies.length);
@@ -630,8 +745,11 @@ describe("public twins", () => {
 
   test("a visitor's pages are the owner's lines in the owner's order, with no ids to leak", async () => {
     const { t, world, me, path } = await publicBox(47);
-    const sections = await t.query(api.publicCollection.boxSections, { username: "ace", path });
+    const sections = await t.query(api.publicCollection.boxSectionsState, { username: "ace", path });
     expect(sections?.state).toBe("built");
+    const list = await t.query(api.publicCollection.boxSectionList, { username: "ace", path, cursor: null });
+    expect(list?.sections.length).toBeGreaterThan(0);
+    expect(list?.version).toBe(sections?.state === "built" ? sections.version : -1);
     const ownerRow = await readPile(me, world.boxId, { kind: "row", slot: 2 }, 200);
     const keys: string[] = [];
     let cursor: string | null = null;
@@ -652,7 +770,7 @@ describe("public twins", () => {
     expect(keys).toHaveLength(ownerRow.ids.length);
     expect(sawCards).toBe(keys.length);
     expect(new Set(keys).size).toBe(keys.length);
-    const json = JSON.stringify([sections, await t.query(api.publicCollection.boxSectionPage, { username: "ace", path, pile: { kind: "row", slot: 2 }, cursor: null, numItems: 50 })]);
+    const json = JSON.stringify([sections, list, await t.query(api.publicCollection.boxSectionPage, { username: "ace", path, pile: { kind: "row", slot: 2 }, cursor: null, numItems: 50 })]);
     for (const forbidden of ['"ownerId"', '"homeId"', '"userId"', world.ownerId, world.boxId as string, '"costCents"', '"notes"']) {
       expect(json).not.toContain(forbidden);
     }
@@ -667,7 +785,8 @@ describe("public twins", () => {
       { username: "nobody", path },
       { username: "ace", path: "NOT A SLUG!!" },
     ]) {
-      expect(await t.query(api.publicCollection.boxSections, args)).toBeNull();
+      expect(await t.query(api.publicCollection.boxSectionsState, args)).toBeNull();
+      expect(await t.query(api.publicCollection.boxSectionList, { ...args, cursor: null })).toBeNull();
       const page = await t.query(api.publicCollection.boxSectionPage, { ...args, pile: { kind: "row", slot: 0 }, cursor: null, numItems: 10 });
       expect(page).toEqual({ copies: [], cursor: null, done: true });
       expect(await t.query(api.publicCollection.boxSectionLabels, { ...args, variantIds: [] })).toEqual([]);
@@ -677,7 +796,7 @@ describe("public twins", () => {
     // A foreign collector's box is never read through someone else's path.
     const them = t.withIdentity(THEM);
     await them.mutation(api.publicProfile.upsertPublicProfile, { username: "deuce" });
-    expect(await t.query(api.publicCollection.boxSections, { username: "deuce", path })).toBeNull();
+    expect(await t.query(api.publicCollection.boxSectionsState, { username: "deuce", path })).toBeNull();
   }, 300_000);
 
   test("boxCopy finds a line from its card id and key, only in this box", async () => {

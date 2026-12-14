@@ -48,7 +48,7 @@ import type { MutationCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import { requireSignedIn } from "./auth";
 import { internal } from "./_generated/api";
-import { dropSections } from "./collectionBoxSections";
+import { bornBuilt, dropSections } from "./collectionBoxSections";
 import {
   COLLECTION_ERRORS,
   MAX_CONTAINERS,
@@ -281,7 +281,7 @@ export async function getOrCreateUnsorted(
     name: SYSTEM_NAMES.unsorted,
     count: { copies: 0, lines: 0 },
     // NEO-815: an empty box is born with its section rows complete.
-    sections: { state: "built" },
+    sections: bornBuilt(),
     lastUpdated: Date.now(),
   });
 }
@@ -420,7 +420,7 @@ export const create = mutation({
       ...(rule ? { rule } : {}),
       count: { copies: 0, lines: 0 },
       // NEO-815: an empty box is born with its section rows complete.
-      ...(args.kind === "box" ? { sections: { state: "built" as const } } : {}),
+      ...(args.kind === "box" ? { sections: bornBuilt() } : {}),
       // NEO-360, NEO-804 — the link is minted with the binder or box, so a rename never moves it.
       slug: freeSlug(suggestSlug(name), new Set(own.map((row) => row.slug ?? ""))),
       lastUpdated: Date.now(),

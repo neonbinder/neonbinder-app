@@ -1,13 +1,19 @@
 /**
  * NEO-815 — the readers of a big box (a box over `BIG_BOX_LINES` lines), the
  * collector's own side. The visitor's twins live in `publicCollection.ts` and
- * share `readBoxPage` and `readBoxSections` below.
+ * share `readBoxPage`, `readBoxSectionsState` and `readBoxSectionList` below.
  *
- *   - `boxSections` (subscribed): the box's section rows
- *     (`collectionBoxSections`), counts only, or how far the build has got.
+ *   - `boxSectionsState` (subscribed): ONE document, the box itself: how far
+ *     the build has got, or each row's line and copy totals and a `version`
+ *     that every write moving a section row bumps. Never the section rows:
+ *     a 25k-line box has about 2,000 of them, and a subscribed query re-runs
+ *     on every write to the box (CLAUDE.md, "A subscribed query stays small").
+ *   - `boxSectionList` (read on demand, paged): the section rows themselves,
+ *     counts only, for the sorted-by-set layout. The desk reads it again when
+ *     `version` moves, never subscribes to it.
  *   - `boxSectionPage` (read once, on demand): one page of one pile's lines, in
- *     the order the small box draws them. Never subscribed: it reads about a
- *     thousand documents.
+ *     the order the small box draws them. Never subscribed: it reads several
+ *     hundred documents.
  *
  * ## What a page reads
  *
@@ -21,7 +27,9 @@
  *
  * Each variant with lines in the pile is a stream in the checklist's own order
  * (`cardChecklist.sortOrder`, then creation time). A SMALL stream (at most
- * `SMALL_STREAM_LINES` lines of the variant in this box) is read whole from the
+ * `SMALL_STREAM_LINES` lines of the variant in the pile: in a row, that row's
+ * lines only, on `by_owner_home_slot_set_variant`, so a row never reads the
+ * lines its variants have in the box's other rows) is read whole from the
  * copies index, in one go. A BIG one walks the catalog on
  * `by_selector_option_and_sort` and probes each card's copies on
  * `by_owner_and_card`, `SCAN_BATCH` cards at a time. The merge emits a card
@@ -57,10 +65,11 @@ import { variantWords } from "../lib/collection/variant-words";
 type ContainerRow = Doc<"collectionContainers">;
 type CardRow = Doc<"cardChecklist">;
 type CopyRow = Doc<"collectionCopies">;
-type SectionRow = Doc<"collectionBoxSections">;
 
-/** Section rows the subscribed read returns at most. */
+/** Section rows a row page reads at most, to order the row's sets. */
 export const MAX_BOX_SECTIONS = 3000;
+/** Section rows one `boxSectionList` call returns at most. */
+export const BOX_SECTION_LIST_PAGE = 1000;
 /** Lines one page returns at most. */
 export const BOX_PAGE_LINES = 200;
 /** The page size when a 200-line page would pass `MAX_PAGE_BYTES`. */
@@ -71,11 +80,11 @@ export const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 export const BOX_PAGE_SCAN = 400;
 /** Catalog cards a page scans at most while it has found nothing yet. */
 export const BOX_PAGE_SCAN_HARD = 2400;
-/** A variant with at most this many lines in the box is read whole. */
+/** A variant with at most this many lines in the pile (a row, or a section) is read whole. */
 export const SMALL_STREAM_LINES = 300;
 /** Catalog cards one scan step reads. */
 export const SCAN_BATCH = 50;
-/** Lines of private cards one page reads at most, before it filters by row. */
+/** Lines of private cards one page reads at most. */
 const PRIVATE_READ = 2000;
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -91,16 +100,37 @@ export const boxSectionOutValidator = v.object({
   copies: v.number(),
 });
 
+/** One row's totals: `slot` null is "in no row". */
+export const boxRowTotalValidator = v.object({
+  slot: v.union(v.number(), v.null()),
+  lines: v.number(),
+  copies: v.number(),
+});
+
 /**
- * A box's counts. `absent`: not built yet (the desk starts the build);
- * `building`: counted so far; `built`: every section row, `truncated` when the
- * box has more than `MAX_BOX_SECTIONS`.
+ * Where a box's counts stand, from the box document alone. `absent`: not built
+ * yet (the desk starts the build); `building`: lines counted so far; `built`:
+ * each row's totals (rows 1-5 in slot order, then "in no row") and the
+ * `version` to read the section list at.
  */
-export const boxSectionsValidator = v.union(
+export const boxSectionsStateValidator = v.union(
   v.object({ state: v.literal("absent") }),
   v.object({ state: v.literal("building"), sortedLines: v.number(), totalLines: v.union(v.number(), v.null()) }),
-  v.object({ state: v.literal("built"), sections: v.array(boxSectionOutValidator), truncated: v.boolean() }),
+  v.object({ state: v.literal("built"), rows: v.array(boxRowTotalValidator), version: v.number() }),
 );
+
+/**
+ * One page of a built box's section rows. `version` is the box's at this read:
+ * a page whose version differs from the first page's means a write landed
+ * between them, and the list is read again from the start. Null, empty and
+ * done when the box is not built.
+ */
+export const boxSectionListValidator = v.object({
+  sections: v.array(boxSectionOutValidator),
+  version: v.union(v.number(), v.null()),
+  cursor: v.union(v.string(), v.null()),
+  done: v.boolean(),
+});
 
 export const pileValidator = v.union(
   v.object({ kind: v.literal("row"), slot: v.union(v.number(), v.null()) }),
@@ -109,46 +139,60 @@ export const pileValidator = v.union(
 export type Pile = typeof pileValidator.type;
 
 // ───────────────────────────────────────────────────────────────────────────
-// The subscribed read
+// The subscribed read, and the list read on demand
 // ───────────────────────────────────────────────────────────────────────────
 
 /**
- * `home`'s section rows, or how far the build is. Reads only the box's own
- * section rows, at most `MAX_BOX_SECTIONS + 1`. The caller has already checked
- * that `home` is a box the reader may see.
+ * Where `home`'s counts stand: one document, `home` itself, already read by
+ * the caller (which checked the reader may see it).
  */
-export async function readBoxSections(ctx: QueryCtx, home: ContainerRow): Promise<typeof boxSectionsValidator.type> {
+export function readBoxSectionsState(home: ContainerRow): typeof boxSectionsStateValidator.type {
   const state = home.sections;
-  if (!state) return { state: "absent" };
-  const totalLines = home.count?.lines ?? null;
+  if (!state || home.kind !== "box") return { state: "absent" };
   if (state.state === "building") {
-    // The rows the clearing step has not swept yet are stale: nothing is counted until it walks.
-    if (state.phase === "clear") return { state: "building", sortedLines: 0, totalLines };
-    const rows = await sectionRows(ctx, home);
-    let sorted = 0;
-    for (const row of rows.slice(0, MAX_BOX_SECTIONS)) sorted += row.lines;
-    return { state: "building", sortedLines: sorted, totalLines };
+    let sorted = state.unplaced.lines;
+    for (const row of state.rows) sorted += row.lines;
+    return { state: "building", sortedLines: sorted, totalLines: home.count?.lines ?? null };
   }
-  const rows = await sectionRows(ctx, home);
-  const truncated = rows.length > MAX_BOX_SECTIONS;
   return {
     state: "built",
-    sections: rows.slice(0, MAX_BOX_SECTIONS).map((row) => ({
+    rows: [
+      ...state.rows.map((row, slot) => ({ slot, lines: row.lines, copies: row.copies })),
+      { slot: null, lines: state.unplaced.lines, copies: state.unplaced.copies },
+    ],
+    version: state.version,
+  };
+}
+
+/**
+ * One page of `home`'s section rows, in index order (row, set, variant), at
+ * most `BOX_SECTION_LIST_PAGE`. Read on demand only; the caller has checked
+ * that `home` is a box the reader may see.
+ */
+export async function readBoxSectionList(
+  ctx: QueryCtx,
+  home: ContainerRow,
+  cursor: string | null,
+): Promise<typeof boxSectionListValidator.type> {
+  if (home.kind !== "box" || home.sections?.state !== "built") {
+    return { sections: [], version: null, cursor: null, done: true };
+  }
+  const page = await ctx.db
+    .query("collectionBoxSections")
+    .withIndex("by_owner_home_slot_set_variant", (q) => q.eq("ownerId", home.ownerId).eq("homeId", home._id))
+    .paginate({ numItems: BOX_SECTION_LIST_PAGE, cursor });
+  return {
+    sections: page.page.map((row) => ({
       slot: row.slot ?? null,
       setId: row.setId ?? null,
       variantId: row.variantId ?? null,
       lines: row.lines,
       copies: row.copies,
     })),
-    truncated,
+    version: home.sections.version,
+    cursor: page.isDone ? null : page.continueCursor,
+    done: page.isDone,
   };
-}
-
-function sectionRows(ctx: QueryCtx, home: ContainerRow): Promise<SectionRow[]> {
-  return ctx.db
-    .query("collectionBoxSections")
-    .withIndex("by_owner_home_slot_set_variant", (q) => q.eq("ownerId", home.ownerId).eq("homeId", home._id))
-    .take(MAX_BOX_SECTIONS + 1);
 }
 
 /** One of the caller's boxes, or null (a bad id, someone else's, not a box). */
@@ -159,16 +203,34 @@ async function ownBox(ctx: QueryCtx, ownerId: string, raw: string): Promise<Cont
 }
 
 /**
- * The caller's box's section rows (counts only), subscribed by the big-box
- * desk. Null for a box that is not theirs.
+ * Where the caller's box's counts stand (`readBoxSectionsState`): subscribed by
+ * the big-box desk, and it reads the box document only. Null for a box that is
+ * not theirs.
  */
-export const boxSections = query({
+export const boxSectionsState = query({
   args: { containerId: v.string() },
-  returns: v.union(boxSectionsValidator, v.null()),
+  returns: v.union(boxSectionsStateValidator, v.null()),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
     const home = await ownBox(ctx, ownerId, args.containerId);
-    return home ? await readBoxSections(ctx, home) : null;
+    return home ? readBoxSectionsState(home) : null;
+  },
+});
+
+/**
+ * One page of the caller's box's section rows (counts only), READ ON DEMAND
+ * (`useConvex().query`), never subscribed: the sorted-by-set layout needs every
+ * section, and a big box has thousands. Read again when `boxSectionsState`'s
+ * `version` moves. Hand `cursor` back for the next page; null once done. Null
+ * for a box that is not theirs.
+ */
+export const boxSectionList = query({
+  args: { containerId: v.string(), cursor: v.union(v.string(), v.null()) },
+  returns: v.union(boxSectionListValidator, v.null()),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    const home = await ownBox(ctx, ownerId, args.containerId);
+    return home ? await readBoxSectionList(ctx, home, args.cursor) : null;
   },
 });
 
@@ -284,8 +346,20 @@ function keyOf(card: CardRow, rank: Rank, variantId: string): BoxStreamKey {
   };
 }
 
-/** The variant's lines in this box, at most `SMALL_STREAM_LINES + 1` of them. */
+/**
+ * The variant's lines in this pile, at most `SMALL_STREAM_LINES + 1` of them:
+ * a row's own lines (`by_owner_home_slot_set_variant`), or, for a section, the
+ * box's lines over every row.
+ */
 function variantLines(env: Env, setId: Id<"selectorOptions">, variantId: Id<"selectorOptions">): Promise<CopyRow[]> {
+  if (!env.anySlot) {
+    return env.ctx.db
+      .query("collectionCopies")
+      .withIndex("by_owner_home_slot_set_variant", (q) =>
+        q.eq("ownerId", env.ownerId).eq("homeId", env.homeId).eq("slot", env.slot).eq("setId", setId).eq("variantId", variantId),
+      )
+      .take(SMALL_STREAM_LINES + 1);
+  }
   return env.ctx.db
     .query("collectionCopies")
     .withIndex("by_owner_home_set_variant", (q) =>
@@ -299,7 +373,8 @@ const BOX_SLOTS: ReadonlyArray<number | undefined> = [undefined, 0, 1, 2, 3, 4];
 
 /**
  * How many lines of a variant the box holds, over every row, from its section
- * rows: at most six point reads, never a read of the lines themselves.
+ * rows: at most six point reads, never a read of the lines themselves. A
+ * section's count; a row already holds its own from the row's section rows.
  */
 async function homeLinesOf(env: Env, setId: Id<"selectorOptions">, variantId: Id<"selectorOptions">): Promise<number> {
   let lines = 0;
@@ -315,13 +390,18 @@ async function homeLinesOf(env: Env, setId: Id<"selectorOptions">, variantId: Id
   return lines;
 }
 
-/** A stream over one variant: read whole when the box holds few of it, else walked. */
+/**
+ * A stream over one variant: read whole when the pile holds few of it, else
+ * walked. `counted` is the pile's line count of the variant from its section
+ * rows.
+ */
 async function openStream(
   env: Env,
   setId: Id<"selectorOptions">,
   variantId: Id<"selectorOptions">,
   rank: Rank,
   prior: Pos | null,
+  counted: number,
 ): Promise<Stream> {
   const stream: Stream = {
     setId,
@@ -335,7 +415,7 @@ async function openStream(
     frontier: null,
     finished: false,
   };
-  if ((await homeLinesOf(env, setId, variantId)) > SMALL_STREAM_LINES) return stream;
+  if (counted > SMALL_STREAM_LINES) return stream;
   // Counted small. The count can lag a write; a read that finds more than the bound is still a big stream.
   const lines = await variantLines(env, setId, variantId);
   if (lines.length > SMALL_STREAM_LINES) return stream;
@@ -509,17 +589,31 @@ async function privateLines(
   let last = afterCreated;
   let read = 0;
   while (groups.length < room && read < PRIVATE_READ) {
-    const batch = await env.ctx.db
-      .query("collectionCopies")
-      .withIndex("by_owner_home_set_variant", (q) =>
-        q
-          .eq("ownerId", env.ownerId)
-          .eq("homeId", env.homeId)
-          .eq("setId", undefined)
-          .eq("variantId", undefined)
-          .gt("_creationTime", last),
-      )
-      .take(200);
+    // A row reads its own private lines only; a section reads every row's.
+    const batch = env.anySlot
+      ? await env.ctx.db
+          .query("collectionCopies")
+          .withIndex("by_owner_home_set_variant", (q) =>
+            q
+              .eq("ownerId", env.ownerId)
+              .eq("homeId", env.homeId)
+              .eq("setId", undefined)
+              .eq("variantId", undefined)
+              .gt("_creationTime", last),
+          )
+          .take(200)
+      : await env.ctx.db
+          .query("collectionCopies")
+          .withIndex("by_owner_home_slot_set_variant", (q) =>
+            q
+              .eq("ownerId", env.ownerId)
+              .eq("homeId", env.homeId)
+              .eq("slot", env.slot)
+              .eq("setId", undefined)
+              .eq("variantId", undefined)
+              .gt("_creationTime", last),
+          )
+          .take(200);
     read += batch.length;
     for (const line of batch) {
       last = line._creationTime;
@@ -576,6 +670,7 @@ export async function readBoxPage(
   home: ContainerRow,
   args: BoxPageArgs,
   cap: number = BOX_PAGE_LINES,
+  reader: CatalogReader = new CatalogReader(ctx),
 ): Promise<RawBoxPage> {
   if (home.kind !== "box" || home.sections?.state !== "built") return EMPTY_RAW;
   const room = Math.max(1, Math.min(Number.isFinite(args.numItems) ? Math.floor(args.numItems) : 1, cap));
@@ -583,13 +678,19 @@ export async function readBoxPage(
   if (args.pile.kind === "row") {
     const slot = args.pile.slot ?? undefined;
     const env: Env = { ctx, ownerId: home.ownerId, homeId: home._id, anySlot: false, slot };
-    return await readRow(env, args.fromSet ?? null, cursor, room);
+    return await readRow(env, reader, args.fromSet ?? null, cursor, room);
   }
   const env: Env = { ctx, ownerId: home.ownerId, homeId: home._id, anySlot: true, slot: undefined };
   return await readSection(env, args.pile, cursor, room);
 }
 
-async function readRow(env: Env, fromSet: string | null, cursor: Cursor | null, room: number): Promise<RawBoxPage> {
+async function readRow(
+  env: Env,
+  reader: CatalogReader,
+  fromSet: string | null,
+  cursor: Cursor | null,
+  room: number,
+): Promise<RawBoxPage> {
   const { ctx, ownerId, homeId } = env;
   const rows = await ctx.db
     .query("collectionBoxSections")
@@ -597,7 +698,6 @@ async function readRow(env: Env, fromSet: string | null, cursor: Cursor | null, 
       q.eq("ownerId", ownerId).eq("homeId", homeId).eq("slot", env.slot),
     )
     .take(MAX_BOX_SECTIONS + 1);
-  const reader = new CatalogReader(ctx);
   const bySet = new Map<Id<"selectorOptions">, Map<Id<"selectorOptions">, number>>();
   let hasPrivate = false;
   for (const row of rows) {
@@ -653,10 +753,10 @@ async function readRow(env: Env, fromSet: string | null, cursor: Cursor | null, 
   while (!inPrivate && index < sets.length && state.lines < room) {
     const set = sets[index];
     const streams: Stream[] = [];
-    for (const variantId of set.variants.keys()) {
+    for (const [variantId, counted] of set.variants) {
       const rank = await rankOf(reader, variantId);
       if (!rank) continue;
-      streams.push(await openStream(env, set.id, variantId, rank, priors[variantId as string] ?? null));
+      streams.push(await openStream(env, set.id, variantId, rank, priors[variantId as string] ?? null, counted));
     }
     await runMerge(env, streams, room, state);
     if (!streams.every(exhausted)) {
@@ -698,7 +798,14 @@ async function readSection(
   if (!setId || !variantId) return EMPTY_RAW;
   const prior = cursor?.p?.[variantId as string] ?? null;
   // One variant is its own order: no rank to merge against, and every row's lines count.
-  const stream = await openStream(env, setId, variantId, { kindRank: 0, order: 0, label: "" }, prior);
+  const stream = await openStream(
+    env,
+    setId,
+    variantId,
+    { kindRank: 0, order: 0, label: "" },
+    prior,
+    await homeLinesOf(env, setId, variantId),
+  );
   const state: RunState = { groups: [], lines: 0, scanned: 0 };
   await runMerge(env, [stream], room, state);
   return exhausted(stream)
@@ -718,8 +825,9 @@ function sizeOf(value: unknown): number {
 /** The collector's answer for one page: lines, their cards, the ids of private cards, the cursor. */
 export async function ownerPage(ctx: QueryCtx, home: ContainerRow, args: BoxPageArgs) {
   const readAt = async (cap: number) => {
-    const raw = await readBoxPage(ctx, home, args, cap);
+    // One reader for the page: the sets and variants the merge read are not read again for the cards.
     const reader = new CatalogReader(ctx);
+    const raw = await readBoxPage(ctx, home, args, cap, reader);
     const cards = [];
     const own = new Set<string>();
     const copies = [];
