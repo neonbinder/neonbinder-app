@@ -32,7 +32,8 @@ import {
   parseSlotId,
   pocketHop,
 } from "./binders/dnd";
-import EditContainerDialog from "./binders/EditContainerDialog";
+import EditContainerDialog, { type SettingsSay } from "./binders/EditContainerDialog";
+import { EditLabelButton, PrintLabelLink } from "./binders/parts";
 import FindCardsDialog from "./binders/FindCardsDialog";
 import { useCardMap, useLabelHints } from "./binders/hooks";
 import { labelOf, PLAIN_LABEL } from "./binders/label";
@@ -306,8 +307,13 @@ export default function MyBindersTab({
   const [query, setQuery] = useState("");
   const [aimed, setAimed] = useState<SlotRef | null>(null);
   const [dialog, setDialog] = useState<
-    "new" | "label" | "edit" | "settings" | "find" | null
+    "new" | "label" | "edit" | "settings" | "boxSettings" | "find" | null
   >(null);
+  // Which dialog is open as a write lands (a toggle's answer comes after the press).
+  const dialogRef = useRef(dialog);
+  useEffect(() => {
+    dialogRef.current = dialog;
+  });
   const [activeId, setActiveId] = useState<string | null>(null);
   /** The pocket a hunt led to: ringed (and focused) until the binder closes. */
   const [found, setFound] = useState<SlotRef | null>(null);
@@ -1273,12 +1279,27 @@ export default function MyBindersTab({
     );
   };
 
-  /** NEO-765: Sort by set on the open box. Resolves once it landed or was refused. */
-  const sortBox = (box: Container, on: boolean) =>
-    run(
-      () => actions.setBoxSort(box, on),
-      () => (on ? `${box.name} is sorted by set.` : `${box.name} is back to your rows.`),
-    );
+  /**
+   * NEO-765: Sort by set on the open box. Resolves once it landed or was refused.
+   * NEO-804: while the box's settings dialog is open its scrim hides the page's
+   * Undo, and the dialog says the change itself, so the toast carries none.
+   */
+  const sortBox = async (box: Container, on: boolean, say?: SettingsSay) => {
+    const ticket = startWrite(pageApi);
+    try {
+      const result = await actions.setBoxSort(box, on);
+      const words = on ? `${box.name} is sorted by set.` : `${box.name} is back to your rows.`;
+      say?.(words);
+      ticket.done(words, dialogRef.current === "boxSettings" ? undefined : result.undo);
+      return result;
+    } catch (error) {
+      // The page's status line is inert behind the settings dialog: say it there too.
+      const why = writeErrorMessage(error);
+      say?.(why, true);
+      ticket.refused(why);
+      return null;
+    }
+  };
 
   const saveContainer = async (
     patch: ContainerPatch,
@@ -1537,6 +1558,7 @@ export default function MyBindersTab({
             onTurn={turn}
             onBack={() => goTo(null)}
             onSettings={() => setDialog("settings")}
+            onBoxSettings={() => setDialog("boxSettings")}
             onFindCards={() => setDialog("find")}
             onEditLabel={() => setDialog("label")}
             onEditContainer={() => setDialog("edit")}
@@ -1587,34 +1609,28 @@ export default function MyBindersTab({
                 <p className="py-8 text-center text-ink-2">Lifting the lid…</p>
               )
             ) : isBox && container ? (
-              <>
-                <div className="flex flex-wrap items-start gap-x-3">
-                  <BoxSortToggle box={container} onChange={(on) => sortBox(container, on)} />
-                  {listing && <BoxListedToggle box={container} listing={listing} notify={(text) => notify(text)} />}
-                </div>
-                {listCopies && cards ? (
-                  <BoxDesk
-                    box={container}
-                    copies={listCopies}
-                    cards={cards}
-                    truncated={!!listPage?.truncated}
-                    onMore={more}
-                    onOpen={(card, copy) =>
-                      openCard(card.id, {
-                        copyId: copy.id,
-                        seed: card,
-                        list: listCopies.map((c) => c.cardId),
-                      })
-                    }
-                    onPlace={placeInBox}
-                    found={foundCopy}
-                    draggingId={activeId}
-                    sorted={boxSorted}
-                  />
-                ) : (
-                  <p className="py-8 text-center text-ink-2">Lifting the lid…</p>
-                )}
-              </>
+              listCopies && cards ? (
+                <BoxDesk
+                  box={container}
+                  copies={listCopies}
+                  cards={cards}
+                  truncated={!!listPage?.truncated}
+                  onMore={more}
+                  onOpen={(card, copy) =>
+                    openCard(card.id, {
+                      copyId: copy.id,
+                      seed: card,
+                      list: listCopies.map((c) => c.cardId),
+                    })
+                  }
+                  onPlace={placeInBox}
+                  found={foundCopy}
+                  draggingId={activeId}
+                  sorted={boxSorted}
+                />
+              ) : (
+                <p className="py-8 text-center text-ink-2">Lifting the lid…</p>
+              )
             ) : undefined}
           </BinderView>
         )}
@@ -1740,6 +1756,35 @@ export default function MyBindersTab({
           onDecline={declineFound}
           onUndecline={undeclineFound}
           onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === "boxSettings" && container && isBox && (
+        // NEO-804: a box's sort, listing, label and name in one dialog; Unsorted has no name or delete.
+        <EditContainerDialog
+          container={container}
+          settings={(say) => (
+            <>
+              <BoxSortToggle box={container} onChange={(on) => sortBox(container, on, say)} />
+              {listing && (
+                <BoxListedToggle
+                  box={container}
+                  listing={listing}
+                  notify={(text, refused) => {
+                    notify(text);
+                    say(text, refused);
+                  }}
+                />
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <EditLabelButton name={container.name} onClick={() => setDialog("label")} />
+                <PrintLabelLink name={container.name} label={label} />
+              </div>
+            </>
+          )}
+          onSave={saveContainer}
+          onDelete={deleteContainer}
+          onClose={() => setDialog(null)}
+          onKeptName={(saved) => notify(`Kept the name ${saved}.`)}
         />
       )}
       {dialog === "edit" && container && !container.system && (

@@ -6,7 +6,7 @@ import { shareUrl, type ShareTarget } from "./model";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
 import { useSharing, writeErrorMessage, type SharingExtension } from "../data/store";
-import { SLUG_RULE, binderHref, cleanSlug, shelfHref } from "@/lib/collection/share-links";
+import { SLUG_RULE, binderHref, boxHref, cleanSlug, shelfHref } from "@/lib/collection/share-links";
 
 /**
  * "Share": the open view's public link. What it shares comes in as data (see
@@ -16,8 +16,8 @@ import { SLUG_RULE, binderHref, cleanSlug, shelfHref } from "@/lib/collection/sh
  *     (`neonbinder.io/u/you/binders/ohtani-rainbow`), copied on open, and a
  *     line saying it is an example.
  *   - The real collection (NEO-360): the collector's own link, a Private /
- *     Public choice, and for a binder its editable link name. A binder and
- *     the Want List start private; Up for Trade starts public. With no
+ *     Public choice, and for a binder or a box its editable link name. A
+ *     binder, a box and the Want List start private; Up for Trade starts public. With no
  *     public name yet, the panel links to the profile.
  */
 export default function ShareLink({ target }: { target: ShareTarget }) {
@@ -147,7 +147,7 @@ function ExamplePanel({
       </p>
       <p className="mt-1 text-ink-2">
         {mode === "public"
-          ? "Just an example: demo binders don't get a real page."
+          ? `Just an example: demo ${target.subject.kind === "box" ? "boxes" : "binders"} don't get a real page.`
           : "Just an example: share links arrive when your real collection does."}
       </p>
       <div className="mt-2 flex gap-2">
@@ -181,7 +181,9 @@ function LivePanel({
 }) {
   const profile = sharing.useShareProfile();
   const { subject } = target;
-  const container = subject.kind === "binder" || subject.kind === "want" ? subject.container : null;
+  const container = subject.kind === "binder" || subject.kind === "box" || subject.kind === "want" ? subject.container : null;
+  // A binder and a box each have a link name of their own.
+  const linked = subject.kind === "binder" || subject.kind === "box" ? subject : null;
   const [copied, setCopied] = useState<boolean | null>(null);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
@@ -190,8 +192,8 @@ function LivePanel({
   const [flipping, setFlipping] = useState<boolean | null>(null);
   const radioName = useId();
 
-  // A binder made before share links gets its link minted the first time Share opens.
-  const needsLink = subject.kind === "binder" && !subject.container.slug;
+  // A binder or box made before share links gets its link minted the first time Share opens.
+  const needsLink = !!linked && !linked.container.slug;
   const minting = useRef(false);
   useEffect(() => {
     if (!needsLink || minting.current || !container) return;
@@ -236,9 +238,9 @@ function LivePanel({
 
   const username = profile.username;
   const path =
-    subject.kind === "binder"
-      ? subject.container.slug
-        ? binderHref(username, subject.container.slug)
+    linked
+      ? linked.container.slug
+        ? (linked.kind === "box" ? boxHref : binderHref)(username, linked.container.slug)
         : null
       : subject.kind === "want"
         ? shelfHref(username, "want-list")
@@ -276,7 +278,7 @@ function LivePanel({
     ).finally(() => setFlipping(null));
   };
 
-  const noun = subject.kind === "binder" ? "binder" : subject.kind === "want" ? "Want List" : "shelf";
+  const noun = subject.kind === "binder" ? "binder" : subject.kind === "box" ? "box" : subject.kind === "want" ? "Want List" : "shelf";
   return (
     <>
       {alert}
@@ -305,19 +307,21 @@ function LivePanel({
           ))}
         </div>
       </fieldset>
-      <p className="mt-2 text-ink-2">
+      {/* Three lines tall either way, so Copy link stays put when the choice flips (the panel is pinned to the bottom on a phone). */}
+      <p className="mt-2 min-h-[3.75rem] text-ink-2">
         {isPublic
           ? `Visitors see the cards, their condition and grade. Never what you paid, your notes or where a card is kept.`
           : `Nobody else can open the link below until you pick Public.`}
       </p>
       {url ? <LinkBox>{url}</LinkBox> : <p className="mt-2 text-ink-2">Making your link…</p>}
-      {subject.kind === "binder" && subject.container.slug && (
+      {linked?.container.slug && (
         <SlugEditor
-          slug={subject.container.slug}
+          slug={linked.container.slug}
+          noun={linked.kind}
           busy={busy}
           errorId={error ? errorId : undefined}
           onSave={async (slug) => {
-            const ok = await run(() => sharing.setSlug(subject.container, slug));
+            const ok = await run(() => sharing.setSlug(linked.container, slug));
             setSaved(ok);
             return ok;
           }}
@@ -347,17 +351,19 @@ function LivePanel({
 }
 
 /**
- * The readable part of a binder's link, editable. Enter saves; the old link
+ * The readable part of a binder's or box's link, editable. Enter saves; the old link
  * stops working. A save shows the cleaned name in place (no remount, so focus
  * stays on Save or the field).
  */
 function SlugEditor({
   slug,
+  noun,
   busy,
   errorId,
   onSave,
 }: {
   slug: string;
+  noun: "binder" | "box";
   busy: boolean;
   errorId?: string;
   onSave: (slug: string) => Promise<boolean>;
@@ -398,7 +404,7 @@ function SlugEditor({
         </NeonButton>
       </div>
       <p id={hintId} className="mt-1 text-xs text-ink-3">
-        {cleaned === null ? SLUG_RULE : "Renaming the binder never changes its link. Saving a new link name stops the old link."}
+        {cleaned === null ? SLUG_RULE : `Renaming the ${noun} never changes its link. Saving a new link name stops the old link.`}
       </p>
     </form>
   );

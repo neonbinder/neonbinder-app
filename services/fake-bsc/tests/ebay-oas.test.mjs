@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { sampleAnswers } = require("../dist/src/ebay/sample.js");
 const { shapeOf } = require("../dist/src/shape.js");
+const { renderOrder } = require("../dist/src/ebay/synth.js");
 const { EBAY_CAPTURE_ENDPOINTS } = require("../dist/src/ebay/captures.js");
 const fixture = require("./fixtures/ebay-oas-response-paths.json");
 
@@ -46,6 +47,24 @@ describe("eBay OpenAPI conformance", () => {
       assert.deepEqual(invented, []);
     });
   }
+
+  it("a fulfilled order (fulfillmentHrefs, per-line fulfilment status) stays inside eBay's getOrders schema (NEO-810)", () => {
+    const order = {
+      orderId: "12-34567-89012",
+      creationDate: "2026-12-14T00:00:00.000Z",
+      lastModifiedDate: "2026-12-14T00:00:00.000Z",
+      paymentStatus: "PAID",
+      fulfillmentStatus: "FULFILLED",
+      cancelled: false,
+      lines: [{ lineItemId: "1", sku: "S", title: "T", quantity: 1, priceCents: 100, legacyItemId: "2" }],
+      fulfillments: [{ fulfillmentId: "3", shipmentTrackingNumber: "T", shippingCarrierCode: "UPS", shippedDate: "2026-12-14T00:00:00.000Z", lineItems: [{ lineItemId: "1", quantity: 1 }] }],
+    };
+    const allowed = OAS.get(norm("GET /sell/fulfillment/v1/order"))["200"];
+    const rendered = shapeOf({ orders: [renderOrder(order, "u")] });
+    assert.ok("orders[].fulfillmentHrefs" in rendered);
+    const invented = Object.keys(rendered).filter((p) => !(p in allowed));
+    assert.deepEqual(invented, []);
+  });
 
   it("the sample walk covers DELETE offer: a 204 with no body, so it adds nothing to the schema count below", () => {
     const del = answers["DELETE ebay/api/sell/inventory/v1/offer/:offerId"];

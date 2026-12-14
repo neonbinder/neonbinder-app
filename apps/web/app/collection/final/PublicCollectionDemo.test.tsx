@@ -5,7 +5,8 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-rou
 import { Theme } from "@radix-ui/themes";
 import PublicCollectionDemo from "./PublicCollectionDemo";
 import { PUBLIC_DESTINATIONS } from "./mode";
-import { PUBLIC_STORAGE_KEY } from "./store";
+import { initialCollectionState, PUBLIC_STORAGE_KEY } from "./store";
+import { BULK_BOX_ID } from "./data/sample/bulkBox";
 
 /**
  * NEO-350 — the public collection demo on `/binder-tracking`: it renders for a
@@ -312,6 +313,27 @@ describe("the public collection demo", () => {
     expect(window.sessionStorage.getItem(PUBLIC_STORAGE_KEY)).not.toBeNull();
     expect(window.sessionStorage.getItem("nb-collection-final")).toBeNull();
   });
+
+  it("throws away a version-8 session (no Bulk box) and reseeds with the Bulk box's lines (NEO-805)", () => {
+    const seed = initialCollectionState();
+    const old = {
+      ...seed,
+      version: 8,
+      containers: seed.containers.filter((c) => c.id !== BULK_BOX_ID),
+      copies: seed.copies.filter((c) => c.homeId !== BULK_BOX_ID),
+      // A stale mark that only the old session carries: a reseed drops it.
+      buildingSetIds: ["stale-session-marker"],
+    };
+    window.sessionStorage.setItem(PUBLIC_STORAGE_KEY, JSON.stringify(old));
+    renderDemo();
+    const saved = JSON.parse(window.sessionStorage.getItem(PUBLIC_STORAGE_KEY)!) as typeof seed;
+    expect(saved.version).toBe(seed.version);
+    expect(saved.version).toBeGreaterThan(8);
+    expect(saved.buildingSetIds).not.toContain("stale-session-marker");
+    expect(saved.containers.some((c) => c.id === BULK_BOX_ID)).toBe(true);
+    expect(saved.copies.filter((c) => c.homeId === BULK_BOX_ID).length).toBe(seed.copies.filter((c) => c.homeId === BULK_BOX_ID).length);
+    expect(saved.copies.filter((c) => c.homeId === BULK_BOX_ID).length).toBeGreaterThan(0);
+  });
 });
 
 describe("the public demo never touches Convex", () => {
@@ -417,7 +439,10 @@ describe("the demo's inventory side (NEO-364), on fixture data alone", () => {
     fireEvent.click(within(boxes).getByRole("button", { name: /^Show box, box, \d+ cards? for sale$/ }));
     expect(pageUrl()).toBe("/binder-tracking?demo=on&side=inventory&tab=boxes&b=box-show");
     expect(screen.getByRole("region", { name: "Show box, open" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Rename or delete Show box" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Box settings" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Rename or delete Show box" })).toBeNull();
+    // NEO-804: the demo's Show box gets the example Share, next to its settings.
+    expect(screen.getByRole("button", { name: "Share Show box" })).toBeTruthy();
     back();
     expect(pageUrl()).toBe("/binder-tracking?demo=on&side=inventory&tab=boxes");
   });
@@ -435,7 +460,7 @@ describe("the demo's inventory side (NEO-364), on fixture data alone", () => {
 
   it("deleting a box in the demo sends its cards to Unsorted", async () => {
     renderDemo(vi.fn(), ["/binder-tracking?demo=on&side=inventory&tab=boxes&b=box-show"]);
-    fireEvent.click(screen.getByRole("button", { name: "Rename or delete Show box" }));
+    fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete this box" }));
     fireEvent.click(screen.getByRole("button", { name: "Yes, delete it" }));
     await waitFor(() =>

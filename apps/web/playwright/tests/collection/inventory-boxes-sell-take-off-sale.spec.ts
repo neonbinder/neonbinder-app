@@ -106,7 +106,7 @@ test(
     expect(await forSaleOnMyBoxes(page), "My Boxes' headline counts the same stock as the collection's door").toBe(forSaleBase);
     await expectAccessible(page, { label: "My Boxes, Unsorted and the special places" });
 
-    // Sharing is the collection's: neither Unsorted nor Up for Trade opens with a Share button.
+    // Neither Unsorted nor Up for Trade opens with a Share button (NEO-804: only a box the collector made shares).
     for (const spine of [unsortedSpine, places.getByRole("button", { name: tradeRe })]) {
       await spine.click();
       await expect(page).toHaveURL(/[?&]b=[^&]+/);
@@ -121,8 +121,8 @@ test(
     });
     await expect(page.getByRole("region", { name: `${boxName}, open`, exact: true })).toBeVisible();
     await expect(page.getByRole("group", { name: "Row 2, 0 cards", exact: true })).toBeVisible();
-    // Sharing is the collection's: no Share button on an inventory-side view.
-    await expect(page.getByRole("button", { name: /^Share / })).toHaveCount(0);
+    // NEO-804: a box the collector made shares like a binder (Unsorted and Up for Trade, above, do not).
+    await expect(page.getByRole("button", { name: `Share ${boxName}`, exact: true })).toBeVisible();
     await expectAccessible(page, { label: "My Boxes, an empty box" });
     await backToBoxes(page);
     const boxSpine = (cards: number) =>

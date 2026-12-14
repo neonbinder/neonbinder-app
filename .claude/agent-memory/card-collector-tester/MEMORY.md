@@ -31,7 +31,7 @@
 - [Demo walk quirks](demo-walk-quirks.md) — /demo wizards lose state on URL/refresh; walk via in-page links; shared Chrome window resizes
 - [Wizard embedding of production dialogs](wizard-embedding-of-production-dialogs-checks.md) — dead Close, stale Syncing header, revisit dead-end, root exit, Continue after built
 - [Inline edit click-away checks](inline-edit-click-away-checks.md) — try Tab, other tile, blank chrome; ingest may pre-mangle names; mixed-card titles
-- [Phone shots via headless Playwright](phone-width-screenshots-via-headless-playwright.md) — resize_window may not shrink; script iPhone 13 via /testing/sign-in
+- [Phone shots via headless Playwright](phone-width-screenshots-via-headless-playwright.md) — resize_window may not shrink; script iPhone 13, or a 400px iframe harness for /demo
 - [Merge flow identity checks](merge-flow-identity-checks.md) — fuzzy picker misfire, birth year in same-name copy, two-people signals on top
 - [Next-skips-checked-steps checks](next-skips-checked-steps-checks.md) — rail check may be optimistic (one insert = done); pending sections skipped; sr-only skip note; Back lands
 - [Request thread review checks](request-thread-review-checks.md) — clear needs listed not just synced; fan-out notes no numbers; Withdraw vs Close; re-report reopens; one inbox
@@ -43,3 +43,5 @@
 - [Copy-down from parent checks](copy-down-from-parent-checks.md) — parent copy wipes child overrides; stale result note; 'matched' wording; container rows in ledger; Stop
 - [Mid-spec state via observer](mid-spec-state-via-observer.md) — run spec unchanged + headless observer on worker 8; dashboard sync reads once (reload)
 - [Column-drill selector checks](column-drill-selector-checks.md) — Enter on a reopened pre-lit column wipes deeper picks; label vs drill drift; clipped cards; hand-made fixture
+- [Browser shared between agents](browser-is-shared-between-concurrent-agents.md) — one Chrome profile for all agents; check for another driver before writing; never sign out
+- [Local workers collapse to one account](local-test-workers-collapse-to-one-account.md) — worker=N without TEST_EMAIL_N = E2E's user; check ps for a live run first

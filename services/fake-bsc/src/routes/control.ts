@@ -10,7 +10,7 @@ import { readFaultRules } from "../faults";
 import { isNamespace, readSelector, type NamespaceSelector } from "../namespace";
 import { SANITISE_ALLOWLIST_VERSION } from "../sanitise";
 import type { StateStore } from "../state";
-import { addOrder, readFakeOrder } from "../synth/orders";
+import { addOrder, readFakeOrder, readShipRequest, shipOrder } from "../synth/orders";
 import { log } from "../log";
 import { mountEbayControls } from "../ebay/control";
 import { compareEbayDrift } from "../ebay/drift";
@@ -115,6 +115,26 @@ export function controlRouter(deps: ControlDeps): Router {
       added.push(r);
     }
     res.json({ ok: true, ...(added.length === 1 ? { orderId: added[0].orderId } : {}), orderIds: added.map((o) => o.orderId), orders: added });
+  });
+
+  // Marks an order SHIPPED with a tracking number (CONTRACT.md, "Test controls from Convex").
+  router.post("/orders/ship", small, (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (!isNamespace(b.ns)) {
+      res.status(400).json({ error: "ns" });
+      return;
+    }
+    const read = readShipRequest(b);
+    if (!read.ok) {
+      res.status(400).json({ error: read.error });
+      return;
+    }
+    const r = shipOrder(state.get(b.ns), read.ref, read.shipment, now());
+    if (!r.ok) {
+      res.status(r.status).json({ error: r.error });
+      return;
+    }
+    res.json(r);
   });
 
   // The fake eBay's consent, seller seeding and orders (CONTRACT.md, "Fake eBay").

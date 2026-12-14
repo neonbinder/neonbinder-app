@@ -61,6 +61,7 @@ const SalePage = lazy(() => import("@/app/u/[username]/sale/page"));
 // NEO-360 — the public share pages, one module for all four.
 const publicCollection = () => import("@/app/u/[username]/collection/PublicCollectionPage");
 const PublicBinder = lazy(() => publicCollection().then((m) => ({ default: m.PublicBinderPage })));
+const PublicBox = lazy(() => publicCollection().then((m) => ({ default: m.PublicBoxPage })));
 const PublicWantList = lazy(() => publicCollection().then((m) => ({ default: m.PublicWantListPage })));
 const PublicTrade = lazy(() => publicCollection().then((m) => ({ default: m.PublicTradePage })));
 const PublicForSale = lazy(() => publicCollection().then((m) => ({ default: m.PublicForSalePage })));
@@ -227,6 +228,8 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
           <Route path="/u/:username/sale" element={<Deferred><SalePage /></Deferred>} />
           {/* Dark from the first paint, the wait for its chunk included. */}
           <Route path="/u/:username/binders/:path" element={<ForceDark><Deferred fullPage><PublicBinder /></Deferred></ForceDark>} />
+          {/* NEO-804 — a box its owner switched public. Dark from the first paint, like the binder. */}
+          <Route path="/u/:username/boxes/:path" element={<ForceDark><Deferred fullPage><PublicBox /></Deferred></ForceDark>} />
           <Route path="/u/:username/want-list" element={<Deferred><PublicWantList /></Deferred>} />
           <Route path="/u/:username/up-for-trade" element={<Deferred><PublicTrade /></Deferred>} />
           <Route path="/u/:username/for-sale" element={<Deferred><PublicForSale /></Deferred>} />

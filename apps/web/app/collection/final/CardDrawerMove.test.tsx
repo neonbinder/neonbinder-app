@@ -77,7 +77,7 @@ describe("the drawer's Move, Sell and Take off sale", () => {
     expect(moveButton).toBeTruthy();
     fireEvent.click(moveButton);
     const movePanel = within(drawer).getByRole("form", { name: /^Move / });
-    expect(optionsOf(within(movePanel).getByRole("combobox", { name: "Move to" }))).toEqual(["Unsorted"]);
+    expect(optionsOf(within(movePanel).getByRole("combobox", { name: "Move to" }))).toEqual(["Unsorted", "Bulk box"]);
     fireEvent.click(within(movePanel).getByRole("button", { name: "Keep it here" }));
     const button = stackSell(drawer);
     expect(button.textContent).toBe("Take off sale");
@@ -176,7 +176,7 @@ describe("the drawer's Move, Sell and Take off sale", () => {
     expect(sell.textContent).toBe("Sell");
     fireEvent.click(sell);
     const sellPanel = within(drawer).getByRole("form", { name: /^Sell / });
-    expect(optionsOf(within(sellPanel).getByRole("combobox", { name: "Into which box" }))).toEqual(["Unsorted", "Show box"]);
+    expect(optionsOf(within(sellPanel).getByRole("combobox", { name: "Into which box" }))).toEqual(["Unsorted", "Show box", "Bulk box"]);
     expect(within(sellPanel).getByText("Everything in a box is for sale. Boxes live on Inventory.")).toBeTruthy();
     fireEvent.change(within(sellPanel).getByRole("combobox", { name: "Into which box" }), { target: { value: "box-show" } });
     // NEO-479: the demo card has no common price, so Sell asks one.

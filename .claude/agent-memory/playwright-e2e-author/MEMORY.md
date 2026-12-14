@@ -122,6 +122,7 @@
 - [List overflow](patterns_prove_a_list_overflows_its_scroller.md) — last row in view, first not
 - [Container query width proof](patterns_container_query_width_proof.md) — boundingBox the @container, border+padding in the threshold; intake tile widths (NEO-760)
 - [Settle Home/End scroll](patterns_settle_an_animated_scroll_before_two_box_reads.md) — NEO-757 two-box gap skews mid-scroll; stable-boxes poll, no evaluate
+- [Wheel under a fixed overlay](patterns_wheel_a_card_under_a_fixed_overlay_without_evaluate.md) — no evaluate: box loop, mouse.wheel, poll span, restore by heading y
 - [Scroll box outside the region](patterns_inner_scroll_box_outside_the_named_region.md) — `within` misses a wrapping scroller; heading-passes-block proof; Tab reach
 - [Hold a read](patterns_hold_a_read_to_prove_a_wait_line.md) — slow read = no dialog yet
 - [e2e-run in practice](patterns_e2e_run_tool_in_practice.md) — 180 s auto-background, plant re-seeds, PW_FAILURE_RESET for plants, no --setup on warm seed
@@ -259,7 +260,7 @@
 - [BSC token reads/min](patterns_bsc_token_reads_per_minute_and_convex_log_stream.md) — "couldn't sign in to BSC" = browser-service 60/min per key; stream logs before the run
 - [dnd autoscroll hold](patterns_dnd_autoscroll_hold_and_box_gaps.md) — clock.runFor hold; over-nothing scrolls the active pane
 - [Parallel build per tick](patterns_parallel_build_followed_per_tick.md) — followParallelBuild: each k-of-N tick own 7 s + BSC; Stopping… first; end is plain 7 s
-- [Clipboard by paste, Vercel-only specs](patterns_clipboard_by_paste_and_vercel_only_request_specs.md) — paste into setContent field; previews always noindex
+- [Clipboard by paste, Vercel-only specs](patterns_clipboard_by_paste_and_vercel_only_request_specs.md) — paste into setContent; previews noindex; og plants cannot go red locally
 - [Seed hours span variable days](patterns_seed_relative_hours_span_variable_days.md) — now-minus-hours fixtures: day groups vary by clock; derive days from items
 - [Phone-fit rail, aria-hidden marker plants](patterns_phone_fit_rail_and_aria_hidden_marker_plants.md) — scroll list in, toBeInViewport ratio 1 per stop; aria-hidden "!" plant stays green, plant the h1/words
 - [Plant red leaves worker rows](patterns_plant_red_leaves_worker_rows_run_fresh.md) — mid-spec red leaves minted box/copies; final batch --fresh; Checklists tab re-drill
@@ -296,5 +297,8 @@
 - [NEO-800 packing list](patterns_neo800_packing_list_and_label_row_status.md) — row multi-status, seeded sales removed in finally, taken box via mouse, focus after confirm Cancel
 - [eBay Disconnect vs offer id](patterns_ebay_disconnect_does_not_prove_the_offer_id.md) — withdraw 404 = ended; no DELETE/offer-id readback; EBAY_PATH.offer (NEO-801)
 - [Width fit, not ratio 1](patterns_width_fit_is_not_tobeinviewport_ratio_1.md) — horizontal fit = boundingBox vs viewportSize in expect.poll, no scroll; ratio:1 also checks height
+- [Box settings dialog](patterns_neo804_box_settings_dialog.md) — NEO-804 openBoxSettings; close (Escape) before status/Undo
+- [Plant behind a same-action helper](patterns_plant_a_site_behind_a_helper_doing_the_same.md) — key the plant on the spec's minted prefix; seed first; read the > line
 - [Writer plant masked by reader filter](patterns_writer_plant_masked_by_reader_filter.md) — filter on read too: plant both halves; check the red line is past the planted step
 - [Tidy All fixed total: blue on a later row](patterns_tidy_all_fixed_total_needs_a_blue_card_on_the_later_row.md) — NEO-811 plant needs row-2 blue; blue-only card = hand player + team, no stint
+- [NEO-805 stacked box rows](patterns_neo805_stacked_box_rows_specs.md) — row button = group name; click covered card at its edge; IdTooltip eats 1st Escape; wrapped squeeze; Bulk box: prove sections whole by row membership

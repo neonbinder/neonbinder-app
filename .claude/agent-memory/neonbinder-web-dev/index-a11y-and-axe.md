@@ -52,3 +52,4 @@ Accessible names, focus handling, live regions, dialogs, axe false reds and cont
 - [Overlay focus home is an article named by its heading](reference_overlay_focus_home_is_an_article_named_by_its_heading.md) — focusHomes: article+aria-labelledby h3 (tabIndex -1) gives a row a close-time home, no landmark
 - [sr-only name tails and role=status counts](reference_sr_only_tail_names_and_role_status_counts.md) — happy-dom puts a space before a comma-led tail; per-row LiveLine breaks role=status counts
 - [Checkbox disabled row dims its own reason](reference_checkbox_disabled_row_dims_its_own_reason.md) — put the "why disabled" text in Checkbox `description`, not in the label children (60% dim)
+- [Page status line is inert behind a modal](reference_page_status_line_is_inert_behind_a_modal.md) — dialog needs its own always-mounted status + sr-only alert; `settings` as `(say)=>node`; two alerts is ambiguous, sr-only suffix adds a space

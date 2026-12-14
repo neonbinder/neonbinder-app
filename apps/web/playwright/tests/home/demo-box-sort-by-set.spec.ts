@@ -1,12 +1,17 @@
 // NEO-765 (R1): a box's "Sort by set" setting, on the public demo's Show box.
-// Ticking it shows the box's cards in the Pick List's walk order (sport A-Z,
+// NEO-804: the setting lives in the box's settings (the header's "Box settings"
+// dialog, "Show box settings"), no longer on the page. It saves as it is
+// flipped and the dialog says so while open; the page's status line sits behind
+// the modal, so the dialog closes before it is read. A flip made in the dialog
+// carries no Undo (the dialog said it; its scrim hid the page's Undo). Ticking it shows the box's cards in the Pick List's walk order (sport A-Z,
 // year newest first, set name; inside a set Base, then parallels, then each
 // insert), with a card-size divider naming each set and each variant that has
-// cards, dealt evenly over the five rows, each divider seen whole (the phone
+// cards, dealt over the five rows with each divider's section (the divider run
+// and the cards behind it) whole in one row, each divider seen whole (the phone
 // is the narrow case); the row pickers and the "Not sorted
 // into a row yet" strip go, since nothing is moved by hand while it is on. A
-// sorted box's card still opens its drawer. Undo, and unticking, bring the
-// collector's own rows back. Display only: no card's row changes either way.
+// sorted box's card still opens its drawer. Unticking brings the collector's
+// own rows back. Display only: no card's row changes either way.
 //
 // The Show box's cards (the demo's seed and `final/data/sample`, NEO-759's
 // three Sync status dupes included), as the walk orders them: Baseball 2024
@@ -14,11 +19,12 @@
 // 1993 Finest (nine base dupes, then a Refractor #5); Football 2024 Score (two
 // #301 parallels, Artist's Proof before Gold Zone by name), 1989 Score (three
 // base dupes, one a stack of 2); Hockey 1996-97 Upper Deck (a stack of 3).
-// 18 tiles of cards (21 copies) and 9 dividers: 27 tiles, 30 units, 6 a row.
+// 18 tiles of cards (21 copies) and 9 dividers: 27 tiles, 30 units, 7 sections.
 //
 // The demo is hard-coded data in the browser's sessionStorage, never Convex,
 // so nothing here writes anywhere (R7); the spec still unticks the box at the
 // end, leaving the demo as it found it. Public: signed out (R4).
+import { openBoxSettings } from "../../support/collection";
 import { test, expect, expectAccessible } from "../../support/fixtures";
 import type { Locator } from "@playwright/test";
 
@@ -60,17 +66,19 @@ const WALK: Tile[] = [
   card("1996-97 Upper Deck #1"),
 ];
 
-// Split evenly (Jason, 2026-12-08): 30 units (a divider is 1, a stack its
-// quantity), ceil(30 / 5) = 6 a row, a run of dividers dealt together with the
-// card it heads (a block); a block joins a row while it holds fewer than 6; a
-// row's name counts its copies only. The blocks, in units: Chrome #RA-JH 3,
-// #RA-PS 1, Finest #1 2, Finest #2-#10 one each, Refractor 2, 2024 Score
-// Artist's Proof 3, Gold Zone 2, 1989 Score #211 3, #257 and #270 one each,
-// Upper Deck 4. Row 1 takes the first three blocks (6: #RA-JH, #RA-PS, #1),
-// Row 2 Finest #2-#8 (6), Row 3 #9, #10, Refractor and Artist's Proof (7),
-// Row 4 Gold Zone, the 1989 Score block and #257 (6), Row 5 #270 and Upper
-// Deck (5).
-const ROWS = ["Row 1, 3 cards", "Row 2, 6 cards", "Row 3, 4 cards", "Row 4, 4 cards", "Row 5, 4 cards"];
+// Sections stay whole (Jason, 2026-12-13: "once a divider is in place we
+// should complete it in that row ... We should still lean towards balance, but
+// we should treat full stacks as priority over balance."): a section is a run
+// of dividers plus every card up to the next divider, in units (a divider is 1,
+// a stack its quantity): Chrome and its insert 4 (#RA-JH, #RA-PS), Finest 10
+// (#1-#10, nine cards), Refractor 2, 2024 Score with Artist's Proof 3, Gold
+// Zone 2, 1989 Score 5 (#211 a stack of 2, #257, #270), Upper Deck 4. Split
+// into five contiguous rows so the fullest is as small as it can be (10, the
+// Finest section), then as even as that allows (the smallest sum of squared
+// row units), the front rows fuller on a tie: Row 1 Chrome (4), Row 2 Finest
+// (10), Row 3 Refractor, Score and Gold Zone (7), Row 4 1989 Score (5), Row 5
+// Upper Deck (4); no row is empty. A row's name counts its copies only.
+const ROWS = ["Row 1, 2 cards", "Row 2, 9 cards", "Row 3, 3 cards", "Row 4, 4 cards", "Row 5, 3 cards"];
 
 async function expectWalk(open: Locator): Promise<void> {
   const tiles = open.getByRole("listitem");
@@ -82,20 +90,43 @@ async function expectWalk(open: Locator): Promise<void> {
 }
 
 test(
-  "Demo: Sort by set on the Show box walks its cards by set with dividers, and Undo or unticking brings the rows back",
+  "Demo: Sort by set on the Show box walks its cards by set with dividers, and unticking brings the rows back",
   { tag: ["@smoke", "@home"] },
   async ({ page }) => {
     await page.goto("/demo/inventory?tab=boxes&b=box-show");
     await expect(page.getByRole("heading", { level: 2, name: "Show box", exact: true })).toBeVisible();
     const open = page.getByRole("region", { name: "Show box, open", exact: true });
-    const sortBySet = page.getByRole("checkbox", { name: "Sort by set", exact: true });
+    const settings = page.getByRole("dialog", { name: "Show box settings", exact: true });
+    const sortBySet = settings.getByRole("checkbox", { name: "Sort by set", exact: true });
+    /** Flip Sort by set in Box settings (it opens as `from`), then close the dialog. */
+    const flip = async (from: boolean) => {
+      await openBoxSettings(page, "Show box");
+      await expect(sortBySet).toBeFocused();
+      if (from) {
+        await expect(sortBySet).toBeChecked();
+        await sortBySet.uncheck();
+        await expect(sortBySet).not.toBeChecked();
+      } else {
+        await expect(sortBySet).not.toBeChecked();
+        await sortBySet.check();
+        await expect(sortBySet).toBeChecked();
+      }
+      // Closed once the flip has landed (the dialog says it), so the page's line carries no Undo.
+      // The dialog has two status lines (a flip's, and Box name's limit line): the flip's by its words.
+      const landed = from ? "Show box is back to your rows." : "Show box is sorted by set.";
+      await expect(settings.getByRole("status").filter({ hasText: landed })).toHaveText(landed);
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+    };
     const pickers = open.getByRole("combobox", { name: /^Row for / });
     const strip = page.getByRole("group", { name: "Not sorted into a row yet", exact: true });
     const dividers = open.getByRole("listitem", { name: /divider: / });
     const said = (text: string) => page.getByRole("status").filter({ hasText: text });
 
     // --- As the collector filed it: rows with their pickers, the strip, no dividers ---
-    await expect(sortBySet).not.toBeChecked();
+    // The setting is off the page (paired with the open box), in Box settings.
+    await expect(open).toBeVisible();
+    await expect(page.getByRole("checkbox", { name: "Sort by set" })).toHaveCount(0);
     await expect(open.getByRole("group", { name: /^Row \d, \d+ cards?$/ })).toHaveCount(5);
     await expect(strip).toBeVisible();
     await expect(pickers.first()).toBeVisible();
@@ -103,18 +134,21 @@ test(
     await expect(dividers).toHaveCount(0);
 
     // --- Tick: saved at once, the box walks by set ------------------------------------
-    await sortBySet.check();
+    await flip(false);
     await expect(said("Show box is sorted by set.")).toBeVisible();
-    await expect(sortBySet).toBeChecked();
     await expectWalk(open);
     for (const name of ROWS) await expect(open.getByRole("group", { name, exact: true })).toBeVisible();
     // The front row opens on the first set's divider, its insert's divider behind it.
     await expect(
       open.getByRole("group", { name: ROWS[0], exact: true }).getByRole("listitem", { name: "Set divider: 2024 Topps Chrome" }),
     ).toBeVisible();
-    // A divider stands in the same row as the card it heads, never at a row's end: dealt
-    // tile by tile, Row 3 would end on the Artist's Proof divider (its 6th unit), and the
-    // Gold Zone divider would close Row 3 rather than open Row 4.
+    // A section is never split: Finest's set divider and all nine of its base cards stand in Row 2.
+    await expect(
+      open.getByRole("group", { name: ROWS[1], exact: true }).getByRole("listitem", { name: "Set divider: 1993 Finest" }),
+    ).toBeVisible();
+    await expect(open.getByRole("group", { name: ROWS[1], exact: true }).getByRole("button", { name: /^1993 Finest #\d+ / })).toHaveCount(9);
+    // A divider stands in the same row as the card it heads, and so do the sections that
+    // fit beside it: Row 3 holds Refractor, Artist's Proof and Gold Zone with their cards.
     await expect(
       open.getByRole("group", { name: ROWS[2], exact: true }).getByRole("listitem", { name: "Parallel divider: Artist's Proof" }),
     ).toBeVisible();
@@ -122,10 +156,19 @@ test(
       open.getByRole("group", { name: ROWS[2], exact: true }).getByRole("button", { name: /^2024 Score #301 .*, Artist's Proof / }),
     ).toBeVisible();
     await expect(
-      open.getByRole("group", { name: ROWS[3], exact: true }).getByRole("listitem", { name: "Parallel divider: Gold Zone" }),
+      open.getByRole("group", { name: ROWS[2], exact: true }).getByRole("listitem", { name: "Parallel divider: Gold Zone" }),
     ).toBeVisible();
     await expect(
-      open.getByRole("group", { name: ROWS[3], exact: true }).getByRole("button", { name: /^2024 Score #301 .*, Gold Zone / }),
+      open.getByRole("group", { name: ROWS[2], exact: true }).getByRole("button", { name: /^2024 Score #301 .*, Gold Zone / }),
+    ).toBeVisible();
+    // The sections that no longer share a row stand apart: 1989 Score alone in Row 4 (its
+    // stack of 2 counted as two units), Upper Deck alone in Row 5.
+    await expect(
+      open.getByRole("group", { name: ROWS[3], exact: true }).getByRole("listitem", { name: "Set divider: 1989 Score" }),
+    ).toBeVisible();
+    await expect(open.getByRole("group", { name: ROWS[3], exact: true }).getByRole("button", { name: /^1989 Score #\d+ / })).toHaveCount(3);
+    await expect(
+      open.getByRole("group", { name: ROWS[4], exact: true }).getByRole("listitem", { name: "Set divider: 1996-97 Upper Deck" }),
     ).toBeVisible();
     // Every divider can be seen whole: scrolled to, it sits inside the viewport, nothing
     // clipping it. The phone (e2e-mobile) is the narrow case; the desktop must hold too.
@@ -156,24 +199,14 @@ test(
     await expect(drawer).toBeVisible();
     await page.goBack();
     await expect(drawer).toBeHidden();
-    await expect(sortBySet).toBeChecked();
     await expect(dividers).toHaveCount(labels.length);
 
-    // --- Undo: the rows the collector filed, pickers and strip back ------------------
-    await page.getByRole("button", { name: "Undo", exact: true }).click();
-    await expect(sortBySet).not.toBeChecked();
-    await expect(strip).toBeVisible();
-    await expect(pickers).toHaveCount(filed);
-    await expect(dividers).toHaveCount(0);
-
-    // --- Tick again, then untick: "is back to your rows", and the rows are back ----------
-    await sortBySet.check();
-    await expect(said("Show box is sorted by set.")).toBeVisible();
-    await expect(dividers).toHaveCount(labels.length);
-    await expect(pickers).toHaveCount(0);
-    await sortBySet.uncheck();
+    // --- Untick: "is back to your rows", and the rows the collector filed are back ----------
+    // The dialog opens ticked: the flip was saved, not just drawn. No Undo rides on a flip
+    // made in the dialog (paired with the status line).
+    await flip(true);
     await expect(said("Show box is back to your rows.")).toBeVisible();
-    await expect(sortBySet).not.toBeChecked();
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toHaveCount(0);
     await expect(strip).toBeVisible();
     await expect(pickers).toHaveCount(filed);
     await expect(dividers).toHaveCount(0);
