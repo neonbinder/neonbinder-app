@@ -375,6 +375,7 @@ import type * as tidySettleTeamNames from "../tidySettleTeamNames.js";
 import type * as titleDrops from "../titleDrops.js";
 import type * as usageEvents from "../usageEvents.js";
 import type * as userProfile from "../userProfile.js";
+import type * as variantDisplayName from "../variantDisplayName.js";
 import type * as variantPrintRun from "../variantPrintRun.js";
 import type * as variantRole from "../variantRole.js";
 import type * as wikidataPool from "../wikidataPool.js";
@@ -754,6 +755,7 @@ declare const fullApi: ApiFromModules<{
   titleDrops: typeof titleDrops;
   usageEvents: typeof usageEvents;
   userProfile: typeof userProfile;
+  variantDisplayName: typeof variantDisplayName;
   variantPrintRun: typeof variantPrintRun;
   variantRole: typeof variantRole;
   wikidataPool: typeof wikidataPool;

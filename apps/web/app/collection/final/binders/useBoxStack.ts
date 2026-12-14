@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { setLabel } from "../data/labels";
-import { fits, planRow, type RowPlan, type Section, type TileKind } from "./boxStack";
+import { fits, MIN_EDGE, planRow, type RowPlan, type Section, type TileKind } from "./boxStack";
 import { rowName, type CardsById } from "./model";
 import type { FlowTile } from "./setFlow";
 
@@ -28,6 +28,11 @@ export interface StackSlot {
   z: number;
   pile: boolean;
   row: number;
+  /**
+   * NEO-815: only a strip a few pixels wide of this card shows (a piled card that is not its section's front card,
+   * in a row collapsed to edges), so it is drawn as a plain edge, not a whole card.
+   */
+  edge: boolean;
 }
 
 const inSection = (section: Section | null, i: number) => section !== null && i >= section.start && i < section.end;
@@ -102,8 +107,12 @@ export function useBoxStack({
   /** How a row is drawn: as it always was when it fits (or is spread out), stacked when it does not. */
   const planOf = (row: number, kinds: readonly TileKind[], at = -1) =>
     planRow(kinds, width, spread?.row === row && spread.section === null, at >= 0 ? at : null);
-  const slotOf = (plan: RowPlan, row: number, i: number, n: number): StackSlot | undefined =>
-    plan.mode === "stacked" ? { z: n - i, pile: !inSection(plan.spread, i), row } : undefined;
+  const slotOf = (plan: RowPlan, row: number, i: number, n: number, front = i === 0): StackSlot | undefined => {
+    if (plan.mode !== "stacked") return undefined;
+    const pile = !inSection(plan.spread, i);
+    // Only an edge shows when the row is collapsed to strips (dividers edge-on) or its cards step by under `MIN_EDGE`.
+    return { z: n - i, pile, row, edge: pile && !front && (plan.edge !== null || plan.step < MIN_EDGE) };
+  };
   /** What is spread out in this row: the whole row, a divider's section, or nothing. */
   const spreadOf = (row: number) => (spread?.row === row ? (spread.section === null ? "row" : "section") : null);
   /** The index of the divider whose section is spread out in this row, or -1. */
@@ -126,7 +135,7 @@ export function useBoxStack({
    * press does, the divider heading its section.
    */
   const copyTile = (plan: RowPlan, row: number, i: number, list: readonly FlowTile[]) => {
-    const slot = slotOf(plan, row, i, list.length);
+    const slot = slotOf(plan, row, i, list.length, i === 0 || list[i - 1].kind === "divider");
     let d = i - 1;
     while (d >= 0 && list[d].kind !== "divider") d--;
     const head = d >= 0 ? list[d] : null;

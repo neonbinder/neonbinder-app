@@ -688,6 +688,22 @@ describe("a stacked row in a box sorted by set", () => {
     expect(row(1).querySelectorAll("li[data-pile]")).toHaveLength(1);
   });
 
+  it("a card of which only a hairline shows is drawn as a plain edge, not a whole card, and stays a named, focusable-by-script tile (NEO-815)", () => {
+    // Four cards in a row far narrower than they: each steps under the one in front by less than the least edge.
+    measured.width = 90;
+    render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
+    const tiles = cardsIn(row(1));
+    expect(tiles).toHaveLength(4);
+    const edges = tiles.map((t) => t.querySelector(".nb-box-edge") !== null);
+    // The front card stays whole; the three behind it are edges.
+    expect(edges).toEqual([false, true, true, true]);
+    for (const t of tiles) expect(t.getAttribute("aria-label")).toBeTruthy();
+    // A card at the front of a row that fits is never an edge.
+    measured.width = 5000;
+    render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
+    expect(document.querySelectorAll(".nb-box-edge").length).toBe(3);
+  });
+
   it("a row that fits keeps plain dividers", () => {
     measured.width = 5000;
     render(<Desk copies={copies} cards={cards} handlers={handlers()} sorted />);

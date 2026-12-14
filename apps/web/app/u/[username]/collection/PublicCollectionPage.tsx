@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePaginatedQuery, useQuery } from "convex/react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import type { FunctionReturnType } from "convex/server";
@@ -8,6 +8,7 @@ import { useMediaQuery, useReducedMotion } from "@/app/collection/prototypes/p2/
 import "@/app/collection/prototypes/p2/p2.css";
 import { hydrateCatalogCard, hydratePublicOwnCard } from "@/app/collection/final/data/convexStore";
 import { cardLabel } from "@/app/collection/final/data/labels";
+import { BOX_LINES_AUTOLOAD, BOX_LINES_PAGE } from "@/app/collection/final/data/store";
 import { POCKETS_PER_PAGE, type Card, type Copy, type CopyPhotos } from "@/app/collection/final/data/types";
 import BinderDesk, { stepCount, stepOfPage, usePageTurnKeys, whereLabel } from "@/app/collection/final/binders/BinderDesk";
 import { ReadOnlyBoxDesk } from "@/app/collection/final/binders/BoxDesk";
@@ -191,6 +192,19 @@ function asCopy(item: PublicCopy, card: Card, homeKind: "binder" | "box" = "bind
     upForTrade: item.upForTrade === true,
     homeKind,
   } as Copy;
+}
+
+/**
+ * A box line's card and copy, made once per line the server sent. A page that lands leaves the lines
+ * before it as the same objects, so the tiles already drawn are not drawn again.
+ */
+const boxLines = new WeakMap<PublicCopy, { card: Card; copy: Copy } | null>();
+function boxLineOf(item: PublicCopy): { card: Card; copy: Copy } | null {
+  if (boxLines.has(item)) return boxLines.get(item) ?? null;
+  const card = publicCard(item);
+  const line = card ? { card, copy: asCopy(item, card, "box") } : null;
+  boxLines.set(item, line);
+  return line;
 }
 
 /** A copy's pocket; null when there is no card to draw, and the binder skips it. */
@@ -643,21 +657,28 @@ export function PublicBoxPage() {
 }
 
 function OpenBox({ username, path, header }: { username: string; path: string; header: PublicBox }) {
-  // The owner's model: one page, then "Dig deeper" for the next.
+  // The owner's model (NEO-815): the box reads itself in pages of 200 lines until it holds
+  // BOX_LINES_AUTOLOAD lines, as a binder reads itself whole. Past that, "Dig deeper" reads one
+  // page more a press, so a runaway box can never load without limit.
   const { results, status, loadMore } = usePaginatedQuery(
     api.publicCollection.boxCopies,
     { username, path },
-    { initialNumItems: PAGE_SIZE },
+    { initialNumItems: BOX_LINES_PAGE },
   );
+  const lines = results.length;
+  useEffect(() => {
+    if (status === "CanLoadMore" && lines < BOX_LINES_AUTOLOAD) loadMore(Math.min(BOX_LINES_PAGE, BOX_LINES_AUTOLOAD - lines));
+  }, [status, lines, loadMore]);
+  const capped = lines >= BOX_LINES_AUTOLOAD;
   const loading = status === "LoadingFirstPage";
   const [cards, copies] = useMemo(() => {
     const byId = new Map<string, Card>();
     const list: Copy[] = [];
     for (const item of results) {
-      const card = publicCard(item);
-      if (!card) continue;
-      byId.set(card.id, card);
-      list.push(asCopy(item, card, "box"));
+      const line = boxLineOf(item);
+      if (!line) continue;
+      byId.set(line.card.id, line.card);
+      list.push(line.copy);
     }
     return [byId as CardsById, list] as const;
   }, [results]);
@@ -673,11 +694,15 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
     return copy && card ? { copy, card } : null;
   }, [openKey, results]);
 
-  const openCard = (_card: Card, copy: Copy) => {
-    const next = new URLSearchParams(params);
-    next.set(CARD_PARAM, copy.id);
-    void navigate({ search: next.toString() }, { state: { card: true } satisfies CardHistoryState });
-  };
+  // Stable between renders, so the tiles drawn (`VisitorCard` is memoised) are not drawn again by a page that lands.
+  const openCard = useCallback(
+    (_card: Card, copy: Copy) => {
+      const next = new URLSearchParams(params);
+      next.set(CARD_PARAM, copy.id);
+      void navigate({ search: next.toString() }, { state: { card: true } satisfies CardHistoryState });
+    },
+    [params, navigate],
+  );
   const pushed = (location.state as CardHistoryState | null)?.card === true;
   const closeCard = () => {
     if (pushed) {
@@ -744,7 +769,10 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
   };
 
   const line = forSaleLine(header.count);
-  const more = status === "CanLoadMore" || status === "LoadingMore";
+  // Dig deeper only past the cap: before it the box is still loading by itself.
+  const more = capped && (status === "CanLoadMore" || status === "LoadingMore");
+  // One steady line from the first auto-loaded page to the last, not a flip on every page.
+  const loadingMore = status === "LoadingMore" || (status === "CanLoadMore" && !capped);
   return (
     <>
       <div className="mb-4 space-y-1">
@@ -768,7 +796,7 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
             onMore={() => {
               if (status !== "CanLoadMore") return;
               before.current = new Set(copies.map((c) => c.id));
-              loadMore(PAGE_SIZE);
+              loadMore(BOX_LINES_PAGE);
             }}
             loadingMore={status === "LoadingMore"}
             onMoreGone={parkFocus}
@@ -776,7 +804,7 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
             sorted={header.sortBySet === true}
           />
           <p role="status" className="mt-2 text-sm text-ink-3">
-            {status === "LoadingMore" ? "Loading more cards…" : ""}
+            {loadingMore ? "Loading more cards…" : ""}
           </p>
         </div>
       )}

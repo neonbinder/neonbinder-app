@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useDeferredValue,
   useEffect,
   useId,
   useMemo,
@@ -105,7 +106,7 @@ type Via = "select" | "keys";
 
 export default function BoxDesk({
   box,
-  copies,
+  copies: live,
   cards,
   truncated,
   onMore,
@@ -115,6 +116,8 @@ export default function BoxDesk({
   draggingId,
   sorted = false,
 }: BoxDeskProps) {
+  // NEO-815: a box of thousands of lines draws behind the urgent work (a press, a drag), never in front of it.
+  const copies = useDeferredValue(live);
   const { rows, unsorted } = useMemo(() => boxRows(copies, cards), [copies, cards]);
   const flow = useMemo(() => (sorted ? flowRows(setFlow(copies, cards)) : null), [sorted, copies, cards]);
   const [focusTo, setFocusTo] = useState<{ id: CopyId; via: Via } | null>(null);
@@ -136,6 +139,9 @@ export default function BoxDesk({
   // moved elsewhere since (an open Share panel, Box settings), it stays there.
   useEffect(() => {
     if (!focusTo) return;
+    // The desk draws a render behind `live`: wait until it shows the lines as they now are, or the card
+    // found here is the one in the row it just left, about to be replaced by the one in its new row.
+    if (copies !== live) return;
     const find = (attr: string) =>
       rootRef.current?.querySelector<HTMLElement>(`[${attr}="${CSS.escape(focusTo.id)}"]`) ?? null;
     const el = (focusTo.via === "select" ? find("data-box-pick") : null) ?? find("data-box-copy");
@@ -148,24 +154,31 @@ export default function BoxDesk({
       }
       setFocusTo(null);
     }
-  }, [focusTo, copies]);
+  }, [focusTo, copies, live]);
 
+  // The desk draws a render behind `live` (`copies` is deferred), so the found card may arrive a render
+  // after `found` does: look again when the lines change, until it has been focused once.
+  const foundDone = useRef<string | null>(null);
   useEffect(() => {
-    if (!found) return;
+    if (!found) {
+      foundDone.current = null;
+      return;
+    }
+    if (foundDone.current === found || copies !== live) return;
     const el = rootRef.current?.querySelector<HTMLElement>(`[data-box-copy="${CSS.escape(found)}"]`);
-    el?.focus({ preventScroll: true });
-    el?.scrollIntoView({ block: "nearest" });
-  }, [found]);
+    if (!el) return;
+    foundDone.current = found;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: "nearest" });
+  }, [found, copies, live]);
 
-  const place = useCallback(
-    (copy: Copy, row: number | null, via: Via) => {
-      setSaid("");
-      void onPlace(copy, row).then((id) => {
-        if (id) setFocusTo({ id, via });
-      });
-    },
-    [onPlace, setSaid],
-  );
+  const place = useLatest((copy: Copy, row: number | null, via: Via) => {
+    setSaid("");
+    void onPlace(copy, row).then((id) => {
+      if (id) setFocusTo({ id, via });
+    });
+  });
+  const open = useLatest(onOpen);
 
   const names = useMemo(() => {
     const out = new Map<CopyId, string>();
@@ -182,18 +195,15 @@ export default function BoxDesk({
     return out;
   }, [copies, cards]);
 
-  const stuck = useCallback(
-    (copy: Copy, dir: -1 | 1) => {
-      const card = cards.get(copy.cardId);
-      const who = names.get(copy.id) ?? (card ? shortName(card) : "this card");
-      setSaid(
-        dir < 0
-          ? `${who} is already in ${rowName(0)}, the front of the box.`
-          : `${who} is already on the table. Alt+Up files it into ${rowName(BOX_ROWS - 1)}.`,
-      );
-    },
-    [cards, names, setSaid],
-  );
+  const stuck = useLatest((copy: Copy, dir: -1 | 1) => {
+    const card = cards.get(copy.cardId);
+    const who = names.get(copy.id) ?? (card ? shortName(card) : "this card");
+    setSaid(
+      dir < 0
+        ? `${who} is already in ${rowName(0)}, the front of the box.`
+        : `${who} is already on the table. Alt+Up files it into ${rowName(BOX_ROWS - 1)}.`,
+    );
+  });
 
   const total = copies.reduce((n, c) => n + c.quantity, 0);
   const item = (copy: Copy, slot?: StackSlot, onSection?: () => void) => {
@@ -209,11 +219,12 @@ export default function BoxDesk({
         lifted={draggingId === copyDragId(copy.id)}
         sorted={sorted}
         pile={slot?.pile ?? false}
+        edge={slot?.edge ?? false}
         z={slot?.z}
         stackRow={slot?.row ?? -1}
         onSpread={spreadRow}
         onSection={onSection}
-        onOpen={onOpen}
+        onOpen={open}
         onPlace={place}
         onStuck={stuck}
       />
@@ -618,6 +629,19 @@ function hop(slot: number | undefined, dir: -1 | 1): number | null | undefined {
   return to === BOX_ROWS ? null : to;
 }
 
+/**
+ * A function with one identity for the life of the desk that always calls the latest one passed. Tiles are
+ * memoised on their handlers, so a handler rebuilt by every render (the parent's inline arrow, one that reads
+ * the cards) would draw every tile again for a render that changed nothing they show (NEO-815).
+ */
+function useLatest<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  const latest = useRef(fn);
+  useEffect(() => {
+    latest.current = fn;
+  });
+  return useCallback((...args: A) => latest.current(...args), []);
+}
+
 const BoxCard = memo(function BoxCard({
   copy,
   card,
@@ -626,6 +650,7 @@ const BoxCard = memo(function BoxCard({
   lifted,
   sorted,
   pile,
+  edge,
   z,
   stackRow,
   onSpread,
@@ -643,6 +668,8 @@ const BoxCard = memo(function BoxCard({
   sorted: boolean;
   /** NEO-805: the card stands in a stacked row: only its edge shows, so the first press spreads the row. */
   pile: boolean;
+  /** NEO-815: only a hairline of it shows (`StackSlot.edge`): drawn as a plain edge, not a whole card. */
+  edge: boolean;
   /** Its place in a stacked row's pile (the front card is on top), or undefined in a row that is not stacked. */
   z?: number;
   /** The stacked row it stands in. */
@@ -661,7 +688,7 @@ const BoxCard = memo(function BoxCard({
     disabled: sorted || pile,
   });
   // A photo has no printed corner of its own, so a card in the pile wears the strip a drawn card carries (set and number).
-  const image = useCardImage(pile ? card.id : undefined);
+  const image = useCardImage(pile && !edge ? card.id : undefined);
   const photo = Boolean(image?.front ?? image?.back);
   // The press that spreads the row: shared with a visitor's card (`useCardPress`).
   const { faceNode, onPress, onBlur, pressed } = useCardPress({
@@ -718,20 +745,24 @@ const BoxCard = memo(function BoxCard({
           aria-keyshortcuts={sorted ? undefined : "Alt+ArrowUp Alt+ArrowDown"}
           className="nb-box-face"
         >
-          <span className="block">
-            <CardFace model={card} size="fill" serial={copy.serialNumber} />
-            {photo && (
-              <span aria-hidden="true" className="nb-box-corner">
-                <span className="nb-box-corner-row">
-                  <span className="nb-box-corner-set">
-                    {card.set.season} {card.set.name}
+          {edge ? (
+            <span aria-hidden="true" className="nb-box-edge" />
+          ) : (
+            <span className="block">
+              <CardFace model={card} size="fill" serial={copy.serialNumber} />
+              {photo && (
+                <span aria-hidden="true" className="nb-box-corner">
+                  <span className="nb-box-corner-row">
+                    <span className="nb-box-corner-set">
+                      {card.set.season} {card.set.name}
+                    </span>
+                    <span className="nb-box-corner-num">#{card.cardNumber}</span>
                   </span>
-                  <span className="nb-box-corner-num">#{card.cardNumber}</span>
                 </span>
-              </span>
-            )}
-          </span>
-          {copy.quantity > 1 && (
+              )}
+            </span>
+          )}
+          {copy.quantity > 1 && !edge && (
             <span aria-hidden="true" className="nb-box-qty">
               ×{copy.quantity}
             </span>
@@ -800,7 +831,7 @@ interface ReadOnlyBoxDeskProps {
  */
 export function ReadOnlyBoxDesk({
   box,
-  copies,
+  copies: live,
   cards,
   truncated,
   onMore,
@@ -821,6 +852,8 @@ export function ReadOnlyBoxDesk({
       if (document.activeElement === el) goneRef.current?.();
     };
   }, []);
+  // NEO-815: a box of thousands of lines draws behind the urgent work (a press, Escape), never in front of it.
+  const copies = useDeferredValue(live);
   const { rows, unsorted } = useMemo(() => boxRows(copies, cards), [copies, cards]);
   const flow = useMemo(() => (sorted ? flowRows(setFlow(copies, cards)) : null), [sorted, copies, cards]);
   // A visitor sees what is in the box, not its furniture: an empty row is left out, and the cards
@@ -841,6 +874,7 @@ export function ReadOnlyBoxDesk({
         copy={copy}
         card={card}
         pile={slot?.pile ?? false}
+        edge={slot?.edge ?? false}
         z={slot?.z}
         stackRow={slot?.row ?? -1}
         onSpread={spreadRow}
@@ -935,10 +969,11 @@ export function ReadOnlyBoxDesk({
  * A card for a visitor: pressed, it opens (a card in a pile of a stacked row spreads first, as the owner's does).
  * Its quantity shows; it has no drag handle, no row picker and no id tooltip.
  */
-function VisitorCard({
+const VisitorCard = memo(function VisitorCard({
   copy,
   card,
   pile = false,
+  edge = false,
   z,
   stackRow = -1,
   onSpread,
@@ -949,6 +984,8 @@ function VisitorCard({
   card: Card;
   /** NEO-805: the card stands in a stacked row's pile: only its edge shows, so the first press spreads. */
   pile?: boolean;
+  /** NEO-815: only a hairline of it shows (`StackSlot.edge`): drawn as a plain edge, not a whole card. */
+  edge?: boolean;
   /** Its place in a stacked row's pile (the front card is on top), or undefined in a row that is not stacked. */
   z?: number;
   /** The stacked row it stands in. */
@@ -984,10 +1021,14 @@ function VisitorCard({
         aria-label={havePocketLabel(card, [copy])}
         className="nb-box-face"
       >
-        <span className="block">
-          <CardFace model={card} size="fill" />
-        </span>
-        {copy.quantity > 1 && (
+        {edge ? (
+          <span aria-hidden="true" className="nb-box-edge" />
+        ) : (
+          <span className="block">
+            <CardFace model={card} size="fill" />
+          </span>
+        )}
+        {copy.quantity > 1 && !edge && (
           <span aria-hidden="true" className="nb-box-qty">
             ×{copy.quantity}
           </span>
@@ -995,7 +1036,7 @@ function VisitorCard({
       </button>
     </li>
   );
-}
+});
 
 // ---------------------------------------------------------------------------
 // The Up for Trade pile, drawn as a box (My Boxes)

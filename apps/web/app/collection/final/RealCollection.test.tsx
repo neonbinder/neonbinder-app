@@ -1675,6 +1675,36 @@ describe("the Sales tab (NEO-370)", () => {
     expect(screen.queryByRole("checkbox", { name: "Listed on marketplaces" })).toBeNull();
   });
 
+  it("NEO-815: an open box asks the store for 5,000 lines, and each Dig deeper press asks for one 200-line page more", async () => {
+    const store = makeStore();
+    const limits: number[] = [];
+    const read = store.value.data.useContainerCopies;
+    store.value.data.useContainerCopies = (id, options) => {
+      const answer = read(id, options);
+      if (id !== "box-show") return answer;
+      limits.push(options?.limit ?? -1);
+      // A box that always holds more than it was asked for.
+      return answer && { ...answer, truncated: true };
+    };
+    renderAt("/inventory?tab=boxes&b=box-show", store);
+    const dig = await screen.findByRole("button", { name: "Dig deeper into Show box" });
+    expect(new Set(limits)).toEqual(new Set([5000]));
+    fireEvent.click(dig);
+    await waitFor(() => expect(limits.at(-1)).toBe(5200));
+    fireEvent.click(screen.getByRole("button", { name: "Dig deeper into Show box" }));
+    await waitFor(() => expect(limits.at(-1)).toBe(5400));
+    // A binder is read as before: its 300.
+    cleanup();
+    limits.length = 0;
+    store.value.data.useContainerCopies = (id, options) => {
+      limits.push(options?.limit ?? -1);
+      return read(id, options);
+    };
+    renderAt("/collection?tab=binders&b=binder-rainbow", store);
+    await screen.findByRole("heading", { level: 2, name: "Ohtani rainbow" });
+    expect(Math.max(...limits)).toBe(300);
+  });
+
   it("the flag alone is not enough: capabilities on but no listing half still hides the tab", () => {
     renderAt("/inventory", makeStore({ capabilities: { ...REAL_CAPABILITIES, marketplaceListing: true } }));
     expect(inventoryTabs()).not.toContain("Sales");

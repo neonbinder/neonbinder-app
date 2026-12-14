@@ -99,6 +99,8 @@ import {
   bindersOf,
   boxesOf,
   collectionCopiesOfCards,
+  BOX_LINES_AUTOLOAD,
+  BOX_LINES_PAGE,
   CONTAINER_COPIES_DEFAULT_LIMIT,
   emptyCopyDetails,
   inventoryCopiesOfCards,
@@ -341,12 +343,17 @@ export default function MyBindersTab({
     : view
       ? defaultLayout(view, container)
       : "stack";
+  // NEO-815: a box (not the Up for Trade pile, which is no home) loads itself up to
+  // BOX_LINES_AUTOLOAD lines; Dig deeper then reads one page more.
+  const openBox = isBox;
   const defaultLimit =
     view?.kind === "set"
       ? SET_CARDS_DEFAULT_LIMIT
       : view?.kind === "all"
         ? OWNED_CARDS_DEFAULT_LIMIT
-        : CONTAINER_COPIES_DEFAULT_LIMIT;
+        : openBox
+          ? BOX_LINES_AUTOLOAD
+          : CONTAINER_COPIES_DEFAULT_LIMIT;
   // A sorted binder is drawn whole, so all of it is read (up to the most
   // lines one may hold sorted); so is one whose settings are open, for Sort now.
   // NEO-765: so is a box sorted by set, all of it up to the same cap.
@@ -356,7 +363,7 @@ export default function MyBindersTab({
       ? Math.max(limits[viewId] ?? defaultLimit, MAX_SORTED_LINES)
       : (limits[viewId] ?? defaultLimit);
   const more = () =>
-    setLimits((l) => ({ ...l, [viewId]: limit + defaultLimit }));
+    setLimits((l) => ({ ...l, [viewId]: limit + (openBox ? BOX_LINES_PAGE : defaultLimit) }));
 
   // -- what the open view reads ----------------------------------------------
   const listId = container && !isWant ? container.id : null;
@@ -370,7 +377,7 @@ export default function MyBindersTab({
     () => (listCopies ? listCopies.map((c) => c.cardId) : null),
     [listCopies],
   );
-  const cards = useCardMap(isWant ? wantIds : listId ? listCardIds : null);
+  const cards = useCardMap(isWant ? wantIds : listId ? listCardIds : null, viewId);
   // The Want List pages like a set: every want's card is read (for the
   // order), but copies only for the wants on screen, `limit` at a time.
   const orderedWants = useMemo(

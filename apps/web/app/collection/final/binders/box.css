@@ -308,6 +308,17 @@ button.nb-longbox {
   font-size: 13px;
 }
 
+/*
+ * NEO-815: a piled card of which only a hairline shows (a row collapsed to edges, not its section's front card) is
+ * drawn as the paper edge of a card, not a whole card: a 5,000-line box is five thousand of them.
+ */
+.nb-box-edge {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #f1eee3;
+}
+
 /* A card standing in the row: its top shows, it lifts when pointed at. */
 .nb-box-card {
   display: flex;
@@ -318,6 +329,17 @@ button.nb-longbox {
 }
 .nb-box-card[data-lifted="true"] {
   opacity: 0.35;
+}
+/*
+ * NEO-815: a tile a long box has scrolled far off the screen is not laid out or painted until it nears it. A pile
+ * is left out (its tiles overlap and are all on screen together). `content-visibility` clips the tile to its box,
+ * so the clip margin keeps the face's lift and the focus and found rings, which stand outside it. `auto` in the
+ * intrinsic size remembers a tile's real size once it has been drawn.
+ */
+.nb-box-card:not([data-pile]) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px auto 100px;
+  overflow-clip-margin: 14px;
 }
 .nb-box-face {
   position: relative;

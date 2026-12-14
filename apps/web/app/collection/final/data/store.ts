@@ -344,6 +344,15 @@ export interface PageOptions {
 
 /** `useContainerCopies` / `useTradeCopies` when no limit is asked for. */
 export const CONTAINER_COPIES_DEFAULT_LIMIT = 300;
+/**
+ * NEO-815 — a box's lines load by themselves up to this many (what physically
+ * fits in a box, Jason, 2026-12-13); past it each Dig deeper press reads one
+ * `BOX_LINES_PAGE`. It protects the client from a runaway box. The owner's
+ * desk and a visitor's both stop here.
+ */
+export const BOX_LINES_AUTOLOAD = 5000;
+/** A box's lines per read (the server's `MAX_CONTAINER_PAGE`), and what one Dig deeper press adds past `BOX_LINES_AUTOLOAD`. */
+export const BOX_LINES_PAGE = 200;
 /** `useSetCards` when no limit is asked for. */
 export const SET_CARDS_DEFAULT_LIMIT = 300;
 

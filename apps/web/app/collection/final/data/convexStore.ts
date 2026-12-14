@@ -73,6 +73,7 @@ import type {
 import { setLabel } from "@/convex/lib/catalogView";
 import { isOptimisticId, OPTIMISTIC_ID_PREFIX } from "../lineKeys";
 import { variantWords } from "@/lib/collection/variant-words";
+import { assignStableChunks } from "@/lib/collection/stable-chunks";
 import { finishForVariant } from "./finish";
 import { printRunLabel, printRunSpoken } from "./labels";
 import { resizeCopyPhoto, type ResizedPhoto } from "@/lib/collection/copy-photo-resize";
@@ -84,6 +85,7 @@ import { copyPreviewKey, inWords, toEditStart, type RawEditSource } from "@/comp
 import type { PhotoSideSource, PhotoSource } from "@/components/modules/CardPhotoViewer/types";
 
 import {
+  BOX_LINES_PAGE,
   bySlot,
   CollectionStoreContext,
   copiesOnSide,
@@ -434,28 +436,52 @@ function useOwnCards(key: string | null): Map<string, Card | null> | undefined {
   }, [key, requests, results]);
 }
 
-/** The catalog's cards for `cardIds`, aligned: `null` for an id it doesn't hold. */
+/** A chunk's answer, converted once: the same reply array hands back the same cards. */
+const convertedChunks = new WeakMap<object, (Card | null)[]>();
+
+/**
+ * The catalog's cards for `cardIds`, aligned: `null` for an id it doesn't hold.
+ *
+ * NEO-815: the ids are split into chunks of `CARDS_PER_CALL` by
+ * `assignStableChunks`, so an id keeps the chunk it was first given. A box
+ * that pages in 200 lines at a time then changes only its last chunk per
+ * page, instead of every chunk (the ids used to be re-cut from the sorted
+ * list, which re-read the whole box on every page).
+ */
 function useCatalogCards(cardIds: readonly string[] | null): (Card | null)[] | undefined {
   const key = cardIds ? cardIds.join("\n") : null;
-  const requests = useMemo(() => {
-    const ids = key ? key.split("\n") : [];
-    return Object.fromEntries(
-      chunk(ids, CARDS_PER_CALL).map((part, i) => [String(i), { query: api.collectionCatalog.cards, args: { cardIds: part } }]),
-    );
-  }, [key]);
+  const ids = useMemo(() => (key === null ? null : key === "" ? [] : key.split("\n")), [key]);
+  // The assignment is remembered between renders (append-only, so a render that is thrown away leaves it harmless).
+  const [placed] = useState(() => ({ chunks: [] as string[][] }));
+  const chunks = useMemo(() => {
+    if (ids) placed.chunks = assignStableChunks(placed.chunks, ids, CARDS_PER_CALL);
+    return placed.chunks;
+  }, [placed, ids]);
+  const requests = useMemo(
+    () =>
+      Object.fromEntries(
+        chunks.map((part, i) => [String(i), { query: api.collectionCatalog.cards, args: { cardIds: part } }]),
+      ),
+    [chunks],
+  );
   const results = useQueries(requests);
   return useMemo(() => {
-    if (key === null) return undefined;
-    if (key === "") return [];
-    const out: (Card | null)[] = [];
-    for (let i = 0; i < Object.keys(requests).length; i++) {
+    if (ids === null) return undefined;
+    if (ids.length === 0) return [];
+    const byId = new Map<string, Card | null>();
+    for (let i = 0; i < chunks.length; i++) {
       const part = results[String(i)] as (CatalogCardWithPath | null)[] | undefined | Error;
       if (part === undefined) return undefined;
       if (part instanceof Error) throw part;
-      out.push(...part.map(toCardWithPath));
+      let cards = convertedChunks.get(part);
+      if (!cards) {
+        cards = part.map(toCardWithPath);
+        convertedChunks.set(part, cards);
+      }
+      chunks[i].forEach((id, j) => byId.set(id, cards[j] ?? null));
     }
-    return out;
-  }, [key, requests, results]);
+    return ids.map((id) => byId.get(id) ?? null);
+  }, [ids, chunks, results]);
 }
 
 function toCards(raws: CatalogCardWithPath[]): Card[] {
@@ -488,6 +514,21 @@ function toCopy(raw: RawCopy, homes?: Homes): Copy {
     ...(raw.location ? { location: raw.location } : {}),
     notes: raw.notes ?? "",
   };
+}
+
+const copiesMade = new WeakMap<object, { homes: Homes | undefined; copy: Copy }>();
+
+/**
+ * `toCopy`, made once per row the server sent (and per shelf it was read against). A page that lands
+ * leaves the pages before it as the same rows, so a box of thousands of lines hands its tiles the same
+ * `Copy` objects they already drew, and they are not drawn again (NEO-815).
+ */
+function toCopyOnce(raw: RawCopy, homes?: Homes): Copy {
+  const made = copiesMade.get(raw);
+  if (made && made.homes === homes) return made.copy;
+  const copy = toCopy(raw, homes);
+  copiesMade.set(raw, { homes, copy });
+  return copy;
 }
 
 /**
@@ -1070,24 +1111,34 @@ export const CONVEX_DATA: CollectionData = {
     const isTrade = row?.system === "trade";
     const listable = !!row && !isTrade && row.system !== "want";
     const limit = limitOf(options?.limit, CONTAINER_COPIES_DEFAULT_LIMIT);
+    // NEO-815: a box reads `boxLines`, 200 lines a page and never its own container
+    // document, so a count patch (every write makes one) re-runs no page of a box
+    // being watched. Every other container keeps `copiesInContainer`.
+    const isBox = listable && row.kind === "box";
     const inContainer = usePagedUpTo(
       api.collection.copiesInContainer,
-      listable ? { containerId: row!._id } : "skip",
+      listable && !isBox ? { containerId: row!._id } : "skip",
       limit,
+    );
+    const boxPages = usePagedUpTo(
+      api.collection.boxLines,
+      isBox ? { containerId: row!._id } : "skip",
+      limit,
+      BOX_LINES_PAGE,
     );
     const trade = usePagedUpTo(api.collection.tradeCopies, isTrade ? {} : "skip", limit);
     return useMemo((): ContainerCopies | undefined => {
       if (containerId === null || row === undefined || !homes) return undefined;
       if (row === null || row.system === "want") return { copies: [], truncated: false };
-      const pages = isTrade ? trade : inContainer;
+      const pages = isTrade ? trade : isBox ? boxPages : inContainer;
       if (pages === undefined) return undefined;
-      const copies = pages.results.slice(0, limit).map((r) => toCopy(r, homes));
+      const copies = pages.results.slice(0, limit).map((r) => toCopyOnce(r, homes));
       return {
         // The trade pile spans collection and inventory: box copies stay (`inCollection` in `./store`).
         copies: bySlot(copies),
         truncated: pages.results.length > limit || !pages.exhausted,
       };
-    }, [containerId, row, isTrade, trade, inContainer, limit, homes]);
+    }, [containerId, row, isTrade, isBox, trade, boxPages, inContainer, limit, homes]);
   },
 
   useTradeCopies(options) {
@@ -1417,20 +1468,22 @@ function useScopedHome(): RawCopy["homeId"] | undefined {
 
 /**
  * A paginated read, loaded page by page until it holds `limit` rows or runs
- * out. `undefined` until the first page is in (and for `"skip"`).
+ * out. `undefined` until the first page is in (and for `"skip"`). `pageSize`
+ * is the rows a page asks for (default `PAGE_SIZE`; a box's lines take 200).
  */
 function usePagedUpTo<Query extends PaginatedQueryReference>(
   query: Query,
   args: PaginatedQueryArgs<Query> | "skip",
   limit: number,
+  pageSize = PAGE_SIZE,
 ): { results: PaginatedQueryItem<Query>[]; exhausted: boolean } | undefined {
-  const pages = usePaginatedQuery(query, args, { initialNumItems: Math.min(PAGE_SIZE, limit) });
+  const pages = usePaginatedQuery(query, args, { initialNumItems: Math.min(pageSize, limit) });
   const canLoadMore = pages.status === "CanLoadMore";
   const count = pages.results.length;
   const { loadMore } = pages;
   useEffect(() => {
-    if (canLoadMore && count < limit) loadMore(Math.min(PAGE_SIZE, limit - count));
-  }, [canLoadMore, count, limit, loadMore]);
+    if (canLoadMore && count < limit) loadMore(Math.min(pageSize, limit - count));
+  }, [canLoadMore, count, limit, loadMore, pageSize]);
   const skipped = args === "skip";
   const loading = pages.status === "LoadingFirstPage";
   const exhausted = pages.status === "Exhausted";
@@ -1755,6 +1808,7 @@ function applyChange(local: OptimisticLocalStore, change: Change) {
     local.setQuery(api.collection.copiesInVariant, args, patchRows(value!, change, keepFor(args), true));
   }
   patchPaged(local, api.collection.copiesInContainer, change, (args) => (r) => r.homeId === args.containerId);
+  patchPaged(local, api.collection.boxLines, change, (args) => (r) => r.homeId === args.containerId);
   patchPaged(local, api.collection.tradeCopies, change, () => (r) => r.upForTrade === true);
   patchInventory(local, change, ofCard === undefined ? undefined : patchRows(ofCard, change, () => true, true));
 
@@ -1888,6 +1942,7 @@ function cardRows(local: OptimisticLocalStore, cardId: string): RawCopy[] {
   };
   for (const { value } of local.getAllQueries(api.collection.copiesInVariant)) take(value);
   for (const pages of pageGroups(local, api.collection.copiesInContainer).values()) for (const p of pages) take(p.value.page);
+  for (const pages of pageGroups(local, api.collection.boxLines).values()) for (const p of pages) take(p.value.page);
   for (const pages of pageGroups(local, api.collection.tradeCopies).values()) for (const p of pages) take(p.value.page);
   return [...out.values()];
 }

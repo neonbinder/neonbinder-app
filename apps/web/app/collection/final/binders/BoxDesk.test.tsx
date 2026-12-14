@@ -73,6 +73,34 @@ function renderBox(
 
 const cardButton = (re: RegExp) => screen.getByRole("button", { name: re });
 
+describe("a box that draws behind its lines (NEO-815)", () => {
+  const view = (copies: Copy[], found: string | null) => (
+    <Theme>
+      <DndContext>
+        <BoxDesk box={BOX} copies={copies} cards={byId} truncated={false} found={found} draggingId={null} onPlace={vi.fn(async (c: Copy) => c.id)} onOpen={vi.fn()} onMore={vi.fn()} />
+      </DndContext>
+    </Theme>
+  );
+
+  it("focuses the card a hunt led to even when its line lands in the desk a render after the hunt does", async () => {
+    const { rerender } = render(view([line("a", c0, 0)], null));
+    // The hunt says "b" before the box has been told about its line.
+    rerender(view([line("a", c0, 0)], "b"));
+    expect(document.activeElement).toBe(document.body);
+    rerender(view([line("a", c0, 0), line("b", c1, 0)], "b"));
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector('[data-box-copy="b"]')));
+  });
+
+  it("does not take focus back for a found card on every page that lands after it", async () => {
+    const { rerender } = render(view([line("a", c0, 0), line("b", c1, 0)], "b"));
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector('[data-box-copy="b"]')));
+    act(() => (document.activeElement as HTMLElement).blur());
+    rerender(view([line("a", c0, 0), line("b", c1, 0), line("c", c2, 0)], "b"));
+    await act(async () => {});
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
 describe("an open box", () => {
   it("draws five rows, each counting its cards, and the strip for cards in no row", () => {
     renderBox([line("a", c0, 0), line("b", c1, 0, { quantity: 3 }), line("c", c2, 4), line("d", c2)]);
