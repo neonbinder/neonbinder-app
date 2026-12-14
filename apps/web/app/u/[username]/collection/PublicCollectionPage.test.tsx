@@ -1314,6 +1314,30 @@ describe("embedded on the profile (NEO-829)", () => {
     expect(screen.getByText("1 card")).toBeTruthy();
   });
 
+  it("an embedded Want List draws a tile per wanted card, under its count line and no heading", () => {
+    queries.shelf = { count: { copies: 2, lines: 2 } };
+    queries.copies = [
+      { key: "w1", card: CARD },
+      { key: "w2", card: second },
+    ];
+    renderEmbedded({ kind: "want-list" });
+    expect(screen.queryByRole("heading")).toBeNull();
+    expect(screen.getByText("2 cards")).toBeTruthy();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByText("1985 Topps #1 Dwight Gooden")).toBeTruthy();
+    expect(screen.getByText("1985 Topps #2 Darryl Strawberry")).toBeTruthy();
+    expect(screen.queryByText("Nothing on the Want List right now.")).toBeNull();
+  });
+
+  it("an embedded empty Want List says so and draws no tiles", () => {
+    queries.shelf = { count: { copies: 0, lines: 0 } };
+    queries.copies = [];
+    renderEmbedded({ kind: "want-list" });
+    expect(screen.getByText("Nothing on the Want List right now.")).toBeTruthy();
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+    expect(screen.queryByRole("heading")).toBeNull();
+  });
+
   it("the embedded cover says the keys work with focus in the binder", () => {
     setScreen({ wide: true });
     shareBinder([{ key: "a", quantity: 1, slot: 0, card: CARD }]);
