@@ -18,7 +18,7 @@ import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import schema from "./schema";
-import { SMALL_STREAM_LINES, BOX_PAGE_LINES, BOX_PAGE_LINES_FALLBACK, BOX_SECTION_LIST_PAGE } from "./boxPages";
+import { SMALL_STREAM_LINES, BOX_PAGE_LINES, BOX_PAGE_LINES_FALLBACK, BOX_SECTION_LIST_PAGE, readBoxPage } from "./boxPages";
 import { insertTestCard } from "../lib/testing/card-row";
 import { compareCardNumbers } from "../lib/cards/card-number";
 import { compareSectionWalks } from "../lib/collection/box-order";
@@ -514,6 +514,135 @@ describe("boxSectionPage: row mode reads in the order the small box is drawn", (
     expect(page.copies.map((c) => c.cardId)).toEqual([ids.c1, ids.c1v, ids.c2]);
     expect(read.ids).toHaveLength(3);
   });
+});
+
+/**
+ * A row of `sets` sets, one Base variant, one card and one line each, all in
+ * row `slot`. The names are drawn out of creation order, so the order a row is
+ * read in (year, name) is not the order the section rows sit in the index.
+ */
+async function makeCrowdedRow(t: T, sets: number, slot: number): Promise<World> {
+  const next = rng(91);
+  const me = t.withIdentity(ME);
+  const { containerId: boxId } = await me.mutation(api.collectionContainers.create, { kind: "box", name: "Crowded box" });
+  const made = await t.run(async (ctx) => {
+    const NOW = 1_700_000_000_000;
+    const row = async (level: Doc<"selectorOptions">["level"], value: string, parentId?: Id<"selectorOptions">, extra: Record<string, unknown> = {}) =>
+      await ctx.db.insert("selectorOptions", {
+        level,
+        value,
+        platformData: {},
+        isCustom: false,
+        children: [],
+        ...(parentId ? { parentId } : {}),
+        lastUpdated: NOW,
+        ...extra,
+      } as never);
+    const ownerId = (await ctx.db.get(boxId))!.ownerId;
+    const sportId = await row("sport", "Baseball", undefined, { hasCards: true });
+    const years = new Map<string, Id<"selectorOptions">>();
+    const cards: Card[] = [];
+    const copies: Copy[] = [];
+    const order = Array.from({ length: sets }, (_, i) => ({ i, r: next() })).sort((a, b) => a.r - b.r).map((x) => x.i);
+    for (const i of order) {
+      const year = String(2000 + (i % 3));
+      let yearId = years.get(year);
+      if (!yearId) {
+        yearId = await row("year", year, sportId, { hasCards: true });
+        years.set(year, yearId);
+      }
+      const name = `Crowd ${String(i).padStart(5, "0")}`;
+      const setId = await row("setName", name, yearId);
+      const variantId = await row("variantType", "Base", setId, { cardCount: 1 });
+      const cardId = await insertTestCard(ctx, {
+        selectorOptionId: variantId,
+        cardNumber: "1",
+        cardName: "1",
+        playerIds: [],
+        platformData: {},
+        isCustom: false,
+        sortOrder: 0,
+        lastUpdated: 0,
+      } as never);
+      cards.push({
+        id: cardId,
+        set: { id: setId as string, name, season: year, year: Number.parseInt(year, 10), brand: { id: "b", name: "Topps" }, sport: { id: sportId as string, name: "Baseball" } },
+        variant: {
+          id: variantId as string,
+          kind: "base",
+          name: null,
+          insertName: null,
+          displayName: null,
+          insertDisplayName: null,
+          printRun: null,
+          order: 0,
+          path: { typeId: "t", variantId: null, subVariantId: null },
+          finish: { kind: "standard" as const },
+        },
+        cardNumber: "1",
+        players: [],
+        teams: [],
+        printRun: null,
+        unnumberedPrintRun: null,
+        features: [],
+        cardVariation: null,
+        isVariation: false,
+        sortOrder: 0,
+        finish: { kind: "standard" },
+      } as unknown as Card);
+      const copyId = await ctx.db.insert("collectionCopies", { ownerId, cardId, setId, variantId, homeId: boxId, slot, quantity: 1, lastUpdated: NOW } as never);
+      copies.push({ id: copyId, cardId, homeId: boxId, quantity: 1, slot } as unknown as Copy);
+    }
+    await writeSections(ctx, ownerId, boxId);
+    return { ownerId, slug: (await ctx.db.get(boxId))!.slug ?? "", cards, copies };
+  });
+  return {
+    ownerId: made.ownerId,
+    boxId,
+    slug: made.slug,
+    cards: new Map(made.cards.map((c) => [c.id as string, c])),
+    copies: made.copies,
+    variantOf: new Map(),
+  };
+}
+
+describe("boxSectionPage: a row with more section rows than a read takes leaves no set out", () => {
+  test("a row of 3,100 sets (past the old 3,000-row read) pages every line exactly once, in boxRows order", async () => {
+    const t = convexTest(schema, modules);
+    const world = await makeCrowdedRow(t, 3100, 1);
+    const me = t.withIdentity(ME);
+    const sections = await listSections(me, world.boxId);
+    expect(sections.sections.filter((s) => s.slot === 1)).toHaveLength(3100);
+    const want = clientRows(world)["1"];
+    expect(want).toHaveLength(3100);
+    const read = await readPile(me, world.boxId, { kind: "row", slot: 1 }, 200);
+    expect(new Set(read.ids).size).toBe(read.ids.length);
+    expect(read.ids).toHaveLength(3100);
+    expect(read.ids).toEqual(want);
+  }, 600_000);
+
+  test("reading a row's sections a few at a time, whatever the chunk, gives the same pages as boxRows", async () => {
+    const t = convexTest(schema, modules);
+    const world = await makeWorld(t, 7);
+    const want = clientRows(world);
+    for (const chunk of [0, 1, 2, 3, 5, 1000]) {
+      for (const slot of [2, null] as const) {
+        const ids: string[] = [];
+        let cursor: string | null = null;
+        for (let pages = 0; pages < 400; pages++) {
+          const at: string | null = cursor;
+          const page = await t.run(async (ctx) => {
+            const home = (await ctx.db.get(world.boxId))!;
+            return await readBoxPage(ctx, home, { pile: { kind: "row", slot }, cursor: at, numItems: 37 }, BOX_PAGE_LINES, undefined, chunk);
+          });
+          ids.push(...page.groups.flatMap((g) => g.copies.map((c) => c._id as string)));
+          if (page.done) break;
+          cursor = page.cursor;
+        }
+        expect(ids).toEqual(want[slot === null ? "none" : String(slot)]);
+      }
+    }
+  }, 300_000);
 });
 
 describe("boxSectionPage: section mode reads one variant in the box's flow order", () => {

@@ -66,8 +66,12 @@ type ContainerRow = Doc<"collectionContainers">;
 type CardRow = Doc<"cardChecklist">;
 type CopyRow = Doc<"collectionCopies">;
 
-/** Section rows a row page reads at most, to order the row's sets. */
-export const MAX_BOX_SECTIONS = 3000;
+/**
+ * Section rows one read of a row's sections takes. A row page reads every
+ * section row the row has, `BOX_ROW_SECTION_CHUNK` at a time, to order the row's
+ * sets: none is ever left out, and no one read is larger than this.
+ */
+export const BOX_ROW_SECTION_CHUNK = 1000;
 /** Section rows one `boxSectionList` call returns at most. */
 export const BOX_SECTION_LIST_PAGE = 1000;
 /** Lines one page returns at most. */
@@ -671,6 +675,7 @@ export async function readBoxPage(
   args: BoxPageArgs,
   cap: number = BOX_PAGE_LINES,
   reader: CatalogReader = new CatalogReader(ctx),
+  sectionChunk: number = BOX_ROW_SECTION_CHUNK,
 ): Promise<RawBoxPage> {
   if (home.kind !== "box" || home.sections?.state !== "built") return EMPTY_RAW;
   const room = Math.max(1, Math.min(Number.isFinite(args.numItems) ? Math.floor(args.numItems) : 1, cap));
@@ -678,10 +683,58 @@ export async function readBoxPage(
   if (args.pile.kind === "row") {
     const slot = args.pile.slot ?? undefined;
     const env: Env = { ctx, ownerId: home.ownerId, homeId: home._id, anySlot: false, slot };
-    return await readRow(env, reader, args.fromSet ?? null, cursor, room);
+    return await readRow(env, reader, args.fromSet ?? null, cursor, room, sectionChunk);
   }
   const env: Env = { ctx, ownerId: home.ownerId, homeId: home._id, anySlot: true, slot: undefined };
   return await readSection(env, args.pile, cursor, room);
+}
+
+/**
+ * Every section row of the row `env.slot`, in index order (set, variant),
+ * `chunk` at a time. The sets are ordered by year and name, which the index does
+ * not hold, so a page needs all of a row's sets; reading them in chunks leaves
+ * none out however many a row has. The chunk's last set is finished first (its
+ * remaining variants), then the next sets follow, so a set's variants are never
+ * split across a read. A row's private (set-less) section sorts first and there
+ * is one of it, so a chunk of at least two never ends on it.
+ */
+async function forEachRowSection(
+  env: Env,
+  chunk: number,
+  visit: (row: Doc<"collectionBoxSections">) => void,
+): Promise<void> {
+  const { ctx, ownerId, homeId } = env;
+  const size = Math.max(2, Math.floor(chunk));
+  let batch = await ctx.db
+    .query("collectionBoxSections")
+    .withIndex("by_owner_home_slot_set_variant", (q) => q.eq("ownerId", ownerId).eq("homeId", homeId).eq("slot", env.slot))
+    .take(size);
+  for (;;) {
+    for (const row of batch) visit(row);
+    if (batch.length < size) return;
+    const last = batch[batch.length - 1];
+    const lastSet = last.setId;
+    if (!lastSet) return;
+    const rest = last.variantId
+      ? await ctx.db
+          .query("collectionBoxSections")
+          .withIndex("by_owner_home_slot_set_variant", (q) =>
+            q.eq("ownerId", ownerId).eq("homeId", homeId).eq("slot", env.slot).eq("setId", lastSet).gt("variantId", last.variantId!),
+          )
+          .take(size)
+      : [];
+    const next =
+      rest.length < size
+        ? await ctx.db
+            .query("collectionBoxSections")
+            .withIndex("by_owner_home_slot_set_variant", (q) =>
+              q.eq("ownerId", ownerId).eq("homeId", homeId).eq("slot", env.slot).gt("setId", lastSet),
+            )
+            .take(size - rest.length)
+        : [];
+    batch = [...rest, ...next];
+    if (batch.length === 0) return;
+  }
 }
 
 async function readRow(
@@ -690,25 +743,20 @@ async function readRow(
   fromSet: string | null,
   cursor: Cursor | null,
   room: number,
+  sectionChunk: number,
 ): Promise<RawBoxPage> {
-  const { ctx, ownerId, homeId } = env;
-  const rows = await ctx.db
-    .query("collectionBoxSections")
-    .withIndex("by_owner_home_slot_set_variant", (q) =>
-      q.eq("ownerId", ownerId).eq("homeId", homeId).eq("slot", env.slot),
-    )
-    .take(MAX_BOX_SECTIONS + 1);
+  const { ctx } = env;
   const bySet = new Map<Id<"selectorOptions">, Map<Id<"selectorOptions">, number>>();
   let hasPrivate = false;
-  for (const row of rows) {
+  await forEachRowSection(env, sectionChunk, (row) => {
     if (!row.setId || !row.variantId) {
       hasPrivate = true;
-      continue;
+      return;
     }
     const variants = bySet.get(row.setId) ?? new Map<Id<"selectorOptions">, number>();
     variants.set(row.variantId, (variants.get(row.variantId) ?? 0) + row.lines);
     bySet.set(row.setId, variants);
-  }
+  });
   const sets: RowSet[] = [];
   for (const [id, variants] of bySet) {
     const ref = await reader.setRef(id);
