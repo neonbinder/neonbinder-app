@@ -14,7 +14,7 @@
  * they follow from the slots its copies hold.
  */
 
-import { cardLabel, compareCardNumbers, compareCards, playerNames, setLabel, variantLabel } from "../data/labels";
+import { cardLabel, compareCardNumbers, compareCards, playerNames, setLabel, variantLabel, variantSortLabel } from "../data/labels";
 import {
   BOX_ROWS,
   POCKETS_PER_PAGE,
@@ -146,27 +146,36 @@ export function cardsOnPages(pages: PageModel[]): CardId[] {
   return [...seen];
 }
 
-/** The checklist section a card files under: each insert alone, parallels together. */
+/** The checklist section a card files under: each insert alone, parallels together. Its name, as a collector reads it. */
 export function sectionOf(card: Card): string {
   if (card.variant.kind === "base") return "Base";
   if (card.variant.kind === "parallel") return "Parallels";
   return variantLabel(card.variant);
 }
 
+/** `sectionOf` on NB's full names: what pages group by, so a Display Name never merges or splits a section (NEO-816). */
+function sectionKeyOf(card: Card): string {
+  if (card.variant.kind === "base") return "Base";
+  if (card.variant.kind === "parallel") return "Parallels";
+  return variantSortLabel(card.variant);
+}
+
 /** Cards in checklist order, a fresh run of pages for each section. */
 function sectionedPages(cards: Card[], toPocket: (c: Card) => PocketModel): PageModel[] {
   const pages: PageModel[] = [];
   let run: Card[] = [];
+  let currentKey: string | null = null;
   let current: string | null = null;
   const flush = () => {
     if (run.length) pages.push(...paginate(run.map(toPocket), current));
     run = [];
   };
   for (const card of cards) {
-    const s = sectionOf(card);
-    if (s !== current) {
+    const key = sectionKeyOf(card);
+    if (key !== currentKey) {
       flush();
-      current = s;
+      currentKey = key;
+      current = sectionOf(card);
     }
     run.push(card);
   }
@@ -726,7 +735,7 @@ export function compareBoxCards(a: Card, b: Card): number {
       ? 0
       : BOX_KIND_ORDER[a.variant.kind] - BOX_KIND_ORDER[b.variant.kind] ||
         a.variant.order - b.variant.order ||
-        variantLabel(a.variant).localeCompare(variantLabel(b.variant))) ||
+        variantSortLabel(a.variant).localeCompare(variantSortLabel(b.variant))) ||
     Number(a.cardVariation !== null) - Number(b.cardVariation !== null)
   );
 }

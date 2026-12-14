@@ -12,6 +12,7 @@
  */
 
 import type { VariantRole } from "@/lib/variants/colours";
+import { variantShown } from "./data/labels";
 import type { Card } from "./data/types";
 
 // ---------------------------------------------------------------------------
@@ -128,8 +129,21 @@ export function variantRole(card: Pick<Card, "variant">): VariantRole {
   return "insert";
 }
 
-/** "Pennant Flyers", "Gold Refractor", "Pennant Flyers Gold"; null for Base. */
+/**
+ * "Pennant Flyers", "Gold Refractor", "Pennant Flyers Gold"; null for Base.
+ * The divider and Pick List text: a Display Name stands in for a full name and
+ * an insert the parallel already says is not said twice (NEO-816). Never a sort
+ * key; that is `variantSortName`.
+ */
 export function variantName(card: Pick<Card, "variant">): string | null {
+  const { kind, name } = card.variant;
+  if (kind === "base" || !name) return null;
+  const { insert, parallel } = variantShown(card.variant);
+  return insert ? `${insert} ${parallel}` : parallel;
+}
+
+/** `variantName` on NB's full names, for ordering only: a Display Name never moves a row. */
+export function variantSortName(card: Pick<Card, "variant">): string | null {
   const { kind, name, insertName } = card.variant;
   if (kind === "base" || !name) return null;
   return insertName ? `${insertName} ${name}` : name;
@@ -145,7 +159,7 @@ export function cardVariantWalk(card: Pick<Card, "variant">): VariantWalk {
     // An insert parallel files under its insert; an insert or a parallel under its own name.
     variantGroup: role === "base" ? "" : role === "insertParallel" ? (insertName ?? "") : (name ?? ""),
     variantSub: role === "insertParallel" ? 1 : 0,
-    variantName: variantName(card),
+    variantName: variantSortName(card),
   };
 }
 

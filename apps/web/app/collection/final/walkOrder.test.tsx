@@ -14,6 +14,7 @@ import {
   TITLE_OTHER_SPORT,
   variantName,
   variantRole,
+  variantSortName,
   type SetWalk,
   type VariantWalk,
 } from "./walkOrder";
@@ -27,6 +28,8 @@ function card(opts: {
   kind?: VariantKind;
   name?: string;
   insertName?: string;
+  displayName?: string;
+  insertDisplayName?: string;
 }): Card {
   const kind = opts.kind ?? "base";
   const year = opts.year ?? 2026;
@@ -45,8 +48,8 @@ function card(opts: {
       kind,
       name: kind === "base" ? null : (opts.name ?? null),
       insertName: opts.insertName ?? null,
-      displayName: null,
-      insertDisplayName: null,
+      displayName: opts.displayName ?? null,
+      insertDisplayName: opts.insertDisplayName ?? null,
       printRun: null,
       order: 0,
       path: { typeId: "t", variantId: null, subVariantId: null },
@@ -116,6 +119,41 @@ describe("variantRole and variantName", () => {
     expect(variantName(card({}))).toBeNull();
     expect(variantName(card({ kind: "parallel", name: "Gold", insertName: "Flyers" }))).toBe("Flyers Gold");
     expect(variantName(card({ kind: "insert", name: "Flyers" }))).toBe("Flyers");
+  });
+});
+
+describe("variantName with a Display Name (NEO-816)", () => {
+  it("shows the Display Name in place of the full name, and leaves the sort name on full names", () => {
+    const gold = card({ kind: "parallel", name: "Gold Refractor", displayName: "Gold", insertName: "Flyers", insertDisplayName: "Pennant" });
+    expect(variantName(gold)).toBe("Pennant Gold");
+    expect(variantSortName(gold)).toBe("Flyers Gold Refractor");
+    expect(variantName(card({ kind: "insert", name: "Flyers Autographs", displayName: "Flyers" }))).toBe("Flyers");
+  });
+
+  it("does not repeat an insert the parallel's name already opens with, but keeps it in the sort name", () => {
+    const kanji = card({ kind: "parallel", name: "Anime Kanji", insertName: "Anime" });
+    expect(variantName(kanji)).toBe("Anime Kanji");
+    expect(variantSortName(kanji)).toBe("Anime Anime Kanji");
+  });
+
+  it("keeps the real prod pair doubled", () => {
+    const insertName = "1991 Topps Baseball 35th Anniversary (Series One)";
+    const name = '1991 Topps Baseball 35th Anniversary"The Real One" (Series One)';
+    expect(variantName(card({ kind: "parallel", name, insertName }))).toBe(`${insertName} ${name}`);
+  });
+
+  it("walks in the same order with or without a Display Name", () => {
+    const rows = [
+      { name: "Alpha", displayName: "Zulu" },
+      { name: "Bravo", displayName: "Alpha" },
+      { name: "Charlie", displayName: undefined },
+    ];
+    const withNames = rows.map((r) => card({ kind: "insert", ...r }));
+    const without = rows.map((r) => card({ kind: "insert", name: r.name }));
+    const order = (cards: Card[]) => [...cards].sort(compareCards).map((c) => c.variant.name);
+    expect(order(withNames.reverse())).toEqual(order(without));
+    expect(order(withNames)).toEqual(["Alpha", "Bravo", "Charlie"]);
+    expect(cardWalkKeys(withNames[0]).variantName).toBe(variantSortName(withNames[0]));
   });
 });
 

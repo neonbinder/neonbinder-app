@@ -117,6 +117,13 @@ describe("variantShownParts", () => {
     ).toEqual({ insert: "35th Anniversary (Series One)", parallel: "35th Anniversary Chrome (Series One)" });
   });
 
+  it("keeps the real prod pair doubled: no space before the quote, and the insert's \"(Series One)\" is not stripped first", () => {
+    const insertName = "1991 Topps Baseball 35th Anniversary (Series One)";
+    const name = '1991 Topps Baseball 35th Anniversary"The Real One" (Series One)';
+    expect(parallelRepeatsInsert(insertName, name)).toBe(false);
+    expect(variantShownParts({ name, insertName })).toEqual({ insert: insertName, parallel: name });
+  });
+
   it("shows a Display Name in place of the full name, on either part", () => {
     expect(
       variantShownParts({

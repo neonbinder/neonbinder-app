@@ -33,6 +33,7 @@ import {
   SORT_KEYS,
   VARIANT_ROLE_LABEL,
   VARIANT_ROLES,
+  shownVariantName,
   variantBreaks,
   variantName,
   variantTag,
@@ -1902,7 +1903,7 @@ function CondensedRow({
   const titleFacts = facts ? null : rowFacts(row);
   const role = facts?.role ?? null;
   const vWord = facts?.variantWord ?? null;
-  const vName = facts?.variantName ?? null;
+  const vName = facts ? shownVariantName(facts) : null;
   const tab = tabbable ? 0 : -1;
   // NEO-598: the cells are dense (the 24px controls set a wide row's height), and the columns
   // size to their content, so on a wide screen a row is one line. Text wraps only where a line
