@@ -2403,6 +2403,19 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
           paginationOpts: { numItems: 10, cursor: null },
         }),
     ],
+    // NEO-815 — the big-box desk's readers and the build's entry point: the caller's own boxes only.
+    ["boxPages.boxSections", (t) => t.query(api.boxPages.boxSections, { containerId: NOT_AN_ID })],
+    [
+      "boxPages.boxSectionPage",
+      (t) =>
+        t.query(api.boxPages.boxSectionPage, {
+          containerId: NOT_AN_ID,
+          pile: { kind: "row", slot: 0 },
+          cursor: null,
+          numItems: 10,
+        }),
+    ],
+    ["collectionCatalog.boxSectionLabels", (t) => t.query(api.collectionCatalog.boxSectionLabels, { variantIds: [] })],
     [
       "collection.tradeCopies",
       (t) => t.query(api.collection.tradeCopies, { paginationOpts: { numItems: 10, cursor: null } }),
@@ -2544,6 +2557,9 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
       () => t.mutation(api.collectionWants.set, { cardId: ids.cardId, on: true }),
       // NEO-378
       () => t.mutation(api.commonPrices.set, { variantId: ids.variantId, priceCents: 25 }),
+      // NEO-815 — the big-box build's entry point: the owner's own box, signed in.
+      () => t.mutation(api.collectionBoxSections.ensureBoxSections, { containerId: ids.boxId }),
+      () => t.mutation(api.collectionBoxSections.ensureBoxSections, { containerId: ids.boxId, rebuild: true }),
       // NEO-364
       () => t.mutation(api.collectionInventory.setBoxQuantity, { cardId: ids.cardId, boxId: ids.boxId, quantity: 2 }),
       () =>
@@ -2833,6 +2849,28 @@ describe("NEO-360: the public share-link reads are public by intent; the switche
           paginationOpts: { numItems: 10, cursor: null },
         }),
     ],
+    // NEO-815 — a big public box: counts, pages of lines, labels, one line by its key.
+    ["publicCollection.boxSections", (t) => t.query(api.publicCollection.boxSections, { username: "nobody", path: "x-abcdef" })],
+    [
+      "publicCollection.boxSectionPage",
+      (t) =>
+        t.query(api.publicCollection.boxSectionPage, {
+          username: "nobody",
+          path: "x-abcdef",
+          pile: { kind: "row", slot: 0 },
+          cursor: null,
+          numItems: 10,
+        }),
+    ],
+    [
+      "publicCollection.boxSectionLabels",
+      (t) => t.query(api.publicCollection.boxSectionLabels, { username: "nobody", path: "x-abcdef", variantIds: [] }),
+    ],
+    [
+      "publicCollection.boxCopy",
+      (t) => t.query(api.publicCollection.boxCopy, { username: "nobody", path: "x-abcdef", cardId: "x", key: "y" }),
+    ],
+    ["publicCollection.startBoxSort", (t) => t.mutation(api.publicCollection.startBoxSort, { username: "nobody", path: "x-abcdef" })],
     ["publicCollection.shelf", (t) => t.query(api.publicCollection.shelf, { username: "nobody", shelf: "trade" })],
     ["publicCollection.shelves", (t) => t.query(api.publicCollection.shelves, { username: "nobody" })],
     [
@@ -2854,9 +2892,29 @@ describe("NEO-360: the public share-link reads are public by intent; the switche
     await expect(call(t)).resolves.toBeDefined();
   });
 
-  test("publicCollection.ts holds no mutation or action", () => {
+  test("publicCollection.ts holds no action and one mutation: startBoxSort, which only schedules a build", () => {
     const src = readFileSync(join(__dirname, "publicCollection.ts"), "utf8");
-    expect(src).not.toMatch(/\b(mutation|action|internalMutation|internalAction)\(\{/);
+    expect(src).not.toMatch(/\b(action|internalMutation|internalAction)\(\{/);
+    // NEO-815 — the one public write: idempotent, a public box only, and it starts nothing else.
+    const mutations = [...src.matchAll(/export const (\w+) = mutation\(\{/g)].map((m) => m[1]);
+    expect(mutations).toEqual(["startBoxSort"]);
+  });
+
+  test("startBoxSort starts nothing for a stranger, a private box or a box that is not big", async () => {
+    const t = convexTest(schema, modules);
+    const me = t.withIdentity({ subject: "collector_startsort_me" });
+    await me.mutation(api.publicProfile.upsertPublicProfile, { username: "sorter" });
+    const { containerId } = await me.mutation(api.collectionContainers.create, { kind: "box", name: "Quiet" });
+    const path = (await t.run(async (ctx) => (await ctx.db.get(containerId))!.slug))!;
+    await t.run(async (ctx) => ctx.db.patch(containerId, { sections: undefined, count: { lines: 5000, copies: 5000 } }));
+    // Private: nothing starts, whoever asks.
+    await t.mutation(api.publicCollection.startBoxSort, { username: "sorter", path });
+    expect(await t.run(async (ctx) => (await ctx.db.get(containerId))!.sections)).toBeFalsy();
+    // Public but not big: nothing starts.
+    await me.mutation(api.collectionContainers.setVisibility, { containerId, visibility: "public" });
+    await t.run(async (ctx) => ctx.db.patch(containerId, { count: { lines: 2000, copies: 2000 } }));
+    await t.mutation(api.publicCollection.startBoxSort, { username: "sorter", path });
+    expect(await t.run(async (ctx) => (await ctx.db.get(containerId))!.sections)).toBeFalsy();
   });
 
   test("the share switches reject an anonymous caller", async () => {

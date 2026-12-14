@@ -53,6 +53,7 @@ import type * as backfillVariantTypeRole from "../backfillVariantTypeRole.js";
 import type * as baseMatchProbe from "../baseMatchProbe.js";
 import type * as binderFits from "../binderFits.js";
 import type * as binderRules from "../binderRules.js";
+import type * as boxPages from "../boxPages.js";
 import type * as brandRehome from "../brandRehome.js";
 import type * as brandView from "../brandView.js";
 import type * as browserAudience from "../browserAudience.js";
@@ -434,6 +435,7 @@ declare const fullApi: ApiFromModules<{
   baseMatchProbe: typeof baseMatchProbe;
   binderFits: typeof binderFits;
   binderRules: typeof binderRules;
+  boxPages: typeof boxPages;
   brandRehome: typeof brandRehome;
   brandView: typeof brandView;
   browserAudience: typeof browserAudience;

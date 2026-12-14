@@ -1,0 +1,773 @@
+/**
+ * NEO-815 — the readers of a big box (a box over `BIG_BOX_LINES` lines), the
+ * collector's own side. The visitor's twins live in `publicCollection.ts` and
+ * share `readBoxPage` and `readBoxSections` below.
+ *
+ *   - `boxSections` (subscribed): the box's section rows
+ *     (`collectionBoxSections`), counts only, or how far the build has got.
+ *   - `boxSectionPage` (read once, on demand): one page of one pile's lines, in
+ *     the order the small box draws them. Never subscribed: it reads about a
+ *     thousand documents.
+ *
+ * ## What a page reads
+ *
+ * Order is read live from NB's rows, never stored (product rule 9).
+ *
+ *   - Row mode (a pile is a row of the box): sets in box order (year, name,
+ *     id; `lib/collection/box-order`), and inside a set the row's variants
+ *     merged by card number, then variant rank (`compareBoxStreamKeys`).
+ *   - Section mode (a pile is one set/variant of a box sorted by set): that one
+ *     variant's lines, across every row, in the checklist's own order.
+ *
+ * Each variant with lines in the pile is a stream in the checklist's own order
+ * (`cardChecklist.sortOrder`, then creation time). A SMALL stream (at most
+ * `SMALL_STREAM_LINES` lines of the variant in this box) is read whole from the
+ * copies index, in one go. A BIG one walks the catalog on
+ * `by_selector_option_and_sort` and probes each card's copies on
+ * `by_owner_and_card`, `SCAN_BATCH` cards at a time. The merge emits a card
+ * only up to the lowest point the unfinished big streams have scanned to (their
+ * frontier), so a card is never emitted ahead of one a stream has yet to
+ * reach.
+ *
+ * The cursor is JSON: the set the page stopped in and, per stream, the last
+ * card position consumed (`sortOrder`, `_creationTime`). It holds positions
+ * only, no card data, so a rename or an add between pages cannot skip or
+ * double a card.
+ *
+ * Every function checks the caller (`requireSignedIn`) and reads only under the
+ * caller's own index prefix, so another collector's box id reads as nothing.
+ */
+
+import { v } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
+import { query } from "./_generated/server";
+import { requireSignedIn } from "./auth";
+import { MAX_LINES_PER_CARD, copyOut, copyValidator } from "./collection";
+import { CatalogReader, catalogCardWithPathValidator } from "./lib/catalogView";
+import {
+  BOX_KIND_ORDER,
+  compareBoxSets,
+  compareBoxStreamKeys,
+  variantSortLabel,
+  type BoxStreamKey,
+} from "../lib/collection/box-order";
+import { variantWords } from "../lib/collection/variant-words";
+
+type ContainerRow = Doc<"collectionContainers">;
+type CardRow = Doc<"cardChecklist">;
+type CopyRow = Doc<"collectionCopies">;
+type SectionRow = Doc<"collectionBoxSections">;
+
+/** Section rows the subscribed read returns at most. */
+export const MAX_BOX_SECTIONS = 3000;
+/** Lines one page returns at most. */
+export const BOX_PAGE_LINES = 200;
+/** The page size when a 200-line page would pass `MAX_PAGE_BYTES`. */
+export const BOX_PAGE_LINES_FALLBACK = 120;
+/** A page's answer, serialised, past which the page is read again at the fallback size. */
+export const MAX_PAGE_BYTES = 2 * 1024 * 1024;
+/** Catalog cards one page scans at most once it has a line to show. */
+export const BOX_PAGE_SCAN = 400;
+/** Catalog cards a page scans at most while it has found nothing yet. */
+export const BOX_PAGE_SCAN_HARD = 2400;
+/** A variant with at most this many lines in the box is read whole. */
+export const SMALL_STREAM_LINES = 300;
+/** Catalog cards one scan step reads. */
+export const SCAN_BATCH = 50;
+/** Lines of private cards one page reads at most, before it filters by row. */
+const PRIVATE_READ = 2000;
+
+// ───────────────────────────────────────────────────────────────────────────
+// Validators
+// ───────────────────────────────────────────────────────────────────────────
+
+/** One stored count, as the desk reads it. Never an owner or box id. */
+export const boxSectionOutValidator = v.object({
+  slot: v.union(v.number(), v.null()),
+  setId: v.union(v.string(), v.null()),
+  variantId: v.union(v.string(), v.null()),
+  lines: v.number(),
+  copies: v.number(),
+});
+
+/**
+ * A box's counts. `absent`: not built yet (the desk starts the build);
+ * `building`: counted so far; `built`: every section row, `truncated` when the
+ * box has more than `MAX_BOX_SECTIONS`.
+ */
+export const boxSectionsValidator = v.union(
+  v.object({ state: v.literal("absent") }),
+  v.object({ state: v.literal("building"), sortedLines: v.number(), totalLines: v.union(v.number(), v.null()) }),
+  v.object({ state: v.literal("built"), sections: v.array(boxSectionOutValidator), truncated: v.boolean() }),
+);
+
+export const pileValidator = v.union(
+  v.object({ kind: v.literal("row"), slot: v.union(v.number(), v.null()) }),
+  v.object({ kind: v.literal("section"), setId: v.union(v.string(), v.null()), variantId: v.union(v.string(), v.null()) }),
+);
+export type Pile = typeof pileValidator.type;
+
+// ───────────────────────────────────────────────────────────────────────────
+// The subscribed read
+// ───────────────────────────────────────────────────────────────────────────
+
+/**
+ * `home`'s section rows, or how far the build is. Reads only the box's own
+ * section rows, at most `MAX_BOX_SECTIONS + 1`. The caller has already checked
+ * that `home` is a box the reader may see.
+ */
+export async function readBoxSections(ctx: QueryCtx, home: ContainerRow): Promise<typeof boxSectionsValidator.type> {
+  const state = home.sections;
+  if (!state) return { state: "absent" };
+  const totalLines = home.count?.lines ?? null;
+  if (state.state === "building") {
+    // The rows the clearing step has not swept yet are stale: nothing is counted until it walks.
+    if (state.phase === "clear") return { state: "building", sortedLines: 0, totalLines };
+    const rows = await sectionRows(ctx, home);
+    let sorted = 0;
+    for (const row of rows.slice(0, MAX_BOX_SECTIONS)) sorted += row.lines;
+    return { state: "building", sortedLines: sorted, totalLines };
+  }
+  const rows = await sectionRows(ctx, home);
+  const truncated = rows.length > MAX_BOX_SECTIONS;
+  return {
+    state: "built",
+    sections: rows.slice(0, MAX_BOX_SECTIONS).map((row) => ({
+      slot: row.slot ?? null,
+      setId: row.setId ?? null,
+      variantId: row.variantId ?? null,
+      lines: row.lines,
+      copies: row.copies,
+    })),
+    truncated,
+  };
+}
+
+function sectionRows(ctx: QueryCtx, home: ContainerRow): Promise<SectionRow[]> {
+  return ctx.db
+    .query("collectionBoxSections")
+    .withIndex("by_owner_home_slot_set_variant", (q) => q.eq("ownerId", home.ownerId).eq("homeId", home._id))
+    .take(MAX_BOX_SECTIONS + 1);
+}
+
+/** One of the caller's boxes, or null (a bad id, someone else's, not a box). */
+async function ownBox(ctx: QueryCtx, ownerId: string, raw: string): Promise<ContainerRow | null> {
+  const id = ctx.db.normalizeId("collectionContainers", raw);
+  const row = id ? await ctx.db.get(id) : null;
+  return row && row.ownerId === ownerId && row.kind === "box" ? row : null;
+}
+
+/**
+ * The caller's box's section rows (counts only), subscribed by the big-box
+ * desk. Null for a box that is not theirs.
+ */
+export const boxSections = query({
+  args: { containerId: v.string() },
+  returns: v.union(boxSectionsValidator, v.null()),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    const home = await ownBox(ctx, ownerId, args.containerId);
+    return home ? await readBoxSections(ctx, home) : null;
+  },
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// The page reader
+// ───────────────────────────────────────────────────────────────────────────
+
+type Pos = readonly [number, number];
+
+/** A card and the copy lines of it that this page's pile holds, oldest first. */
+export interface BoxGroup {
+  /** Null for a line of the collector's own (private) card: it has no NB row. */
+  card: CardRow | null;
+  copies: CopyRow[];
+}
+
+export interface RawBoxPage {
+  groups: BoxGroup[];
+  cursor: string | null;
+  done: boolean;
+}
+
+const EMPTY_RAW: RawBoxPage = { groups: [], cursor: null, done: true };
+
+type Cursor = { s?: string; p?: Record<string, Pos>; c?: number };
+
+/** The `s` of a cursor that is in the private-card part of a row. */
+const PRIVATE_SET = "~";
+
+function isPos(x: unknown): x is Pos {
+  return Array.isArray(x) && x.length === 2 && typeof x[0] === "number" && typeof x[1] === "number";
+}
+
+function parseCursor(raw: string | null | undefined): Cursor | null {
+  if (!raw) return null;
+  try {
+    const x = JSON.parse(raw) as unknown;
+    if (!x || typeof x !== "object") return null;
+    const { s, p, c } = x as Record<string, unknown>;
+    const out: Cursor = {};
+    if (typeof s === "string") out.s = s;
+    if (typeof c === "number") out.c = c;
+    if (p && typeof p === "object") {
+      const map: Record<string, Pos> = {};
+      for (const [key, pos] of Object.entries(p)) if (isPos(pos)) map[key] = pos;
+      out.p = map;
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** Is a card at (`sortOrder`, `_creationTime`) strictly after `pos`? */
+function after(card: Pick<CardRow, "sortOrder" | "_creationTime">, pos: Pos | null): boolean {
+  if (!pos) return true;
+  return card.sortOrder !== pos[0] ? card.sortOrder > pos[0] : card._creationTime > pos[1];
+}
+
+interface Env {
+  ctx: QueryCtx;
+  ownerId: string;
+  homeId: Id<"collectionContainers">;
+  /** Row mode: only lines in this row (undefined: in no row). Section mode: every row. */
+  anySlot: boolean;
+  slot: number | undefined;
+}
+
+function slotOk(env: Env, line: Pick<CopyRow, "slot">): boolean {
+  return env.anySlot || line.slot === env.slot;
+}
+
+interface Item {
+  key: BoxStreamKey;
+  pos: Pos;
+  card: CardRow;
+  copies: CopyRow[];
+}
+
+interface Rank {
+  kindRank: number;
+  order: number;
+  label: string;
+}
+
+interface Stream {
+  setId: Id<"selectorOptions">;
+  variantId: Id<"selectorOptions">;
+  rank: Rank;
+  big: boolean;
+  /** Cards found, in the variant's own order, not yet emitted. */
+  items: Item[];
+  /** The last card emitted, or null. */
+  consumed: Pos | null;
+  /** Where the cursor said this stream was. */
+  prior: Pos | null;
+  /** Big streams: the last catalog card scanned. */
+  scanPos: Pos | null;
+  /** The key of the last card scanned; null until the first scan (nothing is known below it). */
+  frontier: BoxStreamKey | null;
+  finished: boolean;
+}
+
+function keyOf(card: CardRow, rank: Rank, variantId: string): BoxStreamKey {
+  return {
+    cardNumber: card.cardNumber,
+    kindRank: rank.kindRank,
+    order: rank.order,
+    label: rank.label,
+    variantId,
+    sortOrder: card.sortOrder,
+    created: card._creationTime,
+  };
+}
+
+/** The variant's lines in this box, at most `SMALL_STREAM_LINES + 1` of them. */
+function variantLines(env: Env, setId: Id<"selectorOptions">, variantId: Id<"selectorOptions">): Promise<CopyRow[]> {
+  return env.ctx.db
+    .query("collectionCopies")
+    .withIndex("by_owner_home_set_variant", (q) =>
+      q.eq("ownerId", env.ownerId).eq("homeId", env.homeId).eq("setId", setId).eq("variantId", variantId),
+    )
+    .take(SMALL_STREAM_LINES + 1);
+}
+
+/** The rows of a box a copy's `slot` can name: five, and "in no row". */
+const BOX_SLOTS: ReadonlyArray<number | undefined> = [undefined, 0, 1, 2, 3, 4];
+
+/**
+ * How many lines of a variant the box holds, over every row, from its section
+ * rows: at most six point reads, never a read of the lines themselves.
+ */
+async function homeLinesOf(env: Env, setId: Id<"selectorOptions">, variantId: Id<"selectorOptions">): Promise<number> {
+  let lines = 0;
+  for (const slot of BOX_SLOTS) {
+    const row = await env.ctx.db
+      .query("collectionBoxSections")
+      .withIndex("by_owner_home_slot_set_variant", (q) =>
+        q.eq("ownerId", env.ownerId).eq("homeId", env.homeId).eq("slot", slot).eq("setId", setId).eq("variantId", variantId),
+      )
+      .first();
+    lines += row?.lines ?? 0;
+  }
+  return lines;
+}
+
+/** A stream over one variant: read whole when the box holds few of it, else walked. */
+async function openStream(
+  env: Env,
+  setId: Id<"selectorOptions">,
+  variantId: Id<"selectorOptions">,
+  rank: Rank,
+  prior: Pos | null,
+): Promise<Stream> {
+  const stream: Stream = {
+    setId,
+    variantId,
+    rank,
+    big: true,
+    items: [],
+    consumed: null,
+    prior,
+    scanPos: prior,
+    frontier: null,
+    finished: false,
+  };
+  if ((await homeLinesOf(env, setId, variantId)) > SMALL_STREAM_LINES) return stream;
+  // Counted small. The count can lag a write; a read that finds more than the bound is still a big stream.
+  const lines = await variantLines(env, setId, variantId);
+  if (lines.length > SMALL_STREAM_LINES) return stream;
+  stream.big = false;
+  stream.finished = true;
+  const byCard = new Map<string, CopyRow[]>();
+  for (const line of lines) {
+    if (!slotOk(env, line)) continue;
+    const list = byCard.get(line.cardId as string);
+    if (list) list.push(line);
+    else byCard.set(line.cardId as string, [line]);
+  }
+  const items: Item[] = [];
+  for (const [rawId, copies] of byCard) {
+    const cardId = env.ctx.db.normalizeId("cardChecklist", rawId);
+    const card = cardId ? await env.ctx.db.get(cardId) : null;
+    if (!card || !after(card, prior)) continue;
+    items.push({ key: keyOf(card, rank, variantId), pos: [card.sortOrder, card._creationTime], card, copies });
+  }
+  items.sort((a, b) => a.pos[0] - b.pos[0] || a.pos[1] - b.pos[1]);
+  stream.items = items;
+  return stream;
+}
+
+/** The catalog cards of a variant after `pos`, in the checklist's own order. */
+async function catalogAfter(env: Env, variantId: Id<"selectorOptions">, pos: Pos | null, n: number): Promise<CardRow[]> {
+  const db = env.ctx.db;
+  if (!pos) {
+    return await db
+      .query("cardChecklist")
+      .withIndex("by_selector_option_and_sort", (q) => q.eq("selectorOptionId", variantId))
+      .take(n);
+  }
+  const same = await db
+    .query("cardChecklist")
+    .withIndex("by_selector_option_and_sort", (q) =>
+      q.eq("selectorOptionId", variantId).eq("sortOrder", pos[0]).gt("_creationTime", pos[1]),
+    )
+    .take(n);
+  if (same.length >= n) return same;
+  const later = await db
+    .query("cardChecklist")
+    .withIndex("by_selector_option_and_sort", (q) => q.eq("selectorOptionId", variantId).gt("sortOrder", pos[0]))
+    .take(n - same.length);
+  return [...same, ...later];
+}
+
+/** Scans one more batch of a big stream's catalog; the number of cards read. */
+async function scan(env: Env, stream: Stream): Promise<number> {
+  const cards = await catalogAfter(env, stream.variantId, stream.scanPos, SCAN_BATCH);
+  for (const card of cards) {
+    const lines = await env.ctx.db
+      .query("collectionCopies")
+      .withIndex("by_owner_and_card", (q) => q.eq("ownerId", env.ownerId).eq("cardId", card._id))
+      .take(MAX_LINES_PER_CARD + 1);
+    const copies = lines.filter((line) => line.homeId === env.homeId && slotOk(env, line));
+    const pos: Pos = [card.sortOrder, card._creationTime];
+    stream.scanPos = pos;
+    stream.frontier = keyOf(card, stream.rank, stream.variantId);
+    if (copies.length > 0) stream.items.push({ key: stream.frontier, pos, card, copies });
+  }
+  if (cards.length < SCAN_BATCH) stream.finished = true;
+  return cards.length;
+}
+
+/** The lower of two frontiers; null (nothing scanned yet) is below every key. */
+function lowerFrontier(a: BoxStreamKey | null, b: BoxStreamKey | null): number {
+  if (a === null || b === null) return Number(a !== null) - Number(b !== null);
+  return compareBoxStreamKeys(a, b);
+}
+
+interface RunState {
+  groups: BoxGroup[];
+  lines: number;
+  scanned: number;
+}
+
+/**
+ * Merges `streams` into `state.groups`, until `cap` lines are in or the streams
+ * are used up, scanning big streams as needed within the scan budget. A card is
+ * emitted only when no OTHER unfinished stream could still hold a card ahead of
+ * it (its key is at or below every such stream's frontier). A page that has
+ * found nothing keeps scanning to `BOX_PAGE_SCAN_HARD`; one that has stops at
+ * `BOX_PAGE_SCAN`. A page that scanned its budget and emitted nothing emits the
+ * smallest head it holds anyway, so every page moves the cursor.
+ */
+async function runMerge(env: Env, streams: Stream[], cap: number, state: RunState): Promise<void> {
+  for (;;) {
+    const unfinished = streams.filter((s) => !s.finished);
+    // The two lowest frontiers: a stream is held back by the lowest one that is not its own.
+    let low: Stream | null = null;
+    let second: Stream | null = null;
+    for (const s of unfinished) {
+      if (!low || lowerFrontier(s.frontier, low.frontier) < 0) {
+        second = low;
+        low = s;
+      } else if (!second || lowerFrontier(s.frontier, second.frontier) < 0) {
+        second = s;
+      }
+    }
+    for (;;) {
+      if (state.lines >= cap) return;
+      let best: Stream | null = null;
+      for (const s of streams) {
+        const head = s.items[0];
+        if (!head) continue;
+        const other = s === low ? second : low;
+        if (other) {
+          if (other.frontier === null || compareBoxStreamKeys(head.key, other.frontier) > 0) continue;
+        }
+        if (!best || compareBoxStreamKeys(head.key, best.items[0].key) < 0) best = s;
+      }
+      if (!best) break;
+      emit(best, state);
+    }
+    if (!low) return;
+    const budget = state.groups.length > 0 ? BOX_PAGE_SCAN : BOX_PAGE_SCAN_HARD;
+    if (state.scanned >= budget) {
+      if (state.groups.length === 0) {
+        let best: Stream | null = null;
+        for (const s of streams) {
+          if (s.items[0] && (!best || compareBoxStreamKeys(s.items[0].key, best.items[0].key) < 0)) best = s;
+        }
+        if (best) emit(best, state);
+      }
+      return;
+    }
+    state.scanned += await scan(env, low);
+  }
+}
+
+function emit(stream: Stream, state: RunState): void {
+  const item = stream.items.shift();
+  if (!item) return;
+  stream.consumed = item.pos;
+  state.groups.push({ card: item.card, copies: item.copies });
+  state.lines += item.copies.length;
+}
+
+/** A stream with nothing left to give. */
+function exhausted(stream: Stream): boolean {
+  return stream.finished && stream.items.length === 0;
+}
+
+/** Where a stream resumes: past what it emitted, and past every empty card it scanned when it holds nothing back. */
+function resumeAt(stream: Stream): Pos | null {
+  if (stream.big && stream.items.length === 0 && stream.scanPos) return stream.scanPos;
+  return stream.consumed ?? stream.prior;
+}
+
+function positionsOf(streams: readonly Stream[]): Record<string, Pos> {
+  const out: Record<string, Pos> = {};
+  for (const s of streams) {
+    const at = resumeAt(s);
+    if (at) out[s.variantId as string] = at;
+  }
+  return out;
+}
+
+/**
+ * The lines of the collector's own (private) cards in this box, oldest first,
+ * after `afterCreated`, at most `room` of them. A private card has no set or
+ * variant (`collectionBoxSections`: one section, last).
+ */
+async function privateLines(
+  env: Env,
+  afterCreated: number,
+  room: number,
+): Promise<{ groups: BoxGroup[]; last: number; done: boolean }> {
+  const groups: BoxGroup[] = [];
+  let last = afterCreated;
+  let read = 0;
+  while (groups.length < room && read < PRIVATE_READ) {
+    const batch = await env.ctx.db
+      .query("collectionCopies")
+      .withIndex("by_owner_home_set_variant", (q) =>
+        q
+          .eq("ownerId", env.ownerId)
+          .eq("homeId", env.homeId)
+          .eq("setId", undefined)
+          .eq("variantId", undefined)
+          .gt("_creationTime", last),
+      )
+      .take(200);
+    read += batch.length;
+    for (const line of batch) {
+      last = line._creationTime;
+      if (!slotOk(env, line)) continue;
+      groups.push({ card: null, copies: [line] });
+      if (groups.length >= room) return { groups, last, done: false };
+    }
+    if (batch.length < 200) return { groups, last, done: true };
+  }
+  return { groups, last, done: false };
+}
+
+/** A set a row holds lines of, ready to order. */
+interface RowSet {
+  id: Id<"selectorOptions">;
+  year: number;
+  name: string;
+  /** variant id → lines of it in this row. */
+  variants: Map<Id<"selectorOptions">, number>;
+}
+
+/** "2024" from a year row's name; 0 when it does not lead with a year (the desk's `yearOf`). */
+function yearOf(name: string | undefined): number {
+  const n = Number.parseInt(name ?? "", 10);
+  return Number.isFinite(n) ? n : 0;
+}
+
+async function rankOf(reader: CatalogReader, variantId: Id<"selectorOptions">): Promise<Rank | null> {
+  const ref = await reader.variantRef(variantId);
+  if (!ref) return null;
+  const words = variantWords({
+    level: ref.level,
+    kind: ref.kind,
+    name: ref.name,
+    insertName: ref.insert?.name ?? null,
+  });
+  return { kindRank: BOX_KIND_ORDER[words.kind], order: 0, label: variantSortLabel(words) };
+}
+
+export interface BoxPageArgs {
+  pile: Pile;
+  fromSet?: string | null;
+  cursor: string | null;
+  numItems: number;
+}
+
+/**
+ * One page of one pile's lines. `home` is a box the caller may read and `ownerId`
+ * its owner; a box whose sections are not built reads as an empty, finished
+ * page (the desk does not spread a pile it has no counts for).
+ */
+export async function readBoxPage(
+  ctx: QueryCtx,
+  home: ContainerRow,
+  args: BoxPageArgs,
+  cap: number = BOX_PAGE_LINES,
+): Promise<RawBoxPage> {
+  if (home.kind !== "box" || home.sections?.state !== "built") return EMPTY_RAW;
+  const room = Math.max(1, Math.min(Number.isFinite(args.numItems) ? Math.floor(args.numItems) : 1, cap));
+  const cursor = parseCursor(args.cursor);
+  if (args.pile.kind === "row") {
+    const slot = args.pile.slot ?? undefined;
+    const env: Env = { ctx, ownerId: home.ownerId, homeId: home._id, anySlot: false, slot };
+    return await readRow(env, args.fromSet ?? null, cursor, room);
+  }
+  const env: Env = { ctx, ownerId: home.ownerId, homeId: home._id, anySlot: true, slot: undefined };
+  return await readSection(env, args.pile, cursor, room);
+}
+
+async function readRow(env: Env, fromSet: string | null, cursor: Cursor | null, room: number): Promise<RawBoxPage> {
+  const { ctx, ownerId, homeId } = env;
+  const rows = await ctx.db
+    .query("collectionBoxSections")
+    .withIndex("by_owner_home_slot_set_variant", (q) =>
+      q.eq("ownerId", ownerId).eq("homeId", homeId).eq("slot", env.slot),
+    )
+    .take(MAX_BOX_SECTIONS + 1);
+  const reader = new CatalogReader(ctx);
+  const bySet = new Map<Id<"selectorOptions">, Map<Id<"selectorOptions">, number>>();
+  let hasPrivate = false;
+  for (const row of rows) {
+    if (!row.setId || !row.variantId) {
+      hasPrivate = true;
+      continue;
+    }
+    const variants = bySet.get(row.setId) ?? new Map<Id<"selectorOptions">, number>();
+    variants.set(row.variantId, (variants.get(row.variantId) ?? 0) + row.lines);
+    bySet.set(row.setId, variants);
+  }
+  const sets: RowSet[] = [];
+  for (const [id, variants] of bySet) {
+    const ref = await reader.setRef(id);
+    if (ref) sets.push({ id, year: yearOf(ref.year?.name ?? ref.season), name: ref.name, variants });
+  }
+  sets.sort((a, b) => compareBoxSets({ id: a.id, year: a.year, name: a.name }, { id: b.id, year: b.year, name: b.name }));
+
+  // Where to start: the cursor's set, else the first set (or the one a hunt names).
+  let index = 0;
+  let priors: Record<string, Pos> = {};
+  let inPrivate = false;
+  let privateAfter = 0;
+  if (cursor?.s === PRIVATE_SET) {
+    inPrivate = true;
+    privateAfter = cursor.c ?? 0;
+    index = sets.length;
+  } else if (cursor?.s) {
+    const at = sets.findIndex((s) => s.id === cursor.s);
+    if (at >= 0) {
+      index = at;
+      priors = cursor.p ?? {};
+    } else {
+      // The set left the row between pages: carry on from where it would stand.
+      const id = ctx.db.normalizeId("selectorOptions", cursor.s);
+      const ref = id ? await reader.setRef(id) : null;
+      if (!id || !ref) return EMPTY_RAW;
+      const gone = { id, year: yearOf(ref.year?.name ?? ref.season), name: ref.name };
+      index = sets.findIndex((s) => compareBoxSets({ id: s.id, year: s.year, name: s.name }, gone) > 0);
+      if (index < 0) index = sets.length;
+    }
+  } else if (fromSet) {
+    const id = ctx.db.normalizeId("selectorOptions", fromSet);
+    const ref = id ? await reader.setRef(id) : null;
+    if (id && ref) {
+      const hunted = { id, year: yearOf(ref.year?.name ?? ref.season), name: ref.name };
+      index = sets.findIndex((s) => compareBoxSets({ id: s.id, year: s.year, name: s.name }, hunted) >= 0);
+      if (index < 0) index = sets.length;
+    }
+  }
+
+  const state: RunState = { groups: [], lines: 0, scanned: 0 };
+  while (!inPrivate && index < sets.length && state.lines < room) {
+    const set = sets[index];
+    const streams: Stream[] = [];
+    for (const variantId of set.variants.keys()) {
+      const rank = await rankOf(reader, variantId);
+      if (!rank) continue;
+      streams.push(await openStream(env, set.id, variantId, rank, priors[variantId as string] ?? null));
+    }
+    await runMerge(env, streams, room, state);
+    if (!streams.every(exhausted)) {
+      return { groups: state.groups, cursor: JSON.stringify({ s: set.id, p: positionsOf(streams) }), done: false };
+    }
+    index += 1;
+    priors = {};
+    if (state.scanned >= BOX_PAGE_SCAN && state.groups.length > 0) break;
+  }
+  if (!inPrivate && index < sets.length) {
+    return { groups: state.groups, cursor: JSON.stringify({ s: sets[index].id }), done: false };
+  }
+  if (!hasPrivate) return { groups: state.groups, cursor: null, done: true };
+  if (state.lines >= room) {
+    return { groups: state.groups, cursor: JSON.stringify({ s: PRIVATE_SET, c: privateAfter }), done: false };
+  }
+  const priv = await privateLines(env, privateAfter, room - state.lines);
+  state.groups.push(...priv.groups);
+  return priv.done
+    ? { groups: state.groups, cursor: null, done: true }
+    : { groups: state.groups, cursor: JSON.stringify({ s: PRIVATE_SET, c: priv.last }), done: false };
+}
+
+async function readSection(
+  env: Env,
+  pile: Extract<Pile, { kind: "section" }>,
+  cursor: Cursor | null,
+  room: number,
+): Promise<RawBoxPage> {
+  const { ctx } = env;
+  if (pile.setId === null && pile.variantId === null) {
+    const priv = await privateLines(env, cursor?.c ?? 0, room);
+    return priv.done
+      ? { groups: priv.groups, cursor: null, done: true }
+      : { groups: priv.groups, cursor: JSON.stringify({ c: priv.last }), done: false };
+  }
+  const setId = pile.setId ? ctx.db.normalizeId("selectorOptions", pile.setId) : null;
+  const variantId = pile.variantId ? ctx.db.normalizeId("selectorOptions", pile.variantId) : null;
+  if (!setId || !variantId) return EMPTY_RAW;
+  const prior = cursor?.p?.[variantId as string] ?? null;
+  // One variant is its own order: no rank to merge against, and every row's lines count.
+  const stream = await openStream(env, setId, variantId, { kindRank: 0, order: 0, label: "" }, prior);
+  const state: RunState = { groups: [], lines: 0, scanned: 0 };
+  await runMerge(env, [stream], room, state);
+  return exhausted(stream)
+    ? { groups: state.groups, cursor: null, done: true }
+    : { groups: state.groups, cursor: JSON.stringify({ p: positionsOf([stream]) }), done: false };
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// The collector's page
+// ───────────────────────────────────────────────────────────────────────────
+
+/** Serialised size of a page's answer, for the fallback test. */
+function sizeOf(value: unknown): number {
+  return JSON.stringify(value).length;
+}
+
+/** The collector's answer for one page: lines, their cards, the ids of private cards, the cursor. */
+export async function ownerPage(ctx: QueryCtx, home: ContainerRow, args: BoxPageArgs) {
+  const readAt = async (cap: number) => {
+    const raw = await readBoxPage(ctx, home, args, cap);
+    const reader = new CatalogReader(ctx);
+    const cards = [];
+    const own = new Set<string>();
+    const copies = [];
+    for (const group of raw.groups) {
+      if (group.card) cards.push(await reader.cardWithPath(group.card));
+      for (const row of group.copies) {
+        copies.push(copyOut(row));
+        if (!group.card) own.add(row.cardId as string);
+      }
+    }
+    return { copies, cards, ownCardIds: [...own], cursor: raw.cursor, done: raw.done };
+  };
+  const page = await readAt(BOX_PAGE_LINES);
+  // A page this heavy is read again smaller, so one answer never nears the transport's limit.
+  if (page.copies.length > BOX_PAGE_LINES_FALLBACK && sizeOf(page) > MAX_PAGE_BYTES) {
+    return await readAt(BOX_PAGE_LINES_FALLBACK);
+  }
+  return page;
+}
+
+export const boxSectionPage = query({
+  args: {
+    containerId: v.string(),
+    pile: pileValidator,
+    /** Row mode: start at this set (a hunt) instead of the row's front. */
+    fromSet: v.optional(v.string()),
+    cursor: v.union(v.string(), v.null()),
+    numItems: v.number(),
+  },
+  returns: v.object({
+    copies: v.array(copyValidator),
+    /** The NB card of each line's card, once, in page order. */
+    cards: v.array(catalogCardWithPathValidator),
+    /** The ids of the collector's own (private) cards among the lines: hydrate them with `collectionRequests.privateCards`. */
+    ownCardIds: v.array(v.string()),
+    /** Hand back as `cursor` for the next page; null once the pile is read to its end. */
+    cursor: v.union(v.string(), v.null()),
+    done: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    const home = await ownBox(ctx, ownerId, args.containerId);
+    if (!home) return { copies: [], cards: [], ownCardIds: [], cursor: null, done: true };
+    return await ownerPage(ctx, home, {
+      pile: args.pile,
+      fromSet: args.fromSet ?? null,
+      cursor: args.cursor,
+      numItems: args.numItems,
+    });
+  },
+});

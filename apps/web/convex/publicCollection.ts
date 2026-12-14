@@ -58,8 +58,22 @@ import { v } from "convex/values";
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
-import { query } from "./_generated/server";
-import { MAX_CONTAINERS } from "./collection";
+import { mutation, query } from "./_generated/server";
+import { MAX_CONTAINERS, MAX_LINES_PER_CARD } from "./collection";
+import {
+  BIG_BOX_LINES,
+  startSortIfNeeded,
+} from "./collectionBoxSections";
+import {
+  BOX_PAGE_LINES,
+  BOX_PAGE_LINES_FALLBACK,
+  MAX_PAGE_BYTES,
+  boxSectionsValidator,
+  pileValidator,
+  readBoxPage,
+  readBoxSections,
+} from "./boxPages";
+import { sectionLabelValidator, sectionLabelsOf } from "./collectionCatalog";
 import { photoUrlsOf } from "./copyPhotos";
 import { liveCatalogPhotoUrls } from "./lib/catalogPhotoRows";
 import { binderNeeds as readBinderNeeds, needsResultValidator } from "./binderRules";
@@ -520,6 +534,140 @@ export const boxCopies = query({
       .withIndex("by_owner_home_slot", (q) => q.eq("ownerId", ownerId).eq("homeId", row._id))
       .paginate(capped(args.paginationOpts, MAX_PUBLIC_BOX_PAGE));
     return { ...result, page: await mapCopies(ctx, result.page, async () => ({ slot: true, tradePublic })) };
+  },
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-815 — a big public box (over `BIG_BOX_LINES` lines): piles, not a page run
+// ───────────────────────────────────────────────────────────────────────────
+//
+// The visitor's twins of the collector's `boxPages` readers. Each takes the same
+// `username` + `path` as `box` and answers the same not-found (null or an empty
+// page) for every reason `publicContainer` lists, so probing cannot tell a
+// private box from a missing one. They read the owner's index prefix only and
+// map every line through `publicCopyOut`; a section row is built field by field
+// (`readBoxSections`), never carrying the owner or box id.
+
+/**
+ * A public box's section rows (counts only), subscribed by the visitor's
+ * big-box desk: how many lines of each set and variant each row holds, or how
+ * far the build is. Null for every reason `publicContainer` lists.
+ */
+export const boxSections = query({
+  args: { username: v.string(), path: v.string() },
+  returns: v.union(boxSectionsValidator, v.null()),
+  handler: async (ctx, args) => {
+    const found = await publicBox(ctx, args.username, args.path);
+    return found ? await readBoxSections(ctx, found.row) : null;
+  },
+});
+
+/**
+ * One page of one pile of a public box, in the order the small box draws it
+ * (`boxPages.readBoxPage`): at most `BOX_PAGE_LINES` lines whatever the client
+ * asks. Hand `cursor` back for the next page; it is null once the pile is read
+ * to its end. A box whose sections are not built, and every not-found reason,
+ * read as an empty finished page.
+ */
+export const boxSectionPage = query({
+  args: {
+    username: v.string(),
+    path: v.string(),
+    pile: pileValidator,
+    fromSet: v.optional(v.string()),
+    cursor: v.union(v.string(), v.null()),
+    numItems: v.number(),
+  },
+  returns: v.object({
+    copies: v.array(publicCopyValidator),
+    cursor: v.union(v.string(), v.null()),
+    done: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const found = await publicBox(ctx, args.username, args.path);
+    if (!found) return { copies: [], cursor: null, done: true };
+    const { row, tradePublic } = found;
+    const readAt = async (cap: number) => {
+      const raw = await readBoxPage(
+        ctx,
+        row,
+        { pile: args.pile, fromSet: args.fromSet ?? null, cursor: args.cursor, numItems: args.numItems },
+        cap,
+      );
+      const copies = await mapCopies(
+        ctx,
+        raw.groups.flatMap((group) => group.copies),
+        async () => ({ slot: true, tradePublic }),
+      );
+      return { copies, cursor: raw.cursor, done: raw.done };
+    };
+    const page = await readAt(BOX_PAGE_LINES);
+    if (page.copies.length > BOX_PAGE_LINES_FALLBACK && JSON.stringify(page).length > MAX_PAGE_BYTES) {
+      return await readAt(BOX_PAGE_LINES_FALLBACK);
+    }
+    return page;
+  },
+});
+
+/**
+ * What the sections of a public box sorted by set read as, by variant id (at
+ * most 200): public catalog data, answered only for a box a visitor may open.
+ */
+export const boxSectionLabels = query({
+  args: { username: v.string(), path: v.string(), variantIds: v.array(v.string()) },
+  returns: v.array(sectionLabelValidator),
+  handler: async (ctx, args) => {
+    const found = await publicBox(ctx, args.username, args.path);
+    if (!found) return [];
+    return await sectionLabelsOf(ctx, args.variantIds);
+  },
+});
+
+/**
+ * One line of a public big box, found from the card's catalog id and the
+ * opaque `key` the line carries (`opaqueKey` is one-way, so a `card=` link to a
+ * line that has not loaded cannot be resolved from the key alone). The caller's
+ * card id is catalog data; the key must match a line of THIS box. Null for
+ * every not-found reason and for a key that names no line here.
+ */
+export const boxCopy = query({
+  args: { username: v.string(), path: v.string(), cardId: v.string(), key: v.string() },
+  returns: v.union(publicCopyValidator, v.null()),
+  handler: async (ctx, args) => {
+    const found = await publicBox(ctx, args.username, args.path);
+    if (!found) return null;
+    const { ownerId, row, tradePublic } = found;
+    const cardId = ctx.db.normalizeId("cardChecklist", args.cardId);
+    if (!cardId) return null;
+    const lines = await ctx.db
+      .query("collectionCopies")
+      .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
+      .take(MAX_LINES_PER_CARD + 1);
+    const line = lines.find((l) => l.homeId === row._id && opaqueKey(l._id) === args.key);
+    if (!line) return null;
+    return await publicCopyOut(new CatalogReader(ctx), ctx, line, { slot: true, tradePublic });
+  },
+});
+
+/**
+ * Start sorting a public box's section rows, so a visitor opening a big box
+ * does not wait for its owner to. Idempotent and writes nothing a visitor
+ * chooses: it acts only on a public box that may be over `BIG_BOX_LINES` lines
+ * (a count never taken counts as big, as on the desk) whose sections are
+ * absent, or whose build has been stuck for more than two minutes
+ * (`startSortIfNeeded`). Every other call, and every not-found reason, does
+ * nothing.
+ */
+export const startBoxSort = mutation({
+  args: { username: v.string(), path: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const found = await publicBox(ctx, args.username, args.path);
+    if (!found) return null;
+    const lines = found.row.count?.lines;
+    if (lines !== undefined && lines <= BIG_BOX_LINES) return null;
+    await startSortIfNeeded(ctx, found.row);
+    return null;
   },
 });
 

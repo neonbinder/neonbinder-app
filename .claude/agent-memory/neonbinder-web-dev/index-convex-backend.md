@@ -80,3 +80,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Owner nightly reads a 429 from the call gate](reference_owner_nightly_reads_a_429_from_the_call_gate.md) — sync answers only "error"; read bscCallGate.state + owner token; io-object seam for tests; api.d.ts line
 - [Scratchpad driver over the armed loader](pattern_scratchpad_bulk_load_driver_over_the_armed_loader.md) — inline-query reads, what the loader refuses, held-row answers, epoch and rerun state, alias-before-write
 - [Cursor build counts: judge each side by place](reference_cursor_build_counts_judge_each_side_by_place.md) — lazy stored-count build + live writer: per-side walk position, key-bounded steps, multi-dot convex files skipped
+- [Paging a merged order from per-variant streams](paging-a-merged-order-from-per-variant-streams.md) — per-stream cursor positions, frontier rule, progress guarantee, where the read cost goes (NEO-815)
