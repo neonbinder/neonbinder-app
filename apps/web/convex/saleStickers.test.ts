@@ -112,7 +112,14 @@ const mint = (s: S, copyIds: Id<"collectionCopies">[]) => s.me.mutation(api.sale
 function minted(out: { stickers: unknown[] }, i = 0) {
   const row = out.stickers[i] as { token?: string; refusal?: string };
   if (row.token === undefined) throw new Error(`sticker ${i} was refused: ${row.refusal}`);
-  return row as { copyId: Id<"collectionCopies">; token: string; dollars: number; quantity: number; label: unknown };
+  return row as {
+    copyId: Id<"collectionCopies">;
+    token: string;
+    dollars: number;
+    caption: string;
+    quantity: number;
+    label: unknown;
+  };
 }
 const resolve = (s: S, token: string) => s.t.run((ctx) => resolveStickerToken(ctx, token));
 
@@ -431,5 +438,71 @@ describe("saleStickers.mint: refusals", () => {
     await expect(s.t.mutation(api.saleStickers.mint, { copyIds: [c] })).rejects.toThrow(/Not authenticated/);
     await expect(mint(s, Array.from({ length: 201 }, () => c))).rejects.toThrow(/at most 200/);
     expect(await stickers(s.t)).toHaveLength(0);
+  });
+});
+
+describe("saleStickers.mint: the caption each sticker prints", () => {
+  const setCaption = (s: S, cardId: Id<"cardChecklist">, caption: string) =>
+    s.t.run((ctx) => ctx.db.patch(cardId, { stickerCaption: caption }));
+
+  test("is the card's stored caption", async () => {
+    const s = await setup();
+    await setCaption(s, s.cardA, "#38 Griffey");
+    const c = await addCopy(s, { homeId: s.box, minPriceCents: 300 });
+    expect(minted(await mint(s, [c])).caption).toBe("#38 Griffey");
+  });
+
+  test("is the dealer's override when they have one, and the card's again once it is cleared", async () => {
+    const s = await setup();
+    await setCaption(s, s.cardA, "#38 Griffey");
+    const c = await addCopy(s, { homeId: s.box, minPriceCents: 300 });
+    await s.me.mutation(api.stickerCaptions.set, { cardId: s.cardA, caption: "Gold /50" });
+    expect(minted(await mint(s, [c])).caption).toBe("Gold /50");
+    await s.me.mutation(api.stickerCaptions.set, { cardId: s.cardA, caption: "  " });
+    expect(minted(await mint(s, [c])).caption).toBe("#38 Griffey");
+  });
+
+  test("another dealer's override never reaches this dealer's sticker", async () => {
+    const s = await setup();
+    await setCaption(s, s.cardA, "#38 Griffey");
+    const c = await addCopy(s, { homeId: s.box, minPriceCents: 300 });
+    await s.t.run((ctx) =>
+      ctx.db.insert("stickerCaptions", { ownerId: OTHER, cardId: s.cardA, caption: "Theirs", lastUpdated: NOW }),
+    );
+    expect(minted(await mint(s, [c])).caption).toBe("#38 Griffey");
+  });
+
+  test("a card the backfill has not reached prints the caption generated from it today", async () => {
+    const s = await setup();
+    const c = await addCopy(s, { homeId: s.box, minPriceCents: 300 });
+    const caption = minted(await mint(s, [c])).caption;
+    expect(caption.length).toBeGreaterThan(0);
+    expect(caption.length).toBeLessThanOrEqual(20);
+  });
+
+  test("a card whose caption is over 20 is refused caption_too_long and mints nothing", async () => {
+    const s = await setup();
+    await setCaption(s, s.cardA, "Dugout Collection Griffey");
+    const c = await addCopy(s, { homeId: s.box, minPriceCents: 300 });
+    const out = await mint(s, [c]);
+    expect(out.stickers).toEqual([{ copyId: c, refusal: "caption_too_long" }]);
+    expect(await stickers(s.t)).toHaveLength(0);
+  });
+
+  test("no_price comes first, and a dealer's override lets an over-long card print", async () => {
+    const s = await setup();
+    await setCaption(s, s.cardA, "Dugout Collection Griffey");
+    const unpriced = await addCopy(s, { homeId: s.box });
+    expect((await mint(s, [unpriced])).stickers).toEqual([{ copyId: unpriced, refusal: "no_price" }]);
+    const priced = await addCopy(s, { homeId: s.box2, minPriceCents: 300 });
+    await s.me.mutation(api.stickerCaptions.set, { cardId: s.cardA, caption: "Dugout Griffey" });
+    expect(minted(await mint(s, [priced])).caption).toBe("Dugout Griffey");
+  });
+
+  test("a caption of exactly 20 prints", async () => {
+    const s = await setup();
+    await setCaption(s, s.cardA, "12345678901234567890");
+    const c = await addCopy(s, { homeId: s.box, minPriceCents: 300 });
+    expect(minted(await mint(s, [c])).caption).toBe("12345678901234567890");
   });
 });

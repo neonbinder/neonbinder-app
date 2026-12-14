@@ -575,6 +575,11 @@ export const resetMyTestStateRows = internalMutation({
       .query("saleStickers")
       .withIndex("by_owner_card_grader_cert", (q) => q.eq("ownerId", userId))
       .collect();
+    // NEO-831 — the caller's own sticker captions (prefix of `by_owner_card`), counted the same way.
+    const stickerCaptions = await ctx.db
+      .query("stickerCaptions")
+      .withIndex("by_owner_card", (q) => q.eq("ownerId", userId))
+      .collect();
     for (const row of [
       ...listingOutbox,
       ...listingSyncs,
@@ -586,6 +591,7 @@ export const resetMyTestStateRows = internalMutation({
       ...myslabsLinks,
       ...myslabsSettings,
       ...saleStickers,
+      ...stickerCaptions,
     ]) {
       await ctx.db.delete(row._id);
     }
@@ -610,7 +616,8 @@ export const resetMyTestStateRows = internalMutation({
         ebaySettings.length +
         myslabsLinks.length +
         myslabsSettings.length +
-        saleStickers.length,
+        saleStickers.length +
+        stickerCaptions.length,
     };
   },
 });

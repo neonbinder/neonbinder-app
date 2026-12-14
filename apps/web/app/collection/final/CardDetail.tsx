@@ -77,6 +77,7 @@ import CopyPhotosField, { HeldPhotosField, LineThumb, PHOTO_SIDES, type HeldPhot
 import { usePageApi } from "./pageApi";
 import { parsePrice } from "./inventory/CommonPrice";
 import PrintPriceStickers from "./stickers/PrintPriceStickers";
+import StickerCaptionField from "./stickers/StickerCaptionField";
 import { stickerCaption as stickerCaptionOf } from "./stickers/stickerPlan";
 
 /** What the shared copy form edits (the prototypes' copy shape). */
@@ -749,6 +750,9 @@ export default function CardDetail({
           )}
         </div>
       )}
+
+      {/* NEO-831: the line the dealer's price stickers print for this card, wherever a box line offers "Print price sticker". */}
+      {!card.own && lines.some((c) => c.homeKind === "box") && <StickerCaptionField cardId={card.id} />}
 
       <CopyList
         name={name}

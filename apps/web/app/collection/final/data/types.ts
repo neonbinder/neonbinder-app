@@ -1133,6 +1133,18 @@ export interface CardListedOnView {
 }
 
 /**
+ * NEO-831 — the line a dealer's price sticker prints under its code for one
+ * card (`stickerCaptions.forCard`): `override` says it is the dealer's own,
+ * `level` how it grades (`check` is the blue note, 16 to 20 characters, `fix`
+ * is over 20). A dealer's own is never over 20.
+ */
+export interface StickerCaptionView {
+  caption: string;
+  override: boolean;
+  level: "clean" | "check" | "fix";
+}
+
+/**
  * NEO-370 — the listing gate as a screen reads it (`convex/listingGate.ts`
  * `forHome`): whether the collector is set up for syncing at all, whether
  * adds into the home need a price and a condition first (it lists on

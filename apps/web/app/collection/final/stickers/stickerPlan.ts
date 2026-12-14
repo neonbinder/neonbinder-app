@@ -39,7 +39,7 @@ export interface StickerCopy {
   copyId: string;
   /** Copies on the line: the count rule below reads it. */
   quantity: number;
-  /** `#38 Griffey`: the line under the code, and how a left-out card is named. */
+  /** `#38 Griffey`: how a left-out card is named. The line under the code is the server's (`PlannedSticker.caption`). */
   caption: string;
 }
 
@@ -97,6 +97,7 @@ export function mergeMints(answers: readonly MintResult[]): MintResult {
 export interface PlannedSticker {
   token: string;
   dollars: number;
+  /** The line under the code, as `saleStickers.mint` answered it (the dealer's own, else the card's). */
   caption: string;
   /** How many of it print (the count rule, summed over every line that shares the sticker). */
   count: number;
@@ -122,6 +123,7 @@ export interface StickerPlan {
 export const REFUSAL_LINE: Record<Refusal, string> = {
   no_profile: "Set up your public profile to print stickers",
   no_price: "No price yet",
+  caption_too_long: "Caption too long. Shorten it on the card",
   no_cert: "Add the cert number to print a sticker",
   own_card: "Only catalog cards can print stickers",
   not_in_box: "Move it into a box to print a sticker",
@@ -129,7 +131,7 @@ export const REFUSAL_LINE: Record<Refusal, string> = {
 };
 
 /** The order the left-out lines read in. */
-const REFUSAL_ORDER: Refusal[] = ["no_profile", "no_price", "no_cert", "own_card", "not_in_box", "not_found"];
+const REFUSAL_ORDER: Refusal[] = ["no_profile", "no_price", "caption_too_long", "no_cert", "own_card", "not_in_box", "not_found"];
 
 /** The copies and the server's answers, as pages to print and what was left out. */
 export function planStickers(copies: readonly StickerCopy[], minted: MintResult): StickerPlan {
@@ -148,7 +150,7 @@ export function planStickers(copies: readonly StickerCopy[], minted: MintResult)
     }
     const made = byToken.get(answer.token);
     if (made) made.count += stickersFor(copy);
-    else byToken.set(answer.token, { token: answer.token, dollars: answer.dollars, caption: copy.caption, count: stickersFor(copy) });
+    else byToken.set(answer.token, { token: answer.token, dollars: answer.dollars, caption: answer.caption, count: stickersFor(copy) });
   }
 
   const stickers = [...byToken.values()];

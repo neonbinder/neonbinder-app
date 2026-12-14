@@ -71,6 +71,7 @@ import type {
   VariantRef as RawVariantRef,
 } from "@/convex/lib/catalogView";
 import { setLabel } from "@/convex/lib/catalogView";
+import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { isOptimisticId, OPTIMISTIC_ID_PREFIX } from "../lineKeys";
 import { variantWords } from "@/lib/collection/variant-words";
 import { assignStableChunks } from "@/lib/collection/stable-chunks";
@@ -150,6 +151,7 @@ import {
   type RuleMatches,
   type SmartRule,
   type CardListedOnView,
+  type StickerCaptionView,
   type EbaySetupView,
   type ListingGateView,
   type ListingSettings,
@@ -3421,6 +3423,11 @@ function useCardListedOnQuery(cardId: CardId | null): CardListedOnView | undefin
   return useQuery(api.cardListedOn.forCard, cardId ? { cardId: cardId as Id<"cardChecklist"> } : "skip");
 }
 
+/** NEO-831 — this dealer's sticker caption for one card (`stickerCaptions.forCard`): one card row and one override row, safe to subscribe. */
+function useStickerCaptionQuery(cardId: CardId | null): StickerCaptionView | null | undefined {
+  return useQuery(api.stickerCaptions.forCard, cardId ? { cardId: cardId as Id<"cardChecklist"> } : "skip");
+}
+
 /**
  * NEO-415 — the eBay connection as the inventory says it: one small read
  * (`ebayConnect.connectionState`, the collector's own settings row and
@@ -3468,6 +3475,7 @@ function useConvexListing(): ListingExtension {
   const orderSticker = useMutation(api.orderSticker.forSale);
   const confirmInPerson = useMutation(api.inPersonSales.confirm);
   const cancelInPerson = useMutation(api.inPersonSales.cancel);
+  const setCaption = useMutation(api.stickerCaptions.set);
   // The box's setting flips on the shelf at once; the server's answer settles it.
   const setListed = useMemo(
     () =>
@@ -3495,6 +3503,15 @@ function useConvexListing(): ListingExtension {
       useGate: useListingGateQuery,
       useEbaySetup: useEbaySetupQuery,
       useCardListedOn: useCardListedOnQuery,
+      useStickerCaption: useStickerCaptionQuery,
+      setStickerCaption: async (cardId, caption) => {
+        try {
+          await setCaption({ cardId: cardId as Id<"cardChecklist">, caption });
+        } catch (error) {
+          // A refusal is a ConvexError carrying the words to show; anything else gets the plain line.
+          throw new Error(userFacingMessage(error, "Couldn't save the caption. Try again."));
+        }
+      },
       orderSticker: (saleId) => orderSticker({ saleId: saleId as Id<"marketplaceSales"> }),
       confirmInPersonSale: (saleId) => confirmInPerson({ saleId: saleId as Id<"marketplaceSales"> }),
       cancelInPersonSale: (saleId) => cancelInPerson({ saleId: saleId as Id<"marketplaceSales"> }),
@@ -3514,7 +3531,7 @@ function useConvexListing(): ListingExtension {
         return toSetProblems(raw);
       },
     }),
-    [convex, sync, setListed, orderSticker, confirmInPerson, cancelInPerson],
+    [convex, sync, setListed, setCaption, orderSticker, confirmInPerson, cancelInPerson],
   );
 }
 

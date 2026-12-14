@@ -3821,3 +3821,53 @@ describe("NEO-831 — in-person sales store no buyer and ship no private seller 
     for (const secret of [w.box, w.cardA, copy, "12345", "499"]) expect(text).not.toContain(String(secret));
   });
 });
+
+// NEO-831 — a dealer's sticker caption is their own: `forCard` and `set` need a
+// signed-in caller before any read, a refused write persists nothing, and one
+// dealer's override is never read by, or written through, another.
+describe("NEO-831 — stickerCaptions is signed-in only and acts only on the caller's own override", () => {
+  test("an anonymous forCard and set are refused, and nothing is written", async () => {
+    const w = await seedInPersonWorld(convexTest(schema, modules));
+    await expect(w.t.query(api.stickerCaptions.forCard, { cardId: w.cardA })).rejects.toThrow(/Not authenticated/);
+    await expect(w.t.mutation(api.stickerCaptions.set, { cardId: w.cardA, caption: "Gold /50" })).rejects.toThrow(
+      /Not authenticated/,
+    );
+    expect(await w.t.run((ctx) => ctx.db.query("stickerCaptions").collect())).toEqual([]);
+  });
+
+  test("a signed-in dealer with no copy of the card writes nothing; with one, writes only under their own id", async () => {
+    const w = await seedInPersonWorld(convexTest(schema, modules));
+    await expect(w.me.mutation(api.stickerCaptions.set, { cardId: w.cardA, caption: "Gold /50" })).rejects.toThrow(
+      /Add this card to a box/,
+    );
+    expect(await w.t.run((ctx) => ctx.db.query("stickerCaptions").collect())).toEqual([]);
+
+    await addCopy(w, w.cardA, { homeId: w.box, minPriceCents: 500 });
+    await w.me.mutation(api.stickerCaptions.set, { cardId: w.cardA, caption: "Gold /50" });
+    const rows = await w.t.run((ctx) => ctx.db.query("stickerCaptions").collect());
+    expect(rows.map((r) => ({ ownerId: r.ownerId, caption: r.caption }))).toEqual([
+      { ownerId: "seller_inperson_001", caption: "Gold /50" },
+    ]);
+    // The other dealer neither sees it nor can clear it.
+    expect(await w.them.query(api.stickerCaptions.forCard, { cardId: w.cardA })).toMatchObject({ override: false });
+    await expect(w.them.mutation(api.stickerCaptions.set, { cardId: w.cardA, caption: "" })).rejects.toThrow(
+      /Add this card to a box/,
+    );
+    expect(await w.t.run((ctx) => ctx.db.query("stickerCaptions").collect())).toHaveLength(1);
+  });
+
+  test("stickerCaptions.ts exports exactly the pinned functions, and each resolves the caller before any read", () => {
+    const src = readFileSync(join(__dirname, "stickerCaptions.ts"), "utf8");
+    const exported = [...src.matchAll(/export const (\w+) = (query|mutation|action|internalQuery|internalMutation|internalAction)\(/g)].map(
+      (m) => `${m[1]}:${m[2]}`,
+    );
+    expect(exported.sort()).toEqual(["forCard:query", "set:mutation"].sort());
+    for (const fn of ["forCard", "set"]) {
+      const handler = src.indexOf("handler: async (ctx", src.indexOf(`export const ${fn} = `));
+      const body = src.slice(handler);
+      const gateAt = body.indexOf("await requireSignedIn(ctx)");
+      expect(gateAt, fn).toBeGreaterThan(-1);
+      expect(body.slice(0, gateAt), fn).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+    }
+  });
+});

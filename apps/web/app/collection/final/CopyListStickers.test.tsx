@@ -63,7 +63,7 @@ describe("Print price sticker on a card's copies", () => {
   it("opens the dialog for that line and prints one sticker per copy on it", async () => {
     mint.mockResolvedValue({
       username: "slugger",
-      stickers: [{ copyId: "c", token: "tok-1", dollars: 12, quantity: 3, label: "raw" }],
+      stickers: [{ copyId: "c", token: "tok-1", dollars: 12, caption: "#38 Griffey", quantity: 3, label: "raw" }],
     });
     show([line("c", "box", 3)], ["Raw ×3"], "#38 Griffey");
     fireEvent.click(screen.getByRole("button", { name: "Print price stickers, #38 Ken Griffey Jr., Raw ×3" }));

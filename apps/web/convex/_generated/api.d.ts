@@ -47,6 +47,7 @@ import type * as backfillListingDescriptions from "../backfillListingDescription
 import type * as backfillListingShortNames from "../backfillListingShortNames.js";
 import type * as backfillPromotedParallelFacet from "../backfillPromotedParallelFacet.js";
 import type * as backfillScanPageTokens from "../backfillScanPageTokens.js";
+import type * as backfillStickerCaptions from "../backfillStickerCaptions.js";
 import type * as backfillVariantFacetAndBaseRole from "../backfillVariantFacetAndBaseRole.js";
 import type * as backfillVariantPrintRun from "../backfillVariantPrintRun.js";
 import type * as backfillVariantTypeRole from "../backfillVariantTypeRole.js";
@@ -364,6 +365,7 @@ import type * as slSetReview from "../slSetReview.js";
 import type * as splitTeamLocations from "../splitTeamLocations.js";
 import type * as sportConfig from "../sportConfig.js";
 import type * as sportTeamless from "../sportTeamless.js";
+import type * as stickerCaptions from "../stickerCaptions.js";
 import type * as storedCardTitle from "../storedCardTitle.js";
 import type * as syncReports from "../syncReports.js";
 import type * as teamColorSources from "../teamColorSources.js";
@@ -435,6 +437,7 @@ declare const fullApi: ApiFromModules<{
   backfillListingShortNames: typeof backfillListingShortNames;
   backfillPromotedParallelFacet: typeof backfillPromotedParallelFacet;
   backfillScanPageTokens: typeof backfillScanPageTokens;
+  backfillStickerCaptions: typeof backfillStickerCaptions;
   backfillVariantFacetAndBaseRole: typeof backfillVariantFacetAndBaseRole;
   backfillVariantPrintRun: typeof backfillVariantPrintRun;
   backfillVariantTypeRole: typeof backfillVariantTypeRole;
@@ -752,6 +755,7 @@ declare const fullApi: ApiFromModules<{
   splitTeamLocations: typeof splitTeamLocations;
   sportConfig: typeof sportConfig;
   sportTeamless: typeof sportTeamless;
+  stickerCaptions: typeof stickerCaptions;
   storedCardTitle: typeof storedCardTitle;
   syncReports: typeof syncReports;
   teamColorSources: typeof teamColorSources;

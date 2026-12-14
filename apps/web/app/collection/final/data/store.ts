@@ -94,6 +94,7 @@ import type {
   InventoryCards,
   ListingPlatform,
   CardListedOnView,
+  StickerCaptionView,
   EbaySetupView,
   ListingGateView,
   ListingSettings,
@@ -686,6 +687,18 @@ export interface ListingExtension {
    * listing leaves it out.
    */
   useCardListedOn?(cardId: CardId | null): CardListedOnView | undefined;
+  /**
+   * NEO-831 — the line this dealer's price sticker prints for a card, and
+   * whether it is their own. `null` skips the read; `undefined` while loading.
+   * Call it every render, like a hook. Optional, like `setStickerCaption`.
+   */
+  useStickerCaption?(cardId: CardId | null): StickerCaptionView | null | undefined;
+  /**
+   * NEO-831 — save the dealer's own caption for a card (blank goes back to the
+   * card's own). Rejects with the server's words (over 20 characters, no
+   * copy held). Optional: a store without it shows no Sticker caption field.
+   */
+  setStickerCaption?(cardId: CardId, caption: string): Promise<void>;
 }
 
 export interface CollectionStoreValue {
@@ -756,6 +769,19 @@ const noListedOn = (): undefined => undefined;
 export function useCardListedOn(cardId: CardId | null): CardListedOnView | undefined {
   const ext = useListing();
   return (ext?.useCardListedOn ?? noListedOn)(cardId);
+}
+
+const noStickerCaption = (): undefined => undefined;
+
+/**
+ * NEO-831 — the line this dealer's price sticker prints for one card, and
+ * whether it is their own: pass `null` to skip the read. `undefined` while
+ * loading, and in a store with no listing (the demo, a test's). Call it every
+ * render, like a hook.
+ */
+export function useStickerCaption(cardId: CardId | null): StickerCaptionView | null | undefined {
+  const ext = useListing();
+  return (ext?.useStickerCaption ?? noStickerCaption)(cardId);
 }
 
 /** A store that lists nowhere (the demo, a test's): never syncing, never gated. */

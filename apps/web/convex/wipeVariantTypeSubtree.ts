@@ -270,6 +270,11 @@ export const SUBTREE_REFERENCE_GRAPH = {
     fields: ["cardId"],
     handling: "NEO-831 — never refuses the wipe and is left untouched: a scan of a gone card reads No longer for sale",
   },
+  stickerCaptions: {
+    fields: ["cardId"],
+    handling:
+      "NEO-831 a dealer's own sticker caption for a card. Never refuses the wipe and is left untouched: a card a dealer still holds a copy of already refuses it (collectionCopies), so a wiped card's override is never read again",
+  },
   privateSets: {
     fields: ["sportId"],
     handling: "NEO-361 sport-level only. Untouched",

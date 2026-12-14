@@ -22,8 +22,9 @@ const copies: StickerCopy[] = [
   { copyId: "c2", quantity: 1, caption: "#12 Jones" },
 ];
 type Answer = MintResult["stickers"][number];
-const ok = (copyId: string, token: string, dollars: number) =>
-  ({ copyId, token, dollars, quantity: 1, label: "raw" as const }) as Answer;
+// The server's caption defaults to the host's name for the card; a test passes its own to say the two differ.
+const ok = (copyId: string, token: string, dollars: number, caption = copies.find((c) => c.copyId === copyId)?.caption ?? "") =>
+  ({ copyId, token, dollars, caption, quantity: 1, label: "raw" as const }) as Answer;
 const no = (copyId: string, refusal: string) => ({ copyId, refusal }) as Answer;
 
 function show(props: Partial<React.ComponentProps<typeof PrintPriceStickers>> = {}, withListing = true) {
@@ -139,6 +140,31 @@ describe("the dialog", () => {
     await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("2 stickers to print"));
     expect(within(dialog).getByRole("heading", { name: "Left out" })).toBeTruthy();
     expect(within(dialog).getByText("No price yet: #12 Jones")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Print" }));
+    await waitFor(() => expect(printPriceStickers).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(printPriceStickers).mock.calls[0][0]).toHaveLength(2);
+  });
+
+  it("prints the caption the server answered (a dealer's own), not the host's name for the card", async () => {
+    mint.mockResolvedValue({ username: "slugger", stickers: [ok("c1", "tok-1", 38, "Gold /50"), ok("c2", "tok-2", 3)] });
+    show();
+    const dialog = await open();
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("3 stickers to print"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Print" }));
+    await waitFor(() => expect(printPriceStickers).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(printPriceStickers).mock.calls[0][0].map((p) => p.caption)).toEqual([
+      "Gold /50",
+      "Gold /50",
+      "#12 Jones",
+    ]);
+  });
+
+  it("leaves a card whose caption is over 20 out, like one with no price, and prints the rest", async () => {
+    mint.mockResolvedValue({ username: "slugger", stickers: [ok("c1", "tok-1", 38), no("c2", "caption_too_long")] });
+    show();
+    const dialog = await open();
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("2 stickers to print"));
+    expect(within(dialog).getByText("Caption too long. Shorten it on the card: #12 Jones")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Print" }));
     await waitFor(() => expect(printPriceStickers).toHaveBeenCalledTimes(1));
     expect(vi.mocked(printPriceStickers).mock.calls[0][0]).toHaveLength(2);

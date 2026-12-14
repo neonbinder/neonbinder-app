@@ -14,8 +14,9 @@ import {
 } from "./stickerPlan";
 
 const copy = (copyId: string, quantity: number, caption = `#${copyId} Griffey`): StickerCopy => ({ copyId, quantity, caption });
-const minted = (copyId: string, token: string, dollars = 5) =>
-  ({ copyId, token, dollars, quantity: 1, label: "raw" as const }) as MintResult["stickers"][number];
+// The server's caption defaults to what the host calls the card, so a test reads the same either way until it says otherwise.
+const minted = (copyId: string, token: string, dollars = 5, caption = `#${copyId} Griffey`) =>
+  ({ copyId, token, dollars, caption, quantity: 1, label: "raw" as const }) as MintResult["stickers"][number];
 const refused = (copyId: string, refusal: string) => ({ copyId, refusal }) as MintResult["stickers"][number];
 const answer = (...stickers: MintResult["stickers"]): MintResult => ({ username: "slugger", stickers });
 
@@ -32,6 +33,12 @@ describe("the count rule (Q2)", () => {
     expect(plan.stickers).toEqual([{ token: "tok-1", dollars: 5, caption: "#a Griffey", count: 5 }]);
     expect(plan.total).toBe(5);
     expect(stickerPages(plan, true)).toHaveLength(5);
+  });
+
+  it("prints the server's caption (the dealer's own, else the card's), never the host's name for the card", () => {
+    const plan = planStickers([copy("a", 1, "#38 Griffey")], answer(minted("a", "tok-a", 5, "Gold /50")));
+    expect(plan.stickers[0].caption).toBe("Gold /50");
+    expect(stickerPages(plan, true).map((p) => p.caption)).toEqual(["Gold /50"]);
   });
 
   it("keeps different stickers apart, in the order the copies came", () => {
@@ -94,6 +101,20 @@ describe("what is left out", () => {
     expect(REFUSAL_LINE.no_price).toBe("No price yet");
     expect(REFUSAL_LINE.no_cert).toBe("Add the cert number to print a sticker");
     expect(REFUSAL_LINE.no_profile).toBe("Set up your public profile to print stickers");
+  });
+
+  it("lists a card whose caption is still over 20 right after the no-price ones, named by the host's caption, and prints the rest", () => {
+    const copies = [copy("a", 1), copy("b", 1, "#38 Griffey"), copy("c", 1)];
+    const plan = planStickers(
+      copies,
+      answer(minted("a", "tok-a"), refused("b", "caption_too_long"), refused("c", "no_price")),
+    );
+    expect(plan.total).toBe(1);
+    expect(plan.leftOut).toEqual([
+      { reason: "no_price", captions: ["#c Griffey"] },
+      { reason: "caption_too_long", captions: ["#38 Griffey"] },
+    ]);
+    expect(REFUSAL_LINE.caption_too_long).toBe("Caption too long. Shorten it on the card");
   });
 
   it("reads a copy the server never answered as not found", () => {

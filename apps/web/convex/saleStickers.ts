@@ -10,9 +10,12 @@
  * repriced or is partly sold (`lib/saleStickerResolve`). This module is the
  * only writer of `saleStickers`.
  *
- * Refusals are per copy: a card with no price cannot be printed (D3), a graded
- * copy with no cert gets no sticker (D7), and a seller with no public profile
- * gets none at all (the link and the sale page both need the username).
+ * Refusals are per copy: a card with no price cannot be printed (D3), a card
+ * whose caption is still over 20 characters cannot either (`caption_too_long`),
+ * a graded copy with no cert gets no sticker (D7), and a seller with no public
+ * profile gets none at all (the link and the sale page both need the username).
+ * The caption each sticker prints is the dealer's own override, else the
+ * card's (`convex/stickerCaptions.ts`).
  */
 
 import { v } from "convex/values";
@@ -22,6 +25,8 @@ import { requireSignedIn } from "./auth";
 import { stickerGraderValidator } from "./schema";
 import { newStickerToken } from "./shipmentTracking";
 import { resolveStickerGroup, stickerByToken } from "./lib/saleStickerResolve";
+import { captionLevel } from "./lib/stickerCaption";
+import { stickerCaptionOf } from "./stickerCaptions";
 
 /** The most copies one `mint` call takes. */
 export const MAX_MINT_COPIES = 200;
@@ -32,6 +37,7 @@ const refusalValidator = v.union(
   v.literal("no_cert"),
   v.literal("not_in_box"),
   v.literal("no_price"),
+  v.literal("caption_too_long"),
   v.literal("not_found"),
 );
 
@@ -40,6 +46,8 @@ const mintedValidator = v.object({
   token: v.string(),
   /** The sticker's whole-dollar price right now. */
   dollars: v.number(),
+  /** The line under the code: the dealer's override, else the card's caption (never over 20 characters). */
+  caption: v.string(),
   /** Copies held right now across the sticker's group. */
   quantity: v.number(),
   label: v.union(v.literal("raw"), v.object({ grader: stickerGraderValidator, cert: v.string() })),
@@ -50,12 +58,13 @@ const refusedValidator = v.object({
   refusal: refusalValidator,
 });
 
-type Refusal = "no_profile" | "own_card" | "no_cert" | "not_in_box" | "no_price" | "not_found";
+type Refusal = "no_profile" | "own_card" | "no_cert" | "not_in_box" | "no_price" | "caption_too_long" | "not_found";
 
 type Minted = {
   copyId: Id<"collectionCopies">;
   token: string;
   dollars: number;
+  caption: string;
   quantity: number;
   label: "raw" | { grader: NonNullable<Doc<"saleStickers">["grader"]>; cert: string };
 };
@@ -143,6 +152,9 @@ async function decide(
   // The copy that asked is in a box, so a group is never empty here; the guard keeps a miss a refusal.
   if (group === null) return "not_found";
   if (group.priceCents === null) return "no_price";
+  // The dealer's override is never over 20; a card's own caption can still be (it is fixed in Tidy Up or overridden).
+  const { caption } = await stickerCaptionOf(ctx, key.ownerId, group.card);
+  if (captionLevel(caption) === "fix") return "caption_too_long";
 
   // Idempotent on all four fields (`undefined` for a raw sticker): the same sticker ever after.
   const existing = await ctx.db
@@ -169,6 +181,7 @@ async function decide(
   return {
     token,
     dollars: group.priceCents / 100,
+    caption,
     quantity: group.quantity,
     label: key.grader !== undefined && key.cert !== undefined ? { grader: key.grader, cert: key.cert } : "raw",
   };

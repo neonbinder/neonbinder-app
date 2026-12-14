@@ -6580,6 +6580,27 @@ export default defineSchema({
     .index("by_owner_card_grader_cert", ["ownerId", "cardId", "grader", "cert"]),
 
   /**
+   * ── NEO-831: a dealer's own sticker caption ─────────────────────────────
+   *
+   * The line under the QR code on a dealer's price stickers is the catalog
+   * card's `stickerCaption`; this row is that dealer's override of it, for
+   * their own stickers only (Jason: "ability for a dealer to override the
+   * default value"). One row per (owner, card); a blank save deletes it, so
+   * the card's caption shows again. Never longer than 20 characters
+   * ("do not allow any saves over 20"). Catalog cards only, and only a dealer
+   * who holds a copy can write one. Written only by
+   * `convex/stickerCaptions.ts`; mint reads it (`convex/saleStickers.ts`).
+   */
+  stickerCaptions: defineTable({
+    ownerId: v.string(),
+    cardId: v.id("cardChecklist"),
+    caption: v.string(),
+    lastUpdated: v.number(),
+  })
+    // The read, the write and the per-user reset (prefix owner).
+    .index("by_owner_card", ["ownerId", "cardId"]),
+
+  /**
    * ── NEO-415: one collector's eBay listing settings ──────────────────────
    *
    * One row per owner, made by the first Connect press (`ebayConnect
