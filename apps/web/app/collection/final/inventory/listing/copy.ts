@@ -2,6 +2,7 @@ import type {
   ListingPlatform,
   ListingProblemReason,
   SaleItem,
+  SalePlatform,
   SellerAccountStall,
   SyncProblem,
   SyncStep,
@@ -15,6 +16,12 @@ import {
   MYSLABS_NAME,
   PLATFORM_NAME,
 } from "@/lib/marketplace/listing-copy";
+
+/**
+ * NEO-831 — where a stored sale happened, as a venue name: a listing platform's
+ * own name, or "In person" (a buyer at the seller's table).
+ */
+export const SALE_VENUE_NAME: Record<SalePlatform, string> = { ...PLATFORM_NAME, inPerson: "In person" };
 
 /**
  * NEO-500 — the Sales tab's one-order link (`?tab=sales&sorder=<sale id>`):
@@ -309,12 +316,13 @@ export const EBAY_UNTITLED_ITEM = "An item with no title";
  * line may be anything the seller listed outside NeonBinder, so it is never
  * called a card; BuySportsCards lines are always cards and keep their words.
  */
-export function unmatchedSale(platform: ListingPlatform = "bsc"): string {
+export function unmatchedSale(platform: SalePlatform = "bsc"): string {
   switch (platform) {
     case "bsc":
-      return unmatchedCard(platform);
+      return unmatchedCard("bsc");
     case "ebay":
     case "myslabs":
+    case "inPerson":
       // NEO-749: NB makes every MySlabs listing itself, like eBay's: a line it can't tie to a card isn't one of its own.
       return EBAY_UNTITLED_SALE;
   }
@@ -383,10 +391,11 @@ const EBAY_STATUS: Record<string, string> = {
 /** NEO-749: MySlabs' order words are not mapped yet; one reads as itself, tidied. */
 const MYSLABS_STATUS: Record<string, string> = {};
 
-const STATUS_WORDS: Record<ListingPlatform, Record<string, string>> = {
+const STATUS_WORDS: Record<SalePlatform, Record<string, string>> = {
   bsc: BSC_STATUS,
   ebay: EBAY_STATUS,
   myslabs: MYSLABS_STATUS,
+  inPerson: {},
 };
 
 /**
@@ -394,7 +403,7 @@ const STATUS_WORDS: Record<ListingPlatform, Record<string, string>> = {
  * → "Ready to ship"). Display only: nothing decides anything on it. A word
  * NB has not seen reads as itself, tidied.
  */
-export function orderStatus(status: string, platform: ListingPlatform = "bsc"): string {
+export function orderStatus(status: string, platform: SalePlatform = "bsc"): string {
   const known = STATUS_WORDS[platform];
   const key = status.trim().toUpperCase();
   if (known[key]) return known[key];
@@ -411,7 +420,7 @@ const EBAY_CONDITION: Record<string, string> = {
 };
 
 /** A sold line's condition, tidied for reading: "near_mint" → "Near mint", eBay's "NM" → "Near Mint or better". */
-export function saleCondition(condition: string, platform: ListingPlatform = "bsc"): string {
+export function saleCondition(condition: string, platform: SalePlatform = "bsc"): string {
   if (platform === "ebay" && EBAY_CONDITION[condition.trim().toUpperCase()]) {
     return EBAY_CONDITION[condition.trim().toUpperCase()];
   }
@@ -422,9 +431,9 @@ export function saleCondition(condition: string, platform: ListingPlatform = "bs
 /** What went wrong with one sold line, or null when it came out of the boxes cleanly. */
 export function saleItemProblem(
   item: Pick<SaleItem, "problem" | "quantity" | "shortBy">,
-  platform: ListingPlatform = "bsc",
+  platform: SalePlatform = "bsc",
 ): string | null {
-  const name = PLATFORM_NAME[platform];
+  const name = SALE_VENUE_NAME[platform];
   switch (item.problem) {
     case undefined:
       return null;
@@ -435,6 +444,7 @@ export function saleItemProblem(
           return "We couldn't match this to a card in NeonBinder, so your boxes weren't touched. Pull it by hand.";
         case "ebay":
         case "myslabs":
+        case "inPerson":
           return "NeonBinder didn't list this one. Boxes untouched. Pull it by hand.";
       }
     case "linkMismatch":

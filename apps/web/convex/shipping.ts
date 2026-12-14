@@ -329,6 +329,7 @@ const VENUE: Record<Doc<"marketplaceSales">["platform"], string> = {
   bsc: "BSC",
   ebay: "eBay",
   myslabs: "MySlabs",
+  inPerson: "In person",
 };
 
 const LABEL_NOT_FOUND = "We couldn't find that label in your history.";
@@ -359,6 +360,7 @@ const labelOrderValidator = v.object({
 function unitOf(sale: Doc<"marketplaceSales">): "card" | "item" {
   switch (sale.platform) {
     case "bsc":
+    case "inPerson":
       return "card";
     case "ebay":
     case "myslabs":
@@ -405,7 +407,8 @@ async function replaceLabelOrders(
   const sales: Array<Doc<"marketplaceSales">> = [];
   for (const saleId of wanted) {
     const sale = await ctx.db.get(saleId);
-    if (!sale || sale.ownerId !== userId) throw new ConvexError(ORDER_NOT_FOUND);
+    // NEO-831: nothing ships from an in-person sale, so it never rides a label.
+    if (!sale || sale.ownerId !== userId || sale.platform === "inPerson") throw new ConvexError(ORDER_NOT_FOUND);
     if (sale.labelPurchaseId !== undefined && sale.labelPurchaseId !== purchaseId) {
       throw new ConvexError(ORDER_TAKEN);
     }
@@ -459,6 +462,8 @@ export const recentOrdersForLabels = query({
     const recipients = new Map<string, string>();
     const out: Array<typeof labelOrderValidator.type & { onLabel: "this" | { recipient: string } | null }> = [];
     for (const sale of sales) {
+      // NEO-831: an in-person sale is handed over at the table, so no label links to it.
+      if (sale.platform === "inPerson") continue;
       let onLabel: "this" | { recipient: string } | null = null;
       if (sale.labelPurchaseId !== undefined) {
         if (sale.labelPurchaseId === args.purchaseId) {

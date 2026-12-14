@@ -894,7 +894,8 @@ export function unshippedSaleOf(order: SaleRaw, cards: CardsById, now: number): 
   const lines = order.lines.map((l) => saleLineOf(l, cards));
   return {
     id: order.id,
-    marketplace: order.platform,
+    // An in-person sale is never awaiting shipment (`orderShipped`), so Out the Door never gets one.
+    marketplace: order.platform as Marketplace,
     orderNumber: order.orderNo,
     daysSinceSold: daysSinceSold(order.orderDate, now),
     lines,

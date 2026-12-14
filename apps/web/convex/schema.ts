@@ -6403,7 +6403,7 @@ export default defineSchema({
    */
   marketplaceSales: defineTable({
     ownerId: v.string(),
-    platform: listingPlatformValidator,
+    platform: salePlatformValidator,
     orderId: v.string(),
     orderNo: v.string(),
     orderDate: v.number(),

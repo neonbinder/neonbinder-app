@@ -125,6 +125,7 @@ import type * as footballSync from "../footballSync.js";
 import type * as footballSyncWrites from "../footballSyncWrites.js";
 import type * as franchises from "../franchises.js";
 import type * as http from "../http.js";
+import type * as inPersonSales from "../inPersonSales.js";
 import type * as intakePhotoPool from "../intakePhotoPool.js";
 import type * as intakePhotoReattach from "../intakePhotoReattach.js";
 import type * as intakePhotos from "../intakePhotos.js";
@@ -512,6 +513,7 @@ declare const fullApi: ApiFromModules<{
   footballSyncWrites: typeof footballSyncWrites;
   franchises: typeof franchises;
   http: typeof http;
+  inPersonSales: typeof inPersonSales;
   intakePhotoPool: typeof intakePhotoPool;
   intakePhotoReattach: typeof intakePhotoReattach;
   intakePhotos: typeof intakePhotos;

@@ -3400,6 +3400,7 @@ function toSale(raw: RawSale): Sale {
       ...(item.shortBy !== undefined ? { shortBy: item.shortBy } : {}),
       ...(item.title !== undefined ? { title: item.title } : {}),
     })),
+    ...(raw.inPerson !== undefined ? { inPerson: raw.inPerson } : {}),
   };
 }
 

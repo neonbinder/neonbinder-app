@@ -8,10 +8,11 @@ import { SkeletonBars } from "../../catalog/Skeleton";
 import { cardLabel } from "../../data/labels";
 import { useCards, useListing, type ListingExtension } from "../../data/store";
 import { useSearchParams } from "react-router";
-import type { Card, CardId, EbaySetupView, ListingPlatform, Sale, SaleItem } from "../../data/types";
+import type { Card, CardId, EbaySetupView, ListingPlatform, Sale, SaleItem, SalePlatform } from "../../data/types";
 import {
   BSC_NAME,
   PLATFORM_NAME,
+  SALE_VENUE_NAME,
   dollars,
   BSC_ORDER_DETAIL_URL,
   ebayOrderUrl,
@@ -33,7 +34,7 @@ const PLATFORM_ORDER: ListingPlatform[] = ["bsc", "ebay", "myslabs"];
  * too wide for a 1 inch sticker (Jason: "BSC to conserve space"). Only the caption; the
  * rest of the screen keeps `PLATFORM_NAME`.
  */
-const STICKER_PLATFORM_NAME: Partial<Record<ListingPlatform, string>> = { bsc: "BSC" };
+const STICKER_PLATFORM_NAME: Partial<Record<SalePlatform, string>> = { bsc: "BSC" };
 
 /** How many more pages a one-order link loads looking for its order. */
 const SEEK_PAGES = 10;
@@ -95,7 +96,8 @@ function Sales({ listing }: { listing: ListingExtension }) {
   const platforms = useMemo(() => {
     const on = new Set<ListingPlatform>();
     for (const p of PLATFORM_ORDER) if (settings?.[p]?.connected) on.add(p);
-    for (const sale of page.sales ?? []) on.add(sale.platform);
+    // NEO-831: an in-person sale is no marketplace, so it never adds a platform chip.
+    for (const sale of page.sales ?? []) if (sale.platform !== "inPerson") on.add(sale.platform);
     return PLATFORM_ORDER.filter((p) => on.has(p));
   }, [settings, page.sales]);
   const cardIds = useMemo(() => {
@@ -250,6 +252,7 @@ function Sales({ listing }: { listing: ListingExtension }) {
 function unitOf(sale: Sale): "card" | "item" {
   switch (sale.platform) {
     case "bsc":
+    case "inPerson":
       return "card";
     case "ebay":
     case "myslabs":
@@ -298,7 +301,7 @@ function Order({
   useEffect(() => {
     if (picked) headRef.current?.focus();
   }, [picked]);
-  const name = PLATFORM_NAME[sale.platform];
+  const name = SALE_VENUE_NAME[sale.platform];
   const total = sale.totals.totalCents ?? sale.totals.subtotalCents;
   const copies = sale.items.reduce((n, item) => n + item.quantity, 0);
   const unit = unitOf(sale);
@@ -405,7 +408,7 @@ function Order({
   );
 }
 
-function Line({ item, platform, card }: { item: SaleItem; platform: ListingPlatform; card: Card | undefined }) {
+function Line({ item, platform, card }: { item: SaleItem; platform: SalePlatform; card: Card | undefined }) {
   const problem = saleItemProblem(item, platform);
   // No NB card: the listing's own title when the platform sent one (eBay), else plain words that never guess.
   const name = card

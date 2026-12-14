@@ -58,6 +58,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
+import { addCopy, cartId, seedInPersonWorld, SELLER_USERNAME, stickerFor } from "../lib/testing/in-person-world";
 import { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
@@ -3779,5 +3780,44 @@ describe("NEO-810: uploadProfilePhoto is signed-in only and cleans only the call
     const t = convexTest(schema, modules);
     await t.withIdentity({ subject: "user_neo810" }).action(api.adapters.gcs.uploadProfilePhoto, { imageBase64, kind: "photo" });
     expect(blobCalls.lists.some((p) => p?.startsWith("qr-logos/"))).toBe(false);
+  });
+});
+
+// NEO-831 — the buyer is anonymous and nothing identifies them; a scan shows
+// only a card and its whole-dollar price. These pin the two ends of that: what
+// `record` stores, and what `stack` ships.
+describe("NEO-831 — in-person sales store no buyer and ship no private seller data", () => {
+  test("the stored sale holds only the cart, the lines, the method and the totals", async () => {
+    const w = await seedInPersonWorld(convexTest(schema, modules));
+    const token = await stickerFor(w, await addCopy(w, w.cardA, { homeId: w.box, quantity: 2, minPriceCents: 500 }));
+    await w.t.mutation(api.inPersonSales.record, {
+      username: SELLER_USERNAME,
+      cartId: cartId(1),
+      lines: [{ token, quantity: 2 }],
+      method: "paypal_ff",
+      expectedListCents: 1000,
+      agreedCents: 900,
+    });
+    const [row] = await w.t.run((ctx) => ctx.db.query("marketplaceSales").collect());
+    expect(Object.keys(row).sort()).toEqual(
+      ["_creationTime", "_id", "firstSeenAt", "inPerson", "items", "lastUpdated", "orderDate", "orderId", "orderNo", "ownerId", "platform", "status", "totals"],
+    );
+    expect(Object.keys(row.inPerson!).sort()).toEqual(["expiresAt", "listCents", "method"]);
+    for (const item of row.items) {
+      expect(Object.keys(item).sort()).toEqual(["applied", "cardId", "condition", "platformCardId", "priceCents", "quantity"]);
+    }
+  });
+
+  test("a scan ships the card's display fields, a whole-dollar price and a count: never cents, cost, a box, a copy or an id", async () => {
+    const w = await seedInPersonWorld(convexTest(schema, modules));
+    const copy = await addCopy(w, w.cardA, { homeId: w.box, quantity: 2, minPriceCents: 499, costCents: 12345 });
+    const token = await stickerFor(w, copy);
+    const [row] = await w.t.query(api.inPersonSales.stack, { username: SELLER_USERNAME, tokens: [token] });
+    if (row.state !== "card") throw new Error("expected a card");
+    expect(Object.keys(row).sort()).toEqual(["available", "card", "dollars", "state", "token"]);
+    expect(Object.keys(row.card).sort()).toEqual(["cardNumber", "cardVariation", "features", "players", "printRun", "set", "variant"]);
+    expect(row.dollars).toBe(5);
+    const text = JSON.stringify(row);
+    for (const secret of [w.box, w.cardA, copy, "12345", "499"]) expect(text).not.toContain(String(secret));
   });
 });

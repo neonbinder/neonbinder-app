@@ -60,8 +60,8 @@ import { lineOnPickList, orderOnPickList, pullOpenOf, saleIdOfLine, saleLineKeys
 import {
   collectionCopyConditionValidator,
   collectionCopyGradingValidator,
-  listingPlatformValidator,
   saleItemListedValidator,
+  salePlatformValidator,
 } from "./schema";
 
 type Sale = Doc<"marketplaceSales">;
@@ -118,7 +118,7 @@ export const pickLineValidator = v.object({
    */
   id: v.string(),
   saleId: v.id("marketplaceSales"),
-  platform: listingPlatformValidator,
+  platform: salePlatformValidator,
   /** The order number the marketplace shows the seller. */
   orderNo: v.string(),
   orderDate: v.number(),
@@ -519,7 +519,10 @@ export const setPulled = mutation({
     const sales: Sale[] = [];
     for (const saleId of bySale.keys()) {
       const sale = await ctx.db.get(saleId as Id<"marketplaceSales">);
-      if (!sale || sale.ownerId !== ownerId) refuse(COLLECTION_ERRORS.notFound, "That sale isn't on your Pick List.");
+      // NEO-831: nothing ships from an in-person sale, so it is never on the Pick List.
+      if (!sale || sale.ownerId !== ownerId || sale.platform === "inPerson") {
+        refuse(COLLECTION_ERRORS.notFound, "That sale isn't on your Pick List.");
+      }
       sales.push(sale);
     }
 

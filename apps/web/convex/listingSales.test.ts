@@ -28,11 +28,14 @@ import schema from "./schema";
 import { buildListingSku } from "./lib/listingSku";
 import { expectCountsExact } from "../lib/testing/collection-counts";
 import {
+  awaitingShipment,
+  isFinalOrderStatus,
   POLL_STAGGER_MS,
   pollOwnerImpl,
   pollStaggerMs,
   projectBscOrder,
   REAUTH_POLL_INTERVAL_MS,
+  saleDisposition,
   type PollCtx,
   type ProjectedOrder,
 } from "./listingSales";
@@ -1087,5 +1090,17 @@ describe("recordOrder and shipments (NEO-810)", () => {
     await record(s, order({ status: "SHIPPED" }));
     const row = await s.t.run(async (ctx) => (await ctx.db.query("marketplaceSales").collect())[0]);
     expect("shipments" in row).toBe(false);
+  });
+});
+
+describe("NEO-831: in-person words in the shared sale rules", () => {
+  test("PAID is a sale and final; PENDING is neither; nothing awaits shipment", () => {
+    expect(saleDisposition("inPerson", "PAID")).toBe("sale");
+    expect(saleDisposition("inPerson", "PENDING")).toBe("unknown");
+    expect(saleDisposition("inPerson", "anything")).toBe("unknown");
+    expect(isFinalOrderStatus("PAID", "inPerson")).toBe(true);
+    expect(isFinalOrderStatus("PENDING", "inPerson")).toBe(false);
+    expect(awaitingShipment("inPerson", "PAID", [{ pulledAt: undefined }])).toBe(false);
+    expect(awaitingShipment("inPerson", "PENDING", [])).toBe(false);
   });
 });

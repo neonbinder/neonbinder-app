@@ -1374,10 +1374,13 @@ export interface SaleItem {
   title?: string;
 }
 
+/** NEO-831 — where a stored sale happened: a listing platform, or in person (a buyer at the table, through a sticker). */
+export type SalePlatform = ListingPlatform | "inPerson";
+
 /** One order a collector received on a platform. Money is integer cents. */
 export interface Sale {
   id: string;
-  platform: ListingPlatform;
+  platform: SalePlatform;
   /** The number the platform shows the seller. */
   orderNo: string;
   /** When it was ordered (ms). */
@@ -1392,6 +1395,17 @@ export interface Sale {
     totalCents?: number;
   };
   items: SaleItem[];
+  /**
+   * NEO-831 — an in-person sale only: how the buyer said they paid, the stack's
+   * list subtotal in cents, whether the seller still has to confirm it, and
+   * when it lapses (while waiting).
+   */
+  inPerson?: {
+    method: "paypal_ff" | "paypal_gs" | "venmo" | "cashapp" | "cash";
+    listCents: number;
+    pending: boolean;
+    expiresAt?: number;
+  };
 }
 
 /** The Sales list, newest first, a page at a time. */
