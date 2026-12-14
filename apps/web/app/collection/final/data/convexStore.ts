@@ -231,7 +231,10 @@ function toSetRef(raw: RawSetRef): SetRef {
 }
 
 /** The fields a variant row and a set-summary row share. */
-type RawVariantish = Pick<RawVariantRef, "_id" | "level" | "name" | "kind" | "variantType" | "insert">;
+type RawVariantish = Pick<
+  RawVariantRef,
+  "_id" | "level" | "name" | "kind" | "variantType" | "insert" | "displayName" | "insertDisplayName"
+>;
 
 /**
  * What a card-bearing row is, in the view's terms. Under a Parallels type the
@@ -240,11 +243,13 @@ type RawVariantish = Pick<RawVariantRef, "_id" | "level" | "name" | "kind" | "va
  */
 function toVariantRef(raw: RawVariantish, order = 0): VariantRef {
   const typeId = raw.variantType?._id ?? raw._id;
-  const { kind, name, insertName } = variantWords({
+  const { kind, name, insertName, displayName, insertDisplayName } = variantWords({
     level: raw.level,
     kind: raw.kind,
     name: raw.name,
     insertName: raw.insert?.name ?? null,
+    displayName: raw.displayName ?? null,
+    insertDisplayName: raw.insertDisplayName ?? null,
   });
   let path: VariantRef["path"];
   if (raw.level === "variantType") {
@@ -259,6 +264,8 @@ function toVariantRef(raw: RawVariantish, order = 0): VariantRef {
     kind,
     name,
     insertName,
+    displayName,
+    insertDisplayName,
     printRun: null,
     order,
     path,
@@ -319,6 +326,8 @@ function typedVariant(id: string, name: string): VariantRef {
     kind,
     name: kind === "base" ? null : name,
     insertName: null,
+    displayName: null,
+    insertDisplayName: null,
     printRun: null,
     order: 0,
     path: { typeId: "", variantId: null, subVariantId: null },
@@ -617,6 +626,7 @@ function toDrillItem(level: DrillLevel, raw: RawDrillItem): DrillItem {
     id: raw._id,
     level,
     name: raw.name,
+    ...(raw.displayName ? { displayName: raw.displayName } : {}),
     ...(raw.level === "variantType" ? { kind: raw.kind ?? "other" } : {}),
     ...(isChecklist ? { variantId: raw._id } : {}),
     ...(cardBearing ? { cardCount: raw.cardCount, baseCardCount: raw.baseCardCount } : {}),

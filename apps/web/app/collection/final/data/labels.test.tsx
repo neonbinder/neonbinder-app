@@ -28,6 +28,8 @@ function variant(over: Partial<VariantRef>): VariantRef {
     kind: "base",
     name: null,
     insertName: null,
+    displayName: null,
+    insertDisplayName: null,
     printRun: null,
     order: 0,
     path: { typeId: "t", variantId: null, subVariantId: null },

@@ -349,6 +349,22 @@ export const selectorOptionMetadataFields = {
    */
   listingShortName: v.optional(v.string()),
   /**
+   * NEO-816 — a DISPLAY NAME for a variant, operator-typed, on an `insert` or
+   * `parallel` row. What a collector sees in place of the row's full name
+   * ("Anime" in place of "Anime Red Refractors (Series One)").
+   *
+   * Read by the collector-facing labels only (the collection, the shared box,
+   * the packing list). Listing titles, finish colour, sort order and grouping
+   * keys all stay on the full name; the admin Set Builder keeps full names.
+   * Blank until typed by hand: never pre-filled, never derived from the name,
+   * never copied down, never written by a sync.
+   *
+   * Writer: `setSelectorOptionDisplayName` (the set attributes panel), the
+   * only door. Trim, drop the key on `""`, refuse control characters, cap at
+   * `MAX_DISPLAY_NAME_LENGTH`. Absent means "show the full name". No backfill.
+   */
+  displayName: v.optional(v.string()),
+  /**
    * NEO-535 — when the parallel Card titles dialog last saved
    * `listingShortName` (ms since epoch), and so the run id of the background
    * chain that save started (`parallelCopyTitles.rewriteFailingTitlesPage`).

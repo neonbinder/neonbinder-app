@@ -17,6 +17,8 @@ const BASE = {
   kind: "base" as const,
   name: null,
   insertName: null,
+  displayName: null,
+  insertDisplayName: null,
   printRun: null,
   order: 0,
   path: { typeId: "t-base", variantId: null, subVariantId: null },

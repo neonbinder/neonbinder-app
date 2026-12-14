@@ -269,6 +269,9 @@ const packingCardValidator = v.object({
     kind: variantKindValidator,
     name: v.string(),
     insertName: v.union(v.string(), v.null()),
+    /** NEO-816 — the operator-typed Display Names; absent when none was typed. */
+    displayName: v.optional(v.string()),
+    insertDisplayName: v.optional(v.string()),
   }),
 });
 
@@ -392,6 +395,10 @@ export const packingList = query({
               kind: variant.kind,
               name: variant.name,
               insertName: variant.insert?.name ?? null,
+              ...(variant.displayName ? { displayName: variant.displayName } : {}),
+              ...(variant.insertDisplayName
+                ? { insertDisplayName: variant.insertDisplayName }
+                : {}),
             },
           });
           if (item.from && item.from.length >= 2) {

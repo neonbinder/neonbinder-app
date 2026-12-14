@@ -42,6 +42,7 @@ import {
   titleMatches,
 } from "./lib/titleQuery";
 import { variantTypeKind } from "./variantRole";
+import { typedDisplayName } from "./variantDisplayName";
 import { carriesHasCards } from "./cardCounts";
 import { cardPlayerLinkPage } from "./cardPlayerLinks";
 import { playerAliasRowsByPrefix } from "./players";
@@ -182,6 +183,8 @@ const drillItemValidator = v.object({
    * "/5" beside a parallel's name). Absent when the row carries none.
    */
   printRun: v.optional(v.number()),
+  /** NEO-816 — the operator-typed Display Name on an insert or parallel row; absent when none. */
+  displayName: v.optional(v.string()),
 });
 
 /**
@@ -351,6 +354,7 @@ export const drill = query({
         hasCards: rowHasCards(row),
         ...(brandId ? { brandId } : {}),
         ...(typeof row.printRun === "number" ? { printRun: row.printRun } : {}),
+        ...(typedDisplayName(row) ? { displayName: typedDisplayName(row) } : {}),
       });
     }
     return { items, truncated };
@@ -392,6 +396,10 @@ const setVariantValidator = v.object({
   baseCardCount: v.union(v.number(), v.null()),
   /** NEO-616 — the run most of this row's cards share; absent when none does. */
   printRun: v.optional(v.number()),
+  /** NEO-816 — the operator-typed Display Name on an insert or parallel row; absent when none. */
+  displayName: v.optional(v.string()),
+  /** NEO-816 — the Display Name of the insert a parallel sits under; absent when none. */
+  insertDisplayName: v.optional(v.string()),
 });
 
 /**
@@ -466,6 +474,10 @@ export const setSummary = query({
         cardCount: totals.all,
         baseCardCount: totals.base,
         ...(typeof row.printRun === "number" ? { printRun: row.printRun } : {}),
+        ...(typedDisplayName(row) ? { displayName: typedDisplayName(row) } : {}),
+        ...(row.level === "parallel" && typedDisplayName(insert)
+          ? { insertDisplayName: typedDisplayName(insert) }
+          : {}),
       });
       return true;
     };

@@ -155,6 +155,24 @@ describe("publicTracking.packingList", () => {
     });
   });
 
+  test("NEO-816: a typed Display Name rides the variant words; a row with none carries no key", async () => {
+    const { t, fx, sale, applied, packing } = await setup();
+    await t.run((ctx) => ctx.db.patch(fx.futureStarsId, { metadata: { displayName: "Stars" } }));
+    await sale("DN-1", [applied({ cardId: fx.futureStar }), applied({ cardId: fx.gooden1 })]);
+
+    const result = await packing("DN-1");
+
+    const [insert, base] = result!.lines.map((l) => l.card!.variant);
+    expect(insert).toEqual({
+      level: "insert",
+      kind: "insert",
+      name: "Future Stars",
+      insertName: "Future Stars",
+      displayName: "Stars",
+    });
+    expect(Object.keys(base).sort()).toEqual(["insertName", "kind", "level", "name"]);
+  });
+
   test("no id, marketplace value, owner, status, price or marketplace residue reaches the answer", async () => {
     const { fx, labelId, sale, applied, packing } = await setup();
     const saleId = await sale("1234", [applied(), { ...applied(), cardId: undefined, applied: false, problem: "unmatched" }]);

@@ -1312,6 +1312,41 @@ describe("NEO-291: the card-prefix write is admin-gated, and the whole-metadata 
   });
 
   /**
+   * NEO-816 — the Display Name is the third operator-typed metadata key, with
+   * its own narrow mutation gated like the short name above. The seeded row is
+   * a valid target (an insert), so the refusal is the admin gate, not the
+   * level check.
+   */
+  test("selectorOptions.setSelectorOptionDisplayName refuses a signed-in non-admin and a signed-out caller", async () => {
+    const t = convexTest(schema, modules);
+    const insertId = await t.run(async (ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "insert",
+        value: "Anime",
+        platformData: {},
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+    const call = (tt: ReturnType<typeof convexTest>) =>
+      tt.mutation(api.selectorOptions.setSelectorOptionDisplayName, {
+        id: insertId,
+        displayName: "Anime Kanji",
+      });
+    await expect(call(t.withIdentity(SIGNED_IN))).rejects.toThrow();
+    await expect(call(t)).rejects.toThrow();
+    // Refused before any write: the row is exactly as seeded.
+    const row = await t.run(async (ctx) => ctx.db.get(insertId));
+    expect(row!.lastUpdated).toBe(1_700_000_000_000);
+    expect(row!.metadata).toBeUndefined();
+    // And it is the admin gate that refused them: an admin's call lands.
+    await call(t.withIdentity(ADMIN));
+    expect((await t.run(async (ctx) => ctx.db.get(insertId)))!.metadata).toEqual({
+      displayName: "Anime Kanji",
+    });
+  });
+
+  /**
    * NEO-626 — `storeSelectorOptions` is the public write the sync stores through
    * (its batch twin `storeSetBuckets` is internal). It had no pin: a signed-in
    * non-admin must be refused before any row is written.
@@ -2355,6 +2390,15 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
       "collection.copiesInContainer",
       (t) =>
         t.query(api.collection.copiesInContainer, {
+          containerId: NOT_AN_ID,
+          paginationOpts: { numItems: 10, cursor: null },
+        }),
+    ],
+    // NEO-815 — the whole-box desk's read of one of the caller's boxes.
+    [
+      "collection.boxLines",
+      (t) =>
+        t.query(api.collection.boxLines, {
           containerId: NOT_AN_ID,
           paginationOpts: { numItems: 10, cursor: null },
         }),
@@ -3625,6 +3669,8 @@ describe("NEO-464 testing dashboard seeds — testing deployments only, signed i
     ["testing.seedMyTestSync", (t) => t.mutation(api.testing.seedMyTestSync, { pending: true, error: true })],
     ["testing.clearMyTestDashboardSeeds", (t) => t.mutation(api.testing.clearMyTestDashboardSeeds, {})],
     ["testing.seedMyTestSyncFinish", (t) => t.mutation(api.testing.seedMyTestSyncFinish, { outcome: "clean" })],
+    // NEO-815: fills the caller's own box with lines for the whole-box specs.
+    ["testing.seedMyTestBoxLines", (t) => t.mutation(api.testing.seedMyTestBoxLines, { containerId: "nope", cardIds: [] })],
     // NEO-787: the usage counts' fixed row (an admin's, refused to an anonymous caller too).
     ["testing.seedMyTestUsageSnapshot", (t) => t.mutation(api.testing.seedMyTestUsageSnapshot, { present: true })],
   ];

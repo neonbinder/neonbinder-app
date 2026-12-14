@@ -207,6 +207,8 @@ function buildIndex(): DemoIndex {
         kind,
         name: kind === "base" ? null : sv.path.name,
         insertName: null,
+        displayName: null,
+        insertDisplayName: null,
         printRun: sv.printRun,
         order,
         path: {

@@ -139,6 +139,14 @@ export interface VariantRef {
   name: string | null;
   /** A sub-parallel's insert ("Pennant Flyers" for "Pennant Flyers Gold"); else null. */
   insertName: string | null;
+  /**
+   * NEO-816 — the Display Name an operator typed for this insert or parallel;
+   * null when none was (and always for Base). A collector-facing label shows
+   * it in place of `name`.
+   */
+  displayName: string | null;
+  /** NEO-816 — the Display Name of the insert a sub-parallel sits under; else null. */
+  insertDisplayName: string | null;
   /** The print run every card in it shares; null = unnumbered or mixed. */
   printRun: number | null;
   /** Position among the set's variants (Base first); ties sort by name. */
@@ -299,6 +307,8 @@ export interface DrillItem {
   id: string;
   level: DrillLevel;
   name: string;
+  /** NEO-816 — the Display Name typed for an insert or parallel row; absent when none. */
+  displayName?: string;
   /**
    * A ready-made line under the name, when the store has one: a parallel's
    * print run ("/50"). Never a count (NEO-364): the drill shows no numbers.

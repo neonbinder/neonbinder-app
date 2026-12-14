@@ -32,6 +32,8 @@ const VARIANT = {
   kind: "base" as const,
   name: null,
   insertName: null,
+  displayName: null,
+  insertDisplayName: null,
   printRun: null,
   order: 0,
   path: { typeId: "base1", variantId: null, subVariantId: null },

@@ -45,6 +45,8 @@ function card(opts: {
       kind,
       name: kind === "base" ? null : (opts.name ?? null),
       insertName: opts.insertName ?? null,
+      displayName: null,
+      insertDisplayName: null,
       printRun: null,
       order: 0,
       path: { typeId: "t", variantId: null, subVariantId: null },

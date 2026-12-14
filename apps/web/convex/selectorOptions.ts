@@ -537,6 +537,7 @@ import {
   titleLevelValidator,
   type TitleChainFacts,
 } from "./listingShortName";
+import { DISPLAY_NAME_LEVELS, normalizeDisplayName } from "./variantDisplayName";
 export { findAncestorLabels };
 // Re-exported for callers that reached the ceiling through this module before
 // the rule moved; convex/cardNumberPrefix.ts is its home.
@@ -9447,6 +9448,45 @@ export const setSelectorOptionListingShortName = mutation({
     const next = { ...(row.metadata ?? {}) };
     if (shortName) next.listingShortName = shortName;
     else delete next.listingShortName;
+    await ctx.db.patch(args.id, {
+      metadata: Object.keys(next).length > 0 ? next : undefined,
+      lastUpdated: Date.now(),
+    });
+    return null;
+  },
+});
+
+/**
+ * NEO-816 — set or clear a row's `metadata.displayName`, the name a collector
+ * sees for an insert or parallel in place of its full name (the set
+ * attributes panel's "Display Name").
+ *
+ * Same shape as `setSelectorOptionListingShortName` above: one key, nothing
+ * else in `metadata` touched; trim, `""` DELETES the key (and an emptied
+ * metadata object is dropped), control / invisible characters and over-length
+ * refused with a string `ConvexError` (`normalizeDisplayName`). Refused on
+ * anything but an insert or parallel row. Listing titles never read it, and
+ * nothing derives or pre-fills it: blank until typed by hand.
+ */
+export const setSelectorOptionDisplayName = mutation({
+  args: {
+    id: v.id("selectorOptions"),
+    displayName: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const row = await ctx.db.get(args.id);
+    if (!row) {
+      throw new ConvexError("That row is gone. Refresh and try again.");
+    }
+    if (!DISPLAY_NAME_LEVELS.has(row.level)) {
+      throw new ConvexError("A Display Name goes on an insert or a parallel.");
+    }
+    const displayName = normalizeDisplayName(args.displayName);
+    const next = { ...(row.metadata ?? {}) };
+    if (displayName) next.displayName = displayName;
+    else delete next.displayName;
     await ctx.db.patch(args.id, {
       metadata: Object.keys(next).length > 0 ? next : undefined,
       lastUpdated: Date.now(),
