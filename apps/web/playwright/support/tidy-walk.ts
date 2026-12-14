@@ -26,10 +26,14 @@
  *     listed until it's fixed.";
  *   - the header's progress bar ("Wizard progress"), with no count beside it
  *     (NEO-681, Jason 2026-11-28: "lets just have the green bar"): its
- *     `aria-valuenow` is the rounded percent of the cards moved past this
- *     sitting over those plus the flagged cards still ahead, the open card
- *     included; it can go down when the plan grows (`expectWalkProgress`). In a
- *     Tidy Up All run it spans every tidy row of the run;
+ *     `aria-valuenow` is the rounded percent of a total counted when the sitting
+ *     starts that the cards still to do have left unfilled (NEO-811, Jason
+ *     2026-12-13: "count the total possible cards up front and fix that and then
+ *     just fill it"). A card passed, or one that stops needing a person (Apply
+ *     to all, Not a player, a delete), only moves it forward; it steps back only
+ *     when the count grows past the total, which lifts the total
+ *     (`expectWalkProgress`, `expectWalkLeft`). In a Tidy Up All run it spans
+ *     every tidy row of the run;
  *   - the end screen: a verdict line by each walked card's LIVE level (NEO-656
  *     B20): pink "N cards skipped, not ready to list", else blue "N cards still
  *     to check", else "All tidy. Nothing on this checklist needs you."; the
@@ -200,9 +204,10 @@ export function walkPercent(done: number, planned: number): number {
  *   skipped" is on, the cards it reopened and that are not yet left again do
  *   not count.
  * - `planned`: `done` plus the flagged (pink or blue) cards not moved past, the
- *   open card included while it is flagged. A card that stops needing a person
- *   before the walk reaches it (Apply to all, a lookup) leaves `planned`; one
- *   that starts needing one joins it, so the bar can go down.
+ *   open card included while it is flagged. NEO-811: it is the sitting's fixed
+ *   total, so use this when no card leaves or joins the walk mid-sitting. When
+ *   one does (Apply to all, Not a player, a delete, a lookup), the total stays
+ *   and the cards still to do shrink: use `expectWalkLeft(page, left, total)`.
  * - Tidy Up All: `done` also counts the cards earlier rows moved past, and
  *   `planned` adds the later tidy rows' cards, so the bar spans the run.
  *
@@ -217,6 +222,17 @@ export async function expectWalkProgress(page: Page, done: number, planned: numb
     String(percent),
   );
   await expect(bar, "the walk's bar carries no count (NEO-681)").not.toHaveAttribute("aria-valuetext");
+}
+
+/**
+ * NEO-811: the walk's bar for a sitting whose cards still to do (`left`: the flagged cards
+ * not moved past, the open card included while it is flagged) shrink by more than the cards
+ * passed: it reads `(total - left) / total`, where `total` is the most `done + left` the
+ * sitting has counted so far (the number it started with, lifted only when the count grew).
+ * Same contract as `expectWalkProgress`: a 7 s web-first assert, no value text.
+ */
+export async function expectWalkLeft(page: Page, left: number, total: number): Promise<void> {
+  await expectWalkProgress(page, total - left, total);
 }
 
 /**

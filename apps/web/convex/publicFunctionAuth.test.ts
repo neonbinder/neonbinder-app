@@ -31,12 +31,33 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { convexTest } from "convex-test";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import type { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
+
+// NEO-810: `uploadProfilePhoto` talks to Vercel Blob. A recording fake makes
+// "refused" assertable as "touched nothing", and shows which prefix is listed.
+const blobCalls: { puts: string[]; lists: Array<string | undefined>; dels: string[][] } = {
+  puts: [],
+  lists: [],
+  dels: [],
+};
+vi.mock("@vercel/blob", () => ({
+  put: async (path: string) => {
+    blobCalls.puts.push(path);
+    return { url: `https://blob.test/${path}`, pathname: path };
+  },
+  list: async (options: { prefix?: string }) => {
+    blobCalls.lists.push(options.prefix);
+    return { blobs: [], hasMore: false, cursor: undefined };
+  },
+  del: async (urls: string[]) => {
+    blobCalls.dels.push(urls);
+  },
+}));
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -4653,6 +4674,11 @@ describe("NEO-552: the fake BSC test controls are locked like the other testing 
     // NEO-644 — the lane teardown: cancels the caller's own queued BSC team lookups.
     ["testing.cancelMyBscTeamChecks", (t) => t.mutation(api.testing.cancelMyBscTeamChecks, {})],
     ["testing.resetMyTestState", (t) => t.action(api.testing.resetMyTestState, {})],
+    // NEO-810: ship one of the caller's fake orders with a tracking number.
+    [
+      "testing.shipMyBscOrder",
+      (t) => t.action(api.testing.shipMyBscOrder, { orderNo: "100245", trackingNumber: "9400111899223197428490" }),
+    ],
   ];
 
   afterEach(() => {
@@ -4669,11 +4695,14 @@ describe("NEO-552: the fake BSC test controls are locked like the other testing 
     await expect(call(convexTest(schema, modules).withIdentity(SIGNED_IN))).rejects.toThrow(/not enabled/);
   });
 
-  test.each(cases.slice(0, 6))("%s refuses a deployment on the real BuySportsCards", async (_name, call) => {
-    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
-    vi.stubEnv("NEONBINDER_BSC_API_BASE", "");
-    await expect(call(convexTest(schema, modules).withIdentity(SIGNED_IN))).rejects.toThrow(/real BuySportsCards/);
-  });
+  test.each([...cases.slice(0, 6), cases[cases.length - 1]])(
+    "%s refuses a deployment on the real BuySportsCards",
+    async (_name, call) => {
+      vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+      vi.stubEnv("NEONBINDER_BSC_API_BASE", "");
+      await expect(call(convexTest(schema, modules).withIdentity(SIGNED_IN))).rejects.toThrow(/real BuySportsCards/);
+    },
+  );
 });
 
 /**
@@ -4757,6 +4786,16 @@ describe("NEO-555: the fake eBay test controls are locked like the other testing
     ["testing.pollMySalesNow", (t) => t.action(api.testing.pollMySalesNow, { platform: "ebay" })],
     // NEO-773: the read-only look at what NB sent eBay for one of the caller's listed cards.
     ["testing.readMyEbayItem", (t) => t.action(api.testing.readMyEbayItem, { cardNumber: "1" })],
+    // NEO-810: add a shipping fulfilment to one of the caller's fake orders.
+    [
+      "testing.fulfilMyEbayOrder",
+      (t) =>
+        t.action(api.testing.fulfilMyEbayOrder, {
+          orderId: "order-1",
+          trackingNumber: "9400111899223197428490",
+          carrierCode: "USPS",
+        }),
+    ],
   ];
 
   afterEach(() => {
@@ -4798,6 +4837,11 @@ describe("NEO-749: the fake MySlabs test controls are locked like the other test
     ["testing.markMyMyslabsSlab", (t) => t.action(api.testing.markMyMyslabsSlab, { slabId: "1", event: "PAYMENT_COMPLETE" })],
     ["testing.listMyMyslabsSlabs", (t) => t.action(api.testing.listMyMyslabsSlabs, {})],
     ["testing.endMyMyslabsSlab", (t) => t.action(api.testing.endMyMyslabsSlab, { slabId: "1" })],
+    // NEO-810: set the tracking number on one of the caller's paid fake slabs.
+    [
+      "testing.setMyMyslabsTracking",
+      (t) => t.action(api.testing.setMyMyslabsTracking, { slabId: "1", trackingNumber: "9400111899223197428490" }),
+    ],
     ["testing.setMyMyslabsVacation", (t) => t.action(api.testing.setMyMyslabsVacation, { on: true })],
     ["testing.pollMySalesNow (myslabs)", (t) => t.action(api.testing.pollMySalesNow, { platform: "myslabs" })],
   ];
@@ -5793,5 +5837,115 @@ describe("NEO-793: cardListedOn.forCard is signed-in, the caller's own rows, sta
     const gateAt = body.indexOf("await requireSignedIn(ctx)");
     expect(gateAt).toBeGreaterThan(-1);
     expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+  });
+});
+
+describe("NEO-810: an order's sticker is the signed-in owner's, and the buyer's read of its token stays public", () => {
+  async function seedSale(t: ReturnType<typeof convexTest>, ownerId: string) {
+    return t.run(async (ctx) =>
+      ctx.db.insert("marketplaceSales", {
+        ownerId,
+        platform: "bsc",
+        orderId: "o-810",
+        orderNo: "810",
+        orderDate: 1,
+        status: "PAID",
+        totals: {},
+        items: [],
+        firstSeenAt: 1,
+        lastUpdated: 1,
+      }),
+    );
+  }
+
+  test("orderSticker.forSale rejects an anonymous caller and mints nothing", async () => {
+    const t = convexTest(schema, modules);
+    const saleId = await seedSale(t, "someone");
+    await expect(t.mutation(api.orderSticker.forSale, { saleId })).rejects.toThrow(/Not authenticated/);
+    const row = await t.run(async (ctx) => ctx.db.get(saleId));
+    expect(row!.trackPageToken).toBeUndefined();
+  });
+
+  test("orderSticker.forSale refuses another user's order with the same error as a missing one", async () => {
+    const t = convexTest(schema, modules);
+    const saleId = await seedSale(t, "someone");
+    await expect(
+      t.withIdentity(SIGNED_IN).mutation(api.orderSticker.forSale, { saleId }),
+    ).rejects.toThrow(/Order not found/);
+    const row = await t.run(async (ctx) => ctx.db.get(saleId));
+    expect(row!.trackPageToken).toBeUndefined();
+  });
+
+  test("orderSticker.ts exports exactly forSale, and resolves the caller before any read", () => {
+    const src = readFileSync(join(__dirname, "orderSticker.ts"), "utf8");
+    expect([...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1])).toEqual(["forSale"]);
+    const handler = src.indexOf("handler: async (ctx", src.indexOf("export const forSale = "));
+    const body = src.slice(handler);
+    const gateAt = body.indexOf("await getCurrentUserId(ctx)");
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+  });
+
+  test("publicTracking.scanPage answers an anonymous caller a malformed or unknown order token as the same null", async () => {
+    const t = convexTest(schema, modules);
+    await seedSale(t, "someone");
+    await expect(t.query(api.publicTracking.scanPage, { token: "" })).resolves.toBeNull();
+    await expect(t.query(api.publicTracking.scanPage, { token: "Zz9_-Yy8Xx7Ww6Vv5Uu4Tt" })).resolves.toBeNull();
+  });
+});
+
+describe("NEO-810: uploadProfilePhoto is signed-in only and cleans only the caller's own prefix", () => {
+  const imageBase64 = `data:image/png;base64,${Buffer.from("png").toString("base64")}`;
+
+  beforeEach(() => {
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", "token");
+    blobCalls.puts.length = 0;
+    blobCalls.lists.length = 0;
+    blobCalls.dels.length = 0;
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test("an anonymous caller is refused and nothing is put, listed or deleted", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t.action(api.adapters.gcs.uploadProfilePhoto, { imageBase64 });
+    expect(result.success).toBe(false);
+    expect(blobCalls).toEqual({ puts: [], lists: [], dels: [] });
+  });
+
+  test("a signed-in caller lists only their own profile-photos prefix", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t
+      .withIdentity({ subject: "user_neo810" })
+      .action(api.adapters.gcs.uploadProfilePhoto, { imageBase64 });
+    expect(result.success).toBe(true);
+    expect(blobCalls.puts).toEqual(["profile-photos/user_neo810/profile-photo.png"]);
+    expect(blobCalls.lists.length).toBeGreaterThan(0);
+    expect(blobCalls.lists.every((p) => p === "profile-photos/user_neo810/")).toBe(true);
+  });
+
+  test("an anonymous QR-logo upload is refused and nothing is put, listed or deleted", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t.action(api.adapters.gcs.uploadProfilePhoto, { imageBase64, kind: "qrLogo" });
+    expect(result.success).toBe(false);
+    expect(blobCalls).toEqual({ puts: [], lists: [], dels: [] });
+  });
+
+  test("a signed-in QR-logo upload lists only their own qr-logos prefix, never profile-photos", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t
+      .withIdentity({ subject: "user_neo810" })
+      .action(api.adapters.gcs.uploadProfilePhoto, { imageBase64, kind: "qrLogo" });
+    expect(result.success).toBe(true);
+    expect(blobCalls.puts).toEqual(["qr-logos/user_neo810/qr-logo.png"]);
+    expect(blobCalls.lists.length).toBeGreaterThan(0);
+    expect(blobCalls.lists.every((p) => p === "qr-logos/user_neo810/")).toBe(true);
+  });
+
+  test("a photo upload never lists qr-logos", async () => {
+    const t = convexTest(schema, modules);
+    await t.withIdentity({ subject: "user_neo810" }).action(api.adapters.gcs.uploadProfilePhoto, { imageBase64, kind: "photo" });
+    expect(blobCalls.lists.some((p) => p?.startsWith("qr-logos/"))).toBe(false);
   });
 });

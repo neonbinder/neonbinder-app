@@ -180,7 +180,7 @@ A failed pass makes the final step throw, which Convex reports to Sentry.
 4. With his go: `npx convex env set --prod MLB_SYNC_ENABLED true`, then
    `npx convex run --prod mlbSync:runNow '{"override": true}'` (the first night is
    over the thresholds on purpose). Wait, `readState`.
-5. Check the next night (10:00 UTC, no override): `outcome: ok`, small numbers.
+5. Check the next night (06:37 UTC, no override): `outcome: ok`, small numbers.
 6. Confirm a failed night reaches Sentry (the final step throws) once, on purpose,
    e.g. with the flag on and the API unreachable from a rehearsal deployment.
 

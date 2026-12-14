@@ -14,6 +14,7 @@ import {
   useCards,
   useCopyPhotos,
   useCollectionActions,
+  useListing,
   useContainerCopies,
   useContainers,
   useCopiesInVariant,
@@ -879,6 +880,18 @@ describe("every write's undo is the inverse write", () => {
     const again = await actions().setBuilding(CARD.set, true);
     await act(again.undo);
     expect(writes()).toHaveLength(1);
+  });
+});
+
+describe("listing extension: order sticker (NEO-810)", () => {
+  it("orderSticker sends the sale id to orderSticker:forSale and returns its result", async () => {
+    calls.answers.set("orderSticker:forSale", { token: "tok1", logoUrl: "https://x.test/logo.png" });
+    const { result } = renderHook(() => useListing(), { wrapper });
+    const out = await result.current!.orderSticker!("sale1");
+    expect(out).toEqual({ token: "tok1", logoUrl: "https://x.test/logo.png" });
+    expect(calls.list.filter((c) => c.name === "orderSticker:forSale")).toEqual([
+      { name: "orderSticker:forSale", args: { saleId: "sale1" } },
+    ]);
   });
 });
 

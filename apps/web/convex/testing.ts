@@ -63,7 +63,13 @@ import {
 } from "./collection";
 import { bornBuilt, moveSections } from "./collectionBoxSections";
 import { ListingGate } from "./listingGate";
-import { intakePhotoFailureValidator, listingPlatformValidator, listingProblemReasonValidator } from "./schema";
+import {
+  intakePhotoFailureValidator,
+  listingPlatformValidator,
+  listingProblemReasonValidator,
+  saleShipmentValidator,
+} from "./schema";
+import { readTrackingNumber } from "./lib/saleShipments";
 import { DRAIN_LEASE_MS } from "./listingDrain";
 import { settleAwaitingRequests } from "./requests";
 import {
@@ -1535,6 +1541,77 @@ export const markMyMyslabsSlab = action({
 });
 
 /**
+ * NEO-810 — ship one of the caller's fake BuySportsCards orders (READY_TO_SHIP
+ * becomes SHIPPED) with a tracking number, so NB's next sales poll reads the
+ * shipment off the status change. The order is named by `orderNo` (the one the
+ * spec gave `addMyBscOrder`) or `orderId`, exactly one. The fake takes junk
+ * tracking numbers on purpose: NB's own check (8-40 letters and digits) is what
+ * a spec proves. Throws when the fake refuses (404 unknown order, 409 a status
+ * that does not ship).
+ */
+export const shipMyBscOrder = action({
+  args: {
+    orderNo: v.optional(v.string()),
+    orderId: v.optional(v.string()),
+    trackingNumber: v.string(),
+    shippedDateMs: v.optional(v.number()),
+  },
+  returns: v.object({ shipped: v.boolean() }),
+  handler: async (ctx, args) => {
+    const ns = await callerFakeBscNamespace(ctx);
+    const done: FakeBscControlResult = await ctx.runAction(internal.fakeBsc.shipOrder, { ns, ...args });
+    requireFakeBscDone(done, "ship the order");
+    return { shipped: true };
+  },
+});
+
+/**
+ * NEO-810 — add one shipping fulfilment to one of the caller's fake eBay
+ * orders (the `orderId` the spec gave `addMyEbayOrder`): the order becomes
+ * FULFILLED and NB's next sales poll finds it modified, with a fulfilment to
+ * read. `carrierCode` is eBay's own word ("USPS", "UPS", "FEDEX", "DHL", or
+ * any other, which NB stores as "other").
+ */
+export const fulfilMyEbayOrder = action({
+  args: {
+    seller: v.optional(fakeEbaySellerValidator),
+    orderId: v.string(),
+    trackingNumber: v.string(),
+    carrierCode: v.string(),
+    shippedDateMs: v.optional(v.number()),
+  },
+  returns: v.object({ fulfilled: v.boolean() }),
+  handler: async (ctx, args) => {
+    const { ns } = await callerFakeEbayNamespace(ctx);
+    const done: unknown = await ctx.runAction(internal.fakeBsc.ebayFulfillment, { ns, ...args });
+    requireFakeEbayDone(done, "fulfil the order");
+    return { fulfilled: true };
+  },
+});
+
+/**
+ * NEO-810 — set the tracking number on one of the caller's PAID fake MySlabs
+ * slabs. MySlabs reports no carrier and no shipped date, so NB's page shows a
+ * guessed carrier link and no date. The fake answers 404 for a slab that is not
+ * the caller's and 409 for one that is not paid; both throw here.
+ */
+export const setMyMyslabsTracking = action({
+  args: { slabId: v.string(), trackingNumber: v.string() },
+  returns: v.object({ set: v.boolean() }),
+  handler: async (ctx, args) => {
+    const { ns } = await callerFakeMyslabsNamespace(ctx);
+    if (!FAKE_MYSLABS_SLAB_ID.test(args.slabId)) throw new Error("slabId must be a whole number");
+    const done: unknown = await ctx.runAction(internal.fakeBsc.myslabsTracking, {
+      ns,
+      slabId: Number(args.slabId),
+      trackingNumber: args.trackingNumber,
+    });
+    requireFakeMyslabsDone(done, "set the tracking number");
+    return { set: true };
+  },
+});
+
+/**
  * Put the caller's fake MySlabs seller on vacation, or bring it back (NEO-819).
  * While it is on, the fake answers an empty list to the for-sale and no-status
  * reads of `GET my/slabs`, as MySlabs does for a seller on vacation. Off by
@@ -2737,12 +2814,14 @@ export const seedMyTestCredentials = action({
     const wantsEmptyScanFixture = requested.includes(EMPTY_SCAN_FIXTURE_SELECTOR);
     const wantsProblemScanFixture = requested.includes(PROBLEM_SCAN_FIXTURE_SELECTOR);
     const wantsPackingFixture = requested.includes(PACKING_FIXTURE_SELECTOR);
+    const wantsLogoFixture = requested.includes(LOGO_FIXTURE_SELECTOR);
     const sites = requested.filter(
       (site) =>
         site !== SCAN_FIXTURE_SELECTOR &&
         site !== EMPTY_SCAN_FIXTURE_SELECTOR &&
         site !== PROBLEM_SCAN_FIXTURE_SELECTOR &&
-        site !== PACKING_FIXTURE_SELECTOR,
+        site !== PACKING_FIXTURE_SELECTOR &&
+        site !== LOGO_FIXTURE_SELECTOR,
     );
     const seeded: SeededSite[] = [];
 
@@ -2776,6 +2855,13 @@ export const seedMyTestCredentials = action({
         { userId },
       );
       seeded.push({ site: PACKING_FIXTURE_SELECTOR, stored: packingFixture.applied });
+    }
+
+    // Last of the fixture options, so a flow that names `label-logo` beside
+    // another one ends with the logo set.
+    if (wantsLogoFixture) {
+      await ctx.runMutation(internal.testing.seedMyTestLogoProfile, { userId });
+      seeded.push({ site: LOGO_FIXTURE_SELECTOR, stored: true });
     }
 
     for (const site of sites) {
@@ -3092,15 +3178,36 @@ export const seedMyTestCredentials = action({
  */
 const SCAN_FIXTURE_STORE_NAME = "Dugout Card Shop";
 
-async function ensureScanFixtureProfile(ctx: MutationCtx, userId: string): Promise<void> {
+/**
+ * NEO-810 — the shop logo each scan-fixture option files, set EXPLICITLY on
+ * every call so no spec inherits another's: `label-scans`, `label-empty`,
+ * `label-scans-problem` and `label-packing` clear it (the profile has no
+ * photo); `label-logo` sets this fixed, tiny `data:image/png` (a 1x1 PNG, one
+ * of the two sources `publicPhotoUrl` allows beside https).
+ */
+export const SCAN_FIXTURE_LOGO_URL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+async function ensureScanFixtureProfile(ctx: MutationCtx, userId: string, photoUrl?: string): Promise<void> {
   const existing = await ctx.db
     .query("publicProfiles")
     .withIndex("by_user", (q) => q.eq("userId", userId))
     .first();
   const now = Date.now();
   if (existing) {
-    if (existing.displayName !== SCAN_FIXTURE_STORE_NAME) {
-      await ctx.db.patch(existing._id, { displayName: SCAN_FIXTURE_STORE_NAME, updatedAt: now });
+    if (
+      existing.displayName !== SCAN_FIXTURE_STORE_NAME ||
+      existing.photoUrl !== photoUrl ||
+      existing.qrLogoUrl !== undefined
+    ) {
+      // `photoUrl: undefined` in a patch removes the field: the option's "no logo".
+      // The QR logo is cleared too, so one run's leftover never prints on the next.
+      await ctx.db.patch(existing._id, {
+        displayName: SCAN_FIXTURE_STORE_NAME,
+        photoUrl,
+        qrLogoUrl: undefined,
+        updatedAt: now,
+      });
     }
     return;
   }
@@ -3124,6 +3231,7 @@ async function ensureScanFixtureProfile(ctx: MutationCtx, userId: string): Promi
     userId,
     username,
     displayName: SCAN_FIXTURE_STORE_NAME,
+    ...(photoUrl !== undefined ? { photoUrl } : {}),
     createdAt: now,
     updatedAt: now,
   });
@@ -3180,6 +3288,15 @@ const FAILED_SCAN_FIXTURE_RECIPIENT = "Scan Fixture Failed Buyer";
  * never triggers a marketplace login.
  */
 const PACKING_FIXTURE_SELECTOR = "label-packing";
+
+/**
+ * NEO-810 — a fifth option on the scan fixture: the "Dugout Card Shop" public
+ * profile WITH a shop logo (`SCAN_FIXTURE_LOGO_URL`) and no label row, for the
+ * order-sticker spec (the sticker's centre shows the logo). The other options
+ * file the same profile with no logo. Not a site; never triggers a
+ * marketplace login.
+ */
+const LOGO_FIXTURE_SELECTOR = "label-logo";
 const PACKING_FIXTURE_SHIPMENT_ID = "shp_e2escanfixture0000000000000005";
 const PACKING_FIXTURE_TRACKER_ID = "trk_e2escanfixture0000000000000005";
 const PACKING_FIXTURE_TRACKING_CODE = "0004012345678901234567890123466";
@@ -3629,6 +3746,23 @@ export const seedMyTestPackingLabel = internalMutation({
     }
     await ensureScanFixtureProfile(ctx, args.userId);
     return { purchaseId: row._id, scans: 0, applied: true };
+  },
+});
+
+/**
+ * NEO-810: file the scan fixture's public profile with a shop logo
+ * (`label-logo`). Same safety as {@link seedMyTestLabelScans} (internal, fails
+ * closed in production, idempotent, never deletes); writes only the profile.
+ */
+export const seedMyTestLogoProfile = internalMutation({
+  args: { userId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test logo seeding is not enabled on this deployment");
+    }
+    await ensureScanFixtureProfile(ctx, args.userId, SCAN_FIXTURE_LOGO_URL);
+    return null;
   },
 });
 
@@ -4686,11 +4820,19 @@ export const seedMyTestPackingOrder = mutation({
     ),
     listedLines: v.optional(v.array(v.object({ cardNumber: v.optional(v.string()), players: v.string() }))),
     heldCards: v.optional(v.array(v.object({ cardId: v.string(), quantity: v.number() }))),
+    /**
+     * NEO-810 — one shipment on the order, as a marketplace read would store it
+     * (`marketplaceSales.shipments`). Ignored when the order already exists.
+     */
+    shipment: v.optional(saleShipmentValidator),
   },
   returns: v.object({ saleId: v.id("marketplaceSales"), lines: v.number() }),
   handler: async (ctx, args) => {
     if (!process.env.TESTING_RESET_SECRET) {
       throw new Error("The packing-order seed is not enabled on this deployment");
+    }
+    if (args.shipment !== undefined && readTrackingNumber(args.shipment.trackingNumber) === null) {
+      throw new Error("shipment.trackingNumber must be 8-40 letters and digits");
     }
     const ownerId = await getCurrentUserId(ctx);
     if (!ownerId) throw new Error("Not authenticated");
@@ -4826,6 +4968,10 @@ export const seedMyTestPackingOrder = mutation({
       items,
       firstSeenAt: now,
       lastUpdated: now,
+      // NEO-810 — this direct insert never passes `recordOrderCore`, so it mints
+      // the order's buyer-page token itself.
+      trackPageToken: newScanPageToken(),
+      ...(args.shipment !== undefined ? { shipments: [args.shipment] } : {}),
     });
     return { saleId, lines: items.length };
   },
@@ -5369,8 +5515,7 @@ export const seedMyTestFootballSuggestion = mutation({
           throw new Error("The football suggestion fixture never writes to a player with a real gsis id");
         }
         // The same for a real CFBD athlete id (NEO-772).
-        const heldCfbd = heldIds.cfbdAthleteId;
-        if (heldCfbd !== undefined && !isFixtureCfbdAthleteId(heldCfbd)) {
+        if (heldValuesOf(heldIds.cfbdAthleteId).some((value) => !isFixtureCfbdAthleteId(value))) {
           throw new Error("The football suggestion fixture never writes to a player with a real CFBD athlete id");
         }
         const heldCfbdCoach = heldIds.cfbdCoachId;
@@ -5455,6 +5600,10 @@ export const seedMyTestFootballStintLabel = mutation({
     return null;
   },
 });
+
+/** A player's values in one source slot as a list (a many-value slot, NEO-822, already is one). */
+const heldValuesOf = (held: string | string[] | undefined): string[] =>
+  held === undefined ? [] : Array.isArray(held) ? held : [held];
 
 /** A gsis id in the synthetic `00-009…` range, which no real NFL player holds. */
 const isFixtureGsisId = (x: string) => isGsisId(x) && x.startsWith("00-009");
@@ -5568,7 +5717,7 @@ export const seedMyTestFootballLinks = mutation({
       if (
         (held.gsisId !== undefined && !isFixtureGsisId(held.gsisId)) ||
         (held.espnAthleteId !== undefined && !isFixtureEspnAthleteId(held.espnAthleteId)) ||
-        (held.cfbdAthleteId !== undefined && !isFixtureCfbdAthleteId(held.cfbdAthleteId)) ||
+        heldValuesOf(held.cfbdAthleteId).some((value) => !isFixtureCfbdAthleteId(value)) ||
         (held.cfbdCoachId !== undefined && !isFixtureCfbdCoachId(held.cfbdCoachId))
       ) {
         throw new Error("The football links fixture never writes to a player with a real football id");
@@ -5625,13 +5774,16 @@ export const seedMyTestFootballLinks = mutation({
     }
 
     if (playerRow) {
+      const heldNow = await sourceIdsOfPlayer(ctx, playerRow._id);
       for (const link of links) {
-        let result = await linkPlayerSourceId(ctx, playerRow._id, link.slot, link.value);
-        if (result === "playerHoldsOther") {
-          // A fixture value from an earlier run (a real one was refused above).
+        // Fixture values from an earlier run (a real one was refused above) are
+        // replaced: unlink, then link. A many-value slot (NEO-822) would
+        // otherwise keep them all and pile up across reruns.
+        const before = heldValuesOf(heldNow[link.slot]);
+        if (before.length > 0 && !(before.length === 1 && before[0] === link.value)) {
           await unlinkPlayerSourceId(ctx, playerRow._id, link.slot);
-          result = await linkPlayerSourceId(ctx, playerRow._id, link.slot, link.value);
         }
+        const result = await linkPlayerSourceId(ctx, playerRow._id, link.slot, link.value);
         if (result !== "linked" && result !== "alreadyLinked") {
           throw new Error(`The football links fixture could not link the player (${result})`);
         }

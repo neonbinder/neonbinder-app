@@ -55,10 +55,10 @@ describe("useTidyAll's run progress", () => {
     const view = renderHook(({ rows }) => useTidyAll({ walk: walk(), params, rowId: "r1", rows }), {
       initialProps: { rows: counted },
     });
-    expect(view.result.current.run).toEqual({ before: 0, own: 0, here: 3, after: 6 });
+    expect(view.result.current.run).toMatchObject({ before: 0, own: 0, here: 3, after: 6 });
     // A card is fixed elsewhere: the count follows.
     view.rerender({ rows: counted.map((row) => (row.id === "r4" ? { ...row, count: 1 } : row)) });
-    expect(view.result.current.run).toEqual({ before: 0, own: 0, here: 3, after: 3 });
+    expect(view.result.current.run).toMatchObject({ before: 0, own: 0, here: 3, after: 3 });
   });
 
   it("adds each row's cleared cards to what is done, and starting a run starts it over", () => {
@@ -67,10 +67,10 @@ describe("useTidyAll's run progress", () => {
     });
     act(() => view.result.current.onFinished(2));
     view.rerender({ rowId: "r3" });
-    expect(view.result.current.run).toEqual({ before: 2, own: 0, here: 2, after: 4 });
+    expect(view.result.current.run).toMatchObject({ before: 2, own: 0, here: 2, after: 4 });
     act(() => view.result.current.onFinished(1));
     view.rerender({ rowId: "r4" });
-    expect(view.result.current.run).toEqual({ before: 3, own: 0, here: 4, after: 0 });
+    expect(view.result.current.run).toMatchObject({ before: 3, own: 0, here: 4, after: 0 });
     act(() => view.result.current.start("r1"));
     expect(view.result.current.run?.before).toBe(0);
   });
@@ -96,6 +96,26 @@ describe("useTidyAll's run progress", () => {
     // A fresh start forgets every row.
     act(() => view.result.current.start("r1"));
     expect(view.result.current.run).toMatchObject({ before: 0, own: 0 });
+  });
+
+  it("holds the bar's total for the run: lifted, never lowered, and a new run starts it over (NEO-811)", () => {
+    const view = renderHook(({ rowId }) => useTidyAll({ walk: walk(), params, rowId, rows: counted }), {
+      initialProps: { rowId: "r1" },
+    });
+    expect(view.result.current.run?.total).toBe(0);
+    act(() => view.result.current.run!.raiseTotal(9));
+    expect(view.result.current.run?.total).toBe(9);
+    // Cards cleared, or a smaller count, never lower it.
+    act(() => view.result.current.run!.raiseTotal(4));
+    expect(view.result.current.run?.total).toBe(9);
+    // It is the run's, not a row's: the next row sees it.
+    act(() => view.result.current.onFinished(2));
+    view.rerender({ rowId: "r3" });
+    expect(view.result.current.run?.total).toBe(9);
+    act(() => view.result.current.run!.raiseTotal(12));
+    expect(view.result.current.run?.total).toBe(12);
+    act(() => view.result.current.start("r1"));
+    expect(view.result.current.run?.total).toBe(0);
   });
 
   it("is none when the walk is not a run", () => {

@@ -775,3 +775,231 @@ describe("the packing list", () => {
     expect(screen.queryByRole("textbox", { name: "Order number" })).toBeNull();
   });
 });
+
+/**
+ * NEO-810 — the same page, opened with an order's own token (the QR sticker in
+ * the envelope). The answer then carries `order`.
+ */
+describe("an order's own link", () => {
+  const ORDERED = Date.UTC(2026, 11, 2, 18, 0);
+  const SHIPPED = Date.UTC(2026, 11, 3, 18, 0);
+  const ORDERED_TEXT = new Date(ORDERED).toLocaleDateString(undefined, { dateStyle: "medium" });
+  const SHIPPED_TEXT = new Date(SHIPPED).toLocaleDateString(undefined, { dateStyle: "medium" });
+  const LINE = {
+    quantity: 2,
+    card: {
+      season: "2024",
+      setName: "Topps Chrome",
+      cardNumber: "13",
+      players: [{ name: "Elly De La Cruz" }],
+      variant: { level: "insert", kind: "parallel", name: "Gold Refractor", insertName: null },
+    },
+  };
+  const order = (over: Record<string, unknown> = {}) => ({
+    orderNo: "100245",
+    orderDate: ORDERED,
+    shipState: "preparing",
+    lines: [LINE],
+    more: 0,
+    ...over,
+  });
+  const orderPage = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({
+    seller: { name: "Diamond Cards" },
+    scans: [],
+    order: order(over),
+    ...rest,
+  });
+
+  it("an order not yet shipped: the store, the order number and day, the cards, and 'Not marked shipped yet', with no label view", () => {
+    queries.scanPage = orderPage();
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByRole("heading", { level: 1, name: "Your cards from Diamond Cards" })).toBeTruthy();
+    expect(screen.getByText("Diamond Cards")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Order 100245" })).toBeTruthy();
+    const ordered = screen.getByText(ORDERED_TEXT).closest("time");
+    expect(ordered?.getAttribute("datetime")).toBe(new Date(ORDERED).toISOString());
+    expect(ordered?.parentElement?.textContent).toBe(`Ordered ${ORDERED_TEXT}`);
+    expect(screen.getByText("Not marked shipped yet").parentElement?.textContent).toBe("Shipping: Not marked shipped yet");
+    // The cards come with the answer: the lookup box and its query are not used.
+    expect(screen.getByRole("heading", { level: 2, name: "What's in your envelope" })).toBeTruthy();
+    expect(screen.getAllByText("Elly De La Cruz").length).toBeGreaterThan(0);
+    expect(screen.getByText("2 cards")).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Order number" })).toBeNull();
+    expect(queries.packingArgs).toEqual([]);
+    // No label: no rail, no scans, no label date, no scan note.
+    expect(screen.queryByText("Status:")).toBeNull();
+    expect(screen.queryByText(/Label bought/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Every scan" })).toBeNull();
+    expect(screen.queryByText(/No scans yet/)).toBeNull();
+    expect(screen.queryByText(/Heads up: USPS/)).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Track with/ })).toBeNull();
+  });
+
+  it("a shipped order: the day it shipped, the number, and a carrier link only when the carrier is known", () => {
+    queries.scanPage = orderPage({
+      shipState: "shipped",
+      shippedAt: SHIPPED,
+      tracking: { number: "9400111899223197428490", carrier: "usps" },
+    });
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByRole("heading", { level: 1, name: "Your cards from Diamond Cards" })).toBeTruthy();
+    expect(screen.getByText("Shipped").parentElement?.textContent).toBe("Shipping: Shipped");
+    expect(screen.getByText("Shipped on")).toBeTruthy();
+    expect(screen.getByText(SHIPPED_TEXT).closest("time")?.getAttribute("datetime")).toBe(new Date(SHIPPED).toISOString());
+    expect(screen.getByText("Tracking number")).toBeTruthy();
+    expect(screen.getByText("9400111899223197428490")).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Track with USPS (opens in a new tab)" });
+    expect(link.getAttribute("href")).toBe(
+      "https://tools.usps.com/go/TrackConfirmAction?tLabels=9400111899223197428490",
+    );
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
+  it("labels the link with the carrier's own name", () => {
+    queries.scanPage = orderPage({
+      shipState: "shipped",
+      tracking: { number: "1Z999AA10123456784", carrier: "ups" },
+    });
+    renderAt(`/track/${TOKEN}`);
+    const link = screen.getByRole("link", { name: "Track with UPS (opens in a new tab)" });
+    expect(link.getAttribute("href")).toBe("https://www.ups.com/track?tracknum=1Z999AA10123456784");
+  });
+
+  it("a number with no carrier is shown and not linked; no shipped day means no day row", () => {
+    queries.scanPage = orderPage({ shipState: "shipped", tracking: { number: "ABC1234567" } });
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByText("ABC1234567")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /^Track with/ })).toBeNull();
+    expect(screen.queryByText("Shipped on")).toBeNull();
+  });
+
+  it("shipped with no tracking says only 'Shipped'", () => {
+    queries.scanPage = orderPage({ shipState: "shipped" });
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByText("Shipped")).toBeTruthy();
+    expect(screen.queryByText("Tracking number")).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Track with/ })).toBeNull();
+  });
+
+  it("a cancelled order says so, and shows no tracking even if the answer carried it", () => {
+    queries.scanPage = orderPage({
+      shipState: "cancelled",
+      tracking: { number: "9400111899223197428490", carrier: "usps" },
+    });
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByRole("heading", { level: 1, name: "This order was cancelled" })).toBeTruthy();
+    expect(screen.getByText("Cancelled").parentElement?.textContent).toBe("Shipping: Cancelled");
+    expect(screen.queryByText("Tracking number")).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Track with/ })).toBeNull();
+  });
+
+  it("an order on an NB label also shows the label view: status, rail, scans and the label day", () => {
+    queries.scanPage = { ...OUT_FOR_DELIVERY, seller: { name: "Diamond Cards" }, order: order({ shipState: "shipped" }) };
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByRole("heading", { level: 1, name: "Your cards from Diamond Cards" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Order 100245" })).toBeTruthy();
+    expect(screen.getByText("Out for delivery — last USPS scan")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Every scan" })).toBeTruthy();
+    expect(scanItems()).toHaveLength(4);
+    expect(labelBought().textContent).toBe(`Label bought ${BOUGHT_TEXT}`);
+    expect(screen.getAllByText("Elly De La Cruz").length).toBeGreaterThan(0);
+  });
+
+  it("an order's heading is about what came in the envelope; without a store name it says so plainly", () => {
+    queries.scanPage = orderPage({}, { seller: undefined });
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByRole("heading", { level: 1, name: "Here's what came in your envelope" })).toBeTruthy();
+  });
+
+  it("an order's tab is 'Your order'; a label's stays 'Mail tracking'", () => {
+    queries.scanPage = orderPage();
+    renderAt(`/track/${TOKEN}`);
+    expect(document.title).toBe("Your order · NeonBinder");
+    cleanup();
+    queries.scanPage = OUT_FOR_DELIVERY;
+    renderAt(`/track/${TOKEN}`);
+    expect(document.title).toBe("Mail tracking · NeonBinder");
+  });
+
+  it("on a label the status and rail sit under the envelope, ahead of the order card", () => {
+    queries.scanPage = { ...OUT_FOR_DELIVERY, seller: { name: "Diamond Cards" }, order: order({ shipState: "shipped" }) };
+    const { container } = renderAt(`/track/${TOKEN}`);
+    const text = container.textContent ?? "";
+    const at = ["Label bought", "Status: ", "Order 100245"].map((x) => text.indexOf(x));
+    expect(at.every((i) => i >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+
+  it("a cancelled order on a label keeps the label's postmark and day off the envelope", () => {
+    queries.scanPage = { ...OUT_FOR_DELIVERY, seller: { name: "Diamond Cards" }, order: order({ shipState: "cancelled" }) };
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.queryByText(/Label bought/)).toBeNull();
+    expect(screen.queryByText(/MINNEAPOLIS|MADISON/i)).toBeNull();
+  });
+
+  it("a cancelled order on a label shows no label view, rail or scans, whatever the label says", () => {
+    queries.scanPage = { ...OUT_FOR_DELIVERY, seller: { name: "Diamond Cards" }, order: order({ shipState: "cancelled" }) };
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByRole("heading", { level: 1, name: "This order was cancelled" })).toBeTruthy();
+    expect(screen.getByText("Cancelled").parentElement?.textContent).toBe("Shipping: Cancelled");
+    expect(screen.queryByText("Status:")).toBeNull();
+    expect(screen.queryByText("Out for delivery — last USPS scan")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Every scan" })).toBeNull();
+    expect(screen.queryByText(/Heads up: USPS/)).toBeNull();
+    expect(screen.queryByText(/No scans yet/)).toBeNull();
+  });
+
+  it("announces the shipping state beside the label status when the order is on a label", () => {
+    const at = (page: unknown) => {
+      queries.scanPage = page;
+      return (
+        <MemoryRouter initialEntries={[`/track/${TOKEN}`]}>
+          <Routes>
+            <Route path="/track/:token" element={<BuyerScanPage />} />
+          </Routes>
+        </MemoryRouter>
+      );
+    };
+    const { rerender } = render(at({ ...OUT_FOR_DELIVERY, status: "in_transit", order: order() }));
+    expect(screen.getByRole("status").textContent).toBe("");
+    rerender(at({ ...OUT_FOR_DELIVERY, order: order({ shipState: "shipped" }) }));
+    expect(screen.getByRole("status").textContent).toBe("Out for delivery — last USPS scan. Shipped");
+  });
+
+  it("a label token has no order card and still asks the lookup box", () => {
+    queries.scanPage = OUT_FOR_DELIVERY;
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.queryByText("Not marked shipped yet")).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^Order \d/ })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Order number" })).toBeTruthy();
+  });
+
+  it("an order with more lines than it shows says how many are not shown", () => {
+    queries.scanPage = orderPage({ more: 3 });
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByText("3 more items in this order aren't shown here.")).toBeTruthy();
+  });
+
+  it("announces a change of shipping state while the page is open, and is silent on first load", () => {
+    queries.scanPage = orderPage();
+    const ui = (
+      <MemoryRouter initialEntries={[`/track/${TOKEN}`]}>
+        <Routes>
+          <Route path="/track/:token" element={<BuyerScanPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    const { rerender } = render(ui);
+    expect(screen.getByRole("status").textContent).toBe("");
+    queries.scanPage = orderPage({ shipState: "shipped" });
+    rerender(
+      <MemoryRouter initialEntries={[`/track/${TOKEN}`]}>
+        <Routes>
+          <Route path="/track/:token" element={<BuyerScanPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("status").textContent).toBe("Shipped");
+  });
+});

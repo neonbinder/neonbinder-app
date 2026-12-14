@@ -996,6 +996,36 @@ export const saleItemListedValidator = v.object({
 });
 
 /**
+ * NEO-810 — the carrier a marketplace NAMED for a shipment, case-folded at the
+ * sync boundary (eBay `shippingCarrierCode`: usps/ups/fedex/dhl, any other
+ * code is `other`). Stored only when the marketplace names one; NB's own guess
+ * from the number's shape (`lib/shipping/carrier-links.guessCarrier`) is made
+ * at read time and never stored. `other` is a stated carrier too: it holds
+ * the guess back (CLAUDE.md rule 8), so the buyer page shows no carrier link.
+ */
+export const saleShipmentCarrierValidator = v.union(
+  v.literal("usps"),
+  v.literal("ups"),
+  v.literal("fedex"),
+  v.literal("dhl"),
+  v.literal("other"),
+);
+
+/**
+ * NEO-810 — one shipment the marketplace reports for an order
+ * (`marketplaceSales.shipments[]`): the tracking number, the carrier when
+ * the marketplace names one, and when it shipped when the marketplace says.
+ * The number is held to `^[A-Za-z0-9]{8,40}$` at the sync boundary (a
+ * number that fails is dropped, never cut). The cap of 5 per order is
+ * enforced in code, not here. No address, label or buyer field, ever.
+ */
+export const saleShipmentValidator = v.object({
+  trackingNumber: v.string(),
+  carrier: v.optional(saleShipmentCarrierValidator),
+  shippedAt: v.optional(v.number()),
+});
+
+/**
  * NEO-379 — the batch defaults an intake run applies to every card it files,
  * each overridable per card. The fields mirror `collectionCopies`;
  * `minPriceCents` is the box floor (NEO-378), meaningful for boxes only.
@@ -3922,7 +3952,9 @@ export default defineSchema({
 
   /**
    * NEO-771 — a player's link to an outside source's own id, one row per
-   * (player, slot). THE home of these slots (not a copy): `players` carries
+   * (player, slot), except `cfbdAthleteId` (NEO-822: CFBD gives one person
+   * several athlete ids), which may have several rows per player; one value
+   * still belongs to one player. THE home of these slots (not a copy): `players` carries
    * only `externalIds.mlbamId`/`wikidataId`; every later source id lives here,
    * because a new index on `players` (100k+ docs) blocks the production deploy
    * and a staged one cannot be queried. Linkage only (invariant 2b): nothing
@@ -4318,6 +4350,8 @@ export default defineSchema({
     username: v.string(),           // URL slug, unique, lowercase a-z0-9-
     displayName: v.optional(v.string()),
     photoUrl: v.optional(v.string()),
+    // NEO-810: a logo for the QR sticker's centre. Owner-only; never on a public read.
+    qrLogoUrl: v.optional(v.string()),
     tagline: v.optional(v.string()),
     brandColor1: v.optional(v.string()),   // hex e.g. "#00D558"
     brandColor2: v.optional(v.string()),   // hex e.g. "#A44AFF"
@@ -6418,6 +6452,27 @@ export default defineSchema({
      * every writer checks it, and the buyer's read re-checks it.
      */
     labelPurchaseId: v.optional(v.id("labelPurchases")),
+    /**
+     * NEO-810 — the shipments the marketplace reports for this order
+     * (`saleShipmentValidator`), at most 5 (enforced in code). A re-read that
+     * carries shipments replaces them; a re-read without them keeps the stored
+     * ones (the `items[].listed` rule), so the poll's patch names this field
+     * only when the read carried it. Absent = none reported yet.
+     */
+    shipments: v.optional(v.array(saleShipmentValidator)),
+    /**
+     * NEO-810 — the buyer's order page, `/track/<token>`, printed as a QR
+     * sticker INSIDE the envelope. A BEARER CREDENTIAL with the same shape and
+     * rules as `labelPurchases.scanPageToken` (16 random bytes, 22 base64url
+     * characters, `shipmentTracking.newScanPageToken`): never a Convex id or an
+     * order number, never logged, never returned to a client except to the
+     * owner who prints it (`publicTracking.scanPage` reads it only as the
+     * index key). A separate credential from the label's token: it opens this
+     * one order and never the label's other orders. Minted at insert
+     * (`recordOrderCore`) and lazily on the first Print QR press for a row
+     * that has none; never rewritten once set. Optional for good: no backfill.
+     */
+    trackPageToken: v.optional(v.string()),
     firstSeenAt: v.number(),
     lastUpdated: v.number(),
   })
@@ -6432,7 +6487,12 @@ export default defineSchema({
     .index("by_owner_pull_open", ["ownerId", "pullOpen", "orderDate"])
     // NEO-800 — the orders on one label (the buyer's packing list, Label
     // History). The owner is checked in code, never trusted from the index.
-    .index("by_label", ["labelPurchaseId"]),
+    .index("by_label", ["labelPurchaseId"])
+    // NEO-810 — the buyer's order page: `publicTracking.scanPage` looks a
+    // shape-checked token up here (`.first()`) after a miss on
+    // `labelPurchases.by_scan_page_token`; `orderSticker.forSale` never needs
+    // it (it reads the row by id). Never queried with an absent value.
+    .index("by_track_page_token", ["trackPageToken"]),
 
   /**
    * ── NEO-415: one collector's eBay listing settings ──────────────────────

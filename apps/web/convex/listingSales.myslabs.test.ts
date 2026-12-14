@@ -15,7 +15,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
-import { MAX_OPEN_ORDER_REFRESH, pollOwnerImpl, type PollCtx } from "./listingSales";
+import {
+  MAX_OPEN_ORDER_REFRESH,
+  MYSLABS_TRACKING_READS_PER_POLL,
+  MYSLABS_TRACKING_WINDOW_MS,
+  pollOwnerImpl,
+  type PollCtx,
+} from "./listingSales";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
 import { myslabsSkuOwnerPart } from "./lib/myslabsListing";
 
@@ -66,6 +72,10 @@ interface FakeSlab {
   sold: boolean;
   soldDate: string | null;
   price: number;
+  /** NEO-810 — `payment.tracking_number`, set once the seller ships. */
+  trackingNumber?: string | null;
+  /** Left out of the seller's lists; only a read of the slab itself shows it. */
+  unlisted?: boolean;
 }
 
 class FakeMyslabs {
@@ -110,7 +120,14 @@ class FakeMyslabs {
       shipping_cost: 0,
       allow_offer: true,
       // What a real paid slab carries: it must never reach a stored row.
-      payment: s.soldDate ? { buyer: BUYER_NAME, buyer_email: BUYER_EMAIL, buyer_shipping_address: { line1: "1 Main St" } } : null,
+      payment: s.soldDate
+        ? {
+            buyer: BUYER_NAME,
+            buyer_email: BUYER_EMAIL,
+            buyer_shipping_address: { line1: "1 Main St" },
+            ...(s.trackingNumber !== undefined ? { tracking_number: s.trackingNumber } : {}),
+          }
+        : null,
     };
   }
   private respond(status: number, body: unknown): Response {
@@ -126,6 +143,7 @@ class FakeMyslabs {
       const count = Number(u.searchParams.get("page_count") ?? "50");
       // Newest payment first; a sale still awaiting payment has no date and sorts last.
       const rows = [...this.slabs.values()]
+        .filter((s) => !s.unlisted)
         .filter((s) => (u.searchParams.get("status") === "sold" ? s.sold : s.forSale && !s.sold))
         .sort((a, b) => (b.soldDate ? Date.parse(b.soldDate) : 0) - (a.soldDate ? Date.parse(a.soldDate) : 0));
       return this.respond(200, rows.slice((page - 1) * count, page * count).map((s) => this.view(s)));
@@ -668,5 +686,163 @@ describe("MySlabs sale: the poll backstop", () => {
     expect(after.filter((f) => f.name.includes("pollOwner"))).toHaveLength(1);
     const report2 = await poll(s);
     expect(report2.ordersRead).toBeGreaterThan(0);
+  });
+});
+
+// ── NEO-810: tracking numbers ───────────────────────────────────────────────
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A stored, applied PAID MySlabs sale, as an earlier poll left it. */
+async function storedPaid(
+  s: S,
+  slabId: number,
+  opts: { ageDays: number; lastUpdated: number; shipments?: Array<{ trackingNumber: string }> },
+) {
+  const orderDate = Date.now() - opts.ageDays * DAY_MS;
+  await s.t.run(async (ctx) => {
+    await ctx.db.insert("marketplaceSales", {
+      ownerId: OWNER,
+      platform: "myslabs",
+      orderId: String(slabId),
+      orderNo: String(slabId),
+      orderDate,
+      status: "PAID",
+      totals: { subtotalCents: 2500 },
+      items: [{ platformCardId: String(slabId), condition: "", quantity: 1, priceCents: 2500, applied: true }],
+      firstSeenAt: orderDate,
+      lastUpdated: opts.lastUpdated,
+      ...(opts.shipments ? { shipments: opts.shipments } : {}),
+    });
+  });
+  // The seller's list must not show it (an old payment ends the read first).
+  myslabs.add({ id: slabId, forSale: false, sold: true, soldDate: new Date(orderDate).toISOString() });
+}
+const saleOf = (s: S, slabId: number) =>
+  s.t.run(async (ctx) => (await ctx.db.query("marketplaceSales").collect()).find((r) => r.orderId === String(slabId)) ?? null);
+const slabReads = () => myslabs.callsTo(/\/slabs\/\d+$/).map((c) => Number(/(\d+)$/.exec(c)?.[1]));
+/** The cursor is "now", so the sold list ends at the first (older) payment. */
+async function cursorNow(s: S) {
+  const st = await stateRow(s);
+  await s.t.run(async (ctx) => {
+    await ctx.db.patch((st as NonNullable<typeof st>)._id, { orderCursorAt: Date.now() });
+  });
+}
+
+describe("MySlabs tracking (NEO-810)", () => {
+  test("a paid slab's payment.tracking_number is stored as one shipment: no carrier, no date, no buyer", async () => {
+    const s = own(await setup());
+    const { slabId } = await liveRaw(s);
+    myslabs.paid(slabId, Date.now() + 1000);
+    (myslabs.slabs.get(slabId) as FakeSlab).trackingNumber = "9400111899223197428490";
+    await poll(s);
+    const [sale] = await sales(s);
+    expect(sale.shipments).toEqual([{ trackingNumber: "9400111899223197428490" }]);
+    const text = JSON.stringify(sale);
+    for (const leak of [BUYER_NAME, BUYER_EMAIL, "1 Main St"]) expect(text).not.toContain(leak);
+  });
+
+  test("a tracking number outside 8-40 letters and digits is dropped; a null one is no shipment", async () => {
+    const s = own(await setup());
+    const { slabId } = await liveRaw(s);
+    myslabs.paid(slabId, Date.now() + 1000);
+    for (const bad of ["1234567", "has a space 1234", "x".repeat(41), null]) {
+      (myslabs.slabs.get(slabId) as FakeSlab).trackingNumber = bad;
+      await check(s, slabId);
+      expect((await sales(s))[0].shipments).toBeUndefined();
+    }
+  });
+
+  test("a read without tracking never wipes the stored numbers", async () => {
+    const s = own(await setup());
+    const { slabId } = await liveRaw(s);
+    myslabs.paid(slabId, Date.now() + 1000);
+    (myslabs.slabs.get(slabId) as FakeSlab).trackingNumber = "9400111899223197428490";
+    await check(s, slabId);
+    (myslabs.slabs.get(slabId) as FakeSlab).trackingNumber = undefined;
+    await check(s, slabId);
+    expect((await sales(s))[0].shipments).toEqual([{ trackingNumber: "9400111899223197428490" }]);
+  });
+
+  test("a paid sale with no shipment, under 14 days old, is read again and picks up the number the seller added", async () => {
+    const s = own(await setup());
+    await storedPaid(s, 7001, { ageDays: 3, lastUpdated: 1 });
+    await cursorNow(s);
+    await poll(s);
+    expect(slabReads()).toEqual([7001]);
+    expect((await saleOf(s, 7001))?.shipments).toBeUndefined();
+    (myslabs.slabs.get(7001) as FakeSlab).trackingNumber = "1Z999AA10123456784";
+    await poll(s);
+    expect((await saleOf(s, 7001))?.shipments).toEqual([{ trackingNumber: "1Z999AA10123456784" }]);
+    // Now it holds a shipment: no further read.
+    myslabs.calls.length = 0;
+    await poll(s);
+    expect(slabReads()).toEqual([]);
+  });
+
+  test("a re-read that no longer reports paid leaves the stored PAID sale untouched", async () => {
+    const s = own(await setup());
+    await storedPaid(s, 7201, { ageDays: 3, lastUpdated: 1 });
+    await cursorNow(s);
+    // The seller's lists no longer show it; the slab itself now reads as awaiting payment.
+    myslabs.pending(7201);
+    (myslabs.slabs.get(7201) as FakeSlab).unlisted = true;
+    await poll(s);
+    // Control: the slab was read.
+    expect(slabReads()).toEqual([7201]);
+    expect(await saleOf(s, 7201)).toMatchObject({ status: "PAID", lastUpdated: 1 });
+  });
+
+  test("the window is 14 days: a sale 15 days old, or one that holds a shipment, is never read again", async () => {
+    const s = own(await setup());
+    await storedPaid(s, 7101, { ageDays: 15, lastUpdated: 1 });
+    await storedPaid(s, 7102, { ageDays: 13, lastUpdated: 2 });
+    await storedPaid(s, 7103, { ageDays: 1, lastUpdated: 3, shipments: [{ trackingNumber: "ABCDEFGH12" }] });
+    await cursorNow(s);
+    await poll(s);
+    expect(slabReads()).toEqual([7102]);
+  });
+
+  test("at most 5 sales are read per poll, the stalest (oldest lastUpdated) first, and the rest wait their turn", async () => {
+    const s = own(await setup());
+    expect(MYSLABS_TRACKING_READS_PER_POLL).toBe(5);
+    expect(MYSLABS_TRACKING_WINDOW_MS).toBe(14 * DAY_MS);
+    // Seven eligible sales; lastUpdated 1..7 (7701 stalest). Stored newest-date first.
+    for (let i = 7; i >= 1; i -= 1) await storedPaid(s, 7700 + i, { ageDays: 2, lastUpdated: i });
+    await cursorNow(s);
+    await poll(s);
+    expect(slabReads().sort()).toEqual([7701, 7702, 7703, 7704, 7705]);
+    // Each read re-wrote its row, so the two left behind are now the stalest.
+    myslabs.calls.length = 0;
+    await poll(s);
+    const second = slabReads();
+    expect(second).toHaveLength(5);
+    expect(second.slice(0, 2).sort()).toEqual([7706, 7707]);
+  });
+
+  test("a failed read of one of them holds the cursor", async () => {
+    const s = own(await setup());
+    await storedPaid(s, 7801, { ageDays: 1, lastUpdated: 1 });
+    await cursorNow(s);
+    const before = (await stateRow(s))?.orderCursorAt;
+    const realFetch = myslabs.fetch;
+    vi.stubGlobal("fetch", (async (url: string | URL | Request) =>
+      /\/slabs\/7801$/.test(String(url)) ? new Response("{}", { status: 500 }) : realFetch(url)) as typeof fetch);
+    const report = await poll(s);
+    expect(report.error).toBeTruthy();
+    expect((await stateRow(s))?.orderCursorAt).toBe(before);
+  });
+
+  test("the order's own token is minted once, at insert, and never rewritten by a re-read", async () => {
+    const s = own(await setup());
+    const { slabId } = await liveRaw(s);
+    myslabs.paid(slabId, Date.now() + 1000);
+    await check(s, slabId);
+    const first = (await sales(s))[0].trackPageToken;
+    expect(first).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    (myslabs.slabs.get(slabId) as FakeSlab).trackingNumber = "9400111899223197428490";
+    await check(s, slabId);
+    await check(s, slabId);
+    expect((await sales(s))[0].trackPageToken).toBe(first);
   });
 });

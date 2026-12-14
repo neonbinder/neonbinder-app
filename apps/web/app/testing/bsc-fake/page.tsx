@@ -10,6 +10,8 @@ import { api } from "@/convex/_generated/api";
 //   /testing/bsc-fake?clear=faults|gate|all                           drop the faults and/or the deployment's BSC call gate
 //   /testing/bsc-fake?clear=lane                                      cancel the caller's own queued BSC team lookups (NEO-644)
 //   /testing/bsc-fake?poll=1                                          run the caller's BSC sales poll now and wait for it (NEO-555)
+//   /testing/bsc-fake?ship=<url-encoded JSON>                         mark one of the caller's fake orders shipped (NEO-810):
+//                                                                    {orderNo?|orderId?, trackingNumber, shippedDateMs?}
 // This page waits for the Convex client to pick up the Clerk session, calls
 // the matching auth-scoped testing action (the caller's own fake BuySportsCards
 // account only), prints the outcome and STAYS: the spec reads the status line,
@@ -26,14 +28,15 @@ import { api } from "@/convex/_generated/api";
 type Op =
   | { kind: "rules"; rules: unknown }
   | { kind: "order"; order: unknown }
+  | { kind: "ship"; ship: Record<string, unknown> }
   | { kind: "clear"; what: "faults" | "gate" | "all" }
   | { kind: "lane" }
   | { kind: "poll" };
 
 /** The one operation the URL asks for, or the reason it is malformed. */
 function readOp(params: URLSearchParams): Op | string {
-  const asked = (["rules", "order", "clear", "poll"] as const).filter((k) => params.has(k));
-  if (asked.length !== 1) return "Give exactly one of ?rules=, ?order=, ?clear= or ?poll=1.";
+  const asked = (["rules", "order", "clear", "poll", "ship"] as const).filter((k) => params.has(k));
+  if (asked.length !== 1) return "Give exactly one of ?rules=, ?order=, ?clear=, ?poll=1 or ?ship=.";
   const [which] = asked;
   if (which === "poll") return params.get("poll") === "1" ? { kind: "poll" } : "Give exactly ?poll=1.";
   if (which === "clear") {
@@ -43,6 +46,11 @@ function readOp(params: URLSearchParams): Op | string {
   }
   try {
     const parsed: unknown = JSON.parse(params.get(which) ?? "");
+    if (which === "ship") {
+      return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+        ? { kind: "ship", ship: parsed as Record<string, unknown> }
+        : "?ship= wants a JSON object.";
+    }
     return which === "rules" ? { kind: "rules", rules: parsed } : { kind: "order", order: parsed };
   } catch {
     return `?${which}= is not valid JSON.`;
@@ -56,6 +64,7 @@ function TestingBscFakeContent() {
   const clearFaults = useAction(api.testing.clearMyBscFaults);
   const clearGate = useAction(api.testing.clearBscCallGate);
   const pollNow = useAction(api.testing.pollMySalesNow);
+  const shipOrder = useAction(api.testing.shipMyBscOrder);
   const cancelLane = useMutation(api.testing.cancelMyBscTeamChecks);
   const [searchParams] = useSearchParams();
   const query = searchParams.toString();
@@ -95,6 +104,10 @@ function TestingBscFakeContent() {
           setStatus("Polling...");
           const done = await pollNow({ platform: "bsc" });
           setStatus(`Polled: ${done.ordersRead} orders read, ${done.ordersStored} stored, ${done.linesApplied} lines applied.`);
+        } else if (op.kind === "ship") {
+          setStatus("Shipping the order...");
+          await shipOrder(op.ship as Parameters<typeof shipOrder>[0]);
+          setStatus("Order shipped.");
         } else if (op.kind === "lane") {
           setStatus("Clearing...");
           const done = await cancelLane({});
@@ -110,7 +123,7 @@ function TestingBscFakeContent() {
         setStatus(`Error: ${msg}`);
       }
     })();
-  }, [isAuthenticated, isLoading, query, setFaults, addOrder, clearFaults, clearGate, pollNow, cancelLane]);
+  }, [isAuthenticated, isLoading, query, setFaults, addOrder, clearFaults, clearGate, pollNow, shipOrder, cancelLane]);
 
   return (
     <main className="flex items-center justify-center min-h-screen bg-surface">

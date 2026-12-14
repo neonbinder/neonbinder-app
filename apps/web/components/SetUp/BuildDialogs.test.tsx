@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
   LeafAttentionProbe,
+  TidyRunCountProbe,
   LOADING_NEXT_SET_TEXT,
   MatchCardsDialog,
   OPENING_MATCH_CARDS_TEXT,
@@ -81,6 +82,9 @@ vi.mock("@/components/SetSelector/card-attention", async () => {
     deriveCardAttention: (card: { level?: "fix" | "check" | "none" }) => ({ level: card.level ?? "none" }),
     blocksParallelBuild: (card: { blocks?: boolean }) => card.blocks === true,
     leafDefaultPrintRun: () => undefined,
+    // NEO-811: `walkOrder` (what a row's walk opens) reads these.
+    liveAttentionFor: () => ({}),
+    isAwaitingTeamLookup: () => false,
     titleDropsOf,
   };
 });
@@ -245,7 +249,7 @@ describe("Tidy Up's walk", () => {
       "selectorOptions:getAncestorChain": [{ _id: "leaf1", level: "insert", value: "Rookies" }],
       "selectorOptions:getSelectorOptionById": { _id: "leaf1" },
     };
-    const run = { before: 3, own: 0, here: 2, after: 5 };
+    const run = { before: 3, own: 0, here: 2, after: 5, total: 10, raiseTotal: vi.fn() };
     const view = render(<TidyWalkHost leafId={job.leafId} onClose={vi.fn()} onFinished={vi.fn()} run={run} />);
     expect(hoisted.walkProps.at(-1)).toMatchObject({ run });
     view.rerender(<TidyWalkHost leafId={job.leafId} onClose={vi.fn()} />);
@@ -298,7 +302,7 @@ describe("Tidy Up's walk", () => {
           leafId={job.leafId}
           onClose={vi.fn()}
           onFinished={vi.fn()}
-          run={{ before: 2, own: 0, here: 2, after: 4 }}
+          run={{ before: 2, own: 0, here: 2, after: 4, total: 0, raiseTotal: vi.fn() }}
         />,
       );
       const bar = screen.getByRole("progressbar", { name: "Wizard progress" });
@@ -313,11 +317,39 @@ describe("Tidy Up's walk", () => {
           leafId={job.leafId}
           onClose={vi.fn()}
           onFinished={vi.fn()}
-          run={{ before: 4, own: 6, here: 0, after: 0 }}
+          run={{ before: 4, own: 6, here: 0, after: 0, total: 0, raiseTotal: vi.fn() }}
         />,
       );
       // Ten cards exist and all ten are done; the row's own six are not dropped from the bar.
       expect(screen.getByRole("progressbar", { name: "Wizard progress" }).getAttribute("aria-valuenow")).toBe("100");
+    });
+
+    it("draws the bar against the run's held total when it is larger than what is measured now", () => {
+      hoisted.queries = {};
+      render(
+        <TidyWalkHost
+          leafId={job.leafId}
+          onClose={vi.fn()}
+          onFinished={vi.fn()}
+          run={{ before: 2, own: 1, here: 3, after: 4, total: 10, raiseTotal: vi.fn() }}
+        />,
+      );
+      // Still to do: (3 - 1) from the open row + 4 after = 6. Measured total is 9, the held 10 wins: (10 - 6) / 10.
+      expect(screen.getByRole("progressbar", { name: "Wizard progress" }).getAttribute("aria-valuenow")).toBe("40");
+    });
+
+    it("counts nothing from the open row as still to do when its own cleared cards outnumber its pink ones", () => {
+      hoisted.queries = {};
+      render(
+        <TidyWalkHost
+          leafId={job.leafId}
+          onClose={vi.fn()}
+          onFinished={vi.fn()}
+          run={{ before: 1, own: 5, here: 2, after: 3, total: 20, raiseTotal: vi.fn() }}
+        />,
+      );
+      // The open row adds 0 (not -3) to what is left: remaining is the 3 after it, so (20 - 3) / 20.
+      expect(screen.getByRole("progressbar", { name: "Wizard progress" }).getAttribute("aria-valuenow")).toBe("85");
     });
 
     it("Escape on it closes the run and gives focus back to the opener", async () => {
@@ -363,6 +395,44 @@ describe("Tidy Up's walk", () => {
       expect(document.activeElement).not.toBe(opener);
       opener.remove();
     });
+  });
+});
+
+describe("TidyRunCountProbe (NEO-811)", () => {
+  it("counts what the row's walk opens, pink and blue, where the Tidy Up count is pink only", () => {
+    hoisted.queries = {
+      "selectorOptions:getCardChecklist": [
+        { _id: "a", cardNumber: "1", level: "fix" },
+        { _id: "b", cardNumber: "2", level: "fix" },
+        { _id: "blue", cardNumber: "3", level: "check" },
+        { _id: "c", cardNumber: "4" },
+      ],
+    };
+    const onCount = vi.fn();
+    const onAttention = vi.fn();
+    const { unmount } = render(
+      <>
+        <TidyRunCountProbe leafId={job.leafId} onChange={onCount} />
+        <LeafAttentionProbe leafId={job.leafId} onChange={onAttention} />
+      </>,
+    );
+    expect(onAttention).toHaveBeenLastCalledWith("leaf1", { total: 4, attention: 2, blocking: false });
+    expect(onCount).toHaveBeenLastCalledWith("leaf1", 3);
+    unmount();
+    expect(onCount).toHaveBeenLastCalledWith("leaf1", undefined);
+  });
+
+  it("reports nothing while the cards load, and follows them live", () => {
+    hoisted.queries = {};
+    const onChange = vi.fn();
+    const view = render(<TidyRunCountProbe leafId={job.leafId} onChange={onChange} />);
+    expect(onChange).toHaveBeenLastCalledWith("leaf1", undefined);
+    hoisted.queries = { "selectorOptions:getCardChecklist": [{ _id: "a", cardNumber: "1", level: "check" }] };
+    view.rerender(<TidyRunCountProbe leafId={job.leafId} onChange={onChange} />);
+    expect(onChange).toHaveBeenLastCalledWith("leaf1", 1);
+    hoisted.queries = { "selectorOptions:getCardChecklist": [] };
+    view.rerender(<TidyRunCountProbe leafId={job.leafId} onChange={onChange} />);
+    expect(onChange).toHaveBeenLastCalledWith("leaf1", 0);
   });
 });
 

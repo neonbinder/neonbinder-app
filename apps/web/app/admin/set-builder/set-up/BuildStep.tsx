@@ -211,7 +211,7 @@ export default function BuildStep({
   // The row moved on (built, failed): a later park must not reopen a dialog nobody asked for.
   if (matchingJobId && jobs && !matchingJob) setMatchingJobId(null);
 
-  const { derived, params, walk, walkJob, tidyAll, startTidyAll, reportAttention } = useBuildTidyAll(jobs);
+  const { derived, params, walk, walkJob, tidyAll, startTidyAll, reportAttention, reportRunCount, countLeafIds } = useBuildTidyAll(jobs);
 
   const actionRefs = useRef(new Map<string, HTMLButtonElement | null>());
   const headingRef = useRef<HTMLParagraphElement | null>(null);
@@ -414,6 +414,8 @@ export default function BuildStep({
         walk={walk}
         tidyAll={tidyAll}
         reportAttention={reportAttention}
+        reportRunCount={reportRunCount}
+        countLeafIds={countLeafIds}
         restoreFocusRef={restoreRef}
       />
 

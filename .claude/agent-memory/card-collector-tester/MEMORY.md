@@ -43,5 +43,6 @@
 - [Copy-down from parent checks](copy-down-from-parent-checks.md) — parent copy wipes child overrides; stale result note; 'matched' wording; container rows in ledger; Stop
 - [Mid-spec state via observer](mid-spec-state-via-observer.md) — run spec unchanged + headless observer on worker 8; dashboard sync reads once (reload)
 - [Column-drill selector checks](column-drill-selector-checks.md) — Enter on a reopened pre-lit column wipes deeper picks; label vs drill drift; clipped cards; hand-made fixture
+- [In-envelope QR buyer page checks](in-envelope-qr-buyer-page-checks.md) — reader already holds the cards; bulk print; scan density; /track pinned dark; print stub stays busy
 - [Browser shared between agents](browser-is-shared-between-concurrent-agents.md) — one Chrome profile for all agents; check for another driver before writing; never sign out
 - [Local workers collapse to one account](local-test-workers-collapse-to-one-account.md) — worker=N without TEST_EMAIL_N = E2E's user; check ps for a live run first

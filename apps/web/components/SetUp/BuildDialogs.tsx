@@ -13,6 +13,8 @@ import TidyUpWalk, { type TidyRunProgress } from "@/components/SetSelector/tidy/
 import { useSettleLeafOnRead } from "@/components/SetSelector/tidy/parts/use-settle-team-names";
 import { faceHeaderFromChain } from "@/components/SetSelector/tidy/face-header";
 import { setTeamDefaultKind } from "@/components/SetSelector/teams-on-cards";
+import { useSittingTotal } from "@/components/SetSelector/tidy/run-total";
+import { walkOrder } from "@/components/SetSelector/tidy/walk-order";
 import { useLeafCareerGaps } from "@/components/SetSelector/useLeafCareerGaps";
 import { useKnownTags } from "@/components/SetSelector/useKnownTags";
 import WizardChrome, { tidyUpTitleFromChain } from "@/components/SetSelector/WizardChrome";
@@ -79,6 +81,51 @@ export function LeafAttentionProbe({
   return null;
 }
 
+/**
+ * NEO-811 (Jason, 2026-12-13): a Tidy Up All run counts its cards up front, and a row's Tidy
+ * Up count (`LeafAttentionProbe`: pink cards only, no live reads) is not the number of cards
+ * its walk opens (pink AND blue, with the career gaps, the row's Print run and Drop settings
+ * and the tag vocabulary read live). Counted that way, the next row's cards joined the bar's
+ * total only when it opened, and the bar fell back. This reads one row's cards and reports
+ * what its walk would open: `walkOrder`, with the arguments `TidyWalkHost` gives the walk.
+ * Mounted only for the rows a run will walk, while it runs. Renders nothing; reports
+ * `undefined` while it loads and when it unmounts.
+ */
+export function TidyRunCountProbe({
+  leafId,
+  onChange,
+}: {
+  leafId: Id<"selectorOptions">;
+  onChange: (leafId: Id<"selectorOptions">, count: number | undefined) => void;
+}) {
+  const cards = useQuery(api.selectorOptions.getCardChecklist, { selectorOptionId: leafId });
+  const row = useQuery(api.selectorOptions.getSelectorOptionById, { id: leafId });
+  const careerGaps = useLeafCareerGaps(cards);
+  const knownTags = useKnownTags();
+  const printRun = leafDefaultPrintRun(row?.features);
+  const drops = row ? titleDropsOf(row.metadata) : undefined;
+  const hasDrops = drops !== undefined;
+  const dropTeam = drops?.team === true;
+  const dropNumber = drops?.number === true;
+  const count = useMemo(
+    () =>
+      cards
+        ? walkOrder(cards, careerGaps.gapsByCard, undefined, {
+            leafId: leafId as string,
+            printRun,
+            titleDrops: hasDrops ? { team: dropTeam, number: dropNumber } : undefined,
+            knownTags,
+          }).length
+        : undefined,
+    [cards, careerGaps.gapsByCard, leafId, printRun, hasDrops, dropTeam, dropNumber, knownTags],
+  );
+  useEffect(() => {
+    onChange(leafId, count);
+    return () => onChange(leafId, undefined);
+  }, [leafId, count, onChange]);
+  return null;
+}
+
 /** Said under the ledger while the row's stored fetch is being brought back. */
 export const OPENING_MATCH_CARDS_TEXT = "Opening Match Cards…";
 
@@ -141,6 +188,9 @@ export function MatchCardsDialog({
   );
 }
 
+/** A run with nothing counted yet (the loading shell's default). */
+const NO_RUN: TidyRunProgress = { before: 0, own: 0, here: 0, after: 0, total: 0, raiseTotal: () => {} };
+
 /** What the loading shell says while a Tidy Up All run waits for the next row's cards. */
 export const LOADING_NEXT_SET_TEXT = "Loading the next set…";
 
@@ -155,7 +205,7 @@ export const LOADING_NEXT_SET_TEXT = "Loading the next set…";
  */
 function TidyWalkLoadingShell({
   title,
-  run = { before: 0, own: 0, here: 0, after: 0 },
+  run = NO_RUN,
   onClose,
   restoreFocusRef,
 }: {
@@ -168,6 +218,11 @@ function TidyWalkLoadingShell({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const closing = useRef(false);
+  // NEO-811: the run's bar is `(total - cards still to do) / total` here too, so it holds its
+  // place while the next row loads. The open row's own cleared cards are not still to do
+  // (Back reopens a row whose passed cards may still read pink).
+  const remaining = Math.max(0, run.here - run.own) + run.after;
+  const planned = useSittingTotal(run.before + run.own + remaining, run);
 
   useEffect(() => {
     const opener = restoreFocusRef?.current ?? (document.activeElement as HTMLElement | null);
@@ -213,8 +268,8 @@ function TidyWalkLoadingShell({
         titleId={titleId}
         title={title}
         // The run's bar holds its place while the next row loads.
-        done={run.before + run.own}
-        planned={run.before + run.own + run.here + run.after}
+        done={planned - remaining}
+        planned={planned}
         forwardOnly={false}
         subtitle={LOADING_NEXT_SET_TEXT}
       />

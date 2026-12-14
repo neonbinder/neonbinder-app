@@ -71,7 +71,7 @@ npx convex run collegeSyncWrites:readState '{}'
 
 `runNow` answers `{ started, runId }` as soon as the run is scheduled. A second
 call while a night or the history run is going answers `{ started: false }`
-(they share one lease). The cron runs daily at 12:00 UTC and answers at once
+(they share one lease). The cron runs daily at 08:37 UTC and answers at once
 when the flag is not `true`: no fetch, and no `/info` call either.
 
 ## 2. Reading `lastRun`

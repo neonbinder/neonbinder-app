@@ -20,6 +20,7 @@ import {
   buildSections,
   conditionOf,
   copiesLeft,
+  distinctOrders,
   hasFilters,
   isPulled,
   lineIds,
@@ -46,6 +47,7 @@ import {
   type VariantRole,
   type VariantTag as VariantTagModel,
 } from "./model";
+import PrintStickersButton from "./PrintStickersButton";
 import { PickListStoreContext } from "./store";
 import type { PickListData, PickListStore, PickOrder } from "./types";
 import "./pick-list.css";
@@ -234,6 +236,7 @@ function PickList({ store, onTitleDetail }: { store: PickListStore; onTitleDetai
   const found = stops.findIndex((s) => s.box.id === wanted);
   const index = found < 0 ? 0 : found;
 
+  const orders = useMemo(() => (lines ? distinctOrders(lines) : []), [lines]);
   const total = useMemo(() => lines?.reduce((n, l) => n + l.quantity, 0) ?? 0, [lines]);
   const left = copiesLeft(allRows, pulled);
 
@@ -319,7 +322,7 @@ function PickList({ store, onTitleDetail }: { store: PickListStore; onTitleDetai
 
   return (
     <section aria-labelledby={titleId} className="nb-pick space-y-4">
-      <PickHeader titleId={titleId} total={total} left={left} scope={scope} pulled={pulled} onPull={pullScope} byBox={byBox} />
+      <PickHeader titleId={titleId} total={total} left={left} scope={scope} pulled={pulled} onPull={pullScope} byBox={byBox} orders={orders} />
       {data.lines.length === 0 ? (
         <EmptyList />
       ) : (
@@ -388,6 +391,7 @@ function PickHeader({
   pulled,
   onPull,
   byBox,
+  orders,
 }: {
   titleId: string;
   total: number;
@@ -396,6 +400,7 @@ function PickHeader({
   pulled: ReadonlySet<string>;
   onPull: () => void;
   byBox: boolean;
+  orders: readonly PickOrder[];
 }) {
   const got = total - left;
   return (
@@ -425,6 +430,8 @@ function PickHeader({
             <PrinterIcon aria-hidden="true" className="size-4" />
             {byBox ? "Print this box" : "Print list"}
           </button>
+          {/* NEO-810: every order's in-envelope QR sticker, whatever the view; left out where the store can't make one (the demo). */}
+          <PrintStickersButton orders={orders} />
           {scope && <PullButton scope={scope} pulled={pulled} onPull={onPull} />}
         </div>
       )}

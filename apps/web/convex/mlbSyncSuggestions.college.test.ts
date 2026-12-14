@@ -212,7 +212,7 @@ describe("cfbd identity questions", () => {
     expect(quill?.teamYears).toEqual([{ teamId: w.team, fromYear: S, toYear: S, role: "manager" }]);
   });
 
-  test("the refusal names CFBD, not MLB", async () => {
+  test("a second CFBD id links beside the first (NEO-822)", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
     await plant(t);
@@ -220,9 +220,69 @@ describe("cfbd identity questions", () => {
     await t.run(async (ctx) => {
       await linkPlayerSourceId(ctx, w.quill, "cfbdAthleteId", "9000002");
     });
+    const res = await t
+      .withIdentity(ADMIN)
+      .mutation(api.mlbSyncSuggestions.approve, { suggestionId: row._id, choice: w.quill });
+    expect(res).toMatchObject({ status: "approved", playerId: w.quill });
+    expect((await slotsOf(t, w.quill)).sort()).toEqual([
+      ["cfbdAthleteId", "9000001"],
+      ["cfbdAthleteId", "9000002"],
+    ]);
+    expect(await rows(t)).toHaveLength(0);
+  });
+
+  test("a stored holdsOtherId question stays open and approves, adding the id (NEO-822)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run(async (ctx) => {
+      await linkPlayerSourceId(ctx, w.quill, "cfbdAthleteId", "9000002");
+    });
+    await t.withIdentity(ADMIN).mutation(api.testing.seedMyTestFootballSuggestion, {
+      kind: "playerIdentity",
+      targetName: "Quill Ferrent",
+      season: S,
+      syncSource: "cfbd",
+      reason: "holdsOtherId",
+      sourceName: "Quill Ferrent",
+      cfbdAthleteId: "9000001",
+      rosterTeamName: "Fixture Owls",
+    });
+    const [row] = await rows(t);
+    expect(row).toMatchObject({ reason: "holdsOtherId" });
+    const open = await t
+      .withIdentity(ADMIN)
+      .query(api.mlbSyncSuggestions.forTarget, { targetId: w.quill });
+    expect(open.filter((r) => r.kind === "playerIdentity")).toHaveLength(1);
+    const res = await t
+      .withIdentity(ADMIN)
+      .mutation(api.mlbSyncSuggestions.approve, { suggestionId: row._id, choice: w.quill });
+    expect(res).toMatchObject({ status: "approved", playerId: w.quill });
+    expect((await slotsOf(t, w.quill)).sort()).toEqual([
+      ["cfbdAthleteId", "9000001"],
+      ["cfbdAthleteId", "9000002"],
+    ]);
+    expect(await rows(t)).toHaveLength(0);
+  });
+
+  test("an NFL player id still refuses a player already linked to a different one", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.withIdentity(ADMIN).mutation(api.testing.seedMyTestFootballSuggestion, {
+      kind: "playerIdentity",
+      targetName: "Quill Ferrent",
+      season: S,
+      sourceName: "Quill Ferrent",
+      gsisId: "00-0090001",
+      otherPlayerNames: ["Mara Ferrent"],
+    });
+    const [row] = await rows(t);
+    await t.run(async (ctx) => {
+      await linkPlayerSourceId(ctx, w.quill, "gsisId", "00-0090002");
+    });
     await expect(
       t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId: row._id, choice: w.quill }),
-    ).rejects.toThrow(/different CFBD person/);
+    ).rejects.toThrow(/already linked to a different nflverse person/);
+    expect(await slotsOf(t, w.quill)).toEqual([["gsisId", "00-0090002"]]);
   });
 
   test("a question whose id another player now holds is stale; only the college sweep clears it", async () => {
@@ -309,6 +369,28 @@ describe("removeSyncLinks: college links (NEO-772)", () => {
       sourceId: { slot: "cfbdAthleteId", value: "9000001" },
       rosterTeamId: w.team,
     });
+  });
+
+  test("a player with two CFBD ids loses both and is asked about each (NEO-822)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await linked(t);
+    await t.run(async (ctx) => {
+      await linkPlayerSourceId(ctx, w.quill, "cfbdAthleteId", "9000002");
+    });
+    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, {
+      playerId: w.quill,
+      expect: { birthDate: "1999-03-14", stints: [{ teamId: w.team, fromYear: S, toYear: S }] },
+    });
+    expect(res).toEqual({ status: "removed", asked: true });
+    expect(await slotsOf(t, w.quill)).toEqual([]);
+    const questions = await rows(t);
+    expect(questions).toHaveLength(2);
+    expect(
+      questions.map((r) => [r.syncSource, r.reason, r.sourceId?.slot, r.sourceId?.value]).sort(),
+    ).toEqual([
+      ["cfbd", "nameTie", "cfbdAthleteId", "9000001"],
+      ["cfbd", "nameTie", "cfbdAthleteId", "9000002"],
+    ]);
   });
 
   test("takes back the season the college night last read", async () => {

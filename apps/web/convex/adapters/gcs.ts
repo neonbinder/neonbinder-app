@@ -3,6 +3,7 @@
 import { action } from "../_generated/server";
 import { v } from "convex/values";
 import { getCurrentUserId } from "../auth";
+import { internal } from "../_generated/api";
 import { Storage } from "@google-cloud/storage";
 
 /**
@@ -146,12 +147,25 @@ export const uploadPrizeImage = action({
 });
 
 /**
- * Upload a profile photo to Vercel Blob Storage
- * Overwrites any existing photo for this user (fixed filename).
+ * Upload a profile photo to Vercel Blob Storage.
+ *
+ * Every upload gets its own URL (random suffix under the user's
+ * `profile-photos/<userId>/` prefix), so a replaced photo is never served from a
+ * stale CDN copy. Once the new blob is stored, the user's previous photo blobs
+ * under that same prefix are deleted; a failed cleanup is logged and never fails
+ * the upload. The photo the profile currently points at is never deleted here
+ * (the profile write has not happened yet, so a failed save must leave it
+ * working); the next upload cleans it up.
+ *
+ * NEO-810: `kind: "qrLogo"` stores the shop's QR-sticker logo instead, under its
+ * own `qr-logos/<userId>/` prefix, and cleans only that prefix (sparing the new
+ * blob and the stored `qrLogoUrl`). A photo upload never touches `qr-logos/` and
+ * a QR-logo upload never touches `profile-photos/`.
  */
 export const uploadProfilePhoto = action({
   args: {
     imageBase64: v.string(), // Base64 encoded image data (including data:image/... prefix)
+    kind: v.optional(v.union(v.literal("photo"), v.literal("qrLogo"))),
   },
   returns: v.object({
     success: v.boolean(),
@@ -167,8 +181,10 @@ export const uploadProfilePhoto = action({
       };
     }
 
+    const kind = args.kind ?? "photo";
+
     try {
-      const { put } = await import("@vercel/blob");
+      const { put, list, del } = await import("@vercel/blob");
 
       // Check if BLOB_READ_WRITE_TOKEN is available
       if (!process.env.BLOB_READ_WRITE_TOKEN) {
@@ -191,12 +207,35 @@ export const uploadProfilePhoto = action({
       const imageBuffer = Buffer.from(base64Data, "base64");
 
       // Upload to Vercel Blob with userId in path
-      const filename = `profile-photos/${userId}/profile-photo.${extension}`;
+      const prefix = kind === "qrLogo" ? `qr-logos/${userId}/` : `profile-photos/${userId}/`;
+      const filename = `${prefix}${kind === "qrLogo" ? "qr-logo" : "profile-photo"}.${extension}`;
 
       const blob = await put(filename, imageBuffer, {
         contentType: `image/${extension}`,
         access: "public",
+        addRandomSuffix: true,
       });
+
+      // Drop this user's earlier photos. Only the caller's own prefix is listed,
+      // and nothing comes from the client.
+      try {
+        const storedUrls = await ctx.runQuery(internal.publicProfile.storedImageUrls, { userId });
+        const storedUrl = kind === "qrLogo" ? storedUrls.qrLogoUrl : storedUrls.photoUrl;
+        const stale: string[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = await list({ prefix, cursor });
+          for (const b of page.blobs) {
+            if (b.url !== blob.url && b.url !== storedUrl && b.pathname.startsWith(prefix)) {
+              stale.push(b.url);
+            }
+          }
+          cursor = page.hasMore ? page.cursor : undefined;
+        } while (cursor);
+        if (stale.length > 0) await del(stale);
+      } catch (cleanupError) {
+        console.error("Failed to delete previous profile images from Vercel Blob:", cleanupError);
+      }
 
       return {
         success: true,
@@ -207,7 +246,7 @@ export const uploadProfilePhoto = action({
       console.error("Failed to upload profile photo to Vercel Blob:", error);
       return {
         success: false,
-        message: error instanceof Error ? error.message : "Failed to upload photo",
+        message: "Couldn't upload that photo. Try again.",
       };
     }
   },

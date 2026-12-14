@@ -55,8 +55,16 @@ export function pickList(page: Page) {
     /** The "Only not in NB" quick filter (a toggle: `aria-pressed`). */
     onlyNotInNb: region.getByRole("group", { name: "Quick filters" }).getByRole("button", { name: "Only not in Neon Binder", exact: true }),
     views: region.getByRole("navigation", { name: "Pick List views" }),
-    /** The list's own filter count ("4 match."), always mounted, empty when unfiltered. */
-    matches: region.getByRole("status"),
+    /**
+     * The list's own filter count ("4 match.", or "Nothing on the list matches
+     * these filters."). Its status line is always mounted, empty when unfiltered,
+     * and on a seller's list it shares the region with the sticker run's own
+     * (empty, or "Preparing stickers…"; NEO-810), so this is the status that
+     * reads a count: unfiltered it resolves to none (`toHaveCount(0)`).
+     */
+    matches: region.getByRole("status").filter({ hasText: /match/ }),
+    /** Every status line in the region: the filter count's, and on a seller's list the sticker run's. */
+    statusLines: region.getByRole("status"),
     find: region.getByRole("textbox", { name: "Find a card" }),
     quickFilters: region.getByRole("group", { name: "Quick filters" }),
     backToDefault: region.getByRole("button", { name: "Back to default", exact: true }),

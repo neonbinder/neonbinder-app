@@ -207,3 +207,7 @@
 - [Fake BSC fault matching](patterns_fake_bsc_fault_matching.md) — first-match-then-skip shadows later rules; Convex hop can't make cross-site wildcards
 - [Anonymous build trigger + public twins](patterns_anonymous_build_trigger_and_public_twins.md) — NEO-815: idempotent token-guarded public build start; twin args unbound to box; owner timestamps in JSON cursors
 - [Resume-by-row-id cursor](patterns_resume_by_row_id_cursor.md) — re-check every index-equality field; foreign id = from zero; raw id vs opaqueKey contract
+- [Neo810 order bearer token](patterns_neo810_order_bearer_token.md) — second token kind on scanPage: held invariants; unused public field; registry-less testing actions
+- [Rest-spread public read](patterns_rest_spread_public_read.md) — new owner-only field + strict returns on a `...rest` public read = throws, not leak; omit + test
+- [Print srcdoc is an XSS sink](print-srcdoc-sink.md) — lib/print bodyHtml goes into a same-origin unsandboxed srcdoc; escape every external value
+- [Neo822 many-value source slot](patterns_neo822_many_value_source_slot.md) — one-player-per-value lives only in linkPlayerSourceId; collect bound is data-driven

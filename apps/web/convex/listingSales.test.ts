@@ -845,7 +845,9 @@ describe("projectBscOrder", () => {
     const parsed = parseBscOrder(fixture);
     expect(parsed).not.toBeNull();
     const projected = projectBscOrder(parsed!, null);
-    expect(Object.keys(projected).sort()).toEqual(["items", "orderDate", "orderId", "orderNo", "status", "totals"]);
+    expect(Object.keys(projected).sort()).toEqual(["items", "orderDate", "orderId", "orderNo", "shipments", "status", "totals"]);
+    // NEO-810 — tracking number and shipped date, no carrier, nothing else.
+    expect(projected.shipments).toEqual([{ trackingNumber: "REDACTED", shippedAt: Date.parse("2026-10-31T14:05:28.831Z") }]);
     expect(projected.items[0]).toEqual({
       platformCardId: "859115a1371626f4911ba3d70722d757",
       condition: "near_mint",
@@ -938,5 +940,152 @@ describe("NEO-475: one BSC call summary per poll", () => {
     expect(scheduled).toHaveLength(1);
     expect(scheduled[0]).toMatchObject({ name: "bscCallStats:record", delay: 0 });
     expect(scheduled[0].args).toMatchObject({ op: "pollOwner", calls: 1 });
+  });
+});
+
+describe("BSC shipments through the poll (NEO-810)", () => {
+  const fixture = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "lib", "__fixtures__", "bsc-order-redacted.json"), "utf8"),
+  ) as Record<string, unknown> & { orderItems: Array<Record<string, unknown>> };
+  const iso = (ms: number) => new Date(ms).toISOString().replace("Z", "");
+
+  function ctxOf(t: T): PollCtx {
+    return {
+      runQuery: ((ref: never, args: never) => (t.query as (r: unknown, a: unknown) => Promise<unknown>)(ref, args)) as PollCtx["runQuery"],
+      runMutation: ((ref: never, args: never) => (t.mutation as (r: unknown, a: unknown) => Promise<unknown>)(ref, args)) as PollCtx["runMutation"],
+      runAction: ((ref: never, args: never) => (t.action as (r: unknown, a: unknown) => Promise<unknown>)(ref, args)) as PollCtx["runAction"],
+    };
+  }
+
+  test("the shipped status change's one detail re-read stores tracking number and date, and nothing else; no extra reads", async () => {
+    const s = await setup();
+    await add(s, s.cardId, { homeId: s.box, condition: "Near Mint", quantity: 3 });
+    const createdAt = await s.t.run(async (ctx) => (await ctx.db.query("marketplaceListingStates").first())!._creationTime);
+    const sku = buildListingSku({ cardId: s.cardId, bscCondition: "near_mint", boxId: s.box });
+    const orderMs = createdAt + 60_000;
+    let status = "READY_TO_SHIP";
+    let shipments: unknown[] = [];
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+      const href = String(url);
+      calls.push(`${init?.method} ${href.replace("https://api-prod.buysportscards.com/", "")}`);
+      if (href.endsWith("seller/order/history")) {
+        return Response.json({
+          totalElements: 1,
+          results: [{ orderId: fixture.orderId, orderNo: fixture.orderNo, orderDate: iso(orderMs), orderStatus: status }],
+        });
+      }
+      if (href.endsWith(`seller/order/${fixture.orderId}`)) {
+        return Response.json({
+          ...fixture,
+          orderDate: iso(orderMs),
+          orderStatus: status,
+          shipments,
+          orderItems: [{ ...fixture.orderItems[0], cardId: "bsc-1", card: { id: "bsc-1", cardNo: "TB2" }, sellerSku: sku, orderQuantity: 1 }],
+        });
+      }
+      throw new Error(`unexpected ${href}`);
+    }) as typeof fetch);
+
+    await pollOwnerImpl(ctxOf(s.t), { ownerId: OWNER, platform: "bsc" });
+    const first = await sale(s, fixture.orderId as string);
+    expect(first?.shipments).toBeUndefined();
+    expect(first?.trackPageToken).toMatch(/^[A-Za-z0-9_-]{22}$/);
+
+    // BSC ships it: the history shows SHIPPED, so the poll re-reads the detail once.
+    status = "SHIPPED";
+    shipments = [
+      {
+        shippedDate: "2026-12-14T15:30:05.123000",
+        bscShipped: true,
+        trackingNumber: "9400111899223197428490",
+        active: true,
+        shippingLabel: { name: "Pat Buyer", street1: "1 Main St", city: "Madison", state: "WI", zip: "53703", country: "US" },
+      },
+    ];
+    calls.length = 0;
+    await pollOwnerImpl(ctxOf(s.t), { ownerId: OWNER, platform: "bsc" });
+    expect(calls).toEqual(["POST seller/order/history", `GET seller/order/${fixture.orderId}`]);
+    const shipped = await sale(s, fixture.orderId as string);
+    expect(shipped?.shipments).toEqual([{ trackingNumber: "9400111899223197428490", shippedAt: Date.parse("2026-12-14T15:30:05.123Z") }]);
+    expect(shipped?.trackPageToken).toBe(first?.trackPageToken);
+    const json = JSON.stringify(shipped);
+    for (const leak of ["Pat Buyer", "1 Main St", "Madison", "53703", "shippingLabel"]) expect(json).not.toContain(leak);
+
+    // SHIPPED is final: later polls read the history only.
+    calls.length = 0;
+    await pollOwnerImpl(ctxOf(s.t), { ownerId: OWNER, platform: "bsc" });
+    expect(calls).toEqual(["POST seller/order/history"]);
+  });
+
+  test("a later read that carries no shipments (empty list) keeps the stored number", async () => {
+    const s = await setup();
+    const createdAt = await s.t.run(async (ctx) => (await ctx.db.query("marketplaceListingStates").first())!._creationTime);
+    const orderMs = createdAt + 60_000;
+    let shipments: unknown[] = [{ shippedDate: "2026-12-14T15:30:05.123000", trackingNumber: "9400111899223197428490" }];
+    let status = "SHIPPED";
+    vi.stubGlobal("fetch", (async (url: string | URL | Request) => {
+      const href = String(url);
+      if (href.endsWith("seller/order/history")) {
+        return Response.json({ totalElements: 1, results: [{ orderId: "o-ship", orderNo: "N1", orderDate: iso(orderMs), orderStatus: status }] });
+      }
+      return Response.json({ orderId: "o-ship", orderNo: "N1", orderDate: iso(orderMs), orderStatus: status, orderItems: [], shipments });
+    }) as typeof fetch);
+    await pollOwnerImpl(ctxOf(s.t), { ownerId: OWNER, platform: "bsc" });
+    expect((await sale(s, "o-ship"))?.shipments).toHaveLength(1);
+    shipments = [];
+    status = "PARTIALLY_REFUNDED_SHIPPED";
+    await pollOwnerImpl(ctxOf(s.t), { ownerId: OWNER, platform: "bsc" });
+    const after = await sale(s, "o-ship");
+    expect(after?.status).toBe("PARTIALLY_REFUNDED_SHIPPED");
+    expect(after?.shipments).toEqual([{ trackingNumber: "9400111899223197428490", shippedAt: Date.parse("2026-12-14T15:30:05.123Z") }]);
+  });
+});
+
+describe("recordOrder and shipments (NEO-810)", () => {
+  const order = (over: Record<string, unknown> = {}) => ({
+    orderId: "o-rec",
+    orderNo: "REC-1",
+    orderDate: 1_700_000_000_000,
+    status: "READY_TO_SHIP",
+    totals: {},
+    items: [{ platformCardId: "bsc-9", condition: "near_mint", quantity: 1, priceCents: 100, graded: false }],
+    ...over,
+  });
+  const record = (s: Awaited<ReturnType<typeof setup>>, o: ReturnType<typeof order>) =>
+    s.t.mutation(internal.listingSales.recordOrder, { ownerId: OWNER, platform: "bsc", order: o });
+  const ship = (n: string, at?: number) => ({ trackingNumber: n, ...(at !== undefined ? { shippedAt: at } : {}) });
+
+  test("the token is minted once, on insert, in the poll's shape, and no re-read rewrites it", async () => {
+    const s = await setup();
+    await record(s, order());
+    const first = await sale(s, "o-rec");
+    expect(first?.trackPageToken).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    await record(s, order({ status: "SHIPPED", shipments: [ship("ABCDEFGH12")] }));
+    await record(s, order({ status: "SHIPPED" }));
+    expect((await sale(s, "o-rec"))?.trackPageToken).toBe(first?.trackPageToken);
+    // A different order has its own.
+    await record(s, order({ orderId: "o-other", orderNo: "REC-2" }));
+    expect((await sale(s, "o-other"))?.trackPageToken).not.toBe(first?.trackPageToken);
+  });
+
+  test("shipments are stored when present, replaced by a later read that carries some, and kept by one that carries none", async () => {
+    const s = await setup();
+    await record(s, order({ shipments: [ship("ABCDEFGH12", 5)] }));
+    expect((await sale(s, "o-rec"))?.shipments).toEqual([ship("ABCDEFGH12", 5)]);
+    await record(s, order({ status: "SHIPPED" }));
+    expect((await sale(s, "o-rec"))?.shipments).toEqual([ship("ABCDEFGH12", 5)]);
+    await record(s, order({ status: "SHIPPED", shipments: [] }));
+    expect((await sale(s, "o-rec"))?.shipments).toEqual([ship("ABCDEFGH12", 5)]);
+    await record(s, order({ status: "SHIPPED", shipments: [ship("ZZZZZZZZ99"), ship("YYYYYYYY88")] }));
+    expect((await sale(s, "o-rec"))?.shipments).toEqual([ship("ZZZZZZZZ99"), ship("YYYYYYYY88")]);
+  });
+
+  test("an order stored with no shipments has no shipments field at all (never undefined written into a patch)", async () => {
+    const s = await setup();
+    await record(s, order());
+    await record(s, order({ status: "SHIPPED" }));
+    const row = await s.t.run(async (ctx) => (await ctx.db.query("marketplaceSales").collect())[0]);
+    expect("shipments" in row).toBe(false);
   });
 });

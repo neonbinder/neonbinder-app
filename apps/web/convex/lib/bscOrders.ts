@@ -6,8 +6,11 @@
  * order's ids, date, status, totals and, per item, the BSC card id, condition,
  * quantity, unit price and seller SKU, plus (NEO-509) the card's description
  * words and BSC's sport id (`BscListedCard`). Everything about the buyer and the
- * seller (names, emails, addresses, Stripe and payment ids, shipments,
- * tracking) is dropped here, at the boundary: none of it is ever stored.
+ * seller (names, emails, addresses, Stripe and payment ids, labels) is
+ * dropped here, at the boundary: none of it is ever stored. NEO-810: the one
+ * exception is `shipments[]`, of which only `trackingNumber` and
+ * `shippedDate` are read (`narrowShipments`); BSC names no carrier, and the
+ * `shippingLabel` beside them (it holds an address) is never read.
  *
  * `parseBscOrderHistoryPage` reads `POST seller/order/history` (an empty
  * `status` array asks for every status; results come newest first).
@@ -18,6 +21,7 @@
  */
 import { bscDollarsToCents } from "./bscMoney";
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
+import { boundShipments, readTrackingNumber, type SaleShipment } from "./saleShipments";
 
 // ── Status ───────────────────────────────────────────────────────────────────
 
@@ -127,6 +131,12 @@ export interface BscOrder {
   items: BscOrderItem[];
   /** Items present on the payload that could not be read (surface these). */
   unreadableItems: number;
+  /**
+   * NEO-810 — the packages BSC reports shipped: tracking number and shipped
+   * date only, no carrier. Absent (never an empty list) when the payload
+   * carries none that NB can read, so a re-read never wipes stored numbers.
+   */
+  shipments?: SaleShipment[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -234,6 +244,26 @@ function narrowListed(item: Record<string, unknown>): BscListedCard | null {
   return Object.keys(out).length > 0 ? out : null;
 }
 
+/**
+ * NEO-810 — `shipments[]` narrowed to tracking number and shipped date. Reads
+ * ONLY those two keys of each entry (never `shippingLabel`, which holds an
+ * address). A number that is not 8-40 letters and digits is dropped with its
+ * entry; a shipped date NB cannot read is left off. At most
+ * `SALE_SHIPMENTS_MAX`; an empty result is `undefined`.
+ */
+function narrowShipments(value: unknown): SaleShipment[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: SaleShipment[] = [];
+  for (const raw of value) {
+    if (!isRecord(raw)) continue;
+    const trackingNumber = readTrackingNumber(raw.trackingNumber);
+    if (trackingNumber === null) continue;
+    const shippedAt = parseBscDate(raw.shippedDate);
+    out.push({ trackingNumber, ...(shippedAt !== null ? { shippedAt } : {}) });
+  }
+  return boundShipments(out);
+}
+
 function narrowOrderItem(value: unknown): BscOrderItem | null {
   if (!isRecord(value)) return null;
   const card = isRecord(value.card) ? value.card : null;
@@ -282,6 +312,7 @@ export function parseBscOrder(value: unknown): BscOrder | null {
     if (item) items.push(item);
     else unreadableItems += 1;
   }
+  const shipments = narrowShipments(value.shipments);
   return {
     orderId,
     orderNo,
@@ -300,6 +331,7 @@ export function parseBscOrder(value: unknown): BscOrder | null {
     },
     items,
     unreadableItems,
+    ...(shipments !== undefined ? { shipments } : {}),
   };
 }
 

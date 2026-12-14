@@ -14,6 +14,7 @@ import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { TEST_SALE_ORDER_PREFIX } from "./lib/testSeedMarks";
+import { SCAN_FIXTURE_LOGO_URL } from "./testing";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 
 const modules = (
@@ -89,7 +90,112 @@ describe("label-packing", () => {
   });
 });
 
+const profiles = (t: ReturnType<typeof convexTest>, userId: string) =>
+  t.run(async (ctx) => ctx.db.query("publicProfiles").withIndex("by_user", (q) => q.eq("userId", userId)).collect());
+
+describe("the scan fixture's shop logo (NEO-810)", () => {
+  test("label-logo files the profile with the fixed data:image/png, and no label row", async () => {
+    const t = convexTest(schema, modules);
+    const caller = t.withIdentity({ subject: USER_A });
+    const result = await caller.action(api.testing.seedMyTestCredentials, { sites: ["label-logo"] });
+    expect(result.seeded).toEqual([{ site: "label-logo", stored: true }]);
+    const [profile] = await profiles(t, USER_A);
+    expect(profile.displayName).toBe("Dugout Card Shop");
+    expect(profile.photoUrl).toBe(SCAN_FIXTURE_LOGO_URL);
+    expect(profile.photoUrl).toMatch(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/);
+    expect(profile.photoUrl!.length).toBeLessThan(300);
+    expect(await labels(t, USER_A)).toHaveLength(0);
+  });
+
+  test("every other option sets the photo explicitly: label-scans and label-packing clear a logo the profile carries", async () => {
+    for (const selector of ["label-scans", "label-packing", "label-scans-empty", "label-scans-problem"]) {
+      const t = convexTest(schema, modules);
+      const caller = t.withIdentity({ subject: USER_A });
+      await caller.action(api.testing.seedMyTestCredentials, { sites: ["label-logo"] });
+      expect((await profiles(t, USER_A))[0].photoUrl).toBe(SCAN_FIXTURE_LOGO_URL);
+      await caller.action(api.testing.seedMyTestCredentials, { sites: [selector] });
+      const after = await profiles(t, USER_A);
+      expect(after).toHaveLength(1);
+      expect(after[0].photoUrl).toBeUndefined();
+    }
+  });
+
+  test("every option clears a QR logo a previous run left on the profile", async () => {
+    for (const selector of ["label-logo", "label-scans", "label-packing"]) {
+      const t = convexTest(schema, modules);
+      const caller = t.withIdentity({ subject: USER_A });
+      await caller.action(api.testing.seedMyTestCredentials, { sites: ["label-scans"] });
+      await t.run(async (ctx) => {
+        const [row] = await ctx.db.query("publicProfiles").withIndex("by_user", (q) => q.eq("userId", USER_A)).collect();
+        await ctx.db.patch(row._id, { qrLogoUrl: "https://blob.test/leftover-qr.png" });
+      });
+      await caller.action(api.testing.seedMyTestCredentials, { sites: [selector] });
+      const after = await profiles(t, USER_A);
+      expect(after).toHaveLength(1);
+      expect(after[0].qrLogoUrl).toBeUndefined();
+    }
+  });
+
+  test("a fresh profile from label-scans carries no photo, and label-logo after it sets one on the same row", async () => {
+    const t = convexTest(schema, modules);
+    const caller = t.withIdentity({ subject: USER_A });
+    await caller.action(api.testing.seedMyTestCredentials, { sites: ["label-packing"] });
+    const [fresh] = await profiles(t, USER_A);
+    expect(fresh.photoUrl).toBeUndefined();
+    await caller.action(api.testing.seedMyTestCredentials, { sites: ["label-logo"] });
+    const [after] = await profiles(t, USER_A);
+    expect(after._id).toBe(fresh._id);
+    expect(after.photoUrl).toBe(SCAN_FIXTURE_LOGO_URL);
+  });
+
+  test("is another user's own, and fails closed without the enabling flag", async () => {
+    const t = convexTest(schema, modules);
+    await t.withIdentity({ subject: USER_A }).action(api.testing.seedMyTestCredentials, { sites: ["label-logo"] });
+    await t.withIdentity({ subject: USER_B }).action(api.testing.seedMyTestCredentials, { sites: ["label-scans"] });
+    expect((await profiles(t, USER_A))[0].photoUrl).toBe(SCAN_FIXTURE_LOGO_URL);
+    expect((await profiles(t, USER_B))[0].photoUrl).toBeUndefined();
+    vi.stubEnv("TESTING_RESET_SECRET", "");
+    await expect(t.withIdentity({ subject: USER_A }).action(api.testing.seedMyTestCredentials, { sites: ["label-logo"] })).rejects.toThrow();
+  });
+});
+
 describe("seedMyTestPackingOrder", () => {
+  test("NEO-810: mints the order's own buyer-page token on the direct insert, and takes one optional shipment", async () => {
+    const t = convexTest(schema, modules);
+    await seedCollectionCatalog(t);
+    const caller = t.withIdentity({ subject: USER_A });
+    const out = await caller.mutation(api.testing.seedMyTestPackingOrder, {
+      orderNo: "PK-SHIP",
+      cards: [{ cardNumber: "2", quantity: 1 }],
+      shipment: { trackingNumber: "1Z999AA10123456784", shippedAt: 1_800_000_000_000 },
+    });
+    await caller.mutation(api.testing.seedMyTestPackingOrder, { orderNo: "PK-PLAIN", cards: [{ cardNumber: "2", quantity: 1 }] });
+    const rows = await sales(t, USER_A);
+    const shipped = rows.find((r) => r._id === out.saleId)!;
+    const plain = rows.find((r) => r._id !== out.saleId)!;
+    expect(shipped.shipments).toEqual([{ trackingNumber: "1Z999AA10123456784", shippedAt: 1_800_000_000_000 }]);
+    expect(shipped.trackPageToken).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(plain.shipments).toBeUndefined();
+    expect(plain.trackPageToken).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(plain.trackPageToken).not.toBe(shipped.trackPageToken);
+    // A repeat of the orderNo changes nothing and never rewrites the token.
+    await caller.mutation(api.testing.seedMyTestPackingOrder, { orderNo: "PK-SHIP", cards: [{ cardNumber: "2", quantity: 1 }] });
+    expect((await sales(t, USER_A)).find((r) => r._id === out.saleId)!.trackPageToken).toBe(shipped.trackPageToken);
+  });
+
+  test("NEO-810: a shipment whose number is not 8-40 letters and digits is refused, writing nothing", async () => {
+    const t = convexTest(schema, modules);
+    await seedCollectionCatalog(t);
+    await expect(
+      t.withIdentity({ subject: USER_A }).mutation(api.testing.seedMyTestPackingOrder, {
+        orderNo: "PK-BAD",
+        cards: [{ cardNumber: "2", quantity: 1 }],
+        shipment: { trackingNumber: "short" },
+      }),
+    ).rejects.toThrow(/8-40 letters and digits/);
+    expect(await sales(t, USER_A)).toHaveLength(0);
+  });
+
   test("fails closed without the enabling flag, and for an anonymous caller, writing nothing", async () => {
     const t = convexTest(schema, modules);
     await seedCollectionCatalog(t);

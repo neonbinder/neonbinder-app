@@ -10,6 +10,8 @@ import { api } from "@/convex/_generated/api";
 //                                                  the order, plus an optional top-level seller: "alt"
 //                                                  (a line may name the card by `listedCardNumber`; the server resolves it, exactly one, NEO-555)
 //   /testing/ebay-fake?poll=1                      run the caller's eBay sales poll now and wait for it
+//   /testing/ebay-fake?fulfil=<url-encoded JSON>   add a shipping fulfilment to one of the caller's fake orders (NEO-810):
+//                                                  {orderId, trackingNumber, carrierCode, shippedDateMs?, seller?: "alt"}
 //   /testing/ebay-fake?item=<cardNumber>           read what NB sent eBay for the caller's one listed card with that
 //                                                  printed number: package type, weight in oz, Card Thickness aspect (NEO-773)
 // This page waits for the Convex client to pick up the Clerk session, calls
@@ -28,6 +30,7 @@ import { api } from "@/convex/_generated/api";
 type Op =
   | { kind: "seller"; seller: Record<string, unknown> }
   | { kind: "order"; order: Record<string, unknown> }
+  | { kind: "fulfil"; fulfil: Record<string, unknown> }
   | { kind: "poll" }
   | { kind: "item"; cardNumber: string };
 
@@ -35,8 +38,8 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 
 /** The one operation the URL asks for, or the reason it is malformed. */
 function readOp(params: URLSearchParams): Op | string {
-  const asked = (["seller", "order", "poll", "item"] as const).filter((k) => params.has(k));
-  if (asked.length !== 1) return "Give exactly one of ?seller=, ?order=, ?poll=1 or ?item=.";
+  const asked = (["seller", "order", "poll", "item", "fulfil"] as const).filter((k) => params.has(k));
+  if (asked.length !== 1) return "Give exactly one of ?seller=, ?order=, ?poll=1, ?item= or ?fulfil=.";
   const [which] = asked;
   if (which === "item") {
     const cardNumber = params.get("item") ?? "";
@@ -50,6 +53,7 @@ function readOp(params: URLSearchParams): Op | string {
     return `?${which}= is not valid JSON.`;
   }
   if (!isObject(parsed)) return `?${which}= wants a JSON object.`;
+  if (which === "fulfil") return { kind: "fulfil", fulfil: parsed };
   return which === "seller" ? { kind: "seller", seller: parsed } : { kind: "order", order: parsed };
 }
 
@@ -59,6 +63,7 @@ function TestingEbayFakeContent() {
   const addOrder = useAction(api.testing.addMyEbayOrder);
   const pollNow = useAction(api.testing.pollMySalesNow);
   const readItem = useAction(api.testing.readMyEbayItem);
+  const fulfilOrder = useAction(api.testing.fulfilMyEbayOrder);
   const [searchParams] = useSearchParams();
   const query = searchParams.toString();
   const [status, setStatus] = useState("Initializing...");
@@ -98,6 +103,10 @@ function TestingEbayFakeContent() {
             ...(seller === "alt" ? { seller: "alt" as const } : {}),
           });
           setStatus(`Order added: ${done.lines} lines.`);
+        } else if (op.kind === "fulfil") {
+          setStatus("Fulfilling the order...");
+          await fulfilOrder(op.fulfil as Parameters<typeof fulfilOrder>[0]);
+          setStatus("Order fulfilled.");
         } else if (op.kind === "item") {
           setStatus("Reading the item...");
           const done = await readItem({ cardNumber: op.cardNumber });
@@ -114,7 +123,7 @@ function TestingEbayFakeContent() {
         setStatus(`Error: ${msg}`);
       }
     })();
-  }, [isAuthenticated, isLoading, query, setSeller, addOrder, pollNow, readItem]);
+  }, [isAuthenticated, isLoading, query, setSeller, addOrder, pollNow, readItem, fulfilOrder]);
 
   return (
     <main className="flex items-center justify-center min-h-screen bg-surface">

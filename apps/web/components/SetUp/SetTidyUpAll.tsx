@@ -27,7 +27,7 @@ export default function SetTidyUpAll({
   jobs: readonly SetUpJobView[];
   restoreFocusFallbackRef?: RefObject<HTMLElement | null>;
 }) {
-  const { derived, walk, walkJob, tidyAll, startTidyAll, reportAttention } = useBuildTidyAll(jobs);
+  const { derived, walk, walkJob, tidyAll, startTidyAll, reportAttention, reportRunCount, countLeafIds } = useBuildTidyAll(jobs);
   const hasTidy = derived.some(({ state }) => state === "tidy");
 
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -100,6 +100,8 @@ export default function SetTidyUpAll({
         walk={walk}
         tidyAll={tidyAll}
         reportAttention={reportAttention}
+        reportRunCount={reportRunCount}
+        countLeafIds={countLeafIds}
         restoreFocusRef={restoreRef}
       />
     </>

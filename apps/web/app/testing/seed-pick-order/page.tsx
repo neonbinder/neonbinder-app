@@ -29,7 +29,9 @@ import { parsePackingCards } from "./parsePackingCards";
 // `held=<card id>:<qty>` (repeated) adds a line for a card the CALLER holds,
 // wherever it sits (a hand-made set, a parallel under an insert); the lines
 // come in the order card, held, listed, and an order of `held` alone needs no
-// 2024 Topps Chrome. This page
+// 2024 Topps Chrome. NEO-810: `&tracking=<number>` gives that order one
+// shipment with that tracking number (8-40 letters and digits; no carrier, so
+// the read guesses it from the number). This page
 // waits for the Convex client to pick up the Clerk session, calls the auth-scoped seedMyTestPickOrder mutation
 // (the caller's own rows only; no marketplace is called), then forwards.
 //
@@ -99,6 +101,8 @@ export default function TestingSeedPickOrderPage() {
   const packing = searchParams.get("packing") === "1";
   const packingCardParams = JSON.stringify(searchParams.getAll("card"));
   const heldCardParams = JSON.stringify(searchParams.getAll("held"));
+  // NEO-810: `tracking=<number>` puts one shipment on the packing order.
+  const trackingNumber = searchParams.get("tracking");
   const [status, setStatus] = useState("Initializing...");
   const ranRef = useRef(false);
 
@@ -153,6 +157,7 @@ export default function TestingSeedPickOrderPage() {
             cards: packingCards ?? [],
             ...((heldCards ?? []).length > 0 ? { heldCards: heldCards ?? [] } : {}),
             ...(listedLines.length > 0 ? { listedLines } : {}),
+            ...(trackingNumber ? { shipment: { trackingNumber } } : {}),
           });
           setStatus(`Seeded packing order ${orderNo}: ${result.lines} lines.`);
         } else if (ebay) {
@@ -197,6 +202,7 @@ export default function TestingSeedPickOrderPage() {
     seedEbay,
     seedPacking,
     ship,
+    trackingNumber,
   ]);
 
   return (

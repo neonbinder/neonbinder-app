@@ -181,7 +181,14 @@ async function collegeSlotTwinKeys(
   results: ReadonlyArray<RosterLinkResult>,
   rows: ReadonlyArray<CorePlan>,
 ): Promise<Set<string>> {
-  if (!results.some((r) => r.status === "would-create")) return new Set();
+  // A twin is a row the loader would create, or (NEO-822) one it found by name.
+  const mayTwin = (r: RosterLinkResult) =>
+    r.status === "would-create" ||
+    r.status === "held" ||
+    ((r.status === "would-adopt" || r.status === "adopted") &&
+      r.matchedBy !== "decision" &&
+      r.matchedBy !== COLLEGE_ROSTER_SLOT);
+  if (!results.some(mayTwin)) return new Set();
   const players = new Map<Id<"players">, TwinAnchorPlayer>();
   for (const r of results) {
     if ((r.status !== "would-adopt" && r.status !== "adopted") || !r.playerId) continue;
