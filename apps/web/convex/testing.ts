@@ -4308,6 +4308,8 @@ const PICK_SEED_MAX_QUANTITY = 10;
 const PICK_SEED_SCAN = 500;
 /** Described unmatched lines (`listedLines`) one seeded order may carry. */
 const PICK_SEED_MAX_LISTED = 3;
+/** A pick line for a card with no BSC id carries this + the card's id as its `platformCardId`. */
+const PICK_SEED_NO_REF_ID_PREFIX = "nb-test-pick-card-";
 /** The spec-minted order number: one token, so it is also a safe id suffix. */
 const PICK_SEED_ORDER_NO_RE = /^[A-Za-z0-9_-]{1,40}$/;
 
@@ -4324,7 +4326,9 @@ const PICK_SEED_ORDER_NO_RE = /^[A-Za-z0-9_-]{1,40}$/;
  * `orderNo` (so the poll never re-reads it from BSC), one line per
  * `cards` entry over the caller's box named `boxName`: the card in that box
  * with that card number (exactly one, or it refuses), its BSC card id from the
- * card's own `platformData.bsc.ref`, the BSC condition the box copy's NB
+ * card's own `platformData.bsc.ref` (a card with none, rule 6, gets the test id
+ * `nb-test-pick-card-<card id>` for the line, and the card holds it only for
+ * the apply, then goes back to carrying no id), the BSC condition the box copy's NB
  * condition lists as, and the SKU NB would have pushed for (card, condition,
  * box). `badLine` adds one line whose SKU is not NB's ("Can't find it").
  * `listedLines` (NEO-509, at most `PICK_SEED_MAX_LISTED`) adds one more line
@@ -4378,6 +4382,9 @@ export const seedMyTestPickOrder = mutation({
       .unique();
 
     let order: ProjectedOrder;
+    // Cards given a test BuySportsCards id for the apply, with the
+    // `platformData` each held before, to put back after it.
+    const stamped = new Map<Id<"cardChecklist">, Doc<"cardChecklist">["platformData"]>();
     if (args.ship && !existing) throw new Error(`No seeded order ${args.orderNo} to ship`);
     if (existing) {
       // Seeded before: record the stored order again (a retried hop, or
@@ -4451,8 +4458,21 @@ export const seedMyTestPickOrder = mutation({
         }
         const card = [...matches.values()][0];
         firstCard ??= card;
-        const ref = card.platformData?.bsc?.ref;
-        if (!ref) throw new Error(`Card #${want.cardNumber} has no BuySportsCards id`);
+        // A card with no BuySportsCards id is a row like any other (rule 6):
+        // the line carries a test `platformCardId` in its place. The apply
+        // step's id guard reads the card's own ref, so the card carries that
+        // test id for the apply and is put back exactly as it was straight
+        // after (one transaction; see `unstamp` below).
+        let ref = card.platformData?.bsc?.ref;
+        if (!ref) {
+          ref = `${PICK_SEED_NO_REF_ID_PREFIX}${card._id}`;
+          if (!stamped.has(card._id)) {
+            stamped.set(card._id, card.platformData);
+            await ctx.db.patch(card._id, {
+              platformData: { ...card.platformData, bsc: { ...card.platformData?.bsc, ref } },
+            });
+          }
+        }
         const copy = copies.find((c) => c.cardId === card._id && c.grading === undefined && c.condition !== undefined);
         if (!copy?.condition) throw new Error(`Card #${want.cardNumber} has no raw copy with a condition in "${boxName}"`);
         const era = await eraOfVariant(ctx, card.selectorOptionId, eras);
@@ -4524,6 +4544,9 @@ export const seedMyTestPickOrder = mutation({
       );
       applied += r.applied;
     }
+    // `unstamp`: the cards that took a test id for the apply go back to what
+    // they held, so the seed leaves no marketplace id on a card that had none.
+    for (const [cardId, platformData] of stamped) await ctx.db.patch(cardId, { platformData });
     return { saleId: recorded.saleId, lines: order.items.length, applied };
   },
 });
@@ -4534,6 +4557,32 @@ export const seedMyTestPickOrder = mutation({
 const PACKING_SEED_SET = { season: "2024", name: "Topps Chrome" } as const;
 /** Rows the packing seed looks through for the set and its variant rows. */
 const PACKING_SEED_SCAN = 200;
+
+/** The reference seed's set and its variant-type rows, exactly one set or it refuses. */
+async function loadPackingSeedSet(ctx: MutationCtx) {
+  // Exactly one set row of that name whose season matches.
+  const reader = new CatalogReader(ctx);
+  const named = (
+    await ctx.db
+      .query("selectorOptions")
+      .withIndex("by_value", (q) => q.eq("value", PACKING_SEED_SET.name))
+      .take(PACKING_SEED_SCAN)
+  ).filter((row) => row.level === "setName");
+  const sets = [];
+  for (const row of named) {
+    const ref = await reader.setRef(row._id);
+    if (ref && ref.season === PACKING_SEED_SET.season) sets.push(ref);
+  }
+  if (sets.length !== 1) {
+    throw new Error(`Expected exactly one ${PACKING_SEED_SET.season} ${PACKING_SEED_SET.name}, found ${sets.length}`);
+  }
+  const set = sets[0];
+  const types = await ctx.db
+    .query("selectorOptions")
+    .withIndex("by_level_and_parent", (q) => q.eq("level", "variantType").eq("parentId", set._id))
+    .take(PACKING_SEED_SCAN);
+  return { set, types };
+}
 
 /**
  * NEO-800 — a SHIPPED BuySportsCards order on the CALLER's account whose lines
@@ -4548,6 +4597,11 @@ const PACKING_SEED_SCAN = 200;
  * `PICK_SEED_MAX_LISTED`) adds one line per entry that NB has no card for and
  * that carries the sale's own words (year, set, players, optional card number,
  * variant "Base"), as a real order NB could not match would.
+ * `heldCards` (NEO-816) adds one line per `{ cardId, quantity }` for a card of
+ * the CALLER's own wherever it sits (a hand-made set, a parallel under an
+ * insert): the caller must hold it, a copy line of theirs, or it refuses. An
+ * order of `heldCards` alone reads nothing of the reference seed's set. Lines
+ * come in the order: `cards`, `heldCards`, `listedLines`.
  *
  * The order: `orderId` = `TEST_SALE_ORDER_PREFIX` + `orderNo` (so the poll
  * never re-reads it), `orderNo` the spec's own token, status SHIPPED, $1.00 a
@@ -4565,6 +4619,7 @@ export const seedMyTestPackingOrder = mutation({
       v.array(v.object({ cardNumber: v.string(), quantity: v.number(), insert: v.optional(v.string()) })),
     ),
     listedLines: v.optional(v.array(v.object({ cardNumber: v.optional(v.string()), players: v.string() }))),
+    heldCards: v.optional(v.array(v.object({ cardId: v.string(), quantity: v.number() }))),
   },
   returns: v.object({ saleId: v.id("marketplaceSales"), lines: v.number() }),
   handler: async (ctx, args) => {
@@ -4583,8 +4638,9 @@ export const seedMyTestPackingOrder = mutation({
     if (existing) return { saleId: existing._id, lines: existing.items.length };
 
     const cards = args.cards ?? [];
+    const held = args.heldCards ?? [];
     const wantListed = args.listedLines ?? [];
-    if (cards.length + wantListed.length === 0 || cards.length > PICK_SEED_MAX_CARDS) {
+    if (cards.length + held.length + wantListed.length === 0 || cards.length + held.length > PICK_SEED_MAX_CARDS) {
       throw new Error(`cards must name up to ${PICK_SEED_MAX_CARDS} cards, and the order needs at least one line`);
     }
     if (wantListed.length > PICK_SEED_MAX_LISTED) {
@@ -4600,27 +4656,9 @@ export const seedMyTestPackingOrder = mutation({
       return { players, ...(cardNo !== undefined ? { cardNo } : {}) };
     });
 
-    // The seed's set: exactly one set row of that name whose season matches.
-    const reader = new CatalogReader(ctx);
-    const named = (
-      await ctx.db
-        .query("selectorOptions")
-        .withIndex("by_value", (q) => q.eq("value", PACKING_SEED_SET.name))
-        .take(PACKING_SEED_SCAN)
-    ).filter((row) => row.level === "setName");
-    const sets = [];
-    for (const row of named) {
-      const ref = await reader.setRef(row._id);
-      if (ref && ref.season === PACKING_SEED_SET.season) sets.push(ref);
-    }
-    if (sets.length !== 1) {
-      throw new Error(`Expected exactly one ${PACKING_SEED_SET.season} ${PACKING_SEED_SET.name}, found ${sets.length}`);
-    }
-    const set = sets[0];
-    const types = await ctx.db
-      .query("selectorOptions")
-      .withIndex("by_level_and_parent", (q) => q.eq("level", "variantType").eq("parentId", set._id))
-      .take(PACKING_SEED_SCAN);
+    // The seed's set is read only when a line needs it (a Base or Insert card
+    // by number, or a described line); an order of `heldCards` alone does not.
+    const seedSet = cards.length > 0 || listedLines.length > 0 ? await loadPackingSeedSet(ctx) : null;
 
     const now = Date.now();
     const items: Doc<"marketplaceSales">["items"] = [];
@@ -4628,6 +4666,8 @@ export const seedMyTestPackingOrder = mutation({
       if (!Number.isInteger(want.quantity) || want.quantity < 1 || want.quantity > PICK_SEED_MAX_QUANTITY) {
         throw new Error(`quantity must be 1-${PICK_SEED_MAX_QUANTITY}`);
       }
+      if (!seedSet) throw new Error("The packing seed's set was not read");
+      const { types } = seedSet;
       // The row the card hangs off: the set's Base, or the named Insert row.
       let rows: Array<Id<"selectorOptions">>;
       if (want.insert === undefined) {
@@ -4662,7 +4702,35 @@ export const seedMyTestPackingOrder = mutation({
         appliedAt: now,
       });
     }
+    // `heldCards`: cards of the CALLER's own, named by id wherever they sit in
+    // any set (a hand-made one, a parallel under an insert). The caller must
+    // hold the card, a copy line of theirs, or it refuses.
+    for (const [i, want] of held.entries()) {
+      if (!Number.isInteger(want.quantity) || want.quantity < 1 || want.quantity > PICK_SEED_MAX_QUANTITY) {
+        throw new Error(`quantity must be 1-${PICK_SEED_MAX_QUANTITY}`);
+      }
+      const cardId = ctx.db.normalizeId("cardChecklist", want.cardId);
+      const card = cardId ? await ctx.db.get(cardId) : null;
+      const line = cardId
+        ? await ctx.db
+            .query("collectionCopies")
+            .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
+            .first()
+        : null;
+      if (!cardId || !card || !line) throw new Error(`heldCards[${i}] is not a card the caller holds`);
+      items.push({
+        platformCardId: `nb-test-packing-held-${i + 1}`,
+        cardId,
+        condition: "near_mint",
+        quantity: want.quantity,
+        priceCents: 100,
+        applied: true,
+        appliedAt: now,
+      });
+    }
     for (const [i, line] of listedLines.entries()) {
+      if (!seedSet) throw new Error("The packing seed's set was not read");
+      const { set } = seedSet;
       items.push({
         platformCardId: `nb-test-packing-listed-${i + 1}`,
         condition: "near_mint",
