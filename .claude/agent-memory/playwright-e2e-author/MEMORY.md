@@ -104,7 +104,7 @@
 - [Cross-sport resurface](pattern_cross_sport_player_resurfaces_on_resync.md) — New player row on re-sync
 - [Fake-BSC recordings](reference_survey_fake_bsc_recordings_for_a_fixture.md) — join results to teamName; no custom playerAttribute, find a real set (PR tokens listed)
 - [Teamless sport](patterns_teamless_sport_spec_and_review_batch_cleanup.md) — NEO-426 helpers, fixture, proofs
-- [Plant in HEAD snapshot](patterns_plant_product_breaks_in_a_head_snapshot.md) — plant/restore, cmp vs HEAD
+- [Plant in HEAD snapshot](patterns_plant_product_breaks_in_a_head_snapshot.md) — plant/restore, cmp vs HEAD; prod-build + push-from-snapshot variant
 - [Sibling plant collision](patterns_planted_break_collides_with_a_sibling_plant.md) — baseline red = sibling mid-plant
 - [red-run.mjs](patterns_red_run_script_and_client_wire_log.md) — per-try triage, wire log
 - [Injected orders](patterns_injected_orders_ship_up_front.md) — SHIPPED keeps Pick List clean
@@ -116,6 +116,8 @@
 - [Second variant](patterns_second_variant_needs_a_redrill.md) — drillToCustom again
 - [Duplicate key owner](patterns_find_a_duplicate_key_owner_with_captureownerstack.md) — snapshot probe in main.tsx
 - [Axe cost](patterns_axe_cost_options_and_result_types.md) — options() replaces withTags; long list + axe outlasts the 10 s Undo notice
+- [Axe scope floor](patterns_axe_scope_floor_on_a_huge_dom.md) — within still pays the whole page; scope to one item (NEO-815 timings)
+- [Display Name in cascade](patterns_display_name_renames_the_collector_cascade_option.md) — cleanup drill takes either name; Pick List/packing strings
 - [Axe red: read the nodes](patterns_axe_red_read_the_attachment_nodes.md) — decode the axe attachment in e2e.json; target-size 12px = layout squeeze
 - [Axe sees hover](patterns_axe_measures_the_hover_state_under_the_pointer.md) — a card left under the click is checked in its hover state; a desktop-only contrast red is a real bug
 - [Order across roles](patterns_section_order_across_roles_with_or.md) — .or() union is DOM-ordered; nth toHaveAccessibleName; label-swap plant
@@ -300,6 +302,17 @@
 - [Box settings dialog](patterns_neo804_box_settings_dialog.md) — NEO-804 openBoxSettings; close (Escape) before status/Undo
 - [Plant behind a same-action helper](patterns_plant_a_site_behind_a_helper_doing_the_same.md) — key the plant on the spec's minted prefix; seed first; read the > line
 - [Writer plant masked by reader filter](patterns_writer_plant_masked_by_reader_filter.md) — filter on read too: plant both halves; check the red line is past the planted step
+- [Decode a printed QR](patterns_decode_a_printed_qr_sticker.md) — frame.content() of the print iframe, 8x re-render, jsQR resample sweep; isMobile:false on own context
+- [Sales poll needs listing on](patterns_sales_poll_needs_listing_on.md) — pollNow stores nothing unless the platform lists; on/off recipe; buyer-page ARIA diag
+- [MySlabs tracking read-back](patterns_myslabs_tracking_read_back.md) — NEO-810 setTracking hop; no Shipped on row; shipments leave Out the Door alone
+- [Row vanishes, use a stale chunk](patterns_press_failure_via_stale_chunk_when_the_row_vanishes.md) — deleted row drops from a subscribed list; fail the lazy import instead (NEO-810)
+- [Clear a field, read it back](patterns_clear_a_field_save_then_read_back.md) — undefined args dropped; patch(...args) never clears; prove removal via a consumer
 - [Tidy All fixed total: blue on a later row](patterns_tidy_all_fixed_total_needs_a_blue_card_on_the_later_row.md) — NEO-811 plant needs row-2 blue; blue-only card = hand player + team, no stint
 - [NEO-805 stacked box rows](patterns_neo805_stacked_box_rows_specs.md) — row button = group name; click covered card at its edge; IdTooltip eats 1st Escape; wrapped squeeze; Bulk box: prove sections whole by row membership
 - [Sync-source suggestion spec](patterns_sync_source_suggestion_spec_shape.md) — NEO-827 NPB: custom sport ok, S=UTC year, raised question names team, plants
+- [Whole-box specs](patterns_whole_box_specs_seed_hop_and_prod_build_timing.md) — seed/clear hop (unbuilt=1), judge big draws on a prod build (--port), divider handles
+- [Big-box fixture](patterns_big_box_fixture_many_cards_and_row_fold.md) — NEO-815: 200 lines/card cap, share-flip wait, row fold, Show more at total, sorted section page = whole cards, divider collapse
+- [Box tile draw, pick/packing reach](patterns_box_tile_draw_and_pick_packing_reach.md) — tile img proof, phone-only hairline, seed hops miss hand-made cards
+- [Focus park vs deferred tiles](patterns_focus_park_vs_deferred_tiles_and_prod_build_plants.md) — rAF park misses useDeferredValue tiles; round-trip busy uncatchable; prod-build plants
+- [Print markup checks offline](patterns_check_print_markup_helpers_offline_with_tsx.md) — tsx + buildDocument + plant; 5-decimal inch tolerance; QR modules from finder body
+- [Two empty statuses](patterns_two_empty_status_lines_in_one_region.md) — second sr-only status in a region: filter by the copy it reads; idle = toHaveCount(0)

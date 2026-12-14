@@ -48,9 +48,28 @@ import { deleteSlab, openMyslabsSellerSession } from "./adapters/myslabsSeller";
 import type { Doc, Id } from "./_generated/dataModel";
 import { dropOwnerPhotos } from "./copyPhotos";
 import { dropUserSuggestions } from "./lib/catalogPhotoRows";
-import { addOne, applyCopyChanges, defaultConditionOf, getOrCreateMain } from "./collection";
+import {
+  BOX_ROWS,
+  addOne,
+  applyCopyChanges,
+  defaultConditionOf,
+  getOrCreateMain,
+  changeOf,
+  counted,
+  placeFields,
+  placeOfCopyCard,
+  resolveHome,
+  type CountChange,
+} from "./collection";
+import { bornBuilt, moveSections } from "./collectionBoxSections";
 import { ListingGate } from "./listingGate";
-import { intakePhotoFailureValidator, listingPlatformValidator, listingProblemReasonValidator } from "./schema";
+import {
+  intakePhotoFailureValidator,
+  listingPlatformValidator,
+  listingProblemReasonValidator,
+  saleShipmentValidator,
+} from "./schema";
+import { readTrackingNumber } from "./lib/saleShipments";
 import { DRAIN_LEASE_MS } from "./listingDrain";
 import { settleAwaitingRequests } from "./requests";
 import {
@@ -290,7 +309,22 @@ export const resetMyTestState = action({
     if (!userId) {
       throw new Error("Not authenticated");
     }
-    const counts: ResetCounts = await ctx.runMutation(internal.testing.resetMyTestStateRows, { userId });
+    // NEO-815: an account holding thousands of copies (a spec that seeded a
+    // 5,001-line box and died before its clean-up) cannot be read in the one
+    // transaction below (4,096-read limit). Its copies go first, a batch a
+    // transaction, until none are left; the rows mutation then finds the rest
+    // of the account as small as any other. The action still returns only
+    // when the whole reset is done, which every caller relies on.
+    let batchedCopies = 0;
+    for (;;) {
+      const { deleted }: { deleted: number } = await ctx.runMutation(internal.testing.resetMyTestStateCopiesBatch, {
+        userId,
+      });
+      batchedCopies += deleted;
+      if (deleted < RESET_COPIES_PER_BATCH) break;
+    }
+    const rows: ResetCounts = await ctx.runMutation(internal.testing.resetMyTestStateRows, { userId });
+    const counts: ResetCounts = { ...rows, collectionCopies: rows.collectionCopies + batchedCopies };
     const ns = fakeBscNamespaceOf(userId);
     if (ns) {
       // NEO-628: the caller's own BSC call gate goes with their namespace (a
@@ -307,6 +341,41 @@ export const resetMyTestState = action({
       requireFakeBscDone(done, "clear your test account");
     }
     return { ...counts, fakeBscNamespaceReset: ns !== null };
+  },
+});
+
+/** Copies one {@link resetMyTestStateCopiesBatch} call deletes at most. */
+export const RESET_COPIES_PER_BATCH = 1000;
+
+/**
+ * NEO-815 — one batch of {@link resetMyTestState}'s copy delete: up to
+ * {@link RESET_COPIES_PER_BATCH} of `userId`'s own `collectionCopies`, in their
+ * own transaction, so an account past Convex's 4,096-read limit can still be
+ * reset. The action calls it until a batch comes back short. Internal; `userId`
+ * comes only from the public action's verified Clerk subject. Re-checks the
+ * testing flag, as every write helper here does.
+ */
+export const resetMyTestStateCopiesBatch = internalMutation({
+  args: { userId: v.string() },
+  returns: v.object({ deleted: v.number() }),
+  handler: async (ctx, { userId }): Promise<{ deleted: number }> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test reset is not enabled on this deployment");
+    }
+    const rows = await ctx.db
+      .query("collectionCopies")
+      .withIndex("by_owner_and_card", (q) => q.eq("ownerId", userId))
+      .take(RESET_COPIES_PER_BATCH);
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
+    }
+    // NEO-815: their box section rows go in the same batches (ids and counts of the copies above).
+    const sections = await ctx.db
+      .query("collectionBoxSections")
+      .withIndex("by_owner_home_slot_set_variant", (q) => q.eq("ownerId", userId))
+      .take(RESET_COPIES_PER_BATCH);
+    for (const row of sections) await ctx.db.delete(row._id);
+    return { deleted: rows.length };
   },
 });
 
@@ -355,6 +424,16 @@ export const resetMyTestStateRows = internalMutation({
       .collect();
     for (const row of collectionCopies) {
       await ctx.db.delete(row._id);
+    }
+    // NEO-815 — their box section rows (the copy batches took most of them), before the boxes.
+    // A big box holds thousands of section rows, so they go in batches, never in one read.
+    for (;;) {
+      const batch = await ctx.db
+        .query("collectionBoxSections")
+        .withIndex("by_owner_home_slot_set_variant", (q) => q.eq("ownerId", userId))
+        .take(500);
+      if (batch.length === 0) break;
+      for (const row of batch) await ctx.db.delete(row._id);
     }
     // NEO-377 — their photos and files, live or waiting on an Undo.
     await dropOwnerPhotos(ctx, userId);
@@ -1464,6 +1543,77 @@ export const markMyMyslabsSlab = action({
 });
 
 /**
+ * NEO-810 — ship one of the caller's fake BuySportsCards orders (READY_TO_SHIP
+ * becomes SHIPPED) with a tracking number, so NB's next sales poll reads the
+ * shipment off the status change. The order is named by `orderNo` (the one the
+ * spec gave `addMyBscOrder`) or `orderId`, exactly one. The fake takes junk
+ * tracking numbers on purpose: NB's own check (8-40 letters and digits) is what
+ * a spec proves. Throws when the fake refuses (404 unknown order, 409 a status
+ * that does not ship).
+ */
+export const shipMyBscOrder = action({
+  args: {
+    orderNo: v.optional(v.string()),
+    orderId: v.optional(v.string()),
+    trackingNumber: v.string(),
+    shippedDateMs: v.optional(v.number()),
+  },
+  returns: v.object({ shipped: v.boolean() }),
+  handler: async (ctx, args) => {
+    const ns = await callerFakeBscNamespace(ctx);
+    const done: FakeBscControlResult = await ctx.runAction(internal.fakeBsc.shipOrder, { ns, ...args });
+    requireFakeBscDone(done, "ship the order");
+    return { shipped: true };
+  },
+});
+
+/**
+ * NEO-810 — add one shipping fulfilment to one of the caller's fake eBay
+ * orders (the `orderId` the spec gave `addMyEbayOrder`): the order becomes
+ * FULFILLED and NB's next sales poll finds it modified, with a fulfilment to
+ * read. `carrierCode` is eBay's own word ("USPS", "UPS", "FEDEX", "DHL", or
+ * any other, which NB stores as "other").
+ */
+export const fulfilMyEbayOrder = action({
+  args: {
+    seller: v.optional(fakeEbaySellerValidator),
+    orderId: v.string(),
+    trackingNumber: v.string(),
+    carrierCode: v.string(),
+    shippedDateMs: v.optional(v.number()),
+  },
+  returns: v.object({ fulfilled: v.boolean() }),
+  handler: async (ctx, args) => {
+    const { ns } = await callerFakeEbayNamespace(ctx);
+    const done: unknown = await ctx.runAction(internal.fakeBsc.ebayFulfillment, { ns, ...args });
+    requireFakeEbayDone(done, "fulfil the order");
+    return { fulfilled: true };
+  },
+});
+
+/**
+ * NEO-810 — set the tracking number on one of the caller's PAID fake MySlabs
+ * slabs. MySlabs reports no carrier and no shipped date, so NB's page shows a
+ * guessed carrier link and no date. The fake answers 404 for a slab that is not
+ * the caller's and 409 for one that is not paid; both throw here.
+ */
+export const setMyMyslabsTracking = action({
+  args: { slabId: v.string(), trackingNumber: v.string() },
+  returns: v.object({ set: v.boolean() }),
+  handler: async (ctx, args) => {
+    const { ns } = await callerFakeMyslabsNamespace(ctx);
+    if (!FAKE_MYSLABS_SLAB_ID.test(args.slabId)) throw new Error("slabId must be a whole number");
+    const done: unknown = await ctx.runAction(internal.fakeBsc.myslabsTracking, {
+      ns,
+      slabId: Number(args.slabId),
+      trackingNumber: args.trackingNumber,
+    });
+    requireFakeMyslabsDone(done, "set the tracking number");
+    return { set: true };
+  },
+});
+
+/**
  * Put the caller's fake MySlabs seller on vacation, or bring it back (NEO-819).
  * While it is on, the fake answers an empty list to the for-sale and no-status
  * reads of `GET my/slabs`, as MySlabs does for a seller on vacation. Off by
@@ -2252,6 +2402,158 @@ export const seedMyTestHopperRun = mutation({
   },
 });
 
+/** Lines one {@link seedMyTestBoxLines} call writes at most. */
+export const SEED_BOX_LINES_PER_CALL = 1000;
+
+/**
+ * NEO-815 — fill one of the CALLER's boxes with many lines, for the whole-box
+ * specs (320 lines: every line on the desk; 5,001: past the auto-load cap, so
+ * Dig deeper shows). One line per entry of `cardIds` (catalog cards, repeats
+ * allowed: the lines are written whole, never folded), spread over the box's
+ * rows, at most {@link SEED_BOX_LINES_PER_CALL} a call; a spec calls it again
+ * to go higher. The box's stored count moves by exactly what was written
+ * (when the box has one; an uncounted box stays uncounted, as every copy write
+ * leaves it).
+ *
+ * Writes the rows and the count directly rather than through `addOne`: each
+ * line there reads the card's other lines and queues the card for listing,
+ * which a thousand-line fill must not do. Same safety as the seeds above:
+ * fails closed in production, and touches only rows owned by the CALLER (the
+ * box must be the caller's own, a refused id reads as not found).
+ */
+export const seedMyTestBoxLines = mutation({
+  args: {
+    containerId: v.string(),
+    cardIds: v.array(v.string()),
+    /**
+     * NEO-815: leave the box's section rows unbuilt (a box that predates them),
+     * so the big-box desk's "Sorting…" build runs when the spec opens it.
+     */
+    unbuilt: v.optional(v.literal(true)),
+  },
+  returns: v.object({ written: v.number() }),
+  handler: async (ctx, args): Promise<{ written: number }> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test placeholder seeding is not enabled on this deployment");
+    }
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    if (!CLERK_USER_ID_RE.test(userId)) throw new Error("Unexpected user id shape");
+    if (args.cardIds.length === 0) return { written: 0 };
+    if (args.cardIds.length > SEED_BOX_LINES_PER_CALL) {
+      throw new Error(`At most ${SEED_BOX_LINES_PER_CALL} lines per call`);
+    }
+    const homeId = ctx.db.normalizeId("collectionContainers", args.containerId);
+    if (!homeId) throw new Error("That box isn't in your collection.");
+    const home = await resolveHome(ctx, userId, homeId);
+    if (home.kind !== "box") throw new Error("That is not a box.");
+
+    const condition = await defaultConditionOf(ctx, userId);
+    const now = Date.now();
+    const places = new Map<string, ReturnType<typeof placeFields>>();
+    let copies = 0;
+    const changes: CountChange[] = [];
+    for (const [i, raw] of args.cardIds.entries()) {
+      const cardId = ctx.db.normalizeId("cardChecklist", raw);
+      if (!cardId) throw new Error("That card isn't in the catalog.");
+      let place = places.get(cardId);
+      if (!place) {
+        place = placeFields(await placeOfCopyCard(ctx, userId, cardId));
+        places.set(cardId, place);
+      }
+      const slot = i % BOX_ROWS;
+      await ctx.db.insert("collectionCopies", {
+        ownerId: userId,
+        cardId,
+        ...place,
+        homeId,
+        slot,
+        quantity: 1,
+        condition,
+        lastUpdated: now,
+        filedAt: now,
+        listedAt: now,
+      });
+      copies += 1;
+      changes.push(
+        changeOf({ cardId }, null, {
+          homeId,
+          quantity: 1,
+          slot,
+          setId: place.setId,
+          variantId: place.variantId,
+          at: undefined,
+        }),
+      );
+    }
+    // NEO-815: the box's section rows move with its lines, unless the spec wants them unbuilt.
+    if (args.unbuilt) await ctx.db.patch(homeId, { sections: undefined });
+    await moveSections(ctx, userId, changes);
+    if (home.count) {
+      await ctx.db.patch(homeId, {
+        count: { copies: home.count.copies + copies, lines: home.count.lines + args.cardIds.length },
+        lastUpdated: now,
+      });
+    }
+    return { written: args.cardIds.length };
+  },
+});
+
+/**
+ * NEO-815 — the whole-box specs' clean-up: take up to
+ * {@link SEED_BOX_LINES_PER_CALL} lines out of one of the CALLER's boxes, and
+ * move its stored count down by exactly what went. A spec that filled a box
+ * with {@link seedMyTestBoxLines} calls it once per thousand lines it wrote, so
+ * the box is empty again and its delete moves nothing into Unsorted (R7: a
+ * 5,001-line Unsorted, or a 5,001-line box left on the shelf, would slow every
+ * later spec on that worker and could reach a marketplace). Deleting a line
+ * through the UI is one press a line; nothing there empties a box.
+ *
+ * Meant for seeded lines (no photos, nothing queued). Same safety as the seed:
+ * fails closed in production, and touches only rows owned by the CALLER (a
+ * foreign box id reads as not found).
+ */
+export const clearMyTestBoxLines = mutation({
+  args: { containerId: v.string() },
+  returns: v.object({ cleared: v.number() }),
+  handler: async (ctx, args): Promise<{ cleared: number }> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test placeholder seeding is not enabled on this deployment");
+    }
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    if (!CLERK_USER_ID_RE.test(userId)) throw new Error("Unexpected user id shape");
+    const homeId = ctx.db.normalizeId("collectionContainers", args.containerId);
+    if (!homeId) throw new Error("That box isn't in your collection.");
+    const home = await resolveHome(ctx, userId, homeId);
+    if (home.kind !== "box") throw new Error("That is not a box.");
+
+    const rows = await ctx.db
+      .query("collectionCopies")
+      .withIndex("by_owner_home_slot", (q) => q.eq("ownerId", userId).eq("homeId", homeId))
+      .take(SEED_BOX_LINES_PER_CALL);
+    let copies = 0;
+    const changes: CountChange[] = [];
+    for (const row of rows) {
+      copies += row.quantity;
+      await ctx.db.delete(row._id);
+      changes.push(changeOf(row, counted(row), null));
+    }
+    // NEO-815: the box's section rows move with its lines.
+    await moveSections(ctx, userId, changes);
+    if (home.count && rows.length > 0) {
+      await ctx.db.patch(homeId, {
+        count: {
+          copies: Math.max(0, home.count.copies - copies),
+          lines: Math.max(0, home.count.lines - rows.length),
+        },
+        lastUpdated: Date.now(),
+      });
+    }
+    return { cleared: rows.length };
+  },
+});
+
 /**
  * NEO-427 — a run with one saved card whose scans failed to reach its copy, for
  * the spec that drives a Saved tile's failed states. A real attach can't be made
@@ -2315,6 +2617,7 @@ export const seedMyTestSavedPhotoFailureRun = mutation({
       kind: "box",
       name: minted,
       listedOnMarketplaces: false,
+      sections: bornBuilt(),
       lastUpdated: now,
     });
     const { result, change } = await addOne(
@@ -2513,12 +2816,14 @@ export const seedMyTestCredentials = action({
     const wantsEmptyScanFixture = requested.includes(EMPTY_SCAN_FIXTURE_SELECTOR);
     const wantsProblemScanFixture = requested.includes(PROBLEM_SCAN_FIXTURE_SELECTOR);
     const wantsPackingFixture = requested.includes(PACKING_FIXTURE_SELECTOR);
+    const wantsLogoFixture = requested.includes(LOGO_FIXTURE_SELECTOR);
     const sites = requested.filter(
       (site) =>
         site !== SCAN_FIXTURE_SELECTOR &&
         site !== EMPTY_SCAN_FIXTURE_SELECTOR &&
         site !== PROBLEM_SCAN_FIXTURE_SELECTOR &&
-        site !== PACKING_FIXTURE_SELECTOR,
+        site !== PACKING_FIXTURE_SELECTOR &&
+        site !== LOGO_FIXTURE_SELECTOR,
     );
     const seeded: SeededSite[] = [];
 
@@ -2552,6 +2857,13 @@ export const seedMyTestCredentials = action({
         { userId },
       );
       seeded.push({ site: PACKING_FIXTURE_SELECTOR, stored: packingFixture.applied });
+    }
+
+    // Last of the fixture options, so a flow that names `label-logo` beside
+    // another one ends with the logo set.
+    if (wantsLogoFixture) {
+      await ctx.runMutation(internal.testing.seedMyTestLogoProfile, { userId });
+      seeded.push({ site: LOGO_FIXTURE_SELECTOR, stored: true });
     }
 
     for (const site of sites) {
@@ -2868,15 +3180,36 @@ export const seedMyTestCredentials = action({
  */
 const SCAN_FIXTURE_STORE_NAME = "Dugout Card Shop";
 
-async function ensureScanFixtureProfile(ctx: MutationCtx, userId: string): Promise<void> {
+/**
+ * NEO-810 — the shop logo each scan-fixture option files, set EXPLICITLY on
+ * every call so no spec inherits another's: `label-scans`, `label-empty`,
+ * `label-scans-problem` and `label-packing` clear it (the profile has no
+ * photo); `label-logo` sets this fixed, tiny `data:image/png` (a 1x1 PNG, one
+ * of the two sources `publicPhotoUrl` allows beside https).
+ */
+export const SCAN_FIXTURE_LOGO_URL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+async function ensureScanFixtureProfile(ctx: MutationCtx, userId: string, photoUrl?: string): Promise<void> {
   const existing = await ctx.db
     .query("publicProfiles")
     .withIndex("by_user", (q) => q.eq("userId", userId))
     .first();
   const now = Date.now();
   if (existing) {
-    if (existing.displayName !== SCAN_FIXTURE_STORE_NAME) {
-      await ctx.db.patch(existing._id, { displayName: SCAN_FIXTURE_STORE_NAME, updatedAt: now });
+    if (
+      existing.displayName !== SCAN_FIXTURE_STORE_NAME ||
+      existing.photoUrl !== photoUrl ||
+      existing.qrLogoUrl !== undefined
+    ) {
+      // `photoUrl: undefined` in a patch removes the field: the option's "no logo".
+      // The QR logo is cleared too, so one run's leftover never prints on the next.
+      await ctx.db.patch(existing._id, {
+        displayName: SCAN_FIXTURE_STORE_NAME,
+        photoUrl,
+        qrLogoUrl: undefined,
+        updatedAt: now,
+      });
     }
     return;
   }
@@ -2900,6 +3233,7 @@ async function ensureScanFixtureProfile(ctx: MutationCtx, userId: string): Promi
     userId,
     username,
     displayName: SCAN_FIXTURE_STORE_NAME,
+    ...(photoUrl !== undefined ? { photoUrl } : {}),
     createdAt: now,
     updatedAt: now,
   });
@@ -2956,6 +3290,15 @@ const FAILED_SCAN_FIXTURE_RECIPIENT = "Scan Fixture Failed Buyer";
  * never triggers a marketplace login.
  */
 const PACKING_FIXTURE_SELECTOR = "label-packing";
+
+/**
+ * NEO-810 — a fifth option on the scan fixture: the "Dugout Card Shop" public
+ * profile WITH a shop logo (`SCAN_FIXTURE_LOGO_URL`) and no label row, for the
+ * order-sticker spec (the sticker's centre shows the logo). The other options
+ * file the same profile with no logo. Not a site; never triggers a
+ * marketplace login.
+ */
+const LOGO_FIXTURE_SELECTOR = "label-logo";
 const PACKING_FIXTURE_SHIPMENT_ID = "shp_e2escanfixture0000000000000005";
 const PACKING_FIXTURE_TRACKER_ID = "trk_e2escanfixture0000000000000005";
 const PACKING_FIXTURE_TRACKING_CODE = "0004012345678901234567890123466";
@@ -3405,6 +3748,23 @@ export const seedMyTestPackingLabel = internalMutation({
     }
     await ensureScanFixtureProfile(ctx, args.userId);
     return { purchaseId: row._id, scans: 0, applied: true };
+  },
+});
+
+/**
+ * NEO-810: file the scan fixture's public profile with a shop logo
+ * (`label-logo`). Same safety as {@link seedMyTestLabelScans} (internal, fails
+ * closed in production, idempotent, never deletes); writes only the profile.
+ */
+export const seedMyTestLogoProfile = internalMutation({
+  args: { userId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test logo seeding is not enabled on this deployment");
+    }
+    await ensureScanFixtureProfile(ctx, args.userId, SCAN_FIXTURE_LOGO_URL);
+    return null;
   },
 });
 
@@ -4150,6 +4510,8 @@ const PICK_SEED_MAX_QUANTITY = 10;
 const PICK_SEED_SCAN = 500;
 /** Described unmatched lines (`listedLines`) one seeded order may carry. */
 const PICK_SEED_MAX_LISTED = 3;
+/** A pick line for a card with no BSC id carries this + the card's id as its `platformCardId`. */
+const PICK_SEED_NO_REF_ID_PREFIX = "nb-test-pick-card-";
 /** The spec-minted order number: one token, so it is also a safe id suffix. */
 const PICK_SEED_ORDER_NO_RE = /^[A-Za-z0-9_-]{1,40}$/;
 
@@ -4166,7 +4528,9 @@ const PICK_SEED_ORDER_NO_RE = /^[A-Za-z0-9_-]{1,40}$/;
  * `orderNo` (so the poll never re-reads it from BSC), one line per
  * `cards` entry over the caller's box named `boxName`: the card in that box
  * with that card number (exactly one, or it refuses), its BSC card id from the
- * card's own `platformData.bsc.ref`, the BSC condition the box copy's NB
+ * card's own `platformData.bsc.ref` (a card with none, rule 6, gets the test id
+ * `nb-test-pick-card-<card id>` for the line, and the card holds it only for
+ * the apply, then goes back to carrying no id), the BSC condition the box copy's NB
  * condition lists as, and the SKU NB would have pushed for (card, condition,
  * box). `badLine` adds one line whose SKU is not NB's ("Can't find it").
  * `listedLines` (NEO-509, at most `PICK_SEED_MAX_LISTED`) adds one more line
@@ -4220,6 +4584,9 @@ export const seedMyTestPickOrder = mutation({
       .unique();
 
     let order: ProjectedOrder;
+    // Cards given a test BuySportsCards id for the apply, with the
+    // `platformData` each held before, to put back after it.
+    const stamped = new Map<Id<"cardChecklist">, Doc<"cardChecklist">["platformData"]>();
     if (args.ship && !existing) throw new Error(`No seeded order ${args.orderNo} to ship`);
     if (existing) {
       // Seeded before: record the stored order again (a retried hop, or
@@ -4293,8 +4660,21 @@ export const seedMyTestPickOrder = mutation({
         }
         const card = [...matches.values()][0];
         firstCard ??= card;
-        const ref = card.platformData?.bsc?.ref;
-        if (!ref) throw new Error(`Card #${want.cardNumber} has no BuySportsCards id`);
+        // A card with no BuySportsCards id is a row like any other (rule 6):
+        // the line carries a test `platformCardId` in its place. The apply
+        // step's id guard reads the card's own ref, so the card carries that
+        // test id for the apply and is put back exactly as it was straight
+        // after (one transaction; see `unstamp` below).
+        let ref = card.platformData?.bsc?.ref;
+        if (!ref) {
+          ref = `${PICK_SEED_NO_REF_ID_PREFIX}${card._id}`;
+          if (!stamped.has(card._id)) {
+            stamped.set(card._id, card.platformData);
+            await ctx.db.patch(card._id, {
+              platformData: { ...card.platformData, bsc: { ...card.platformData?.bsc, ref } },
+            });
+          }
+        }
         const copy = copies.find((c) => c.cardId === card._id && c.grading === undefined && c.condition !== undefined);
         if (!copy?.condition) throw new Error(`Card #${want.cardNumber} has no raw copy with a condition in "${boxName}"`);
         const era = await eraOfVariant(ctx, card.selectorOptionId, eras);
@@ -4366,6 +4746,9 @@ export const seedMyTestPickOrder = mutation({
       );
       applied += r.applied;
     }
+    // `unstamp`: the cards that took a test id for the apply go back to what
+    // they held, so the seed leaves no marketplace id on a card that had none.
+    for (const [cardId, platformData] of stamped) await ctx.db.patch(cardId, { platformData });
     return { saleId: recorded.saleId, lines: order.items.length, applied };
   },
 });
@@ -4376,6 +4759,32 @@ export const seedMyTestPickOrder = mutation({
 const PACKING_SEED_SET = { season: "2024", name: "Topps Chrome" } as const;
 /** Rows the packing seed looks through for the set and its variant rows. */
 const PACKING_SEED_SCAN = 200;
+
+/** The reference seed's set and its variant-type rows, exactly one set or it refuses. */
+async function loadPackingSeedSet(ctx: MutationCtx) {
+  // Exactly one set row of that name whose season matches.
+  const reader = new CatalogReader(ctx);
+  const named = (
+    await ctx.db
+      .query("selectorOptions")
+      .withIndex("by_value", (q) => q.eq("value", PACKING_SEED_SET.name))
+      .take(PACKING_SEED_SCAN)
+  ).filter((row) => row.level === "setName");
+  const sets = [];
+  for (const row of named) {
+    const ref = await reader.setRef(row._id);
+    if (ref && ref.season === PACKING_SEED_SET.season) sets.push(ref);
+  }
+  if (sets.length !== 1) {
+    throw new Error(`Expected exactly one ${PACKING_SEED_SET.season} ${PACKING_SEED_SET.name}, found ${sets.length}`);
+  }
+  const set = sets[0];
+  const types = await ctx.db
+    .query("selectorOptions")
+    .withIndex("by_level_and_parent", (q) => q.eq("level", "variantType").eq("parentId", set._id))
+    .take(PACKING_SEED_SCAN);
+  return { set, types };
+}
 
 /**
  * NEO-800 — a SHIPPED BuySportsCards order on the CALLER's account whose lines
@@ -4390,6 +4799,11 @@ const PACKING_SEED_SCAN = 200;
  * `PICK_SEED_MAX_LISTED`) adds one line per entry that NB has no card for and
  * that carries the sale's own words (year, set, players, optional card number,
  * variant "Base"), as a real order NB could not match would.
+ * `heldCards` (NEO-816) adds one line per `{ cardId, quantity }` for a card of
+ * the CALLER's own wherever it sits (a hand-made set, a parallel under an
+ * insert): the caller must hold it, a copy line of theirs, or it refuses. An
+ * order of `heldCards` alone reads nothing of the reference seed's set. Lines
+ * come in the order: `cards`, `heldCards`, `listedLines`.
  *
  * The order: `orderId` = `TEST_SALE_ORDER_PREFIX` + `orderNo` (so the poll
  * never re-reads it), `orderNo` the spec's own token, status SHIPPED, $1.00 a
@@ -4407,11 +4821,20 @@ export const seedMyTestPackingOrder = mutation({
       v.array(v.object({ cardNumber: v.string(), quantity: v.number(), insert: v.optional(v.string()) })),
     ),
     listedLines: v.optional(v.array(v.object({ cardNumber: v.optional(v.string()), players: v.string() }))),
+    heldCards: v.optional(v.array(v.object({ cardId: v.string(), quantity: v.number() }))),
+    /**
+     * NEO-810 — one shipment on the order, as a marketplace read would store it
+     * (`marketplaceSales.shipments`). Ignored when the order already exists.
+     */
+    shipment: v.optional(saleShipmentValidator),
   },
   returns: v.object({ saleId: v.id("marketplaceSales"), lines: v.number() }),
   handler: async (ctx, args) => {
     if (!process.env.TESTING_RESET_SECRET) {
       throw new Error("The packing-order seed is not enabled on this deployment");
+    }
+    if (args.shipment !== undefined && readTrackingNumber(args.shipment.trackingNumber) === null) {
+      throw new Error("shipment.trackingNumber must be 8-40 letters and digits");
     }
     const ownerId = await getCurrentUserId(ctx);
     if (!ownerId) throw new Error("Not authenticated");
@@ -4425,8 +4848,9 @@ export const seedMyTestPackingOrder = mutation({
     if (existing) return { saleId: existing._id, lines: existing.items.length };
 
     const cards = args.cards ?? [];
+    const held = args.heldCards ?? [];
     const wantListed = args.listedLines ?? [];
-    if (cards.length + wantListed.length === 0 || cards.length > PICK_SEED_MAX_CARDS) {
+    if (cards.length + held.length + wantListed.length === 0 || cards.length + held.length > PICK_SEED_MAX_CARDS) {
       throw new Error(`cards must name up to ${PICK_SEED_MAX_CARDS} cards, and the order needs at least one line`);
     }
     if (wantListed.length > PICK_SEED_MAX_LISTED) {
@@ -4442,27 +4866,9 @@ export const seedMyTestPackingOrder = mutation({
       return { players, ...(cardNo !== undefined ? { cardNo } : {}) };
     });
 
-    // The seed's set: exactly one set row of that name whose season matches.
-    const reader = new CatalogReader(ctx);
-    const named = (
-      await ctx.db
-        .query("selectorOptions")
-        .withIndex("by_value", (q) => q.eq("value", PACKING_SEED_SET.name))
-        .take(PACKING_SEED_SCAN)
-    ).filter((row) => row.level === "setName");
-    const sets = [];
-    for (const row of named) {
-      const ref = await reader.setRef(row._id);
-      if (ref && ref.season === PACKING_SEED_SET.season) sets.push(ref);
-    }
-    if (sets.length !== 1) {
-      throw new Error(`Expected exactly one ${PACKING_SEED_SET.season} ${PACKING_SEED_SET.name}, found ${sets.length}`);
-    }
-    const set = sets[0];
-    const types = await ctx.db
-      .query("selectorOptions")
-      .withIndex("by_level_and_parent", (q) => q.eq("level", "variantType").eq("parentId", set._id))
-      .take(PACKING_SEED_SCAN);
+    // The seed's set is read only when a line needs it (a Base or Insert card
+    // by number, or a described line); an order of `heldCards` alone does not.
+    const seedSet = cards.length > 0 || listedLines.length > 0 ? await loadPackingSeedSet(ctx) : null;
 
     const now = Date.now();
     const items: Doc<"marketplaceSales">["items"] = [];
@@ -4470,6 +4876,8 @@ export const seedMyTestPackingOrder = mutation({
       if (!Number.isInteger(want.quantity) || want.quantity < 1 || want.quantity > PICK_SEED_MAX_QUANTITY) {
         throw new Error(`quantity must be 1-${PICK_SEED_MAX_QUANTITY}`);
       }
+      if (!seedSet) throw new Error("The packing seed's set was not read");
+      const { types } = seedSet;
       // The row the card hangs off: the set's Base, or the named Insert row.
       let rows: Array<Id<"selectorOptions">>;
       if (want.insert === undefined) {
@@ -4504,7 +4912,35 @@ export const seedMyTestPackingOrder = mutation({
         appliedAt: now,
       });
     }
+    // `heldCards`: cards of the CALLER's own, named by id wherever they sit in
+    // any set (a hand-made one, a parallel under an insert). The caller must
+    // hold the card, a copy line of theirs, or it refuses.
+    for (const [i, want] of held.entries()) {
+      if (!Number.isInteger(want.quantity) || want.quantity < 1 || want.quantity > PICK_SEED_MAX_QUANTITY) {
+        throw new Error(`quantity must be 1-${PICK_SEED_MAX_QUANTITY}`);
+      }
+      const cardId = ctx.db.normalizeId("cardChecklist", want.cardId);
+      const card = cardId ? await ctx.db.get(cardId) : null;
+      const line = cardId
+        ? await ctx.db
+            .query("collectionCopies")
+            .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
+            .first()
+        : null;
+      if (!cardId || !card || !line) throw new Error(`heldCards[${i}] is not a card the caller holds`);
+      items.push({
+        platformCardId: `nb-test-packing-held-${i + 1}`,
+        cardId,
+        condition: "near_mint",
+        quantity: want.quantity,
+        priceCents: 100,
+        applied: true,
+        appliedAt: now,
+      });
+    }
     for (const [i, line] of listedLines.entries()) {
+      if (!seedSet) throw new Error("The packing seed's set was not read");
+      const { set } = seedSet;
       items.push({
         platformCardId: `nb-test-packing-listed-${i + 1}`,
         condition: "near_mint",
@@ -4534,6 +4970,10 @@ export const seedMyTestPackingOrder = mutation({
       items,
       firstSeenAt: now,
       lastUpdated: now,
+      // NEO-810 — this direct insert never passes `recordOrderCore`, so it mints
+      // the order's buyer-page token itself.
+      trackPageToken: newScanPageToken(),
+      ...(args.shipment !== undefined ? { shipments: [args.shipment] } : {}),
     });
     return { saleId, lines: items.length };
   },

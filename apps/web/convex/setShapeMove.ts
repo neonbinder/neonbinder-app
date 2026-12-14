@@ -61,7 +61,8 @@ import { compareCardNumbers } from "../lib/cards/card-number";
 // copies (their denormalised `variantId` / `setId`).
 import { createCardCountLedger } from "./cardCounts";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
-import { forgetBuildingCards, HomeSides } from "./collection";
+import { changeOf, counted, forgetBuildingCards, HomeSides, type CountChange } from "./collection";
+import { moveSections } from "./collectionBoxSections";
 import { refreshedListingDescription } from "./cardDescriptionRefresh";
 import { newStoredCardReadCache } from "./storedCardTitle";
 // NEO-370 — a moved card lists under another marketplace set: its box
@@ -687,6 +688,7 @@ export async function moveCards(
   // NEO-370 — (owner, card, old variant, home) of every copy re-pointed
   // here, for the listing hand-off after the loop.
   const listing = new MovedCopies();
+  const sections = new SectionMoves();
   for (let i = 0; i < ordered.length; i++) {
     const { card, slotMap } = ordered[i];
     await ctx.db.patch(card._id, {
@@ -741,6 +743,7 @@ export async function moveCards(
         setId,
         lastUpdated: now,
       });
+      sections.add(copy, destId, setId);
       if (copy.setId !== setId) {
         // A catalog card's copy always names its set (only a private card's
         // has none, and `by_card` with a catalog id never meets those).
@@ -750,6 +753,7 @@ export async function moveCards(
     }
   }
   await countLedger.flush(ctx);
+  await sections.flush(ctx);
   await forgetBuildingCards(ctx, movedSets);
   await listing.schedule(ctx);
   // NEO-535 — a card's description names its set, insert and parallel, so a
@@ -891,6 +895,7 @@ export const repointMovedCardCopies = internalMutation({
       const now = Date.now();
       const movedSets: Array<{ ownerId: string; setId: Id<"selectorOptions"> }> = [];
       const listing = new MovedCopies();
+      const sections = new SectionMoves();
       for (const copy of page.page) {
         if (copy.variantId === card.selectorOptionId && copy.setId === setId) continue;
         // The copy still names the variant the card left (a copy with none,
@@ -901,12 +906,14 @@ export const repointMovedCardCopies = internalMutation({
           setId,
           lastUpdated: now,
         });
+        sections.add(copy, card.selectorOptionId, setId);
         repointed += 1;
         if (copy.setId !== setId) {
           if (copy.setId) movedSets.push({ ownerId: copy.ownerId, setId: copy.setId });
           movedSets.push({ ownerId: copy.ownerId, setId });
         }
       }
+      await sections.flush(ctx);
       // NEO-359 — the moved copies' owners' set-build counts are not known now.
       await forgetBuildingCards(ctx, movedSets);
       await listing.schedule(ctx);
@@ -926,6 +933,25 @@ export const repointMovedCardCopies = internalMutation({
 // ───────────────────────────────────────────────────────────────────────────
 // NEO-370 — listing: a moved card re-syncs both variants
 // ───────────────────────────────────────────────────────────────────────────
+
+/**
+ * NEO-815 — a re-pointed copy's box section rows: the copy leaves the section
+ * of the variant and set it named and joins the one it names now. Grouped by
+ * owner (`moveSections` is one owner's); a copy in a binder moves nothing.
+ */
+class SectionMoves {
+  private readonly byOwner = new Map<string, CountChange[]>();
+
+  add(copy: Doc<"collectionCopies">, variantId: Id<"selectorOptions">, setId: Id<"selectorOptions">): void {
+    const list = this.byOwner.get(copy.ownerId) ?? [];
+    list.push(changeOf(copy, counted(copy), counted({ ...copy, variantId, setId })));
+    this.byOwner.set(copy.ownerId, list);
+  }
+
+  async flush(ctx: MutationCtx): Promise<void> {
+    for (const [ownerId, changes] of this.byOwner) await moveSections(ctx, ownerId, changes);
+  }
+}
 
 const movedCopyValidator = v.object({
   ownerId: v.string(),

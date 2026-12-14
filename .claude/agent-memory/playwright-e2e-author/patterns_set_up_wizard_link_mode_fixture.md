@@ -50,3 +50,14 @@ metadata:
 - Leaf-gate plant that reaches the post-Fetch Build: in `linkableSides`, claim "linked" only when the
   Base's BSC facet plan has `variant` (models the pre-fix "slot means linked"). Claiming linked
   always goes red earlier, at the first build (the Base already has a BSC slot there).
+
+**NEO-828 (checklist-only insert in link mode):** add a second ALL-CAPS section to the pasted
+checklist (preview reads "2 sections"); Fetch adds the `Inserts` type (NEO-718), Map Base then lands
+on `step=inserts`: "Make its own set from checklist section: <SECTION>", `expandReady`, rename via the
+lone `textbox /^NeonBinder set name for /` to a minted `<pfx><token>`, footer "Save 1 set", Group
+Parallels Next, Attributes. The fake serves Tulsa's insert reads fine (no 501). Ledger row text is
+`<insert>: Built…`; the link run gives the insert a job too and it reads Built. Set Builder: Variant
+Types "Inserts" -> Inserts column -> the insert -> `Cards (N)`; two `goBack`s return to the set row and
+the later "Back to Fetch" history step still works. Plant for the slotless skip: `asked = undecided`
+in `linkableSides`; reds at the post-confirm Done (footer "Link remaining cards"). `plant` on a
+fresh-only spec needs `--fresh` with `--expect` (else no reseed and a precondition red).

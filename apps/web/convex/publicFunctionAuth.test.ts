@@ -31,12 +31,33 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { convexTest } from "convex-test";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import type { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
+
+// NEO-810: `uploadProfilePhoto` talks to Vercel Blob. A recording fake makes
+// "refused" assertable as "touched nothing", and shows which prefix is listed.
+const blobCalls: { puts: string[]; lists: Array<string | undefined>; dels: string[][] } = {
+  puts: [],
+  lists: [],
+  dels: [],
+};
+vi.mock("@vercel/blob", () => ({
+  put: async (path: string) => {
+    blobCalls.puts.push(path);
+    return { url: `https://blob.test/${path}`, pathname: path };
+  },
+  list: async (options: { prefix?: string }) => {
+    blobCalls.lists.push(options.prefix);
+    return { blobs: [], hasMore: false, cursor: undefined };
+  },
+  del: async (urls: string[]) => {
+    blobCalls.dels.push(urls);
+  },
+}));
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -1312,6 +1333,41 @@ describe("NEO-291: the card-prefix write is admin-gated, and the whole-metadata 
   });
 
   /**
+   * NEO-816 — the Display Name is the third operator-typed metadata key, with
+   * its own narrow mutation gated like the short name above. The seeded row is
+   * a valid target (an insert), so the refusal is the admin gate, not the
+   * level check.
+   */
+  test("selectorOptions.setSelectorOptionDisplayName refuses a signed-in non-admin and a signed-out caller", async () => {
+    const t = convexTest(schema, modules);
+    const insertId = await t.run(async (ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "insert",
+        value: "Anime",
+        platformData: {},
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+    const call = (tt: ReturnType<typeof convexTest>) =>
+      tt.mutation(api.selectorOptions.setSelectorOptionDisplayName, {
+        id: insertId,
+        displayName: "Anime Kanji",
+      });
+    await expect(call(t.withIdentity(SIGNED_IN))).rejects.toThrow();
+    await expect(call(t)).rejects.toThrow();
+    // Refused before any write: the row is exactly as seeded.
+    const row = await t.run(async (ctx) => ctx.db.get(insertId));
+    expect(row!.lastUpdated).toBe(1_700_000_000_000);
+    expect(row!.metadata).toBeUndefined();
+    // And it is the admin gate that refused them: an admin's call lands.
+    await call(t.withIdentity(ADMIN));
+    expect((await t.run(async (ctx) => ctx.db.get(insertId)))!.metadata).toEqual({
+      displayName: "Anime Kanji",
+    });
+  });
+
+  /**
    * NEO-626 — `storeSelectorOptions` is the public write the sync stores through
    * (its batch twin `storeSetBuckets` is internal). It had no pin: a signed-in
    * non-admin must be refused before any row is written.
@@ -2359,6 +2415,29 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
           paginationOpts: { numItems: 10, cursor: null },
         }),
     ],
+    // NEO-815 — the whole-box desk's read of one of the caller's boxes.
+    [
+      "collection.boxLines",
+      (t) =>
+        t.query(api.collection.boxLines, {
+          containerId: NOT_AN_ID,
+          paginationOpts: { numItems: 10, cursor: null },
+        }),
+    ],
+    // NEO-815 — the big-box desk's readers and the build's entry point: the caller's own boxes only.
+    ["boxPages.boxSectionsState", (t) => t.query(api.boxPages.boxSectionsState, { containerId: NOT_AN_ID })],
+    ["boxPages.boxSectionList", (t) => t.query(api.boxPages.boxSectionList, { containerId: NOT_AN_ID, cursor: null })],
+    [
+      "boxPages.boxSectionPage",
+      (t) =>
+        t.query(api.boxPages.boxSectionPage, {
+          containerId: NOT_AN_ID,
+          pile: { kind: "row", slot: 0 },
+          cursor: null,
+          numItems: 10,
+        }),
+    ],
+    ["collectionCatalog.boxSectionLabels", (t) => t.query(api.collectionCatalog.boxSectionLabels, { variantIds: [] })],
     [
       "collection.tradeCopies",
       (t) => t.query(api.collection.tradeCopies, { paginationOpts: { numItems: 10, cursor: null } }),
@@ -2500,6 +2579,9 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
       () => t.mutation(api.collectionWants.set, { cardId: ids.cardId, on: true }),
       // NEO-378
       () => t.mutation(api.commonPrices.set, { variantId: ids.variantId, priceCents: 25 }),
+      // NEO-815 — the big-box build's entry point: the owner's own box, signed in.
+      () => t.mutation(api.collectionBoxSections.ensureBoxSections, { containerId: ids.boxId }),
+      () => t.mutation(api.collectionBoxSections.ensureBoxSections, { containerId: ids.boxId, rebuild: true }),
       // NEO-364
       () => t.mutation(api.collectionInventory.setBoxQuantity, { cardId: ids.cardId, boxId: ids.boxId, quantity: 2 }),
       () =>
@@ -2789,6 +2871,32 @@ describe("NEO-360: the public share-link reads are public by intent; the switche
           paginationOpts: { numItems: 10, cursor: null },
         }),
     ],
+    // NEO-815 — a big public box: counts, pages of lines, labels, one line by its key.
+    ["publicCollection.boxSectionsState", (t) => t.query(api.publicCollection.boxSectionsState, { username: "nobody", path: "x-abcdef" })],
+    [
+      "publicCollection.boxSectionList",
+      (t) => t.query(api.publicCollection.boxSectionList, { username: "nobody", path: "x-abcdef", cursor: null }),
+    ],
+    [
+      "publicCollection.boxSectionPage",
+      (t) =>
+        t.query(api.publicCollection.boxSectionPage, {
+          username: "nobody",
+          path: "x-abcdef",
+          pile: { kind: "row", slot: 0 },
+          cursor: null,
+          numItems: 10,
+        }),
+    ],
+    [
+      "publicCollection.boxSectionLabels",
+      (t) => t.query(api.publicCollection.boxSectionLabels, { username: "nobody", path: "x-abcdef", variantIds: [] }),
+    ],
+    [
+      "publicCollection.boxCopy",
+      (t) => t.query(api.publicCollection.boxCopy, { username: "nobody", path: "x-abcdef", cardId: "x", key: "y" }),
+    ],
+    ["publicCollection.startBoxSort", (t) => t.mutation(api.publicCollection.startBoxSort, { username: "nobody", path: "x-abcdef" })],
     ["publicCollection.shelf", (t) => t.query(api.publicCollection.shelf, { username: "nobody", shelf: "trade" })],
     ["publicCollection.shelves", (t) => t.query(api.publicCollection.shelves, { username: "nobody" })],
     [
@@ -2810,9 +2918,29 @@ describe("NEO-360: the public share-link reads are public by intent; the switche
     await expect(call(t)).resolves.toBeDefined();
   });
 
-  test("publicCollection.ts holds no mutation or action", () => {
+  test("publicCollection.ts holds no action and one mutation: startBoxSort, which only schedules a build", () => {
     const src = readFileSync(join(__dirname, "publicCollection.ts"), "utf8");
-    expect(src).not.toMatch(/\b(mutation|action|internalMutation|internalAction)\(\{/);
+    expect(src).not.toMatch(/\b(action|internalMutation|internalAction)\(\{/);
+    // NEO-815 — the one public write: idempotent, a public box only, and it starts nothing else.
+    const mutations = [...src.matchAll(/export const (\w+) = mutation\(\{/g)].map((m) => m[1]);
+    expect(mutations).toEqual(["startBoxSort"]);
+  });
+
+  test("startBoxSort starts nothing for a stranger, a private box or a box that is not big", async () => {
+    const t = convexTest(schema, modules);
+    const me = t.withIdentity({ subject: "collector_startsort_me" });
+    await me.mutation(api.publicProfile.upsertPublicProfile, { username: "sorter" });
+    const { containerId } = await me.mutation(api.collectionContainers.create, { kind: "box", name: "Quiet" });
+    const path = (await t.run(async (ctx) => (await ctx.db.get(containerId))!.slug))!;
+    await t.run(async (ctx) => ctx.db.patch(containerId, { sections: undefined, count: { lines: 5000, copies: 5000 } }));
+    // Private: nothing starts, whoever asks.
+    await t.mutation(api.publicCollection.startBoxSort, { username: "sorter", path });
+    expect(await t.run(async (ctx) => (await ctx.db.get(containerId))!.sections)).toBeFalsy();
+    // Public but not big: nothing starts.
+    await me.mutation(api.collectionContainers.setVisibility, { containerId, visibility: "public" });
+    await t.run(async (ctx) => ctx.db.patch(containerId, { count: { lines: 2000, copies: 2000 } }));
+    await t.mutation(api.publicCollection.startBoxSort, { username: "sorter", path });
+    expect(await t.run(async (ctx) => (await ctx.db.get(containerId))!.sections)).toBeFalsy();
   });
 
   test("the share switches reject an anonymous caller", async () => {
@@ -3625,6 +3753,10 @@ describe("NEO-464 testing dashboard seeds — testing deployments only, signed i
     ["testing.seedMyTestSync", (t) => t.mutation(api.testing.seedMyTestSync, { pending: true, error: true })],
     ["testing.clearMyTestDashboardSeeds", (t) => t.mutation(api.testing.clearMyTestDashboardSeeds, {})],
     ["testing.seedMyTestSyncFinish", (t) => t.mutation(api.testing.seedMyTestSyncFinish, { outcome: "clean" })],
+    // NEO-815: fills the caller's own box with lines for the whole-box specs.
+    ["testing.seedMyTestBoxLines", (t) => t.mutation(api.testing.seedMyTestBoxLines, { containerId: "nope", cardIds: [] })],
+    // NEO-815: and empties it again, the whole-box specs' clean-up.
+    ["testing.clearMyTestBoxLines", (t) => t.mutation(api.testing.clearMyTestBoxLines, { containerId: "nope" })],
     // NEO-787: the usage counts' fixed row (an admin's, refused to an anonymous caller too).
     ["testing.seedMyTestUsageSnapshot", (t) => t.mutation(api.testing.seedMyTestUsageSnapshot, { present: true })],
   ];
@@ -4542,6 +4674,11 @@ describe("NEO-552: the fake BSC test controls are locked like the other testing 
     // NEO-644 — the lane teardown: cancels the caller's own queued BSC team lookups.
     ["testing.cancelMyBscTeamChecks", (t) => t.mutation(api.testing.cancelMyBscTeamChecks, {})],
     ["testing.resetMyTestState", (t) => t.action(api.testing.resetMyTestState, {})],
+    // NEO-810: ship one of the caller's fake orders with a tracking number.
+    [
+      "testing.shipMyBscOrder",
+      (t) => t.action(api.testing.shipMyBscOrder, { orderNo: "100245", trackingNumber: "9400111899223197428490" }),
+    ],
   ];
 
   afterEach(() => {
@@ -4558,11 +4695,14 @@ describe("NEO-552: the fake BSC test controls are locked like the other testing 
     await expect(call(convexTest(schema, modules).withIdentity(SIGNED_IN))).rejects.toThrow(/not enabled/);
   });
 
-  test.each(cases.slice(0, 6))("%s refuses a deployment on the real BuySportsCards", async (_name, call) => {
-    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
-    vi.stubEnv("NEONBINDER_BSC_API_BASE", "");
-    await expect(call(convexTest(schema, modules).withIdentity(SIGNED_IN))).rejects.toThrow(/real BuySportsCards/);
-  });
+  test.each([...cases.slice(0, 6), cases[cases.length - 1]])(
+    "%s refuses a deployment on the real BuySportsCards",
+    async (_name, call) => {
+      vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+      vi.stubEnv("NEONBINDER_BSC_API_BASE", "");
+      await expect(call(convexTest(schema, modules).withIdentity(SIGNED_IN))).rejects.toThrow(/real BuySportsCards/);
+    },
+  );
 });
 
 /**
@@ -4646,6 +4786,16 @@ describe("NEO-555: the fake eBay test controls are locked like the other testing
     ["testing.pollMySalesNow", (t) => t.action(api.testing.pollMySalesNow, { platform: "ebay" })],
     // NEO-773: the read-only look at what NB sent eBay for one of the caller's listed cards.
     ["testing.readMyEbayItem", (t) => t.action(api.testing.readMyEbayItem, { cardNumber: "1" })],
+    // NEO-810: add a shipping fulfilment to one of the caller's fake orders.
+    [
+      "testing.fulfilMyEbayOrder",
+      (t) =>
+        t.action(api.testing.fulfilMyEbayOrder, {
+          orderId: "order-1",
+          trackingNumber: "9400111899223197428490",
+          carrierCode: "USPS",
+        }),
+    ],
   ];
 
   afterEach(() => {
@@ -4687,6 +4837,11 @@ describe("NEO-749: the fake MySlabs test controls are locked like the other test
     ["testing.markMyMyslabsSlab", (t) => t.action(api.testing.markMyMyslabsSlab, { slabId: "1", event: "PAYMENT_COMPLETE" })],
     ["testing.listMyMyslabsSlabs", (t) => t.action(api.testing.listMyMyslabsSlabs, {})],
     ["testing.endMyMyslabsSlab", (t) => t.action(api.testing.endMyMyslabsSlab, { slabId: "1" })],
+    // NEO-810: set the tracking number on one of the caller's paid fake slabs.
+    [
+      "testing.setMyMyslabsTracking",
+      (t) => t.action(api.testing.setMyMyslabsTracking, { slabId: "1", trackingNumber: "9400111899223197428490" }),
+    ],
     ["testing.setMyMyslabsVacation", (t) => t.action(api.testing.setMyMyslabsVacation, { on: true })],
     ["testing.pollMySalesNow (myslabs)", (t) => t.action(api.testing.pollMySalesNow, { platform: "myslabs" })],
   ];
@@ -5682,5 +5837,115 @@ describe("NEO-793: cardListedOn.forCard is signed-in, the caller's own rows, sta
     const gateAt = body.indexOf("await requireSignedIn(ctx)");
     expect(gateAt).toBeGreaterThan(-1);
     expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+  });
+});
+
+describe("NEO-810: an order's sticker is the signed-in owner's, and the buyer's read of its token stays public", () => {
+  async function seedSale(t: ReturnType<typeof convexTest>, ownerId: string) {
+    return t.run(async (ctx) =>
+      ctx.db.insert("marketplaceSales", {
+        ownerId,
+        platform: "bsc",
+        orderId: "o-810",
+        orderNo: "810",
+        orderDate: 1,
+        status: "PAID",
+        totals: {},
+        items: [],
+        firstSeenAt: 1,
+        lastUpdated: 1,
+      }),
+    );
+  }
+
+  test("orderSticker.forSale rejects an anonymous caller and mints nothing", async () => {
+    const t = convexTest(schema, modules);
+    const saleId = await seedSale(t, "someone");
+    await expect(t.mutation(api.orderSticker.forSale, { saleId })).rejects.toThrow(/Not authenticated/);
+    const row = await t.run(async (ctx) => ctx.db.get(saleId));
+    expect(row!.trackPageToken).toBeUndefined();
+  });
+
+  test("orderSticker.forSale refuses another user's order with the same error as a missing one", async () => {
+    const t = convexTest(schema, modules);
+    const saleId = await seedSale(t, "someone");
+    await expect(
+      t.withIdentity(SIGNED_IN).mutation(api.orderSticker.forSale, { saleId }),
+    ).rejects.toThrow(/Order not found/);
+    const row = await t.run(async (ctx) => ctx.db.get(saleId));
+    expect(row!.trackPageToken).toBeUndefined();
+  });
+
+  test("orderSticker.ts exports exactly forSale, and resolves the caller before any read", () => {
+    const src = readFileSync(join(__dirname, "orderSticker.ts"), "utf8");
+    expect([...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1])).toEqual(["forSale"]);
+    const handler = src.indexOf("handler: async (ctx", src.indexOf("export const forSale = "));
+    const body = src.slice(handler);
+    const gateAt = body.indexOf("await getCurrentUserId(ctx)");
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+  });
+
+  test("publicTracking.scanPage answers an anonymous caller a malformed or unknown order token as the same null", async () => {
+    const t = convexTest(schema, modules);
+    await seedSale(t, "someone");
+    await expect(t.query(api.publicTracking.scanPage, { token: "" })).resolves.toBeNull();
+    await expect(t.query(api.publicTracking.scanPage, { token: "Zz9_-Yy8Xx7Ww6Vv5Uu4Tt" })).resolves.toBeNull();
+  });
+});
+
+describe("NEO-810: uploadProfilePhoto is signed-in only and cleans only the caller's own prefix", () => {
+  const imageBase64 = `data:image/png;base64,${Buffer.from("png").toString("base64")}`;
+
+  beforeEach(() => {
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", "token");
+    blobCalls.puts.length = 0;
+    blobCalls.lists.length = 0;
+    blobCalls.dels.length = 0;
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test("an anonymous caller is refused and nothing is put, listed or deleted", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t.action(api.adapters.gcs.uploadProfilePhoto, { imageBase64 });
+    expect(result.success).toBe(false);
+    expect(blobCalls).toEqual({ puts: [], lists: [], dels: [] });
+  });
+
+  test("a signed-in caller lists only their own profile-photos prefix", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t
+      .withIdentity({ subject: "user_neo810" })
+      .action(api.adapters.gcs.uploadProfilePhoto, { imageBase64 });
+    expect(result.success).toBe(true);
+    expect(blobCalls.puts).toEqual(["profile-photos/user_neo810/profile-photo.png"]);
+    expect(blobCalls.lists.length).toBeGreaterThan(0);
+    expect(blobCalls.lists.every((p) => p === "profile-photos/user_neo810/")).toBe(true);
+  });
+
+  test("an anonymous QR-logo upload is refused and nothing is put, listed or deleted", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t.action(api.adapters.gcs.uploadProfilePhoto, { imageBase64, kind: "qrLogo" });
+    expect(result.success).toBe(false);
+    expect(blobCalls).toEqual({ puts: [], lists: [], dels: [] });
+  });
+
+  test("a signed-in QR-logo upload lists only their own qr-logos prefix, never profile-photos", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t
+      .withIdentity({ subject: "user_neo810" })
+      .action(api.adapters.gcs.uploadProfilePhoto, { imageBase64, kind: "qrLogo" });
+    expect(result.success).toBe(true);
+    expect(blobCalls.puts).toEqual(["qr-logos/user_neo810/qr-logo.png"]);
+    expect(blobCalls.lists.length).toBeGreaterThan(0);
+    expect(blobCalls.lists.every((p) => p === "qr-logos/user_neo810/")).toBe(true);
+  });
+
+  test("a photo upload never lists qr-logos", async () => {
+    const t = convexTest(schema, modules);
+    await t.withIdentity({ subject: "user_neo810" }).action(api.adapters.gcs.uploadProfilePhoto, { imageBase64, kind: "photo" });
+    expect(blobCalls.lists.some((p) => p?.startsWith("qr-logos/"))).toBe(false);
   });
 });

@@ -34,6 +34,7 @@ import RenameEntityControl, { type RenameEntityHandle } from "./RenameEntityCont
 import { derivedVariantFlags, variantTypeKind } from "../../convex/variantRole";
 import { isTeamlessSport } from "../../convex/lib/teamlessSport";
 import { titleChainFacts } from "../../convex/listingShortName";
+import { DISPLAY_NAME_LEVELS } from "../../convex/variantDisplayName";
 import { NODE_ONLY_FEATURE_KEYS } from "../../convex/features/deriveCardFeatures";
 import { titleDropsOf, type TitleDropWhich } from "../../convex/features/cardAttention";
 // NEO-711: the settings' words, shared with Tidy Up's Title tile chips.
@@ -337,6 +338,9 @@ export default function SetAttributesPanel({
   const setSelectorOptionListingShortName = useMutation(
     api.selectorOptions.setSelectorOptionListingShortName,
   );
+  const setSelectorOptionDisplayName = useMutation(
+    api.selectorOptions.setSelectorOptionDisplayName,
+  );
   // NEO-345 — the leaf's autograph format, through its own mutation: a save
   // also carries the format onto the leaf's AU cards (server-side cascade).
   const setAutographFormat = useMutation(api.autographFormat.setAutographFormat);
@@ -550,6 +554,9 @@ export default function SetAttributesPanel({
   // this row's cards get without one, for the field's placeholder.
   const showShortNameRow = showsShortNameRow(leafLevel, row.value);
   const listingShortName = row.metadata?.listingShortName;
+  // NEO-816 — an insert's or parallel's Display Name, as a collector reads it.
+  const showDisplayNameRow = DISPLAY_NAME_LEVELS.has(leafLevel);
+  const displayName = row.metadata?.displayName;
   // NEO-619 — shown on an insert-role row with a parallel beneath it. A switch
   // already on stays reachable with none left, so it can always be turned off:
   // a later parallel would otherwise inherit a switch nobody can see.
@@ -795,6 +802,31 @@ export default function SetAttributesPanel({
       await setSelectorOptionListingShortName({
         id: selectorOptionId,
         listingShortName: trimmed,
+      });
+      showToast(clearing ? `Cleared ${label}` : `Saved ${label}`);
+    } catch (e) {
+      showFailedToast(userFacingMessage(e, `Could not save ${label}`));
+    }
+  };
+
+  /**
+   * NEO-816 — the "Display Name" row's save, `handleSaveListingShortName`'s
+   * shape: no-op on an unchanged value, "Saving…" until the write lands, the
+   * server's own sentence on a refusal. The server trims and treats `""` as
+   * "remove the key". Listing titles never read it.
+   */
+  const handleSaveDisplayName = async (value: string) => {
+    const label = DISPLAY_NAME_FEATURE.label;
+    const trimmed = value.trim();
+    const clearing = trimmed.length === 0;
+    if (clearing ? displayName === undefined : displayName === trimmed) {
+      return;
+    }
+    showSavingToast(label);
+    try {
+      await setSelectorOptionDisplayName({
+        id: selectorOptionId,
+        displayName: trimmed,
       });
       showToast(clearing ? `Cleared ${label}` : `Saved ${label}`);
     } catch (e) {
@@ -1447,6 +1479,16 @@ export default function SetAttributesPanel({
                 onSave={handleSaveListingShortName}
               />
             )}
+            {/* NEO-816: beside the set name in titles, on an insert or a
+                parallel only: the name a collector reads in place of the full
+                one. Blank until typed by hand; never pre-filled. */}
+            {showDisplayNameRow && (
+              <DisplayNameRow
+                key={`display-name-${selectorOptionId}`}
+                value={displayName}
+                onSave={handleSaveDisplayName}
+              />
+            )}
             {/* NEO-619: an insert's one switch for every parallel beneath it,
                 beside the "Set name in titles" it changes the reading of. */}
             {showParallelsNameThemselves && (
@@ -1702,6 +1744,67 @@ function ShortNameRow({
         placeholder={inherited ?? "e.g. Upper Deck Hologram"}
         dataFeatKey={SHORT_NAME_FEATURE.key}
         className={`${fieldClass("short-name")} w-full p-1 border rounded text-xs bg-raised-deep border-rule-strong focus:border-neon-green-text focus-outline`}
+      />
+    </label>
+  );
+}
+
+/**
+ * NEO-816 — "Display Name", as a row in the Attributes panel on an insert or a
+ * parallel: the name a collector reads in place of the full one (labels,
+ * dividers, the Pick List). `metadata.displayName`, its own mutation, and
+ * `ShortNameRow`'s shape (hydration, clear on empty, the hint in the DOM as
+ * the input's description). Blank until typed by hand: no placeholder, nothing
+ * derived. E2E targets the input as `Value for Display Name`; the wrapper is
+ * `Set feature Display Name`.
+ */
+const DISPLAY_NAME_FEATURE: ExpectedFeature = {
+  key: "displayName",
+  label: "Display Name",
+  inputType: "text",
+  hint: "What collectors see in place of this name. Leave it blank to show the full name. Listing titles never use it.",
+};
+
+function DisplayNameRow({
+  value,
+  onSave,
+}: {
+  /** The row's stored `metadata.displayName`; `undefined` when absent. */
+  value: string | undefined;
+  /** `""` clears. Trimming and validation are the server's. */
+  onSave: (value: string) => Promise<unknown>;
+}) {
+  const label = DISPLAY_NAME_FEATURE.label;
+  const fieldClass = useFieldTestClass();
+  const hintId = useId();
+
+  return (
+    <label
+      className="flex flex-col gap-0.5 p-2 rounded border text-xs border-rule-strong bg-raised-deep/30"
+      aria-label={`Set feature ${label}`}
+    >
+      <span className="flex items-center justify-between text-[10px] uppercase tracking-wide text-ink-3">
+        <span
+          title={DISPLAY_NAME_FEATURE.hint}
+          className="cursor-help underline decoration-dotted decoration-control"
+        >
+          {label}
+        </span>
+      </span>
+      <span id={hintId} className="sr-only">
+        {DISPLAY_NAME_FEATURE.hint}
+      </span>
+      <FeatureValueControl
+        feat={DISPLAY_NAME_FEATURE}
+        value={value ?? ""}
+        onSave={onSave}
+        onEmptyCommit={() => onSave("")}
+        ariaLabel={`Value for ${label}`}
+        ariaDescribedBy={hintId}
+        // Blank until typed by hand: not even the text rows' "—" ghost.
+        placeholder=""
+        dataFeatKey={DISPLAY_NAME_FEATURE.key}
+        className={`${fieldClass("display-name")} w-full p-1 border rounded text-xs bg-raised-deep border-rule-strong focus:border-neon-green-text focus-outline`}
       />
     </label>
   );

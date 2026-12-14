@@ -259,6 +259,22 @@ function showBoxRow(copy: FixtureCopy): number | undefined {
   return card.setId in SHOW_BOX_ROWS ? SHOW_BOX_ROWS[card.setId] : 0;
 }
 
+/**
+ * More ordinary copies the demo collector has put up for trade, beside the
+ * seed's one Trade bait dupe (in Main): two sit in binders ('96 Contenders,
+ * '89 Score) and three in boxes (Show, Bulk), so the Up for Trade pile shows its
+ * "In <binder>" and box tags. Only the flag is set: each copy keeps its home,
+ * its slot and its price. The '89 Score and Bulk copies exist only when the
+ * public demo loaded its sample (`./data/sample`).
+ */
+const SEED_UP_FOR_TRADE = new Set<CopyId>([
+  "copy-017",
+  "copy-s89-100",
+  "copy-box-07",
+  "copy-box-12",
+  "copy-bulk-r3-003",
+]);
+
 /** The prototype seed's copy as the demo's: one home, a slot, the trade flag. */
 function seedCopy(copy: FixtureCopy, pockets: Map<CopyId, [ContainerId, number]>): DemoCopy {
   const { binderIds, forSale, askPrice, ...details } = copy;
@@ -294,7 +310,7 @@ function seedCopy(copy: FixtureCopy, pockets: Map<CopyId, [ContainerId, number]>
     id: copy.id,
     cardId: copy.cardId,
     homeId,
-    upForTrade,
+    upForTrade: upForTrade || SEED_UP_FOR_TRADE.has(copy.id),
     ...(slot === undefined ? {} : { slot }),
     ...(price === undefined ? {} : { minPrice: price }),
   };

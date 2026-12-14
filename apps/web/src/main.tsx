@@ -77,6 +77,7 @@ const TestSeedDashboard = lazy(() => import("@/app/testing/seed-dashboard/page")
 const TestSeedPlaceholderRun = lazy(() => import("@/app/testing/seed-placeholder-run/page"));
 const TestFailPlaceholderEntry = lazy(() => import("@/app/testing/fail-placeholder-entry/page"));
 const TestSeedPickOrder = lazy(() => import("@/app/testing/seed-pick-order/page"));
+const TestSeedBoxLines = lazy(() => import("@/app/testing/seed-box-lines/page"));
 const TestBscFake = lazy(() => import("@/app/testing/bsc-fake/page"));
 const TestEbayFake = lazy(() => import("@/app/testing/ebay-fake/page"));
 const TestMyslabsFake = lazy(() => import("@/app/testing/myslabs-fake/page"));
@@ -259,6 +260,8 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
             element={<Deferred><TestFailPlaceholderEntry /></Deferred>}
           />
           <Route path="/testing/seed-pick-order" element={<Deferred><TestSeedPickOrder /></Deferred>} />
+          {/* NEO-815: fills one of the caller's boxes with many lines, and empties it again, for the whole-box specs. */}
+          <Route path="/testing/seed-box-lines" element={<Deferred><TestSeedBoxLines /></Deferred>} />
           {/* NEO-552: sets and clears the caller's fake BuySportsCards faults, orders and the BSC call gate. */}
           <Route path="/testing/bsc-fake" element={<Deferred><TestBscFake /></Deferred>} />
           {/* NEO-555: sets up the caller's fake eBay seller and orders, and runs their sales poll now. */}

@@ -55,7 +55,7 @@ const SELECTED_FOR: Record<DrillStep, string> = {
 function toColumnItems(items: DrillItem[], step: DrillStep): ColumnItem[] {
   const rows = items.map((i) => ({
     id: i.id,
-    name: i.name,
+    name: i.displayName ?? i.name,
     description: i.description,
     descriptionSpoken: i.descriptionSpoken,
   }));

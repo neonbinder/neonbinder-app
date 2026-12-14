@@ -40,7 +40,7 @@ describe("PrivacyPage", () => {
 
   it("shows the last-updated date", () => {
     renderPrivacy();
-    expect(screen.getByText("December 11, 2026").getAttribute("datetime")).toBe("2026-12-11");
+    expect(screen.getByText("December 13, 2026").getAttribute("datetime")).toBe("2026-12-13");
   });
 
   it("says what a buyer with the link and an order number sees, and that a linked order joins the label's address (NEO-800)", () => {
@@ -96,5 +96,10 @@ describe("PrivacyPage", () => {
     renderPrivacy();
     screen.getByText(/A set.s checklist stays until an admin replaces or removes it/);
     screen.getByText(/one left half-added for an hour is deleted too/);
+  });
+
+  it("says it keeps the tracking number a marketplace reports for an order (NEO-810)", () => {
+    renderPrivacy();
+    expect(screen.getByText(/We keep the tracking number a marketplace reports for an order\./)).toBeTruthy();
   });
 });

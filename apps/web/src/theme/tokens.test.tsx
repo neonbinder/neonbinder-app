@@ -220,6 +220,20 @@ describe("named pairs a screen relies on (DESIGN.md, Notices)", () => {
   }
 });
 
+describe("a box divider card's name and caret on its variant fill (NEO-815)", () => {
+  // The divider tiles (BoxDividerTile, `VARIANT_CHIP`) paint `on-variant` on each variant fill, and the spread
+  // section's caret is a currentColor border, so the caret is the same ink. Text 4.5:1, caret (a mark) 3:1.
+  const FILLS: TokenRole[] = ["variant-base", "variant-parallel", "variant-insert", "variant-insert-parallel"];
+  for (const mode of ["dark", "light"] as const) {
+    it(`${mode}: the name reads 4.5:1 and the caret 3:1 on every variant fill`, () => {
+      for (const fill of FILLS) {
+        const ratio = contrastRatio(tokenHex("on-variant", mode), tokenHex(fill, mode));
+        expect({ fill, text: ratio >= 4.5, caret: ratio >= 3 }).toEqual({ fill, text: true, caret: true });
+      }
+    });
+  }
+});
+
 describe("the danger notice is neon pink, never red or salmon (NEO-606)", () => {
   // Jason, 2026-11-18: "there shouldn't be any salmon, that is not one of our
   // colors. errors are neon pink." One pink for errors: the ink IS

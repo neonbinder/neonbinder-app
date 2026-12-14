@@ -25,7 +25,7 @@
  * through with RTL's `rerender`.
  */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -43,12 +43,18 @@ vi.mock("@/convex/_generated/api", () => ({
 type Profile = Record<string, string | undefined> | null | undefined;
 let currentProfile: Profile;
 const mockUpsert = vi.fn();
+const mockUpload = vi.fn();
+// NEO-810 — the preview runs the print's own flatten; canvas is not under test here.
+const mockFlatten = vi.fn(async (raw: string | undefined) => (raw ? `flat:${raw}` : undefined));
+vi.mock("@/lib/print/order-sticker-html", () => ({
+  flattenLogo: (raw: string | undefined) => mockFlatten(raw),
+}));
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string) =>
     ref === "getMyPublicProfile" ? currentProfile : undefined,
   useMutation: () => mockUpsert,
-  useAction: () => vi.fn(),
+  useAction: () => mockUpload,
 }));
 
 import PublicProfileEditor from "./PublicProfileEditor";
@@ -71,6 +77,8 @@ beforeEach(() => {
   // `undefined` is "the query has not answered"; `null` is "no profile yet".
   currentProfile = null;
   mockUpsert.mockReset();
+  mockUpload.mockReset();
+  mockFlatten.mockClear();
 });
 
 describe("PublicProfileEditor — loading (NEO-764)", () => {
@@ -271,5 +279,163 @@ describe("PublicProfileEditor — flow-facing labels", () => {
     ]) {
       expect(screen.getByLabelText(name)).toBeInstanceOf(HTMLInputElement);
     }
+  });
+});
+
+/**
+ * NEO-810 — the QR code logo: a second upload under the profile photo, a preview
+ * of how the sticker prints it, upload on Save with kind "qrLogo", and remove.
+ */
+describe("PublicProfileEditor — QR code logo (NEO-810)", () => {
+  const pick = (label: string, dataUrl: string) => {
+    const input = screen.getByLabelText(label) as HTMLInputElement;
+    const file = new File(["x"], "logo.png", { type: "image/png" });
+    // FileReader result is a data URL of the file's bytes; mirror it for the assertion.
+    fireEvent.change(input, { target: { files: [file] } });
+    return dataUrl;
+  };
+  const staged = "data:application/octet-stream;base64,eA==";
+
+  it("has its own labelled picker beside the photo's, distinct names", () => {
+    render(<PublicProfileEditor />);
+    expect(screen.getByRole("group", { name: "QR code logo" })).toBeTruthy();
+    const qr = screen.getByLabelText("Choose QR logo") as HTMLInputElement;
+    const photo = screen.getByLabelText("Choose photo") as HTMLInputElement;
+    expect(qr.type).toBe("file");
+    expect(qr).not.toBe(photo);
+    expect(screen.queryByRole("button", { name: "Remove QR logo" })).toBeNull();
+  });
+
+  it("with no QR logo previews the main photo, flattened; with neither, nothing", async () => {
+    currentProfile = profile({ photoUrl: "https://blob.test/main.png" });
+    render(<PublicProfileEditor />);
+    const img = await screen.findByAltText("QR sticker logo preview");
+    expect(img.getAttribute("src")).toBe("flat:https://blob.test/main.png");
+    expect(mockFlatten).toHaveBeenCalledWith("https://blob.test/main.png");
+  });
+
+  it("shows nothing in the preview when there is no image at all", () => {
+    currentProfile = profile();
+    render(<PublicProfileEditor />);
+    expect(screen.queryByAltText("QR sticker logo preview")).toBeNull();
+    expect(mockFlatten).not.toHaveBeenCalled();
+  });
+
+  it("previews the QR logo, not the photo, when both are set", async () => {
+    currentProfile = profile({
+      photoUrl: "https://blob.test/main.png",
+      qrLogoUrl: "https://blob.test/qr.png",
+    });
+    render(<PublicProfileEditor />);
+    const img = await screen.findByAltText("QR sticker logo preview");
+    expect(img.getAttribute("src")).toBe("flat:https://blob.test/qr.png");
+    expect(screen.getByRole("button", { name: "Remove QR logo" })).toBeTruthy();
+  });
+
+  it("stages a chosen file, previews it, and uploads it as a qrLogo on Save", async () => {
+    currentProfile = profile({ photoUrl: "https://blob.test/main.png" });
+    mockUpload.mockResolvedValue({ success: true, imageUrl: "https://blob.test/new-qr.png", message: "ok" });
+    render(<PublicProfileEditor />);
+    pick("Choose QR logo", staged);
+    expect(await screen.findByText("QR logo staged — will upload on save")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByAltText("QR sticker logo preview").getAttribute("src")).toMatch(/^flat:data:/),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save Public Profile" }));
+    await waitFor(() => expect(mockUpsert).toHaveBeenCalled());
+    expect(mockUpload).toHaveBeenCalledTimes(1);
+    expect(mockUpload.mock.calls[0][0]).toMatchObject({ kind: "qrLogo" });
+    expect(mockUpsert.mock.calls[0][0]).toMatchObject({
+      photoUrl: "https://blob.test/main.png",
+      qrLogoUrl: "https://blob.test/new-qr.png",
+    });
+  });
+
+  it("falls back to the data URL when Blob storage isn't configured", async () => {
+    currentProfile = profile();
+    mockUpload.mockResolvedValue({ success: false, message: "Vercel Blob storage not configured" });
+    render(<PublicProfileEditor />);
+    pick("Choose QR logo", staged);
+    await screen.findByText("QR logo staged — will upload on save");
+    fireEvent.click(screen.getByRole("button", { name: "Save Public Profile" }));
+    await waitFor(() => expect(mockUpsert).toHaveBeenCalled());
+    expect(mockUpsert.mock.calls[0][0].qrLogoUrl).toMatch(/^data:/);
+  });
+
+  it("keeps the stored QR logo on a save that does not touch it, and uploads nothing", async () => {
+    currentProfile = profile({ qrLogoUrl: "https://blob.test/qr.png" });
+    render(<PublicProfileEditor />);
+    fireEvent.click(screen.getByRole("button", { name: "Save Public Profile" }));
+    await waitFor(() => expect(mockUpsert).toHaveBeenCalled());
+    expect(mockUpload).not.toHaveBeenCalled();
+    expect(mockUpsert.mock.calls[0][0].qrLogoUrl).toBe("https://blob.test/qr.png");
+  });
+
+  it("Remove clears the QR logo on Save and the preview goes back to the photo", async () => {
+    currentProfile = profile({
+      photoUrl: "https://blob.test/main.png",
+      qrLogoUrl: "https://blob.test/qr.png",
+    });
+    render(<PublicProfileEditor />);
+    fireEvent.click(screen.getByRole("button", { name: "Remove QR logo" }));
+    expect(screen.queryByRole("button", { name: "Remove QR logo" })).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByAltText("QR sticker logo preview").getAttribute("src")).toBe(
+        "flat:https://blob.test/main.png",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save Public Profile" }));
+    await waitFor(() => expect(mockUpsert).toHaveBeenCalled());
+    // "" is the clear signal: an undefined arg never reaches the server.
+    expect(mockUpsert.mock.calls[0][0].qrLogoUrl).toBe("");
+    expect(mockUpsert.mock.calls[0][0].photoUrl).toBe("https://blob.test/main.png");
+  });
+
+  it("moves focus to the QR file picker when Remove unmounts", () => {
+    currentProfile = profile({ qrLogoUrl: "https://blob.test/qr.png" });
+    render(<PublicProfileEditor />);
+    fireEvent.click(screen.getByRole("button", { name: "Remove QR logo" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Choose QR logo"));
+  });
+
+  it("keeps an always-mounted status line that carries the staged text only when staged", async () => {
+    currentProfile = profile();
+    render(<PublicProfileEditor />);
+    const group = screen.getByRole("group", { name: "QR code logo" });
+    const status = group.querySelector('[role="status"]') as HTMLElement;
+    expect(status).toBeTruthy();
+    expect(status.textContent).toBe("");
+    pick("Choose QR logo", staged);
+    await waitFor(() => expect(status.textContent).toBe("QR logo staged — will upload on save"));
+    expect(group.querySelector('[role="status"]')).toBe(status);
+  });
+
+  it("resets the file input after reading so the same file can be chosen again", async () => {
+    currentProfile = profile({ qrLogoUrl: "https://blob.test/qr.png" });
+    render(<PublicProfileEditor />);
+    const input = screen.getByLabelText("Choose QR logo") as HTMLInputElement;
+    const file = new File(["x"], "logo.png", { type: "image/png" });
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    let current = "logo.png";
+    Object.defineProperty(input, "value", {
+      configurable: true,
+      get: () => current,
+      set: (v: string) => {
+        current = v;
+      },
+    });
+    fireEvent.change(input);
+    expect(current).toBe("");
+  });
+
+  it("a failed QR upload reports its message and does not save", async () => {
+    currentProfile = profile();
+    mockUpload.mockResolvedValue({ success: false, message: "Couldn't upload that photo. Try again." });
+    render(<PublicProfileEditor />);
+    pick("Choose QR logo", staged);
+    await screen.findByText("QR logo staged — will upload on save");
+    fireEvent.click(screen.getByRole("button", { name: "Save Public Profile" }));
+    expect(await screen.findByText("Couldn't upload that photo. Try again.")).toBeTruthy();
+    expect(mockUpsert).not.toHaveBeenCalled();
   });
 });

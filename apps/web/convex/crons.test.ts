@@ -19,12 +19,12 @@ describe("crons", () => {
 });
 
 // NEO-677: the nightly MLB sync is a no-op unless MLB_SYNC_ENABLED, but it must
-// stay registered, daily at 10:00 UTC, or production never runs it.
+// stay registered, daily at 06:37 UTC, or production never runs it.
 describe("crons: MLB nightly sync", () => {
-  test("runs daily at 10:00 UTC through mlbSync.nightly", () => {
+  test("runs daily at 06:37 UTC through mlbSync.nightly", () => {
     const job = crons.crons["sync MLB teams, rosters and people"];
     expect(job).toBeDefined();
-    expect(job.schedule).toEqual({ type: "daily", hourUTC: 10, minuteUTC: 0 });
+    expect(job.schedule).toEqual({ type: "daily", hourUTC: 6, minuteUTC: 37 });
     expect(getFunctionName(job.name)).toBe(
       getFunctionName(internal.mlbSync.nightly),
     );
@@ -33,12 +33,12 @@ describe("crons: MLB nightly sync", () => {
 });
 
 // NEO-771: the nightly football sync is a no-op unless FOOTBALL_SYNC_ENABLED,
-// but it must stay registered, daily at 11:00 UTC, or production never runs it.
+// but it must stay registered, daily at 07:37 UTC, or production never runs it.
 describe("crons: football nightly sync", () => {
-  test("runs daily at 11:00 UTC through footballSync.nightly", () => {
+  test("runs daily at 07:37 UTC through footballSync.nightly", () => {
     const job = crons.crons["sync football rosters and coaches"];
     expect(job).toBeDefined();
-    expect(job.schedule).toEqual({ type: "daily", hourUTC: 11, minuteUTC: 0 });
+    expect(job.schedule).toEqual({ type: "daily", hourUTC: 7, minuteUTC: 37 });
     expect(getFunctionName(job.name)).toBe(
       getFunctionName(internal.footballSync.nightly),
     );
@@ -49,10 +49,10 @@ describe("crons: football nightly sync", () => {
 // NEO-772: the nightly college football sync is its own run (its own lease and
 // flag), an hour after the NFL night so that night's espnAthleteId links exist.
 describe("crons: college football nightly sync", () => {
-  test("runs daily at 12:00 UTC through collegeSync.nightly", () => {
+  test("runs daily at 08:37 UTC through collegeSync.nightly", () => {
     const job = crons.crons["sync college football rosters and coaches"];
     expect(job).toBeDefined();
-    expect(job.schedule).toEqual({ type: "daily", hourUTC: 12, minuteUTC: 0 });
+    expect(job.schedule).toEqual({ type: "daily", hourUTC: 8, minuteUTC: 37 });
     expect(getFunctionName(job.name)).toBe(
       getFunctionName(internal.collegeSync.nightly),
     );

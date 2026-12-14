@@ -205,6 +205,13 @@ export interface RowFacts {
   variantSub: 0 | 1;
   /** The insert or parallel's name; null for Base (a listing's Base keeps a name it gives). */
   variantName: string | null;
+  /**
+   * NEO-816 — `variantName` as a collector reads it (a Display Name in place
+   * of a full name, no insert said twice): the tag, the print sheet and the
+   * search read it. Absent on a listing's facts (its own words) and where it
+   * would equal `variantName`; `variantName` stays the sort and grouping key.
+   */
+  variantShown?: string | null;
   cardNumber: string;
   players: string;
   /**
@@ -484,6 +491,7 @@ function factsOf(row: PickRow): RowFacts | null {
       variantGroup: walk.variantGroup,
       variantSub: walk.variantSub,
       variantName: walk.variantName,
+      variantShown: variantName(c),
       cardNumber: c.cardNumber,
       players: c.players.map((p) => p.name).join(" / "),
     };
@@ -594,12 +602,18 @@ export interface VariantTag {
  * does. Null when the row names no variant at all.
  */
 export function variantTag(facts: RowFacts): VariantTag | null {
-  const { role, variantWord: word, variantName: name } = facts;
+  const { role, variantWord: word } = facts;
+  const name = shownVariantName(facts);
   const phrase = word && name ? (containsWholeWords(name, word) ? name : `${word} ${name}`) : (word ?? name);
   const label = role ? VARIANT_ROLE_LABEL[role] : null;
   const text = phrase ?? label;
   if (!text) return null;
   return { text, role, kind: label && fold(label) !== fold(text) ? label : null };
+}
+
+/** The variant's name as the row shows it: its Display Name when one was typed (NEO-816), else `variantName`. */
+export function shownVariantName(facts: Pick<RowFacts, "variantName" | "variantShown">): string | null {
+  return facts.variantShown ?? facts.variantName;
 }
 
 /** Two rows show the same variant when their role, word and name agree. */
@@ -636,6 +650,17 @@ export function lineIds(rows: readonly PickRow[]): string[] {
 /** "eBay 12-3456". */
 export function orderLabel(order: PickOrder): string {
   return `${order.venue} ${order.number}`;
+}
+
+/**
+ * NEO-810 — every distinct order on the list, once each (by NB's id, whatever
+ * the line's view, box or pulled state), in the order the grouped-by-order view
+ * reads them: natural order of the label.
+ */
+export function distinctOrders(lines: readonly SaleLine[]): PickOrder[] {
+  const byId = new Map<string, PickOrder>();
+  for (const line of lines) if (!byId.has(line.order.id)) byId.set(line.order.id, line.order);
+  return [...byId.values()].sort((a, b) => naturalCompare(orderLabel(a), orderLabel(b)));
 }
 
 // ---------------------------------------------------------------------------
@@ -740,7 +765,7 @@ function haystack(row: PickRow): string {
   const parts = [row.listingTitle, row.condition, row.serial ?? "", ...row.orders.map(orderLabel)];
   if (facts) {
     if (facts.cardNumber) parts.push(`#${facts.cardNumber}`);
-    parts.push(facts.cardNumber, facts.players, facts.setTitle, facts.variantWord ?? "", facts.variantName ?? "", facts.sportName);
+    parts.push(facts.cardNumber, facts.players, facts.setTitle, facts.variantWord ?? "", facts.variantName ?? "", shownVariantName(facts) ?? "", facts.sportName);
   }
   if (!row.card) parts.push(NOT_IN_NB);
   if (row.grade) parts.push(row.grade.grader, row.grade.grade, row.grade.cert);

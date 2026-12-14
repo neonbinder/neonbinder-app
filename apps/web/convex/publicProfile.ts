@@ -1,4 +1,4 @@
-import { query, mutation } from "./_generated/server";
+import { query, mutation, internalQuery } from "./_generated/server";
 import { ConvexError, v } from "convex/values";
 import { getCurrentUserId, requireSignedIn } from "./auth";
 
@@ -9,6 +9,7 @@ const publicProfileFields = {
   username: v.string(),
   displayName: v.optional(v.string()),
   photoUrl: v.optional(v.string()),
+  qrLogoUrl: v.optional(v.string()),
   tagline: v.optional(v.string()),
   brandColor1: v.optional(v.string()),
   brandColor2: v.optional(v.string()),
@@ -93,6 +94,7 @@ export const upsertPublicProfile = mutation({
     username: v.string(),
     displayName: v.optional(v.string()),
     photoUrl: v.optional(v.string()),
+    qrLogoUrl: v.optional(v.string()),
     tagline: v.optional(v.string()),
     brandColor1: v.optional(v.string()),
     brandColor2: v.optional(v.string()),
@@ -133,6 +135,12 @@ export const upsertPublicProfile = mutation({
 
     const now = Date.now();
 
+    // NEO-810 — the client drops an `undefined` arg, so "clear the QR logo"
+    // arrives as "" (patching `qrLogoUrl: undefined` removes the field; an
+    // insert simply omits it). Only this field has the convention.
+    const { qrLogoUrl, ...rest } = args;
+    const clearQrLogo = qrLogoUrl === "";
+
     const existingOwn = await ctx.db
       .query("publicProfiles")
       .withIndex("by_user", (q) => q.eq("userId", userId))
@@ -140,13 +148,15 @@ export const upsertPublicProfile = mutation({
 
     if (existingOwn) {
       await ctx.db.patch(existingOwn._id, {
-        ...args,
+        ...rest,
+        ...(qrLogoUrl !== undefined ? { qrLogoUrl: clearQrLogo ? undefined : qrLogoUrl } : {}),
         updatedAt: now,
       });
     } else {
       await ctx.db.insert("publicProfiles", {
         userId,
-        ...args,
+        ...rest,
+        ...(qrLogoUrl !== undefined && !clearQrLogo ? { qrLogoUrl } : {}),
         createdAt: now,
         updatedAt: now,
       });
@@ -264,6 +274,9 @@ export const getPublicProfileByUsername = query({
       userId: _userId,
       tradePrivate: _tradePrivate,
       forSalePrivate: _forSalePrivate,
+      // NEO-810: the Print QR logo is the owner's own setting, not profile
+      // content, and the `returns` validator above has no field for it.
+      qrLogoUrl: _qrLogoUrl,
       ...publicData
     } = profile;
     return publicData;
@@ -301,5 +314,25 @@ export const setShelfVisibility = mutation({
       updatedAt: Date.now(),
     });
     return null;
+  },
+});
+
+/**
+ * The caller's stored profile-photo and QR-logo URLs, for the upload action to
+ * spare while it cleans up older blobs. Internal: the action passes its own
+ * authenticated user id.
+ */
+export const storedImageUrls = internalQuery({
+  args: { userId: v.string() },
+  returns: v.object({
+    photoUrl: v.union(v.string(), v.null()),
+    qrLogoUrl: v.union(v.string(), v.null()),
+  }),
+  handler: async (ctx, args) => {
+    const profile = await ctx.db
+      .query("publicProfiles")
+      .withIndex("by_user", (q) => q.eq("userId", args.userId))
+      .unique();
+    return { photoUrl: profile?.photoUrl ?? null, qrLogoUrl: profile?.qrLogoUrl ?? null };
   },
 });

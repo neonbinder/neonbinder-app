@@ -92,6 +92,9 @@ export const SELECTOR_DEPENDANT_TABLES = [
   // (setId). Both drained by the reset, before the selector rows.
   "collectionCopies",
   "collectionBuildingSets",
+  // NEO-815 — a box's per-row, per-variant line counts (setId, variantId).
+  // Drained by the reset with the containers (`resetCollectionContainersBatch`).
+  "collectionBoxSections",
   // NEO-359 — a smart binder's `rule` names sport, brand and set rows.
   // Drained by the reset (after the copies and wants), before the selector
   // rows. NEO-401 — its stored fits (variantId) drain in the same step.

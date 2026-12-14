@@ -191,6 +191,11 @@ export const SUBTREE_REFERENCE_GRAPH = {
     handling:
       "NEO-358 a collector's copy REFUSES the wipe of its card (removeCardRow's guard); the dry run counts them as cardsCollected. setId is set-level, above the subtree",
   },
+  collectionBoxSections: {
+    fields: ["setId", "variantId"],
+    handling:
+      "NEO-815 a box's per-row, per-variant line counts. Never refuses the wipe and is untouched: a card with copies already refuses it (collectionCopies), and a section row is deleted when its last line goes, so a wiped variant has none; the readers resolve labels from the catalog and skip a variant that is gone. setId is set-level, above the subtree",
+  },
   collectionBuildingSets: {
     fields: ["setId"],
     handling:

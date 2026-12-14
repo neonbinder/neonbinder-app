@@ -33,6 +33,7 @@ import {
   pocketsOf,
   resolveTyped,
   rowName,
+  sectionOf,
   setPages,
   setShareTarget,
   shareUrl,
@@ -475,6 +476,14 @@ describe("where a card lives (the hunt tray)", () => {
 });
 
 describe("words", () => {
+  it("names an insert's section by its Display Name when one is typed, else its full name", () => {
+    const insertCard = (variant: Partial<Card["variant"]>): Card => ({ ...c0, variant: { ...c0.variant, kind: "insert", ...variant } });
+    expect(sectionOf(insertCard({ name: "Pennant Flyers Series One Collection", displayName: "Pennant Flyers" }))).toBe("Pennant Flyers");
+    expect(sectionOf(insertCard({ name: "Pennant Flyers Series One Collection", displayName: null }))).toBe("Pennant Flyers Series One Collection");
+    // Parallels still file together; Base stays Base.
+    expect(sectionOf(insertCard({ kind: "parallel", name: "Gold", displayName: "Aurum" }))).toBe("Parallels");
+  });
+
   it("labels a slab, and nothing for a raw copy", () => {
     expect(slabLabel({ graded: { grader: "PSA", grade: "9" } })).toBe("PSA 9");
     expect(slabLabel({})).toBeNull();

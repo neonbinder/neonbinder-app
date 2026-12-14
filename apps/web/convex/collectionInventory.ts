@@ -68,6 +68,7 @@ import {
   changeOf,
   checkSlot,
   counted,
+  countedNew,
   defaultConditionOf,
   foldsInto,
   detailsOf,
@@ -372,7 +373,7 @@ async function putPlain(
   const copyId = await ctx.db.insert("collectionCopies", fields);
   return {
     undo: { op: "remove", copyId, quantity: details.quantity },
-    change: changeOf({ cardId, setId }, null, counted(next)),
+    change: changeOf({ cardId, setId }, null, countedNew(next, { variantId, setId })),
     // `_creationTime` is not read back from the database (that would be a
     // read per inserted line); nothing that walks the in-memory lines uses it.
     row: { _id: copyId, _creationTime: now, ...fields },

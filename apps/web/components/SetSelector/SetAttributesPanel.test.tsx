@@ -81,6 +81,8 @@ vi.mock("../../convex/_generated/api", () => ({
       setSelectorOptionCardNumberPrefix: "setSelectorOptionCardNumberPrefix",
       // NEO-335
       setSelectorOptionListingShortName: "setSelectorOptionListingShortName",
+      // NEO-816
+      setSelectorOptionDisplayName: "setSelectorOptionDisplayName",
       // NEO-619 — the insert's switch, and the parallels beneath it
       setSelectorOptionParallelsNameThemselves:
         "setSelectorOptionParallelsNameThemselves",
@@ -154,6 +156,8 @@ const mockRenameSelectorOption = vi.fn();
 const mockSetSelectorOptionCardNumberPrefix = vi.fn();
 /** NEO-335 */
 const mockSetSelectorOptionListingShortName = vi.fn();
+/** NEO-816 */
+const mockSetSelectorOptionDisplayName = vi.fn();
 /** NEO-619 */
 const mockSetParallelsNameThemselves = vi.fn();
 /** NEO-619 — the parallels `getSelectorOptions` answers, and the args it was asked with. */
@@ -230,6 +234,8 @@ vi.mock("convex/react", () => ({
       return mockSetSelectorOptionCardNumberPrefix;
     if (mutation === "setSelectorOptionListingShortName")
       return mockSetSelectorOptionListingShortName;
+    if (mutation === "setSelectorOptionDisplayName")
+      return mockSetSelectorOptionDisplayName;
     if (mutation === "setSelectorOptionParallelsNameThemselves")
       return mockSetParallelsNameThemselves;
     if (mutation === "setSelectorOptionTeams") return mockSetSelectorOptionTeams;
@@ -1780,6 +1786,141 @@ describe("SetAttributesPanel — Card prefix row (NEO-291)", () => {
       expect(
         screen.getByText("Failed: A card prefix is at most 32 characters."),
       ).toBeTruthy();
+    });
+  });
+});
+
+/**
+ * NEO-816 — "Display Name": on an insert or a parallel only, saved through its
+ * own mutation, blank until typed by hand (no placeholder, never pre-filled).
+ */
+describe("SetAttributesPanel — Display Name row (NEO-816)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSetSelectorOptionDisplayName.mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const field = () => screen.getByLabelText("Value for Display Name") as HTMLInputElement;
+
+  it.each(["insert", "parallel"])("renders at level %s, empty and with no placeholder", (level) => {
+    currentRow = makeRow({ level, value: "Anime Kanji" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    expect(screen.getByLabelText("Set feature Display Name")).toBeTruthy();
+    expect(field().value).toBe("");
+    expect(field().getAttribute("placeholder") ?? "").toBe("");
+  });
+
+  it.each(["sport", "year", "manufacturer", "setName"])("is absent at level %s", (level) => {
+    currentRow = makeRow({ level, value: "Topps" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    expect(screen.queryByLabelText("Set feature Display Name")).toBeNull();
+  });
+
+  it("is absent on the base and the other variant-type rows", () => {
+    currentRow = makeRow({ level: "variantType", value: "Base" });
+    currentChain = makeChain("Baseball");
+    const { unmount } = renderPanel();
+    expect(screen.queryByLabelText("Set feature Display Name")).toBeNull();
+    unmount();
+    currentRow = makeRow({ level: "variantType", value: "Insert" });
+    renderPanel();
+    expect(screen.queryByLabelText("Set feature Display Name")).toBeNull();
+  });
+
+  it("saves through its own mutation with the server's arg names", async () => {
+    currentRow = makeRow({ level: "parallel", value: "Anime Kanji" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    const input = field();
+    await act(async () => {
+      input.focus();
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: "Kanji" } });
+      input.blur();
+      fireEvent.blur(input);
+    });
+    await waitFor(() => {
+      expect(mockSetSelectorOptionDisplayName).toHaveBeenCalledWith({
+        id: SELECTOR_OPTION_ID,
+        displayName: "Kanji",
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByText("Saved Display Name")).toBeTruthy();
+    });
+    expect(mockSetSelectorOptionListingShortName).not.toHaveBeenCalled();
+  });
+
+  it("shows a stored Display Name, and clearing sends \"\" and says Cleared", async () => {
+    currentRow = makeRow({
+      level: "insert",
+      value: "Anime",
+      metadata: { displayName: "Anime Art" },
+    });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    const input = field();
+    expect(input.value).toBe("Anime Art");
+    await act(async () => {
+      input.focus();
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: "" } });
+      input.blur();
+      fireEvent.blur(input);
+    });
+    await waitFor(() => {
+      expect(mockSetSelectorOptionDisplayName).toHaveBeenCalledWith({
+        id: SELECTOR_OPTION_ID,
+        displayName: "",
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByText("Cleared Display Name")).toBeTruthy();
+    });
+  });
+
+  it("does not write when the value is unchanged", async () => {
+    currentRow = makeRow({
+      level: "insert",
+      value: "Anime",
+      metadata: { displayName: "Anime Art" },
+    });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    const input = field();
+    await act(async () => {
+      input.focus();
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: " Anime Art " } });
+      input.blur();
+      fireEvent.blur(input);
+    });
+    expect(mockSetSelectorOptionDisplayName).not.toHaveBeenCalled();
+  });
+
+  it("a refusal shows the server's sentence", async () => {
+    mockSetSelectorOptionDisplayName.mockRejectedValueOnce(
+      new ConvexError("Display Name is at most 80 characters."),
+    );
+    currentRow = makeRow({ level: "insert", value: "Anime" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    const input = field();
+    await act(async () => {
+      input.focus();
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: "x".repeat(81) } });
+      input.blur();
+      fireEvent.blur(input);
+    });
+    await waitFor(() => {
+      expect(screen.getByText("Failed: Display Name is at most 80 characters.")).toBeTruthy();
     });
   });
 });

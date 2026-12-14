@@ -170,8 +170,8 @@ export interface EbayOrder {
 }
 
 const STATUS = /^\[testing-ebay-fake\] /;
-const DONE = /^\[testing-ebay-fake\] (Seller set|Order added|Polled|Item read)/;
-const FAILED = /^\[testing-ebay-fake\] (Error:|Give exactly|\?(seller|order|poll|item)=|Testing mode)/;
+const DONE = /^\[testing-ebay-fake\] (Seller set|Order added|Order fulfilled|Polled|Item read)/;
+const FAILED = /^\[testing-ebay-fake\] (Error:|Give exactly|\?(seller|order|poll|item|fulfil)=|Testing mode)/;
 /**
  * NEO-773: the hop's line for `?item=`, "none" where eBay's item has nothing
  * ("Item read: package LETTER, weight 3 oz, card thickness 35pt.").
@@ -217,6 +217,22 @@ export class EbayFake {
   async addOrder(order: EbayOrder, seller: EbaySeller = "main"): Promise<void> {
     const body = { ...order, ...(seller === "alt" ? { seller } : {}) };
     await this.hop(`order=${encodeURIComponent(JSON.stringify(body))}`, "Order added");
+  }
+
+  /**
+   * NEO-810: ship one of the seller's fake orders (`api.testing.fulfilMyEbayOrder`):
+   * a shipping fulfilment with `trackingNumber` and eBay's own `carrierCode`
+   * ("USPS", "UPS", "FEDEX"...), so the order reads FULFILLED and NB's next
+   * sales poll (`pollNow`) finds it changed.
+   *
+   * Contract: ENTRY the order (`orderId`, as given to `addOrder`) is on the seller. EXIT it is FULFILLED there.
+   */
+  async fulfilOrder(
+    fulfil: { orderId: string; trackingNumber: string; carrierCode: string; shippedDateMs?: number },
+    seller: EbaySeller = "main",
+  ): Promise<void> {
+    const body = { ...fulfil, ...(seller === "alt" ? { seller } : {}) };
+    await this.hop(`fulfil=${encodeURIComponent(JSON.stringify(body))}`, "Order fulfilled");
   }
 
   /**

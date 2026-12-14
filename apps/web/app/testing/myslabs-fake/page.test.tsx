@@ -1,7 +1,7 @@
 /**
  * NEO-749 — the hop a spec uses to drive its fake MySlabs seller
  * (`/testing/myslabs-fake`). It must take exactly one of ?seller= / ?slabs=1 /
- * ?sell= / ?end= / ?poll=1 / ?vacation=on|off, call nothing on a malformed ask, and print a status line the
+ * ?sell= / ?end= / ?poll=1 / ?tracking= / ?vacation=on|off, call nothing on a malformed ask, and print a status line the
  * spec reads. Every success line starts `[testing-myslabs-fake]` and every
  * refusal is `Error:`, `Give exactly`, a `?param=` or `Testing mode`.
  */
@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   listSlabs: vi.fn(),
   markSlab: vi.fn(),
   endSlab: vi.fn(),
+  setTracking: vi.fn(),
   pollNow: vi.fn(),
   setVacation: vi.fn(),
 }));
@@ -30,6 +31,7 @@ vi.mock("@/convex/_generated/api", () => ({
       listMyMyslabsSlabs: "testing:listMyMyslabsSlabs",
       markMyMyslabsSlab: "testing:markMyMyslabsSlab",
       endMyMyslabsSlab: "testing:endMyMyslabsSlab",
+      setMyMyslabsTracking: "testing:setMyMyslabsTracking",
       pollMySalesNow: "testing:pollMySalesNow",
       setMyMyslabsVacation: "testing:setMyMyslabsVacation",
     },
@@ -45,6 +47,7 @@ vi.mock("convex/react", () => ({
       "testing:listMyMyslabsSlabs": mocks.listSlabs,
       "testing:markMyMyslabsSlab": mocks.markSlab,
       "testing:endMyMyslabsSlab": mocks.endSlab,
+      "testing:setMyMyslabsTracking": mocks.setTracking,
       "testing:pollMySalesNow": mocks.pollNow,
       "testing:setMyMyslabsVacation": mocks.setVacation,
     })[ref],
@@ -52,8 +55,8 @@ vi.mock("convex/react", () => ({
 
 import TestingMyslabsFakePage from "./page";
 
-const DONE = /^\[testing-myslabs-fake\] (Seller connected|Seller key|Slabs|Slab \d+ (marked|ended)|Polled|Vacation mode)/;
-const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|end|as|vacation)=|Testing mode)/;
+const DONE = /^\[testing-myslabs-fake\] (Seller connected|Seller key|Slabs|Slab \d+ (marked|ended|tracking set)|Polled|Vacation mode)/;
+const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|end|as|tracking|number|vacation)=|Testing mode)/;
 
 function renderPage(query: string) {
   return render(
@@ -76,6 +79,7 @@ const noAction = () => {
   expect(mocks.listSlabs).not.toHaveBeenCalled();
   expect(mocks.markSlab).not.toHaveBeenCalled();
   expect(mocks.endSlab).not.toHaveBeenCalled();
+  expect(mocks.setTracking).not.toHaveBeenCalled();
   expect(mocks.pollNow).not.toHaveBeenCalled();
   expect(mocks.setVacation).not.toHaveBeenCalled();
 };
@@ -95,6 +99,7 @@ describe("TestingMyslabsFakePage", () => {
     }));
     mocks.markSlab = vi.fn(async (a: { slabId: string; event: string }) => ({ slabId: a.slabId, event: a.event }));
     mocks.endSlab = vi.fn(async (a: { slabId: string }) => ({ slabId: a.slabId, alreadyGone: false }));
+    mocks.setTracking = vi.fn(async () => ({ set: true }));
     mocks.pollNow = vi.fn(async () => ({ ordersRead: 2, ordersStored: 1, linesApplied: 3 }));
     mocks.setVacation = vi.fn(async (a: { on: boolean }) => ({ on: a.on }));
     vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "true");
@@ -144,6 +149,13 @@ describe("TestingMyslabsFakePage", () => {
       renderPage("?end=42");
       expect(await statusText()).toBe("[testing-myslabs-fake] Slab 42 ended.");
       expect(mocks.endSlab).toHaveBeenCalledWith({ slabId: "42" });
+    });
+
+    it("?tracking=42&number= puts the tracking number on the slab (NEO-810)", async () => {
+      renderPage("?tracking=42&number=1Z999AA10123456784");
+      expect(await statusText()).toBe("[testing-myslabs-fake] Slab 42 tracking set.");
+      expect(mocks.setTracking).toHaveBeenCalledWith({ slabId: "42", trackingNumber: "1Z999AA10123456784" });
+      expect(mocks.markSlab).not.toHaveBeenCalled();
     });
 
     it("?poll=1 polls MySlabs and says what it read", async () => {
@@ -205,6 +217,11 @@ describe("TestingMyslabsFakePage", () => {
       ["as beside end", "?end=3&as=paid"],
       ["an unknown as", "?sell=3&as=refund"],
       ["as without sell", "?poll=1&as=paid"],
+      ["a tracking that is not a slab id", "?tracking=abc&number=1Z999AA10123456784"],
+      ["a tracking with no number", "?tracking=42"],
+      ["a tracking number with a space", "?tracking=42&number=1Z%20999"],
+      ["a tracking and a sale", "?tracking=42&number=1Z9&sell=42"],
+      ["number without tracking", "?sell=42&number=1Z9"],
     ])("%s", async (_name, query) => {
       renderPage(query);
       const text = await statusText();

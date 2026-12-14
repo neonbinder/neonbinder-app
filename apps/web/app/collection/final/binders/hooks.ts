@@ -4,7 +4,7 @@
  * same way. Every hook takes `null` to skip its read.
  */
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useCards, useContainerCopies, useEntityCards, useTeam } from "../data/store";
 import type { Card, CardId, Container, Suggestion, TeamId } from "../data/types";
 import { ruleTeamId, teamColorsOf, teamsOnCards, type LabelHints, type TeamColors } from "./label";
@@ -14,17 +14,35 @@ import type { CardsById } from "./model";
  * Cards by id for a list of ids (the cards behind a container's copies).
  * `undefined` while they load; a card no longer in the catalog is missing
  * from the map, never a crash.
+ *
+ * NEO-815: pass `holdFor` (what the list belongs to: a view id) and, while a
+ * later page's cards are still being read, the last map for that same
+ * `holdFor` stays on screen, so a box that pages in does not drop back to
+ * "Lifting the lid…" on every page. Another `holdFor` starts from nothing.
  */
-export function useCardMap(cardIds: readonly CardId[] | null): CardsById | undefined {
-  const key = cardIds ? [...new Set(cardIds)].sort().join("\n") : null;
+export function useCardMap(cardIds: readonly CardId[] | null, holdFor?: string): CardsById | undefined {
+  // Sorted once per list (a box of 5,000 lines is not sorted again by a render that changed nothing in it).
+  const key = useMemo(() => (cardIds ? [...new Set(cardIds)].sort().join("\n") : null), [cardIds]);
   const ids = useMemo(() => (key === null ? null : key === "" ? [] : key.split("\n")), [key]);
   const cards = useCards(ids);
-  return useMemo(() => {
+  const map = useMemo(() => {
     if (!cards) return undefined;
-    const map = new Map<CardId, Card>();
-    for (const card of cards) if (card) map.set(card.id, card);
-    return map;
+    const out = new Map<CardId, Card>();
+    for (const card of cards) if (card) out.set(card.id, card);
+    return out;
   }, [cards]);
+  // The last map read for a view, kept between renders (written only by a render that has a map, so a render thrown away is harmless).
+  const [last] = useState(() => ({ holdFor: undefined as string | undefined, map: undefined as CardsById | undefined }));
+  return useMemo(() => {
+    if (map) {
+      if (holdFor !== undefined) {
+        last.holdFor = holdFor;
+        last.map = map;
+      }
+      return map;
+    }
+    return holdFor !== undefined && ids !== null && last.holdFor === holdFor ? last.map : undefined;
+  }, [last, map, holdFor, ids]);
 }
 
 /**

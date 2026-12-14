@@ -18,6 +18,7 @@ import type { Id } from "../_generated/dataModel";
 import type { NbCondition } from "./bscConditions";
 import { tableNumberOf } from "./convexIdCodec";
 import { bscListedText } from "./bscOrders";
+import { boundShipments, carrierFromCode, readTrackingNumber, type SaleShipment } from "./saleShipments";
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
 import { descriptionAsHtml } from "./listingDescriptionHtml";
 import { hasListingCondition, listingFloorCents } from "./listingReadiness";
@@ -935,6 +936,43 @@ export interface EbayProjectedOrder {
    * `EBAY_ORDER_MAX_LINES`. The poll notes them; they are never stored.
    */
   unreadableLines: number;
+  /**
+   * NEO-810 — how many `fulfillmentHrefs` eBay lists on the order (one per
+   * shipping fulfilment; only the count is kept, never the URLs). The poll
+   * reads `shipping_fulfillment` only when this is above the order's stored
+   * shipments.
+   */
+  fulfillmentHrefCount: number;
+}
+
+/** The most `fulfillmentHrefs` entries counted on one order. */
+const EBAY_FULFILLMENT_HREFS_MAX = 100;
+
+/**
+ * NEO-810 — `GET .../order/{id}/shipping_fulfillment` narrowed to NB's
+ * shipments: per fulfilment `shipmentTrackingNumber`, `shippingCarrierCode`
+ * (case-folded usps/ups/fedex/dhl, any other code `other`, none = no
+ * carrier) and `shippedDate`. Read defensively: a missing or unreadable field
+ * drops that fulfilment or that field, never throws; a number that is not
+ * 8-40 letters and digits drops the fulfilment. At most `SALE_SHIPMENTS_MAX`;
+ * none readable is `undefined`.
+ */
+export function readEbayShippingFulfillments(body: unknown): SaleShipment[] | undefined {
+  const list = isRecord(body) && Array.isArray(body.fulfillments) ? body.fulfillments : [];
+  const out: SaleShipment[] = [];
+  for (const f of list.slice(0, 50)) {
+    if (!isRecord(f)) continue;
+    const trackingNumber = readTrackingNumber(f.shipmentTrackingNumber);
+    if (trackingNumber === null) continue;
+    const carrier = carrierFromCode(f.shippingCarrierCode);
+    const shippedAt = parseIsoMs(f.shippedDate);
+    out.push({
+      trackingNumber,
+      ...(carrier !== null ? { carrier } : {}),
+      ...(shippedAt !== null ? { shippedAt } : {}),
+    });
+  }
+  return boundShipments(out);
 }
 
 /** An order holds at most this many lines NB will read. */
@@ -1112,6 +1150,9 @@ export function projectEbayOrder(raw: unknown): EbayProjectedOrder | null {
     totals,
     lines,
     unreadableLines,
+    fulfillmentHrefCount: Array.isArray(raw.fulfillmentHrefs)
+      ? raw.fulfillmentHrefs.slice(0, EBAY_FULFILLMENT_HREFS_MAX).filter((h) => typeof h === "string").length
+      : 0,
   };
 }
 

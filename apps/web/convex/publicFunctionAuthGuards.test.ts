@@ -102,6 +102,27 @@ vi.mock("@google-cloud/storage", () => {
   return { Storage: FakeStorage };
 });
 
+// NEO-810: `uploadProfilePhoto` talks to Vercel Blob. A recording fake makes
+// "refused" assertable as "touched nothing", and shows which prefix is listed.
+const blobCalls: { puts: string[]; lists: Array<string | undefined>; dels: string[][] } = {
+  puts: [],
+  lists: [],
+  dels: [],
+};
+vi.mock("@vercel/blob", () => ({
+  put: async (path: string) => {
+    blobCalls.puts.push(path);
+    return { url: `https://blob.test/${path}`, pathname: path };
+  },
+  list: async (options: { prefix?: string }) => {
+    blobCalls.lists.push(options.prefix);
+    return { blobs: [], hasMore: false, cursor: undefined };
+  },
+  del: async (urls: string[]) => {
+    blobCalls.dels.push(urls);
+  },
+}));
+
 // convex-test v0.0.53 with Vitest uses import.meta.glob to discover modules.
 const modules = (
   import.meta as unknown as {
@@ -2969,6 +2990,203 @@ describe("NEO-764 — publicTracking.scanPage never ships a label's private fiel
 });
 
 // ---------------------------------------------------------------------------
+// NEO-810 — the buyer's order page: the holder of an order's own token reads
+// that order's ship state, its tracking and its cards, and nothing about the
+// order's money, ids or marketplace, nor about the label it sits on.
+// ---------------------------------------------------------------------------
+
+describe("NEO-810 — publicTracking.scanPage on an order's token never ships an order's or a label's private fields", () => {
+  const ORDER_TOKEN = "Of3_-Er5Ty7Ui9Op1As2Df";
+  const LABEL_TOKEN = "Lg3_-Er5Ty7Ui9Op1As2Df";
+  const OTHER_ORDER_TOKEN = "Ob3_-Er5Ty7Ui9Op1As2Df";
+  const OWNER = "user_guard_order_seller_6c2d";
+  const NOW = 1_700_000_000_000;
+
+  test("the answer is the allowlist, and every forbidden key and value is absent", async () => {
+    const t = convexTest(schema, modules);
+    const { labelId, saleId, otherSaleId } = await t.run(async (ctx) => {
+      const labelId = await ctx.db.insert("labelPurchases", {
+        userId: OWNER,
+        easypostShipmentId: "shp_guard_order_6c2d",
+        trackingCode: "9400guardorder6c2d00000000",
+        costCents: 62911,
+        weightOz: 62917,
+        toAddress: {
+          name: "Orderguard Recipient",
+          company: "Orderguardco",
+          line1: "6291 Orderguard Boulevard",
+          line2: "Orderguardsuite 6293",
+          city: "Orderguardcity",
+          state: "ZX",
+          postalCode: "62921",
+          country: "ZZ",
+        },
+        labelUrl: "https://guard-order-labels.invalid/6c2d.png",
+        purchasedAt: NOW,
+        trackerId: "trk_guard_order_6c2d",
+        trackingStatus: "in_transit",
+        publicTrackingUrl: "https://guard-order-tracking.invalid/6c2d",
+        scans: [{ at: NOW, status: "in_transit", message: "Arrived at USPS Regional Facility", city: "TACOMA", state: "WA" }],
+        scanPageToken: LABEL_TOKEN,
+      });
+      const saleId = await ctx.db.insert("marketplaceSales", {
+        ownerId: OWNER,
+        platform: "bsc",
+        orderId: "guard-order-id-6c2d",
+        orderNo: "GO-6291",
+        orderDate: 1_744_444_444_444,
+        status: "GUARD_ORDER_STATUS",
+        totals: { subtotalCents: 62939, shippingCents: 62941, feesCents: 62947, netCents: 62951, totalCents: 62957 },
+        items: [
+          {
+            platformCardId: "guard-order-platform-card-6c2d",
+            condition: "guard_order_condition",
+            quantity: 1,
+            priceCents: 62963,
+            sellerSku: "guard-order-sku-6c2d",
+            applied: false,
+            listed: { year: "2024", setName: "Guard Order Set", players: "Guard Order Player", cardNo: "GO7" },
+          },
+        ],
+        firstSeenAt: 1_777_777_777_777,
+        lastUpdated: 1_788_888_888_888,
+        labelPurchaseId: labelId,
+        trackPageToken: ORDER_TOKEN,
+      });
+      // A second order on the same label: nothing of it may reach the first one's page.
+      const otherSaleId = await ctx.db.insert("marketplaceSales", {
+        ownerId: OWNER,
+        platform: "bsc",
+        orderId: "guard-other-order-id-6c2d",
+        orderNo: "GO-OTHER-6293",
+        orderDate: 1_755_555_555_555,
+        status: "GUARD_OTHER_STATUS",
+        totals: { totalCents: 62971 },
+        items: [
+          {
+            platformCardId: "guard-other-platform-card-6c2d",
+            condition: "guard_other_condition",
+            quantity: 1,
+            priceCents: 62977,
+            applied: false,
+            listed: { year: "2023", setName: "Guard Other Set", players: "Guard Other Player", cardNo: "GX9" },
+          },
+        ],
+        firstSeenAt: 1_766_666_666_666,
+        lastUpdated: 1_799_999_999_999,
+        labelPurchaseId: labelId,
+        trackPageToken: OTHER_ORDER_TOKEN,
+      });
+      await ctx.db.insert("publicProfiles", {
+        userId: OWNER,
+        username: "guard-order-handle-6c2d",
+        displayName: "Guard Order Store",
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      return { labelId, saleId, otherSaleId };
+    });
+
+    const result = await t.query(api.publicTracking.scanPage, { token: ORDER_TOKEN });
+    expect(result).not.toBeNull();
+    const text = JSON.stringify(result);
+
+    // The words the page is for.
+    expect(text).toContain("GO-6291");
+    expect(text).toContain("Guard Order Player");
+    expect(text).toContain("Guard Order Store");
+    expect(text).toContain("Arrived at USPS Regional Facility");
+    expect(result!.order!.orderDate).toBe(1_744_444_444_444);
+
+    // Exactly the allowlist: no platform among the order's keys. (The top-level
+    // `status` is the label's public tracking status, so it is not a forbidden key.)
+    expect(Object.keys(result!.order!).sort()).toEqual(["lines", "more", "orderDate", "orderNo", "shipState"]);
+
+    for (const key of [
+      "_id",
+      "_creationTime",
+      "ownerId",
+      "userId",
+      "platform",
+      "orderId",
+      "totals",
+      "priceCents",
+      "platformCardId",
+      "sellerSku",
+      "condition",
+      "applied",
+      "labelPurchaseId",
+      "trackPageToken",
+      "scanPageToken",
+      "toAddress",
+      "line1",
+      "line2",
+      "postalCode",
+      "company",
+      "trackingCode",
+      "publicTrackingUrl",
+      "labelUrl",
+      "easypostShipmentId",
+      "trackerId",
+      "costCents",
+      "weightOz",
+      "username",
+      "displayName",
+    ]) {
+      expect(text, `key ${key}`).not.toContain(`"${key}"`);
+    }
+    for (const value of [
+      OWNER,
+      ORDER_TOKEN,
+      LABEL_TOKEN,
+      OTHER_ORDER_TOKEN,
+      saleId as string,
+      otherSaleId as string,
+      labelId as string,
+      "guard-order-id-6c2d",
+      "GUARD_ORDER_STATUS",
+      "guard_order_condition",
+      "guard-order-platform-card-6c2d",
+      "guard-order-sku-6c2d",
+      "62939",
+      "62941",
+      "62947",
+      "62951",
+      "62957",
+      "62963",
+      "1777777777777",
+      "1788888888888",
+      "Orderguard Recipient",
+      "Orderguardco",
+      "6291 Orderguard Boulevard",
+      "Orderguardsuite 6293",
+      "Orderguardcity",
+      "62921",
+      "62911",
+      "62917",
+      "9400guardorder6c2d",
+      "shp_guard_order_6c2d",
+      "trk_guard_order_6c2d",
+      "guard-order-labels.invalid",
+      "guard-order-tracking.invalid",
+      "guard-order-handle-6c2d",
+      // The second order on the label: none of it.
+      "GO-OTHER-6293",
+      "Guard Other Player",
+      "Guard Other Set",
+      "guard-other-order-id-6c2d",
+      "GUARD_OTHER_STATUS",
+      "guard-other-platform-card-6c2d",
+      "62971",
+      "62977",
+      "1755555555555",
+    ]) {
+      expect(text, `value ${value}`).not.toContain(value);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
 // NEO-800 — the buyer's packing list: a holder of the token AND an order number
 // reads the cards in that order and nothing else about it.
 // ---------------------------------------------------------------------------
@@ -3378,5 +3596,188 @@ describe("NEO-787 — an anonymous usageEvents.record is refused and schedules n
     const t = convexTest(schema, modules);
     await expect(t.mutation(api.usageEvents.record, args)).rejects.toThrow(/not authenticated/i);
     expect(await scheduledUsageEvents(t)).toEqual([]);
+  });
+});
+
+/**
+ * NEO-815 — the big box's two doors a stranger can knock on. `startBoxSort` is
+ * the one anonymous mutation that can start work (a build of a box's section
+ * rows), and `ensureBoxSections({ rebuild: true })` can throw a box's rows away.
+ * What these pin is the property that survives however a refusal is reported:
+ * the box's `sections`, its section rows and the scheduler are exactly as they
+ * were. The fixture holds real section rows (lines added through the writer), so
+ * "unchanged" cannot mean "there was nothing to change".
+ */
+describe("NEO-815 — startBoxSort and ensureBoxSections({ rebuild }) touch nothing they must not", () => {
+  type T = ReturnType<typeof convexTest>;
+  const ME = { subject: "collector_neo815_me" };
+  const THEM = { subject: "collector_neo815_them" };
+  const BIG = { lines: 2001, copies: 2001 };
+  const zero = { lines: 0, copies: 0 };
+  const buildingState = (token: string, lastTime: number) => ({
+    state: "building" as const,
+    token,
+    phase: "walk" as const,
+    slot: 0,
+    time: 0,
+    lastTime,
+    rows: [zero, zero, zero, zero, zero],
+    unplaced: zero,
+    version: 3,
+  });
+
+  async function world() {
+    const t = convexTest(schema, modules);
+    const fx = await seedCollectionCatalog(t);
+    const me = t.withIdentity(ME);
+    await me.mutation(api.collectionContainers.ensureSystem, {});
+    await me.mutation(api.publicProfile.upsertPublicProfile, { username: "ace815" });
+    const makeBox = async (name: string, visibility: "public" | "private") => {
+      const { containerId } = await me.mutation(api.collectionContainers.create, { kind: "box", name });
+      // Lines through the writer: the box's section rows are real and non-empty.
+      await me.mutation(api.collection.addLineItem, { cardId: fx.gooden1, details: { quantity: 1, homeId: containerId, slot: 1 } as never });
+      await me.mutation(api.collection.addLineItem, { cardId: fx.strawberry2, details: { quantity: 2, homeId: containerId, slot: 2 } as never });
+      await me.mutation(api.collectionContainers.setVisibility, { containerId, visibility });
+      const row = await t.run(async (ctx) => (await ctx.db.get(containerId))!);
+      return { id: containerId, path: row.slug! };
+    };
+    return { t, me, makeBox };
+  }
+
+  /** The box's `sections`, every section row and the scheduler: what a refused call must leave as it was. */
+  const snapshot = (t: T) =>
+    t.run(async (ctx) => ({
+      boxes: (await ctx.db.query("collectionContainers").collect()).map((c) => ({ id: c._id, sections: c.sections, count: c.count })),
+      rows: await ctx.db.query("collectionBoxSections").collect(),
+      scheduled: await ctx.db.system.query("_scheduled_functions").collect(),
+    }));
+
+  test("anonymous startBoxSort on a private box, a small box, a built box and an unknown user changes nothing", async () => {
+    const { t, makeBox } = await world();
+    const priv = await makeBox("Private", "private");
+    const small = await makeBox("Small", "public");
+    const built = await makeBox("Built", "public");
+    const open = await makeBox("Open", "public");
+    await t.run(async (ctx) => {
+      // The private and the open box are big with no sections (stale rows stay, as a drift leaves them); the small one is
+      // under the line; the built one is big and built.
+      await ctx.db.patch(priv.id, { sections: undefined, count: BIG });
+      await ctx.db.patch(small.id, { sections: undefined, count: { lines: 5, copies: 5 } });
+      await ctx.db.patch(built.id, { count: BIG });
+      await ctx.db.patch(open.id, { sections: undefined, count: BIG });
+    });
+    const before = await snapshot(t);
+    expect(before.rows.length).toBeGreaterThanOrEqual(8);
+    expect(before.scheduled).toEqual([]);
+
+    await t.mutation(api.publicCollection.startBoxSort, { username: "ace815", path: priv.path });
+    await t.mutation(api.publicCollection.startBoxSort, { username: "ace815", path: small.path });
+    await t.mutation(api.publicCollection.startBoxSort, { username: "ace815", path: built.path });
+    await t.mutation(api.publicCollection.startBoxSort, { username: "nobody815", path: open.path });
+    await t.mutation(api.publicCollection.startBoxSort, { username: "ace815", path: "no-such-box-815" });
+    expect(await snapshot(t)).toEqual(before);
+
+    // Not vacuous: the same call on the open, public, big, unbuilt box does start a build.
+    await t.mutation(api.publicCollection.startBoxSort, { username: "ace815", path: open.path });
+    const after = await snapshot(t);
+    expect(after.boxes.find((b) => b.id === open.id)?.sections).not.toBeUndefined();
+    expect(after).not.toEqual(before);
+  });
+
+  test("startBoxSort on a box whose build is alive leaves its token and the scheduler alone", async () => {
+    const { t, makeBox } = await world();
+    const box = await makeBox("Sorting", "public");
+    await t.run(async (ctx) => {
+      await ctx.db.patch(box.id, { count: BIG, sections: buildingState("live-token", Date.now()) });
+    });
+    const before = await snapshot(t);
+    await t.mutation(api.publicCollection.startBoxSort, { username: "ace815", path: box.path });
+    const after = await snapshot(t);
+    expect(after.boxes.find((b) => b.id === box.id)?.sections).toMatchObject({ state: "building", token: "live-token" });
+    expect(after).toEqual(before);
+    expect(after.scheduled).toEqual([]);
+
+    // A build that has gone quiet is the one a stranger may restart: the control that the call is not inert.
+    await t.run(async (ctx) => {
+      await ctx.db.patch(box.id, { sections: buildingState("dead-token", Date.now() - 3 * 60 * 1000) });
+    });
+    await t.mutation(api.publicCollection.startBoxSort, { username: "ace815", path: box.path });
+    const restarted = (await snapshot(t)).boxes.find((b) => b.id === box.id)?.sections;
+    expect(restarted).not.toMatchObject({ token: "dead-token" });
+  });
+
+  test("ensureBoxSections({ rebuild: true }) from an anonymous caller or a foreign collector is refused and moves nothing", async () => {
+    const { t, makeBox } = await world();
+    const box = await makeBox("Mine", "public");
+    await t.run(async (ctx) => {
+      await ctx.db.patch(box.id, { sections: buildingState("live-token", Date.now()) });
+    });
+    const before = await snapshot(t);
+    expect(before.rows.length).toBeGreaterThan(0);
+
+    await expect(t.mutation(api.collectionBoxSections.ensureBoxSections, { containerId: box.id, rebuild: true })).rejects.toThrow(/not authenticated/i);
+    await expect(
+      t.withIdentity(THEM).mutation(api.collectionBoxSections.ensureBoxSections, { containerId: box.id, rebuild: true }),
+    ).rejects.toThrow(/isn't in your collection/);
+    const after = await snapshot(t);
+    expect(after.boxes.find((b) => b.id === box.id)?.sections).toMatchObject({ token: "live-token" });
+    expect(after).toEqual(before);
+    expect(after.scheduled).toEqual([]);
+  });
+});
+
+describe("NEO-810: uploadProfilePhoto is signed-in only and cleans only the caller's own prefix", () => {
+  const imageBase64 = `data:image/png;base64,${Buffer.from("png").toString("base64")}`;
+
+  beforeEach(() => {
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", "token");
+    blobCalls.puts.length = 0;
+    blobCalls.lists.length = 0;
+    blobCalls.dels.length = 0;
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test("an anonymous caller is refused and nothing is put, listed or deleted", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t.action(api.adapters.gcs.uploadProfilePhoto, { imageBase64 });
+    expect(result.success).toBe(false);
+    expect(blobCalls).toEqual({ puts: [], lists: [], dels: [] });
+  });
+
+  test("a signed-in caller lists only their own profile-photos prefix", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t
+      .withIdentity({ subject: "user_neo810" })
+      .action(api.adapters.gcs.uploadProfilePhoto, { imageBase64 });
+    expect(result.success).toBe(true);
+    expect(blobCalls.puts).toEqual(["profile-photos/user_neo810/profile-photo.png"]);
+    expect(blobCalls.lists.length).toBeGreaterThan(0);
+    expect(blobCalls.lists.every((p) => p === "profile-photos/user_neo810/")).toBe(true);
+  });
+
+  test("an anonymous QR-logo upload is refused and nothing is put, listed or deleted", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t.action(api.adapters.gcs.uploadProfilePhoto, { imageBase64, kind: "qrLogo" });
+    expect(result.success).toBe(false);
+    expect(blobCalls).toEqual({ puts: [], lists: [], dels: [] });
+  });
+
+  test("a signed-in QR-logo upload lists only their own qr-logos prefix, never profile-photos", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t
+      .withIdentity({ subject: "user_neo810" })
+      .action(api.adapters.gcs.uploadProfilePhoto, { imageBase64, kind: "qrLogo" });
+    expect(result.success).toBe(true);
+    expect(blobCalls.puts).toEqual(["qr-logos/user_neo810/qr-logo.png"]);
+    expect(blobCalls.lists.length).toBeGreaterThan(0);
+    expect(blobCalls.lists.every((p) => p === "qr-logos/user_neo810/")).toBe(true);
+  });
+
+  test("a photo upload never lists qr-logos", async () => {
+    const t = convexTest(schema, modules);
+    await t.withIdentity({ subject: "user_neo810" }).action(api.adapters.gcs.uploadProfilePhoto, { imageBase64, kind: "photo" });
+    expect(blobCalls.lists.some((p) => p?.startsWith("qr-logos/"))).toBe(false);
   });
 });

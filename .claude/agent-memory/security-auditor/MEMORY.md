@@ -202,7 +202,13 @@
 - [Neo801 destructive recovery](patterns_neo801_destructive_recovery_on_catchall.md) — DELETE on a catch-all error id: fresh upstream read first
 - [Neo804 public box share](patterns_neo804_public_box_share.md) — new kind on share links: kind-param resolver, shared slug namespace, opaqueKey correlation
 - [Dropped cap can overflow after scaling](dropping-an-upper-bound-can-overflow-after-scaling.md) — removing a ceiling: check isFinite after dollars*100, not before
+- [Public page cost and testing hops](public-page-cost-and-testing-hops.md) — per-call cap is the abuse ceiling; testing hop gating; metadata key writers
 - [Neo819 trusted marketplace list](patterns_neo819_trusted_marketplace_list.md) — trust-unless-empty probe must count the recovered row; check every lookup caller; positive evidence first
 - [Fake BSC fault matching](patterns_fake_bsc_fault_matching.md) — first-match-then-skip shadows later rules; Convex hop can't make cross-site wildcards
+- [Anonymous build trigger + public twins](patterns_anonymous_build_trigger_and_public_twins.md) — NEO-815: idempotent token-guarded public build start; twin args unbound to box; owner timestamps in JSON cursors
+- [Resume-by-row-id cursor](patterns_resume_by_row_id_cursor.md) — re-check every index-equality field; foreign id = from zero; raw id vs opaqueKey contract
+- [Neo810 order bearer token](patterns_neo810_order_bearer_token.md) — second token kind on scanPage: held invariants; unused public field; registry-less testing actions
+- [Rest-spread public read](patterns_rest_spread_public_read.md) — new owner-only field + strict returns on a `...rest` public read = throws, not leak; omit + test
+- [Print srcdoc is an XSS sink](print-srcdoc-sink.md) — lib/print bodyHtml goes into a same-origin unsandboxed srcdoc; escape every external value
 - [Neo822 many-value source slot](patterns_neo822_many_value_source_slot.md) — one-player-per-value lives only in linkPlayerSourceId; collect bound is data-driven
 - [Neo827 npb scrape sync](patterns_neo827_npb_scrape_sync.md) — HTML-scrape nightly: lazy-regex quadratic, redirect follow, real ids in tests; what held

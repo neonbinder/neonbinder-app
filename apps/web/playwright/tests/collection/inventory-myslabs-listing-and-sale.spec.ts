@@ -115,7 +115,13 @@
 //      is pinned by convex/listingSales.myslabs.test.ts). Paid: after the poll
 //      (or the webhook, or the cron's poll: the hop passes whichever stored it),
 //      the same order reads "Paid", for one card, with "Open slab <slab> on MySlabs
-//      (opens in a new tab)" to MySlabs' slab page, and the Pick List lists the
+//      (opens in a new tab)" to MySlabs' slab page. 5a (NEO-810): its "Print QR
+//      sticker for MySlabs order <slab>" prints a sticker whose code a signed-out
+//      buyer opens: "Not marked shipped yet"; the seller then types a UPS-shaped
+//      number on MySlabs (the hop's `setTracking`), and after the poll the page
+//      reads "Shipped", the number, "Track with UPS (opens in a new tab)" (NB
+//      guesses the carrier: MySlabs names none) and no "Shipped on" row (MySlabs
+//      reports no date and NB holds none). Then the Pick List lists the
 //      card to pull under MySlabs' order, and the dashboard's Out the Door holds
 //      "MySlabs order #<slab>" to ship. The line is pulled, and with every line
 //      of the order pulled the order counts as shipped (Jason, 2026-12-08): on a
@@ -148,7 +154,8 @@
 //      minimum offer and disconnects on a failure.
 // axe (light and dark) on Sync status with a card held back from MySlabs, on the Inventory card panel held back as
 // maybe listed, on that panel queued for MySlabs, on Sync status with the cards listed, on A's panel listed on MySlabs, on Sync status with
-// the one refusal, on the dashboard's Sync status with it, on Sales with the order, on Out the Door with it, on the Pick
+// the one refusal, on the dashboard's Sync status with it, on Sales with the order, on the buyer's tracking page
+// with MySlabs' tracking read back (NEO-810), on Out the Door with it, on the Pick
 // List and on Sync status after the minimum's run (card C held there too: no new state, the same clean line). Card
 // C's drawer is the same edit form A's and B's were, and the dashboard after step 6 only lacks one article.
 //
@@ -230,6 +237,8 @@ import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtu
 import { MYSLABS_PATH, myslabsFault, type FakeSlab } from "../../support/myslabsFake";
 import { pickList, pickRow, pulledToggle, seen } from "../../support/pick-list";
 import { customSport, escapeRe } from "../../support/set-builder";
+import { stubPrintDialog } from "../../support/print-capture";
+import { buyerContext, printOrderSticker } from "../labels/order-sticker";
 
 const MYSLABS = "MySlabs";
 const CREDENTIALS = "/profile/credentials?platform=myslabs";
@@ -248,6 +257,8 @@ const RAISED_OFFER_PERCENT = "80";
 /** NEO-774: the minimum offer each $12 slab carries, whole dollars rounded down: 70% is $8.40 -> $8.00, 80% is $9.60 -> $9.00. */
 const DEFAULT_OFFER_CENTS = 800;
 const RAISED_OFFER_CENTS = 900;
+/** NEO-810: a UPS number's shape (1Z + 16): NB guesses UPS from it (lib/shipping/carrier-links.ts); MySlabs names no carrier. */
+const UPS_TRACKING = "1Z999AA10123456784";
 
 /** The words the screens say (lib/marketplace/listing-copy.ts, MySlabsPanel). */
 const TEST_MODE_LINE = "Test mode: this NeonBinder talks to a stand-in MySlabs, so nothing lists for real.";
@@ -398,7 +409,7 @@ async function restoreAccount(context: BrowserContext): Promise<void> {
 test(
   "Inventory: boxed cards list on MySlabs at their own price, a card under the MySlabs minimum or with no price of its own is no error on Sync status, and a MySlabs sale shows on Sales as payment pending until it is paid, then on the Pick List",
   { tag: ["@collection"] },
-  async ({ page, signIn, env, isMobile, myslabsFake }) => {
+  async ({ page, browser, baseURL, signIn, env, isMobile, myslabsFake }) => {
     written.connected = false;
     written.disconnected = false;
     written.minimumRaised = false;
@@ -931,6 +942,9 @@ test(
     await myslabsFake.setFaults([]);
 
     // --- 5. A sale: unpaid reads as payment pending; paid shows on Sales and the Pick List ---------------
+    // NEO-810: the order's QR sticker is printed from Sales (5a): the print dialog is stubbed before the
+    // next load (an init script, so it holds from the goto below on).
+    await stubPrintDialog(page);
     const saleOrder = page.getByRole("article", { name: `MySlabs order ${slabA.id}`, exact: true });
     const salesTab = tabs.getByRole("link", { name: "Sales", exact: true });
     const pending = saleOrder.getByText("Payment pending", { exact: true });
@@ -957,6 +971,48 @@ test(
     await expect(slabLink).toHaveAttribute("target", "_blank");
     await expect(slabLink).toHaveAttribute("rel", /noopener/);
     await expectAccessible(page, { label: "Inventory Sales, a paid MySlabs order" });
+
+    // --- 5a. NEO-810: the paid order's QR sticker, and the buyer's page reading MySlabs' tracking back -----
+    // The sticker opens the order's own page (support: labels/order-sticker.ts; its centre image is the
+    // worker's shop photo or NB's Mark, which labels/order-track-sticker.spec.ts pins, so not read here).
+    const sticker = await printOrderSticker(page, browser, new URL(env.APP_URL).origin, saleOrder, { platform: MYSLABS, orderNo: slabA.id });
+    expect(sticker.caption, "the sticker's line names the order's number").toMatch(new RegExp(`#${escapeRe(slabA.id)}$`));
+    const buyerSide = await buyerContext(browser, baseURL, isMobile);
+    try {
+      const buyer = await buyerSide.newPage();
+      await buyer.goto(sticker.link);
+      // Step 0b's display name is the shop's name on the page.
+      const buyerHeading = buyer.getByRole("heading", { level: 1, name: `Your cards from ${collector}`, exact: true });
+      await expect(buyerHeading).toBeVisible({ timeout: LAUNCH_GATE });
+      const orderCard = buyer.getByRole("region", { name: `Order ${slabA.id}`, exact: true });
+      // Paid, nothing pulled, no tracking yet: not shipped, nothing to track (R2: the pill is the positive).
+      await expect(orderCard.getByRole("paragraph").filter({ hasText: /^Shipping: Not marked shipped yet$/ })).toBeVisible();
+      await expect(orderCard.getByRole("link", { name: /^Track with / })).toHaveCount(0);
+
+      // The seller ships on MySlabs and types the number there; NB's next poll re-reads the paid slab.
+      await myslabsFake.setTracking(slabA.id, UPS_TRACKING);
+      await myslabsFake.pollNow();
+      await buyer.reload();
+      await expect(buyerHeading).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(orderCard.getByRole("paragraph").filter({ hasText: /^Shipping: Shipped$/ })).toBeVisible();
+      await expect(orderCard.getByRole("term").filter({ hasText: /^Tracking number$/ })).toBeVisible();
+      const trackingNumber = orderCard.getByRole("definition").filter({ hasText: new RegExp(`^${UPS_TRACKING}`) });
+      await expect(trackingNumber.getByText(UPS_TRACKING, { exact: true })).toBeVisible();
+      await expect(trackingNumber.getByRole("button", { name: "Copy tracking number", exact: true })).toBeVisible();
+      // MySlabs reports no shipped date, and nothing NB holds gives one: no "Shipped on" row (R2: the
+      // "Tracking number" term above is the positive).
+      await expect(orderCard.getByRole("term").filter({ hasText: /^Shipped on$/ })).toHaveCount(0);
+      const ups = orderCard.getByRole("link", { name: "Track with UPS (opens in a new tab)", exact: true });
+      await expect(ups).toHaveAttribute("href", `https://www.ups.com/track?tracknum=${UPS_TRACKING}`);
+      await expect(ups).toHaveAttribute("target", "_blank");
+      await expect(ups).toHaveAttribute("rel", "noopener noreferrer");
+      // The order's one card, card A.
+      await expect(buyer.getByRole("heading", { level: 2, name: "What's in your envelope", exact: true })).toBeVisible();
+      await expect(buyer.getByText("1 card", { exact: true })).toBeVisible();
+      await expectAccessible(buyer, { label: "Order tracking page, MySlabs order shipped with UPS tracking" });
+    } finally {
+      await buyerSide.close();
+    }
 
     // The dashboard's Out the Door: the paid order waits there to ship.
     const outTheDoor = page.getByRole("region", { name: "Out the Door", exact: true });

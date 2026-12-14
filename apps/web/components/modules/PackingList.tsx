@@ -37,6 +37,12 @@ import { Input } from "@/components/primitives/Input";
  * their rate. A future QR-on-envelope ticket needs a real second factor, or a
  * rate-limited path, before it puts the token where a stranger can read it.
  *
+ * ## An order's own link (NEO-810)
+ * The same sleeves also draw the cards of an order opened by its own token
+ * (`order`, from `publicTracking.scanPage`): the list is already in the answer,
+ * so there is no box, no second query and no `?order=` to type; the page shows
+ * the order's number itself.
+ *
  * ## The look
  * The binder's pocket page: each card sits in its own sleeve, the quantity a
  * tab on the sleeve's corner when more than one copy is going.
@@ -56,9 +62,16 @@ function standIn(parts: {
   cardNumber: string;
   players: { name: string; nameOnCard?: string }[];
   cardName?: string;
-  variant: { kind: Card["variant"]["kind"]; name: string | null; insertName: string | null };
+  variant: {
+    kind: Card["variant"]["kind"];
+    name: string | null;
+    insertName: string | null;
+    /** NEO-816 — the operator-typed Display Names, when the server sent them. */
+    displayName?: string | null;
+    insertDisplayName?: string | null;
+  };
 }): Card {
-  const { kind, name, insertName } = parts.variant;
+  const { kind, name, insertName, displayName = null, insertDisplayName = null } = parts.variant;
   const finish = finishForVariant({ kind, name, insertName });
   return {
     id: "packing",
@@ -75,6 +88,8 @@ function standIn(parts: {
       kind,
       name,
       insertName,
+      displayName,
+      insertDisplayName,
       printRun: null,
       order: 0,
       path: { typeId: "", variantId: null, subVariantId: null },
@@ -201,12 +216,12 @@ function countText(lines: readonly Line[]): string {
   return `${count} ${items ? (count === 1 ? "item" : "items") : count === 1 ? "card" : "cards"}`;
 }
 
-/** The buyer's list for one order, from the answer the server sent. */
-function List({ answer }: { answer: PackingAnswer }) {
+/** The buyer's list for one order, from the answer the server sent. `titled: false` leaves the number to the page. */
+function List({ answer, titled = true }: { answer: PackingAnswer; titled?: boolean }) {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h3 className="wrap-anywhere text-lg font-semibold">Order {answer.orderNo}</h3>
+        {titled && <h3 className="wrap-anywhere text-lg font-semibold">Order {answer.orderNo}</h3>}
         {answer.more === 0 && (
           <p className="text-sm text-ink-2">{countText(answer.lines)}</p>
         )}
@@ -235,7 +250,20 @@ function List({ answer }: { answer: PackingAnswer }) {
   );
 }
 
-export default function PackingList({ token }: { token: string }) {
+/** An order opened by its own token: its cards, straight from the answer the page already holds. */
+export default function PackingList({ token, order }: { token: string; order?: PackingAnswer }) {
+  if (order) {
+    return (
+      <section className="flex flex-col gap-4 rounded-lg border border-panel-rule bg-panel p-4 shadow-offset sm:p-5 lg:col-span-full">
+        <h2 className="text-lg font-semibold">What&apos;s in your envelope</h2>
+        <List answer={order} titled={false} />
+      </section>
+    );
+  }
+  return <PackingLookup token={token} />;
+}
+
+function PackingLookup({ token }: { token: string }) {
   const [params, setParams] = useSearchParams();
   const asked = params.get(PACKING_ORDER_PARAM) ?? "";
   const order = normalisePackingOrder(asked);

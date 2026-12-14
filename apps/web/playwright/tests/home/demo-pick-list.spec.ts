@@ -304,8 +304,11 @@ test(
     await expect(pick.find).toBeFocused();
     await expect(pick.backToDefault).toBeDisabled();
     await expect(order.getByRole("option", { selected: true })).toHaveText("All orders");
-    // Still in the accessibility tree (sr-only), just empty.
-    await expect(pick.matches).toHaveText("");
+    // No count is read any more, yet the line is still in the accessibility tree
+    // (sr-only), just empty: the demo has no sticker run, so the region's one
+    // status line is the filter count's.
+    await expect(pick.matches).toHaveCount(0);
+    await expect(pick.statusLines).toHaveText([""]);
     await expect(pulledToggle(table, WEMBANYAMA)).toBeVisible();
 
     // --- Mark pulled with a click --------------------------------------------

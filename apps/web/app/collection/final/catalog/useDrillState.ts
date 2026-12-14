@@ -1,3 +1,4 @@
+import { variantShownParts } from "@/lib/collection/variant-words";
 import { useDrill, useSetPath } from "../data/store";
 import type { DrillItem } from "../data/types";
 import {
@@ -46,6 +47,11 @@ export interface DrillState {
   title: string | null;
   /** True while a pick is still waiting on its column or the set's path. */
   pending: boolean;
+}
+
+/** A drill row's name as a collector reads it: the Display Name typed for it, else its name. */
+function shownName(item: Pick<DrillItem, "name" | "displayName">): string {
+  return item.displayName?.trim() || item.name;
 }
 
 const TITLES: Record<"sport" | "year" | "set" | "type", string> = {
@@ -127,7 +133,7 @@ export function useDrillState(url: Drill, enabled = true): DrillState {
   const typeName = picked.type?.name ?? "Variants";
   const subShown = settle("variant", variants, typeName, variantShown);
   const subs = useDrill(subShown ? "subVariant" : null, parentsFor(acc.drill, "sub"));
-  settle("sub", subs, `${picked.variant?.name ?? "Insert"} parallels`, subShown);
+  settle("sub", subs, `${picked.variant ? shownName(picked.variant) : "Insert"} parallels`, subShown);
 
   const season = picked.year?.name ?? path?.year.name ?? null;
   const setName = picked.set?.name ?? path?.set.name ?? null;
@@ -139,10 +145,18 @@ export function useDrillState(url: Drill, enabled = true): DrillState {
   if (checklist && setTitle) {
     // "Inserts" and "Parallels" are steps, not part of what a checklist is
     // called; a parallel under an insert reads after it ("Pennant Flyers Gold").
-    const name =
-      checklist === picked.sub && picked.variant
-        ? `${picked.variant.name} ${checklist.name}`
-        : checklist.name;
+    // NEO-816: a Display Name stands in for a full name, and a parallel that
+    // already opens with its insert's whole name is not said under it twice.
+    let name = shownName(checklist);
+    if (checklist === picked.sub && picked.variant) {
+      const { insert, parallel } = variantShownParts({
+        name: checklist.name,
+        displayName: checklist.displayName,
+        insertName: picked.variant.name,
+        insertDisplayName: picked.variant.displayName,
+      });
+      name = insert ? `${insert} ${parallel}` : parallel;
+    }
     checklistTitle = `${setTitle} ${name}`;
   }
 

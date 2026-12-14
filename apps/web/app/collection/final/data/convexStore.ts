@@ -73,6 +73,7 @@ import type {
 import { setLabel } from "@/convex/lib/catalogView";
 import { isOptimisticId, OPTIMISTIC_ID_PREFIX } from "../lineKeys";
 import { variantWords } from "@/lib/collection/variant-words";
+import { assignStableChunks } from "@/lib/collection/stable-chunks";
 import { finishForVariant } from "./finish";
 import { printRunLabel, printRunSpoken } from "./labels";
 import { resizeCopyPhoto, type ResizedPhoto } from "@/lib/collection/copy-photo-resize";
@@ -84,6 +85,7 @@ import { copyPreviewKey, inWords, toEditStart, type RawEditSource } from "@/comp
 import type { PhotoSideSource, PhotoSource } from "@/components/modules/CardPhotoViewer/types";
 
 import {
+  BOX_LINES_PAGE,
   bySlot,
   CollectionStoreContext,
   copiesOnSide,
@@ -154,8 +156,10 @@ import {
   type Sale,
   type SalesPage,
   type SyncStatus,
+  type BigBoxHandle,
 } from "./types";
 import { toSetProblems, toSyncStatus } from "./syncStatus";
+import { useBigBoxWindow, type BigBoxReader } from "../binders/useBigBoxWindow";
 
 type RawCopy = Infer<typeof copyValidator>;
 type RawContainer = FunctionReturnType<typeof api.collectionContainers.list>[number];
@@ -231,7 +235,10 @@ function toSetRef(raw: RawSetRef): SetRef {
 }
 
 /** The fields a variant row and a set-summary row share. */
-type RawVariantish = Pick<RawVariantRef, "_id" | "level" | "name" | "kind" | "variantType" | "insert">;
+type RawVariantish = Pick<
+  RawVariantRef,
+  "_id" | "level" | "name" | "kind" | "variantType" | "insert" | "displayName" | "insertDisplayName"
+>;
 
 /**
  * What a card-bearing row is, in the view's terms. Under a Parallels type the
@@ -240,11 +247,13 @@ type RawVariantish = Pick<RawVariantRef, "_id" | "level" | "name" | "kind" | "va
  */
 function toVariantRef(raw: RawVariantish, order = 0): VariantRef {
   const typeId = raw.variantType?._id ?? raw._id;
-  const { kind, name, insertName } = variantWords({
+  const { kind, name, insertName, displayName, insertDisplayName } = variantWords({
     level: raw.level,
     kind: raw.kind,
     name: raw.name,
     insertName: raw.insert?.name ?? null,
+    displayName: raw.displayName ?? null,
+    insertDisplayName: raw.insertDisplayName ?? null,
   });
   let path: VariantRef["path"];
   if (raw.level === "variantType") {
@@ -259,6 +268,8 @@ function toVariantRef(raw: RawVariantish, order = 0): VariantRef {
     kind,
     name,
     insertName,
+    displayName,
+    insertDisplayName,
     printRun: null,
     order,
     path,
@@ -319,6 +330,8 @@ function typedVariant(id: string, name: string): VariantRef {
     kind,
     name: kind === "base" ? null : name,
     insertName: null,
+    displayName: null,
+    insertDisplayName: null,
     printRun: null,
     order: 0,
     path: { typeId: "", variantId: null, subVariantId: null },
@@ -337,7 +350,7 @@ export function ownStatusOf(status: RawOwnCard["status"]): NonNullable<OwnCard["
  * for and the checklist as they typed it. Its player is a name only (no NB
  * player row), so it links nowhere; it has no team. `own` marks it.
  */
-function toOwnCard(raw: RawOwnCard): Card | null {
+export function toOwnCard(raw: RawOwnCard): Card | null {
   return ownCardOf(raw._id, raw, {
     requestId: raw.requestId,
     status: ownStatusOf(raw.status),
@@ -425,28 +438,52 @@ function useOwnCards(key: string | null): Map<string, Card | null> | undefined {
   }, [key, requests, results]);
 }
 
-/** The catalog's cards for `cardIds`, aligned: `null` for an id it doesn't hold. */
+/** A chunk's answer, converted once: the same reply array hands back the same cards. */
+const convertedChunks = new WeakMap<object, (Card | null)[]>();
+
+/**
+ * The catalog's cards for `cardIds`, aligned: `null` for an id it doesn't hold.
+ *
+ * NEO-815: the ids are split into chunks of `CARDS_PER_CALL` by
+ * `assignStableChunks`, so an id keeps the chunk it was first given. A box
+ * that pages in 200 lines at a time then changes only its last chunk per
+ * page, instead of every chunk (the ids used to be re-cut from the sorted
+ * list, which re-read the whole box on every page).
+ */
 function useCatalogCards(cardIds: readonly string[] | null): (Card | null)[] | undefined {
   const key = cardIds ? cardIds.join("\n") : null;
-  const requests = useMemo(() => {
-    const ids = key ? key.split("\n") : [];
-    return Object.fromEntries(
-      chunk(ids, CARDS_PER_CALL).map((part, i) => [String(i), { query: api.collectionCatalog.cards, args: { cardIds: part } }]),
-    );
-  }, [key]);
+  const ids = useMemo(() => (key === null ? null : key === "" ? [] : key.split("\n")), [key]);
+  // The assignment is remembered between renders (append-only, so a render that is thrown away leaves it harmless).
+  const [placed] = useState(() => ({ chunks: [] as string[][] }));
+  const chunks = useMemo(() => {
+    if (ids) placed.chunks = assignStableChunks(placed.chunks, ids, CARDS_PER_CALL);
+    return placed.chunks;
+  }, [placed, ids]);
+  const requests = useMemo(
+    () =>
+      Object.fromEntries(
+        chunks.map((part, i) => [String(i), { query: api.collectionCatalog.cards, args: { cardIds: part } }]),
+      ),
+    [chunks],
+  );
   const results = useQueries(requests);
   return useMemo(() => {
-    if (key === null) return undefined;
-    if (key === "") return [];
-    const out: (Card | null)[] = [];
-    for (let i = 0; i < Object.keys(requests).length; i++) {
+    if (ids === null) return undefined;
+    if (ids.length === 0) return [];
+    const byId = new Map<string, Card | null>();
+    for (let i = 0; i < chunks.length; i++) {
       const part = results[String(i)] as (CatalogCardWithPath | null)[] | undefined | Error;
       if (part === undefined) return undefined;
       if (part instanceof Error) throw part;
-      out.push(...part.map(toCardWithPath));
+      let cards = convertedChunks.get(part);
+      if (!cards) {
+        cards = part.map(toCardWithPath);
+        convertedChunks.set(part, cards);
+      }
+      chunks[i].forEach((id, j) => byId.set(id, cards[j] ?? null));
     }
-    return out;
-  }, [key, requests, results]);
+    return ids.map((id) => byId.get(id) ?? null);
+  }, [ids, chunks, results]);
 }
 
 function toCards(raws: CatalogCardWithPath[]): Card[] {
@@ -481,6 +518,21 @@ function toCopy(raw: RawCopy, homes?: Homes): Copy {
   };
 }
 
+const copiesMade = new WeakMap<object, { homes: Homes | undefined; copy: Copy }>();
+
+/**
+ * `toCopy`, made once per row the server sent (and per shelf it was read against). A page that lands
+ * leaves the pages before it as the same rows, so a box of thousands of lines hands its tiles the same
+ * `Copy` objects they already drew, and they are not drawn again (NEO-815).
+ */
+function toCopyOnce(raw: RawCopy, homes?: Homes): Copy {
+  const made = copiesMade.get(raw);
+  if (made && made.homes === homes) return made.copy;
+  const copy = toCopy(raw, homes);
+  copiesMade.set(raw, { homes, copy });
+  return copy;
+}
+
 /**
  * A shelf row as the view reads it. NEO-362: a stored rule is a real smart
  * binder's (`smartRule`, a home), never the demo's self-filling `rule`.
@@ -508,6 +560,8 @@ function toContainer(raw: RawContainer): Container {
     ...(raw.kind === "box" && raw.listedOnMarketplaces === false ? { listedOnMarketplaces: false } : {}),
     // NEO-765: only a box carries it, and only once switched on.
     ...(raw.kind === "box" && raw.sortBySet === true ? { sortBySet: true as const } : {}),
+    // NEO-815: only a box with counts to build or built carries it.
+    ...(raw.kind === "box" && raw.sections ? { sections: raw.sections } : {}),
   };
 }
 
@@ -617,6 +671,7 @@ function toDrillItem(level: DrillLevel, raw: RawDrillItem): DrillItem {
     id: raw._id,
     level,
     name: raw.name,
+    ...(raw.displayName ? { displayName: raw.displayName } : {}),
     ...(raw.level === "variantType" ? { kind: raw.kind ?? "other" } : {}),
     ...(isChecklist ? { variantId: raw._id } : {}),
     ...(cardBearing ? { cardCount: raw.cardCount, baseCardCount: raw.baseCardCount } : {}),
@@ -1060,24 +1115,66 @@ export const CONVEX_DATA: CollectionData = {
     const isTrade = row?.system === "trade";
     const listable = !!row && !isTrade && row.system !== "want";
     const limit = limitOf(options?.limit, CONTAINER_COPIES_DEFAULT_LIMIT);
+    // NEO-815: a box reads `boxLines`, 200 lines a page and never its own container
+    // document, so a count patch (every write makes one) re-runs no page of a box
+    // being watched. Every other container keeps `copiesInContainer`.
+    const isBox = listable && row.kind === "box";
     const inContainer = usePagedUpTo(
       api.collection.copiesInContainer,
-      listable ? { containerId: row!._id } : "skip",
+      listable && !isBox ? { containerId: row!._id } : "skip",
       limit,
+    );
+    const boxPages = usePagedUpTo(
+      api.collection.boxLines,
+      isBox ? { containerId: row!._id } : "skip",
+      limit,
+      BOX_LINES_PAGE,
     );
     const trade = usePagedUpTo(api.collection.tradeCopies, isTrade ? {} : "skip", limit);
     return useMemo((): ContainerCopies | undefined => {
       if (containerId === null || row === undefined || !homes) return undefined;
       if (row === null || row.system === "want") return { copies: [], truncated: false };
-      const pages = isTrade ? trade : inContainer;
+      const pages = isTrade ? trade : isBox ? boxPages : inContainer;
       if (pages === undefined) return undefined;
-      const copies = pages.results.slice(0, limit).map((r) => toCopy(r, homes));
+      const copies = pages.results.slice(0, limit).map((r) => toCopyOnce(r, homes));
       return {
         // The trade pile spans collection and inventory: box copies stay (`inCollection` in `./store`).
         copies: bySlot(copies),
         truncated: pages.results.length > limit || !pages.exhausted,
       };
-    }, [containerId, row, isTrade, trade, inContainer, limit, homes]);
+    }, [containerId, row, isTrade, isBox, trade, boxPages, inContainer, limit, homes]);
+  },
+
+  /**
+   * NEO-815 — a box of more than `BIG_BOX_LINES` lines. The counts are ONE subscribed document (`boxSectionsState`);
+   * everything else is read once, on demand, through the one client (`ownerReader`), so a write to the box re-runs
+   * nothing big. An absent or unfinished build is started here, idempotently.
+   */
+  useBigBox(containerId, options) {
+    const state = useQuery(api.boxPages.boxSectionsState, containerId ? { containerId } : "skip");
+    const convex = useConvex();
+    const homes = useHomes();
+    const ensure = useMutation(api.collectionBoxSections.ensureBoxSections);
+    const homesRef = useRef(homes);
+    useEffect(() => {
+      homesRef.current = homes;
+    });
+    const reader = useMemo(() => ownerReader(convex, containerId, homesRef), [convex, containerId]);
+    const id = containerId as Id<"collectionContainers"> | null;
+    return useBigBoxWindow({
+      boxId: containerId,
+      state,
+      reader,
+      sorted: options.sorted,
+      find: options.find,
+      refresh: options.refresh,
+      start: () => {
+        if (id) void ensure({ containerId: id }).catch(() => undefined);
+      },
+      rebuild: () => {
+        if (id) void ensure({ containerId: id, rebuild: true }).catch(() => undefined);
+      },
+    }) as BigBoxHandle | undefined;
   },
 
   useTradeCopies(options) {
@@ -1255,6 +1352,37 @@ export const CONVEX_DATA: CollectionData = {
   },
 };
 
+/**
+ * NEO-815 — what a big box reads on demand: pages of one pile, the section list and the labels, as the desk's own
+ * types. A copy is made once per row the server sent (`toCopyOnce`); the collector's own cards among a page's lines
+ * are hydrated through `privateCards`.
+ */
+function ownerReader(convex: ReturnType<typeof useConvex>, containerId: string | null, homes: { current: Homes | undefined }): BigBoxReader {
+  const id = containerId ?? "";
+  return {
+    async page(pile, fromSet, cursor, numItems) {
+      const raw = await convex.query(api.boxPages.boxSectionPage, {
+        containerId: id,
+        pile,
+        ...(fromSet ? { fromSet } : {}),
+        cursor,
+        numItems,
+      });
+      const cards = toCards(raw.cards);
+      for (const part of chunk(raw.ownCardIds, CARDS_PER_CALL)) {
+        const own = await convex.query(api.collectionRequests.privateCards, { ids: part });
+        for (const row of own) {
+          const card = row ? toOwnCard(row) : null;
+          if (card) cards.push(card);
+        }
+      }
+      return { copies: raw.copies.map((c) => toCopyOnce(c, homes.current)), cards, cursor: raw.cursor, done: raw.done };
+    },
+    sectionList: (cursor) => convex.query(api.boxPages.boxSectionList, { containerId: id, cursor }),
+    labels: (variantIds) => convex.query(api.collectionCatalog.boxSectionLabels, { variantIds }),
+  };
+}
+
 function limitOf(limit: number | undefined, fallback: number): number {
   return Math.max(1, Math.floor(limit ?? fallback));
 }
@@ -1407,20 +1535,22 @@ function useScopedHome(): RawCopy["homeId"] | undefined {
 
 /**
  * A paginated read, loaded page by page until it holds `limit` rows or runs
- * out. `undefined` until the first page is in (and for `"skip"`).
+ * out. `undefined` until the first page is in (and for `"skip"`). `pageSize`
+ * is the rows a page asks for (default `PAGE_SIZE`; a box's lines take 200).
  */
 function usePagedUpTo<Query extends PaginatedQueryReference>(
   query: Query,
   args: PaginatedQueryArgs<Query> | "skip",
   limit: number,
+  pageSize = PAGE_SIZE,
 ): { results: PaginatedQueryItem<Query>[]; exhausted: boolean } | undefined {
-  const pages = usePaginatedQuery(query, args, { initialNumItems: Math.min(PAGE_SIZE, limit) });
+  const pages = usePaginatedQuery(query, args, { initialNumItems: Math.min(pageSize, limit) });
   const canLoadMore = pages.status === "CanLoadMore";
   const count = pages.results.length;
   const { loadMore } = pages;
   useEffect(() => {
-    if (canLoadMore && count < limit) loadMore(Math.min(PAGE_SIZE, limit - count));
-  }, [canLoadMore, count, limit, loadMore]);
+    if (canLoadMore && count < limit) loadMore(Math.min(pageSize, limit - count));
+  }, [canLoadMore, count, limit, loadMore, pageSize]);
   const skipped = args === "skip";
   const loading = pages.status === "LoadingFirstPage";
   const exhausted = pages.status === "Exhausted";
@@ -1745,6 +1875,7 @@ function applyChange(local: OptimisticLocalStore, change: Change) {
     local.setQuery(api.collection.copiesInVariant, args, patchRows(value!, change, keepFor(args), true));
   }
   patchPaged(local, api.collection.copiesInContainer, change, (args) => (r) => r.homeId === args.containerId);
+  patchPaged(local, api.collection.boxLines, change, (args) => (r) => r.homeId === args.containerId);
   patchPaged(local, api.collection.tradeCopies, change, () => (r) => r.upForTrade === true);
   patchInventory(local, change, ofCard === undefined ? undefined : patchRows(ofCard, change, () => true, true));
 
@@ -1878,6 +2009,7 @@ function cardRows(local: OptimisticLocalStore, cardId: string): RawCopy[] {
   };
   for (const { value } of local.getAllQueries(api.collection.copiesInVariant)) take(value);
   for (const pages of pageGroups(local, api.collection.copiesInContainer).values()) for (const p of pages) take(p.value.page);
+  for (const pages of pageGroups(local, api.collection.boxLines).values()) for (const p of pages) take(p.value.page);
   for (const pages of pageGroups(local, api.collection.tradeCopies).values()) for (const p of pages) take(p.value.page);
   return [...out.values()];
 }
@@ -3332,6 +3464,7 @@ function useConvexListing(): ListingExtension {
   const convex = useConvex();
   const sync = useMutation(api.listingSync.syncVariant);
   const setListedBase = useMutation(api.collectionContainers.setContainerListed);
+  const orderSticker = useMutation(api.orderSticker.forSale);
   // The box's setting flips on the shelf at once; the server's answer settles it.
   const setListed = useMemo(
     () =>
@@ -3359,6 +3492,7 @@ function useConvexListing(): ListingExtension {
       useGate: useListingGateQuery,
       useEbaySetup: useEbaySetupQuery,
       useCardListedOn: useCardListedOnQuery,
+      orderSticker: (saleId) => orderSticker({ saleId: saleId as Id<"marketplaceSales"> }),
       async syncVariant(variantId) {
         const { queued, ignored } = await sync({ variantId: variantId as Id<"selectorOptions"> });
         return { queued, ...(ignored ? { ignored } : {}) };
@@ -3375,7 +3509,7 @@ function useConvexListing(): ListingExtension {
         return toSetProblems(raw);
       },
     }),
-    [convex, sync, setListed],
+    [convex, sync, setListed, orderSticker],
   );
 }
 

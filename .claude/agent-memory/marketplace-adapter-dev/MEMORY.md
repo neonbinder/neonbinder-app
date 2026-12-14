@@ -137,5 +137,6 @@
 - [Suggestions table pin: owner module only](reference_mlb_sync_suggestions_pin_owner_module.md) — one-off row tools go in mlbSyncSuggestions.ts; delete a doubled group together
 - [College twin rule needs same-name runs in one call](reference_college_twin_rule_needs_same_name_runs_in_one_call.md) — group rows by name, cut parts at runs, snap the preview not consumed; paged group deletes from lowest id
 - [fake-bsc needs npm ci](reference_fake_bsc_worktree_needs_npm_ci.md) — no node_modules anywhere; tests read dist/ so build first; non-capture ops skip sample/drift rows
+- [Side-read failure stores order, holds cursor](pattern_side_read_failure_stores_order_and_holds_cursor.md) — per-order extra read: store without, stop extra reads, finish(undefined) after the loop
 - [Fake control needs a hop chain](reference_fake_control_needs_a_hop_chain.md) — spec helper = hop page + testing.ts + fakeBsc.ts action; fake-bsc nvmrc 22, npm ci in the worktree
 - [Header Number(null) is 0](reference_header_number_null_is_zero.md) — Retry-After parsed with Number() reads a missing header as 0 = no wait; check null + digits first

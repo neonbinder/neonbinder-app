@@ -16,6 +16,7 @@ import {
   compareBoxes,
   compareDefault,
   copiesLeft,
+  distinctOrders,
   filterRows,
   isPulled,
   listedTitle,
@@ -53,6 +54,8 @@ function card(opts: {
   kind?: VariantKind;
   name?: string;
   insertName?: string;
+  displayName?: string;
+  insertDisplayName?: string;
 }): Card {
   const season = opts.season ?? "2026";
   const setId = opts.setId ?? "s1";
@@ -72,6 +75,8 @@ function card(opts: {
       kind,
       name: kind === "base" ? null : (opts.name ?? null),
       insertName: opts.insertName ?? null,
+      displayName: opts.displayName ?? null,
+      insertDisplayName: opts.insertDisplayName ?? null,
       printRun: null,
       order: 0,
       path: { typeId: "t", variantId: null, subVariantId: null },
@@ -646,6 +651,26 @@ describe("NEO-522: the variant tag", () => {
     });
   });
 
+  it("tags a Display Name in place of the full name, and drops an insert the parallel already says (NEO-816)", () => {
+    expect(tagOf(card({ number: "1", kind: "insert", name: "Wicked Power Autographs", displayName: "Wicked Power" }))).toEqual({
+      text: "Wicked Power",
+      role: "insert",
+      kind: "Insert",
+    });
+    expect(tagOf(card({ number: "1", kind: "parallel", name: "Anime Kanji", insertName: "Anime" }))?.text).toBe("Anime Kanji");
+    const insertName = "1991 Topps Baseball 35th Anniversary (Series One)";
+    const name = '1991 Topps Baseball 35th Anniversary"The Real One" (Series One)';
+    expect(tagOf(card({ number: "1", kind: "parallel", name, insertName }))?.text).toBe(`${insertName} ${name}`);
+  });
+
+  it("sorts and groups on full names whatever Display Names say (NEO-816)", () => {
+    const zulu = card({ number: "1", kind: "insert", name: "Alpha", displayName: "Zulu" });
+    const alpha = card({ number: "1", kind: "insert", name: "Bravo", displayName: "Alpha" });
+    const rows = mergeLines([line(alpha), line(zulu)]);
+    expect(sortRows(rows, null).map((r) => rowFacts(r)?.variantName)).toEqual(["Alpha", "Bravo"]);
+    expect(sortRows(rows, null).map((r) => variantTag(rowFacts(r)!)?.text)).toEqual(["Zulu", "Alpha"]);
+  });
+
   it("says the kind when the variant has no name, and never twice", () => {
     expect(tagOf(card({ number: "1", kind: "insert" }))).toEqual({ text: "Insert", role: "insert", kind: null });
   });
@@ -1211,5 +1236,25 @@ describe("NEO-590: filing a card-less sale by its title", () => {
     const rows = mergeLines([title("2024 Prizm Zork", FOOTBALL)]);
     expect(filterRows(rows, { text: "zork" })).toHaveLength(1);
     expect(filterRows(rows, { text: "#" })).toHaveLength(0);
+  });
+});
+
+describe("NEO-810: distinctOrders", () => {
+  const o = (id: string, venue: string, number: string): PickOrder => ({ id, venue, number });
+  const on = (order: PickOrder) => line(null, { order });
+
+  it("lists each order once, by id, in the natural order of its label", () => {
+    const orders = distinctOrders([
+      on(o("e10", "eBay", "12-10")),
+      on(o("b1", "BSC", "88213")),
+      on(o("e2", "eBay", "12-2")),
+      on(o("e10", "eBay", "12-10")),
+      on(o("b1", "BSC", "88213")),
+    ]);
+    expect(orders.map((x) => x.id)).toEqual(["b1", "e2", "e10"]);
+  });
+
+  it("is empty for an empty list", () => {
+    expect(distinctOrders([])).toEqual([]);
   });
 });

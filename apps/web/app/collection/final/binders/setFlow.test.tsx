@@ -17,6 +17,8 @@ function card(opts: {
   kind?: VariantKind;
   name?: string;
   insertName?: string;
+  displayName?: string;
+  insertDisplayName?: string;
   player?: string;
 }): Card {
   const kind = opts.kind ?? "base";
@@ -38,6 +40,8 @@ function card(opts: {
       kind,
       name: kind === "base" ? null : (opts.name ?? null),
       insertName: opts.insertName ?? null,
+      displayName: opts.displayName ?? null,
+      insertDisplayName: opts.insertDisplayName ?? null,
       printRun: null,
       order: 0,
       path: { typeId: "t", variantId: null, subVariantId: null },
@@ -116,6 +120,34 @@ describe("setFlow: Jason's sequence", () => {
       "Insert divider: All Pro",
       "Insert parallel divider: NAP Holo",
       "Insert divider: Zed",
+    ]);
+  });
+});
+
+describe("setFlow: Display Names (NEO-816)", () => {
+  it("shows a Display Name on the divider, and files the section by the full name", () => {
+    const zulu = card({ kind: "insert", name: "Alpha", displayName: "Zulu" });
+    const bravo = card({ kind: "insert", name: "Bravo", displayName: "Alpha" });
+    const gold = card({ kind: "parallel", name: "Gold Refractor", displayName: "Gold", insertName: "Alpha", insertDisplayName: "Zulu" });
+    const withNames = trace([copyOf(bravo), copyOf(gold), copyOf(zulu)], [zulu, bravo, gold]).filter((l) => l.includes("divider"));
+    expect(withNames).toEqual(["Set divider: 2026 Topps", "Insert divider: Zulu", "Insert parallel divider: Zulu Gold", "Insert divider: Alpha"]);
+    // Same order as the full names alone (Alpha, Alpha Gold Refractor, Bravo).
+    const plain = [card({ kind: "insert", name: "Alpha" }), card({ kind: "insert", name: "Bravo" }), card({ kind: "parallel", name: "Gold Refractor", insertName: "Alpha" })];
+    expect(trace(plain.map((c) => copyOf(c)), plain).filter((l) => l.includes("divider"))).toEqual([
+      "Set divider: 2026 Topps",
+      "Insert divider: Alpha",
+      "Insert parallel divider: Alpha Gold Refractor",
+      "Insert divider: Bravo",
+    ]);
+  });
+
+  it("does not repeat the insert on a parallel divider that already says it", () => {
+    const anime = card({ kind: "insert", name: "Anime" });
+    const kanji = card({ kind: "parallel", name: "Anime Kanji", insertName: "Anime" });
+    expect(trace([copyOf(anime), copyOf(kanji)], [anime, kanji]).filter((l) => l.includes("divider"))).toEqual([
+      "Set divider: 2026 Topps",
+      "Insert divider: Anime",
+      "Insert parallel divider: Anime Kanji",
     ]);
   });
 });
