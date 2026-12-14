@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { setLabel } from "../data/labels";
-import { fits, MIN_EDGE, planRow, type RowPlan, type Section, type TileKind } from "./boxStack";
+import { fits, MAX_AHEAD, MIN_EDGE, planRow, type RowPlan, type Section, type TileKind } from "./boxStack";
 import { rowName, type CardsById } from "./model";
 import type { FlowTile } from "./setFlow";
 
@@ -35,6 +35,12 @@ export interface StackSlot {
   edge: boolean;
 }
 
+/**
+ * A row's plan, and whether its piled cards are only ever an edge: the row as it stands, or as it could end up if every
+ * line the box has yet to read landed in it (NEO-815).
+ */
+export type PlannedRow = RowPlan & { thin?: boolean };
+
 const inSection = (section: Section | null, i: number) => section !== null && i >= section.start && i < section.end;
 
 type DividerTile = Extract<FlowTile, { kind: "divider" }>;
@@ -53,6 +59,7 @@ export function useBoxStack({
   width,
   tilesIn,
   cards,
+  unread = 0,
 }: {
   /** Another box, or the same box sorted the other way, stacks again whatever was spread out. */
   boxId: string;
@@ -62,6 +69,13 @@ export function useBoxStack({
   /** How many tiles (cards and, in a sorted box, dividers) a row holds. */
   tilesIn: (row: number) => number;
   cards: CardsById;
+  /**
+   * NEO-815: how many lines the box holds that are not drawn yet (its stored count less the lines in hand). A box
+   * reads itself in pages, so a row that is a hundred cards wide now can be a thousand by the last page; if it drew
+   * its piled cards whole until then, they would flip to edges as the pages land. Every row is planned once more as
+   * if they all came to it, and a pile that would be edges then is edges from the first paint. 0 when all is read.
+   */
+  unread?: number;
 }) {
   /** Said when a row is spread out (and, for the owner, when an Alt+arrow hop has nowhere to go). */
   const [said, setSaid] = useState("");
@@ -105,13 +119,23 @@ export function useBoxStack({
   const status = spread !== null && fits(tilesIn(spread.row), width) && said === spread.said ? "" : said;
 
   /** How a row is drawn: as it always was when it fits (or is spread out), stacked when it does not. */
-  const planOf = (row: number, kinds: readonly TileKind[], at = -1) =>
-    planRow(kinds, width, spread?.row === row && spread.section === null, at >= 0 ? at : null);
-  const slotOf = (plan: RowPlan, row: number, i: number, n: number, front = i === 0): StackSlot | undefined => {
+  const planOf = (row: number, kinds: readonly TileKind[], at = -1): PlannedRow => {
+    const open = spread?.row === row && spread.section === null;
+    const section = at >= 0 ? at : null;
+    const plan = planRow(kinds, width, open, section);
+    if (plan.mode !== "stacked") return plan;
+    // The row as it will be once what is unread has landed (`unread`): a pile that is edges then is edges now.
+    const ahead =
+      unread > 0
+        ? planRow([...kinds, ...Array.from({ length: Math.min(unread, MAX_AHEAD) }, (): TileKind => "card")], width, open, section)
+        : plan;
+    return { ...plan, thin: ahead.mode === "stacked" && (ahead.edge !== null || ahead.step < MIN_EDGE) };
+  };
+  const slotOf = (plan: PlannedRow, row: number, i: number, n: number, front = i === 0): StackSlot | undefined => {
     if (plan.mode !== "stacked") return undefined;
     const pile = !inSection(plan.spread, i);
     // Only an edge shows when the row is collapsed to strips (dividers edge-on) or its cards step by under `MIN_EDGE`.
-    return { z: n - i, pile, row, edge: pile && !front && (plan.edge !== null || plan.step < MIN_EDGE) };
+    return { z: n - i, pile, row, edge: pile && !front && (plan.thin ?? (plan.edge !== null || plan.step < MIN_EDGE)) };
   };
   /** What is spread out in this row: the whole row, a divider's section, or nothing. */
   const spreadOf = (row: number) => (spread?.row === row ? (spread.section === null ? "row" : "section") : null);
@@ -134,7 +158,7 @@ export function useBoxStack({
    * A card in a row: its slot, and (in a box sorted by set) what a press on it does while it is piled: as its divider's
    * press does, the divider heading its section.
    */
-  const copyTile = (plan: RowPlan, row: number, i: number, list: readonly FlowTile[]) => {
+  const copyTile = (plan: PlannedRow, row: number, i: number, list: readonly FlowTile[]) => {
     const slot = slotOf(plan, row, i, list.length, i === 0 || list[i - 1].kind === "divider");
     let d = i - 1;
     while (d >= 0 && list[d].kind !== "divider") d--;
@@ -143,7 +167,7 @@ export function useBoxStack({
     return { slot, onSection };
   };
   /** A divider in a row: present only when the row stacks, where it is a button. */
-  const dividerSpread = (plan: RowPlan, row: number, i: number, list: readonly FlowTile[], t: DividerTile): DividerSpread | undefined => {
+  const dividerSpread = (plan: PlannedRow, row: number, i: number, list: readonly FlowTile[], t: DividerTile): DividerSpread | undefined => {
     const slot = slotOf(plan, row, i, list.length);
     return slot
       ? { z: slot.z, pile: slot.pile, open: spread?.row === row && spread.section === t.key, onPress: () => toggleSection(row, t, setBehind(list, i)) }

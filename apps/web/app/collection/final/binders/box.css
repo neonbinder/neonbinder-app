@@ -17,6 +17,9 @@
   --kraft-edge: #8a8170;
   --kraft-ink: #3a3226;
   --kraft-well: #c9bc9d;
+  /* NEO-815: the pale stock of a card's edge, and the dark seam between two of them. */
+  --kraft-stock: #f1eee3;
+  --kraft-seam: #5f5441;
 }
 
 /* ------------------------------------------------------ the shelf's box end */
@@ -310,13 +313,17 @@ button.nb-longbox {
 
 /*
  * NEO-815: a piled card of which only a hairline shows (a row collapsed to edges, not its section's front card) is
- * drawn as the paper edge of a card, not a whole card: a 5,000-line box is five thousand of them.
+ * drawn as the paper edge of a card, not a whole card: a 5,000-line box is five thousand of them. Cards packed in a
+ * box seen from above read as pale stock with a dark seam between each, so every edge is light card stock with a
+ * seam down its right side (the strip that shows of a card sliding under the one in front of it). The seam is
+ * 3.5:1 or more against the row's kraft, in both themes (the box keeps its colours).
  */
 .nb-box-edge {
   display: block;
   width: 100%;
   height: 100%;
-  background: #f1eee3;
+  background: var(--kraft-stock);
+  box-shadow: inset -1px 0 0 var(--kraft-seam);
 }
 
 /* A card standing in the row: its top shows, it lifts when pointed at. */
@@ -704,6 +711,35 @@ button.nb-longbox {
   border-left: 1px solid var(--kraft-hi);
   pointer-events: none;
 }
+/*
+ * NEO-815: dense (cards stepping by under `SEAM_AT`, a pixel or less each): a seam per card cannot resolve and would
+ * turn the pile to mud. The pile is one texture on the row's list instead, light stock with a seam every 3px and a
+ * fainter one every 7px so it does not read as a barcode, under the cards (an edge draws nothing of its own, so the list shows through each, and the whole cards of the
+ * pile, the front card and a focused or found one among them, stand on top of it). It covers the height of a face,
+ * from the bottom in a sorted box (its tiles stand on the floor) and from the top otherwise. A spread-out section
+ * wraps the row (`--wrap`) and leaves it be: the texture would cross lines that hold other cards.
+ */
+.nb-box-cards--dense:not(.nb-box-cards--wrap) {
+  --face-h: 66px;
+  background-image:
+    linear-gradient(to bottom, rgba(58, 50, 38, 0.18), transparent 25%),
+    repeating-linear-gradient(to right, transparent 0 5px, rgba(58, 50, 38, 0.5) 5px 6px, transparent 6px 7px),
+    repeating-linear-gradient(to right, var(--kraft-stock) 0 2px, var(--kraft-seam) 2px 3px);
+  background-size: 100% var(--face-h);
+  background-repeat: no-repeat;
+  background-position: left top;
+  background-origin: content-box;
+  background-clip: content-box;
+}
+.nb-box--sorted .nb-box-cards--dense:not(.nb-box-cards--wrap) {
+  --face-h: calc(72px * 7 / 5);
+  background-position: left bottom;
+}
+.nb-box-cards--dense:not(.nb-box-cards--wrap) .nb-box-edge {
+  background: none;
+  box-shadow: none;
+}
+
 /* A section's front card: the one first in the row, or right after a divider. */
 .nb-box-cards--edge > .nb-box-card[data-pile]:first-child,
 .nb-box-cards--edge > .nb-box-divcard[data-pile] + .nb-box-card[data-pile] {

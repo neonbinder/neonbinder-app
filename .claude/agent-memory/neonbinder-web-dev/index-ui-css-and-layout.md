@@ -51,3 +51,4 @@ Radix, Tailwind, theming, sticky/scroll layout, wrapping, Clerk appearance and d
 - [OG image from real components](reference_og_image_render_from_real_components.md) — scratch Vite config + harness + Playwright shot; .p2-desk container-type collapses wrappers; posterize PNG with Pillow
 - [Stacked row: one ul keeps focus](reference_stacked_row_one_ul_keeps_focus.md) — compact/spread layouts as classes + data-pile/--z/--step on ONE ul, never reparent tiles; grid-track width measure; dnd-kit swallowed click leaks into next test
 - [FeatureValueControl default placeholder is a dash](reference_featurevaluecontrol_default_placeholder_is_a_dash.md) — omit placeholder = "—"; pass "" for a truly blank row; split display label from sort key
+- [Pile texture on the list, load flash](reference_pile_texture_on_the_list_and_load_flash.md) — one gradient on the row ul for sub-pixel piles; face-to-edge flash = pages landing, plan with unread lines

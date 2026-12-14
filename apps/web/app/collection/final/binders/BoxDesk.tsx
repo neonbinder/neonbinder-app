@@ -20,12 +20,12 @@ import NeonButton from "@/components/modules/NeonButton";
 import CardFace from "../../prototypes/_shared/CardFace";
 import { useCardImage } from "../data/cardImages";
 import { cardCaption, cardNumberLine } from "../captions";
-import { BOX_ROWS, type Card, type Container, type Copy, type CopyId } from "../data/types";
+import { BOX_ROWS, type Card, type Container, type ContainerCount, type Copy, type CopyId } from "../data/types";
 import { binderText, lineNames, type NamedBinder } from "../lineItems";
 import { VARIANT_CHIP } from "@/lib/variants/colours";
 import { copyDragId, rowDropId, unsortedDropId } from "./dnd";
 import IdTooltip, { IdLines } from "./IdTooltip";
-import { SIDEWAYS_AT, type RowPlan, type TileKind } from "./boxStack";
+import { SEAM_AT, SIDEWAYS_AT, type RowPlan, type TileKind } from "./boxStack";
 import { boxOrder, boxRows, havePocketLabel, rowName, shortName, type CardsById } from "./model";
 import RowToggle from "./RowToggle";
 import { flowRows, setFlow, type FlowTile } from "./setFlow";
@@ -166,7 +166,7 @@ export default function BoxDesk({
   const tilesIn = (row: number) => (flow ? flow[row]?.length : rows[row]?.length) ?? 0;
   // What is spread out, said and planned (NEO-805): shared with a visitor's box (`useBoxStack`).
   // `said` also carries an Alt+arrow hop that has nowhere to go.
-  const stack = useBoxStack({ boxId: box.id, sorted, width, tilesIn, cards });
+  const stack = useBoxStack({ boxId: box.id, sorted, width, tilesIn, cards, unread: unreadLines(box.count, copies.length) });
   const { setSaid, status, restack, spreadRow, toggleRow, planOf, slotOf, spreadOf } = stack;
 
   // After a move the card is drawn in another row (a new element), so focus
@@ -594,7 +594,7 @@ function StackRow({
         stacked
           ? ` nb-box-cards--stacked${stacked.edge !== null ? " nb-box-cards--edge" : ""}${
               stacked.edge !== null && stacked.edge < SIDEWAYS_AT ? " nb-box-cards--sideways" : ""
-            }${sectionOpen ? " nb-box-cards--wrap" : ""}`
+            }${stacked.step < SEAM_AT ? " nb-box-cards--dense" : ""}${sectionOpen ? " nb-box-cards--wrap" : ""}`
           : sorted && spreadHere === "row"
             ? " nb-box-cards--press"
             : ""
@@ -675,6 +675,11 @@ function hop(slot: number | undefined, dir: -1 | 1): number | null | undefined {
   const to = at + dir;
   if (to < 0 || to > BOX_ROWS) return undefined;
   return to === BOX_ROWS ? null : to;
+}
+
+/** NEO-815: the lines a box holds that its desk has not drawn yet, by the box's stored count (0 when it has none). */
+function unreadLines(count: ContainerCount | null | undefined, read: number): number {
+  return count ? Math.max(0, count.lines - read) : 0;
 }
 
 /**
@@ -849,7 +854,7 @@ const BoxCard = memo(function BoxCard({
 // ---------------------------------------------------------------------------
 
 interface ReadOnlyBoxDeskProps {
-  box: Pick<Container, "name">;
+  box: Pick<Container, "name"> & { count?: ContainerCount | null };
   /** The box's copies, up to what the page has read. */
   copies: readonly Copy[];
   cards: CardsById;
@@ -907,7 +912,14 @@ export function ReadOnlyBoxDesk({
   const rootRef = useRef<HTMLDivElement>(null);
   // The width is read off the first row drawn; with none (every card loose) there is nothing to stack.
   const width = useRowWidth(rootRef, `${box.name}:${sorted ? "set" : "rows"}:${shown.length > 0}`);
-  const stack = useBoxStack({ boxId: box.name, sorted, width, tilesIn: (row) => lists[row]?.length ?? 0, cards });
+  const stack = useBoxStack({
+    boxId: box.name,
+    sorted,
+    width,
+    tilesIn: (row) => lists[row]?.length ?? 0,
+    cards,
+    unread: unreadLines(box.count, copies.length),
+  });
   const { status, restack, spreadRow, toggleRow, planOf, slotOf, spreadOf } = stack;
   const item = (copy: Copy, slot?: StackSlot, onSection?: () => void) => {
     const card = cards.get(copy.cardId);

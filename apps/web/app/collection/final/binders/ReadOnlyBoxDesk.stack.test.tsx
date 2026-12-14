@@ -53,10 +53,22 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-function Visitor({ copies, cards, sorted = false, onOpen }: { copies: Copy[]; cards: Card[]; sorted?: boolean; onOpen: (card: Card, copy: Copy) => void }) {
+function Visitor({
+  copies,
+  cards,
+  sorted = false,
+  onOpen,
+  count,
+}: {
+  copies: Copy[];
+  cards: Card[];
+  sorted?: boolean;
+  onOpen: (card: Card, copy: Copy) => void;
+  count?: { copies: number; lines: number };
+}) {
   return (
     <Theme>
-      <ReadOnlyBoxDesk box={BOX} copies={copies} cards={byId(cards)} truncated={false} onMore={vi.fn()} onOpen={onOpen} sorted={sorted} />
+      <ReadOnlyBoxDesk box={count ? { ...BOX, count } : BOX} copies={copies} cards={byId(cards)} truncated={false} onMore={vi.fn()} onOpen={onOpen} sorted={sorted} />
     </Theme>
   );
 }
@@ -181,6 +193,23 @@ describe("a visitor's stacked row in an unsorted box", () => {
     expect(isEdge(second)).toBe(true);
     act(() => tile(first).blur());
     expect(isEdge(first)).toBe(true);
+  });
+
+  it("a pile is drawn as edges from its first paint when the lines the box has yet to read could make it so (NEO-815)", () => {
+    measured.width = 150;
+    const settled = render(<Visitor copies={unsortedCopies} cards={unsortedCards} onOpen={vi.fn()} count={{ copies: 5, lines: 5 }} />);
+    expect(settled.container.querySelectorAll(".nb-box-edge")).toHaveLength(0);
+    settled.unmount();
+    render(<Visitor copies={unsortedCopies} cards={unsortedCards} onOpen={vi.fn()} count={{ copies: 65, lines: 65 }} />);
+    const edges = cardsIn(row(1)).map((t) => t.querySelector(".nb-box-edge") !== null);
+    expect(edges).toEqual([false, true, true, true]);
+  });
+
+  it("a pile whose cards step by under two pixels is dense (NEO-815)", () => {
+    measured.width = 94;
+    render(<Visitor copies={unsortedCopies} cards={unsortedCards} onOpen={vi.fn()} />);
+    expect(row(1).querySelector("ul")!.classList.contains("nb-box-cards--dense")).toBe(true);
+    expect(row(1).querySelectorAll(".nb-box-edge")).toHaveLength(3);
   });
 
   it("loose cards never stack, and wrap as they did", () => {

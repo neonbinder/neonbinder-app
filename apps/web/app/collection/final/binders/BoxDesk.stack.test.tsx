@@ -704,6 +704,43 @@ describe("a stacked row in a box sorted by set", () => {
     expect(document.querySelectorAll(".nb-box-edge").length).toBe(3);
   });
 
+  it("a pile is drawn as edges from its first paint when the lines the box has yet to read could make it so (NEO-815)", () => {
+    // Four cards step by 19px here, whole faces: nothing but these four lines in the box.
+    measured.width = 150;
+    const settled = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} box={{ ...BOX, count: { copies: 5, lines: 5 } }} />);
+    expect(settled.container.querySelectorAll(".nb-box-edge")).toHaveLength(0);
+    settled.unmount();
+    // The box holds sixty more lines, any of which could land in this row: the pile would be hairlines by the last page,
+    // so it is never drawn whole and then swapped.
+    const loading = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} box={{ ...BOX, count: { copies: 65, lines: 65 } }} />);
+    const edges = cardsIn(row(1)).map((t) => t.querySelector(".nb-box-edge") !== null);
+    expect(edges).toEqual([false, true, true, true]);
+    // The row is still drawn as it is now: the unread lines change what a card is drawn as, never where it stands.
+    expect(row(1).querySelector("ul")!.style.getPropertyValue("--step")).toBe("19.33px");
+    loading.unmount();
+  });
+
+  it("a pile whose cards step by under two pixels is dense: one texture of seams on the list, not a seam per card (NEO-815)", () => {
+    const dense = () => row(1).querySelector("ul")!.classList.contains("nb-box-cards--dense");
+    // 19px a card: whole faces, no texture.
+    measured.width = 150;
+    const a = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
+    expect(dense()).toBe(false);
+    a.unmount();
+    // 2.33px a card: edges with a seam of their own each.
+    measured.width = 99;
+    const b = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
+    expect(row(1).querySelectorAll(".nb-box-edge")).toHaveLength(3);
+    expect(dense()).toBe(false);
+    b.unmount();
+    // Under 2px a card: the texture, and the tiles stay the same tiles.
+    measured.width = 94;
+    render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
+    expect(dense()).toBe(true);
+    expect(row(1).querySelectorAll(".nb-box-edge")).toHaveLength(3);
+    expect(cardsIn(row(1))).toHaveLength(4);
+  });
+
   it("a focused card, and the card a hunt found, is drawn whole even when only its hairline shows (NEO-815)", () => {
     measured.width = 90;
     const view = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
@@ -735,6 +772,34 @@ describe("a stacked row in a box sorted by set", () => {
 
 // The stylesheet as text: ?raw on a .css comes back empty under the test CSS handling.
 const boxCss = readFileSync(join(__dirname, "box.css"), "utf8");
+
+describe("the edge of a buried card (NEO-815)", () => {
+  const token = (name: string) => boxCss.match(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "i"))![1];
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a: string, b: string) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  it("draws its seams at 3:1 or more against the row's kraft, and the stock lighter than the kraft", () => {
+    // The row's floor is --kraft-well, darkened by up to 8% black at its bottom.
+    const well = token("--kraft-well");
+    const darkest = `#${[1, 3, 5].map((i) => Math.round(parseInt(well.slice(i, i + 2), 16) * (1 - 0.08 * 0.3)).toString(16).padStart(2, "0")).join("")}`;
+    expect(contrast(token("--kraft-seam"), darkest)).toBeGreaterThanOrEqual(3);
+    expect(contrast(token("--kraft-stock"), token("--kraft-seam"))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("is a seam down each strip, and one texture on the list once a card is under SEAM_AT wide", () => {
+    expect(boxCss).toMatch(/\.nb-box-edge \{[^}]*box-shadow: inset -1px 0 0 var\(--kraft-seam\)/);
+    const dense = boxCss.match(/\.nb-box-cards--dense:not\(\.nb-box-cards--wrap\) \{([^}]*)\}/)![1];
+    expect(dense).toContain("repeating-linear-gradient");
+    // An edge draws nothing of its own there: the list's texture shows through it.
+    expect(boxCss).toMatch(/\.nb-box-cards--dense:not\(\.nb-box-cards--wrap\) \.nb-box-edge \{[^}]*background: none/);
+  });
+});
 
 describe("a stacked row, what the first audit left open", () => {
   const sortedCards = [...base, ...foil, ...extraFoils, ...hockey];
