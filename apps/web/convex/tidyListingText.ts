@@ -18,6 +18,7 @@ import {
 import { assessListingTitle, generateListingDescription } from "./features/generateListing";
 import { sameTitleCutReason, titleCutFields } from "./features/listingInputs";
 import { queueRetitledCardNow } from "./listingTitleRequeue";
+import { stickerCaptionFor } from "./lib/stickerCaption";
 
 type Card = Doc<"cardChecklist">;
 
@@ -51,6 +52,11 @@ type Card = Doc<"cardChecklist">;
  * the new assessment's every time (absent when the core fits), so a title that
  * fits now stops asking for a check.
  *
+ * NEO-831 — the sticker caption is rebuilt the same way, always, from the same
+ * inputs (`stickerCaptionFor`), unless `patch` already sets one (the call is the
+ * operator typing it, the way a title sent in the call is kept). A caption
+ * change never moves `titleChanged`: it is not a listing retitle.
+ *
  * The caller patches, then calls `queueRetitledCardNow` when `titleChanged`.
  */
 export async function rebuildListingText(
@@ -74,6 +80,10 @@ export async function rebuildListingText(
   }
   if (!sameTitleCutReason(cut.listingTitleCutReason, card.listingTitleCutReason)) {
     patch.listingTitleCutReason = cut.listingTitleCutReason;
+  }
+  if (patch.stickerCaption === undefined) {
+    const caption = stickerCaptionFor(inputs);
+    if (caption && caption !== card.stickerCaption) patch.stickerCaption = caption;
   }
   if (
     unresolved.players === 0 &&

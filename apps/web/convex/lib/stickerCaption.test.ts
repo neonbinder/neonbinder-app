@@ -5,7 +5,9 @@ import {
   normalizeStickerCaption,
   STICKER_CAPTION_FIT,
   STICKER_CAPTION_MAX,
+  gradedCaptionLevel,
   stickerCaptionFor,
+  stickerCaptionResult,
 } from "./stickerCaption";
 
 /**
@@ -80,9 +82,8 @@ describe("the full form and the drop order", () => {
     };
     expect(stickerCaptionFor(card)).toBe("Refractor Gold /25");
     expect(stickerCaptionFor({ ...card, parallelName: undefined })).toBe("Dugout Collection /25");
-    expect(stickerCaptionFor({ ...card, parallelName: undefined, printRun: undefined })).toBe(
-      "Dugout Collection Griffey",
-    );
+    // Rule 3: the insert and name are too long, so the number and name stand in.
+    expect(stickerCaptionFor({ ...card, parallelName: undefined, printRun: undefined })).toBe("#7 Griffey");
   });
 
   test("the # goes on its own, before a piece drops, when that is enough", () => {
@@ -109,7 +110,7 @@ describe("the 2-piece floor", () => {
       cardNumber: "9",
       playerNames: ["Ken Griffey Jr."],
       insertName: "Dugout Collection",
-    })).toBe("Dugout Collection Griffey");
+    })).toBe("#9 Griffey");
   });
 
   test("a floor still over 15 loses its #, silently", () => {
@@ -223,5 +224,81 @@ describe("normalizeStickerCaption", () => {
     for (const bad of ["a\u0000b", "a​b", "a‮b", "a\u0007b"]) {
       expect(normalizeStickerCaption(bad).ok).toBe(false);
     }
+  });
+});
+
+describe("Rule 3: number and name when insert and name are too long", () => {
+  test("1996 Score Dugout Collection #DC5 Thomas is #DC5 Thomas, blue", () => {
+    const card: ListingCardInputs = {
+      cardNumber: "DC5",
+      playerNames: ["Frank Thomas"],
+      year: "1996",
+      setName: "Score",
+      insertName: "Dugout Collection",
+    };
+    expect(stickerCaptionResult(card)).toEqual({ caption: "#DC5 Thomas", level: "check" });
+    expect(stickerCaptionFor(card)).toBe("#DC5 Thomas");
+  });
+
+  test("a parallel and name too long gives the number and name, blue", () => {
+    expect(
+      stickerCaptionResult({
+        cardNumber: "12",
+        playerNames: ["Cal Ripken Jr."],
+        parallelName: "Members Only Special Edition",
+        parallelIsRole: true,
+      }),
+    ).toEqual({ caption: "#12 Ripken", level: "check" });
+  });
+
+  test("an insert 'Members Only Special Edition' #12 Ripken is #12 Ripken, blue", () => {
+    expect(
+      stickerCaptionResult({
+        cardNumber: "12",
+        playerNames: ["Cal Ripken Jr."],
+        insertName: "Members Only Special Edition",
+      }),
+    ).toEqual({ caption: "#12 Ripken", level: "check" });
+  });
+
+  test("the # drops silently when only the number and name fit without it", () => {
+    expect(
+      stickerCaptionResult({
+        cardNumber: "1234",
+        playerNames: ["Hank Griffeyson"],
+        insertName: "Members Only Special Edition",
+      }),
+    ).toEqual({ caption: "1234 Griffeyson", level: "check" });
+  });
+
+  test("number and name still over 15 keeps the insert result, graded by length", () => {
+    const result = stickerCaptionResult({
+      cardNumber: "DC5",
+      playerNames: ["Hank Schlegelsteinhausenberg"],
+      insertName: "Dugout Collection",
+    });
+    expect(result.caption).toBe("Dugout Collection Schlegelsteinhausenberg");
+    expect(result.level).toBe("fix");
+  });
+
+  test("an insert and name that fit 15 are not touched, and neither are base or Gold /50", () => {
+    expect(stickerCaptionResult({ cardNumber: "7", playerNames: ["Ken Griffey Jr."], insertName: "Hit" })).toEqual({
+      caption: "Hit #7 Griffey",
+      level: "clean",
+    });
+    expect(stickerCaptionResult(griffey)).toEqual({ caption: "#38 Griffey", level: "clean" });
+  });
+
+  test("no number, no fallback: the insert result stands", () => {
+    expect(
+      stickerCaptionResult({ cardNumber: "", playerNames: ["Frank Thomas"], insertName: "Dugout Collection" }).caption,
+    ).toBe("Dugout Collection Thomas");
+  });
+
+  test("a stored caption is graded by the generator's level only while it is the generated text", () => {
+    const generated = { caption: "#DC5 Thomas", level: "check" as const };
+    expect(gradedCaptionLevel("#DC5 Thomas", generated)).toBe("check");
+    expect(gradedCaptionLevel("#DC5 Thomas!", generated)).toBe("clean");
+    expect(gradedCaptionLevel("x".repeat(18), generated)).toBe("check");
   });
 });

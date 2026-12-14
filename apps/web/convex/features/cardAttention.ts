@@ -41,6 +41,8 @@ import { printRunFromToken } from "../lib/bscAttributeTokens";
 import { LISTING_TITLE_MAX } from "./listingLimits";
 // NEO-743: a chip nothing defines is a blue check. Pure, like this module.
 import { unknownTagTokens, type AttributeTagMap } from "../lib/attributeTags";
+// NEO-831: the sticker caption's level, read live from the stored string. Pure.
+import { captionLevel } from "../lib/stickerCaption";
 
 /**
  * One thing a card still needs from a human.
@@ -192,6 +194,11 @@ export type AttentionCardRow = {
    * is raised); a stored row always has the field.
    */
   cardName?: string;
+  /**
+   * NEO-831 — the card's stored sticker caption. Read only by `captionOverLimit`,
+   * measured live (`captionLevel`); absent raises nothing.
+   */
+  stickerCaption?: string;
   /** NEO-645 — fields on which the sources still disagree. See the schema. */
   sourceDisagreements?: readonly TidyDisagreement[];
   /**
@@ -543,6 +550,12 @@ export type TidyAttentionItem =
   | { level: "fix"; kind: "autograph" }
   // The stored title is over eBay's cap (`titleAttentionItems`).
   | { level: "fix"; kind: "titleOverLimit"; length: number }
+  // NEO-831: the stored sticker caption is over 20 characters, which prints
+  // nowhere and saves nowhere. Pink like every pink (Jason, 2026-12-14: "Holds
+  // like other pinks"). A caption of 16 to 20 is a note on the Caption field
+  // only (`captionLevel` "check"); it is not an item here and never puts a card
+  // in the walk.
+  | { level: "fix"; kind: "captionOverLimit"; length: number }
   // ── blue ── (NEO-656: nothing is remembered as "seen"; a blue item shows
   // for as long as the data holds it)
   // J2: no stint covers the card's team by the card's year (read live, `LiveAttention`).
@@ -568,7 +581,7 @@ export type CardAttention = { level: AttentionLevel; items: TidyAttentionItem[] 
 /**
  * NEO-645 — everything this card has to say. Order is the tiles' order:
  * sources (2), players (3), name (3b), career (4), team (5), autograph (6),
- * print run (6b, NEO-710), unknown tags (6c, NEO-743), title (7).
+ * print run (6b, NEO-710), unknown tags (6c, NEO-743), title (7), caption (7b, NEO-831).
  *
  * NEO-656 — the career gap is read LIVE (`live.careerGaps`), never from the row.
  */
@@ -682,6 +695,12 @@ function allTidyItems(row: AttentionCardRow, live?: LiveAttention): TidyAttentio
     } else {
       items.push({ level: "check", kind: "variationOverLimit", length: t.length });
     }
+  }
+
+  // 7b — Caption (NEO-831). Over 20 characters only; 16 to 20 is the field's
+  // own blue note, not a stop.
+  if (row.stickerCaption !== undefined && captionLevel(row.stickerCaption) === "fix") {
+    items.push({ level: "fix", kind: "captionOverLimit", length: row.stickerCaption.length });
   }
   return items;
 }

@@ -204,7 +204,10 @@ describe("pickSourceValue — each name resolves the way the commit does", () =>
     expect(c.pendingPlayerNames).toBeUndefined();
     const attention = deriveCardAttention(c);
     expect(attention.items.some((i) => i.kind === "playerName")).toBe(false);
-    expect(attention.level).toBe("none");
+    // NEO-831: the walk's rebuild also writes the card's sticker caption, and
+    // "Judge & Carlos Soto" (the alias's surname cut, as the title cuts it) is
+    // over 20, so that one pink item is the caption's. Nothing else is left.
+    expect(attention.items.filter((i) => i.kind !== "captionOverLimit")).toEqual([]);
   });
 
   test("a name once ruled out is matched like any other: one exact match links (nothing remembers the ruling, B10)", async () => {

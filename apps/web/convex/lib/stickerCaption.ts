@@ -88,26 +88,72 @@ function render(
     .join(" ");
 }
 
+/** A generated caption and the level it is graded at, read live and never stored. */
+export type StickerCaptionResult = { caption: string; level: StickerCaptionLevel };
+
 /**
  * The caption a card prints under its code, fitted to 15 characters where the
- * pieces allow. May come out over 15 (blue) or over 20 (pink) when the 2-piece
- * floor holds pieces that long; the caller decides what to do with it
- * (`captionLevel`). Empty only when the card has no piece at all.
+ * pieces allow, and its level. The caption may come out over 15 (blue) or over
+ * 20 (pink) when the 2-piece floor holds pieces that long; the caller decides
+ * what to do with it. Empty only when the card has no piece at all.
+ *
+ * Rule 3 (Jason, 2026-12-14: "If insert/parallel + name is too long then use
+ * number + name and leave blue if that fits"): when the two pieces left are an
+ * insert or parallel name and the last name, and they come to more than 15, the
+ * caption is "#<number> <last name>" instead (the "#" dropping silently if it
+ * must), provided that comes to 15 or under, and it is graded blue (`check`) so
+ * the operator is told the caption left the insert out. Otherwise the
+ * insert/parallel result stands, graded by its length. The level is derived
+ * here, from the card's data, every time it is asked for; no flag is stored.
  */
-export function stickerCaptionFor(inputs: ListingCardInputs): string {
+export function stickerCaptionResult(inputs: ListingCardInputs): StickerCaptionResult {
   const pieces = piecesOf(inputs);
   const kept = new Set<PieceKey>(READING_ORDER.filter((key) => pieces[key] !== undefined));
   for (;;) {
-    if (render(pieces, kept, true).length <= STICKER_CAPTION_FIT) return render(pieces, kept, true);
+    if (render(pieces, kept, true).length <= STICKER_CAPTION_FIT) {
+      const caption = render(pieces, kept, true);
+      return { caption, level: captionLevel(caption) };
+    }
     // Before each drop, the "#" alone, if that is enough.
-    if (render(pieces, kept, false).length <= STICKER_CAPTION_FIT) return render(pieces, kept, false);
+    if (render(pieces, kept, false).length <= STICKER_CAPTION_FIT) {
+      const caption = render(pieces, kept, false);
+      return { caption, level: captionLevel(caption) };
+    }
     const next = DROP_ORDER.find((key) => kept.has(key));
     if (next === undefined || kept.size <= STICKER_CAPTION_MIN_PIECES) {
       // At the floor, a caption still over 15 loses its "#", silently.
-      return render(pieces, kept, false);
+      const floor = render(pieces, kept, false);
+      const insertOrParallel = kept.has("insert") || kept.has("parallel");
+      if (
+        kept.size === STICKER_CAPTION_MIN_PIECES &&
+        insertOrParallel &&
+        kept.has("name") &&
+        pieces.number !== undefined
+      ) {
+        const byNumber = new Set<PieceKey>(["number", "name"]);
+        for (const hash of [true, false]) {
+          const caption = render(pieces, byNumber, hash);
+          if (caption.length <= STICKER_CAPTION_FIT) return { caption, level: "check" };
+        }
+      }
+      return { caption: floor, level: captionLevel(floor) };
     }
     kept.delete(next);
   }
+}
+
+/** The caption alone, for callers that grade it by length. */
+export function stickerCaptionFor(inputs: ListingCardInputs): string {
+  return stickerCaptionResult(inputs).caption;
+}
+
+/**
+ * The level a STORED caption shows: the generator's own grade when the stored
+ * text is what the generator makes for the card today (so a number-and-name
+ * caption stays blue), otherwise its length (a hand edit).
+ */
+export function gradedCaptionLevel(stored: string, generated: StickerCaptionResult): StickerCaptionLevel {
+  return stored === generated.caption ? generated.level : captionLevel(stored);
 }
 
 /** Why a caption is refused, or its normalised text. */
