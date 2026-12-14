@@ -169,6 +169,52 @@ describe("linkableSides", () => {
     expect(probe.mock.calls.map((call) => call[0])).toEqual(["base", "aces"]);
   });
 
+  test("NEO-828: a Base with no BSC slot counts on BSC beside a slotless insert, and BSC is never probed", async () => {
+    const probe = probeOf();
+    const sides = await linkableSides(
+      setChain,
+      [leaf("base", [bareBase], true, true), leaf("aces", [inserts, insert()], true)],
+      NONE,
+      probe,
+    );
+    expect(sides).toContain("bsc");
+    for (const call of probe.mock.calls) expect(call[1]).not.toContain("bsc");
+  });
+
+  test("NEO-828: a slotless parallel with cards beside a slotted, linked Base is skipped too", async () => {
+    const parallels: Row = { level: "variantType", value: "Parallels", platformData: {} };
+    const parallel: Row = { level: "parallel", value: "Gold", platformData: {} };
+    const probe = probeOf({ base: ["bsc", "sportlots"] });
+    const sides = await linkableSides(
+      setChain,
+      [leaf("base", [slottedBase], true, true), leaf("gold", [parallels, parallel], true)],
+      NONE,
+      probe,
+    );
+    expect(sides).toEqual([]);
+    expect(probe.mock.calls.map((call) => call[0])).toEqual(["base"]);
+  });
+
+  test("NEO-828: a spent probe budget at a slotless leaf adds no side and logs no budget warning", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      // The Base read uses the whole budget (3 cards) and finds BSC linked (SportLots is paused); the slotless insert comes next.
+      const probe = probeOf({ base: ["bsc"] }, 3);
+      const sides = await linkableSides(
+        setChain,
+        [leaf("base", [mappedBase], true, true), leaf("aces", [inserts, insert()], true)],
+        new Set<PlatformSide>(["sportlots"]),
+        probe,
+        3,
+      );
+      expect(sides).toEqual([]);
+      expect(probe.mock.calls.map((call) => call[0])).toEqual(["base"]);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   test("an insert that holds its own BSC slot counts only until a card of it holds a ref", async () => {
     const own = insert({ bsc: { b0: "aces" }, sportlots: { s0: "99" } });
     const leaves = [leaf("base", [slottedBase], false, true), leaf("aces", [mappedInserts, own], true)];
