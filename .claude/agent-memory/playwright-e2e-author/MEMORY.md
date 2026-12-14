@@ -305,5 +305,6 @@
 - [MySlabs tracking read-back](patterns_myslabs_tracking_read_back.md) — NEO-810 setTracking hop; no Shipped on row; shipments leave Out the Door alone
 - [Row vanishes, use a stale chunk](patterns_press_failure_via_stale_chunk_when_the_row_vanishes.md) — deleted row drops from a subscribed list; fail the lazy import instead (NEO-810)
 - [Clear a field, read it back](patterns_clear_a_field_save_then_read_back.md) — undefined args dropped; patch(...args) never clears; prove removal via a consumer
+- [Tidy All fixed total: blue on a later row](patterns_tidy_all_fixed_total_needs_a_blue_card_on_the_later_row.md) — NEO-811 plant needs row-2 blue; blue-only card = hand player + team, no stint
 - [NEO-805 stacked box rows](patterns_neo805_stacked_box_rows_specs.md) — row button = group name; click covered card at its edge; IdTooltip eats 1st Escape; wrapped squeeze; Bulk box: prove sections whole by row membership
 - [Print markup checks offline](patterns_check_print_markup_helpers_offline_with_tsx.md) — tsx + buildDocument + plant; 5-decimal inch tolerance; QR modules from finder body

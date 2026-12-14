@@ -25,7 +25,11 @@ export const TIDY_ALL_KEY = "tidy-all";
 export interface TidyAllRow {
   id: string;
   tidy: boolean;
-  /** Cards still needing tidy on this row, read live (the ledger's "N cards left"). Omitted: 0. */
+  /**
+   * Cards still needing tidy on this row, read live. NEO-811: counted the way the row's walk
+   * counts (every card it would open, pink and blue), so the run's total holds when the row
+   * opens. Omitted: 0.
+   */
   count?: number;
 }
 
@@ -57,6 +61,11 @@ export function nowhereToFocus(): HTMLElement {
  * one, read live from the ledger. It lives in memory for the run; a refresh starts it
  * again from the cards still waiting.
  *
+ * NEO-811 (Jason, 2026-12-13): the bar's `total` is fixed for the run and only filled
+ * ("reasonably accurate and ever increasing"). Each row's `count` must be counted the way
+ * its walk counts (`walkOrder`), or the total moves when that row opens; the rows lift
+ * `total` only when what they measure outgrows it.
+ *
  * `rowId` is the id of the row being walked (`row=`) and `rows` are the ledger's
  * rows in order. `switching()` is true from the moment a row ends until the
  * ending row's focus hand-back has run; a step's focus-restore target answers
@@ -79,12 +88,16 @@ export function useTidyAll({
   // again (Back from the next row's first card) reports its whole sitting when it ends, and
   // that overwrites its old entry, so no card is counted twice.
   const [clearedByRow, setClearedByRow] = useState<Readonly<Record<string, number>>>({});
+  // NEO-811: the bar's total for the run, lifted by the rows (`raiseTotal`), never lowered.
+  const [total, setTotal] = useState(0);
+  const raiseTotal = useCallback((to: number) => setTotal((held) => (to > held ? to : held)), []);
 
   /** Open the run on `firstRowId`: one history entry, as opening a single row's walk. */
   const start = useCallback(
     (firstRowId: string) => {
       switchingRef.current = false;
       setClearedByRow({});
+      setTotal(0);
       const next = new URLSearchParams(liveSearchParams(params));
       next.set("row", firstRowId);
       next.set(TIDY_ALL_PARAM, "1");
@@ -138,6 +151,8 @@ export function useTidyAll({
       own: rowId === null ? 0 : (clearedByRow[rowId] ?? 0),
       here: at >= 0 ? (rows[at].count ?? 0) : 0,
       after: at < 0 ? 0 : rows.slice(at + 1).reduce((sum, row) => sum + (row.tidy ? (row.count ?? 0) : 0), 0),
+      total,
+      raiseTotal,
     };
   }
   return { active, start, onFinished, switching, run };

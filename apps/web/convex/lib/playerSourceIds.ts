@@ -15,10 +15,12 @@
  */
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { isPlayerSourceValue, type PlayerSourceSlot } from "./sourceSlots";
-
-/** Rows read for one player: a player holds at most one row per slot. */
-const ROWS_PER_PLAYER = 16;
+import {
+  isPlayerSourceValue,
+  playerSlotHoldsMany,
+  type PlayerSourceIdMap,
+  type PlayerSourceSlot,
+} from "./sourceSlots";
 
 type Row = Doc<"playerSourceIds">;
 
@@ -29,7 +31,7 @@ async function rowsOfPlayer(
   return await ctx.db
     .query("playerSourceIds")
     .withIndex("by_player_and_slot", (q) => q.eq("playerId", playerId))
-    .take(ROWS_PER_PLAYER);
+    .collect();
 }
 
 /**
@@ -53,14 +55,23 @@ export async function playerIdsBySourceId(
   return live;
 }
 
-/** One player's slots → value. */
+/**
+ * One player's slots → value; a many-value slot (NEO-822, `cfbdAthleteId`)
+ * lists every value it holds.
+ */
 export async function sourceIdsOfPlayer(
   ctx: QueryCtx | MutationCtx,
   playerId: Id<"players">,
-): Promise<Partial<Record<PlayerSourceSlot, string>>> {
-  const out: Partial<Record<PlayerSourceSlot, string>> = {};
+): Promise<PlayerSourceIdMap> {
+  const out: PlayerSourceIdMap = {};
   for (const row of await rowsOfPlayer(ctx, playerId)) {
-    if (out[row.slot] === undefined) out[row.slot] = row.value;
+    if (row.slot === "cfbdAthleteId") {
+      const held = out.cfbdAthleteId;
+      if (held === undefined) out.cfbdAthleteId = [row.value];
+      else if (!held.includes(row.value)) held.push(row.value);
+    } else if (out[row.slot] === undefined) {
+      out[row.slot] = row.value;
+    }
   }
   return out;
 }
@@ -77,7 +88,8 @@ export type LinkPlayerSourceIdResult =
  *  - the value fails the slot's guard: `"invalid"`, nothing written;
  *  - the player already holds this value: `"alreadyLinked"`;
  *  - the player holds a different value in the slot: `"playerHoldsOther"`
- *    (the caller raises a question);
+ *    (the caller raises a question), except a many-value slot (NEO-822), which
+ *    takes the new value alongside the old;
  *  - another live player holds the value: `"heldByOther"`;
  *  - otherwise the row is inserted: `"linked"`.
  */
@@ -92,9 +104,9 @@ export async function linkPlayerSourceId(
   const own = await ctx.db
     .query("playerSourceIds")
     .withIndex("by_player_and_slot", (q) => q.eq("playerId", playerId).eq("slot", slot))
-    .take(ROWS_PER_PLAYER);
+    .collect();
   if (own.some((row) => row.value === value)) return "alreadyLinked";
-  if (own.length > 0) return "playerHoldsOther";
+  if (own.length > 0 && !playerSlotHoldsMany(slot)) return "playerHoldsOther";
 
   const holders = await ctx.db
     .query("playerSourceIds")
@@ -115,7 +127,7 @@ export async function linkPlayerSourceId(
   return "linked";
 }
 
-/** Operator detach / undo-link (S5+): the player's rows in one slot deleted. Returns rows deleted. */
+/** Operator detach / undo-link (S5+): every one of the player's rows in one slot deleted. Returns rows deleted. */
 export async function unlinkPlayerSourceId(
   ctx: MutationCtx,
   playerId: Id<"players">,
@@ -124,7 +136,7 @@ export async function unlinkPlayerSourceId(
   const rows = await ctx.db
     .query("playerSourceIds")
     .withIndex("by_player_and_slot", (q) => q.eq("playerId", playerId).eq("slot", slot))
-    .take(ROWS_PER_PLAYER);
+    .collect();
   for (const row of rows) await ctx.db.delete(row._id);
   return rows.length;
 }
@@ -132,7 +144,8 @@ export async function unlinkPlayerSourceId(
 /**
  * Merge, the plan: the slots where `from` and `to` both hold a value and the
  * values differ. Two ids naming two people are not a pick, so merge refuses
- * on any.
+ * on any. A many-value slot (NEO-822) never conflicts: its values are all
+ * kept.
  */
 export async function planMoveSourceIds(
   ctx: QueryCtx | MutationCtx,
@@ -142,7 +155,10 @@ export async function planMoveSourceIds(
   const fromIds = await sourceIdsOfPlayer(ctx, from);
   const toIds = await sourceIdsOfPlayer(ctx, to);
   const conflicts = (Object.keys(fromIds) as PlayerSourceSlot[])
-    .filter((slot) => toIds[slot] !== undefined && toIds[slot] !== fromIds[slot])
+    .filter((slot) => {
+      if (playerSlotHoldsMany(slot)) return false;
+      return toIds[slot] !== undefined && toIds[slot] !== fromIds[slot];
+    })
     .sort();
   return { conflicts };
 }
@@ -151,7 +167,8 @@ export async function planMoveSourceIds(
  * Merge, the write: `from`'s rows move onto `to`. A row `to` already holds
  * with the same value is dropped as a duplicate. Call before `from` is
  * deleted. Throws (rolling the merge back) if `to` holds a different value in
- * a slot, which `planMoveSourceIds` refuses first. Returns rows moved.
+ * a one-value slot, which `planMoveSourceIds` refuses first; a many-value slot
+ * (NEO-822) moves each value. Returns rows moved.
  */
 export async function movePlayerSourceIds(
   ctx: MutationCtx,
@@ -160,19 +177,24 @@ export async function movePlayerSourceIds(
 ): Promise<number> {
   const fromRows = await rowsOfPlayer(ctx, from);
   if (fromRows.length === 0) return 0;
-  const toIds = await sourceIdsOfPlayer(ctx, to);
+  const held = new Map<PlayerSourceSlot, Set<string>>();
+  for (const row of await rowsOfPlayer(ctx, to)) {
+    const values = held.get(row.slot) ?? new Set<string>();
+    values.add(row.value);
+    held.set(row.slot, values);
+  }
   let moved = 0;
   for (const row of fromRows) {
-    const held = toIds[row.slot];
-    if (held === row.value) {
+    const values = held.get(row.slot);
+    if (values?.has(row.value)) {
       await ctx.db.delete(row._id);
       continue;
     }
-    if (held !== undefined) {
+    if (values !== undefined && values.size > 0 && !playerSlotHoldsMany(row.slot)) {
       throw new Error(`Both players hold a different ${row.slot}; the merge must refuse first.`);
     }
     await ctx.db.patch(row._id, { playerId: to });
-    toIds[row.slot] = row.value;
+    held.set(row.slot, (values ?? new Set<string>()).add(row.value));
     moved += 1;
   }
   return moved;

@@ -69,10 +69,15 @@ export function tidyUpRowButton(page: Page, row: string): Locator {
   return page.getByRole("button", { name: `Tidy Up for ${row}`, exact: true });
 }
 
-/** One checklist line in the published line format, with NO team part (a blank team: no claim). */
-export interface UnteamedCard {
+/** One checklist line in the published line format: `<number> <player>[ - <team>]`. */
+export interface PastedCard {
   number: string;
   player: string;
+  /**
+   * The line's team part (NEO-811: a team already on file, so the build links it). Omitted: NO
+   * team part, a blank team (no claim).
+   */
+  team?: string;
 }
 
 /**
@@ -82,17 +87,20 @@ export interface UnteamedCard {
  * The set: `<set>` under `E2E Test Sport <worker>` › 2026 › `Topps` (drillToCustomSet, R9), with
  * an empty `Insert` type, then a `Base` type (one Base, no cards: the door shows). No marketplace
  * id anywhere beneath it. The checklist is pasted on the Checklist step: `BASE CARDS` with `base`,
- * then `insert.section` with `insert.cards`, every line naming a player with NO team. The players
- * are names nobody has (the caller mints them) in a sport with no lookup, so every card is pink on
- * two counts (an unknown player, no team) and the build asks nothing first. Map Base, reached by
+ * then `insert.section` with `insert.cards`, each line naming a player and, only where the caller
+ * gives one, a team (`<number> <player> - <team>`). A player nobody has (the caller mints them) in
+ * a sport with no lookup, with no team part, makes a card pink on two counts (an unknown player, no
+ * team); a line naming a player and a team the caller made first links both at the build (the
+ * caller's own fixture decides what that card reads). The build asks nothing first. Map Base, reached by
  * Next, saves its lone pre-pick `BASE CARDS` itself and goes on (NEO-724); "Reconcile inserts" makes
  * the insert section its own set (the insert
  * `insert.name`, the product's Title Case of the section); Group Parallels and Attributes go on
  * unchanged; Build it builds both rows (one checklist job at a time).
  *
  * Contract: ENTRY signed in, the Set Builder ready. EXIT on the Build step; "Tidy Up for Base" and
- * "Tidy Up for <insert.name>" are visible (both rows built, both with cards to tidy). Nothing is
- * deleted: the set, its rows, its cards and its run are this attempt's alone.
+ * "Tidy Up for <insert.name>" are visible (both rows built, both with cards to tidy: a row is
+ * waiting on Tidy Up only while one of its cards is pink, so each row needs at least one pink
+ * line). Nothing is deleted: the set, its rows, its cards and its run are this attempt's alone.
  */
 export async function buildTwoTidyRowsInSetUp(
   page: Page,
@@ -103,8 +111,8 @@ export async function buildTwoTidyRowsInSetUp(
     insert,
   }: {
     set: string;
-    base: readonly UnteamedCard[];
-    insert: { section: string; name: string; cards: readonly UnteamedCard[] };
+    base: readonly PastedCard[];
+    insert: { section: string; name: string; cards: readonly PastedCard[] };
   },
 ): Promise<void> {
   // ══ The set: an empty Insert type, then the Base (R9) ══
@@ -119,7 +127,7 @@ export async function buildTwoTidyRowsInSetUp(
 
   // ══ Checklist: pasted, two sections ══
   await expect(setUpStepHeading(page, "Checklist")).toBeVisible();
-  const line = (c: UnteamedCard) => `${c.number} ${c.player}`;
+  const line = (c: PastedCard) => (c.team === undefined ? `${c.number} ${c.player}` : `${c.number} ${c.player} - ${c.team}`);
   const text = [
     "BASE CARDS",
     ...base.map(line),

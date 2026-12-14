@@ -64,7 +64,7 @@ import { addPlayerByHand, expectPlayersLoaded, PLAYERS_MATCHES, playersCounter }
 import { drillToCustom, escapeRe, syncChecklistButton } from "../../support/set-builder";
 import {
   expectCardSettled,
-  expectWalkProgress,
+  expectWalkLeft,
   expectTidyEndScreen,
   finishTidyWalk,
   needsYouPill,
@@ -144,7 +144,7 @@ test(
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
     // #2-#9, a live blue gap each. #1's team is in P's career: no card.
-    await expectWalkProgress(page, 0, 8);
+    await expectWalkLeft(page, 8, 8);
 
     const header = (n: string, who: string) => walk.getByText(`#${n} · ${who}`, { exact: true });
     const career = tidyTile(page, "Career");
@@ -213,7 +213,7 @@ test(
     await addToCareer.click();
     await expect(career, "the gap closed, so the card has no career question left").toHaveCount(0);
     await expect(header("2", P), "a tile answer never moves the walk").toBeVisible();
-    await expectWalkProgress(page, 0, 7);
+    await expectWalkLeft(page, 7, 8);
     await saveAndNext(page);
 
     // ── STEP 2: #3, the Padres: a Team-tile Change to a team his career covers closes the gap ──
@@ -244,7 +244,7 @@ test(
     await expect(gapTeam).toHaveCount(0);
     await expect(career, "the Mariners are in his career, so the card has no career question").toHaveCount(0);
     await expect(header("3", P), "a tile answer never moves the walk").toBeVisible();
-    await expectWalkProgress(page, 1, 7);
+    await expectWalkLeft(page, 6, 8);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, card after a team change closed the career gap" });
     await saveAndNext(page);
 
@@ -255,14 +255,14 @@ test(
     await expect(onFile).toHaveText([`${COVERED} · 2020–${YEAR}`, `${ADDED} · ${YEAR}`]);
     await expect(defaultLine).toBeVisible();
     // #4, #5 (the Cubs again), #6, #7 and #8 (the Padres) and #9 (the Tigers).
-    await expectWalkProgress(page, 2, 8);
+    await expectWalkLeft(page, 6, 8);
     await saveAndNext(page);
 
     // ── STEP 4: the stint cleared #5 as well, so the walk goes on to #6, where a Swap for pill closes the gap ──
     await expect(header("6", P), "Save & next skipped #5: the Cubs stint covers it now").toBeVisible();
     await expect(header("5", P)).toHaveCount(0);
     // #6 to #9.
-    await expectWalkProgress(page, 3, 7);
+    await expectWalkLeft(page, 4, 8);
     await expect(gapText(CHANGED)).toBeVisible();
     await expect(career).toHaveAccessibleDescription("To check");
     await expect(onFile).toHaveCount(3);
@@ -317,7 +317,7 @@ test(
     await expect(gapTeam).toHaveCount(0);
     await expect(career, "the Cubs are in his career, so the card has no career question").toHaveCount(0);
     await expect(header("6", P), "a tile answer never moves the walk").toBeVisible();
-    await expectWalkProgress(page, 3, 6);
+    await expectWalkLeft(page, 3, 8);
     await saveAndNext(page);
 
     // ── STEP 5: #7, the Padres beside the Mariners: no Mariners pill; a manager stint on the Padres closes the gap ──
@@ -325,7 +325,7 @@ test(
     await expect(gapText(CHANGED)).toBeVisible();
     await expect(career).toHaveAccessibleDescription("To check");
     // #7, #8 and #9 still flagged, four passed.
-    await expectWalkProgress(page, 4, 7);
+    await expectWalkLeft(page, 3, 8);
     // The swap on #6 wrote no stint: the career on file is still the three.
     await expect(onFile).toHaveText([`${COVERED} · 2020–${YEAR}`, `${ADDED} · ${YEAR}`, `${DEFAULTED} · ${YEAR}`]);
     // NEO-672 (Jason, 2026-11-25): the Mariners cover 2023-2024 but are already on the card, so the
@@ -365,14 +365,14 @@ test(
     await expect(gapTeam, "the Padres stay on the card").toBeVisible();
     await expect(swapList(CHANGED), "no gap, so no swap pills").toHaveCount(0);
     // #8 (the Padres) left the plan with #7: one card, #9, is still flagged.
-    await expectWalkProgress(page, 4, 5);
+    await expectWalkLeft(page, 1, 8);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, card after a manager stint closed the career gap" });
     await saveAndNext(page);
 
     // ── STEP 6: #8 is covered by the manager stint, so the walk lands on #9, the Tigers ──
     await expect(header("9", P), "the manager stint cleared #8: the walk never shows it").toBeVisible();
     await expect(header("8", P)).toHaveCount(0);
-    await expectWalkProgress(page, 5, 6);
+    await expectWalkLeft(page, 1, 8);
     await expect(gapText(SKIPPED)).toBeVisible();
     await expect(career).toHaveAccessibleDescription("To check");
     // The manager chip, labelled, in career order (the Career row lists every stint).

@@ -56,6 +56,7 @@ import { usePastedChecklist } from "../../support/published-checklist";
 import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import { escapeRe } from "../../support/cards";
 import {
+  expectWalkLeft,
   expectWalkProgress,
   needsYouPill,
   openTidyWalk,
@@ -236,7 +237,8 @@ test(
     await expect(needsYouPill(page), "the open pass linked #3 before any card moved on").toHaveAccessibleName(
       "2 need you, 2 to fix",
     );
-    await expectWalkProgress(page, 0, 2);
+    // NEO-811: the bar counts all three at open, so #3, linked by the open pass, already fills it.
+    await expectWalkLeft(page, 2, 3);
     const pickRow = tidyTile(page, "Player").getByRole("group", { name: `Player ${NAME}`, exact: true });
     const pickList = pickRow.getByRole("list", { name: "Players already filed under this name" });
     const question = pickRow.getByText(`Which ${NAME} is this?`, { exact: true });
@@ -255,7 +257,7 @@ test(
     await skipCard(page);
     await expect(face(4)).toBeVisible();
     await expect(face(3)).toHaveCount(0);
-    await expectWalkProgress(page, 1, 2);
+    await expectWalkLeft(page, 1, 3);
     // #4: nobody played for TW yet, so the pick suggests nobody and the card is pink.
     await expect(question).toBeVisible();
     await expect(pickList.getByRole("button")).toHaveCount(2);

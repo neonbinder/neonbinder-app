@@ -62,7 +62,7 @@ import {
   createTeamOnOpenRow,
   expectCardSettled,
   expectCardsNeedingYou,
-  expectWalkProgress,
+  expectWalkLeft,
   expectTidyEndScreen,
   finishTidyWalk,
   mustFixLine,
@@ -226,7 +226,7 @@ test(
     written.cards.push("1", "2", "3");
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
-    await expectWalkProgress(page, 0, 3);
+    await expectWalkLeft(page, 3, 3);
     const header = (number: string) => walk.getByText(`#${number} · ${PLAYER}`, { exact: true });
     const teamTile = tidyTile(page, "Team");
     const stampedLine = teamTile.getByText("No team on this card.", { exact: true });
@@ -253,13 +253,13 @@ test(
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
     // The answer linked #1 only: #1 has nothing left and drops out; #2 and #3 still wait on the name
     // (Apply to all, next, links exactly those two).
-    await expectWalkProgress(page, 0, 2);
+    await expectWalkLeft(page, 2, 3);
     await expectCardsNeedingYou(page, 2);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk on a card stamped No team by its sport" });
     // Apply to all links the two cards still waiting on him: #2, stamped too, has nothing else and
     // drops out; #3 (its claimed team) stays.
     expect(await applyNameToAll(page, "Player", PLAYER)).toBe("Linked 2 more cards.");
-    await expectWalkProgress(page, 0, 1);
+    await expectWalkLeft(page, 1, 3);
     await expectCardsNeedingYou(page, 1);
     // #1 is untouched by it: still stamped, nothing pink.
     await expect(stampedLine).toBeVisible();
@@ -269,7 +269,7 @@ test(
     await saveAndNext(page);
     await expect(header("3")).toBeVisible();
     await expect(walk.getByText(/^#2 · /), "#2 was stamped, so the walk never shows it").toHaveCount(0);
-    await expectWalkProgress(page, 1, 2);
+    await expectWalkLeft(page, 1, 3);
     await expect(playerRow.getByRole("button", { name: `Edit ${PLAYER}`, exact: true })).toBeVisible();
     await expect(pinkTile(page, "Team")).toHaveCount(1);
     await expect(teamTile.getByRole("group", { name: `Team ${CLAIMED}`, exact: true })).toBeVisible();
@@ -288,7 +288,7 @@ test(
     await saveAndNext(page);
     // #1 and #3, both walked and both clear now.
     await expectTidyEndScreen(page, { fixed: 2 });
-    await expectWalkProgress(page, 2, 2);
+    await expectWalkLeft(page, 0, 3);
     await finishTidyWalk(page);
 
     // ══ 5. THE CARDS: #1 and #2 No Team, #3 its named team; none badged or counted ══

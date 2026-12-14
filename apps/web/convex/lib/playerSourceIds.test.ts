@@ -24,6 +24,8 @@ type T = ReturnType<typeof convexTest>;
 // Invented names and ids only.
 const GSIS_A = "00-0091234";
 const GSIS_B = "00-0095678";
+const CFBD_A = "4431611";
+const CFBD_B = "4431612";
 
 async function world(): Promise<{ t: T; a: Id<"players">; b: Id<"players">; c: Id<"players"> }> {
   const t = convexTest(schema, modules);
@@ -69,6 +71,39 @@ describe("linkPlayerSourceId", () => {
     await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", GSIS_A));
     expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", GSIS_B))).toBe("playerHoldsOther");
     expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, a))).toEqual({ gsisId: GSIS_A });
+  });
+
+  test("NEO-822: a many-value slot takes a second, different value; the one-value slots still refuse", async () => {
+    const { t, a } = await world();
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "cfbdAthleteId", CFBD_A))).toBe("linked");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "cfbdAthleteId", CFBD_B))).toBe("linked");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "cfbdAthleteId", CFBD_B))).toBe("alreadyLinked");
+    expect(await allRows(t)).toHaveLength(2);
+    // The coach slot and gsis keep one id per player.
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "cfbdCoachId", "12"))).toBe("linked");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "cfbdCoachId", "13"))).toBe("playerHoldsOther");
+    await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", GSIS_A));
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", GSIS_B))).toBe("playerHoldsOther");
+  });
+
+  test("NEO-822: a CFBD id another player holds is heldByOther, even for a player that holds others", async () => {
+    const { t, a, b } = await world();
+    await t.run((ctx) => linkPlayerSourceId(ctx, a, "cfbdAthleteId", CFBD_A));
+    await t.run((ctx) => linkPlayerSourceId(ctx, b, "cfbdAthleteId", CFBD_B));
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, b, "cfbdAthleteId", CFBD_A))).toBe("heldByOther");
+    expect(await t.run((ctx) => playerIdsBySourceId(ctx, "cfbdAthleteId", CFBD_A))).toEqual([a]);
+    expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, b))).toEqual({ cfbdAthleteId: [CFBD_B] });
+  });
+
+  test("NEO-822: a player's CFBD ids are read whole, past any small cap", async () => {
+    const { t, a } = await world();
+    const many = Array.from({ length: 20 }, (_, i) => String(5000000 + i));
+    await t.run(async (ctx) => {
+      for (const value of many) await ctx.db.insert("playerSourceIds", { playerId: a, slot: "cfbdAthleteId", value });
+    });
+    expect((await t.run((ctx) => sourceIdsOfPlayer(ctx, a))).cfbdAthleteId).toEqual(many);
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "cfbdAthleteId", many[19]))).toBe("alreadyLinked");
+    expect(await t.run((ctx) => unlinkPlayerSourceId(ctx, a, "cfbdAthleteId"))).toBe(20);
   });
 
   test("a value another live player holds is heldByOther, never stolen", async () => {
@@ -141,7 +176,56 @@ describe("unlinkPlayerSourceId", () => {
   });
 });
 
+describe("NEO-822: sourceIdsOfPlayer and unlink with many CFBD ids", () => {
+  test("sourceIdsOfPlayer returns both ids as a list; other slots stay one string", async () => {
+    const { t, a } = await world();
+    await t.run(async (ctx) => {
+      await linkPlayerSourceId(ctx, a, "cfbdAthleteId", CFBD_A);
+      await linkPlayerSourceId(ctx, a, "cfbdAthleteId", CFBD_B);
+      await linkPlayerSourceId(ctx, a, "gsisId", GSIS_A);
+    });
+    const ids = await t.run((ctx) => sourceIdsOfPlayer(ctx, a));
+    expect([...(ids.cfbdAthleteId ?? [])].sort()).toEqual([CFBD_A, CFBD_B]);
+    expect(ids.gsisId).toBe(GSIS_A);
+  });
+
+  test("unlink clears every value of the slot and leaves the others", async () => {
+    const { t, a } = await world();
+    await t.run(async (ctx) => {
+      await linkPlayerSourceId(ctx, a, "cfbdAthleteId", CFBD_A);
+      await linkPlayerSourceId(ctx, a, "cfbdAthleteId", CFBD_B);
+      await linkPlayerSourceId(ctx, a, "gsisId", GSIS_A);
+    });
+    expect(await t.run((ctx) => unlinkPlayerSourceId(ctx, a, "cfbdAthleteId"))).toBe(2);
+    expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, a))).toEqual({ gsisId: GSIS_A });
+  });
+});
+
 describe("merge: planMoveSourceIds and movePlayerSourceIds", () => {
+  test("NEO-822: different CFBD ids do not conflict, both move, an equal one is dropped; gsis still conflicts", async () => {
+    const { t, a, b } = await world();
+    await t.run(async (ctx) => {
+      await linkPlayerSourceId(ctx, a, "cfbdAthleteId", CFBD_A);
+      await linkPlayerSourceId(ctx, b, "cfbdAthleteId", CFBD_B);
+      await linkPlayerSourceId(ctx, b, "cfbdAthleteId", "4431613");
+      // An equal value planted on both (the index is not unique).
+      await ctx.db.insert("playerSourceIds", { playerId: a, slot: "cfbdAthleteId", value: CFBD_B });
+    });
+    expect(await t.run((ctx) => planMoveSourceIds(ctx, b, a))).toEqual({ conflicts: [] });
+    expect(await t.run((ctx) => movePlayerSourceIds(ctx, b, a))).toBe(1);
+    const ids = await t.run((ctx) => sourceIdsOfPlayer(ctx, a));
+    expect([...(ids.cfbdAthleteId ?? [])].sort()).toEqual([CFBD_A, CFBD_B, "4431613"]);
+    expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, b))).toEqual({});
+    expect(await allRows(t)).toHaveLength(3);
+
+    await t.run(async (ctx) => {
+      await linkPlayerSourceId(ctx, a, "gsisId", GSIS_A);
+      await linkPlayerSourceId(ctx, b, "gsisId", GSIS_B);
+    });
+    expect(await t.run((ctx) => planMoveSourceIds(ctx, b, a))).toEqual({ conflicts: ["gsisId"] });
+    await expect(t.run((ctx) => movePlayerSourceIds(ctx, b, a))).rejects.toThrow();
+  });
+
   test("rows move onto the kept player; a shared equal value is one row", async () => {
     const { t, a, b } = await world();
     await t.run(async (ctx) => {

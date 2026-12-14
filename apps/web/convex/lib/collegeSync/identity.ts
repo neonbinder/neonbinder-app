@@ -8,8 +8,11 @@
  * `espnAthleteId`), which adopts only when the names agree; (3) name or alias
  * with the NEO-701 fit in the college world, which lives in the loader
  * (`bulkLoad.ts` `collegeStintsFitCareer`; the row asks for it with
- * `sourceTeamIds` and `candidateDrop: "cfbd"`, see `collegeLoaderRow`); (4) no
- * candidate: create, FBS and FCS only (`classification.ts`).
+ * `sourceTeamIds`, see `collegeLoaderRow`). A same-name player who already holds
+ * a CFBD id is a candidate like any other (NEO-822: a player may hold several
+ * CFBD ids): he fits the school and takes the second id, or he does not fit and
+ * the person is asked about; (4) no candidate: create, FBS and FCS only
+ * (`classification.ts`).
  *
  * This file holds the two pure halves around the loader:
  *  - `planCollegePlayerLinks` is `planNflPlayerLinks`
@@ -113,13 +116,19 @@ export type TwinAnchorPlayer = {
  * are just tracking stints for the purpose of matching to cards I wouldn't
  * expect updates to happen for a player that is already in the nfl"). After
  * the first night the bridged row's cfbd id sits in the player's slot, so the
- * row is found by the slot, and the loader's `candidateDrop: "cfbd"` sets that
- * player aside for the twin: the twin would be created as a second player.
+ * row is found by the slot. Before NEO-822 the loader set that player aside
+ * as a name candidate for the twin, so the twin would be created as a second
+ * player. Now he stays a candidate (a player may hold several CFBD ids), so the
+ * twin finds him by name: the loader would adopt him, or hold the row on him.
+ * Such a row is a twin too, and stays silent as before: no question, no second
+ * id, no player.
  *
  * The anchor is the ONE row of the run that reached NB player P through the
  * bridge (`matchedBy === "decision"`), or through the cfbd slot when P holds
  * an NFL id. A twin is another row of the run (same team and season) the
- * loader would CREATE whose name `namesAgree` with exactly one anchor player.
+ * loader would CREATE whose name `namesAgree` with exactly one anchor player,
+ * or (NEO-822) one the loader found by name on the anchor player himself
+ * (`aimOf` is an anchor, `matchedBy` is neither the slot nor the bridge).
  * Nothing is raised or written for a twin. No anchor, a player without an NFL
  * id, two anchors on one player, a name that fits two anchors or none, and a
  * row the loader matched to someone else (its status is not `would-create`)
@@ -142,10 +151,21 @@ export function slotTwinKeys(
       r.matchedBy === "decision" || (r.matchedBy === COLLEGE_ROSTER_SLOT && player.hasNflId);
     if (anchors) anchorRows.set(id, (anchorRows.get(id) ?? 0) + 1);
   }
-  const anchored = [...anchorRows].filter(([, n]) => n === 1).map(([id]) => players.get(id) as TwinAnchorPlayer);
+  const anchoredIds = new Set([...anchorRows].filter(([, n]) => n === 1).map(([id]) => id));
+  const anchored = [...anchoredIds].map((id) => players.get(id) as TwinAnchorPlayer);
   const twins = new Set<string>();
   if (anchored.length === 0) return twins;
   for (const r of results) {
+    const aim = aimOf(r);
+    if (
+      aim !== undefined &&
+      anchoredIds.has(aim) &&
+      r.matchedBy !== "decision" &&
+      r.matchedBy !== COLLEGE_ROSTER_SLOT
+    ) {
+      twins.add(r.key);
+      continue;
+    }
     if (r.status !== "would-create") continue;
     const name = nameOf.get(r.key);
     if (name === undefined) continue;

@@ -47,7 +47,7 @@ import { escapeRe } from "../../support/cards";
 import { setBuilderReady, drillToCustom } from "../../support/set-builder";
 import { expectNoOverCapLook, expectOverCapLook } from "../../support/theme";
 import {
-  expectWalkProgress,
+  expectWalkLeft,
   finishTidyWalk,
   mustFixLine,
   needsYouPill,
@@ -325,7 +325,7 @@ test(
     await openTidyWalk(page, { title: tidyUpName({ year: "2024", set }) });
     // Walk order is the card number: #101 first, of the three (the header names the variation).
     await expect(tidyCardHeader(page, `#${num} · ${variationText} · ${name}`)).toBeVisible();
-    await expectWalkProgress(page, 0, 3);
+    await expectWalkLeft(page, 3, 3);
     const walk = tidyWalk(page);
     const titleTile = tidyTile(page, "Listing title");
     // Blue (should check), not pink: the stored title fits, only the variation is over.
@@ -430,7 +430,7 @@ test(
     // the end screen counts the one card fixed here ──
     await saveAndNext(page);
     await expect(walk.getByText("All tidy. Nothing on this checklist needs you.", { exact: true })).toBeVisible();
-    await expectWalkProgress(page, 1, 1);
+    await expectWalkLeft(page, 0, 3);
     await expect(walk.getByText("1 card fixed, 0 skipped. Totally rad.", { exact: true })).toBeVisible();
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, all tidy" });
     // The walk's place is in the address: Back steps to the card, Forward to the end again.

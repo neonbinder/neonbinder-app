@@ -352,7 +352,7 @@ function mount(
     sportId?: string;
     skipSummary?: boolean;
     onFinished?: (cleared: number) => void;
-    run?: { before: number; after: number };
+    run?: { before: number; after: number; total: number; raiseTotal: (total: number) => void };
   } = {},
 ) {
   const onClose = opts.onClose ?? vi.fn();
@@ -2845,7 +2845,7 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
     expect(keys.slice(before).map((k) => k.split(":")[1])).toEqual(["?tidy=a"]);
   });
 
-  it("drops the card from the bar's plan", async () => {
+  it("fills the deleted card's share of the bar: the total is fixed (NEO-811)", async () => {
     mountDeleting([pink("a", "1"), pink("b", "2"), pink("c", "3")]);
     await screen.findByTestId("tile-player");
     fireEvent.click(button("Skip: not ready to list"));
@@ -2854,8 +2854,8 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
     expect(barPercent()).toBe("33");
     fireEvent.click(del());
     fireEvent.click(button("Confirm delete"));
-    // One of two now: the plan shrank with the checklist.
-    await waitFor(() => expect(barPercent()).toBe("50"));
+    // The card is gone, not left to do: two of the three the sitting started with are done.
+    await waitFor(() => expect(barPercent()).toBe("67"));
   });
 
   it("says it for a screen reader: Card #1 deleted.", async () => {
@@ -3184,8 +3184,33 @@ describe("the bar and the title (NEO-681, Jason 2026-11-28)", () => {
     await waitFor(() => expect(barPercent()).toBe("33"));
   });
 
+  it("fills a total counted when the sitting started: a bulk fix clearing later cards moves it forward, never back (NEO-811)", async () => {
+    const cards = [pink("a", "1"), pink("b", "2"), pink("c", "3"), pink("d", "4")];
+    const view = mount(cards);
+    await screen.findByTestId("tile-player");
+    expect(barPercent()).toBe("0");
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(barPercent()).toBe("25"));
+    // c and d clear without being passed (an Apply to all): one done and two cleared of four.
+    view.rerenderCards(cards.slice(0, 2));
+    await waitFor(() => expect(barPercent()).toBe("75"));
+  });
+
+  it("a count that grows lifts the total, so the bar steps back only then (NEO-811)", async () => {
+    const cards = [pink("a", "1"), pink("b", "2")];
+    const view = mount(cards);
+    await screen.findByTestId("tile-player");
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(barPercent()).toBe("50"));
+    view.rerenderCards([...cards, pink("c", "3"), pink("d", "4")]);
+    // 1 done of the 4 now to do; and when they clear, it fills the new total, not the old one.
+    await waitFor(() => expect(barPercent()).toBe("25"));
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(barPercent()).toBe("50"));
+  });
+
   it("covers a whole Tidy Up All run: the earlier rows' cards are done, the later rows' are still to do", async () => {
-    mount([pink("a", "1"), pink("b", "2")], { run: { before: 2, after: 4 } });
+    mount([pink("a", "1"), pink("b", "2")], { run: { before: 2, after: 4, total: 0, raiseTotal: vi.fn() } });
     await screen.findByTestId("tile-player");
     // 2 finished of 2 + 2 here + 4 after.
     expect(barPercent()).toBe("25");
@@ -3227,12 +3252,14 @@ describe("the bar and the title (NEO-681, Jason 2026-11-28)", () => {
       r1: [pink("a1", "1"), pink("a2", "2")],
       r2: [pink("b1", "1"), pink("b2", "2")],
     };
+    // What the run is told each row holds; a test changes it to model a count that moves.
+    let counted = ROWS;
 
     function Run() {
       const [params] = useSearchParams();
       const walk = useTidyWalkUrl();
       const rowId = walk.location.kind !== "closed" ? params.get("row") : null;
-      const tidyAll = useTidyAll({ walk, params, rowId, rows: ROWS });
+      const tidyAll = useTidyAll({ walk, params, rowId, rows: counted });
       return (
         <>
           <UrlProbe />
@@ -3285,6 +3312,51 @@ describe("the bar and the title (NEO-681, Jason 2026-11-28)", () => {
       expect(barPercent()).toBe("75");
       expect(blueTitleNow()).toBe(false);
       expect(screen.queryByText(/cards? left/)).toBeNull();
+    });
+
+    it("never steps back at a row switch when the rows were counted the way their walks count (NEO-811)", async () => {
+      counted = ROWS;
+      resetSitting("r1");
+      resetSitting("r2");
+      render(
+        <MemoryRouter initialEntries={["/"]}>
+          <Run />
+        </MemoryRouter>,
+      );
+      fireEvent.click(button("Start run"));
+      await screen.findByTestId("tile-player");
+      const seen: number[] = [];
+      const note = () => seen.push(Number(barPercent()));
+      note();
+      for (const wait of ["tidy=a2", "tidy=b1", "tidy=b2"]) {
+        fireEvent.click(button("Skip: not ready to list"));
+        await waitFor(() => expect(url()).toContain(wait));
+        note();
+      }
+      expect(seen).toEqual([0, 25, 50, 75]);
+    });
+
+    it("lifts the total when a later row turns out larger than it was counted (the accepted edge)", async () => {
+      // The ledger said r2 holds one card; its walk opens two (another set finished and joined, say).
+      counted = [ROWS[0], { id: "r2", tidy: true, count: 1 }];
+      resetSitting("r1");
+      resetSitting("r2");
+      render(
+        <MemoryRouter initialEntries={["/"]}>
+          <Run />
+        </MemoryRouter>,
+      );
+      fireEvent.click(button("Start run"));
+      await screen.findByTestId("tile-player");
+      expect(barPercent()).toBe("0");
+      fireEvent.click(button("Skip: not ready to list"));
+      await waitFor(() => expect(url()).toContain("tidy=a2"));
+      expect(barPercent()).toBe("33");
+      fireEvent.click(button("Skip: not ready to list"));
+      await waitFor(() => expect(url()).toContain("tidy=b1"));
+      // Two of four now: the total rose to four, and the bar stepped back from where three would have put it.
+      await waitFor(() => expect(barPercent()).toBe("50"));
+      counted = ROWS;
     });
   });
 });
