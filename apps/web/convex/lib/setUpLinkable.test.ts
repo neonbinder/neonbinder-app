@@ -215,6 +215,31 @@ describe("linkableSides", () => {
     }
   });
 
+  test("a spent probe budget still counts each later slotted part's own sides", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      // The Base spends the whole budget (3 cards) and is linked on both sides; the insert slotted
+      // on SportLots only and the insert slotted on BSC only are then counted unread, each on its own side.
+      const probe = probeOf({ base: ["bsc", "sportlots"] }, 3);
+      const sides = await linkableSides(
+        setChain,
+        [
+          leaf("base", [slottedBase], true, true),
+          leaf("slOnly", [inserts, insert({ sportlots: { s0: "99" } })], true),
+          leaf("bscOnly", [mappedInserts, insert({ bsc: { b0: "aces" } })], true),
+        ],
+        NONE,
+        probe,
+        3,
+      );
+      expect(sides).toEqual(["bsc", "sportlots"]);
+      expect(probe.mock.calls.map((call) => call[0])).toEqual(["base"]);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   test("an insert that holds its own BSC slot counts only until a card of it holds a ref", async () => {
     const own = insert({ bsc: { b0: "aces" }, sportlots: { s0: "99" } });
     const leaves = [leaf("base", [slottedBase], false, true), leaf("aces", [mappedInserts, own], true)];

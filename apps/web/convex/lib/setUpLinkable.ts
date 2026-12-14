@@ -134,9 +134,12 @@ export async function linkableSides<Id extends string>(
     const asked = undecided.filter((side) => leaf.isBase || hasSlot(leaf, side));
     if (asked.length === 0) continue;
     if (remaining <= 0) {
+      // Budget spent: stop probing but keep walking the leaves, so every later part's own asked
+      // sides still count (main counted every undecided side here).
       for (const side of asked) counts.add(side);
       ranOut = true;
-      break;
+      undecided = undecided.filter((side) => !counts.has(side));
+      continue;
     }
     const found = await probe(leaf.id, asked, remaining);
     remaining -= found.read;
