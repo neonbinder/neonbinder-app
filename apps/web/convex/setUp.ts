@@ -262,6 +262,8 @@ async function setChainOf(ctx: QueryCtx, set: Doc<"selectorOptions">): Promise<C
  * Reads rows from the set down (the Base, each insert, each parallel; a row whose subtree is a
  * known zero is not walked), then, per part with a slot on the side, its cards through
  * `by_selector_option` until one holds a ref there, within `LINK_PROBE_CARD_BUDGET` reads.
+ * NEO-828: an insert or parallel with no id of its own on a side can't be linked there, so it is
+ * left out of that side's decision (only the Base counts without a slot).
  */
 async function linkableSidesOf(
   ctx: QueryCtx,
@@ -326,7 +328,9 @@ async function linkableSidesOf(
  *     set has. Built from its checklist: `linking` is false.
  *   - With cards (NEO-779): exactly one Base, and a marketplace side that is not paused where
  *     the set resolves at set level and some part holds cards, none of which holds a ref on that
- *     side (`linkableSides`). `linking` is true. A set with cards and no Base stays refused.
+ *     side (`linkableSides`). A part with no id of its own on a side (a checklist-only insert)
+ *     can't be linked there and never counts for it (NEO-828). `linking` is true. A set with
+ *     cards and no Base stays refused.
  *   - No variant type at all, more than `MAX_VARIANT_TYPES_PER_SET`, or several Bases: never.
  */
 export async function setUpStateOf(
