@@ -220,6 +220,10 @@ const suggestionsOf = (t: T, targetId?: Id<"players">) =>
     (await ctx.db.query("mlbSyncSuggestions").collect()).filter((r) => targetId === undefined || r.targetId === targetId),
   );
 
+/** Every question, on any target, that carries this CFBD id. */
+const questionsAboutCfbdId = async (t: T, value: string) =>
+  (await suggestionsOf(t)).filter((r) => r.kind === "playerIdentity" && r.sourceId?.slot === "cfbdAthleteId" && r.sourceId.value === value);
+
 /** A question's [reason, CFBD id], for the ones that carry a CFBD id. */
 const twinQuestions = (rows: Awaited<ReturnType<typeof suggestionsOf>>) =>
   rows.flatMap((r) => (r.kind === "playerIdentity" && r.sourceId ? [[r.reason, r.sourceId.value]] : []));
@@ -393,6 +397,7 @@ describe("collegeSync: the id bridge", () => {
     expect(await holderOf(t, "cfbdAthleteId", "9000099")).toBeNull();
     expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(1);
     expect(await suggestionsOf(t, dexter)).toEqual([]);
+    expect(await questionsAboutCfbdId(t, "9000099")).toEqual([]);
     const row = await t.run(async (ctx) => ctx.db.get(dexter));
     expect(row?.teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S }]);
 
@@ -404,6 +409,7 @@ describe("collegeSync: the id bridge", () => {
     expect(await holderOf(t, "cfbdAthleteId", "9000099")).toBeNull();
     expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(1);
     expect(await suggestionsOf(t, dexter)).toEqual([]);
+    expect(await questionsAboutCfbdId(t, "9000099")).toEqual([]);
     const again = await t.run(async (ctx) => ctx.db.get(dexter));
     expect(again?.teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S }]);
   });
@@ -473,6 +479,7 @@ describe("collegeSync: the id bridge", () => {
     expect(await holderOf(t, "cfbdAthleteId", "9000099")).toBeNull();
     expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(1);
     expect((await suggestionsOf(t, dexter))).toEqual([]);
+    expect(await questionsAboutCfbdId(t, "9000099")).toEqual([]);
   });
 
   test("the id held with a different name is a question, never an adopt or a create", async () => {
@@ -1176,6 +1183,7 @@ describe("collegeSync: a same-name pair across a call boundary (NEO-806)", () =>
     expect(await holderOf(t, "cfbdAthleteId", "9000099")).toBeNull();
     expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(1);
     expect(await suggestionsOf(t, dexter)).toEqual([]);
+    expect(await questionsAboutCfbdId(t, "9000099")).toEqual([]);
     expect((await t.run(async (ctx) => ctx.db.get(dexter)))?.teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S }]);
     // The fillers were written: the sync really ran past the first call.
     expect(await playersNamed(t, "Fillera0 Rosterman0")).toHaveLength(1);
@@ -1184,5 +1192,6 @@ describe("collegeSync: a same-name pair across a call boundary (NEO-806)", () =>
     expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(1);
     expect(await holderOf(t, "cfbdAthleteId", "9000099")).toBeNull();
     expect(await suggestionsOf(t, dexter)).toEqual([]);
+    expect(await questionsAboutCfbdId(t, "9000099")).toEqual([]);
   });
 });
