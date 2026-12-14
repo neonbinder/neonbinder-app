@@ -57,13 +57,13 @@ const drive: Drive = { set: () => undefined };
  * A store that, like the real one, marks the window loading in the same update as the press, so the desk never sees
  * a press that did nothing. The test then publishes what the pages did.
  */
-function Harness({ start, pile, visitor = false, spread }: { start: Win; pile: PileKey; visitor?: boolean; spread?: () => void }) {
+function Harness({ start, pile, visitor = false, spread, row2 }: { start: Win; pile: PileKey; visitor?: boolean; spread?: () => void; row2?: number }) {
   const [win, setWin] = useState<Win>(start);
   useEffect(() => {
     drive.set = (next) => act(() => setWin(next));
   }, []);
   const model: BigBoxModel = {
-    sections: { state: "built", rows: totals, sections: null, version: 1 },
+    sections: { state: "built", rows: row2 === undefined ? totals : totals.map((t) => (t.slot === 1 ? { ...t, lines: row2, copies: row2 } : t)), sections: null, version: 1 },
     labels: new Map(),
     fronts: new Map(),
     window: win ? { pile, fromSet: null, copies: [], cards: cardsById, done: false, loading: false, ...win } : null,
@@ -170,15 +170,16 @@ describe("Show more says what it is doing", () => {
   });
 
   it("takes Show more away once the window holds every line the counts give the pile, before the read says it is done", () => {
-    // Row 2 holds 1000 lines: 800 loaded, then the last 200 land with the read not yet done.
-    render(<Harness start={{ copies: copies(800) }} pile={ROW2} />);
+    // Row 2 holds 250 lines: 200 loaded, then the last 50 land with the read not yet done.
+    render(<Harness start={{ copies: copies(200) }} pile={ROW2} row2={250} />);
     fireEvent.click(showMore());
-    drive.set({ copies: copies(1000), done: false });
-    expect(status()).toBe("200 more cards.");
+    drive.set({ copies: copies(250), done: false });
+    expect(status()).toBe("50 more cards.");
     expect(screen.queryByRole("button", { name: /^Show more/ })).toBeNull();
-    // Short of the total it is still offered.
-    cleanup();
-    render(<Harness start={{ copies: copies(999) }} pile={ROW2} />);
+  });
+
+  it("still offers Show more one line short of the total the counts give the pile", () => {
+    render(<Harness start={{ copies: copies(249) }} pile={ROW2} row2={250} />);
     expect(showMore()).toBeTruthy();
   });
 
