@@ -191,7 +191,7 @@ describe("a player row's npbPlayerId works the way gsisId does", () => {
     armed();
     await seedSport(t);
     const out = await players(t, await epoch(), [
-      { key: "a", name: "Hideki Matsui", birthYear: 1974, sourceId: npbId("11033811") },
+      { key: "a", name: "Quill Ferrent", birthYear: 1991, sourceId: npbId("99000101") },
       { key: "b", name: "Leading Zero", birthYear: 1990, sourceId: npbId("01234567") },
     ]);
     expect(out.results.map((r) => r.status)).toEqual(["created", "created"]);
@@ -199,7 +199,7 @@ describe("a player row's npbPlayerId works the way gsisId does", () => {
     expect((await player(t, a))?.externalIds).toBeUndefined();
     expect(await sourceRows(t)).toEqual([
       { playerId: b, slot: "npbPlayerId", value: "01234567" },
-      { playerId: a, slot: "npbPlayerId", value: "11033811" },
+      { playerId: a, slot: "npbPlayerId", value: "99000101" },
     ]);
   });
 
@@ -207,11 +207,11 @@ describe("a player row's npbPlayerId works the way gsisId does", () => {
     const t = convexTest(schema, modules);
     armed();
     const sportId = await seedSport(t);
-    const id = await seedPlayer(t, sportId, "Hideki Matsui", {
-      slots: { npbPlayerId: "11033811" },
+    const id = await seedPlayer(t, sportId, "Quill Ferrent", {
+      slots: { npbPlayerId: "99000101" },
     });
     const out = await players(t, await epoch(), [
-      { key: "a", name: "H. Matsui", sourceId: npbId("11033811") },
+      { key: "a", name: "Q. Ferrent", sourceId: npbId("99000101") },
     ]);
     expect(out.results[0]).toMatchObject({
       playerId: id,
@@ -220,7 +220,7 @@ describe("a player row's npbPlayerId works the way gsisId does", () => {
       birthYearCheck: "npbPlayerId",
     });
     expect(out.results[0].filled).toBeUndefined();
-    expect((await player(t, id))?.name).toBe("Hideki Matsui");
+    expect((await player(t, id))?.name).toBe("Quill Ferrent");
     expect(await allPlayers(t)).toHaveLength(1);
     expect(await sourceRows(t)).toHaveLength(1);
   });
@@ -229,10 +229,10 @@ describe("a player row's npbPlayerId works the way gsisId does", () => {
     const t = convexTest(schema, modules);
     armed();
     const sportId = await seedSport(t);
-    const id = await seedPlayer(t, sportId, "Shohei Ohtani", { birthYear: 1994 });
+    const id = await seedPlayer(t, sportId, "Mara Ferrent", { birthYear: 1993 });
     const e = await epoch();
     const out = await players(t, e, [
-      { key: "a", name: "Shohei Ohtani", sourceId: npbId("21025433"), decision: { adopt: id } },
+      { key: "a", name: "Mara Ferrent", sourceId: npbId("99000102"), decision: { adopt: id } },
     ]);
     expect(out.results[0]).toMatchObject({
       playerId: id,
@@ -241,10 +241,10 @@ describe("a player row's npbPlayerId works the way gsisId does", () => {
       filled: ["npbPlayerId"],
     });
     expect(await sourceRows(t)).toEqual([
-      { playerId: id, slot: "npbPlayerId", value: "21025433" },
+      { playerId: id, slot: "npbPlayerId", value: "99000102" },
     ]);
     const again = await players(t, e, [
-      { key: "a", name: "Shohei Ohtani", sourceId: npbId("21025433") },
+      { key: "a", name: "Mara Ferrent", sourceId: npbId("99000102") },
     ]);
     expect(again.results[0]).toMatchObject({ playerId: id, matchedBy: "npbPlayerId" });
     expect(again.results[0].filled).toBeUndefined();

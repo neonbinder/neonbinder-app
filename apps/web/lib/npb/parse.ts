@@ -159,7 +159,7 @@ const GENERATIONAL_SUFFIX = /^(?:jr\.?|sr\.?|ii|iii|iv)$/i;
 
 /**
  * `Abe, Shota` -> { family: "Abe", given: "Shota", name: "Shota Abe" }.
- * `Stewart, Jr., Carter` (Family, generational suffix, Given) -> name "Carter Stewart Jr.".
+ * `Fixture, Jr., Quill` (Family, generational suffix, Given) -> name "Quill Fixture Jr.".
  */
 export function parseEnglishName(text: string): NpbEnglishName | null {
   const t = text.replace(/\s+/g, " ").trim();
@@ -179,7 +179,8 @@ export function parseEnglishName(text: string): NpbEnglishName | null {
 
 /** The `<td>` after the `<th>` whose text equals one of `labels`, as text. Null when no such row. */
 function bioCell(html: string, labels: readonly string[]): string | null {
-  const re = /<th[^>]*>([^<]*)<\/th>\s*<td[^>]*>([\s\S]*?)<\/td>/gi;
+  // Every window is bounded, so a page of openers with no closers is linear, not quadratic.
+  const re = /<th[^>]{0,500}>([^<]{0,500})<\/th>\s{0,500}<td[^>]{0,500}>([\s\S]{0,2000}?)<\/td>/gi;
   for (let m = re.exec(html); m; m = re.exec(html)) {
     if (labels.includes(textOf(m[1]))) return textOf(m[2]);
   }
@@ -295,7 +296,7 @@ export function parseRoster(html: string): NpbRoster | null {
   const players: NpbRosterPlayer[] = [];
   const seen = new Set<string>();
   const re =
-    /<td\s+class="rosterRegister"[^>]*>\s*<a\s+href="\/bis\/eng\/players\/(\d{8})\.html"[^>]*>([\s\S]*?)<\/a>\s*<\/td>\s*<td[^>]*>([\s\S]*?)<\/td>/gi;
+    /<td\s+class="rosterRegister"[^>]{0,500}>\s{0,500}<a\s+href="\/bis\/eng\/players\/(\d{8})\.html"[^>]{0,500}>([\s\S]{0,2000}?)<\/a>\s{0,500}<\/td>\s{0,500}<td[^>]{0,500}>([\s\S]{0,2000}?)<\/td>/gi;
   for (let m = re.exec(html); m; m = re.exec(html)) {
     if (seen.has(m[1])) continue;
     const name = parseEnglishName(textOf(m[2]));

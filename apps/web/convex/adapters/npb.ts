@@ -7,7 +7,7 @@
  *  - an injectable `fetch`, `sleep` and `now`, so a test never reaches npb.jp;
  *  - polite: a generic User-Agent, ONE request every 2 s (a client serialises
  *    its calls and a retry is a request too), a per-attempt timeout, and a
- *    size cap on every body;
+ *    size cap on every body, and no redirects (a redirect is a failed read);
  *  - a 429 or 5xx is retried at most twice, with a growing wait (or the
  *    server's `Retry-After`, capped), then reported; a thrown fetch or any
  *    other status is not retried;
@@ -171,6 +171,9 @@ export function createNpbClient(opts: NpbOptions = {}): NpbClient {
             // Generic on purpose: no personal details in a third party's logs.
             "User-Agent": "NeonBinder/1.0 (https://neonbinder.io)",
           },
+          // A redirect is never followed: it would be the only way off npb.jp.
+          // The runtime throws, which is reported as a failed read below.
+          redirect: "error",
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (error) {

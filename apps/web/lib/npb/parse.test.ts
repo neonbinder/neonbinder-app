@@ -259,3 +259,35 @@ describe("parseRoster", () => {
     expect(parseRoster(rosterPage(rosterRow("33333333", "", "Jul. 2, 1999")))).toBeNull();
   });
 });
+
+describe("bounded regexes: a page of openers with no closers is read in linear time", () => {
+  const timed = (run: () => unknown): number => {
+    const start = performance.now();
+    run();
+    return performance.now() - start;
+  };
+  // Just under MAX_HTML_CHARS, so the size guard does not answer first.
+  const fill = (unit: string): string => unit.repeat(Math.floor((MAX_HTML_CHARS - 1000) / unit.length));
+
+  test("th openers with no closing tag (the bio table)", () => {
+    const html = `<html><body><ul><li id="pc_v_name">Ferrent, Quill</li></ul>${fill("<th ")}</body></html>`;
+    let out: unknown = "unset";
+    expect(timed(() => (out = parsePlayerEn(html)))).toBeLessThan(1500);
+    expect(out).toBeNull();
+  });
+
+  test("th/td openers closed by nothing (the bio table, second shape)", () => {
+    const html = `<html><body><ul><li id="pc_v_name">Ferrent, Quill</li></ul>${fill("<th>x</th> <td ")}</body></html>`;
+    let out: unknown = "unset";
+    expect(timed(() => (out = parsePlayerEn(html)))).toBeLessThan(1500);
+    expect(out).toBeNull();
+  });
+
+  test("roster row openers with no closing tag", () => {
+    const head = `<div class="tenametitle"><h1>Fixture Owls</h1></div><h2>2026 Roster</h2>`;
+    const html = `<html><body>${head}${fill('<td class="rosterRegister"><a href="/bis/eng/players/99000001.html">')}</body></html>`;
+    let out: unknown = "unset";
+    expect(timed(() => (out = parseRoster(html)))).toBeLessThan(1500);
+    expect(out).toBeNull();
+  });
+});

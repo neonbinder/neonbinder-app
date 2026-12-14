@@ -18,7 +18,7 @@ const MAX_NAME_CHARS = 80;
 /** Letters, spaces and the marks a Latin name carries. */
 const LATIN_NAME = /^[A-Za-z][A-Za-z .'’-]*$/;
 
-/** "RANDY BASS" -> "Randy Bass". Null when the text is not a plain Latin name. */
+/** "QUILL FERRENT" -> "Quill Ferrent". Null when the text is not a plain Latin name. */
 export function titleCaseRomaji(text: string): string | null {
   const t = text.replace(/\s+/g, " ").trim();
   if (t === "" || t.length > MAX_NAME_CHARS || !LATIN_NAME.test(t)) return null;

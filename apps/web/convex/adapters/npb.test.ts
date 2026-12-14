@@ -41,8 +41,8 @@ describe("urls and ids", () => {
     const h = harness(() => html(listBody));
     await h.client.getYearTeamList(1950, "1950001");
     expect(h.calls[0].url).toBe("https://npb.jp/bis/players/search/yearly/1950/1950001/");
-    expect(NPB_URLS.playerJa("01105153")).toBe("https://npb.jp/bis/players/01105153.html");
-    expect(NPB_URLS.playerEn("01105153")).toBe("https://npb.jp/bis/eng/players/01105153.html");
+    expect(NPB_URLS.playerJa("01234567")).toBe("https://npb.jp/bis/players/01234567.html");
+    expect(NPB_URLS.playerEn("01234567")).toBe("https://npb.jp/bis/eng/players/01234567.html");
     expect(NPB_URLS.roster("g")).toBe("https://npb.jp/bis/eng/teams/rst_g.html");
     expect(NPB_URLS.allIndex).toBe("https://npb.jp/bis/players/all/");
   });
@@ -83,6 +83,18 @@ describe("answers", () => {
     const h = harness(() => html("nope", 404));
     const r = await h.client.getPlayerEn("11111111");
     expect(r).toEqual({ ok: false, error: "npb.jp request failed (player 11111111 en): HTTP 404", status: 404 });
+    expect(h.calls).toHaveLength(1);
+  });
+
+  test("a request never follows a redirect, so a redirect off npb.jp is a failed read", async () => {
+    // A real fetch with redirect: "error" throws on a redirect; the stand-in does the same.
+    const h = harness(({ init }) => {
+      if (init?.redirect === "error") throw new TypeError("redirect mode is set to error");
+      return html(listBody);
+    });
+    const r = await h.client.getYearTeamList(1950, "1950001");
+    expect(h.calls[0].init?.redirect).toBe("error");
+    expect(r.ok === false && r.error).toContain("redirect mode is set to error");
     expect(h.calls).toHaveLength(1);
   });
 

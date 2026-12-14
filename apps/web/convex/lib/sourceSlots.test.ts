@@ -116,10 +116,10 @@ describe("isCfbdTeamId (NEO-772: a number, like mlbamId)", () => {
 });
 
 describe("isNpbPlayerId (NEO-827: eight digits of text, a leading zero stays)", () => {
-  test.each(["11033811", "01234567", "00000001", "99999999"])("accepts %s", (x) => {
+  test.each(["12345678", "01234567", "00000001", "99999999"])("accepts %s", (x) => {
     expect(isNpbPlayerId(x)).toBe(true);
   });
-  test.each(["", "1234567", "123456789", " 11033811", "11033811 ", "1103381a", "１１０３３８１１", "11033811\n", 11033811, null])(
+  test.each(["", "1234567", "123456789", " 12345678", "12345678 ", "1234567a", "１２３４５６７８", "12345678\n", 12345678, null])(
     "refuses %j",
     (x) => {
       expect(isNpbPlayerId(x)).toBe(false);
@@ -151,9 +151,9 @@ describe("isPlayerSourceValue", () => {
     expect(isPlayerSourceValue("cfbdAthleteId", "4431611.0")).toBe(false);
     expect(isPlayerSourceValue("cfbdCoachId", "4528")).toBe(true);
     expect(isPlayerSourceValue("cfbdCoachId", "Bill Callahan")).toBe(false);
-    expect(isPlayerSourceValue("npbPlayerId", "11033811")).toBe(true);
-    expect(isPlayerSourceValue("npbPlayerId", "1103381")).toBe(false);
-    expect(isPlayerSourceValue("npbPlayerId", "Hideki Matsui")).toBe(false);
+    expect(isPlayerSourceValue("npbPlayerId", "12345678")).toBe(true);
+    expect(isPlayerSourceValue("npbPlayerId", "1234567")).toBe(false);
+    expect(isPlayerSourceValue("npbPlayerId", "Quill Ferrent")).toBe(false);
   });
 
   test("the slot list matches the guard's cases", () => {

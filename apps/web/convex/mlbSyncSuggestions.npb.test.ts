@@ -115,7 +115,7 @@ describe("seedMyTestFootballSuggestion: npb", () => {
       syncSource: "npb" as const,
     };
     const seed = (extra: object) => admin.mutation(api.testing.seedMyTestFootballSuggestion, { ...base, ...extra });
-    await expect(seed({ npbPlayerId: "11033811" })).rejects.toThrow(/must start with 99/);
+    await expect(seed({ npbPlayerId: "01234567" })).rejects.toThrow(/must start with 99/);
     await expect(seed({ npbPlayerId: "99000007", weeks: { first: 1, last: 2 } })).rejects.toThrow(/takes npbPlayerId only/);
     await expect(seed({ npbPlayerId: "99000007", gsisId: "00-0090001" })).rejects.toThrow(/takes npbPlayerId only/);
     await expect(seed({})).rejects.toThrow(/needs npbPlayerId/);
@@ -139,7 +139,7 @@ describe("seedMyTestFootballLinks: npb ids", () => {
     const team = await t.run((ctx) => ctx.db.get(w.team));
     expect(team?.externalIds?.npbTeamCode).toBe("9900002");
     await expect(
-      admin.mutation(api.testing.seedMyTestFootballLinks, { player: { name: "Quill Ferrent", npbPlayerId: "11033811" } }),
+      admin.mutation(api.testing.seedMyTestFootballLinks, { player: { name: "Quill Ferrent", npbPlayerId: "01234567" } }),
     ).rejects.toThrow(/must start with 99/);
     await expect(
       admin.mutation(api.testing.seedMyTestFootballLinks, { team: { name: "Fixture Owls", npbTeamCode: "1947001" } }),
