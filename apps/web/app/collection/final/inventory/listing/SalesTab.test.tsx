@@ -61,6 +61,8 @@ function setup(
     sandbox?: boolean;
     url?: string;
     orderSticker?: ListingExtension["orderSticker"];
+    confirmInPersonSale?: ListingExtension["confirmInPersonSale"];
+    cancelInPersonSale?: ListingExtension["cancelInPersonSale"];
   } = {},
 ) {
   // What the stub store answers; change it and call `rerender()`.
@@ -70,6 +72,8 @@ function setup(
   const listing = stubListing({
     useSales: () => ({ sales: [], canLoadMore: false, loadingMore: false, loadMore, ...state.page }),
     ...(opts.orderSticker ? { orderSticker: opts.orderSticker } : {}),
+    ...(opts.confirmInPersonSale ? { confirmInPersonSale: opts.confirmInPersonSale } : {}),
+    ...(opts.cancelInPersonSale ? { cancelInPersonSale: opts.cancelInPersonSale } : {}),
     ...(opts.sandbox !== undefined
       ? { useEbaySetup: () => ({ connected: true, setupComplete: true, sandbox: opts.sandbox! }) }
       : {}),
@@ -534,5 +538,157 @@ describe("Print QR sticker", () => {
     setup({ sales: orders }, { orderSticker: async () => ({ token: TOKEN }) });
     fireEvent.click(screen.getByRole("button", { name: "Print QR sticker for BuySportsCards order 100245" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Couldn't print that QR. Try again.");
+  });
+});
+
+/**
+ * NEO-831 — an in-person sale (a buyer's sticker tap): "In person order <no>", the method, the
+ * agreed total against the list total, Confirm / Not paid while it waits, no Print QR and no link.
+ */
+describe("In-person sales", () => {
+  const waiting = sale({
+    id: "ip1",
+    orderNo: "AB12CD",
+    platform: "inPerson",
+    status: "PENDING",
+    totals: { subtotalCents: 800, totalCents: 800 },
+    items: [{ cardId: "c1", condition: "", quantity: 2, priceCents: 400, applied: false }],
+    inPerson: { method: "venmo", listCents: 1000, pending: true, expiresAt: Date.now() + 3_600_000 },
+  });
+  const paid = sale({
+    id: "ip2",
+    orderNo: "EF34GH",
+    platform: "inPerson",
+    status: "PAID",
+    totals: { subtotalCents: 500, totalCents: 500 },
+    items: [{ cardId: "c1", condition: "near_mint", quantity: 1, priceCents: 500, applied: true }],
+    inPerson: { method: "cash", listCents: 500, pending: false },
+  });
+  const ebay = sale({ id: "e1", orderNo: "100198", platform: "ebay", status: "PAID" });
+  const ok = () => vi.fn(async () => ({ result: "confirmed" as const, lowered: 2, shortBy: 0, unmatched: 0 }));
+  const dropped = () => vi.fn(async () => ({ result: "cancelled" as const }));
+
+  afterEach(() => vi.clearAllMocks());
+
+  it("a waiting row reads Waiting for you, the method, the agreed total against list, and the unit card", () => {
+    setup({ sales: [waiting] }, { confirmInPersonSale: ok(), cancelInPersonSale: dropped() });
+    const row = screen.getByRole("article", { name: "In person order AB12CD" });
+    expect(within(row).getByText("Waiting for you")).toBeTruthy();
+    expect(within(row).getByText("Venmo")).toBeTruthy();
+    expect(row.textContent).toContain("2 cards, agreed $8.00 (list $10.00)");
+    expect(within(row).getByText(/Dwight Gooden/)).toBeTruthy();
+  });
+
+  it("a paid row at its list total reads Paid and the method, with no 'agreed' and no buttons", () => {
+    setup({ sales: [paid] }, { confirmInPersonSale: ok(), cancelInPersonSale: dropped() });
+    const row = screen.getByRole("article", { name: "In person order EF34GH" });
+    expect(within(row).getByText("Paid")).toBeTruthy();
+    expect(within(row).getByText("Paid cash")).toBeTruthy();
+    expect(row.textContent).toContain("1 card, $5.00");
+    expect(row.textContent).not.toContain("agreed");
+    expect(within(row).queryByRole("button")).toBeNull();
+  });
+
+  it("has no Print QR, no marketplace link, no platform chip and no 'No sales yet' copy", () => {
+    setup({ sales: [waiting, paid] }, { orderSticker: async () => ({ token: "t" }), confirmInPersonSale: ok() });
+    expect(screen.queryByRole("button", { name: /Print QR/ })).toBeNull();
+    for (const row of screen.getAllByRole("article")) expect(within(row).queryByRole("link")).toBeNull();
+    // The stub is connected to BSC alone: in-person adds no chip of its own.
+    expect(within(screen.getByRole("list", { name: "Orders pages" })).getAllByRole("link")).toHaveLength(1);
+    expect(screen.queryByText(/^No sales yet/)).toBeNull();
+    cleanup();
+    // Beside an eBay order, only the eBay row keeps its sticker.
+    setup({ sales: [waiting, ebay] }, { orderSticker: async () => ({ token: "t" }) });
+    expect(screen.getAllByRole("button", { name: /^Print QR/ })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Print QR sticker for eBay order 100198" })).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Orders pages" })).getAllByRole("link")).toHaveLength(2);
+  });
+
+  it("Confirm and Not paid only on a waiting row, and only where the store has them", () => {
+    setup({ sales: [waiting, paid] }, { confirmInPersonSale: ok(), cancelInPersonSale: dropped() });
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Confirm in-person sale AB12CD",
+      "Not paid, drop in-person sale AB12CD",
+    ]);
+    expect(buttons.map((b) => b.textContent)).toEqual(["Confirm", "Not paid"]);
+    cleanup();
+    setup({ sales: [waiting] });
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("Confirm asks the store for that sale, then the status line says what came off and takes focus", async () => {
+    const confirmInPersonSale = ok();
+    setup({ sales: [waiting] }, { confirmInPersonSale, cancelInPersonSale: dropped() });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm in-person sale AB12CD" }));
+    expect(confirmInPersonSale).toHaveBeenCalledWith("ip1");
+    const status = await screen.findByText("Order AB12CD confirmed. 2 cards came off your boxes.");
+    expect(status.getAttribute("aria-live")).toBe("polite");
+    await waitFor(() => expect(document.activeElement).toBe(status));
+  });
+
+  it("Confirm says how many were already gone when the last copy went first (D6)", async () => {
+    const confirmInPersonSale = vi.fn(async () => ({ result: "confirmed" as const, lowered: 1, shortBy: 1, unmatched: 0 }));
+    setup({ sales: [waiting] }, { confirmInPersonSale });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm in-person sale AB12CD" }));
+    await screen.findByText("Order AB12CD confirmed. 1 card came off your boxes. 1 already gone.");
+  });
+
+  it("Not paid asks the store to drop that sale and says so", async () => {
+    const cancelInPersonSale = dropped();
+    setup({ sales: [waiting] }, { confirmInPersonSale: ok(), cancelInPersonSale });
+    fireEvent.click(screen.getByRole("button", { name: "Not paid, drop in-person sale AB12CD" }));
+    expect(cancelInPersonSale).toHaveBeenCalledWith("ip1");
+    await screen.findByText("Order AB12CD dropped. Nothing came off your boxes.");
+  });
+
+  it("is busy and ignores a second press, on either button, while one works", async () => {
+    let done: () => void = () => {};
+    const confirmInPersonSale = vi.fn(
+      () => new Promise<{ result: "confirmed"; lowered: number; shortBy: number; unmatched: number }>((resolve) => {
+        done = () => resolve({ result: "confirmed", lowered: 2, shortBy: 0, unmatched: 0 });
+      }),
+    );
+    const cancelInPersonSale = dropped();
+    setup({ sales: [waiting] }, { confirmInPersonSale, cancelInPersonSale });
+    const confirm = screen.getByRole("button", { name: "Confirm in-person sale AB12CD" });
+    const notPaid = screen.getByRole("button", { name: "Not paid, drop in-person sale AB12CD" });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(confirm.getAttribute("aria-busy")).toBe("true"));
+    expect(confirm.getAttribute("aria-disabled")).toBe("true");
+    expect(notPaid.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(confirm);
+    fireEvent.click(notPaid);
+    expect(confirmInPersonSale).toHaveBeenCalledTimes(1);
+    expect(cancelInPersonSale).not.toHaveBeenCalled();
+    done();
+    await screen.findByText(/confirmed\./);
+  });
+
+  it("a refused Confirm says so in an alert, and a later success clears it", async () => {
+    const confirmInPersonSale = vi.fn().mockRejectedValueOnce(new Error("nope")).mockResolvedValue({ result: "confirmed", lowered: 2, shortBy: 0, unmatched: 0 });
+    setup({ sales: [waiting] }, { confirmInPersonSale });
+    const button = screen.getByRole("button", { name: "Confirm in-person sale AB12CD" });
+    fireEvent.click(button);
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't confirm order AB12CD. Try again.");
+    fireEvent.click(button);
+    await screen.findByText("Order AB12CD confirmed. 2 cards came off your boxes.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("an oversold in-person line reads 'N already gone when you confirmed.'", () => {
+    const oversold = sale({
+      ...paid,
+      id: "ip3",
+      orderNo: "IJ56KL",
+      items: [{ cardId: "c1", condition: "near_mint", quantity: 2, priceCents: 500, applied: true, problem: "oversold", shortBy: 1 }],
+    });
+    setup({ sales: [oversold] });
+    expect(screen.getByText("1 already gone when you confirmed.")).toBeTruthy();
+  });
+
+  it("a populated in-person list passes axe in light and dark", async () => {
+    const { view, rerender } = setup({ sales: [waiting, paid] }, { confirmInPersonSale: ok(), cancelInPersonSale: dropped() });
+    await expectAccessibleInBothModes(view.container, { label: "Sales tab, in-person rows", rerender: () => rerender() });
   });
 });

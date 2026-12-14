@@ -113,6 +113,7 @@ import {
   useNewListingLines,
   useNewSets,
   useNewSince,
+  usePendingInPersonCount,
   useSalesRaw,
   useSetProblemsReader,
   useSyncAlertsRaw,
@@ -937,6 +938,8 @@ export interface DashboardExtras {
   syncStatus?: SyncStatusData | null;
   /** The boxes in use, for the third shelf; absent or empty, it holds binders. */
   shelfBoxes?: ShelfBox[];
+  /** NEO-831: in-person sales waiting for the seller to confirm; absent or 0 draws no action. */
+  inPersonToConfirm?: number;
   newSets?: NewSet[];
   /** How many boxes the collector has (Unsorted counts once it exists); absent reads as none. */
   boxes?: number;
@@ -958,6 +961,7 @@ export function realDashboardData(input: { binders: ShelfBinder[]; summary: Coll
     wantList: input.wantList ?? [],
     intake: input.intake ?? NO_INTAKE,
     unlistedBoxes: input.unlistedBoxes ?? [],
+    inPersonToConfirm: input.inPersonToConfirm ?? 0,
     tradePile: input.tradePile ?? NO_TRADE,
     totals: { cards: summary.cards, binders: binders.length, boxes: input.boxes ?? 0, exact: summary.exact },
     binders,
@@ -1056,6 +1060,8 @@ export function useRealDashboard(): DashboardData | undefined {
 
   // The sales section's gate, and the cards its orders name (their own hydration, so it settles once).
   const salesRaw = useSalesRaw();
+  // NEO-831: the in-person sales to confirm. Never gates the page; the action joins Needs a Look when it lands.
+  const inPersonToConfirm = usePendingInPersonCount();
   const saleIds = useMemo(() => saleCardIdsOf(salesRaw), [salesRaw]);
   const saleCards = useCardMap(saleIds);
 
@@ -1120,8 +1126,10 @@ export function useRealDashboard(): DashboardData | undefined {
       newListings: newListingsOf(listingLines?.lines ?? [], listingCards, new Map(boxes.map((b) => [b.id, b.name])), now),
       syncStatus: syncStatusOf(syncRaw, syncCards, readSetProblems),
       shelfBoxes: shelfBoxesOf(containers),
+      inPersonToConfirm: inPersonToConfirm ?? 0,
     });
   }, [
+    inPersonToConfirm,
     listingLines,
     listingCards,
     syncRaw,

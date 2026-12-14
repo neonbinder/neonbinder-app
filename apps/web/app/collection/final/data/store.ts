@@ -653,6 +653,20 @@ export interface ListingExtension {
    */
   orderSticker?(saleId: string): Promise<{ token: string; logoUrl?: string }>;
   /**
+   * NEO-831 — the seller confirms a waiting in-person sale: the copies come
+   * off and the marketplace takedowns queue. `shortBy` counts copies the boxes
+   * no longer held (D6: the second buyer of a last copy). Optional: a store
+   * without it shows no Confirm.
+   */
+  confirmInPersonSale?(saleId: string): Promise<{
+    result: "confirmed" | "already_paid" | "gone";
+    lowered: number;
+    shortBy: number;
+    unmatched: number;
+  }>;
+  /** NEO-831 — "Not paid": the seller drops a waiting in-person sale. Optional, like `confirmInPersonSale`. */
+  cancelInPersonSale?(saleId: string): Promise<{ result: "cancelled" | "already_paid" | "gone" }>;
+  /**
    * The listing gate for adds into `homeId` (a variant's common price
    * included), and whether the collector syncs at all; `undefined` while
    * loading. Call it every render, like a hook.

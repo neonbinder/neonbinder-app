@@ -1,6 +1,7 @@
 import type {
   ListingPlatform,
   ListingProblemReason,
+  Sale,
   SaleItem,
   SalePlatform,
   SellerAccountStall,
@@ -22,6 +23,19 @@ import {
  * own name, or "In person" (a buyer at the seller's table).
  */
 export const SALE_VENUE_NAME: Record<SalePlatform, string> = { ...PLATFORM_NAME, inPerson: "In person" };
+
+/**
+ * NEO-831 — how an in-person buyer said they paid, as the seller reads it.
+ * The first four are the names the buyer's sale page shows on its payment
+ * links; cash is the "Paid cash" button.
+ */
+export const IN_PERSON_METHOD_NAME: Record<NonNullable<Sale["inPerson"]>["method"], string> = {
+  paypal_ff: "PayPal (F&F)",
+  paypal_gs: "PayPal (G&S)",
+  venmo: "Venmo",
+  cashapp: "Cash App",
+  cash: "Paid cash",
+};
 
 /**
  * NEO-500 — the Sales tab's one-order link (`?tab=sales&sorder=<sale id>`):
@@ -395,7 +409,8 @@ const STATUS_WORDS: Record<SalePlatform, Record<string, string>> = {
   bsc: BSC_STATUS,
   ebay: EBAY_STATUS,
   myslabs: MYSLABS_STATUS,
-  inPerson: {},
+  // NEO-831: a buyer's tap waits for the seller; the seller's confirm makes it paid.
+  inPerson: { PENDING: "Waiting for you", PAID: "Paid" },
 };
 
 /**
@@ -451,9 +466,41 @@ export function saleItemProblem(
       return `This sale points at a card whose ${name} link doesn't line up. We left your boxes alone; give it a look.`;
     case "oversold": {
       const short = item.shortBy ?? 0;
+      // NEO-831: the last copy went to someone else between the buyer's tap and the confirm.
+      if (platform === "inPerson") return `${short} already gone when you confirmed.`;
       const had = Math.max(0, item.quantity - short);
       return `Sold ${item.quantity} on ${name} but only ${had} in your boxes. We took ${had === 1 ? "that one" : had === 0 ? "none" : `those ${had}`}; ${short} more ${short === 1 ? "needs" : "need"} a look.`;
     }
+  }
+}
+
+/** NEO-831 — what the Sales line says after the seller confirms a waiting in-person sale. */
+export function inPersonConfirmWords(
+  orderNo: string,
+  r: { result: "confirmed" | "already_paid" | "gone"; lowered: number; shortBy: number; unmatched: number },
+): string {
+  switch (r.result) {
+    case "gone":
+      return `Order ${orderNo} isn't waiting any more. It may have lapsed.`;
+    case "already_paid":
+      return `Order ${orderNo} was already confirmed.`;
+    case "confirmed": {
+      const came = `${r.lowered} ${r.lowered === 1 ? "card" : "cards"} came off your boxes`;
+      const gone = r.shortBy > 0 ? ` ${r.shortBy} already gone.` : "";
+      return `Order ${orderNo} confirmed. ${came}.${gone}`;
+    }
+  }
+}
+
+/** NEO-831 — what the Sales line says after the seller drops a waiting in-person sale ("Not paid"). */
+export function inPersonCancelWords(orderNo: string, r: { result: "cancelled" | "already_paid" | "gone" }): string {
+  switch (r.result) {
+    case "cancelled":
+      return `Order ${orderNo} dropped. Nothing came off your boxes.`;
+    case "already_paid":
+      return `Order ${orderNo} was already confirmed, so it stays.`;
+    case "gone":
+      return `Order ${orderNo} isn't waiting any more. It may have lapsed.`;
   }
 }
 

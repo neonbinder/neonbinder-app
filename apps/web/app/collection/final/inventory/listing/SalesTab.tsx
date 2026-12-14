@@ -12,7 +12,10 @@ import type { Card, CardId, EbaySetupView, ListingPlatform, Sale, SaleItem, Sale
 import {
   BSC_NAME,
   PLATFORM_NAME,
+  IN_PERSON_METHOD_NAME,
   SALE_VENUE_NAME,
+  inPersonCancelWords,
+  inPersonConfirmWords,
   dollars,
   BSC_ORDER_DETAIL_URL,
   ebayOrderUrl,
@@ -77,6 +80,15 @@ function either(platforms: ListingPlatform[]): string {
  * (`/track/<token>`). The press asks the store for the order's token (made the
  * first time) and shop logo, then prints; it changes no URL. A store that
  * can't make one leaves the button out; a refusal says so beside the button.
+ *
+ * NEO-831: an in-person sale (a buyer at the seller's table, through a price
+ * sticker) sits in the same list as "In person order <no>", with how the buyer
+ * said they paid and, when the agreed total differs, the list total beside it.
+ * It has no marketplace link and no QR sticker (nothing ships). A waiting one
+ * ("Waiting for you") carries Confirm, which takes the cards out of the boxes
+ * and queues the takedowns, and Not paid, which drops it; each reports in the
+ * status line above the list (a dropped sale leaves the list, so the line can't
+ * live in its row). Neither can be undone.
  *
  * Hidden in a store with no listing (the demo): the page leaves the tab out.
  */
@@ -160,6 +172,45 @@ function Sales({ listing }: { listing: ListingExtension }) {
     [makeSticker],
   );
 
+  // NEO-831: Confirm / Not paid on a waiting in-person sale. One at a time; the line above the list says how it went.
+  const confirmInPerson = listing.confirmInPersonSale;
+  const cancelInPerson = listing.cancelInPersonSale;
+  const [working, setWorking] = useState<string | null>(null);
+  const [said, setSaid] = useState("");
+  const [failed, setFailed] = useState("");
+  const saidRef = useRef<HTMLParagraphElement>(null);
+  const settleInPerson = async (sale: Sale, run: () => Promise<string>, couldnt: string) => {
+    if (working !== null) return;
+    setWorking(sale.id);
+    setFailed("");
+    try {
+      setSaid(await run());
+    } catch {
+      setSaid("");
+      setFailed(couldnt);
+    } finally {
+      setWorking(null);
+      // The row's buttons are gone once it settles; the line is where focus lands.
+      saidRef.current?.focus();
+    }
+  };
+  const onConfirm = confirmInPerson
+    ? (sale: Sale) =>
+        void settleInPerson(
+          sale,
+          async () => inPersonConfirmWords(sale.orderNo, await confirmInPerson(sale.id)),
+          `Couldn't confirm order ${sale.orderNo}. Try again.`,
+        )
+    : undefined;
+  const onCancel = cancelInPerson
+    ? (sale: Sale) =>
+        void settleInPerson(
+          sale,
+          async () => inPersonCancelWords(sale.orderNo, await cancelInPerson(sale.id)),
+          `Couldn't drop order ${sale.orderNo}. Try again.`,
+        )
+    : undefined;
+
   const showMore = () => {
     if (page.loadingMore) return;
     asked.current = { from: shown, sawLoading: false };
@@ -198,6 +249,21 @@ function Sales({ listing }: { listing: ListingExtension }) {
           </p>
         )}
 
+        <p
+          ref={saidRef}
+          aria-live="polite"
+          aria-atomic="true"
+          tabIndex={-1}
+          className={said ? "rounded-sm text-sm font-medium text-neon-green-text focus-outline" : "sr-only"}
+        >
+          {said}
+        </p>
+        {failed && (
+          <p role="alert" className="text-sm text-notice-danger-ink">
+            {failed}
+          </p>
+        )}
+
         {page.sales === undefined ? (
           <div aria-busy="true">
             <SkeletonBars rows={4} />
@@ -217,6 +283,9 @@ function Sales({ listing }: { listing: ListingExtension }) {
                 sandbox={sandbox}
                 picked={sale.id === wanted}
                 printSticker={printSticker}
+                onConfirm={onConfirm}
+                onCancel={onCancel}
+                working={working}
               />
             ))}
           </ol>
@@ -272,6 +341,9 @@ function Order({
   sandbox,
   picked,
   printSticker,
+  onConfirm,
+  onCancel,
+  working,
 }: {
   sale: Sale;
   cards: ReadonlyMap<CardId, Card>;
@@ -280,6 +352,11 @@ function Order({
   picked: boolean;
   /** Prints the order's QR sticker; absent where the store can't make one. */
   printSticker?: (saleId: string, caption: StickerCaption) => Promise<void>;
+  /** NEO-831: a waiting in-person sale's Confirm / Not paid; absent where the store has none. */
+  onConfirm?: (sale: Sale) => void;
+  onCancel?: (sale: Sale) => void;
+  /** The in-person sale being confirmed or dropped right now, if any. */
+  working: string | null;
 }) {
   const titleId = useId();
   const printFailedId = useId();
@@ -305,6 +382,9 @@ function Order({
   const total = sale.totals.totalCents ?? sale.totals.subtotalCents;
   const copies = sale.items.reduce((n, item) => n + item.quantity, 0);
   const unit = unitOf(sale);
+  const inPerson = sale.platform === "inPerson" ? sale.inPerson : undefined;
+  const agreed = inPerson !== undefined && total !== undefined && total !== inPerson.listCents;
+  const busy = working !== null;
   return (
     <li>
       <article
@@ -320,20 +400,26 @@ function Order({
           <span className="rounded-full border border-rule-strong px-2 py-0.5 text-xs font-medium text-ink-2">
             {orderStatus(sale.status, sale.platform)}
           </span>
+          {inPerson && (
+            <span className="rounded-full border border-rule-strong px-2 py-0.5 text-xs font-medium text-ink-2">
+              {IN_PERSON_METHOD_NAME[inPerson.method]}
+            </span>
+          )}
           <span className="text-sm text-ink-3">{orderDay(sale.orderDate)}</span>
           <span className="ml-auto text-sm text-ink-2">
             {copies} {copies === 1 ? unit : `${unit}s`}
             {total !== undefined && (
               <>
-                {", "}
+                {agreed ? ", agreed " : ", "}
                 <span className="font-semibold tabular-nums text-ink">{dollars(total)}</span>
+                {agreed && <span className="text-ink-3"> (list {dollars(inPerson.listCents)})</span>}
               </>
             )}
             {sale.totals.netCents !== undefined && (
               <span className="text-ink-3">, you keep {dollars(sale.totals.netCents)}</span>
             )}
           </span>
-          {printSticker && (
+          {printSticker && sale.platform !== "inPerson" && (
             <NeonButton
               type="button"
               variant="secondary"
@@ -349,6 +435,43 @@ function Order({
               <PrinterIcon aria-hidden="true" className="h-4 w-4" />
               Print QR sticker
             </NeonButton>
+          )}
+          {inPerson?.pending && (onConfirm || onCancel) && (
+            <div className="flex basis-full flex-wrap gap-2">
+              {onConfirm && (
+                <NeonButton
+                  type="button"
+                  variant="primary"
+                  size="2"
+                  aria-label={`Confirm in-person sale ${sale.orderNo}`}
+                  aria-disabled={busy || undefined}
+                  aria-busy={working === sale.id || undefined}
+                  onClick={() => {
+                    if (!busy) onConfirm(sale);
+                  }}
+                  className={`${FOCUS} max-sm:min-h-11`}
+                >
+                  Confirm
+                </NeonButton>
+              )}
+              {onCancel && (
+                <NeonButton
+                  type="button"
+                  variant="negative"
+                  outline
+                  size="2"
+                  aria-label={`Not paid, drop in-person sale ${sale.orderNo}`}
+                  aria-disabled={busy || undefined}
+                  aria-busy={working === sale.id || undefined}
+                  onClick={() => {
+                    if (!busy) onCancel(sale);
+                  }}
+                  className={`${FOCUS} max-sm:min-h-11`}
+                >
+                  Not paid
+                </NeonButton>
+              )}
+            </div>
           )}
           {printFailed && (
             <p id={printFailedId} role="alert" className="basis-full text-sm text-notice-danger-ink">

@@ -102,6 +102,7 @@ const server = vi.hoisted(() => ({
   couldFitAsked: [] as (readonly string[] | null)[],
   intake: undefined as IntakeRaw | undefined,
   sales: undefined as SalesRaw | undefined,
+  inPerson: undefined as number | undefined,
   pulls: undefined as FreshPullsRaw | undefined,
   pullsAsked: [] as number[],
   newSets: undefined as NewSetRaw[] | undefined,
@@ -128,6 +129,7 @@ vi.mock("./useDashboardServer", () => ({
   },
   useIntakeRaw: () => server.intake,
   useSalesRaw: () => server.sales,
+  usePendingInPersonCount: () => server.inPerson,
   useFreshPullLines: (sinceMs: number) => {
     server.pullsAsked.push(sinceMs);
     return server.pulls;
@@ -232,6 +234,7 @@ beforeEach(() => {
   server.couldFitAsked = [];
   server.intake = undefined;
   server.sales = NOT_A_DEALER;
+  server.inPerson = undefined;
   server.pulls = undefined;
   server.pullsAsked = [];
   server.newSets = undefined;
@@ -1280,6 +1283,18 @@ describe("useRealDashboard: sales to ship, the hopper and what could fit", () =>
     server.sales = undefined;
     const { result } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
     expect(result.current).toBeUndefined();
+  });
+
+  it("NEO-831: passes the in-person sales waiting to confirm, never waits for them, and reads 0 until they land", () => {
+    store.containers = smartShelf();
+    store.summary = SUMMARY;
+    server.inPerson = undefined;
+    const { result, rerender } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
+    expect(result.current).toBeDefined();
+    expect(result.current!.inPersonToConfirm).toBe(0);
+    server.inPerson = 3;
+    rerender();
+    expect(result.current!.inPersonToConfirm).toBe(3);
   });
 
   it("asks could-fit for the smart binders only, and draws the strip", () => {

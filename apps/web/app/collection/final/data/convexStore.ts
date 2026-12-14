@@ -3466,6 +3466,8 @@ function useConvexListing(): ListingExtension {
   const sync = useMutation(api.listingSync.syncVariant);
   const setListedBase = useMutation(api.collectionContainers.setContainerListed);
   const orderSticker = useMutation(api.orderSticker.forSale);
+  const confirmInPerson = useMutation(api.inPersonSales.confirm);
+  const cancelInPerson = useMutation(api.inPersonSales.cancel);
   // The box's setting flips on the shelf at once; the server's answer settles it.
   const setListed = useMemo(
     () =>
@@ -3494,6 +3496,8 @@ function useConvexListing(): ListingExtension {
       useEbaySetup: useEbaySetupQuery,
       useCardListedOn: useCardListedOnQuery,
       orderSticker: (saleId) => orderSticker({ saleId: saleId as Id<"marketplaceSales"> }),
+      confirmInPersonSale: (saleId) => confirmInPerson({ saleId: saleId as Id<"marketplaceSales"> }),
+      cancelInPersonSale: (saleId) => cancelInPerson({ saleId: saleId as Id<"marketplaceSales"> }),
       async syncVariant(variantId) {
         const { queued, ignored } = await sync({ variantId: variantId as Id<"selectorOptions"> });
         return { queued, ...(ignored ? { ignored } : {}) };
@@ -3510,7 +3514,7 @@ function useConvexListing(): ListingExtension {
         return toSetProblems(raw);
       },
     }),
-    [convex, sync, setListed, orderSticker],
+    [convex, sync, setListed, orderSticker, confirmInPerson, cancelInPerson],
   );
 }
 
