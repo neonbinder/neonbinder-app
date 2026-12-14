@@ -427,6 +427,26 @@ describe("a box sorted by set", () => {
     expect(setDivider.querySelector("button")).toBeNull();
   });
 
+  it("falls back to the chip for a section that has no divider card, so the section can still be stacked again", () => {
+    const s = spies();
+    // A second Base-role section in the same set stands under that set's divider, so it has no divider card of its own.
+    const second: Card = { ...base[1], variant: { ...base[1].variant, id: "second-base-variant" } };
+    const name = `${setLabel(second.set)}, 8 cards`;
+    const pool = { [`section:${second.set.id}|${second.variant.id}`]: [line("n0", second)] };
+    render(<Desk spies={s} sections={built([sec(base[0], 0, 20), sec(second, 0, 8)])} labels={[base[0], second]} sorted pool={pool} cards={[...base, second]} />);
+    fireEvent.click(toggle(name));
+    expect(s.spread).toHaveBeenLastCalledWith({ kind: "section", setId: second.set.id, variantId: second.variant.id });
+    const chip = toggle(name);
+    expect(chip.getAttribute("aria-expanded")).toBe("true");
+    expect(chip.classList.contains("nb-big-chip")).toBe(true);
+    expect(chip.closest("li")!.getAttribute("aria-label")).toBeNull();
+    expect(document.querySelectorAll(".nb-big-divcard-caret")).toHaveLength(0);
+    expect(document.activeElement).toBe(chip);
+    fireEvent.click(chip);
+    expect(s.spread).toHaveBeenLastCalledWith(null);
+    expect(toggle(name).getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("opens only one section at a time", () => {
     const s = spies();
     const pool = {

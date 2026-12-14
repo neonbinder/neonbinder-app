@@ -133,14 +133,15 @@
 /*
  * A spread section's own divider card is the button that stacks it again: its name, then a caret pointing up beneath
  * it (the pressed-in look is the small desk's open divider; the caret says the same as its underline, so there is none).
- * Decorative: aria-expanded says it.
+ * Decorative: aria-expanded says it. The selectors are one step more specific than box.css's (.nb-box-chev, the
+ * pressed underline), which can land in either order in the built CSS.
  */
-.nb-box-divcard-press:has(> .nb-big-divcard-caret) {
+.nb-box-divcard-press[aria-expanded]:has(> .nb-big-divcard-caret) {
   flex-direction: column;
   gap: 8px;
   text-decoration: none;
 }
-.nb-big-divcard-caret {
+.nb-box-divcard-press > .nb-big-divcard-caret {
   width: 8px;
   height: 8px;
   margin: 0;

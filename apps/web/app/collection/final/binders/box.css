@@ -855,6 +855,12 @@ button.nb-longbox {
 .nb-box-divcard-press:focus-visible {
   outline: none;
 }
+/* An open divider the keyboard is on keeps its pressed-in ring inside the edge along with the focus ring (more specific than both rules above). */
+.nb-box-divcard:has(.nb-box-divcard-press[aria-expanded="true"]:focus-visible) {
+  box-shadow:
+    0 0 0 2px #fff,
+    inset 0 0 0 2px currentColor;
+}
 
 /* The row's left column as a button: the divider, pressable. */
 .nb-box-divider--toggle {

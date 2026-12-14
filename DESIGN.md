@@ -234,6 +234,7 @@ A notice ink also stands alone as text on a dialog's `raised-deep` ground, with 
 | `notice-danger-ink` | `field` | an error in its own well inside a Match Cards tile | 5.53:1 | 5.92:1 |
 | `notice-danger-ink` | its own `notice-danger-bg` over `surface` / `raised` / `raised-deep` / `field` | a danger banner | 5.96:1 / 4.88:1 / 5.53:1 / 5.56:1 | 5.11:1 |
 | `notice-danger-rule` | `surface` / `raised` | a danger banner's edge (3:1 for a mark) | 4.40:1 / 3.26:1 | 5.58:1 / 5.92:1 |
+| `on-variant` (#000000) | `variant-base` / `variant-parallel` / `variant-insert` / `variant-insert-parallel` | a box divider card's name (4.5:1) and, on a spread section's divider, its `currentColor` caret (3:1); the fills and ink are the same in both modes | 18.76:1 / 11.85:1 / 12.02:1 / 10.74:1 | 18.76:1 / 11.85:1 / 12.02:1 / 10.74:1 |
 | `focus` (#7A2BD9, light) | kraft (#E7DFCC, a box's cardboard) | the focus ring on My Boxes' stacked-row buttons: a row's column, a divider (3:1 for a mark) | n/a (dark rings with `kraft-ink`) | 4.98:1 |
 
 ### State that differs by mode
