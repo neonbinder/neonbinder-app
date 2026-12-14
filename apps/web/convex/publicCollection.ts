@@ -85,6 +85,24 @@ type Count = typeof collectionCountValidator.type;
 /** Lines one public page returns at most. */
 export const MAX_PUBLIC_PAGE = 60;
 
+/**
+ * NEO-815 — lines one public BOX page returns at most: `boxCopies` only, so a
+ * visitor's whole-box desk loads in a few pages (a box auto-loads to 5,000
+ * lines) instead of eighty. Every other list keeps `MAX_PUBLIC_PAGE`.
+ *
+ * Read cost of a full 200-line page, measured in convex-test by bisecting
+ * `transactionLimits`: ~410 `db.get`/`db.query` calls and ~410 documents when
+ * the page's cards share a variant, players and teams (the reader caches rows,
+ * chains, players and teams per page); ~1,610 of each when every line is a
+ * distinct card with its own variant, 3 players and 2 teams (the worst the
+ * catalog really produces). Convex allows 4,096 calls and 32,000 documents per
+ * function, so even that is under 40% of the call budget. A page returns about
+ * 0.6 MB (limit 16 MiB). Beyond that the path is the same one the 60-line
+ * pages took, so 200 stays; past ~400 lines a pathological page would near the
+ * call limit.
+ */
+export const MAX_PUBLIC_BOX_PAGE = 200;
+
 const EMPTY_PAGE = { page: [], isDone: true, continueCursor: "" };
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -385,9 +403,9 @@ async function mapCopies(
   return out;
 }
 
-function capped<T extends { numItems: number }>(opts: T): T {
+function capped<T extends { numItems: number }>(opts: T, max: number = MAX_PUBLIC_PAGE): T {
   const n = Math.floor(opts.numItems);
-  return { ...opts, numItems: Math.max(1, Math.min(Number.isFinite(n) ? n : 1, MAX_PUBLIC_PAGE)) };
+  return { ...opts, numItems: Math.max(1, Math.min(Number.isFinite(n) ? n : 1, max)) };
 }
 
 function sumCounts(counts: Array<Count | undefined>): Count | null {
@@ -488,7 +506,7 @@ export const box = query({
 /**
  * NEO-804 — a public box's copies in row order, a page at a time. No `forSale`
  * flag: the whole page is for sale. The Trade flag follows the Up for Trade
- * switch, as on every list.
+ * switch, as on every list. NEO-815: a page is at most `MAX_PUBLIC_BOX_PAGE`.
  */
 export const boxCopies = query({
   args: { username: v.string(), path: v.string(), paginationOpts: paginationOptsValidator },
@@ -500,7 +518,7 @@ export const boxCopies = query({
     const result = await ctx.db
       .query("collectionCopies")
       .withIndex("by_owner_home_slot", (q) => q.eq("ownerId", ownerId).eq("homeId", row._id))
-      .paginate(capped(args.paginationOpts));
+      .paginate(capped(args.paginationOpts, MAX_PUBLIC_BOX_PAGE));
     return { ...result, page: await mapCopies(ctx, result.page, async () => ({ slot: true, tradePublic })) };
   },
 });

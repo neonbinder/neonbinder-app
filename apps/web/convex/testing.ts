@@ -48,7 +48,16 @@ import { deleteSlab, openMyslabsSellerSession } from "./adapters/myslabsSeller";
 import type { Doc, Id } from "./_generated/dataModel";
 import { dropOwnerPhotos } from "./copyPhotos";
 import { dropUserSuggestions } from "./lib/catalogPhotoRows";
-import { addOne, applyCopyChanges, defaultConditionOf, getOrCreateMain } from "./collection";
+import {
+  BOX_ROWS,
+  addOne,
+  applyCopyChanges,
+  defaultConditionOf,
+  getOrCreateMain,
+  placeFields,
+  placeOfCopyCard,
+  resolveHome,
+} from "./collection";
 import { ListingGate } from "./listingGate";
 import { intakePhotoFailureValidator, listingPlatformValidator, listingProblemReasonValidator } from "./schema";
 import { DRAIN_LEASE_MS } from "./listingDrain";
@@ -2229,6 +2238,80 @@ export const seedMyTestHopperRun = mutation({
       variations: [],
     });
     return { runId };
+  },
+});
+
+/** Lines one {@link seedMyTestBoxLines} call writes at most. */
+export const SEED_BOX_LINES_PER_CALL = 1000;
+
+/**
+ * NEO-815 — fill one of the CALLER's boxes with many lines, for the whole-box
+ * specs (320 lines: every line on the desk; 5,001: past the auto-load cap, so
+ * Dig deeper shows). One line per entry of `cardIds` (catalog cards, repeats
+ * allowed: the lines are written whole, never folded), spread over the box's
+ * rows, at most {@link SEED_BOX_LINES_PER_CALL} a call; a spec calls it again
+ * to go higher. The box's stored count moves by exactly what was written
+ * (when the box has one; an uncounted box stays uncounted, as every copy write
+ * leaves it).
+ *
+ * Writes the rows and the count directly rather than through `addOne`: each
+ * line there reads the card's other lines and queues the card for listing,
+ * which a thousand-line fill must not do. Same safety as the seeds above:
+ * fails closed in production, and touches only rows owned by the CALLER (the
+ * box must be the caller's own, a refused id reads as not found).
+ */
+export const seedMyTestBoxLines = mutation({
+  args: { containerId: v.string(), cardIds: v.array(v.string()) },
+  returns: v.object({ written: v.number() }),
+  handler: async (ctx, args): Promise<{ written: number }> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test placeholder seeding is not enabled on this deployment");
+    }
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    if (!CLERK_USER_ID_RE.test(userId)) throw new Error("Unexpected user id shape");
+    if (args.cardIds.length === 0) return { written: 0 };
+    if (args.cardIds.length > SEED_BOX_LINES_PER_CALL) {
+      throw new Error(`At most ${SEED_BOX_LINES_PER_CALL} lines per call`);
+    }
+    const homeId = ctx.db.normalizeId("collectionContainers", args.containerId);
+    if (!homeId) throw new Error("That box isn't in your collection.");
+    const home = await resolveHome(ctx, userId, homeId);
+    if (home.kind !== "box") throw new Error("That is not a box.");
+
+    const condition = await defaultConditionOf(ctx, userId);
+    const now = Date.now();
+    const places = new Map<string, ReturnType<typeof placeFields>>();
+    let copies = 0;
+    for (const [i, raw] of args.cardIds.entries()) {
+      const cardId = ctx.db.normalizeId("cardChecklist", raw);
+      if (!cardId) throw new Error("That card isn't in the catalog.");
+      let place = places.get(cardId);
+      if (!place) {
+        place = placeFields(await placeOfCopyCard(ctx, userId, cardId));
+        places.set(cardId, place);
+      }
+      await ctx.db.insert("collectionCopies", {
+        ownerId: userId,
+        cardId,
+        ...place,
+        homeId,
+        slot: i % BOX_ROWS,
+        quantity: 1,
+        condition,
+        lastUpdated: now,
+        filedAt: now,
+        listedAt: now,
+      });
+      copies += 1;
+    }
+    if (home.count) {
+      await ctx.db.patch(homeId, {
+        count: { copies: home.count.copies + copies, lines: home.count.lines + args.cardIds.length },
+        lastUpdated: now,
+      });
+    }
+    return { written: args.cardIds.length };
   },
 });
 

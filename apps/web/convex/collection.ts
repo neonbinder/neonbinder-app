@@ -2293,6 +2293,34 @@ export const copiesInContainer = query({
 });
 
 /**
+ * NEO-815 — the lines of one of the caller's boxes, a page at a time, for the
+ * whole-box desk. The same lines in the same order as `copiesInContainer` for
+ * a box, with one difference that matters at 5,000 lines: it never reads the
+ * container document. The caller-only index prefix (`ownerId`, `homeId`) is
+ * the access check, so someone else's box, a bad id, the Want List and Up for
+ * Trade (nothing is homed there) all read as an empty page, and a count patch
+ * on the container (every copy write makes one) does not re-run the pages of
+ * a box being watched. At most `MAX_CONTAINER_PAGE` lines a page.
+ */
+export const boxLines = query({
+  args: { containerId: v.string(), paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(copyValidator),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    const homeId = ctx.db.normalizeId("collectionContainers", args.containerId);
+    if (!homeId) return EMPTY_PAGE;
+    const result = await ctx.db
+      .query("collectionCopies")
+      .withIndex("by_owner_home_slot", (q) => q.eq("ownerId", ownerId).eq("homeId", homeId))
+      .paginate({
+        ...args.paginationOpts,
+        numItems: pageSize(args.paginationOpts.numItems, MAX_CONTAINER_PAGE),
+      });
+    return { ...result, page: result.page.map(copyOut) };
+  },
+});
+
+/**
  * NEO-359 — every line item the caller flagged Up for Trade, wherever it
  * lives, a page at a time (oldest flag-holder first). At most
  * `MAX_CONTAINER_PAGE` lines a page.
