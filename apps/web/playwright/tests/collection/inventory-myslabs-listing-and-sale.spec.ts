@@ -604,14 +604,25 @@ test(
      * Sync pressed again from the checklist, then that press's run walked to rest on Sync status (the
      * set's queued rows gone: `queueSettled`). Either toast will do: a throttled press means the 15-minute
      * poll took the rows, and the line read after the walk proves the run either way.
+     *
+     * `afterFailedRun` (step 4a's second press): the press follows a run that FAILED and left its rows
+     * queued, all of them already tried. Inside the minute after the set's last stamped press, the
+     * product drops such a press by design ("a failed run's rows wait out the minute so presses can't
+     * re-run them back to back", convex/listingSync.ts `syncOnePlatform`): the "already in the works"
+     * toast, and the rows wait for the next sync, the 15-minute poll's drain. So on that toast the
+     * poll is run now (`myslabsFake.pollNow()`: its finish kicks the owner's drain, the cron's half of
+     * the drain triggers), and the walk below follows that run. Past the minute the press runs itself.
+     * Never given to a press whose rows are new since the last run: a wrong refusal there must stay
+     * queued and go red in the walk (NEO-432).
      */
-    const syncAgain = async (): Promise<SyncRun> => {
+    const syncAgain = async ({ afterFailedRun = false }: { afterFailedRun?: boolean } = {}): Promise<SyncRun> => {
       await page.goto("/inventory?tab=checklists");
       await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
       const again = await drillToCollectorChecklist(page, target);
       const button = again.getByRole("button", { name: `Sync ${TITLE}`, exact: true });
       await expect(button).not.toHaveAttribute("aria-disabled", "true");
-      await pressSync(page, button, TITLE);
+      const outcome = await pressSync(page, button, TITLE);
+      if (outcome === "throttled" && afterFailedRun) await myslabsFake.pollNow();
       await page.goto("/inventory?tab=sync");
       await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
       await expect(tab.drawn).toBeVisible();
@@ -691,7 +702,9 @@ test(
 
     // The next Sync looks for A's SKU, meets an empty for-sale list while B's slab is live, does not believe
     // it, and holds A (it may already be on MySlabs) instead of posting it again; B stays up.
-    const heldRun = await syncAgain();
+    // The press lands seconds after that failed run, whose one row (A's) it already tried: see
+    // `afterFailedRun` on syncAgain for why a throttled press is then followed by the poll's drain.
+    const heldRun = await syncAgain({ afterFailedRun: true });
     // NEO-774 (Jason, 2026-12-10: "sync status should show the status of the sync right? Right now the sync
     // status page shows green checkmarks but the sync wasn't successful"): B is up and A is held back, which
     // is an error of a sort ("including May be on MySlabs"), so the line reads "1 listed, 1 held back" and
