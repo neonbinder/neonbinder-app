@@ -297,7 +297,22 @@ export const resetMyTestState = action({
     if (!userId) {
       throw new Error("Not authenticated");
     }
-    const counts: ResetCounts = await ctx.runMutation(internal.testing.resetMyTestStateRows, { userId });
+    // NEO-815: an account holding thousands of copies (a spec that seeded a
+    // 5,001-line box and died before its clean-up) cannot be read in the one
+    // transaction below (4,096-read limit). Its copies go first, a batch a
+    // transaction, until none are left; the rows mutation then finds the rest
+    // of the account as small as any other. The action still returns only
+    // when the whole reset is done, which every caller relies on.
+    let batchedCopies = 0;
+    for (;;) {
+      const { deleted }: { deleted: number } = await ctx.runMutation(internal.testing.resetMyTestStateCopiesBatch, {
+        userId,
+      });
+      batchedCopies += deleted;
+      if (deleted < RESET_COPIES_PER_BATCH) break;
+    }
+    const rows: ResetCounts = await ctx.runMutation(internal.testing.resetMyTestStateRows, { userId });
+    const counts: ResetCounts = { ...rows, collectionCopies: rows.collectionCopies + batchedCopies };
     const ns = fakeBscNamespaceOf(userId);
     if (ns) {
       // NEO-628: the caller's own BSC call gate goes with their namespace (a
@@ -314,6 +329,35 @@ export const resetMyTestState = action({
       requireFakeBscDone(done, "clear your test account");
     }
     return { ...counts, fakeBscNamespaceReset: ns !== null };
+  },
+});
+
+/** Copies one {@link resetMyTestStateCopiesBatch} call deletes at most. */
+export const RESET_COPIES_PER_BATCH = 1000;
+
+/**
+ * NEO-815 — one batch of {@link resetMyTestState}'s copy delete: up to
+ * {@link RESET_COPIES_PER_BATCH} of `userId`'s own `collectionCopies`, in their
+ * own transaction, so an account past Convex's 4,096-read limit can still be
+ * reset. The action calls it until a batch comes back short. Internal; `userId`
+ * comes only from the public action's verified Clerk subject. Re-checks the
+ * testing flag, as every write helper here does.
+ */
+export const resetMyTestStateCopiesBatch = internalMutation({
+  args: { userId: v.string() },
+  returns: v.object({ deleted: v.number() }),
+  handler: async (ctx, { userId }): Promise<{ deleted: number }> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test reset is not enabled on this deployment");
+    }
+    const rows = await ctx.db
+      .query("collectionCopies")
+      .withIndex("by_owner_and_card", (q) => q.eq("ownerId", userId))
+      .take(RESET_COPIES_PER_BATCH);
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
+    }
+    return { deleted: rows.length };
   },
 });
 

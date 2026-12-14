@@ -221,4 +221,35 @@ describe("clearMyTestBoxLines", () => {
     const left = await t.run(async (ctx) => ctx.db.query("collectionCopies").collect());
     expect(left.map((r) => r.ownerId)).toEqual([THEM.subject]);
   });
+
+  test("refuses another collector's box, a binder and a bad id, leaving the owner's lines and stored count as they were", async () => {
+    const { t, fx, me, them, myBox, theirBox } = await setup();
+    // `me` owns a binder with a line in it (a binder is not a box).
+    const { containerId: binder } = await me.mutation(api.collectionContainers.create, { kind: "binder", name: "Binder" });
+    await me.mutation(api.collection.addLineItem, { cardId: fx.gooden1, details: { quantity: 1, homeId: binder } });
+    // `them` owns a box with seeded lines and a stored count.
+    await them.mutation(api.testing.seedMyTestBoxLines, { containerId: theirBox, cardIds: [fx.gooden1, fx.gold1, fx.strawberry2] });
+    await me.mutation(api.testing.seedMyTestBoxLines, { containerId: myBox, cardIds: [fx.gooden1] });
+    const snapshot = async () => ({
+      lines: (await t.run(async (ctx) => ctx.db.query("collectionCopies").collect()))
+        .map((r) => `${r.ownerId}:${r._id}`)
+        .sort(),
+      counts: await t.run(async (ctx) => [(await ctx.db.get(myBox))?.count, (await ctx.db.get(theirBox))?.count]),
+    });
+    const before = await snapshot();
+    expect(before.lines).toHaveLength(5);
+    expect(before.counts).toEqual([{ copies: 1, lines: 1 }, { copies: 3, lines: 3 }]);
+
+    // A foreign box: user B clears user A's box id.
+    await expect(me.mutation(api.testing.clearMyTestBoxLines, { containerId: theirBox })).rejects.toThrow(/isn't in your collection/);
+    await expect(
+      them.mutation(api.testing.clearMyTestBoxLines, { containerId: myBox }),
+    ).rejects.toThrow(/isn't in your collection/);
+    // A binder (even the caller's own) and a bad id.
+    await expect(me.mutation(api.testing.clearMyTestBoxLines, { containerId: binder })).rejects.toThrow(/not a box/);
+    await expect(them.mutation(api.testing.clearMyTestBoxLines, { containerId: binder })).rejects.toThrow(/isn't in your collection/);
+    await expect(me.mutation(api.testing.clearMyTestBoxLines, { containerId: "nope" })).rejects.toThrow(/isn't in your collection/);
+
+    expect(await snapshot()).toEqual(before);
+  });
 });
