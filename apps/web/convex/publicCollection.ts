@@ -47,10 +47,15 @@
  * on it.
  *
  * Never public: cost, acquired date, location, notes, grading cert, serial
- * number, a copy's home or its id, a box's name (except a box its owner
+ * number, a copy's home, a box's name (except a box its owner
  * switched public, through `box` and `shelves`; `trade` and `forSale` still
  * never name a box), any other binder's or box's link, and timestamps, a
- * private binder's or box's name or link. Counts are the stored ones only (null when absent): a visitor
+ * private binder's or box's name or link. A copy's id is never shown either,
+ * with one exception: the box-page cursor for private lines carries the id of
+ * the last private line the visitor already read, and `privateAfterOf`
+ * (convex/boxPages.ts) checks it against owner, box, set, variant and row
+ * before using it. Everything else on that page still goes through
+ * `opaqueKey`. Counts are the stored ones only (null when absent): a visitor
  * can never trigger a recount.
  */
 

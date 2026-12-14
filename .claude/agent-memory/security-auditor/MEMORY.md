@@ -206,3 +206,4 @@
 - [Neo819 trusted marketplace list](patterns_neo819_trusted_marketplace_list.md) — trust-unless-empty probe must count the recovered row; check every lookup caller; positive evidence first
 - [Fake BSC fault matching](patterns_fake_bsc_fault_matching.md) — first-match-then-skip shadows later rules; Convex hop can't make cross-site wildcards
 - [Anonymous build trigger + public twins](patterns_anonymous_build_trigger_and_public_twins.md) — NEO-815: idempotent token-guarded public build start; twin args unbound to box; owner timestamps in JSON cursors
+- [Resume-by-row-id cursor](patterns_resume_by_row_id_cursor.md) — re-check every index-equality field; foreign id = from zero; raw id vs opaqueKey contract
