@@ -260,34 +260,52 @@ describe("parseRoster", () => {
   });
 });
 
-describe("bounded regexes: a page of openers with no closers is read in linear time", () => {
-  const timed = (run: () => unknown): number => {
-    const start = performance.now();
-    run();
-    return performance.now() - start;
-  };
-  // Just under MAX_HTML_CHARS, so the size guard does not answer first.
-  const fill = (unit: string): string => unit.repeat(Math.floor((MAX_HTML_CHARS - 1000) / unit.length));
+describe("bounded regexes: every window is capped, so a page of openers with no closers cannot scan without limit", () => {
+  // Deterministic, no clock: a row whose gap is just over a cap is refused, the same
+  // row with the gap inside the cap parses. An unbounded window would read both.
+  const name = `<ul><li id="pc_v_name">Ferrent, Quill</li></ul>`;
+  const bio = (th: string, label: string, gap: string, td: string, cell: string): string =>
+    `<html><body>${name}<table><tr><th${th}>${label}</th>${gap}<td${td}>${cell}</td></tr></table></body></html>`;
+  const pad = (n: number): string => " x".repeat(n / 2);
+  const born = "Jul. 2, 1999";
 
-  test("th openers with no closing tag (the bio table)", () => {
-    const html = `<html><body><ul><li id="pc_v_name">Ferrent, Quill</li></ul>${fill("<th ")}</body></html>`;
-    let out: unknown = "unset";
-    expect(timed(() => (out = parsePlayerEn(html)))).toBeLessThan(1500);
-    expect(out).toBeNull();
+  test("a bio row inside every window parses", () => {
+    expect(parsePlayerEn(bio(pad(400), "Born", " ".repeat(400), pad(400), born))?.birthDate).toBe("1999-07-02");
+    expect(parsePlayerEn(bio("", "Born", "", "", "x".repeat(1900) + born))).not.toBeNull();
   });
 
-  test("th/td openers closed by nothing (the bio table, second shape)", () => {
-    const html = `<html><body><ul><li id="pc_v_name">Ferrent, Quill</li></ul>${fill("<th>x</th> <td ")}</body></html>`;
-    let out: unknown = "unset";
-    expect(timed(() => (out = parsePlayerEn(html)))).toBeLessThan(1500);
-    expect(out).toBeNull();
+  test.each([
+    ["th attributes", bio(pad(600), "Born", "", "", born)],
+    ["the th label", bio("", "Born" + " ".repeat(600), "", "", born)],
+    ["the gap between th and td", bio("", "Born", " ".repeat(600), "", born)],
+    ["td attributes", bio("", "Born", "", pad(600), born)],
+    ["the td content", bio("", "Born", "", "", born + "z".repeat(2100))],
+  ])("a bio row with %s past its window is not read", (_label, html) => {
+    expect(parsePlayerEn(html)).toBeNull();
   });
 
-  test("roster row openers with no closing tag", () => {
-    const head = `<div class="tenametitle"><h1>Fixture Owls</h1></div><h2>2026 Roster</h2>`;
-    const html = `<html><body>${head}${fill('<td class="rosterRegister"><a href="/bis/eng/players/99000001.html">')}</body></html>`;
-    let out: unknown = "unset";
-    expect(timed(() => (out = parseRoster(html)))).toBeLessThan(1500);
-    expect(out).toBeNull();
+  const rosterOf = (a: string, anchor: string, mid: string, td: string, cell: string): string =>
+    rosterPage(
+      `<tr><td class="rosterRegister"${a}><a href="/bis/eng/players/99000001.html"${anchor}>Yamakawa, Taro</a>${mid}</td><td${td}>${cell}</td></tr>`,
+    );
+
+  test("a roster row inside every window parses", () => {
+    expect(parseRoster(rosterOf(pad(400), pad(400), " ".repeat(400), pad(400), "Jul. 2, 1999"))?.players).toHaveLength(1);
+  });
+
+  test.each([
+    ["the cell attributes", rosterOf(pad(600), "", "", "", "Jul. 2, 1999")],
+    ["the anchor attributes", rosterOf("", pad(600), "", "", "Jul. 2, 1999")],
+    ["the gap before the next cell", rosterOf("", "", " ".repeat(600), "", "Jul. 2, 1999")],
+    ["the next cell attributes", rosterOf("", "", "", pad(600), "Jul. 2, 1999")],
+    ["the next cell content", rosterOf("", "", "", "", "Jul. 2, 1999" + "z".repeat(2100))],
+  ])("a roster row with %s past its window is not read", (_label, html) => {
+    expect(parseRoster(html)).toBeNull();
+  });
+
+  test("a page of unclosed th openers is refused", () => {
+    // Small on purpose: the caps, pinned above, are what keep a full-size page linear.
+    const html = `<html><body>${name}${"<th ".repeat(5000)}</body></html>`;
+    expect(parsePlayerEn(html)).toBeNull();
   });
 });
