@@ -54,6 +54,7 @@ import {
   threadIsFull,
   type SyncDetail,
 } from "./requests";
+import { variantShownParts } from "../lib/collection/variant-words";
 import { MAX_THREAD_READ } from "../lib/requests/limits";
 import { REQUEST_COPY, REQUEST_ERRORS } from "../lib/requests/copy";
 import {
@@ -423,12 +424,17 @@ export const myStatus = query({
       const card = await labels.card(c.cardId);
       if (!card) continue;
       const variant = await reader.variantRef(card.variantId);
-      const variation =
+      // NEO-816: a collector-facing label, so the Display Name when one was typed and no insert said twice.
+      const shown =
         !variant || (variant.level === "variantType" && variant.kind === "base")
-          ? undefined
-          : variant.level === "parallel" && variant.insert
-            ? `${variant.insert.name} ${variant.name}`
-            : variant.name;
+          ? null
+          : variantShownParts({
+              name: variant.name,
+              displayName: variant.displayName,
+              insertName: variant.level === "parallel" ? (variant.insert?.name ?? null) : null,
+              insertDisplayName: variant.insertDisplayName,
+            });
+      const variation = shown ? (shown.insert ? `${shown.insert} ${shown.parallel}` : shown.parallel) : undefined;
       cards.push({
         key: c.cardId as string,
         ...(card.cardNo ? { number: card.cardNo } : {}),

@@ -1008,3 +1008,71 @@ describe("NEO-367 card notes", () => {
     expect("notes" in other!).toBe(false);
   });
 });
+
+describe("NEO-816 Display Name", () => {
+  /** A Display Name on the insert, and a parallel under it carrying its own. */
+  async function seedDisplayNames() {
+    const { t, as, fx } = await setup();
+    const parallelId = await t.run(async (ctx) => {
+      await ctx.db.patch(fx.futureStarsId, { metadata: { displayName: "Stars" } });
+      const id = await ctx.db.insert("selectorOptions", {
+        level: "parallel",
+        value: "Future Stars Gold",
+        parentId: fx.futureStarsId,
+        platformData: {},
+        children: [],
+        cardCount: 1,
+        nonVariationCardCount: 1,
+        metadata: { displayName: "Gold" },
+        lastUpdated: 1,
+      });
+      const parent = await ctx.db.get(fx.futureStarsId);
+      await ctx.db.patch(fx.futureStarsId, { children: [...(parent?.children ?? []), id] });
+      return id;
+    });
+    return { as, fx, parallelId };
+  }
+
+  test("drill carries the typed name on an insert and a parallel, and no key elsewhere", async () => {
+    const { as, fx } = await seedDisplayNames();
+    const inserts = await as.query(api.collectionCatalog.drill, { level: "insert", parentId: fx.insertsTypeId });
+    expect(inserts.items.find((i) => i.name === "Future Stars")!.displayName).toBe("Stars");
+    const parallels = await as.query(api.collectionCatalog.drill, { level: "parallel", parentId: fx.futureStarsId });
+    expect(parallels.items.map((i) => [i.name, i.displayName])).toEqual([["Future Stars Gold", "Gold"]]);
+    // A row with none has no key (not null, not "").
+    const types = await as.query(api.collectionCatalog.drill, { parentId: fx.setId });
+    for (const item of types.items) expect("displayName" in item).toBe(false);
+    const gold = await as.query(api.collectionCatalog.drill, { level: "insert", parentId: fx.parallelsTypeId });
+    expect("displayName" in gold.items[0]).toBe(false);
+  });
+
+  test("setSummary carries the row's name and, for a parallel, its insert's", async () => {
+    const { as, fx, parallelId } = await seedDisplayNames();
+    const summary = await as.query(api.collectionCatalog.setSummary, { setId: fx.setId });
+    const byId = (id: string) => summary!.variants.find((r) => r._id === id)!;
+    expect(byId(fx.futureStarsId)).toMatchObject({ displayName: "Stars" });
+    expect("insertDisplayName" in byId(fx.futureStarsId)).toBe(false);
+    expect(byId(parallelId)).toMatchObject({ displayName: "Gold", insertDisplayName: "Stars" });
+    expect("displayName" in byId(fx.baseId)).toBe(false);
+    expect("displayName" in byId(fx.goldId)).toBe(false);
+  });
+
+  test("a variant ref carries both names; a row with none has neither key", async () => {
+    const { as, fx, parallelId } = await seedDisplayNames();
+    const parallel = await as.query(api.collectionCatalog.variantCards, { variantId: parallelId });
+    expect(parallel!.variant).toMatchObject({ displayName: "Gold", insertDisplayName: "Stars" });
+    const insert = await as.query(api.collectionCatalog.variantCards, { variantId: fx.futureStarsId });
+    expect(insert!.variant).toMatchObject({ displayName: "Stars" });
+    expect("insertDisplayName" in insert!.variant).toBe(false);
+    const base = await as.query(api.collectionCatalog.variantCards, { variantId: fx.baseId });
+    expect("displayName" in base!.variant).toBe(false);
+    expect("insertDisplayName" in base!.variant).toBe(false);
+  });
+
+  test("a blank stored name is no name", async () => {
+    const { t, as, fx } = await setup();
+    await t.run((ctx) => ctx.db.patch(fx.futureStarsId, { metadata: { displayName: "  " } }));
+    const result = await as.query(api.collectionCatalog.variantCards, { variantId: fx.futureStarsId });
+    expect("displayName" in result!.variant).toBe(false);
+  });
+});

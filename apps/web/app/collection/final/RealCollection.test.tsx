@@ -6,6 +6,7 @@ import FinalCollectionPage from "./FinalCollectionPage";
 import CardPanelHost from "@/app/dashboard/screen/CardPanelHost";
 import { cardLabel } from "./data/labels";
 import {
+  BIG_BOX_LINES,
   CollectionStoreContext,
   completionOf,
   type BinderMemoryExtension,
@@ -39,6 +40,18 @@ import {
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true }) }));
 vi.mock("convex/react", () => ({}));
+// ...and which view a card map is held for (boxes only), seen from outside.
+const cardMapHolds = vi.hoisted(() => ({ calls: [] as Array<string | undefined> }));
+vi.mock("./binders/hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./binders/hooks")>();
+  return {
+    ...actual,
+    useCardMap: (ids: Parameters<typeof actual.useCardMap>[0], holdFor?: string) => {
+      cardMapHolds.calls.push(holdFor);
+      return actual.useCardMap(ids, holdFor);
+    },
+  };
+});
 // NEO-759 — the Sync status tab's report reads the collector's open reports from Convex; here there are none.
 vi.mock("@/app/dashboard/real/useCrewDesk", async (importOriginal) => {
   const { STUB_CREW } = await import("./inventory/listing/stubListing");
@@ -71,6 +84,8 @@ const BASE: Variant = {
   kind: "base",
   name: null,
   insertName: null,
+  displayName: null,
+  insertDisplayName: null,
   printRun: null,
   order: 0,
   path: { typeId: "vt-base", variantId: null, subVariantId: null },
@@ -83,6 +98,8 @@ const GOLD: Variant = {
   kind: "parallel",
   name: "Gold Refractor",
   insertName: null,
+  displayName: null,
+  insertDisplayName: null,
   printRun: 50,
   order: 1,
   path: { typeId: "vt-par", variantId: "v-gold", subVariantId: null },
@@ -304,6 +321,8 @@ function makeStore({
     useContainers: () => L(CONTAINERS),
     useContainerCopies: (id) =>
       id === null ? undefined : L({ copies: id === "main" ? [COPY_OHTANI, COPY_GOLD] : [], truncated: false }),
+    // NEO-815: this store never goes big (the demo's answer); the big desk is pinned in its own tests.
+    useBigBox: () => null,
     useTradeCopies: () => L({ copies: [], truncated: false }),
     useWants: () => L(wants),
     useDefaultCondition: () => "Excellent",
@@ -1669,6 +1688,85 @@ describe("the Sales tab (NEO-370)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Box settings" }));
     expect(screen.getByRole("checkbox", { name: "Sort by set" })).toBeTruthy();
     expect(screen.queryByRole("checkbox", { name: "Listed on marketplaces" })).toBeNull();
+  });
+
+  it("NEO-815: an open box asks the store for one line past BIG_BOX_LINES, a binder for 300", async () => {
+    const store = makeStore();
+    const limits: number[] = [];
+    const read = store.value.data.useContainerCopies;
+    store.value.data.useContainerCopies = (id, options) => {
+      if (id === "box-show") limits.push(options?.limit ?? -1);
+      return read(id, options);
+    };
+    renderAt("/inventory?tab=boxes&b=box-show", store);
+    await screen.findByRole("heading", { level: 2, name: "Show box" });
+    expect(new Set(limits)).toEqual(new Set([BIG_BOX_LINES + 1]));
+    cleanup();
+    limits.length = 0;
+    store.value.data.useContainerCopies = (id, options) => {
+      limits.push(options?.limit ?? -1);
+      return read(id, options);
+    };
+    renderAt("/collection?tab=binders&b=binder-rainbow", store);
+    await screen.findByRole("heading", { level: 2, name: "Ohtani rainbow" });
+    expect(Math.max(...limits)).toBe(300);
+  });
+
+  describe("NEO-815: a small box reads whole, with no Dig deeper", () => {
+    const line = (i: number): Copy => ({ ...COPY_OHTANI, id: `line-${i}`, homeId: "box-show", homeKind: "box", homeName: "Show box" });
+    /** A box whose read answers `lines` lines, still reading (`truncated`) or whole, with `count` stored. */
+    function openAt(lines: number, truncated: boolean, count: { copies: number; lines: number } | null = { copies: lines, lines }) {
+      const store = makeStore();
+      const read = store.value.data.useContainerCopies;
+      store.value.data.useContainerCopies = (id, options) => {
+        const answer = read(id, options);
+        if (id !== "box-show" || !answer) return answer;
+        return { copies: Array.from({ length: lines }, (_, i) => line(i)), truncated };
+      };
+      store.value.data.useContainers = () => CONTAINERS.map((c) => (c.id === "box-show" ? { ...c, count } : c));
+      renderAt("/inventory?tab=boxes&b=box-show", store);
+    }
+    const dig = () => screen.queryByRole("button", { name: /Dig deeper/ });
+    const loading = () => screen.getAllByRole("status").map((el) => el.textContent).filter((t) => t === "Loading more cards…");
+
+    it("says it is still loading in one steady status line, with no Dig deeper, while the pages come in", async () => {
+      openAt(2, true, { copies: 9, lines: 9 });
+      await screen.findByRole("heading", { level: 2, name: "Show box" });
+      expect(dig()).toBeNull();
+      expect(loading()).toHaveLength(1);
+    });
+
+    it("says nothing and offers no Dig deeper once the read is whole", async () => {
+      openAt(3, false);
+      await screen.findByRole("heading", { level: 2, name: "Show box" });
+      expect(dig()).toBeNull();
+      expect(loading()).toHaveLength(0);
+    });
+
+    it("never offers Dig deeper, whatever the stored count says is still to come", async () => {
+      openAt(3, true, { copies: 900, lines: 900 });
+      await screen.findByRole("heading", { level: 2, name: "Show box" });
+      expect(dig()).toBeNull();
+    });
+
+    it("never offers Dig deeper for a box that was never counted", async () => {
+      openAt(3, true, null);
+      await screen.findByRole("heading", { level: 2, name: "Show box" });
+      expect(dig()).toBeNull();
+    });
+  });
+
+  it("NEO-815: a card map is held between a box's pages, and for nothing else", async () => {
+    cardMapHolds.calls.length = 0;
+    renderAt("/collection?tab=binders&b=binder-rainbow");
+    await screen.findByRole("heading", { level: 2, name: "Ohtani rainbow" });
+    expect(cardMapHolds.calls.length).toBeGreaterThan(0);
+    expect(cardMapHolds.calls.every((held) => held === undefined)).toBe(true);
+    cleanup();
+    cardMapHolds.calls.length = 0;
+    renderAt("/inventory?tab=boxes&b=box-show");
+    await screen.findByRole("heading", { level: 2, name: "Show box" });
+    expect(cardMapHolds.calls.some((held) => held !== undefined)).toBe(true);
   });
 
   it("the flag alone is not enough: capabilities on but no listing half still hides the tab", () => {

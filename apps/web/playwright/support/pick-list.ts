@@ -351,7 +351,11 @@ export async function shipEbayOrder(page: Page, orderNo: string, redirect = PICK
  * reaches the Pick List, and on no label (linking it is the seller's step).
  * Each `cards` entry is a card number and its quantity on the set's Base, or,
  * with `insert`, on that Insert row ("Future Stars"); each card must be exactly
- * one in its row. `listed` (`"<card number>:<players>"`, up to 3) adds a line
+ * one in its row. `held` (NEO-816) adds a line for a card the CALLER holds a
+ * copy line of, wherever it sits (a hand-made set, a parallel under an
+ * insert), by its `cardChecklist` id (a card drawer's `detail=`); an order of
+ * `held` alone needs no 2024 Topps Chrome. The lines come in the order cards,
+ * held, listed. `listed` (`"<card number>:<players>"`, up to 3) adds a line
  * NB has no card for, carrying the sale's own words. `orderNo` must be one
  * token. Opens `page` on the hop, so the browser does a full load (callers gate
  * on the destination with `LAUNCH_GATE`).
@@ -360,16 +364,18 @@ export async function seedPackingOrder(
   page: Page,
   order: {
     orderNo: string;
-    cards: ReadonlyArray<{ cardNumber: string; quantity: number; insert?: string }>;
+    cards?: ReadonlyArray<{ cardNumber: string; quantity: number; insert?: string }>;
+    held?: ReadonlyArray<{ cardId: string; quantity: number }>;
     listed?: readonly string[];
   },
   redirect: string,
 ): Promise<void> {
   const query = new URLSearchParams({ packing: "1", order: order.orderNo, redirect });
   // Repeated params, one per line, in the order given.
-  for (const card of order.cards) {
+  for (const card of order.cards ?? []) {
     query.append("card", [card.cardNumber, String(card.quantity), ...(card.insert ? [card.insert] : [])].join(":"));
   }
+  for (const card of order.held ?? []) query.append("held", `${card.cardId}:${card.quantity}`);
   for (const entry of order.listed ?? []) query.append("listed", entry);
   await page.goto(`/testing/seed-pick-order?${query.toString()}`);
 }

@@ -6,6 +6,7 @@
  */
 
 import { setLabel as sharedSetLabel } from "@/convex/lib/catalogView";
+import { variantShownParts } from "@/lib/collection/variant-words";
 import { contrastRatio } from "@/lib/print/contrast";
 import { tokenHex } from "@/src/theme/tokens";
 import type { Card, CardTeam, SetRef, VariantKind, VariantRef } from "./types";
@@ -28,8 +29,33 @@ export function setWhereLabel(set: Pick<SetRef, "sport" | "brand" | "brandUnknow
   return [set.sport.name, set.brandUnknown ? "" : set.brand.name].filter(Boolean).join(", ");
 }
 
-/** "Base", "Pennant Flyers", "Gold Refractor", "Pennant Flyers Gold". */
-export function variantLabel(variant: Pick<VariantRef, "kind" | "name" | "insertName">): string {
+type VariantWordsOf = Pick<VariantRef, "kind" | "name" | "insertName"> &
+  Partial<Pick<VariantRef, "displayName" | "insertDisplayName">>;
+
+/** `variantShownParts` over a variant ref: the insert it is said under (or null) and its own shown name. */
+export function variantShown(variant: VariantWordsOf): { insert: string | null; parallel: string } {
+  return variantShownParts({ ...variant, name: variant.name ?? "" });
+}
+
+/**
+ * "Base", "Pennant Flyers", "Gold Refractor", "Pennant Flyers Gold". What a
+ * collector reads (NEO-816): an operator-typed Display Name stands in for a
+ * full name, and a parallel whose shown name already opens with its insert's
+ * whole name is not said under the insert again ("Anime Kanji", not "Anime
+ * Anime Kanji"). To sort or group, use `variantSortLabel`.
+ */
+export function variantLabel(variant: VariantWordsOf): string {
+  if (variant.kind === "base" || !variant.name) return "Base";
+  const { insert, parallel } = variantShown(variant);
+  return insert ? `${insert} ${parallel}` : parallel;
+}
+
+/**
+ * The full-name twin of `variantLabel`: insert name then name, never a Display
+ * Name and never collapsed. For ordering and grouping keys, which stay on NB's
+ * full names (NEO-816).
+ */
+export function variantSortLabel(variant: Pick<VariantRef, "kind" | "name" | "insertName">): string {
   if (variant.kind === "base" || !variant.name) return "Base";
   return variant.insertName ? `${variant.insertName} ${variant.name}` : variant.name;
 }
@@ -121,11 +147,14 @@ export function cardLabel(card: Card): string {
 
 function labelWith(card: Card, players: string): string {
   const { variant } = card;
+  // NEO-816: a parallel is said as its shown insert + its shown name (no insert
+  // twice); an insert or a variant of no kind reads as its shown name.
+  const shown = variantShown(variant);
   const insert =
     (variant.kind === "insert" || variant.kind === "other") && variant.name
-      ? ` ${variant.name}`
-      : variant.kind === "parallel" && variant.insertName
-        ? ` ${variant.insertName}`
+      ? ` ${shown.parallel}`
+      : variant.kind === "parallel" && shown.insert
+        ? ` ${shown.insert}`
         : "";
   const head = `${setLabel(card.set)}${insert} #${card.cardNumber}${players ? ` ${players}` : ""}`;
   const parts = [head];
@@ -133,7 +162,7 @@ function labelWith(card: Card, players: string): string {
   if (teams) parts.push(teams);
   const run = printRunLabel(card);
   if (variant.kind === "parallel" && variant.name) {
-    parts.push(run ? `${variant.name} ${run}` : variant.name);
+    parts.push(run ? `${shown.parallel} ${run}` : shown.parallel);
   } else if (run) {
     parts.push(`numbered ${run}`);
   }
@@ -178,7 +207,7 @@ export function compareCards(a: Card, b: Card): number {
     return (
       KIND_ORDER[a.variant.kind] - KIND_ORDER[b.variant.kind] ||
       a.variant.order - b.variant.order ||
-      variantLabel(a.variant).localeCompare(variantLabel(b.variant))
+      variantSortLabel(a.variant).localeCompare(variantSortLabel(b.variant))
     );
   }
   return (

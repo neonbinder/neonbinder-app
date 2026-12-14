@@ -170,11 +170,12 @@ describe("My Cards' shelf, filtered (NEO-794)", () => {
     type("");
     fireEvent.click(within(shelf()).getByRole("button", { name: /^Up for Trade/ }));
     const pile = cardNames();
-    expect(pile).toHaveLength(1);
+    // The seed's flagged copies without the public demo's sample: Main's Trade bait dupe and one in the '96 Contenders binder.
+    expect(pile).toHaveLength(2);
     ownedSides.length = 0;
     type(lastNameOf(pile[0]));
     expect(new Set(ownedSides)).toEqual(new Set(["any"]));
-    expect(cardNames()).toEqual(pile);
+    expect(cardNames()).toContain(pile[0]);
     type("zzzzzz nothing");
     expect(within(shelf()).getByText("Nothing here matches. Loosen a filter.")).toBeTruthy();
     expect(tally()).toBe("No matches. Loosen a filter.");

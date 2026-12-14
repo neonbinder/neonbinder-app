@@ -7,6 +7,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { expectAccessible, LAUNCH_GATE, test } from "./fixtures";
 import { expectAfterMarketplace } from "./marketplace-wait";
+import { escapeRe } from "./set-builder";
 
 /**
  * NEO-527 — the title of the brand column in every year the suite drills BY
@@ -358,6 +359,119 @@ export async function deleteBoxNamed(page: Page, name: string): Promise<void> {
   await deleteOpenBox(page, name);
   await expect(page.getByRole("list", { name: "Your boxes" })).toBeVisible();
   await expect(spine).toHaveCount(0);
+}
+
+/**
+ * NEO-815: the id of the open box, as its address bar shows it (`b=<id>`). Only
+ * the box-lines hop below takes it; nothing on screen is found by it.
+ */
+export async function openBoxId(page: Page): Promise<string> {
+  await expect(page).toHaveURL(/[?&]b=[A-Za-z0-9_]+(&|$)/);
+  return new URL(page.url()).searchParams.get("b") ?? "";
+}
+
+/** Lines one visit to /testing/seed-box-lines writes or clears at most (`SEED_BOX_LINES_PER_CALL`). */
+export const BOX_LINES_PER_HOP = 1000;
+
+/**
+ * One visit to the box-lines hop on a page of its own, waiting for its status
+ * line to say `done`; throws with the hop's own words on a refusal. A second
+ * page is a cold app load that waits on the Clerk session: the launch gate (R4).
+ */
+async function boxLinesHop(page: Page, query: string, done: RegExp): Promise<string> {
+  const control = await page.context().newPage();
+  try {
+    await control.goto(`/testing/seed-box-lines?${query}`, { waitUntil: "domcontentloaded" });
+    const line = control.getByRole("status");
+    const ok = line.filter({ hasText: done });
+    const failed = line.filter({ hasText: /\] (Error: |Missing |Testing mode |\?lines=)/ });
+    await expect(ok.or(failed).first()).toBeVisible({ timeout: LAUNCH_GATE });
+    if (await failed.isVisible()) throw new Error(`The box-lines hop refused: ${await failed.innerText()}`);
+    return await ok.innerText();
+  } finally {
+    await control.close();
+  }
+}
+
+/**
+ * NEO-815: fill one of the signed-in collector's own boxes with `lines` lines
+ * of one catalog card (`seedMyTestBoxLines`, ids read off the address bar by
+ * `openBoxId` and an open card drawer's `detail=`). A thousand lines a visit;
+ * the lines spread over the box's five rows, one row after another per visit.
+ * No UI writes thousands of lines, so a whole-box spec seeds them. The spec
+ * that seeds clears them again (`clearBoxLines`), R7.
+ *
+ * `unbuilt` leaves the box's section rows unbuilt after every visit (a box
+ * that predates them; the hop's `unbuilt=1`), so the big-box desk sorts it
+ * ("Sorting…") when it is next opened. Seed it with the box closed: an open
+ * big box sorts itself as soon as it sees no sections.
+ */
+export async function seedBoxLines(
+  page: Page,
+  box: string,
+  card: string,
+  lines: number,
+  { unbuilt = false }: { unbuilt?: boolean } = {},
+): Promise<void> {
+  for (let left = lines; left > 0; left -= BOX_LINES_PER_HOP) {
+    const n = Math.min(left, BOX_LINES_PER_HOP);
+    await boxLinesHop(
+      page,
+      `box=${encodeURIComponent(box)}&card=${encodeURIComponent(card)}&lines=${n}${unbuilt ? "&unbuilt=1" : ""}`,
+      new RegExp(`\\] Seeded ${n} lines\\.$`),
+    );
+  }
+}
+
+/**
+ * NEO-815: `n` catalog cards off a collector checklist (`drillToCollectorBase`),
+ * each with its `#N First Last` and its id, read off its drawer's address bar
+ * (`detail=`) and the drawer closed again. Only ordinary rows (no lines yet), in
+ * checklist order. For `seedBoxLines`, which takes one card a visit: the product
+ * holds at most `MAX_LINES_PER_CARD` (200) lines of one card per collector, and
+ * a big box reads a card's lines by that bound, so a box of thousands of lines
+ * is seeded over many cards.
+ */
+export async function catalogCards(
+  page: Page,
+  checklist: Locator,
+  n: number,
+  setTitle = "2024 Topps Chrome",
+): Promise<{ short: string; number: string; player: string; id: string }[]> {
+  const rows = ordinaryBaseRows(checklist);
+  const named: { short: string; number: string; player: string }[] = [];
+  for (let i = 0; i < n; i++) named.push(await shortNameOf(rows.nth(i)));
+  const out: { short: string; number: string; player: string; id: string }[] = [];
+  for (const card of named) {
+    const drawer = page.getByRole("dialog", {
+      name: new RegExp(`^${escapeRe(setTitle)} #${escapeRe(card.number)} ${escapeRe(card.player)}`),
+    });
+    await checklist.getByRole("button", { name: `Details for ${card.short}`, exact: true }).click();
+    await expect(drawer).toBeVisible();
+    await expect(page).toHaveURL(/[?&]detail=[A-Za-z0-9_]+(&|$)/);
+    out.push({ ...card, id: new URL(page.url()).searchParams.get("detail") ?? "" });
+    await drawer.getByRole("button", { name: "Close card detail" }).click();
+    await expect(drawer).toBeHidden();
+  }
+  return out;
+}
+
+/**
+ * NEO-815: take the seeded lines back out of the box (`clearMyTestBoxLines`), a
+ * thousand a visit, until a visit takes fewer than a thousand (at most one
+ * visit more than `lines` needs, so a seed that stopped part-way is cleared
+ * too). Returns how many went; the box is then empty, so deleting it moves
+ * nothing into Unsorted. A spec asserts the count it seeded.
+ */
+export async function clearBoxLines(page: Page, box: string, lines: number): Promise<number> {
+  let cleared = 0;
+  for (let visit = 0; visit <= Math.ceil(lines / BOX_LINES_PER_HOP); visit++) {
+    const said = await boxLinesHop(page, `box=${encodeURIComponent(box)}&clear=1`, /\] Cleared \d+ lines\.$/);
+    const n = Number(/Cleared (\d+) lines/.exec(said)?.[1]);
+    cleared += n;
+    if (n < BOX_LINES_PER_HOP) return cleared;
+  }
+  throw new Error(`The box still held lines after ${cleared} were cleared (${lines} seeded).`);
 }
 
 /** A checklist row's quantity field on the inventory side: "Quantity of <card> in <box>". */

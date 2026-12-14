@@ -121,3 +121,4 @@
 - [Per-card listed state, BSC derived](per-card-listed-state-is-derived-for-bsc.md) — eBay/MySlabs link rows; BSC = sync record + outbox + listed-box count; SL never lists
 - [First league in a sport holds its eBay cards](first-league-in-a-sport-holds-its-ebay-cards.md) — sportHasLeagues flips every unleagued card to noLeague; teamless sports exempt since NEO-792
 - [Intake set pick commits live](intake-set-pick-commits-live-so-confirmations-wait-for-fold.md) — set change patches the run in place; ask on fold, server gates (NEO-795)
+- [Client-sorted views can't be paged](client-sorted-views-cannot-be-paged.md) — box order/set flow need every line; paging = index order (filed); per-row counts via applyCopyChanges

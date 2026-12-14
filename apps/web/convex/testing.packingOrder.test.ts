@@ -11,6 +11,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { TEST_SALE_ORDER_PREFIX } from "./lib/testSeedMarks";
 import { SCAN_FIXTURE_LOGO_URL } from "./testing";
@@ -303,6 +304,103 @@ describe("seedMyTestPackingOrder", () => {
     await expect(
       caller.mutation(api.testing.seedMyTestPackingOrder, { orderNo: "PK1", cards: [{ cardNumber: "2", quantity: 1 }] }),
     ).rejects.toThrow(/Expected exactly one 2024 Topps Chrome, found 0/);
+  });
+
+  describe("heldCards (NEO-816): a card the caller holds, wherever it sits", () => {
+    const hold = async (t: ReturnType<typeof convexTest>, subject: string, cardId: Id<"cardChecklist">) => {
+      const me = t.withIdentity({ subject });
+      await me.mutation(api.collectionContainers.ensureSystem, {});
+      await me.mutation(api.collection.addLineItem, { cardId, details: { quantity: 1 } });
+    };
+
+    test("writes one applied line per held card: a parallel, after the number-keyed cards and before the described ones", async () => {
+      const t = convexTest(schema, modules);
+      const fx = await seedCollectionCatalog(t);
+      await hold(t, USER_A, fx.gold1);
+      await hold(t, USER_A, fx.gooden1Sliding);
+      const caller = t.withIdentity({ subject: USER_A });
+
+      const out = await caller.mutation(api.testing.seedMyTestPackingOrder, {
+        orderNo: "PK1",
+        cards: [{ cardNumber: "2", quantity: 1 }],
+        heldCards: [
+          { cardId: fx.gold1, quantity: 2 },
+          { cardId: fx.gooden1Sliding, quantity: 1 },
+        ],
+        listedLines: [{ players: "Described Player" }],
+      });
+
+      expect(out.lines).toBe(4);
+      const [sale] = await sales(t, USER_A);
+      expect(sale).toMatchObject({ status: "SHIPPED", orderNo: "PK1" });
+      expect(sale.items.map((i) => [i.cardId ?? null, i.quantity, i.applied, i.platformCardId])).toEqual([
+        [fx.strawberry2, 1, true, "nb-test-packing-card-1"],
+        [fx.gold1, 2, true, "nb-test-packing-held-1"],
+        [fx.gooden1Sliding, 1, true, "nb-test-packing-held-2"],
+        [null, 1, false, "nb-test-packing-listed-1"],
+      ]);
+      expect(sale.items[1].from).toBeUndefined();
+    });
+
+    test("an order of held cards alone reads nothing of the reference seed's set", async () => {
+      const t = convexTest(schema, modules);
+      const fx = await seedCollectionCatalog(t);
+      await hold(t, USER_A, fx.gold1);
+      // Take the reference set away: the held path never looks for it.
+      await t.run(async (ctx) => {
+        await ctx.db.patch(fx.setId, { value: "Hand Made" });
+      });
+      const out = await t
+        .withIdentity({ subject: USER_A })
+        .mutation(api.testing.seedMyTestPackingOrder, { orderNo: "PK1", heldCards: [{ cardId: fx.gold1, quantity: 1 }] });
+      expect(out.lines).toBe(1);
+      expect((await sales(t, USER_A))[0].items[0].cardId).toBe(fx.gold1);
+    });
+
+    test("refuses, writing nothing, a card only another user holds, an unheld card and a malformed id", async () => {
+      const t = convexTest(schema, modules);
+      const fx = await seedCollectionCatalog(t);
+      await hold(t, USER_B, fx.gold1);
+      const caller = t.withIdentity({ subject: USER_A });
+      const seed = (heldCards: Array<{ cardId: string; quantity: number }>) =>
+        caller.mutation(api.testing.seedMyTestPackingOrder, { orderNo: "PK1", heldCards });
+
+      await expect(seed([{ cardId: fx.gold1, quantity: 1 }])).rejects.toThrow(/not a card the caller holds/);
+      await expect(seed([{ cardId: fx.strawberry2, quantity: 1 }])).rejects.toThrow(/not a card the caller holds/);
+      await expect(seed([{ cardId: "not-an-id", quantity: 1 }])).rejects.toThrow(/not a card the caller holds/);
+      await hold(t, USER_A, fx.gold1);
+      await expect(seed([{ cardId: fx.gold1, quantity: 0 }])).rejects.toThrow(/quantity must be 1-10/);
+      expect(await sales(t, USER_A)).toHaveLength(0);
+      expect(await sales(t, USER_B)).toHaveLength(0);
+    });
+
+    test("a repeat of the same orderNo changes nothing, held cards included", async () => {
+      const t = convexTest(schema, modules);
+      const fx = await seedCollectionCatalog(t);
+      await hold(t, USER_A, fx.gold1);
+      const caller = t.withIdentity({ subject: USER_A });
+      const first = await caller.mutation(api.testing.seedMyTestPackingOrder, {
+        orderNo: "PK1",
+        heldCards: [{ cardId: fx.gold1, quantity: 1 }],
+      });
+      const again = await caller.mutation(api.testing.seedMyTestPackingOrder, {
+        orderNo: "PK1",
+        heldCards: [{ cardId: fx.gold1, quantity: 5 }],
+      });
+      expect(again).toEqual(first);
+      expect((await sales(t, USER_A))[0].items[0].quantity).toBe(1);
+    });
+
+    test("the number-keyed path is unchanged when no held card is given", async () => {
+      const t = convexTest(schema, modules);
+      const fx = await seedCollectionCatalog(t);
+      const out = await t.withIdentity({ subject: USER_A }).mutation(api.testing.seedMyTestPackingOrder, {
+        orderNo: "PK1",
+        cards: [{ cardNumber: "FS-1", quantity: 1, insert: "Future Stars" }],
+      });
+      expect(out.lines).toBe(1);
+      expect((await sales(t, USER_A))[0].items.map((i) => i.cardId)).toEqual([fx.futureStar]);
+    });
   });
 
   test("the chain the spec drives: seed both, link as the seller, read the buyer's list", async () => {

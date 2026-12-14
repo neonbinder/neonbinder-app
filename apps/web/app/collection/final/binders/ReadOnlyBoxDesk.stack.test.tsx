@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
 import { demoCard } from "../data/demoStore";
 import type { Card, Container, Copy } from "../data/types";
@@ -53,10 +53,25 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-function Visitor({ copies, cards, sorted = false, onOpen }: { copies: Copy[]; cards: Card[]; sorted?: boolean; onOpen: (card: Card, copy: Copy) => void }) {
+function Visitor({
+  copies,
+  cards,
+  sorted = false,
+  onOpen,
+  count,
+  reading = false,
+}: {
+  copies: Copy[];
+  cards: Card[];
+  sorted?: boolean;
+  onOpen: (card: Card, copy: Copy) => void;
+  count?: { copies: number; lines: number };
+  /** A page is still on its way (the read is not complete). */
+  reading?: boolean;
+}) {
   return (
     <Theme>
-      <ReadOnlyBoxDesk box={BOX} copies={copies} cards={byId(cards)} truncated={false} onMore={vi.fn()} onOpen={onOpen} sorted={sorted} />
+      <ReadOnlyBoxDesk box={count ? { ...BOX, count } : BOX} copies={copies} cards={byId(cards)} truncated={false} loadingMore={reading} onOpen={onOpen} sorted={sorted} />
     </Theme>
   );
 }
@@ -166,6 +181,45 @@ describe("a visitor's stacked row in an unsorted box", () => {
     fireEvent.click(toggle("Row 1, 4 cards"));
     expect(screen.queryByRole("combobox")).toBeNull();
     for (const el of cardsIn(row(1))) expect(el.hasAttribute("aria-keyshortcuts")).toBe(false);
+  });
+
+  it("a focused card is drawn whole even when only its hairline shows (NEO-815)", () => {
+    measured.width = 90;
+    const view = render(<Visitor copies={unsortedCopies} cards={unsortedCards} onOpen={vi.fn()} />);
+    const tile = (id: string) => view.container.querySelector<HTMLElement>(`[data-box-copy="${id}"]`)!;
+    const isEdge = (id: string) => tile(id).querySelector(".nb-box-edge") !== null;
+    const edgeIds = ["a0", "a1", "a2", "a3"].filter(isEdge);
+    expect(edgeIds).toHaveLength(3);
+    const [first, second] = edgeIds;
+    act(() => tile(first).focus());
+    expect(isEdge(first)).toBe(false);
+    expect(isEdge(second)).toBe(true);
+    act(() => tile(first).blur());
+    expect(isEdge(first)).toBe(true);
+  });
+
+  it("a pile is drawn as edges from its first paint when the lines the box has yet to read could make it so (NEO-815)", () => {
+    measured.width = 150;
+    const settled = render(<Visitor copies={unsortedCopies} cards={unsortedCards} onOpen={vi.fn()} count={{ copies: 5, lines: 5 }} />);
+    expect(settled.container.querySelectorAll(".nb-box-edge")).toHaveLength(0);
+    settled.unmount();
+    render(<Visitor copies={unsortedCopies} cards={unsortedCards} onOpen={vi.fn()} count={{ copies: 65, lines: 65 }} reading />);
+    const edges = cardsIn(row(1)).map((t) => t.querySelector(".nb-box-edge") !== null);
+    expect(edges).toEqual([false, true, true, true]);
+  });
+
+  it("once the read is complete a stored count above the lines loaded plans nothing: a row that fits draws whole faces (NEO-815)", () => {
+    measured.width = 150;
+    // The count says sixty more lines, but the read has finished (no page on its way, no Dig deeper): they never come.
+    render(<Visitor copies={unsortedCopies} cards={unsortedCards} onOpen={vi.fn()} count={{ copies: 65, lines: 65 }} />);
+    expect(row(1).querySelectorAll(".nb-box-edge")).toHaveLength(0);
+  });
+
+  it("a pile whose cards step by under two pixels is dense (NEO-815)", () => {
+    measured.width = 94;
+    render(<Visitor copies={unsortedCopies} cards={unsortedCards} onOpen={vi.fn()} />);
+    expect(row(1).querySelector("ul")!.classList.contains("nb-box-cards--dense")).toBe(true);
+    expect(row(1).querySelectorAll(".nb-box-edge")).toHaveLength(3);
   });
 
   it("loose cards never stack, and wrap as they did", () => {

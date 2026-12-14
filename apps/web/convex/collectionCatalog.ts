@@ -29,6 +29,7 @@ import {
   cardTeamValidator,
   kindRank,
   pathNodeValidator,
+  setLabel,
   setRefValidator,
   variantKindValidator,
   variantRefValidator,
@@ -42,6 +43,9 @@ import {
   titleMatches,
 } from "./lib/titleQuery";
 import { variantTypeKind } from "./variantRole";
+import { setWalkOf, variantNameOf, variantRoleOf, variantWalkOf } from "../lib/collection/box-order";
+import { variantWords } from "../lib/collection/variant-words";
+import { typedDisplayName } from "./variantDisplayName";
 import { carriesHasCards } from "./cardCounts";
 import { cardPlayerLinkPage } from "./cardPlayerLinks";
 import { playerAliasRowsByPrefix } from "./players";
@@ -182,6 +186,8 @@ const drillItemValidator = v.object({
    * "/5" beside a parallel's name). Absent when the row carries none.
    */
   printRun: v.optional(v.number()),
+  /** NEO-816 — the operator-typed Display Name on an insert or parallel row; absent when none. */
+  displayName: v.optional(v.string()),
 });
 
 /**
@@ -351,6 +357,7 @@ export const drill = query({
         hasCards: rowHasCards(row),
         ...(brandId ? { brandId } : {}),
         ...(typeof row.printRun === "number" ? { printRun: row.printRun } : {}),
+        ...(typedDisplayName(row) ? { displayName: typedDisplayName(row) } : {}),
       });
     }
     return { items, truncated };
@@ -392,6 +399,10 @@ const setVariantValidator = v.object({
   baseCardCount: v.union(v.number(), v.null()),
   /** NEO-616 — the run most of this row's cards share; absent when none does. */
   printRun: v.optional(v.number()),
+  /** NEO-816 — the operator-typed Display Name on an insert or parallel row; absent when none. */
+  displayName: v.optional(v.string()),
+  /** NEO-816 — the Display Name of the insert a parallel sits under; absent when none. */
+  insertDisplayName: v.optional(v.string()),
 });
 
 /**
@@ -466,6 +477,10 @@ export const setSummary = query({
         cardCount: totals.all,
         baseCardCount: totals.base,
         ...(typeof row.printRun === "number" ? { printRun: row.printRun } : {}),
+        ...(typedDisplayName(row) ? { displayName: typedDisplayName(row) } : {}),
+        ...(row.level === "parallel" && typedDisplayName(insert)
+          ? { insertDisplayName: typedDisplayName(insert) }
+          : {}),
       });
       return true;
     };
@@ -646,6 +661,105 @@ export const cards = query({
       out.push(row ? await reader.cardWithPath(row) : null);
     }
     return out;
+  },
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-815 — what a big box's sections read as
+// ───────────────────────────────────────────────────────────────────────────
+
+/** Variant ids one `boxSectionLabels` call takes at most. */
+export const MAX_SECTION_LABELS = 200;
+
+const variantRoleValidator = v.union(
+  v.literal("base"),
+  v.literal("parallel"),
+  v.literal("insert"),
+  v.literal("insertParallel"),
+);
+
+/**
+ * What one set/variant section of a box sorted by set reads as, and the keys the
+ * desk orders sections by (`lib/collection/box-order`'s walk): the set's label
+ * ("2024 Topps Chrome"), the variant's divider text (null for Base, whose
+ * divider is the set's), its role and the walk keys. NB fields only; public
+ * catalog data, so the visitor's twin (`publicCollection.boxSectionLabels`)
+ * returns the same shape.
+ */
+export const sectionLabelValidator = v.object({
+  variantId: v.string(),
+  setText: v.string(),
+  variantText: v.union(v.string(), v.null()),
+  role: variantRoleValidator,
+  walk: v.object({
+    sportKey: v.string(),
+    sportName: v.string(),
+    year: v.union(v.number(), v.null()),
+    setName: v.string(),
+    setRank: v.union(v.literal(0), v.literal(1)),
+    setKey: v.string(),
+    role: v.union(variantRoleValidator, v.null()),
+    variantWord: v.union(v.string(), v.null()),
+    variantGroup: v.string(),
+    variantSub: v.union(v.literal(0), v.literal(1)),
+    variantName: v.union(v.string(), v.null()),
+  }),
+});
+export type SectionLabel = typeof sectionLabelValidator.type;
+
+/** The labels of up to `MAX_SECTION_LABELS` variants, in the order asked; a gone or bad id is left out. */
+export async function sectionLabelsOf(ctx: Ctx, variantIds: readonly string[]): Promise<SectionLabel[]> {
+  if (variantIds.length > MAX_SECTION_LABELS) {
+    throw new Error(`At most ${MAX_SECTION_LABELS} variants per call`);
+  }
+  const reader = new CatalogReader(ctx);
+  const out: SectionLabel[] = [];
+  for (const raw of variantIds) {
+    const id = ctx.db.normalizeId("selectorOptions", raw);
+    if (!id) continue;
+    const variant = await reader.variantRef(id);
+    const set = variant ? await reader.setRef(id) : null;
+    if (!variant || !set) continue;
+    const words = variantWords({
+      level: variant.level,
+      kind: variant.kind,
+      name: variant.name,
+      insertName: variant.insert?.name ?? null,
+      displayName: variant.displayName ?? null,
+      insertDisplayName: variant.insertDisplayName ?? null,
+    });
+    const year = Number.parseInt(set.year?.name ?? set.season, 10);
+    out.push({
+      variantId: id,
+      setText: setLabel(set),
+      variantText: variantNameOf(words),
+      role: variantRoleOf(words),
+      walk: {
+        ...setWalkOf({
+          id: set._id,
+          year: Number.isFinite(year) ? year : 0,
+          name: set.name,
+          sport: { id: set.sport?._id ?? "", name: set.sport?.name ?? "" },
+        }),
+        ...variantWalkOf(words),
+      },
+    });
+  }
+  return out;
+}
+
+/**
+ * What the sections of the caller's big box read as, by variant id: for a box
+ * sorted by set, whose piles are set/variant sections. Read on demand and
+ * cached by the desk; a rename shows on the next open. At most
+ * `MAX_SECTION_LABELS` ids.
+ */
+export const boxSectionLabels = query({
+  args: { variantIds: v.array(v.string()) },
+  returns: v.array(sectionLabelValidator),
+  handler: async (ctx, args) => {
+    await requireSignedIn(ctx);
+    return await sectionLabelsOf(ctx, args.variantIds);
   },
 });
 

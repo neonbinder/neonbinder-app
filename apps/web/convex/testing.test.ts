@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { __resetContractCache } from "./credentials";
-import { SEED_BSC_SELLER_CONFLICT_REASON, TEST_USAGE_SNAPSHOT } from "./testing";
+import { RESET_COPIES_PER_BATCH, SEED_BSC_SELLER_CONFLICT_REASON, TEST_USAGE_SNAPSHOT } from "./testing";
 import { EBAY_NO_SHIPPING_SERVICE_REFUSAL } from "../lib/marketplace/listing-copy";
 import { insertTestCard } from "../lib/testing/card-row";
 import { cancelScheduled, drainScheduled } from "../lib/testing/drain-scheduled";
@@ -369,6 +369,44 @@ describe("resetMyTestState", () => {
       settings: (await ctx.db.query("myslabsSellerSettings").collect()).map((r) => r.ownerId),
     }));
     expect(left).toEqual({ links: [USER_B], settings: [USER_B] });
+  });
+
+  // NEO-815 — an account left holding thousands of copies (a spec that seeded
+  // a 5,001-line box and died before its clean-up) must still reset.
+  test.each([
+    ["a count that leaves a partial last batch", 2 * RESET_COPIES_PER_BATCH + 3],
+    ["an exact multiple of the batch", 2 * RESET_COPIES_PER_BATCH],
+  ])("NEO-815: resets an account with more copies than one transaction can read (%s), in batches", async (_label, total) => {
+    // A batch reads each copy and then deletes it (2 reads a copy), so 2.5 batches
+    // of reads fit a batch but not one transaction over the whole account.
+    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: RESET_COPIES_PER_BATCH * 2.5 } });
+    await seedUser(t, USER_A);
+    await seedUser(t, USER_B);
+    await t.run(async (ctx) => {
+      const [a, b] = await Promise.all([USER_A, USER_B].map((id) =>
+        ctx.db.query("collectionCopies").withIndex("by_owner_and_card", (q) => q.eq("ownerId", id)).first(),
+      ));
+      if (!a || !b) throw new Error("seedUser made no copy");
+      // seedUser wrote one copy each; add the rest of A's (B keeps its one).
+      for (let i = 1; i < total; i++) {
+        const { _id, _creationTime, ...copy } = a;
+        void _id;
+        void _creationTime;
+        await ctx.db.insert("collectionCopies", copy);
+      }
+    });
+
+    const result = await t.withIdentity({ subject: USER_A }).action(api.testing.resetMyTestState, {});
+
+    expect(result.collectionCopies).toBe(total);
+    // The rest of the reset still ran, with the same counts as a small account.
+    expect(result.collectionContainers).toBe(1);
+    expect(result.publicProfiles).toBe(1);
+    expect(result.marketplaceListing).toBe(5);
+    expect((await countRows(t, USER_A)).collectionCopies).toBe(0);
+    expect((await countRows(t, USER_A)).collectionContainers).toBe(0);
+    // Another user's copy stays.
+    expect((await countRows(t, USER_B)).collectionCopies).toBe(1);
   });
 
   test("zero-count happy path when the caller has no rows", async () => {

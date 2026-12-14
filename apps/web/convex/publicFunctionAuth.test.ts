@@ -1333,6 +1333,41 @@ describe("NEO-291: the card-prefix write is admin-gated, and the whole-metadata 
   });
 
   /**
+   * NEO-816 — the Display Name is the third operator-typed metadata key, with
+   * its own narrow mutation gated like the short name above. The seeded row is
+   * a valid target (an insert), so the refusal is the admin gate, not the
+   * level check.
+   */
+  test("selectorOptions.setSelectorOptionDisplayName refuses a signed-in non-admin and a signed-out caller", async () => {
+    const t = convexTest(schema, modules);
+    const insertId = await t.run(async (ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "insert",
+        value: "Anime",
+        platformData: {},
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+    const call = (tt: ReturnType<typeof convexTest>) =>
+      tt.mutation(api.selectorOptions.setSelectorOptionDisplayName, {
+        id: insertId,
+        displayName: "Anime Kanji",
+      });
+    await expect(call(t.withIdentity(SIGNED_IN))).rejects.toThrow();
+    await expect(call(t)).rejects.toThrow();
+    // Refused before any write: the row is exactly as seeded.
+    const row = await t.run(async (ctx) => ctx.db.get(insertId));
+    expect(row!.lastUpdated).toBe(1_700_000_000_000);
+    expect(row!.metadata).toBeUndefined();
+    // And it is the admin gate that refused them: an admin's call lands.
+    await call(t.withIdentity(ADMIN));
+    expect((await t.run(async (ctx) => ctx.db.get(insertId)))!.metadata).toEqual({
+      displayName: "Anime Kanji",
+    });
+  });
+
+  /**
    * NEO-626 — `storeSelectorOptions` is the public write the sync stores through
    * (its batch twin `storeSetBuckets` is internal). It had no pin: a signed-in
    * non-admin must be refused before any row is written.
@@ -2380,6 +2415,29 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
           paginationOpts: { numItems: 10, cursor: null },
         }),
     ],
+    // NEO-815 — the whole-box desk's read of one of the caller's boxes.
+    [
+      "collection.boxLines",
+      (t) =>
+        t.query(api.collection.boxLines, {
+          containerId: NOT_AN_ID,
+          paginationOpts: { numItems: 10, cursor: null },
+        }),
+    ],
+    // NEO-815 — the big-box desk's readers and the build's entry point: the caller's own boxes only.
+    ["boxPages.boxSectionsState", (t) => t.query(api.boxPages.boxSectionsState, { containerId: NOT_AN_ID })],
+    ["boxPages.boxSectionList", (t) => t.query(api.boxPages.boxSectionList, { containerId: NOT_AN_ID, cursor: null })],
+    [
+      "boxPages.boxSectionPage",
+      (t) =>
+        t.query(api.boxPages.boxSectionPage, {
+          containerId: NOT_AN_ID,
+          pile: { kind: "row", slot: 0 },
+          cursor: null,
+          numItems: 10,
+        }),
+    ],
+    ["collectionCatalog.boxSectionLabels", (t) => t.query(api.collectionCatalog.boxSectionLabels, { variantIds: [] })],
     [
       "collection.tradeCopies",
       (t) => t.query(api.collection.tradeCopies, { paginationOpts: { numItems: 10, cursor: null } }),
@@ -2521,6 +2579,9 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
       () => t.mutation(api.collectionWants.set, { cardId: ids.cardId, on: true }),
       // NEO-378
       () => t.mutation(api.commonPrices.set, { variantId: ids.variantId, priceCents: 25 }),
+      // NEO-815 — the big-box build's entry point: the owner's own box, signed in.
+      () => t.mutation(api.collectionBoxSections.ensureBoxSections, { containerId: ids.boxId }),
+      () => t.mutation(api.collectionBoxSections.ensureBoxSections, { containerId: ids.boxId, rebuild: true }),
       // NEO-364
       () => t.mutation(api.collectionInventory.setBoxQuantity, { cardId: ids.cardId, boxId: ids.boxId, quantity: 2 }),
       () =>
@@ -2810,6 +2871,32 @@ describe("NEO-360: the public share-link reads are public by intent; the switche
           paginationOpts: { numItems: 10, cursor: null },
         }),
     ],
+    // NEO-815 — a big public box: counts, pages of lines, labels, one line by its key.
+    ["publicCollection.boxSectionsState", (t) => t.query(api.publicCollection.boxSectionsState, { username: "nobody", path: "x-abcdef" })],
+    [
+      "publicCollection.boxSectionList",
+      (t) => t.query(api.publicCollection.boxSectionList, { username: "nobody", path: "x-abcdef", cursor: null }),
+    ],
+    [
+      "publicCollection.boxSectionPage",
+      (t) =>
+        t.query(api.publicCollection.boxSectionPage, {
+          username: "nobody",
+          path: "x-abcdef",
+          pile: { kind: "row", slot: 0 },
+          cursor: null,
+          numItems: 10,
+        }),
+    ],
+    [
+      "publicCollection.boxSectionLabels",
+      (t) => t.query(api.publicCollection.boxSectionLabels, { username: "nobody", path: "x-abcdef", variantIds: [] }),
+    ],
+    [
+      "publicCollection.boxCopy",
+      (t) => t.query(api.publicCollection.boxCopy, { username: "nobody", path: "x-abcdef", cardId: "x", key: "y" }),
+    ],
+    ["publicCollection.startBoxSort", (t) => t.mutation(api.publicCollection.startBoxSort, { username: "nobody", path: "x-abcdef" })],
     ["publicCollection.shelf", (t) => t.query(api.publicCollection.shelf, { username: "nobody", shelf: "trade" })],
     ["publicCollection.shelves", (t) => t.query(api.publicCollection.shelves, { username: "nobody" })],
     [
@@ -2831,9 +2918,29 @@ describe("NEO-360: the public share-link reads are public by intent; the switche
     await expect(call(t)).resolves.toBeDefined();
   });
 
-  test("publicCollection.ts holds no mutation or action", () => {
+  test("publicCollection.ts holds no action and one mutation: startBoxSort, which only schedules a build", () => {
     const src = readFileSync(join(__dirname, "publicCollection.ts"), "utf8");
-    expect(src).not.toMatch(/\b(mutation|action|internalMutation|internalAction)\(\{/);
+    expect(src).not.toMatch(/\b(action|internalMutation|internalAction)\(\{/);
+    // NEO-815 — the one public write: idempotent, a public box only, and it starts nothing else.
+    const mutations = [...src.matchAll(/export const (\w+) = mutation\(\{/g)].map((m) => m[1]);
+    expect(mutations).toEqual(["startBoxSort"]);
+  });
+
+  test("startBoxSort starts nothing for a stranger, a private box or a box that is not big", async () => {
+    const t = convexTest(schema, modules);
+    const me = t.withIdentity({ subject: "collector_startsort_me" });
+    await me.mutation(api.publicProfile.upsertPublicProfile, { username: "sorter" });
+    const { containerId } = await me.mutation(api.collectionContainers.create, { kind: "box", name: "Quiet" });
+    const path = (await t.run(async (ctx) => (await ctx.db.get(containerId))!.slug))!;
+    await t.run(async (ctx) => ctx.db.patch(containerId, { sections: undefined, count: { lines: 5000, copies: 5000 } }));
+    // Private: nothing starts, whoever asks.
+    await t.mutation(api.publicCollection.startBoxSort, { username: "sorter", path });
+    expect(await t.run(async (ctx) => (await ctx.db.get(containerId))!.sections)).toBeFalsy();
+    // Public but not big: nothing starts.
+    await me.mutation(api.collectionContainers.setVisibility, { containerId, visibility: "public" });
+    await t.run(async (ctx) => ctx.db.patch(containerId, { count: { lines: 2000, copies: 2000 } }));
+    await t.mutation(api.publicCollection.startBoxSort, { username: "sorter", path });
+    expect(await t.run(async (ctx) => (await ctx.db.get(containerId))!.sections)).toBeFalsy();
   });
 
   test("the share switches reject an anonymous caller", async () => {
@@ -3646,6 +3753,10 @@ describe("NEO-464 testing dashboard seeds — testing deployments only, signed i
     ["testing.seedMyTestSync", (t) => t.mutation(api.testing.seedMyTestSync, { pending: true, error: true })],
     ["testing.clearMyTestDashboardSeeds", (t) => t.mutation(api.testing.clearMyTestDashboardSeeds, {})],
     ["testing.seedMyTestSyncFinish", (t) => t.mutation(api.testing.seedMyTestSyncFinish, { outcome: "clean" })],
+    // NEO-815: fills the caller's own box with lines for the whole-box specs.
+    ["testing.seedMyTestBoxLines", (t) => t.mutation(api.testing.seedMyTestBoxLines, { containerId: "nope", cardIds: [] })],
+    // NEO-815: and empties it again, the whole-box specs' clean-up.
+    ["testing.clearMyTestBoxLines", (t) => t.mutation(api.testing.clearMyTestBoxLines, { containerId: "nope" })],
     // NEO-787: the usage counts' fixed row (an admin's, refused to an anonymous caller too).
     ["testing.seedMyTestUsageSnapshot", (t) => t.mutation(api.testing.seedMyTestUsageSnapshot, { present: true })],
   ];

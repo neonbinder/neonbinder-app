@@ -19,7 +19,7 @@ export function DrillOptions({ items }: { items: readonly DrillItem[] }) {
     const run = i.printRun === undefined ? null : printRunLabel({ printRun: i.printRun });
     return (
       <option key={i.id} value={i.id}>
-        {run ? `${i.name} ${run}` : i.name}
+        {run ? `${i.displayName ?? i.name} ${run}` : (i.displayName ?? i.name)}
       </option>
     );
   };

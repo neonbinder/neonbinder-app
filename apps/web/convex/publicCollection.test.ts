@@ -14,7 +14,7 @@ import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import type { Id } from "./_generated/dataModel";
-import { MAX_PUBLIC_PAGE } from "./publicCollection";
+import { MAX_PUBLIC_BOX_PAGE, MAX_PUBLIC_PAGE } from "./publicCollection";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -461,13 +461,13 @@ describe("Main, boxes and the system shelves", () => {
     ).toEqual([]);
   });
 
-  test("boxCopies caps a page at the public page size and pages to the end", async () => {
+  test("boxCopies caps a page at the box page size (NEO-815, past the 60 of every other list) and pages to the end", async () => {
     const s = await setup();
     const { containerId: box } = await s.me.mutation(api.collectionContainers.create, { kind: "box", name: "Big box" });
     const cardIds = await s.t.run(async (ctx) => {
       const ids: Id<"cardChecklist">[] = [];
       const base = await ctx.db.get(s.fx.gooden1);
-      for (let i = 0; i < MAX_PUBLIC_PAGE + 5; i++) {
+      for (let i = 0; i < MAX_PUBLIC_BOX_PAGE + 5; i++) {
         const { _id: _ignored, _creationTime: _c, ...rest } = base!;
         ids.push(await ctx.db.insert("cardChecklist", { ...rest, cardNumber: `P${i}`, sortOrder: 1000 + i }));
       }
@@ -482,7 +482,8 @@ describe("Main, boxes and the system shelves", () => {
       path: "big-box",
       paginationOpts: { numItems: 10_000, cursor: null },
     });
-    expect(first.page).toHaveLength(MAX_PUBLIC_PAGE);
+    expect(MAX_PUBLIC_BOX_PAGE).toBeGreaterThan(MAX_PUBLIC_PAGE);
+    expect(first.page).toHaveLength(MAX_PUBLIC_BOX_PAGE);
     expect(first.isDone).toBe(false);
     const rest = await s.anon.query(api.publicCollection.boxCopies, {
       username: "ace",

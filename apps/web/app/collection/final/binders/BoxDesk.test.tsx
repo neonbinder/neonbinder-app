@@ -50,7 +50,7 @@ function renderBox(
   copies: Copy[],
   onPlace: Parameters<typeof BoxDesk>[0]["onPlace"] = vi.fn(async (c: Copy) => c.id),
   extra: Partial<Parameters<typeof BoxDesk>[0]> = {}) {
-  const props = { onOpen: vi.fn(), onMore: vi.fn() };
+  const props = { onOpen: vi.fn() };
   render(
     <Theme>
       <DndContext>
@@ -72,6 +72,34 @@ function renderBox(
 }
 
 const cardButton = (re: RegExp) => screen.getByRole("button", { name: re });
+
+describe("a box that draws behind its lines (NEO-815)", () => {
+  const view = (copies: Copy[], found: string | null) => (
+    <Theme>
+      <DndContext>
+        <BoxDesk box={BOX} copies={copies} cards={byId} truncated={false} found={found} draggingId={null} onPlace={vi.fn(async (c: Copy) => c.id)} onOpen={vi.fn()} />
+      </DndContext>
+    </Theme>
+  );
+
+  it("focuses the card a hunt led to even when its line lands in the desk a render after the hunt does", async () => {
+    const { rerender } = render(view([line("a", c0, 0)], null));
+    // The hunt says "b" before the box has been told about its line.
+    rerender(view([line("a", c0, 0)], "b"));
+    expect(document.activeElement).toBe(document.body);
+    rerender(view([line("a", c0, 0), line("b", c1, 0)], "b"));
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector('[data-box-copy="b"]')));
+  });
+
+  it("does not take focus back for a found card on every page that lands after it", async () => {
+    const { rerender } = render(view([line("a", c0, 0), line("b", c1, 0)], "b"));
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector('[data-box-copy="b"]')));
+    act(() => (document.activeElement as HTMLElement).blur());
+    rerender(view([line("a", c0, 0), line("b", c1, 0), line("c", c2, 0)], "b"));
+    await act(async () => {});
+    expect(document.activeElement).toBe(document.body);
+  });
+});
 
 describe("an open box", () => {
   it("draws five rows, each counting its cards, and the strip for cards in no row", () => {
@@ -118,12 +146,11 @@ describe("an open box", () => {
     expect(onOpen).toHaveBeenCalledWith(c0, expect.objectContaining({ id: "a" }));
   });
 
-  it("offers Dig deeper only when the box holds more than is loaded", () => {
-    const { onMore } = renderBox([line("a", c0, 1)], undefined, { truncated: true });
-    fireEvent.click(screen.getByRole("button", { name: "Dig deeper into Show box" }));
-    expect(onMore).toHaveBeenCalled();
+  it("has no Dig deeper, however much of the box is still being read (NEO-815)", () => {
+    renderBox([line("a", c0, 1)], undefined, { truncated: true });
+    expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
     cleanup();
-    renderBox([line("a", c0, 1)]);
+    renderBox([line("a", c0, 1)], undefined, { truncated: true, loadingMore: true });
     expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
   });
 });
@@ -202,7 +229,7 @@ describe("moving a card between rows", () => {
     const view = (cs: Copy[]) => (
       <Theme>
         <DndContext>
-          <BoxDesk box={BOX} copies={cs} cards={byId} truncated={false} found={null} draggingId={null} onPlace={onPlace} onOpen={vi.fn()} onMore={vi.fn()} />
+          <BoxDesk box={BOX} copies={cs} cards={byId} truncated={false} found={null} draggingId={null} onPlace={onPlace} onOpen={vi.fn()} />
         </DndContext>
       </Theme>
     );
@@ -241,7 +268,6 @@ describe("moving a card between rows", () => {
               draggingId={null}
               onPlace={onPlace}
               onOpen={vi.fn()}
-              onMore={vi.fn()}
             />
           </DndContext>
         </Theme>
@@ -343,7 +369,7 @@ describe("an open box sorted by set (NEO-765)", () => {
     render(
       <Theme>
         <DndContext>
-          <BoxDesk box={{ ...BOX, sortBySet: true }} sorted copies={copies} cards={cardsById} truncated={false} found={null} draggingId={null} onPlace={onPlace} onOpen={vi.fn()} onMore={vi.fn()} />
+          <BoxDesk box={{ ...BOX, sortBySet: true }} sorted copies={copies} cards={cardsById} truncated={false} found={null} draggingId={null} onPlace={onPlace} onOpen={vi.fn()} />
         </DndContext>
       </Theme>,
     );
@@ -394,7 +420,7 @@ describe("an open box sorted by set (NEO-765)", () => {
 describe("a box for a visitor (NEO-804)", () => {
   /** Outside any DndContext: a visitor's box owns no drag or drop. */
   function renderVisitor(copies: Copy[], extra: Partial<Parameters<typeof ReadOnlyBoxDesk>[0]> = {}) {
-    const props = { onOpen: vi.fn(), onMore: vi.fn() };
+    const props = { onOpen: vi.fn() };
     render(
       <Theme>
         <ReadOnlyBoxDesk box={BOX} copies={copies} cards={byId} truncated={false} {...props} {...extra} />
@@ -455,12 +481,11 @@ describe("a box for a visitor (NEO-804)", () => {
     expect(screen.getAllByRole("listitem", { name: /^Set divider: / }).length).toBeGreaterThan(0);
   });
 
-  it("Dig deeper only while there is more", () => {
-    renderVisitor([line("a", c0, 0)]);
+  it("has no Dig deeper, however much of the box is still being read (NEO-815)", () => {
+    renderVisitor([line("a", c0, 0)], { truncated: true });
     expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
     cleanup();
-    const { onMore } = renderVisitor([line("a", c0, 0)], { truncated: true });
-    fireEvent.click(screen.getByRole("button", { name: "Dig deeper into Show box" }));
-    expect(onMore).toHaveBeenCalledTimes(1);
+    renderVisitor([line("a", c0, 0)], { truncated: true, loadingMore: true });
+    expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
   });
 });

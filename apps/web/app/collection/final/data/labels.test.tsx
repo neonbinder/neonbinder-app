@@ -11,6 +11,7 @@ import {
   shortCardName,
   teamTextColor,
   variantLabel,
+  variantSortLabel,
 } from "./labels";
 import type { Card, VariantRef } from "./types";
 
@@ -28,6 +29,8 @@ function variant(over: Partial<VariantRef>): VariantRef {
     kind: "base",
     name: null,
     insertName: null,
+    displayName: null,
+    insertDisplayName: null,
     printRun: null,
     order: 0,
     path: { typeId: "t", variantId: null, subVariantId: null },
@@ -74,6 +77,42 @@ describe("cardLabel", () => {
     expect(cardLabel(sub)).toBe("2024 Topps Chrome Future Stars #1 Shohei Ohtani, Dodgers, Refractor");
     expect(variantLabel(sub.variant)).toBe("Future Stars Refractor");
     expect(setAndVariant(sub)).toBe("2024 Topps Chrome Future Stars Refractor");
+  });
+
+  it("shows a Display Name in place of the full name (NEO-816)", () => {
+    const insert = card({ variant: variant({ kind: "insert", name: "Future Stars Autographs", displayName: "Future Stars" }) });
+    expect(cardLabel(insert)).toBe("2024 Topps Chrome Future Stars #1 Shohei Ohtani, Dodgers");
+    const parallel = card({
+      printRun: 50,
+      variant: variant({ kind: "parallel", name: "Gold Refractor", displayName: "Gold" }),
+    });
+    expect(cardLabel(parallel)).toBe("2024 Topps Chrome #1 Shohei Ohtani, Dodgers, Gold /50");
+    const sub = card({
+      variant: variant({
+        kind: "parallel",
+        name: "Refractor",
+        displayName: "Prism",
+        insertName: "Future Stars",
+        insertDisplayName: "Stars",
+      }),
+    });
+    expect(cardLabel(sub)).toBe("2024 Topps Chrome Stars #1 Shohei Ohtani, Dodgers, Prism");
+    expect(variantLabel(sub.variant)).toBe("Stars Prism");
+    expect(setAndVariant(sub)).toBe("2024 Topps Chrome Stars Prism");
+  });
+
+  it("does not say the insert twice when the parallel's name opens with the insert's whole name (NEO-816)", () => {
+    const anime = card({ variant: variant({ kind: "parallel", name: "Anime Kanji", insertName: "Anime" }) });
+    expect(variantLabel(anime.variant)).toBe("Anime Kanji");
+    expect(cardLabel(anime)).toBe("2024 Topps Chrome #1 Shohei Ohtani, Dodgers, Anime Kanji");
+    expect(setAndVariant(anime)).toBe("2024 Topps Chrome Anime Kanji");
+  });
+
+  it("keeps the real prod pair doubled (NEO-816, whole-name rule)", () => {
+    const insertName = "1991 Topps Baseball 35th Anniversary (Series One)";
+    const name = '1991 Topps Baseball 35th Anniversary"The Real One" (Series One)';
+    const real = card({ variant: variant({ kind: "parallel", name, insertName }) });
+    expect(variantLabel(real.variant)).toBe(`${insertName} ${name}`);
   });
 
   it("reads a variant type of no kind like an insert", () => {
@@ -134,6 +173,18 @@ describe("compareCards", () => {
     const promo = card({ id: "p", variant: variant({ id: "vp", kind: "other", name: "Promo" }) });
     const sorted = [promo, gold, base13b, insert, base13, base2].sort(compareCards).map((c) => c.id);
     expect(sorted).toEqual(["b2", "b13r", "b13", "i", "g", "p"]);
+  });
+});
+
+describe("compareCards with a Display Name (NEO-816)", () => {
+  it("sorts on full names, so a Display Name never moves a variant", () => {
+    const a = card({ id: "a", variant: variant({ id: "va", kind: "insert", name: "Alpha", displayName: "Zulu" }) });
+    const b = card({ id: "b", variant: variant({ id: "vb", kind: "insert", name: "Bravo", displayName: "Yankee" }) });
+    expect([b, a].sort(compareCards).map((c) => c.id)).toEqual(["a", "b"]);
+    expect(variantSortLabel(a.variant)).toBe("Alpha");
+    expect(variantSortLabel(variant({ kind: "parallel", name: "Gold", displayName: "G", insertName: "Flyers", insertDisplayName: "F" }))).toBe(
+      "Flyers Gold",
+    );
   });
 });
 

@@ -230,6 +230,40 @@ describe("a box's settings dialog", () => {
     expect(onSave).toHaveBeenCalledTimes(2);
   });
 
+  it("Escape pressed in the very commit that shows a refusal is heard (the dialog's close handler is never a render behind)", async () => {
+    // Forces the bad timing: the refusal's words are in the DOM, and Escape lands in the same tick,
+    // before React's passive effects run. A close handler the Modal only refreshed in a passive
+    // effect still saw the save as out (busy) and swallowed the key.
+    const flag = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const wasAct = flag.IS_REACT_ACT_ENVIRONMENT;
+    flag.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      let refuse: (why: string) => void = () => {};
+      const out = new Promise<string | null>((resolve) => (refuse = resolve));
+      const onSave = vi.fn<Save>().mockReturnValueOnce(out).mockResolvedValue(NAME_REFUSAL);
+      const { onClose } = draw(BOX, { settings: true, onSave });
+      fireEvent.change(screen.getByLabelText("Box name"), { target: { value: "Dime box" } });
+      fireEvent.click(screen.getByRole("button", { name: "Done" }));
+      expect(onSave).toHaveBeenCalledTimes(1);
+      const dialog = screen.getByRole("dialog", { name: "Show box settings" });
+      const escaped = new Promise<void>((resolve) => {
+        const watch = new MutationObserver(() => {
+          if (!screen.queryByText(NAME_REFUSAL)) return;
+          watch.disconnect();
+          fireEvent.keyDown(dialog, { key: "Escape" });
+          resolve();
+        });
+        watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+      });
+      refuse(NAME_REFUSAL);
+      await escaped;
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(onSave).toHaveBeenCalledTimes(2);
+    } finally {
+      flag.IS_REACT_ACT_ENVIRONMENT = wasAct;
+    }
+  });
+
   it("Escape with a refused name and a refused description stays open and says why in the error line", async () => {
     const onSave = vi
       .fn<(patch: { name?: string; description?: string }) => Promise<string | null>>()

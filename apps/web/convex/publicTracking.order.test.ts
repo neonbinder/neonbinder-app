@@ -10,6 +10,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import schema from "./schema";
+import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 
 const modules = (
   import.meta as unknown as {
@@ -125,6 +126,22 @@ describe("publicTracking.scanPage, an order's token", () => {
     expect(result!.order!.lines).toEqual([
       { quantity: 1, listed: { year: "2024", setName: "Topps Chrome", players: "Dwight Gooden", cardNo: "1" } },
     ]);
+  });
+
+  test("NEO-816: a typed Display Name rides the order's variant words; a row with none carries no key", async () => {
+    const { t, sale, profile, read } = setup();
+    const fx = await seedCollectionCatalog(t);
+    await t.run((ctx) => ctx.db.patch(fx.futureStarsId, { metadata: { displayName: "Stars" } }));
+    const line = (cardId: Id<"cardChecklist">) => item({ cardId, applied: true, listed: undefined });
+    await sale({ items: [line(fx.futureStar), line(fx.gooden1)] });
+    await profile(SELLER);
+
+    const result = await read(ORDER_TOKEN);
+
+    const [insert, base] = result!.order!.lines.map((l) => l.card!.variant);
+    expect(insert).toMatchObject({ level: "insert", name: "Future Stars", displayName: "Stars" });
+    expect(Object.keys(base)).not.toContain("displayName");
+    expect(Object.keys(base)).not.toContain("insertDisplayName");
   });
 
   test("no id, marketplace value, price, owner or token reaches the answer", async () => {

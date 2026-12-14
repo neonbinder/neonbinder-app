@@ -70,6 +70,7 @@ function Desk({
   found = null,
   handlers,
   onDragStart,
+  reading = false,
 }: {
   box?: Container;
   copies: Copy[];
@@ -78,6 +79,8 @@ function Desk({
   found?: string | null;
   handlers: Handlers;
   onDragStart?: (e: DragStartEvent) => void;
+  /** A page is still on its way (the read is not complete). */
+  reading?: boolean;
 }) {
   const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 4 } }));
   return (
@@ -89,11 +92,11 @@ function Desk({
           copies={copies}
           cards={byId(cards)}
           truncated={false}
+          loadingMore={reading}
           found={found}
           draggingId={null}
           onPlace={handlers.onPlace as never}
           onOpen={handlers.onOpen as never}
-          onMore={vi.fn()}
         />
       </DndContext>
     </Theme>
@@ -688,6 +691,87 @@ describe("a stacked row in a box sorted by set", () => {
     expect(row(1).querySelectorAll("li[data-pile]")).toHaveLength(1);
   });
 
+  it("a card of which only a hairline shows is drawn as a plain edge, not a whole card, and stays a named, focusable-by-script tile (NEO-815)", () => {
+    // Four cards in a row far narrower than they: each steps under the one in front by less than the least edge.
+    measured.width = 90;
+    render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
+    const tiles = cardsIn(row(1));
+    expect(tiles).toHaveLength(4);
+    const edges = tiles.map((t) => t.querySelector(".nb-box-edge") !== null);
+    // The front card stays whole; the three behind it are edges.
+    expect(edges).toEqual([false, true, true, true]);
+    for (const t of tiles) expect(t.getAttribute("aria-label")).toBeTruthy();
+    // A card at the front of a row that fits is never an edge.
+    measured.width = 5000;
+    render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
+    expect(document.querySelectorAll(".nb-box-edge").length).toBe(3);
+  });
+
+  it("a pile is drawn as edges from its first paint when the lines the box has yet to read could make it so (NEO-815)", () => {
+    // Four cards step by 19px here, whole faces: nothing but these four lines in the box.
+    measured.width = 150;
+    const settled = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} box={{ ...BOX, count: { copies: 5, lines: 5 } }} />);
+    expect(settled.container.querySelectorAll(".nb-box-edge")).toHaveLength(0);
+    settled.unmount();
+    // The box holds sixty more lines, any of which could land in this row: the pile would be hairlines by the last page,
+    // so it is never drawn whole and then swapped.
+    const loading = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} box={{ ...BOX, count: { copies: 65, lines: 65 } }} reading />);
+    const edges = cardsIn(row(1)).map((t) => t.querySelector(".nb-box-edge") !== null);
+    expect(edges).toEqual([false, true, true, true]);
+    // The row is still drawn as it is now: the unread lines change what a card is drawn as, never where it stands.
+    expect(row(1).querySelector("ul")!.style.getPropertyValue("--step")).toBe("19.33px");
+    loading.unmount();
+  });
+
+  it("once the read is complete a stored count above the lines loaded plans nothing: a row that fits draws whole faces (NEO-815)", () => {
+    measured.width = 150;
+    // The count says sixty more lines, but the read has finished (no page on its way, no Dig deeper): they never come.
+    render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} box={{ ...BOX, count: { copies: 65, lines: 65 } }} />);
+    expect(row(1).querySelectorAll(".nb-box-edge")).toHaveLength(0);
+    expect(cardsIn(row(1)).map((t) => t.querySelector(".nb-box-edge") !== null)).toEqual([false, false, false, false]);
+  });
+
+  it("a pile whose cards step by under two pixels is dense: one texture of seams on the list, not a seam per card (NEO-815)", () => {
+    const dense = () => row(1).querySelector("ul")!.classList.contains("nb-box-cards--dense");
+    // 19px a card: whole faces, no texture.
+    measured.width = 150;
+    const a = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
+    expect(dense()).toBe(false);
+    a.unmount();
+    // 2.33px a card: edges with a seam of their own each.
+    measured.width = 99;
+    const b = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
+    expect(row(1).querySelectorAll(".nb-box-edge")).toHaveLength(3);
+    expect(dense()).toBe(false);
+    b.unmount();
+    // Under 2px a card: the texture, and the tiles stay the same tiles.
+    measured.width = 94;
+    render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
+    expect(dense()).toBe(true);
+    expect(row(1).querySelectorAll(".nb-box-edge")).toHaveLength(3);
+    expect(cardsIn(row(1))).toHaveLength(4);
+  });
+
+  it("a focused card, and the card a hunt found, is drawn whole even when only its hairline shows (NEO-815)", () => {
+    measured.width = 90;
+    const view = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
+    const tile = (root: HTMLElement, id: string) => root.querySelector<HTMLElement>(`[data-box-copy="${id}"]`)!;
+    const isEdge = (root: HTMLElement, id: string) => tile(root, id).querySelector(".nb-box-edge") !== null;
+    const edgeIds = ["a0", "a1", "a2", "a3"].filter((id) => isEdge(view.container, id));
+    expect(edgeIds).toHaveLength(3);
+    const [first, second, third] = edgeIds;
+    act(() => tile(view.container, first).focus());
+    expect(isEdge(view.container, first)).toBe(false);
+    expect(isEdge(view.container, second)).toBe(true);
+    act(() => tile(view.container, first).blur());
+    expect(isEdge(view.container, first)).toBe(true);
+    view.unmount();
+    // The found card is whole as soon as it is drawn; the cards beside it stay edges.
+    const found = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} found={third} />);
+    expect(isEdge(found.container, third)).toBe(false);
+    expect(isEdge(found.container, first)).toBe(true);
+  });
+
   it("a row that fits keeps plain dividers", () => {
     measured.width = 5000;
     render(<Desk copies={copies} cards={cards} handlers={handlers()} sorted />);
@@ -699,6 +783,34 @@ describe("a stacked row in a box sorted by set", () => {
 
 // The stylesheet as text: ?raw on a .css comes back empty under the test CSS handling.
 const boxCss = readFileSync(join(__dirname, "box.css"), "utf8");
+
+describe("the edge of a buried card (NEO-815)", () => {
+  const token = (name: string) => boxCss.match(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "i"))![1];
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a: string, b: string) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  it("draws its seams at 3:1 or more against the row's kraft, and the stock lighter than the kraft", () => {
+    // The row's floor is --kraft-well, darkened by up to 8% black at its bottom.
+    const well = token("--kraft-well");
+    const darkest = `#${[1, 3, 5].map((i) => Math.round(parseInt(well.slice(i, i + 2), 16) * (1 - 0.08 * 0.3)).toString(16).padStart(2, "0")).join("")}`;
+    expect(contrast(token("--kraft-seam"), darkest)).toBeGreaterThanOrEqual(3);
+    expect(contrast(token("--kraft-stock"), token("--kraft-seam"))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("is a seam down each strip, and one texture on the list once a card is under SEAM_AT wide", () => {
+    expect(boxCss).toMatch(/\.nb-box-edge \{[^}]*box-shadow: inset -1px 0 0 var\(--kraft-seam\)/);
+    const dense = boxCss.match(/\.nb-box-cards--dense:not\(\.nb-box-cards--wrap\) \{([^}]*)\}/)![1];
+    expect(dense).toContain("repeating-linear-gradient");
+    // An edge draws nothing of its own there: the list's texture shows through it.
+    expect(boxCss).toMatch(/\.nb-box-cards--dense:not\(\.nb-box-cards--wrap\) \.nb-box-edge \{[^}]*background: none/);
+  });
+});
 
 describe("a stacked row, what the first audit left open", () => {
   const sortedCards = [...base, ...foil, ...extraFoils, ...hockey];

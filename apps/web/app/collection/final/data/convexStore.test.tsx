@@ -4,11 +4,14 @@ import type { ReactNode } from "react";
 import { ConvexCollectionProvider, UNSAVED_LINE_MESSAGE, __test, ownStatusOf, toCardWithPath } from "./convexStore";
 import { isOptimisticId, OPTIMISTIC_ID_PREFIX } from "../lineKeys";
 import {
+  BIG_BOX_LINES,
+  BOX_LINES_PAGE,
   collectionCopiesIn,
   collectionCopiesOfCards,
   ScopeProvider,
   useBinderNeeds,
   useCapabilities,
+  useCards,
   useCopyPhotos,
   useCollectionActions,
   useListing,
@@ -1357,7 +1360,7 @@ describe("a card for sale never reaches a collection screen (NEO-359)", () => {
 
   it("lists a box's own copies (Inventory) and every home for many cards", () => {
     loaded.set("collectionContainers:list", SHELF);
-    paged.pages.set("collection:copiesInContainer", [[row("inBox", "box")]]);
+    paged.pages.set("collection:boxLines", [[row("inBox", "box")]]);
     loaded.set("collection:copiesOfMany", [{ cardId: "card1", copies: [row("inMain", "m"), row("inBox", "box")] }]);
     const { result } = renderHook(() => ({ box: useContainerCopies("box"), many: useCopiesOfCards(["card1"]) }), { wrapper });
     expect(result.current.box!.copies.map((c) => c.id)).toEqual(["inBox"]);
@@ -1598,6 +1601,8 @@ describe("optimistic updates: a copy is never shown in two places", () => {
     local.set("collection:variantCompletion", { variantId: "base1", side: "inventory", homeId: BOX }, done(inBox.length ? 1 : 0));
     local.set("collection:copiesInContainer", { containerId: MAIN, paginationOpts: opts }, page(inMain));
     local.set("collection:copiesInContainer", { containerId: BOX, paginationOpts: opts }, page(inBox));
+    // NEO-815: an open box reads its lines through boxLines; the same write lands in both.
+    local.set("collection:boxLines", { containerId: BOX, paginationOpts: opts }, page(inBox));
     local.set("collection:tradeCopies", { paginationOpts: opts }, page([]));
     local.set("collectionContainers:list", {}, [
       { _id: MAIN, kind: "binder", system: "main", name: "Main", count: { copies: 3, lines: 1 } },
@@ -1631,6 +1636,23 @@ describe("optimistic updates: a copy is never shown in two places", () => {
     expect(rowsIn("collection:copiesInContainer", BOX).map((r) => r._id)).toEqual(["copy1"]);
     expect(copiesOf().filter((r) => r._id === "copy1")).toHaveLength(1);
     expect(copiesOf()[0].homeId).toBe(BOX);
+  });
+
+  it("NEO-815: the open box's own page (boxLines) takes a moved line in, as copiesInContainer does", async () => {
+    seed();
+    answer();
+    await actions().moveCopy(move, BOX);
+    expect(rowsIn("collection:boxLines", BOX).map((r) => r._id)).toEqual(["copy1"]);
+    expect(rowsIn("collection:boxLines", BOX)).toEqual(rowsIn("collection:copiesInContainer", BOX));
+  });
+
+  it("NEO-815: ...and lets a line go when it moves out of the box", async () => {
+    seed([], [base({ homeId: BOX })]);
+    expect(rowsIn("collection:boxLines", BOX).map((r) => r._id)).toEqual(["copy1"]);
+    answer({ from: { homeId: BOX, quantity: 3 } });
+    await actions().moveCopy({ ...COPY_AT(BOX), homeKind: "box" }, MAIN);
+    expect(rowsIn("collection:boxLines", BOX)).toEqual([]);
+    expect(rowsIn("collection:copiesInContainer", BOX)).toEqual([]);
   });
 
   it("moves the checklist's scoped lists and counts across the line: out of the collection, into the inventory", async () => {
@@ -3073,5 +3095,107 @@ describe("the owned search (NEO-794)", () => {
     paged.loadMore.length = 0;
     rerender({ text: "topps", side: "inventory" });
     expect(paged.loadMore).toHaveLength(24);
+  });
+});
+
+describe("a box's lines and the cards behind them (NEO-815)", () => {
+  const SHELF = [
+    { _id: "box", kind: "box", name: "Show box", count: { copies: 5200, lines: 5200 } },
+    { _id: "bin", kind: "binder", name: "Contenders", count: { copies: 400, lines: 400 } },
+  ];
+  const line = (i: number, homeId = "box") => ({
+    _id: `l${i}`, cardId: `k${String(i).padStart(5, "0")}`, variantId: "v", setId: "s", homeId, quantity: 1, lastUpdated: 1,
+  });
+  /** The server's pages: `count` lines, `size` to a page, in order. */
+  const pagesOf = (count: number, size: number, homeId = "box") => {
+    const out: unknown[][] = [];
+    for (let at = 0; at < count; at += size) out.push(Array.from({ length: Math.min(size, count - at) }, (_, k) => line(at + k, homeId)));
+    return out;
+  };
+  const nonSkip = (name: string) => queried.some((q) => q.name === name && q.args !== "skip");
+
+  beforeEach(() => loaded.set("collectionContainers:list", SHELF));
+
+  it("a box reads boxLines, never copiesInContainer", () => {
+    paged.pages.set("collection:boxLines", pagesOf(10, 200));
+    const { result } = renderHook(() => useContainerCopies("box"), { wrapper });
+    expect(result.current!.copies).toHaveLength(10);
+    expect(nonSkip("collection:boxLines")).toBe(true);
+    expect(nonSkip("collection:copiesInContainer")).toBe(false);
+  });
+
+  it("a binder keeps copiesInContainer, 100 lines a page, and never reads boxLines", () => {
+    paged.pages.set("collection:copiesInContainer", pagesOf(300, 100, "bin"));
+    renderHook(() => useContainerCopies("bin", { limit: 300 }), { wrapper });
+    expect(nonSkip("collection:copiesInContainer")).toBe(true);
+    expect(nonSkip("collection:boxLines")).toBe(false);
+    expect(paged.loadMore).toEqual([100, 100]);
+  });
+
+  it("reads a box 200 lines a page up to one line past BIG_BOX_LINES, and saying there is more, which makes it a big box", () => {
+    paged.pages.set("collection:boxLines", pagesOf(BIG_BOX_LINES + 200, 200));
+    const { result } = renderHook(() => useContainerCopies("box", { limit: BIG_BOX_LINES + 1 }), { wrapper });
+    expect(result.current!.copies).toHaveLength(BIG_BOX_LINES + 1);
+    expect(result.current!.truncated).toBe(true);
+    // Ten full pages, then the one line more that tells a big box from one of exactly BIG_BOX_LINES.
+    expect(paged.loadMore).toHaveLength(10);
+    expect(paged.loadMore.slice(0, 9).every((n) => n === BOX_LINES_PAGE)).toBe(true);
+    expect(paged.loadMore.at(-1)).toBe(1);
+  });
+
+  it("a box of exactly BIG_BOX_LINES lines reads whole: the line past it never arrives", () => {
+    paged.pages.set("collection:boxLines", pagesOf(BIG_BOX_LINES, 200));
+    const { result } = renderHook(() => useContainerCopies("box", { limit: BIG_BOX_LINES + 1 }), { wrapper });
+    expect(result.current!.copies).toHaveLength(BIG_BOX_LINES);
+    expect(result.current!.truncated).toBe(false);
+  });
+
+  it("the big-box line is 2,000 and a page is the server's 200", () => {
+    expect(BIG_BOX_LINES).toBe(2000);
+    expect(BOX_LINES_PAGE).toBe(200);
+  });
+
+  describe("useCards: the ids stay in the chunks they were first given", () => {
+    const SET = { _id: "set1", name: "Topps Chrome", season: "2024", sport: node("sp", "Baseball"), year: node("y", "2024"), manufacturer: node("b", "Topps") };
+    const VARIANT = { _id: "base1", level: "variantType", name: "Base", kind: "base", variantType: node("base1", "Base"), insert: null, parallel: null, cardCount: 335, baseCardCount: 330 };
+    const catalogCard = (id: string) => ({
+      _id: id, cardNumber: "1", cardName: "", sortOrder: 1, variantId: "base1", features: [], players: [], teams: [], set: SET, variant: VARIANT,
+    });
+    const ids = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `c${String(from + i).padStart(5, "0")}`);
+
+    it("a later page leaves every earlier chunk's arguments exactly as they were, even for ids that sort into the middle", () => {
+      const asked: string[][] = [];
+      /** What the server has answered: a chunk asked for the first time is still on its way. */
+      const answered = new Set<string>();
+      let landing = true;
+      loaded.set("collectionCatalog:cards", ({ cardIds }: { cardIds: string[] }) => {
+        asked.push(cardIds);
+        const key = cardIds.join(",");
+        if (landing) answered.add(key);
+        return answered.has(key) ? cardIds.map(catalogCard) : undefined;
+      });
+      loaded.set("collectionRequests:privateCards", ({ ids }: { ids: string[] }) => ids.map(() => null));
+      const first = ids(0, 450);
+      const { result, rerender } = renderHook(({ list }: { list: string[] }) => useCards(list), { wrapper, initialProps: { list: first } });
+      expect(result.current).toHaveLength(450);
+      const firstCalls = asked.length;
+      expect(firstCalls).toBe(3);
+      expect(asked.map((c) => c.length)).toEqual([200, 200, 50]);
+      // 250 more cards land, and (the list being sorted) most of them sort in between the ones already read.
+      landing = false;
+      const next = [...first, ...Array.from({ length: 250 }, (_, i) => `c${String(i * 2).padStart(5, "0")}x`)].sort();
+      rerender({ list: next });
+      const second = asked.slice(firstCalls);
+      // The two full chunks are asked again with the very same ids; only the tail grows, and a new chunk starts.
+      expect(second.slice(0, 2)).toEqual(asked.slice(0, 2));
+      expect(second.map((c) => c.length)).toEqual([200, 200, 200, 100]);
+      expect(new Set(asked.map((c) => c.join(","))).size).toBe(5);
+      // Only the new chunks are on their way, and the answer waits for them, never half-answers.
+      expect(result.current).toBeUndefined();
+      landing = true;
+      rerender({ list: next.slice() });
+      expect(result.current).toHaveLength(700);
+      expect(result.current!.map((c) => c?.id)).toEqual(next);
+    });
   });
 });

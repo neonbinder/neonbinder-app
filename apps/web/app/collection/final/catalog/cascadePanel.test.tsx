@@ -158,6 +158,27 @@ describe("Cascade — a pick with rows beneath it goes on to the next column (NE
   });
 });
 
+describe("Cascade — collector-facing rows show the Display Name (NEO-816)", () => {
+  it("lists a row by its Display Name when one is set, the full name when not; the pick still goes by id", async () => {
+    const real = COLUMNS["variant|vt1"];
+    COLUMNS["variant|vt1"] = [
+      item("v1", "variant", "Pennant Flyers Series One Collection", { variantId: "v1", displayName: "Pennant Flyers" }),
+      item("v2", "variant", "Plain Insert", { variantId: "v2", hasChildren: false }),
+    ];
+    try {
+      const { onReachedChecklist } = renderCascade({ start: AT_TYPE });
+      expect(screen.queryByRole("option", { name: /Series One Collection/ })).toBeNull();
+      expect(screen.getByRole("option", { name: /Pennant Flyers/ })).toBeTruthy();
+      expect(screen.getByRole("option", { name: /Plain Insert/ })).toBeTruthy();
+      fireEvent.click(screen.getByRole("option", { name: /Pennant Flyers/ }));
+      await waitFor(() => expect(document.activeElement).toBe(boxOf("sub")));
+      expect(onReachedChecklist).not.toHaveBeenCalled();
+    } finally {
+      COLUMNS["variant|vt1"] = real;
+    }
+  });
+});
+
 describe("Cascade — inPanel (NEO-781)", () => {
   it("scrolls fully right and focuses the deepest column's box once the drill has loaded", async () => {
     giveRowAWidth();

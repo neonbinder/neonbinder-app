@@ -257,13 +257,89 @@ describe("seedMyTestPickOrder", () => {
     ["no cards", { cards: [] }, /1-20 cards/],
     ["a quantity past the cap", { cards: [{ cardNumber: "901", quantity: 11 }] }, /quantity must be/],
     ["a box name that is not the caller's", { boxName: "Nope", cards: [{ cardNumber: "901", quantity: 1 }] }, /exactly one box/],
-    ["a card with no BSC id", { cards: [{ cardNumber: "903", quantity: 1 }] }, /no BuySportsCards id/],
   ])("refuses %s", async (_name, args, err) => {
     const s = await setup();
     await s.a.add(s.cards.a, 1);
     await s.a.add(s.cards.noRef, 1);
     await expect(seed(s, args)).rejects.toThrow(err);
     expect(await sales(s)).toEqual([]);
+  });
+
+  test("a card with no BSC id is picked like any other: a test platform id on the line, applied, and the card put back as it was", async () => {
+    const s = await setup();
+    const copy = await s.a.add(s.cards.noRef, 2);
+    const before = await s.t.run(async (ctx) => (await ctx.db.get(s.cards.noRef))?.platformData);
+    expect(before).toEqual({});
+
+    const r = await seed(s, { cards: [{ cardNumber: "903", quantity: 1 }] });
+    expect(r).toMatchObject({ lines: 1, applied: 1 });
+
+    const [stored] = await sales(s);
+    expect(stored).toMatchObject({ status: "READY_TO_SHIP", pullOpen: true });
+    const [line] = stored.items;
+    expect(line).toMatchObject({
+      platformCardId: `nb-test-pick-card-${s.cards.noRef}`,
+      cardId: s.cards.noRef,
+      applied: true,
+    });
+    expect(line.problem).toBeUndefined();
+    expect(line.sellerSku).toMatch(new RegExp(`^NB1-${s.cards.noRef}-`));
+    expect(line.from).toEqual([{ homeId: s.a.box, copyId: copy, quantity: 1, condition: "Near Mint" }]);
+    expect(await copies(s, USER_A)).toEqual([{ cardId: s.cards.noRef, quantity: 1 }]);
+
+    // The card carries no id afterwards, exactly as before.
+    const after = await s.t.run(async (ctx) => (await ctx.db.get(s.cards.noRef))?.platformData);
+    expect(after).toEqual(before);
+
+    // The Pick List shows it as a picked line over its card, not under "Can't find it".
+    const open = await s.a.me.query(api.pickList.open, {});
+    expect(open.lines).toHaveLength(1);
+    expect(open.lines[0]).toMatchObject({ cardId: s.cards.noRef, quantity: 1 });
+    expect(open.lines[0].cantFind).toBeUndefined();
+    expect(open.lines[0].from).toHaveLength(1);
+  });
+
+  test("a card with a BSC id and one without sit in one order; the id the first holds is untouched", async () => {
+    const s = await setup();
+    await s.a.add(s.cards.a, 1);
+    await s.a.add(s.cards.noRef, 1);
+    const r = await seed(s, {
+      cards: [
+        { cardNumber: "901", quantity: 1 },
+        { cardNumber: "903", quantity: 1 },
+      ],
+    });
+    expect(r).toMatchObject({ lines: 2, applied: 2 });
+    const [withRef, noRef] = (await sales(s))[0].items;
+    expect(withRef).toMatchObject({ platformCardId: "bsc-a", applied: true });
+    expect(noRef).toMatchObject({ platformCardId: `nb-test-pick-card-${s.cards.noRef}`, applied: true });
+    const stored = await s.t.run(async (ctx) => ({
+      a: (await ctx.db.get(s.cards.a))?.platformData,
+      none: (await ctx.db.get(s.cards.noRef))?.platformData,
+    }));
+    expect(stored.a).toEqual({ bsc: { ref: "bsc-a", src: "b0" } });
+    expect(stored.none).toEqual({});
+  });
+
+  test("a card with no BSC id that only another user's box holds is refused, and nothing of it is touched", async () => {
+    const s = await setup();
+    await s.a.add(s.cards.a, 1);
+    await s.b.add(s.cards.noRef, 1);
+    await expect(seed(s, { cards: [{ cardNumber: "903", quantity: 1 }] })).rejects.toThrow(/found 0/);
+    expect(await sales(s)).toEqual([]);
+    expect(await copies(s, USER_B)).toEqual([{ cardId: s.cards.noRef, quantity: 1 }]);
+    expect(await s.t.run(async (ctx) => (await ctx.db.get(s.cards.noRef))?.platformData)).toEqual({});
+  });
+
+  test("a retry of an order with a no-id card applies nothing twice and leaves the card without an id", async () => {
+    const s = await setup();
+    await s.a.add(s.cards.noRef, 3);
+    const first = await seed(s, { cards: [{ cardNumber: "903", quantity: 1 }] });
+    const again = await seed(s, { cards: [{ cardNumber: "903", quantity: 1 }] });
+    expect(again).toEqual({ saleId: first.saleId, lines: 1, applied: 0 });
+    await seed(s, { ship: true });
+    expect(await copies(s, USER_A)).toEqual([{ cardId: s.cards.noRef, quantity: 2 }]);
+    expect(await s.t.run(async (ctx) => (await ctx.db.get(s.cards.noRef))?.platformData)).toEqual({});
   });
 
   test("calls no marketplace: no fetch, nothing queued for a drain, nothing scheduled", async () => {
