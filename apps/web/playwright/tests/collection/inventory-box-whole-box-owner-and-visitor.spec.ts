@@ -15,14 +15,23 @@
 //   * The owner's box shows 320 card tiles and five "Row N, 64 cards" groups:
 //     an owner box that stops at 300 (the old limit) or at one 200-line read
 //     draws fewer tiles and offers "Dig deeper into <box>". The absence of Dig
-//     deeper is paired with the full tile count.
+//     deeper is paired with the full tile count, and so is the owner's
+//     "Loading more cards…" line, which is gone once the box is whole.
+//   * A long box hides none of its tiles. The back card of a stacked row's
+//     pile, focused, is drawn whole: its button holds the card face (role
+//     img), never a bare edge. A row spread by its button lays its tiles out
+//     only near the screen (`content-visibility: auto`); its last card,
+//     focused, takes focus and is in the viewport, face and all.
 //   * The visitor's page reads the same: an OpenBox that stops at a page (60
 //     before NEO-815, 200 now) draws fewer tiles. Its "Loading more cards…"
 //     line is gone once the box is whole, paired with the count.
 //   * A piled tile in a stacked row is still a button named for its card, so
 //     the tile count is by role and name (never a class or an id).
 //
-// Desktop and mobile: the same handles at both widths; nothing branches.
+// Desktop and mobile: the same handles at both widths; nothing branches. On a
+// phone the 64-card pile is tight enough that its back card is a hairline edge
+// until focused, so the phone run is the one that proves focus draws it whole;
+// a wide screen's pile still shows a strip of every face.
 //
 // R7 - writes only the signed-in user's own rows (`publicProfiles`,
 // `collectionContainers`, `collectionCopies`; the bootstrap reset clears the
@@ -107,11 +116,36 @@ test(
       const tiles = (scope: typeof open) => scope.getByRole("button", { name: new RegExp(`#${escapeRe(one.number)} ${escapeRe(one.player)}`) });
       // THE FEATURE: all 320, not the old 300 or one 200-line read.
       await expect(tiles(open)).toHaveCount(LINES);
+      // And the owner's read has ended: its "Loading more cards…" line is gone (paired with the count above). The
+      // page has two status lines, so the loading one is matched by its words.
+      await expect(page.getByRole("status").filter({ hasText: "Loading more cards…" })).toHaveCount(0);
+      const rowGroup = (row: number) => open.getByRole("group", { name: `Row ${row}, ${LINES / ROWS} cards`, exact: true });
       for (let row = 1; row <= ROWS; row++) {
-        await expect(open.getByRole("group", { name: `Row ${row}, ${LINES / ROWS} cards`, exact: true })).toBeVisible();
+        await expect(rowGroup(row)).toBeVisible();
       }
       await expect(page.getByRole("button", { name: `Dig deeper into ${boxName}`, exact: true })).toHaveCount(0);
       await expectAccessible(page, { label: "A 320-line box, the owner's, whole" });
+
+      // --- A long box draws every tile it is asked for --------------------------
+      // A piled card in a stacked row (64 cards: Row 1 stays stacked) is still a button named for its card, and once
+      // focused it holds the drawn card face (role img), never a bare edge. The 320 copies read alike, so the back of
+      // Row 1's pile is "any one" of them (hard rule 2).
+      const piled = tiles(rowGroup(1)).last();
+      await piled.focus();
+      await expect(piled).toBeFocused();
+      await expect(piled).toBeVisible();
+      await expect(piled.getByRole("img")).toBeVisible();
+      // A tile far down a spread row: Row 5, spread by its own button, then its last card focused. The tiles of a
+      // row that is not stacked skip layout while off screen (NEO-815, `content-visibility: auto`); focus must
+      // still reach the card and bring it whole into view.
+      const lastRowToggle = rowGroup(ROWS).getByRole("button", { name: `Row ${ROWS}, ${LINES / ROWS} cards`, exact: true });
+      await lastRowToggle.click();
+      await expect(lastRowToggle).toHaveAttribute("aria-expanded", "true");
+      const farDown = tiles(rowGroup(ROWS)).last();
+      await farDown.focus();
+      await expect(farDown).toBeFocused();
+      await expect(farDown).toBeInViewport();
+      await expect(farDown.getByRole("img")).toBeVisible();
 
       // --- Share it: Public, and read the link --------------------------------
       await page.getByRole("button", { name: `Share ${boxName}`, exact: true }).click();
