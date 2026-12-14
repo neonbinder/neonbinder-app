@@ -220,6 +220,10 @@ const suggestionsOf = (t: T, targetId?: Id<"players">) =>
     (await ctx.db.query("mlbSyncSuggestions").collect()).filter((r) => targetId === undefined || r.targetId === targetId),
   );
 
+/** A question's [reason, CFBD id], for the ones that carry a CFBD id. */
+const twinQuestions = (rows: Awaited<ReturnType<typeof suggestionsOf>>) =>
+  rows.flatMap((r) => (r.kind === "playerIdentity" && r.sourceId ? [[r.reason, r.sourceId.value]] : []));
+
 const playersNamed = (t: T, name: string) =>
   t.run(async (ctx) => (await ctx.db.query("players").collect()).filter((p) => p.name === name));
 
@@ -295,8 +299,12 @@ describe("collegeSync: a night", () => {
     // A repeated id is one person with one stint (the first row wins).
     const jaxon = await holderOf(t, "cfbdAthleteId", "9100040");
     expect(jaxon?.teamYears).toHaveLength(1);
-    // The five-way tie: five people, none adopted by name from another.
-    expect(await playersNamed(t, "Alden Marsfield")).toHaveLength(5);
+    // The five-way tie (NEO-822): the first Alden is created; the other four ids
+    // name an Alden NB holds who has no stint at their school, so each is asked
+    // about, never created and never adopted by name.
+    const aldens = await playersNamed(t, "Alden Marsfield");
+    expect(aldens).toHaveLength(1);
+    expect(await suggestionsOf(t, aldens[0]._id)).toHaveLength(4);
 
     // A school with no NB link waits: its FCS rows are not written and it is listed.
     expect(await holderOf(t, "cfbdAthleteId", "9100030")).toBeNull();
@@ -384,32 +392,34 @@ describe("collegeSync: the id bridge", () => {
     expect((await holderOf(t, "cfbdAthleteId", "9000001"))?._id).toBe(dexter);
     expect(await holderOf(t, "cfbdAthleteId", "9000099")).toBeNull();
     expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(1);
-    expect((await suggestionsOf(t)).filter((r) => r.sourceId?.slot === "cfbdAthleteId")).toEqual([]);
+    expect(await suggestionsOf(t, dexter)).toEqual([]);
     const row = await t.run(async (ctx) => ctx.db.get(dexter));
     expect(row?.teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S }]);
 
-    // Night 2: the bridged row is found by his cfbd slot now, and the loader sets
-    // him aside as a name candidate for the twin. The twin still adds nothing.
+    // Night 2: the bridged row is found by his cfbd slot now, and (NEO-822) he is a
+    // name candidate for the twin like any other player; the twin rule still
+    // leaves the twin out: no question, no second id, no second player.
     await night(t);
     expect((await holderOf(t, "cfbdAthleteId", "9000001"))?._id).toBe(dexter);
     expect(await holderOf(t, "cfbdAthleteId", "9000099")).toBeNull();
     expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(1);
-    expect((await suggestionsOf(t)).filter((r) => r.sourceId?.slot === "cfbdAthleteId")).toEqual([]);
+    expect(await suggestionsOf(t, dexter)).toEqual([]);
     const again = await t.run(async (ctx) => ctx.db.get(dexter));
     expect(again?.teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S }]);
   });
 
-  test("NEO-806: a same-name row beside a player with no NFL id is created as before, on the second night", async () => {
+  test("NEO-822: a same-name row beside a player with no NFL id is asked about, never created, on the second night", async () => {
     const t = convexTest(schema, modules);
     const { sportId } = await seedWorld(t);
     // The cfbd id sits in his slot already (as after a first night), but he holds no NFL id.
-    await seedPlayer(t, sportId, "Dexter Quillfeather", { slots: { cfbdAthleteId: "9000001" } });
+    const dexter = await seedPlayer(t, sportId, "Dexter Quillfeather", { slots: { cfbdAthleteId: "9000001" } });
     const twin = { id: "9000099", firstName: "Dexter", lastName: "Quillfeather", team: "Northern Plinth", year: S };
     const roster = (fixture("roster_2025.json") as Array<Record<string, unknown>>).concat([twin]);
     installCfbd({ bodies: { [`/roster?year=${S}`]: roster } });
     await night(t);
-    expect((await holderOf(t, "cfbdAthleteId", "9000099"))).not.toBeNull();
-    expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(2);
+    expect(await holderOf(t, "cfbdAthleteId", "9000099")).toBeNull();
+    expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(1);
+    expect(twinQuestions(await suggestionsOf(t, dexter))).toEqual([["nameTie", "9000099"]]);
   });
 
   test("NEO-806: clearCollegeTwinQuestions lists, then deletes only the doubled NFL-id questions, and the next night applies the rule", async () => {
@@ -510,7 +520,7 @@ describe("collegeSync: the id bridge", () => {
 });
 
 describe("collegeSync: names", () => {
-  test("a same-name player holding a CFBD id is not a candidate: the five-way tie never adopts by name", async () => {
+  test("NEO-822: a same-name player holding a CFBD id is a candidate: with no stint at the school he is asked about, never adopted by name and never duplicated", async () => {
     const t = convexTest(schema, modules);
     const { sportId, teamOf } = await seedWorld(t);
     // One Alden already holds 9100001; the other four rows are other people.
@@ -521,10 +531,14 @@ describe("collegeSync: names", () => {
     installCfbd();
     await night(t);
     const aldens = await playersNamed(t, "Alden Marsfield");
-    expect(aldens).toHaveLength(5);
+    expect(aldens).toHaveLength(1);
     expect((await holderOf(t, "cfbdAthleteId", "9100001"))?._id).toBe(first);
+    const asked = await suggestionsOf(t, first);
+    expect(asked.map((r) => (r.kind === "playerIdentity" ? [r.reason, r.sourceId?.value] : null)).sort()).toEqual(
+      ["9100002", "9100003", "9100004", "9100005"].map((id) => ["nameTie", id]),
+    );
     for (const id of ["9100002", "9100003", "9100004", "9100005"]) {
-      expect((await holderOf(t, "cfbdAthleteId", id))?._id).not.toBe(first);
+      expect(await holderOf(t, "cfbdAthleteId", id)).toBeNull();
     }
   });
 
@@ -539,6 +553,69 @@ describe("collegeSync: names", () => {
     const s = await state(t);
     expect(s.collegeRosters.lastRun?.detail?.counts.adoptedByName).toBe(1);
     expect(s.collegeRosters.lastRun?.detail?.counts.adoptedByNameNoCollegeStint ?? 0).toBe(0);
+  });
+});
+
+describe("collegeSync: a second CFBD id for one person (NEO-822)", () => {
+  test("same school: a same-name player holding another CFBD id with a stint here takes the second id; no new player row", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const corbin = await seedPlayer(t, sportId, "Corbin Hatherley", {
+      slots: { cfbdAthleteId: "9199998" },
+      teamYears: [{ teamId: teamOf[9000102], fromYear: 2023, toYear: 2023 }],
+    });
+    installCfbd();
+    await night(t);
+    expect((await holderOf(t, "cfbdAthleteId", "9100011"))?._id).toBe(corbin);
+    expect((await holderOf(t, "cfbdAthleteId", "9199998"))?._id).toBe(corbin);
+    expect(await playersNamed(t, "Corbin Hatherley")).toHaveLength(1);
+    expect(await suggestionsOf(t, corbin)).toEqual([]);
+    // A rerun finds him by either id and writes nothing more.
+    const before = await snapshot(t);
+    await night(t);
+    expect(await snapshot(t)).toEqual(before);
+  });
+
+  test("a transfer: a same-name player holding a CFBD id with no stint at this school is asked about, never given the id and never duplicated", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const corbin = await seedPlayer(t, sportId, "Corbin Hatherley", {
+      slots: { cfbdAthleteId: "9199998" },
+      teamYears: [{ teamId: teamOf[9000104], fromYear: 2022, toYear: 2022 }],
+    });
+    installCfbd();
+    await night(t);
+    expect(await holderOf(t, "cfbdAthleteId", "9100011")).toBeNull();
+    expect(await playersNamed(t, "Corbin Hatherley")).toHaveLength(1);
+    expect(twinQuestions(await suggestionsOf(t, corbin))).toEqual([["nameTie", "9100011"]]);
+    expect((await holderOf(t, "cfbdAthleteId", "9199998"))?._id).toBe(corbin);
+  });
+
+  test("two rows of one chunk for one person at one school with different ids make one player, never two (the second id is asked about on the next night)", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    installCfbd({
+      bodies: {
+        [`/roster?year=${S}`]: [
+          { id: "9500010", firstName: "Zed", lastName: "Yarrowby", team: "Northern Plinth" },
+          { id: "9500011", firstName: "Zed", lastName: "Yarrowby", team: "Northern Plinth" },
+        ],
+      },
+    });
+    await night(t, { override: true });
+    const zeds = await playersNamed(t, "Zed Yarrowby");
+    expect(zeds).toHaveLength(1);
+    expect((await holderOf(t, "cfbdAthleteId", "9500010"))?._id).toBe(zeds[0]._id);
+    // Night 1: the loader will not fold the second row into a player THIS load made
+    // (`created-this-run`), so it is held: one player, one id, no second player.
+    expect(await holderOf(t, "cfbdAthleteId", "9500011")).toBeNull();
+    expect(twinQuestions(await suggestionsOf(t, zeds[0]._id))).toEqual([]);
+    // Night 2: the first id finds him by the slot and the second reaches the same
+    // player by name, which two rows of one night may not do silently: a question.
+    await night(t, { override: true });
+    expect(await playersNamed(t, "Zed Yarrowby")).toHaveLength(1);
+    expect(await holderOf(t, "cfbdAthleteId", "9500011")).toBeNull();
+    expect(twinQuestions(await suggestionsOf(t, zeds[0]._id))).toEqual([["nameTie", "9500011"]]);
   });
 });
 
@@ -919,7 +996,7 @@ describe("collegeSync: adversarial (NEO-772)", () => {
     expect(everything).not.toContain(KEY);
   });
 
-  test("a bridge holder whose name agrees but who already holds another CFBD id is not given a second one", async () => {
+  test("NEO-822: a bridge holder whose name agrees and who already holds another CFBD id is given the second one", async () => {
     const t = convexTest(schema, modules);
     const { sportId } = await seedWorld(t);
     const dexter = await seedPlayer(t, sportId, "Dexter Quillfeather", {
@@ -930,7 +1007,7 @@ describe("collegeSync: adversarial (NEO-772)", () => {
     const mine = await t.run(async (ctx) =>
       (await ctx.db.query("playerSourceIds").collect()).filter((r) => r.playerId === dexter && r.slot === "cfbdAthleteId"),
     );
-    expect(mine.map((r) => r.value)).toEqual(["9199999"]);
+    expect(mine.map((r) => r.value).sort()).toEqual(["9000001", "9199999"]);
   });
 });
 
@@ -1098,7 +1175,7 @@ describe("collegeSync: a same-name pair across a call boundary (NEO-806)", () =>
     expect((await holderOf(t, "cfbdAthleteId", "9000001"))?._id).toBe(dexter);
     expect(await holderOf(t, "cfbdAthleteId", "9000099")).toBeNull();
     expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(1);
-    expect((await suggestionsOf(t)).filter((r) => r.sourceId?.slot === "cfbdAthleteId")).toEqual([]);
+    expect(await suggestionsOf(t, dexter)).toEqual([]);
     expect((await t.run(async (ctx) => ctx.db.get(dexter)))?.teamYears).toEqual([{ teamId: teamOf[9000101], fromYear: S, toYear: S }]);
     // The fillers were written: the sync really ran past the first call.
     expect(await playersNamed(t, "Fillera0 Rosterman0")).toHaveLength(1);
@@ -1106,6 +1183,6 @@ describe("collegeSync: a same-name pair across a call boundary (NEO-806)", () =>
     await night(t);
     expect(await playersNamed(t, "Dexter Quillfeather")).toHaveLength(1);
     expect(await holderOf(t, "cfbdAthleteId", "9000099")).toBeNull();
-    expect((await suggestionsOf(t)).filter((r) => r.sourceId?.slot === "cfbdAthleteId")).toEqual([]);
+    expect(await suggestionsOf(t, dexter)).toEqual([]);
   });
 });

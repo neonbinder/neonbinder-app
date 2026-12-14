@@ -279,21 +279,74 @@ describe("a player row's cfbd slots work the way gsisId does", () => {
     expect(await sourceRows(t)).toHaveLength(1);
   });
 
-  test("the player the name found already carries another cfbd id: held, never relinked", async () => {
+  test("NEO-822: the player the name found already carries a cfbd id: he takes the second id too, never loses the first", async () => {
     const t = convexTest(schema, modules);
     armed();
     const sportId = await seedSport(t);
     const id = await seedPlayer(t, sportId, "Mike Johnson", {
+      birthYear: 1999,
       slots: { cfbdAthleteId: "111" },
     });
     const out = await players(t, await epoch(), [
-      { key: "a", name: "Mike Johnson", sourceId: athlete("222") },
+      { key: "a", name: "Mike Johnson", birthYear: 1999, sourceId: athlete("222") },
+    ]);
+    expect(out.results[0]).toMatchObject({
+      playerId: id,
+      status: "adopted",
+      matchedBy: "name",
+      filled: ["cfbdAthleteId"],
+    });
+    expect(out.results[0].disagreements ?? []).toEqual([]);
+    expect(await sourceRows(t)).toEqual([
+      { playerId: id, slot: "cfbdAthleteId", value: "111" },
+      { playerId: id, slot: "cfbdAthleteId", value: "222" },
+    ]);
+    // The rerun finds him by either id and fills nothing.
+    const again = await players(t, await epoch(), [
+      { key: "a", name: "Mike Johnson", birthYear: 1999, sourceId: athlete("222") },
+    ]);
+    expect(again.results[0]).toMatchObject({ playerId: id, matchedBy: "cfbdAthleteId" });
+    expect(again.results[0].filled).toBeUndefined();
+    expect(await sourceRows(t)).toHaveLength(2);
+  });
+
+  test("NEO-822: a decision adopt of a player who holds a cfbd id attaches the second id", async () => {
+    const t = convexTest(schema, modules);
+    armed();
+    const sportId = await seedSport(t);
+    const id = await seedPlayer(t, sportId, "Mike Johnson", { slots: { cfbdAthleteId: "111" } });
+    const out = await players(t, await epoch(), [
+      { key: "a", name: "Mike Johnson", sourceId: athlete("222"), decision: { adopt: id } },
+    ]);
+    expect(out.results[0]).toMatchObject({
+      playerId: id,
+      status: "adopted",
+      matchedBy: "decision",
+      filled: ["cfbdAthleteId"],
+    });
+    expect(out.results[0].disagreements ?? []).toEqual([]);
+    expect(await sourceRows(t)).toEqual([
+      { playerId: id, slot: "cfbdAthleteId", value: "111" },
+      { playerId: id, slot: "cfbdAthleteId", value: "222" },
+    ]);
+    expect(await allPlayers(t)).toHaveLength(1);
+  });
+
+  test("a one-value slot is unchanged: the player the name found carries another coach id, held, never relinked", async () => {
+    const t = convexTest(schema, modules);
+    armed();
+    const sportId = await seedSport(t);
+    const id = await seedPlayer(t, sportId, "Mike Johnson", {
+      slots: { cfbdCoachId: "111" },
+    });
+    const out = await players(t, await epoch(), [
+      { key: "a", name: "Mike Johnson", sourceId: coach("222") },
     ]);
     expect(out.results[0]).toMatchObject({ playerId: null, status: "ambiguous" });
     expect(out.results[0].disagreements).toEqual([
-      { field: "cfbdAthleteId", nb: "111", mlb: "222" },
+      { field: "cfbdCoachId", nb: "111", mlb: "222" },
     ]);
-    expect(await sourceRows(t)).toEqual([{ playerId: id, slot: "cfbdAthleteId", value: "111" }]);
+    expect(await sourceRows(t)).toEqual([{ playerId: id, slot: "cfbdCoachId", value: "111" }]);
   });
 
   test("an id held by two rows, or by a player outside this sport, holds the row", async () => {
@@ -528,6 +581,31 @@ describe("sourceTeamIds: the team test keyed on CFBD team ids", () => {
     ]);
     expectHeldOn(fits.results[0], id);
     expect(await sourceRows(t)).toEqual([]);
+  });
+
+  test("NEO-822: a candidate who holds a cfbd id still takes the team fit: a fit is held for the link rule, a misfit is a question", async () => {
+    const { t, sportId, ou } = await world();
+    const id = await seedPlayer(t, sportId, "Mike Davis", { teams: [ou], slots: { cfbdAthleteId: "500" } });
+    const misfit = await players(t, await epoch(), [
+      { key: "a", name: "Mike Davis", sourceId: athlete("501"), sourceTeamIds: cfbdTeams(251) },
+    ]);
+    expect(misfit.results[0]).toMatchObject({ playerId: null, status: "ambiguous" });
+    expect(misfit.results[0].disagreements).toBeUndefined();
+    expect(await sourceRows(t)).toEqual([{ playerId: id, slot: "cfbdAthleteId", value: "500" }]);
+
+    const fits = await players(t, await epoch(), [
+      { key: "a", name: "Mike Davis", sourceId: athlete("501"), sourceTeamIds: cfbdTeams(201) },
+    ]);
+    expectHeldOn(fits.results[0], id);
+    expect(await sourceRows(t)).toEqual([{ playerId: id, slot: "cfbdAthleteId", value: "500" }]);
+
+    // Dated on both sides, the fitting name adopt attaches the second id.
+    const dated = await seedPlayer(t, sportId, "Ray Dated", { birthYear: 2000, teams: [ou], slots: { cfbdAthleteId: "600" } });
+    const adopted = await players(t, await epoch(), [
+      { key: "b", name: "Ray Dated", birthYear: 2000, sourceId: athlete("601"), sourceTeamIds: cfbdTeams(201) },
+    ]);
+    expect(adopted.results[0]).toMatchObject({ playerId: dated, status: "adopted", matchedBy: "name", filled: ["cfbdAthleteId"] });
+    expect((await sourceRows(t)).filter((r) => r.playerId === dated).map((r) => r.value)).toEqual(["600", "601"]);
   });
 
   test("an NFL-team stint neither blocks nor confirms; a candidate with no stints fits", async () => {

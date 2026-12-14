@@ -124,7 +124,7 @@ describe("collegeRosterByTeam", () => {
 });
 
 describe("collegeLoaderRow", () => {
-  test("keys on the cfbdAthleteId slot, tests the CFBD team this season, drops CFBD-id holders, and sends one {S,S} stint", () => {
+  test("keys on the cfbdAthleteId slot, tests the CFBD team this season, sets no candidate aside (NEO-822), and sends one {S,S} stint", () => {
     expect(
       collegeLoaderRow({ cfbdId: "9100010", name: "Rowan Pettibone", cfbdTeamId: 9000101 }, t(9000101), 2025),
     ).toEqual({
@@ -132,7 +132,6 @@ describe("collegeLoaderRow", () => {
       name: "Rowan Pettibone",
       sourceId: { slot: "cfbdAthleteId", value: "9100010" },
       sourceTeamIds: { slot: "cfbdTeamId", values: [9000101] },
-      candidateDrop: "cfbd",
       stints: [{ teamId: t(9000101), fromYear: 2025, toYear: 2025 }],
     });
   });
