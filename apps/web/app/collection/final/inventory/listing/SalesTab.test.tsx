@@ -470,6 +470,14 @@ describe("Print QR sticker", () => {
     });
   });
 
+  it("names BuySportsCards \"BSC\" on the caption alone: the row and the button keep the full name", async () => {
+    setup({ sales: orders }, { orderSticker: async () => ({ token: TOKEN }) });
+    fireEvent.click(screen.getByRole("button", { name: "Print QR sticker for BuySportsCards order 100245" }));
+    await waitFor(() => expect(printOrderSticker).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(printOrderSticker).mock.calls[0][0].caption).toEqual({ platform: "BSC", orderNo: "100245" });
+    expect(screen.getByRole("heading", { name: "BuySportsCards order 100245" })).toBeTruthy();
+  });
+
   it("prints with no logo when the store returns none", async () => {
     setup({ sales: orders }, { orderSticker: async () => ({ token: TOKEN }) });
     fireEvent.click(screen.getByRole("button", { name: "Print QR sticker for BuySportsCards order 100245" }));

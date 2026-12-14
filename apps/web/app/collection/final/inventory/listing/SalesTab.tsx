@@ -28,6 +28,13 @@ import {
 /** The order the platforms read in, wherever more than one shows. */
 const PLATFORM_ORDER: ListingPlatform[] = ["bsc", "ebay", "myslabs"];
 
+/**
+ * What the QR sticker's caption calls a marketplace where the Sales row's full name is
+ * too wide for a 1 inch sticker (Jason: "BSC to conserve space"). Only the caption; the
+ * rest of the screen keeps `PLATFORM_NAME`.
+ */
+const STICKER_PLATFORM_NAME: Partial<Record<ListingPlatform, string>> = { bsc: "BSC" };
+
 /** How many more pages a one-order link loads looking for its order. */
 const SEEK_PAGES = 10;
 
@@ -280,7 +287,7 @@ function Order({
     setPrinting(true);
     setPrintFailed(false);
     try {
-      await printSticker(sale.id, { platform: name, orderNo: sale.orderNo });
+      await printSticker(sale.id, { platform: STICKER_PLATFORM_NAME[sale.platform] ?? name, orderNo: sale.orderNo });
     } catch {
       setPrintFailed(true);
     } finally {

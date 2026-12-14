@@ -130,8 +130,8 @@ test(
       expect(sticker.centreSrc).toMatch(/^data:image\/png;base64,/);
       expect(sticker.centreSrc).not.toBe(LOGO);
       expect(sticker.markDrawn).toBe(false);
-      // "BuySportsCards #<no>" is too wide for one line at 5pt, so the marketplace drops off: "#<no>" alone, one line.
-      expect(sticker.caption).toBe(`#${orderNo}`);
+      // The caption names BuySportsCards "BSC" to conserve space (the row and button keep the full name): one line.
+      expect(sticker.caption).toBe(`BSC #${orderNo}`);
       expect(sticker.captionWraps).toBe(false);
 
       // --- A buyer scans it: signed out, same device as this project ------------
@@ -198,7 +198,7 @@ test(
           orderNo: cancelledNo,
         });
         expect(cancelledSticker.link).not.toBe(sticker.link); // each order its own page
-        expect(cancelledSticker.caption).toBe(`#${cancelledNo}`); // each order its own number
+        expect(cancelledSticker.caption).toBe(`BSC #${cancelledNo}`); // each order its own number
 
         // --- Its page: cancelled, nothing in the mail, nothing to track ------------
         await buyer.goto(cancelledSticker.link);

@@ -92,8 +92,8 @@ test(
       const sticker = await printOrderSticker(page, browser, origin, order, { platform: "BuySportsCards", orderNo });
       expect(sticker.centreSrc).toBeNull();
       expect(sticker.markDrawn).toBe(true);
-      // "BuySportsCards #<no>" is too wide for one line at 5pt, so the marketplace drops off: "#<no>" alone, one line.
-      expect(sticker.caption).toBe(`#${orderNo}`);
+      // The caption names BuySportsCards "BSC" to conserve space (the row and button keep the full name): one line.
+      expect(sticker.caption).toBe(`BSC #${orderNo}`);
       expect(sticker.captionWraps).toBe(false);
       const encoded = sticker.link;
 
