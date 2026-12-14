@@ -22,7 +22,7 @@
  * fraction, which rounds every module edge differently) and snaps the code's
  * left and top to a dot too. It takes the most dots a module that fit the
  * space: at least 4 for today's links, fewer only for a link long enough to
- * need a bigger version. `/print/qr` and every other caller stay at H.
+ * need a bigger version (a caption never takes it under 4). `/print/qr` and every other caller stay at H.
  *
  * ## One line of text under the code (the caption)
  * So a buyer knows what they are holding when they scan it, the sticker can
@@ -33,9 +33,13 @@
  * length (`stickerCaptionFontPt`, 4pt up to what the strip holds) to stay on one
  * line. If `<Marketplace> #<number>` is too wide even at 4pt the marketplace is
  * dropped and `#<number>` stands alone (`stickerCaptionLine`); only if that is
- * still too wide does it wrap to a second line, and then the code drops to the
- * next smaller whole-dot size so two lines fit inside the page (never clipped).
- * No caption centres the code at the largest whole-dot size that fits 0.9in.
+ * still too wide does it wrap to a second line. The code NEVER drops under 4
+ * dots a module for the caption (it would not scan): on two lines it stays at 164
+ * dots (0.808in) and the two 4pt lines use the bottom padding, ending 0.01in short
+ * of the page's edge (0.1329in of strip, the lines need 0.1194in). Only a link so
+ * long it has no room for even one line (45 modules, 4 dots: 180 dots) leaves a
+ * strip too short, and its caption's last descenders may be cut: the code's
+ * scanning wins. No caption centres the code at the largest whole-dot size that fits 0.9in.
  * The order number comes from a marketplace, so it is escaped as text.
  *
  * ## Many stickers, one print (the Pick List's "Print QR stickers")
@@ -161,6 +165,10 @@ const CAPTION_PAD_TOP_IN = 0.005;
  * hangs past the line box). A strip shorter than this clips the descenders.
  */
 const CAPTION_REACH_EM = 1.06;
+/** Real paper: a code under 4 printer dots a module does not scan, so the caption never takes it below this. */
+const MIN_DOTS_PER_MODULE = 4;
+/** When the caption runs into the bottom padding, how far short of the page's edge it stops. */
+const CAPTION_EDGE_GAP_IN = 0.01;
 const CONTENT_PT = CONTENT_IN * 72;
 
 /** Where everything sits on one sticker, in inches from the page's top left. The code's box is a whole number of printer dots. */
@@ -183,22 +191,32 @@ const dotsToIn = (dots: number) => dots / PRINTER_DPI;
 /**
  * The code's size and place for one link: the most whole printer dots a module
  * that leave room for `lines` lines of caption (0, 1, or 2 at the smallest type, descenders included)
- * inside the content box, from the real module count at level Q. The left and
- * top are snapped to a dot: centred across; at the top with a caption, centred
- * down without one.
+ * inside the content box, from the real module count at level Q. The code never
+ * drops below `MIN_DOTS_PER_MODULE` (4) because of the caption: if the caption's
+ * room would take it under, it keeps the size the code has with no caption (4 for
+ * today's links; fewer only for a link too long for 4 with no caption at all) and
+ * the caption's strip is let run down into the bottom padding, to a hairline
+ * (`CAPTION_EDGE_GAP_IN`) short of the page's edge. The left and top are snapped
+ * to a dot: centred across; at the top with a caption, centred down without one.
  */
 export function stickerGeometry(url: string, lines: 0 | 1 | 2): StickerGeometry {
   const modules = qrModuleCount({ data: url, errorCorrectionLevel: STICKER_EC_LEVEL });
   const reservedIn = lines === 0 ? 0 : CAPTION_PAD_TOP_IN + ((lines - 1 + CAPTION_REACH_EM) * CAPTION_MIN_PT) / 72;
   const fitDots = Math.floor((CONTENT_IN - reservedIn) * PRINTER_DPI + 1e-6);
-  const dotsPerModule = Math.max(1, Math.floor(fitDots / modules));
+  const plainDots = Math.floor(CONTENT_IN * PRINTER_DPI + 1e-6);
+  // Whole dots a module: what the caption leaves, but never under the scannable floor the plain code reaches.
+  const floorDots = Math.min(MIN_DOTS_PER_MODULE, Math.floor(plainDots / modules));
+  const dotsPerModule = Math.max(1, floorDots, Math.floor(fitDots / modules));
   const sideDots = dotsPerModule * modules;
   const pageDots = Math.round(STICKER_1X1.widthIn * PRINTER_DPI);
   const padDots = Math.round(STICKER_1X1.paddingIn * PRINTER_DPI);
   const leftDots = Math.round((pageDots - sideDots) / 2);
   const topDots = lines === 0 ? leftDots : padDots;
   const captionTopIn = lines === 0 ? 0 : dotsToIn(topDots + sideDots);
-  const captionHeightIn = lines === 0 ? 0 : STICKER_1X1.heightIn - STICKER_1X1.paddingIn - captionTopIn;
+  // The strip ends at the content box's bottom, or, when that cannot hold the lines, a hairline above the page's edge.
+  const contentBottomIn = STICKER_1X1.heightIn - STICKER_1X1.paddingIn;
+  const bottomIn = contentBottomIn - captionTopIn >= reservedIn ? contentBottomIn : STICKER_1X1.heightIn - CAPTION_EDGE_GAP_IN;
+  const captionHeightIn = lines === 0 ? 0 : bottomIn - captionTopIn;
   const holds = Math.floor(((captionHeightIn - CAPTION_PAD_TOP_IN) * 72 * 4) / CAPTION_REACH_EM + 1e-6) / 4;
   return {
     dotsPerModule,
@@ -321,7 +339,7 @@ function stickerCss({ caption, geometry }: StickerLayout): string {
       .nb-sticker-logo { position: absolute; display: block; object-fit: contain; background: #fff; image-rendering: pixelated; }${
         caption
           ? `
-      /* The line under the code: plain black bold text on white. It wraps to a second line rather than clip; the code gives it room for two then. */
+      /* The line under the code: plain black bold text on white. It wraps to a second line rather than clip; the strip runs down into the bottom padding for two then. */
       .nb-sticker-caption {
         position: absolute;
         left: ${STICKER_1X1.paddingIn}in;

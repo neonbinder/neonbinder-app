@@ -132,7 +132,7 @@ describe("the caption", () => {
     expect(bodyHtml).not.toContain(`left:${pct(qrCenterBox({ data: URL_ }).start)};`);
   });
 
-  it("takes a whole number of dots a module whatever the link: a longer link gets 3 dots, never a fraction", () => {
+  it("takes a whole number of dots a module whatever the link: never a fraction, and never under 4 for a caption", () => {
     for (const url of [URL_, URL_LONG, `${URL_LONG}${"b".repeat(60)}`]) {
       const modules = qrModuleCount({ data: url, errorCorrectionLevel: "Q" });
       for (const lines of [0, 1, 2] as const) {
@@ -140,16 +140,24 @@ describe("the caption", () => {
         expect(Number.isInteger(g.dotsPerModule)).toBe(true);
         expect(g.sideDots).toBe(modules * g.dotsPerModule);
         expect(g.sideIn * PRINTER_DPI).toBeCloseTo(g.sideDots, 9);
-        // Inside the content box with the caption strip still under it.
-        expect(g.topIn + g.sideIn + g.captionHeightIn).toBeLessThanOrEqual(0.95 + 1e-9);
-        // The next whole dot a module would not fit.
+        // Inside the page: the strip ends at the content box, or a hairline short of the page edge when it ran into the padding.
+        expect(g.topIn + g.sideIn + g.captionHeightIn).toBeLessThanOrEqual(0.99 + 1e-9);
+        // Never under 4 dots a module for the caption (unless the plain code is already under it).
+        expect(g.dotsPerModule).toBeGreaterThanOrEqual(Math.min(4, stickerGeometry(url, 0).dotsPerModule));
+        // Never bigger than the plain code, and the next whole dot a module would not fit the plain 0.9in.
+        expect(g.dotsPerModule).toBe(stickerGeometry(url, 0).dotsPerModule);
         const next = modules * (g.dotsPerModule + 1);
-        expect(next / PRINTER_DPI + (lines === 0 ? 0 : 0.005 + ((lines - 1 + 1.06) * 4) / 72)).toBeGreaterThan(0.9);
+        expect(next / PRINTER_DPI).toBeGreaterThan(0.9);
       }
     }
     expect(qrModuleCount({ data: URL_LONG, errorCorrectionLevel: "Q" })).toBe(45);
     expect(stickerGeometry(URL_LONG, 0)).toMatchObject({ dotsPerModule: 4, sideDots: 180 });
-    expect(stickerGeometry(URL_LONG, 1)).toMatchObject({ dotsPerModule: 3, sideDots: 135 });
+    // The caption does not take the longer link under 4 dots a module either: the strip runs to a hairline from the page edge.
+    const long1 = stickerGeometry(URL_LONG, 1);
+    expect(long1).toMatchObject({ dotsPerModule: 4, sideDots: 180 });
+    expect(long1.topIn + long1.sideIn + long1.captionHeightIn).toBeCloseTo(0.99, 9);
+    // A link too long for 4 dots with no caption at all is the only one under 4.
+    expect(stickerGeometry(`${URL_LONG}${"b".repeat(60)}`, 2).dotsPerModule).toBe(stickerGeometry(`${URL_LONG}${"b".repeat(60)}`, 0).dotsPerModule);
   });
 
   it("is plain black bold text on white: no opacity, filter, image or transparency", async () => {
@@ -270,7 +278,7 @@ describe("the caption", () => {
       expect(ruleOf(css)).toMatch(/white-space: nowrap;/);
     });
 
-    it("3: only a number too long even alone wraps to a second line, at 4pt, and the code drops a whole-dot size so two lines fit inside the page", async () => {
+    it("3: only a number too long even alone wraps to a second line, at 4pt, and the code keeps 4 dots a module while the two lines use the bottom padding", async () => {
       const caption = { platform: "BuySportsCards", orderNo: "1".repeat(40) };
       expect(stickerCaptionFontPt(`#${"1".repeat(40)}`).wraps).toBe(true);
       const { css, page, bodyHtml } = await buildOrderSticker({ url: URL_, caption });
@@ -280,13 +288,16 @@ describe("the caption", () => {
       expect(rule).toMatch(/white-space: normal;/);
       expect(rule).toMatch(/overflow-wrap: anywhere;/);
       const g = stickerGeometry(URL_, 2);
-      expect(g.dotsPerModule).toBe(3);
-      expect(g.dotsPerModule).toBeLessThan(stickerGeometry(URL_, 1).dotsPerModule);
-      expect(inchesOf(codeRule(css), "width")).toBeCloseTo(g.sideIn, 4);
-      // Pad + code + strip = the page edge less its pad; two 4pt lines (line-height 1) and the air fit the strip, none clipped.
+      // The code stays at its one-line size: 41 modules x 4 dots = 164 dots, 0.808in.
+      expect(g).toMatchObject({ dotsPerModule: 4, sideDots: 164 });
+      expect(g.dotsPerModule).toBe(stickerGeometry(URL_, 1).dotsPerModule);
+      expect(inchesOf(codeRule(css), "width")).toBeCloseTo(164 / 203, 4);
+      // Code top 0.05in + 0.808in = 0.8571in; the strip runs on into the bottom padding, ending 0.01in short of the page edge.
+      // Two 4pt lines (line-height 1) and the air fit the strip, none clipped.
       const stripIn = inchesOf(rule, "height");
       const padTopIn = inchesOf(rule, "padding-top");
-      expect(inchesOf(rule, "top") + stripIn).toBeCloseTo(page.heightIn - 0.05, 4);
+      expect(inchesOf(rule, "top")).toBeCloseTo(174 / 203, 4);
+      expect(inchesOf(rule, "top") + stripIn).toBeCloseTo(page.heightIn - 0.01, 4);
       expect(padTopIn + (2.06 * 4) / 72).toBeLessThanOrEqual(stripIn);
     });
 
@@ -687,7 +698,8 @@ describe("many stickers in one document (the Pick List's Print QR stickers)", ()
       { url: URL_ },
     ]);
     const sides = [...bodyHtml.matchAll(/class="nb-sticker-code" style="[^"]*width:([\d.]+)in/g)].map((m) => Math.round(dotsOf(Number(m[1])) * 10) / 10);
-    expect(sides).toEqual([164, 135, 180, 164]);
+    // The caption does not shrink the longer link's code below its 4 dots a module either.
+    expect(sides).toEqual([164, 180, 180, 164]);
   });
 
   it("lays each page's logo over its own code's centre, from that code's level-Q box", async () => {
