@@ -1360,9 +1360,11 @@ export const myslabsListingTargetValidator = v.union(
  *                  platform does not take (TAG). NB's hold; a live listing
  *                  is left alone
  *   mayBeListed    (MySlabs, NEO-774) the answer to this card's slab create was
- *                  lost and MySlabs cannot be asked for the slab by its SKU,
- *                  so NB never posts a second one; the collector checks
- *                  MySlabs and releases it (`releaseMyslabsPosting`)
+ *                  lost and MySlabs' for-sale list came back empty while NB
+ *                  has a slab on the account that is, or may be, live (NEO-819:
+ *                  vacation mode), so the slab cannot be ruled out; NB never posts a second
+ *                  one; the collector checks MySlabs and releases it
+ *                  (`releaseMyslabsPosting`)
  * A new reason widens this union (additive, deploy before writing it).
  * Removing one needs every row carrying it cleared first: the listing tables
  * here and, since NEO-720, `requests.detail.cards[].reason` (a collector's sync

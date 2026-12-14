@@ -11,10 +11,11 @@ import { api } from "@/convex/_generated/api";
 //                                                   pending (sold, not yet paid), paid (the default) or nonpayment
 //   /testing/myslabs-fake?end=<slabId>              end one slab as the collector would on MySlabs (their own seller session, DELETE)
 //   /testing/myslabs-fake?poll=1                    run the caller's MySlabs sales poll now and wait for it
+//   /testing/myslabs-fake?vacation=on|off           put the caller's fake seller on vacation (its for-sale list answers empty), or back (NEO-819)
 // This page waits for the Convex client to pick up the Clerk session, calls the
 // matching auth-scoped testing action (the caller's own fake MySlabs seller
 // only), prints the outcome and STAYS: the spec reads the status line, then goes
-// on. Exactly one of seller / slabs / sell / end / poll per visit (`as` only beside
+// on. Exactly one of seller / slabs / sell / end / poll / vacation per visit (`as` only beside
 // `sell`). It mirrors /testing/ebay-fake.
 //
 // It exists because a spec has no other way to reach a Convex action, and the
@@ -46,17 +47,24 @@ type Op =
   | { kind: "slabs" }
   | { kind: "sell"; slabId: string; as: SaleWord }
   | { kind: "end"; slabId: string }
-  | { kind: "poll" };
+  | { kind: "poll" }
+  | { kind: "vacation"; on: boolean };
 
 const isSaleWord = (v: string): v is SaleWord => Object.prototype.hasOwnProperty.call(SALE_EVENTS, v);
 
 /** The one operation the URL asks for, or the reason it is malformed. */
 function readOp(params: URLSearchParams): Op | string {
-  const asked = (["seller", "slabs", "sell", "end", "poll"] as const).filter((k) => params.has(k));
-  if (asked.length !== 1) return "Give exactly one of ?seller=, ?slabs=1, ?sell=, ?end= or ?poll=1.";
+  const asked = (["seller", "slabs", "sell", "end", "poll", "vacation"] as const).filter((k) => params.has(k));
+  if (asked.length !== 1) return "Give exactly one of ?seller=, ?slabs=1, ?sell=, ?end=, ?poll=1 or ?vacation=.";
   const [which] = asked;
   if (which !== "sell" && params.has("as")) return "?as= goes only beside ?sell=.";
   if (which === "poll") return params.get("poll") === "1" ? { kind: "poll" } : "Give exactly ?poll=1.";
+  if (which === "vacation") {
+    const vacation = params.get("vacation");
+    if (vacation === "on") return { kind: "vacation", on: true };
+    if (vacation === "off") return { kind: "vacation", on: false };
+    return "?vacation= wants on or off.";
+  }
   if (which === "slabs") return params.get("slabs") === "1" ? { kind: "slabs" } : "Give exactly ?slabs=1.";
   if (which === "seller") {
     const seller = params.get("seller");
@@ -83,6 +91,7 @@ function TestingMyslabsFakeContent() {
   const markSlab = useAction(api.testing.markMyMyslabsSlab);
   const endSlab = useAction(api.testing.endMyMyslabsSlab);
   const pollNow = useAction(api.testing.pollMySalesNow);
+  const setVacation = useAction(api.testing.setMyMyslabsVacation);
   const [searchParams] = useSearchParams();
   const query = searchParams.toString();
   const [status, setStatus] = useState("Initializing...");
@@ -131,6 +140,10 @@ function TestingMyslabsFakeContent() {
           setStatus("Ending the slab...");
           await endSlab({ slabId: op.slabId });
           setStatus(`Slab ${op.slabId} ended.`);
+        } else if (op.kind === "vacation") {
+          setStatus("Setting vacation mode...");
+          await setVacation({ on: op.on });
+          setStatus(`Vacation mode ${op.on ? "on" : "off"}.`);
         } else {
           setStatus("Polling...");
           const done = await pollNow({ platform: "myslabs" });
@@ -141,7 +154,7 @@ function TestingMyslabsFakeContent() {
         setStatus(`Error: ${msg}`);
       }
     })();
-  }, [isAuthenticated, isLoading, query, getKey, connect, listSlabs, markSlab, endSlab, pollNow]);
+  }, [isAuthenticated, isLoading, query, getKey, connect, listSlabs, markSlab, endSlab, pollNow, setVacation]);
 
   return (
     <main className="flex items-center justify-center min-h-screen bg-surface">

@@ -203,3 +203,5 @@
 - [Neo804 public box share](patterns_neo804_public_box_share.md) — new kind on share links: kind-param resolver, shared slug namespace, opaqueKey correlation
 - [Dropped cap can overflow after scaling](dropping-an-upper-bound-can-overflow-after-scaling.md) — removing a ceiling: check isFinite after dollars*100, not before
 - [Public page cost and testing hops](public-page-cost-and-testing-hops.md) — per-call cap is the abuse ceiling; testing hop gating; metadata key writers
+- [Neo819 trusted marketplace list](patterns_neo819_trusted_marketplace_list.md) — trust-unless-empty probe must count the recovered row; check every lookup caller; positive evidence first
+- [Fake BSC fault matching](patterns_fake_bsc_fault_matching.md) — first-match-then-skip shadows later rules; Convex hop can't make cross-site wildcards
