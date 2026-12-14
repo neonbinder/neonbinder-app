@@ -704,6 +704,26 @@ describe("a stacked row in a box sorted by set", () => {
     expect(document.querySelectorAll(".nb-box-edge").length).toBe(3);
   });
 
+  it("a focused card, and the card a hunt found, is drawn whole even when only its hairline shows (NEO-815)", () => {
+    measured.width = 90;
+    const view = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} />);
+    const tile = (root: HTMLElement, id: string) => root.querySelector<HTMLElement>(`[data-box-copy="${id}"]`)!;
+    const isEdge = (root: HTMLElement, id: string) => tile(root, id).querySelector(".nb-box-edge") !== null;
+    const edgeIds = ["a0", "a1", "a2", "a3"].filter((id) => isEdge(view.container, id));
+    expect(edgeIds).toHaveLength(3);
+    const [first, second, third] = edgeIds;
+    act(() => tile(view.container, first).focus());
+    expect(isEdge(view.container, first)).toBe(false);
+    expect(isEdge(view.container, second)).toBe(true);
+    act(() => tile(view.container, first).blur());
+    expect(isEdge(view.container, first)).toBe(true);
+    view.unmount();
+    // The found card is whole as soon as it is drawn; the cards beside it stay edges.
+    const found = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} found={third} />);
+    expect(isEdge(found.container, third)).toBe(false);
+    expect(isEdge(found.container, first)).toBe(true);
+  });
+
   it("a row that fits keeps plain dividers", () => {
     measured.width = 5000;
     render(<Desk copies={copies} cards={cards} handlers={handlers()} sorted />);

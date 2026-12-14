@@ -370,6 +370,36 @@ export default function MyBindersTab({
   const listId = container && !isWant ? container.id : null;
   const listPage = useContainerCopies(listId, { limit });
   const listCopies = listPage?.copies;
+  // A box reads itself in 200-line pages up to its limit: until then it is still loading, and past
+  // the cap so is the page a Dig deeper press asked for. Dig deeper stays up while that page loads.
+  const boxPressed = limits[viewId] !== undefined;
+  const boxLoading =
+    isBox &&
+    !!listCopies &&
+    listCopies.length < limit &&
+    boxHasMoreLines(!!listPage?.truncated, container?.count, listCopies.length);
+  const boxDigReady =
+    !!listCopies &&
+    (boxPressed || listCopies.length >= limit) &&
+    boxHasMoreLines(!!listPage?.truncated, container?.count, listCopies.length);
+  // Dig deeper unmounts once the last page lands. If it held focus, focus goes to the first line the
+  // press added, or the heading when nothing was added, never to <body>.
+  const digBefore = useRef<Set<string> | null>(null);
+  const parkDigFocus = () => {
+    const known = digBefore.current;
+    digBefore.current = null;
+    requestAnimationFrame(() => {
+      const added = known
+        ? [...(deskRef.current?.querySelectorAll<HTMLElement>("[data-box-copy]") ?? [])].find(
+            (el) => !known.has(el.getAttribute("data-box-copy") ?? ""),
+          )
+        : undefined;
+      const target = added ?? headingRef.current;
+      if (!target) return;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "nearest", behavior: "instant" });
+    });
+  };
   const wantIds = useMemo(
     () => (isWant && wants ? wants.map((w) => w.cardId) : null),
     [isWant, wants],
@@ -378,7 +408,7 @@ export default function MyBindersTab({
     () => (listCopies ? listCopies.map((c) => c.cardId) : null),
     [listCopies],
   );
-  const cards = useCardMap(isWant ? wantIds : listId ? listCardIds : null, viewId);
+  const cards = useCardMap(isWant ? wantIds : listId ? listCardIds : null, isBox ? viewId : undefined);
   // The Want List pages like a set: every want's card is read (for the
   // order), but copies only for the wants on screen, `limit` at a time.
   const orderedWants = useMemo(
@@ -1617,28 +1647,38 @@ export default function MyBindersTab({
                 <p className="py-8 text-center text-ink-2">Lifting the lid…</p>
               )
             ) : isBox && container ? (
-              listCopies && cards ? (
-                <BoxDesk
-                  box={container}
-                  copies={listCopies}
-                  cards={cards}
-                  truncated={boxHasMoreLines(!!listPage?.truncated, container.count, listCopies.length)}
-                  onMore={more}
-                  onOpen={(card, copy) =>
-                    openCard(card.id, {
-                      copyId: copy.id,
-                      seed: card,
-                      list: listCopies.map((c) => c.cardId),
-                    })
-                  }
-                  onPlace={placeInBox}
-                  found={foundCopy}
-                  draggingId={activeId}
-                  sorted={boxSorted}
-                />
-              ) : (
-                <p className="py-8 text-center text-ink-2">Lifting the lid…</p>
-              )
+              <>
+                {listCopies && cards ? (
+                  <BoxDesk
+                    box={container}
+                    copies={listCopies}
+                    cards={cards}
+                    truncated={boxDigReady}
+                    onMore={() => {
+                      digBefore.current = new Set(listCopies.map((c) => c.id));
+                      more();
+                    }}
+                    loadingMore={boxLoading}
+                    onMoreGone={parkDigFocus}
+                    onOpen={(card, copy) =>
+                      openCard(card.id, {
+                        copyId: copy.id,
+                        seed: card,
+                        list: listCopies.map((c) => c.cardId),
+                      })
+                    }
+                    onPlace={placeInBox}
+                    found={foundCopy}
+                    draggingId={activeId}
+                    sorted={boxSorted}
+                  />
+                ) : (
+                  <p className="py-8 text-center text-ink-2">Lifting the lid…</p>
+                )}
+                <p role="status" className="mt-2 text-sm text-ink-3">
+                  {boxLoading ? "Loading more cards…" : ""}
+                </p>
+              </>
             ) : undefined}
           </BinderView>
         )}

@@ -339,7 +339,7 @@ button.nb-longbox {
 .nb-box-card:not([data-pile]) {
   content-visibility: auto;
   contain-intrinsic-size: auto 72px auto 100px;
-  overflow-clip-margin: 14px;
+  overflow-clip-margin: 18px;
 }
 .nb-box-face {
   position: relative;

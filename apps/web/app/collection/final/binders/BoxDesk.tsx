@@ -89,6 +89,13 @@ interface BoxDeskProps {
   /** More copies than `copies` holds: offer to load more. */
   truncated: boolean;
   onMore: () => void;
+  /** The next page is being read: Dig deeper says it is busy. */
+  loadingMore?: boolean;
+  /**
+   * Dig deeper left the page (the last page landed) while it held focus: the
+   * page puts focus somewhere that is still there.
+   */
+  onMoreGone?: () => void;
   /** Open the card drawer on this copy. */
   onOpen: (card: Card, copy: Copy) => void;
   /** Into a row (0-4), or out of every row (`null`). Resolves with the line the cards are now, or null when refused. */
@@ -104,18 +111,39 @@ interface BoxDeskProps {
 /** How a move was asked for: the row picker keeps focus on a picker, Alt+arrows on the card. */
 type Via = "select" | "keys";
 
+/**
+ * The ref for a Dig deeper button. It leaves the page when the last page lands; if it held focus, `onGone`
+ * puts focus somewhere that is still there. A stable callback ref (a new one every render would run its
+ * cleanup every render): the cleanup runs as the button leaves, while focus is still on it.
+ */
+function useDigWatch(onGone?: () => void) {
+  const goneRef = useRef(onGone);
+  useEffect(() => {
+    goneRef.current = onGone;
+  });
+  return useCallback((el: HTMLButtonElement | null) => {
+    if (!el) return;
+    return () => {
+      if (document.activeElement === el) goneRef.current?.();
+    };
+  }, []);
+}
+
 export default function BoxDesk({
   box,
   copies: live,
   cards,
   truncated,
   onMore,
+  loadingMore = false,
+  onMoreGone,
   onOpen,
   onPlace,
   found,
   draggingId,
   sorted = false,
 }: BoxDeskProps) {
+  const watchDig = useDigWatch(onMoreGone);
   // NEO-815: a box of thousands of lines draws behind the urgent work (a press, a drag), never in front of it.
   const copies = useDeferredValue(live);
   const { rows, unsorted } = useMemo(() => boxRows(copies, cards), [copies, cards]);
@@ -302,7 +330,15 @@ export default function BoxDesk({
         </>
       )}
       {truncated && (
-        <NeonButton type="button" variant="secondary" outline onClick={onMore} className="mt-3 min-h-10 max-sm:min-h-11">
+        <NeonButton
+          ref={watchDig}
+          type="button"
+          variant="secondary"
+          outline
+          onClick={onMore}
+          aria-busy={loadingMore || undefined}
+          className="mt-3 min-h-10 max-sm:min-h-11"
+        >
           Dig deeper into {box.name}
         </NeonButton>
       )}
@@ -650,7 +686,7 @@ const BoxCard = memo(function BoxCard({
   lifted,
   sorted,
   pile,
-  edge,
+  edge: edgeOnly,
   z,
   stackRow,
   onSpread,
@@ -688,10 +724,13 @@ const BoxCard = memo(function BoxCard({
     disabled: sorted || pile,
   });
   // A photo has no printed corner of its own, so a card in the pile wears the strip a drawn card carries (set and number).
+  // A focused card, or the one a hunt found, is drawn whole even when only a hairline of it shows.
+  const [focused, setFocused] = useState(false);
+  const edge = edgeOnly && !focused && !found;
   const image = useCardImage(pile && !edge ? card.id : undefined);
   const photo = Boolean(image?.front ?? image?.back);
   // The press that spreads the row: shared with a visitor's card (`useCardPress`).
-  const { faceNode, onPress, onBlur, pressed } = useCardPress({
+  const { faceNode, onPress, onBlur: onPressBlur, pressed } = useCardPress({
     pile,
     stackRow,
     onSpread,
@@ -734,7 +773,11 @@ const BoxCard = memo(function BoxCard({
           type="button"
           {...pointer}
           onClick={onPress}
-          onBlur={onBlur}
+          onFocus={() => setFocused(true)}
+          onBlur={() => {
+            setFocused(false);
+            onPressBlur?.();
+          }}
           onKeyDown={sorted ? undefined : onKeyDown}
           tabIndex={pile ? -1 : undefined}
           data-box-copy={copy.id}
@@ -840,18 +883,7 @@ export function ReadOnlyBoxDesk({
   onOpen,
   sorted = false,
 }: ReadOnlyBoxDeskProps) {
-  const goneRef = useRef(onMoreGone);
-  useEffect(() => {
-    goneRef.current = onMoreGone;
-  });
-  // A stable callback ref (a new one every render would run its cleanup every render): the cleanup
-  // runs as the button leaves, while focus is still on it, and says so.
-  const watchDig = useCallback((el: HTMLButtonElement | null) => {
-    if (!el) return;
-    return () => {
-      if (document.activeElement === el) goneRef.current?.();
-    };
-  }, []);
+  const watchDig = useDigWatch(onMoreGone);
   // NEO-815: a box of thousands of lines draws behind the urgent work (a press, Escape), never in front of it.
   const copies = useDeferredValue(live);
   const { rows, unsorted } = useMemo(() => boxRows(copies, cards), [copies, cards]);
@@ -973,7 +1005,7 @@ const VisitorCard = memo(function VisitorCard({
   copy,
   card,
   pile = false,
-  edge = false,
+  edge: edgeOnly = false,
   z,
   stackRow = -1,
   onSpread,
@@ -995,7 +1027,10 @@ const VisitorCard = memo(function VisitorCard({
   onSection?: () => void;
   onOpen: (card: Card, copy: Copy) => void;
 }) {
-  const { faceNode, onPress, onBlur, pressed } = useCardPress({
+  // A focused card is drawn whole even when only a hairline of it shows.
+  const [focused, setFocused] = useState(false);
+  const edge = edgeOnly && !focused;
+  const { faceNode, onPress, onBlur: onPressBlur, pressed } = useCardPress({
     pile,
     stackRow,
     onSpread: onSpread ?? (() => undefined),
@@ -1013,7 +1048,11 @@ const VisitorCard = memo(function VisitorCard({
         ref={faceNode}
         type="button"
         onClick={onPress}
-        onBlur={onBlur}
+        onFocus={() => setFocused(true)}
+        onBlur={() => {
+          setFocused(false);
+          onPressBlur?.();
+        }}
         tabIndex={pile ? -1 : undefined}
         data-box-copy={copy.id}
         data-pressed={pressed ? "true" : undefined}

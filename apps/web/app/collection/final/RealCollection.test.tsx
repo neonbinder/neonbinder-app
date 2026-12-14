@@ -39,6 +39,30 @@ import {
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true }) }));
 vi.mock("convex/react", () => ({}));
+// NEO-815 — the box's auto-load cap is 5,000 lines; a spec that needs a box to reach it holds 5,000 tiles in
+// happy-dom, so the cap is a number a test may lower (everything reads it through the one getter).
+const boxCap = vi.hoisted(() => ({ value: 5000 }));
+vi.mock("./data/store", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./data/store")>();
+  return {
+    ...actual,
+    get BOX_LINES_AUTOLOAD() {
+      return boxCap.value;
+    },
+  };
+});
+// ...and which view a card map is held for (boxes only), seen from outside.
+const cardMapHolds = vi.hoisted(() => ({ calls: [] as Array<string | undefined> }));
+vi.mock("./binders/hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./binders/hooks")>();
+  return {
+    ...actual,
+    useCardMap: (ids: Parameters<typeof actual.useCardMap>[0], holdFor?: string) => {
+      cardMapHolds.calls.push(holdFor);
+      return actual.useCardMap(ids, holdFor);
+    },
+  };
+});
 // NEO-759 — the Sync status tab's report reads the collector's open reports from Convex; here there are none.
 vi.mock("@/app/dashboard/real/useCrewDesk", async (importOriginal) => {
   const { STUB_CREW } = await import("./inventory/listing/stubListing");
@@ -1675,27 +1699,17 @@ describe("the Sales tab (NEO-370)", () => {
     expect(screen.queryByRole("checkbox", { name: "Listed on marketplaces" })).toBeNull();
   });
 
-  it("NEO-815: an open box asks the store for 5,000 lines, and each Dig deeper press asks for one 200-line page more", async () => {
+  it("NEO-815: an open box asks the store for 5,000 lines, a binder for 300", async () => {
     const store = makeStore();
     const limits: number[] = [];
     const read = store.value.data.useContainerCopies;
     store.value.data.useContainerCopies = (id, options) => {
-      const answer = read(id, options);
-      if (id !== "box-show") return answer;
-      limits.push(options?.limit ?? -1);
-      // A box that always holds more than it was asked for.
-      return answer && { ...answer, truncated: true };
+      if (id === "box-show") limits.push(options?.limit ?? -1);
+      return read(id, options);
     };
-    // ...and its stored count agrees (the count settles a box of exactly the cap).
-    store.value.data.useContainers = () => CONTAINERS.map((c) => (c.id === "box-show" ? { ...c, count: { copies: 9000, lines: 9000 } } : c));
     renderAt("/inventory?tab=boxes&b=box-show", store);
-    const dig = await screen.findByRole("button", { name: "Dig deeper into Show box" });
+    await screen.findByRole("heading", { level: 2, name: "Show box" });
     expect(new Set(limits)).toEqual(new Set([5000]));
-    fireEvent.click(dig);
-    await waitFor(() => expect(limits.at(-1)).toBe(5200));
-    fireEvent.click(screen.getByRole("button", { name: "Dig deeper into Show box" }));
-    await waitFor(() => expect(limits.at(-1)).toBe(5400));
-    // A binder is read as before: its 300.
     cleanup();
     limits.length = 0;
     store.value.data.useContainerCopies = (id, options) => {
@@ -1707,7 +1721,91 @@ describe("the Sales tab (NEO-370)", () => {
     expect(Math.max(...limits)).toBe(300);
   });
 
+  describe("NEO-815: the cap and Dig deeper (the cap lowered to 3 lines)", () => {
+    beforeEach(() => {
+      boxCap.value = 3;
+    });
+    afterEach(() => {
+      boxCap.value = 5000;
+    });
+    const line = (i: number): Copy => ({ ...COPY_OHTANI, id: `line-${i}`, homeId: "box-show", homeKind: "box", homeName: "Show box" });
+    /** A box that holds more than it was asked for: `pageOf(limit)` lines, and still more behind them until `whole` says no. */
+    function openAt(pageOf: (limit: number) => { lines: number; truncated: boolean }) {
+      const store = makeStore();
+      const limits: number[] = [];
+      const read = store.value.data.useContainerCopies;
+      store.value.data.useContainerCopies = (id, options) => {
+        const answer = read(id, options);
+        if (id !== "box-show" || !answer) return answer;
+        limits.push(options?.limit ?? -1);
+        const page = pageOf(options?.limit ?? 0);
+        return { copies: Array.from({ length: page.lines }, (_, i) => line(i)), truncated: page.truncated };
+      };
+      // ...and its stored count agrees there is far more (the count settles a box of exactly the cap).
+      store.value.data.useContainers = () => CONTAINERS.map((c) => (c.id === "box-show" ? { ...c, count: { copies: 9000, lines: 9000 } } : c));
+      renderAt("/inventory?tab=boxes&b=box-show", store);
+      return limits;
+    }
+    const dig = () => screen.queryByRole("button", { name: "Dig deeper into Show box" });
+    const loading = () => screen.getAllByRole("status").map((el) => el.textContent).filter((t) => t === "Loading more cards…");
+
+    it("shows no Dig deeper while the box is still loading itself, and says so in one steady status line", async () => {
+      openAt(() => ({ lines: 2, truncated: true }));
+      await screen.findByRole("heading", { level: 2, name: "Show box" });
+      expect(dig()).toBeNull();
+      expect(loading()).toHaveLength(1);
+    });
+
+    it("offers Dig deeper at the cap, and each press asks for one 200-line page more, staying on screen and busy while it loads", async () => {
+      const limits = openAt(() => ({ lines: 3, truncated: true }));
+      const first = await screen.findByRole("button", { name: "Dig deeper into Show box" });
+      expect(new Set(limits)).toEqual(new Set([3]));
+      expect(first.hasAttribute("aria-busy")).toBe(false);
+      expect(loading()).toHaveLength(0);
+      fireEvent.click(first);
+      await waitFor(() => expect(limits.at(-1)).toBe(203));
+      // The press asked for more than the 3 lines the store has given so far: the page is loading.
+      expect(dig()?.getAttribute("aria-busy")).toBe("true");
+      expect(loading()).toHaveLength(1);
+      fireEvent.click(dig()!);
+      await waitFor(() => expect(limits.at(-1)).toBe(403));
+      expect(dig()).not.toBeNull();
+    });
+
+    it("parks focus on the first line a press added when Dig deeper leaves with the last page", async () => {
+      openAt((limit) => (limit > 3 ? { lines: 5, truncated: false } : { lines: 3, truncated: true }));
+      const first = await screen.findByRole("button", { name: "Dig deeper into Show box" });
+      first.focus();
+      expect(document.activeElement).toBe(first);
+      fireEvent.click(first);
+      await waitFor(() => expect(dig()).toBeNull());
+      await waitFor(() => {
+        const held = document.activeElement as HTMLElement | null;
+        expect(held?.getAttribute("data-box-copy")).toMatch(/^line-[34]$/);
+      });
+    });
+  });
+
+  it("NEO-815: a card map is held between a box's pages, and for nothing else", async () => {
+    cardMapHolds.calls.length = 0;
+    renderAt("/collection?tab=binders&b=binder-rainbow");
+    await screen.findByRole("heading", { level: 2, name: "Ohtani rainbow" });
+    expect(cardMapHolds.calls.length).toBeGreaterThan(0);
+    expect(cardMapHolds.calls.every((held) => held === undefined)).toBe(true);
+    cleanup();
+    cardMapHolds.calls.length = 0;
+    renderAt("/inventory?tab=boxes&b=box-show");
+    await screen.findByRole("heading", { level: 2, name: "Show box" });
+    expect(cardMapHolds.calls.some((held) => held !== undefined)).toBe(true);
+  });
+
   describe("NEO-815: Dig deeper on a box the read cannot yet tell is whole", () => {
+    beforeEach(() => {
+      boxCap.value = 3;
+    });
+    afterEach(() => {
+      boxCap.value = 5000;
+    });
     /** A box whose read says "maybe more" (it has not seen the empty page), holding `read` lines, with `count` stored. */
     async function openBox(read: number, count: { copies: number; lines: number } | null) {
       const store = makeStore();
@@ -1724,7 +1822,7 @@ describe("the Sales tab (NEO-370)", () => {
     }
     const dig = () => screen.queryByRole("button", { name: "Dig deeper into Show box" });
 
-    // Three lines stand in for the 5,000 (the rule is read-against-count; 5,000 tiles would time a happy-dom run out;
+    // The cap is lowered to three lines (the rule is read-against-count; 5,000 tiles would time a happy-dom run out;
     // the exact-5,000 case is pinned on the rule itself in convexStore.test.tsx).
     it("offers nothing when the lines read are all the stored count says there are", async () => {
       await openBox(3, { copies: 5, lines: 3 });

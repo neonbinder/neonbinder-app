@@ -154,6 +154,45 @@ describe("an open box", () => {
     renderBox([line("a", c0, 1)]);
     expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
   });
+
+  it("Dig deeper says it is busy while its page loads, and only then (NEO-815)", () => {
+    renderBox([line("a", c0, 1)], undefined, { truncated: true });
+    expect(screen.getByRole("button", { name: "Dig deeper into Show box" }).hasAttribute("aria-busy")).toBe(false);
+    cleanup();
+    renderBox([line("a", c0, 1)], undefined, { truncated: true, loadingMore: true });
+    expect(screen.getByRole("button", { name: "Dig deeper into Show box" }).getAttribute("aria-busy")).toBe("true");
+  });
+
+  it("tells the page when Dig deeper leaves while it held focus, and stays quiet when it did not (NEO-815)", () => {
+    const onMoreGone = vi.fn();
+    const copies = [line("a", c0, 1)];
+    const open = (truncated: boolean) => (
+      <Theme>
+        <DndContext>
+          <BoxDesk
+            box={BOX}
+            copies={copies}
+            cards={byId}
+            truncated={truncated}
+            found={null}
+            draggingId={null}
+            onPlace={vi.fn(async (c: Copy) => c.id)}
+            onOpen={vi.fn()}
+            onMore={vi.fn()}
+            onMoreGone={onMoreGone}
+          />
+        </DndContext>
+      </Theme>
+    );
+    const { rerender } = render(open(true));
+    // Dig deeper leaves with focus elsewhere: nothing to park.
+    rerender(open(false));
+    expect(onMoreGone).not.toHaveBeenCalled();
+    rerender(open(true));
+    screen.getByRole("button", { name: "Dig deeper into Show box" }).focus();
+    rerender(open(false));
+    expect(onMoreGone).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("moving a card between rows", () => {
