@@ -354,11 +354,22 @@ function intParam(q: URLSearchParams, name: string, def: number, max: number): n
 
 /**
  * `status`, `query`, `sort`, `page`, `page_count` of `GET /slabs` and `GET
- * /my/slabs`. Captured 2026-12-09 (NEO-774), what the real API does with a slab
- * made through the API: `GET /slabs` (everyone's) never lists one for any
- * query, and `GET /my/slabs` answers `[]` for `for-sale` and for no status
- * whatever the account holds, while `status=sold` lists real sales. So only the
- * seller's own sold list ever carries a slab; the parameters are still checked.
+ * /my/slabs`. What the real API does with a slab made through the API:
+ *
+ *   - `GET /my/slabs` lists the seller's live slabs, as a bare array, for
+ *     `status=for-sale` and for no status (read-only probe 2026-12-13, vacation
+ *     mode off: every live slab, both created-date sorts). `query` matches the
+ *     title only (a slab's `external_id` as the query found nothing, a title
+ *     word found every slab holding it), and a page past the end is `200 []`.
+ *     `status=sold` lists real sales.
+ *   - While the seller's account is in vacation mode the for-sale and no-status
+ *     lists answer `[]` whatever the account holds (NEO-774, 2026-12-09; MySlabs
+ *     support named the cause afterwards). The sold list is not affected.
+ *   - `GET /slabs` (everyone's) never lists an API slab for any query (captured
+ *     2026-12-09, not re-probed since).
+ *
+ * Whether a `for_sale:false` slab is on the for-sale list is unanswered (U8);
+ * the fake leaves it off, as its `for_sale` field says it is not for sale.
  */
 export function listSlabs(account: MyslabsAccountState | null, q: URLSearchParams, scope: "public" | "mine"): MyslabsAnswer {
   const status = q.get("status") ?? "for-sale";
@@ -371,10 +382,11 @@ export function listSlabs(account: MyslabsAccountState | null, q: URLSearchParam
   if (pageCount === null) return { status: 400, body: badParamBody("page_count") };
   const terms = (q.get("query") ?? "").toLowerCase().split(/\s+/).filter((t) => t.length > 0);
 
-  // The blind for-sale list and the public search that never finds an API slab (above).
-  if (scope === "public" || status !== "sold") return { status: 200, body: [] };
-  // `sold` lists a sale from the moment a buyer is committed (payment pending) on.
-  const rows = [...(account?.slabs.values() ?? [])].filter((s) => s.status !== "ON_SALE");
+  // The public search never finds an API slab (above); vacation mode hides the seller's for-sale list.
+  if (scope === "public") return { status: 200, body: [] };
+  if (status === "for-sale" && account?.vacation === true) return { status: 200, body: [] };
+  // `sold` lists a sale from the moment a buyer is committed (payment pending) on; `for-sale` lists what is live.
+  const rows = [...(account?.slabs.values() ?? [])].filter((s) => (status === "sold" ? s.status !== "ON_SALE" : s.status === "ON_SALE" && s.forSale));
   const matching = rows.filter((s) => terms.every((t) => s.title.toLowerCase().includes(t)));
   const key = (s: Slab): number => {
     if (sort.startsWith("price")) return s.priceCents;

@@ -114,6 +114,22 @@ export function mountMyslabsControls(router: Router, deps: { state: StateStore; 
     res.json({ ok: true, slabId, trackingNumber: tracking });
   });
 
+  /**
+   * NEO-819: puts the namespace's seller account in or out of vacation mode. While it is on, `GET /my/slabs`
+   * for `status=for-sale` and for no status answers `[]` whatever the account holds (what the real list did on
+   * 2026-12-09, before MySlabs support named vacation mode as the cause); the sold list and a read by id are
+   * unchanged. Off by default; a namespace reset clears it with the rest of the account. Idempotent.
+   */
+  router.post("/myslabs/vacation", json, (req, res) => {
+    const b = isObj(req.body) ? req.body : {};
+    if (!isNamespace(b.ns) || typeof b.on !== "boolean") {
+      res.status(400).json({ error: "body needs {ns, on: boolean}" });
+      return;
+    }
+    accountOf(state.get(b.ns)).vacation = b.on;
+    res.json({ ok: true, vacation: b.on });
+  });
+
   /** A namespace's slabs, newest first, as the API shows them (a paid sale's payment included, with its synthetic buyer). */
   router.get("/myslabs/slabs", (req, res) => {
     if (!isNamespace(req.query.ns)) {

@@ -611,7 +611,7 @@ export async function myslabsCapture(flags: Map<string, string | true>, now: () 
     return 2;
   } catch (err) {
     say(myslabsStopLine(err));
-    say("the run ended early. If the lines above did not say the slab was deleted (verified), check your listings on myslabs.com for a title starting \"NB CAPTURE\": the capture slab is not for sale, so myslabs-undo cannot see it without --slab-id <id>");
+    say("the run ended early. If the lines above did not say the slab was deleted (verified), check your listings on myslabs.com for a title starting \"NB CAPTURE\": the capture slab is not for sale and the for-sale list may not show it (U8), so myslabs-undo may not see it without --slab-id <id>");
     return 2;
   } finally {
     api.forget();
