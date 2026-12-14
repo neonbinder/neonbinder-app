@@ -549,6 +549,25 @@ describe("planPlayerMerge: NEO-771 outside-source ids", () => {
     expect(plan.refusal).toBeUndefined();
   });
 
+  test("NEO-822: two different CFBD athlete ids do not refuse; two different gsis ids still do", () => {
+    const cfbd = planPlayerMerge(keep(), away(), [], [], {
+      keep: { cfbdAthleteId: ["4431611"] },
+      merge: { cfbdAthleteId: ["4431612", "4431613"] },
+    });
+    expect(cfbd.refusal).toBeUndefined();
+    const both = planPlayerMerge(keep(), away(), [], [], {
+      keep: { cfbdAthleteId: ["4431611"], gsisId: "00-0091234" },
+      merge: { cfbdAthleteId: ["4431612"], gsisId: "00-0095678" },
+    });
+    expect(both.refusal).toBe(mergeDifferentSourceId("gsisId"));
+    // One-value slots beside it: the college coach id still refuses.
+    const coach = planPlayerMerge(keep(), away(), [], [], {
+      keep: { cfbdCoachId: "12" },
+      merge: { cfbdCoachId: "13" },
+    });
+    expect(coach.refusal).toBe(mergeDifferentSourceId("cfbdCoachId"));
+  });
+
   test("the fingerprint moves with the linked slots and holds no value", () => {
     const none = planPlayerMerge(keep(), away(), [], []).fingerprint;
     const linked = planPlayerMerge(keep(), away(), [], [], {

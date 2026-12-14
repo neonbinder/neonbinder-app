@@ -3861,7 +3861,9 @@ export default defineSchema({
 
   /**
    * NEO-771 — a player's link to an outside source's own id, one row per
-   * (player, slot). THE home of these slots (not a copy): `players` carries
+   * (player, slot), except `cfbdAthleteId` (NEO-822: CFBD gives one person
+   * several athlete ids), which may have several rows per player; one value
+   * still belongs to one player. THE home of these slots (not a copy): `players` carries
    * only `externalIds.mlbamId`/`wikidataId`; every later source id lives here,
    * because a new index on `players` (100k+ docs) blocks the production deploy
    * and a staged one cannot be queried. Linkage only (invariant 2b): nothing

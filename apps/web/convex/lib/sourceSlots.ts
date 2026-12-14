@@ -37,6 +37,25 @@ export const PLAYER_SOURCE_SLOTS = [
 ] as const;
 
 /**
+ * NEO-822: the one slot a player may hold several values in. CFBD gives one
+ * person more than one athlete id; every other slot (`cfbdCoachId` included)
+ * keeps one id per player. One value still belongs to at most one player.
+ */
+export type ManyValueSlot = "cfbdAthleteId";
+export function playerSlotHoldsMany(slot: PlayerSourceSlot): slot is ManyValueSlot {
+  return slot === "cfbdAthleteId";
+}
+
+/**
+ * One player's ids by slot: a many-value slot lists its values, every other
+ * slot is one string. A caller indexing by a generic slot meets the union and
+ * has to say which it means.
+ */
+export type PlayerSourceIdMap = {
+  [S in PlayerSourceSlot]?: S extends ManyValueSlot ? string[] : string;
+};
+
+/**
  * Each slot in the operator's words: the merge refusal names the differing
  * slot with it, then points at Player Management's "Remove Sync Links".
  */
