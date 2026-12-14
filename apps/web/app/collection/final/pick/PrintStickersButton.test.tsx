@@ -159,12 +159,19 @@ describe("Print QR stickers", () => {
     const busy = await screen.findByRole("button", { name: "Preparing stickers…" });
     expect(busy.getAttribute("aria-busy")).toBe("true");
     expect(busy.getAttribute("aria-disabled")).toBe("true");
+    // The change is announced too, not only re-labelled: an always-mounted live region reads it out.
+    // The tab carries other status regions, so find ours as the button's sibling.
+    const status = busy.nextElementSibling as HTMLElement;
+    expect(status.getAttribute("role")).toBe("status");
+    expect(status.textContent).toBe("Preparing stickers…");
     expect((busy as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(busy);
     expect(orderSticker).toHaveBeenCalledTimes(1);
     done();
     const again = await screen.findByRole("button", { name: BUTTON });
     expect(again.getAttribute("aria-busy")).toBeNull();
+    expect(status.isConnected).toBe(true);
+    expect(status.textContent).toBe("");
     expect(printOrderStickers).toHaveBeenCalledTimes(1);
   });
 

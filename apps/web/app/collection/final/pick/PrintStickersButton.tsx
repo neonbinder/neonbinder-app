@@ -78,6 +78,9 @@ export default function PrintStickersButton({ orders }: { orders: readonly PickO
         <QrCodeIcon aria-hidden="true" className="size-4" />
         {busy ? "Preparing stickers…" : "Print QR stickers"}
       </button>
+      <span role="status" className="sr-only">
+        {busy ? "Preparing stickers…" : ""}
+      </span>
       {failed && (
         <p id={failedId} role="alert" className="basis-full text-sm text-notice-danger-ink">
           {STICKERS_FAILED}
