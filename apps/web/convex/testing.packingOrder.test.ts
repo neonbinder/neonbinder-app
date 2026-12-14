@@ -119,6 +119,22 @@ describe("the scan fixture's shop logo (NEO-810)", () => {
     }
   });
 
+  test("every option clears a QR logo a previous run left on the profile", async () => {
+    for (const selector of ["label-logo", "label-scans", "label-packing"]) {
+      const t = convexTest(schema, modules);
+      const caller = t.withIdentity({ subject: USER_A });
+      await caller.action(api.testing.seedMyTestCredentials, { sites: ["label-scans"] });
+      await t.run(async (ctx) => {
+        const [row] = await ctx.db.query("publicProfiles").withIndex("by_user", (q) => q.eq("userId", USER_A)).collect();
+        await ctx.db.patch(row._id, { qrLogoUrl: "https://blob.test/leftover-qr.png" });
+      });
+      await caller.action(api.testing.seedMyTestCredentials, { sites: [selector] });
+      const after = await profiles(t, USER_A);
+      expect(after).toHaveLength(1);
+      expect(after[0].qrLogoUrl).toBeUndefined();
+    }
+  });
+
   test("a fresh profile from label-scans carries no photo, and label-logo after it sets one on the same row", async () => {
     const t = convexTest(schema, modules);
     const caller = t.withIdentity({ subject: USER_A });

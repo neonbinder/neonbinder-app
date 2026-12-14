@@ -386,8 +386,46 @@ describe("PublicProfileEditor — QR code logo (NEO-810)", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Save Public Profile" }));
     await waitFor(() => expect(mockUpsert).toHaveBeenCalled());
-    expect(mockUpsert.mock.calls[0][0].qrLogoUrl).toBeUndefined();
+    // "" is the clear signal: an undefined arg never reaches the server.
+    expect(mockUpsert.mock.calls[0][0].qrLogoUrl).toBe("");
     expect(mockUpsert.mock.calls[0][0].photoUrl).toBe("https://blob.test/main.png");
+  });
+
+  it("moves focus to the QR file picker when Remove unmounts", () => {
+    currentProfile = profile({ qrLogoUrl: "https://blob.test/qr.png" });
+    render(<PublicProfileEditor />);
+    fireEvent.click(screen.getByRole("button", { name: "Remove QR logo" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Choose QR logo"));
+  });
+
+  it("keeps an always-mounted status line that carries the staged text only when staged", async () => {
+    currentProfile = profile();
+    render(<PublicProfileEditor />);
+    const group = screen.getByRole("group", { name: "QR code logo" });
+    const status = group.querySelector('[role="status"]') as HTMLElement;
+    expect(status).toBeTruthy();
+    expect(status.textContent).toBe("");
+    pick("Choose QR logo", staged);
+    await waitFor(() => expect(status.textContent).toBe("QR logo staged — will upload on save"));
+    expect(group.querySelector('[role="status"]')).toBe(status);
+  });
+
+  it("resets the file input after reading so the same file can be chosen again", async () => {
+    currentProfile = profile({ qrLogoUrl: "https://blob.test/qr.png" });
+    render(<PublicProfileEditor />);
+    const input = screen.getByLabelText("Choose QR logo") as HTMLInputElement;
+    const file = new File(["x"], "logo.png", { type: "image/png" });
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    let current = "logo.png";
+    Object.defineProperty(input, "value", {
+      configurable: true,
+      get: () => current,
+      set: (v: string) => {
+        current = v;
+      },
+    });
+    fireEvent.change(input);
+    expect(current).toBe("");
   });
 
   it("a failed QR upload reports its message and does not save", async () => {

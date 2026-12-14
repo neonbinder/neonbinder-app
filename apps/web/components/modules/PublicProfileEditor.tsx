@@ -145,6 +145,7 @@ function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfile
     existingProfile?.qrLogoUrl || null,
   );
   const [qrLogoRemoved, setQrLogoRemoved] = useState(false);
+  const qrLogoInputRef = useRef<HTMLInputElement>(null);
 
   // Colors
   const [brandColor1, setBrandColor1] = useState(existingProfile?.brandColor1 ?? "#00D558");
@@ -310,6 +311,8 @@ function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfile
     const file = e.target.files?.[0];
     if (!file) return;
     markDirty();
+    // Clear the input so choosing the same file again (after Remove) still fires change.
+    e.target.value = "";
     const reader = new FileReader();
     reader.onload = (ev) => {
       const result = ev.target?.result as string;
@@ -325,6 +328,8 @@ function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfile
     setStagedQrLogoBase64(null);
     setQrLogoPreview(null);
     setQrLogoRemoved(true);
+    // The Remove button unmounts with the preview; park focus on the picker.
+    qrLogoInputRef.current?.focus();
   };
 
   const handleSave = async () => {
@@ -380,7 +385,8 @@ function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfile
         username,
         displayName: displayName || undefined,
         photoUrl: photoUrl ?? (existingProfile?.photoUrl || undefined),
-        qrLogoUrl: qrLogoRemoved ? undefined : (qrLogoUrl ?? (existingProfile?.qrLogoUrl || undefined)),
+        // "" is the clear signal: an undefined arg is dropped by the client and would leave the stored logo.
+        qrLogoUrl: qrLogoRemoved && !qrLogoUrl ? "" : (qrLogoUrl ?? (existingProfile?.qrLogoUrl || undefined)),
         tagline: tagline || undefined,
         brandColor1: brandColor1 || undefined,
         brandColor2: brandColor2 || undefined,
@@ -590,6 +596,7 @@ function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfile
             <div className="flex flex-wrap items-center gap-3">
               <label className="inline-block cursor-pointer px-4 py-2 rounded-md bg-raised border border-rule-strong text-sm text-ink-2 hover:bg-hover-raised transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus">
                 <input
+                  ref={qrLogoInputRef}
                   type="file"
                   accept="image/*"
                   onChange={handleQrLogoChange}
@@ -608,9 +615,9 @@ function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfile
                 </NeonButton>
               )}
             </div>
-            {stagedQrLogoBase64 && (
-              <p className="text-xs text-ink-3">QR logo staged — will upload on save</p>
-            )}
+            <p role="status" className="text-xs text-ink-3">
+              {stagedQrLogoBase64 ? "QR logo staged — will upload on save" : ""}
+            </p>
           </div>
         </div>
       </div>

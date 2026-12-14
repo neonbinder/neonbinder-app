@@ -2951,9 +2951,19 @@ async function ensureScanFixtureProfile(ctx: MutationCtx, userId: string, photoU
     .first();
   const now = Date.now();
   if (existing) {
-    if (existing.displayName !== SCAN_FIXTURE_STORE_NAME || existing.photoUrl !== photoUrl) {
+    if (
+      existing.displayName !== SCAN_FIXTURE_STORE_NAME ||
+      existing.photoUrl !== photoUrl ||
+      existing.qrLogoUrl !== undefined
+    ) {
       // `photoUrl: undefined` in a patch removes the field: the option's "no logo".
-      await ctx.db.patch(existing._id, { displayName: SCAN_FIXTURE_STORE_NAME, photoUrl, updatedAt: now });
+      // The QR logo is cleared too, so one run's leftover never prints on the next.
+      await ctx.db.patch(existing._id, {
+        displayName: SCAN_FIXTURE_STORE_NAME,
+        photoUrl,
+        qrLogoUrl: undefined,
+        updatedAt: now,
+      });
     }
     return;
   }

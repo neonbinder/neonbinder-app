@@ -135,6 +135,12 @@ export const upsertPublicProfile = mutation({
 
     const now = Date.now();
 
+    // NEO-810 — the client drops an `undefined` arg, so "clear the QR logo"
+    // arrives as "" (patching `qrLogoUrl: undefined` removes the field; an
+    // insert simply omits it). Only this field has the convention.
+    const { qrLogoUrl, ...rest } = args;
+    const clearQrLogo = qrLogoUrl === "";
+
     const existingOwn = await ctx.db
       .query("publicProfiles")
       .withIndex("by_user", (q) => q.eq("userId", userId))
@@ -142,13 +148,15 @@ export const upsertPublicProfile = mutation({
 
     if (existingOwn) {
       await ctx.db.patch(existingOwn._id, {
-        ...args,
+        ...rest,
+        ...(qrLogoUrl !== undefined ? { qrLogoUrl: clearQrLogo ? undefined : qrLogoUrl } : {}),
         updatedAt: now,
       });
     } else {
       await ctx.db.insert("publicProfiles", {
         userId,
-        ...args,
+        ...rest,
+        ...(qrLogoUrl !== undefined && !clearQrLogo ? { qrLogoUrl } : {}),
         createdAt: now,
         updatedAt: now,
       });
