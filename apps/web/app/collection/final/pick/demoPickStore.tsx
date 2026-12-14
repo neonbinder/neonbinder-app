@@ -121,6 +121,8 @@ function card(def: CardDef): Card {
       kind,
       name: variantName,
       insertName: def.insert ?? null,
+      displayName: null,
+      insertDisplayName: null,
       printRun: def.printRun ?? null,
       order: 0,
       path: { typeId: `${def.set.id}|${kind}`, variantId: variantName ? variantId : null, subVariantId: null },

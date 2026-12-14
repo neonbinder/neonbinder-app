@@ -49,3 +49,11 @@ writer was the Unlink revert, which keeps the listing's own team strings, so `li
 holds a real claim back; the stale comment is a note. Also check a new union variant without the
 field a branch reads (`p.request` on a `kind: "new"` player): the merged default (no stints) is
 the safe one; typecheck alone proves the field access, not the choice.
+
+**Did an interleaved test file lose a test?** Count `^\s*(it|test|describe)(\.each(...))?\(` lines
+in the merge base, both parents and the merge, then compare as a multiset (Counter): merge must
+equal p1 + p2 - base for every title. `sort -u` + `comm` gives false hits, because `test.each`
+blocks repeat the same title string across describes. A shared helper that one side extracted
+(NEO-810 `packingLines`) and the other side extended inline means the port reaches every caller of
+the helper: list the helper's callers and check each public `returns` validator, not only the one
+the branch touched.

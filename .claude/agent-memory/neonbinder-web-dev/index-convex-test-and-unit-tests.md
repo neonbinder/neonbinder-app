@@ -71,3 +71,5 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [beforeEach arrow returning a mock is a teardown](reference_beforeeach_arrow_returning_a_mock_is_a_teardown.md) — `beforeEach(() => m.mockReset())` returns the mock; vitest calls it after the test, so a rejecting mock fails the test with no body throw; use a block body
 - [Row-count predicates: seed counts](reference_row_count_predicates_seed_counts_not_cards.md) — patch cardCount/subtreeCardCount to test a rows-only query; a skipped wizard step still renders
 - [convex-test paginate honours maximumRowsRead](reference_convex_test_paginate_honours_maximumrowsread.md) — endCursor-widening cap is testable via pageStatus SplitRequired; test search splits on whitespace only
+- [Measure a page cost by bisecting limits](reference_measure_a_page_read_cost_by_bisecting_transaction_limits.md) — per-probe convexTest transactionLimits, raw-insert seed, shared vs worst fixture; slug needs 3+ chars
+- [Testing reset batches copies in the action](reference_testing_reset_batches_copies_in_the_action.md) — resetMyTestState loops an internal batch mutation; convex-test counts a delete as a read

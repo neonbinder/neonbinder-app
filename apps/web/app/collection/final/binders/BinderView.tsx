@@ -96,7 +96,7 @@ export default function BinderView({
           <h2
             ref={headingRef}
             tabIndex={-1}
-            className="truncate text-2xl font-bold text-ink focus:outline-none sm:text-3xl"
+            className="scroll-mb-[calc(var(--nb-tray-h,0px)+16px)] truncate text-2xl font-bold text-ink focus:outline-none sm:text-3xl"
           >
             {open.title}
           </h2>

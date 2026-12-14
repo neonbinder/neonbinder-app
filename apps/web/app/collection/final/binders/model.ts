@@ -14,7 +14,7 @@
  * they follow from the slots its copies hold.
  */
 
-import { cardLabel, compareCardNumbers, compareCards, playerNames, setLabel, variantLabel } from "../data/labels";
+import { cardLabel, compareCardNumbers, compareCards, playerNames, setLabel, variantLabel, variantSortLabel } from "../data/labels";
 import {
   BOX_ROWS,
   POCKETS_PER_PAGE,
@@ -33,6 +33,7 @@ import {
   type TeamId,
   type Want,
 } from "../data/types";
+import { createBoxCardComparator } from "@/lib/collection/box-order";
 import type { BrowseFilter } from "../store";
 
 // ---------------------------------------------------------------------------
@@ -146,27 +147,36 @@ export function cardsOnPages(pages: PageModel[]): CardId[] {
   return [...seen];
 }
 
-/** The checklist section a card files under: each insert alone, parallels together. */
+/** The checklist section a card files under: each insert alone, parallels together. Its name, as a collector reads it. */
 export function sectionOf(card: Card): string {
   if (card.variant.kind === "base") return "Base";
   if (card.variant.kind === "parallel") return "Parallels";
   return variantLabel(card.variant);
 }
 
+/** `sectionOf` on NB's full names: what pages group by, so a Display Name never merges or splits a section (NEO-816). */
+function sectionKeyOf(card: Card): string {
+  if (card.variant.kind === "base") return "Base";
+  if (card.variant.kind === "parallel") return "Parallels";
+  return variantSortLabel(card.variant);
+}
+
 /** Cards in checklist order, a fresh run of pages for each section. */
 function sectionedPages(cards: Card[], toPocket: (c: Card) => PocketModel): PageModel[] {
   const pages: PageModel[] = [];
   let run: Card[] = [];
+  let currentKey: string | null = null;
   let current: string | null = null;
   const flush = () => {
     if (run.length) pages.push(...paginate(run.map(toPocket), current));
     run = [];
   };
   for (const card of cards) {
-    const s = sectionOf(card);
-    if (s !== current) {
+    const key = sectionKeyOf(card);
+    if (key !== currentKey) {
       flush();
-      current = s;
+      currentKey = key;
+      current = sectionOf(card);
     }
     run.push(card);
   }
@@ -708,28 +718,17 @@ export interface BoxRows {
   unsorted: Copy[];
 }
 
-const BOX_KIND_ORDER: Record<Card["variant"]["kind"], number> = { base: 0, insert: 1, parallel: 2, other: 3 };
-
 /**
  * A dealer's box order (NEO-364 D18): by set (year, then name), then card
  * number (natural: 2 before 10, 10a after 10), then the variant, so a base
  * card and its parallels stand together the way a box is flipped through.
  * The card's own variation goes last.
+ *
+ * NEO-815: the comparator lives in `lib/collection/box-order` so the server's
+ * big-box pages read the same order; the small box keeps this file's own number
+ * comparator (`compareCardNumbers` in `../data/labels`), so its order is unchanged.
  */
-export function compareBoxCards(a: Card, b: Card): number {
-  if (a.set.id !== b.set.id) {
-    return a.set.year - b.set.year || a.set.name.localeCompare(b.set.name) || a.set.id.localeCompare(b.set.id);
-  }
-  return (
-    compareCardNumbers(a.cardNumber, b.cardNumber) ||
-    (a.variant.id === b.variant.id
-      ? 0
-      : BOX_KIND_ORDER[a.variant.kind] - BOX_KIND_ORDER[b.variant.kind] ||
-        a.variant.order - b.variant.order ||
-        variantLabel(a.variant).localeCompare(variantLabel(b.variant))) ||
-    Number(a.cardVariation !== null) - Number(b.cardVariation !== null)
-  );
-}
+export const compareBoxCards: (a: Card, b: Card) => number = createBoxCardComparator(compareCardNumbers);
 
 /** Copies in box order (`compareBoxCards`); a copy whose card is not in yet goes last. */
 function byBox(cards: CardsById) {

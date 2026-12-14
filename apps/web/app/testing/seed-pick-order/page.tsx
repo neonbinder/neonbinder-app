@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { api } from "@/convex/_generated/api";
 import { parseEbayLines } from "./parseEbayLines";
+import { parseHeldCards } from "./parseHeldCards";
 import { parsePackingCards } from "./parsePackingCards";
 
 // Test-only seed hop (NEO-500). An E2E spec visits
@@ -24,10 +25,13 @@ import { parsePackingCards } from "./parsePackingCards";
 //   /testing/seed-pick-order?packing=1&order=<orderNo>&card=<no>:<qty>[:<insert>][&card=...][&listed=<no>:<players>]...&redirect=<final>
 // (each `card`, repeated, is a card number and quantity on the set's Base, or,
 // with a third part, on the Insert row of that name, "FS-1:1:Future Stars";
-// each `listed`, up to 3, adds a line NB has no card for, as above). NEO-810:
-// `&tracking=<number>` gives that order one shipment with that tracking number
-// (8-40 letters and digits; no carrier, so the read guesses it from the number).
-// This page
+// each `listed`, up to 3, adds a line NB has no card for, as above). NEO-816:
+// `held=<card id>:<qty>` (repeated) adds a line for a card the CALLER holds,
+// wherever it sits (a hand-made set, a parallel under an insert); the lines
+// come in the order card, held, listed, and an order of `held` alone needs no
+// 2024 Topps Chrome. NEO-810: `&tracking=<number>` gives that order one
+// shipment with that tracking number (8-40 letters and digits; no carrier, so
+// the read guesses it from the number). This page
 // waits for the Convex client to pick up the Clerk session, calls the auth-scoped seedMyTestPickOrder mutation
 // (the caller's own rows only; no marketplace is called), then forwards.
 //
@@ -96,6 +100,7 @@ export default function TestingSeedPickOrderPage() {
   // NEO-800: `packing=1` seeds a shipped order for the buyer's packing list.
   const packing = searchParams.get("packing") === "1";
   const packingCardParams = JSON.stringify(searchParams.getAll("card"));
+  const heldCardParams = JSON.stringify(searchParams.getAll("held"));
   // NEO-810: `tracking=<number>` puts one shipment on the packing order.
   const trackingNumber = searchParams.get("tracking");
   const [status, setStatus] = useState("Initializing...");
@@ -119,6 +124,11 @@ export default function TestingSeedPickOrderPage() {
     const packingCards = packing ? parsePackingCards(JSON.parse(packingCardParams) as string[]) : null;
     if (packing && !packingCards) {
       setStatus("Malformed ?card= parameter (want <no>:<qty>, or <no>:<qty>:<insert name>).");
+      return;
+    }
+    const heldCards = packing ? parseHeldCards(JSON.parse(heldCardParams) as string[]) : null;
+    if (packing && !heldCards) {
+      setStatus("Malformed ?held= parameter (want <card id>:<qty>).");
       return;
     }
     const cards = parseCards(cardsParam);
@@ -145,6 +155,7 @@ export default function TestingSeedPickOrderPage() {
           const result = await seedPacking({
             orderNo,
             cards: packingCards ?? [],
+            ...((heldCards ?? []).length > 0 ? { heldCards: heldCards ?? [] } : {}),
             ...(listedLines.length > 0 ? { listedLines } : {}),
             ...(trackingNumber ? { shipment: { trackingNumber } } : {}),
           });
@@ -178,6 +189,7 @@ export default function TestingSeedPickOrderPage() {
     cardsParam,
     ebay,
     ebayLineParams,
+    heldCardParams,
     isAuthenticated,
     isLoading,
     listedParams,

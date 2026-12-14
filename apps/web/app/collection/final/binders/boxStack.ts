@@ -61,6 +61,17 @@ export const MIN_DIVIDER_EDGE = 24;
  * the strip (presentation only; the maths above never reads it).
  */
 export const SIDEWAYS_AT = 64;
+/**
+ * NEO-815: below this a card's own seam (1px) would take half its width or more, so a pile whose cards step by less
+ * is drawn as one texture of seams across the whole pile (`.nb-box-cards--dense`), not a seam per card. Presentation
+ * only; the maths above never reads it.
+ */
+export const SEAM_AT = 2;
+/**
+ * NEO-815: the most lines a row is imagined to still be waiting for when it is drawn (`useBoxStack`). Past this a row
+ * is a hairline per card whatever it holds, so more says nothing new.
+ */
+export const MAX_AHEAD = 5000;
 /** A card's step never reaches 0, however many cards stand in a row (it is a fraction of a pixel by then). */
 const TINY = 0.01;
 

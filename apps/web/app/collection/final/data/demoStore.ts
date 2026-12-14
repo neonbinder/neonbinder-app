@@ -207,6 +207,8 @@ function buildIndex(): DemoIndex {
         kind,
         name: kind === "base" ? null : sv.path.name,
         insertName: null,
+        displayName: null,
+        insertDisplayName: null,
         printRun: sv.printRun,
         order,
         path: {
@@ -871,6 +873,11 @@ export const DEMO_DATA: CollectionData = {
       () => (containerId === null ? undefined : page(containerCopies(state, containerId), state.containers, limit)),
       [containerId, state, limit],
     );
+  },
+
+  /** NEO-815: the demo's boxes stay small (a box over `BIG_BOX_LINES` lines needs a server to count them). */
+  useBigBox() {
+    return null;
   },
 
   useTradeCopies(options) {

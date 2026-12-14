@@ -497,7 +497,10 @@ export async function moveOntoCatalogCard(
     });
     // The line leaves the private card and joins the NB one, in place.
     changes.push(changeOf(row, counted(row), null));
-    changes.push(changeOf({ cardId, setId: place.setId }, null, counted(row)));
+    // The AFTER side is the line as patched: it now has the NB card's set and variant.
+    changes.push(
+      changeOf({ cardId, setId: place.setId }, null, counted({ ...row, variantId: place.variantId, setId: place.setId })),
+    );
     target.push({ ...row, cardId, variantId: place.variantId, setId: place.setId });
   }
   await applyCopyChanges(ctx, ownerId, changes);

@@ -1337,6 +1337,8 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
     // NEO-358 — a collector's copies and building sets hold selectorOptions ids.
     "collectionCopies",
     "collectionBuildingSets",
+    // NEO-815 — a box's per-row section counts hold set and variant ids.
+    "collectionBoxSections",
     // NEO-359 — a smart binder's rule holds selectorOptions ids.
     "collectionContainers",
     // NEO-401 — a smart binder's stored fits name a variant row.
@@ -1492,6 +1494,17 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       });
       // NEO-379 — one intake run in the card's variant, with one match.
       const home = (await ctx.db.query("collectionContainers").first())!;
+      // NEO-815 — one section row of a box, in the card's set and variant.
+      await ctx.db.insert("collectionBoxSections", {
+        ownerId: "user",
+        homeId: home._id,
+        slot: 0,
+        setId: card.selectorOptionId,
+        variantId: card.selectorOptionId,
+        lines: 1,
+        copies: 1,
+        lastUpdated: 0,
+      });
       const runId = await ctx.db.insert("intakeRuns", {
         userId: "user",
         jobId: "job-reset",
@@ -1741,8 +1754,8 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       catalogCardPhotosDeleted: 0,
       // NEO-720: the private card and set, three requests (set, set, sync) and the one message.
       cardRequestsDeleted: 6,
-      // NEO-401: the container, its 2 stored fits and their state row.
-      collectionContainersDeleted: 4,
+      // NEO-401: the container, its 2 stored fits and their state row; NEO-815: its box section row.
+      collectionContainersDeleted: 5,
       collectionBuildingSetsDeleted: 11,
       variantCommonPricesDeleted: 2,
       intakeRunsDeleted: 2,

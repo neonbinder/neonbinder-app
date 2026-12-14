@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Theme } from "@radix-ui/themes";
 import { inertBackground } from "@/lib/dom/inert-background";
@@ -24,7 +24,11 @@ export default function Modal({ labelledBy, onClose, children, className = "", f
   const ref = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   const fallbackRef = useRef(fallbackFocus);
-  useEffect(() => {
+  // A layout effect, not a passive one: it runs inside the commit, so a key or click that lands the
+  // moment a render shows (a refusal's words, a busy button released) reaches the handler of THAT
+  // render. A passive effect runs a tick later, and in that gap Escape saw the previous render's
+  // `busy` and was swallowed.
+  useLayoutEffect(() => {
     onCloseRef.current = onClose;
     fallbackRef.current = fallbackFocus;
   });

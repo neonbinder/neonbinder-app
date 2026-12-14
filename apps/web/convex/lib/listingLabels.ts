@@ -19,6 +19,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { brandedSetName } from "../features/generateListing";
 import { CatalogReader, type SetRef } from "./catalogView";
+import { variantShownParts } from "../../lib/collection/variant-words";
 
 type Ctx = Pick<QueryCtx, "db">;
 
@@ -61,6 +62,9 @@ export function setAndVariantLabel(parts: {
   typeKind: "base" | "insert" | "parallel" | null;
   name: string;
   insertName: string | null;
+  /** NEO-816 — the operator-typed Display Names; shown in place of the full names. */
+  displayName?: string | null;
+  insertDisplayName?: string | null;
 }): string {
   const setName = parts.brand ? brandedSetName({ manufacturer: parts.brand, setName: parts.setName }) : parts.setName;
   const set = `${parts.season} ${setName}`.trim();
@@ -68,11 +72,18 @@ export function setAndVariantLabel(parts: {
   if (parts.level === "variantType") {
     return parts.typeKind === "base" || !parts.name ? set : `${set} ${parts.name}`;
   }
+  // NEO-816: the Display Name in place of a full name, and no insert said twice.
+  const shown = variantShownParts({
+    name: parts.name,
+    displayName: parts.displayName,
+    insertName: parts.level === "parallel" ? parts.insertName : null,
+    insertDisplayName: parts.insertDisplayName,
+  });
   // A sub-variant under an insert: the insert's name first.
-  if (parts.level === "parallel" && parts.insertName) {
-    return `${set} ${parts.insertName} ${parts.name}`;
+  if (parts.level === "parallel" && shown.insert) {
+    return `${set} ${shown.insert} ${shown.parallel}`;
   }
-  return parts.name ? `${set} ${parts.name}` : set;
+  return shown.parallel ? `${set} ${shown.parallel}` : set;
 }
 
 /** Player names joined " / ", else the card's own NB name; undefined when both are blank. */
@@ -125,6 +136,8 @@ export class ListingLabels {
             typeKind: variant.kind,
             name: variant.name,
             insertName: variant.insert?.name ?? null,
+            displayName: variant.displayName,
+            insertDisplayName: variant.insertDisplayName,
           })
         : set
           ? this.options.brand

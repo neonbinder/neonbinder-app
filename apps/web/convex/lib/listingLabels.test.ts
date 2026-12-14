@@ -46,6 +46,48 @@ describe("setAndVariantLabel", () => {
     );
   });
 
+  test("NEO-816: a Display Name stands in for the full name, on either part", () => {
+    expect(setAndVariantLabel(parts({ level: "insert", name: "Pennant Flyers", displayName: "Flyers" }))).toBe(
+      "1996 Playoff Contenders Flyers",
+    );
+    expect(
+      setAndVariantLabel(
+        parts({
+          level: "parallel",
+          name: "Foil",
+          displayName: "Silver",
+          insertName: "Pennant Flyers",
+          insertDisplayName: "Flyers",
+        }),
+      ),
+    ).toBe("1996 Playoff Contenders Flyers Silver");
+    // A variant type has no Display Name: its full name stays.
+    expect(setAndVariantLabel(parts({ typeKind: "insert", name: "Inserts", displayName: "x" }))).toBe(
+      "1996 Playoff Contenders Inserts",
+    );
+  });
+
+  test("NEO-816: a parallel that opens with its insert's whole name does not say it twice", () => {
+    expect(
+      setAndVariantLabel(parts({ level: "parallel", name: "Anime Kanji", insertName: "Anime" })),
+    ).toBe("1996 Playoff Contenders Anime Kanji");
+    // Only a shared first word is not the whole name.
+    expect(
+      setAndVariantLabel(parts({ level: "parallel", name: "Gold Refractor", insertName: "Gold Prospects" })),
+    ).toBe("1996 Playoff Contenders Gold Prospects Gold Refractor");
+    // The insert's Display Name counts too.
+    expect(
+      setAndVariantLabel(
+        parts({
+          level: "parallel",
+          name: "35th Anniversary Chrome (Series One)",
+          insertName: "35th Anniversary (Series One)",
+          insertDisplayName: "35th Anniversary",
+        }),
+      ),
+    ).toBe("1996 Playoff Contenders 35th Anniversary Chrome (Series One)");
+  });
+
   test("a missing season does not leave a leading space", () => {
     expect(setAndVariantLabel(parts({ season: "", typeKind: "base" }))).toBe("Playoff Contenders");
   });

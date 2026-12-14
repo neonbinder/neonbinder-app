@@ -17,6 +17,9 @@
   --kraft-edge: #8a8170;
   --kraft-ink: #3a3226;
   --kraft-well: #c9bc9d;
+  /* NEO-815: the pale stock of a card's edge, and the dark seam between two of them. */
+  --kraft-stock: #f1eee3;
+  --kraft-seam: #5f5441;
 }
 
 /* ------------------------------------------------------ the shelf's box end */
@@ -199,13 +202,17 @@ button.nb-longbox {
   cursor: pointer;
 }
 /*
- * NEO-765: rows are as tall as a divider card, so a card shows whole, not its
- * top. The face is the divider's own size (72px, 5:7); the art inside fills
- * its width at 5:7 and draws its own corners, so the face rounds all four
- * and lets the art lift past its edge without clipping. The quantity badge is
- * pinned to the face's bottom corner, so it still sits on the card.
+ * NEO-765 (every box since NEO-815, Jason: "show whole cards in unsorted boxes too"): rows are as tall as a
+ * divider card, so a card shows whole, not its top. The face is the divider's own size (72px, 5:7); the art
+ * inside fills its width at 5:7 and draws its own corners, so the face rounds all four and lets the art lift
+ * past its edge without clipping. The quantity badge is pinned to the face's bottom corner, so it still sits
+ * on the card.
+ *
+ * `:not(.nb-box--pile *)` is the one exception: the Up for Trade pile (`TradeBox`) keeps its 66px card tops
+ * (NEO-826 will redraw it). Each rule below that carries it took the place of a `.nb-box--sorted` prefix of the
+ * same specificity.
  */
-.nb-box--sorted .nb-box-face {
+.nb-box-face:not(.nb-box--pile *) {
   height: calc(72px * 7 / 5);
   overflow: visible;
   border-radius: 4px;
@@ -223,7 +230,9 @@ button.nb-longbox {
  */
 .nb-box--sorted .nb-box-cards {
   align-items: flex-end;
-  /* Headroom for the lifted face: its ring reaches ~11px above its resting top. */
+}
+/* Headroom for the lifted face: its ring reaches ~11px above its resting top. */
+.nb-box-cards:not(.nb-box--pile *) {
   padding-top: 14px;
 }
 .nb-box-divcard {
@@ -308,6 +317,21 @@ button.nb-longbox {
   font-size: 13px;
 }
 
+/*
+ * NEO-815: a piled card of which only a hairline shows (a row collapsed to edges, not its section's front card) is
+ * drawn as the paper edge of a card, not a whole card: a 5,000-line box is five thousand of them. Cards packed in a
+ * box seen from above read as pale stock with a dark seam between each, so every edge is light card stock with a
+ * seam down its right side (the strip that shows of a card sliding under the one in front of it). The seam is
+ * 3.5:1 or more against the row's kraft, in both themes (the box keeps its colours).
+ */
+.nb-box-edge {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--kraft-stock);
+  box-shadow: inset -1px 0 0 var(--kraft-seam);
+}
+
 /* A card standing in the row: its top shows, it lifts when pointed at. */
 .nb-box-card {
   display: flex;
@@ -319,9 +343,37 @@ button.nb-longbox {
 .nb-box-card[data-lifted="true"] {
   opacity: 0.35;
 }
+/*
+ * NEO-815: a tile a long box has scrolled far off the screen is not laid out or painted until it nears it. A pile
+ * is left out (its tiles overlap and are all on screen together). `content-visibility` clips the tile to its box,
+ * so the clip margin keeps the face's lift and the focus and found rings, which stand outside it. `auto` in the
+ * intrinsic size remembers a tile's real size once it has been drawn.
+ */
+.nb-box-card:not([data-pile]) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px auto 100px;
+  overflow-clip-margin: 18px;
+}
+/*
+ * Whole cards (every box but the Up for Trade pile): a face is 72*7/5 = 100.8px, so a tile is 101px, and an owner's
+ * tile with its row picker under the card (4px gap + 28px picker, 44px on a phone) is 133px (149px).
+ */
+.nb-box-card:not([data-pile]):not(.nb-box--pile *) {
+  contain-intrinsic-size: auto 72px auto 101px;
+}
+.nb-box-card:not([data-pile]):not(.nb-box--pile *):has(> .nb-box-row-pick) {
+  contain-intrinsic-size: auto 72px auto 133px;
+}
+@media (max-width: 639px) {
+  .nb-box-card:not([data-pile]):not(.nb-box--pile *):has(> .nb-box-row-pick) {
+    contain-intrinsic-size: auto 72px auto 149px;
+  }
+}
 .nb-box-face {
   position: relative;
   display: block;
+  /* NEO-815: a focused card scrolls clear of the hunt tray pinned along the bottom (see binders.css). */
+  scroll-margin-bottom: calc(var(--nb-tray-h, 0px) + 16px);
   width: 72px;
   height: 66px;
   padding: 0;
@@ -341,20 +393,20 @@ button.nb-longbox {
   transform: translateY(-6px);
 }
 /*
- * NEO-765: in a sorted box the face itself lifts, so the art, the focus or
+ * NEO-765: in a whole-card box the face itself lifts, so the art, the focus or
  * found ring and the quantity badge move together (the art lifting alone would
  * paint over the ring's top edge now the face no longer clips it). Hover is
  * read off the stationary card, not the face, or the lifting face would drop
  * the hover at its bottom edge and flicker.
  */
-.nb-box--sorted .nb-box-card:hover .nb-box-face,
-.nb-box--sorted .nb-box-face:focus-visible {
+.nb-box-card:hover .nb-box-face:not(.nb-box--pile *),
+.nb-box-face:focus-visible:not(.nb-box--pile *) {
   transform: translateY(-6px);
 }
-.nb-box--sorted .nb-box-face > :first-child,
-.nb-box--sorted .nb-box-card:hover .nb-box-face > :first-child,
-.nb-box--sorted .nb-box-face:hover > :first-child,
-.nb-box--sorted .nb-box-face:focus-visible > :first-child {
+.nb-box-face:not(.nb-box--pile *) > :first-child,
+.nb-box-card:hover .nb-box-face:not(.nb-box--pile *) > :first-child,
+.nb-box-face:hover:not(.nb-box--pile *) > :first-child,
+.nb-box-face:focus-visible:not(.nb-box--pile *) > :first-child {
   transform: none;
 }
 /*
@@ -436,6 +488,7 @@ button.nb-longbox {
   line-height: 16px;
 }
 .nb-box-row-pick {
+  scroll-margin-bottom: calc(var(--nb-tray-h, 0px) + 16px);
   width: 72px;
   min-height: 28px;
   padding: 0 4px;
@@ -488,7 +541,7 @@ button.nb-longbox {
   border-color: var(--neon-green-text);
 }
 .nb-box-unsorted .nb-box-cards {
-  padding: 8px 0 0;
+  padding: 14px 0 0;
 }
 .nb-box-unsorted .nb-box-row-pick {
   border-color: var(--control);
@@ -505,7 +558,7 @@ button.nb-longbox {
 @media (prefers-reduced-motion: reduce) {
   .nb-boxspine,
   .nb-box-face > :first-child,
-  .nb-box--sorted .nb-box-face,
+  .nb-box-face:not(.nb-box--pile *),
   .nb-box-row {
     animation: none;
     transition: none;
@@ -682,6 +735,34 @@ button.nb-longbox {
   border-left: 1px solid var(--kraft-hi);
   pointer-events: none;
 }
+/*
+ * NEO-815: dense (cards stepping by under `SEAM_AT`, a pixel or less each): a seam per card cannot resolve and would
+ * turn the pile to mud. The pile is one texture on the row's list instead, light stock with a seam every 3px and a
+ * fainter one every 7px so it does not read as a barcode, under the cards (an edge draws nothing of its own, so the list shows through each, and the whole cards of the
+ * pile, the front card and a focused or found one among them, stand on top of it). It covers the height of a face (a whole card,
+ * 72*7/5, in every box), from the bottom in a sorted box (its tiles stand on the floor) and from the top otherwise. A spread-out section
+ * wraps the row (`--wrap`) and leaves it be: the texture would cross lines that hold other cards.
+ */
+.nb-box-cards--dense:not(.nb-box-cards--wrap) {
+  --face-h: calc(72px * 7 / 5);
+  background-image:
+    linear-gradient(to bottom, rgba(58, 50, 38, 0.18), transparent 25%),
+    repeating-linear-gradient(to right, transparent 0 5px, rgba(58, 50, 38, 0.5) 5px 6px, transparent 6px 7px),
+    repeating-linear-gradient(to right, var(--kraft-stock) 0 2px, var(--kraft-seam) 2px 3px);
+  background-size: 100% var(--face-h);
+  background-repeat: no-repeat;
+  background-position: left top;
+  background-origin: content-box;
+  background-clip: content-box;
+}
+.nb-box--sorted .nb-box-cards--dense:not(.nb-box-cards--wrap) {
+  background-position: left bottom;
+}
+.nb-box-cards--dense:not(.nb-box-cards--wrap) .nb-box-edge {
+  background: none;
+  box-shadow: none;
+}
+
 /* A section's front card: the one first in the row, or right after a divider. */
 .nb-box-cards--edge > .nb-box-card[data-pile]:first-child,
 .nb-box-cards--edge > .nb-box-divcard[data-pile] + .nb-box-card[data-pile] {
@@ -773,6 +854,12 @@ button.nb-longbox {
 }
 .nb-box-divcard-press:focus-visible {
   outline: none;
+}
+/* An open divider the keyboard is on keeps its pressed-in ring inside the edge along with the focus ring (more specific than both rules above). */
+.nb-box-divcard:has(.nb-box-divcard-press[aria-expanded="true"]:focus-visible) {
+  box-shadow:
+    0 0 0 2px #fff,
+    inset 0 0 0 2px currentColor;
 }
 
 /* The row's left column as a button: the divider, pressable. */

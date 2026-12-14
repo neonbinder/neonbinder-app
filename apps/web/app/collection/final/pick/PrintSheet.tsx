@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { playerNames } from "../data/labels";
 import { SPORT_LINE, VARIANT_STRIPE, sportHue } from "./colours";
-import { cardFacts, isPulled, NOT_IN_NB, orderLabel, VARIANT_ROLE_LABEL, type PickRow, type PickSection } from "./model";
+import { cardFacts, isPulled, NOT_IN_NB, orderLabel, shownVariantName, VARIANT_ROLE_LABEL, type PickRow, type PickSection } from "./model";
 
 /**
  * NEO-500 — the printed pick sheet: the screen's rows as a dense list, one
@@ -49,7 +49,7 @@ export function usePrinting(): boolean {
 function variantText(row: PickRow): string {
   const facts = cardFacts(row);
   if (!facts) return "";
-  return [facts.role && VARIANT_ROLE_LABEL[facts.role], facts.variantWord, facts.variantName].filter(Boolean).join(" ");
+  return [facts.role && VARIANT_ROLE_LABEL[facts.role], facts.variantWord, shownVariantName(facts)].filter(Boolean).join(" ");
 }
 
 function markersText(row: PickRow): string {

@@ -694,6 +694,45 @@ describe("myStatus", () => {
     );
   });
 
+  test("NEO-816: the variation reads the Display Name when one is typed, and an insert the parallel already says is not said twice", async () => {
+    const s = await setup();
+    await record(s, { variantId: s.fx.goldId, problems: [{ cardId: s.fx.gold1, reason: "noLink" }] });
+    const r = await s.me.mutation(api.syncReports.report, { variantId: s.fx.goldId, platform: "bsc" });
+    const variation = async () => (await s.me.query(api.syncReports.myStatus, { id: r.id }))!.cards[0].variation;
+    expect(await variation()).toBe("Gold Refractor");
+
+    // An insert row: its Display Name in place of its full name.
+    await s.t.run((ctx) => ctx.db.patch(s.fx.goldId, { metadata: { displayName: "Gold" } }));
+    expect(await variation()).toBe("Gold");
+
+    // A parallel under an insert: both names, the insert once.
+    const parallelId = await s.t.run(async (ctx) => {
+      const id = await ctx.db.insert("selectorOptions", {
+        level: "parallel",
+        value: "Gold Wave",
+        parentId: s.fx.futureStarsId,
+        platformData: {},
+        isCustom: false,
+        children: [],
+        lastUpdated: 0,
+      } as never);
+      await ctx.db.patch(s.fx.gold1, { selectorOptionId: id });
+      return id;
+    });
+    expect(await variation()).toBe("Future Stars Gold Wave");
+    // The parallel's own name opens with the insert's whole name: the insert is dropped.
+    await s.t.run((ctx) => ctx.db.patch(parallelId, { value: "Future Stars Gold Wave" }));
+    expect(await variation()).toBe("Future Stars Gold Wave");
+    // Display Names stand in for both, and the repeat rule reads the insert's Display Name too.
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(s.fx.futureStarsId, { metadata: { displayName: "Stars" } });
+      await ctx.db.patch(parallelId, { metadata: { displayName: "Gold Wave" } });
+    });
+    expect(await variation()).toBe("Stars Gold Wave");
+    await s.t.run((ctx) => ctx.db.patch(parallelId, { metadata: { displayName: "Stars Gold Wave" } }));
+    expect(await variation()).toBe("Stars Gold Wave");
+  });
+
   test("a base card has no variation; a held-back list cut at the writer's cap never says listed", async () => {
     const s = await setup();
     const rec = await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });

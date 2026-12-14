@@ -62,9 +62,16 @@ function standIn(parts: {
   cardNumber: string;
   players: { name: string; nameOnCard?: string }[];
   cardName?: string;
-  variant: { kind: Card["variant"]["kind"]; name: string | null; insertName: string | null };
+  variant: {
+    kind: Card["variant"]["kind"];
+    name: string | null;
+    insertName: string | null;
+    /** NEO-816 — the operator-typed Display Names, when the server sent them. */
+    displayName?: string | null;
+    insertDisplayName?: string | null;
+  };
 }): Card {
-  const { kind, name, insertName } = parts.variant;
+  const { kind, name, insertName, displayName = null, insertDisplayName = null } = parts.variant;
   const finish = finishForVariant({ kind, name, insertName });
   return {
     id: "packing",
@@ -81,6 +88,8 @@ function standIn(parts: {
       kind,
       name,
       insertName,
+      displayName,
+      insertDisplayName,
       printRun: null,
       order: 0,
       path: { typeId: "", variantId: null, subVariantId: null },

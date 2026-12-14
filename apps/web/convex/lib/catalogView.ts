@@ -25,6 +25,7 @@ import type { Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { variantTypeKind, type VariantTypeKind } from "../variantRole";
+import { typedDisplayName } from "../variantDisplayName";
 import { RULE_FEATURES } from "../../lib/collection/binder-rule";
 import { cardTraits, hasAttribute } from "./cardAttributes";
 import {
@@ -122,6 +123,18 @@ export const variantRefValidator = v.object({
   cardCount: v.union(v.number(), v.null()),
   /** The stored count of its regular (non-variation) cards; null when never counted. */
   baseCardCount: v.union(v.number(), v.null()),
+  /**
+   * NEO-816 — the operator-typed Display Name on an insert or parallel row
+   * (`metadata.displayName`); absent when none was typed. A collector-facing
+   * label shows it in place of `name`.
+   */
+  displayName: v.optional(v.string()),
+  /**
+   * NEO-816 — the Display Name of the insert a parallel-level row sits under
+   * (read from the chain); absent when the row has no insert above it or the
+   * insert has none.
+   */
+  insertDisplayName: v.optional(v.string()),
 });
 
 /** NEO-743 — every chip is a feature; in step with `RULE_FEATURES` (`lib/collection/binder-rule.ts`). */
@@ -367,6 +380,9 @@ export class CatalogReader {
       return null;
     }
     const variantType = chain.get("variantType");
+    const displayName = typedDisplayName(self);
+    const insertDisplayName =
+      self.level === "parallel" ? typedDisplayName(chain.get("insert")) : undefined;
     return {
       _id: self._id,
       level: self.level,
@@ -377,6 +393,8 @@ export class CatalogReader {
       parallel: node(chain.get("parallel")),
       cardCount: self.cardCount ?? null,
       baseCardCount: self.nonVariationCardCount ?? null,
+      ...(displayName ? { displayName } : {}),
+      ...(insertDisplayName ? { insertDisplayName } : {}),
     };
   }
 
