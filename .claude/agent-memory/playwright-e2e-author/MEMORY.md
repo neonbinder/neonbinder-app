@@ -282,7 +282,7 @@
 - [Sets to Build tab, set deep link](patterns_sets_to_build_list_and_set_deep_link.md) — NEO-780 /admin/sets-to-build tab; 50 newest; never follow a seed row; ?set= on 2024 Topps Chrome; NEO-779 hand card stays Set up, Sync on Topps Graphite
 - [Sync plants need a cold column](patterns_selector_sync_plants_need_a_cold_column.md) — warm/no-ids paths skip the fork; covering specs per branch; convex logs on macOS
 - [Set Up link-mode fixture](patterns_set_up_wizard_link_mode_fixture.md) — refused sync + Custom Base; first build parks; relink footer; Base line needs an SL slot
-- [NEO-774 lost create](patterns_neo774_myslabs_lost_create_and_held_panel.md) — fault before listable, run-1 gate, held line only via dashboard tile
+- [NEO-774/819 lost create](patterns_neo774_myslabs_lost_create_and_held_panel.md) — fault before listable; adopt vs vacation hold (needs a live link); vacation off after List it
 - [dl stats, global seed rows](patterns_dl_stats_and_global_seed_rows.md) — term/definition toHaveText arrays; sole-writer singleton seed + afterEach; live error-context shows cleanup
 - [Shared capped list](patterns_shared_capped_list_judged_by_a_pre_sync_snapshot.md) — NEO-788: judge reads vs a pre-sync snapshot; crowded asserts exact cap; first read hard; label+sport keys
 - [No-Base set in the Set Up wizard](patterns_set_up_wizard_no_base_set_fixture.md) — hand-made, no recording; section pends in both Reconcile steps; make it its own parallel
