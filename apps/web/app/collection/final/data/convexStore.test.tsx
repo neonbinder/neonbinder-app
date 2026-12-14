@@ -6,6 +6,7 @@ import { isOptimisticId, OPTIMISTIC_ID_PREFIX } from "../lineKeys";
 import {
   BOX_LINES_AUTOLOAD,
   BOX_LINES_PAGE,
+  boxHasMoreLines,
   collectionCopiesIn,
   collectionCopiesOfCards,
   ScopeProvider,
@@ -3146,6 +3147,16 @@ describe("a box's lines and the cards behind them (NEO-815)", () => {
   it("the cap and the page are 5,000 lines and the server's 200", () => {
     expect(BOX_LINES_AUTOLOAD).toBe(5000);
     expect(BOX_LINES_PAGE).toBe(200);
+  });
+
+  it("boxHasMoreLines: a box of exactly the cap is whole when its stored count says so, and the read's word stands with no count", () => {
+    // The paginated read says "maybe more" until one more empty page; the stored count settles it.
+    expect(boxHasMoreLines(true, { lines: 5000 }, BOX_LINES_AUTOLOAD)).toBe(false);
+    expect(boxHasMoreLines(true, { lines: 5001 }, BOX_LINES_AUTOLOAD)).toBe(true);
+    expect(boxHasMoreLines(true, null, BOX_LINES_AUTOLOAD)).toBe(true);
+    expect(boxHasMoreLines(true, undefined, BOX_LINES_AUTOLOAD)).toBe(true);
+    // A read that says it is whole is whole, whatever a stale count says.
+    expect(boxHasMoreLines(false, { lines: 9000 }, BOX_LINES_AUTOLOAD)).toBe(false);
   });
 
   describe("useCards: the ids stay in the chunks they were first given", () => {

@@ -8,7 +8,7 @@ import { useMediaQuery, useReducedMotion } from "@/app/collection/prototypes/p2/
 import "@/app/collection/prototypes/p2/p2.css";
 import { hydrateCatalogCard, hydratePublicOwnCard } from "@/app/collection/final/data/convexStore";
 import { cardLabel } from "@/app/collection/final/data/labels";
-import { BOX_LINES_AUTOLOAD, BOX_LINES_PAGE } from "@/app/collection/final/data/store";
+import { BOX_LINES_AUTOLOAD, BOX_LINES_PAGE, boxHasMoreLines } from "@/app/collection/final/data/store";
 import { POCKETS_PER_PAGE, type Card, type Copy, type CopyPhotos } from "@/app/collection/final/data/types";
 import BinderDesk, { stepCount, stepOfPage, usePageTurnKeys, whereLabel } from "@/app/collection/final/binders/BinderDesk";
 import { ReadOnlyBoxDesk } from "@/app/collection/final/binders/BoxDesk";
@@ -770,7 +770,9 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
 
   const line = forSaleLine(header.count);
   // Dig deeper only past the cap: before it the box is still loading by itself.
-  const more = capped && (status === "CanLoadMore" || status === "LoadingMore");
+  // The stored count settles a box of exactly the cap: its last page is not known to be last until an empty read.
+  const more =
+    capped && (status === "CanLoadMore" || status === "LoadingMore") && boxHasMoreLines(true, header.count, lines);
   // One steady line from the first auto-loaded page to the last, not a flip on every page.
   const loadingMore = status === "LoadingMore" || (status === "CanLoadMore" && !capped);
   return (

@@ -101,6 +101,7 @@ import {
   collectionCopiesOfCards,
   BOX_LINES_AUTOLOAD,
   BOX_LINES_PAGE,
+  boxHasMoreLines,
   CONTAINER_COPIES_DEFAULT_LIMIT,
   emptyCopyDetails,
   inventoryCopiesOfCards,
@@ -1621,7 +1622,7 @@ export default function MyBindersTab({
                   box={container}
                   copies={listCopies}
                   cards={cards}
-                  truncated={!!listPage?.truncated}
+                  truncated={boxHasMoreLines(!!listPage?.truncated, container.count, listCopies.length)}
                   onMore={more}
                   onOpen={(card, copy) =>
                     openCard(card.id, {

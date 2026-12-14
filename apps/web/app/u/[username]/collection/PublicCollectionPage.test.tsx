@@ -1069,6 +1069,8 @@ describe("a shared box is the open box, read-only (NEO-804)", () => {
   const THIRD = { key: "c", quantity: 1, slot: 7, card: { ...CARD, _id: "card3", cardNumber: "3", players: [{ _id: "p3", name: "Third Page" }] } };
   const FIRST = { key: "a", quantity: 1, slot: 0, card: CARD };
   const AT_CAP = [FIRST, SECOND, THIRD];
+  // The box's stored count: more lines than the cap, so Dig deeper has something to dig for.
+  const MORE_THAN_CAP = { count: { copies: 40, lines: 10 } };
   const statusTexts = () => screen.getAllByRole("status").map((el) => el.textContent);
 
   it("loads itself a page at a time while under the cap, with no Dig deeper to press", () => {
@@ -1099,7 +1101,7 @@ describe("a shared box is the open box, read-only (NEO-804)", () => {
     redraw();
     expect(statusTexts()).toContain("Loading more cards…");
     // The page that reaches the cap: the box is as loaded as it will load by itself.
-    shareBox(AT_CAP);
+    shareBox(AT_CAP, MORE_THAN_CAP);
     redraw();
     expect(statusTexts()).not.toContain("Loading more cards…");
     expect(screen.getByRole("button", { name: "Dig deeper into Show box" })).toBeTruthy();
@@ -1109,7 +1111,7 @@ describe("a shared box is the open box, read-only (NEO-804)", () => {
     const loadMore = vi.fn();
     queries.status = "CanLoadMore";
     queries.loadMore = loadMore;
-    shareBox(AT_CAP);
+    shareBox(AT_CAP, MORE_THAN_CAP);
     renderAt(BOX_URL);
     expect(loadMore).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Dig deeper into Show box" }));
@@ -1121,7 +1123,7 @@ describe("a shared box is the open box, read-only (NEO-804)", () => {
     const loadMore = vi.fn();
     queries.status = "LoadingMore";
     queries.loadMore = loadMore;
-    shareBox(AT_CAP);
+    shareBox(AT_CAP, MORE_THAN_CAP);
     renderAt(BOX_URL);
     fireEvent.click(screen.getByRole("button", { name: "Dig deeper into Show box" }));
     expect(loadMore).not.toHaveBeenCalled();
@@ -1130,6 +1132,29 @@ describe("a shared box is the open box, read-only (NEO-804)", () => {
     expect(statuses).toContain("Loading more cards…");
     // ...and the box's own spread status says nothing while that wait is on.
     expect(statuses.filter((text) => text !== "Loading more cards…").every((text) => text === "")).toBe(true);
+  });
+
+  // The paginated read only knows it is done after one more empty page, so a box of exactly the cap
+  // still reads "can load more": the stored count says whether it really can.
+  it("offers no Dig deeper for a box of exactly the cap lines when the stored count says that is all of them", () => {
+    queries.status = "CanLoadMore";
+    shareBox(AT_CAP, { count: { copies: 9, lines: 3 } });
+    renderAt(BOX_URL);
+    expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
+  });
+
+  it("offers Dig deeper for a box one line past the cap", () => {
+    queries.status = "CanLoadMore";
+    shareBox(AT_CAP, { count: { copies: 9, lines: 4 } });
+    renderAt(BOX_URL);
+    expect(screen.getByRole("button", { name: "Dig deeper into Show box" })).toBeTruthy();
+  });
+
+  it("keeps today's behaviour for a box that was never counted: the read's own word decides", () => {
+    queries.status = "CanLoadMore";
+    shareBox(AT_CAP, { count: null });
+    renderAt(BOX_URL);
+    expect(screen.getByRole("button", { name: "Dig deeper into Show box" })).toBeTruthy();
   });
 
   it("an exhausted box offers no Dig deeper, under the cap or at it", () => {
@@ -1147,7 +1172,7 @@ describe("a shared box is the open box, read-only (NEO-804)", () => {
     /** Dig deeper focused and pressed, the page loading, then the last page in (with `landed`, or nothing new). */
     async function digTo(landed: unknown[], { focused = true }: { focused?: boolean } = {}) {
       queries.status = "CanLoadMore";
-      shareBox(AT_CAP);
+      shareBox(AT_CAP, MORE_THAN_CAP);
       const redraw = renderAt(BOX_URL);
       const dig = screen.getByRole("button", { name: "Dig deeper into Show box" });
       expect(dig.getAttribute("aria-busy")).toBeNull();

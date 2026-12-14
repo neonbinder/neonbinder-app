@@ -353,6 +353,20 @@ export const CONTAINER_COPIES_DEFAULT_LIMIT = 300;
 export const BOX_LINES_AUTOLOAD = 5000;
 /** A box's lines per read (the server's `MAX_CONTAINER_PAGE`), and what one Dig deeper press adds past `BOX_LINES_AUTOLOAD`. */
 export const BOX_LINES_PAGE = 200;
+/**
+ * Whether a box has more lines to read than the `read` ones in hand. A paginated
+ * read only knows it is done after one more empty page, so a box of exactly
+ * `BOX_LINES_AUTOLOAD` lines would offer Dig deeper until pressed. The box's stored
+ * count settles it when there is one; with none, the read's own word (`truncated`) stands.
+ */
+export function boxHasMoreLines(
+  truncated: boolean,
+  stored: { lines: number } | null | undefined,
+  read: number,
+): boolean {
+  if (!truncated) return false;
+  return !stored || read < stored.lines;
+}
 /** `useSetCards` when no limit is asked for. */
 export const SET_CARDS_DEFAULT_LIMIT = 300;
 

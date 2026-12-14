@@ -117,6 +117,19 @@ describe("a print run in a native set select", () => {
     expect(screen.getByRole("option", { name: "Gold Refractor 1/1" })).toBeTruthy();
   });
 
+  it("shows a row's Display Name when one is set, the full name when not, and keeps the id as the value", () => {
+    renderSelect([
+      { ...row("a", "2024 Topps Chrome Refractor Gold"), displayName: "Gold" },
+      { ...row("b", "Silver Prizm", 5), displayName: "Silver" },
+      row("c", "Plain Parallel"),
+    ]);
+    const gold = screen.getByRole("option", { name: "Gold" }) as HTMLOptionElement;
+    expect(gold.value).toBe("a");
+    expect(screen.getByRole("option", { name: "Silver /5" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Plain Parallel" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /Refractor/ })).toBeNull();
+  });
+
   it("a row with no run reads exactly as before, and keeps its value", () => {
     renderSelect([row("a", "Silver Prizm"), row("b", "Gold Refractor", 5)]);
     const silver = screen.getByRole("option", { name: "Silver Prizm" }) as HTMLOptionElement;

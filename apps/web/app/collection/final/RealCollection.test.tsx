@@ -1686,6 +1686,8 @@ describe("the Sales tab (NEO-370)", () => {
       // A box that always holds more than it was asked for.
       return answer && { ...answer, truncated: true };
     };
+    // ...and its stored count agrees (the count settles a box of exactly the cap).
+    store.value.data.useContainers = () => CONTAINERS.map((c) => (c.id === "box-show" ? { ...c, count: { copies: 9000, lines: 9000 } } : c));
     renderAt("/inventory?tab=boxes&b=box-show", store);
     const dig = await screen.findByRole("button", { name: "Dig deeper into Show box" });
     expect(new Set(limits)).toEqual(new Set([5000]));
@@ -1703,6 +1705,41 @@ describe("the Sales tab (NEO-370)", () => {
     renderAt("/collection?tab=binders&b=binder-rainbow", store);
     await screen.findByRole("heading", { level: 2, name: "Ohtani rainbow" });
     expect(Math.max(...limits)).toBe(300);
+  });
+
+  describe("NEO-815: Dig deeper on a box the read cannot yet tell is whole", () => {
+    /** A box whose read says "maybe more" (it has not seen the empty page), holding `read` lines, with `count` stored. */
+    async function openBox(read: number, count: { copies: number; lines: number } | null) {
+      const store = makeStore();
+      const reader = store.value.data.useContainerCopies;
+      store.value.data.useContainerCopies = (id, options) => {
+        const answer = reader(id, options);
+        if (id !== "box-show" || !answer) return answer;
+        const copies = Array.from({ length: read }, (_, i) => ({ ...COPY_OHTANI, id: `line-${i}`, homeId: "box-show", homeKind: "box" as const, homeName: "Show box" }));
+        return { copies, truncated: true };
+      };
+      store.value.data.useContainers = () => CONTAINERS.map((c) => (c.id === "box-show" ? { ...c, count } : c));
+      renderAt("/inventory?tab=boxes&b=box-show", store);
+      await screen.findByRole("heading", { level: 2, name: "Show box" });
+    }
+    const dig = () => screen.queryByRole("button", { name: "Dig deeper into Show box" });
+
+    // Three lines stand in for the 5,000 (the rule is read-against-count; 5,000 tiles would time a happy-dom run out;
+    // the exact-5,000 case is pinned on the rule itself in convexStore.test.tsx).
+    it("offers nothing when the lines read are all the stored count says there are", async () => {
+      await openBox(3, { copies: 5, lines: 3 });
+      expect(dig()).toBeNull();
+    });
+
+    it("offers Dig deeper when the stored count says there is one line more", async () => {
+      await openBox(3, { copies: 5, lines: 4 });
+      expect(dig()).not.toBeNull();
+    });
+
+    it("keeps the read's own word when the box was never counted", async () => {
+      await openBox(3, null);
+      expect(dig()).not.toBeNull();
+    });
   });
 
   it("the flag alone is not enough: capabilities on but no listing half still hides the tab", () => {
