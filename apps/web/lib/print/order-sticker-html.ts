@@ -21,6 +21,13 @@
  * is tall enough for two. No caption prints the code full size.
  * The order number comes from a marketplace, so it is escaped as text.
  *
+ * ## Many stickers, one print (the Pick List's "Print QR stickers")
+ * `buildOrderStickers` lays a run of stickers out as one document, one 1in page
+ * each (`break-after: page` on every sticker but the last, so no blank page
+ * follows). Each page is the single sticker's markup with its own caption fitted
+ * to its own order (type size and wrapping inline on the page); the shop's logo
+ * is flattened once (`printOrderStickers`) and the same image sits on every page.
+ *
  * ## Nothing in the centre relies on transparency, a CSS filter or dithering
  * A thermal driver is 1-bit and rasterises what Chrome hands it. A transparent
  * image, or any element under a CSS `filter` or opacity, comes out as a solid
@@ -239,16 +246,13 @@ export interface OrderStickerOptions {
   caption?: StickerCaption;
 }
 
-/**
- * The sticker as a print document. Async only to keep the React server renderer out of the page's first load.
- * `logoUrl` is printed as it is, so a caller that wants the flattened print passes `flattenLogo`'s result.
- */
-export async function buildOrderSticker(options: OrderStickerOptions): Promise<PrintHtmlDocumentOptions> {
-  const { renderToStaticMarkup } = await import("react-dom/server");
-  const src = stickerLogoSrc(options.logoUrl);
+type RenderToStaticMarkup = (element: ReturnType<typeof createElement>) => string;
+
+/** One sticker's code (the SVG) and, with a logo, the `<img>` laid over its centre. Shared by the one-sticker and many-sticker pages. */
+function stickerCode(url: string, src: string | undefined, renderToStaticMarkup: RenderToStaticMarkup): { svg: string; img: string } {
   const svg = renderToStaticMarkup(
     createElement(QrCodeSvg, {
-      data: options.url,
+      data: url,
       size: SVG_SIZE,
       dotShape: "star",
       dotScale: DOT_SCALE,
@@ -259,13 +263,23 @@ export async function buildOrderSticker(options: OrderStickerOptions): Promise<P
         : { renderCenter: (box: { x: number; y: number; size: number }) => createElement(MarkCenter, box) }),
     }),
   );
-  const caption = stickerCaptionLine(options.caption);
-  const { start, size } = qrCenterBox({ data: options.url });
+  const { start, size } = qrCenterBox({ data: url });
   const pct = (n: number) => `${(n * 100).toFixed(3)}%`;
   const img = src
     ? `<img class="nb-sticker-logo" src="${escapeAttr(src)}" alt="" ` +
       `style="left:${pct(start)};top:${pct(start)};width:${pct(size)};height:${pct(size)}">`
     : "";
+  return { svg, img };
+}
+
+/**
+ * The sticker as a print document. Async only to keep the React server renderer out of the page's first load.
+ * `logoUrl` is printed as it is, so a caller that wants the flattened print passes `flattenLogo`'s result.
+ */
+export async function buildOrderSticker(options: OrderStickerOptions): Promise<PrintHtmlDocumentOptions> {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { svg, img } = stickerCode(options.url, stickerLogoSrc(options.logoUrl), renderToStaticMarkup);
+  const caption = stickerCaptionLine(options.caption);
   return {
     title: "Order QR sticker",
     bodyHtml:
@@ -273,6 +287,94 @@ export async function buildOrderSticker(options: OrderStickerOptions): Promise<P
       (caption ? `<div class="nb-sticker-caption">${escapeAttr(caption.text)}</div>` : "") +
       `</div>`,
     css: stickerCss(caption),
+    page: { widthIn: STICKER_1X1.widthIn, heightIn: STICKER_1X1.heightIn },
+  };
+}
+
+/** One sticker of a run: its link and, optionally, its caption. */
+export interface OrderStickerPage {
+  url: string;
+  caption?: StickerCaption;
+}
+
+/**
+ * The CSS for a run of stickers in one document: the one-sticker rules, with the
+ * caption's layout on a modifier class (a page with no caption keeps its code full
+ * size) and its type size and wrapping inline on each page, since every caption
+ * fits on its own. Each sticker is its own page: `break-after: page` on all but the
+ * last, so the roll never feeds a blank sticker at the end. `html, body` carry no
+ * fixed height here, or only the first page would show.
+ */
+function stickersCss(): string {
+  return `
+      html, body { width: ${STICKER_1X1.widthIn}in; }
+      .nb-sticker {
+        box-sizing: border-box;
+        width: ${STICKER_1X1.widthIn}in;
+        height: ${STICKER_1X1.heightIn}in;
+        padding: ${STICKER_1X1.paddingIn}in;
+        overflow: hidden;
+        background: #fff;
+        break-after: page;
+        page-break-after: always;
+        break-inside: avoid;
+      }
+      .nb-sticker:last-child { break-after: auto; page-break-after: auto; }
+      .nb-sticker-captioned { display: flex; flex-direction: column; align-items: center; }
+      .nb-sticker-code {
+        position: relative;
+        width: ${CONTENT_IN}in;
+        height: ${CONTENT_IN}in;
+      }
+      .nb-sticker-captioned .nb-sticker-code { width: ${CAPTION_CODE_IN}in; height: ${CAPTION_CODE_IN}in; flex: none; }
+      .nb-sticker-code svg { display: block; width: 100%; height: 100%; }
+      /* Thermal is 1-bit: the binder finder pattern's two neon fills print black, as on /print/qr. */
+      .nb-sticker-code svg rect[fill="#00D558"], .nb-sticker-code svg rect[fill="#00C2FF"] { fill: #000000 !important; }
+      /* The logo is flattened to opaque 1-bit black and white in JS (flattenLogo): no filter, no opacity, no transparency, and never resampled. */
+      .nb-sticker-logo { position: absolute; display: block; object-fit: contain; background: #fff; image-rendering: pixelated; }
+      /* The line under the code: plain black bold text on white; its size and wrapping are set on each page. */
+      .nb-sticker-caption {
+        box-sizing: border-box;
+        width: ${CONTENT_IN}in;
+        height: ${CAPTION_STRIP_IN.toFixed(2)}in;
+        padding-top: 0.015in;
+        overflow: hidden;
+        text-align: center;
+        color: #000;
+        background: #fff;
+        font-family: Arial, Helvetica, system-ui, sans-serif;
+        font-weight: 700;
+        line-height: 1;
+        overflow-wrap: anywhere;
+      }`;
+}
+
+/**
+ * Many stickers as one print document, one 1in page each, in the order given.
+ * Each page is the single sticker's markup, with its own caption fitted to its
+ * own order. `logoUrl` is shared by every page and printed as it is (pass
+ * `flattenLogo`'s result, flattened once).
+ */
+export async function buildOrderStickers(
+  stickers: readonly OrderStickerPage[],
+  logoUrl?: string,
+): Promise<PrintHtmlDocumentOptions> {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const src = stickerLogoSrc(logoUrl);
+  const pages = stickers.map(({ url, caption: asked }) => {
+    const { svg, img } = stickerCode(url, src, renderToStaticMarkup);
+    const caption = stickerCaptionLine(asked);
+    const style = caption ? ` style="font-size:${caption.pt}pt;white-space:${caption.wraps ? "normal" : "nowrap"}"` : "";
+    return (
+      `<div class="${caption ? "nb-sticker nb-sticker-captioned" : "nb-sticker"}"><div class="nb-sticker-code">${svg}${img}</div>` +
+      (caption ? `<div class="nb-sticker-caption"${style}>${escapeAttr(caption.text)}</div>` : "") +
+      `</div>`
+    );
+  });
+  return {
+    title: "Order QR stickers",
+    bodyHtml: pages.join(""),
+    css: stickersCss(),
     page: { widthIn: STICKER_1X1.widthIn, heightIn: STICKER_1X1.heightIn },
   };
 }
@@ -404,4 +506,15 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 export async function printOrderSticker(options: OrderStickerOptions): Promise<void> {
   const logoUrl = await flattenLogo(options.logoUrl);
   await printHtmlDocument(await buildOrderSticker({ url: options.url, logoUrl, caption: options.caption }));
+}
+
+/**
+ * Build every sticker as one document and open one print dialog for it. The
+ * shop's logo is flattened once and shared; one that can't be flattened prints
+ * the Mark. Nothing to print opens no dialog.
+ */
+export async function printOrderStickers(stickers: readonly OrderStickerPage[], logoUrl?: string): Promise<void> {
+  if (stickers.length === 0) return;
+  const flat = await flattenLogo(logoUrl);
+  await printHtmlDocument(await buildOrderStickers(stickers, flat));
 }

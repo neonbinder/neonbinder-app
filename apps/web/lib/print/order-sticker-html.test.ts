@@ -7,10 +7,12 @@ import { STICKER_1X1 } from "@/lib/shipping/label-formats";
 import { buildDocument, printHtmlDocument } from "./print-html";
 import {
   buildOrderSticker,
+  buildOrderStickers,
   CAPTION_CODE_IN,
   flattenLogo,
   flattenPixels,
   printOrderSticker,
+  printOrderStickers,
   stickerCaptionFontPt,
   stickerCaptionLine,
   stickerLogoSrc,
@@ -503,5 +505,149 @@ describe("flattenLogo and printing it", () => {
     expect(printed().bodyHtml).not.toContain("<img");
     expect(await flattenLogo("javascript:alert(1)")).toBeUndefined();
     expect(canvas.getContext).not.toHaveBeenCalled();
+  });
+});
+
+describe("many stickers in one document (the Pick List's Print QR stickers)", () => {
+  const URL_B = "https://neonbinder.io/track/ZyXwVuTsRqPoNmLkJiHgFe";
+  const pagesOf = (html: string) => html.match(/<div class="nb-sticker( nb-sticker-captioned)?">/g) ?? [];
+  const captions = (html: string) => [...html.matchAll(/<div class="nb-sticker-caption"[^>]*>([\s\S]*?)<\/div>/g)].map((m) => m[1]);
+
+  it("is one 1in page per sticker, in the order given, each with its own code", async () => {
+    const doc = await buildOrderStickers([
+      { url: URL_, caption: { platform: "eBay", orderNo: "12-34567" } },
+      { url: URL_B, caption: { platform: "BSC", orderNo: "100245" } },
+    ]);
+    expect(doc.title).toBe("Order QR stickers");
+    expect(doc.page).toEqual({ widthIn: 1, heightIn: 1 });
+    expect(pagesOf(doc.bodyHtml)).toHaveLength(2);
+    expect(doc.bodyHtml.match(/<svg\b/g)).toHaveLength(2);
+    expect(captions(doc.bodyHtml)).toEqual(["eBay #12-34567", "BSC #100245"]);
+    // Different links draw different codes.
+    const [a, b] = doc.bodyHtml.split(/(?=<div class="nb-sticker)/);
+    expect(a).not.toBe(b);
+    const html = buildDocument(doc);
+    expect(html).toMatch(/@page\s*\{\s*size: 1in 1in;\s*margin: 0;/);
+  });
+
+  it("breaks the page after every sticker but the last, and fixes no height on the body", async () => {
+    const { css } = await buildOrderStickers([{ url: URL_ }, { url: URL_B }]);
+    expect(css).toMatch(/\.nb-sticker \{[^}]*break-after: page;[^}]*page-break-after: always;/);
+    expect(css).toMatch(/\.nb-sticker:last-child \{ break-after: auto; page-break-after: auto; \}/);
+    expect(css).toMatch(/html, body \{ width: 1in; \}/);
+    expect(css).not.toMatch(/overflow: hidden; \}\s*\.nb-sticker \{/);
+    expect(css).not.toMatch(/html, body \{[^}]*height/);
+  });
+
+  it("fits each page's caption on its own", async () => {
+    const { bodyHtml } = await buildOrderStickers([
+      { url: URL_, caption: { platform: "eBay", orderNo: "1" } },
+      { url: URL_B, caption: { platform: "MySlabs", orderNo: "12-34567-89012" } },
+    ]);
+    const sizes = [...bodyHtml.matchAll(/class="nb-sticker-caption" style="font-size:([\d.]+)pt;white-space:(\w+)"/g)].map((m) => [Number(m[1]), m[2]]);
+    expect(sizes).toHaveLength(2);
+    expect(sizes[0][0]).toBe(stickerCaptionFontPt("eBay #1").pt);
+    expect(sizes[1][0]).toBe(stickerCaptionFontPt("MySlabs #12-34567-89012").pt);
+    expect(sizes[0][0]).toBeGreaterThan(sizes[1][0] as number);
+  });
+
+  it("drops the platform or wraps on a long number, per page", async () => {
+    const long = "9".repeat(40);
+    const { bodyHtml } = await buildOrderStickers([
+      { url: URL_, caption: { platform: "eBay", orderNo: long } },
+      { url: URL_B, caption: { platform: "eBay", orderNo: "5" } },
+    ]);
+    expect(captions(bodyHtml)).toEqual([`#${long}`, "eBay #5"]);
+    expect(bodyHtml).toContain("white-space:normal");
+    expect(bodyHtml).toContain("white-space:nowrap");
+  });
+
+  it("keeps a page with no caption full size beside a captioned one", async () => {
+    const { bodyHtml } = await buildOrderStickers([
+      { url: URL_, caption: { platform: "eBay", orderNo: "7" } },
+      { url: URL_B, caption: { platform: "eBay", orderNo: "  " } },
+      { url: URL_ },
+    ]);
+    expect(pagesOf(bodyHtml)).toEqual([
+      '<div class="nb-sticker nb-sticker-captioned">',
+      '<div class="nb-sticker">',
+      '<div class="nb-sticker">',
+    ]);
+    expect(captions(bodyHtml)).toEqual(["eBay #7"]);
+  });
+
+  it("escapes every page's caption, which a marketplace sent", async () => {
+    const { bodyHtml } = await buildOrderStickers([
+      { url: URL_, caption: { platform: "A&B", orderNo: `<i>"x` } },
+      { url: URL_B, caption: { platform: "eBay", orderNo: `<script>alert(1)</script>` } },
+    ]);
+    expect(bodyHtml).not.toContain("<script");
+    expect(bodyHtml).not.toContain("<i>");
+    expect(captions(bodyHtml)).toEqual(["A&amp;B #&lt;i&gt;&quot;x", "#&lt;script&gt;alert(1)&lt;/script&gt;"]);
+  });
+
+  it("shares one logo: the same print-safe image on every page, the Mark on none", async () => {
+    const { bodyHtml } = await buildOrderStickers([{ url: URL_ }, { url: URL_B }, { url: URL_ }], PNG);
+    expect(bodyHtml.match(/<img class="nb-sticker-logo" src="data:image\/png;base64,iVBORw0KGgo="/g)).toHaveLength(3);
+    expect(bodyHtml).not.toContain("nb-sticker-mark");
+    const plain = await buildOrderStickers([{ url: URL_ }, { url: URL_B }]);
+    expect(plain.bodyHtml.match(/class="nb-sticker-mark"/g)).toHaveLength(2);
+    expect(plain.bodyHtml).not.toContain("<img");
+    // An address that isn't allowed prints the Mark everywhere.
+    const refused = await buildOrderStickers([{ url: URL_ }], "javascript:alert(1)");
+    expect(refused.bodyHtml).toContain("nb-sticker-mark");
+  });
+
+  it("leaves the one-sticker page exactly as it was", async () => {
+    const one = await buildOrderSticker({ url: URL_, caption: { platform: "eBay", orderNo: "7" } });
+    expect(one.title).toBe("Order QR sticker");
+    expect(one.bodyHtml).toMatch(/^<div class="nb-sticker"><div class="nb-sticker-code"><svg/);
+    expect(one.bodyHtml).toContain('<div class="nb-sticker-caption">eBay #7</div>');
+    expect(one.css).toContain("html, body { width: 1in; height: 1in; overflow: hidden; }");
+    expect(one.css).not.toContain("break-after");
+  });
+
+  describe("printOrderStickers", () => {
+    it("opens one dialog for the whole run", async () => {
+      await printOrderStickers([{ url: URL_ }, { url: URL_B }]);
+      expect(printHtmlDocument).toHaveBeenCalledTimes(1);
+      const doc = vi.mocked(printHtmlDocument).mock.calls[0][0];
+      expect(pagesOf(doc.bodyHtml)).toHaveLength(2);
+    });
+
+    it("flattens the logo once and shares it", async () => {
+      class FakeImage {
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        naturalWidth = 200;
+        naturalHeight = 100;
+        crossOrigin: string | null = null;
+        set src(_: string) {
+          queueMicrotask(() => this.onload?.());
+        }
+      }
+      vi.stubGlobal("Image", FakeImage);
+      const side = 120;
+      const ctx = {
+        fillStyle: "",
+        fillRect: vi.fn(),
+        drawImage: vi.fn(),
+        getImageData: vi.fn(() => ({ data: new Uint8ClampedArray(side * side * 4) })),
+        putImageData: vi.fn(),
+      };
+      const canvas = { width: 0, height: 0, getContext: vi.fn(() => ctx), toDataURL: vi.fn(() => "data:image/png;base64,FLAT") };
+      vi.stubGlobal("window", { setTimeout, clearTimeout });
+      vi.stubGlobal("document", { createElement: vi.fn(() => canvas) });
+      await printOrderStickers([{ url: URL_ }, { url: URL_B }, { url: URL_ }], LOGO);
+      expect(canvas.toDataURL).toHaveBeenCalledTimes(1);
+      const { bodyHtml } = vi.mocked(printHtmlDocument).mock.calls[0][0];
+      expect(bodyHtml.match(/src="data:image\/png;base64,FLAT"/g)).toHaveLength(3);
+      expect(bodyHtml).not.toContain(LOGO);
+    });
+
+    it("opens no dialog when there is nothing to print", async () => {
+      await printOrderStickers([]);
+      expect(printHtmlDocument).not.toHaveBeenCalled();
+    });
   });
 });

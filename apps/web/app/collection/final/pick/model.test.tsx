@@ -16,6 +16,7 @@ import {
   compareBoxes,
   compareDefault,
   copiesLeft,
+  distinctOrders,
   filterRows,
   isPulled,
   listedTitle,
@@ -1211,5 +1212,25 @@ describe("NEO-590: filing a card-less sale by its title", () => {
     const rows = mergeLines([title("2024 Prizm Zork", FOOTBALL)]);
     expect(filterRows(rows, { text: "zork" })).toHaveLength(1);
     expect(filterRows(rows, { text: "#" })).toHaveLength(0);
+  });
+});
+
+describe("NEO-810: distinctOrders", () => {
+  const o = (id: string, venue: string, number: string): PickOrder => ({ id, venue, number });
+  const on = (order: PickOrder) => line(null, { order });
+
+  it("lists each order once, by id, in the natural order of its label", () => {
+    const orders = distinctOrders([
+      on(o("e10", "eBay", "12-10")),
+      on(o("b1", "BSC", "88213")),
+      on(o("e2", "eBay", "12-2")),
+      on(o("e10", "eBay", "12-10")),
+      on(o("b1", "BSC", "88213")),
+    ]);
+    expect(orders.map((x) => x.id)).toEqual(["b1", "e2", "e10"]);
+  });
+
+  it("is empty for an empty list", () => {
+    expect(distinctOrders([])).toEqual([]);
   });
 });
