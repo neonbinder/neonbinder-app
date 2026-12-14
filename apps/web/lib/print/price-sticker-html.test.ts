@@ -5,47 +5,43 @@ import qrcode from "qrcode-generator";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BinderFinderPattern } from "@/components/modules/QrCode/finder-patterns";
 import { QrCodeSvg, qrModuleCount } from "@/components/modules/QrCode/qr-code-svg";
-import { PRICE_STICKER_EC } from "@/lib/sale/sticker-link";
+import { PRICE_STICKER_EC, stickerUrl } from "@/lib/sale/sticker-link";
 import { buildDocument, printHtmlDocument } from "./print-html";
-import { embeddedQrFontCss } from "@/app/print/qr/embedded-font";
-import { PRINTER_DPI } from "./order-sticker-html";
+import { stickerCaptionFontPt } from "./order-sticker-html";
 import { buildPriceStickers, printPriceStickers } from "./price-sticker-html";
-import { priceZoneModules } from "./qr-price-zone";
 
 /**
- * NEO-831 — the price sticker: the order sticker's 1in page with the card's
- * whole-dollar price in the middle of the code, in the dollar-value QR's font.
+ * NEO-831 — the price sticker: `/print/qr`'s code, 0.84in at the top of a 1in
+ * page, with the card's whole-dollar price in the middle in the caption's
+ * Arial and the caption under it (the layout Jason approved on paper).
  */
 
 vi.mock("./print-html", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./print-html")>()),
   printHtmlDocument: vi.fn(async () => {}),
 }));
-vi.mock("@/app/print/qr/embedded-font", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/app/print/qr/embedded-font")>()),
-  embeddedQrFontCss: vi.fn(async () => "@font-face { font-family: 'Lexend'; src: url(data:font/woff2;base64,AAAA); }"),
-}));
 
 afterEach(() => vi.clearAllMocks());
 
 const URLS = [
-  "https://neonbinder.io/u/cards/sale?sku=AbCdEfGhIjKl",
-  "https://neonbinder.io/u/slabsandwax1/sale?sku=Zy_x-wVu9876",
-  "https://neonbinder.io/u/midwestcardcollector/sale?sku=Zy_x-wVu9876",
+  stickerUrl("cards", "AbCdEfGhIjKl"),
+  stickerUrl("slabsandwax1", "Zy_x-wVu9876"),
+  stickerUrl("midwestcardcollector", "Ab3dE5gH7jK9"),
 ];
 const PRICES = [3, 25, 125, 1250];
 
 const MARGIN = 2;
+const SIZE = 800;
+const CENTER_SIZE = 0.3; // QrCodeSvg's default, the one /print/qr draws with
 const pathCount = (svg: string) => (svg.match(/<path/g) ?? []).length;
 const svgOf = (bodyHtml: string) => /<svg[\s\S]*?<\/svg>/.exec(bodyHtml)?.[0] ?? "";
-const inchesOf = (declarations: string, name: string) => Number(new RegExp(`(?:^|[;\\s"])${name}:\\s*(-?[\\d.]+)in`).exec(declarations)?.[1]);
 
-/** The plain code (no centre), for counting what the centre cleared. */
+/** The code as `/print/qr` draws it, with no centre. */
 function plainSvg(url: string): string {
   return renderToStaticMarkup(
     createElement(QrCodeSvg, {
       data: url,
-      size: 800,
+      size: SIZE,
       dotShape: "star",
       dotScale: 0.85,
       finderPattern: BinderFinderPattern,
@@ -54,20 +50,32 @@ function plainSvg(url: string): string {
   );
 }
 
-/** jsQR on the code's matrix drawn at 6px a module, the zone cleared as the sticker clears it. */
-function decodes(url: string, zoneModules: number): boolean {
+/** Whether module (row, col) is one `QrCodeSvg` clears for its centre: the rule it applies to each dot's centre. */
+function inCentre(count: number): (row: number, col: number) => boolean {
+  const cell = SIZE / (count + MARGIN * 2);
+  const content = count * cell;
+  const start = MARGIN * cell + (content - content * CENTER_SIZE) / 2;
+  const end = start + content * CENTER_SIZE;
+  return (row, col) => {
+    const cx = (col + MARGIN + 0.5) * cell;
+    const cy = (row + MARGIN + 0.5) * cell;
+    return cx >= start && cx <= end && cy >= start && cy <= end;
+  };
+}
+
+/** jsQR on the code's matrix drawn at 6px a module, the centre cleared as the sticker clears it (or not at all). */
+function decodes(url: string, cleared: boolean): boolean {
   const qr = qrcode(0, PRICE_STICKER_EC);
   qr.addData(url);
   qr.make();
   const count = qr.getModuleCount();
+  const clear = inCentre(count);
   const scale = 6;
   const side = (count + MARGIN * 2) * scale;
   const px = new Uint8ClampedArray(side * side * 4).fill(255);
-  const lo = (count - zoneModules) / 2;
   for (let r = 0; r < count; r++) {
     for (let c = 0; c < count; c++) {
-      const inZone = zoneModules > 0 && r >= lo && r < lo + zoneModules && c >= lo && c < lo + zoneModules;
-      if (!qr.isDark(r, c) || inZone) continue;
+      if (!qr.isDark(r, c) || (cleared && clear(r, c))) continue;
       for (let y = 0; y < scale; y++) {
         for (let x = 0; x < scale; x++) {
           const i = (((r + MARGIN) * scale + y) * side + (c + MARGIN) * scale + x) * 4;
@@ -79,15 +87,15 @@ function decodes(url: string, zoneModules: number): boolean {
   return jsQR(px, side, side)?.data === url;
 }
 
-/** Dark data modules inside the zone: the dots the centre must clear (the finder zones hold none for these sizes). */
-function darkInZone(url: string, zoneModules: number): number {
+/** Dark data modules the centre clears (none sit in a finder zone at these sizes). */
+function darkInCentre(url: string): number {
   const qr = qrcode(0, PRICE_STICKER_EC);
   qr.addData(url);
   qr.make();
   const count = qr.getModuleCount();
-  const lo = (count - zoneModules) / 2;
+  const clear = inCentre(count);
   let n = 0;
-  for (let r = lo; r < lo + zoneModules; r++) for (let c = lo; c < lo + zoneModules; c++) if (qr.isDark(r, c)) n++;
+  for (let r = 0; r < count; r++) for (let c = 0; c < count; c++) if (qr.isDark(r, c) && clear(r, c)) n++;
   return n;
 }
 
@@ -95,12 +103,32 @@ describe("one price sticker", () => {
   it.each(URLS.flatMap((url) => PRICES.map((p) => [url, p] as const)))("%s at $%i decodes with its centre cleared and draws the price", async (url, dollars) => {
     const doc = await buildPriceStickers([{ url, dollars, caption: "#38 Griffey" }]);
     const svg = svgOf(doc.bodyHtml);
-    const { zoneModules } = priceZoneModules(url, PRICE_STICKER_EC);
-    expect(decodes(url, zoneModules)).toBe(true);
-    // The centre clears exactly the sized square, and the text is the price as QrCodeSvg draws it.
-    expect(pathCount(plainSvg(url)) - pathCount(svg)).toBe(darkInZone(url, zoneModules));
+    expect(decodes(url, true)).toBe(true);
+    // The centre clears exactly what /print/qr's default centre clears, and the text is the price as QrCodeSvg draws it.
+    expect(pathCount(plainSvg(url)) - pathCount(svg)).toBe(darkInCentre(url));
     expect(svg).toContain(`>${dollars}</tspan>`);
-    expect(svg).toContain('font-family="Lexend, sans-serif"');
+  });
+
+  it("is the short link at level H, the code /print/qr draws", async () => {
+    expect(PRICE_STICKER_EC).toBe("H");
+    for (const url of URLS) {
+      expect(url).toMatch(/^https:\/\/neonbinder\.io\/s\/[A-Za-z0-9_-]{12}$/);
+      const svg = svgOf((await buildPriceStickers([{ url, dollars: 25, caption: "x" }])).bodyHtml);
+      expect(svg.startsWith('<svg viewBox="0 0 800 800" width="800" height="800"')).toBe(true);
+    }
+  });
+
+  it("sets the price in the caption's Arial, with no embedded font", async () => {
+    const doc = await buildPriceStickers([{ url: URLS[0], dollars: 25, caption: "x" }]);
+    expect(doc.css).toContain(".nb-sticker-code svg text { font-family: Arial, Helvetica, system-ui, sans-serif !important; }");
+    expect(doc.css).toContain("font-family: Arial, Helvetica, system-ui, sans-serif;\n        font-weight: 700;");
+    expect(doc.css).not.toContain("@font-face");
+    expect(doc.css).not.toContain("Lexend");
+  });
+
+  it("prints the finder pattern's neon fills black", async () => {
+    const doc = await buildPriceStickers([{ url: URLS[0], dollars: 25, caption: "x" }]);
+    expect(doc.css).toContain('rect[fill="#00D558"], .nb-sticker-code svg rect[fill="#00C2FF"] { fill: #000000 !important; }');
   });
 
   it("draws the dollar sign for up to three digits and not for four, as the dollar-value code does", async () => {
@@ -116,34 +144,39 @@ describe("one price sticker", () => {
       const svg = svgOf(doc.bodyHtml);
       expect(svg).toBe(plainSvg(url));
       expect(svg).not.toContain("<text");
-      expect(decodes(url, 0)).toBe(true);
+      expect(decodes(url, false)).toBe(true);
     }
   });
 
-  it("sizes the code in whole printer dots, at least 4 a module, for every link", async () => {
+  it("lays the code 0.84in square at the top of the 1in page, at least 4 printer dots a module", async () => {
+    const doc = await buildPriceStickers([{ url: URLS[0], dollars: 25, caption: "#38 Griffey" }]);
+    expect(doc.css).toMatch(/\.nb-sticker-code \{ width: 0\.84in; height: 0\.84in; \}/);
+    expect(doc.css).toMatch(/\.nb-sticker \{[^}]*width: 1in;[^}]*height: 1in;[^}]*flex-direction: column;[^}]*align-items: center;/);
     for (const url of URLS) {
-      for (const dollars of [undefined, 25]) {
-        const doc = await buildPriceStickers([{ url, dollars, caption: "#38 Griffey" }]);
-        const side = inchesOf(doc.bodyHtml, "width") * PRINTER_DPI;
-        const modules = qrModuleCount({ data: url, errorCorrectionLevel: PRICE_STICKER_EC });
-        expect(Math.abs(side - Math.round(side))).toBeLessThan(0.01);
-        expect(Math.round(side) % modules).toBe(0);
-        expect(Math.round(side) / modules).toBeGreaterThanOrEqual(4);
-      }
+      const modules = qrModuleCount({ data: url, errorCorrectionLevel: PRICE_STICKER_EC });
+      expect((0.84 * 203) / modules).toBeGreaterThanOrEqual(4);
     }
   });
 
-  it("prints the caption as the line under the code, escaped", async () => {
+  it("prints the caption as the line under the code, escaped, in the order sticker's face and fitted size", async () => {
     const doc = await buildPriceStickers([{ url: URLS[0], dollars: 5, caption: "  #38   <b>Griffey</b> " }]);
-    expect(doc.bodyHtml).toContain('class="nb-sticker-caption"');
-    expect(doc.bodyHtml).toContain("#38 &lt;b&gt;Griffey&lt;/b&gt;");
+    const text = "#38 <b>Griffey</b>";
+    expect(doc.bodyHtml).toContain(`<div class="nb-sticker-caption" style="font-size:${stickerCaptionFontPt(text).pt}pt">#38 &lt;b&gt;Griffey&lt;/b&gt;</div>`);
     expect(doc.bodyHtml).not.toContain("<b>");
+    expect(doc.css).toMatch(/\.nb-sticker-caption \{[^}]*margin-top: 0\.02in;[^}]*font-weight: 700;[^}]*line-height: 1;/);
+    // The caption comes after the code, in the same page.
+    expect(doc.bodyHtml.indexOf("</svg>")).toBeLessThan(doc.bodyHtml.indexOf("nb-sticker-caption"));
   });
 
   it("wraps a caption too long for one line at 4pt rather than clipping it", async () => {
     const doc = await buildPriceStickers([{ url: URLS[0], dollars: 5, caption: "#RC-1234 Wolfeschlegelsteinhausenbergerdorff" }]);
-    expect(doc.bodyHtml).toContain("white-space:normal");
     expect(doc.bodyHtml).toContain("font-size:4pt");
+    expect(doc.css).toContain("white-space: normal;\n        overflow-wrap: anywhere;");
+  });
+
+  it("prints no caption line for an empty caption", async () => {
+    const doc = await buildPriceStickers([{ url: URLS[0], dollars: 5, caption: "   " }]);
+    expect(doc.bodyHtml).not.toContain("nb-sticker-caption");
   });
 
   it("carries no logo and no Mark, and no <img>", async () => {
@@ -154,33 +187,26 @@ describe("one price sticker", () => {
 });
 
 describe("a run", () => {
-  it("is one 1in page per sticker, in order, through the order sticker's own css and buildDocument", async () => {
-    const doc = await buildPriceStickers(
-      URLS.map((url, i) => ({ url, dollars: i === 1 ? undefined : 10 + i, caption: `#${i + 1} Name` })),
-      "@font-face { font-family: 'Lexend'; }",
-    );
+  it("is one 1in page per sticker, in order, titled for the print frame", async () => {
+    const doc = await buildPriceStickers(URLS.map((url, i) => ({ url, dollars: i === 1 ? undefined : 10 + i, caption: `#${i + 1} Name` })));
+    expect(doc.title).toBe("Price QR stickers");
     expect(doc.page).toEqual({ widthIn: 1, heightIn: 1 });
     expect(doc.bodyHtml.match(/class="nb-sticker"/g)).toHaveLength(3);
     expect(doc.bodyHtml.indexOf("#1 Name")).toBeLessThan(doc.bodyHtml.indexOf("#2 Name"));
-    expect(doc.css).toContain("@font-face { font-family: 'Lexend'; }");
+    expect(doc.bodyHtml.indexOf("#2 Name")).toBeLessThan(doc.bodyHtml.indexOf("#3 Name"));
     expect(doc.css).toContain(".nb-sticker:last-child { break-after: auto; page-break-after: auto; }");
     const html = buildDocument(doc);
     expect(html).toMatch(/@page\s*\{\s*size: 1in 1in;\s*margin: 0;/);
   });
 
-  it("opens one print dialog with the dollar-value QR's font embedded when a price is drawn", async () => {
+  it("opens one print dialog and fetches no font", async () => {
     await printPriceStickers([{ url: URLS[0], dollars: 5, caption: "x" }]);
-    expect(embeddedQrFontCss).toHaveBeenCalledTimes(1);
     expect(printHtmlDocument).toHaveBeenCalledTimes(1);
     const doc = vi.mocked(printHtmlDocument).mock.calls[0][0];
-    expect(doc.css).toContain("font-family: 'Lexend'");
+    expect(doc.css).not.toContain("@font-face");
   });
 
-  it("fetches no font for a run with no price, and opens no dialog for no stickers", async () => {
-    await printPriceStickers([{ url: URLS[0], caption: "x" }]);
-    expect(embeddedQrFontCss).not.toHaveBeenCalled();
-    expect(printHtmlDocument).toHaveBeenCalledTimes(1);
-    vi.clearAllMocks();
+  it("opens no dialog for no stickers", async () => {
     await printPriceStickers([]);
     expect(printHtmlDocument).not.toHaveBeenCalled();
   });

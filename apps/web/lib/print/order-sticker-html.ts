@@ -91,8 +91,8 @@ import { printHtmlDocument, type PrintHtmlDocumentOptions } from "./print-html";
 export const STICKER_MARK_VIEWBOX = { x: 58, y: 50, width: 236, height: 260 };
 
 /** The sale QR's own dot settings, copied from `app/print/qr/page.tsx`. */
-export const DOT_SCALE = 0.85;
-export const SVG_SIZE = 800;
+const DOT_SCALE = 0.85;
+const SVG_SIZE = 800;
 
 const INLINE_IMAGE_RE = /^data:image\/(png|jpeg|webp|gif)[;,]/i;
 
@@ -154,8 +154,6 @@ const CONTENT_IN = STICKER_1X1.widthIn - STICKER_1X1.paddingIn * 2;
 export const PRINTER_DPI = 203;
 /** The sticker's error correction: Q (not the sale QR's H) so the code is smaller and its modules bigger. */
 export const STICKER_EC_LEVEL = "Q" as const;
-/** The error correction levels a sticker is drawn at: Q for the order sticker, and either for the price sticker (`lib/sale/sticker-link.ts`). */
-export type StickerEcLevel = "Q" | "H";
 /** The caption's type range in points; the strip may hold less than the top (`StickerGeometry.captionMaxPt`). */
 const CAPTION_MIN_PT = 4;
 const CAPTION_MAX_PT = 8;
@@ -201,8 +199,8 @@ const dotsToIn = (dots: number) => dots / PRINTER_DPI;
  * (`CAPTION_EDGE_GAP_IN`) short of the page's edge. The left and top are snapped
  * to a dot: centred across; at the top with a caption, centred down without one.
  */
-export function stickerGeometry(url: string, lines: 0 | 1 | 2, ec: StickerEcLevel = STICKER_EC_LEVEL): StickerGeometry {
-  const modules = qrModuleCount({ data: url, errorCorrectionLevel: ec });
+export function stickerGeometry(url: string, lines: 0 | 1 | 2): StickerGeometry {
+  const modules = qrModuleCount({ data: url, errorCorrectionLevel: STICKER_EC_LEVEL });
   const reservedIn = lines === 0 ? 0 : CAPTION_PAD_TOP_IN + ((lines - 1 + CAPTION_REACH_EM) * CAPTION_MIN_PT) / 72;
   const fitDots = Math.floor((CONTENT_IN - reservedIn) * PRINTER_DPI + 1e-6);
   const plainDots = Math.floor(CONTENT_IN * PRINTER_DPI + 1e-6);
@@ -287,7 +285,7 @@ export function stickerCaptionLine(
 }
 
 /** A sticker's caption (what prints and its type) and where the code and caption sit. */
-export interface StickerLayout {
+interface StickerLayout {
   caption: { text: string; pt: number; wraps: boolean } | undefined;
   geometry: StickerGeometry;
 }
@@ -296,29 +294,22 @@ export interface StickerLayout {
  * Fit one sticker: whether the caption wraps decides how much room the code
  * leaves it, and the room left decides the largest type the one line may have.
  */
-export function stickerLayoutForLine(
-  url: string,
-  line: { text: string; pt: number; wraps: boolean } | undefined,
-  ec: StickerEcLevel = STICKER_EC_LEVEL,
-): StickerLayout {
-  const geometry = stickerGeometry(url, !line ? 0 : line.wraps ? 2 : 1, ec);
+function stickerLayout(url: string, asked: StickerCaption | undefined): StickerLayout {
+  const line = stickerCaptionLine(asked);
+  const geometry = stickerGeometry(url, !line ? 0 : line.wraps ? 2 : 1);
   const caption = line && !line.wraps ? { ...line, pt: Math.min(line.pt, geometry.captionMaxPt) } : line;
   return { caption, geometry };
-}
-
-function stickerLayout(url: string, asked: StickerCaption | undefined): StickerLayout {
-  return stickerLayoutForLine(url, stickerCaptionLine(asked));
 }
 
 const inches = (n: number) => `${n.toFixed(5)}in`;
 
 /** The code's box as declarations, so one rule (a single sticker) or one `style` attribute (a page of a run) carries it. */
-export function codeBoxDeclarations(g: StickerGeometry): string {
+function codeBoxDeclarations(g: StickerGeometry): string {
   return `left:${inches(g.leftIn)};top:${inches(g.topIn)};width:${inches(g.sideIn)};height:${inches(g.sideIn)}`;
 }
 
 /** The caption's box as declarations. */
-export function captionBoxDeclarations(g: StickerGeometry): string {
+function captionBoxDeclarations(g: StickerGeometry): string {
   return `top:${inches(g.captionTopIn)};height:${inches(g.captionHeightIn)}`;
 }
 
@@ -383,17 +374,10 @@ export interface OrderStickerOptions {
   caption?: StickerCaption;
 }
 
-export type RenderToStaticMarkup = (element: ReturnType<typeof createElement>) => string;
+type RenderToStaticMarkup = (element: ReturnType<typeof createElement>) => string;
 
 /** One sticker's code (the SVG) and, with a logo, the `<img>` laid over its centre. Shared by the one-sticker and many-sticker pages. */
-export function stickerCode(
-  url: string,
-  src: string | undefined,
-  renderToStaticMarkup: RenderToStaticMarkup,
-  /** The price sticker's own: its error correction level, and the text `QrCodeSvg` draws in a centre it clears to this size (no logo, no Mark, no `<img>`). */
-  own?: { ec: StickerEcLevel; center?: { text: string; imageSize: number } },
-): { svg: string; img: string } {
-  const ec = own?.ec ?? STICKER_EC_LEVEL;
+function stickerCode(url: string, src: string | undefined, renderToStaticMarkup: RenderToStaticMarkup): { svg: string; img: string } {
   const svg = renderToStaticMarkup(
     createElement(QrCodeSvg, {
       data: url,
@@ -401,18 +385,13 @@ export function stickerCode(
       dotShape: "star",
       dotScale: DOT_SCALE,
       finderPattern: BinderFinderPattern,
-      errorCorrectionLevel: ec,
+      errorCorrectionLevel: STICKER_EC_LEVEL,
       // A logo: clear the centre and lay the <img> over it. None: the Mark is drawn in the SVG.
-      ...(own
-        ? own.center
-          ? { centerText: own.center.text, centerImageSize: own.center.imageSize }
-          : {}
-        : src
-          ? { clearCenter: true }
-          : { renderCenter: (box: { x: number; y: number; size: number }) => createElement(MarkCenter, box) }),
+      ...(src
+        ? { clearCenter: true }
+        : { renderCenter: (box: { x: number; y: number; size: number }) => createElement(MarkCenter, box) }),
     }),
   );
-  if (own) return { svg, img: "" };
   const { start, size } = qrCenterBox({ data: url, errorCorrectionLevel: STICKER_EC_LEVEL });
   const pct = (n: number) => `${(n * 100).toFixed(3)}%`;
   const img = src
@@ -456,7 +435,7 @@ export interface OrderStickerPage {
  * a blank sticker at the end. `html, body` carry no fixed height here, or only
  * the first page would show.
  */
-export function stickersCss(): string {
+function stickersCss(): string {
   return `
       html, body { width: ${STICKER_1X1.widthIn}in; }
       .nb-sticker {
@@ -496,18 +475,6 @@ export function stickersCss(): string {
       }`;
 }
 
-/** One page of a run: the code (and its logo `<img>`) and the caption, each with its own box inline. Shared by the order and price sticker runs. */
-export function stickerPageHtml(svg: string, img: string, { caption, geometry }: StickerLayout): string {
-  const style = caption
-    ? ` style="${captionBoxDeclarations(geometry)};font-size:${caption.pt}pt;white-space:${caption.wraps ? "normal" : "nowrap"}"`
-    : "";
-  return (
-    `<div class="nb-sticker"><div class="nb-sticker-code" style="${codeBoxDeclarations(geometry)}">${svg}${img}</div>` +
-    (caption ? `<div class="nb-sticker-caption"${style}>${escapeAttr(caption.text)}</div>` : "") +
-    `</div>`
-  );
-}
-
 /**
  * Many stickers as one print document, one 1in page each, in the order given.
  * Each page is the single sticker's markup, with its own code size and its own
@@ -522,7 +489,15 @@ export async function buildOrderStickers(
   const src = stickerLogoSrc(logoUrl);
   const pages = stickers.map(({ url, caption: asked }) => {
     const { svg, img } = stickerCode(url, src, renderToStaticMarkup);
-    return stickerPageHtml(svg, img, stickerLayout(url, asked));
+    const { caption, geometry } = stickerLayout(url, asked);
+    const style = caption
+      ? ` style="${captionBoxDeclarations(geometry)};font-size:${caption.pt}pt;white-space:${caption.wraps ? "normal" : "nowrap"}"`
+      : "";
+    return (
+      `<div class="nb-sticker"><div class="nb-sticker-code" style="${codeBoxDeclarations(geometry)}">${svg}${img}</div>` +
+      (caption ? `<div class="nb-sticker-caption"${style}>${escapeAttr(caption.text)}</div>` : "") +
+      `</div>`
+    );
   });
   return {
     title: "Order QR stickers",

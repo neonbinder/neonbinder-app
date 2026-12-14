@@ -87,7 +87,7 @@ describe("the dialog", () => {
       ["#38 Griffey", 38],
       ["#12 Jones", 3],
     ]);
-    expect(pages[0].url).toContain("slugger");
+    expect(pages[0].url).toContain("neonbinder.io/s/");
     expect(pages[0].url).toContain("tok-1");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });

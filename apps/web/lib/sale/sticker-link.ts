@@ -11,9 +11,9 @@
  */
 
 /** `full`: `https://neonbinder.io/u/<username>/sale?sku=<token>`; `short`: `https://neonbinder.io/s/<token>`. */
-export const STICKER_LINK_FORM: "full" | "short" = "full";
+export const STICKER_LINK_FORM: "full" | "short" = "short";
 /** The price sticker's error correction level. */
-export const PRICE_STICKER_EC: "Q" | "H" = "Q";
+export const PRICE_STICKER_EC: "Q" | "H" = "H";
 
 /** The host `/print/qr` writes its dollar-value links under (`app/print/qr/page.tsx`). */
 const STICKER_HOST = "https://neonbinder.io";

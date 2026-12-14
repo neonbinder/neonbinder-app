@@ -18,17 +18,17 @@ import {
 const TOKEN = "AbCdEfGhIjKl";
 
 describe("the defaults the print test settles", () => {
-  it("are the full link, and level Q", () => {
-    expect(STICKER_LINK_FORM).toBe("full");
-    expect(PRICE_STICKER_EC).toBe("Q");
-    expect(stickerUrl("cards", TOKEN)).toBe(`https://neonbinder.io/u/cards/sale?sku=${TOKEN}`);
+  it("are the short link, and level H", () => {
+    expect(STICKER_LINK_FORM).toBe("short");
+    expect(PRICE_STICKER_EC).toBe("H");
+    expect(stickerUrl("cards", TOKEN)).toBe(`https://neonbinder.io/s/${TOKEN}`);
     expect(priceCenterText(25)).toBe("25");
   });
 });
 
 describe("parseScannedLink", () => {
   it("round-trips what stickerUrl writes", () => {
-    expect(parseScannedLink(stickerUrl("cards", TOKEN))).toEqual({ kind: "sticker", token: TOKEN, username: "cards" });
+    expect(parseScannedLink(stickerUrl("cards", TOKEN))).toEqual({ kind: "sticker", token: TOKEN });
   });
 
   it("reads the full form on any host", () => {

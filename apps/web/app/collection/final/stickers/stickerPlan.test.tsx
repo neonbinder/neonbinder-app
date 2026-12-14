@@ -49,7 +49,7 @@ describe("pages", () => {
 
   it("carry the seller's sale link and the price", () => {
     const [page] = stickerPages(plan, true);
-    expect(page.url).toContain("slugger");
+    expect(page.url).toContain("neonbinder.io/s/");
     expect(page.url).toContain("tok-a");
     expect(page.dollars).toBe(25);
   });

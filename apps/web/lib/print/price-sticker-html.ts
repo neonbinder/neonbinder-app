@@ -1,37 +1,30 @@
 /**
  * NEO-831 — the card-show price sticker, as a printable run of 1 inch pages.
  *
- * A 1×1 inch sticker on the order sticker's thermal stock, one per card. It is
- * the order sticker's own page (`order-sticker-html.ts`: the 1in page, star dots
- * at 0.85, the binder finder pattern printed black, the code sized in whole
- * printer dots, one caption line fitted by `stickerCaptionFontPt`, wrapping
- * rather than clipping), through the same `buildDocument` the order sticker
- * prints with. What differs:
+ * A 1×1 inch sticker on the order sticker's thermal stock, one per card, laid
+ * out the way Jason approved on paper (the print test of 2026-12-14): the code
+ * is `/print/qr`'s own (`QrCodeSvg` with the props `app/print/qr/page.tsx`
+ * draws its dollar-value code with: star dots at 0.85, the binder finder
+ * pattern, the default centre size, centre text the bare digits), 0.84in square
+ * at the top of the page and running to its edges, with the caption under it.
  * - The centre is the card's whole-dollar price, drawn by `QrCodeSvg`'s
- *   `centerText` exactly as the dollar-value code on `/print/qr` draws its
- *   amount, in that code's real font (Lexend, embedded as `/print/qr` does,
- *   `embeddedQrFontCss`; never a fallback sans). No logo and no Mark.
+ *   `centerText` (it draws the "$"), set in the caption's own bold Arial. No
+ *   logo and no Mark.
  * - With no price (`dollars` absent, the price-free print) nothing is cleared
  *   and the code is whole.
- * - The cleared square is sized from the code's own RS blocks
- *   (`priceZoneModules`), not left at the default 0.3, so a price scans from a
- *   short link and a long one alike.
- * - The error correction is `PRICE_STICKER_EC` (`lib/sale/sticker-link.ts`),
- *   where the print test's answer lives; the order sticker stays at Q.
+ * - The caption is the order sticker's (`order-sticker-html.ts`): bold Arial,
+ *   one line fitted by `stickerCaptionFontPt`, wrapping rather than clipping.
+ * - The code's link and error correction level come from
+ *   `lib/sale/sticker-link.ts`, where the print test's answer lives.
  */
 
-import { embeddedQrFontCss } from "@/app/print/qr/embedded-font";
+import { createElement } from "react";
+import { BinderFinderPattern } from "@/components/modules/QrCode/finder-patterns";
+import { QrCodeSvg } from "@/components/modules/QrCode/qr-code-svg";
 import { PRICE_STICKER_EC, priceCenterText } from "@/lib/sale/sticker-link";
 import { STICKER_1X1 } from "@/lib/shipping/label-formats";
-import {
-  stickerCaptionFontPt,
-  stickerCode,
-  stickerLayoutForLine,
-  stickerPageHtml,
-  stickersCss,
-} from "./order-sticker-html";
+import { escapeAttr, stickerCaptionFontPt } from "./order-sticker-html";
 import { printHtmlDocument, type PrintHtmlDocumentOptions } from "./print-html";
-import { priceZoneModules } from "./qr-price-zone";
 
 /** One sticker of a run. */
 export interface PriceStickerPage {
@@ -43,32 +36,85 @@ export interface PriceStickerPage {
   caption: string;
 }
 
+/** The code's side on the page, in inches; the quiet zone is inside it. */
+const CODE_IN = 0.84;
+/** Air between the code and its caption. */
+const CAPTION_GAP_IN = 0.02;
+/** The caption's width: the page less the sticker's padding, as the order sticker's caption. */
+const CAPTION_WIDTH_IN = STICKER_1X1.widthIn - STICKER_1X1.paddingIn * 2;
+/** The caption's face, which the price is set in too. */
+const FONT_FAMILY = "Arial, Helvetica, system-ui, sans-serif";
+
 const squash = (raw: string) => raw.replace(/\s+/g, " ").trim();
+
+/** The run's stylesheet: one 1in page each, the code at the top and the caption under it. */
+function priceStickersCss(): string {
+  return `
+      html, body { width: ${STICKER_1X1.widthIn}in; }
+      .nb-sticker {
+        box-sizing: border-box;
+        width: ${STICKER_1X1.widthIn}in;
+        height: ${STICKER_1X1.heightIn}in;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        overflow: hidden;
+        background: #fff;
+        break-after: page;
+        page-break-after: always;
+        break-inside: avoid;
+      }
+      .nb-sticker:last-child { break-after: auto; page-break-after: auto; }
+      .nb-sticker-code { width: ${CODE_IN}in; height: ${CODE_IN}in; }
+      .nb-sticker-code svg { display: block; width: 100%; height: 100%; }
+      /* The price is set in the caption's face. */
+      .nb-sticker-code svg text { font-family: ${FONT_FAMILY} !important; }
+      /* Thermal is 1-bit: the binder finder pattern's two neon fills print black, as on /print/qr. */
+      .nb-sticker-code svg rect[fill="#00D558"], .nb-sticker-code svg rect[fill="#00C2FF"] { fill: #000000 !important; }
+      /* The line under the code: plain black bold text on white; its size is set on each page. It wraps rather than clips. */
+      .nb-sticker-caption {
+        box-sizing: border-box;
+        width: ${CAPTION_WIDTH_IN}in;
+        margin-top: ${CAPTION_GAP_IN}in;
+        text-align: center;
+        color: #000;
+        font-family: ${FONT_FAMILY};
+        font-weight: 700;
+        line-height: 1;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }`;
+}
 
 /**
  * The run as one print document, one 1in page each, in the order given.
- * `fontCss` is `embeddedQrFontCss()`'s answer, laid in the document so the
- * price prints in Lexend; it is an argument so the builder itself fetches nothing.
+ * Async only to keep the React server renderer out of the page's first load.
  */
-export async function buildPriceStickers(
-  pages: readonly PriceStickerPage[],
-  fontCss: string = "",
-): Promise<PrintHtmlDocumentOptions> {
+export async function buildPriceStickers(pages: readonly PriceStickerPage[]): Promise<PrintHtmlDocumentOptions> {
   const { renderToStaticMarkup } = await import("react-dom/server");
   const html = pages.map(({ url, dollars, caption }) => {
-    const center =
-      dollars === undefined
-        ? undefined
-        : { text: priceCenterText(dollars), imageSize: priceZoneModules(url, PRICE_STICKER_EC).centerImageSize };
-    const { svg } = stickerCode(url, undefined, renderToStaticMarkup, { ec: PRICE_STICKER_EC, center });
+    const svg = renderToStaticMarkup(
+      createElement(QrCodeSvg, {
+        data: url,
+        size: 800,
+        dotShape: "star",
+        dotScale: 0.85,
+        finderPattern: BinderFinderPattern,
+        errorCorrectionLevel: PRICE_STICKER_EC,
+        ...(dollars === undefined ? {} : { centerText: priceCenterText(dollars) }),
+      }),
+    );
     const text = squash(caption);
-    const line = text ? { text, ...stickerCaptionFontPt(text) } : undefined;
-    return stickerPageHtml(svg, "", stickerLayoutForLine(url, line, PRICE_STICKER_EC));
+    return (
+      `<div class="nb-sticker"><div class="nb-sticker-code">${svg}</div>` +
+      (text ? `<div class="nb-sticker-caption" style="font-size:${stickerCaptionFontPt(text).pt}pt">${escapeAttr(text)}</div>` : "") +
+      `</div>`
+    );
   });
   return {
     title: "Price QR stickers",
     bodyHtml: html.join(""),
-    css: `${fontCss}\n${stickersCss()}`,
+    css: priceStickersCss(),
     page: { widthIn: STICKER_1X1.widthIn, heightIn: STICKER_1X1.heightIn },
   };
 }
@@ -76,6 +122,5 @@ export async function buildPriceStickers(
 /** Build the run and open one print dialog for it. Nothing to print opens no dialog. */
 export async function printPriceStickers(pages: readonly PriceStickerPage[]): Promise<void> {
   if (pages.length === 0) return;
-  const fontCss = pages.some((p) => p.dollars !== undefined) ? await embeddedQrFontCss() : "";
-  await printHtmlDocument(await buildPriceStickers(pages, fontCss));
+  await printHtmlDocument(await buildPriceStickers(pages));
 }
