@@ -1,9 +1,10 @@
-// NEO-815 (R1): a box loads whole. Jason, 2026-12-13: "lets move the dig deeper
-// to be at 5000"; the owner's box AND a shared box read themselves to 5,000
-// LINES before "Dig deeper" is ever offered. A 320-line box is past the old
-// owner limit (300), the old public page (60) and one read (200 lines), so
-// both the owner and a signed-out visitor see every one of its 320 lines at
-// once, in their five rows, with no "Dig deeper".
+// NEO-815 (R1): a box of 2,000 lines or fewer loads whole. The owner's box AND
+// a shared box read themselves a page at a time to the end, and no box desk
+// offers "Dig deeper" any more (a box past 2,000 lines opens as row piles
+// instead: inventory-box-big-box-*). A 320-line box is past the old owner
+// limit (300), the old public page (60) and one read (200 lines), so both the
+// owner and a signed-out visitor see every one of its 320 lines at once, in
+// their five rows.
 //
 // The collector makes a box in the UI (and gives their account a public name,
 // as public-share-link.spec.ts does). 320 lines of one catalog card are seeded
@@ -14,9 +15,8 @@
 // R2 - what fails when the feature breaks:
 //   * The owner's box shows 320 card tiles and five "Row N, 64 cards" groups:
 //     an owner box that stops at 300 (the old limit) or at one 200-line read
-//     draws fewer tiles and offers "Dig deeper into <box>". The absence of Dig
-//     deeper is paired with the full tile count, and so is the owner's
-//     "Loading more cards…" line, which is gone once the box is whole.
+//     draws fewer tiles. The owner's "Loading more cards…" line, gone once the
+//     box is whole, is paired with the full tile count.
 //   * A long box hides none of its tiles. The back card of a stacked row's
 //     pile, focused, is drawn whole: its button holds the card face (role
 //     img), never a bare edge. A row spread by its button lays its tiles out
@@ -42,8 +42,9 @@
 // settings, so nothing moves into Unsorted.
 //
 // R3 - `inventory-box-settings-and-share` owns sharing a box and the visitor's
-// read-only page; this spec owns how much of a big box each of them loads.
-// `inventory-box-dig-deeper-past-5000-lines` owns the cap itself.
+// read-only page; this spec owns how much of a box of up to 2,000 lines each
+// of them loads. `inventory-box-big-box-owner-piles-and-spread` and
+// `inventory-box-big-box-visitor-piles-and-spread` own a box past 2,000 lines.
 import {
   clearBoxLines,
   createBox,
@@ -62,7 +63,7 @@ const LINES = 320;
 const ROWS = 5;
 
 test(
-  "Inventory: a 320-line box loads whole for its owner and for a visitor to its public link, with no Dig deeper",
+  "Inventory: a 320-line box loads whole for its owner and for a visitor to its public link",
   { tag: ["@collection"] },
   async ({ page, browser, baseURL, signIn, env, isMobile }) => {
     const boxName = `Whl${env.ATTEMPT_TOKEN}`;
@@ -106,7 +107,7 @@ test(
       seeded = LINES;
       await seedBoxLines(page, boxId, cardId, LINES);
 
-      // --- The owner: every line, no Dig deeper --------------------------------
+      // --- The owner: every line -----------------------------------------------
       // Opened fresh from the shelf, whose spine reads the stored count.
       await page.goto("/inventory?tab=boxes");
       const boxes = page.getByRole("list", { name: "Your boxes" });
@@ -123,7 +124,6 @@ test(
       for (let row = 1; row <= ROWS; row++) {
         await expect(rowGroup(row)).toBeVisible();
       }
-      await expect(page.getByRole("button", { name: `Dig deeper into ${boxName}`, exact: true })).toHaveCount(0);
       await expectAccessible(page, { label: "A 320-line box, the owner's, whole" });
 
       // --- A long box draws every tile it is asked for --------------------------
@@ -172,7 +172,6 @@ test(
         for (let row = 1; row <= ROWS; row++) {
           await expect(visitorBox.getByRole("group", { name: `Row ${row}, ${LINES / ROWS} cards`, exact: true })).toBeVisible();
         }
-        await expect(visitor.getByRole("button", { name: /^Dig deeper/ })).toHaveCount(0);
         await expect(visitor.getByRole("status").filter({ hasText: "Loading more cards…" })).toHaveCount(0);
         await expectAccessible(visitor, { label: "A 320-line public box, the visitor's, whole" });
       } finally {

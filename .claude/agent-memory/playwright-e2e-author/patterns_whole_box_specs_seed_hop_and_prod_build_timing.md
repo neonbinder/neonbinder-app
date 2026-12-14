@@ -1,6 +1,6 @@
 ---
 name: patterns-whole-box-specs-seed-hop-and-prod-build-timing
-description: NEO-815/816 box specs - /testing/seed-box-lines seeds and clears 1,000 lines a visit; a 5,000-tile box misses 20 s on dev Vite, judge it on a prod build via e2e-run --port; sorted-box divider and parallel handles
+description: NEO-815/816 box specs - /testing/seed-box-lines seeds and clears 1,000 lines a visit (unbuilt=1 leaves sections unbuilt); judge thousand-tile timing on a prod build via e2e-run --port; sorted-box divider and parallel handles
 metadata:
   type: pattern
 ---
@@ -25,8 +25,8 @@ hooked into `vite preview` ([[patterns-local-production-build-with-testing-sign-
 then `e2e-run run --port <that port>` (it uses a server already up on the port).
 A product plant for such a spec needs a rebuilt snapshot: rsync `apps/web`
 (no node_modules/playwright) to scratch, symlink node_modules, edit, build, serve.
-Put the 20 s on the tile COUNT, not on Dig deeper: the button shows when the
-data is in, long before the desk has drawn it.
+Dig deeper is gone from every box desk (Up for Trade keeps its own); a box past
+2,000 lines opens as row piles (big-box specs), and the 5,000-line spec was retired.
 
 **Handles.** A sorted box's parallel divider is the listitem
 `Insert parallel divider: <shown name>`; a tile is `<season> <set>[ <insert>] #<n>

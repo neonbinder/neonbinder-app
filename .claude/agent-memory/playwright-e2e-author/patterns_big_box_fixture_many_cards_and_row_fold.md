@@ -14,8 +14,18 @@ metadata:
   visit a multiple of 5), and a 200-line page is then exactly 8 whole cards. `catalogCards(page,
   checklist, n)` in support/collection.ts reads the ids off the drawers. Keep each card well under 200:
   leftover probe boxes on the worker's account may already hold lines of the same cards.
-- **A page that ends exactly at a row's end cannot know it** (cursor paging): Show more stays after the
-  400th of 400; one more press reads nothing, Show more goes, focus lands on the row's pile button.
+- **Show more goes with the press that lands the pile's last line** (since d2e4efe7): the desk compares the
+  window with the pile's counted lines, so after the 400th of 400 the button is gone and focus is on the
+  first card that press added (tile 201). No second, empty press. The old "Show more stays at a page that
+  ends exactly at the row's end" step is stale.
+- **Owner-spec plants that go RED (dev Vite, `plant --expect`, no reseed):** BigBoxDesk `focusInView(...added.id...)`
+  -> `void added` (nth(200) toBeFocused); drop `model.spread(null)` from `restack` (aria-expanded Expected
+  "false"); MyBindersTab `placeInBox` card lookup `(big ? undefined : cards)` ("That card is in Row 3");
+  `if (false)` over the owner's `<Building>` (Sorting… toBeVisible); `!win.done && !whole` -> `!win.done`
+  (Show more toHaveCount(0), owner and visitor).
+- **Unrelated reds naming "Your copies (N lines)" in a box you never made** = leftover probe copies on the
+  worker account (bootstrap's reset ran before they landed): `run --fresh`. The seed's fake-BSC clear can
+  time out (`requireFakeBscDone: TimeoutError`) after the data reset; one retry of `--fresh` went through.
 - **Share flip then navigate = lost save.** The visibility radio moves on the press; the save is out while
   the "Who can see this box" group is `aria-disabled`. Wait for `not.toHaveAttribute("aria-disabled",
   "true")` before `page.goto` elsewhere, or the visitor gets "Nothing to see here".

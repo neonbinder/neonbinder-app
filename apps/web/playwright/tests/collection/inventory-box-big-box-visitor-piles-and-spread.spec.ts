@@ -17,7 +17,7 @@
 //   1. A visitor (a fresh, signed-out context on the same device) opens the
 //      link: five piles named "Row N, <count> cards", stacked, no tile drawn.
 //   2. Row 2's pile spreads it: 200 tiles and "Show more of Row 2"; Show more
-//      adds the other 200.
+//      adds the other 200, and goes with that press (the row is whole).
 //   3. A card from the second page (tile 251) opens its top loader, and the
 //      address bar carries `card=` and `of=<the card's id>`. Back puts it down
 //      (the link goes) with the row still spread.
@@ -27,8 +27,8 @@
 // R2 - what fails when the feature breaks:
 //   * A visitor's box that never sorts, or is drawn whole, fails step 1 (the
 //     piles, and no tile while they are stacked).
-//   * A spread that reads more or fewer than 200, or a Show more that adds
-//     nothing, fails step 2.
+//   * A spread that reads more or fewer than 200, a Show more that adds
+//     nothing, or one that stays once the row is whole, fails step 2.
 //   * A card link without `of=` (the key alone cannot find a line that has not
 //     loaded) fails step 3's URL assert, and a reload that does not find the
 //     card fails step 4's dialog.
@@ -155,6 +155,8 @@ test(
         const showMore = row2.getByRole("button", { name: "Show more of Row 2", exact: true });
         await showMore.click();
         await expect(tiles(row2)).toHaveCount(2 * PAGE);
+        // The row is whole (400 of the pile's 400): Show more goes with the press that landed the last line.
+        await expect(showMore).toHaveCount(0);
 
         // --- 3. A card from the second page opens, and is a link ----------------
         const second = tiles(row2).nth(PAGE + 50);

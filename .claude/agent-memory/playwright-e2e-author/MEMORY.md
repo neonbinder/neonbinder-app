@@ -303,7 +303,7 @@
 - [Plant behind a same-action helper](patterns_plant_a_site_behind_a_helper_doing_the_same.md) — key the plant on the spec's minted prefix; seed first; read the > line
 - [Writer plant masked by reader filter](patterns_writer_plant_masked_by_reader_filter.md) — filter on read too: plant both halves; check the red line is past the planted step
 - [NEO-805 stacked box rows](patterns_neo805_stacked_box_rows_specs.md) — row button = group name; click covered card at its edge; IdTooltip eats 1st Escape; wrapped squeeze; Bulk box: prove sections whole by row membership
-- [Whole-box specs](patterns_whole_box_specs_seed_hop_and_prod_build_timing.md) — seed/clear hop, 5,000 tiles: judge on a prod build (--port), divider handles
-- [Big-box fixture](patterns_big_box_fixture_many_cards_and_row_fold.md) — NEO-815: seed many cards (200 lines/card cap), share-flip wait, picker move folds, Show more at exact end
+- [Whole-box specs](patterns_whole_box_specs_seed_hop_and_prod_build_timing.md) — seed/clear hop (unbuilt=1), judge big draws on a prod build (--port), divider handles
+- [Big-box fixture](patterns_big_box_fixture_many_cards_and_row_fold.md) — NEO-815: seed many cards (200 lines/card cap), share-flip wait, picker move folds, Show more goes at the pile total, owner plants
 - [Box tile draw, pick/packing reach](patterns_box_tile_draw_and_pick_packing_reach.md) — tile img proof, phone-only hairline, seed hops miss hand-made cards
 - [Focus park vs deferred tiles](patterns_focus_park_vs_deferred_tiles_and_prod_build_plants.md) — rAF park misses useDeferredValue tiles; round-trip busy uncatchable; prod-build plants

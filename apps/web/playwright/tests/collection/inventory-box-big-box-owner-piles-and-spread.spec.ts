@@ -20,11 +20,10 @@
 //      "Sorted.".
 //   2. From the keyboard: Tab from Row 1's pile reaches Row 2's, Enter spreads
 //      it: 200 tiles and "Show more of Row 2". Show more (Enter) adds the
-//      other 200 (the row's end) and the keyboard lands on the first card it
-//      added. A page that ends exactly at the row's end cannot know it, so
-//      Show more stays: one more press reads nothing, Show more goes and the
-//      keyboard lands on Row 2's pile. Escape from a card stacks the row and
-//      the keyboard is back on Row 2's pile.
+//      other 200 (the row's end): the window now holds every line the pile
+//      counts, so Show more goes with that press, and the keyboard lands on
+//      the first card it added. Escape from a card stacks the row and the
+//      keyboard is back on Row 2's pile.
 //   3. Spread again, one card's row picker files it into Row 3: the move is
 //      said ("<card> is in Row 3.") and both piles' names follow (Row 2, 399;
 //      Row 3, 401).
@@ -35,8 +34,8 @@
 //   * A big box drawn whole (the old desk) draws tiles in stacked rows: the
 //     zero-tile assert, paired with the five piles, fails.
 //   * A spread that reads more or fewer than 200, a Show more that adds
-//     nothing, stays after a press that read nothing, or leaves focus anywhere
-//     but the first added card (or, at the end, the pile) fails step 2 (the 201st tile: the desk draws a row in
+//     nothing, stays once the row is whole, or leaves focus anywhere but the
+//     first added card fails step 2 (the 201st tile: the desk draws a row in
 //     the order it reads it).
 //   * Escape that leaves the row spread, or drops focus, fails step 2.
 //   * A picker move that is not said, or piles whose names do not follow it,
@@ -155,16 +154,11 @@ test(
       await showMore.focus();
       await page.keyboard.press("Enter");
       await expect(tiles(row2)).toHaveCount(2 * PAGE);
-      // The keyboard lands on the first card the press added: the 201st tile.
-      await expect(tiles(row2).nth(PAGE)).toBeFocused();
-      // The row is whole (400 of 400), but a page that ends exactly at the row's end cannot tell (it reads by
-      // cursor), so Show more is still offered: a press reads nothing, Show more goes, and the keyboard goes to
-      // the row's pile button (the desk's "nothing is left" landing), never <body>.
-      await showMore.focus();
-      await page.keyboard.press("Enter");
+      // The row is whole (400 of the pile's 400): Show more goes with the press that landed the last line, no
+      // second press that reads nothing.
       await expect(showMore).toHaveCount(0);
-      await expect(tiles(row2)).toHaveCount(2 * PAGE);
-      await expect(row2Pile).toBeFocused();
+      // The keyboard lands on the first card the press added (the 201st tile), never <body> with its button gone.
+      await expect(tiles(row2).nth(PAGE)).toBeFocused();
       await expect(row2Pile).toHaveAttribute("aria-expanded", "true");
 
       // Escape from a card stacks the row, and the keyboard is back on its pile.
