@@ -11,12 +11,17 @@
 // row i mod 5, so Row 1 holds 1001 lines and Rows 2-5 1000 each. The box reads
 // its lines in row order, so the 5,000 it loads by itself are every line but
 // Row 5's last.
-//   1. Opened, the box loads itself to the cap and offers "Dig deeper into
-//      <box>": 5,000 tiles, "Row 5, 999 cards". Jason allowed 20 s for this
-//      "whole box loaded" step in this spec only (the plan's ruling, NEO-815);
-//      every other step keeps the 7 s budget.
-//   2. One press reads the one line left: 5,001 tiles, "Row 5, 1000 cards",
-//      and Dig deeper goes (an exhausted box offers none).
+//   1. Opened, the box says "Loading more cards…" in its one status line while
+//      it loads itself, then reaches the cap and offers "Dig deeper into
+//      <box>": 5,000 tiles, "Row 5, 999 cards", the status line empty. Jason
+//      allowed 20 s for this "whole box loaded" step in this spec only (the
+//      plan's ruling, NEO-815); every other step keeps the 7 s budget.
+//   2. One press (Enter, with focus on Dig deeper) reads the one line left:
+//      5,001 tiles, "Row 5, 1000 cards", Dig deeper goes (an exhausted
+//      box offers none), the status line empties, and focus, which Dig deeper
+//      held as it left, parks on the card the press added (`parkDigFocus` in
+//      MyBindersTab: the first added line, else the box heading), never
+//      <body>.
 //
 // R2 - what fails when the feature breaks:
 //   * A cap other than 5,000 lines (the old 300, or none) shows Dig deeper at
@@ -25,6 +30,13 @@
 //     exhausted, fails step 2 (its absence is paired with the 5,001 count).
 //   * Tiles are counted by role and name: a piled tile in a stacked row is
 //     still a button named for its card.
+//   * Focus lost to <body>, or parked on the heading when a card was added,
+//     fails the focus assert: the added card is Row 5's last tile (one card
+//     throughout, so box order keeps the read order and the 5,001st line is
+//     filed last in its row; its position is what a reader of the row meets).
+//   * A status line that never says it is loading, or still says so once the
+//     box is whole, fails its paired asserts. The desk's own sr-only status is
+//     a second role="status" on the page, so the line is matched by its text.
 //
 // Measured 2026-12-13 on a production build (what CI serves): 5,000 tiles in
 // 9.0 s desktop, 9.2 s mobile; the press 1.2 s. The dev server's React draws
@@ -33,8 +45,10 @@
 // never by raising the ceiling.
 //
 // Desktop and mobile: the same handles at both widths; nothing branches. Axe
-// runs on the new state's control (Dig deeper), light and dark: a whole-page
-// scan of 5,000 tiles is the 320-line spec's to make on a smaller box.
+// runs, light and dark, on each new state's part: Dig deeper at the cap, and
+// Row 5 (the row the press changed, holding the parked focus) after it. A
+// whole-page scan of 5,000 tiles is the 320-line spec's to make on a smaller
+// box.
 //
 // R7 - writes only the signed-in user's own rows (`collectionContainers`,
 // `collectionCopies`; the bootstrap reset clears the account). Reads the
@@ -110,6 +124,10 @@ test(
       const open = page.getByRole("region", { name: `${boxName}, open`, exact: true });
       const digDeeper = page.getByRole("button", { name: `Dig deeper into ${boxName}`, exact: true });
       const tiles = open.getByRole("button", { name: new RegExp(`#${escapeRe(one.number)} ${escapeRe(one.player)}`) });
+      // The owner's status line, by its text: the desk's sr-only status is a second role="status".
+      const loading = page.getByRole("status").filter({ hasText: /^Loading more cards…$/ });
+      // While the box reads itself page by page (25 reads, about 9 s measured), the line says so.
+      await expect(loading).toBeVisible();
       // Jason's ceiling for this one step, NEO-815 (2026-12-13, plan "Jason's rulings": "E2E cap spec:
       // 5,001-line box, 20 s budget for 'whole box loaded' in that one spec only"): 25 reads of 200 lines
       // and 5,000 tiles drawn, from the press on the spine. Voided if the cap or the page size changes.
@@ -119,15 +137,29 @@ test(
       await expect(digDeeper).toBeVisible();
       await expect(open.getByRole("group", { name: "Row 1, 1001 cards", exact: true })).toBeVisible();
       await expect(open.getByRole("group", { name: "Row 5, 999 cards", exact: true })).toBeVisible();
+      // At the cap the box has stopped loading itself: the line is empty (paired with Dig deeper shown).
+      await expect(loading).toHaveCount(0);
       await expectAccessible(page, { within: digDeeper, label: "A box past 5,000 lines, its Dig deeper" });
 
       // --- 2. One press reads the rest, and the button goes ----------------------
+      // From the keyboard, so Dig deeper holds focus when the last page lands and it leaves.
+      await digDeeper.focus();
+      await expect(digDeeper).toBeFocused();
       const pressed = Date.now();
-      await digDeeper.click();
+      await page.keyboard.press("Enter");
+      // Not asserted: Dig deeper busy (and the line saying so) while the press's page loads. That window is
+      // one read's round trip (the 1.2 s measured is mostly drawing tiles after it); a poll lands in it or
+      // not by the page's main-thread load (caught twice locally, missed once), and nothing in support/
+      // holds a query's answer to make it certain. The unit suite (RealCollection.test.tsx) pins it.
       await expect(tiles).toHaveCount(LINES);
       test.info().annotations.push({ type: "dig-deeper", description: `${LINES} tiles ${Date.now() - pressed} ms after the press` });
-      await expect(open.getByRole("group", { name: "Row 5, 1000 cards", exact: true })).toBeVisible();
+      const row5 = open.getByRole("group", { name: "Row 5, 1000 cards", exact: true });
+      await expect(row5).toBeVisible();
       await expect(digDeeper).toHaveCount(0);
+      await expect(loading).toHaveCount(0);
+      // Focus parks on the card the press added: Row 5's last tile (header, R2), not <body> or the heading.
+      await expect(row5.getByRole("button", { name: new RegExp(`#${escapeRe(one.number)} ${escapeRe(one.player)}`) }).last()).toBeFocused();
+      await expectAccessible(page, { within: row5, label: "A box dug to its last line, Row 5" });
       passed = true;
     } finally {
       // R7: empty the box through the hop, then delete it through the UI. Each step runs even when one
