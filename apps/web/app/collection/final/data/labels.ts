@@ -81,7 +81,7 @@ export function teamNames(card: Pick<Card, "teams">): string {
 }
 
 /** "Reggie White", or "A / B" on a multi-player card; "" when none is known. */
-export function playerNames(card: Pick<Card, "players">): string {
+export function playerNames(card: { players: readonly { name: string }[] }): string {
   return card.players.map((p) => p.name).join(" / ");
 }
 
@@ -171,14 +171,14 @@ function labelWith(card: Card, players: string): string {
 }
 
 /** "#4 Reggie White", "#13 Elly De La Cruz, Sliding variation": a card inside its own checklist. */
-export function shortCardName(card: Card): string {
+export function shortCardName(card: { cardNumber: string; cardVariation?: string | null; players: readonly { name: string }[] }): string {
   const players = playerNames(card);
   const base = `#${card.cardNumber}${players ? ` ${players}` : ""}`;
   return card.cardVariation ? `${base}, ${card.cardVariation} variation` : base;
 }
 
 /** "2024 Topps Chrome" or "2024 Topps Chrome Gold Refractor": the checklist a card is on. */
-export function setAndVariant(card: Card): string {
+export function setAndVariant(card: { set: Pick<SetRef, "season" | "name">; variant: VariantWordsOf }): string {
   const set = setLabel(card.set);
   return card.variant.kind === "base" ? set : `${set} ${variantLabel(card.variant)}`;
 }
