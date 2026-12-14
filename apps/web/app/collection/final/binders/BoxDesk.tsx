@@ -166,7 +166,7 @@ export default function BoxDesk({
   const tilesIn = (row: number) => (flow ? flow[row]?.length : rows[row]?.length) ?? 0;
   // What is spread out, said and planned (NEO-805): shared with a visitor's box (`useBoxStack`).
   // `said` also carries an Alt+arrow hop that has nowhere to go.
-  const stack = useBoxStack({ boxId: box.id, sorted, width, tilesIn, cards, unread: unreadLines(box.count, copies.length) });
+  const stack = useBoxStack({ boxId: box.id, sorted, width, tilesIn, cards, unread: unreadLines(box.count, copies.length, !truncated && !loadingMore) });
   const { setSaid, status, restack, spreadRow, toggleRow, planOf, slotOf, spreadOf } = stack;
 
   // After a move the card is drawn in another row (a new element), so focus
@@ -677,9 +677,13 @@ function hop(slot: number | undefined, dir: -1 | 1): number | null | undefined {
   return to === BOX_ROWS ? null : to;
 }
 
-/** NEO-815: the lines a box holds that its desk has not drawn yet, by the box's stored count (0 when it has none). */
-function unreadLines(count: ContainerCount | null | undefined, read: number): number {
-  return count ? Math.max(0, count.lines - read) : 0;
+/**
+ * NEO-815: the lines a box holds that its desk has not drawn yet, by the box's stored count (0 when it has none).
+ * Once the read is complete (no Dig deeper offered, no page on its way) nothing is left to read, whatever a stale
+ * or too-high stored count says: rows that fit are never held as edges for lines that can never arrive.
+ */
+function unreadLines(count: ContainerCount | null | undefined, read: number, complete: boolean): number {
+  return count && !complete ? Math.max(0, count.lines - read) : 0;
 }
 
 /**
@@ -918,7 +922,7 @@ export function ReadOnlyBoxDesk({
     width,
     tilesIn: (row) => lists[row]?.length ?? 0,
     cards,
-    unread: unreadLines(box.count, copies.length),
+    unread: unreadLines(box.count, copies.length, !truncated && !loadingMore),
   });
   const { status, restack, spreadRow, toggleRow, planOf, slotOf, spreadOf } = stack;
   const item = (copy: Copy, slot?: StackSlot, onSection?: () => void) => {

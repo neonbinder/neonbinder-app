@@ -59,16 +59,19 @@ function Visitor({
   sorted = false,
   onOpen,
   count,
+  reading = false,
 }: {
   copies: Copy[];
   cards: Card[];
   sorted?: boolean;
   onOpen: (card: Card, copy: Copy) => void;
   count?: { copies: number; lines: number };
+  /** A page is still on its way (the read is not complete). */
+  reading?: boolean;
 }) {
   return (
     <Theme>
-      <ReadOnlyBoxDesk box={count ? { ...BOX, count } : BOX} copies={copies} cards={byId(cards)} truncated={false} onMore={vi.fn()} onOpen={onOpen} sorted={sorted} />
+      <ReadOnlyBoxDesk box={count ? { ...BOX, count } : BOX} copies={copies} cards={byId(cards)} truncated={false} loadingMore={reading} onMore={vi.fn()} onOpen={onOpen} sorted={sorted} />
     </Theme>
   );
 }
@@ -200,9 +203,16 @@ describe("a visitor's stacked row in an unsorted box", () => {
     const settled = render(<Visitor copies={unsortedCopies} cards={unsortedCards} onOpen={vi.fn()} count={{ copies: 5, lines: 5 }} />);
     expect(settled.container.querySelectorAll(".nb-box-edge")).toHaveLength(0);
     settled.unmount();
-    render(<Visitor copies={unsortedCopies} cards={unsortedCards} onOpen={vi.fn()} count={{ copies: 65, lines: 65 }} />);
+    render(<Visitor copies={unsortedCopies} cards={unsortedCards} onOpen={vi.fn()} count={{ copies: 65, lines: 65 }} reading />);
     const edges = cardsIn(row(1)).map((t) => t.querySelector(".nb-box-edge") !== null);
     expect(edges).toEqual([false, true, true, true]);
+  });
+
+  it("once the read is complete a stored count above the lines loaded plans nothing: a row that fits draws whole faces (NEO-815)", () => {
+    measured.width = 150;
+    // The count says sixty more lines, but the read has finished (no page on its way, no Dig deeper): they never come.
+    render(<Visitor copies={unsortedCopies} cards={unsortedCards} onOpen={vi.fn()} count={{ copies: 65, lines: 65 }} />);
+    expect(row(1).querySelectorAll(".nb-box-edge")).toHaveLength(0);
   });
 
   it("a pile whose cards step by under two pixels is dense (NEO-815)", () => {

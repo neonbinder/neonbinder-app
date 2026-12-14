@@ -800,7 +800,7 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
               before.current = new Set(copies.map((c) => c.id));
               loadMore(BOX_LINES_PAGE);
             }}
-            loadingMore={status === "LoadingMore"}
+            loadingMore={loadingMore}
             onMoreGone={parkFocus}
             onOpen={openCard}
             sorted={header.sortBySet === true}

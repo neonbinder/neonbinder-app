@@ -70,6 +70,7 @@ function Desk({
   found = null,
   handlers,
   onDragStart,
+  reading = false,
 }: {
   box?: Container;
   copies: Copy[];
@@ -78,6 +79,8 @@ function Desk({
   found?: string | null;
   handlers: Handlers;
   onDragStart?: (e: DragStartEvent) => void;
+  /** A page is still on its way (the read is not complete). */
+  reading?: boolean;
 }) {
   const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 4 } }));
   return (
@@ -89,6 +92,7 @@ function Desk({
           copies={copies}
           cards={byId(cards)}
           truncated={false}
+          loadingMore={reading}
           found={found}
           draggingId={null}
           onPlace={handlers.onPlace as never}
@@ -712,12 +716,20 @@ describe("a stacked row in a box sorted by set", () => {
     settled.unmount();
     // The box holds sixty more lines, any of which could land in this row: the pile would be hairlines by the last page,
     // so it is never drawn whole and then swapped.
-    const loading = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} box={{ ...BOX, count: { copies: 65, lines: 65 } }} />);
+    const loading = render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} box={{ ...BOX, count: { copies: 65, lines: 65 } }} reading />);
     const edges = cardsIn(row(1)).map((t) => t.querySelector(".nb-box-edge") !== null);
     expect(edges).toEqual([false, true, true, true]);
     // The row is still drawn as it is now: the unread lines change what a card is drawn as, never where it stands.
     expect(row(1).querySelector("ul")!.style.getPropertyValue("--step")).toBe("19.33px");
     loading.unmount();
+  });
+
+  it("once the read is complete a stored count above the lines loaded plans nothing: a row that fits draws whole faces (NEO-815)", () => {
+    measured.width = 150;
+    // The count says sixty more lines, but the read has finished (no page on its way, no Dig deeper): they never come.
+    render(<Desk copies={unsortedCopies} cards={unsortedCards} handlers={handlers()} box={{ ...BOX, count: { copies: 65, lines: 65 } }} />);
+    expect(row(1).querySelectorAll(".nb-box-edge")).toHaveLength(0);
+    expect(cardsIn(row(1)).map((t) => t.querySelector(".nb-box-edge") !== null)).toEqual([false, false, false, false]);
   });
 
   it("a pile whose cards step by under two pixels is dense: one texture of seams on the list, not a seam per card (NEO-815)", () => {
