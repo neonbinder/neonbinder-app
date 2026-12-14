@@ -386,13 +386,21 @@ describe("findSlabByExternalId: the look before a re-POST", () => {
   const sku = "NB3-abc-R-A";
   const page = (n: number, from: number) => Array.from({ length: n }, (_, i) => ({ ...SLAB, id: from + i, external_id: `other-${from + i}` }));
 
+  /** The caller's answer to "does NB have a slab on this account that is, or may be, live", and how often it was asked. */
+  const holds = (answer: boolean) => {
+    const asked = vi.fn(async () => answer);
+    return { asked, options: { nbHoldsLiveSlabs: asked } };
+  };
+
   test("MySlabs' own search is tried first; an exact external_id on it is the answer", async () => {
+    const { asked, options } = holds(true);
     answers.push(json([{ ...SLAB, id: 9, external_id: "NB3-abc-R-AB" }, { ...SLAB, id: 10 }]));
-    const r = await findSlabByExternalId(noCredentialCalls, session(), sku);
+    const r = await findSlabByExternalId(noCredentialCalls, session(), sku, "for-sale", options);
     expect(r).toMatchObject({ ok: true, value: { kind: "found", slab: { id: "10", externalId: sku } } });
     expect(seen).toHaveLength(1);
     expect(seen[0].url.searchParams.get("query")).toBe(sku);
     expect(seen[0].url.searchParams.get("status")).toBe("for-sale");
+    expect(asked).not.toHaveBeenCalled();
   });
 
   test("when the search finds nothing the whole list is read, page by page, to its short last page", async () => {
@@ -401,21 +409,62 @@ describe("findSlabByExternalId: the look before a re-POST", () => {
     expect(r).toMatchObject({ ok: true, value: { kind: "found", slab: { id: "99" } } });
     expect(seen.map((s) => s.url.searchParams.get("page"))).toEqual(["1", "1", "2"]);
     expect(seen[1].url.searchParams.has("query")).toBe(false);
+    expect(seen.every((s) => s.url.searchParams.get("status") === "for-sale")).toBe(true);
   });
 
-  test("a for-sale list read to its end without the SKU is `unconfirmed`, never `absent` (MySlabs' own list answers empty for live slabs)", async () => {
+  test("a for-sale list read to its end without the SKU is `absent`", async () => {
+    const { asked, options } = holds(true);
     answers.push(json([]), json(page(50, 1)), json(page(3, 51)));
+    expect(await findSlabByExternalId(noCredentialCalls, session(), sku, "for-sale", options)).toEqual({ ok: true, value: { kind: "absent" } });
+    expect(seen).toHaveLength(3);
+    // A list with slabs in it is believed: NB's own slabs are never asked about.
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  test("an empty for-sale list with no live or posting NB slab on the account is `absent`", async () => {
+    const { asked, options } = holds(false);
+    answers.push(json([]), json([]));
+    expect(await findSlabByExternalId(noCredentialCalls, session(), sku, "for-sale", options)).toEqual({ ok: true, value: { kind: "absent" } });
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(seen).toHaveLength(2);
+  });
+
+  test("an empty for-sale list while NB has a live or posting slab is `unconfirmed`: MySlabs' list is not believed", async () => {
+    const { asked, options } = holds(true);
+    answers.push(json([]), json([]));
+    expect(await findSlabByExternalId(noCredentialCalls, session(), sku, "for-sale", options)).toEqual({ ok: true, value: { kind: "unconfirmed" } });
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+
+  test("with no answer about NB's slabs given, an empty for-sale list is not trusted", async () => {
+    answers.push(json([]), json([]));
     expect(await findSlabByExternalId(noCredentialCalls, session(), sku)).toEqual({ ok: true, value: { kind: "unconfirmed" } });
-    // An empty list, the common real answer, is no different.
+  });
+
+  test("the hint's empty answer never counts as the empty page 1: only the page scan's page 1 does", async () => {
+    const { asked, options } = holds(true);
+    // The hint is empty, the scan's page 1 has slabs and ends short: a list that answered.
+    answers.push(json([]), json(page(3, 1)));
+    expect(await findSlabByExternalId(noCredentialCalls, session(), sku, "for-sale", options)).toEqual({ ok: true, value: { kind: "absent" } });
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  test("only page 1 being empty counts: a list that ends with an empty page 2 is a list that answered", async () => {
+    const { asked, options } = holds(true);
+    answers.push(json([]), json(page(50, 1)), json([]));
+    expect(await findSlabByExternalId(noCredentialCalls, session(), sku, "for-sale", options)).toEqual({ ok: true, value: { kind: "absent" } });
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  test("the sold list: read to its end without the SKU is `absent`, an empty one too, and NB's slabs are never asked about", async () => {
+    const { asked, options } = holds(true);
+    answers.push(json([]), json(page(50, 1)), json(page(3, 51)));
+    expect(await findSlabByExternalId(noCredentialCalls, session(), sku, "sold", options)).toEqual({ ok: true, value: { kind: "absent" } });
+    expect(seen.every((s) => s.url.searchParams.get("status") === "sold")).toBe(true);
     seen = [];
     answers = [json([]), json([])];
-    expect(await findSlabByExternalId(noCredentialCalls, session(), sku)).toEqual({ ok: true, value: { kind: "unconfirmed" } });
-  });
-
-  test("the sold list is the only one that may say `absent`, and only after it was read to its end", async () => {
-    answers.push(json([]), json(page(50, 1)), json(page(3, 51)));
-    expect(await findSlabByExternalId(noCredentialCalls, session(), sku, "sold")).toEqual({ ok: true, value: { kind: "absent" } });
-    expect(seen.every((s) => s.url.searchParams.get("status") === "sold")).toBe(true);
+    expect(await findSlabByExternalId(noCredentialCalls, session(), sku, "sold", options)).toEqual({ ok: true, value: { kind: "absent" } });
+    expect(asked).not.toHaveBeenCalled();
   });
 
   test("a sold slab is found on the sold list", async () => {
@@ -427,8 +476,12 @@ describe("findSlabByExternalId: the look before a re-POST", () => {
     });
   });
 
-  test("a scan that cannot finish is a failure, never 'absent': a failed page, or too many pages", async () => {
-    answers.push(json([]), json(page(50, 1)), json({ detail: "boom" }, 500));
+  test("a scan that cannot finish is a failure, never 'absent': a failed hint, a failed page, or too many pages", async () => {
+    answers.push(json({ detail: "boom" }, 500));
+    expect(await findSlabByExternalId(noCredentialCalls, session(), sku)).toMatchObject({ ok: false, failure: { kind: "http", httpStatus: 500 } });
+
+    seen = [];
+    answers = [json([]), json(page(50, 1)), json({ detail: "boom" }, 500)];
     expect(await findSlabByExternalId(noCredentialCalls, session(), sku)).toMatchObject({ ok: false, failure: { kind: "http", httpStatus: 500 } });
 
     seen = [];
@@ -436,7 +489,7 @@ describe("findSlabByExternalId: the look before a re-POST", () => {
     for (let i = 0; i < MYSLABS_MAX_SCAN_PAGES; i += 1) answers.push(json(page(50, i * 50 + 1)));
     const capped = await findSlabByExternalId(noCredentialCalls, session(), sku);
     expect(capped).toMatchObject({ ok: false, failure: { kind: "bad_response" } });
-    expect(seen).toHaveLength(1 + MYSLABS_MAX_SCAN_PAGES);
+    expect(seen).toHaveLength(MYSLABS_MAX_SCAN_PAGES + 1);
   });
 });
 

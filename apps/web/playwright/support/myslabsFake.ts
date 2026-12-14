@@ -2,7 +2,7 @@
  * NEO-749: how a spec drives the worker's stand-in MySlabs seller: reads the
  * seller's key (to paste into the Credentials panel as a seller would), connects
  * the seller the way Save key does, reads the slabs NeonBinder put up there,
- * moves one through a sale, or runs the MySlabs sales poll now. Every test
+ * moves one through a sale, runs the MySlabs sales poll now, or puts the seller on vacation. Every test
  * deployment's MySlabs is the fake (services/fake-bsc, CONTRACT.md "Fake
  * MySlabs", `MYSLABS_ENVIRONMENT=fake`), one seller per test user, so nothing a
  * spec does here reaches a real marketplace or another shard. This is the one
@@ -22,7 +22,8 @@
  * worker's second page on `/testing/myslabs-fake?...` (the NEO-749 hop, which
  * calls `api.testing.getMyFakeMyslabsKey` / `connectMyFakeMyslabsSeller` /
  * `listMyMyslabsSlabs` / `markMyMyslabsSlab` / `pollMySalesNow` (and, for
- * `end`, the NEO-774 `?end=<slabId>` hop op) as that
+ * `end`, the NEO-774 `?end=<slabId>` hop op; for `vacation`, the NEO-819
+ * `setMyMyslabsVacation`) as that
  * worker), read its one status line and close it. The spec's own page is never
  * moved. It mirrors ./ebayFake.ts.
  *
@@ -34,6 +35,12 @@
  *
  *   await myslabsFake.setFaults([myslabsFault.refusal(MYSLABS_PATH.slabs, { method: "POST", cardId })]);
  *   await myslabsFake.setFaults([myslabsFault.lostCreate({ cardId, times: 1 })]); // NEO-774
+ *
+ * VACATION (NEO-819). `vacation(true)` makes the worker's fake seller answer an
+ * empty for-sale list, as MySlabs does for a seller on vacation; `vacation(false)`
+ * brings it back. The fixture does NOT undo it: a spec that turns it on turns it
+ * off before it ends (do it in a `finally`), and the pass's scripted reset also
+ * clears it.
  *
  * TEARDOWN. Only the faults (above): the fake keeps a seller's slabs and sales
  * in memory for the namespace until the scripted reset (a pass's seed) or a
@@ -117,8 +124,8 @@ export interface FakeSlab {
 export type SlabSale = "pending" | "paid" | "nonpayment";
 
 const STATUS = /^\[testing-myslabs-fake\] /;
-const DONE = /^\[testing-myslabs-fake\] (Seller connected\.|Seller key: |Slabs: |Slab \d+ marked |Slab \d+ ended\.|Slab \d+ tracking set\.|Polled: )/;
-const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|as|end|tracking|number)=|Testing mode)/;
+const DONE = /^\[testing-myslabs-fake\] (Seller connected\.|Seller key: |Slabs: |Slab \d+ marked |Slab \d+ ended\.|Slab \d+ tracking set\.|Polled: |Vacation mode (on|off)\.)/;
+const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|as|end|tracking|number|vacation)=|Testing mode)/;
 /**
  * One slab in the hop's list: `slab <id> <status> $<price> ship $<shipping>[ min $<minimum offer>] "<title>"`
  * (the `min` part since NEO-774, only when the slab carries a minimum offer).
@@ -216,6 +223,18 @@ export class MyslabsFake {
   async setTracking(slabId: string, trackingNumber: string): Promise<void> {
     if (!/^[1-9][0-9]*$/.test(slabId)) throw new Error(`Not a slab id: ${slabId}`);
     await this.hop(`tracking=${slabId}&number=${encodeURIComponent(trackingNumber)}`, `Slab ${slabId} tracking set.`);
+  }
+
+  /**
+   * NEO-819: put the worker's fake seller on vacation (`true`: its for-sale and
+   * no-status lists answer empty) or bring it back (`false`).
+   *
+   * Contract: ENTRY the worker is signed in. EXIT the fake holds the setting
+   * until the next call or the pass's reset; the fixture never undoes it.
+   */
+  async vacation(on: boolean): Promise<void> {
+    const word = on ? "on" : "off";
+    await this.hop(`vacation=${word}`, `Vacation mode ${word}.`);
   }
 
   /**

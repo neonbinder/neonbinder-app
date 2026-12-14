@@ -50,3 +50,4 @@ Radix, Tailwind, theming, sticky/scroll layout, wrapping, Clerk appearance and d
 - [wbr breaks inside nowrap](reference_wbr_breaks_inside_nowrap_use_a_real_space.md) — wrap-only-below-a-width: real space + container nowrap at the breakpoint; nowrap chip fixes its column's min-content
 - [OG image from real components](reference_og_image_render_from_real_components.md) — scratch Vite config + harness + Playwright shot; .p2-desk container-type collapses wrappers; posterize PNG with Pillow
 - [Print a QR with a logo](reference_print_sticker_html_img_over_cleared_qr_centre.md) — HTML img over clearCenter, neon finders to black, lazy react-dom/server, https/data-image src gate
+- [Stacked row: one ul keeps focus](reference_stacked_row_one_ul_keeps_focus.md) — compact/spread layouts as classes + data-pile/--z/--step on ONE ul, never reparent tiles; grid-track width measure; dnd-kit swallowed click leaks into next test

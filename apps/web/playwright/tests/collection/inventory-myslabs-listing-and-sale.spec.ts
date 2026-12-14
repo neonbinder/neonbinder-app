@@ -19,16 +19,29 @@
 //   2. A box of their own, every other box set to in-person BEFORE MySlabs
 //      connects (connecting lists every card in a listed box), then MySlabs
 //      connected (the hop: the same connect and drain kick as Save key).
-//   3. The checklist given a common price of $20, then one copy of cards A and B
-//      in the box, each with its own price ($12, over the $10 default minimum) and a
-//      front photo (a slab needs one).
-//   4. NEO-774, a lost create: the fake makes card A's slab and answers its
-//      create 503, once (`myslabsLostCreate`, targeted by A's card id), so NB
+//   3. The checklist given a common price of $20, then one copy of card B (and,
+//      in step 4a, of card A) in the box, each with its own price ($12, over the
+//      $10 default minimum) and a front photo (a slab needs one).
+//   4. NEO-774, a lost create, and NEO-819, MySlabs' for-sale list trusted:
+//      card B is boxed first and the fake makes B's slab and answers its
+//      create 503, once (`myslabsLostCreate`, targeted by B's card id), so NB
 //      never learns the slab. Sync: walked to its end, the set's line is no
-//      clean "Synced, " line.
-//   4a. The next Sync holds A instead of posting it again (MySlabs lists no
-//      API-made slab NB could find, so a miss proves nothing) and lists B, and
-//      the fake holds exactly one slab for A, the lost create's. A hold of that
+//      clean "Synced, " line, and the fake holds one slab for B. The next Sync
+//      looks for B's SKU on MySlabs' for-sale list, which (the seller not on
+//      vacation) lists every live slab, finds the lost create's slab and adopts
+//      it (Jason, 2026-12-13: "Otherwise it trusts the list"): the set reads
+//      "Synced, 1 listed" with no held lead and no tile, B's Inventory card
+//      panel reads "MySlabs, on" (its link is live), and the fake still holds
+//      exactly one slab for B, the same one.
+//   4a. Then card A, with the worker's fake seller on vacation
+//      (`myslabsFake.vacation(true)`: its for-sale list answers empty, as
+//      MySlabs' does for a seller on vacation) and A's create answer lost the
+//      same way (walked to its end, not clean). With B's slab live, the empty
+//      list is not believed (Jason, 2026-12-13: "If the list comes back empty
+//      while NB has live slabs on that account, NB treats it as unreliable and
+//      holds the card as it does today"), so the next Sync holds A instead of
+//      posting it again, and the fake holds exactly one slab for A, the lost
+//      create's. A hold of that
 //      kind is an error of a sort, so Sync status no longer reads it as a clean
 //      success (NEO-774, Jason, 2026-12-10: "sync status should show the status
 //      of the sync right? Right now the sync status page shows green checkmarks
@@ -50,9 +63,14 @@
 //      (focused), the held line gone, and its "Listed on" chip reads "MySlabs,
 //      queued" (NEO-793); Back closes the panel to Sync status with no `held=`. "Show all N" (past the cards the server names per set)
 //      is left to SyncStatusScreen.test.tsx: one held card never shows it.
+//      The seller then comes back from vacation (only after the release: A's
+//      next create is then a plain POST, so no drain between the two can
+//      adopt or post A and take the button away). The afterEach turns
+//      vacation off on a red: the fixture never undoes it.
 //   4b. Sync: Sync status, followed to rest, reads the set "Synced, 2 listed"
 //      under Recent syncs, no error. The fake holds two slabs for sale, one
-//      titled for each card (A's a new one, not the ended slab), each at its
+//      titled for each card (A's a new one, not the ended slab; B's the one it
+//      adopted in step 4), each at its
 //      copy's $12.00 with a minimum offer of $8.00 (NEO-774: 70% of $12 is
 //      $8.40, sent in whole dollars rounded down). A's Inventory card panel,
 //      opened from its checklist on /inventory, reads "MySlabs, on" (NEO-793).
@@ -142,7 +160,9 @@
 // C's drawer is the same edit form A's and B's were, and the dashboard after step 6 only lacks one article.
 //
 // What would turn this red: a card left off MySlabs (no "2 listed", a slab
-// missing on the fake), a lost create posted again (a second slab for A) or not
+// missing on the fake), a lost create that MySlabs' for-sale list shows not
+// adopted (held, or a second slab for B), a lost create posted again on an
+// empty list while NB holds a live slab (a second slab for A) or not
 // held (no held line, no "Not on MySlabs? List it"), a held set read on Sync status as a clean
 // "Synced, " line or without its lead and tile, a tile that does not open the card's panel with its reason, a release that does not
 // queue the card or list it on the next Sync, a minimum offer that is not whole
@@ -186,7 +206,7 @@
 // Minted names (set, box, players, display name) are single tokens from `env.ATTEMPT_TOKEN`.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Locator, Page } from "@playwright/test";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { addCardViaForm, addCustomCard } from "../../support/cards";
 import {
   backToBoxes,
@@ -290,6 +310,8 @@ const written: {
   minimumRaised?: boolean;
   offerRaised?: boolean;
   setLabel?: string;
+  /** NEO-819: the worker's fake seller is on vacation (the `myslabsFake` fixture never undoes it). */
+  vacationOn?: boolean;
 } = {};
 
 /** The key that leaves a quantity field: Tab on a desktop, Enter on a phone. */
@@ -346,8 +368,20 @@ async function onAdmin(page: Page, collector: string, setLabel: string, check: (
 
 // Pass or fail, the account ends with MySlabs NOT connected, its minimum at $10 and its minimum offer at 70%. On a
 // second page, so the failure screenshot keeps the page that failed. A run under way ends
-// first: Disconnect waits one out.
-test.afterEach(async ({ context }) => {
+// first: Disconnect waits one out. The fake seller comes back from vacation first (NEO-819), whatever else
+// the tidy-up meets.
+test.afterEach(async ({ context, myslabsFake }) => {
+  try {
+    if (written.vacationOn) {
+      await myslabsFake.vacation(false);
+      written.vacationOn = false;
+    }
+  } finally {
+    await restoreAccount(context);
+  }
+});
+
+async function restoreAccount(context: BrowserContext): Promise<void> {
   if (!written.connected || written.disconnected) return;
   const clean = await context.newPage();
   try {
@@ -370,7 +404,7 @@ test.afterEach(async ({ context }) => {
   } finally {
     await clean.close();
   }
-});
+}
 
 test(
   "Inventory: boxed cards list on MySlabs at their own price, a card under the MySlabs minimum or with no price of its own is no error on Sync status, and a MySlabs sale shows on Sales as payment pending until it is paid, then on the Pick List",
@@ -381,6 +415,7 @@ test(
     written.minimumRaised = false;
     written.offerRaised = false;
     written.setLabel = undefined;
+    written.vacationOn = false;
 
     const set = `msl${env.ATTEMPT_TOKEN}`;
     const boxName = `Msl${env.ATTEMPT_TOKEN}`;
@@ -457,7 +492,7 @@ test(
     await expect(c.minimum).toHaveValue(DEFAULT_MINIMUM);
     await expect(c.minimumOffer).toHaveValue(DEFAULT_OFFER_PERCENT);
 
-    // --- 3. One copy of each card in the box, each with its own price and a photo -------------------
+    // --- 3. One copy of card B in the box (A follows in 4a), with its own price and a photo ------------
     await page.goto("/inventory?tab=checklists");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
     const adding = page.getByRole("combobox", { name: "Adding to" });
@@ -544,15 +579,15 @@ test(
       await expect(drawer).toBeHidden();
       return cardId;
     };
-    // NEO-774: card A's first create loses its answer. The fake makes A's slab and answers its create 503,
-    // once, so NB never learns the slab's id. Set while A's copy has no photo or price yet (not listable).
-    const cardIdA = await stock(short.a, async (id) => {
-      expect(id, "card A's id, read off the address bar while its drawer was open").toMatch(/^[A-Za-z0-9_]+$/);
+    // NEO-774: card B goes in first, and its first create loses its answer. The fake makes B's slab and
+    // answers its create 503, once, so NB never learns the slab's id. Set while B's copy has no photo or price
+    // yet (not listable). Card A waits for step 4a, after B's slab is live.
+    const cardIdB = await stock(short.b, async (id) => {
+      expect(id, "card B's id, read off the address bar while its drawer was open").toMatch(/^[A-Za-z0-9_]+$/);
       await myslabsFake.setFaults([myslabsFault.lostCreate({ cardId: id, times: 1 })]);
     });
-    const cardIdB = await stock(short.b);
 
-    // --- 4. Sync with card A's create answer lost: the run is not clean ---------------------------------
+    // --- 4. Sync with card B's create answer lost: the run is not clean ---------------------------------
     // Pressed the moment the last write is in.
     await sync.click();
     await expect(said(`Syncing ${TITLE} now. Watch it on Sync status.`)).toBeVisible();
@@ -562,31 +597,43 @@ test(
     const tab = syncStatusTab(page);
     await expect(tab.drawn).toBeVisible();
     const lostRun = syncRun(page, SET_LABEL, MYSLABS);
-    // A create whose answer never came keeps A's row queued (the next run looks for the slab first), so the
-    // queue is no gate here. The run is walked to its end from the first sign of it: under way, or (a run
+    // A create whose answer never came keeps the card's row queued (the next run looks for the slab first), so
+    // the queue is no gate here. The run is walked to its end from the first sign of it: under way, or (a run
     // already over) the set's line that is no clean "Synced, " line ("Synced" is said only with no error),
-    // which no earlier clean line (a poll's, before A could list) can stand in for.
+    // which no earlier clean line (a poll's, before the card could list; step 4's adoption, before 4a's
+    // press) can stand in for.
     const notClean = lostRun.line.filter({ hasNotText: new RegExp(`^${MYSLABS}Synced, `) });
     await expect(lostRun.underWay(notClean)).toBeVisible();
     await followRunToEnd(page, lostRun);
-    // R2: the run's line is up and is not clean: A was not confirmed.
+    // R2: the run's line is up and is not clean: B was not confirmed.
     await expect(lostRun.line).toBeVisible();
     await expect(notClean).toBeVisible();
-    // The rule fired once; dropped, so A's later create can only be the "List it" one.
+    // The rule fired once; dropped, so the next Sync's look for B's SKU meets a MySlabs that answers.
     await myslabsFake.setFaults([]);
 
     /**
      * Sync pressed again from the checklist, then that press's run walked to rest on Sync status (the
      * set's queued rows gone: `queueSettled`). Either toast will do: a throttled press means the 15-minute
      * poll took the rows, and the line read after the walk proves the run either way.
+     *
+     * `afterFailedRun` (step 4a's second press): the press follows a run that FAILED and left its rows
+     * queued, all of them already tried. Inside the minute after the set's last stamped press, the
+     * product drops such a press by design ("a failed run's rows wait out the minute so presses can't
+     * re-run them back to back", convex/listingSync.ts `syncOnePlatform`): the "already in the works"
+     * toast, and the rows wait for the next sync, the 15-minute poll's drain. So on that toast the
+     * poll is run now (`myslabsFake.pollNow()`: its finish kicks the owner's drain, the cron's half of
+     * the drain triggers), and the walk below follows that run. Past the minute the press runs itself.
+     * Never given to a press whose rows are new since the last run: a wrong refusal there must stay
+     * queued and go red in the walk (NEO-432).
      */
-    const syncAgain = async (): Promise<SyncRun> => {
+    const syncAgain = async ({ afterFailedRun = false }: { afterFailedRun?: boolean } = {}): Promise<SyncRun> => {
       await page.goto("/inventory?tab=checklists");
       await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
       const again = await drillToCollectorChecklist(page, target);
       const button = again.getByRole("button", { name: `Sync ${TITLE}`, exact: true });
       await expect(button).not.toHaveAttribute("aria-disabled", "true");
-      await pressSync(page, button, TITLE);
+      const outcome = await pressSync(page, button, TITLE);
+      if (outcome === "throttled" && afterFailedRun) await myslabsFake.pollNow();
       await page.goto("/inventory?tab=sync");
       await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
       await expect(tab.drawn).toBeVisible();
@@ -598,8 +645,77 @@ test(
     /** The worker's slabs on the fake titled for `player`. */
     const slabsFor = (slabs: readonly FakeSlab[], player: string): FakeSlab[] => slabs.filter((s) => s.title.includes(player));
 
-    // --- 4a. The next Sync holds A (it may already be on MySlabs) and lists B; no second slab for A -------
-    const heldRun = await syncAgain();
+    // MySlabs' side before the next Sync: the lost create made B's slab, and it is B's only one.
+    const lostSlabsB = slabsFor(await myslabsFake.slabs(), players.b);
+    expect(lostSlabsB, "the fake holds exactly one slab for card B: the lost create's").toHaveLength(1);
+    const lostB = lostSlabsB[0];
+    expect(lostB.status, "the lost create's slab is live on MySlabs").toBe("ON_SALE");
+
+    // --- 4, cont. The next Sync finds B's slab on MySlabs' for-sale list and adopts it --------------------
+    // NEO-819 (Jason, 2026-12-13: "Otherwise it trusts the list"): the seller is not on vacation, so the
+    // for-sale list holds B's slab; NB links it (live) and sends it NB's values, and never posts a second.
+    const adoptRun = await syncAgain();
+    // "Synced, 1 listed": the set's one live link is B's, and nothing was held or turned down.
+    await expect(adoptRun.listed(1)).toBeVisible();
+    await expectAccessible(page, { label: "Inventory Sync status, one card adopted on MySlabs" });
+    // R2, beside that positive: no held lead under the line and no tile.
+    await expect(adoptRun.line.getByText(/held back from MySlabs/)).toHaveCount(0);
+    await expect(adoptRun.line.getByRole("link")).toHaveCount(0);
+    const adoptedB = slabsFor(await myslabsFake.slabs(), players.b);
+    expect(
+      adoptedB.map((s) => s.id),
+      "the fake still holds exactly one slab for card B, the lost create's (adopted, never re-posted)",
+    ).toEqual([lostB.id]);
+    expect(adoptedB[0].status, "card B's adopted slab is for sale").toBe("ON_SALE");
+
+    // B's link is live: its Inventory card panel, opened from its checklist, reads MySlabs on (NEO-793). Back
+    // closes the panel to the checklist, where card A goes in next.
+    const panelB = cardDrawer(short.b);
+    await page.goto("/inventory?tab=checklists");
+    await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(adding).toBeVisible();
+    // The same region `checklist` (and so `boxList`) names, drawn again.
+    await drillToCollectorChecklist(page, target);
+    await checklist.getByRole("button", { name: `Details for ${short.b}`, exact: true }).click();
+    await expect(panelB).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`[?&]detail=${escapeRe(cardIdB)}(&|$)`));
+    await expect(myslabsChip(panelB)).toHaveText("MySlabs, on");
+    await expectAccessible(page, { within: panelB, label: "Inventory card panel, adopted slab listed on MySlabs" });
+    await page.goBack();
+    await expect(panelB).toBeHidden();
+    await expect(checklist.getByRole("button", { name: `Details for ${short.b}`, exact: true })).toBeVisible();
+
+    // --- 4a. Card A, the seller on vacation, A's create answer lost: the next Sync holds A ---------------
+    await adding.selectOption({ label: boxName });
+    await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
+    await expect(boxList.getByRole("textbox")).toHaveCount(3);
+    // NEO-819: the seller on vacation (MySlabs' for-sale list answers empty) and A's first create's answer
+    // lost, both set while A's copy is not listable yet, so no drain can look for A's SKU on a list that
+    // still answers. Recorded BEFORE the hop: it may switch and still fail on the way back.
+    const cardIdA = await stock(short.a, async (id) => {
+      expect(id, "card A's id, read off the address bar while its drawer was open").toMatch(/^[A-Za-z0-9_]+$/);
+      written.vacationOn = true;
+      await myslabsFake.vacation(true);
+      await myslabsFake.setFaults([myslabsFault.lostCreate({ cardId: id, times: 1 })]);
+    });
+    // Sync: a press after step 4's walk, so the poll may be ahead of it (either toast will do); the run is
+    // walked to its end from its first sign, and its line is no clean one (B's adoption line no longer counts).
+    await pressSync(page, sync, TITLE);
+    await page.goto("/inventory?tab=sync");
+    await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(tab.drawn).toBeVisible();
+    await expect(lostRun.underWay(notClean)).toBeVisible();
+    await followRunToEnd(page, lostRun);
+    await expect(lostRun.line).toBeVisible();
+    await expect(notClean).toBeVisible();
+    // The rule fired once; dropped, so A's later create can only be the "List it" one.
+    await myslabsFake.setFaults([]);
+
+    // The next Sync looks for A's SKU, meets an empty for-sale list while B's slab is live, does not believe
+    // it, and holds A (it may already be on MySlabs) instead of posting it again; B stays up.
+    // The press lands seconds after that failed run, whose one row (A's) it already tried: see
+    // `afterFailedRun` on syncAgain for why a throttled press is then followed by the poll's drain.
+    const heldRun = await syncAgain({ afterFailedRun: true });
     // NEO-774 (Jason, 2026-12-10: "sync status should show the status of the sync right? Right now the sync
     // status page shows green checkmarks but the sync wasn't successful"): B is up and A is held back, which
     // is an error of a sort ("including May be on MySlabs"), so the line reads "1 listed, 1 held back" and
@@ -688,6 +804,11 @@ test(
     await expect(tab.drawn).toBeVisible();
     await expect(page).toHaveURL(/[?&]tab=sync(&|$)/);
     await expect(page).not.toHaveURL(/[?&](held|detail)=/);
+    // NEO-819: the seller back from vacation. Only now, after the release: it ended A's unconfirmed link, so
+    // A's next create is a plain POST with no look at the list, and no drain between the release and the
+    // press (a sales poll's) could adopt or post A and take "List it" away from under the click.
+    await myslabsFake.vacation(false);
+    written.vacationOn = false;
 
     // --- 4b. Sync: A goes up anew; both cards listed, one slab each -------------------------------------
     const run = await syncAgain();
@@ -706,6 +827,7 @@ test(
     const slabA = slabOf(players.a);
     const slabB = slabOf(players.b);
     expect(slabA.id, "card A's slab is the one 'List it' made, not the ended one").not.toBe(lostA.id);
+    expect(slabB.id, "card B's slab is the one step 4 adopted, never a second one").toBe(lostB.id);
     expect(slabA.status, "card A's slab is for sale").toBe("ON_SALE");
     expect(slabB.status, "card B's slab is for sale").toBe("ON_SALE");
     // The price NB sent is the copy's own ($12.00), never the checklist's $20 common price (Q1).

@@ -1539,6 +1539,24 @@ export const setMyMyslabsTracking = action({
 });
 
 /**
+ * Put the caller's fake MySlabs seller on vacation, or bring it back (NEO-819).
+ * While it is on, the fake answers an empty list to the for-sale and no-status
+ * reads of `GET my/slabs`, as MySlabs does for a seller on vacation. Off by
+ * default; the fake's reset (a pass's seed) clears it, and a spec that turns it
+ * on turns it off before it ends.
+ */
+export const setMyMyslabsVacation = action({
+  args: { on: v.boolean() },
+  returns: v.object({ on: v.boolean() }),
+  handler: async (ctx, args): Promise<{ on: boolean }> => {
+    const { ns } = await callerFakeMyslabsNamespace(ctx);
+    const done: unknown = await ctx.runAction(internal.fakeBsc.myslabsVacation, { ns, on: args.on });
+    requireFakeMyslabsDone(done, "set vacation mode");
+    return { on: args.on };
+  },
+});
+
+/**
  * The slabs on the caller's fake MySlabs seller, newest first (at most
  * `MAX_FAKE_MYSLABS_SLABS`): what NB listed there, for a spec to read.
  */

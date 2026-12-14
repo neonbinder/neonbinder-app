@@ -4711,7 +4711,7 @@ describe("NEO-555: the fake eBay test controls are locked like the other testing
 /**
  * NEO-749 — the fake MySlabs test controls (`testing.getMyFakeMyslabsKey`,
  * `testing.connectMyFakeMyslabsSeller`, `testing.markMyMyslabsSlab`,
- * `testing.listMyMyslabsSlabs`, `testing.endMyMyslabsSlab`) and `testing.pollMySalesNow` for MySlabs.
+ * `testing.listMyMyslabsSlabs`, `testing.endMyMyslabsSlab`, `testing.setMyMyslabsVacation`) and `testing.pollMySalesNow` for MySlabs.
  * Public because the E2E hop (`/testing/myslabs-fake`) calls them as the
  * signed-in suite account, so they carry the same locks as the fake eBay's:
  * refused to an anonymous caller, refused where `TESTING_RESET_SECRET` is unset
@@ -4731,6 +4731,7 @@ describe("NEO-749: the fake MySlabs test controls are locked like the other test
       "testing.setMyMyslabsTracking",
       (t) => t.action(api.testing.setMyMyslabsTracking, { slabId: "1", trackingNumber: "9400111899223197428490" }),
     ],
+    ["testing.setMyMyslabsVacation", (t) => t.action(api.testing.setMyMyslabsVacation, { on: true })],
     ["testing.pollMySalesNow (myslabs)", (t) => t.action(api.testing.pollMySalesNow, { platform: "myslabs" })],
   ];
 

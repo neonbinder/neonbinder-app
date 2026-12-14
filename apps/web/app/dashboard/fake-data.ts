@@ -40,7 +40,8 @@
  */
 
 // First: the sample adds its sets and copies before anything below reads them.
-import { SCORE_1989_FOOTBALL_ID, SCORE_1989_LAST_CARD, SCORE_1989_TODAY } from "@/app/collection/final/data/sample";
+import { bulkBoxRow } from "@/app/collection/final/data/sample/bulkBox";
+import { BULK_BOX_ID, SCORE_1989_FOOTBALL_ID, SCORE_1989_LAST_CARD, SCORE_1989_TODAY } from "@/app/collection/final/data/sample";
 import { demoCard } from "@/app/collection/final/data/demoStore";
 import { initialCollectionState, MAIN_BINDER_ID } from "@/app/collection/final/store";
 import { problemSentence } from "@/app/collection/final/inventory/listing/copy";
@@ -380,7 +381,16 @@ export interface BuildingSet {
   checklists: ChecklistStrip[];
 }
 
-const owned = new Set(myCopies.map((c) => c.cardId));
+/**
+ * The collector's own seed copies, without the Bulk box's (NEO-805): a card up
+ * for sale is not had in a checklist (NEO-359), so the board, the checklists,
+ * the smart binders and the "just completed" cheer count what was already
+ * owned before the box. The box's copies stay in the shelf's counts
+ * (`CARD_COUNT`, `BOX_LINES`).
+ */
+const SEED_COPIES = myCopies.filter((c) => bulkBoxRow(c.id) === undefined);
+
+const owned = new Set(SEED_COPIES.map((c) => c.cardId));
 
 function variantCards(setId: SetId, variantName: string | null): FixtureCard[] {
   return fixtureCards
@@ -456,7 +466,7 @@ const JUST_COMPLETED: CompletedSet | null = (() => {
   const base = variantCards(SET.score89, null).filter((c) => c.variation === null);
   if (base.length === 0 || !base.every((c) => owned.has(c.id))) return null;
   const inSet = new Set(base.map((c) => c.id));
-  const arrived = new Map(myCopies.filter((c) => inSet.has(c.cardId)).map((c) => [c.cardId, c.acquiredAt]));
+  const arrived = new Map(SEED_COPIES.filter((c) => inSet.has(c.cardId)).map((c) => [c.cardId, c.acquiredAt]));
   const byArrival = [...base].sort((a, b) => (arrived.get(b.id) ?? "").localeCompare(arrived.get(a.id) ?? ""));
   const today = SCORE_1989_TODAY.map((n) => base.find((c) => c.cardNumber === n)!);
   const cards = [...today, ...byArrival.filter((c) => !today.includes(c))].slice(0, CHEER_CARDS).map((c) => dashCard(c.id));
@@ -508,7 +518,7 @@ function smartBinders(): SmartBinderSummary[] {
   const smart = seedBinders.flatMap((b) => (b.kind === "smart" ? [{ id: b.id, name: b.name, rule: b.rule }] : []));
   return [...smart, FINEST_BINDER].map(({ id, name, rule }) => {
     const matches = (cardId: CardId) => evaluateRule(rule, getFixtureCard(cardId));
-    const mine = myCopies.filter((c) => matches(c.cardId));
+    const mine = SEED_COPIES.filter((c) => matches(c.cardId));
     const seen = new Set<CardId>();
     const newCards = recent.filter((c) => {
       if (seen.has(c.id) || !matches(c.id)) return false;
@@ -722,7 +732,9 @@ export interface NewListing extends DashCard {
 const LISTED_DAYS_AGO = [0, 1, 1, 1, 1, 3, 5];
 
 /** The store's box lines, newest first (by when they came in; ties in the store's order): what the card panel shows in the box, price and all. */
-const NEW_LISTINGS: NewListing[] = [...BOX_LINES]
+const NEW_LISTINGS: NewListing[] = BOX_LINES
+  // NEO-805: the Bulk box was filed through 2025 (it is there to show a long box), so none of it landed lately.
+  .filter((line) => line.homeId !== BULK_BOX_ID)
   .sort((a, b) => b.acquiredAt.localeCompare(a.acquiredAt))
   .map((line, i) => {
   const card = dashCard(line.cardId);
@@ -1089,7 +1101,7 @@ function contentsOf(
     return { cards: binderCards(binder).map((c) => dashCard(c.id)), pages: null, checklist: true };
   }
   return {
-    cards: distinctCards(binderCopies(binder).filter((c) => !unfiled.has(c.cardId))),
+    cards: distinctCards(binderCopies(binder, SEED_COPIES).filter((c) => !unfiled.has(c.cardId))),
     pages: null,
     checklist: false,
   };
@@ -1171,7 +1183,7 @@ export function bindersOf(data: DashboardData): ShelfBinder[] {
   const manual: BareBinder[] = seedBinders
     .filter((b) => b.kind === "manual" && b.id !== TRADE_BAIT_ID)
     .map((b) => {
-      const copies = binderCopies(b);
+      const copies = binderCopies(b, SEED_COPIES);
       return {
         id: b.id,
         name: b.name,
@@ -1189,7 +1201,7 @@ export function bindersOf(data: DashboardData): ShelfBinder[] {
     // Cards that came in since the last visit match the rule but are not filed in it (see above).
     const couldFit = s.newCards;
     const unfiled = new Set(couldFit.map((c) => c.id));
-    const unfiledCopies = myCopies.filter((c) => unfiled.has(c.cardId));
+    const unfiledCopies = SEED_COPIES.filter((c) => unfiled.has(c.cardId));
     return {
       id: s.id,
       name: s.name,

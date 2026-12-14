@@ -205,3 +205,5 @@
 - [Neo810 order bearer token](patterns_neo810_order_bearer_token.md) — second token kind on scanPage: held invariants; unused public field; registry-less testing actions
 - [Rest-spread public read](patterns_rest_spread_public_read.md) — new owner-only field + strict returns on a `...rest` public read = throws, not leak; omit + test
 - [Print srcdoc is an XSS sink](print-srcdoc-sink.md) — lib/print bodyHtml goes into a same-origin unsandboxed srcdoc; escape every external value
+- [Neo819 trusted marketplace list](patterns_neo819_trusted_marketplace_list.md) — trust-unless-empty probe must count the recovered row; check every lookup caller; positive evidence first
+- [Fake BSC fault matching](patterns_fake_bsc_fault_matching.md) — first-match-then-skip shadows later rules; Convex hop can't make cross-site wildcards

@@ -2708,6 +2708,40 @@ describe("NEO-774 — a refused MySlabs release leaves the link posting, the hol
   });
 });
 
+// NEO-819 — the fake MySlabs vacation control acts on the CALLER's own namespace
+// only. An anonymous call, a deployment with the testing gate unset, a
+// deployment whose MySlabs is not the fake and a non-boolean `on` are each
+// refused before any request leaves for the fake.
+describe("NEO-819 — a refused fake MySlabs vacation control sends nothing to the fake", () => {
+  const CALLER = { subject: "myslabs_vacation_819", issuer: "https://clerk.example.com", tokenIdentifier: "clerk|myslabs_vacation_819" };
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  test("anonymous, ungated, not-the-fake and a bad `on` are all refused with no fetch", async () => {
+    const fetched: string[] = [];
+    vi.stubGlobal("fetch", async (input: unknown) => {
+      fetched.push(String(input));
+      return new Response("{}", { status: 200 });
+    });
+    const t = convexTest(schema, modules);
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    vi.stubEnv("MYSLABS_ENVIRONMENT", "fake");
+    await expect(t.action(api.testing.setMyMyslabsVacation, { on: true })).rejects.toThrow(/Not authenticated/);
+    await expect(t.withIdentity(CALLER).action(api.testing.setMyMyslabsVacation, { on: "yes" as never })).rejects.toThrow();
+    await expect(
+      t.withIdentity(CALLER).action(api.testing.setMyMyslabsVacation, { on: true, ns: "someone-else" } as never),
+    ).rejects.toThrow();
+    vi.stubEnv("MYSLABS_ENVIRONMENT", "");
+    await expect(t.withIdentity(CALLER).action(api.testing.setMyMyslabsVacation, { on: true })).rejects.toThrow(/does not talk to the fake MySlabs/);
+    vi.stubEnv("TESTING_RESET_SECRET", "");
+    await expect(t.withIdentity(CALLER).action(api.testing.setMyMyslabsVacation, { on: true })).rejects.toThrow(/not enabled/);
+    expect(fetched).toEqual([]);
+  });
+});
+
 /**
  * NEO-771 — `teamColorSources.chooseColorSource` is the only public action in
  * its module and it spends our egress on a stored URL. Pinned beside

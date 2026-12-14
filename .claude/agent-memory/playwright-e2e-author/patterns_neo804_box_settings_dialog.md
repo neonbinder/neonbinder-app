@@ -68,6 +68,11 @@ settings", Done only, no name fields or Delete). Binders keep "Binder settings" 
   leaves box copies that turn the next spec's "None yet" precondition red. `--setup` on a seed whose
   setup already passed reruns the global-reset setup spec and fails; use `--fresh`.
 
+- A leftover PUBLIC box on worker 8 (e.g. a shared-page spec's box from an interrupted/plant run) reddens
+  inventory-box-settings-and-share at its profile "For sale" tile (45 s wait, the profile lists the leftover
+  "<box> Box · N Cards for Sale" instead). Not timing: with `PW_FAILURE_RESET=1` that red wipes the account,
+  so the next run is green; with `--project both` a desktop red skips mobile entirely.
+
 **Why:** the old specs asserted the status line with the toggle still on the page; inside a
 modal that read fails or hangs.
 **How to apply:** any spec touching a box's settings. Related: [[patterns-aria-disabled-refusal-by-keyboard]].

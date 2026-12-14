@@ -14,10 +14,11 @@ import { api } from "@/convex/_generated/api";
 //   /testing/myslabs-fake?tracking=<slabId>&number=<trackingNumber>
 //                                                   put a tracking number on one paid slab, as the seller
 //                                                   would on MySlabs (NEO-810); MySlabs reports no carrier or date
+//   /testing/myslabs-fake?vacation=on|off           put the caller's fake seller on vacation (its for-sale list answers empty), or back (NEO-819)
 // This page waits for the Convex client to pick up the Clerk session, calls the
 // matching auth-scoped testing action (the caller's own fake MySlabs seller
 // only), prints the outcome and STAYS: the spec reads the status line, then goes
-// on. Exactly one of seller / slabs / sell / end / poll / tracking per visit (`as`
+// on. Exactly one of seller / slabs / sell / end / poll / tracking / vacation per visit (`as`
 // only beside `sell`, `number` only beside `tracking`). It mirrors /testing/ebay-fake.
 //
 // It exists because a spec has no other way to reach a Convex action, and the
@@ -50,18 +51,25 @@ type Op =
   | { kind: "sell"; slabId: string; as: SaleWord }
   | { kind: "end"; slabId: string }
   | { kind: "tracking"; slabId: string; trackingNumber: string }
-  | { kind: "poll" };
+  | { kind: "poll" }
+  | { kind: "vacation"; on: boolean };
 
 const isSaleWord = (v: string): v is SaleWord => Object.prototype.hasOwnProperty.call(SALE_EVENTS, v);
 
 /** The one operation the URL asks for, or the reason it is malformed. */
 function readOp(params: URLSearchParams): Op | string {
-  const asked = (["seller", "slabs", "sell", "end", "poll", "tracking"] as const).filter((k) => params.has(k));
-  if (asked.length !== 1) return "Give exactly one of ?seller=, ?slabs=1, ?sell=, ?end=, ?poll=1 or ?tracking=.";
+  const asked = (["seller", "slabs", "sell", "end", "poll", "tracking", "vacation"] as const).filter((k) => params.has(k));
+  if (asked.length !== 1) return "Give exactly one of ?seller=, ?slabs=1, ?sell=, ?end=, ?poll=1, ?tracking= or ?vacation=.";
   const [which] = asked;
   if (which !== "sell" && params.has("as")) return "?as= goes only beside ?sell=.";
   if (which !== "tracking" && params.has("number")) return "?number= goes only beside ?tracking=.";
   if (which === "poll") return params.get("poll") === "1" ? { kind: "poll" } : "Give exactly ?poll=1.";
+  if (which === "vacation") {
+    const vacation = params.get("vacation");
+    if (vacation === "on") return { kind: "vacation", on: true };
+    if (vacation === "off") return { kind: "vacation", on: false };
+    return "?vacation= wants on or off.";
+  }
   if (which === "slabs") return params.get("slabs") === "1" ? { kind: "slabs" } : "Give exactly ?slabs=1.";
   if (which === "seller") {
     const seller = params.get("seller");
@@ -96,6 +104,7 @@ function TestingMyslabsFakeContent() {
   const endSlab = useAction(api.testing.endMyMyslabsSlab);
   const setTracking = useAction(api.testing.setMyMyslabsTracking);
   const pollNow = useAction(api.testing.pollMySalesNow);
+  const setVacation = useAction(api.testing.setMyMyslabsVacation);
   const [searchParams] = useSearchParams();
   const query = searchParams.toString();
   const [status, setStatus] = useState("Initializing...");
@@ -148,6 +157,10 @@ function TestingMyslabsFakeContent() {
           setStatus("Setting the tracking number...");
           await setTracking({ slabId: op.slabId, trackingNumber: op.trackingNumber });
           setStatus(`Slab ${op.slabId} tracking set.`);
+        } else if (op.kind === "vacation") {
+          setStatus("Setting vacation mode...");
+          await setVacation({ on: op.on });
+          setStatus(`Vacation mode ${op.on ? "on" : "off"}.`);
         } else {
           setStatus("Polling...");
           const done = await pollNow({ platform: "myslabs" });
@@ -158,7 +171,7 @@ function TestingMyslabsFakeContent() {
         setStatus(`Error: ${msg}`);
       }
     })();
-  }, [isAuthenticated, isLoading, query, getKey, connect, listSlabs, markSlab, endSlab, setTracking, pollNow]);
+  }, [isAuthenticated, isLoading, query, getKey, connect, listSlabs, markSlab, endSlab, setTracking, pollNow, setVacation]);
 
   return (
     <main className="flex items-center justify-center min-h-screen bg-surface">

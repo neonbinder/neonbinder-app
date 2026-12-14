@@ -908,7 +908,7 @@ const MYSLABS_CLIENT_PART = /^[A-Za-z0-9_-]{1,200}$/;
  * MySlabs; otherwise the fake's JSON answer.
  */
 async function myslabsControl(
-  route: "client" | "mark" | "slabs" | "tracking",
+  route: "client" | "mark" | "slabs" | "tracking" | "vacation",
   request: { body: unknown } | { query: string },
 ): Promise<{ kind: "skipped" } | { kind: "answer"; body: unknown } | ({ kind: "failed" } & EbayControlFailure)> {
   if (myslabsConfig()?.environment !== "fake") return { kind: "skipped" };
@@ -1089,5 +1089,30 @@ export const myslabsSlabs = internalAction({
       });
     }
     return { ok: true, skipped: false, total: typeof b.total === "number" ? b.total : slabs.length, slabs };
+  },
+});
+
+const myslabsVacationResult = v.union(v.object({ ok: v.literal(true), skipped: v.boolean() }), ebayControlFailure);
+type MyslabsVacationResult = { ok: true; skipped: boolean } | EbayControlFailure;
+
+/**
+ * Puts the namespace's fake seller on vacation, or brings it back (the fake's
+ * `POST /__fake/myslabs/vacation`, NEO-819). While it is on, the fake answers
+ * `[]` to the for-sale and no-status reads of `GET my/slabs`, as MySlabs does
+ * for a seller on vacation. Off by default; the fake's reset clears it.
+ * Skipped outside the fake MySlabs.
+ */
+export const myslabsVacation = internalAction({
+  args: { ns: v.string(), on: v.boolean() },
+  returns: myslabsVacationResult,
+  handler: async (_ctx, args): Promise<MyslabsVacationResult> => {
+    if (!isOwnNamespace(args.ns)) return { ok: false, error: "namespace refused" };
+    const out = await myslabsControl("vacation", { body: { ns: args.ns, on: args.on } });
+    if (out.kind === "skipped") return { ok: true, skipped: true };
+    if (out.kind === "failed") {
+      const { kind: _kind, ...failure } = out;
+      return failure;
+    }
+    return { ok: true, skipped: false };
   },
 });

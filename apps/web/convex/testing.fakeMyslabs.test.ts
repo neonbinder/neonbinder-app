@@ -1,7 +1,7 @@
 /**
  * NEO-749 — the testing endpoints' fake MySlabs paths:
  *   - `getMyFakeMyslabsKey` / `connectMyFakeMyslabsSeller` / `markMyMyslabsSlab` /
- *     `listMyMyslabsSlabs`, scoped to the caller's namespace and locked like the
+ *     `listMyMyslabsSlabs` / `setMyMyslabsVacation`, scoped to the caller's namespace and locked like the
  *     fake eBay controls,
  *   - `pollMySalesNow` for MySlabs,
  *   - `seedMyTestCredentials` connecting the fake seller.
@@ -58,6 +58,7 @@ function recorder(fn: string, answer?: () => unknown) {
       slabId: v.optional(v.number()),
       event: v.optional(v.string()),
       limit: v.optional(v.number()),
+      on: v.optional(v.boolean()),
     },
     returns: v.any(),
     handler: async (_ctx, args) => {
@@ -75,6 +76,7 @@ const stubFakeBsc = {
   resetNamespace: recorder("resetNamespace"),
   myslabsClient: recorder("myslabsClient", () => ({ key: "ZmFrZS1waWFy" })),
   myslabsMark: recorder("myslabsMark"),
+  myslabsVacation: recorder("myslabsVacation"),
   myslabsSlabs: recorder("myslabsSlabs", () => ({
     ok: true,
     skipped: false,
@@ -279,6 +281,40 @@ describe("markMyMyslabsSlab", () => {
     await expect(
       as(convexTest(schema, modules)).action(api.testing.markMyMyslabsSlab, { slabId: "7", event: "NON_PAYMENT" }),
     ).rejects.toThrow("Fake MySlabs did not mark the slab: that slab is not for sale (409)");
+  });
+});
+
+describe("setMyMyslabsVacation", () => {
+  lockedLikeTheOtherTestingControls("setMyMyslabsVacation", (t, user) =>
+    callAs(t, user).action(api.testing.setMyMyslabsVacation, { on: true }),
+  );
+
+  test.each([true, false])("sends on=%s for the caller's own namespace and nothing else", async (on) => {
+    useFakeEnv();
+    const result = await as(convexTest(schema, modules)).action(api.testing.setMyMyslabsVacation, { on });
+    expect(result).toEqual({ on });
+    expect(calls).toEqual([{ fn: "myslabsVacation", args: { ns: fakeBscNamespaceFor(USER_A, CLOUD_URL), on } }]);
+  });
+
+  test("takes no namespace and only a boolean", async () => {
+    useFakeEnv();
+    const t = convexTest(schema, modules);
+    await expect(
+      as(t).action(api.testing.setMyMyslabsVacation, { on: true, ns: "someone-else" } as never),
+    ).rejects.toThrow();
+    await expect(as(t).action(api.testing.setMyMyslabsVacation, { on: "yes" } as never)).rejects.toThrow();
+    expect(calls).toEqual([]);
+  });
+
+  test("throws the fake's own reason when it refuses, and when there is no fake to ask", async () => {
+    useFakeEnv();
+    const t = convexTest(schema, modules);
+    nextResult = FAILED;
+    await expect(as(t).action(api.testing.setMyMyslabsVacation, { on: true })).rejects.toThrow(
+      "Fake MySlabs did not set vacation mode: that slab is not for sale (409)",
+    );
+    nextResult = { ok: true, skipped: true };
+    await expect(as(t).action(api.testing.setMyMyslabsVacation, { on: true })).rejects.toThrow(/no fake MySlabs to talk to/);
   });
 });
 
