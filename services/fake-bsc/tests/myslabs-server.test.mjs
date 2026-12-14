@@ -65,7 +65,7 @@ const raw = (over = {}) => ({
   ...over,
 });
 
-/** How many slabs the fake holds for a namespace: the control route, since neither API list shows an API slab (captured 2026-12-09). */
+/** How many slabs the fake holds for a namespace, by the control route (the API lists show only some of them). */
 const slabsHeld = async (fake, ns) => (await fake.call("GET", `/__fake/myslabs/slabs?ns=${ns}`)).body.total;
 
 const graded = (over = {}) => ({ ...raw(), publish_type: "SLABBED_CARD", card_type: "PSA", grade: 9.5, condition: undefined, allow_offer: true, minimum_offer: 40, ...over });
@@ -207,7 +207,7 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
       isNums((await ms(fake, "GET", `${V2}/slabs/${id}`, { token: tok })).body, wantPrice, wantShip, "GET");
       const put = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: raw({ price: "20.25", shipping_cost: "1.5" }) });
       isNums(put.body, 20.25, 1.5, "PUT");
-      // The for-sale list is blind (captured 2026-12-09): a slab shows on the sold list once a buyer is committed.
+      // A slab shows on the sold list once a buyer is committed.
       await fake.call("POST", "/__fake/myslabs/mark", { body: { ns: "slab-ns-w0", slabId: id, event: "SOLD_PAYMENT_PENDING" } });
       const mine = (await ms(fake, "GET", `${V2}/my/slabs?status=sold&page_count=100`, { token: tok })).body.find((x) => x.id === id);
       isNums(mine, 20.25, 1.5, "my/slabs");
@@ -645,25 +645,47 @@ describe("fake MySlabs: the seller's lists", () => {
   const list = (qs) => ms(fake, "GET", `${V2}/my/slabs${qs}`, { token: tok });
   const titles = (r) => r.body.map((s) => s.title.replace(/^Slab /, ""));
 
-  // Captured 2026-12-09 (NEO-774): the real for-sale list is empty whatever the account holds.
-  it("the for-sale list, with a status or without one, answers [] whatever slabs the account holds and whatever the query or sort", async () => {
+  // Probed 2026-12-13 (NEO-819), vacation mode off: the seller's live slabs, as a bare array.
+  it("the for-sale list, with a status or without one, lists the account's live for-sale slabs and no other", async () => {
     assert.equal(await slabsHeld(fake, NS), 5);
-    for (const qs of [
-      "",
-      "?page_count=10",
-      "?status=for-sale",
-      "?status=for-sale&page_count=10&sort=price_asc",
-      "?status=for-sale&page_count=50&sort=created_date_desc",
-      "?status=for-sale&sort=updated_date_asc&page=1&page_count=100",
-      "?status=for-sale&query=alpha",
-      "?query=NB3-alpha&page_count=100",
-      "?query=judge%20ROOKIE&page_count=10",
-      "?query=Slab&status=for-sale&page=2&page_count=2",
-    ]) {
+    // No status lists the same as `for-sale`; with no page_count it is one slab (the default sort is price_desc).
+    assert.deepEqual(titles(await list("")), ["alpha"]);
+    for (const qs of ["?page_count=10", "?status=for-sale&page_count=10", "?status=for-sale&page_count=50&sort=created_date_asc", "?page_count=50&sort=created_date_desc"]) {
+      const r = await list(qs);
+      assert.equal(r.status, 200, qs);
+      assert.ok(Array.isArray(r.body), qs);
+      // Not the sold slab, not the for_sale:false one (U8, unanswered: the fake leaves it off).
+      assert.deepEqual([...titles(r)].sort(), ["Gamma Judge rookie", "alpha", "beta"], qs);
+    }
+    const one = (await list("?status=for-sale&page_count=10&sort=price_asc")).body[0];
+    assert.equal(one.external_id, "NB3-beta");
+    assert.equal(one.for_sale, true);
+    assert.equal(one.status, "Buy It Now");
+    assert.equal(typeof one.price, "number");
+  });
+
+  it("the for-sale query searches titles only, all terms, any case: an external_id finds nothing", async () => {
+    assert.deepEqual(titles(await list("?status=for-sale&query=alpha&page_count=10")), ["alpha"]);
+    assert.deepEqual(titles(await list("?query=judge%20ROOKIE&page_count=10")), ["Gamma Judge rookie"]);
+    assert.deepEqual([...titles(await list("?query=Slab&page_count=10"))].sort(), ["alpha", "beta"]);
+    for (const qs of ["?query=NB3-alpha&page_count=100", "?status=for-sale&query=NB3-beta", `?query=${ids.alpha}`, "?query=nothing-has-this"]) {
       const r = await list(qs);
       assert.equal(r.status, 200, qs);
       assert.deepEqual(r.body, [], qs);
     }
+    // The sold slab is not on the for-sale list, however its title is searched.
+    assert.deepEqual((await list("?status=for-sale&query=sold")).body, []);
+  });
+
+  it("the for-sale list sorts by price and pages with page and page_count (page_count defaults to 1); a page past the end is []", async () => {
+    assert.equal((await list("?status=for-sale")).body.length, 1);
+    assert.deepEqual(titles(await list("?status=for-sale&page_count=10&sort=price_desc")), ["alpha", "Gamma Judge rookie", "beta"]);
+    assert.deepEqual(titles(await list("?status=for-sale&page_count=10&sort=price_asc")), ["beta", "Gamma Judge rookie", "alpha"]);
+    assert.deepEqual(titles(await list("?page_count=2&page=1&sort=price_asc")), ["beta", "Gamma Judge rookie"]);
+    assert.deepEqual(titles(await list("?page_count=2&page=2&sort=price_asc")), ["alpha"]);
+    const past = await list("?status=for-sale&page=3&page_count=2");
+    assert.equal(past.status, 200);
+    assert.deepEqual(past.body, []);
   });
 
   it("the sold list is unchanged: a sale from payment pending on", async () => {
@@ -719,6 +741,115 @@ describe("fake MySlabs: the seller's lists", () => {
 
   it("a slab still reads by id while no list shows it", async () => {
     assert.equal((await ms(fake, "GET", `${V2}/slabs/${ids.alpha}`, { token: tok })).status, 200);
+  });
+});
+
+describe("fake MySlabs: the for-sale list's created and updated sorts", () => {
+  let fake;
+  let tok;
+  let t = 1_800_000_000_000;
+  const NS = "list-ns-clock";
+  before(async () => {
+    fake = await startFake({ now: () => t });
+    tok = await seller(fake, NS);
+  });
+  after(() => fake.close());
+
+  it("sorts by created_date and updated_date, newest or oldest first", async () => {
+    const ids = {};
+    for (const name of ["one", "two", "three"]) {
+      t += 1000;
+      const r = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ title: `Clock ${name}`, external_id: `NB3-clock-${name}` }) });
+      assert.equal(r.status, 201);
+      ids[name] = r.body.id;
+    }
+    // "one" is touched last, so it is newest by updated_date and oldest by created_date.
+    t += 1000;
+    assert.equal((await ms(fake, "PUT", `${V2}/slabs/${ids.one}`, { token: tok, body: raw({ title: "Clock one", price: "13" }) })).status, 200);
+    const order = async (sort) => (await ms(fake, "GET", `${V2}/my/slabs?status=for-sale&page_count=10&sort=${sort}`, { token: tok })).body.map((s) => s.title.replace("Clock ", ""));
+    assert.deepEqual(await order("created_date_asc"), ["one", "two", "three"]);
+    assert.deepEqual(await order("created_date_desc"), ["three", "two", "one"]);
+    assert.deepEqual(await order("updated_date_desc"), ["one", "three", "two"]);
+    assert.deepEqual(await order("updated_date_asc"), ["two", "three", "one"]);
+  });
+});
+
+describe("fake MySlabs: vacation mode (test control)", () => {
+  let fake;
+  let tok;
+  const NS = "vac-ns-w0";
+  before(async () => {
+    fake = await startFake();
+    tok = await seller(fake, NS);
+    const live = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ title: "Vac live", external_id: "NB3-vac-live" }) });
+    const sold = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ title: "Vac sold", external_id: "NB3-vac-sold" }) });
+    assert.equal(live.status, 201);
+    await fake.call("POST", "/__fake/myslabs/mark", { body: { ns: NS, slabId: sold.body.id, event: "SOLD_PAYMENT_PENDING" } });
+    Object.assign(fake, { liveId: live.body.id, soldId: sold.body.id });
+  });
+  after(() => fake.close());
+
+  const vacation = (ns, on) => fake.call("POST", "/__fake/myslabs/vacation", { body: { ns, on } });
+  const mine = (qs) => ms(fake, "GET", `${V2}/my/slabs${qs}`, { token: tok });
+
+  it("is off by default: the live slab is listed", async () => {
+    assert.deepEqual((await mine("?status=for-sale&page_count=10")).body.map((s) => s.title), ["Vac live"]);
+  });
+
+  it("on: the for-sale list and the no-status list answer [], the sold list and a read by id are unchanged; off: listed again", async () => {
+    const on = await vacation(NS, true);
+    assert.equal(on.status, 200);
+    assert.deepEqual(on.body, { ok: true, vacation: true });
+    for (const qs of ["", "?page_count=10", "?status=for-sale&page_count=50&sort=created_date_asc", "?status=for-sale&query=Vac"]) {
+      const r = await mine(qs);
+      assert.equal(r.status, 200, qs);
+      assert.deepEqual(r.body, [], qs);
+    }
+    assert.deepEqual((await mine("?status=sold&page_count=10")).body.map((s) => s.title), ["Vac sold"]);
+    assert.equal((await ms(fake, "GET", `${V2}/slabs/${fake.liveId}`, { token: tok })).status, 200);
+    // A bad parameter is still refused while on.
+    assert.equal((await mine("?status=for-sale&sort=nope")).status, 400);
+    // Idempotent.
+    assert.equal((await vacation(NS, true)).status, 200);
+    assert.deepEqual((await mine("")).body, []);
+
+    assert.deepEqual((await vacation(NS, false)).body, { ok: true, vacation: false });
+    assert.deepEqual((await mine("?status=for-sale&page_count=10")).body.map((s) => s.title), ["Vac live"]);
+  });
+
+  it("is per namespace", async () => {
+    const other = await seller(fake, "vac-ns-other");
+    await ms(fake, "POST", `${V2}/slabs`, { token: other, body: raw({ title: "Other live", external_id: "NB3-other-live" }) });
+    await vacation(NS, true);
+    try {
+      assert.deepEqual((await mine("")).body, []);
+      assert.deepEqual((await ms(fake, "GET", `${V2}/my/slabs?page_count=10`, { token: other })).body.map((s) => s.title), ["Other live"]);
+    } finally {
+      await vacation(NS, false);
+    }
+  });
+
+  it("a namespace reset clears it", async () => {
+    const ns = "vac-ns-reset";
+    const t2 = await seller(fake, ns);
+    await ms(fake, "POST", `${V2}/slabs`, { token: t2, body: raw({ title: "Reset live", external_id: "NB3-reset-live" }) });
+    await vacation(ns, true);
+    assert.deepEqual((await ms(fake, "GET", `${V2}/my/slabs`, { token: t2 })).body, []);
+    assert.equal((await fake.call("POST", "/__fake/reset", { body: { ns } })).status, 200);
+    // The slabs go with the reset; a new one is listed, so vacation mode is off again.
+    await ms(fake, "POST", `${V2}/slabs`, { token: t2, body: raw({ title: "Reset again", external_id: "NB3-reset-again" }) });
+    assert.deepEqual((await ms(fake, "GET", `${V2}/my/slabs?page_count=10`, { token: t2 })).body.map((s) => s.title), ["Reset again"]);
+  });
+
+  it("refuses a body without a namespace or a boolean", async () => {
+    for (const body of [{}, { ns: "Bad NS", on: true }, { ns: NS }, { ns: NS, on: "yes" }, { ns: NS, on: 1 }]) {
+      assert.equal((await fake.call("POST", "/__fake/myslabs/vacation", { body })).status, 400, JSON.stringify(body));
+    }
+  });
+
+  it("is not available without the caller's control rights", async () => {
+    const res = await fetch(`${fake.base}/__fake/myslabs/vacation`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ns: NS, on: true }) });
+    assert.ok([401, 403].includes(res.status));
   });
 });
 

@@ -65,13 +65,15 @@ export interface MyslabsAccountState {
   slabs: Map<number, Slab>;
   lastSlabId: number;
   lastPaymentId: number;
+  /** The seller's vacation mode (NEO-819): while on, the for-sale and no-status `my/slabs` lists answer `[]`. Off by default; cleared by a reset with the account. */
+  vacation: boolean;
 }
 
 export const MAX_SLABS = 5000;
 
 export function newAccountState(): MyslabsAccountState {
   // A random start, so two namespaces' slab ids do not collide in a log.
-  return { slabs: new Map(), lastSlabId: randomInt(100_000, 900_000), lastPaymentId: randomInt(1000, 9000) };
+  return { slabs: new Map(), lastSlabId: randomInt(100_000, 900_000), lastPaymentId: randomInt(1000, 9000), vacation: false };
 }
 
 /** The namespace's seller account, created on first use. */

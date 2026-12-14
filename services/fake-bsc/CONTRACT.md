@@ -1530,7 +1530,8 @@ Templates (what faults, misses and the log show, never an id) are
 `POST /slabs`, `GET /slabs/:id`, `PUT /slabs/:id`, `DELETE /slabs/:id`, and the
 lists `GET /slabs` (everyone's for-sale, here the namespace's) and `GET
 /my/slabs` (the seller's own), as in the published OpenAPI spec (but see
-"Lists" below: the real lists do not show a slab made through the API):
+"Lists" below: the public search does not show a slab made through the API,
+and the seller's own list shows only its live ones):
 
 - A request's `price` and `shipping_cost` may be decimal strings or numbers
   (at most two places; integer cents inside). **Every API answer carries them
@@ -1630,25 +1631,44 @@ lists `GET /slabs` (everyone's for-sale, here the namespace's) and `GET
 - **Lists** take `status` (`for-sale` | `sold`), `query`, `sort`, `page`,
   `page_count`. Bad values are `400 {"detail":"Invalid <param> param"}`, an
   unknown `status` included (`Invalid status param`; **captured 2026-12-09**,
-  NEO-774). What the real API did on **2026-12-09** (NEO-774), which the fake
-  now mirrors, so nothing may lean on a list to find a slab it made:
-  - `GET /my/slabs` with `status=for-sale`, or with **no status**, answers `[]`
-    **whatever the account holds** and whatever the `query` or `sort` (14
-    variants probed). The list is blind, not filtered. `status=sold` is
-    unchanged: it lists a sale from payment pending on. *(Reported to MySlabs;
-    if they fix it the fake should follow the next capture.)*
-  - `GET /slabs` (the public search) **never returns a slab made through the
-    API**, for any query (by `external_id`, by title filtered, bare or quoted: 0;
-    by surname or no query: other sellers' slabs, none of ours; list items carry
-    no `external_id`). Every slab the fake holds is API-made, so it answers `[]`.
-    A slab is still read by id (`GET /slabs/:id`).
+  NEO-774). What the real API does, which the fake mirrors:
+  - `GET /my/slabs` with `status=for-sale`, or with **no status**, lists the
+    seller's live slabs as a bare array (**read-only probe 2026-12-13**, NEO-819,
+    vacation mode off: all 6 live slabs, in both `created_date_asc` and
+    `created_date_desc`, `page_count` 50; every item `for_sale: true`, `status:
+    "Buy It Now"`, each carrying its `external_id`). The fake lists the account's
+    `ON_SALE` slabs with `for_sale: true`, filtered by `query`, sorted by `sort`
+    (the six for-sale sorts; `price_desc` when none is given) and paged with
+    `page` and `page_count` (default 1; a page past the end is `200 []`, probed).
+    **`query` searches titles only**: every whitespace-separated term must appear
+    in the title, any case. A slab's `external_id` as the query found nothing
+    (0 items, probed), and `query=Topps` found the 5 titles containing it. So a
+    lost create (below) is found by title, never by `external_id`. Whether a
+    `for_sale: false` slab appears is **unanswered (U8)**; the fake leaves it off.
+    `status=sold` is unchanged: it lists a sale from payment pending on.
+  - **Vacation mode.** The `[]` the same list gave on **2026-12-09** (NEO-774: `[]`
+    for `for-sale` and for no status whatever the account held, whatever the
+    `query` or `sort`, 14 variants probed, while `status=sold` listed real sales)
+    was the account being in vacation mode; MySlabs support named it afterwards.
+    The fake does this only while its **vacation control** is on (below): the
+    for-sale and no-status lists answer `[]`, the sold list, a read by id and the
+    parameter checks are unchanged. A specification that must tolerate the
+    seller's list being empty uses that control; nothing else makes the fake's list
+    blind.
+  - `GET /slabs` (the public search) **never returned a slab made through the
+    API**, for any query (2026-12-09: by `external_id`, by title filtered, bare or
+    quoted: 0; by surname or no query: other sellers' slabs, none of ours; list
+    items carry no `external_id`). **Not re-probed since** (the 2026-12-13 probe
+    was read-only on `my/slabs`), so the fake still answers `[]` and nothing may lean
+    on it to find a slab. A slab is read by id (`GET /slabs/:id`).
   - **`external_id` is not unique.** A `POST` whose `external_id` another live
     slab holds is accepted, `201`, and is a new slab with a new id
     (**captured 2026-12-09**, `--dup`). The fake never looks one up.
-  - The recorder's finding **U8** ("hiddenFromForSale") came from this empty
-    list and is **void**: it says nothing about `for_sale: false`. The recorder's
-    leftover sweep (`myslabs-undo`, a read of the for-sale list) cannot see any
-    slab made through the API either; pass `--slab-id`.
+  - The recorder's finding **U8** ("hiddenFromForSale") was void on 2026-12-09
+    (the list was empty for every slab, vacation mode) and is still unanswered
+    (see U8 below). The recorder's leftover sweep (`myslabs-undo`, a read of the
+    for-sale list by title) sees a live `for_sale: true` slab; the capture slab is
+    `for_sale: false`, so pass `--slab-id`.
 - A non-seller client gets `403 {"detail":"..."}` on seller routes
   (**the text is unconfirmed**, U7).
 
@@ -1663,6 +1683,7 @@ sends it itself.
 | `POST /__fake/myslabs/webhook-envelope {ns, slabId, event}` | The exact envelope MySlabs posts, `{slab, event_type, event_timestamp}`, where `slab.publish_type` is the label ("Slabbed Card") and `payment` is null on `SOLD_PAYMENT_PENDING`. `409` if that event was never marked on the slab. |
 | `POST /__fake/myslabs/tracking {ns, slabId, trackingNumber}` | NEO-810. Sets `payment.tracking_number` (1-64 printable ASCII) on a **paid** slab and moves its `updated_date`; the slab read (`GET /slabs/:id`, the sold list) shows it. `409` unless the slab is paid, `404` for an unknown slab. MySlabs' `payment` has **no carrier and no shipped date** (swagger `payment`: `id, completion_date, buyer, buyer_email, invoice_id, price, fee, buyer_shipping_address, tracking_number`), so the fake adds neither. The webhook envelope stored at marking is not changed. Whether the real `GET /slabs/{id}` returns `payment` to the seller is the swagger's reading, not a capture. |
 | `POST /__fake/myslabs/offers {ns, slabId, count}` | Sets the number of pending offers (0-100). |
+| `POST /__fake/myslabs/vacation {ns, on}` | NEO-819. `on` is a boolean (else `400`). While **on**, the namespace's `GET /my/slabs` for `status=for-sale` and with no status answer `200 []` whatever the account holds (what the real list did on 2026-12-09, a seller in vacation mode); the sold list, a read by id and a 400 for a bad parameter are unchanged. **Off by default**, per namespace, idempotent; a `/__fake/reset` of the namespace clears it with the rest of the account. Answers `{ok: true, vacation: on}`. |
 | `GET /__fake/myslabs/slabs?ns=&limit=` | The namespace's slabs (ids, titles, status), for assertions. |
 | `POST /__fake/myslabs/client {ns, seller?}` | The fixed client pair for the namespace. |
 
@@ -1689,10 +1710,11 @@ the rule's method must be `POST` and its template exactly
 `myslabs/api/v2/slabs`; anything else is refused when set) makes the slab, then
 answers **`503 {"message":"Service Unavailable"}`** in place of the 201, so the
 caller never learns the id. It is the lost-answer window of a create, with the
-2026-12-09 facts behind it: no list or search finds the slab afterwards, and a
+2026-12-09 facts behind it: the public search never finds the slab, and a
 second create with the same `external_id` is a second slab (both **captured
-2026-12-09**; the 503 itself is the fake's own, as a lost answer has no body to
-record). It spends one of its `times` on each matching `POST /slabs`, also one
+2026-12-09**; the seller's own for-sale list shows the slab, by title only, now
+that vacation mode is understood, 2026-12-13; the 503 itself is the fake's own,
+as a lost answer has no body to record). It spends one of its `times` on each matching `POST /slabs`, also one
 the fake then refuses with its own 400 (no slab is made, and that 400 is
 the answer). `match.cardId` targets one card as below. Example:
 
@@ -1787,11 +1809,13 @@ runs; acceptable for a one-shot local run.
   update and delete messages carry no buyer data; the sold list's refusal is
   never described. A 401, 429 or 5xx stops the run as before.
 - **`myslabs-undo`** deletes every slab on the account whose title starts with `NB
-  CAPTURE` (found in the for-sale list, **which is blind: captured 2026-12-09
-  it answers `[]` for every slab made through the API, so the sweep finds
-  nothing**), and each `--slab-id` given whose title starts with it; any other
-  title is left alone. It verifies each is gone. Pass `--slab-id` (a failed run
-  prints the id); with none given and nothing found it is not ok.
+  CAPTURE` (found in the for-sale list by `query`, which matches **titles**; it
+  lists the live `for_sale: true` slabs, probed 2026-12-13, and answers `[]` for
+  an account in vacation mode, as on 2026-12-09, when the sweep found nothing),
+  and each `--slab-id` given whose title starts with it; any other title is left
+  alone. It verifies each is gone. The capture slab is `for_sale: false` and
+  whether the list shows such a slab is U8 (unanswered), so pass `--slab-id` (a
+  failed run prints the id); with none given and nothing found it is not ok.
 
 The run prints plain answers to the unknowns below.
 
@@ -1807,8 +1831,8 @@ adapter leans on it:
 | U2 | The fake sends no rate-limit headers | which rate-limit headers MySlabs sends |
 | U3 | A reused `external_id` is accepted | whether a duplicate after a delete is refused, and its text. **Answered 2026-12-09 (NEO-774):** accepted, `201`, a new slab; also accepted while the first slab is live. |
 | U4 | A `PUT` on a deleted slab is `404` | its status and text |
-| U5 | The lists answer a bare array | the real top-level shape of `my/slabs`. A bare array: seen on the sold list; the for-sale list is always `[]` (2026-12-09). |
+| U5 | The lists answer a bare array | the real top-level shape of `my/slabs`. **Answered:** a bare array, for the sold list and (2026-12-13, vacation mode off) the for-sale list; with vacation mode on the for-sale list is `[]` (2026-12-09). |
 | U6 | `GET /slabs/:id` carries `sold_date` | whether it does |
 | U7 | A non-seller's 403 text | the real text (only if the account is not a seller) |
-| U8 | A `for_sale: false` slab is not in the for-sale list | **Void (2026-12-09):** the for-sale list is empty for every slab made through the API, so the finding the recorder printed ("hidden") was the blind list, not `for_sale`. Unanswered. |
+| U8 | A `for_sale: false` slab is not in the for-sale list | **Unanswered.** 2026-12-09: the recorder printed "hidden", but the list was `[]` for every slab (the account was in vacation mode), so it said nothing. 2026-12-13: the read-only probe saw only `for_sale: true` slabs. The fake leaves a `for_sale: false` slab off the list. The recorder answers it only with vacation mode off. |
 | U9 | The real PUT body for a raw card (`card_type` omitted, `""` or `null`) | **Answered (NEO-763):** `null` is `400` (capture of 2026-12-07, body text unread, so the fake's refusal text is inferred); omitted is `200` (capture of 2026-12-08). `""` was not tried by either capture; the fake accepts it. |
