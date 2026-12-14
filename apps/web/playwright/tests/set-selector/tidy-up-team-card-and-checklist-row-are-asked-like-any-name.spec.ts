@@ -57,7 +57,7 @@ import {
   createTeamOnOpenRow,
   expectCardSettled,
   expectCardsNeedingYou,
-  expectWalkProgress,
+  expectWalkLeft,
   expectTidyEndScreen,
   finishTidyWalk,
   mustFixLine,
@@ -126,8 +126,8 @@ test(
     await expect(tidyCardHeader(page, `#1 · ${CLUB}`)).toBeVisible();
     await expectCardSettled(page);
     // Nothing moved past yet (NEO-681: a bar, no count); what leaves the walk is proved by the bar
-    // once Save & next has moved on (one of four on #2, three of four on #4: #5 in no count).
-    await expectWalkProgress(page, 0, 5);
+    // once Save & next has moved on (three left of the five on #2, one left on #4: #5 is cleared, not left).
+    await expectWalkLeft(page, 5, 5);
     await expect(cardNameTile, "a card with a name to ask about is not asked for a name").toHaveCount(0);
     await expect(notAPlayer, "the team card's name is asked like any name").toBeVisible();
     await expect(clubRow.getByText("Printed on #1, #5", { exact: true })).toBeVisible();
@@ -151,7 +151,7 @@ test(
       await expect(pinkTile(page, "Player")).toHaveCount(0);
       // B1: the answer is #1's alone. #5 still waits on the name (and on the team), so the answer
       // offers itself to #5 (and Apply to all, below, clears exactly one more card).
-      await expectWalkProgress(page, 0, 5);
+      await expectWalkLeft(page, 5, 5);
       await expectCardsNeedingYou(page, 5);
       await expect(clubRow.getByRole("button", { name: applyLabel, exact: true })).toBeVisible();
       if (pass === "first") {
@@ -175,12 +175,12 @@ test(
       "making the club linked every other card printing it, so the Team tile has nothing to apply",
     ).toHaveCount(0);
     // The Not a player answer is still #1's alone: #5 waits on the name, #2 on its player.
-    await expectWalkProgress(page, 0, 4);
+    await expectWalkLeft(page, 4, 5);
     await expectCardsNeedingYou(page, 4);
     // The Player tile's Apply to all clears the name from #5 (the one other card printing it as a player).
     expect(await applyNameToAll(page, "Player", CLUB), "Not a player reached #5").toBe("Cleared 1 more card.");
     // #1 and #5 are out of the walk; #2, #3 and #4 are left (proved on #2, below).
-    await expectWalkProgress(page, 0, 3);
+    await expectWalkLeft(page, 3, 5);
     await expectCardsNeedingYou(page, 3);
     // No line "Apply to all <N> other…" / "Apply to the other…" on a card with no player (R2: paired
     // with the sibling control the button would sit beside). #3 ("Checklist", no player, blank team)
@@ -202,8 +202,8 @@ test(
 
     // ── STEP 2: counter-fixture #2, a person under the same team, still asks ──
     await expect(tidyCardHeader(page, `#2 · ${PERSON_SAME_TEAM}`)).toBeVisible();
-    // #1 passed, of four: #2, #3 and #4 ahead, #5 out of the walk (still flagged it would be 1 of 5).
-    await expectWalkProgress(page, 1, 4);
+    // #1 passed; #2, #3 and #4 ahead, #5 out of the walk: three left of the five counted at the start.
+    await expectWalkLeft(page, 3, 5);
     await expect(
       playerTile.getByRole("group", { name: `Player ${PERSON_SAME_TEAM}`, exact: true }).getByRole("button", { name: NOT_A_PLAYER, exact: true }),
       "a person's name under the same team still asks",
@@ -239,7 +239,7 @@ test(
 
     // ── STEP 4: counter-fixture #4, a person with a blank team cell, asks both ──
     await expect(tidyCardHeader(page, `#4 · ${PERSON_NO_TEAM}`)).toBeVisible();
-    await expectWalkProgress(page, 3, 4);
+    await expectWalkLeft(page, 1, 5);
     await expect(pinkTile(page, "Team"), "a person with a blank team cell is asked for a team").toHaveCount(1);
     await expect(pinkTile(page, "Player")).toHaveCount(1);
     await skipCard(page);

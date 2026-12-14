@@ -78,7 +78,7 @@ import { addCardViaForm, createTeamInCardForm } from "../../support/cards";
 import {
   expectCardSettled,
   expectCardsNeedingYou,
-  expectWalkProgress,
+  expectWalkLeft,
   finishTidyWalk,
   needsYouPill,
   openTidyWalk,
@@ -153,7 +153,7 @@ test(
     await expect(titleTile.getByText(titleT1, { exact: true })).toBeVisible();
     await expectPressed(dropTeam, false);
     await expect(dropNumber).toHaveCount(0);
-    await expectWalkProgress(page, 0, 4);
+    await expectWalkLeft(page, 4, 4);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, Drop Team when necessary off" });
 
     // ── 2: Drop Team on: T1 stays on screen, plain; nothing rewritten ──
@@ -174,8 +174,8 @@ test(
     await saveAndNext(page);
     await expect(face(b.number)).toBeVisible();
     await expect(face("2")).toHaveCount(0);
-    // T1 passed; B and N1 still planned (T2 released): 1 of 3.
-    await expectWalkProgress(page, 1, 3);
+    // T1 passed; B and N1 still to do (T2 released): 2 left of the 4 counted at the start.
+    await expectWalkLeft(page, 2, 4);
     await toCheck();
     await expect(titleTile.getByText(titleB, { exact: true })).toBeVisible();
     await expectPressed(dropTeam, true);
@@ -201,8 +201,8 @@ test(
     await plain();
     await expect(face(b.number)).toBeVisible();
     await expect(page).toHaveURL(atB);
-    // Every card but the one passed is released: 1 of 1, and no pill.
-    await expectWalkProgress(page, 1, 1);
+    // Every card but the one passed is released: nothing left of the 4, and no pill.
+    await expectWalkLeft(page, 0, 4);
     await expect(needsYouPill(page)).toHaveCount(0);
 
     // ── 5: Drop Team off (Enter): T1, T2 and B wait again ──
@@ -214,13 +214,13 @@ test(
     await toCheck();
     await expect(face(b.number)).toBeVisible();
     await expect(page).toHaveURL(atB);
-    // T1 passed; T2 and B planned again (N1 still released): 1 of 3.
-    await expectWalkProgress(page, 1, 3);
+    // T1 passed; T2 and B to do again (N1 still released): 2 left of the 4.
+    await expectWalkLeft(page, 2, 4);
     await expect(needsYouPill(page)).toHaveAccessibleName("3 need you");
     // Save & next goes back to T2 ...
     await saveAndNext(page);
     await expect(face("2")).toBeVisible();
-    await expectWalkProgress(page, 2, 3);
+    await expectWalkLeft(page, 1, 4);
     await expectPressed(dropTeam, false);
     await expect(dropNumber).toHaveCount(0);
     // ... and past the still-released N1 to the end screen.

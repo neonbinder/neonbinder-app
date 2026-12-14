@@ -35,7 +35,7 @@ import {
   createPlayerOnOpenRow,
   expectCardSettled,
   expectCardsNeedingYou,
-  expectWalkProgress,
+  expectWalkLeft,
   needsYouPill,
   pinkTile,
   saveAndNext,
@@ -77,7 +77,7 @@ test(
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
     // Nothing moved past yet (NEO-681: a bar, no count); which cards drop out is proved below.
-    await expectWalkProgress(page, 0, 4);
+    await expectWalkLeft(page, 4, 4);
 
     // The card header reads "#<number> · <who>".
     const header = (number: string, who: string) => walk.getByText(`#${number} · ${who}`, { exact: true });
@@ -95,7 +95,7 @@ test(
     await expect(sharedRow.getByRole("button", { name: `Edit ${SHARED}`, exact: true })).toBeVisible();
     // #1 has nothing left and drops out; #2, #3 and #4 still wait (an answer that reached every
     // card that prints the name would leave Apply to all nothing to link: it links two, below).
-    await expectWalkProgress(page, 0, 3);
+    await expectWalkLeft(page, 3, 4);
     await expectCardsNeedingYou(page, 3);
     // The answered name says nothing about which cards print it any more.
     await expect(sharedRow.getByText(/^Printed on /)).toHaveCount(0);
@@ -103,8 +103,8 @@ test(
     // ── STEP 3: Apply to all reaches the two cards still waiting on the name ──
     expect(await applyNameToAll(page, "Player", SHARED)).toBe("Linked 2 more cards.");
     // #2 has nothing left and drops out; #3 (no team) and #4 (another name) stay (the bar after
-    // Save & next, below, reads one of three: #2 in no count).
-    await expectWalkProgress(page, 0, 2);
+    // Save & next, below, has #3 and #4 left of the four counted at the start: #2 is cleared, not left).
+    await expectWalkLeft(page, 2, 4);
     await expectCardsNeedingYou(page, 2);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, the shared name applied to every card" });
 
@@ -112,9 +112,9 @@ test(
     await saveAndNext(page);
     await expect(header("3", SHARED)).toBeVisible();
     await expect(walk.getByText(/^#2 · /), "#2 was emptied by the answer, so the walk never shows it").toHaveCount(0);
-    // #1 is behind us with nothing on it; #3 and #4 are left: one card of three (with #2 still
-    // flagged it would be one of four).
-    await expectWalkProgress(page, 1, 3);
+    // #1 is behind us with nothing on it; #3 and #4 are left of the four counted at the start
+    // (with #2 still flagged it would be three left).
+    await expectWalkLeft(page, 2, 4);
     // Apply to all reached #3: its row reads answered, and only its own problem is pink.
     await expect(sharedRow.getByRole("button", { name: `Edit ${SHARED}`, exact: true })).toBeVisible();
     await expect(sharedRow.getByRole("button", { name: /^Not a player / })).toHaveCount(0);

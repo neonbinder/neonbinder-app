@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router";
 import { useTidyWalkUrl } from "@/components/SetSelector/tidy/useTidyWalkUrl";
 import { resetSitting } from "@/components/SetSelector/tidy/walk-order";
 import { deriveBuildRows, type LeafAttention } from "@/components/SetUp/BuildLedger";
-import { LeafAttentionProbe, TidyWalkHost } from "@/components/SetUp/BuildDialogs";
+import { LeafAttentionProbe, TidyRunCountProbe, TidyWalkHost } from "@/components/SetUp/BuildDialogs";
 import type { SetUpJobView } from "@/components/SetUp/setUpApi";
 import { useTidyAll } from "@/components/SetUp/useTidyAll";
 
@@ -44,11 +44,29 @@ export function useBuildTidyAll(jobs: readonly SetUpJobView[] | undefined) {
   const walkRowParam = walk.location.kind !== "closed" ? params.get("row") : null;
   const walkJob = walkRowParam ? jobs?.find((job) => job.leafId === walkRowParam && job.status === "built") : undefined;
 
+  // NEO-811: what each row's walk would open, read only while a run is open (`TidyRunCountProbe`).
+  const [runCounts, setRunCounts] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const reportRunCount = useCallback((leafId: string, count: number | undefined) => {
+    setRunCounts((prev) => {
+      if (prev.get(leafId) === count) return prev;
+      const next = new Map(prev);
+      if (count !== undefined) next.set(leafId, count);
+      else next.delete(leafId);
+      return next;
+    });
+  }, []);
+
   const derived = useMemo(() => deriveBuildRows(jobs ?? [], attention), [jobs, attention]);
-  // Tidy Up All: the same walk, row after row (`?tidyAll=1`), in ledger order.
+  // Tidy Up All: the same walk, row after row (`?tidyAll=1`), in ledger order. A row's count is
+  // what its walk opens (NEO-811) once that is read; until then the ledger's Tidy Up count.
   const tidyRows = useMemo(
-    () => derived.map(({ job, state, tidyCount }) => ({ id: job.leafId as string, tidy: state === "tidy", count: tidyCount })),
-    [derived],
+    () =>
+      derived.map(({ job, state, tidyCount }) => ({
+        id: job.leafId as string,
+        tidy: state === "tidy",
+        count: runCounts.get(job.leafId as string) ?? tidyCount,
+      })),
+    [derived, runCounts],
   );
   const tidyAll = useTidyAll({ walk, params, rowId: walkRowParam, rows: tidyRows });
   /** Opens the run on the first row that needs tidying; false when no row does. */
@@ -61,7 +79,13 @@ export function useBuildTidyAll(jobs: readonly SetUpJobView[] | undefined) {
     return true;
   }, [derived, tidyRows, tidyAll]);
 
-  return { derived, params, walk, walkJob, tidyAll, startTidyAll, reportAttention };
+  // The rows whose walk-counts the run needs: the tidy rows, while it runs.
+  const countLeafIds = useMemo(
+    () => (tidyAll.active ? tidyRows.filter((row) => row.tidy).map((row) => row.id) : []),
+    [tidyAll.active, tidyRows],
+  );
+
+  return { derived, params, walk, walkJob, tidyAll, startTidyAll, reportAttention, reportRunCount, countLeafIds };
 }
 
 type BuildTidy = ReturnType<typeof useBuildTidyAll>;
@@ -73,6 +97,8 @@ export function BuildTidyHosts({
   walk,
   tidyAll,
   reportAttention,
+  reportRunCount,
+  countLeafIds,
   restoreFocusRef,
 }: {
   jobs: readonly SetUpJobView[] | undefined;
@@ -80,6 +106,10 @@ export function BuildTidyHosts({
   walk: BuildTidy["walk"];
   tidyAll: BuildTidy["tidyAll"];
   reportAttention: BuildTidy["reportAttention"];
+  /** NEO-811: where `TidyRunCountProbe` reports what a row's walk would open. */
+  reportRunCount: BuildTidy["reportRunCount"];
+  /** NEO-811: the rows to count (the tidy rows, while a run is open). */
+  countLeafIds: BuildTidy["countLeafIds"];
   restoreFocusRef: RefObject<HTMLElement | null>;
 }) {
   return (
@@ -95,6 +125,11 @@ export function BuildTidyHosts({
             paused={walkJob?.leafId === job.leafId}
           />
         ))}
+
+      {/* NEO-811: while a Tidy Up All run is open, each row it will walk is counted the way its walk counts. */}
+      {jobs
+        ?.filter((job) => job.status === "built" && countLeafIds.includes(job.leafId))
+        .map((job) => <TidyRunCountProbe key={job.leafId} leafId={job.leafId} onChange={reportRunCount} />)}
 
       {walkJob && (
         <TidyWalkHost

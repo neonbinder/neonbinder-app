@@ -180,9 +180,12 @@ export interface WizardChromeProps {
    */
   subtitle?: string;
   /**
-   * NEO-681 (Jason, 2026-11-28, Tidy Up): the bar follows its value up and down,
-   * because the count it is made from can grow as well as shrink ("I know that
-   * means it can go up and down"). Default true: the forward-only high-water mark.
+   * NEO-681 (Jason, 2026-11-28, Tidy Up): the bar follows its value, so it can step
+   * back when the count it is made from grows. NEO-811 (Jason, 2026-12-13) replaces
+   * "I know that means it can go up and down": Tidy Up fixes its total up front and
+   * only fills it (`useSittingTotal`), so the bar steps back only in the edge cases
+   * (Drop number turned off, another set joining). Default true: the forward-only
+   * high-water mark.
    */
   forwardOnly?: boolean;
   /**

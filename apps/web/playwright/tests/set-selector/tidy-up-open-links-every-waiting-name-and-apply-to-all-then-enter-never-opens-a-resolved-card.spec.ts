@@ -42,7 +42,7 @@ import { usePastedChecklist } from "../../support/published-checklist";
 import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
   createPlayerOnOpenRow,
-  expectWalkProgress,
+  expectWalkLeft,
   needsYouPill,
   openTidyWalk,
   pinkTile,
@@ -115,7 +115,8 @@ test(
     await expect(needsYouPill(page), "#5 linked as the walk opened, so six cards wait").toHaveAccessibleName(
       "6 need you, 6 to fix",
     );
-    await expectWalkProgress(page, 0, 6);
+    // The walk counted all seven cards as it opened; #5 linking at once fills one of them.
+    await expectWalkLeft(page, 6, 7);
     // The open card's names are looked up first: the check clears within the budget.
     const sharedRow = tidyTile(page, "Player").getByRole("group", { name: `Player ${SHARED}`, exact: true });
     await expect(sharedRow.getByText("Printed on #1, #2, #3", { exact: true })).toBeVisible();
@@ -139,8 +140,8 @@ test(
     await expect(header("4", SECOND)).toBeVisible();
     await expect(walk.getByText(/^#2 · /), "#2 was resolved by Apply to all, so the walk never opens it").toHaveCount(0);
     await expect(walk.getByText(/^#3 · /), "#3 was resolved by Apply to all, so the walk never opens it").toHaveCount(0);
-    // #1 passed; #4, #6 and #7 wait (with #2 or #3 still counted it would be one of four or more).
-    await expectWalkProgress(page, 1, 4);
+    // #1 passed; #4, #6 and #7 wait: three left of the seven counted at the start.
+    await expectWalkLeft(page, 3, 7);
 
     // ── STEP 5: an answer, then Enter at once: the card the answer made a lone match never opens ──
     expect(await createPlayerOnOpenRow(page)).toBe(`Player ${SECOND}`);
@@ -149,8 +150,8 @@ test(
     await expect(header("7", STAYS)).toBeVisible();
     await expect(walk.getByText(/^#6 · /), "#6's name links once the walk checks it, so it never opens").toHaveCount(0);
     await expect(pinkTile(page, "Player")).toHaveCount(1);
-    // #1 and #4 passed, #7 open: two cards of three (with #6 still counted it would be two of four).
-    await expectWalkProgress(page, 2, 3);
+    // #1 and #4 passed, #7 open: one left of the seven counted at the start.
+    await expectWalkLeft(page, 1, 7);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, the card after an answer then Enter" });
 
     // ── STEP 6: Back steps over every resolved card; Save for later leaves #7 alone needing a person ──
