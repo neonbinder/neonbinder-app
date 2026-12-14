@@ -79,22 +79,20 @@ import "./box.css";
  */
 
 /** The divider tabs, front to back: the neon file colours. */
-const TABS = ["#00D558", "#00C2FF", "#A44AFF", "#FF2E9A", "#FFE600"] as const;
+export const TABS = ["#00D558", "#00C2FF", "#A44AFF", "#FF2E9A", "#FFE600"] as const;
 
 interface BoxDeskProps {
   box: Container;
   /** The box's copies (its own home), up to what the page has loaded. */
   copies: readonly Copy[];
   cards: CardsById;
-  /** More copies than `copies` holds: offer to load more. */
+  /** More copies than `copies` holds: the box is still being read, so rows that fit are held as piles for the rest. */
   truncated: boolean;
-  onMore: () => void;
-  /** The next page is being read: Dig deeper says it is busy. */
+  /** @deprecated NEO-815: Dig deeper is retired and nothing calls this; the page's wiring drops it. */
+  onMore?: () => void;
+  /** The next page is being read. */
   loadingMore?: boolean;
-  /**
-   * Dig deeper left the page (the last page landed) while it held focus: the
-   * page puts focus somewhere that is still there.
-   */
+  /** @deprecated NEO-815: Dig deeper is retired and nothing calls this; the page's wiring drops it. */
   onMoreGone?: () => void;
   /** Open the card drawer on this copy. */
   onOpen: (card: Card, copy: Copy) => void;
@@ -111,44 +109,12 @@ interface BoxDeskProps {
 /** How a move was asked for: the row picker keeps focus on a picker, Alt+arrows on the card. */
 type Via = "select" | "keys";
 
-/**
- * The ref for a Dig deeper button. It leaves the page when the last page lands; if it held focus, `onGone`
- * puts focus somewhere that is still there. A stable callback ref (a new one every render would run its
- * cleanup every render): the cleanup runs as the button leaves, while focus is still on it, so that is
- * where "it held focus" is read.
- *
- * The desk draws a render behind its lines (`copies` is deferred), and the button leaves in the urgent
- * render, before the cards the press added are drawn. So `onGone` waits for `settled` (the desk is
- * showing the lines as they now are): only then is the first added card in the DOM to be found.
- */
-function useDigWatch(onGone: (() => void) | undefined, settled: boolean) {
-  const goneRef = useRef(onGone);
-  const heldRef = useRef(false);
-  // Every render: the cleanup runs in the commit's mutation phase, before this effect, and the deferred
-  // render that settles the desk has no other signal to wake on.
-  useEffect(() => {
-    goneRef.current = onGone;
-    if (heldRef.current && settled) {
-      heldRef.current = false;
-      goneRef.current?.();
-    }
-  });
-  return useCallback((el: HTMLButtonElement | null) => {
-    if (!el) return;
-    return () => {
-      if (document.activeElement === el) heldRef.current = true;
-    };
-  }, []);
-}
-
 export default function BoxDesk({
   box,
   copies: live,
   cards,
   truncated,
-  onMore,
   loadingMore = false,
-  onMoreGone,
   onOpen,
   onPlace,
   found,
@@ -157,7 +123,6 @@ export default function BoxDesk({
 }: BoxDeskProps) {
   // NEO-815: a box of thousands of lines draws behind the urgent work (a press, a drag), never in front of it.
   const copies = useDeferredValue(live);
-  const watchDig = useDigWatch(onMoreGone, copies === live);
   const { rows, unsorted } = useMemo(() => boxRows(copies, cards), [copies, cards]);
   const flow = useMemo(() => (sorted ? flowRows(setFlow(copies, cards)) : null), [sorted, copies, cards]);
   const [focusTo, setFocusTo] = useState<{ id: CopyId; via: Via } | null>(null);
@@ -341,19 +306,6 @@ export default function BoxDesk({
           </Unsorted>
         </>
       )}
-      {truncated && (
-        <NeonButton
-          ref={watchDig}
-          type="button"
-          variant="secondary"
-          outline
-          onClick={onMore}
-          aria-busy={loadingMore || undefined}
-          className="mt-3 min-h-10 max-sm:min-h-11"
-        >
-          Dig deeper into {box.name}
-        </NeonButton>
-      )}
     </div>
   );
 }
@@ -383,7 +335,7 @@ function SortedShell({ boxId, name, children }: { boxId: string; name: string; c
  * them. The item's `aria-label` ("Set divider: ...", "Parallel divider: ...")
  * names it either way.
  */
-function BoxDividerTile({
+export function BoxDividerTile({
   tile,
   spread,
 }: {
@@ -437,7 +389,7 @@ function BoxDividerTile({
 /** The first card in a row's list (a row with tiles to stack always has one: a divider only stands in front of cards). */
 const firstCardIn = (list: ParentNode | null | undefined) => list?.querySelector<HTMLElement>("[data-box-copy]") ?? null;
 
-function BoxRow({
+export function BoxRow({
   boxId,
   row,
   count,
@@ -503,7 +455,7 @@ function BoxRow({
  * coaching; a visitor's row (NEO-804) is this alone, so nothing a visitor
  * presses can move a card.
  */
-function StackRow({
+export function StackRow({
   row,
   count,
   sorted = false,
@@ -645,7 +597,7 @@ function StackRow({
   );
 }
 
-function Unsorted({ boxId, count, empty, children }: { boxId: string; count: number; empty: boolean; children: ReactNode }) {
+export function Unsorted({ boxId, count, empty, children }: { boxId: string; count: number; empty: boolean; children: ReactNode }) {
   const { setNodeRef, isOver } = useDroppable({ id: unsortedDropId(boxId) });
   return (
     <div
@@ -679,7 +631,7 @@ function hop(slot: number | undefined, dir: -1 | 1): number | null | undefined {
 
 /**
  * NEO-815: the lines a box holds that its desk has not drawn yet, by the box's stored count (0 when it has none).
- * Once the read is complete (no Dig deeper offered, no page on its way) nothing is left to read, whatever a stale
+ * Once the read is complete (nothing more to read, no page on its way) nothing is left to read, whatever a stale
  * or too-high stored count says: rows that fit are never held as edges for lines that can never arrive.
  */
 function unreadLines(count: ContainerCount | null | undefined, read: number, complete: boolean): number {
@@ -699,7 +651,7 @@ function useLatest<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) 
   return useCallback((...args: A) => latest.current(...args), []);
 }
 
-const BoxCard = memo(function BoxCard({
+export const BoxCard = memo(function BoxCard({
   copy,
   card,
   name,
@@ -862,15 +814,13 @@ interface ReadOnlyBoxDeskProps {
   /** The box's copies, up to what the page has read. */
   copies: readonly Copy[];
   cards: CardsById;
-  /** More copies than `copies` holds: offer to load more. */
+  /** More copies than `copies` holds: the box is still being read, so rows that fit are held as piles for the rest. */
   truncated: boolean;
-  onMore: () => void;
-  /** The next page is being read: Dig deeper says it is busy. */
+  /** @deprecated NEO-815: Dig deeper is retired and nothing calls this; the page's wiring drops it. */
+  onMore?: () => void;
+  /** The next page is being read. */
   loadingMore?: boolean;
-  /**
-   * Dig deeper left the page (the last page landed) while it held focus: the
-   * page puts focus somewhere that is still there.
-   */
+  /** @deprecated NEO-815: Dig deeper is retired and nothing calls this; the page's wiring drops it. */
   onMoreGone?: () => void;
   /** Open the card on this copy. */
   onOpen: (card: Card, copy: Copy) => void;
@@ -882,7 +832,7 @@ interface ReadOnlyBoxDeskProps {
  * NEO-804 — the open box for a visitor on a share link: the same kraft box
  * and rows (`BoxDesk`), read only. It takes none of the owner's handlers, and
  * calls no drag hook, so nothing a visitor presses can move a card: a card
- * button opens it, and "Dig deeper" reads the next page. No row pickers, no
+ * button opens it. No row pickers, no
  * Alt+arrows, no hunt-tray drop wording, no id tooltips.
  *
  * NEO-805 (Jason, 2026-12-13: "stacks too, in the same PR") — its rows stack
@@ -898,15 +848,12 @@ export function ReadOnlyBoxDesk({
   copies: live,
   cards,
   truncated,
-  onMore,
   loadingMore = false,
-  onMoreGone,
   onOpen,
   sorted = false,
 }: ReadOnlyBoxDeskProps) {
   // NEO-815: a box of thousands of lines draws behind the urgent work (a press, Escape), never in front of it.
   const copies = useDeferredValue(live);
-  const watchDig = useDigWatch(onMoreGone, copies === live);
   const { rows, unsorted } = useMemo(() => boxRows(copies, cards), [copies, cards]);
   const flow = useMemo(() => (sorted ? flowRows(setFlow(copies, cards)) : null), [sorted, copies, cards]);
   // A visitor sees what is in the box, not its furniture: an empty row is left out, and the cards
@@ -1008,19 +955,6 @@ export function ReadOnlyBoxDesk({
         </div>
       )}
       {filledRows.length > 0 && looseCards}
-      {truncated && (
-        <NeonButton
-          ref={watchDig}
-          type="button"
-          variant="secondary"
-          outline
-          onClick={onMore}
-          aria-busy={loadingMore || undefined}
-          className="mt-3 min-h-10 max-sm:min-h-11"
-        >
-          Dig deeper into {box.name}
-        </NeonButton>
-      )}
     </div>
   );
 }
@@ -1029,7 +963,7 @@ export function ReadOnlyBoxDesk({
  * A card for a visitor: pressed, it opens (a card in a pile of a stacked row spreads first, as the owner's does).
  * Its quantity shows; it has no drag handle, no row picker and no id tooltip.
  */
-const VisitorCard = memo(function VisitorCard({
+export const VisitorCard = memo(function VisitorCard({
   copy,
   card,
   pile = false,

@@ -101,63 +101,6 @@ describe("a box that draws behind its lines (NEO-815)", () => {
   });
 });
 
-describe("Dig deeper leaving a desk that draws behind its lines (NEO-815)", () => {
-  // The last page lands: Dig deeper leaves in the urgent render, with focus on it, while the desk still
-  // draws the lines from before the press. The page parks focus on the first card the press added, so it
-  // must be told only once that card is in the DOM.
-  const press = (desk: "owner" | "visitor") => {
-    const seen: (boolean | null)[] = [];
-    const before = [line("a", c0, 0)];
-    const after = [...before, line("b", c1, 0)];
-    const onMoreGone = vi.fn(() => {
-      seen.push(!!document.querySelector('[data-box-copy="b"]'));
-    });
-    const view = (copies: Copy[], truncated: boolean) => (
-      <Theme>
-        <DndContext>
-          {desk === "owner" ? (
-            <BoxDesk box={BOX} copies={copies} cards={byId} truncated={truncated} found={null} draggingId={null} onPlace={vi.fn(async (c: Copy) => c.id)} onOpen={vi.fn()} onMore={vi.fn()} onMoreGone={onMoreGone} />
-          ) : (
-            <ReadOnlyBoxDesk box={BOX} copies={copies} cards={byId} truncated={truncated} onOpen={vi.fn()} onMore={vi.fn()} onMoreGone={onMoreGone} />
-          )}
-        </DndContext>
-      </Theme>
-    );
-    const { rerender } = render(view(before, true));
-    screen.getByRole("button", { name: "Dig deeper into Show box" }).focus();
-    rerender(view(after, false));
-    return { onMoreGone, seen };
-  };
-
-  it.each(["owner", "visitor"] as const)("%s: tells the page only once the added card is drawn", async (desk) => {
-    const { onMoreGone, seen } = press(desk);
-    await act(async () => {});
-    expect(onMoreGone).toHaveBeenCalledTimes(1);
-    expect(seen).toEqual([true]);
-  });
-
-  it.each(["owner", "visitor"] as const)("%s: tells the page when no card was added, once the desk has caught up", async (desk) => {
-    const onMoreGone = vi.fn();
-    const copies = [line("a", c0, 0)];
-    const view = (truncated: boolean) => (
-      <Theme>
-        <DndContext>
-          {desk === "owner" ? (
-            <BoxDesk box={BOX} copies={copies} cards={byId} truncated={truncated} found={null} draggingId={null} onPlace={vi.fn(async (c: Copy) => c.id)} onOpen={vi.fn()} onMore={vi.fn()} onMoreGone={onMoreGone} />
-          ) : (
-            <ReadOnlyBoxDesk box={BOX} copies={copies} cards={byId} truncated={truncated} onOpen={vi.fn()} onMore={vi.fn()} onMoreGone={onMoreGone} />
-          )}
-        </DndContext>
-      </Theme>
-    );
-    const { rerender } = render(view(true));
-    screen.getByRole("button", { name: "Dig deeper into Show box" }).focus();
-    rerender(view(false));
-    await act(async () => {});
-    expect(onMoreGone).toHaveBeenCalledTimes(1);
-  });
-});
-
 describe("an open box", () => {
   it("draws five rows, each counting its cards, and the strip for cards in no row", () => {
     renderBox([line("a", c0, 0), line("b", c1, 0, { quantity: 3 }), line("c", c2, 4), line("d", c2)]);
@@ -203,52 +146,12 @@ describe("an open box", () => {
     expect(onOpen).toHaveBeenCalledWith(c0, expect.objectContaining({ id: "a" }));
   });
 
-  it("offers Dig deeper only when the box holds more than is loaded", () => {
-    const { onMore } = renderBox([line("a", c0, 1)], undefined, { truncated: true });
-    fireEvent.click(screen.getByRole("button", { name: "Dig deeper into Show box" }));
-    expect(onMore).toHaveBeenCalled();
-    cleanup();
-    renderBox([line("a", c0, 1)]);
-    expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
-  });
-
-  it("Dig deeper says it is busy while its page loads, and only then (NEO-815)", () => {
+  it("has no Dig deeper, however much of the box is still being read (NEO-815)", () => {
     renderBox([line("a", c0, 1)], undefined, { truncated: true });
-    expect(screen.getByRole("button", { name: "Dig deeper into Show box" }).hasAttribute("aria-busy")).toBe(false);
+    expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
     cleanup();
     renderBox([line("a", c0, 1)], undefined, { truncated: true, loadingMore: true });
-    expect(screen.getByRole("button", { name: "Dig deeper into Show box" }).getAttribute("aria-busy")).toBe("true");
-  });
-
-  it("tells the page when Dig deeper leaves while it held focus, and stays quiet when it did not (NEO-815)", () => {
-    const onMoreGone = vi.fn();
-    const copies = [line("a", c0, 1)];
-    const open = (truncated: boolean) => (
-      <Theme>
-        <DndContext>
-          <BoxDesk
-            box={BOX}
-            copies={copies}
-            cards={byId}
-            truncated={truncated}
-            found={null}
-            draggingId={null}
-            onPlace={vi.fn(async (c: Copy) => c.id)}
-            onOpen={vi.fn()}
-            onMore={vi.fn()}
-            onMoreGone={onMoreGone}
-          />
-        </DndContext>
-      </Theme>
-    );
-    const { rerender } = render(open(true));
-    // Dig deeper leaves with focus elsewhere: nothing to park.
-    rerender(open(false));
-    expect(onMoreGone).not.toHaveBeenCalled();
-    rerender(open(true));
-    screen.getByRole("button", { name: "Dig deeper into Show box" }).focus();
-    rerender(open(false));
-    expect(onMoreGone).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
   });
 });
 
@@ -579,12 +482,11 @@ describe("a box for a visitor (NEO-804)", () => {
     expect(screen.getAllByRole("listitem", { name: /^Set divider: / }).length).toBeGreaterThan(0);
   });
 
-  it("Dig deeper only while there is more", () => {
-    renderVisitor([line("a", c0, 0)]);
+  it("has no Dig deeper, however much of the box is still being read (NEO-815)", () => {
+    renderVisitor([line("a", c0, 0)], { truncated: true });
     expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
     cleanup();
-    const { onMore } = renderVisitor([line("a", c0, 0)], { truncated: true });
-    fireEvent.click(screen.getByRole("button", { name: "Dig deeper into Show box" }));
-    expect(onMore).toHaveBeenCalledTimes(1);
+    renderVisitor([line("a", c0, 0)], { truncated: true, loadingMore: true });
+    expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
   });
 });
