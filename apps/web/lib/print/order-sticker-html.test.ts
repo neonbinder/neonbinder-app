@@ -133,11 +133,14 @@ describe("the caption", () => {
   });
 
   it("takes a whole number of dots a module whatever the link: never a fraction, and never under 4 for a caption", () => {
-    for (const url of [URL_, URL_LONG, `${URL_LONG}${"b".repeat(60)}`]) {
+    // `fitsFour`: today's link and the longer one fit 4 dots a module with no caption; the third is too long to.
+    for (const [url, fitsFour] of [[URL_, true], [URL_LONG, true], [`${URL_LONG}${"b".repeat(60)}`, false]] as const) {
       const modules = qrModuleCount({ data: url, errorCorrectionLevel: "Q" });
       for (const lines of [0, 1, 2] as const) {
         const g = stickerGeometry(url, lines);
         expect(Number.isInteger(g.dotsPerModule)).toBe(true);
+        // The scannable floor, stated outright for every caption line count: 4 dots a module or more.
+        if (fitsFour) expect(g.dotsPerModule, `${url} with ${lines} caption line(s)`).toBeGreaterThanOrEqual(4);
         expect(g.sideDots).toBe(modules * g.dotsPerModule);
         expect(g.sideIn * PRINTER_DPI).toBeCloseTo(g.sideDots, 9);
         // Inside the page: the strip ends at the content box, or a hairline short of the page edge when it ran into the padding.

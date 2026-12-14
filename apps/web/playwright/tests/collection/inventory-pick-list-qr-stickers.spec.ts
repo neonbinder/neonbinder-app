@@ -14,7 +14,8 @@
 //
 // The print is captured, never opened (support/print-capture.ts `stubPrintDialog`); the printed
 // document is read by support/order-stickers.ts: its markup for the captions, a PDF of it in
-// print media for the pages the printer would feed, each page decoded by jsQR for its link.
+// print media for the pages the printer would feed, each page decoded by jsQR for its link, and
+// each page's code box read as whole 203 dpi printer dots split evenly into its level-Q modules.
 //
 // R7/R7a: writes ONLY the signed-in user's own rows: two `marketplaceSales` orders
 // (`<token>p` and `<token>q`, one untitled line each), their QR tokens (made on the first press,
@@ -28,7 +29,14 @@ import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtu
 import { escapeRe } from "../../support/cards";
 import { capturePrint, stubPrintDialog } from "../../support/print-capture";
 import { PICK_LIST_PATH, pickList, seedEbayOrder, shipEbayOrder } from "../../support/pick-list";
-import { decodeStickerPages, pageCaption, printedSheetSizes, stickerPages, stickersDocument } from "../../support/order-stickers";
+import {
+  decodeStickerPages,
+  expectStickerPagesOnWholeDots,
+  pageCaption,
+  printedSheetSizes,
+  stickerPages,
+  stickersDocument,
+} from "../../support/order-stickers";
 
 test(
   "Pick List: Print QR stickers prints one 1in sticker per order in one document, each captioned and linked to its own order",
@@ -59,6 +67,8 @@ test(
       expect(printed.text).toBe(captions.join(""));
       const sheets = await printedSheetSizes(browser, html);
       const links = await decodeStickerPages(browser, origin, html);
+      // Each page's code lands on the 203 dpi head's dot grid, at level Q for its own link.
+      expectStickerPagesOnWholeDots(html, links);
       return { pages, captions, sheets, links };
     };
 

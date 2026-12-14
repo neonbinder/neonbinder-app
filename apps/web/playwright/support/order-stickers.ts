@@ -11,7 +11,9 @@
  * decodes to another order's link, or a run that prints one page, fails here.
  */
 import type { Browser, Page } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { decodeSticker } from "../tests/labels/order-sticker";
+import { expectCodeOnWholeDots } from "./sticker-grid";
 
 /** The run's print document title (lib/print/order-sticker-html.ts). */
 export const STICKERS_TITLE = "Order QR stickers";
@@ -34,6 +36,23 @@ export function stickerPages(html: string): string[] {
 /** The line printed under one page's code, as printed; `null` when it has none. */
 export function pageCaption(pageHtml: string): string | null {
   return /<div class="nb-sticker-caption"[^>]*>([^<]*)<\/div>/.exec(pageHtml)?.[1]?.replace(/&amp;/g, "&") ?? null;
+}
+
+/**
+ * Every page's code sits on the 203 dpi head's dot grid at level Q
+ * (support/sticker-grid.ts `expectCodeOnWholeDots`): its box (the `style` on the
+ * page's `div.nb-sticker-code`) a whole number of dots, split evenly into the
+ * SVG's modules, 4 or more each. `links` is what each page decoded to, in order.
+ */
+export function expectStickerPagesOnWholeDots(html: string, links: ReadonlyArray<string | null>): void {
+  const pages = stickerPages(html);
+  expect(links, "one decoded link per page").toHaveLength(pages.length);
+  pages.forEach((pageHtml, i) => {
+    const codeBox = /<div class="nb-sticker-code" style="([^"]*)">/.exec(pageHtml)?.[1];
+    expect(codeBox, `page ${i + 1} places its code's box`).toBeDefined();
+    expect(links[i], `page ${i + 1}'s code decodes`).not.toBeNull();
+    expectCodeOnWholeDots(codeBox!, pageHtml, links[i]!, `page ${i + 1}`);
+  });
 }
 
 /**

@@ -23,6 +23,7 @@ import { PNG } from "pngjs";
 import { test, expect } from "../../support/fixtures";
 import { escapeRe } from "../../support/cards";
 import { capturePrint } from "../../support/print-capture";
+import { expectCodeOnWholeDots } from "../../support/sticker-grid";
 
 /** The print document's title (lib/print/order-sticker-html.ts). */
 export const STICKER_TITLE = "Order QR sticker";
@@ -134,7 +135,9 @@ export interface PrintedSticker {
  * text but the caption under the code, nothing failed, no navigation, an SVG code that decodes to
  * `<origin>/track/<token>`, and a print-safe centre: no image at all and no
  * `/logo-mark.svg` (the Mark is in the SVG), or exactly one `nb-sticker-logo`
- * image that is an inline PNG under no CSS `filter`. Returns the centre image's
+ * image that is an inline PNG under no CSS `filter`; and a code whose box is a whole
+ * number of 203 dpi printer dots, split evenly into its modules at 4 or more each,
+ * at error correction Q for the link (support/sticker-grid.ts). Returns the centre image's
  * `src` (or `null`), whether the Mark is drawn, the caption and the link; the spec
  * says which centre its shop should get and what the caption reads.
  *
@@ -197,6 +200,11 @@ export async function printOrderSticker(
   const encoded = await decodeSticker(browser, origin, sticker);
   expect(encoded, "the printed sticker's QR code decodes").not.toBeNull();
   expect(encoded).toMatch(new RegExp(`^${escapeRe(origin)}/track/[A-Za-z0-9_-]{22}$`));
+  // The code sits on the 203 dpi head's dot grid at level Q (support/sticker-grid.ts): its box (the
+  // `.nb-sticker-code` rule) a whole number of dots, split evenly into the SVG's modules, 4 or more each.
+  const codeBox = /\.nb-sticker-code \{([^}]*)\}/.exec(sticker)?.[1];
+  expect(codeBox, "the sticker's stylesheet places the code's box").toBeDefined();
+  expectCodeOnWholeDots(codeBox!, sticker, encoded!);
   return { centreSrc: src, markDrawn, caption, captionPt, captionWraps, link: encoded! };
 }
 
