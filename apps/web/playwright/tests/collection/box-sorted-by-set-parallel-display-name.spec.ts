@@ -19,8 +19,27 @@
 //      does not open with "Anime") and the tile "2024 <set> Anime #<n> George
 //      Brett, Kanji Script, for sale". The Set Builder still lists and heads
 //      the row as "Anime Kanji".
+//      The two other places a collector reads the card follow it too
+//      (NEO-816 coverage): the Pick List row of a sale of one copy (its
+//      variant tag, built through `shownVariantName`) reads "Anime Kanji
+//      Script", titled "Insert parallel: Anime Kanji Script", and the buyer's
+//      packing list line for an order of the card reads "2024 <set> Anime
+//      Kanji Script" under the player.
 //   3. The operator clears it (blur on an empty field; "Cleared Display
-//      Name"), and the box reads "Anime Kanji" again.
+//      Name"), and the box, the Pick List row and the packing list line read
+//      "Anime Kanji" again (paired: "Kanji Script" is gone from each).
+//
+// The sales cannot be made on cue, so two seed hops write them (GUIDE
+// "Seeding a fixture that no UI can create"; support/pick-list.ts): a
+// BuySportsCards order of one copy over the box (`seedPickOrder`: the box
+// holds two, so one stays for step 3), and a shipped order holding the card
+// for the packing list (`seedPackingOrder`'s `held`, by the card's id off its
+// drawer's address bar). The packing order goes on the `label-packing`
+// fixture's label ("Packing Fixture Buyer", seeded on the way in through
+// `/testing/seed-credentials`, labels/packing-list's label) in Label History's
+// Edit orders, and the packing list is read at that label's tracking link with
+// the order number in it, as labels/packing-list opens it. Everything else is
+// the real UI.
 //
 // R2 - what fails when the feature breaks:
 //   * Every label is matched whole (exact names): a doubled insert ("Anime
@@ -41,8 +60,11 @@
 // READ). `Insert` › `Anime` › `Anime Kanji` and its card `AK<token>` are this
 // attempt's alone, so the insert and parallel names need no token. Nothing is
 // deleted on the set: it is the debris. The collector side writes only the
-// signed-in user's own rows (a box and one copy), removed through the drawer and
-// Box settings at the end (R7).
+// signed-in user's own rows (a box and its copies), removed through the
+// inventory checklist and Box settings at the end, and the two seeded sales,
+// deleted pass or fail (`removeSeededOrders`); a deleted sale takes its link to
+// the label with it, so the label is left with no order, as labels/packing-list
+// expects (R7).
 //
 // R3 - `card-title-cut-order-and-set-name-in-titles-*` owns the attributes
 // panel's "Set name in titles" (listing titles never read a Display Name);
@@ -62,6 +84,7 @@ import {
 } from "../../support/set-builder";
 import { editCardButton } from "../../support/cards";
 import { collectorCascade, createBox, deleteBoxNamed, openBoxSettings, quantityField } from "../../support/collection";
+import { PICK_LIST_PATH, pickList, pickRow, removeSeededOrders, seedPackingOrder, seedPickOrder, variantTag } from "../../support/pick-list";
 
 const PLAYER = "George Brett";
 const INSERT = "Anime";
@@ -69,6 +92,11 @@ const PARALLEL = "Anime Kanji";
 const DISPLAY = "Kanji Script";
 /** The collector cascade's column of an insert's parallels. */
 const SUB_COLUMN = "Parallels";
+/** How the Pick List titles the variant tag of a parallel under an insert. */
+const TAG_KIND = "Insert parallel";
+/** The `label-packing` fixture's label (labels/packing-list's), where the packing order goes. */
+const RECIPIENT = "Packing Fixture Buyer";
+const LABEL_HISTORY = "/print/labels";
 
 test(
   "Collection: a parallel whose name opens with its insert's is never said with the insert twice, and reads by its Display Name until that is cleared",
@@ -78,8 +106,11 @@ test(
     const set = `dsp${T}`;
     const number = `AK${T}`;
     const boxName = `Dsp${T}`;
+    const pickNo = `dsp${T}a`.toLowerCase();
+    const packNo = `dsp${T}b`.toLowerCase();
     let boxMade = false;
     let copyAdded = false;
+    let seeded = false;
     let passed = false;
 
     /** The Set Builder at the parallel's own checklist. */
@@ -100,8 +131,10 @@ test(
     /** The parallel's divider in the sorted box, by its whole label. */
     const divider = (text: string) => open.getByRole("listitem", { name: `Insert parallel divider: ${text}`, exact: true });
     const tile = (name: string) => open.getByRole("button", { name, exact: true });
-    const plainTile = `2024 ${set} #${number} ${PLAYER}, ${PARALLEL}, for sale`;
-    const displayTile = `2024 ${set} ${INSERT} #${number} ${PLAYER}, ${DISPLAY}, for sale`;
+    // Two copies until the Pick List's sale takes one (step 2), then one: the tile says the count.
+    const plainTile = (copies: string) => `2024 ${set} #${number} ${PLAYER}, ${PARALLEL}, ${copies}for sale`;
+    const displayTile = (copies: string) => `2024 ${set} ${INSERT} #${number} ${PLAYER}, ${DISPLAY}, ${copies}for sale`;
+    const TWO = "2 copies, ";
     /** Both readings of the parallel the box must NOT show while `shown` is the one it does. */
     const expectBoxReads = async (shown: string, tileName: string, gone: { divider: string; tile: string }) => {
       await expect(divider(shown)).toBeVisible();
@@ -115,28 +148,62 @@ test(
 
     const short = `#${number} ${PLAYER}`;
     const advance = isMobile ? "Enter" : "Tab";
-    const said = (text: string) => page.getByRole("status").filter({ hasText: text });
-    /** The inventory's checklist of the parallel, adding to the box: the card's quantity field there. */
-    const theCardsQuantity = async () => {
+    const said = (text: string | RegExp) => page.getByRole("status").filter({ hasText: text });
+    /**
+     * The inventory's checklist of the parallel, adding to the box: the card's quantity field there. The
+     * collector's cascade names the parallel by its Display Name while one is set, so the cleanup, which
+     * may run with it still set after a red, passes `shown: "either"` and drills to whichever it shows.
+     */
+    const theCardsQuantity = async ({ shown = "full" }: { shown?: "full" | "either" } = {}) => {
       await page.goto("/inventory?tab=checklists");
       await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
       const adding = page.getByRole("combobox", { name: "Adding to" });
       await adding.selectOption({ label: boxName });
       await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
-      const { drill } = collectorCascade(page);
+      const { cascade, drill } = collectorCascade(page);
       await drill("Sports", "Baseball", "Years");
       await drill("Years", "2024", "Brands");
       await drill("Brands", "Topps", "Sets");
       await drill("Sets", set, "Variant Types");
       await drill("Variant Types", "Insert", "Insert");
       await drill("Insert", INSERT, SUB_COLUMN);
-      await drill(SUB_COLUMN, PARALLEL);
+      let parallel = PARALLEL;
+      if (shown === "either") {
+        const option = (name: string) =>
+          cascade.getByRole("listbox", { name: SUB_COLUMN }).getByRole("option").filter({ has: page.getByText(name, { exact: true }) });
+        await expect(option(PARALLEL).or(option(DISPLAY))).toBeVisible();
+        if ((await option(PARALLEL).count()) === 0) parallel = DISPLAY;
+      }
+      await drill(SUB_COLUMN, parallel);
       return quantityField(page.getByRole("main"), short, boxName);
+    };
+
+    // ── The Pick List row of the sale, and the buyer's packing list line ──
+    const pickRowOf = () => pickRow(pickList(page).table, `#${number} ${PLAYER}`);
+    const historyIntro = page.getByText(/newest first\. Reprint one without paying for it twice/);
+    const label = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: RECIPIENT, exact: true }) });
+    let trackingPage = "";
+    /** The packing list at the label's tracking link, the order named: the card's line (one line, one copy). */
+    const packingLine = async () => {
+      await page.goto(`${trackingPage}?order=${packNo}`);
+      await expect(page.getByRole("heading", { level: 3, name: `Order ${packNo}`, exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
+      const line = page.getByRole("listitem").filter({ hasText: PLAYER });
+      await expect(line).toHaveCount(1);
+      return line;
+    };
+    /** The Pick List, opened fresh: the sale's row. */
+    const theSalesRow = async () => {
+      await page.goto(PICK_LIST_PATH);
+      await expect(pickList(page).heading).toBeVisible({ timeout: LAUNCH_GATE });
+      const row = pickRowOf();
+      await expect(row).toHaveCount(1);
+      return row;
     };
 
     try {
       // ── The set: Insert › Anime, and Anime Kanji grouped under it ──
-      await signIn("/set-selector");
+      // In through the fixture hop: the `label-packing` label the packing order goes on in step 2.
+      await signIn(`/testing/seed-credentials?sites=label-packing%26redirect=/set-selector`);
       await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
       await drillToCustom(page, { sport: "Baseball", year: "2024", manufacturer: "Topps", set, variantType: "Insert" });
       await addCustomEntry(page, "Inserts", INSERT, { confirm: "required" });
@@ -167,16 +234,24 @@ test(
       await settings.getByRole("button", { name: "Done", exact: true }).click();
       await expect(settings).toBeHidden();
 
-      // The card into the box from the inventory's checklist, by its quantity.
+      // Two copies of the card into the box from the inventory's checklist, by its quantity.
       const quantity = await theCardsQuantity();
-      await quantity.fill("1");
+      await quantity.fill("2");
       await page.keyboard.press(advance);
-      await expect(said(`Boxed 1 more of ${short}. 1 in ${boxName}.`)).toBeVisible();
+      await expect(said(`Boxed 2 more of ${short}. 2 in ${boxName}.`)).toBeVisible();
       copyAdded = true;
+      // The card's id, for the packing seed: off its drawer's address bar.
+      const drawer = page.getByRole("dialog", { name: new RegExp(`#${escapeRe(number)} ${escapeRe(PLAYER)}`) });
+      await page.getByRole("button", { name: `Details for ${short}`, exact: true }).click();
+      await expect(drawer).toBeVisible();
+      await expect(page).toHaveURL(/[?&]detail=[A-Za-z0-9_]+(&|$)/);
+      const cardId = new URL(page.url()).searchParams.get("detail") ?? "";
+      await drawer.getByRole("button", { name: "Close card detail" }).click();
+      await expect(drawer).toBeHidden();
 
       // ── 1. No insert said twice ──
       await openTheBox();
-      await expectBoxReads(PARALLEL, plainTile, { divider: `${INSERT} ${DISPLAY}`, tile: displayTile });
+      await expectBoxReads(PARALLEL, plainTile(TWO), { divider: `${INSERT} ${DISPLAY}`, tile: displayTile(TWO) });
       await expectAccessible(page, { label: "A box sorted by set, a parallel that opens with its insert's name" });
       // The open box lives in the URL: Back puts it back on the shelf.
       await page.goBack();
@@ -201,8 +276,38 @@ test(
       await expectAccessible(page, { label: "Set attributes panel, a parallel's Display Name" });
 
       await openTheBox();
-      await expectBoxReads(`${INSERT} ${DISPLAY}`, displayTile, { divider: PARALLEL, tile: plainTile });
+      await expectBoxReads(`${INSERT} ${DISPLAY}`, displayTile(TWO), { divider: PARALLEL, tile: plainTile(TWO) });
       await expectAccessible(page, { label: "A box sorted by set, a parallel read by its Display Name" });
+
+      // The Pick List: a sale of one of the box's two copies. Its row's variant tag says the Display Name.
+      seeded = true; // before the hops: a red part-way still deletes what landed
+      await seedPickOrder(page, { orderNo: pickNo, box: boxName, cards: { [number]: 1 } });
+      await expect(pickList(page).heading).toBeVisible({ timeout: LAUNCH_GATE });
+      const sold = pickRowOf();
+      await expect(variantTag(sold, `${INSERT} ${DISPLAY}`, TAG_KIND)).toBeVisible();
+      await expect(variantTag(sold, PARALLEL, TAG_KIND)).toHaveCount(0);
+      await expectAccessible(page, { within: pickList(page).table, label: "Pick List, a parallel read by its Display Name" });
+
+      // The packing list: a shipped order holding the card, put on the label in Label History.
+      await seedPackingOrder(page, { orderNo: packNo, held: [{ cardId, quantity: 1 }] }, LABEL_HISTORY);
+      await expect(historyIntro).toBeVisible({ timeout: LAUNCH_GATE });
+      const orders = page.getByRole("dialog", { name: `Orders for ${RECIPIENT}`, exact: true });
+      const tick = orders
+        .getByRole("group", { name: "Orders to put on this label", exact: true })
+        .getByRole("checkbox", { name: new RegExp(`^Order ${packNo}\\b`) });
+      await label.getByRole("button", { name: new RegExp(`^Edit orders for ${RECIPIENT}, bought `) }).click();
+      await tick.check();
+      await expect(tick).toBeChecked();
+      await orders.getByRole("button", { name: "Save orders", exact: true }).click();
+      await expect(orders).toHaveCount(0);
+      await expect(label.getByRole("status").filter({ hasText: /^Orders saved\.$/ })).toBeVisible();
+      await expect(label.getByText(`${packNo} (BSC)`, { exact: true })).toBeVisible();
+      const link = label.getByRole("link", { name: /^Buyer's tracking page/ });
+      await expect(link).toHaveAttribute("href", /^\/track\/[A-Za-z0-9_-]{22}$/);
+      trackingPage = (await link.getAttribute("href"))!;
+      const packed = await packingLine();
+      await expect(packed.getByText(`2024 ${set} ${INSERT} ${DISPLAY}`, { exact: true })).toBeVisible();
+      await expect(packed.getByText(`2024 ${set} ${PARALLEL}`, { exact: true })).toHaveCount(0);
 
       // ── 3. Cleared: the full name again ──
       await drillToParallel();
@@ -215,8 +320,16 @@ test(
       await expect(field).toHaveValue("");
       await expect(columnSelection(page, "Parallels", PARALLEL)).toBeVisible();
 
+      // One copy left: the sale took the other.
       await openTheBox();
-      await expectBoxReads(PARALLEL, plainTile, { divider: `${INSERT} ${DISPLAY}`, tile: displayTile });
+      await expectBoxReads(PARALLEL, plainTile(""), { divider: `${INSERT} ${DISPLAY}`, tile: displayTile("") });
+      // The Pick List row and the packing list line read the full name again.
+      const unsold = await theSalesRow();
+      await expect(variantTag(unsold, PARALLEL, TAG_KIND)).toBeVisible();
+      await expect(variantTag(unsold, `${INSERT} ${DISPLAY}`, TAG_KIND)).toHaveCount(0);
+      const repacked = await packingLine();
+      await expect(repacked.getByText(`2024 ${set} ${PARALLEL}`, { exact: true })).toBeVisible();
+      await expect(repacked.getByText(new RegExp(DISPLAY))).toHaveCount(0);
       passed = true;
     } finally {
       // R7: the copy out through its drawer, then the empty box deleted. Each step runs even when one
@@ -231,13 +344,16 @@ test(
       };
       if (copyAdded) {
         await tidy(async () => {
-          const field = await theCardsQuantity();
+          const field = await theCardsQuantity({ shown: "either" });
           await field.fill("0");
           await page.keyboard.press(advance);
-          await expect(said(`Pulled 1 of ${short} from ${boxName}. 0 left.`)).toBeVisible();
+          // One after the Pick List's sale, two on a red before it.
+          await expect(said(new RegExp(`Pulled [12] of ${escapeRe(short)} from ${escapeRe(boxName)}\\. 0 left\\.`))).toBeVisible();
         });
       }
       if (boxMade && left.length === 0) await tidy(() => deleteBoxNamed(page, boxName));
+      // The seeded sales go, pass or fail (a deleted sale takes its label link with it).
+      if (seeded) await tidy(() => removeSeededOrders(page, [pickNo, packNo], { passed }));
       if (left.length > 0) {
         if (passed) throw left[0];
         test.info().annotations.push({ type: "cleanup", description: String(left[0]) });

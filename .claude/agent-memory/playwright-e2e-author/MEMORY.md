@@ -104,7 +104,7 @@
 - [Cross-sport resurface](pattern_cross_sport_player_resurfaces_on_resync.md) — New player row on re-sync
 - [Fake-BSC recordings](reference_survey_fake_bsc_recordings_for_a_fixture.md) — join results to teamName; no custom playerAttribute, find a real set (PR tokens listed)
 - [Teamless sport](patterns_teamless_sport_spec_and_review_batch_cleanup.md) — NEO-426 helpers, fixture, proofs
-- [Plant in HEAD snapshot](patterns_plant_product_breaks_in_a_head_snapshot.md) — plant/restore, cmp vs HEAD
+- [Plant in HEAD snapshot](patterns_plant_product_breaks_in_a_head_snapshot.md) — plant/restore, cmp vs HEAD; prod-build + push-from-snapshot variant
 - [Sibling plant collision](patterns_planted_break_collides_with_a_sibling_plant.md) — baseline red = sibling mid-plant
 - [red-run.mjs](patterns_red_run_script_and_client_wire_log.md) — per-try triage, wire log
 - [Injected orders](patterns_injected_orders_ship_up_front.md) — SHIPPED keeps Pick List clean
@@ -116,6 +116,8 @@
 - [Second variant](patterns_second_variant_needs_a_redrill.md) — drillToCustom again
 - [Duplicate key owner](patterns_find_a_duplicate_key_owner_with_captureownerstack.md) — snapshot probe in main.tsx
 - [Axe cost](patterns_axe_cost_options_and_result_types.md) — options() replaces withTags; long list + axe outlasts the 10 s Undo notice
+- [Axe scope floor](patterns_axe_scope_floor_on_a_huge_dom.md) — within still pays the whole page; scope to one item (NEO-815 timings)
+- [Display Name in cascade](patterns_display_name_renames_the_collector_cascade_option.md) — cleanup drill takes either name; Pick List/packing strings
 - [Axe red: read the nodes](patterns_axe_red_read_the_attachment_nodes.md) — decode the axe attachment in e2e.json; target-size 12px = layout squeeze
 - [Axe sees hover](patterns_axe_measures_the_hover_state_under_the_pointer.md) — a card left under the click is checked in its hover state; a desktop-only contrast red is a real bug
 - [Order across roles](patterns_section_order_across_roles_with_or.md) — .or() union is DOM-ordered; nth toHaveAccessibleName; label-swap plant

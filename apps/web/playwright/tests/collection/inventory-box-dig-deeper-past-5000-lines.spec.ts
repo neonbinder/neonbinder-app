@@ -46,9 +46,15 @@
 //
 // Desktop and mobile: the same handles at both widths; nothing branches. Axe
 // runs, light and dark, on each new state's part: Dig deeper at the cap, and
-// Row 5 (the row the press changed, holding the parked focus) after it. A
-// whole-page scan of 5,000 tiles is the 320-line spec's to make on a smaller
-// box.
+// the card the press added (its tile, holding the parked focus)
+// after it. Each is a small scope on purpose (GUIDE "Accessibility checks":
+// never a long list when a shorter one shows the same markup): Row 5's 1,000
+// tiles took 56 s desktop and 96 s mobile for markup the one added tile
+// already shows, and the tile and box markup at large is checked whole-page by
+// the owner and visitor spec on a box under the cap. A scoped call still pays
+// for the whole page (the two scheme flips restyle, and axe walks, all 5,001
+// tiles), so neither call gets cheaper than that floor; see the measurements
+// at each call.
 //
 // R7 - writes only the signed-in user's own rows (`collectionContainers`,
 // `collectionCopies`; the bootstrap reset clears the account). Reads the
@@ -139,6 +145,8 @@ test(
       await expect(open.getByRole("group", { name: "Row 5, 999 cards", exact: true })).toBeVisible();
       // At the cap the box has stopped loading itself: the line is empty (paired with Dig deeper shown).
       await expect(loading).toHaveCount(0);
+      // Already the smallest scope (the one button); its cost is the page's floor, not the scope (header).
+      // Measured 2026-12-13, production build: 7.3 s desktop, 20.4 s mobile.
       await expectAccessible(page, { within: digDeeper, label: "A box past 5,000 lines, its Dig deeper" });
 
       // --- 2. One press reads the rest, and the button goes ----------------------
@@ -158,8 +166,12 @@ test(
       await expect(digDeeper).toHaveCount(0);
       await expect(loading).toHaveCount(0);
       // Focus parks on the card the press added: Row 5's last tile (header, R2), not <body> or the heading.
-      await expect(row5.getByRole("button", { name: new RegExp(`#${escapeRe(one.number)} ${escapeRe(one.player)}`) }).last()).toBeFocused();
-      await expectAccessible(page, { within: row5, label: "A box dug to its last line, Row 5" });
+      const face = new RegExp(`#${escapeRe(one.number)} ${escapeRe(one.player)}`);
+      await expect(row5.getByRole("button", { name: face }).last()).toBeFocused();
+      // Axe on the added card alone, focused, not Row 5's 1,000 tiles (header).
+      // Measured 2026-12-13, production build: 10.3 s desktop (54 s on Row 5), 40.9 s mobile (96 s on Row 5).
+      const addedCard = row5.getByRole("listitem").filter({ has: page.getByRole("button", { name: face }) }).last();
+      await expectAccessible(page, { within: addedCard, label: "A box dug to its last line, the card the press added" });
       passed = true;
     } finally {
       // R7: empty the box through the hop, then delete it through the UI. Each step runs even when one
