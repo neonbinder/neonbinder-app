@@ -854,6 +854,7 @@ test(
     // The sticker opens the order's own page (support: labels/order-sticker.ts; its centre image is the
     // worker's shop photo or NB's Mark, which labels/order-track-sticker.spec.ts pins, so not read here).
     const sticker = await printOrderSticker(page, browser, new URL(env.APP_URL).origin, saleOrder, { platform: MYSLABS, orderNo: slabA.id });
+    expect(sticker.caption, "the sticker's line names the order's number").toMatch(new RegExp(`#${slabA.id}$`));
     const buyerSide = await buyerContext(browser, baseURL, isMobile);
     try {
       const buyer = await buyerSide.newPage();

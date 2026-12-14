@@ -466,6 +466,7 @@ describe("Print QR sticker", () => {
     expect(printOrderSticker).toHaveBeenCalledWith({
       url: `${window.location.origin}/track/${TOKEN}`,
       logoUrl: "https://storage.example/shop.png",
+      caption: { platform: "eBay", orderNo: "100198" },
     });
   });
 

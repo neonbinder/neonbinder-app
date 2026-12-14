@@ -116,6 +116,14 @@ export interface PrintedSticker {
    * strokes (`stroke="#000000"`).
    */
   markDrawn: boolean;
+  /**
+   * The line printed under the code, as printed (`eBay #12-34567`; the platform is
+   * dropped when it won't fit, `#12-34567`); `null` when there is none.
+   */
+  caption: string | null;
+  /** The caption's type size in points, and whether it was allowed a second line; `null`s with no caption. */
+  captionPt: number | null;
+  captionWraps: boolean | null;
   /** The buyer's link the QR code decodes to: `<origin>/track/<22-char token>`. */
   link: string;
 }
@@ -123,12 +131,12 @@ export interface PrintedSticker {
 /**
  * Press the order's "Print QR sticker" and prove what reached the printer: the
  * print document (never the app page), one 1in x 1in page with no margin and no
- * text, nothing failed, no navigation, an SVG code that decodes to
+ * text but the caption under the code, nothing failed, no navigation, an SVG code that decodes to
  * `<origin>/track/<token>`, and a print-safe centre: no image at all and no
  * `/logo-mark.svg` (the Mark is in the SVG), or exactly one `nb-sticker-logo`
  * image that is an inline PNG under no CSS `filter`. Returns the centre image's
- * `src` (or `null`), whether the Mark is drawn, and the link; the spec says
- * which centre its shop should get.
+ * `src` (or `null`), whether the Mark is drawn, the caption and the link; the spec
+ * says which centre its shop should get and what the caption reads.
  *
  * Contract: ENTRY the page is on Sales showing `order` (the order's article), with
  * `stubPrintDialog(page)` installed before the app loaded. EXIT the page is unmoved.
@@ -156,9 +164,20 @@ export async function printOrderSticker(
   expect(printed.paper!.y).toBeCloseTo(0, 1);
   expect(printed.paper!.width).toBeCloseTo(96, 1);
   expect(printed.paper!.height).toBeCloseTo(96, 1);
-  expect(printed.text).toBe("");
 
   const sticker = await stickerDocument(page);
+  // The only text on the page is the caption under the code, in its own box, naming the order.
+  const caption = /<div class="nb-sticker-caption">([^<]*)<\/div>/.exec(sticker)?.[1]?.replace(/&amp;/g, "&") ?? null;
+  expect(printed.text).toBe(caption ?? "");
+  const captionCss = /\.nb-sticker-caption \{([^}]*)\}/.exec(sticker)?.[1];
+  const captionPt = captionCss ? Number(/font-size: ([\d.]+)pt;/.exec(captionCss)?.[1]) : null;
+  const captionWraps = captionCss ? /white-space: normal;/.test(captionCss) : null;
+  if (caption !== null) {
+    expect(caption, "the caption ends with the order's number").toMatch(new RegExp(`#${escapeRe(orderNo)}$`));
+    expect(captionPt, "the caption is 5 to 8pt").toBeGreaterThanOrEqual(5);
+    expect(captionPt).toBeLessThanOrEqual(8);
+  }
+
   expect(sticker).toMatch(/<svg\b/i);
   const images = [...sticker.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
   expect(images.length, "the sticker has at most one centre image").toBeLessThanOrEqual(1);
@@ -178,7 +197,7 @@ export async function printOrderSticker(
   const encoded = await decodeSticker(browser, origin, sticker);
   expect(encoded, "the printed sticker's QR code decodes").not.toBeNull();
   expect(encoded).toMatch(new RegExp(`^${escapeRe(origin)}/track/[A-Za-z0-9_-]{22}$`));
-  return { centreSrc: src, markDrawn, link: encoded! };
+  return { centreSrc: src, markDrawn, caption, captionPt, captionWraps, link: encoded! };
 }
 
 /**

@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowTopRightOnSquareIcon, PrinterIcon } from "@heroicons/react/24/outline";
 import NeonButton from "@/components/modules/NeonButton";
-import { printOrderSticker } from "@/lib/print/order-sticker-html";
+import { printOrderSticker, type StickerCaption } from "@/lib/print/order-sticker-html";
 import { scanPageUrl } from "@/lib/shipping/scan-page-link";
 import { FOCUS } from "../../../prototypes/p1/ui";
 import { SkeletonBars } from "../../catalog/Skeleton";
@@ -143,9 +143,9 @@ function Sales({ listing }: { listing: ListingExtension }) {
   const printSticker = useMemo(
     () =>
       makeSticker
-        ? async (saleId: string) => {
+        ? async (saleId: string, caption: StickerCaption) => {
             const { token, logoUrl } = await makeSticker(saleId);
-            await printOrderSticker({ url: scanPageUrl(window.location.origin, token), logoUrl });
+            await printOrderSticker({ url: scanPageUrl(window.location.origin, token), logoUrl, caption });
           }
         : undefined,
     [makeSticker],
@@ -269,7 +269,7 @@ function Order({
   /** The order a one-order link asked for: marked, its heading focused once it shows. */
   picked: boolean;
   /** Prints the order's QR sticker; absent where the store can't make one. */
-  printSticker?: (saleId: string) => Promise<void>;
+  printSticker?: (saleId: string, caption: StickerCaption) => Promise<void>;
 }) {
   const titleId = useId();
   const printFailedId = useId();
@@ -280,7 +280,7 @@ function Order({
     setPrinting(true);
     setPrintFailed(false);
     try {
-      await printSticker(sale.id);
+      await printSticker(sale.id, { platform: name, orderNo: sale.orderNo });
     } catch {
       setPrintFailed(true);
     } finally {

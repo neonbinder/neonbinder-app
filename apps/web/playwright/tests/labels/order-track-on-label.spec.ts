@@ -87,11 +87,14 @@ test(
       await page.goto(SALES);
       await expect(page.getByRole("heading", { level: 2, name: "What sold", exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
       const order = page.getByRole("article", { name: `BuySportsCards order ${orderNo}`, exact: true });
-      // The sticker (./order-sticker.ts): a 1in page with no text and a code that decodes to the order's link.
+      // The sticker (./order-sticker.ts): a 1in page with the order's number under a code that decodes to the order's link.
       // This shop has no logo, so the centre is the Mark drawn in the SVG (black strokes on white), with no image.
       const sticker = await printOrderSticker(page, browser, origin, order, { platform: "BuySportsCards", orderNo });
       expect(sticker.centreSrc).toBeNull();
       expect(sticker.markDrawn).toBe(true);
+      // "BuySportsCards #<no>" is too wide for one line at 5pt, so the marketplace drops off: "#<no>" alone, one line.
+      expect(sticker.caption).toBe(`#${orderNo}`);
+      expect(sticker.captionWraps).toBe(false);
       const encoded = sticker.link;
 
       // --- A buyer scans it: signed out, same device as this project ------------

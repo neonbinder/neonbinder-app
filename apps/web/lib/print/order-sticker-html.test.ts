@@ -7,16 +7,19 @@ import { STICKER_1X1 } from "@/lib/shipping/label-formats";
 import { buildDocument, printHtmlDocument } from "./print-html";
 import {
   buildOrderSticker,
+  CAPTION_CODE_IN,
   flattenLogo,
   flattenPixels,
   printOrderSticker,
+  stickerCaptionFontPt,
+  stickerCaptionLine,
   stickerLogoSrc,
 } from "./order-sticker-html";
 
 /**
  * NEO-810 — the order QR sticker: a 1 inch square thermal page, drawn the way
  * /print/qr draws the sale QR, with the shop's logo (else the Mark) in the
- * middle and no text.
+ * middle, and an optional line of text (marketplace and order number) under it.
  */
 
 vi.mock("./print-html", async (importOriginal) => ({
@@ -51,10 +54,157 @@ describe("the sticker's page", () => {
     expect(css).toContain("height: 0.9in;");
   });
 
-  it("carries no text at all", async () => {
-    const { bodyHtml } = await buildOrderSticker({ url: URL_, logoUrl: LOGO });
-    expect(bodyHtml.replace(/<[^>]*>/g, "").trim()).toBe("");
-    expect(bodyHtml).not.toContain("<text");
+  it("carries no text at all when it has no caption", async () => {
+    for (const caption of [undefined, { platform: "eBay", orderNo: "" }, { platform: "eBay", orderNo: "   " }]) {
+      const { bodyHtml, css } = await buildOrderSticker({ url: URL_, logoUrl: LOGO, caption });
+      expect(bodyHtml.replace(/<[^>]*>/g, "").trim()).toBe("");
+      expect(bodyHtml).not.toContain("<text");
+      expect(bodyHtml).not.toContain("nb-sticker-caption");
+      expect(css).not.toContain("nb-sticker-caption");
+    }
+  });
+
+  it("with no caption the code is full size, exactly as before the caption existed", async () => {
+    const plain = await buildOrderSticker({ url: URL_ });
+    const blank = await buildOrderSticker({ url: URL_, caption: { platform: "eBay", orderNo: "  " } });
+    expect(blank).toEqual(plain);
+    expect(plain.css).toMatch(/\.nb-sticker-code \{[^}]*width: 0\.9in;[^}]*height: 0\.9in;/);
+    expect(plain.css).not.toContain("flex");
+    expect(plain.bodyHtml).toMatch(/^<div class="nb-sticker"><div class="nb-sticker-code"><svg/);
+  });
+});
+
+describe("the caption", () => {
+  const CAPTION = { platform: "eBay", orderNo: "12-34567-89012" };
+  const text = (body: string) => /<div class="nb-sticker-caption">([\s\S]*?)<\/div>/.exec(body)?.[1];
+  const ruleOf = (css: string) => /\.nb-sticker-caption \{([^}]*)\}/.exec(css)?.[1] ?? "";
+
+  it("prints the line under the code, centred, inside the sticker", async () => {
+    const { bodyHtml, css } = await buildOrderSticker({ url: URL_, caption: CAPTION });
+    expect(text(bodyHtml)).toBe("eBay #12-34567-89012");
+    // After the code's box, so the logo overlay's % box stays the code's own.
+    const code = bodyHtml.indexOf('class="nb-sticker-code"');
+    const caption = bodyHtml.indexOf('<div class="nb-sticker-caption"');
+    expect(code).toBeLessThan(caption);
+    expect(bodyHtml.indexOf("</svg>")).toBeLessThan(caption);
+    expect(bodyHtml.slice(code, caption)).toMatch(/<\/div>$/);
+    expect(css).toMatch(/\.nb-sticker \{[^}]*display: flex;[^}]*align-items: center;/);
+    expect(ruleOf(css)).toMatch(/text-align: center;/);
+  });
+
+  it("shrinks the code to a centred square of at least 0.74in, still square so the logo overlay stays aligned", async () => {
+    expect(CAPTION_CODE_IN).toBeGreaterThanOrEqual(0.74);
+    const { css, bodyHtml } = await buildOrderSticker({ url: URL_, logoUrl: PNG, caption: CAPTION });
+    expect(css).toMatch(new RegExp(`\\.nb-sticker-code \\{[^}]*width: ${CAPTION_CODE_IN}in;[^}]*height: ${CAPTION_CODE_IN}in;`));
+    expect(css).toMatch(/\.nb-sticker-code \{[^}]*flex: none;/);
+    const { start, size } = qrCenterBox({ data: URL_ });
+    const pct = (n: number) => `${(n * 100).toFixed(3)}%`;
+    expect(bodyHtml).toContain(`left:${pct(start)};top:${pct(start)};width:${pct(size)};height:${pct(size)}`);
+  });
+
+  it("is plain black bold text on white: no opacity, filter, image or transparency", async () => {
+    const { css, bodyHtml } = await buildOrderSticker({ url: URL_, caption: CAPTION });
+    const rule = ruleOf(css);
+    expect(rule).toMatch(/color: #000;/);
+    expect(rule).toMatch(/background: #fff;/);
+    expect(rule).toMatch(/font-weight: 700;/);
+    expect(rule).toMatch(/font-family: Arial, Helvetica, system-ui, sans-serif;/);
+    expect(css).not.toMatch(/filter\s*:/);
+    expect(css).not.toMatch(/opacity\s*:/);
+    expect(css).not.toMatch(/rgba|transparent/);
+    expect(bodyHtml).not.toMatch(/filter|opacity/);
+    expect(bodyHtml).not.toContain("<img");
+  });
+
+  it("escapes the platform and the order number, which a marketplace sent", async () => {
+    const short = await buildOrderSticker({ url: URL_, caption: { platform: "A&B", orderNo: `<i>&"'` } });
+    expect(text(short.bodyHtml)).toBe("A&amp;B #&lt;i&gt;&amp;&quot;&#39;");
+    // Long enough to drop the platform: the number alone is escaped just the same.
+    const { bodyHtml } = await buildOrderSticker({ url: URL_, caption: { platform: "A&B", orderNo: `<script>alert(1)</script>"'x` } });
+    expect(text(bodyHtml)).toBe("#&lt;script&gt;alert(1)&lt;/script&gt;&quot;&#39;x");
+    for (const html of [short.bodyHtml, bodyHtml]) {
+      expect(html).not.toContain("<script");
+      expect(html).not.toContain("<i>");
+      expect(html.match(/<div /g)).toHaveLength(3);
+    }
+  });
+
+  it("collapses whitespace and line breaks to a single line", async () => {
+    const { bodyHtml } = await buildOrderSticker({ url: URL_, caption: { platform: " eBay ", orderNo: " 12 \n 34 " } });
+    expect(text(bodyHtml)).toBe("eBay #12 34");
+  });
+
+  it("prints no caption without an order number", async () => {
+    for (const orderNo of ["", "  "]) {
+      const doc = await buildOrderSticker({ url: URL_, caption: { platform: "eBay", orderNo } });
+      expect(doc).toEqual(await buildOrderSticker({ url: URL_ }));
+    }
+  });
+
+  it("sizes the type from the length: 8pt at most, 5pt at least", () => {
+    expect(stickerCaptionFontPt("BSC #1")).toEqual({ pt: 8, wraps: false });
+    const mid = stickerCaptionFontPt("eBay #12-34567-89012");
+    expect(mid.wraps).toBe(false);
+    expect(mid.pt).toBeGreaterThanOrEqual(5);
+    expect(mid.pt).toBeLessThan(8);
+    let last = 8;
+    for (let n = 1; n <= 40; n++) {
+      const { pt, wraps } = stickerCaptionFontPt(`eBay #${"8".repeat(n)}`);
+      expect(pt).toBeLessThanOrEqual(last);
+      expect(pt).toBeGreaterThanOrEqual(5);
+      if (wraps) expect(pt).toBe(5);
+      last = pt;
+    }
+  });
+
+  describe("fits the width in three steps", () => {
+    it("1: a short order number keeps the platform, on one line, nowrap, fitted", async () => {
+      const line = stickerCaptionLine(CAPTION)!;
+      expect(line).toMatchObject({ text: "eBay #12-34567-89012", wraps: false });
+      const { css, bodyHtml } = await buildOrderSticker({ url: URL_, caption: CAPTION });
+      expect(text(bodyHtml)).toBe("eBay #12-34567-89012");
+      expect(ruleOf(css)).toMatch(new RegExp(`font-size: ${line.pt}pt;`));
+      expect(ruleOf(css)).toMatch(/white-space: nowrap;/);
+    });
+
+    it("2: one too long for the platform drops it and prints #<number> alone on one line, fitted the same way", async () => {
+      const caption = { platform: "BuySportsCards", orderNo: "1234567890123" };
+      expect(stickerCaptionFontPt("BuySportsCards #1234567890123").wraps).toBe(true);
+      expect(stickerCaptionFontPt("#1234567890123").wraps).toBe(false);
+      const line = stickerCaptionLine(caption)!;
+      expect(line).toMatchObject({ text: "#1234567890123", wraps: false });
+      expect(line.pt).toBe(stickerCaptionFontPt("#1234567890123").pt);
+      const { css, bodyHtml } = await buildOrderSticker({ url: URL_, caption });
+      expect(text(bodyHtml)).toBe("#1234567890123");
+      expect(bodyHtml).not.toContain("BuySportsCards");
+      expect(ruleOf(css)).toMatch(/white-space: nowrap;/);
+    });
+
+    it("3: only a number too long even alone wraps to a second line, at 5pt, and two lines fit inside the page", async () => {
+      const caption = { platform: "BuySportsCards", orderNo: "1234567890123456789012345" };
+      expect(stickerCaptionFontPt("#1234567890123456789012345").wraps).toBe(true);
+      const { css, page, bodyHtml } = await buildOrderSticker({ url: URL_, caption });
+      expect(text(bodyHtml)).toBe("#1234567890123456789012345");
+      const rule = ruleOf(css);
+      expect(rule).toMatch(/font-size: 5pt;/);
+      expect(rule).toMatch(/white-space: normal;/);
+      expect(rule).toMatch(/overflow-wrap: anywhere;/);
+      // Padding + code + strip = the page; two 5pt lines (line-height 1) fit the strip.
+      const stripIn = Number(/height: ([\d.]+)in;/.exec(rule)?.[1]);
+      const padTopIn = Number(/padding-top: ([\d.]+)in;/.exec(rule)?.[1]);
+      expect(0.05 * 2 + CAPTION_CODE_IN + stripIn).toBeCloseTo(page.heightIn, 5);
+      expect(padTopIn + (2 * 5) / 72).toBeLessThanOrEqual(stripIn);
+      expect(padTopIn + 8 / 72).toBeLessThanOrEqual(stripIn);
+    });
+
+    it("a blank platform prints #<number> alone", () => {
+      expect(stickerCaptionLine({ platform: " ", orderNo: "77" })).toMatchObject({ text: "#77" });
+    });
+  });
+
+  it("is handed on by printOrderSticker", async () => {
+    await printOrderSticker({ url: URL_, caption: CAPTION });
+    expect(vi.mocked(printHtmlDocument).mock.calls[0][0].bodyHtml).toContain(">eBay #12-34567-89012</div>");
   });
 });
 

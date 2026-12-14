@@ -77,6 +77,10 @@ test(
 
       // --- The sticker's code is the buyer's link --------------------------------
       const sticker = await printOrderSticker(page, browser, origin, order, { platform: "eBay", orderNo: orderId });
+      // The line under the code names the marketplace and the order, so a buyer knows what they hold:
+      // this id (about 15 characters) is short enough to keep "eBay" on the one line.
+      expect(sticker.caption).toBe(`eBay #${orderId}`);
+      expect(sticker.captionWraps).toBe(false);
 
       const buyerSide = await buyerContext(browser, baseURL, isMobile);
       try {

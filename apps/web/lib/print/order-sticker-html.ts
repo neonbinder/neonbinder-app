@@ -6,7 +6,20 @@
  * binder finder pattern, margin 2, error correction H, the centre zone left at
  * its default 0.3 of the side), with one change: the dollar amount in the
  * middle is replaced by the shop's logo, or the NeonBinder Mark when the shop
- * has none. No text: at 1 inch there is no room for any.
+ * has none.
+ *
+ * ## One line of text under the code (the caption)
+ * So a buyer knows what they are holding when they scan it, the sticker can
+ * carry one line naming the marketplace and its order number (`eBay #12-34567`).
+ * The code shrinks to `CAPTION_CODE_IN` square and sits centred, and the
+ * caption takes the strip under it: plain black bold sans text on white (no
+ * opacity, filter or image, so it stays 1-bit like the rest). The font is sized
+ * from the caption's length (`stickerCaptionFontPt`, 5-8pt) to stay on one
+ * line. If `<Marketplace> #<number>` is too wide even at 5pt the marketplace is
+ * dropped and `#<number>` stands alone (`stickerCaptionLine`); only if that is
+ * still too wide does it wrap to a second line (never clipped), and the strip
+ * is tall enough for two. No caption prints the code full size.
+ * The order number comes from a marketplace, so it is escaped as text.
  *
  * ## Nothing in the centre relies on transparency, a CSS filter or dithering
  * A thermal driver is 1-bit and rasterises what Chrome hands it. A transparent
@@ -55,6 +68,7 @@ const SVG_SIZE = 800;
 
 const INLINE_IMAGE_RE = /^data:image\/(png|jpeg|webp|gif)[;,]/i;
 
+/** Escapes for an attribute value and for text content alike. */
 function escapeAttr(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -106,31 +120,123 @@ function MarkCenter({ x, y, size }: { x: number; y: number; size: number }) {
   );
 }
 
-const STICKER_CSS = `
+const CONTENT_IN = STICKER_1X1.widthIn - STICKER_1X1.paddingIn * 2;
+
+/** The code's side with a caption under it: the content box less the caption strip (two lines of the smallest type, and a hair of air). */
+export const CAPTION_CODE_IN = 0.74;
+const CAPTION_STRIP_IN = CONTENT_IN - CAPTION_CODE_IN;
+/** The caption's type range in points, and the width it may fill. */
+const CAPTION_MIN_PT = 5;
+const CAPTION_MAX_PT = 8;
+const CONTENT_PT = CONTENT_IN * 72;
+
+/** Rough advance of a bold Arial/Helvetica glyph in em, for fitting the line to the width. */
+function glyphEm(ch: string): number {
+  if (/[0-9#]/.test(ch)) return 0.56;
+  if (ch === "-") return 0.33;
+  if (ch === " ") return 0.28;
+  if (/[A-Z]/.test(ch)) return 0.7;
+  return 0.55;
+}
+
+/** What the caption names: the marketplace and the order's number on it. */
+export interface StickerCaption {
+  /** The marketplace's display name, as the Sales row shows it (`eBay`). */
+  platform: string;
+  /** The marketplace's order number, untrusted. */
+  orderNo: string;
+}
+
+const squash = (raw: string | undefined) => (raw ?? "").replace(/\s+/g, " ").trim();
+
+/**
+ * The type size for one line of text in points: as large as keeps it on one
+ * line, between 5 and 8pt. `wraps` when even 5pt is too wide.
+ */
+export function stickerCaptionFontPt(text: string): { pt: number; wraps: boolean } {
+  let em = 0;
+  for (const ch of text) em += glyphEm(ch);
+  em *= 1.04; // headroom: a different bold sans on another machine runs a little wider
+  const fit = Math.floor((CONTENT_PT / em) * 4) / 4;
+  if (fit < CAPTION_MIN_PT) return { pt: CAPTION_MIN_PT, wraps: true };
+  return { pt: Math.min(CAPTION_MAX_PT, fit), wraps: false };
+}
+
+/**
+ * The line that prints, and its type. `<Platform> #<order no>` on one line if
+ * it fits at 5pt or more; if not, the platform is dropped and `#<order no>`
+ * stands alone, fitted the same way; only if that still does not fit does it
+ * wrap (the number alone, on two lines). `undefined` when there is no number.
+ */
+export function stickerCaptionLine(
+  caption: StickerCaption | undefined,
+): { text: string; pt: number; wraps: boolean } | undefined {
+  const orderNo = squash(caption?.orderNo);
+  if (!caption || !orderNo) return undefined;
+  const platform = squash(caption.platform);
+  if (platform) {
+    const full = `${platform} #${orderNo}`;
+    const font = stickerCaptionFontPt(full);
+    if (!font.wraps) return { text: full, ...font };
+  }
+  const bare = `#${orderNo}`;
+  return { text: bare, ...stickerCaptionFontPt(bare) };
+}
+
+function stickerCss(caption: { pt: number; wraps: boolean } | undefined): string {
+  const side = caption ? CAPTION_CODE_IN : CONTENT_IN;
+  return `
       html, body { width: ${STICKER_1X1.widthIn}in; height: ${STICKER_1X1.heightIn}in; overflow: hidden; }
       .nb-sticker {
         box-sizing: border-box;
         width: ${STICKER_1X1.widthIn}in;
         height: ${STICKER_1X1.heightIn}in;
         padding: ${STICKER_1X1.paddingIn}in;
-        background: #fff;
+        background: #fff;${caption ? "\n        display: flex;\n        flex-direction: column;\n        align-items: center;" : ""}
       }
       .nb-sticker-code {
         position: relative;
-        width: ${STICKER_1X1.widthIn - STICKER_1X1.paddingIn * 2}in;
-        height: ${STICKER_1X1.heightIn - STICKER_1X1.paddingIn * 2}in;
+        width: ${side}in;
+        height: ${side}in;${caption ? "\n        flex: none;" : ""}
       }
       .nb-sticker-code svg { display: block; width: 100%; height: 100%; }
       /* Thermal is 1-bit: the binder finder pattern's two neon fills print black, as on /print/qr. */
       .nb-sticker-code svg rect[fill="#00D558"], .nb-sticker-code svg rect[fill="#00C2FF"] { fill: #000000 !important; }
       /* The logo is flattened to opaque 1-bit black and white in JS (flattenLogo): no filter, no opacity, no transparency, and never resampled. */
-      .nb-sticker-logo { position: absolute; display: block; object-fit: contain; background: #fff; image-rendering: pixelated; }`;
+      .nb-sticker-logo { position: absolute; display: block; object-fit: contain; background: #fff; image-rendering: pixelated; }${
+        caption
+          ? `
+      /* The line under the code: plain black bold text on white. It wraps to a second line rather than clip; the strip holds two. */
+      .nb-sticker-caption {
+        box-sizing: border-box;
+        width: ${CONTENT_IN}in;
+        height: ${CAPTION_STRIP_IN.toFixed(2)}in;
+        padding-top: 0.015in;
+        overflow: hidden;
+        text-align: center;
+        color: #000;
+        background: #fff;
+        font-family: Arial, Helvetica, system-ui, sans-serif;
+        font-weight: 700;
+        font-size: ${caption.pt}pt;
+        line-height: 1;
+        white-space: ${caption.wraps ? "normal" : "nowrap"};
+        overflow-wrap: anywhere;
+      }`
+          : ""
+      }`;
+}
 
 export interface OrderStickerOptions {
   /** The link the code carries: `scanPageUrl(origin, token)`. */
   url: string;
   /** The shop's logo, as `orderSticker.forSale` returned it. Absent or unusable prints the Mark. */
   logoUrl?: string;
+  /**
+   * The marketplace and order number printed under the code. Absent, or with no
+   * order number, prints the code full size and no text.
+   */
+  caption?: StickerCaption;
 }
 
 /**
@@ -153,6 +259,7 @@ export async function buildOrderSticker(options: OrderStickerOptions): Promise<P
         : { renderCenter: (box: { x: number; y: number; size: number }) => createElement(MarkCenter, box) }),
     }),
   );
+  const caption = stickerCaptionLine(options.caption);
   const { start, size } = qrCenterBox({ data: options.url });
   const pct = (n: number) => `${(n * 100).toFixed(3)}%`;
   const img = src
@@ -161,8 +268,11 @@ export async function buildOrderSticker(options: OrderStickerOptions): Promise<P
     : "";
   return {
     title: "Order QR sticker",
-    bodyHtml: `<div class="nb-sticker"><div class="nb-sticker-code">${svg}${img}</div></div>`,
-    css: STICKER_CSS,
+    bodyHtml:
+      `<div class="nb-sticker"><div class="nb-sticker-code">${svg}${img}</div>` +
+      (caption ? `<div class="nb-sticker-caption">${escapeAttr(caption.text)}</div>` : "") +
+      `</div>`,
+    css: stickerCss(caption),
     page: { widthIn: STICKER_1X1.widthIn, heightIn: STICKER_1X1.heightIn },
   };
 }
@@ -293,5 +403,5 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 /** Build the sticker and open the print dialog for it. A logo that can't be flattened prints the Mark. */
 export async function printOrderSticker(options: OrderStickerOptions): Promise<void> {
   const logoUrl = await flattenLogo(options.logoUrl);
-  await printHtmlDocument(await buildOrderSticker({ url: options.url, logoUrl }));
+  await printHtmlDocument(await buildOrderSticker({ url: options.url, logoUrl, caption: options.caption }));
 }
