@@ -1,0 +1,227 @@
+import { describe, expect, test } from "vitest";
+import { generateListingTitle, type ListingCardInputs } from "../features/generateListing";
+import {
+  captionLevel,
+  normalizeStickerCaption,
+  STICKER_CAPTION_FIT,
+  STICKER_CAPTION_MAX,
+  stickerCaptionFor,
+} from "./stickerCaption";
+
+/**
+ * NEO-831 — the sticker caption generator. Jason, 2026-12-14: full form
+ * "[Year] [Set] [Insert] [Parallel] [card number] [Last Name] [Print Run]",
+ * dropped in the order year, set, number, last name, insert, parallel, print
+ * run to fit 15, never fewer than 2 pieces, "Gold /50" and "#38 Griffey" as the
+ * floor's examples, the "#" dropped silently when it does not fit.
+ */
+
+const griffey: ListingCardInputs = {
+  cardNumber: "38",
+  playerNames: ["Ken Griffey Jr."],
+  year: "1989",
+  manufacturer: "Upper Deck",
+  setName: "Upper Deck",
+  parallelName: "Base",
+};
+
+describe("Jason's examples", () => {
+  test("a base card keeps its number and last name: #38 Griffey", () => {
+    expect(stickerCaptionFor(griffey)).toBe("#38 Griffey");
+  });
+
+  test("a numbered parallel keeps its name and print run: Gold /50", () => {
+    expect(
+      stickerCaptionFor({
+        ...griffey,
+        cardNumber: "5",
+        parallelName: "Gold",
+        parallelIsRole: true,
+        printRun: 50,
+      }),
+    ).toBe("Gold /50");
+  });
+
+  test("the # drops silently when it will not fit", () => {
+    expect(stickerCaptionFor({ cardNumber: "123", playerNames: ["Hank Schlegelsteinhausen"] })).toBe(
+      "123 Schlegelsteinhausen",
+    );
+  });
+});
+
+describe("the full form and the drop order", () => {
+  test("a caption that fits 15 keeps every piece, in reading order", () => {
+    expect(stickerCaptionFor({ cardNumber: "7", playerNames: ["Ken Griffey Jr."], printRun: 5 })).toBe("#7 Griffey /5");
+    expect(stickerCaptionFor({ cardNumber: "1", manufacturer: "Topps", setName: "Finest" })).toBe("Topps Finest #1");
+  });
+
+  test("the year drops first, then the set, then the number", () => {
+    const card: ListingCardInputs = {
+      cardNumber: "7",
+      playerNames: ["Ken Griffey Jr."],
+      year: "1996",
+      setName: "Score",
+      insertName: "Hit",
+      printRun: 5,
+    };
+    // "1996 Score Hit #7 Griffey /5" 28 -> "Score Hit #7 Griffey /5" 23
+    // -> "Hit #7 Griffey /5" 17 (the # alone does not reach 15) -> number gone.
+    expect(stickerCaptionFor(card)).toBe("Hit Griffey /5");
+  });
+
+  test("the last name drops before the insert, the insert before the parallel, the parallel before the print run", () => {
+    const card: ListingCardInputs = {
+      cardNumber: "7",
+      playerNames: ["Ken Griffey Jr."],
+      insertName: "Dugout Collection",
+      parallelName: "Refractor Gold",
+      parallelIsRole: true,
+      printRun: 25,
+    };
+    expect(stickerCaptionFor(card)).toBe("Refractor Gold /25");
+    expect(stickerCaptionFor({ ...card, parallelName: undefined })).toBe("Dugout Collection /25");
+    expect(stickerCaptionFor({ ...card, parallelName: undefined, printRun: undefined })).toBe(
+      "Dugout Collection Griffey",
+    );
+  });
+
+  test("the # goes on its own, before a piece drops, when that is enough", () => {
+    // "1989 #38 Griffey" is 16; without the "#" it is 15, and the year stays.
+    const card = { ...griffey, manufacturer: undefined, setName: undefined };
+    expect(stickerCaptionFor(card)).toBe("1989 38 Griffey");
+    // One character more in the number and the # cannot save it: the year goes.
+    expect(stickerCaptionFor({ ...card, cardNumber: "438" })).toBe("#438 Griffey");
+  });
+});
+
+describe("the 2-piece floor", () => {
+  test("never fewer than 2 pieces, even when they are over 20 characters", () => {
+    const caption = stickerCaptionFor({
+      cardNumber: "9",
+      playerNames: ["Ken Griffey Jr."],
+      insertName: "Dugout Collection",
+      parallelName: "Refractor Gold",
+      parallelIsRole: true,
+      printRun: 25,
+    });
+    expect(caption).toBe("Refractor Gold /25");
+    expect(stickerCaptionFor({
+      cardNumber: "9",
+      playerNames: ["Ken Griffey Jr."],
+      insertName: "Dugout Collection",
+    })).toBe("Dugout Collection Griffey");
+  });
+
+  test("a floor still over 15 loses its #, silently", () => {
+    // Only two pieces: number and a long last name.
+    expect(stickerCaptionFor({ cardNumber: "12", playerNames: ["Giancarlo Stanton"] })).toBe("#12 Stanton");
+    expect(stickerCaptionFor({ cardNumber: "123", playerNames: ["Hank Schlegelsteinhausen"] })).toBe(
+      "123 Schlegelsteinhausen",
+    );
+    expect(
+      stickerCaptionFor({ cardNumber: "2", playerNames: ["Mike Trout", "Shohei Ohtani"], year: "2024", setName: "Chrome" }),
+    ).toBe("2 Trout & Ohtani");
+  });
+
+  test("a card with one piece keeps it, and a card with none is empty", () => {
+    expect(stickerCaptionFor({ cardNumber: "38" })).toBe("#38");
+    expect(stickerCaptionFor({ cardNumber: "" })).toBe("");
+  });
+});
+
+describe("the pieces are the title's", () => {
+  test("a Base card says no parallel (a parallel is by role, not by name)", () => {
+    expect(stickerCaptionFor({ cardNumber: "1", year: "99", parallelName: "Gold" })).toBe("99 #1");
+    expect(stickerCaptionFor({ cardNumber: "1", year: "99", parallelName: "Gold", parallelIsRole: true })).toBe(
+      "99 Gold #1",
+    );
+  });
+
+  test("the set is the title's branded name and respects an unidentified brand", () => {
+    expect(stickerCaptionFor({ cardNumber: "1", manufacturer: "Topps", setName: "Topps Finest" })).toBe("Topps Finest #1");
+    expect(
+      stickerCaptionFor({ cardNumber: "1", manufacturer: "All Brands", manufacturerBrandUnknown: true, setName: "Finest" }),
+    ).toBe("Finest #1");
+  });
+
+  test("last names follow the title: first name cut, suffix cut, joined with &", () => {
+    expect(stickerCaptionFor({ cardNumber: "2", playerNames: ["Mike Trout", "Shohei Ohtani"] })).toBe("2 Trout & Ohtani");
+    expect(stickerCaptionFor({ cardNumber: "2", playerNames: ["Vladimir Guerrero Jr."] })).toBe("#2 Guerrero");
+    expect(stickerCaptionFor({ cardNumber: "2", playerNames: ["Elly De La Cruz"] })).toBe("#2 De La Cruz");
+    expect(stickerCaptionFor({ cardNumber: "2", playerNames: ["Pele"] })).toBe("#2 Pele");
+  });
+
+  test("cameos are left out", () => {
+    expect(stickerCaptionFor({ cardNumber: "2", playerNames: ["Mike Trout"], cameoNames: ["Shohei Ohtani"] })).toBe(
+      "#2 Trout",
+    );
+  });
+
+  test("a card name stands whole and is never cut", () => {
+    expect(
+      stickerCaptionFor({ cardNumber: "3", subjectName: "Checklist", playerNames: ["Mike Trout"] }),
+    ).toBe("#3 Checklist");
+    expect(
+      stickerCaptionFor({ cardNumber: "3", subjectName: "Team Leaders", playerNames: ["Mike Trout"] }),
+    ).toBe("#3 Team Leaders");
+  });
+
+  test("print run tokens are the title's: /N and PR N", () => {
+    expect(stickerCaptionFor({ cardNumber: "4", printRun: 99 })).toBe("#4 /99");
+    expect(stickerCaptionFor({ cardNumber: "4", unnumberedPrintRun: 25812 })).toBe("#4 PR 25812");
+    expect(stickerCaptionFor({ cardNumber: "4", printRun: 99, unnumberedPrintRun: 25812 })).toBe("#4 /99 PR 25812");
+  });
+
+  test("NNO is the title's number token", () => {
+    expect(stickerCaptionFor({ cardNumber: "NNO", playerNames: ["Mike Trout"] })).toBe("#NNO Trout");
+  });
+});
+
+describe("the title is unchanged by the caption's export", () => {
+  test("generateListingTitle still names the whole card", () => {
+    expect(generateListingTitle(griffey)).toBe(generateListingTitle({ ...griffey }));
+    expect(generateListingTitle(griffey)).toContain("Ken Griffey Jr. #38");
+  });
+});
+
+describe("captionLevel", () => {
+  test("clean to 15, blue 16 to 20, pink over 20", () => {
+    expect(captionLevel("")).toBe("clean");
+    expect(captionLevel("a".repeat(15))).toBe("clean");
+    expect(captionLevel("a".repeat(16))).toBe("check");
+    expect(captionLevel("a".repeat(20))).toBe("check");
+    expect(captionLevel("a".repeat(21))).toBe("fix");
+  });
+});
+
+describe("normalizeStickerCaption", () => {
+  test("squashes whitespace and trims", () => {
+    expect(normalizeStickerCaption("  #38   Griffey \n")).toEqual({ ok: true, caption: "#38 Griffey" });
+  });
+
+  test("accepts exactly 20 and refuses 21 with the count", () => {
+    expect(normalizeStickerCaption("a".repeat(STICKER_CAPTION_MAX))).toEqual({ ok: true, caption: "a".repeat(20) });
+    expect(normalizeStickerCaption("a".repeat(21))).toEqual({
+      ok: false,
+      reason: "Caption is 21 characters; the limit is 20.",
+    });
+  });
+
+  test("counts after squashing", () => {
+    expect(normalizeStickerCaption(`${"a".repeat(10)}      ${"b".repeat(9)}`)).toEqual({
+      ok: true,
+      caption: `${"a".repeat(10)} ${"b".repeat(9)}`,
+    });
+  });
+
+  test("refuses a blank caption", () => {
+    expect(normalizeStickerCaption("")).toEqual({ ok: false, reason: "Caption can't be blank." });
+    expect(normalizeStickerCaption(" \t\n ")).toEqual({ ok: false, reason: "Caption can't be blank." });
+  });
+
+  test("refuses control and hidden characters", () => {
+    for (const bad of ["a\u0000b", "a​b", "a‮b", "a\u0007b"]) {
+      expect(normalizeStickerCaption(bad).ok).toBe(false);
+    }
+  });
+});

@@ -2992,6 +2992,13 @@ export default defineSchema({
     // backfill (`backfillListingDescriptions`) has not reached may lack it,
     // and such a row is not found by the search until it is filled.
     listingDescription: v.optional(v.string()),
+    // NEO-831: the short line under the card-show price sticker's QR code,
+    // generated like the title (`stickerCaptionFor`, `convex/lib/stickerCaption.ts`)
+    // and stored on the catalog card. At most 20 characters once saved; 16-20
+    // is blue and over 20 pink in Tidy Up, read live from this string (no flag
+    // is stored). Optional with no index: a row the NEO-831 backfill has not
+    // reached has none, and prints from a freshly generated caption.
+    stickerCaption: v.optional(v.string()),
     // NEO-101 / NEO-609: the card is in Tidy Up. The auto-generated title fit
     // eBay's 80-character cap only by a cut from the Tidy Up line down (a
     // whole team, the card number, RELIC, a first name or AUTO; NEO-746: Case Hit, SP

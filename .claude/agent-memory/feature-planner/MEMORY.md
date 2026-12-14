@@ -124,3 +124,4 @@
 - [Client-sorted views can't be paged](client-sorted-views-cannot-be-paged.md) — box order/set flow need every line; paging = index order (filed); per-row counts via applyCopyChanges
 - [New sale venue skips the poll gate in the core](new-sale-venue-skips-the-poll-gate-inside-the-core.md) — skipPollGate pin allows only listingSales.ts/testing.ts; strict-returns readers need a convex-test (NEO-831)
 - [Check designer states against Jason's words and data](check-designer-states-against-jason-wording-and-data.md) — each state needs a quote and a field feeding it; else question (NEO-831 "was $5")
+- [New pink attention kind reaches every fix reader](a-new-pink-attention-kind-reaches-every-fix-level-reader.md) — parallel hold, saveCard refusal, BuildDialogs, walk counts; plan each reader (NEO-831)

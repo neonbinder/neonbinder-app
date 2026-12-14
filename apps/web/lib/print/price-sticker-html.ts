@@ -13,7 +13,10 @@
  * - With no price (`dollars` absent, the price-free print) nothing is cleared
  *   and the code is whole.
  * - The caption is the order sticker's (`order-sticker-html.ts`): bold Arial,
- *   one line fitted by `stickerCaptionFontPt`, wrapping rather than clipping.
+ *   one line fitted by `stickerCaptionFontPt`, never set smaller than a
+ *   20-character caption needs (`CAPTION_FLOOR_PT`; Jason: "I wouldn't want to
+ *   shrink smaller than that"). It never wraps: a caption is at most 20
+ *   characters (NEO-831), so one line always holds it at the floor.
  * - The code's link and error correction level come from
  *   `lib/sale/sticker-link.ts`, where the print test's answer lives.
  */
@@ -45,6 +48,14 @@ const CAPTION_WIDTH_IN = STICKER_1X1.widthIn - STICKER_1X1.paddingIn * 2;
 /** The caption's face, which the price is set in too. */
 const FONT_FAMILY = "Arial, Helvetica, system-ui, sans-serif";
 
+/**
+ * The smallest a caption is ever set (Jason, 2026-12-14: "at 15 its blue and at
+ * 20 its pink. I wouldn't want to shrink smaller than that"): the size the
+ * widest 20-character caption fits one line at. A shorter caption is fitted by
+ * `stickerCaptionFontPt`, never below this.
+ */
+export const CAPTION_FLOOR_PT = stickerCaptionFontPt("W".repeat(20)).pt;
+
 const squash = (raw: string) => raw.replace(/\s+/g, " ").trim();
 
 /** The run's stylesheet: one 1in page each, the code at the top and the caption under it. */
@@ -71,7 +82,7 @@ function priceStickersCss(): string {
       .nb-sticker-code svg text { font-family: ${FONT_FAMILY} !important; }
       /* Thermal is 1-bit: the binder finder pattern's two neon fills print black, as on /print/qr. */
       .nb-sticker-code svg rect[fill="#00D558"], .nb-sticker-code svg rect[fill="#00C2FF"] { fill: #000000 !important; }
-      /* The line under the code: plain black bold text on white; its size is set on each page. It wraps rather than clips. */
+      /* The line under the code: plain black bold text on white; its size is set on each page. It stays on one line. */
       .nb-sticker-caption {
         box-sizing: border-box;
         width: ${CAPTION_WIDTH_IN}in;
@@ -81,8 +92,7 @@ function priceStickersCss(): string {
         font-family: ${FONT_FAMILY};
         font-weight: 700;
         line-height: 1;
-        white-space: normal;
-        overflow-wrap: anywhere;
+        white-space: nowrap;
       }`;
 }
 
@@ -107,7 +117,7 @@ export async function buildPriceStickers(pages: readonly PriceStickerPage[]): Pr
     const text = squash(caption);
     return (
       `<div class="nb-sticker"><div class="nb-sticker-code">${svg}</div>` +
-      (text ? `<div class="nb-sticker-caption" style="font-size:${stickerCaptionFontPt(text).pt}pt">${escapeAttr(text)}</div>` : "") +
+      (text ? `<div class="nb-sticker-caption" style="font-size:${Math.max(stickerCaptionFontPt(text).pt, CAPTION_FLOOR_PT)}pt">${escapeAttr(text)}</div>` : "") +
       `</div>`
     );
   });

@@ -1588,6 +1588,21 @@ export function titleSubjectParts(inputs: ListingCardInputs): {
 }
 
 /**
+ * NEO-831 (Jason, 2026-12-14: the sticker caption's "Last Name") — who the
+ * title names, as the last names a caption can say: a card name stands whole
+ * and is never cut; otherwise each person (`titleNaming`'s people, cameos left
+ * out) is its first-name short form (`withoutFirstName`, the title's step 22
+ * cut) less its generational suffix (`withoutSuffixes`, step 14). A person
+ * with no short form (one word) keeps the name it has. Additive: no title
+ * path calls it.
+ */
+export function titleSurnames(inputs: ListingCardInputs): string[] {
+  const naming = titleNaming(inputs);
+  if (naming.subject) return [naming.subject];
+  return naming.people.map(({ full, short }) => withoutSuffixes(short ?? full));
+}
+
+/**
  * NEO-645 — does the name already say this team? Its full name, or its
  * nickname: the split's own, else the full name's last word ("Royals Team
  * Card" says Kansas City Royals). Said once, whichever way.

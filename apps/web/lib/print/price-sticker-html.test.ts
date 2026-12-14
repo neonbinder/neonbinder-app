@@ -8,7 +8,7 @@ import { QrCodeSvg, qrModuleCount } from "@/components/modules/QrCode/qr-code-sv
 import { PRICE_STICKER_EC, stickerUrl } from "@/lib/sale/sticker-link";
 import { buildDocument, printHtmlDocument } from "./print-html";
 import { stickerCaptionFontPt } from "./order-sticker-html";
-import { buildPriceStickers, printPriceStickers } from "./price-sticker-html";
+import { buildPriceStickers, CAPTION_FLOOR_PT, printPriceStickers } from "./price-sticker-html";
 
 /**
  * NEO-831 — the price sticker: `/print/qr`'s code, 0.84in at the top of a 1in
@@ -168,10 +168,30 @@ describe("one price sticker", () => {
     expect(doc.bodyHtml.indexOf("</svg>")).toBeLessThan(doc.bodyHtml.indexOf("nb-sticker-caption"));
   });
 
-  it("wraps a caption too long for one line at 4pt rather than clipping it", async () => {
-    const doc = await buildPriceStickers([{ url: URLS[0], dollars: 5, caption: "#RC-1234 Wolfeschlegelsteinhausenbergerdorff" }]);
-    expect(doc.bodyHtml).toContain("font-size:4pt");
-    expect(doc.css).toContain("white-space: normal;\n        overflow-wrap: anywhere;");
+  it("sets the caption on one line that never wraps", async () => {
+    const doc = await buildPriceStickers([{ url: URLS[0], dollars: 5, caption: "#38 Griffey" }]);
+    expect(doc.css).toContain("white-space: nowrap;");
+    expect(doc.css).not.toContain("white-space: normal");
+    expect(doc.css).not.toContain("overflow-wrap");
+  });
+
+  it("never sets a caption smaller than a 20-character caption needs, 4.25pt", async () => {
+    expect(CAPTION_FLOOR_PT).toBe(4.25);
+    expect(stickerCaptionFontPt("W".repeat(20))).toEqual({ pt: 4.25, wraps: false });
+    const captions = ["", "x", "#38 Griffey", "Gold /50", "WWWWWWWWWWWWWWWWWWWW", "iiiiiiiiiiiiiiiiiiii", "Dugout Collection 38", "#RC-1234 Wolfeschlegelsteinhausenbergerdorff"];
+    for (const caption of captions.filter(Boolean)) {
+      const doc = await buildPriceStickers([{ url: URLS[0], dollars: 5, caption }]);
+      const pt = Number(/font-size:([\d.]+)pt/.exec(doc.bodyHtml)?.[1]);
+      expect(pt).toBeGreaterThanOrEqual(CAPTION_FLOOR_PT);
+      expect(pt).toBe(Math.max(stickerCaptionFontPt(caption).pt, CAPTION_FLOOR_PT));
+    }
+  });
+
+  it("keeps a caption the fit would set larger than the floor at its fitted size", async () => {
+    const doc = await buildPriceStickers([{ url: URLS[0], dollars: 5, caption: "Gold /50" }]);
+    const fitted = stickerCaptionFontPt("Gold /50").pt;
+    expect(fitted).toBeGreaterThan(CAPTION_FLOOR_PT);
+    expect(doc.bodyHtml).toContain(`font-size:${fitted}pt`);
   });
 
   it("prints no caption line for an empty caption", async () => {
