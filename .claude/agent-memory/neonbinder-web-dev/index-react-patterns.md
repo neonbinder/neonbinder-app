@@ -69,3 +69,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Pending focus in refs; hook returns a tuple](reference_pending_focus_in_refs_and_hook_tuple.md) — compiler lint: want-focus in a useRef cleared in an effect; return [frame, rootRef], never a ref inside the frame
 - [Render-phase latch and window hook](reference_render_phase_latch_and_window_hook.md) — one-way latches and transition counters go in render-phase setState; generation counter drops superseded reads
 - [Row results that delete the row](row-results-that-delete-the-row-live-above-the-list.md) — status line above the list, focus it, aria-live not a second role=status
+- [URL params consumed once, then stripped](reference_url_params_consumed_once_then_stripped.md) — ref guard reset when params vanish; one effect for all params; mock useQuery with stable refs

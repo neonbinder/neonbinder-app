@@ -44,7 +44,7 @@ import {
   STICKER_TOKEN_RE,
   type SpreadRow,
 } from "./lib/inPersonSales";
-import { resolveSticker, stickerByToken, type ResolvedSticker } from "./lib/saleStickerResolve";
+import { resolveSticker, StickerMemo, stickerByToken, type ResolvedSticker } from "./lib/saleStickerResolve";
 import { isLapsedPendingSale } from "./listingSync";
 import { applySaleLinesCore, SALE_ITEMS_PER_APPLY } from "./listingSales";
 import { kickOwnerDrains } from "./listingOutbox";
@@ -229,10 +229,11 @@ export const stickerOwner = query({
  * seller's sticker, with that seller's username), or "gone". Works whatever
  * `forSalePrivate` says (D8). At most `MAX_STICKERS_PER_CART` tokens.
  *
- * Reads, per distinct token: its sticker row, the card, the owner's lines of
- * that card, one read per box, one per variant price, at most one photo read
- * pass, and the catalog path (shared across tokens of one set). A stack of 25
- * stickers of a few copies each reads a few hundred documents.
+ * Reads, per distinct token: its sticker row, then per distinct card (shared
+ * across the stickers of one card): the card, the owner's lines of it, one
+ * read per box of the sticker's own lines, one per variant price, at most one
+ * photo read pass; and the catalog path (shared across tokens of one set). A
+ * stack of 25 stickers of a few copies each reads a few hundred documents.
  */
 export const stack = query({
   args: { username: v.string(), tokens: v.array(v.string()) },
@@ -243,6 +244,8 @@ export const stack = query({
     }
     const urlOwner = (await profileByUsername(ctx, args.username))?.userId ?? null;
     const reader = new CatalogReader(ctx);
+    // Stickers of one card (a dealer's many slabs) share its lines, boxes, prices and photo.
+    const memo = new StickerMemo();
     const seen = new Map<string, typeof stackEntryValidator.type>();
     const out: (typeof stackEntryValidator.type)[] = [];
     for (const token of args.tokens) {
@@ -251,7 +254,7 @@ export const stack = query({
         out.push(known);
         continue;
       }
-      const entry = await stackEntry(ctx, reader, urlOwner, token);
+      const entry = await stackEntry(ctx, reader, urlOwner, token, memo);
       seen.set(token, entry);
       out.push(entry);
     }
@@ -264,6 +267,7 @@ async function stackEntry(
   reader: CatalogReader,
   urlOwner: string | null,
   token: string,
+  memo: StickerMemo,
 ): Promise<typeof stackEntryValidator.type> {
   const gone = { token, state: "gone" as const };
   const sticker = await stickerByToken(ctx, token);
@@ -272,7 +276,7 @@ async function stackEntry(
     const owner = await profileOfUser(ctx, sticker.ownerId);
     return owner === null ? gone : { token, state: "elsewhere", username: owner.username };
   }
-  const resolved = await resolveSticker(ctx, sticker);
+  const resolved = await resolveSticker(ctx, sticker, memo);
   if (resolved === null || resolved.priceCents === null) return gone;
   const card = await reader.cardWithPath(resolved.card);
   if (card.set === null || card.variant === null) return gone;
