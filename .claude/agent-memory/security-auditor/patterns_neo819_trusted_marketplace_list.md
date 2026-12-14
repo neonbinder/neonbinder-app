@@ -1,25 +1,29 @@
 ---
 name: patterns-neo819-trusted-marketplace-list
-description: Crash-recovery lookup flipped from "a miss proves nothing" to "trust the list unless empty while NB holds live links": edges the probe cannot see
+description: "Trust the upstream list unless empty while NB holds evidence": the probe must count the row being recovered, and every caller of the lookup changes
 metadata:
   type: project
 ---
 
 NEO-819 turned the MySlabs lost-create lookup from fail-closed (any for-sale miss holds the
 card) to trusted (a miss is `absent` and NB posts), except page 1 empty while an internal
-probe says the owner has a live link with a slab id.
+probe says the owner has a slab that is, or may be, live.
 
 What to check on any "trust the upstream list unless <signal>" change:
-- **The probe counts only OTHER evidence.** The row being recovered is `posting` (no slab id), so
-  an owner whose only slab is the lost create has no live link: an empty (unreliable) list is then
-  believed and a second listing is POSTed. Accepted by the ruling; make sure it is a stated edge.
-- **Every caller of the lookup changes, not just the post path.** The take-down path (posting link,
-  count gone to 0) now writes `ended` on `absent`; in the same edge that orphans a real live listing
-  for a copy NB no longer has (oversell), with no hold to tell the collector.
-- **Paged scans are not snapshots.** Once a miss is believed, a listing leaving page 1 mid-scan can
-  shift the SKU past the reader (only matters past one page).
+- **The probe must count the row being recovered.** First cut counted only `live` links with a
+  slab id; the recovered row is `posting` (no slab id), so an owner whose only slab was the lost
+  create got an empty list believed and a second POST. Fixed by counting `posting` links too, which
+  makes every recovery caller fail closed on an empty page 1 (the signal is always true there).
+- **Every caller of the lookup changes, not just the post path.** The take-down path (posting
+  link, count gone to 0) writes `ended` on `absent`; check the empty-list edge there too.
+- **Order of evidence:** a positive answer (sold list hit) is read before holding on an unreliable
+  negative, so a crash-window sale is handed to the sale path instead of held.
+- **Paged scans are not snapshots.** Once a non-empty miss is believed, a listing leaving page 1
+  mid-scan can shift the SKU past the reader (only matters past one page). Still open.
+- **A search hint stays outside the trust decision.** Exact external-id match on a hit; the
+  hint's empty answer never feeds the "empty page 1" check.
 - Probe shape that held: internalQuery, ownerId from the drain's own args, `by_owner_status`
-  take(N), returns a bare boolean; every `live` writer sets slabId, so the filter is not lossy.
+  take(N)/first(), returns a bare boolean; tests pin other owners' rows never count.
 - The test control beside it (vacation toggle) held the house shape: TESTING_RESET_SECRET first,
   auth, fake-mode, server-derived namespace, internal `isOwnNamespace`, both registries pinned.
 

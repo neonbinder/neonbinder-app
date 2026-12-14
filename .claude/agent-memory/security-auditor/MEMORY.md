@@ -202,4 +202,4 @@
 - [Neo801 destructive recovery](patterns_neo801_destructive_recovery_on_catchall.md) — DELETE on a catch-all error id: fresh upstream read first
 - [Neo804 public box share](patterns_neo804_public_box_share.md) — new kind on share links: kind-param resolver, shared slug namespace, opaqueKey correlation
 - [Dropped cap can overflow after scaling](dropping-an-upper-bound-can-overflow-after-scaling.md) — removing a ceiling: check isFinite after dollars*100, not before
-- [Neo819 trusted marketplace list](patterns_neo819_trusted_marketplace_list.md) — trust-unless-empty probe misses the lost row itself; take-down path ends links on a trusted miss
+- [Neo819 trusted marketplace list](patterns_neo819_trusted_marketplace_list.md) — trust-unless-empty probe must count the recovered row; check every lookup caller; positive evidence first
