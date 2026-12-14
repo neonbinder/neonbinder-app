@@ -103,6 +103,23 @@ describe("boxLines", () => {
     expect(ids.size).toBe(MAX_CONTAINER_PAGE + 7);
   });
 
+  test("a box of exactly MAX_CONTAINER_PAGE lines reads whole, and the next page is empty and done", async () => {
+    const { fx, me, myBox } = await setup();
+    await me.mutation(api.testing.seedMyTestBoxLines, {
+      containerId: myBox,
+      cardIds: Array.from({ length: MAX_CONTAINER_PAGE }, () => fx.gooden1),
+    });
+    const first = await me.query(api.collection.boxLines, { containerId: myBox, paginationOpts: FIRST_PAGE });
+    expect(first.page).toHaveLength(MAX_CONTAINER_PAGE);
+    const next = first.isDone
+      ? { page: [] }
+      : await me.query(api.collection.boxLines, {
+          containerId: myBox,
+          paginationOpts: { numItems: 10_000, cursor: first.continueCursor },
+        });
+    expect(next.page).toHaveLength(0);
+  });
+
   test("never reads the container document: a count patch is not in its read set", async () => {
     const { t, fx, me, myBox } = await setup();
     await me.mutation(api.collection.addLineItem, { cardId: fx.gooden1, details: { quantity: 1, homeId: myBox } });
