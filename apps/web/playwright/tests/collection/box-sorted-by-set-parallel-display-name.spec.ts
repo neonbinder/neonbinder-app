@@ -24,10 +24,12 @@
 //      variant tag, built through `shownVariantName`) reads "Anime Kanji
 //      Script", titled "Insert parallel: Anime Kanji Script", and the buyer's
 //      packing list line for an order of the card reads "2024 <set> Anime
-//      Kanji Script" under the player.
+//      Kanji Script" under the player, on the label's tracking page and on the
+//      order's own page (the link its Sales QR sticker encodes, NEO-810).
 //   3. The operator clears it (blur on an empty field; "Cleared Display
-//      Name"), and the box, the Pick List row and the packing list line read
-//      "Anime Kanji" again (paired: "Kanji Script" is gone from each).
+//      Name"), and the box, the Pick List row and the packing list line (both
+//      tracking pages) read "Anime Kanji" again (paired: "Kanji Script" is gone
+//      from each).
 //
 // The sales cannot be made on cue, so two seed hops write them (GUIDE
 // "Seeding a fixture that no UI can create"; support/pick-list.ts): a
@@ -38,8 +40,11 @@
 // fixture's label ("Packing Fixture Buyer", seeded on the way in through
 // `/testing/seed-credentials`, labels/packing-list's label) in Label History's
 // Edit orders, and the packing list is read at that label's tracking link with
-// the order number in it, as labels/packing-list opens it. Everything else is
-// the real UI.
+// the order number in it, as labels/packing-list opens it. The order's own
+// tracking page is the link Sales' "Print QR sticker" encodes for that order
+// (labels/order-sticker.ts `printOrderSticker`, as labels/order-track-on-label
+// reads it; the seed mints the order's token), opened signed out like the
+// buyer who scans it. Everything else is the real UI.
 //
 // R2 - what fails when the feature breaks:
 //   * Every label is matched whole (exact names): a doubled insert ("Anime
@@ -71,7 +76,7 @@
 // `insert-sub-variants-column-only-when-it-has-some` owns Group Parallels' door
 // to the first sub-variant; `inventory-box-sort-by-set` owns the sorted box's
 // order. This spec owns the shown name of a parallel under its insert.
-import type { Page } from "@playwright/test";
+import type { BrowserContext, Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
   addCustomEntry,
@@ -85,6 +90,8 @@ import {
 import { editCardButton } from "../../support/cards";
 import { collectorCascade, createBox, deleteBoxNamed, openBoxSettings, quantityField } from "../../support/collection";
 import { PICK_LIST_PATH, pickList, pickRow, removeSeededOrders, seedPackingOrder, seedPickOrder, variantTag } from "../../support/pick-list";
+import { stubPrintDialog } from "../../support/print-capture";
+import { buyerContext as openBuyerContext, printOrderSticker } from "../labels/order-sticker";
 
 const PLAYER = "George Brett";
 const INSERT = "Anime";
@@ -97,11 +104,12 @@ const TAG_KIND = "Insert parallel";
 /** The `label-packing` fixture's label (labels/packing-list's), where the packing order goes. */
 const RECIPIENT = "Packing Fixture Buyer";
 const LABEL_HISTORY = "/print/labels";
+const SALES = "/inventory?tab=sales";
 
 test(
   "Collection: a parallel whose name opens with its insert's is never said with the insert twice, and reads by its Display Name until that is cleared",
   { tag: ["@collection"] },
-  async ({ page, signIn, env, isMobile }) => {
+  async ({ page, browser, baseURL, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
     const set = `dsp${T}`;
     const number = `AK${T}`;
@@ -112,6 +120,7 @@ test(
     let copyAdded = false;
     let seeded = false;
     let passed = false;
+    let buyerSide: BrowserContext | null = null;
 
     /** The Set Builder at the parallel's own checklist. */
     const drillToParallel = async () => {
@@ -191,6 +200,21 @@ test(
       await expect(line).toHaveCount(1);
       return line;
     };
+    let orderPage = "";
+    /**
+     * The order's own tracking page (the sticker's link), as the buyer who scans it sees it, signed out on
+     * this project's device: the card's line (one line, one copy).
+     */
+    const orderPageLine = async () => {
+      buyerSide ??= await openBuyerContext(browser, baseURL, isMobile);
+      const buyer = buyerSide.pages()[0] ?? (await buyerSide.newPage());
+      await buyer.goto(orderPage);
+      const orderCard = buyer.getByRole("region", { name: `Order ${packNo}`, exact: true });
+      await expect(orderCard.getByRole("heading", { level: 2, name: `Order ${packNo}`, exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
+      const line = buyer.getByRole("listitem").filter({ hasText: PLAYER });
+      await expect(line).toHaveCount(1);
+      return { buyer, line };
+    };
     /** The Pick List, opened fresh: the sale's row. */
     const theSalesRow = async () => {
       await page.goto(PICK_LIST_PATH);
@@ -203,6 +227,8 @@ test(
     try {
       // ── The set: Insert › Anime, and Anime Kanji grouped under it ──
       // In through the fixture hop: the `label-packing` label the packing order goes on in step 2.
+      // The print dialog is stubbed before the app loads, for the order's QR sticker in step 2.
+      await stubPrintDialog(page);
       await signIn(`/testing/seed-credentials?sites=label-packing%26redirect=/set-selector`);
       await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
       await drillToCustom(page, { sport: "Baseball", year: "2024", manufacturer: "Topps", set, variantType: "Insert" });
@@ -308,6 +334,16 @@ test(
       const packed = await packingLine();
       await expect(packed.getByText(`2024 ${set} ${INSERT} ${DISPLAY}`, { exact: true })).toBeVisible();
       await expect(packed.getByText(`2024 ${set} ${PARALLEL}`, { exact: true })).toHaveCount(0);
+      // The order's own page: its link off Sales' QR sticker for the order, opened as the buyer.
+      await page.goto(SALES);
+      await expect(page.getByRole("heading", { level: 2, name: "What sold", exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
+      const sale = page.getByRole("article", { name: `BuySportsCards order ${packNo}`, exact: true });
+      const sticker = await printOrderSticker(page, browser, new URL(env.APP_URL).origin, sale, { platform: "BuySportsCards", orderNo: packNo });
+      orderPage = sticker.link;
+      const onOrder = await orderPageLine();
+      await expect(onOrder.line.getByText(`2024 ${set} ${INSERT} ${DISPLAY}`, { exact: true })).toBeVisible();
+      await expect(onOrder.line.getByText(`2024 ${set} ${PARALLEL}`, { exact: true })).toHaveCount(0);
+      await expectAccessible(onOrder.buyer, { label: "Order tracking page, a parallel read by its Display Name" });
 
       // ── 3. Cleared: the full name again ──
       await drillToParallel();
@@ -330,11 +366,16 @@ test(
       const repacked = await packingLine();
       await expect(repacked.getByText(`2024 ${set} ${PARALLEL}`, { exact: true })).toBeVisible();
       await expect(repacked.getByText(new RegExp(DISPLAY))).toHaveCount(0);
+      const reordered = await orderPageLine();
+      await expect(reordered.line.getByText(`2024 ${set} ${PARALLEL}`, { exact: true })).toBeVisible();
+      await expect(reordered.line.getByText(new RegExp(DISPLAY))).toHaveCount(0);
       passed = true;
     } finally {
       // R7: the copy out through its drawer, then the empty box deleted. Each step runs even when one
       // before it fails; a leftover is thrown only when the body passed (the body's own error stays the one shown).
       const left: unknown[] = [];
+      // The buyer's browser (opened in orderPageLine, a closure TS's narrowing can't see).
+      await (buyerSide as BrowserContext | null)?.close().catch(() => {});
       const tidy = async (step: () => Promise<void>) => {
         try {
           await step();
