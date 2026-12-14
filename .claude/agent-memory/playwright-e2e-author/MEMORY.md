@@ -315,3 +315,4 @@
 - [Focus park vs deferred tiles](patterns_focus_park_vs_deferred_tiles_and_prod_build_plants.md) — rAF park misses useDeferredValue tiles; round-trip busy uncatchable; prod-build plants
 - [Print markup checks offline](patterns_check_print_markup_helpers_offline_with_tsx.md) — tsx + buildDocument + plant; 5-decimal inch tolerance; QR modules from finder body
 - [Two empty statuses](patterns_two_empty_status_lines_in_one_region.md) — second sr-only status in a region: filter by the copy it reads; idle = toHaveCount(0)
+- [Setup pink, empty tally](patterns_setup_pink_with_empty_skippedfor_is_an_unknown_tile.md) — "Base cards left pink: {}" = new tile the walk can't answer
