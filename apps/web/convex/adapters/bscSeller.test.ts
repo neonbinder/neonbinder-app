@@ -191,6 +191,48 @@ describe("the seller client's calls", () => {
     }
   });
 
+  test("NEO-807: an empty 200 body is BSC not recognising the variant, with its own message; `[]` and a malformed body are unchanged", async () => {
+    const read = async (res: () => Response) => {
+      vi.stubGlobal("fetch", (async () => res()) as typeof fetch);
+      return readBscSellerSheet(ctx, session(), { filters: {}, condition: "near_mint" });
+    };
+
+    // Empty body (and whitespace only): the new failure, same kind as an
+    // unreadable body so the drain treats it alike (an error on the variant,
+    // never a stop).
+    for (const body of ["", "  \n"]) {
+      const r = await read(() => new Response(body, { status: 200 }));
+      expect(r).toEqual({ ok: false, failure: { kind: "bad_response", message: BSC_SELLER_COPY.variantGone } });
+    }
+    expect(BSC_SELLER_COPY.variantGone).toMatch(/doesn't recognise this variant any more/);
+    expect(BSC_SELLER_COPY.variantGone).toMatch(/Re-link it with Attach more… in Edit attributes, under Multi-source sets\.$/);
+    expect(BSC_SELLER_COPY.variantGone).not.toMatch(/shape/);
+
+    // A real empty array is an empty sheet, as before.
+    expect(await read(() => Response.json([]))).toMatchObject({
+      ok: true,
+      value: { kind: "narrowed", total: 0, unreadable: 0, rows: [] },
+    });
+
+    // A body that is JSON but not a sheet keeps the shape message.
+    const wrongShape = await read(() => Response.json({ rows: [] }));
+    expect(wrongShape).toEqual({
+      ok: false,
+      failure: { kind: "bad_response", message: "BuySportsCards' listing sheet came back in a shape NeonBinder can't read." },
+    });
+
+    // The JSON literal `null` is a body, not an absent one: shape message.
+    const jsonNull = await read(() => new Response("null", { status: 200 }));
+    expect(jsonNull).toEqual({
+      ok: false,
+      failure: { kind: "bad_response", message: "BuySportsCards' listing sheet came back in a shape NeonBinder can't read." },
+    });
+
+    // Text that is not JSON keeps the garbled message.
+    const garbled = await read(() => new Response("<html>", { status: 200 }));
+    expect(garbled).toMatchObject({ ok: false, failure: { kind: "bad_response", message: BSC_SELLER_COPY.garbled } });
+  });
+
   test("NEO-552: a listing PUT's answer is never read, so any JSON shape (object, array, empty) succeeds", async () => {
     // The real answer's shape is not what the fake first guessed (a write
     // capture found an object root, not an array). NB must not depend on it:

@@ -948,7 +948,7 @@ describe("AttachSetsDialog — no BSC set on the path (NEO-252)", () => {
     expect(mockFetchBsc).toHaveBeenCalledTimes(2);
   });
 
-  test("a REACHED set with no variants keeps the ordinary empty copy", async () => {
+  test("a REACHED set with no variants says BSC returned none, never \"already attached\" (NEO-807)", async () => {
     // The equality check earning its keep, as with the other skip sentences: a
     // successful variants call also carries a message, and it is a count.
     mockFetchBsc.mockResolvedValue({
@@ -961,11 +961,34 @@ describe("AttachSetsDialog — no BSC set on the path (NEO-252)", () => {
     renderDialog();
 
     await waitFor(() =>
-      expect(within(bscPane()).getByText(/Every BSC variant in this set/)).toBeTruthy(),
+      expect(
+        within(bscPane()).getByText(
+          "BSC returned no variants for this set. Browse all 2024 sets to reach another set.",
+        ),
+      ).toBeTruthy(),
     );
+    expect(within(bscPane()).queryByText(/already attached/)).toBeNull();
     // No hop: the pane was answered, it just has nothing in it.
     expect(mockFetchBsc.mock.calls.map((c) => c[0].view)).toEqual(["variants"]);
     expect(within(bscPane()).queryByText(BSC_NO_LINKED_SET_MESSAGE)).toBeNull();
+  });
+
+  test("a set whose every returned variant is attached keeps the \"already attached\" copy (NEO-807)", async () => {
+    renderDialog({
+      alreadyAttached: {
+        bsc: new Set(OWN_SET_VARIANTS.map((o) => o.platformValue)),
+        sportlots: new Set<string>(),
+      },
+    });
+
+    await waitFor(() =>
+      expect(
+        within(bscPane()).getByText(
+          "Every BSC variant in this set is already attached. Browse all 2024 sets to reach another set.",
+        ),
+      ).toBeTruthy(),
+    );
+    expect(within(bscPane()).queryByText(/BSC returned no variants/)).toBeNull();
   });
 });
 
