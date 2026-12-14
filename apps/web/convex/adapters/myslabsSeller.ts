@@ -624,27 +624,37 @@ export async function listMySlabsPage(
 
 /**
  * What `findSlabByExternalId` knows. `unconfirmed` is for the for-sale list only:
- * `GET /my/slabs` answers an empty list for slabs that are live (NEO-774 probe,
- * 2026-12-09) and no other call finds a slab by `external_id`, so a for-sale
- * miss proves nothing and is never `absent`. Only the sold list, which MySlabs
- * does answer, may say `absent`.
+ * a list that came back empty while NB holds live slabs on the account cannot be
+ * trusted (NEO-774 saw `[]` for live slabs; NEO-819: MySlabs said that was the
+ * account's vacation mode, and with it off the list returns every live slab).
+ * Any other for-sale list read to its end is the answer: without the SKU it is
+ * `absent`.
  */
 export type MyslabsSlabLookup =
   | { kind: "found"; slab: MyslabsSlab }
   | { kind: "absent" }
   | { kind: "unconfirmed" };
 
+export interface MyslabsLookupOptions {
+  /**
+   * Asked only when the for-sale list answered empty on page 1: whether NB
+   * holds a live MySlabs link (with a slab id) for this owner. If it does, the
+   * empty list is unreliable and the lookup is `unconfirmed`. When omitted the
+   * empty list is not trusted either (fail closed).
+   */
+  nbHoldsLiveSlabs?: () => Promise<boolean>;
+}
+
 /**
  * The crash-safe look before a re-POST: the owner's slab whose `external_id`
  * is `sku` on one list (`for-sale`, or NEO-749 B3 `sold`: a slab that sold in
- * the crash window is no longer on the for-sale list).
- * Asks MySlabs' own search for the SKU first (whether it searches
- * `external_id` is unconfirmed), then reads the list page by page.
+ * the crash window is no longer on the for-sale list). It reads the list page
+ * by page; MySlabs' `query` searches titles only, so there is no SKU hint call.
  *
  * - A hit is `found`.
- * - A sold list read to its end without one is `absent`.
- * - A for-sale list read to its end without one is `unconfirmed` (see
- *   `MyslabsSlabLookup`): the caller must never post, nor mark a link ended, on it.
+ * - A list read to its end without one is `absent`, except a for-sale list
+ *   whose page 1 was empty while NB holds live slabs for the owner: that is
+ *   `unconfirmed` (see `MyslabsSlabLookup`).
  * - A scan that cannot finish (a failure, or more than `MYSLABS_MAX_SCAN_PAGES`
  *   pages) is a failure: "absent" is never guessed.
  */
@@ -653,18 +663,20 @@ export async function findSlabByExternalId(
   session: MyslabsSellerSession,
   sku: string,
   status: "for-sale" | "sold" = "for-sale",
+  options: MyslabsLookupOptions = {},
 ): Promise<MyslabsResult<MyslabsSlabLookup>> {
-  const miss: MyslabsSlabLookup = status === "sold" ? { kind: "absent" } : { kind: "unconfirmed" };
-  const hinted = await listMySlabsPage(ctx, session, { status, page: 1, query: sku });
-  if (!hinted.ok) return hinted;
-  const hit = hinted.value.find((s) => s.externalId === sku);
-  if (hit) return { ok: true, value: { kind: "found", slab: hit } };
   for (let page = 1; page <= MYSLABS_MAX_SCAN_PAGES; page += 1) {
     const r = await listMySlabsPage(ctx, session, { status, page });
     if (!r.ok) return r;
     const found = r.value.find((s) => s.externalId === sku);
     if (found) return { ok: true, value: { kind: "found", slab: found } };
-    if (r.value.length < MYSLABS_PAGE_COUNT) return { ok: true, value: miss };
+    if (r.value.length < MYSLABS_PAGE_COUNT) {
+      if (status === "for-sale" && page === 1 && r.value.length === 0) {
+        const holds = options.nbHoldsLiveSlabs ? await options.nbHoldsLiveSlabs() : true;
+        if (holds) return { ok: true, value: { kind: "unconfirmed" } };
+      }
+      return { ok: true, value: { kind: "absent" } };
+    }
   }
   return { ok: false, failure: failure("bad_response", MYSLABS_SAYS.unreadable) };
 }

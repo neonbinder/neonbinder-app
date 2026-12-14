@@ -101,6 +101,9 @@ const READ_CHUNK = 50;
 /** Link rows one card may have (a graded copy each, plus the raw conditions). */
 const LINKS_PER_CARD = 100;
 const MAX_DETAIL = 160;
+/** Live links read to find one with a slab id (`ownerHoldsLiveMyslabsSlab`). */
+const LIVE_SLAB_PROBE = 20;
+
 /** Earlier slab ids one link remembers (`myslabsListingLinks.previousSlabIds`). */
 const MAX_PREVIOUS_SLAB_IDS = 5;
 
@@ -210,6 +213,24 @@ export const myslabsLinksForCards = internalQuery({
       }
     }
     return out;
+  },
+});
+
+/**
+ * NEO-819 — whether NB holds a live MySlabs slab for this owner (any card, any
+ * set). An empty for-sale list read back while this is true is not believed
+ * (`findSlabByExternalId` answers `unconfirmed`); a live link always carries
+ * its slab id, the filter only makes that explicit.
+ */
+export const ownerHoldsLiveMyslabsSlab = internalQuery({
+  args: { ownerId: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const live = await ctx.db
+      .query("myslabsListingLinks")
+      .withIndex("by_owner_status", (q) => q.eq("ownerId", args.ownerId).eq("status", "live"))
+      .take(LIVE_SLAB_PROBE);
+    return live.some((l) => l.slabId !== undefined);
   },
 });
 
@@ -326,8 +347,10 @@ export const recordMyslabsThrottle = internalMutation({
 
 /**
  * NEO-774 — "Not on MySlabs? List it". A card whose slab-create answer was lost
- * is held `mayBeListed` (the drain never POSTs a second slab: MySlabs lists no
- * slab by `external_id`, so NB cannot tell it from a live one). The collector,
+ * is held `mayBeListed` only when MySlabs' for-sale list came back empty while
+ * NB holds live slabs on the account (NEO-819: that is the account's vacation
+ * mode; any other list is believed, and a SKU missing from it is posted). The
+ * drain never POSTs a second slab on that unreliable list. The collector,
  * who can look at MySlabs, says it is not there: this ends the card's `posting`
  * link (no slab id) so the next Sync lists it afresh, clears the hold, and
  * queues the card as an edit does. Safe to press twice (the second finds
@@ -1043,6 +1066,13 @@ async function syncMyslabsVariant(
   };
 
   const liveNow = new Set([...links.values()].filter((l) => l.status === "live").map((l) => l.sku));
+  // NEO-819: an empty for-sale list is believed unless NB holds live slabs on
+  // this account (then it is unreliable, e.g. vacation mode). Read fresh each
+  // time, and only when a lookup sees an empty list: this run may have made
+  // slabs since the last look.
+  const lookupOptions = {
+    nbHoldsLiveSlabs: (): Promise<boolean> => ctx.runQuery(internal.listingDrainMyslabs.ownerHoldsLiveMyslabsSlab, { ownerId }),
+  };
   let pushedCount = 0;
   let zeroed = 0;
 
@@ -1083,7 +1113,7 @@ async function syncMyslabsVariant(
     }
     const base = { cardId: plan.target.cardId, listingKey: plan.listingKey, target: plan.slabTarget, sku: plan.target.sku };
     if (plan.adoptFirst) {
-      const found = await findSlabByExternalId(ctx, session, plan.target.sku);
+      const found = await findSlabByExternalId(ctx, session, plan.target.sku, "for-sale", lookupOptions);
       if (!found.ok) {
         if (STOPPING.has(found.failure.kind)) return await fail(found.failure);
         // The scan did not finish: posting now could make a second slab.
@@ -1111,9 +1141,19 @@ async function syncMyslabsVariant(
         if (stop) return stop;
         continue;
       }
-      // The for-sale look never proves a slab is absent (NEO-774: MySlabs'
-      // own list answers empty for live slabs). A slab that sold in the crash
-      // window is no longer on the for-sale list, so look at the sold list too.
+      // `unconfirmed`: MySlabs' for-sale list came back empty while NB holds
+      // live slabs on this account, so it is not believed (NEO-774 saw it
+      // empty for live slabs; NEO-819: that was the account's vacation mode).
+      // The slab may be live, so NB never POSTs a second one. The `posting`
+      // link stays (the next drain looks again) and the card is held for the
+      // collector (`releaseMyslabsPosting`).
+      if (found.value.kind === "unconfirmed") {
+        addHold({ cardId: plan.target.cardId, reason: "mayBeListed", listingKey: plan.listingKey });
+        continue;
+      }
+      // Absent from a for-sale list MySlabs answered: look at the sold list
+      // too, since a slab that sold in the crash window is no longer on the
+      // for-sale list.
       const soldFound = await findSlabByExternalId(ctx, session, plan.target.sku, "sold");
       if (!soldFound.ok) {
         if (STOPPING.has(soldFound.failure.kind)) return await fail(soldFound.failure);
@@ -1127,11 +1167,8 @@ async function syncMyslabsVariant(
         await handToSalePath(soldFound.value.slab.id);
         continue;
       }
-      // Not found anywhere NB can read: the slab may still be live, so NB
-      // never POSTs a second one. The `posting` link stays (a later Sync looks
-      // again) and the card is held for the collector (`releaseMyslabsPosting`).
-      addHold({ cardId: plan.target.cardId, reason: "mayBeListed", listingKey: plan.listingKey });
-      continue;
+      // On neither list: the earlier create made no slab. The `posting` link is
+      // already written, so fall through to the normal POST.
     } else {
       await write([{ ...base, status: "posting" }]);
     }
@@ -1171,15 +1208,21 @@ async function syncMyslabsVariant(
     let slabId = link.slabId;
     if (slabId === null) {
       // A `posting` intent with nothing to list: the slab, if it was made, comes down.
-      const found = await findSlabByExternalId(ctx, session, link.sku);
+      const found = await findSlabByExternalId(ctx, session, link.sku, "for-sale", lookupOptions);
       if (!found.ok) {
         if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
         return await fail(found.failure);
       }
-      if (found.value.kind !== "found") {
-        // A for-sale miss proves nothing (NEO-774): the slab may be live, so
-        // the link is never ended on it. It stays `posting`, held for the collector.
+      if (found.value.kind === "unconfirmed") {
+        // An empty list while NB holds live slabs is not believed (NEO-819,
+        // vacation mode): the slab may be live, so the link is not ended. It
+        // stays `posting`, held for the collector.
         addHold({ cardId: link.cardId, reason: "mayBeListed", listingKey: link.listingKey });
+        continue;
+      }
+      if (found.value.kind === "absent") {
+        // The for-sale list was read to its end without the SKU: no slab was made.
+        await write([linkWriteOf(link, "ended")]);
         continue;
       }
       slabId = found.value.slab.id;

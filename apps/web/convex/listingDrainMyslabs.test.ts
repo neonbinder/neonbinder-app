@@ -77,7 +77,7 @@ class FakeMyslabs {
   slabs = new Map<number, FakeSlab>();
   calls: Call[] = [];
   nextId = 1000;
-  /** Real MySlabs answers `GET /my/slabs` for-sale with nothing, whatever is live (NEO-774 probe, 2026-12-09). */
+  /** An account in vacation mode: `GET /my/slabs` for-sale answers `[]` whatever is live (NEO-774 saw it; NEO-819: MySlabs named the cause). */
   forSaleListEmpty = false;
   /** Answers handed out before the fake's own, matched by `method path-suffix`. */
   faults: Array<{ match: string; status?: number; body?: unknown; networkAfterCreate?: boolean; network?: boolean }> = [];
@@ -150,8 +150,8 @@ class FakeMyslabs {
       let rows = [...this.slabs.values()].sort((a, b) => a.id - b.id);
       rows = rows.filter((s) => (status === "sold" ? s.sold : s.forSale && !s.sold));
       if (status !== "sold" && this.forSaleListEmpty) rows = [];
-      // MySlabs' own search is not known to read external_id: the fake does not.
-      if (query) rows = [];
+      // MySlabs' `query` searches titles only, so a SKU finds nothing.
+      if (query) rows = rows.filter((s) => String(s.body.title ?? "").includes(query));
       return this.respond(200, rows.slice((page - 1) * count, page * count).map((s) => this.view(s)));
     }
     const m = /^\/slabs\/(\d+)$/.exec(path);
@@ -358,6 +358,26 @@ async function oneCard(s: S, priceCents = 2500, over: Record<string, unknown> = 
   const copy = await addWithPhoto(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", minPriceCents: priceCents, ...over });
   await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
   return { v, card: v.cardIds[0], copy };
+}
+/**
+ * NB holds a live slab on this account, on a card of another variant (a link row only: the
+ * variant under test is untouched). With the fake's list in vacation mode this is what makes
+ * an empty for-sale list unreliable (NEO-819).
+ */
+async function liveSlabElsewhere(s: S) {
+  const other = await seedVariant(s.t, { cards: [{ number: "90" }] });
+  await s.t.run(async (ctx) => {
+    await ctx.db.insert("myslabsListingLinks", {
+      ownerId: OWNER,
+      cardId: other.cardIds[0],
+      listingKey: "R-A",
+      target: { kind: "raw", condition: "A" },
+      sku: `NB3-${OWNER_PART}-${other.cardIds[0]}-R-A`,
+      slabId: "9001",
+      status: "live",
+      lastUpdated: NOW,
+    } as never);
+  });
 }
 const OWNER_PART = await myslabsSkuOwnerPart(OWNER);
 const skuOf = (card: string, key: string) => `NB3-${OWNER_PART}-${card}-${key}`;
@@ -842,7 +862,7 @@ describe("MySlabs drain: a crash between create and record", () => {
     expect(await record(s, v.variantId)).toMatchObject({ status: "idle" });
   });
 
-  test("the scan never adopts another NB owner's slab on a shared account: the same card and key under a different owner's SKU is left alone, and nothing is posted (held mayBeListed)", async () => {
+  test("the scan never adopts another NB owner's slab on a shared account: the same card and key under a different owner's SKU is left alone, and this owner's own slab is posted (NEO-819)", async () => {
     const s = await setup();
     const { card } = await oneCard(s);
     myslabs.loseNextCreateAnswer();
@@ -855,15 +875,15 @@ describe("MySlabs drain: a crash between create and record", () => {
 
     myslabs.calls = [];
     await drain(s);
-    // A for-sale miss never proves a slab absent: no second slab, the other owner's is untouched.
-    expect(myslabs.callsTo("POST")).toEqual([]);
-    expect(myslabs.slabs.size).toBe(1);
+    // The list answered and does not carry this owner's SKU: absent, so the card is posted. The other owner's slab is untouched.
+    expect(myslabs.callsTo("POST")).toHaveLength(1);
+    expect(myslabs.slabs.size).toBe(2);
     expect(myslabs.bySku(theirs)?.id).toBe(mine.id);
-    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
     expect(myslabs.callsTo("PUT").every((c) => !c.path.endsWith(`/${mine.id}`))).toBe(true);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live", slabId: String(myslabs.bySku(skuOf(card, "R-A"))?.id) });
   });
 
-  test("a `posting` link with no slab found is never posted again: the card is held mayBeListed, the link stays posting, the run ends ok (NEO-774)", async () => {
+  test("a `posting` link whose SKU is on neither list is posted: no hold, the run ends ok, the sold list was read too (NEO-819)", async () => {
     const s = await setup();
     const { v, card } = await oneCard(s);
     myslabs.fail("POST /slabs", 503);
@@ -873,26 +893,39 @@ describe("MySlabs drain: a crash between create and record", () => {
     myslabs.calls = [];
     const report = await drain(s);
     expect(report.variants[0].result).toBe("ok");
-    expect(myslabs.callsTo("POST")).toEqual([]);
-    expect(myslabs.callsTo("DELETE")).toEqual([]);
-    // Both lists were read: for-sale (positive-only), then sold (which could prove a sale).
-    expect(myslabs.calls.some((c) => c.path === "/my/slabs" && c.query.get("status") === "sold")).toBe(true);
-    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
-    expect((await linkFor(s, card, "R-A"))?.slabId).toBeUndefined();
-    const rec = await record(s, v.variantId);
-    expect(rec).toMatchObject({ status: "idle", problems: [{ cardId: card, reason: "mayBeListed" }], problemsTotal: 1 });
-    expect(rec?.counts).toMatchObject({ skipped: 1 });
+    expect(myslabs.callsTo("POST")).toHaveLength(1);
+    expect(myslabs.slabs.size).toBe(1);
+    // The for-sale list, then the sold list (which could prove a sale), then the POST; never a search-by-SKU hint.
+    const lists = myslabs.calls.filter((c) => c.path === "/my/slabs");
+    expect(lists.map((c) => c.query.get("status"))).toEqual(["for-sale", "sold"]);
+    expect(lists.every((c) => !c.query.has("query"))).toBe(true);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live", slabId: String(myslabs.bySku(skuOf(card, "R-A"))?.id) });
+    expect(await record(s, v.variantId)).toMatchObject({ status: "idle", problems: [], counts: { skipped: 0 } });
     expect(await outbox(s)).toEqual([]);
-    // A later run re-checks (a full read of the variant) and, still finding nothing, still never posts.
-    myslabs.calls = [];
-    await drain(s, { fullVariantIds: [v.variantId] });
-    expect(myslabs.callsTo("POST")).toEqual([]);
-    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
   });
 
-  test("MySlabs' for-sale list answering empty for a live slab: the lost create is held, never doubled, and the live slab is untouched", async () => {
+  test("a lost create whose slab is past page 1 of a long for-sale list is found on page 2 and adopted, never doubled (NEO-819)", async () => {
     const s = await setup();
     const { card } = await oneCard(s);
+    myslabs.loseNextCreateAnswer();
+    await drain(s);
+    // Sixty older slabs of the account (not NB's): the SKU is on the second page.
+    for (let i = 1; i <= 60; i += 1) {
+      myslabs.slabs.set(i, { id: i, body: { title: `Other ${i}`, price: "1.00", shipping_cost: "0.00", allow_offer: false, external_id: `other-${i}` }, forSale: true, sold: false });
+    }
+    myslabs.calls = [];
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toEqual([]);
+    expect(myslabs.slabs.size).toBe(61);
+    const pages = myslabs.calls.filter((c) => c.path === "/my/slabs" && c.query.get("status") === "for-sale").map((c) => c.query.get("page"));
+    expect(pages).toEqual(["1", "2"]);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live", slabId: String(myslabs.bySku(skuOf(card, "R-A"))?.id) });
+  });
+
+  test("MySlabs' for-sale list answering empty while NB holds a live slab (vacation mode): the lost create is held, never doubled, and the live slab is untouched (NEO-819)", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s);
+    await liveSlabElsewhere(s);
     myslabs.forSaleListEmpty = true;
     myslabs.loseNextCreateAnswer();
     await drain(s);
@@ -905,6 +938,44 @@ describe("MySlabs drain: a crash between create and record", () => {
     expect(myslabs.callsTo("DELETE")).toEqual([]);
     expect(myslabs.slabs.size).toBe(1);
     expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
+    expect(await record(s, v.variantId)).toMatchObject({ problems: [{ cardId: card, reason: "mayBeListed" }], problemsTotal: 1 });
+  });
+
+  test("an empty for-sale list with no live NB slab on the account is believed: the card is posted (NEO-819)", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s);
+    myslabs.forSaleListEmpty = true;
+    myslabs.fail("POST /slabs", 503);
+    await drain(s);
+    myslabs.calls = [];
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toHaveLength(1);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
+    expect((await record(s, v.variantId))?.problems).toEqual([]);
+  });
+
+  test("a live slab of another owner on the same shop does not make this owner's empty list unreliable", async () => {
+    const s = await setup();
+    const { card } = await oneCard(s);
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("myslabsListingLinks", {
+        ownerId: "collector_someone_else",
+        cardId: card,
+        listingKey: "R-A",
+        target: { kind: "raw", condition: "A" },
+        sku: "NB3-x-y-R-A",
+        slabId: "77",
+        status: "live",
+        lastUpdated: NOW,
+      } as never);
+    });
+    myslabs.forSaleListEmpty = true;
+    myslabs.fail("POST /slabs", 503);
+    await drain(s);
+    myslabs.calls = [];
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toHaveLength(1);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
   });
 
   test("a slab that sold in the crash window is on the SOLD list, not the for-sale one: linked pending, a re-read asked, never a second POST", async () => {
@@ -953,7 +1024,7 @@ describe("MySlabs drain: a crash between create and record", () => {
     const { card } = await oneCard(s);
     myslabs.loseNextCreateAnswer();
     await drain(s);
-    // The slab is on neither list now: the for-sale look answers (nothing); the sold list is what fails.
+    // The slab is on neither list now: the for-sale list answers without the SKU (absent); the sold list is what fails.
     myslabs.slabs.clear();
     myslabs.calls = [];
     const original = myslabs.fetch;
@@ -994,12 +1065,34 @@ describe("MySlabs drain: a crash between create and record", () => {
     expect(myslabs.slabs.size).toBe(0);
     expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "ended" });
   });
+
+  test("a posting link whose card has nothing left to list and whose SKU is not on the for-sale list is ended: no slab was made (NEO-819)", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    myslabs.fail("POST /slabs", 503);
+    await drain(s);
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(copy.copyId as Id<"collectionCopies">);
+    });
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    myslabs.calls = [];
+    const report = await drain(s);
+    expect(report.variants[0].result).toBe("ok");
+    expect(myslabs.callsTo("DELETE")).toEqual([]);
+    expect(myslabs.callsTo("POST")).toEqual([]);
+    expect(myslabs.calls.filter((c) => c.path === "/my/slabs").every((c) => !c.query.has("query"))).toBe(true);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "ended" });
+    expect((await record(s, v.variantId))?.problems).toEqual([]);
+  });
 });
 
 describe("MySlabs drain: a lost create is held, then released by the collector (NEO-774)", () => {
   /** A card whose create failed once and was then held: link `posting`, hold `mayBeListed` on the variant's record. */
   async function heldCard(s: S) {
     const { v, card, copy } = await oneCard(s);
+    // NEO-819: only an empty for-sale list while NB holds a live slab is not believed.
+    await liveSlabElsewhere(s);
+    myslabs.forSaleListEmpty = true;
     myslabs.fail("POST /slabs", 503);
     await drain(s);
     await drain(s);
@@ -1007,9 +1100,11 @@ describe("MySlabs drain: a lost create is held, then released by the collector (
   }
   const release = (s: S, cardId: Id<"cardChecklist">) => s.me.mutation(api.listingDrainMyslabs.releaseMyslabsPosting, { cardId });
 
-  test("a posting link whose card has nothing left to list and whose slab is not found is held, never marked ended", async () => {
+  test("a posting link whose card has nothing left to list, on an empty for-sale list while NB holds a live slab, is held, never marked ended", async () => {
     const s = await setup();
     const { v, card, copy } = await oneCard(s);
+    await liveSlabElsewhere(s);
+    myslabs.forSaleListEmpty = true;
     myslabs.fail("POST /slabs", 503);
     await drain(s);
     expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
@@ -1081,7 +1176,7 @@ describe("MySlabs drain: a lost create is held, then released by the collector (
     const s = await setup();
     const { card } = await heldCard(s);
     await s.t.run(async (ctx) => {
-      const link = await ctx.db.query("myslabsListingLinks").first();
+      const link = (await ctx.db.query("myslabsListingLinks").collect()).find((l) => l.cardId === card);
       await ctx.db.patch(link!._id, { slabId: "42" });
     });
     expect(await release(s, card)).toMatchObject({ ok: false });
@@ -1104,6 +1199,8 @@ describe("MySlabs drain: a lost create is held, then released by the collector (
     const v = await seedVariant(s.t, { cards: [{ number: "1" }, { number: "2" }] });
     for (const cardId of v.cardIds) await addWithPhoto(s, cardId, { homeId: s.box, condition: "Near Mint", minPriceCents: 2500 });
     await queue(s, v.cardIds.map((cardId) => ({ cardId, variantId: v.variantId })));
+    await liveSlabElsewhere(s);
+    myslabs.forSaleListEmpty = true;
     // A failed create ends the run, so each card takes its own run to lose its answer and one more to be held.
     myslabs.fail("POST /slabs", 503);
     myslabs.fail("POST /slabs", 503);
@@ -1187,9 +1284,11 @@ describe("MySlabs drain: a lost create is held, then released by the collector (
     });
   });
 
-  test("a card deleted from the catalog whose slab is not found is held, its link stays posting, and its row is not re-queued", async () => {
+  test("a card deleted from the catalog whose slab is not found, on an empty for-sale list while NB holds a live slab, is held, its link stays posting, and its row is not re-queued", async () => {
     const s = await setup();
     const { v, card, copy } = await oneCard(s);
+    await liveSlabElsewhere(s);
+    myslabs.forSaleListEmpty = true;
     myslabs.fail("POST /slabs", 503);
     await drain(s);
     expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
@@ -1352,13 +1451,28 @@ describe("MySlabs drain: MySlabs' answers", () => {
     ["a network failure", (): void => myslabs.failNetwork("POST /slabs")],
     ["an unreadable answer", (): void => myslabs.fail("POST /slabs", 201, "not a slab")],
   ] as const) {
-    test(`${name} on a create leaves the link posting; the next run finds nothing, holds the card mayBeListed and never POSTs again (NEO-774)`, async () => {
+    test(`${name} on a create leaves the link posting; the next run finds it on neither list and posts once, no hold (NEO-819)`, async () => {
       const s = await setup();
       const { v, card } = await oneCard(s);
       fault();
       await drain(s);
       expect(myslabs.slabs.size).toBe(0);
       expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
+      myslabs.calls = [];
+      await drain(s);
+      expect(myslabs.callsTo("POST")).toHaveLength(1);
+      expect(myslabs.slabs.size).toBe(1);
+      expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
+      expect((await record(s, v.variantId))?.problems).toEqual([]);
+    });
+
+    test(`${name} on a create, then an empty for-sale list while NB holds a live slab: held mayBeListed, never POSTed again (NEO-774)`, async () => {
+      const s = await setup();
+      const { v, card } = await oneCard(s);
+      await liveSlabElsewhere(s);
+      myslabs.forSaleListEmpty = true;
+      fault();
+      await drain(s);
       myslabs.calls = [];
       await drain(s);
       expect(myslabs.callsTo("POST")).toEqual([]);
