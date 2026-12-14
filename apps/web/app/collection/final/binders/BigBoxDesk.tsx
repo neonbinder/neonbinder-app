@@ -107,8 +107,10 @@ interface Frame {
   parkAfterMove: (moved: CopyId, via: Via) => void;
   /** The spread pile's cards, then its Show more. */
   list: (pile: PileKey, name: string, card: (copy: Copy, card: Card, name: string) => ReactNode) => ReactNode[];
-  /** The toggle that stands where a spread pile's pile was. */
+  /** The toggle that stands where a spread pile's pile was (a pile with no divider card to carry it). */
   chip: (pile: PileKey, name: string, copies: number) => ReactNode;
+  /** What a spread section's own divider card carries: the button that stacks it again. */
+  collapse: (pile: PileKey, name: string, copies: number) => { name: string; toggleId: string; onPress: () => void };
   /** The pile toggle of a section or of the cards in no row. */
   pileButton: (pile: PileKey, name: string, total: Total, front: { copy: Copy; card: Card } | undefined) => ReactNode;
   /** Stuck at the front or back of the box. */
@@ -372,6 +374,12 @@ function useFrame({
     </li>
   );
 
+  const collapse: Frame["collapse"] = (pile, name, count) => ({
+    name: `${name}, ${cardsWord(count)}`,
+    toggleId: pileId(pile),
+    onPress: () => toggleLatest(pile),
+  });
+
   const pileButton: Frame["pileButton"] = (pile, name, total, front) => (
     <li key={`pile:${pileId(pile)}`} className="nb-big-pile" style={{ "--lines": total.lines } as CSSProperties}>
       <div className="nb-box-cards nb-box-cards--dense nb-big-stock">
@@ -405,6 +413,7 @@ function useFrame({
     parkAfterMove,
     list,
     chip,
+    collapse,
     pileButton,
     stuck,
     names,
@@ -619,11 +628,15 @@ export function BigBoxDesk({ box, sorted, model, found, onOpen, onPlace, draggin
 const NO_ENTRIES: readonly SectionEntry[] = [];
 const noop = () => undefined;
 
-/** A sorted box's section: its divider card(s), then its pile (or, spread, its chip and cards). */
+/** A sorted box's section: its divider card(s), then its pile (or, spread, its cards: the section's last divider stacks it again). */
 function sectionTiles(e: SectionEntry, d: Frame, card: (copy: Copy, c: Card, name: string) => ReactNode): ReactNode[] {
-  const out: ReactNode[] = e.dividers.map((t) => <BoxDividerTile key={t.key} tile={t} />);
-  if (d.isSpread(e.pile)) out.push(d.chip(e.pile, e.text, e.copies), ...d.list(e.pile, e.text, card));
-  else out.push(d.pileButton(e.pile, e.text, e, undefined));
+  const spread = d.isSpread(e.pile);
+  const last = e.dividers.length - 1;
+  const out: ReactNode[] = e.dividers.map((t, i) => (
+    <BoxDividerTile key={t.key} tile={t} collapse={spread && i === last ? d.collapse(e.pile, e.text, e.copies) : undefined} />
+  ));
+  if (!spread) out.push(d.pileButton(e.pile, e.text, e, undefined));
+  else out.push(...(last < 0 ? [d.chip(e.pile, e.text, e.copies)] : []), ...d.list(e.pile, e.text, card));
   return out;
 }
 

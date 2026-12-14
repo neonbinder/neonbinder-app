@@ -369,7 +369,7 @@ describe("a box sorted by set", () => {
     expect(screen.getAllByRole("group").length).toBeGreaterThanOrEqual(5);
   });
 
-  it("spreads a section on its button, with a chip and Show more of the section, and Escape puts the keyboard back on the pile", () => {
+  it("spreads a section on its button, with its own divider card as the way back and Show more of the section, and Escape puts the keyboard back on the pile", () => {
     const s = spies();
     const key = `section:${base[0].set.id}|${base[0].variant.id}`;
     const pool = { [key]: [line("s0", base[0]), line("s1", base[1]), line("s2", base[2])] };
@@ -381,12 +381,50 @@ describe("a box sorted by set", () => {
     expect(document.activeElement).toBe(toggle(name));
     expect(document.querySelectorAll("[data-box-copy]")).toHaveLength(PAGE);
     expect(screen.getByRole("button", { name: `Show more of ${setLabel(base[0].set)}` })).toBeTruthy();
+    // No chip of its own: the section's divider card is the button, with the caret on it.
+    expect(document.querySelector(".nb-big-chip")).toBeNull();
+    expect(screen.getAllByRole("button", { name })).toHaveLength(1);
+    const divider = toggle(name).closest("li")!;
+    expect(divider.getAttribute("aria-label")).toBe(`Set divider: ${setLabel(base[0].set)}`);
+    expect(divider.querySelector(".nb-big-divcard-caret")).toBeTruthy();
     const card = document.querySelector<HTMLElement>("[data-box-copy]")!;
     card.focus();
     fireEvent.keyDown(card, { key: "Escape" });
     expect(s.spread).toHaveBeenLastCalledWith(null);
     expect(document.activeElement).toBe(toggle(name));
     expect(toggle(name).getAttribute("aria-expanded")).toBe("false");
+    expect(toggle(name).closest("li")!.querySelector(".nb-big-divcard-caret")).toBeNull();
+  });
+
+  it("stacks a spread section again when its divider card is pressed, anywhere on the card, and keeps the keyboard on it", () => {
+    const s = spies();
+    const pool = { [`section:${base[0].set.id}|${base[0].variant.id}`]: [line("s0", base[0])] };
+    render(<Desk spies={s} sections={sections} labels={labels} sorted pool={pool} />);
+    const name = `${setLabel(base[0].set)}, 120 cards`;
+    fireEvent.click(toggle(name));
+    const divider = toggle(name).closest("li")!;
+    // The card's padding, outside its button, presses it too.
+    fireEvent.click(divider);
+    expect(s.spread).toHaveBeenLastCalledWith(null);
+    expect(toggle(name).getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(toggle(name));
+    fireEvent.click(toggle(name));
+    fireEvent.click(toggle(name));
+    expect(s.spread).toHaveBeenLastCalledWith(null);
+  });
+
+  it("puts the way back on a parallel's own divider card, and leaves its set's divider a label", () => {
+    const s = spies();
+    const pool = { [`section:${foil.set.id}|${foil.variant.id}`]: [line("f0", foil)] };
+    render(<Desk spies={s} sections={sections} labels={labels} sorted pool={pool} />);
+    const name = `${variantName(foil)}, 30 cards`;
+    fireEvent.click(toggle(name));
+    expect(toggle(name).getAttribute("aria-expanded")).toBe("true");
+    expect(toggle(name).closest("li")!.getAttribute("aria-label")).toMatch(/^Parallel divider: /);
+    expect(document.querySelector(".nb-big-chip")).toBeNull();
+    expect(document.querySelectorAll(".nb-big-divcard-caret")).toHaveLength(1);
+    const setDivider = screen.getByRole("listitem", { name: `Set divider: ${setLabel(foil.set)}` });
+    expect(setDivider.querySelector("button")).toBeNull();
   });
 
   it("opens only one section at a time", () => {
@@ -464,6 +502,22 @@ describe("a visitor's big box", () => {
     expect(screen.getByText("Sorting… 5 of 2,500 cards")).toBeTruthy();
     rerender(<Desk spies={spies()} visitor sections={built(ROW_SECTIONS)} />);
     expect(toggle("Row 1, 700 cards")).toBeTruthy();
+  });
+
+  it("sorted: a spread section stacks again from its own divider card, with no chip beside it", () => {
+    const s = spies();
+    const pool = { [`section:${base[0].set.id}|${base[0].variant.id}`]: [line("v0", base[0])] };
+    render(<Desk spies={s} visitor sorted sections={built([sec(base[0], 0, 9), sec(hockey, 1, 4)])} labels={[base[0], hockey]} pool={pool} />);
+    const name = `${setLabel(base[0].set)}, 9 cards`;
+    fireEvent.click(toggle(name));
+    expect(document.querySelector(".nb-big-chip")).toBeNull();
+    expect(toggle(name).getAttribute("aria-expanded")).toBe("true");
+    expect(toggle(name).closest("li")!.querySelector(".nb-big-divcard-caret")).toBeTruthy();
+    expect(document.activeElement).toBe(toggle(name));
+    fireEvent.click(toggle(name));
+    expect(s.spread).toHaveBeenLastCalledWith(null);
+    expect(toggle(name).getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(toggle(name));
   });
 
   it("sorted: draws only the rows that hold a section, each named by its divider", () => {

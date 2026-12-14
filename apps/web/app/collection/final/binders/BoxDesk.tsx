@@ -333,12 +333,16 @@ function SortedShell({ boxId, name, children }: { boxId: string; name: string; c
  */
 export function BoxDividerTile({
   tile,
-  spread,
+  spread: stackSpread,
+  collapse,
 }: {
   tile: Extract<FlowTile, { kind: "divider" }>;
   /** In a stacked row: its place in the pile, whether its section is spread out, and what pressing it does. */
   spread?: DividerSpread;
+  /** NEO-815: the big box's spread section stacks again from its own divider: a button named `name`, caret up. */
+  collapse?: { name: string; toggleId: string; onPress: () => void };
 }) {
+  const spread: DividerSpread | undefined = collapse ? { z: 0, pile: false, open: true, onPress: collapse.onPress } : stackSpread;
   // A resize that makes the row fit turns this button into a plain label: the keyboard stays in the row, on its first card.
   const parkFocus = useCallback((node: HTMLButtonElement | null) => {
     if (!node) return;
@@ -370,10 +374,12 @@ export function BoxDividerTile({
           ref={parkFocus}
           type="button"
           aria-expanded={spread.open}
-          aria-label={tile.text}
+          aria-label={collapse?.name ?? tile.text}
+          data-big-toggle={collapse?.toggleId}
           className="nb-box-divcard-press"
         >
           <span className="nb-box-divcard-text">{tile.text}</span>
+          {collapse && <span aria-hidden="true" className="nb-box-chev nb-big-divcard-caret" />}
         </button>
       ) : (
         tile.text

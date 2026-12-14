@@ -1,7 +1,7 @@
 /*
  * NEO-815 — the big-box desk (`BigBoxDesk.tsx`): a row, or in a box sorted by set a section, is a pile until it is
  * spread. It reuses the box's own kraft tokens and the dense edge texture (`.nb-box-cards--dense`, box.css); this file
- * only sizes the pile and draws what is new: the pile's count, its button, the chip a spread pile leaves, the Show more
+ * only sizes the pile and draws what is new: the pile's count, its button, the chip a spread loose pile leaves, the Show more
  * plate and the wells of a box still being counted.
  */
 
@@ -128,6 +128,24 @@
 .nb-big-chev--open {
   margin-left: 0;
   transform: translateY(1px) rotate(-135deg);
+}
+
+/*
+ * A spread section's own divider card is the button that stacks it again: its name, then a caret pointing up beneath
+ * it (the pressed-in look is the small desk's open divider; the caret says the same as its underline, so there is none).
+ * Decorative: aria-expanded says it.
+ */
+.nb-box-divcard-press:has(> .nb-big-divcard-caret) {
+  flex-direction: column;
+  gap: 8px;
+  text-decoration: none;
+}
+.nb-big-divcard-caret {
+  width: 8px;
+  height: 8px;
+  margin: 0;
+  flex: none;
+  transform: translateY(3px) rotate(-135deg);
 }
 
 /*
