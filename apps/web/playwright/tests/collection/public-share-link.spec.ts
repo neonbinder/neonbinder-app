@@ -39,7 +39,10 @@
 // loader while the card stays; switched back, the flag returns. The collector
 // picks Private and the visitor's link, card link included, reads as not found;
 // on the profile its `?open=` reads as closed and is dropped, like a mistyped one.
-// The Want List switched public opens. A second binder can't take the first
+// The Want List (a third card wanted from the checklist) switched public opens,
+// and the profile gains a Want List section: its tile opens the list inline
+// (`?open=want-list`, expanded) showing the wanted card. Switched private again,
+// the open profile drops `?open=want-list` and the section. A second binder can't take the first
 // one's link name. Both shelves are put back as they were.
 //
 // Not covered here: the for-sale page. Boxes are made only in the demo until
@@ -53,7 +56,8 @@
 // seed's 2024 Topps Chrome Base, registered in SET-REGISTRY.md. Never writes the
 // set, its cards, players or teams. Self-cleaning: the copies are removed through
 // the UI, which detaches the photos for the hourly sweep (their R2 objects land
-// in the dev bucket, which expires them), and the binder is deleted. The username
+// in the dev bucket, which expires them), the want is taken back off the third
+// ordinary row, and the binder is deleted. The username
 // is `env.TEST_USERNAME`, fresh per test.
 //
 // The sorted step's empty slots fit: one checklist (at most MAX_NEED_CHECKLISTS)
@@ -118,6 +122,7 @@ test(
     const card = await shortNameOf(row);
     // Read before any write: a card with two lines drops out of the ordinary rows.
     const raw = await shortNameOf(ordinaryBaseRows(checklist).nth(1));
+    const wantCard = await shortNameOf(ordinaryBaseRows(checklist).nth(2));
     const drawer = page.getByRole("dialog", {
       name: new RegExp(`^2024 Topps Chrome #${escapeRegExp(card.number)} ${escapeRegExp(card.player)}`),
     });
@@ -136,6 +141,13 @@ test(
     await expect(drawer.getByRole("status").filter({ hasText: new RegExp(`^Added ${escapeRegExp(card.short)}`) })).toBeVisible();
     await drawer.getByRole("button", { name: "Close card detail" }).click();
     await expect(drawer).toBeHidden();
+
+    // --- A card on the Want List, so a public Want List has something to show (NEO-829) ---
+    const wantOff = checklist.getByRole("button", { name: `Want ${wantCard.short}`, exact: true, pressed: false });
+    const wantOn = checklist.getByRole("button", { name: `Want ${wantCard.short}`, exact: true, pressed: true });
+    await wantOff.click();
+    await expect(wantOn).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: `${wantCard.short} is on your Want List` })).toBeVisible();
 
     // --- Share: private at first; rename the link, pick Public --------------
     await tabs.getByRole("link", { name: "My Binders", exact: true }).click();
@@ -782,8 +794,30 @@ test(
     await expect(wantVisibility.getByRole("radio", { name: /^Public/ })).toBeChecked();
     await visitor.goto(`/u/${username}/want-list`);
     await expect(visitor.getByRole("heading", { level: 1, name: "Want List" })).toBeVisible();
+    // The profile gains a Want List section (NEO-829): its tile opens the list inline, the wanted card in it.
+    await visitor.goto(`/u/${username}`);
+    const wantSection = visitor.getByRole("region", { name: "Want List", exact: true });
+    const wantTileIs = (expanded: boolean) => wantSection.getByRole("button", { name: "Want List", exact: true, expanded });
+    const wantedTile = wantSection
+      .getByRole("listitem")
+      .filter({ hasText: new RegExp(`#${escapeRegExp(wantCard.number)} ${escapeRegExp(wantCard.player)}`) });
+    await expect(wantTileIs(false)).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(wantedTile).toHaveCount(0);
+    await wantTileIs(false).click();
+    await expect(wantTileIs(true)).toBeVisible();
+    await expect(visitor).toHaveURL(openInUrl("want-list"));
+    await expect(wantedTile).toBeVisible();
+    await expect(wantSection.getByText("1 card", { exact: true })).toBeVisible();
+    await expect(wantSection.getByText("Nothing on the Want List right now.")).toHaveCount(0);
+    await expectAccessible(visitor, { label: "Public profile, the Want List open inline" });
     await wantVisibility.getByRole("radio", { name: /^Private/ }).check();
     await expect(wantVisibility.getByRole("radio", { name: /^Private/ })).toBeChecked();
+    // Private again: the open profile follows. The URL first (the view draws from it), then the section
+    // is gone, beside Up for Trade (still public).
+    await expect(visitor).not.toHaveURL(/[?&]open=/);
+    await expect(tradeTileIs(false)).toBeVisible();
+    await expect(wantSection).toHaveCount(0);
+    await expect(wantedTile).toHaveCount(0);
     await page.getByRole("button", { name: "Done", exact: true }).click();
     await visitorContext.close();
 
@@ -825,6 +859,8 @@ test(
     await page.goto("/collection?tab=checklists");
     await drillToCollectorBase(page);
     await checklist.getByRole("combobox", { name: "Binder" }).selectOption({ label: "All" });
+    await wantOn.click();
+    await expect(wantOff).toBeVisible();
     for (const c of [card, raw]) {
       const copyDrawer = page.getByRole("dialog", {
         name: new RegExp(`^2024 Topps Chrome #${escapeRegExp(c.number)} ${escapeRegExp(c.player)}`),

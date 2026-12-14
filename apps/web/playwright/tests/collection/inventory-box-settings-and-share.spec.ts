@@ -37,8 +37,12 @@
 // a Collection section holding the binder (made public with its link name). The
 // box's tile opens it inline below For Sale (an h3 with its name, the card in
 // its Row 1, `?open=box.<link name>`, nothing private), and Back closes it. The
-// binder's tile opens the empty binder; the box's tile then replaces it, one
-// open at a time, and one Back closes the box. The collector switches the box
+// binder's tile opens the binder (a second card in it, up for trade); the box's
+// tile then replaces it, one open at a time, and one Back closes the box. The
+// box's copy is up for trade too, so the visitor's Up for Trade binder holds both
+// (NEO-829): the box copy's pocket says "for sale, up for trade" and wears the
+// "For sale" sticker, its top loader reads "Also for sale" and "Trade"; the
+// binder copy has neither sticker nor "Also for sale". The collector switches the box
 // back to Private: the visitor's reload reads "Nothing to see here", and the
 // profile has no For Sale section at all, never a For sale tile, though the box
 // still holds a card for sale; the box's `?open=` reads as closed and leaves the
@@ -48,7 +52,8 @@
 // `collectionContainers`, `collectionCopies`; the bootstrap reset clears the
 // account) on the FIRST ordinary row of the seed's 2024 Topps Chrome Base,
 // registered in SET-REGISTRY.md. Never writes the set, its cards, players or
-// teams. Self-cleaning: Sort by set is turned back off, the copy is removed
+// teams. The binder copy goes on the SECOND ordinary row, both read before any
+// write. Self-cleaning: Sort by set is turned back off, both copies are removed
 // through the drawer, the box is deleted through its Box settings and the
 // (public) binder through its Rename or delete. The username is `env.TEST_USERNAME`,
 // fresh per test (the public-name step follows public-share-link.spec.ts).
@@ -118,6 +123,27 @@ test(
     await expect(binderPublic).toBeChecked();
     await page.getByRole("button", { name: "Done", exact: true }).click();
     await expect(linkName).toBeHidden();
+
+    // --- Two cards off the checklist, read before any write; the second goes into the binder, up for trade ---
+    // A binder copy up for trade, so the visitor's Up for Trade binder (NEO-829) holds one of each kind:
+    // this one, which is not for sale, beside the box's copy, which is.
+    await page.getByRole("navigation", { name: "Collection sections" }).getByRole("link", { name: "Checklists", exact: true }).click();
+    const binderChecklist = await drillToCollectorBase(page);
+    await binderChecklist.getByRole("combobox", { name: "Binder" }).selectOption({ label: "All" });
+    await expect(ordinaryBaseRows(binderChecklist).nth(1)).toBeVisible();
+    const one = await shortNameOf(ordinaryBaseRows(binderChecklist).first());
+    const two = await shortNameOf(ordinaryBaseRows(binderChecklist).nth(1));
+    const binderDrawer = page.getByRole("dialog", {
+      name: new RegExp(`^2024 Topps Chrome #${escapeRegExp(two.number)} ${escapeRegExp(two.player)}`),
+    });
+    await binderChecklist.getByRole("button", { name: `Details for ${two.short}`, exact: true }).click();
+    const binderAdd = binderDrawer.getByRole("form", { name: "Add a copy", exact: true });
+    await binderAdd.getByRole("combobox", { name: "Where it lives" }).selectOption({ label: binderName });
+    await binderAdd.getByRole("switch", { name: "Up for trade" }).check();
+    await binderAdd.getByRole("button", { name: "Add to collection" }).click();
+    await expect(binderDrawer.getByRole("status").filter({ hasText: `Added ${two.short}, Raw, Excellent` })).toBeVisible();
+    await binderDrawer.getByRole("button", { name: "Close card detail" }).click();
+    await expect(binderDrawer).toBeHidden();
 
     // --- Unsorted: Box settings with no name or Delete, and no Share ----------
     await page.goto("/inventory?tab=boxes");
@@ -266,7 +292,6 @@ test(
     await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=checklists/);
     const checklist = await drillToCollectorBase(page);
-    const one = await shortNameOf(ordinaryBaseRows(checklist).first());
     const drawer = page.getByRole("dialog", {
       name: new RegExp(`^2024 Topps Chrome #${escapeRegExp(one.number)} ${escapeRegExp(one.player)}`),
     });
@@ -280,6 +305,8 @@ test(
     // A note and a place of its own too: the owner reads them, a visitor never does.
     await addForm.getByRole("textbox", { name: "Location", exact: true }).fill(placeText);
     await addForm.getByRole("textbox", { name: "Notes", exact: true }).fill(noteText);
+    // Up for trade as well: a box copy is for sale, and a visitor's Up for Trade says so (NEO-829).
+    await addForm.getByRole("switch", { name: "Up for trade" }).check();
     await addForm.getByRole("button", { name: "Add to inventory" }).click();
     await expect(drawer.getByRole("status").filter({ hasText: `Added ${one.short}, Raw, Excellent` })).toBeVisible();
     const line = yourCopies.getByRole("listitem").filter({ has: page.getByText("Raw, Excellent", { exact: true }) });
@@ -460,7 +487,11 @@ test(
       // One open at a time: the binder, then the box in its place.
       await binderTile.click();
       await expect(inlineBinder).toBeVisible();
-      await expect(collection.getByText("This binder is empty for now.", { exact: true })).toBeVisible();
+      await expect(
+        collection.getByRole("button", {
+          name: new RegExp(`#${escapeRegExp(two.number)} ${escapeRegExp(two.player)}(, .*)?, up for trade, pocket \\d+ on page 1$`),
+        }),
+      ).toBeVisible();
       await expect(visitor).toHaveURL(openInUrl(`binder.${binderLink}`));
       await boxTile.click();
       await expect(inlineBox).toBeVisible();
@@ -475,6 +506,41 @@ test(
       await expect(collection.getByRole("button", { name: new RegExp(`^${escapeRegExp(binderName)}`), expanded: false })).toBeVisible();
       await expect(inlineBox).toHaveCount(0);
       await expect(inlineBinder).toHaveCount(0);
+
+      // --- Up for Trade (NEO-829): the box copy wears "For sale", the binder copy doesn't ---
+      // The box copy is for sale and up for trade: its pocket's name says both, its sleeve wears the
+      // yellow "For sale" sticker, and its top loader reads "Also for sale" beside "Trade". The binder
+      // copy, up for trade only, has neither (each negative paired with the box copy's positive).
+      await visitor.goto(`/u/${username}/up-for-trade`);
+      await expect(visitor.getByRole("heading", { level: 1, name: "Up for Trade" })).toBeVisible({ timeout: LAUNCH_GATE });
+      const tradePocket = (c: { number: string; player: string }, flags: string) =>
+        visitor.getByRole("button", {
+          name: new RegExp(
+            `^2024 Topps Chrome #${escapeRegExp(c.number)} ${escapeRegExp(c.player)}(, .*)?, ${flags}, pocket \\d+ on page \\d+$`,
+          ),
+        });
+      const saleTrade = tradePocket(one, "for sale, up for trade");
+      const binderTrade = tradePocket(two, "up for trade");
+      await expect(saleTrade).toBeVisible();
+      await expect(saleTrade.getByText("For sale", { exact: true })).toBeVisible();
+      await expect(binderTrade).toBeVisible();
+      await expect(binderTrade).not.toHaveAccessibleName(/, for sale,/);
+      await expect(binderTrade.getByText("For sale", { exact: true })).toHaveCount(0);
+      const tradeLoader = (c: { number: string; player: string }) =>
+        visitor.getByRole("dialog", { name: new RegExp(`#${escapeRegExp(c.number)} ${escapeRegExp(c.player)}`) });
+      const aboutCard = (loader: Locator) => loader.getByRole("group", { name: "About this card", exact: true });
+      await saleTrade.click();
+      await expect(aboutCard(tradeLoader(one)).getByText("Also for sale", { exact: true })).toBeVisible();
+      await expect(aboutCard(tradeLoader(one)).getByText("Trade", { exact: true })).toBeVisible();
+      await expectAccessible(visitor, { within: tradeLoader(one), label: "Public Up for Trade, a box copy's top loader" });
+      await visitor.keyboard.press("Escape");
+      await expect(tradeLoader(one)).toHaveCount(0);
+      await binderTrade.click();
+      await expect(aboutCard(tradeLoader(two)).getByText("Trade", { exact: true })).toBeVisible();
+      await expect(aboutCard(tradeLoader(two)).getByText("Also for sale", { exact: true })).toHaveCount(0);
+      await visitor.keyboard.press("Escape");
+      await expect(tradeLoader(two)).toHaveCount(0);
+      await expect(binderTrade).toBeVisible();
 
       // --- Back to private: the visitor's reload is not found -------------------
       await share.click();
@@ -517,6 +583,18 @@ test(
       );
     });
     await expect(boxes.getByRole("button", { name: new RegExp(`^${escapeRegExp(boxName)},`) })).toHaveCount(0);
+
+    // The binder copy, from a fresh load of Checklists (the trips above leave its remembered drill behind).
+    await page.goto("/collection?tab=checklists");
+    const cleanupChecklist = await drillToCollectorBase(page);
+    await cleanupChecklist.getByRole("combobox", { name: "Binder" }).selectOption({ label: "All" });
+    await cleanupChecklist.getByRole("button", { name: `Details for ${two.short}`, exact: true }).click();
+    const binderCopies = binderDrawer.getByRole("region", { name: `Your copies of ${two.short}`, exact: true });
+    await binderCopies.getByRole("button", { name: new RegExp(`^Remove ${escapeRegExp(two.short)}, `) }).click();
+    await expect(binderCopies.getByText("None yet. Fill in what you know below and add it.")).toBeVisible();
+    await confirmRemoved(binderDrawer, `Removed ${two.short}, Raw, Excellent`);
+    await binderDrawer.getByRole("button", { name: "Close card detail" }).click();
+    await expect(binderDrawer).toBeHidden();
 
     await page.goto("/collection?tab=binders");
     const binderSpine = binders.getByRole("button", { name: new RegExp(`^${escapeRegExp(binderName)}, `) });
