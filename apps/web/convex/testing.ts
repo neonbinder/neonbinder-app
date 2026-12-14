@@ -270,7 +270,8 @@ const resetCountsFields = {
   variantCommonPrices: v.number(),
   // NEO-370: the caller's marketplace listing rows, all four tables
   // (outbox, per-variant syncs, per-platform states, sales) summed, plus
-  // (NEO-759) the stored listed totals and the link and settings rows.
+  // (NEO-759) the stored listed totals and the link and settings rows, plus
+  // (NEO-831) the caller's sale stickers.
   marketplaceListing: v.number(),
 };
 
@@ -568,6 +569,12 @@ export const resetMyTestStateRows = internalMutation({
       .query("myslabsSellerSettings")
       .withIndex("by_owner", (q) => q.eq("ownerId", userId))
       .collect();
+    // NEO-831 — the caller's sale stickers (prefix of `by_owner_card_grader_cert`).
+    // Counted into `marketplaceListing`, so the reset's shape does not move.
+    const saleStickers = await ctx.db
+      .query("saleStickers")
+      .withIndex("by_owner_card_grader_cert", (q) => q.eq("ownerId", userId))
+      .collect();
     for (const row of [
       ...listingOutbox,
       ...listingSyncs,
@@ -578,6 +585,7 @@ export const resetMyTestStateRows = internalMutation({
       ...ebaySettings,
       ...myslabsLinks,
       ...myslabsSettings,
+      ...saleStickers,
     ]) {
       await ctx.db.delete(row._id);
     }
@@ -601,7 +609,8 @@ export const resetMyTestStateRows = internalMutation({
         listingLinks.length +
         ebaySettings.length +
         myslabsLinks.length +
-        myslabsSettings.length,
+        myslabsSettings.length +
+        saleStickers.length,
     };
   },
 });

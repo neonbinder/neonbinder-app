@@ -266,6 +266,10 @@ export const SUBTREE_REFERENCE_GRAPH = {
     handling:
       "NEO-749 NB's link to a slab it listed on MySlabs. Never refuses the wipe and is untouched: a card a collector still owns a copy of already refuses it (collectionCopies), so a wiped card's slab was withdrawn when its last copy went; a sale naming the gone card is left unmatched",
   },
+  saleStickers: {
+    fields: ["cardId"],
+    handling: "NEO-831 — never refuses the wipe and is left untouched: a scan of a gone card reads No longer for sale",
+  },
   privateSets: {
     fields: ["sportId"],
     handling: "NEO-361 sport-level only. Untouched",

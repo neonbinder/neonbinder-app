@@ -1362,6 +1362,30 @@ export const cardRequestKindValidator = v.union(v.literal("card"), v.literal("se
 export const listingPlatformValidator = v.union(v.literal("bsc"), v.literal("ebay"), v.literal("myslabs"));
 
 /**
+ * NEO-831 — where a stored sale happened: a listing platform, or in person (a
+ * buyer at the seller's table, through a sticker). Only `marketplaceSales`
+ * uses it. `listingOutbox`, `marketplaceListing*`, `requests.subject` and
+ * every LISTING_PLATFORMS loop stay on `listingPlatformValidator`. Additive:
+ * it must deploy before anything writes "inPerson" (the same PR is fine).
+ */
+export const salePlatformValidator = v.union(
+  ...listingPlatformValidator.members,
+  v.literal("inPerson"),
+);
+
+/** NEO-831 — how an in-person buyer said they paid (the seller's own handles, or cash). */
+export const inPersonPaymentMethodValidator = v.union(
+  v.literal("paypal_ff"),
+  v.literal("paypal_gs"),
+  v.literal("venmo"),
+  v.literal("cashapp"),
+  v.literal("cash"),
+);
+
+/** NEO-831 — a slab sticker's grader: the copy's own grader union. */
+export const stickerGraderValidator = collectionCopyGradingValidator.fields.grader;
+
+/**
  * NEO-415: NB's condition buckets for a card-level listing (eBay's four
  * ungraded card grades, `lib/ebayListing.EBAY_CONDITION_CODES`). Part of the
  * link row's key (`marketplaceListingLinks.by_owner_platform_card_condition`).
@@ -6347,8 +6371,14 @@ export default defineSchema({
    *
    * NO BUYER PII, ever: no name, address, email or phone, not even
    * transiently on the row. The poll projects the platform's order to these
-   * fields before anything is stored. The pull list and shipping come later
+   * fields before anything is stored.
+   * The pull list and shipping come later
    * and will decide then where (and whether) a ship-to lives.
+   * NEO-831: an in-person sale (`platform: "inPerson"`, a buyer's tap through
+   * a card-show sticker) follows the same rule. The only buyer-originated
+   * values are the random cart id (`orderId`), the sticker tokens, the
+   * quantities, the payment method and the agreed total: no name, handle,
+   * email, phone, IP or device id, ever.
    *
    * `orderId` is the platform's internal id (the lookup key); `orderNo` is
    * the number the platform shows the seller (displayed). `status` is the
@@ -6473,6 +6503,19 @@ export default defineSchema({
      * that has none; never rewritten once set. Optional for good: no backfill.
      */
     trackPageToken: v.optional(v.string()),
+    /**
+     * NEO-831 — in-person sales only. The buyer's tapped payment method, the
+     * stack's list subtotal (whole-dollar prices x quantity, before an offer),
+     * and when an unconfirmed sale lapses. `expiresAt` is absent on a sale
+     * the seller's own tap applied at once. No buyer field, ever.
+     */
+    inPerson: v.optional(
+      v.object({
+        method: inPersonPaymentMethodValidator,
+        listCents: v.number(),
+        expiresAt: v.optional(v.number()),
+      }),
+    ),
     firstSeenAt: v.number(),
     lastUpdated: v.number(),
   })
@@ -6492,7 +6535,42 @@ export default defineSchema({
     // shape-checked token up here (`.first()`) after a miss on
     // `labelPurchases.by_scan_page_token`; `orderSticker.forSale` never needs
     // it (it reads the row by id). Never queried with an absent value.
-    .index("by_track_page_token", ["trackPageToken"]),
+    .index("by_track_page_token", ["trackPageToken"])
+    // NEO-831 — an owner's in-person sales waiting for confirmation: the
+    // pending cap (eq owner, "inPerson", "PENDING"; take cap+1), the Sales
+    // screen's Waiting section and the dashboard's confirm action (same eq,
+    // order desc, small take).
+    .index("by_owner_platform_status_date", ["ownerId", "platform", "status", "orderDate"]),
+
+  /**
+   * ── NEO-831: a card-show price sticker's token ───────────────────────────
+   *
+   * A sticker means "this card from this seller", looked up live. The row
+   * holds only the key: it never stores a price, a count or a copy id, so
+   * nothing in it can go stale (product rule 9), and it is never patched
+   * after insert. `grader` and `cert` are both absent (the raw sticker for
+   * this owner and card) or both present (one slab, by its cert).
+   *
+   * `token` is 9 random bytes, 12 base64url characters (72 bits), printed on
+   * the sticker. It is not a bearer credential for anything private: it names
+   * a card the seller put on a table, so it only has to stop enumeration. The
+   * scan resolves it globally (`by_token`) so a username change never breaks
+   * a printed sticker; the token's `ownerId` decides whose card it is. Catalog
+   * cards only, never a `privateCards` id. Written only by
+   * `convex/saleStickers.ts`.
+   */
+  saleStickers: defineTable({
+    ownerId: v.string(),
+    token: v.string(),
+    cardId: v.id("cardChecklist"),
+    grader: v.optional(stickerGraderValidator),
+    cert: v.optional(v.string()),
+  })
+    // The scan, the stack, the record and mint's collision check.
+    .index("by_token", ["token"])
+    // Mint's idempotency (all four, `undefined` for a raw sticker), the
+    // per-card read (prefix owner, card) and the per-user reset (prefix owner).
+    .index("by_owner_card_grader_cert", ["ownerId", "cardId", "grader", "cert"]),
 
   /**
    * ── NEO-415: one collector's eBay listing settings ──────────────────────

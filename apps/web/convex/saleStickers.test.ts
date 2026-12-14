@@ -1,0 +1,435 @@
+/**
+ * NEO-831 — `saleStickers.mint`: the owner's price-sticker tokens, and the
+ * live resolve (`lib/saleStickerResolve`) every scan reads.
+ *
+ * Idempotent and never rewritten; a raw sticker groups every condition in
+ * every box and no binder copy; a slab sticker is its grader and cert, so it
+ * survives a move and a delete + re-add and stops when the cert is edited; no
+ * price, no cert and an own card are refused; no public profile mints nothing.
+ */
+import { convexTest } from "convex-test";
+import { describe, expect, test } from "vitest";
+import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import schema from "./schema";
+import { resolveStickerToken } from "./lib/saleStickerResolve";
+import { STICKER_TOKEN_RE } from "./lib/inPersonSales";
+
+const modules = (
+  import.meta as unknown as { glob: (pattern: string) => Record<string, () => Promise<unknown>> }
+).glob("./**/*.*s");
+
+const OWNER = "seller_stickers_001";
+const OTHER = "seller_stickers_002";
+const NOW = 1_700_000_000_000;
+
+const makeT = () => convexTest(schema, modules);
+type T = ReturnType<typeof makeT>;
+
+async function setup() {
+  const t = makeT();
+  const seed = await t.run(async (ctx) => {
+    const row = (level: string, value: string, parentId?: Id<"selectorOptions">) =>
+      ctx.db.insert("selectorOptions", {
+        level,
+        value,
+        platformData: {},
+        isCustom: false,
+        children: [],
+        ...(parentId ? { parentId } : {}),
+        lastUpdated: NOW,
+      } as never);
+    const sport = await row("sport", "Baseball");
+    const year = await row("year", "1989", sport);
+    const set = await row("setName", "Upper Deck", year);
+    const variant = await row("variantType", "Base", set);
+    const card = (n: string) =>
+      ctx.db.insert("cardChecklist", {
+        selectorOptionId: variant,
+        cardNumber: n,
+        cardName: `Player ${n}`,
+        listingTitle: `Card ${n}`,
+        sportId: sport,
+        platformData: {},
+        sortOrder: 0,
+        lastUpdated: NOW,
+      } as never);
+    const container = (ownerId: string, kind: "box" | "binder", name: string, listed?: boolean) =>
+      ctx.db.insert("collectionContainers", {
+        ownerId,
+        kind,
+        name,
+        ...(listed === false ? { listedOnMarketplaces: false } : {}),
+        lastUpdated: NOW,
+      } as never);
+    return {
+      set,
+      variant,
+      cardA: await card("1"),
+      cardB: await card("2"),
+      box: await container(OWNER, "box", "Box A"),
+      box2: await container(OWNER, "box", "Box B"),
+      inPersonBox: await container(OWNER, "box", "Table", false),
+      binder: await container(OWNER, "binder", "Binder"),
+      otherBox: await container(OTHER, "box", "Their box"),
+    };
+  });
+  await t.run((ctx) =>
+    ctx.db.insert("publicProfiles", { userId: OWNER, username: "slugger", createdAt: NOW, updatedAt: NOW } as never),
+  );
+  return { t, me: t.withIdentity({ subject: OWNER }), ...seed };
+}
+type S = Awaited<ReturnType<typeof setup>>;
+
+type CopyOver = {
+  ownerId?: string;
+  cardId?: Id<"cardChecklist"> | Id<"privateCards">;
+  homeId?: Id<"collectionContainers">;
+  quantity?: number;
+  condition?: string;
+  grading?: { grader: "PSA" | "BGS" | "SGC" | "CGC" | "TAG"; grade: string; cert?: string };
+  minPriceCents?: number;
+  acquiredOn?: string;
+};
+
+function addCopy(s: S, over: CopyOver & { homeId: Id<"collectionContainers"> }) {
+  return s.t.run((ctx) =>
+    ctx.db.insert("collectionCopies", {
+      ownerId: OWNER,
+      cardId: s.cardA,
+      variantId: s.variant,
+      setId: s.set,
+      quantity: 1,
+      lastUpdated: NOW,
+      ...over,
+    } as never),
+  );
+}
+
+const stickers = (t: T) => t.run((ctx) => ctx.db.query("saleStickers").collect());
+
+const mint = (s: S, copyIds: Id<"collectionCopies">[]) => s.me.mutation(api.saleStickers.mint, { copyIds });
+function minted(out: { stickers: unknown[] }, i = 0) {
+  const row = out.stickers[i] as { token?: string; refusal?: string };
+  if (row.token === undefined) throw new Error(`sticker ${i} was refused: ${row.refusal}`);
+  return row as { copyId: Id<"collectionCopies">; token: string; dollars: number; quantity: number; label: unknown };
+}
+const resolve = (s: S, token: string) => s.t.run((ctx) => resolveStickerToken(ctx, token));
+
+describe("saleStickers.mint: raw stickers", () => {
+  test("mints a well-formed token, the live whole-dollar price and the quantity held", async () => {
+    const s = await setup();
+    const c = await addCopy(s, { homeId: s.box, quantity: 3, condition: "Near Mint", minPriceCents: 250 });
+    const out = await mint(s, [c]);
+    expect(out.username).toBe("slugger");
+    const m = minted(out);
+    expect(m.token).toMatch(STICKER_TOKEN_RE);
+    expect(m).toMatchObject({ copyId: c, dollars: 3, quantity: 3, label: "raw" });
+  });
+
+  test("$0.99 shows as $1 and $0.49 as $1 (D3)", async () => {
+    const s = await setup();
+    const a = await addCopy(s, { homeId: s.box, minPriceCents: 99 });
+    const b = await addCopy(s, { homeId: s.box, cardId: s.cardB, minPriceCents: 49 });
+    const out = await mint(s, [a, b]);
+    expect(minted(out, 0).dollars).toBe(1);
+    expect(minted(out, 1).dollars).toBe(1);
+  });
+
+  test("is idempotent: the same token every time, one row, never rewritten", async () => {
+    const s = await setup();
+    const c = await addCopy(s, { homeId: s.box, minPriceCents: 500 });
+    const first = minted(await mint(s, [c]));
+    const rowBefore = (await stickers(s.t))[0];
+    // Reprice and move the copy: the sticker is the same sticker.
+    await s.t.run(async (ctx) => ctx.db.patch(c, { minPriceCents: 1200, homeId: s.box2 }));
+    const again = minted(await mint(s, [c]));
+    expect(again.token).toBe(first.token);
+    expect(again.dollars).toBe(12);
+    const rows = await stickers(s.t);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual(rowBefore);
+    expect(Object.keys(rows[0]).sort()).toEqual(["_creationTime", "_id", "cardId", "ownerId", "token"]);
+  });
+
+  test("two copies of one group return the same token", async () => {
+    const s = await setup();
+    const a = await addCopy(s, { homeId: s.box, condition: "Near Mint", minPriceCents: 300 });
+    const b = await addCopy(s, { homeId: s.box2, condition: "Good", minPriceCents: 300 });
+    const out = await mint(s, [a, b]);
+    expect(minted(out, 0).token).toBe(minted(out, 1).token);
+    expect(await stickers(s.t)).toHaveLength(1);
+  });
+
+  test("groups every condition in every box and no binder copy; price is the highest floor", async () => {
+    const s = await setup();
+    const a = await addCopy(s, { homeId: s.box, quantity: 2, condition: "Near Mint", minPriceCents: 250 });
+    await addCopy(s, { homeId: s.box2, quantity: 1, condition: "Poor", minPriceCents: 499 });
+    await addCopy(s, { homeId: s.inPersonBox, quantity: 4, minPriceCents: 100 });
+    await addCopy(s, { homeId: s.binder, quantity: 9, condition: "Mint", minPriceCents: 9000 });
+    const m = minted(await mint(s, [a]));
+    expect(m.quantity).toBe(7);
+    expect(m.dollars).toBe(5);
+    const resolved = await resolve(s, m.token);
+    expect(resolved?.kept.map((r) => r.homeId)).not.toContain(s.binder);
+    // The in-person box is first in lowering order.
+    expect(resolved?.kept[0].homeId).toBe(s.inPersonBox);
+    expect(resolved?.quantity).toBe(7);
+    expect(resolved?.priceCents).toBe(500);
+  });
+
+  test("a graded copy is never part of a raw sticker", async () => {
+    const s = await setup();
+    const raw = await addCopy(s, { homeId: s.box, minPriceCents: 300 });
+    await addCopy(s, { homeId: s.box, grading: { grader: "PSA", grade: "10", cert: "12345678" }, minPriceCents: 9000 });
+    const m = minted(await mint(s, [raw]));
+    expect(m.quantity).toBe(1);
+    expect(m.dollars).toBe(3);
+  });
+
+  test("the price falls back to the owner's common price for the copy's variant; a copy's own floor wins", async () => {
+    const s = await setup();
+    await s.t.run((ctx) =>
+      ctx.db.insert("variantCommonPrices", { ownerId: OWNER, variantId: s.variant, priceCents: 799, lastUpdated: NOW }),
+    );
+    const common = await addCopy(s, { homeId: s.box });
+    expect(minted(await mint(s, [common])).dollars).toBe(8);
+    const own = await addCopy(s, { homeId: s.box, cardId: s.cardB, minPriceCents: 200 });
+    expect(minted(await mint(s, [own])).dollars).toBe(2);
+  });
+
+  test("the price is live: repricing changes what a scan reads, not the token", async () => {
+    const s = await setup();
+    const c = await addCopy(s, { homeId: s.box, minPriceCents: 500 });
+    const m = minted(await mint(s, [c]));
+    expect((await resolve(s, m.token))?.priceCents).toBe(500);
+    await s.t.run((ctx) => ctx.db.patch(c, { minPriceCents: 299 }));
+    expect((await resolve(s, m.token))?.priceCents).toBe(300);
+  });
+
+  test("partly selling the group keeps it live; selling the last copy reads as a miss", async () => {
+    const s = await setup();
+    const c = await addCopy(s, { homeId: s.box, quantity: 2, minPriceCents: 500 });
+    const { token } = minted(await mint(s, [c]));
+    await s.t.run((ctx) => ctx.db.patch(c, { quantity: 1 }));
+    expect((await resolve(s, token))?.quantity).toBe(1);
+    await s.t.run((ctx) => ctx.db.delete(c));
+    expect(await resolve(s, token)).toBeNull();
+    // A copy added later (same card, same seller) makes the printed sticker work again.
+    await addCopy(s, { homeId: s.box2, minPriceCents: 700 });
+    expect((await resolve(s, token))?.priceCents).toBe(700);
+  });
+
+  test("a gone card, a malformed token and an unknown token are the same miss", async () => {
+    const s = await setup();
+    const c = await addCopy(s, { homeId: s.box, minPriceCents: 500 });
+    const { token } = minted(await mint(s, [c]));
+    await s.t.run((ctx) => ctx.db.delete(s.cardA));
+    expect(await resolve(s, token)).toBeNull();
+    expect(await resolve(s, "short")).toBeNull();
+    expect(await resolve(s, "AAAAAAAAAAAA")).toBeNull();
+  });
+
+  test("another seller's copy of the card is never in the group", async () => {
+    const s = await setup();
+    const c = await addCopy(s, { homeId: s.box, minPriceCents: 500 });
+    await addCopy(s, { homeId: s.otherBox, ownerId: OTHER, quantity: 5, minPriceCents: 9000 });
+    const m = minted(await mint(s, [c]));
+    expect(m.quantity).toBe(1);
+    expect(m.dollars).toBe(5);
+  });
+
+  test("the first kept copy's own front photo, when it has one", async () => {
+    const s = await setup();
+    const c = await addCopy(s, { homeId: s.box, minPriceCents: 500 });
+    const { token } = minted(await mint(s, [c]));
+    expect((await resolve(s, token))?.frontPhoto).toBeUndefined();
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(c, { hasPhotos: true });
+      await ctx.db.insert("collectionCopyPhotos", {
+        ownerId: OWNER,
+        copyId: c,
+        side: "front",
+        token: "photo-token-1",
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status: "live",
+        since: NOW,
+      });
+    });
+    expect((await resolve(s, token))?.frontPhoto?.thumbUrl).toContain("/copy-photo/photo-token-1/thumb");
+  });
+});
+
+describe("saleStickers.mint: slab stickers", () => {
+  const slab = (cert: string, over: Partial<CopyOver> = {}): CopyOver => ({
+    grading: { grader: "PSA", grade: "10", cert },
+    minPriceCents: 4000,
+    ...over,
+  });
+
+  test("a slab's sticker is its own, per cert, labelled with grader and cert", async () => {
+    const s = await setup();
+    const a = await addCopy(s, { homeId: s.box, ...slab("111") });
+    const b = await addCopy(s, { homeId: s.box, ...slab("222") });
+    const raw = await addCopy(s, { homeId: s.box, minPriceCents: 300 });
+    const out = await mint(s, [a, b, raw]);
+    expect(minted(out, 0).label).toEqual({ grader: "PSA", cert: "111" });
+    expect(minted(out, 1).label).toEqual({ grader: "PSA", cert: "222" });
+    expect(new Set([0, 1, 2].map((i) => minted(out, i).token)).size).toBe(3);
+    expect(minted(out, 0)).toMatchObject({ dollars: 40, quantity: 1 });
+  });
+
+  test("a cert has a grader: the same number at another grader is another sticker", async () => {
+    const s = await setup();
+    const a = await addCopy(s, { homeId: s.box, ...slab("777") });
+    const b = await addCopy(s, { homeId: s.box, ...slab("777", { grading: { grader: "BGS", grade: "9.5", cert: "777" } }) });
+    const out = await mint(s, [a, b]);
+    expect(minted(out, 0).token).not.toBe(minted(out, 1).token);
+    expect((await resolve(s, minted(out, 0).token))?.quantity).toBe(1);
+  });
+
+  test("survives a move, and a delete followed by a re-add of the same cert", async () => {
+    const s = await setup();
+    const c = await addCopy(s, { homeId: s.box, ...slab("111") });
+    const { token } = minted(await mint(s, [c]));
+    await s.t.run((ctx) => ctx.db.patch(c, { homeId: s.box2 }));
+    expect((await resolve(s, token))?.kept.map((r) => r._id)).toEqual([c]);
+    await s.t.run((ctx) => ctx.db.delete(c));
+    expect(await resolve(s, token)).toBeNull();
+    const again = await addCopy(s, { homeId: s.inPersonBox, ...slab("111") });
+    expect((await resolve(s, token))?.kept.map((r) => r._id)).toEqual([again]);
+    // And the same sticker is what a new mint returns.
+    expect(minted(await mint(s, [again])).token).toBe(token);
+    expect(await stickers(s.t)).toHaveLength(1);
+  });
+
+  test("stops resolving after the cert is edited, and the edited cert gets its own sticker", async () => {
+    const s = await setup();
+    const c = await addCopy(s, { homeId: s.box, ...slab("111") });
+    const { token } = minted(await mint(s, [c]));
+    await s.t.run((ctx) => ctx.db.patch(c, { grading: { grader: "PSA", grade: "10", cert: "999" } }));
+    expect(await resolve(s, token)).toBeNull();
+    const reprint = minted(await mint(s, [c]));
+    expect(reprint.token).not.toBe(token);
+    expect((await resolve(s, reprint.token))?.quantity).toBe(1);
+  });
+
+  test("a slab with no cert gets no sticker, blank included (D7)", async () => {
+    const s = await setup();
+    const none = await addCopy(s, { homeId: s.box, grading: { grader: "PSA", grade: "9" }, minPriceCents: 500 });
+    const blank = await addCopy(s, { homeId: s.box, grading: { grader: "PSA", grade: "9", cert: "   " }, minPriceCents: 500 });
+    const out = await mint(s, [none, blank]);
+    expect(out.stickers).toEqual([
+      { copyId: none, refusal: "no_cert" },
+      { copyId: blank, refusal: "no_cert" },
+    ]);
+    expect(await stickers(s.t)).toHaveLength(0);
+  });
+});
+
+describe("saleStickers.mint: refusals", () => {
+  test("no price is refused and mints nothing (D3)", async () => {
+    const s = await setup();
+    const c = await addCopy(s, { homeId: s.box });
+    const out = await mint(s, [c]);
+    expect(out.stickers).toEqual([{ copyId: c, refusal: "no_price" }]);
+    expect(await stickers(s.t)).toHaveLength(0);
+  });
+
+  test("a group with a price on any copy prints; the others in it do not hold it back", async () => {
+    const s = await setup();
+    const priced = await addCopy(s, { homeId: s.box, minPriceCents: 300 });
+    const unpriced = await addCopy(s, { homeId: s.box2 });
+    const out = await mint(s, [unpriced, priced]);
+    expect(minted(out, 0).token).toBe(minted(out, 1).token);
+  });
+
+  test("a copy in a binder is refused, and so is one that is not found or not the caller's", async () => {
+    const s = await setup();
+    const inBinder = await addCopy(s, { homeId: s.binder, minPriceCents: 300 });
+    const theirs = await s.t.run((ctx) =>
+      ctx.db.insert("collectionCopies", {
+        ownerId: OTHER,
+        cardId: s.cardA,
+        variantId: s.variant,
+        setId: s.set,
+        homeId: s.otherBox,
+        quantity: 1,
+        minPriceCents: 300,
+        lastUpdated: NOW,
+      } as never),
+    );
+    const gone = await addCopy(s, { homeId: s.box, minPriceCents: 300 });
+    await s.t.run((ctx) => ctx.db.delete(gone));
+    const out = await mint(s, [inBinder, theirs, gone]);
+    expect(out.stickers).toEqual([
+      { copyId: inBinder, refusal: "not_in_box" },
+      { copyId: theirs, refusal: "not_found" },
+      { copyId: gone, refusal: "not_found" },
+    ]);
+    expect(await stickers(s.t)).toHaveLength(0);
+  });
+
+  test("a copy of the collector's own card is refused", async () => {
+    const s = await setup();
+    const own = await s.t.run(async (ctx) => {
+      const requestId = await ctx.db.insert("requests", {
+        ownerId: OWNER,
+        kind: "card",
+        state: "open",
+        label: "Mine",
+        openedAt: 0,
+        activityAt: 0,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
+        subject: {},
+        detail: {},
+        lastUpdated: 0,
+      } as never);
+      const privateCardId = await ctx.db.insert("privateCards", {
+        ownerId: OWNER,
+        requestId,
+        cardNumber: "77",
+        player: "Nobody",
+        lastUpdated: 0,
+      });
+      return await ctx.db.insert("collectionCopies", {
+        ownerId: OWNER,
+        cardId: privateCardId,
+        homeId: s.box,
+        quantity: 1,
+        minPriceCents: 300,
+        lastUpdated: NOW,
+      } as never);
+    });
+    const out = await mint(s, [own]);
+    expect(out.stickers).toEqual([{ copyId: own, refusal: "own_card" }]);
+    expect(await stickers(s.t)).toHaveLength(0);
+  });
+
+  test("a seller with no public profile gets no sticker at all, and nothing is minted", async () => {
+    const s = await setup();
+    const c = await addCopy(s, { homeId: s.box, minPriceCents: 300 });
+    await s.t.run(async (ctx) => {
+      const profile = await ctx.db
+        .query("publicProfiles")
+        .withIndex("by_user", (q) => q.eq("userId", OWNER))
+        .first();
+      if (profile) await ctx.db.delete(profile._id);
+    });
+    const out = await mint(s, [c]);
+    expect(out).toEqual({ username: null, stickers: [{ copyId: c, refusal: "no_profile" }] });
+    expect(await stickers(s.t)).toHaveLength(0);
+  });
+
+  test("anonymous callers are refused, and so is a batch past 200", async () => {
+    const s = await setup();
+    const c = await addCopy(s, { homeId: s.box, minPriceCents: 300 });
+    await expect(s.t.mutation(api.saleStickers.mint, { copyIds: [c] })).rejects.toThrow(/Not authenticated/);
+    await expect(mint(s, Array.from({ length: 201 }, () => c))).rejects.toThrow(/at most 200/);
+    expect(await stickers(s.t)).toHaveLength(0);
+  });
+});
