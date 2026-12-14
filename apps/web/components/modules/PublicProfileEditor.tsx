@@ -4,6 +4,7 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import NeonButton from "./NeonButton";
 import { Input } from "../primitives/Input";
+import { flattenLogo } from "@/lib/print/order-sticker-html";
 
 function useDebounce<T>(value: T, delay: number): T {
   const [debounced, setDebounced] = useState(value);
@@ -92,6 +93,39 @@ export default function PublicProfileEditor() {
   return <PublicProfileForm existingProfile={profile} />;
 }
 
+/**
+ * NEO-810 — the QR code logo as the order sticker will print it: the same
+ * `flattenLogo` the print uses (1-bit, inverted when mostly dark), small, on
+ * white. `source` is whichever image the sticker will use (the QR logo, else
+ * the main photo); with no source, or one that can't be flattened (the sticker
+ * prints the Mark then), the tile stays empty.
+ */
+function StickerLogoPreview({ source }: { source: string | null }) {
+  const [flat, setFlat] = useState<{ source: string; url: string | undefined } | null>(null);
+  useEffect(() => {
+    if (!source) return;
+    let cancelled = false;
+    void flattenLogo(source).then((url) => {
+      if (!cancelled) setFlat({ source, url });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [source]);
+  const url = source && flat?.source === source ? flat.url : undefined;
+  return (
+    <div className="flex h-14 w-14 shrink-0 items-center justify-center border border-rule-strong bg-paper">
+      {url ? (
+        <img
+          src={url}
+          alt="QR sticker logo preview"
+          className="h-12 w-12 [image-rendering:pixelated]"
+        />
+      ) : null}
+    </div>
+  );
+}
+
 function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfileRow }) {
   // Basic info
   const [username, setUsername] = useState(existingProfile?.username ?? "");
@@ -104,6 +138,13 @@ function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfile
     existingProfile?.photoUrl || null,
   );
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // NEO-810 — QR code logo (the sticker falls back to the photo above when unset)
+  const [stagedQrLogoBase64, setStagedQrLogoBase64] = useState<string | null>(null);
+  const [qrLogoPreview, setQrLogoPreview] = useState<string | null>(
+    existingProfile?.qrLogoUrl || null,
+  );
+  const [qrLogoRemoved, setQrLogoRemoved] = useState(false);
 
   // Colors
   const [brandColor1, setBrandColor1] = useState(existingProfile?.brandColor1 ?? "#00D558");
@@ -166,6 +207,7 @@ function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfile
   );
 
   // Convex hooks
+  const qrLogoHeadingId = useId();
   const upsertPublicProfile = useMutation(api.publicProfile.upsertPublicProfile);
   const uploadProfilePhoto = useAction(api.adapters.gcs.uploadProfilePhoto);
 
@@ -221,6 +263,9 @@ function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfile
         // eslint-disable-next-line react-hooks/set-state-in-effect -- NEO-41 hydration effect; already guarded by dirtyRef so a reactive push cannot stomp an edit in progress
         setPhotoPreview(existingProfile.photoUrl);
       }
+      if (existingProfile.qrLogoUrl) {
+        setQrLogoPreview(existingProfile.qrLogoUrl);
+      }
       setSavedUsername(existingProfile.username ?? null);
     }
   }, [existingProfile]);
@@ -261,6 +306,27 @@ function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfile
     reader.readAsDataURL(file);
   };
 
+  const handleQrLogoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    markDirty();
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const result = ev.target?.result as string;
+      setStagedQrLogoBase64(result);
+      setQrLogoPreview(result);
+      setQrLogoRemoved(false);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleQrLogoRemove = () => {
+    markDirty();
+    setStagedQrLogoBase64(null);
+    setQrLogoPreview(null);
+    setQrLogoRemoved(true);
+  };
+
   const handleSave = async () => {
     if (!username) {
       setSaveMessage("Username is required.");
@@ -293,10 +359,28 @@ function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfile
         }
       }
 
+      let qrLogoUrl: string | undefined;
+
+      // Upload the staged QR logo if present (same fallback as the photo)
+      if (stagedQrLogoBase64) {
+        const uploadResult = await uploadProfilePhoto({
+          imageBase64: stagedQrLogoBase64,
+          kind: "qrLogo",
+        });
+        if (uploadResult.success && uploadResult.imageUrl) {
+          qrLogoUrl = uploadResult.imageUrl;
+        } else if (uploadResult.message === "Vercel Blob storage not configured") {
+          qrLogoUrl = stagedQrLogoBase64;
+        } else {
+          throw new Error(uploadResult.message);
+        }
+      }
+
       await upsertPublicProfile({
         username,
         displayName: displayName || undefined,
         photoUrl: photoUrl ?? (existingProfile?.photoUrl || undefined),
+        qrLogoUrl: qrLogoRemoved ? undefined : (qrLogoUrl ?? (existingProfile?.qrLogoUrl || undefined)),
         tagline: tagline || undefined,
         brandColor1: brandColor1 || undefined,
         brandColor2: brandColor2 || undefined,
@@ -321,6 +405,7 @@ function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfile
       setSaveMessage("Profile saved!");
       setSaveMessageType("success");
       setStagedPhotoBase64(null);
+      setStagedQrLogoBase64(null);
     } catch (error) {
       setSaveMessage(error instanceof Error ? error.message : "Failed to save profile.");
       setSaveMessageType("error");
@@ -489,6 +574,42 @@ function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfile
             </label>
             {stagedPhotoBase64 && (
               <p className="text-xs text-ink-3 mt-1">Photo staged — will upload on save</p>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* QR code logo (NEO-810) */}
+      <div className="space-y-3" role="group" aria-labelledby={qrLogoHeadingId}>
+        <h3 id={qrLogoHeadingId} className="font-semibold text-ink-2">
+          QR code logo
+        </h3>
+        <div className="flex items-center gap-4">
+          <StickerLogoPreview source={qrLogoPreview ?? photoPreview} />
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-block cursor-pointer px-4 py-2 rounded-md bg-raised border border-rule-strong text-sm text-ink-2 hover:bg-hover-raised transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus">
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleQrLogoChange}
+                  className="sr-only"
+                />
+                Choose QR logo
+              </label>
+              {qrLogoPreview && (
+                <NeonButton
+                  type="button"
+                  variant="negative"
+                  outline
+                  onClick={handleQrLogoRemove}
+                >
+                  Remove QR logo
+                </NeonButton>
+              )}
+            </div>
+            {stagedQrLogoBase64 && (
+              <p className="text-xs text-ink-3">QR logo staged — will upload on save</p>
             )}
           </div>
         </div>

@@ -4285,6 +4285,8 @@ export default defineSchema({
     username: v.string(),           // URL slug, unique, lowercase a-z0-9-
     displayName: v.optional(v.string()),
     photoUrl: v.optional(v.string()),
+    // NEO-810: a logo for the QR sticker's centre. Owner-only; never on a public read.
+    qrLogoUrl: v.optional(v.string()),
     tagline: v.optional(v.string()),
     brandColor1: v.optional(v.string()),   // hex e.g. "#00D558"
     brandColor2: v.optional(v.string()),   // hex e.g. "#A44AFF"

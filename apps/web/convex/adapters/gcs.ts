@@ -156,10 +156,16 @@ export const uploadPrizeImage = action({
  * the upload. The photo the profile currently points at is never deleted here
  * (the profile write has not happened yet, so a failed save must leave it
  * working); the next upload cleans it up.
+ *
+ * NEO-810: `kind: "qrLogo"` stores the shop's QR-sticker logo instead, under its
+ * own `qr-logos/<userId>/` prefix, and cleans only that prefix (sparing the new
+ * blob and the stored `qrLogoUrl`). A photo upload never touches `qr-logos/` and
+ * a QR-logo upload never touches `profile-photos/`.
  */
 export const uploadProfilePhoto = action({
   args: {
     imageBase64: v.string(), // Base64 encoded image data (including data:image/... prefix)
+    kind: v.optional(v.union(v.literal("photo"), v.literal("qrLogo"))),
   },
   returns: v.object({
     success: v.boolean(),
@@ -174,6 +180,8 @@ export const uploadProfilePhoto = action({
         message: "Not authenticated",
       };
     }
+
+    const kind = args.kind ?? "photo";
 
     try {
       const { put, list, del } = await import("@vercel/blob");
@@ -199,8 +207,8 @@ export const uploadProfilePhoto = action({
       const imageBuffer = Buffer.from(base64Data, "base64");
 
       // Upload to Vercel Blob with userId in path
-      const prefix = `profile-photos/${userId}/`;
-      const filename = `${prefix}profile-photo.${extension}`;
+      const prefix = kind === "qrLogo" ? `qr-logos/${userId}/` : `profile-photos/${userId}/`;
+      const filename = `${prefix}${kind === "qrLogo" ? "qr-logo" : "profile-photo"}.${extension}`;
 
       const blob = await put(filename, imageBuffer, {
         contentType: `image/${extension}`,
@@ -211,13 +219,14 @@ export const uploadProfilePhoto = action({
       // Drop this user's earlier photos. Only the caller's own prefix is listed,
       // and nothing comes from the client.
       try {
-        const storedPhotoUrl = await ctx.runQuery(internal.publicProfile.storedPhotoUrl, { userId });
+        const storedUrls = await ctx.runQuery(internal.publicProfile.storedImageUrls, { userId });
+        const storedUrl = kind === "qrLogo" ? storedUrls.qrLogoUrl : storedUrls.photoUrl;
         const stale: string[] = [];
         let cursor: string | undefined;
         do {
           const page = await list({ prefix, cursor });
           for (const b of page.blobs) {
-            if (b.url !== blob.url && b.url !== storedPhotoUrl && b.pathname.startsWith(prefix)) {
+            if (b.url !== blob.url && b.url !== storedUrl && b.pathname.startsWith(prefix)) {
               stale.push(b.url);
             }
           }
@@ -225,7 +234,7 @@ export const uploadProfilePhoto = action({
         } while (cursor);
         if (stale.length > 0) await del(stale);
       } catch (cleanupError) {
-        console.error("Failed to delete previous profile photos from Vercel Blob:", cleanupError);
+        console.error("Failed to delete previous profile images from Vercel Blob:", cleanupError);
       }
 
       return {

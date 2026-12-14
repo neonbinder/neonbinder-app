@@ -138,15 +138,23 @@ describe("objectExists", () => {
 
 describe("uploadProfilePhoto", () => {
   const image = `data:image/png;base64,${Buffer.from("png").toString("base64")}`;
-  const run = (userId: string | null = "user_a", storedPhotoUrl: string | null = null) =>
+  const run = (
+    userId: string | null = "user_a",
+    storedPhotoUrl: string | null = null,
+    kind?: "photo" | "qrLogo",
+    storedQrLogoUrl: string | null = null,
+  ) =>
     (uploadProfilePhoto as unknown as {
-      _handler: (c: unknown, a: { imageBase64: string }) => Promise<{ success: boolean; imageUrl?: string; message: string }>;
+      _handler: (
+        c: unknown,
+        a: { imageBase64: string; kind?: "photo" | "qrLogo" },
+      ) => Promise<{ success: boolean; imageUrl?: string; message: string }>;
     })._handler(
       {
         auth: { getUserIdentity: async () => (userId ? { subject: userId } : null) },
-        runQuery: async () => storedPhotoUrl,
+        runQuery: async () => ({ photoUrl: storedPhotoUrl, qrLogoUrl: storedQrLogoUrl }),
       },
-      { imageBase64: image },
+      { imageBase64: image, ...(kind ? { kind } : {}) },
     );
 
   beforeEach(() => {
@@ -244,5 +252,48 @@ describe("uploadProfilePhoto", () => {
     expect(result).toEqual({ success: false, message: "Couldn't upload that photo. Try again." });
     expect(console.error).toHaveBeenCalledWith(expect.any(String), putError);
     expect(delCalls).toEqual([]);
+  });
+
+  describe("kind: qrLogo (NEO-810)", () => {
+    test("puts under the user's qr-logos prefix with a random suffix", async () => {
+      const result = await run("user_a", null, "qrLogo");
+      expect(result.success).toBe(true);
+      expect(putCalls[0].path).toBe("qr-logos/user_a/qr-logo.png");
+      expect(putCalls[0].options).toMatchObject({ access: "public", addRandomSuffix: true });
+      expect(result.imageUrl).toBe("https://blob.test/qr-logos/user_a/qr-logo-RAND.png");
+    });
+
+    test("lists only the caller's own qr-logos prefix, keeps the stored QR logo and the new one", async () => {
+      listIgnoresPrefix = true;
+      stored.push(
+        { url: "https://blob.test/q-old", pathname: "qr-logos/user_a/old.png" },
+        { url: "https://blob.test/q-current", pathname: "qr-logos/user_a/current.png" },
+        { url: "https://blob.test/qb-old", pathname: "qr-logos/user_ab/old.png" },
+        { url: "https://blob.test/p-old", pathname: "profile-photos/user_a/old.png" },
+      );
+      const result = await run("user_a", "https://blob.test/p-old", "qrLogo", "https://blob.test/q-current");
+      expect(result.success).toBe(true);
+      expect(listCalls.every((c) => c.prefix === "qr-logos/user_a/")).toBe(true);
+      expect(delCalls).toEqual([["https://blob.test/q-old"]]);
+    });
+
+    test("a photo upload never deletes a QR logo, and a QR logo upload never deletes a photo", async () => {
+      listIgnoresPrefix = true;
+      stored.push(
+        { url: "https://blob.test/q-1", pathname: "qr-logos/user_a/one.png" },
+        { url: "https://blob.test/p-1", pathname: "profile-photos/user_a/one.png" },
+      );
+      await run("user_a", null, "photo");
+      expect(delCalls).toEqual([["https://blob.test/p-1"]]);
+      delCalls.length = 0;
+      await run("user_a", null, "qrLogo");
+      expect(delCalls).toEqual([["https://blob.test/q-1"]]);
+    });
+
+    test("a provider error gives the same plain message", async () => {
+      putError = new Error("boom");
+      const result = await run("user_a", null, "qrLogo");
+      expect(result).toEqual({ success: false, message: "Couldn't upload that photo. Try again." });
+    });
   });
 });

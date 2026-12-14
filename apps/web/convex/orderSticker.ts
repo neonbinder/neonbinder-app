@@ -35,12 +35,13 @@ export const forSale = mutation({
       await ctx.db.patch(sale._id, { trackPageToken: token });
     }
 
-    // The caller's own logo, held to the shape /u/<username> would render.
+    // The caller's own logo, held to the shape /u/<username> would render. NEO-810:
+    // the QR logo when the shop has one, else the main shop logo (the photo).
     const profile = await ctx.db
       .query("publicProfiles")
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .first();
-    const logoUrl = publicPhotoUrl(profile?.photoUrl);
+    const logoUrl = publicPhotoUrl(profile?.qrLogoUrl) ?? publicPhotoUrl(profile?.photoUrl);
 
     return { token, ...(logoUrl !== undefined ? { logoUrl } : {}) };
   },

@@ -5812,4 +5812,28 @@ describe("NEO-810: uploadProfilePhoto is signed-in only and cleans only the call
     expect(blobCalls.lists.length).toBeGreaterThan(0);
     expect(blobCalls.lists.every((p) => p === "profile-photos/user_neo810/")).toBe(true);
   });
+
+  test("an anonymous QR-logo upload is refused and nothing is put, listed or deleted", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t.action(api.adapters.gcs.uploadProfilePhoto, { imageBase64, kind: "qrLogo" });
+    expect(result.success).toBe(false);
+    expect(blobCalls).toEqual({ puts: [], lists: [], dels: [] });
+  });
+
+  test("a signed-in QR-logo upload lists only their own qr-logos prefix, never profile-photos", async () => {
+    const t = convexTest(schema, modules);
+    const result = await t
+      .withIdentity({ subject: "user_neo810" })
+      .action(api.adapters.gcs.uploadProfilePhoto, { imageBase64, kind: "qrLogo" });
+    expect(result.success).toBe(true);
+    expect(blobCalls.puts).toEqual(["qr-logos/user_neo810/qr-logo.png"]);
+    expect(blobCalls.lists.length).toBeGreaterThan(0);
+    expect(blobCalls.lists.every((p) => p === "qr-logos/user_neo810/")).toBe(true);
+  });
+
+  test("a photo upload never lists qr-logos", async () => {
+    const t = convexTest(schema, modules);
+    await t.withIdentity({ subject: "user_neo810" }).action(api.adapters.gcs.uploadProfilePhoto, { imageBase64, kind: "photo" });
+    expect(blobCalls.lists.some((p) => p?.startsWith("qr-logos/"))).toBe(false);
+  });
 });

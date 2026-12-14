@@ -9,6 +9,7 @@ const publicProfileFields = {
   username: v.string(),
   displayName: v.optional(v.string()),
   photoUrl: v.optional(v.string()),
+  qrLogoUrl: v.optional(v.string()),
   tagline: v.optional(v.string()),
   brandColor1: v.optional(v.string()),
   brandColor2: v.optional(v.string()),
@@ -93,6 +94,7 @@ export const upsertPublicProfile = mutation({
     username: v.string(),
     displayName: v.optional(v.string()),
     photoUrl: v.optional(v.string()),
+    qrLogoUrl: v.optional(v.string()),
     tagline: v.optional(v.string()),
     brandColor1: v.optional(v.string()),
     brandColor2: v.optional(v.string()),
@@ -305,18 +307,21 @@ export const setShelfVisibility = mutation({
 });
 
 /**
- * The caller's stored public photo URL, for the profile-photo upload action to
+ * The caller's stored profile-photo and QR-logo URLs, for the upload action to
  * spare while it cleans up older blobs. Internal: the action passes its own
  * authenticated user id.
  */
-export const storedPhotoUrl = internalQuery({
+export const storedImageUrls = internalQuery({
   args: { userId: v.string() },
-  returns: v.union(v.string(), v.null()),
+  returns: v.object({
+    photoUrl: v.union(v.string(), v.null()),
+    qrLogoUrl: v.union(v.string(), v.null()),
+  }),
   handler: async (ctx, args) => {
     const profile = await ctx.db
       .query("publicProfiles")
       .withIndex("by_user", (q) => q.eq("userId", args.userId))
       .unique();
-    return profile?.photoUrl ?? null;
+    return { photoUrl: profile?.photoUrl ?? null, qrLogoUrl: profile?.qrLogoUrl ?? null };
   },
 });

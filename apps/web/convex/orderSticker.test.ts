@@ -34,12 +34,13 @@ function setup() {
         ...(trackPageToken ? { trackPageToken } : {}),
       }),
     );
-  const profile = (userId: string, photoUrl?: string) =>
+  const profile = (userId: string, photoUrl?: string, qrLogoUrl?: string) =>
     t.run(async (ctx) =>
       ctx.db.insert("publicProfiles", {
         userId,
         username: `u-${userId}`,
         ...(photoUrl !== undefined ? { photoUrl } : {}),
+        ...(qrLogoUrl !== undefined ? { qrLogoUrl } : {}),
         createdAt: NOW,
         updatedAt: NOW,
       }),
@@ -135,5 +136,35 @@ describe("orderSticker.forSale", () => {
 
     await profile("alice", "data:image/png;base64,AAAA");
     expect((await alice.mutation(api.orderSticker.forSale, { saleId })).logoUrl).toBe("data:image/png;base64,AAAA");
+  });
+
+  test("the QR logo wins over the main shop logo, and the main logo is the fallback", async () => {
+    const { t, sale, profile } = setup();
+    const saleId = await sale("alice");
+    const both = await profile("alice", "https://img.invalid/main.png", "https://img.invalid/qr.png");
+    const alice = t.withIdentity({ subject: "alice" });
+    expect((await alice.mutation(api.orderSticker.forSale, { saleId })).logoUrl).toBe("https://img.invalid/qr.png");
+
+    await t.run(async (ctx) => ctx.db.patch(both, { qrLogoUrl: undefined }));
+    expect((await alice.mutation(api.orderSticker.forSale, { saleId })).logoUrl).toBe("https://img.invalid/main.png");
+  });
+
+  test("a QR logo alone is used; neither logo means none", async () => {
+    const { t, sale, profile } = setup();
+    const saleId = await sale("alice");
+    const alice = t.withIdentity({ subject: "alice" });
+    const id = await profile("alice", undefined, "https://img.invalid/qr.png");
+    expect((await alice.mutation(api.orderSticker.forSale, { saleId })).logoUrl).toBe("https://img.invalid/qr.png");
+
+    await t.run(async (ctx) => ctx.db.patch(id, { qrLogoUrl: undefined }));
+    expect((await alice.mutation(api.orderSticker.forSale, { saleId })).logoUrl).toBeUndefined();
+  });
+
+  test("the QR logo is held to the same filter as the photo", async () => {
+    const { t, sale, profile } = setup();
+    const saleId = await sale("alice");
+    await profile("alice", "https://img.invalid/main.png", "javascript:alert(1)");
+    const out = await t.withIdentity({ subject: "alice" }).mutation(api.orderSticker.forSale, { saleId });
+    expect(out.logoUrl).toBe("https://img.invalid/main.png");
   });
 });
