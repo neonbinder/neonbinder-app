@@ -308,3 +308,4 @@
 - [Tidy All fixed total: blue on a later row](patterns_tidy_all_fixed_total_needs_a_blue_card_on_the_later_row.md) — NEO-811 plant needs row-2 blue; blue-only card = hand player + team, no stint
 - [NEO-805 stacked box rows](patterns_neo805_stacked_box_rows_specs.md) — row button = group name; click covered card at its edge; IdTooltip eats 1st Escape; wrapped squeeze; Bulk box: prove sections whole by row membership
 - [Print markup checks offline](patterns_check_print_markup_helpers_offline_with_tsx.md) — tsx + buildDocument + plant; 5-decimal inch tolerance; QR modules from finder body
+- [Two empty statuses](patterns_two_empty_status_lines_in_one_region.md) — second sr-only status in a region: filter by the copy it reads; idle = toHaveCount(0)
