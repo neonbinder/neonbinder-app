@@ -68,6 +68,8 @@ export interface BigBoxModel {
   sections: BigBoxSections;
   /** Sorted mode, by variant id; may fill in late. */
   labels: ReadonlyMap<string, SectionLabel>;
+  /** Sorted mode: variant ids whose label read finished without them (the variant is gone), so they are not still loading. */
+  goneLabels?: ReadonlySet<string>;
   /** Row mode, keyed `String(slot ?? "none")`: the first line of the row. */
   fronts: ReadonlyMap<string, { copy: Copy; card: Card }>;
   /** The one spread pile, or null when every pile is stacked. */

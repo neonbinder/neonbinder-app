@@ -86,6 +86,7 @@ function Desk({
   pool = {},
   sorted = false,
   labels = [],
+  gone = [],
   found = null,
   visitor = false,
   fronts = [],
@@ -98,6 +99,7 @@ function Desk({
   pool?: Record<string, Copy[]>;
   sorted?: boolean;
   labels?: Card[];
+  gone?: Card[];
   found?: string | null;
   visitor?: boolean;
   fronts?: [string, Card][];
@@ -110,6 +112,7 @@ function Desk({
   const model: BigBoxModel = {
     sections,
     labels: new Map(labels.map((c) => [c.variant.id, labelOf(c)])),
+    goneLabels: new Set(gone.map((c) => c.variant.id)),
     fronts: new Map(fronts.map(([k, c]) => [k, { copy: line(`front-${k}`, c), card: c }])),
     window: win
       ? { pile: win.pile, fromSet: null, copies: all.slice(0, win.shown), cards: cardsById(cards), done: win.shown >= all.length, loading }
@@ -403,6 +406,13 @@ describe("a box sorted by set", () => {
     render(<Desk spies={spies()} sections={sections} labels={[base[0]]} sorted />);
     expect(screen.getByRole("region", { name: "Big box, open" }).getAttribute("aria-busy")).toBe("true");
     expect(screen.queryByRole("button", { name: /cards$/ })).toBeNull();
+  });
+
+  it("draws a section whose variant is gone under Unlisted cards, after every set, instead of waiting for its name", () => {
+    render(<Desk spies={spies()} sections={built([sec(hockey, 0, 5), sec(foil, 1, 3)])} labels={[hockey]} gone={[foil]} sorted />);
+    expect(screen.getByRole("region", { name: "Big box, open" }).getAttribute("aria-busy")).not.toBe("true");
+    const buttons = screen.getAllByRole("button", { name: /cards$/ }).map((b) => b.getAttribute("aria-label"));
+    expect(buttons).toEqual([`${setLabel(hockey.set)}, 5 cards`, "Unlisted cards, 3 cards"]);
   });
 
   it("puts private cards in one section after every set", () => {

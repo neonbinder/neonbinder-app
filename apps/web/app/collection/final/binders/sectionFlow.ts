@@ -36,17 +36,23 @@ export interface SectionEntry {
   text: string;
 }
 
+const NO_GONE: ReadonlySet<string> = new Set();
+
 export const sectionKey = (setId: string | null, variantId: string | null) => `${setId ?? ""}|${variantId ?? ""}`;
 
 /**
  * The sections in walking order with their dividers. Sections are summed per
  * set/variant across rows. Every variant's label must have arrived to put them in
  * order, so `ready` is false until then (and `entries` is empty). The lines of a
- * private card (no set or variant id) form one section after every NB set.
+ * private card (no set or variant id) form one section after every NB set. So
+ * does a variant in `gone`: one whose label read has finished without it (the
+ * variant no longer exists), which would otherwise hold the box on empty wells
+ * for good. It is drawn like the private cards, after every set.
  */
 export function orderSections(
   sections: readonly BoxSection[],
   labels: ReadonlyMap<string, SectionLabel>,
+  gone: ReadonlySet<string> = NO_GONE,
 ): { ready: boolean; entries: SectionEntry[] } {
   const summed = new Map<string, { setId: string | null; variantId: string | null; lines: number; copies: number }>();
   for (const s of sections) {
@@ -66,7 +72,11 @@ export function orderSections(
       continue;
     }
     const label = labels.get(s.variantId);
-    if (!label) return { ready: false, entries: [] };
+    if (!label) {
+      if (!gone.has(s.variantId)) return { ready: false, entries: [] };
+      priv.push(s);
+      continue;
+    }
     known.push({ ...s, setId: s.setId ?? "", variantId: s.variantId, label });
   }
   known.sort(
@@ -114,7 +124,7 @@ export function orderSections(
       dividers: [
         {
           kind: "divider",
-          key: `set:${sectionKey(s.setId, null)}`,
+          key: `set:${sectionKey(s.setId, s.variantId)}`,
           role: "base",
           text: PRIVATE_SECTION_TEXT,
           label: `Set divider: ${PRIVATE_SECTION_TEXT}`,

@@ -434,17 +434,23 @@ describe("NEO-765: setBoxSort", () => {
     expect(await rowOf(s, box)).not.toHaveProperty("sortBySet");
   });
 
-  test("a box over the sorted-view cap refuses turning on, and still allows turning off", async () => {
+  test("a big box sorts at any size, and turns off again", async () => {
     const s = await setup();
     const box = await mk(s, "box", "Box");
     await s.t.run((ctx) => ctx.db.patch(box, { count: { copies: 2001, lines: 2001 } }));
-    await expect(s.me.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: true })).rejects.toThrow(
-      /too many to keep sorted/,
-    );
-    expect(await rowOf(s, box)).not.toHaveProperty("sortBySet");
-    await s.t.run((ctx) => ctx.db.patch(box, { sortBySet: true }));
+    expect(await s.me.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: true })).toEqual({ previous: false });
+    expect(await sorted(s, box)).toBe(true);
     expect(await s.me.mutation(api.collectionContainers.setBoxSort, { containerId: box, on: false })).toEqual({ previous: true });
     expect(await rowOf(s, box)).not.toHaveProperty("sortBySet");
+  });
+
+  test("a big binder still refuses its sort setting", async () => {
+    const s = await setup();
+    const binder = await mk(s, "binder", "Binder");
+    await s.t.run((ctx) => ctx.db.patch(binder, { count: { copies: 2001, lines: 2001 } }));
+    await expect(
+      s.me.mutation(api.collectionContainers.setSettings, { containerId: binder, sort: "player" }),
+    ).rejects.toThrow(/too many to keep sorted/);
   });
 
   test("a box at exactly the cap can still be turned on", async () => {

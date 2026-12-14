@@ -465,8 +465,8 @@ export function BigBoxDesk({ box, sorted, model, found, onOpen, onPlace, draggin
   const built = model.sections.state === "built" ? model.sections : null;
   const totals = useMemo(() => (built && !sorted ? rowTotals(built.rows) : null), [built, sorted]);
   const ordered = useMemo(
-    () => (built?.sections && sorted ? orderSections(built.sections, model.labels) : null),
-    [built, sorted, model.labels],
+    () => (built?.sections && sorted ? orderSections(built.sections, model.labels, model.goneLabels) : null),
+    [built, sorted, model.labels, model.goneLabels],
   );
   const entries = ordered?.entries ?? NO_ENTRIES;
   const [d, rootRef] = useFrame({ box, sorted, model, found, entries });
@@ -600,8 +600,8 @@ export function ReadOnlyBigBoxDesk({ box, sorted, model, found, onOpen }: ReadOn
   const built = model.sections.state === "built" ? model.sections : null;
   const totals = useMemo(() => (built && !sorted ? rowTotals(built.rows) : null), [built, sorted]);
   const ordered = useMemo(
-    () => (built?.sections && sorted ? orderSections(built.sections, model.labels) : null),
-    [built, sorted, model.labels],
+    () => (built?.sections && sorted ? orderSections(built.sections, model.labels, model.goneLabels) : null),
+    [built, sorted, model.labels, model.goneLabels],
   );
   const [d, rootRef] = useFrame({ box, sorted, model, found, entries: ordered?.entries ?? NO_ENTRIES });
 

@@ -749,9 +749,10 @@ export const setContainerListed = mutation({
  * cards in set order, flowing through its rows; off, the rows they were put
  * in come back as they were. Display only: it never writes a copy's row slot
  * and never touches the listing queue. Setting it to what it already is
- * writes nothing. Refuses a binder (and the shelf rows) and turning it on
- * for a box holding more than `MAX_SORTED_LINES` lines. Unsorted is a box
- * and takes it. `previous` is what it was (undo = `setBoxSort` with it).
+ * writes nothing. Refuses a binder (and the shelf rows). A box sorts at any
+ * size: big-box mode pages a sorted box by its section counts, so it never
+ * reads every line. Unsorted is a box and takes it. `previous` is what it
+ * was (undo = `setBoxSort` with it).
  */
 export const setBoxSort = mutation({
   args: { containerId: v.id("collectionContainers"), on: v.boolean() },
@@ -764,12 +765,6 @@ export const setBoxSort = mutation({
     }
     const previous = row.sortBySet === true;
     if (previous === args.on) return { previous };
-    if (args.on && (row.count?.lines ?? 0) > MAX_SORTED_LINES) {
-      refuse(
-        COLLECTION_ERRORS.limit,
-        `${row.name} holds more than ${MAX_SORTED_LINES.toLocaleString("en-US")} cards, too many to keep sorted. Move some into another box first.`,
-      );
-    }
     await ctx.db.patch(row._id, {
       sortBySet: args.on ? true : undefined,
       lastUpdated: Date.now(),

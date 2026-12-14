@@ -84,6 +84,7 @@ interface Win extends BigBoxWindow {
 
 const EMPTY_CARDS: CardsById = new Map();
 const EMPTY_LABELS: ReadonlyMap<string, SectionLabel> = new Map();
+const EMPTY_GONE: ReadonlySet<string> = new Set();
 const EMPTY_FRONTS: ReadonlyMap<string, { copy: Copy; card: Card }> = new Map();
 const BUILDING: BigBoxSections = { state: "building", sortedLines: 0, totalLines: null };
 
@@ -173,6 +174,7 @@ export function useBigBoxWindow({ boxId, state, reader, sorted, find, refresh, s
 
   // -- labels, by variant id, kept for the life of the page ------------------------
   const [labels, setLabels] = useState<ReadonlyMap<string, SectionLabel>>(EMPTY_LABELS);
+  const [goneLabels, setGoneLabels] = useState<ReadonlySet<string>>(EMPTY_GONE);
   const asked = useRef(new Set<string>());
   useEffect(() => {
     if (!listed) return;
@@ -182,6 +184,10 @@ export function useBigBoxWindow({ boxId, state, reader, sorted, find, refresh, s
       part.forEach((id) => asked.current.add(id));
       readerRef.current.labels(part).then(
         (got) => {
+          // An id the read finished without is gone: told apart from one still on its way.
+          const have = new Set(got.map((l) => l.variantId));
+          const absent = part.filter((id) => !have.has(id));
+          if (absent.length > 0) setGoneLabels((prev) => new Set([...prev, ...absent]));
           if (got.length === 0) return;
           setLabels((prev) => {
             const next = new Map(prev);
@@ -504,6 +510,7 @@ export function useBigBoxWindow({ boxId, state, reader, sorted, find, refresh, s
     return {
       sections,
       labels,
+      goneLabels,
       fronts,
       window: win,
       spread,
@@ -511,7 +518,7 @@ export function useBigBoxWindow({ boxId, state, reader, sorted, find, refresh, s
       moved,
       hunt,
     };
-  }, [sections, labels, fronts, win, spread, showMore, moved, hunt]);
+  }, [sections, labels, goneLabels, fronts, win, spread, showMore, moved, hunt]);
 }
 
 /** The find a hunt hands the store, from where the copy lives: the row (or null) and the NB set and variant of its card. */

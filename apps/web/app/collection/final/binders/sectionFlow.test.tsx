@@ -83,6 +83,20 @@ describe("orderSections", () => {
     expect(last.text).toBe(PRIVATE_SECTION_TEXT);
   });
 
+  it("draws a variant whose label is gone like the private cards, after every set, and is ready", () => {
+    const sections = [section(foil, 0, 2), section(base, 0, 3), section(hockey, 1, 4)];
+    const out = orderSections(sections, labels(base, hockey), new Set([foil.variant.id]));
+    expect(out.ready).toBe(true);
+    expect(out.entries.map((e) => e.pile.variantId)).toEqual([base.variant.id, hockey.variant.id, foil.variant.id]);
+    const last = out.entries[2];
+    expect(last.pile).toEqual({ kind: "section", setId: foil.set.id, variantId: foil.variant.id });
+    expect(last.lines).toBe(2);
+    expect(last.text).toBe(PRIVATE_SECTION_TEXT);
+    expect(last.dividers.map((d) => d.text)).toEqual([PRIVATE_SECTION_TEXT]);
+    // Still waiting for a variant that is neither labelled nor gone.
+    expect(orderSections(sections, labels(base, hockey), new Set())).toEqual({ ready: false, entries: [] });
+  });
+
   it("is not ready while a variant's label has not arrived, and drops a section with nothing in it", () => {
     expect(orderSections([section(base, 0, 2), section(foil, 0, 2)], labels(base))).toEqual({ ready: false, entries: [] });
     expect(orderSections([section(base, 0, 0, 0)], labels(base))).toEqual({ ready: true, entries: [] });
