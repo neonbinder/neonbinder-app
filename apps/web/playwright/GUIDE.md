@@ -327,7 +327,10 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   key, for a spec that pastes it into Profile -> Credentials -> MySlabs), `connect`
   (what Save key does, listing on), `slabs` (id, status word, title of each slab NB
   made; no price), `sell(id, "pending" | "paid" | "nonpayment")` and `pollNow` (the
-  MySlabs sales poll now, either order with the cron), and (NEO-762)
+  MySlabs sales poll now, either order with the cron), `vacation(true | false)`
+  (NEO-819: the seller's for-sale list answers empty, as MySlabs does for a seller on
+  vacation; the fixture never undoes it, so a spec turns it off in a `finally`, and the
+  pass's reset clears it too), and (NEO-762)
   `setFaults([myslabsFault.refusal(MYSLABS_PATH.slabs, { method: "POST", cardId })])`,
   MySlabs' recorded 400 grade refusal (NEO-770 `myslabsRefusal`) on that one card's
   slab write (`cardId` is the Convex card id; `MYSLABS_PATH.slab` + `PUT` for an
