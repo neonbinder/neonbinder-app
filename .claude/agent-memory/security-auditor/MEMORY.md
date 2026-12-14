@@ -204,3 +204,4 @@
 - [Dropped cap can overflow after scaling](dropping-an-upper-bound-can-overflow-after-scaling.md) — removing a ceiling: check isFinite after dollars*100, not before
 - [Neo810 order bearer token](patterns_neo810_order_bearer_token.md) — second token kind on scanPage: held invariants; unused public field; registry-less testing actions
 - [Rest-spread public read](patterns_rest_spread_public_read.md) — new owner-only field + strict returns on a `...rest` public read = throws, not leak; omit + test
+- [Print srcdoc is an XSS sink](print-srcdoc-sink.md) — lib/print bodyHtml goes into a same-origin unsandboxed srcdoc; escape every external value
