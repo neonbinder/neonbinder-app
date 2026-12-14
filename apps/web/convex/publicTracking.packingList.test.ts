@@ -173,6 +173,37 @@ describe("publicTracking.packingList", () => {
     expect(Object.keys(base).sort()).toEqual(["insertName", "kind", "level", "name"]);
   });
 
+  test("NEO-816: a parallel under an insert carries the insert's Display Name when one was typed, else no key", async () => {
+    const { t, fx, sale, applied, packing } = await setup();
+    // A sub-parallel: a parallel row under Future Stars, with a card on it.
+    const subCard = await t.run(async (ctx) => {
+      const parallelId = await ctx.db.insert("selectorOptions", {
+        level: "parallel",
+        value: "Gold",
+        platformData: {},
+        platformLabels: {},
+        isCustom: false,
+        children: [],
+        parentId: fx.futureStarsId,
+        lastUpdated: NOW,
+      } as never);
+      const { _id, _creationTime, ...rest } = (await ctx.db.get(fx.futureStar))!;
+      return ctx.db.insert("cardChecklist", { ...rest, selectorOptionId: parallelId });
+    });
+    await t.run((ctx) => ctx.db.patch(fx.futureStarsId, { metadata: { displayName: "Stars" } }));
+    await sale("SUB-1", [applied({ cardId: subCard })]);
+
+    const typed = (await packing("SUB-1"))!.lines[0].card!.variant;
+
+    expect(typed).toMatchObject({ level: "parallel", name: "Gold", insertName: "Future Stars", insertDisplayName: "Stars" });
+    expect(typed).not.toHaveProperty("displayName");
+
+    await t.run((ctx) => ctx.db.patch(fx.futureStarsId, { metadata: {} }));
+    const untyped = (await packing("SUB-1"))!.lines[0].card!.variant;
+    expect(untyped).toMatchObject({ level: "parallel", insertName: "Future Stars" });
+    expect(untyped).not.toHaveProperty("insertDisplayName");
+  });
+
   test("no id, marketplace value, owner, status, price or marketplace residue reaches the answer", async () => {
     const { fx, labelId, sale, applied, packing } = await setup();
     const saleId = await sale("1234", [applied(), { ...applied(), cardId: undefined, applied: false, problem: "unmatched" }]);
