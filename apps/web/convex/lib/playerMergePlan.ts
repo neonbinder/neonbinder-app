@@ -39,10 +39,16 @@ import {
   normalizePlayerName,
 } from "../players";
 import { sortTeamYears } from "../../lib/players/team-tenure";
-import { PLAYER_SOURCE_SLOTS, SOURCE_SLOT_WORDS, type PlayerSourceSlot } from "./sourceSlots";
+import {
+  PLAYER_SOURCE_SLOTS,
+  SOURCE_SLOT_WORDS,
+  playerSlotHoldsMany,
+  type PlayerSourceIdMap,
+  type PlayerSourceSlot,
+} from "./sourceSlots";
 
-/** One player's outside-source ids, slot → value (`sourceIdsOfPlayer`). SERVER-ONLY. */
-export type MergeSourceIds = Partial<Record<PlayerSourceSlot, string>>;
+/** One player's outside-source ids, slot → value (`sourceIdsOfPlayer`); a many-value slot lists its values. SERVER-ONLY. */
+export type MergeSourceIds = PlayerSourceIdMap;
 
 /** The fields of a player row the plan reads. */
 export type MergePlayer = Pick<
@@ -299,6 +305,8 @@ export function planPlayerMerge(
     differentIds.push(MERGE_DIFFERENT_WIKIDATA);
   }
   for (const slot of PLAYER_SOURCE_SLOTS) {
+    // NEO-822: a many-value slot's ids are all kept, so two different ones are not a refusal.
+    if (playerSlotHoldsMany(slot)) continue;
     const kept = sourceIds.keep[slot];
     const dropped = sourceIds.merge[slot];
     if (kept !== undefined && dropped !== undefined && kept !== dropped) {

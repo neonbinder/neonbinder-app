@@ -56,7 +56,12 @@ import {
 import { decideCoachIdentity, planCoachStint } from "./lib/footballSync/coaches";
 import { lastRunCounts, emptyCounts, type SyncCounts } from "./lib/mlbSync/runCounts";
 import { capIdentityCandidates, truncateSyncError } from "./lib/mlbSyncSuggestion";
-import { isEspnAthleteId, isGsisId, type PlayerSourceSlot } from "./lib/sourceSlots";
+import {
+  isEspnAthleteId,
+  isGsisId,
+  playerSlotHoldsMany,
+  type PlayerSourceSlot,
+} from "./lib/sourceSlots";
 import {
   linkPlayerSourceId,
   playerIdsBySourceId,
@@ -176,7 +181,8 @@ export async function sourceIdentityFacts(
     }
     if (held.length === 0 && g.candidates.length === 1) {
       const other = (await sourceIdsOfPlayer(ctx, g.candidates[0]))[slot];
-      if (other !== undefined && other !== value) {
+      // NEO-822: a many-value slot (a CFBD athlete id) never conflicts; he takes the new id too.
+      if (!playerSlotHoldsMany(slot) && other !== undefined && other !== value) {
         holdsOtherId.set(g.key, new Set([g.candidates[0]]));
       }
     }

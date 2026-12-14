@@ -1193,7 +1193,7 @@ describe("what one 50-card page costs (sizes MERGE_CARD_PAGE)", () => {
 
 describe("mergeStep: NEO-771 outside-source ids", () => {
   const sourceRows = (t: T) => t.run((ctx) => ctx.db.query("playerSourceIds").collect());
-  const plant = (t: T, playerId: Id<"players">, slot: "gsisId" | "espnAthleteId" | "nflverseCoach", value: string) =>
+  const plant = (t: T, playerId: Id<"players">, slot: "gsisId" | "espnAthleteId" | "nflverseCoach" | "cfbdAthleteId", value: string) =>
     t.run((ctx) => ctx.db.insert("playerSourceIds", { playerId, slot, value }));
 
   test("the merged-away row's ids move onto the kept row; an equal one is not doubled", async () => {
@@ -1218,6 +1218,41 @@ describe("mergeStep: NEO-771 outside-source ids", () => {
         [w.keep, "gsisId", "00-0091234"],
       ].sort(),
     );
+  });
+
+  test("NEO-822: different CFBD athlete ids merge and the kept row ends with all of them", async () => {
+    const t = newT();
+    const w = await world(t);
+    await plant(t, w.keep, "cfbdAthleteId", "4431611");
+    await plant(t, w.away, "cfbdAthleteId", "4431612");
+    await plant(t, w.away, "cfbdAthleteId", "4431611");
+    const p = (await preview(t, w))!;
+    expect(p.refusal).toBeUndefined();
+    expect(JSON.stringify(p)).not.toMatch(/443161/);
+
+    const out = await runMerge(t, w);
+
+    expect(out.status).toBe("merged");
+    expect(await player(t, w.away)).toBeNull();
+    const left = (await sourceRows(t)).map((r) => [r.playerId, r.slot, r.value]).sort();
+    expect(left).toEqual(
+      [
+        [w.keep, "cfbdAthleteId", "4431611"],
+        [w.keep, "cfbdAthleteId", "4431612"],
+      ].sort(),
+    );
+  });
+
+  test("NEO-822: different CFBD ids do not hide a different gsis id; the merge still refuses", async () => {
+    const t = newT();
+    const w = await world(t);
+    await plant(t, w.keep, "cfbdAthleteId", "4431611");
+    await plant(t, w.away, "cfbdAthleteId", "4431612");
+    await plant(t, w.keep, "gsisId", "00-0091234");
+    await plant(t, w.away, "gsisId", "00-0095678");
+    const p = (await preview(t, w))!;
+    expect(p.refusal).toMatch(/different NFL player ids/);
+    expect(p.refusal).not.toMatch(/college player id/);
   });
 
   test("two different values in one slot refuse every step and write nothing", async () => {

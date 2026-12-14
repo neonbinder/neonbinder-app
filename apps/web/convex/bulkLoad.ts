@@ -174,8 +174,9 @@
  * `cfbdTeamId` on teams, a number) go through the same registry. A
  * `cfbdTeamId` team list is tested against the college world (a team in the
  * sport whose league level is `college`; `collegeStintsFitCareer`), and a
- * roster row's `candidateDrop` sets same-name candidates holding an outside id
- * aside before the identity rule (P6).
+ * roster row's `candidateDrop`, when it asks, sets same-name candidates holding
+ * an outside id aside before the identity rule (P6). The college load no longer
+ * asks (NEO-822): a CFBD id is a many-value slot.
  *
  * ## Chunking — TWO bounds, because a row is not a unit of cost
  *
@@ -911,23 +912,38 @@ function heldTeamLink(team: Doc<"teams">, slot: TeamLinkSlot): number | string |
 }
 
 /**
- * The value a player holds in a slot. `externalIds.mlbamId` is read off the
- * row in hand; a side-table slot costs one indexed read (`onRead`).
+ * What a player holds in a row's slot, as two questions (NEO-822):
+ *  - `holdsValue`: he already holds the row's value;
+ *  - `conflict`: he holds a DIFFERENT value in a one-value slot. A many-value
+ *    slot (`cfbdAthleteId`) takes a second id alongside the first, so it never
+ *    has a conflict.
+ * `externalIds.mlbamId` is read off the row in hand; a side-table slot costs
+ * one indexed read (`onRead`).
  */
+type HeldPlayerLink = { holdsValue: boolean; conflict?: number | string };
+
 async function heldPlayerLink(
   ctx: QueryCtx | MutationCtx,
   player: Doc<"players">,
-  slot: PlayerLinkSlot,
+  link: PlayerLink,
   onRead: () => void,
-): Promise<number | string | undefined> {
-  if (slot === "mlbamId") return player.externalIds?.mlbamId;
+): Promise<HeldPlayerLink> {
+  if (link.slot === "mlbamId") {
+    const held = player.externalIds?.mlbamId;
+    if (held === undefined) return { holdsValue: false };
+    return held === link.value ? { holdsValue: true } : { holdsValue: false, conflict: held };
+  }
   onRead();
-  return (await sourceIdsOfPlayer(ctx, player._id))[slot];
+  const held = (await sourceIdsOfPlayer(ctx, player._id))[link.slot];
+  if (held === undefined) return { holdsValue: false };
+  if (Array.isArray(held)) return { holdsValue: held.includes(String(link.value)) };
+  return held === link.value ? { holdsValue: true } : { holdsValue: false, conflict: held };
 }
 
 /**
  * Attach a side-table slot to a player the loader has already cleared: step 0
- * found no other live holder and the player holds nothing in the slot. Any
+ * found no other live holder and the player holds no other value in the slot
+ * (a many-value slot, NEO-822, may hold others and takes this one too). Any
  * other answer from the owner means that check was wrong, so the transaction
  * is rolled back rather than a link being lost or doubled.
  */
@@ -4308,7 +4324,7 @@ export async function loadRosterPlayers(
     const idLink = rowPlayerLink(row, key);
     /** What this player holds in the row's slot; a side-table slot costs a read. */
     const heldId = (p: Doc<"players">) =>
-      heldPlayerLink(ctx, p, idLink!.slot, () => {
+      heldPlayerLink(ctx, p, idLink!, () => {
         ops += 1;
       });
     const birthDate =
@@ -4405,9 +4421,9 @@ export async function loadRosterPlayers(
             mlb: String(idLink.value),
           });
         } else {
-          const chosenId = await heldId(chosen);
-          if (chosenId !== undefined && chosenId !== idLink.value) {
-            dis.push({ field: idLink.slot, nb: String(chosenId), mlb: String(idLink.value) });
+          const chosenHeld = await heldId(chosen);
+          if (chosenHeld.conflict !== undefined) {
+            dis.push({ field: idLink.slot, nb: String(chosenHeld.conflict), mlb: String(idLink.value) });
           }
         }
         if (
@@ -4504,8 +4520,8 @@ export async function loadRosterPlayers(
       if (teamCareer !== undefined) {
         for (const c of candidates) {
           if (!c.player) continue;
-          const otherId = idLink !== undefined ? await heldId(c.player) : undefined;
-          if (idLink !== undefined && otherId !== undefined && otherId !== idLink.value) {
+          const held = idLink !== undefined ? await heldId(c.player) : undefined;
+          if (held?.conflict !== undefined) {
             c.holdsOtherId = true;
             continue;
           }
@@ -4555,12 +4571,13 @@ export async function loadRosterPlayers(
           continue;
         }
         const check = rosterBirthYearCheck(row.birthYear, c.birthYear);
-        const otherId =
+        const otherHeld =
           idLink !== undefined && c.player ? await heldId(c.player) : undefined;
-        if (idLink !== undefined && otherId !== undefined && otherId !== idLink.value) {
+        if (idLink !== undefined && otherHeld?.conflict !== undefined) {
           // NEO-676 — the player the name found is already linked to another
           // MLB person: two people, or a wrong link. Held, never relinked.
-          dis.push({ field: idLink.slot, nb: String(otherId), mlb: String(idLink.value) });
+          // (A many-value slot never conflicts, NEO-822: he takes the second id.)
+          dis.push({ field: idLink.slot, nb: String(otherHeld.conflict), mlb: String(idLink.value) });
           hold([c.player!]);
           continue;
         }
@@ -4639,9 +4656,14 @@ export async function loadRosterPlayers(
             link.externalIds = { ...(player.externalIds ?? {}), mlbamId: idLink.value };
             filled.push("mlbamId");
           }
-        } else if ((await heldId(player)) === undefined) {
-          fillSourceId = { slot: idLink.slot, value: idLink.value };
-          filled.push(idLink.slot);
+        } else {
+          // Fill when he holds nothing in the slot, or (a many-value slot,
+          // NEO-822) holds other values but not this one.
+          const playerHeld = await heldId(player);
+          if (!playerHeld.holdsValue && playerHeld.conflict === undefined) {
+            fillSourceId = { slot: idLink.slot, value: idLink.value };
+            filled.push(idLink.slot);
+          }
         }
         if (birthDate !== undefined) {
           const dateYear = Number(birthDate.slice(0, 4));

@@ -223,9 +223,10 @@ export function collegeCoachesByTeam(
 /**
  * The row the roster loader is sent for one roster person (P6): the
  * `cfbdAthleteId` slot as his key, the CFBD team he was on as the NEO-701 fit
- * list (the person's team this season only; class `year` is never read), a
- * `{S, S}` stint on the NB team, and `candidateDrop: "cfbd"` so same-name
- * candidates already holding a CFBD id are not candidates. Mirrors the wire
+ * list (the person's team this season only; class `year` is never read) and a
+ * `{S, S}` stint on the NB team. No `candidateDrop` (NEO-822): a same-name
+ * candidate already holding a CFBD id stays a candidate, so one who fits the
+ * school takes a second id and one who does not is asked about. Mirrors the wire
  * row `footballSyncWrites.applyRoster` builds (lines 297-306); there is no
  * birth year (CFBD has none).
  */
@@ -239,7 +240,6 @@ export function collegeLoaderRow(
     name: row.name,
     sourceId: { slot: "cfbdAthleteId" as const, value: row.cfbdId },
     sourceTeamIds: { slot: "cfbdTeamId" as const, values: [row.cfbdTeamId] },
-    candidateDrop: "cfbd" as const,
     stints: [{ teamId, fromYear: season, toYear: season }],
   };
 }

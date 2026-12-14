@@ -48,6 +48,8 @@ import {
   PLAYER_SOURCE_SLOTS,
   syncSourceValidator,
   SYNC_SOURCES,
+  playerSlotHoldsMany,
+  type PlayerSourceIdMap,
   type PlayerSourceSlot,
   type SyncSource,
 } from "./lib/sourceSlots";
@@ -339,13 +341,17 @@ async function sourceIdentityHolds(
     const sportId = await findSourceSportId(ctx, row.syncSource);
     holderInSport = sportId === null ? undefined : await playerBelongsToSport(ctx, target, sportId);
   }
-  const held = (await sourceIdsOfPlayer(ctx, target._id))[key.slot];
+  const heldRaw = (await sourceIdsOfPlayer(ctx, target._id))[key.slot];
+  // NEO-822: a many-value slot lists its values; holding the incoming one is
+  // "same" (1), holding only others is "other" (2).
+  const held: string[] =
+    heldRaw === undefined ? [] : Array.isArray(heldRaw) ? heldRaw : [heldRaw];
   return suggestionStillHolds(
     { ...row, mlbamId: 1 },
     {
       nameNormalized: target.nameNormalized,
       ...(target.aliases !== undefined ? { aliases: target.aliases } : {}),
-      ...(held !== undefined ? { externalIds: { mlbamId: held === key.value ? 1 : 2 } } : {}),
+      ...(held.length > 0 ? { externalIds: { mlbamId: held.includes(key.value) ? 1 : 2 } } : {}),
     },
     { mlbamHolderIds: holders, ...(holderInSport !== undefined ? { holderInSport } : {}) },
   );
@@ -1894,12 +1900,17 @@ async function approvePlayerIdentity(
       ]);
     }
   }
-  const held =
+  const heldRaw =
     sourceKey !== undefined
       ? (await sourceIdsOfPlayer(ctx, chosen._id))[sourceKey.slot]
       : chosen.externalIds?.mlbamId;
+  // NEO-822: a many-value slot (CFBD athlete id) lists its values; every other
+  // slot holds at most one.
+  const held: unknown[] =
+    heldRaw === undefined ? [] : Array.isArray(heldRaw) ? heldRaw : [heldRaw];
   const incoming = sourceKey !== undefined ? sourceKey.value : row.mlbamId;
-  if (held !== undefined && held !== incoming) {
+  const holdsMany = sourceKey !== undefined && playerSlotHoldsMany(sourceKey.slot);
+  if (!holdsMany && held.length > 0 && held[0] !== incoming) {
     throw new ConvexError(`That player is already linked to a different ${label} person.`);
   }
   // The loader's adopt rules (bulkLoad `loadRosterPlayers`): an answer cannot
@@ -1929,7 +1940,7 @@ async function approvePlayerIdentity(
     teamYears?: NonNullable<Doc<"players">["teamYears"]>;
     lastUpdated: number;
   } = { lastUpdated: Date.now() };
-  if (held === undefined && sourceKey === undefined) {
+  if (held.length === 0 && sourceKey === undefined) {
     patch.externalIds = { ...(chosen.externalIds ?? {}), mlbamId: row.mlbamId };
   }
   // The birth date is filled where the player has none (the people pass's rule).
@@ -1989,7 +2000,7 @@ async function approvePlayerIdentity(
     await syncPlayerAliases(ctx, { playerId: chosen._id, aliases: patch.aliases });
   }
   // NEO-771: the answer fills the source's slot (a coach is asked once, D18).
-  if (sourceKey !== undefined && held === undefined) {
+  if (sourceKey !== undefined && !held.includes(incoming)) {
     const linked = await linkPlayerSourceId(ctx, chosen._id, sourceKey.slot, sourceKey.value);
     if (linked !== "linked" && linked !== "alreadyLinked") {
       throw new ConvexError(`Another player already holds this ${label} id.`);
@@ -2097,7 +2108,7 @@ type UndoPlan = ReturnType<typeof planUndoLink>;
  * keeps, so none of them contributes a plan.
  */
 type HeldLinks = {
-  held: Partial<Record<PlayerSourceSlot, string>>;
+  held: PlayerSourceIdMap;
   mlbamId?: number;
   hasWikidata: boolean;
   mlb?: { season: number; plan: UndoPlan };
@@ -2415,7 +2426,8 @@ export const removeSyncLinks = mutation({
     // The football ids, the NFL player id first (it is the first slot) and the
     // ESPN id written beside it with it, then the college ids (NEO-772).
     const footballValue = links.held.gsisId;
-    const collegeValue = links.held.cfbdAthleteId;
+    // NEO-822: a player may hold several CFBD athlete ids; every one comes off.
+    const collegeValues = links.held.cfbdAthleteId ?? [];
     for (const slot of PLAYER_SOURCE_SLOTS) {
       if (links.held[slot] !== undefined) await unlinkPlayerSourceId(ctx, player._id, slot);
     }
@@ -2428,9 +2440,12 @@ export const removeSyncLinks = mutation({
       const key = { slot: "gsisId" as const, value: footballValue };
       if (await raiseSourceQuestion(ctx, player, "nflverse", key, links.football)) asked = true;
     }
-    if (links.college && collegeValue !== undefined) {
-      const key = { slot: "cfbdAthleteId" as const, value: collegeValue };
-      if (await raiseSourceQuestion(ctx, player, "cfbd", key, links.college)) asked = true;
+    if (links.college) {
+      // One question per CFBD id, so the nightly never re-links an id that has none.
+      for (const collegeValue of collegeValues) {
+        const key = { slot: "cfbdAthleteId" as const, value: collegeValue };
+        if (await raiseSourceQuestion(ctx, player, "cfbd", key, links.college)) asked = true;
+      }
     }
     return { status: "removed" as const, asked };
   },
