@@ -739,8 +739,33 @@ describe("fake MySlabs: the seller's lists", () => {
     }
   });
 
-  it("a slab still reads by id while no list shows it", async () => {
+  it("a slab reads by id", async () => {
     assert.equal((await ms(fake, "GET", `${V2}/slabs/${ids.alpha}`, { token: tok })).status, 200);
+  });
+});
+
+describe("fake MySlabs: a slab leaves the for-sale list", () => {
+  let fake;
+  let tok;
+  const NS = "list-ns-exit";
+  before(async () => {
+    fake = await startFake();
+    tok = await seller(fake, NS);
+  });
+  after(() => fake.close());
+
+  it("a deleted slab and a slab put to for_sale:false are both gone from the list, an untouched one stays", async () => {
+    const ids = {};
+    for (const name of ["gone", "off", "kept"]) {
+      const r = await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ title: `Exit ${name}`, external_id: `NB3-exit-${name}` }) });
+      assert.equal(r.status, 201);
+      ids[name] = r.body.id;
+    }
+    assert.equal((await ms(fake, "DELETE", `${V2}/slabs/${ids.gone}`, { token: tok })).status, 204);
+    assert.equal((await ms(fake, "PUT", `${V2}/slabs/${ids.off}`, { token: tok, body: raw({ title: "Exit off", for_sale: false }) })).status, 200);
+    const list = await ms(fake, "GET", `${V2}/my/slabs?status=for-sale&page_count=10`, { token: tok });
+    assert.equal(list.status, 200);
+    assert.deepEqual(list.body.map((s) => s.id), [ids.kept]);
   });
 });
 

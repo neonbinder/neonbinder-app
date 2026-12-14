@@ -15,15 +15,13 @@
  *     await myslabsFake.sell(slabs[0].id, "paid");
  *     await myslabsFake.pollNow();
  *     await myslabsFake.end(slabs[1].id); // NEO-774: the seller takes a slab down on MySlabs itself
- *     await myslabsFake.vacation(true); // NEO-819: the seller's for-sale list reads [] (vacation mode)
  *   });
  *
  * HOW. A spec cannot call a Convex action, so the helpers open the signed-in
  * worker's second page on `/testing/myslabs-fake?...` (the NEO-749 hop, which
  * calls `api.testing.getMyFakeMyslabsKey` / `connectMyFakeMyslabsSeller` /
  * `listMyMyslabsSlabs` / `markMyMyslabsSlab` / `pollMySalesNow` (and, for
- * `end`, the NEO-774 `?end=<slabId>` hop op, and for `vacation` the NEO-819
- * `?vacation=on|off` hop op over the fake's `POST /__fake/myslabs/vacation`) as that
+ * `end`, the NEO-774 `?end=<slabId>` hop op) as that
  * worker), read its one status line and close it. The spec's own page is never
  * moved. It mirrors ./ebayFake.ts.
  *
@@ -36,9 +34,7 @@
  *   await myslabsFake.setFaults([myslabsFault.refusal(MYSLABS_PATH.slabs, { method: "POST", cardId })]);
  *   await myslabsFake.setFaults([myslabsFault.lostCreate({ cardId, times: 1 })]); // NEO-774
  *
- * TEARDOWN. Only the faults (above); vacation mode (NEO-819) is not undone by it,
- * so a spec that turns it on turns it off again (`vacation(false)`) or relies on
- * the scripted reset: the fake keeps a seller's slabs and sales
+ * TEARDOWN. Only the faults (above): the fake keeps a seller's slabs and sales
  * in memory for the namespace until the scripted reset (a pass's seed) or a
  * fake restart, and NeonBinder's own Disconnect takes its slabs down. A spec
  * that connects ends disconnected through the product (Profile -> Credentials
@@ -120,8 +116,8 @@ export interface FakeSlab {
 export type SlabSale = "pending" | "paid" | "nonpayment";
 
 const STATUS = /^\[testing-myslabs-fake\] /;
-const DONE = /^\[testing-myslabs-fake\] (Seller connected\.|Seller key: |Slabs: |Slab \d+ marked |Slab \d+ ended\.|Vacation mode (on|off)\.|Polled: )/;
-const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|as|end|vacation)=|Testing mode)/;
+const DONE = /^\[testing-myslabs-fake\] (Seller connected\.|Seller key: |Slabs: |Slab \d+ marked |Slab \d+ ended\.|Polled: )/;
+const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|as|end)=|Testing mode)/;
 /**
  * One slab in the hop's list: `slab <id> <status> $<price> ship $<shipping>[ min $<minimum offer>] "<title>"`
  * (the `min` part since NEO-774, only when the slab carries a minimum offer).
@@ -206,22 +202,6 @@ export class MyslabsFake {
   async end(slabId: string): Promise<void> {
     if (!/^[1-9][0-9]*$/.test(slabId)) throw new Error(`Not a slab id: ${slabId}`);
     await this.hop(`end=${slabId}`, `Slab ${slabId} ended.`);
-  }
-
-  /**
-   * NEO-819: put the worker's fake seller in or out of vacation mode
-   * (`POST /__fake/myslabs/vacation`, services/fake-bsc/CONTRACT.md "Sales
-   * controls"). While on, MySlabs' `GET /my/slabs` for-sale and no-status lists
-   * answer `[]` whatever the seller holds (what the real list did on 2026-12-09
-   * for a seller in vacation mode); the sold list and a read by id are unchanged.
-   * Off by default. Idempotent.
-   *
-   * Contract: ENTRY the worker is signed in. EXIT the fake is in (or out of)
-   * vacation mode for the worker's namespace. Turn it off before the test ends
-   * unless the test's own end resets the namespace.
-   */
-  async vacation(on: boolean): Promise<void> {
-    await this.hop(`vacation=${on ? "on" : "off"}`, `Vacation mode ${on ? "on" : "off"}.`);
   }
 
   /**

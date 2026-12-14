@@ -1634,7 +1634,7 @@ and the seller's own list shows only its live ones):
   NEO-774). What the real API does, which the fake mirrors:
   - `GET /my/slabs` with `status=for-sale`, or with **no status**, lists the
     seller's live slabs as a bare array (**read-only probe 2026-12-13**, NEO-819,
-    vacation mode off: all 6 live slabs, in both `created_date_asc` and
+    vacation mode off: every live slab, in both `created_date_asc` and
     `created_date_desc`, `page_count` 50; every item `for_sale: true`, `status:
     "Buy It Now"`, each carrying its `external_id`). The fake lists the account's
     `ON_SALE` slabs with `for_sale: true`, filtered by `query`, sorted by `sort`
@@ -1642,7 +1642,7 @@ and the seller's own list shows only its live ones):
     `page` and `page_count` (default 1; a page past the end is `200 []`, probed).
     **`query` searches titles only**: every whitespace-separated term must appear
     in the title, any case. A slab's `external_id` as the query found nothing
-    (0 items, probed), and `query=Topps` found the 5 titles containing it. So a
+    (0 items, probed), and a title word found every slab whose title holds it. So a
     lost create (below) is found by title, never by `external_id`. Whether a
     `for_sale: false` slab appears is **unanswered (U8)**; the fake leaves it off.
     `status=sold` is unchanged: it lists a sale from payment pending on.

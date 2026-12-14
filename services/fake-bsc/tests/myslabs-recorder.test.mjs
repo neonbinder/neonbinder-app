@@ -344,6 +344,7 @@ describe("myslabs-capture: the run", () => {
     assert.match(text, /U6 GET slabs\/<id> carries sold_date: yes/);
     assert.match(text, /U7 non-seller 403: no 403 seen/);
     assert.match(text, /U8 a for_sale:false slab in the for-sale list: hidden/);
+    assert.match(text, /an account in vacation mode answers \[\] for the whole list/);
   });
 
   it("U3: a refused duplicate, U1: the same URL back, U2: limit headers, U8: visible", async () => {
@@ -1072,6 +1073,7 @@ describe("myslabs-undo", () => {
     const text = out.lines.join("\n");
     assert.match(text, /only sees slabs for sale/);
     assert.match(text, /not for sale/);
+    assert.match(text, /turn vacation mode off before relying on the sweep/);
     assert.match(text, /myslabs\.com/);
     // The command exits non-zero on it.
     process.env.MYSLABS_CLIENT_ID = CLIENT_ID;

@@ -358,7 +358,7 @@ function intParam(q: URLSearchParams, name: string, def: number, max: number): n
  *
  *   - `GET /my/slabs` lists the seller's live slabs, as a bare array, for
  *     `status=for-sale` and for no status (read-only probe 2026-12-13, vacation
- *     mode off: all 6 live slabs, both created-date sorts). `query` matches the
+ *     mode off: every live slab, both created-date sorts). `query` matches the
  *     title only (a slab's `external_id` as the query found nothing, a title
  *     word found every slab holding it), and a page past the end is `200 []`.
  *     `status=sold` lists real sales.
