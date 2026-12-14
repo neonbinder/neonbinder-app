@@ -6,7 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { objectExists, readObjectWithin } from "./gcs";
+import { objectExists, readObjectWithin, uploadProfilePhoto } from "./gcs";
 
 let objects: Map<string, Buffer>;
 let failure: Error | undefined;
@@ -35,12 +35,49 @@ vi.mock("@google-cloud/storage", () => {
   return { Storage: FakeStorage };
 });
 
+type BlobEntry = { url: string; pathname: string };
+let putCalls: Array<{ path: string; options: Record<string, unknown> }>;
+let listCalls: Array<{ prefix?: string; cursor?: string }>;
+let delCalls: string[][];
+let stored: BlobEntry[];
+let putError: Error | undefined;
+let delError: Error | undefined;
+
+vi.mock("@vercel/blob", () => ({
+  put: async (path: string, _body: unknown, options: Record<string, unknown>) => {
+    putCalls.push({ path, options });
+    if (putError) throw putError;
+    const blob = { url: `https://blob.test/${path.replace(/\.(\w+)$/, "-RAND.$1")}`, pathname: path.replace(/\.(\w+)$/, "-RAND.$1") };
+    stored.push(blob);
+    return blob;
+  },
+  list: async (options: { prefix?: string; cursor?: string }) => {
+    listCalls.push(options);
+    const all = stored.filter((b) => b.pathname.startsWith(options.prefix ?? ""));
+    // Two per page, to exercise paging.
+    const start = options.cursor ? Number(options.cursor) : 0;
+    const blobs = all.slice(start, start + 2);
+    const hasMore = start + 2 < all.length;
+    return { blobs, hasMore, cursor: hasMore ? String(start + 2) : undefined };
+  },
+  del: async (urls: string[]) => {
+    delCalls.push(urls);
+    if (delError) throw delError;
+  },
+}));
+
 const forbidden = () => Object.assign(new Error("forbidden"), { code: 403 });
 
 beforeEach(() => {
   objects = new Map();
   failure = undefined;
   ranges = [];
+  putCalls = [];
+  listCalls = [];
+  delCalls = [];
+  stored = [];
+  putError = undefined;
+  delError = undefined;
   vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS_B64", Buffer.from("{}").toString("base64"));
 });
 
@@ -94,5 +131,67 @@ describe("objectExists", () => {
   test("a 403 throws", async () => {
     failure = forbidden();
     await expect(objectExists("scans", "a.jpg")).rejects.toThrow("forbidden");
+  });
+});
+
+describe("uploadProfilePhoto", () => {
+  const image = `data:image/png;base64,${Buffer.from("png").toString("base64")}`;
+  const run = (userId: string | null = "user_a") =>
+    (uploadProfilePhoto as unknown as {
+      _handler: (c: unknown, a: { imageBase64: string }) => Promise<{ success: boolean; imageUrl?: string; message: string }>;
+    })._handler({ auth: { getUserIdentity: async () => (userId ? { subject: userId } : null) } }, { imageBase64: image });
+
+  beforeEach(() => {
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", "token");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test("puts under the user's prefix with a random suffix", async () => {
+    const result = await run();
+    expect(result.success).toBe(true);
+    expect(putCalls).toHaveLength(1);
+    expect(putCalls[0].path).toBe("profile-photos/user_a/profile-photo.png");
+    expect(putCalls[0].options).toMatchObject({ access: "public", addRandomSuffix: true });
+    expect(result.imageUrl).toBe("https://blob.test/profile-photos/user_a/profile-photo-RAND.png");
+  });
+
+  test("deletes the user's old blobs, keeps the new one, never lists another user", async () => {
+    stored.push(
+      { url: "https://blob.test/old1", pathname: "profile-photos/user_a/old1.png" },
+      { url: "https://blob.test/old2", pathname: "profile-photos/user_a/old2.jpeg" },
+      { url: "https://blob.test/old3", pathname: "profile-photos/user_a/old3.png" },
+      { url: "https://blob.test/other", pathname: "profile-photos/user_b/photo.png" },
+    );
+    const result = await run();
+    expect(result.success).toBe(true);
+    expect(listCalls.every((c) => c.prefix === "profile-photos/user_a/")).toBe(true);
+    expect(listCalls.length).toBeGreaterThan(1);
+    expect(delCalls).toEqual([["https://blob.test/old1", "https://blob.test/old2", "https://blob.test/old3"]]);
+  });
+
+  test("with nothing older, deletes nothing", async () => {
+    await run();
+    expect(delCalls).toEqual([]);
+  });
+
+  test("a failed delete is logged and the upload still succeeds", async () => {
+    stored.push({ url: "https://blob.test/old1", pathname: "profile-photos/user_a/old1.png" });
+    delError = new Error("delete boom");
+    const result = await run();
+    expect(result.success).toBe(true);
+    expect(result.imageUrl).toContain("profile-photo-RAND.png");
+    expect(console.error).toHaveBeenCalled();
+  });
+
+  test("a provider error gives a plain message and keeps the detail in the log", async () => {
+    putError = new Error("Vercel Blob: This blob already exists, use `allowOverwrite: true`");
+    const result = await run();
+    expect(result).toEqual({ success: false, message: "Couldn't upload that photo. Try again." });
+    expect(console.error).toHaveBeenCalledWith(expect.any(String), putError);
+    expect(delCalls).toEqual([]);
   });
 });
