@@ -2,19 +2,20 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BinderFinderPattern } from "@/components/modules/QrCode/finder-patterns";
-import { QrCodeSvg, qrCenterBox } from "@/components/modules/QrCode/qr-code-svg";
+import { QrCodeSvg, qrCenterBox, qrModuleCount } from "@/components/modules/QrCode/qr-code-svg";
 import { STICKER_1X1 } from "@/lib/shipping/label-formats";
 import { buildDocument, printHtmlDocument } from "./print-html";
 import {
   buildOrderSticker,
   buildOrderStickers,
-  CAPTION_CODE_IN,
   flattenLogo,
   flattenPixels,
   printOrderSticker,
   printOrderStickers,
+  PRINTER_DPI,
   stickerCaptionFontPt,
   stickerCaptionLine,
+  stickerGeometry,
   stickerLogoSrc,
 } from "./order-sticker-html";
 
@@ -30,6 +31,13 @@ vi.mock("./print-html", async (importOriginal) => ({
 }));
 
 const URL_ = "https://neonbinder.io/track/AbCdEfGhIjKlMnOpQrStUv";
+/** A link long enough to need a bigger code (version 6 at level Q): 45 modules with the margin, not 41. */
+const URL_LONG = `${URL_}?utm=aaaaaaaaaaaa`;
+const codeRule = (css: string) => /\.nb-sticker-code \{([^}]*)\}/.exec(css)?.[1] ?? "";
+/** `name: Nin` from a rule or an inline style. */
+const inchesOf = (declarations: string, name: string) => Number(new RegExp(`(?:^|[;\\s])${name}:\\s*(-?[\\d.]+)in`).exec(declarations)?.[1]);
+/** The caption's code side in dots: whole by construction, so this is the proof. */
+const dotsOf = (inches: number) => inches * PRINTER_DPI;
 const LOGO = "https://storage.example/shop.png";
 const PNG = "data:image/png;base64,iVBORw0KGgo=";
 
@@ -49,11 +57,16 @@ describe("the sticker's page", () => {
     expect(html).toMatch(/html, body \{ width: 1in; height: 1in; overflow: hidden; \}/);
   });
 
-  it("pads the code 0.05in off every edge", async () => {
+  it("pads the sticker 0.05in, and sizes the code in whole printer dots inside the 0.9in it leaves", async () => {
     const { css } = await buildOrderSticker({ url: URL_ });
     expect(css).toContain("padding: 0.05in;");
-    expect(css).toContain("width: 0.9in;");
-    expect(css).toContain("height: 0.9in;");
+    const g = stickerGeometry(URL_, 0);
+    expect(g.sideIn).toBeLessThanOrEqual(0.9);
+    // Centred both ways, on a whole dot.
+    expect(g.leftIn).toBeCloseTo((1 - g.sideIn) / 2, 2);
+    expect(g.topIn).toBeCloseTo(g.leftIn, 6);
+    expect(g.leftIn * PRINTER_DPI).toBeCloseTo(Math.round(g.leftIn * PRINTER_DPI), 6);
+    expect(codeRule(css)).toMatch(/position: absolute;/);
   });
 
   it("carries no text at all when it has no caption", async () => {
@@ -66,13 +79,18 @@ describe("the sticker's page", () => {
     }
   });
 
-  it("with no caption the code is full size, exactly as before the caption existed", async () => {
+  it("with no caption the code is the largest whole-dot size that fits 0.9in (4 dots a module: 164 dots, 0.808in)", async () => {
     const plain = await buildOrderSticker({ url: URL_ });
     const blank = await buildOrderSticker({ url: URL_, caption: { platform: "eBay", orderNo: "  " } });
     expect(blank).toEqual(plain);
-    expect(plain.css).toMatch(/\.nb-sticker-code \{[^}]*width: 0\.9in;[^}]*height: 0\.9in;/);
-    expect(plain.css).not.toContain("flex");
+    const g = stickerGeometry(URL_, 0);
+    expect(g).toMatchObject({ dotsPerModule: 4, sideDots: 164 });
+    expect(g.sideIn).toBeCloseTo(164 / 203, 9);
+    expect(inchesOf(codeRule(plain.css), "width")).toBeCloseTo(g.sideIn, 4);
+    expect(inchesOf(codeRule(plain.css), "height")).toBeCloseTo(g.sideIn, 4);
     expect(plain.bodyHtml).toMatch(/^<div class="nb-sticker"><div class="nb-sticker-code"><svg/);
+    // One more dot a module would not fit the 0.9in (182 dots): 41 x 5 = 205.
+    expect(qrModuleCount({ data: URL_, errorCorrectionLevel: "Q" }) * 5).toBeGreaterThan(0.9 * PRINTER_DPI);
   });
 });
 
@@ -90,18 +108,48 @@ describe("the caption", () => {
     expect(code).toBeLessThan(caption);
     expect(bodyHtml.indexOf("</svg>")).toBeLessThan(caption);
     expect(bodyHtml.slice(code, caption)).toMatch(/<\/div>$/);
-    expect(css).toMatch(/\.nb-sticker \{[^}]*display: flex;[^}]*align-items: center;/);
+    expect(css).toMatch(/\.nb-sticker \{[^}]*position: relative;/);
     expect(ruleOf(css)).toMatch(/text-align: center;/);
+    expect(ruleOf(css)).toMatch(/width: 0\.9in;/);
   });
 
-  it("shrinks the code to a centred square of at least 0.74in, still square so the logo overlay stays aligned", async () => {
-    expect(CAPTION_CODE_IN).toBeGreaterThanOrEqual(0.74);
+  it("puts the code at the top, centred, exactly 4 printer dots a module (41 modules: 164 dots, 0.808in), still square so the logo overlay stays aligned", async () => {
     const { css, bodyHtml } = await buildOrderSticker({ url: URL_, logoUrl: PNG, caption: CAPTION });
-    expect(css).toMatch(new RegExp(`\\.nb-sticker-code \\{[^}]*width: ${CAPTION_CODE_IN}in;[^}]*height: ${CAPTION_CODE_IN}in;`));
-    expect(css).toMatch(/\.nb-sticker-code \{[^}]*flex: none;/);
-    const { start, size } = qrCenterBox({ data: URL_ });
+    const g = stickerGeometry(URL_, 1);
+    expect(g).toMatchObject({ dotsPerModule: 4, sideDots: 164 });
+    const rule = codeRule(css);
+    expect(inchesOf(rule, "width")).toBeCloseTo(164 / 203, 4);
+    expect(inchesOf(rule, "height")).toBeCloseTo(164 / 203, 4);
+    expect(dotsOf(inchesOf(rule, "width"))).toBeCloseTo(164, 1);
+    // Snapped to a dot, and the top is the 0.05in pad (10 dots).
+    expect(dotsOf(inchesOf(rule, "left"))).toBeCloseTo(Math.round(dotsOf(inchesOf(rule, "left"))), 1);
+    expect(dotsOf(inchesOf(rule, "top"))).toBeCloseTo(10, 1);
+    expect(inchesOf(rule, "left") * 2 + 164 / 203).toBeCloseTo(1, 1);
+    // The overlay is in % of the code box, from the code's own (Q) module count.
+    const { start, size } = qrCenterBox({ data: URL_, errorCorrectionLevel: "Q" });
     const pct = (n: number) => `${(n * 100).toFixed(3)}%`;
     expect(bodyHtml).toContain(`left:${pct(start)};top:${pct(start)};width:${pct(size)};height:${pct(size)}`);
+    expect(bodyHtml).not.toContain(`left:${pct(qrCenterBox({ data: URL_ }).start)};`);
+  });
+
+  it("takes a whole number of dots a module whatever the link: a longer link gets 3 dots, never a fraction", () => {
+    for (const url of [URL_, URL_LONG, `${URL_LONG}${"b".repeat(60)}`]) {
+      const modules = qrModuleCount({ data: url, errorCorrectionLevel: "Q" });
+      for (const lines of [0, 1, 2] as const) {
+        const g = stickerGeometry(url, lines);
+        expect(Number.isInteger(g.dotsPerModule)).toBe(true);
+        expect(g.sideDots).toBe(modules * g.dotsPerModule);
+        expect(g.sideIn * PRINTER_DPI).toBeCloseTo(g.sideDots, 9);
+        // Inside the content box with the caption strip still under it.
+        expect(g.topIn + g.sideIn + g.captionHeightIn).toBeLessThanOrEqual(0.95 + 1e-9);
+        // The next whole dot a module would not fit.
+        const next = modules * (g.dotsPerModule + 1);
+        expect(next / PRINTER_DPI + (lines === 0 ? 0 : 0.005 + ((lines - 1 + 1.06) * 4) / 72)).toBeGreaterThan(0.9);
+      }
+    }
+    expect(qrModuleCount({ data: URL_LONG, errorCorrectionLevel: "Q" })).toBe(45);
+    expect(stickerGeometry(URL_LONG, 0)).toMatchObject({ dotsPerModule: 4, sideDots: 180 });
+    expect(stickerGeometry(URL_LONG, 1)).toMatchObject({ dotsPerModule: 3, sideDots: 135 });
   });
 
   it("is plain black bold text on white: no opacity, filter, image or transparency", async () => {
@@ -116,6 +164,18 @@ describe("the caption", () => {
     expect(css).not.toMatch(/rgba|transparent/);
     expect(bodyHtml).not.toMatch(/filter|opacity/);
     expect(bodyHtml).not.toContain("<img");
+  });
+
+  it("the caption's strip is inside the page, under the code, and holds the type it is given", async () => {
+    const { css } = await buildOrderSticker({ url: URL_, caption: CAPTION });
+    const rule = ruleOf(css);
+    const g = stickerGeometry(URL_, 1);
+    expect(inchesOf(rule, "top")).toBeCloseTo(g.topIn + g.sideIn, 4);
+    expect(inchesOf(rule, "top") + inchesOf(rule, "height")).toBeCloseTo(0.95, 4);
+    const pt = Number(/font-size: ([\d.]+)pt;/.exec(rule)?.[1]);
+    const padTop = inchesOf(rule, "padding-top");
+    expect(padTop + (pt * 1.06) / 72).toBeLessThanOrEqual(inchesOf(rule, "height") + 1e-9);
+    expect(pt).toBeGreaterThanOrEqual(4);
   });
 
   it("escapes the platform and the order number, which a marketplace sent", async () => {
@@ -143,20 +203,47 @@ describe("the caption", () => {
     }
   });
 
-  it("sizes the type from the length: 8pt at most, 5pt at least", () => {
+  it("sizes the type from the length: 8pt at most, 4pt at least", () => {
     expect(stickerCaptionFontPt("BSC #1")).toEqual({ pt: 8, wraps: false });
+    expect(stickerCaptionFontPt("BSC #1", 5.5)).toEqual({ pt: 5.5, wraps: false });
     const mid = stickerCaptionFontPt("eBay #12-34567-89012");
     expect(mid.wraps).toBe(false);
-    expect(mid.pt).toBeGreaterThanOrEqual(5);
+    expect(mid.pt).toBeGreaterThanOrEqual(4);
     expect(mid.pt).toBeLessThan(8);
     let last = 8;
     for (let n = 1; n <= 40; n++) {
       const { pt, wraps } = stickerCaptionFontPt(`eBay #${"8".repeat(n)}`);
       expect(pt).toBeLessThanOrEqual(last);
-      expect(pt).toBeGreaterThanOrEqual(5);
-      if (wraps) expect(pt).toBe(5);
+      expect(pt).toBeGreaterThanOrEqual(4);
+      if (wraps) expect(pt).toBe(4);
       last = pt;
     }
+  });
+
+  it("a real 21-character BSC order number keeps its platform on ONE line at 4pt or more", async () => {
+    const bsc = { platform: "BSC", orderNo: "3B472K-8GHT20-51F33PQ" };
+    expect(bsc.orderNo).toHaveLength(21);
+    const line = stickerCaptionLine(bsc)!;
+    expect(line).toMatchObject({ text: "BSC #3B472K-8GHT20-51F33PQ", wraps: false });
+    expect(line.pt).toBeGreaterThanOrEqual(4);
+    // Bare, with no platform, it has more room still.
+    expect(stickerCaptionFontPt("#3B472K-8GHT20-51F33PQ")).toMatchObject({ wraps: false });
+    const { css, bodyHtml } = await buildOrderSticker({ url: URL_, caption: bsc });
+    expect(text(bodyHtml)).toBe("BSC #3B472K-8GHT20-51F33PQ");
+    expect(ruleOf(css)).toMatch(/white-space: nowrap;/);
+    expect(ruleOf(css)).toMatch(/font-size: 4pt;/);
+    // The 4pt line has the room: one line of 4pt and its air fit the strip.
+    const g = stickerGeometry(URL_, 1);
+    expect(0.005 + (4 * 1.06) / 72).toBeLessThanOrEqual(g.captionHeightIn);
+  });
+
+  it("never sets the type larger than the strip under the code holds (it would clip)", async () => {
+    const { css } = await buildOrderSticker({ url: URL_, caption: { platform: "BSC", orderNo: "1" } });
+    const g = stickerGeometry(URL_, 1);
+    expect(g.captionMaxPt).toBe(5.75);
+    expect(ruleOf(css)).toMatch(/font-size: 5.75pt;/);
+    // 1.06em of glyph reach (descenders) plus the air above fits the strip exactly or with room.
+    expect(0.005 + (5.75 * 1.06) / 72).toBeLessThanOrEqual(g.captionHeightIn);
   });
 
   describe("fits the width in three steps", () => {
@@ -165,38 +252,42 @@ describe("the caption", () => {
       expect(line).toMatchObject({ text: "eBay #12-34567-89012", wraps: false });
       const { css, bodyHtml } = await buildOrderSticker({ url: URL_, caption: CAPTION });
       expect(text(bodyHtml)).toBe("eBay #12-34567-89012");
-      expect(ruleOf(css)).toMatch(new RegExp(`font-size: ${line.pt}pt;`));
+      // Fitted to its text, then held to what the strip under the code holds.
+      expect(ruleOf(css)).toMatch(new RegExp(`font-size: ${Math.min(line.pt, stickerGeometry(URL_, 1).captionMaxPt)}pt;`));
       expect(ruleOf(css)).toMatch(/white-space: nowrap;/);
     });
 
     it("2: one too long for the platform drops it and prints #<number> alone on one line, fitted the same way", async () => {
-      const caption = { platform: "BuySportsCards", orderNo: "1234567890123" };
-      expect(stickerCaptionFontPt("BuySportsCards #1234567890123").wraps).toBe(true);
-      expect(stickerCaptionFontPt("#1234567890123").wraps).toBe(false);
+      const caption = { platform: "BuySportsCards", orderNo: "1234567890123456" };
+      expect(stickerCaptionFontPt("BuySportsCards #1234567890123456").wraps).toBe(true);
+      expect(stickerCaptionFontPt("#1234567890123456").wraps).toBe(false);
       const line = stickerCaptionLine(caption)!;
-      expect(line).toMatchObject({ text: "#1234567890123", wraps: false });
-      expect(line.pt).toBe(stickerCaptionFontPt("#1234567890123").pt);
+      expect(line).toMatchObject({ text: "#1234567890123456", wraps: false });
+      expect(line.pt).toBe(stickerCaptionFontPt("#1234567890123456").pt);
       const { css, bodyHtml } = await buildOrderSticker({ url: URL_, caption });
-      expect(text(bodyHtml)).toBe("#1234567890123");
+      expect(text(bodyHtml)).toBe("#1234567890123456");
       expect(bodyHtml).not.toContain("BuySportsCards");
       expect(ruleOf(css)).toMatch(/white-space: nowrap;/);
     });
 
-    it("3: only a number too long even alone wraps to a second line, at 5pt, and two lines fit inside the page", async () => {
-      const caption = { platform: "BuySportsCards", orderNo: "1234567890123456789012345" };
-      expect(stickerCaptionFontPt("#1234567890123456789012345").wraps).toBe(true);
+    it("3: only a number too long even alone wraps to a second line, at 4pt, and the code drops a whole-dot size so two lines fit inside the page", async () => {
+      const caption = { platform: "BuySportsCards", orderNo: "1".repeat(40) };
+      expect(stickerCaptionFontPt(`#${"1".repeat(40)}`).wraps).toBe(true);
       const { css, page, bodyHtml } = await buildOrderSticker({ url: URL_, caption });
-      expect(text(bodyHtml)).toBe("#1234567890123456789012345");
+      expect(text(bodyHtml)).toBe(`#${"1".repeat(40)}`);
       const rule = ruleOf(css);
-      expect(rule).toMatch(/font-size: 5pt;/);
+      expect(rule).toMatch(/font-size: 4pt;/);
       expect(rule).toMatch(/white-space: normal;/);
       expect(rule).toMatch(/overflow-wrap: anywhere;/);
-      // Padding + code + strip = the page; two 5pt lines (line-height 1) fit the strip.
-      const stripIn = Number(/height: ([\d.]+)in;/.exec(rule)?.[1]);
-      const padTopIn = Number(/padding-top: ([\d.]+)in;/.exec(rule)?.[1]);
-      expect(0.05 * 2 + CAPTION_CODE_IN + stripIn).toBeCloseTo(page.heightIn, 5);
-      expect(padTopIn + (2 * 5) / 72).toBeLessThanOrEqual(stripIn);
-      expect(padTopIn + 8 / 72).toBeLessThanOrEqual(stripIn);
+      const g = stickerGeometry(URL_, 2);
+      expect(g.dotsPerModule).toBe(3);
+      expect(g.dotsPerModule).toBeLessThan(stickerGeometry(URL_, 1).dotsPerModule);
+      expect(inchesOf(codeRule(css), "width")).toBeCloseTo(g.sideIn, 4);
+      // Pad + code + strip = the page edge less its pad; two 4pt lines (line-height 1) and the air fit the strip, none clipped.
+      const stripIn = inchesOf(rule, "height");
+      const padTopIn = inchesOf(rule, "padding-top");
+      expect(inchesOf(rule, "top") + stripIn).toBeCloseTo(page.heightIn - 0.05, 4);
+      expect(padTopIn + (2.06 * 4) / 72).toBeLessThanOrEqual(stripIn);
     });
 
     it("a blank platform prints #<number> alone", () => {
@@ -211,7 +302,7 @@ describe("the caption", () => {
 });
 
 describe("the code", () => {
-  it("is the sale QR's own: star dots at 0.85, the binder finders, margin 2, level H, centre cleared and padded", async () => {
+  it("is the sale QR's own, but at level Q: star dots at 0.85, the binder finders, margin 2, centre cleared and padded", async () => {
     const { bodyHtml } = await buildOrderSticker({ url: URL_, logoUrl: PNG });
     const reference = renderToStaticMarkup(
       createElement(QrCodeSvg, {
@@ -220,10 +311,16 @@ describe("the code", () => {
         dotShape: "star",
         dotScale: 0.85,
         finderPattern: BinderFinderPattern,
+        errorCorrectionLevel: "Q",
         clearCenter: true,
       }),
     );
     expect(bodyHtml).toContain(reference);
+    // Not the sale QR's level H: that is a version bigger, and 4 dots a module would not fit the page.
+    const atH = renderToStaticMarkup(
+      createElement(QrCodeSvg, { data: URL_, size: 800, dotShape: "star", dotScale: 0.85, finderPattern: BinderFinderPattern, clearCenter: true }),
+    );
+    expect(bodyHtml).not.toContain(atH);
     // With no logo it is the same code, with the Mark's group added inside the cleared centre.
     const noLogo = (await buildOrderSticker({ url: URL_ })).bodyHtml;
     expect(noLogo.replace(/<g class="nb-sticker-mark">.*?<\/g><\/g>/, "")).toBe(bodyHtml.replace(/<img[^>]*>/, ""));
@@ -231,7 +328,7 @@ describe("the code", () => {
     expect(bodyHtml).toContain("<path");
     expect(bodyHtml).not.toContain("<circle");
     expect(bodyHtml).toContain('fill="#00D558"');
-    // The reference is only the pattern if the defaults are: margin 2, level H.
+    // The default level stays H for every other caller (/print/qr); the sticker asks for Q.
     const level = (l: "L" | "M" | "Q" | "H") =>
       renderToStaticMarkup(createElement(QrCodeSvg, { data: URL_, dotShape: "star", dotScale: 0.85, clearCenter: true, errorCorrectionLevel: l }));
     const defaults = renderToStaticMarkup(createElement(QrCodeSvg, { data: URL_, dotShape: "star", dotScale: 0.85, clearCenter: true }));
@@ -273,7 +370,7 @@ describe("the centre", () => {
   it("lays a logo as an HTML <img> over the cleared zone", async () => {
     const { bodyHtml } = await buildOrderSticker({ url: URL_, logoUrl: PNG });
     expect(centreImg(bodyHtml)).toBe(PNG);
-    const { start, size } = qrCenterBox({ data: URL_ });
+    const { start, size } = qrCenterBox({ data: URL_, errorCorrectionLevel: "Q" });
     const pct = (n: number) => `${(n * 100).toFixed(3)}%`;
     expect(bodyHtml).toContain(`left:${pct(start)};top:${pct(start)};width:${pct(size)};height:${pct(size)}`);
     // The zone sits in the middle of the code and is a 0.3 share of the data area.
@@ -510,7 +607,7 @@ describe("flattenLogo and printing it", () => {
 
 describe("many stickers in one document (the Pick List's Print QR stickers)", () => {
   const URL_B = "https://neonbinder.io/track/ZyXwVuTsRqPoNmLkJiHgFe";
-  const pagesOf = (html: string) => html.match(/<div class="nb-sticker( nb-sticker-captioned)?">/g) ?? [];
+  const pagesOf = (html: string) => html.match(/<div class="nb-sticker">/g) ?? [];
   const captions = (html: string) => [...html.matchAll(/<div class="nb-sticker-caption"[^>]*>([\s\S]*?)<\/div>/g)].map((m) => m[1]);
 
   it("is one 1in page per sticker, in the order given, each with its own code", async () => {
@@ -524,7 +621,7 @@ describe("many stickers in one document (the Pick List's Print QR stickers)", ()
     expect(doc.bodyHtml.match(/<svg\b/g)).toHaveLength(2);
     expect(captions(doc.bodyHtml)).toEqual(["eBay #12-34567", "BSC #100245"]);
     // Different links draw different codes.
-    const [a, b] = doc.bodyHtml.split(/(?=<div class="nb-sticker)/);
+    const [a, b] = doc.bodyHtml.split(/(?=<div class="nb-sticker">)/);
     expect(a).not.toBe(b);
     const html = buildDocument(doc);
     expect(html).toMatch(/@page\s*\{\s*size: 1in 1in;\s*margin: 0;/);
@@ -544,11 +641,14 @@ describe("many stickers in one document (the Pick List's Print QR stickers)", ()
       { url: URL_, caption: { platform: "eBay", orderNo: "1" } },
       { url: URL_B, caption: { platform: "MySlabs", orderNo: "12-34567-89012" } },
     ]);
-    const sizes = [...bodyHtml.matchAll(/class="nb-sticker-caption" style="font-size:([\d.]+)pt;white-space:(\w+)"/g)].map((m) => [Number(m[1]), m[2]]);
+    const sizes = [...bodyHtml.matchAll(/class="nb-sticker-caption" style="[^"]*;font-size:([\d.]+)pt;white-space:(\w+)"/g)].map((m) => [Number(m[1]), m[2]]);
     expect(sizes).toHaveLength(2);
-    expect(sizes[0][0]).toBe(stickerCaptionFontPt("eBay #1").pt);
-    expect(sizes[1][0]).toBe(stickerCaptionFontPt("MySlabs #12-34567-89012").pt);
+    // Each is fitted to its own text, then held to what the strip under the code holds.
+    const holds = stickerGeometry(URL_, 1).captionMaxPt;
+    expect(sizes[0][0]).toBe(Math.min(stickerCaptionFontPt("eBay #1").pt, holds));
+    expect(sizes[1][0]).toBe(Math.min(stickerCaptionFontPt("MySlabs #12-34567-89012").pt, holds));
     expect(sizes[0][0]).toBeGreaterThan(sizes[1][0] as number);
+    for (const [pt] of sizes) expect(pt).toBeGreaterThanOrEqual(4);
   });
 
   it("drops the platform or wraps on a long number, per page", async () => {
@@ -562,18 +662,41 @@ describe("many stickers in one document (the Pick List's Print QR stickers)", ()
     expect(bodyHtml).toContain("white-space:nowrap");
   });
 
-  it("keeps a page with no caption full size beside a captioned one", async () => {
+  it("keeps a page with no caption beside a captioned one: each is its own whole-dot size", async () => {
     const { bodyHtml } = await buildOrderStickers([
       { url: URL_, caption: { platform: "eBay", orderNo: "7" } },
       { url: URL_B, caption: { platform: "eBay", orderNo: "  " } },
       { url: URL_ },
     ]);
-    expect(pagesOf(bodyHtml)).toEqual([
-      '<div class="nb-sticker nb-sticker-captioned">',
-      '<div class="nb-sticker">',
-      '<div class="nb-sticker">',
-    ]);
+    expect(pagesOf(bodyHtml)).toHaveLength(3);
     expect(captions(bodyHtml)).toEqual(["eBay #7"]);
+    const boxes = [...bodyHtml.matchAll(/class="nb-sticker-code" style="([^"]*)"/g)].map((m) => m[1]);
+    expect(boxes).toHaveLength(3);
+    const top = (box: string) => dotsOf(inchesOf(box, "top"));
+    expect(top(boxes[0])).toBeCloseTo(10, 1);
+    // No caption: centred down the page as well as across.
+    expect(top(boxes[1])).toBeCloseTo(dotsOf(inchesOf(boxes[1], "left")), 1);
+    expect(top(boxes[1])).toBeGreaterThan(10);
+  });
+
+  it("sizes every page's code to its own link, in whole dots, with or without a caption", async () => {
+    const { bodyHtml } = await buildOrderStickers([
+      { url: URL_, caption: { platform: "eBay", orderNo: "7" } },
+      { url: URL_LONG, caption: { platform: "eBay", orderNo: "7" } },
+      { url: URL_LONG },
+      { url: URL_ },
+    ]);
+    const sides = [...bodyHtml.matchAll(/class="nb-sticker-code" style="[^"]*width:([\d.]+)in/g)].map((m) => Math.round(dotsOf(Number(m[1])) * 10) / 10);
+    expect(sides).toEqual([164, 135, 180, 164]);
+  });
+
+  it("lays each page's logo over its own code's centre, from that code's level-Q box", async () => {
+    const { bodyHtml } = await buildOrderStickers([{ url: URL_ }, { url: URL_LONG }], PNG);
+    const pct = (n: number) => `${(n * 100).toFixed(3)}%`;
+    for (const url of [URL_, URL_LONG]) {
+      const { start, size } = qrCenterBox({ data: url, errorCorrectionLevel: "Q" });
+      expect(bodyHtml).toContain(`left:${pct(start)};top:${pct(start)};width:${pct(size)};height:${pct(size)}`);
+    }
   });
 
   it("escapes every page's caption, which a marketplace sent", async () => {

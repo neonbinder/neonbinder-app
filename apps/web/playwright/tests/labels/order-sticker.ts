@@ -174,7 +174,7 @@ export async function printOrderSticker(
   const captionWraps = captionCss ? /white-space: normal;/.test(captionCss) : null;
   if (caption !== null) {
     expect(caption, "the caption ends with the order's number").toMatch(new RegExp(`#${escapeRe(orderNo)}$`));
-    expect(captionPt, "the caption is 5 to 8pt").toBeGreaterThanOrEqual(5);
+    expect(captionPt, "the caption is 4 to 8pt").toBeGreaterThanOrEqual(4);
     expect(captionPt).toBeLessThanOrEqual(8);
   }
 

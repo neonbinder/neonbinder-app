@@ -28,7 +28,7 @@ export async function stickersDocument(page: Page): Promise<string> {
 /** Each sticker's own markup, in print order. */
 export function stickerPages(html: string): string[] {
   const body = html.slice(html.indexOf("<body>") + "<body>".length, html.lastIndexOf("</body>"));
-  return body.split(/(?=<div class="nb-sticker(?: nb-sticker-captioned)?">)/).filter((p) => p.trim() !== "");
+  return body.split(/(?=<div class="nb-sticker">)/).filter((p) => p.trim() !== "");
 }
 
 /** The line printed under one page's code, as printed; `null` when it has none. */

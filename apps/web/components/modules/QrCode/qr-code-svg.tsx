@@ -35,6 +35,23 @@ interface QrCodeSvgProps {
 }
 
 /**
+ * How many modules wide the drawn code is, quiet-zone margin included (the
+ * SVG's side is this many cells). It follows the data and the error correction
+ * level: the order sticker's 50-byte link is 45 at level H and 41 at level Q. A
+ * caller that must land each module on whole printer dots sizes from it.
+ */
+export function qrModuleCount({
+  data,
+  margin = 2,
+  errorCorrectionLevel = "H",
+}: Pick<QrCodeSvgProps, "data" | "margin" | "errorCorrectionLevel">): number {
+  const qr = qrcode(0, errorCorrectionLevel);
+  qr.addData(data);
+  qr.make();
+  return qr.getModuleCount() + margin * 2;
+}
+
+/**
  * Where the cleared centre sits, as fractions of the SVG's side (so it holds at
  * any rendered size): `start` is the left and top edge, `size` the width and
  * height of the square the centre image or text fills (the white pad is half a

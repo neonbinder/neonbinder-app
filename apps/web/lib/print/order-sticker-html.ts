@@ -2,30 +2,47 @@
  * NEO-810 — the order QR sticker, as a printable page.
  *
  * A 1×1 inch thermal sticker that goes inside the envelope. The code is drawn
- * exactly as the sale QR on `/print/qr` is (`QrCodeSvg`: star dots at 0.85, the
- * binder finder pattern, margin 2, error correction H, the centre zone left at
- * its default 0.3 of the side), with one change: the dollar amount in the
- * middle is replaced by the shop's logo, or the NeonBinder Mark when the shop
- * has none.
+ * the way the sale QR on `/print/qr` is (`QrCodeSvg`: star dots at 0.85, the
+ * binder finder pattern with its clasp, margin 2, the centre zone left at its
+ * default 0.3 of the side), with two changes: the dollar amount in the middle is
+ * replaced by the shop's logo, or the NeonBinder Mark when the shop has none; and
+ * the error correction is Q, not H, so the code is a size smaller and each
+ * module can be bigger (next section).
+ *
+ * ## Why error correction Q, and a side of whole printer dots
+ * The thermal head prints 203 dots to the inch, one 1-bit dot each. A star dot
+ * is smaller than its module, so on a few dots a module the stars blur into a
+ * smear and a phone cannot find the code. Measured on real paper (Jason's test
+ * sheet, 2026-12): at H the 50-byte link is version 6, 45 modules with the
+ * margin, so the 0.74in a caption leaves is ~3.3 dots a module and does not
+ * scan; at Q it is version 5, 41 modules, and 4 dots a module (164 dots,
+ * 0.808in) scans with the stars and the full binder finder unchanged. So
+ * `stickerGeometry` sizes the side from the real module count
+ * (`qrModuleCount`) as a WHOLE number of printer dots a module (never a
+ * fraction, which rounds every module edge differently) and snaps the code's
+ * left and top to a dot too. It takes the most dots a module that fit the
+ * space: at least 4 for today's links, fewer only for a link long enough to
+ * need a bigger version. `/print/qr` and every other caller stay at H.
  *
  * ## One line of text under the code (the caption)
  * So a buyer knows what they are holding when they scan it, the sticker can
  * carry one line naming the marketplace and its order number (`eBay #12-34567`).
- * The code shrinks to `CAPTION_CODE_IN` square and sits centred, and the
- * caption takes the strip under it: plain black bold sans text on white (no
- * opacity, filter or image, so it stays 1-bit like the rest). The font is sized
- * from the caption's length (`stickerCaptionFontPt`, 5-8pt) to stay on one
- * line. If `<Marketplace> #<number>` is too wide even at 5pt the marketplace is
+ * The code keeps the top of the sticker and the caption takes the strip under
+ * it, about 0.09in: plain black bold sans text on white (no opacity, filter or
+ * image, so it stays 1-bit like the rest). The font is sized from the caption's
+ * length (`stickerCaptionFontPt`, 4pt up to what the strip holds) to stay on one
+ * line. If `<Marketplace> #<number>` is too wide even at 4pt the marketplace is
  * dropped and `#<number>` stands alone (`stickerCaptionLine`); only if that is
- * still too wide does it wrap to a second line (never clipped), and the strip
- * is tall enough for two. No caption prints the code full size.
+ * still too wide does it wrap to a second line, and then the code drops to the
+ * next smaller whole-dot size so two lines fit inside the page (never clipped).
+ * No caption centres the code at the largest whole-dot size that fits 0.9in.
  * The order number comes from a marketplace, so it is escaped as text.
  *
  * ## Many stickers, one print (the Pick List's "Print QR stickers")
  * `buildOrderStickers` lays a run of stickers out as one document, one 1in page
  * each (`break-after: page` on every sticker but the last, so no blank page
- * follows). Each page is the single sticker's markup with its own caption fitted
- * to its own order (type size and wrapping inline on the page); the shop's logo
+ * follows). Each page is the single sticker's markup with its own code size and
+ * caption fitted to its own order (boxes, type size and wrapping inline on the page); the shop's logo
  * is flattened once (`printOrderStickers`) and the same image sits on every page.
  *
  * ## Nothing in the centre relies on transparency, a CSS filter or dithering
@@ -59,7 +76,7 @@
 
 import { createElement } from "react";
 import { BinderFinderPattern } from "@/components/modules/QrCode/finder-patterns";
-import { QrCodeSvg, qrCenterBox } from "@/components/modules/QrCode/qr-code-svg";
+import { QrCodeSvg, qrCenterBox, qrModuleCount } from "@/components/modules/QrCode/qr-code-svg";
 import { STICKER_1X1 } from "@/lib/shipping/label-formats";
 import { printHtmlDocument, type PrintHtmlDocumentOptions } from "./print-html";
 
@@ -129,13 +146,71 @@ function MarkCenter({ x, y, size }: { x: number; y: number; size: number }) {
 
 const CONTENT_IN = STICKER_1X1.widthIn - STICKER_1X1.paddingIn * 2;
 
-/** The code's side with a caption under it: the content box less the caption strip (two lines of the smallest type, and a hair of air). */
-export const CAPTION_CODE_IN = 0.74;
-const CAPTION_STRIP_IN = CONTENT_IN - CAPTION_CODE_IN;
-/** The caption's type range in points, and the width it may fill. */
-const CAPTION_MIN_PT = 5;
+/** The thermal head's resolution: the sticker's code is sized in these dots. */
+export const PRINTER_DPI = 203;
+/** The sticker's error correction: Q (not the sale QR's H) so the code is smaller and its modules bigger. */
+export const STICKER_EC_LEVEL = "Q" as const;
+/** The caption's type range in points; the strip may hold less than the top (`StickerGeometry.captionMaxPt`). */
+const CAPTION_MIN_PT = 4;
 const CAPTION_MAX_PT = 8;
+/** Air above the caption's text; the code's own two-module quiet zone already sits above it. */
+const CAPTION_PAD_TOP_IN = 0.005;
+/**
+ * How far below a line's top its glyphs reach, in em, at `line-height: 1` in
+ * Arial or Liberation Sans (Chromium measured 1.0585: the descender of `y`
+ * hangs past the line box). A strip shorter than this clips the descenders.
+ */
+const CAPTION_REACH_EM = 1.06;
 const CONTENT_PT = CONTENT_IN * 72;
+
+/** Where everything sits on one sticker, in inches from the page's top left. The code's box is a whole number of printer dots. */
+export interface StickerGeometry {
+  /** Printer dots across one module of the code. */
+  dotsPerModule: number;
+  /** The code's side in printer dots (`modules * dotsPerModule`) and inches. */
+  sideDots: number;
+  sideIn: number;
+  leftIn: number;
+  topIn: number;
+  /** The caption's box under the code (zero height with no caption), and the largest type that stays inside it on one line. */
+  captionTopIn: number;
+  captionHeightIn: number;
+  captionMaxPt: number;
+}
+
+const dotsToIn = (dots: number) => dots / PRINTER_DPI;
+
+/**
+ * The code's size and place for one link: the most whole printer dots a module
+ * that leave room for `lines` lines of caption (0, 1, or 2 at the smallest type, descenders included)
+ * inside the content box, from the real module count at level Q. The left and
+ * top are snapped to a dot: centred across; at the top with a caption, centred
+ * down without one.
+ */
+export function stickerGeometry(url: string, lines: 0 | 1 | 2): StickerGeometry {
+  const modules = qrModuleCount({ data: url, errorCorrectionLevel: STICKER_EC_LEVEL });
+  const reservedIn = lines === 0 ? 0 : CAPTION_PAD_TOP_IN + ((lines - 1 + CAPTION_REACH_EM) * CAPTION_MIN_PT) / 72;
+  const fitDots = Math.floor((CONTENT_IN - reservedIn) * PRINTER_DPI + 1e-6);
+  const dotsPerModule = Math.max(1, Math.floor(fitDots / modules));
+  const sideDots = dotsPerModule * modules;
+  const pageDots = Math.round(STICKER_1X1.widthIn * PRINTER_DPI);
+  const padDots = Math.round(STICKER_1X1.paddingIn * PRINTER_DPI);
+  const leftDots = Math.round((pageDots - sideDots) / 2);
+  const topDots = lines === 0 ? leftDots : padDots;
+  const captionTopIn = lines === 0 ? 0 : dotsToIn(topDots + sideDots);
+  const captionHeightIn = lines === 0 ? 0 : STICKER_1X1.heightIn - STICKER_1X1.paddingIn - captionTopIn;
+  const holds = Math.floor(((captionHeightIn - CAPTION_PAD_TOP_IN) * 72 * 4) / CAPTION_REACH_EM + 1e-6) / 4;
+  return {
+    dotsPerModule,
+    sideDots,
+    sideIn: dotsToIn(sideDots),
+    leftIn: dotsToIn(leftDots),
+    topIn: dotsToIn(topDots),
+    captionTopIn,
+    captionHeightIn,
+    captionMaxPt: Math.min(CAPTION_MAX_PT, Math.max(CAPTION_MIN_PT, holds)),
+  };
+}
 
 /** Rough advance of a bold Arial/Helvetica glyph in em, for fitting the line to the width. */
 function glyphEm(ch: string): number {
@@ -158,53 +233,86 @@ const squash = (raw: string | undefined) => (raw ?? "").replace(/\s+/g, " ").tri
 
 /**
  * The type size for one line of text in points: as large as keeps it on one
- * line, between 5 and 8pt. `wraps` when even 5pt is too wide.
+ * line, between 4pt and `maxPt` (8). `wraps` when even 4pt is too wide.
  */
-export function stickerCaptionFontPt(text: string): { pt: number; wraps: boolean } {
+export function stickerCaptionFontPt(text: string, maxPt: number = CAPTION_MAX_PT): { pt: number; wraps: boolean } {
   let em = 0;
   for (const ch of text) em += glyphEm(ch);
   em *= 1.04; // headroom: a different bold sans on another machine runs a little wider
   const fit = Math.floor((CONTENT_PT / em) * 4) / 4;
   if (fit < CAPTION_MIN_PT) return { pt: CAPTION_MIN_PT, wraps: true };
-  return { pt: Math.min(CAPTION_MAX_PT, fit), wraps: false };
+  return { pt: Math.min(maxPt, fit), wraps: false };
 }
 
 /**
  * The line that prints, and its type. `<Platform> #<order no>` on one line if
- * it fits at 5pt or more; if not, the platform is dropped and `#<order no>`
+ * it fits at 4pt or more; if not, the platform is dropped and `#<order no>`
  * stands alone, fitted the same way; only if that still does not fit does it
  * wrap (the number alone, on two lines). `undefined` when there is no number.
  */
 export function stickerCaptionLine(
   caption: StickerCaption | undefined,
+  maxPt: number = CAPTION_MAX_PT,
 ): { text: string; pt: number; wraps: boolean } | undefined {
   const orderNo = squash(caption?.orderNo);
   if (!caption || !orderNo) return undefined;
   const platform = squash(caption.platform);
   if (platform) {
     const full = `${platform} #${orderNo}`;
-    const font = stickerCaptionFontPt(full);
+    const font = stickerCaptionFontPt(full, maxPt);
     if (!font.wraps) return { text: full, ...font };
   }
   const bare = `#${orderNo}`;
-  return { text: bare, ...stickerCaptionFontPt(bare) };
+  return { text: bare, ...stickerCaptionFontPt(bare, maxPt) };
 }
 
-function stickerCss(caption: { pt: number; wraps: boolean } | undefined): string {
-  const side = caption ? CAPTION_CODE_IN : CONTENT_IN;
+/** A sticker's caption (what prints and its type) and where the code and caption sit. */
+interface StickerLayout {
+  caption: { text: string; pt: number; wraps: boolean } | undefined;
+  geometry: StickerGeometry;
+}
+
+/**
+ * Fit one sticker: whether the caption wraps decides how much room the code
+ * leaves it, and the room left decides the largest type the one line may have.
+ */
+function stickerLayout(url: string, asked: StickerCaption | undefined): StickerLayout {
+  const line = stickerCaptionLine(asked);
+  const geometry = stickerGeometry(url, !line ? 0 : line.wraps ? 2 : 1);
+  const caption = line && !line.wraps ? { ...line, pt: Math.min(line.pt, geometry.captionMaxPt) } : line;
+  return { caption, geometry };
+}
+
+const inches = (n: number) => `${n.toFixed(5)}in`;
+
+/** The code's box as declarations, so one rule (a single sticker) or one `style` attribute (a page of a run) carries it. */
+function codeBoxDeclarations(g: StickerGeometry): string {
+  return `left:${inches(g.leftIn)};top:${inches(g.topIn)};width:${inches(g.sideIn)};height:${inches(g.sideIn)}`;
+}
+
+/** The caption's box as declarations. */
+function captionBoxDeclarations(g: StickerGeometry): string {
+  return `top:${inches(g.captionTopIn)};height:${inches(g.captionHeightIn)}`;
+}
+
+/** `a:1;b:2` as one declaration a line, for the stylesheet. */
+const onePerLine = (declarations: string) => declarations.split(";").join(";\n        ");
+
+function stickerCss({ caption, geometry }: StickerLayout): string {
   return `
       html, body { width: ${STICKER_1X1.widthIn}in; height: ${STICKER_1X1.heightIn}in; overflow: hidden; }
       .nb-sticker {
+        position: relative;
         box-sizing: border-box;
         width: ${STICKER_1X1.widthIn}in;
         height: ${STICKER_1X1.heightIn}in;
         padding: ${STICKER_1X1.paddingIn}in;
-        background: #fff;${caption ? "\n        display: flex;\n        flex-direction: column;\n        align-items: center;" : ""}
+        background: #fff;
       }
+      /* The code is a whole number of printer dots, snapped to a dot (stickerGeometry). */
       .nb-sticker-code {
-        position: relative;
-        width: ${side}in;
-        height: ${side}in;${caption ? "\n        flex: none;" : ""}
+        position: absolute;
+        ${onePerLine(codeBoxDeclarations(geometry))};
       }
       .nb-sticker-code svg { display: block; width: 100%; height: 100%; }
       /* Thermal is 1-bit: the binder finder pattern's two neon fills print black, as on /print/qr. */
@@ -213,12 +321,14 @@ function stickerCss(caption: { pt: number; wraps: boolean } | undefined): string
       .nb-sticker-logo { position: absolute; display: block; object-fit: contain; background: #fff; image-rendering: pixelated; }${
         caption
           ? `
-      /* The line under the code: plain black bold text on white. It wraps to a second line rather than clip; the strip holds two. */
+      /* The line under the code: plain black bold text on white. It wraps to a second line rather than clip; the code gives it room for two then. */
       .nb-sticker-caption {
+        position: absolute;
+        left: ${STICKER_1X1.paddingIn}in;
+        ${onePerLine(captionBoxDeclarations(geometry))};
         box-sizing: border-box;
         width: ${CONTENT_IN}in;
-        height: ${CAPTION_STRIP_IN.toFixed(2)}in;
-        padding-top: 0.015in;
+        padding-top: ${CAPTION_PAD_TOP_IN}in;
         overflow: hidden;
         text-align: center;
         color: #000;
@@ -257,13 +367,14 @@ function stickerCode(url: string, src: string | undefined, renderToStaticMarkup:
       dotShape: "star",
       dotScale: DOT_SCALE,
       finderPattern: BinderFinderPattern,
+      errorCorrectionLevel: STICKER_EC_LEVEL,
       // A logo: clear the centre and lay the <img> over it. None: the Mark is drawn in the SVG.
       ...(src
         ? { clearCenter: true }
         : { renderCenter: (box: { x: number; y: number; size: number }) => createElement(MarkCenter, box) }),
     }),
   );
-  const { start, size } = qrCenterBox({ data: url });
+  const { start, size } = qrCenterBox({ data: url, errorCorrectionLevel: STICKER_EC_LEVEL });
   const pct = (n: number) => `${(n * 100).toFixed(3)}%`;
   const img = src
     ? `<img class="nb-sticker-logo" src="${escapeAttr(src)}" alt="" ` +
@@ -279,14 +390,15 @@ function stickerCode(url: string, src: string | undefined, renderToStaticMarkup:
 export async function buildOrderSticker(options: OrderStickerOptions): Promise<PrintHtmlDocumentOptions> {
   const { renderToStaticMarkup } = await import("react-dom/server");
   const { svg, img } = stickerCode(options.url, stickerLogoSrc(options.logoUrl), renderToStaticMarkup);
-  const caption = stickerCaptionLine(options.caption);
+  const layout = stickerLayout(options.url, options.caption);
+  const { caption } = layout;
   return {
     title: "Order QR sticker",
     bodyHtml:
       `<div class="nb-sticker"><div class="nb-sticker-code">${svg}${img}</div>` +
       (caption ? `<div class="nb-sticker-caption">${escapeAttr(caption.text)}</div>` : "") +
       `</div>`,
-    css: stickerCss(caption),
+    css: stickerCss(layout),
     page: { widthIn: STICKER_1X1.widthIn, heightIn: STICKER_1X1.heightIn },
   };
 }
@@ -298,17 +410,18 @@ export interface OrderStickerPage {
 }
 
 /**
- * The CSS for a run of stickers in one document: the one-sticker rules, with the
- * caption's layout on a modifier class (a page with no caption keeps its code full
- * size) and its type size and wrapping inline on each page, since every caption
- * fits on its own. Each sticker is its own page: `break-after: page` on all but the
- * last, so the roll never feeds a blank sticker at the end. `html, body` carry no
- * fixed height here, or only the first page would show.
+ * The CSS for a run of stickers in one document: the one-sticker rules, with
+ * each page's code box and caption box (and the caption's type size and
+ * wrapping) inline, since every link and caption fits on its own. Each sticker is
+ * its own page: `break-after: page` on all but the last, so the roll never feeds
+ * a blank sticker at the end. `html, body` carry no fixed height here, or only
+ * the first page would show.
  */
 function stickersCss(): string {
   return `
       html, body { width: ${STICKER_1X1.widthIn}in; }
       .nb-sticker {
+        position: relative;
         box-sizing: border-box;
         width: ${STICKER_1X1.widthIn}in;
         height: ${STICKER_1X1.heightIn}in;
@@ -320,24 +433,19 @@ function stickersCss(): string {
         break-inside: avoid;
       }
       .nb-sticker:last-child { break-after: auto; page-break-after: auto; }
-      .nb-sticker-captioned { display: flex; flex-direction: column; align-items: center; }
-      .nb-sticker-code {
-        position: relative;
-        width: ${CONTENT_IN}in;
-        height: ${CONTENT_IN}in;
-      }
-      .nb-sticker-captioned .nb-sticker-code { width: ${CAPTION_CODE_IN}in; height: ${CAPTION_CODE_IN}in; flex: none; }
+      .nb-sticker-code { position: absolute; }
       .nb-sticker-code svg { display: block; width: 100%; height: 100%; }
       /* Thermal is 1-bit: the binder finder pattern's two neon fills print black, as on /print/qr. */
       .nb-sticker-code svg rect[fill="#00D558"], .nb-sticker-code svg rect[fill="#00C2FF"] { fill: #000000 !important; }
       /* The logo is flattened to opaque 1-bit black and white in JS (flattenLogo): no filter, no opacity, no transparency, and never resampled. */
       .nb-sticker-logo { position: absolute; display: block; object-fit: contain; background: #fff; image-rendering: pixelated; }
-      /* The line under the code: plain black bold text on white; its size and wrapping are set on each page. */
+      /* The line under the code: plain black bold text on white; its box, size and wrapping are set on each page. */
       .nb-sticker-caption {
+        position: absolute;
+        left: ${STICKER_1X1.paddingIn}in;
         box-sizing: border-box;
         width: ${CONTENT_IN}in;
-        height: ${CAPTION_STRIP_IN.toFixed(2)}in;
-        padding-top: 0.015in;
+        padding-top: ${CAPTION_PAD_TOP_IN}in;
         overflow: hidden;
         text-align: center;
         color: #000;
@@ -351,9 +459,9 @@ function stickersCss(): string {
 
 /**
  * Many stickers as one print document, one 1in page each, in the order given.
- * Each page is the single sticker's markup, with its own caption fitted to its
- * own order. `logoUrl` is shared by every page and printed as it is (pass
- * `flattenLogo`'s result, flattened once).
+ * Each page is the single sticker's markup, with its own code size and its own
+ * caption fitted to its own order. `logoUrl` is shared by every page and printed
+ * as it is (pass `flattenLogo`'s result, flattened once).
  */
 export async function buildOrderStickers(
   stickers: readonly OrderStickerPage[],
@@ -363,10 +471,12 @@ export async function buildOrderStickers(
   const src = stickerLogoSrc(logoUrl);
   const pages = stickers.map(({ url, caption: asked }) => {
     const { svg, img } = stickerCode(url, src, renderToStaticMarkup);
-    const caption = stickerCaptionLine(asked);
-    const style = caption ? ` style="font-size:${caption.pt}pt;white-space:${caption.wraps ? "normal" : "nowrap"}"` : "";
+    const { caption, geometry } = stickerLayout(url, asked);
+    const style = caption
+      ? ` style="${captionBoxDeclarations(geometry)};font-size:${caption.pt}pt;white-space:${caption.wraps ? "normal" : "nowrap"}"`
+      : "";
     return (
-      `<div class="${caption ? "nb-sticker nb-sticker-captioned" : "nb-sticker"}"><div class="nb-sticker-code">${svg}${img}</div>` +
+      `<div class="nb-sticker"><div class="nb-sticker-code" style="${codeBoxDeclarations(geometry)}">${svg}${img}</div>` +
       (caption ? `<div class="nb-sticker-caption"${style}>${escapeAttr(caption.text)}</div>` : "") +
       `</div>`
     );
