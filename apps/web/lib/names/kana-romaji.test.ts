@@ -19,6 +19,19 @@ describe("romanizeKanaName: order and the plan's cases", () => {
     expect(name("いのうえ・あきら")).toBe("Akira Inoue");
   });
 
+  test("う before い is a long vowel and is dropped: こういち, しょういち, りょういち", () => {
+    expect(name("おかだ・こういちろう")).toBe("Koichiro Okada");
+    expect(name("いしづか・しょういちろう")).toBe("Shoichiro Ishizuka");
+    expect(name("かわ・りょういち")).toBe("Ryoichi Kawa");
+    expect(name("そういち")).toBe("Soichi");
+  });
+
+  test("う before え, お or あ after an o-sound stays a syllable", () => {
+    expect(name("いのうえ・あきら")).toBe("Akira Inoue");
+    expect(name("かのうお")).toBe("Kanouo");
+    expect(name("こうあ")).toBe("Koua");
+  });
+
   test("the kana test names romanize with the invented spellings", () => {
     expect(name("かわさき・ともや")).toBe("Tomoya Kawasaki");
   });
@@ -57,6 +70,12 @@ describe("romanizeKanaName: aliases carry the dropped long vowels", () => {
       ].sort(),
     );
     expect(new Set(r?.aliases).size).toBe(r?.aliases.length);
+  });
+
+  test("こういち drops the う; the written-out spellings are aliases", () => {
+    const r = romanizeKanaName("おかだ・こういちろう");
+    expect(r?.name).toBe("Koichiro Okada");
+    expect(r?.aliases).toEqual(["Kouichirou Okada", "Kohichiroh Okada"]);
   });
 
   test("いのうえ keeps its う, so it has no alias", () => {

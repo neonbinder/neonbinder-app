@@ -54,6 +54,8 @@ const YOON_STEM: Readonly<Record<string, string>> = {
 const SMALL_YA: Readonly<Record<string, string>> = { ゃ: "a", ゅ: "u", ょ: "o" };
 
 const VOWEL_KANA = new Set(["あ", "い", "う", "え", "お"]);
+/** The kana after which an o-sound's う is kept as its own syllable. */
+const O_UU_STAYS_BEFORE = new Set(["あ", "え", "お"]);
 
 type Syllable = {
   /** Romaji as written; "" for a dropped long vowel. */
@@ -94,14 +96,17 @@ function syllables(kana: string): Syllable[] | null {
     const prev = out.length > 0 ? out[out.length - 1] : undefined;
     const following = chars[i + 1];
     const beforeVowel = following !== undefined && VOWEL_KANA.has(following);
+    // After an o-sound only え, お and あ make the う a syllable of its own
+    // (いのうえ -> Inoue); before い it is still a long vowel (こういち -> Koichi).
+    const beforeSyllableVowel = following !== undefined && O_UU_STAYS_BEFORE.has(following);
     // おう, おお: a long o. ゆう, くう...: a long u. A う before a vowel kana is a
-    // syllable of its own (いのうえ -> Inoue).
+    // syllable of its own.
     if (prev && !prev.dropped && !prev.sokuon) {
       if (prev.vowel === "o" && c === "お") {
         out.push({ rom: "", vowel: "o", dropped: { literal: "o", h: "h" } });
         continue;
       }
-      if (prev.vowel === "o" && c === "う" && !beforeVowel) {
+      if (prev.vowel === "o" && c === "う" && !beforeSyllableVowel) {
         out.push({ rom: "", vowel: "o", dropped: { literal: "u", h: "h" } });
         continue;
       }

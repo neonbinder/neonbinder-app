@@ -81,3 +81,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Scratchpad driver over the armed loader](pattern_scratchpad_bulk_load_driver_over_the_armed_loader.md) — inline-query reads, what the loader refuses, held-row answers, epoch and rerun state, alias-before-write
 - [New sync source hardcoded sport picks](reference_new_sync_source_hardcoded_sport_picks.md) — football-hardcoded sport ternaries, per-source sweep flag, empty career world; typecheck misses them
 - [New-source nightly port + real-page probe](pattern_new_source_nightly_port_and_real_page_probe.md) — what to reuse/copy from footballSync, io seam for tests, parse real pages once before hand-back
+- [Adopt unions only the aliases it is sent](pattern_adopt_unions_only_the_aliases_it_is_sent.md) — row name never joins aliases on adopt; send the new name after a rule fix; keep the nightly flag until finished
