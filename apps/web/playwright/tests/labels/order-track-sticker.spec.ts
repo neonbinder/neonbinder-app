@@ -4,7 +4,10 @@
 // back: the shipped date, the number, and a USPS link NeonBinder picks from the
 // number's shape (BuySportsCards names no carrier). A second order, cancelled on
 // BuySportsCards before NB reads it, prints a sticker too, and its page says the
-// order was cancelled, with nothing to track.
+// order was cancelled, with nothing to track. And the shop's QR code logo (Profile ->
+// Public Profile, NEO-810), once saved, prints in the sticker's centre in place of the
+// main photo, exactly as the profile's preview tile shows it; removed, the sticker
+// prints the main photo again.
 //
 // Fixtures:
 // - `sites=label-logo` (GUIDE "Seeding a fixture that no UI can create") names
@@ -22,6 +25,11 @@
 // - A second order on the same seller, its number minted the same way, placed
 //   already CANCELLED (the fake takes any status on `addOrder`, CONTRACT.md
 //   "Orders"; a cancelled one lowers no listing) and read in by the next poll.
+// - The QR code logo: a 4x4 PNG made here (one black column, three white), so
+//   it flattens to a centre no 1x1 photo can, chosen through the visually hidden
+//   "Choose QR logo" input (like `profile/public-profile-photo-input-is-reachable`)
+//   and saved with "Save Public Profile". The `label-logo` seed never sets a QR
+//   logo, so the spec starts with none (asserted: no "Remove QR logo").
 // - NB reads a seller's orders only while it lists there (`pollsSales`, NEO-370
 //   Rev 5: a saved sign-in is listing AND selling), and the suite's seeded
 //   sign-ins list nowhere. So, as the BuySportsCards listing specs do, every box
@@ -32,7 +40,10 @@
 // Writes: the boxes left in-person (the listing specs' rule: putting them back
 // would queue their cards), the two fake orders and NB's copies of them (polled
 // sales). No order has a delete (bscFake.ts "ORDERS"); they name no NB card, and
-// one ends SHIPPED and the other CANCELLED, so neither sits on the Pick List. The `finally` ships it if the
+// one ends SHIPPED and the other CANCELLED, so neither sits on the Pick List. The QR
+// code logo is saved and then removed again (the stored upload stays until the
+// worker's next one replaces it; the profile no longer points at it). The `finally`
+// removes the QR logo if the body stopped with one saved, ships the order if the
 // body stopped before it did, then stops listing as the listing specs do (the
 // sign-in removed and saved again without listing), so the worker keeps its
 // sign-in and lists nowhere (R7).
@@ -40,10 +51,12 @@ import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtu
 import { stubPrintDialog } from "../../support/print-capture";
 import { putOtherBoxesInPerson } from "../../support/collection";
 import { removeBscSignIn, saveBscSignIn } from "../../support/credentials";
+import { PNG } from "pngjs";
 import { buyerContext, printOrderSticker } from "./order-sticker";
 
 const SALES = "/inventory?tab=sales";
 const BOXES = "/inventory?tab=boxes";
+const PUBLIC_PROFILE = "/profile/public";
 /** No box is kept listed: every box on the worker goes in-person. */
 const NO_BOX = "";
 const STORE_NAME = "Dugout Card Shop";
@@ -57,15 +70,34 @@ const SHIPPED_AT = Date.UTC(2026, 11, 10, 18);
 const SHIPPED_ON = "Dec 10, 2026";
 /** A BuySportsCards card id this worker never listed: the line is BSC's, no NB card is touched. */
 const BSC_CARD_ID = "e2e810card";
+/** The QR code logo: 4x4, its left column black, the rest white (made here: no fixture file). */
+const QR_LOGO_PNG = (() => {
+  const png = new PNG({ width: 4, height: 4 });
+  for (let i = 0; i < 16; i++) {
+    const v = i % 4 === 0 ? 0 : 255;
+    png.data[i * 4] = png.data[i * 4 + 1] = png.data[i * 4 + 2] = v;
+    png.data[i * 4 + 3] = 255;
+  }
+  return PNG.sync.write(png);
+})();
 
 test(
-  "Order QR sticker: a BuySportsCards order's sticker prints the shop logo and its page goes from not shipped to shipped with a USPS link, and a cancelled order's page says so",
+  "Order QR sticker: a BuySportsCards order's sticker prints the shop logo and its page goes from not shipped to shipped with a USPS link, and a cancelled order's page says so, and a saved QR code logo prints in place of the photo",
   { tag: ["@labels"] },
   async ({ page, browser, baseURL, signIn, env, bscFake, isMobile }) => {
     const orderNo = `qrbsc${env.ATTEMPT_TOKEN}`.toLowerCase();
     const cancelledNo = `qrbscx${env.ATTEMPT_TOKEN}`.toLowerCase();
     const origin = new URL(env.APP_URL).origin;
     const whatSold = page.getByRole("heading", { level: 2, name: "What sold", exact: true });
+    // Profile -> Public Profile: the QR code logo group, and the form's Save (the form mounts once the profile loaded, NEO-764).
+    const profileHeading = page.getByRole("heading", { name: "Profile Settings" });
+    const saveProfile = page.getByRole("button", { name: "Save Public Profile", exact: true });
+    const profileSaved = page.getByText(/^Profile saved/);
+    const qrGroup = page.getByRole("group", { name: "QR code logo", exact: true });
+    const qrPreview = qrGroup.getByRole("img", { name: "QR sticker logo preview", exact: true });
+    const removeQrLogo = qrGroup.getByRole("button", { name: "Remove QR logo", exact: true });
+    const qrStaged = qrGroup.getByText("QR logo staged — will upload on save", { exact: true });
+    const chooseQrLogo = qrGroup.getByLabel("Choose QR logo", { exact: true });
 
     await stubPrintDialog(page);
     await signIn(`/testing/seed-credentials?sites=label-logo%26redirect=${BOXES}`);
@@ -76,6 +108,7 @@ test(
     const listingSection = page.getByRole("region", { name: "Listing on BuySportsCards", exact: true });
     let listing = false;
     let shipped = false;
+    let qrLogoMaybeSaved = false;
     try {
       listing = true;
       await saveBscSignIn(page, { listing: true });
@@ -180,7 +213,74 @@ test(
       } finally {
         await buyerSide.close();
       }
+
+      // --- The shop saves a QR code logo: the sticker prints it instead of the photo ----
+      await page.goto(PUBLIC_PROFILE);
+      await expect(profileHeading).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(saveProfile).toBeVisible();
+      // No QR logo yet: the tile previews the main photo exactly as the sticker printed it.
+      await expect(removeQrLogo).toHaveCount(0);
+      await expect(qrPreview).toHaveAttribute("src", sticker.centreSrc!);
+      await expect(qrStaged).toHaveCount(0);
+      await chooseQrLogo.setInputFiles({
+        name: "qr-logo.png",
+        mimeType: "image/png",
+        buffer: QR_LOGO_PNG,
+      });
+      await expect(qrStaged).toBeVisible();
+      await expect(removeQrLogo).toBeVisible();
+      // The tile now previews the QR logo, flattened as it will print: not the photo's centre.
+      await expect(qrPreview).toHaveAttribute("src", /^data:image\/png;base64,/);
+      await expect(qrPreview).not.toHaveAttribute("src", sticker.centreSrc!);
+      const qrPreviewSrc = (await qrPreview.getAttribute("src"))!;
+      await expectAccessible(page, { label: "Public profile, QR code logo staged" });
+      qrLogoMaybeSaved = true;
+      await saveProfile.click();
+      await expect(profileSaved).toBeVisible();
+      await expect(qrStaged).toHaveCount(0);
+
+      await page.goto(SALES);
+      await expect(whatSold).toBeVisible({ timeout: LAUNCH_GATE });
+      const qrSticker = await printOrderSticker(page, browser, origin, order, { platform: "BuySportsCards", orderNo });
+      expect(qrSticker.centreSrc, "the sticker prints the QR logo as the profile previewed it").toBe(qrPreviewSrc);
+      expect(qrSticker.centreSrc).not.toBe(sticker.centreSrc);
+      expect(qrSticker.markDrawn).toBe(false);
+      expect(qrSticker.link).toBe(sticker.link); // the same order, the same page
+
+      // --- The shop removes it: the sticker prints the main photo again ------------
+      await page.goto(PUBLIC_PROFILE);
+      await expect(profileHeading).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(qrPreview).toHaveAttribute("src", qrPreviewSrc); // the saved QR logo, as it prints
+      await removeQrLogo.click();
+      await expect(removeQrLogo).toHaveCount(0);
+      // The Remove button unmounts with the logo: focus lands on the picker, not the page.
+      await expect(chooseQrLogo).toBeFocused();
+      await expect(qrPreview).toHaveAttribute("src", sticker.centreSrc!);
+      await saveProfile.click();
+      await expect(profileSaved).toBeVisible();
+      qrLogoMaybeSaved = false;
+
+      await page.goto(SALES);
+      await expect(whatSold).toBeVisible({ timeout: LAUNCH_GATE });
+      const photoAgain = await printOrderSticker(page, browser, origin, order, { platform: "BuySportsCards", orderNo });
+      expect(photoAgain.centreSrc, "with no QR logo the sticker prints the main photo again").toBe(sticker.centreSrc);
+      expect(photoAgain.markDrawn).toBe(false);
     } finally {
+      // A QR logo left saved would print on every later `label-logo` sticker of this worker.
+      if (qrLogoMaybeSaved) {
+        try {
+          await page.goto(PUBLIC_PROFILE);
+          await expect(saveProfile).toBeVisible({ timeout: LAUNCH_GATE });
+          // Saved or not (the Save may not have landed): the form shows Remove only for a stored or staged logo.
+          if ((await removeQrLogo.count()) > 0) {
+            await removeQrLogo.click();
+            await saveProfile.click();
+            await expect(profileSaved).toBeVisible();
+          }
+        } catch (e) {
+          test.info().annotations.push({ type: "cleanup", description: `the QR code logo may be left saved: ${String(e)}` });
+        }
+      }
       // An order left READY_TO_SHIP would sit on this worker's Pick List for later specs.
       if (listing && !shipped) {
         await bscFake

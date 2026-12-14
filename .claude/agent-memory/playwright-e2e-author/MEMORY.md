@@ -303,3 +303,4 @@
 - [Sales poll needs listing on](patterns_sales_poll_needs_listing_on.md) — pollNow stores nothing unless the platform lists; on/off recipe; buyer-page ARIA diag
 - [MySlabs tracking read-back](patterns_myslabs_tracking_read_back.md) — NEO-810 setTracking hop; no Shipped on row; shipments leave Out the Door alone
 - [Row vanishes, use a stale chunk](patterns_press_failure_via_stale_chunk_when_the_row_vanishes.md) — deleted row drops from a subscribed list; fail the lazy import instead (NEO-810)
+- [Clear a field, read it back](patterns_clear_a_field_save_then_read_back.md) — undefined args dropped; patch(...args) never clears; prove removal via a consumer
