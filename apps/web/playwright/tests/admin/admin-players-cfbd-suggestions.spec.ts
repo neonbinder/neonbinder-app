@@ -292,11 +292,18 @@ test(
 // answers "holds another id" for (the player already holds CFBD id A, the
 // question is about id B, reason holdsOtherId) is no longer refused: "this
 // player" and Link add the second id, the question clears and no error shows.
+// Sync links are invisible to admins (no per-id UI), so the second id is proved
+// held through Remove Sync Links, which takes every CFBD id off and raises one
+// CFBD "Who is this?" per id: two questions on the player, not one. Both are
+// raised in the player's own name (`raiseSourceQuestion`), so they read alike and
+// are only counted, scoped to this attempt's player (other workers' rows carry
+// other names).
 // The player is made by hand in the worker's custom sport and given his first
 // CFBD id by `seedFootballLinks` (fixture range, minted per attempt); the
-// question is planted by `seedFootballSuggestion`. Settled here, never deleted.
+// question is planted by `seedFootballSuggestion`. The two questions the
+// removal raises are dismissed (R7). Settled here, never deleted.
 test(
-  "Player Management — a CFBD question about a second athlete id is answered 'this player': Link adds the id beside the first, with no refusal, and the question clears",
+  "Player Management — a CFBD question about a second athlete id is answered 'this player': Link adds the id beside the first, with no refusal, the question clears, and Remove Sync Links then asks about both ids",
   { tag: ["@admin"] },
   async ({ page, signIn, env }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -342,6 +349,7 @@ test(
     await choices.getByText(thisPlayer, { exact: true }).click();
     await expect(choices.getByRole("radio", { name: thisPlayer, exact: true })).toBeChecked();
     await expect(link).toBeEnabled();
+    await expectAccessible(page, { within: who, label: "Player Management, CFBD second-id question" });
     await link.click();
 
     // No refusal: the answer links, the question clears and the player stays open and linked.
@@ -349,7 +357,43 @@ test(
     await expect(page.getByText(/already linked to a different/)).toHaveCount(0);
     await expect(who).toHaveCount(0);
     await expect(page.getByRole("heading", { name: holder, exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Remove Sync Links", exact: true })).toBeVisible();
+    const removeLinks = page.getByRole("button", { name: "Remove Sync Links", exact: true });
+    await expect(removeLinks).toBeVisible();
     await expect(reviewRow(page, holder)).toHaveCount(0);
+
+    // ── Both ids are held: Remove Sync Links raises one CFBD question per id ──
+    // (R2: a Link that cleared the question but attached nothing leaves one id, so one question.)
+    await removeLinks.click();
+    const dialog = page.getByRole("dialog", { name: `Remove sync links from ${holder}?` });
+    await expect(dialog).toBeVisible();
+    // No stints on him: nothing to list.
+    await expect(dialog.getByText("The links come off. No cards or player details change.", { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Yes, remove them", exact: true }).click();
+    await expect(
+      page.getByRole("status").filter({ hasText: /^Sync links removed\. The question about who this is appears below\.$/ }),
+    ).toBeFocused();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: holder, exact: true })).toBeVisible();
+    await expect(removeLinks).toHaveCount(0);
+    // Back to review, with a CFBD "Who is this?" for each of the two ids (A and B).
+    const asked = page.getByRole("group", { name: `CFBD suggestion: which player for ${holder}`, exact: true });
+    await expect(asked).toHaveCount(2);
+    for (const question of await asked.all()) {
+      await expect(question.getByText(new RegExp(`^CFBD's \\d{4} roster has ${escapeRe(holder)}\\. Who is this\\?$`))).toBeVisible();
+    }
+    // He is back on the "Needs review" list. The toggle turns itself off when the
+    // deployment's last question is answered (useMlbReview), which depends on other
+    // workers' rows, so after the Link above it may be off: turn it on if so.
+    await expect(toggle).toBeVisible();
+    if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(reviewRow(page, holder)).toBeVisible();
+
+    // Teardown (R7): dismiss both (they read alike, so any one of them each time).
+    for (const left of [1, 0]) {
+      await asked.first().getByRole("button", { name: `Dismiss ${holder}`, exact: true }).click();
+      await expect(asked).toHaveCount(left);
+    }
+    await expect(page.getByRole("heading", { name: holder, exact: true })).toBeVisible();
   },
 );
