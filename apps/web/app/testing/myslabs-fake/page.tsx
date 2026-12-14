@@ -11,12 +11,15 @@ import { api } from "@/convex/_generated/api";
 //                                                   pending (sold, not yet paid), paid (the default) or nonpayment
 //   /testing/myslabs-fake?end=<slabId>              end one slab as the collector would on MySlabs (their own seller session, DELETE)
 //   /testing/myslabs-fake?poll=1                    run the caller's MySlabs sales poll now and wait for it
+//   /testing/myslabs-fake?tracking=<slabId>&number=<trackingNumber>
+//                                                   put a tracking number on one paid slab, as the seller
+//                                                   would on MySlabs (NEO-810); MySlabs reports no carrier or date
 //   /testing/myslabs-fake?vacation=on|off           put the caller's fake seller on vacation (its for-sale list answers empty), or back (NEO-819)
 // This page waits for the Convex client to pick up the Clerk session, calls the
 // matching auth-scoped testing action (the caller's own fake MySlabs seller
 // only), prints the outcome and STAYS: the spec reads the status line, then goes
-// on. Exactly one of seller / slabs / sell / end / poll / vacation per visit (`as` only beside
-// `sell`). It mirrors /testing/ebay-fake.
+// on. Exactly one of seller / slabs / sell / end / poll / tracking / vacation per visit (`as`
+// only beside `sell`, `number` only beside `tracking`). It mirrors /testing/ebay-fake.
 //
 // It exists because a spec has no other way to reach a Convex action, and the
 // fake seller's key, slabs and sales are how the suite does what a real
@@ -47,6 +50,7 @@ type Op =
   | { kind: "slabs" }
   | { kind: "sell"; slabId: string; as: SaleWord }
   | { kind: "end"; slabId: string }
+  | { kind: "tracking"; slabId: string; trackingNumber: string }
   | { kind: "poll" }
   | { kind: "vacation"; on: boolean };
 
@@ -54,10 +58,11 @@ const isSaleWord = (v: string): v is SaleWord => Object.prototype.hasOwnProperty
 
 /** The one operation the URL asks for, or the reason it is malformed. */
 function readOp(params: URLSearchParams): Op | string {
-  const asked = (["seller", "slabs", "sell", "end", "poll", "vacation"] as const).filter((k) => params.has(k));
-  if (asked.length !== 1) return "Give exactly one of ?seller=, ?slabs=1, ?sell=, ?end=, ?poll=1 or ?vacation=.";
+  const asked = (["seller", "slabs", "sell", "end", "poll", "tracking", "vacation"] as const).filter((k) => params.has(k));
+  if (asked.length !== 1) return "Give exactly one of ?seller=, ?slabs=1, ?sell=, ?end=, ?poll=1, ?tracking= or ?vacation=.";
   const [which] = asked;
   if (which !== "sell" && params.has("as")) return "?as= goes only beside ?sell=.";
+  if (which !== "tracking" && params.has("number")) return "?number= goes only beside ?tracking=.";
   if (which === "poll") return params.get("poll") === "1" ? { kind: "poll" } : "Give exactly ?poll=1.";
   if (which === "vacation") {
     const vacation = params.get("vacation");
@@ -71,6 +76,13 @@ function readOp(params: URLSearchParams): Op | string {
     if (seller === "1") return { kind: "connect" };
     if (seller === "key") return { kind: "key" };
     return "?seller= wants 1 (connect) or key.";
+  }
+  if (which === "tracking") {
+    const trackingId = params.get("tracking") ?? "";
+    if (!/^[1-9][0-9]{0,15}$/.test(trackingId)) return "?tracking= wants a slab id (a whole number).";
+    const trackingNumber = params.get("number") ?? "";
+    if (!/^[A-Za-z0-9]{1,40}$/.test(trackingNumber)) return "?number= wants a tracking number (letters and digits).";
+    return { kind: "tracking", slabId: trackingId, trackingNumber };
   }
   if (which === "end") {
     const endId = params.get("end") ?? "";
@@ -90,6 +102,7 @@ function TestingMyslabsFakeContent() {
   const listSlabs = useAction(api.testing.listMyMyslabsSlabs);
   const markSlab = useAction(api.testing.markMyMyslabsSlab);
   const endSlab = useAction(api.testing.endMyMyslabsSlab);
+  const setTracking = useAction(api.testing.setMyMyslabsTracking);
   const pollNow = useAction(api.testing.pollMySalesNow);
   const setVacation = useAction(api.testing.setMyMyslabsVacation);
   const [searchParams] = useSearchParams();
@@ -140,6 +153,10 @@ function TestingMyslabsFakeContent() {
           setStatus("Ending the slab...");
           await endSlab({ slabId: op.slabId });
           setStatus(`Slab ${op.slabId} ended.`);
+        } else if (op.kind === "tracking") {
+          setStatus("Setting the tracking number...");
+          await setTracking({ slabId: op.slabId, trackingNumber: op.trackingNumber });
+          setStatus(`Slab ${op.slabId} tracking set.`);
         } else if (op.kind === "vacation") {
           setStatus("Setting vacation mode...");
           await setVacation({ on: op.on });
@@ -154,7 +171,7 @@ function TestingMyslabsFakeContent() {
         setStatus(`Error: ${msg}`);
       }
     })();
-  }, [isAuthenticated, isLoading, query, getKey, connect, listSlabs, markSlab, endSlab, pollNow, setVacation]);
+  }, [isAuthenticated, isLoading, query, getKey, connect, listSlabs, markSlab, endSlab, setTracking, pollNow, setVacation]);
 
   return (
     <main className="flex items-center justify-center min-h-screen bg-surface">

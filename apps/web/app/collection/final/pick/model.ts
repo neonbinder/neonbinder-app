@@ -638,6 +638,17 @@ export function orderLabel(order: PickOrder): string {
   return `${order.venue} ${order.number}`;
 }
 
+/**
+ * NEO-810 — every distinct order on the list, once each (by NB's id, whatever
+ * the line's view, box or pulled state), in the order the grouped-by-order view
+ * reads them: natural order of the label.
+ */
+export function distinctOrders(lines: readonly SaleLine[]): PickOrder[] {
+  const byId = new Map<string, PickOrder>();
+  for (const line of lines) if (!byId.has(line.order.id)) byId.set(line.order.id, line.order);
+  return [...byId.values()].sort((a, b) => naturalCompare(orderLabel(a), orderLabel(b)));
+}
+
 // ---------------------------------------------------------------------------
 // Sorting
 // ---------------------------------------------------------------------------

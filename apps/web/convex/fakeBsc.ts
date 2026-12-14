@@ -266,6 +266,46 @@ export const addOrder = internalAction({
   },
 });
 
+/** NEO-810 — a tracking number the fake takes: 1-64 printable ASCII (it takes junk on purpose, so a spec can prove NB refuses it). */
+const FAKE_TRACKING_NUMBER = /^[\x21-\x7e]{1,64}$/;
+/** An order id or number the fake's ship control takes. */
+const FAKE_ORDER_KEY = /^[A-Za-z0-9_-]{1,64}$/;
+/** eBay's carrier code as the fake takes it. */
+const FAKE_CARRIER_CODE = /^[A-Za-z0-9_]{1,32}$/;
+const isValidMs = (n: number): boolean => Number.isFinite(n) && n > 0 && n < 8.64e15;
+
+/**
+ * NEO-810 — ships one of the namespace's BuySportsCards orders (the fake's
+ * `POST /__fake/orders/ship`): READY_TO_SHIP becomes SHIPPED and the order
+ * detail carries a package with this tracking number. The order is named by
+ * `orderId` or `orderNo`, exactly one. A second call on a shipped order adds
+ * another package (the fake stops at 5). Skipped outside fake mode.
+ */
+export const shipOrder = internalAction({
+  args: {
+    ns: v.string(),
+    orderId: v.optional(v.string()),
+    orderNo: v.optional(v.string()),
+    trackingNumber: v.string(),
+    shippedDateMs: v.optional(v.number()),
+  },
+  returns: controlResult,
+  handler: async (_ctx, args): Promise<ControlResult> => {
+    if (!isOwnNamespace(args.ns)) return notFormed("namespace");
+    if ((args.orderId === undefined) === (args.orderNo === undefined)) return notFormed("order");
+    const key = args.orderId ?? args.orderNo ?? "";
+    if (!FAKE_ORDER_KEY.test(key)) return notFormed("order");
+    if (!FAKE_TRACKING_NUMBER.test(args.trackingNumber)) return notFormed("trackingNumber");
+    if (args.shippedDateMs !== undefined && !isValidMs(args.shippedDateMs)) return notFormed("shippedDateMs");
+    return await control("orders/ship", {
+      ns: args.ns,
+      ...(args.orderId !== undefined ? { orderId: args.orderId } : { orderNo: args.orderNo }),
+      trackingNumber: args.trackingNumber,
+      ...(args.shippedDateMs !== undefined ? { shippedDateMs: args.shippedDateMs } : {}),
+    });
+  },
+});
+
 /** One request the fake had no recording for. */
 type FakeBscMiss = { method: string; path: string };
 
@@ -630,7 +670,7 @@ async function refusalDetail(res: Response): Promise<string | undefined> {
  * this deployment is not on the fake eBay; otherwise the fake's JSON answer.
  */
 async function ebayControl(
-  route: "consent" | "seller" | "orders",
+  route: "consent" | "seller" | "orders" | "fulfillments",
   body: unknown,
 ): Promise<{ kind: "skipped" } | { kind: "answer"; body: unknown } | ({ kind: "failed" } & EbayControlFailure)> {
   if (ebayTargetMode() !== "fake") return { kind: "skipped" };
@@ -779,6 +819,49 @@ export const ebayOrders = internalAction({
   },
 });
 
+const ebayFulfillmentResult = v.union(v.object({ ok: v.literal(true), skipped: v.boolean() }), ebayControlFailure);
+type EbayFulfillmentResult = { ok: true; skipped: boolean } | EbayControlFailure;
+
+/**
+ * NEO-810 — adds one shipping fulfilment to one of the seller's orders (the
+ * fake's `POST /__fake/ebay/fulfillments`): the order becomes FULFILLED, its
+ * `lastModifiedDate` moves (so NB's next "modified since" poll returns it with
+ * a `fulfillmentHrefs` entry), and `shipping_fulfillment` answers this
+ * tracking number and carrier code. Skipped outside the fake eBay.
+ */
+export const ebayFulfillment = internalAction({
+  args: {
+    ns: v.string(),
+    seller: v.optional(fakeEbaySellerValidator),
+    orderId: v.string(),
+    trackingNumber: v.string(),
+    carrierCode: v.string(),
+    shippedDateMs: v.optional(v.number()),
+  },
+  returns: ebayFulfillmentResult,
+  handler: async (_ctx, args): Promise<EbayFulfillmentResult> => {
+    if (!isOwnNamespace(args.ns)) return { ok: false, error: "namespace refused" };
+    if (!EBAY_ORDER_ID.test(args.orderId)) return { ok: false, error: "orderId refused" };
+    if (!FAKE_TRACKING_NUMBER.test(args.trackingNumber)) return { ok: false, error: "trackingNumber refused" };
+    if (!FAKE_CARRIER_CODE.test(args.carrierCode)) return { ok: false, error: "carrierCode refused" };
+    if (args.shippedDateMs !== undefined && !isValidMs(args.shippedDateMs)) return { ok: false, error: "shippedDateMs refused" };
+    const out = await ebayControl("fulfillments", {
+      ns: args.ns,
+      ...(args.seller !== undefined ? { seller: args.seller } : {}),
+      orderId: args.orderId,
+      trackingNumber: args.trackingNumber,
+      carrierCode: args.carrierCode,
+      ...(args.shippedDateMs !== undefined ? { shippedDateMs: args.shippedDateMs } : {}),
+    });
+    if (out.kind === "skipped") return { ok: true, skipped: true };
+    if (out.kind === "failed") {
+      const { kind: _kind, ...failure } = out;
+      return failure;
+    }
+    return { ok: true, skipped: false };
+  },
+});
+
 /**
  * Which eBay this deployment's calls reach: `fake`, `sandbox`, `production`,
  * or `unconfigured` (nothing is sent). For CI and wrapper checks
@@ -825,7 +908,7 @@ const MYSLABS_CLIENT_PART = /^[A-Za-z0-9_-]{1,200}$/;
  * MySlabs; otherwise the fake's JSON answer.
  */
 async function myslabsControl(
-  route: "client" | "mark" | "slabs" | "vacation",
+  route: "client" | "mark" | "slabs" | "tracking" | "vacation",
   request: { body: unknown } | { query: string },
 ): Promise<{ kind: "skipped" } | { kind: "answer"; body: unknown } | ({ kind: "failed" } & EbayControlFailure)> {
   if (myslabsConfig()?.environment !== "fake") return { kind: "skipped" };
@@ -898,6 +981,32 @@ export const myslabsMark = internalAction({
     if (!isOwnNamespace(args.ns)) return { ok: false, error: "namespace refused" };
     if (!Number.isSafeInteger(args.slabId) || args.slabId < 1) return { ok: false, error: "slabId refused" };
     const out = await myslabsControl("mark", { body: { ns: args.ns, slabId: args.slabId, event: args.event } });
+    if (out.kind === "skipped") return { ok: true, skipped: true };
+    if (out.kind === "failed") {
+      const { kind: _kind, ...failure } = out;
+      return failure;
+    }
+    return { ok: true, skipped: false };
+  },
+});
+
+/**
+ * NEO-810 — sets `payment.tracking_number` on one of the namespace's PAID
+ * slabs (the fake's `POST /__fake/myslabs/tracking`); the slab read shows it
+ * and its `updated_date` moves. The fake answers 404 for a slab it does not
+ * have and 409 for one that is not paid. MySlabs names no carrier and no
+ * shipped date, so there is none to send. Skipped outside the fake MySlabs.
+ */
+export const myslabsTracking = internalAction({
+  args: { ns: v.string(), slabId: v.number(), trackingNumber: v.string() },
+  returns: myslabsMarkResult,
+  handler: async (_ctx, args): Promise<MyslabsMarkResult> => {
+    if (!isOwnNamespace(args.ns)) return { ok: false, error: "namespace refused" };
+    if (!Number.isSafeInteger(args.slabId) || args.slabId < 1) return { ok: false, error: "slabId refused" };
+    if (!FAKE_TRACKING_NUMBER.test(args.trackingNumber)) return { ok: false, error: "trackingNumber refused" };
+    const out = await myslabsControl("tracking", {
+      body: { ns: args.ns, slabId: args.slabId, trackingNumber: args.trackingNumber },
+    });
     if (out.kind === "skipped") return { ok: true, skipped: true };
     if (out.kind === "failed") {
       const { kind: _kind, ...failure } = out;

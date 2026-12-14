@@ -13,6 +13,7 @@ import {
   type SaleCopy,
 } from "./bscOrders";
 import { parseListingSku } from "./listingSku";
+import { SALE_SHIPMENTS_MAX } from "./saleShipments";
 
 /** A real BSC order detail payload, redacted (see its `_note`). */
 const FIXTURE: unknown = JSON.parse(
@@ -93,22 +94,96 @@ describe("parseBscOrder (NEO-370) over the recorded payload", () => {
     for (const item of order?.items ?? []) expect(parseListingSku(item.sellerSku)).toBeNull();
   });
 
-  test("drops every buyer, seller, address, payment and shipment field", () => {
+  test("drops every buyer, seller, address, payment and label field; keeps only shipments' tracking number and date (NEO-810)", () => {
     const withPii = clone(FIXTURE) as Record<string, unknown>;
     withPii.buyer = { email: "x@example.com", firstName: "A" };
     withPii.seller = { email: "y@example.com" };
     withPii.shippingAddress = { addressLine1: "1 Main" };
     withPii.stripePaymentId = "pi_123";
+    withPii.shipments = [
+      {
+        trackingNumber: "9400111899223197428490",
+        shippedDate: "2026-12-14T15:30:05.123000",
+        carrier: "FedexLeak",
+        shippingLabel: { name: "Leak Name", addressLine1: "9 Leak St", carrierName: "UspsLeak" },
+        recipientName: "Leak Recipient",
+      },
+    ];
     const parsed = parseBscOrder(withPii);
     const text = JSON.stringify(parsed);
     // NEO-509: the card's description words are kept (`listed`); image paths,
     // prices and seller fields on `item.card` and the item are not.
-    for (const leak of ["example.com", "1 Main", "pi_123", "REDACTED", "fixtureseller", "stockImg", "/Catalog/", "lowestPrice", "playerAttribute"]) {
+    for (const leak of ["example.com", "1 Main", "FedexLeak", "Leak Name", "9 Leak St", "UspsLeak", "Leak Recipient", "pi_123", "fixtureseller", "stockImg", "/Catalog/", "lowestPrice", "playerAttribute"]) {
       expect(text).not.toContain(leak);
     }
+    for (const shipment of parsed?.shipments ?? []) {
+      expect(Object.keys(shipment).sort()).toEqual(["shippedAt", "trackingNumber"]);
+    }
+    expect(parsed?.shipments).toHaveLength(1);
     expect(Object.keys(parsed ?? {}).sort()).toEqual(
-      ["currency", "items", "orderDateMs", "orderId", "orderNo", "status", "totals", "unreadableItems"].sort(),
+      ["currency", "items", "orderDateMs", "orderId", "orderNo", "shipments", "status", "totals", "unreadableItems"].sort(),
     );
+  });
+});
+
+describe("parseBscOrder shipments (NEO-810)", () => {
+  const base = { orderId: "o1", orderStatus: "SHIPPED" };
+
+  test("reads trackingNumber and shippedDate from the recorded order, with no carrier", () => {
+    expect(parseBscOrder(FIXTURE)?.shipments).toEqual([{ trackingNumber: "REDACTED", shippedAt: Date.parse("2026-10-31T14:05:28.831Z") }]);
+  });
+
+  test("never reads shippingLabel or any other key of a shipment (an address stays out)", () => {
+    const parsed = parseBscOrder({
+      ...base,
+      shipments: [
+        {
+          trackingNumber: "9400111899223197428490",
+          shippedDate: "2026-12-14T15:30:05.123000",
+          bscShipped: true,
+          active: true,
+          carrier: "USPS",
+          shippingLabel: { name: "Pat Buyer", street1: "1 Main St", city: "Madison", state: "WI", zip: "53703", country: "US" },
+        },
+      ],
+    });
+    expect(parsed?.shipments).toEqual([{ trackingNumber: "9400111899223197428490", shippedAt: Date.parse("2026-12-14T15:30:05.123Z") }]);
+    const text = JSON.stringify(parsed);
+    for (const leak of ["Pat Buyer", "1 Main St", "Madison", "53703", "USPS", "shippingLabel"]) expect(text).not.toContain(leak);
+  });
+
+  test("an unreadable shipped date leaves the date off; the number is kept", () => {
+    expect(parseBscOrder({ ...base, shipments: [{ trackingNumber: "ABCDEFGH12", shippedDate: "yesterday" }] })?.shipments).toEqual([
+      { trackingNumber: "ABCDEFGH12" },
+    ]);
+  });
+
+  test("a tracking number outside 8-40 letters and digits drops its entry", () => {
+    const bad = ["", "short", "has space 12345", "dash-ed-12345678", "x".repeat(41), "12345678\n", 12345678, null, undefined];
+    for (const trackingNumber of bad) {
+      expect(parseBscOrder({ ...base, shipments: [{ trackingNumber }] })?.shipments).toBeUndefined();
+    }
+    expect(parseBscOrder({ ...base, shipments: [{ trackingNumber: "x".repeat(40) }] })?.shipments).toHaveLength(1);
+    expect(parseBscOrder({ ...base, shipments: [{ trackingNumber: "x".repeat(8) }] })?.shipments).toHaveLength(1);
+  });
+
+  test("an empty or missing list is absent, never an empty array; a non-array is absent", () => {
+    for (const shipments of [[], undefined, null, "9400111899223197428490", {}]) {
+      const parsed = parseBscOrder({ ...base, shipments });
+      expect(parsed).not.toBeNull();
+      expect("shipments" in (parsed ?? {})).toBe(false);
+    }
+  });
+
+  test("at most SALE_SHIPMENTS_MAX shipments, in order", () => {
+    const shipments = Array.from({ length: 8 }, (_, i) => ({ trackingNumber: `TRACK00000${i}` }));
+    const parsed = parseBscOrder({ ...base, shipments });
+    expect(SALE_SHIPMENTS_MAX).toBe(5);
+    expect(parsed?.shipments?.map((s) => s.trackingNumber)).toEqual(shipments.slice(0, SALE_SHIPMENTS_MAX).map((s) => s.trackingNumber));
+  });
+
+  test("a non-object entry is skipped", () => {
+    expect(parseBscOrder({ ...base, shipments: ["x", null, { trackingNumber: "ABCDEFGH12" }] })?.shipments).toEqual([{ trackingNumber: "ABCDEFGH12" }]);
   });
 });
 

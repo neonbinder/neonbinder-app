@@ -41,6 +41,22 @@
  * Only stored scans are read: a buyer's view never triggers a refresh. The
  * live query picks up whatever the webhooks write.
  *
+ * ## An order's own token (NEO-810)
+ *
+ * `scanPage` also answers a second kind of token: `marketplaceSales.
+ * trackPageToken`, printed as a QR sticker INSIDE the order's envelope. The
+ * steps are the same (shape first, `.first()`, the one `null` for every miss,
+ * nothing logged, an allowlisted answer); the label table is looked up first
+ * and the sale table only on a miss, never with an absent token. A label token
+ * answers exactly as before. An order token answers with `order`: the
+ * platform, the order number and date, the ship state, the tracking number
+ * (and carrier) the marketplace reported, and the cards in that ONE order, never
+ * the other orders on its label. When the order sits on a label of the same
+ * owner, the answer also carries that label's status, purchase date and scans
+ * through the one projection above; the label's token is never returned, and a
+ * label of another owner reads as no label. No address, buyer or price field
+ * exists on the sale answer.
+ *
  * ## The packing list (NEO-800): `packingList`, a second read
  *
  * A buyer who holds the token AND names one of the label's orders by its
@@ -62,9 +78,12 @@
 
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import { query } from "./_generated/server";
+import { query, type QueryCtx } from "./_generated/server";
 import { ownerPhotoUrlsByCopyId } from "./copyPhotos";
+import { saleDisposition } from "./listingSales";
 import { CatalogReader, catalogLevelValidator, variantKindValidator } from "./lib/catalogView";
+import { orderShipped } from "./lib/pickLines";
+import { resolveCarrier } from "../lib/shipping/carrier-links";
 import { SCAN_PAGE_TOKEN_RE, normalisePackingOrder } from "../lib/shipping/scan-page-link";
 import { describeTrackingStatus } from "../lib/shipping/tracking-status";
 
@@ -186,66 +205,10 @@ const publicSellerValidator = v.object({
  * A logo is returned only in a shape `/u/<username>` would render: an uploaded
  * image (`https:`) or a staged one (`data:image/`). Anything else is omitted.
  */
-function publicPhotoUrl(photoUrl: string | undefined): string | undefined {
+export function publicPhotoUrl(photoUrl: string | undefined): string | undefined {
   const url = photoUrl?.trim();
   return url !== undefined && /^(?:https:\/\/|data:image\/)/i.test(url) ? url : undefined;
 }
-
-export const scanPageValidator = v.union(
-  v.null(),
-  v.object({
-    status: v.optional(publicTrackingStatusValidator),
-    purchasedAt: v.number(),
-    seller: v.optional(publicSellerValidator),
-    scans: v.array(publicScanValidator),
-  }),
-);
-
-export const scanPage = query({
-  args: { token: v.string() },
-  returns: scanPageValidator,
-  handler: async (ctx, args) => {
-    if (!SCAN_PAGE_TOKEN_RE.test(args.token)) return null;
-
-    const row = await ctx.db
-      .query("labelPurchases")
-      .withIndex("by_scan_page_token", (q) => q.eq("scanPageToken", args.token))
-      .first();
-    if (!row) return null;
-
-    const scans = [...(row.scans ?? [])]
-      .sort((a, b) => a.at - b.at)
-      .map((scan) => {
-        const city = publicCity(scan.city);
-        const state = publicState(scan.state);
-        return {
-          at: scan.at,
-          message: publicMessage(scan.message, scan.status),
-          ...(city !== undefined ? { city } : {}),
-          ...(state !== undefined ? { state } : {}),
-        };
-      });
-
-    const profile = await ctx.db
-      .query("publicProfiles")
-      .withIndex("by_user", (q) => q.eq("userId", row.userId))
-      .first();
-    const name = profile?.displayName?.trim() || profile?.username?.trim() || "";
-    const photoUrl = publicPhotoUrl(profile?.photoUrl);
-
-    const status = toPublicStatus(row.trackingStatus);
-    return {
-      ...(status !== undefined ? { status } : {}),
-      purchasedAt: row.purchasedAt,
-      ...(name !== "" ? { seller: { name, ...(photoUrl !== undefined ? { photoUrl } : {}) } } : {}),
-      scans,
-    };
-  },
-});
-
-// ───────────────────────────────────────────────────────────────────────────
-// packingList (NEO-800)
-// ───────────────────────────────────────────────────────────────────────────
 
 /** Orders one label may carry (`shipping.MAX_ORDERS_PER_LABEL`), the most this read looks at. */
 const PACKING_ORDERS_READ = 20;
@@ -319,6 +282,247 @@ function packingListed(listed: SaleItem["listed"]): typeof packingListedValidato
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+
+/**
+ * The lines of the given orders as the buyer sees them. Shared by the label
+ * page's packing list (the orders of one label) and an order's own page (that
+ * one order). `ownerId` is whose copies' photos are read.
+ *
+ * Same decision as the Pick List's `toSaleLines`: NB's card, unless the
+ * line is unmatched (not applied), has no card, or its card is gone; only
+ * then the sale's own words.
+ */
+async function packingLines(
+  ctx: QueryCtx,
+  ownerId: string,
+  sales: ReadonlyArray<Doc<"marketplaceSales">>,
+): Promise<{ lines: PackingLine[]; more: number }> {
+  const reader = new CatalogReader(ctx);
+  const photos = new Map<string, PackingLine["photo"]>();
+  const photoOf = async (copyId: Id<"collectionCopies"> | undefined): Promise<PackingLine["photo"]> => {
+    if (copyId === undefined) return undefined;
+    if (!photos.has(copyId)) {
+      const urls = await ownerPhotoUrlsByCopyId(ctx, ownerId, copyId);
+      const side = urls.front ?? urls.back;
+      photos.set(copyId, side ? { thumbUrl: side.thumbUrl, imageUrl: side.imageUrl } : undefined);
+    }
+    return photos.get(copyId);
+  };
+  const lines: PackingLine[] = [];
+  let more = 0;
+  // Every pushed line counts against the cap; past it, lines are only counted.
+  const push = (line: PackingLine) => {
+    if (lines.length >= MAX_PACKING_LINES) more += 1;
+    else lines.push(line);
+  };
+  for (const sale of sales) {
+    for (const item of sale.items) {
+      if (lines.length >= MAX_PACKING_LINES) {
+        // Past the cap a line is only counted: one per copy entry when the
+        // item is split (as `push` would), else one.
+        more += item.from && item.from.length >= 2 ? item.from.length : 1;
+        continue;
+      }
+      const row = item.applied && item.cardId !== undefined ? await ctx.db.get(item.cardId) : null;
+      const card = row ? await reader.cardWithPath(row) : null;
+      if (card && card.set && card.variant) {
+        const { set, variant } = card;
+        const cardName = card.cardName.trim();
+        const cardOf = () => ({
+          season: set.season,
+          setName: set.name,
+          cardNumber: card.cardNumber,
+          players: card.players.map((p) => ({
+            name: p.name,
+            ...(p.nameOnCard ? { nameOnCard: p.nameOnCard } : {}),
+          })),
+          ...(cardName ? { cardName } : {}),
+          variant: {
+            level: variant.level,
+            kind: variant.kind,
+            name: variant.name,
+            insertName: variant.insert?.name ?? null,
+          },
+        });
+        if (item.from && item.from.length >= 2) {
+          // Same as the Pick List's `toSaleLines`: one line per copy sold,
+          // each with its own quantity and its own copy's photo.
+          for (const entry of item.from) {
+            if (lines.length >= MAX_PACKING_LINES) {
+              more += 1;
+              continue;
+            }
+            const photo = await photoOf(entry.copyId);
+            push({ quantity: entry.quantity, card: cardOf(), ...(photo ? { photo } : {}) });
+          }
+          continue;
+        }
+        const photo = await photoOf(item.from?.[0]?.copyId);
+        push({ quantity: item.quantity, card: cardOf(), ...(photo ? { photo } : {}) });
+        continue;
+      }
+      const listed = packingListed(item.listed);
+      push({ quantity: item.quantity, ...(listed ? { listed } : {}) });
+    }
+  }
+  return { lines, more };
+}
+
+/** The carriers a buyer's page can link to: the closed set `lib/shipping/carrier-links` names. */
+const publicCarrierValidator = v.union(
+  v.literal("usps"),
+  v.literal("ups"),
+  v.literal("fedex"),
+  v.literal("dhl"),
+);
+
+/** Where an order stands, in NB's own words, never the marketplace's status. */
+export const ORDER_SHIP_STATES = ["preparing", "shipped", "cancelled"] as const;
+export type OrderShipState = (typeof ORDER_SHIP_STATES)[number];
+
+const orderShipStateValidator = v.union(
+  v.literal("preparing"),
+  v.literal("shipped"),
+  v.literal("cancelled"),
+);
+
+export const scanPageValidator = v.union(
+  v.null(),
+  v.object({
+    status: v.optional(publicTrackingStatusValidator),
+    /**
+     * When the label was bought. Absent on an order page whose order is on no
+     * label (the page's cue that there is no label to show).
+     */
+    purchasedAt: v.optional(v.number()),
+    seller: v.optional(publicSellerValidator),
+    scans: v.array(publicScanValidator),
+    /** Present only for an order's own token. */
+    order: v.optional(
+      v.object({
+        orderNo: v.string(),
+        orderDate: v.number(),
+        shipState: orderShipStateValidator,
+        shippedAt: v.optional(v.number()),
+        tracking: v.optional(
+          v.object({ number: v.string(), carrier: v.optional(publicCarrierValidator) }),
+        ),
+        lines: v.array(packingLineValidator),
+        more: v.number(),
+      }),
+    ),
+  }),
+);
+
+type ScanPageAnswer = NonNullable<typeof scanPageValidator.type>;
+
+/** A label's status, purchase date and scans: the one projection both token kinds use. */
+function labelProjection(row: Doc<"labelPurchases">) {
+  const scans = [...(row.scans ?? [])]
+    .sort((a, b) => a.at - b.at)
+    .map((scan) => {
+      const city = publicCity(scan.city);
+      const state = publicState(scan.state);
+      return {
+        at: scan.at,
+        message: publicMessage(scan.message, scan.status),
+        ...(city !== undefined ? { city } : {}),
+        ...(state !== undefined ? { state } : {}),
+      };
+    });
+  const status = toPublicStatus(row.trackingStatus);
+  return { status, purchasedAt: row.purchasedAt, scans };
+}
+
+/** The seller's store identity: name and, when a page can show it, logo. */
+async function publicSeller(ctx: QueryCtx, userId: string): Promise<{ name: string; photoUrl?: string } | undefined> {
+  const profile = await ctx.db
+    .query("publicProfiles")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .first();
+  const name = profile?.displayName?.trim() || profile?.username?.trim() || "";
+  if (name === "") return undefined;
+  const photoUrl = publicPhotoUrl(profile?.photoUrl);
+  return { name, ...(photoUrl !== undefined ? { photoUrl } : {}) };
+}
+
+/**
+ * Where an order stands. Cancelled is the platform's own cancelled status
+ * (`saleDisposition`); shipped is `orderShipped` (the same word the Sales tab
+ * and Pick List read) or a shipment the marketplace reported; else preparing.
+ */
+function orderShipState(sale: Doc<"marketplaceSales">): OrderShipState {
+  if (saleDisposition(sale.platform, sale.status) === "cancelled") return "cancelled";
+  if (orderShipped(sale.platform, sale.status, sale.items)) return "shipped";
+  if ((sale.shipments?.length ?? 0) > 0) return "shipped";
+  return "preparing";
+}
+
+/** The order half of the answer: ship state, the first reported shipment, and this one order's lines. */
+async function orderAnswer(ctx: QueryCtx, sale: Doc<"marketplaceSales">) {
+  const shipment = sale.shipments?.[0];
+  const carrier = shipment ? resolveCarrier(shipment.carrier, shipment.trackingNumber) : undefined;
+  const { lines, more } = await packingLines(ctx, sale.ownerId, [sale]);
+  return {
+    orderNo: sale.orderNo,
+    orderDate: sale.orderDate,
+    shipState: orderShipState(sale),
+    ...(shipment?.shippedAt !== undefined ? { shippedAt: shipment.shippedAt } : {}),
+    ...(shipment
+      ? { tracking: { number: shipment.trackingNumber, ...(carrier !== undefined ? { carrier } : {}) } }
+      : {}),
+    lines,
+    more,
+  };
+}
+
+export const scanPage = query({
+  args: { token: v.string() },
+  returns: scanPageValidator,
+  handler: async (ctx, args): Promise<ScanPageAnswer | null> => {
+    if (!SCAN_PAGE_TOKEN_RE.test(args.token)) return null;
+
+    const row = await ctx.db
+      .query("labelPurchases")
+      .withIndex("by_scan_page_token", (q) => q.eq("scanPageToken", args.token))
+      .first();
+    if (row) {
+      const { status, purchasedAt, scans } = labelProjection(row);
+      const seller = await publicSeller(ctx, row.userId);
+      return {
+        ...(status !== undefined ? { status } : {}),
+        purchasedAt,
+        ...(seller ? { seller } : {}),
+        scans,
+      };
+    }
+
+    // The token is shape-checked, so it is never empty or absent here.
+    const sale = await ctx.db
+      .query("marketplaceSales")
+      .withIndex("by_track_page_token", (q) => q.eq("trackPageToken", args.token))
+      .first();
+    if (!sale) return null;
+
+    // The label's owner is checked here, never trusted from the link.
+    const linked = sale.labelPurchaseId !== undefined ? await ctx.db.get(sale.labelPurchaseId) : null;
+    const label = linked && linked.userId === sale.ownerId ? linked : null;
+    const projection = label ? labelProjection(label) : null;
+    const seller = await publicSeller(ctx, sale.ownerId);
+    return {
+      ...(projection?.status !== undefined ? { status: projection.status } : {}),
+      ...(projection ? { purchasedAt: projection.purchasedAt } : {}),
+      ...(seller ? { seller } : {}),
+      scans: projection?.scans ?? [],
+      order: await orderAnswer(ctx, sale),
+    };
+  },
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// packingList (NEO-800)
+// ───────────────────────────────────────────────────────────────────────────
+
 export const packingList = query({
   args: { token: v.string(), order: v.string() },
   returns: packingListValidator,
@@ -344,77 +548,7 @@ export const packingList = query({
     );
     if (sales.length === 0) return null;
 
-    // Same decision as the Pick List's `toSaleLines`: NB's card, unless the
-    // line is unmatched (not applied), has no card, or its card is gone; only
-    // then the sale's own words.
-    const reader = new CatalogReader(ctx);
-    const photos = new Map<string, PackingLine["photo"]>();
-    const photoOf = async (copyId: Id<"collectionCopies"> | undefined): Promise<PackingLine["photo"]> => {
-      if (copyId === undefined) return undefined;
-      if (!photos.has(copyId)) {
-        const urls = await ownerPhotoUrlsByCopyId(ctx, label.userId, copyId);
-        const side = urls.front ?? urls.back;
-        photos.set(copyId, side ? { thumbUrl: side.thumbUrl, imageUrl: side.imageUrl } : undefined);
-      }
-      return photos.get(copyId);
-    };
-    const lines: PackingLine[] = [];
-    let more = 0;
-    // Every pushed line counts against the cap; past it, lines are only counted.
-    const push = (line: PackingLine) => {
-      if (lines.length >= MAX_PACKING_LINES) more += 1;
-      else lines.push(line);
-    };
-    for (const sale of sales) {
-      for (const item of sale.items) {
-        if (lines.length >= MAX_PACKING_LINES) {
-          // Past the cap a line is only counted: one per copy entry when the
-          // item is split (as `push` would), else one.
-          more += item.from && item.from.length >= 2 ? item.from.length : 1;
-          continue;
-        }
-        const row = item.applied && item.cardId !== undefined ? await ctx.db.get(item.cardId) : null;
-        const card = row ? await reader.cardWithPath(row) : null;
-        if (card && card.set && card.variant) {
-          const { set, variant } = card;
-          const cardName = card.cardName.trim();
-          const cardOf = () => ({
-            season: set.season,
-            setName: set.name,
-            cardNumber: card.cardNumber,
-            players: card.players.map((p) => ({
-              name: p.name,
-              ...(p.nameOnCard ? { nameOnCard: p.nameOnCard } : {}),
-            })),
-            ...(cardName ? { cardName } : {}),
-            variant: {
-              level: variant.level,
-              kind: variant.kind,
-              name: variant.name,
-              insertName: variant.insert?.name ?? null,
-            },
-          });
-          if (item.from && item.from.length >= 2) {
-            // Same as the Pick List's `toSaleLines`: one line per copy sold,
-            // each with its own quantity and its own copy's photo.
-            for (const entry of item.from) {
-              if (lines.length >= MAX_PACKING_LINES) {
-                more += 1;
-                continue;
-              }
-              const photo = await photoOf(entry.copyId);
-              push({ quantity: entry.quantity, card: cardOf(), ...(photo ? { photo } : {}) });
-            }
-            continue;
-          }
-          const photo = await photoOf(item.from?.[0]?.copyId);
-          push({ quantity: item.quantity, card: cardOf(), ...(photo ? { photo } : {}) });
-          continue;
-        }
-        const listed = packingListed(item.listed);
-        push({ quantity: item.quantity, ...(listed ? { listed } : {}) });
-      }
-    }
+    const { lines, more } = await packingLines(ctx, label.userId, sales);
     return { orderNo: sales[0].orderNo, lines, more };
   },
 });

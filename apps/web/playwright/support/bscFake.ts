@@ -222,8 +222,8 @@ export interface BscOrder {
 }
 
 const STATUS = /^\[testing-bsc-fake\] /;
-export const DONE = /^\[testing-bsc-fake\] (Fault rules set|Order added|Cleared|Polled)/;
-export const FAILED = /^\[testing-bsc-fake\] (Error:|Give exactly|\?(rules|order|clear|poll)=|Testing mode)/;
+export const DONE = /^\[testing-bsc-fake\] (Fault rules set|Order added|Order shipped|Cleared|Polled)/;
+export const FAILED = /^\[testing-bsc-fake\] (Error:|Give exactly|\?(rules|order|clear|poll|ship)=|Testing mode)/;
 
 /**
  * The control a spec drives through the `bscFake` fixture. One per test, bound
@@ -290,6 +290,17 @@ export class BscFake {
   /** Add one order to the worker's fake seller history. Not cleared at teardown (see the header). */
   async addOrder(order: BscOrder): Promise<void> {
     await this.hop(`order=${encodeURIComponent(JSON.stringify(order))}`, "Order added");
+  }
+
+  /**
+   * NEO-810: mark one of the worker's fake orders shipped with `trackingNumber`
+   * (`api.testing.shipMyBscOrder`), as the seller would on BuySportsCards. BSC
+   * names no carrier. NB reads it on its next sales poll (`pollNow`).
+   *
+   * Contract: ENTRY the order is on the worker's fake seller. EXIT the fake reports it SHIPPED.
+   */
+  async shipOrder(ship: { orderNo: string; trackingNumber: string; shippedDateMs?: number }): Promise<void> {
+    await this.hop(`ship=${encodeURIComponent(JSON.stringify(ship))}`, "Order shipped");
   }
 
   /**

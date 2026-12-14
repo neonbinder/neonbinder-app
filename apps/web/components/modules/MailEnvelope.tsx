@@ -15,7 +15,8 @@ import { formatScanPlace } from "@/lib/shipping/tracking-status";
  *   when the seller has no public profile, and then the corner is empty.
  * - top right, a stamp carrying the NeonBinder mark, and once USPS has scanned
  *   the letter a round postmark over its edge: the first scan's town and day.
- * - bottom left, the day the label was bought, as plain text.
+ * - bottom left, the day the label was bought, as plain text (NEO-810: an order
+ *   that is on no label has none, so the line is left out).
  * Everything drawn (stamp, postmark, address lines) is decorative and hidden
  * from readers; the page's words are the same without it.
  */
@@ -85,11 +86,11 @@ export default function MailEnvelope({
   firstScan,
 }: {
   seller?: { name: string; photoUrl?: string };
-  purchasedAt: number;
+  purchasedAt?: number;
   /** The oldest scan, once there is one: the postmark's town and day. */
   firstScan?: { at: number; city?: string; state?: string };
 }) {
-  const bought = new Date(purchasedAt);
+  const bought = purchasedAt === undefined ? undefined : new Date(purchasedAt);
   // A logo that fails to load (a dead address) falls back to the initial, so the
   // corner never keeps an empty gap. Keyed on the address, so a new one gets a try.
   const [failedLogo, setFailedLogo] = useState<string | undefined>(undefined);
@@ -137,10 +138,12 @@ export default function MailEnvelope({
           <span className="block h-px bg-on-paper/25" />
           <span className="block h-px bg-on-paper/25" />
         </div>
-        <p className="text-xs text-on-paper/70">
-          Label bought{" "}
-          <time dateTime={bought.toISOString()}>{bought.toLocaleDateString(undefined, { dateStyle: "medium" })}</time>
-        </p>
+        {bought && (
+          <p className="text-xs text-on-paper/70">
+            Label bought{" "}
+            <time dateTime={bought.toISOString()}>{bought.toLocaleDateString(undefined, { dateStyle: "medium" })}</time>
+          </p>
+        )}
       </div>
     </div>
   );

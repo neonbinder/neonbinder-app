@@ -280,6 +280,19 @@ describe("defaults", () => {
     const mine = await s.me.query(api.publicProfile.getMyPublicProfile, {});
     expect(mine?.tradePrivate).toBe(true);
   });
+
+  test("the Print QR logo never reaches the public profile, and the anonymous read still answers (NEO-810)", async () => {
+    const s = await setup();
+    await s.me.mutation(api.publicProfile.upsertPublicProfile, {
+      username: "ace",
+      qrLogoUrl: "https://example.com/qr-logo.png",
+    });
+    const profile = await s.anon.query(api.publicProfile.getPublicProfileByUsername, { username: "ace" });
+    expect(profile).not.toBeNull();
+    expect(Object.keys(profile!)).not.toContain("qrLogoUrl");
+    const mine = await s.me.query(api.publicProfile.getMyPublicProfile, {});
+    expect(mine?.qrLogoUrl).toBe("https://example.com/qr-logo.png");
+  });
 });
 
 describe("Main, boxes and the system shelves", () => {

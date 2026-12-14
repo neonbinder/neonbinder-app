@@ -43,6 +43,7 @@ import {
   parseEbaySku,
   policyFitness,
   projectEbayOrder,
+  readEbayShippingFulfillments,
   readCategoryAspects,
   readFulfillmentPolicies,
   readReturnPolicies,
@@ -935,6 +936,14 @@ describe("projectEbayOrder (NEO-415)", () => {
     expect(p?.lines).toEqual([{ legacyItemId: "123456", sku: "NB2-x-NM", quantity: 2, unitPriceCents: 1500, title: null }]);
   });
 
+  test("NEO-810: counts fulfillmentHrefs and keeps none of the URLs", () => {
+    expect(projectEbayOrder(order())?.fulfillmentHrefCount).toBe(0);
+    const p = projectEbayOrder(order({ fulfillmentHrefs: ["https://elsewhere.invalid/a", "https://elsewhere.invalid/b", 7, null] }));
+    expect(p?.fulfillmentHrefCount).toBe(2);
+    expect(JSON.stringify(p)).not.toContain("elsewhere.invalid");
+    expect(projectEbayOrder(order({ fulfillmentHrefs: "nope" }))?.fulfillmentHrefCount).toBe(0);
+  });
+
   test("never carries buyer or ship-to data", () => {
     const text = JSON.stringify(projectEbayOrder(order()));
     expect(text).not.toContain("secretbuyer");
@@ -1173,5 +1182,50 @@ describe("ebayGroundAdvantageService: eBay's Ground Advantage code, read from it
   test("nothing that says Ground Advantage: null", () => {
     expect(ebayGroundAdvantageService([svc("USPSPriority", "USPS Priority Mail"), svc("USPSFirstClass", "USPS First Class Mail")])).toBeNull();
     expect(ebayGroundAdvantageService([])).toBeNull();
+  });
+});
+
+describe("readEbayShippingFulfillments (NEO-810)", () => {
+  const f = (over: Record<string, unknown> = {}) => ({
+    fulfillmentId: "F1",
+    shipmentTrackingNumber: "9400111899223197428490",
+    shippingCarrierCode: "USPS",
+    shippedDate: "2026-12-10T15:30:00.000Z",
+    lineItems: [{ lineItemId: "1", quantity: 1 }],
+    ...over,
+  });
+
+  test("number, carrier and date; the line items and ids stay out", () => {
+    expect(readEbayShippingFulfillments({ fulfillments: [f()], total: 1 })).toEqual([
+      { trackingNumber: "9400111899223197428490", carrier: "usps", shippedAt: Date.UTC(2026, 11, 10, 15, 30) },
+    ]);
+  });
+
+  test("carrier codes are case-folded to usps/ups/fedex/dhl; any other code is other; none is no carrier", () => {
+    const read = (code: unknown) => readEbayShippingFulfillments({ fulfillments: [f({ shippingCarrierCode: code })] })?.[0].carrier;
+    expect(["usps", "Ups", "FEDEX", "dHl", " ups "].map(read)).toEqual(["usps", "ups", "fedex", "dhl", "ups"]);
+    expect(["FEDEX_GROUND", "ONTRAC", "OTHER", "x"].map(read)).toEqual(["other", "other", "other", "other"]);
+    expect([undefined, null, "", "  ", 5].map(read)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  test("a missing or unreadable date leaves the date off; a bad number drops the fulfilment", () => {
+    expect(readEbayShippingFulfillments({ fulfillments: [f({ shippedDate: undefined })] })?.[0]).toEqual({ trackingNumber: "9400111899223197428490", carrier: "usps" });
+    expect(readEbayShippingFulfillments({ fulfillments: [f({ shippedDate: "soon" })] })?.[0]).not.toHaveProperty("shippedAt");
+    for (const bad of [undefined, null, "", "1234567", "has space 1234", "x".repeat(41), 123456789, "ABC-12345678"]) {
+      expect(readEbayShippingFulfillments({ fulfillments: [f({ shipmentTrackingNumber: bad })] })).toBeUndefined();
+    }
+  });
+
+  test("anything that is not the documented shape is none, never a throw; none is absent, not an empty list", () => {
+    for (const odd of [undefined, null, 5, "x", [], {}, { fulfillments: null }, { fulfillments: {} }, { fulfillments: [] }, { fulfillments: [null, "x", 3] }]) {
+      expect(readEbayShippingFulfillments(odd)).toBeUndefined();
+    }
+  });
+
+  test("at most 5, in order", () => {
+    const list = Array.from({ length: 9 }, (_, i) => f({ shipmentTrackingNumber: `TRACK00000${i}` }));
+    expect(readEbayShippingFulfillments({ fulfillments: list })?.map((s) => s.trackingNumber)).toEqual(
+      ["TRACK000000", "TRACK000001", "TRACK000002", "TRACK000003", "TRACK000004"],
+    );
   });
 });
