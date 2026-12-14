@@ -7,6 +7,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { expectAccessible, LAUNCH_GATE, test } from "./fixtures";
 import { expectAfterMarketplace } from "./marketplace-wait";
+import { escapeRe } from "./set-builder";
 
 /**
  * NEO-527 — the title of the brand column in every year the suite drills BY
@@ -399,12 +400,60 @@ async function boxLinesHop(page: Page, query: string, done: RegExp): Promise<str
  * the lines spread over the box's five rows, one row after another per visit.
  * No UI writes thousands of lines, so a whole-box spec seeds them. The spec
  * that seeds clears them again (`clearBoxLines`), R7.
+ *
+ * `unbuilt` leaves the box's section rows unbuilt after every visit (a box
+ * that predates them; the hop's `unbuilt=1`), so the big-box desk sorts it
+ * ("Sorting…") when it is next opened. Seed it with the box closed: an open
+ * big box sorts itself as soon as it sees no sections.
  */
-export async function seedBoxLines(page: Page, box: string, card: string, lines: number): Promise<void> {
+export async function seedBoxLines(
+  page: Page,
+  box: string,
+  card: string,
+  lines: number,
+  { unbuilt = false }: { unbuilt?: boolean } = {},
+): Promise<void> {
   for (let left = lines; left > 0; left -= BOX_LINES_PER_HOP) {
     const n = Math.min(left, BOX_LINES_PER_HOP);
-    await boxLinesHop(page, `box=${encodeURIComponent(box)}&card=${encodeURIComponent(card)}&lines=${n}`, new RegExp(`\\] Seeded ${n} lines\\.$`));
+    await boxLinesHop(
+      page,
+      `box=${encodeURIComponent(box)}&card=${encodeURIComponent(card)}&lines=${n}${unbuilt ? "&unbuilt=1" : ""}`,
+      new RegExp(`\\] Seeded ${n} lines\\.$`),
+    );
   }
+}
+
+/**
+ * NEO-815: `n` catalog cards off a collector checklist (`drillToCollectorBase`),
+ * each with its `#N First Last` and its id, read off its drawer's address bar
+ * (`detail=`) and the drawer closed again. Only ordinary rows (no lines yet), in
+ * checklist order. For `seedBoxLines`, which takes one card a visit: the product
+ * holds at most `MAX_LINES_PER_CARD` (200) lines of one card per collector, and
+ * a big box reads a card's lines by that bound, so a box of thousands of lines
+ * is seeded over many cards.
+ */
+export async function catalogCards(
+  page: Page,
+  checklist: Locator,
+  n: number,
+  setTitle = "2024 Topps Chrome",
+): Promise<{ short: string; number: string; player: string; id: string }[]> {
+  const rows = ordinaryBaseRows(checklist);
+  const named: { short: string; number: string; player: string }[] = [];
+  for (let i = 0; i < n; i++) named.push(await shortNameOf(rows.nth(i)));
+  const out: { short: string; number: string; player: string; id: string }[] = [];
+  for (const card of named) {
+    const drawer = page.getByRole("dialog", {
+      name: new RegExp(`^${escapeRe(setTitle)} #${escapeRe(card.number)} ${escapeRe(card.player)}`),
+    });
+    await checklist.getByRole("button", { name: `Details for ${card.short}`, exact: true }).click();
+    await expect(drawer).toBeVisible();
+    await expect(page).toHaveURL(/[?&]detail=[A-Za-z0-9_]+(&|$)/);
+    out.push({ ...card, id: new URL(page.url()).searchParams.get("detail") ?? "" });
+    await drawer.getByRole("button", { name: "Close card detail" }).click();
+    await expect(drawer).toBeHidden();
+  }
+  return out;
 }
 
 /**

@@ -5,7 +5,7 @@ metadata:
   type: pattern
 ---
 
-**Seeding a big box.** No UI writes hundreds of lines. `support/collection.ts`
+**Seeding a big box.** (NEO-815 big-box mode: one card past 200 lines breaks the readers, seed many cards: [[patterns-big-box-fixture-many-cards-and-row-fold]].) No UI writes hundreds of lines. `support/collection.ts`
 has `openBoxId` (the open box's `b=`), `seedBoxLines(page, box, card, n)` and
 `clearBoxLines(page, box, seeded)` over `/testing/seed-box-lines`
 (`seedMyTestBoxLines` / `clearMyTestBoxLines`, 1,000 lines a visit, each visit a
