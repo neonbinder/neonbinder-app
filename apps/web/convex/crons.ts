@@ -182,9 +182,7 @@ crons.interval(
  * NEO-677 — the nightly MLB sync: clubs and leagues, rosters (closed one-season
  * stints, releases, rehab skipped) and the people changes feed, with every
  * disagreement left as a suggestion in Team and Player Management. Daily at
- * 06:37 UTC (the small hours in the US, after the day's transactions are in;
- * :37, off the top of the hour, because CollegeFootballData timed out on runs
- * starting exactly on the hour, NEO-824).
+ * 06:37 UTC (the small hours in the US, after the day's transactions are in).
  * A no-op unless `MLB_SYNC_ENABLED` is "true" (production only, set after the
  * dry run has been read): the entry returns before any fetch or read. A night
  * over the safety thresholds writes nothing and reports. See `mlbSync.ts` and
@@ -202,7 +200,7 @@ crons.daily(
  * season added to each player's stint on his team, a CUT closing an open one)
  * and its head coaches, with every disagreement left as an "nflverse:"
  * suggestion in Player Management. Daily at 07:37 UTC (nflverse refreshes at
- * about 07:00Z, and the MLB night has its own hour; :37 as above). A no-op unless
+ * about 07:00Z, and the MLB night has its own hour). A no-op unless
  * `FOOTBALL_SYNC_ENABLED` is "true": the entry returns before any fetch or
  * read. See `footballSync.ts` and `docs/operations/neo-771-football-nightly.md`.
  */
@@ -219,7 +217,7 @@ crons.daily(
  * school, an undated stint dated, FBS and FCS players and head coaches created)
  * with every disagreement left as a "CFBD:" suggestion in Player Management.
  * Daily at 08:37 UTC, an hour after the NFL run, so that night's
- * `espnAthleteId` links exist for the id bridge (:37 as above). Its own lease, its own safety
+ * `espnAthleteId` links exist for the id bridge. Its own lease, its own safety
  * stop and its own flag: a no-op unless `COLLEGE_SYNC_ENABLED` is "true" (the
  * entry returns before any fetch, `/info` read or write). See `collegeSync.ts`
  * and `docs/operations/neo-772-college-nightly.md`.
