@@ -101,6 +101,63 @@ describe("a box that draws behind its lines (NEO-815)", () => {
   });
 });
 
+describe("Dig deeper leaving a desk that draws behind its lines (NEO-815)", () => {
+  // The last page lands: Dig deeper leaves in the urgent render, with focus on it, while the desk still
+  // draws the lines from before the press. The page parks focus on the first card the press added, so it
+  // must be told only once that card is in the DOM.
+  const press = (desk: "owner" | "visitor") => {
+    const seen: (boolean | null)[] = [];
+    const before = [line("a", c0, 0)];
+    const after = [...before, line("b", c1, 0)];
+    const onMoreGone = vi.fn(() => {
+      seen.push(!!document.querySelector('[data-box-copy="b"]'));
+    });
+    const view = (copies: Copy[], truncated: boolean) => (
+      <Theme>
+        <DndContext>
+          {desk === "owner" ? (
+            <BoxDesk box={BOX} copies={copies} cards={byId} truncated={truncated} found={null} draggingId={null} onPlace={vi.fn(async (c: Copy) => c.id)} onOpen={vi.fn()} onMore={vi.fn()} onMoreGone={onMoreGone} />
+          ) : (
+            <ReadOnlyBoxDesk box={BOX} copies={copies} cards={byId} truncated={truncated} onOpen={vi.fn()} onMore={vi.fn()} onMoreGone={onMoreGone} />
+          )}
+        </DndContext>
+      </Theme>
+    );
+    const { rerender } = render(view(before, true));
+    screen.getByRole("button", { name: "Dig deeper into Show box" }).focus();
+    rerender(view(after, false));
+    return { onMoreGone, seen };
+  };
+
+  it.each(["owner", "visitor"] as const)("%s: tells the page only once the added card is drawn", async (desk) => {
+    const { onMoreGone, seen } = press(desk);
+    await act(async () => {});
+    expect(onMoreGone).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual([true]);
+  });
+
+  it.each(["owner", "visitor"] as const)("%s: tells the page when no card was added, once the desk has caught up", async (desk) => {
+    const onMoreGone = vi.fn();
+    const copies = [line("a", c0, 0)];
+    const view = (truncated: boolean) => (
+      <Theme>
+        <DndContext>
+          {desk === "owner" ? (
+            <BoxDesk box={BOX} copies={copies} cards={byId} truncated={truncated} found={null} draggingId={null} onPlace={vi.fn(async (c: Copy) => c.id)} onOpen={vi.fn()} onMore={vi.fn()} onMoreGone={onMoreGone} />
+          ) : (
+            <ReadOnlyBoxDesk box={BOX} copies={copies} cards={byId} truncated={truncated} onOpen={vi.fn()} onMore={vi.fn()} onMoreGone={onMoreGone} />
+          )}
+        </DndContext>
+      </Theme>
+    );
+    const { rerender } = render(view(true));
+    screen.getByRole("button", { name: "Dig deeper into Show box" }).focus();
+    rerender(view(false));
+    await act(async () => {});
+    expect(onMoreGone).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("an open box", () => {
   it("draws five rows, each counting its cards, and the strip for cards in no row", () => {
     renderBox([line("a", c0, 0), line("b", c1, 0, { quantity: 3 }), line("c", c2, 4), line("d", c2)]);

@@ -114,17 +114,29 @@ type Via = "select" | "keys";
 /**
  * The ref for a Dig deeper button. It leaves the page when the last page lands; if it held focus, `onGone`
  * puts focus somewhere that is still there. A stable callback ref (a new one every render would run its
- * cleanup every render): the cleanup runs as the button leaves, while focus is still on it.
+ * cleanup every render): the cleanup runs as the button leaves, while focus is still on it, so that is
+ * where "it held focus" is read.
+ *
+ * The desk draws a render behind its lines (`copies` is deferred), and the button leaves in the urgent
+ * render, before the cards the press added are drawn. So `onGone` waits for `settled` (the desk is
+ * showing the lines as they now are): only then is the first added card in the DOM to be found.
  */
-function useDigWatch(onGone?: () => void) {
+function useDigWatch(onGone: (() => void) | undefined, settled: boolean) {
   const goneRef = useRef(onGone);
+  const heldRef = useRef(false);
+  // Every render: the cleanup runs in the commit's mutation phase, before this effect, and the deferred
+  // render that settles the desk has no other signal to wake on.
   useEffect(() => {
     goneRef.current = onGone;
+    if (heldRef.current && settled) {
+      heldRef.current = false;
+      goneRef.current?.();
+    }
   });
   return useCallback((el: HTMLButtonElement | null) => {
     if (!el) return;
     return () => {
-      if (document.activeElement === el) goneRef.current?.();
+      if (document.activeElement === el) heldRef.current = true;
     };
   }, []);
 }
@@ -143,9 +155,9 @@ export default function BoxDesk({
   draggingId,
   sorted = false,
 }: BoxDeskProps) {
-  const watchDig = useDigWatch(onMoreGone);
   // NEO-815: a box of thousands of lines draws behind the urgent work (a press, a drag), never in front of it.
   const copies = useDeferredValue(live);
+  const watchDig = useDigWatch(onMoreGone, copies === live);
   const { rows, unsorted } = useMemo(() => boxRows(copies, cards), [copies, cards]);
   const flow = useMemo(() => (sorted ? flowRows(setFlow(copies, cards)) : null), [sorted, copies, cards]);
   const [focusTo, setFocusTo] = useState<{ id: CopyId; via: Via } | null>(null);
@@ -883,9 +895,9 @@ export function ReadOnlyBoxDesk({
   onOpen,
   sorted = false,
 }: ReadOnlyBoxDeskProps) {
-  const watchDig = useDigWatch(onMoreGone);
   // NEO-815: a box of thousands of lines draws behind the urgent work (a press, Escape), never in front of it.
   const copies = useDeferredValue(live);
+  const watchDig = useDigWatch(onMoreGone, copies === live);
   const { rows, unsorted } = useMemo(() => boxRows(copies, cards), [copies, cards]);
   const flow = useMemo(() => (sorted ? flowRows(setFlow(copies, cards)) : null), [sorted, copies, cards]);
   // A visitor sees what is in the box, not its furniture: an empty row is left out, and the cards
