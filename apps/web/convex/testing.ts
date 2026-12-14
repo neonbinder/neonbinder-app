@@ -5075,8 +5075,7 @@ export const seedMyTestFootballSuggestion = mutation({
           throw new Error("The football suggestion fixture never writes to a player with a real gsis id");
         }
         // The same for a real CFBD athlete id (NEO-772).
-        const heldCfbd = heldIds.cfbdAthleteId;
-        if (heldCfbd !== undefined && !isFixtureCfbdAthleteId(heldCfbd)) {
+        if (heldValuesOf(heldIds.cfbdAthleteId).some((value) => !isFixtureCfbdAthleteId(value))) {
           throw new Error("The football suggestion fixture never writes to a player with a real CFBD athlete id");
         }
         const heldCfbdCoach = heldIds.cfbdCoachId;
@@ -5161,6 +5160,10 @@ export const seedMyTestFootballStintLabel = mutation({
     return null;
   },
 });
+
+/** A player's values in one source slot as a list (a many-value slot, NEO-822, already is one). */
+const heldValuesOf = (held: string | string[] | undefined): string[] =>
+  held === undefined ? [] : Array.isArray(held) ? held : [held];
 
 /** A gsis id in the synthetic `00-009…` range, which no real NFL player holds. */
 const isFixtureGsisId = (x: string) => isGsisId(x) && x.startsWith("00-009");
@@ -5274,7 +5277,7 @@ export const seedMyTestFootballLinks = mutation({
       if (
         (held.gsisId !== undefined && !isFixtureGsisId(held.gsisId)) ||
         (held.espnAthleteId !== undefined && !isFixtureEspnAthleteId(held.espnAthleteId)) ||
-        (held.cfbdAthleteId !== undefined && !isFixtureCfbdAthleteId(held.cfbdAthleteId)) ||
+        heldValuesOf(held.cfbdAthleteId).some((value) => !isFixtureCfbdAthleteId(value)) ||
         (held.cfbdCoachId !== undefined && !isFixtureCfbdCoachId(held.cfbdCoachId))
       ) {
         throw new Error("The football links fixture never writes to a player with a real football id");
@@ -5331,13 +5334,16 @@ export const seedMyTestFootballLinks = mutation({
     }
 
     if (playerRow) {
+      const heldNow = await sourceIdsOfPlayer(ctx, playerRow._id);
       for (const link of links) {
-        let result = await linkPlayerSourceId(ctx, playerRow._id, link.slot, link.value);
-        if (result === "playerHoldsOther") {
-          // A fixture value from an earlier run (a real one was refused above).
+        // Fixture values from an earlier run (a real one was refused above) are
+        // replaced: unlink, then link. A many-value slot (NEO-822) would
+        // otherwise keep them all and pile up across reruns.
+        const before = heldValuesOf(heldNow[link.slot]);
+        if (before.length > 0 && !(before.length === 1 && before[0] === link.value)) {
           await unlinkPlayerSourceId(ctx, playerRow._id, link.slot);
-          result = await linkPlayerSourceId(ctx, playerRow._id, link.slot, link.value);
         }
+        const result = await linkPlayerSourceId(ctx, playerRow._id, link.slot, link.value);
         if (result !== "linked" && result !== "alreadyLinked") {
           throw new Error(`The football links fixture could not link the player (${result})`);
         }

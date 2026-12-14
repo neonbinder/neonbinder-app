@@ -38,7 +38,7 @@ import type { Locator, Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { addPlayerByHand, createTeamInCareerEditor, expectPlayersLoaded } from "../../support/players";
 import { customSport, drillToCustom, escapeRe, setBuilderReady } from "../../support/set-builder";
-import { seedFootballSuggestion, syntheticCfbdId } from "../../support/football-suggestions";
+import { seedFootballLinks, seedFootballSuggestion, syntheticCfbdId } from "../../support/football-suggestions";
 
 /** The "Needs review (N)" toggle; N is other workers' business too, so only its words are matched. */
 function reviewToggle(page: Page): Locator {
@@ -284,5 +284,72 @@ test(
     // Back leaves Player Management for the Set Builder (selection replaces the URL).
     await page.goBack();
     await expect(setBuilderReady(page)).toBeVisible();
+  },
+);
+
+// NEO-822: CFBD gives one person more than one athlete id, so a player may hold
+// several. A which-player question for a CFBD athlete id that the chosen player
+// answers "holds another id" for (the player already holds CFBD id A, the
+// question is about id B, reason holdsOtherId) is no longer refused: "this
+// player" and Link add the second id, the question clears and no error shows.
+// The player is made by hand in the worker's custom sport and given his first
+// CFBD id by `seedFootballLinks` (fixture range, minted per attempt); the
+// question is planted by `seedFootballSuggestion`. Settled here, never deleted.
+test(
+  "Player Management — a CFBD question about a second athlete id is answered 'this player': Link adds the id beside the first, with no refusal, and the question clears",
+  { tag: ["@admin"] },
+  async ({ page, signIn, env }) => {
+    const T = env.ATTEMPT_TOKEN;
+    const sport = customSport(env);
+    const season = 2025;
+    const holder = `Mia Cfh${T}`;
+    const person = `Miles Cfh${T}`;
+    const firstId = syntheticCfbdId(`${T}Mia`);
+    const secondRaw = syntheticCfbdId(`${T}Mib`);
+    const secondId = secondRaw === firstId ? syntheticCfbdId(`${T}MibB`) : secondRaw;
+
+    await signIn("/set-selector");
+    await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
+    await drillToCustom(page, { sport });
+    await page.getByRole("link", { name: "Players", exact: true }).click();
+    await expectPlayersLoaded(page);
+    await addPlayerByHand(page, holder, sport);
+    await seedFootballLinks(page, { player: { name: holder, cfbdAthleteId: String(firstId) } });
+    await seedFootballSuggestion(page, {
+      kind: "playerIdentity",
+      targetName: holder,
+      season,
+      syncSource: "cfbd",
+      sourceName: person,
+      cfbdAthleteId: String(secondId),
+      reason: "holdsOtherId",
+    });
+
+    // The add helper leaves a no-match filter in the box; the review list honours it, so clear it.
+    await page.getByRole("textbox", { name: "Filter players" }).fill("");
+    const toggle = reviewToggle(page);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await reviewRow(page, holder).click();
+    await expect(page.getByRole("heading", { name: holder, exact: true })).toBeVisible();
+
+    const who = page.getByRole("group", { name: `CFBD suggestion: which player for ${person}` });
+    await expect(who.getByText(`CFBD's ${season} roster has ${person}. Who is this?`, { exact: true })).toBeVisible();
+    const choices = who.getByRole("radiogroup", { name: `Who is ${person}` });
+    const thisPlayer = `${holder} (this player)`;
+    const link = who.getByRole("button", { name: `Link ${person}` });
+    await expect(link).toBeDisabled();
+    await choices.getByText(thisPlayer, { exact: true }).click();
+    await expect(choices.getByRole("radio", { name: thisPlayer, exact: true })).toBeChecked();
+    await expect(link).toBeEnabled();
+    await link.click();
+
+    // No refusal: the answer links, the question clears and the player stays open and linked.
+    await expect(page.getByText(`Linked ${person}.`, { exact: true })).toBeVisible();
+    await expect(page.getByText(/already linked to a different/)).toHaveCount(0);
+    await expect(who).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: holder, exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Remove Sync Links", exact: true })).toBeVisible();
+    await expect(reviewRow(page, holder)).toHaveCount(0);
   },
 );
