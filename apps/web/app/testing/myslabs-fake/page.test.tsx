@@ -1,7 +1,7 @@
 /**
  * NEO-749 — the hop a spec uses to drive its fake MySlabs seller
  * (`/testing/myslabs-fake`). It must take exactly one of ?seller= / ?slabs=1 /
- * ?sell= / ?end= / ?poll=1, call nothing on a malformed ask, and print a status line the
+ * ?sell= / ?end= / ?poll=1 / ?vacation=on|off, call nothing on a malformed ask, and print a status line the
  * spec reads. Every success line starts `[testing-myslabs-fake]` and every
  * refusal is `Error:`, `Give exactly`, a `?param=` or `Testing mode`.
  */
@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   markSlab: vi.fn(),
   endSlab: vi.fn(),
   pollNow: vi.fn(),
+  setVacation: vi.fn(),
 }));
 
 vi.mock("@/convex/_generated/api", () => ({
@@ -30,6 +31,7 @@ vi.mock("@/convex/_generated/api", () => ({
       markMyMyslabsSlab: "testing:markMyMyslabsSlab",
       endMyMyslabsSlab: "testing:endMyMyslabsSlab",
       pollMySalesNow: "testing:pollMySalesNow",
+      setMyMyslabsVacation: "testing:setMyMyslabsVacation",
     },
   },
 }));
@@ -44,13 +46,14 @@ vi.mock("convex/react", () => ({
       "testing:markMyMyslabsSlab": mocks.markSlab,
       "testing:endMyMyslabsSlab": mocks.endSlab,
       "testing:pollMySalesNow": mocks.pollNow,
+      "testing:setMyMyslabsVacation": mocks.setVacation,
     })[ref],
 }));
 
 import TestingMyslabsFakePage from "./page";
 
-const DONE = /^\[testing-myslabs-fake\] (Seller connected|Seller key|Slabs|Slab \d+ (marked|ended)|Polled)/;
-const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|end|as)=|Testing mode)/;
+const DONE = /^\[testing-myslabs-fake\] (Seller connected|Seller key|Slabs|Slab \d+ (marked|ended)|Polled|Vacation mode)/;
+const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|end|as|vacation)=|Testing mode)/;
 
 function renderPage(query: string) {
   return render(
@@ -74,6 +77,7 @@ const noAction = () => {
   expect(mocks.markSlab).not.toHaveBeenCalled();
   expect(mocks.endSlab).not.toHaveBeenCalled();
   expect(mocks.pollNow).not.toHaveBeenCalled();
+  expect(mocks.setVacation).not.toHaveBeenCalled();
 };
 
 describe("TestingMyslabsFakePage", () => {
@@ -92,6 +96,7 @@ describe("TestingMyslabsFakePage", () => {
     mocks.markSlab = vi.fn(async (a: { slabId: string; event: string }) => ({ slabId: a.slabId, event: a.event }));
     mocks.endSlab = vi.fn(async (a: { slabId: string }) => ({ slabId: a.slabId, alreadyGone: false }));
     mocks.pollNow = vi.fn(async () => ({ ordersRead: 2, ordersStored: 1, linesApplied: 3 }));
+    mocks.setVacation = vi.fn(async (a: { on: boolean }) => ({ on: a.on }));
     vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "true");
   });
 
@@ -145,6 +150,40 @@ describe("TestingMyslabsFakePage", () => {
       renderPage("?poll=1");
       expect(await statusText()).toBe("[testing-myslabs-fake] Polled: 2 orders read, 1 stored, 3 lines applied.");
       expect(mocks.pollNow).toHaveBeenCalledWith({ platform: "myslabs" });
+    });
+  });
+
+  describe("?vacation= (NEO-819)", () => {
+    it.each([
+      ["on", true],
+      ["off", false],
+    ])("?vacation=%s sets vacation mode %s", async (word, on) => {
+      renderPage(`?vacation=${word}`);
+      expect(await statusText()).toBe(`[testing-myslabs-fake] Vacation mode ${word}.`);
+      expect(mocks.setVacation).toHaveBeenCalledWith({ on });
+    });
+
+    it.each([
+      ["empty", "?vacation="],
+      ["ON in capitals", "?vacation=ON"],
+      ["true", "?vacation=true"],
+      ["1", "?vacation=1"],
+      ["beside another op", "?vacation=on&poll=1"],
+      ["with as", "?vacation=on&as=paid"],
+    ])("%s is refused and calls nothing", async (_name, query) => {
+      renderPage(query);
+      const text = await statusText();
+      expect(text).toMatch(FAILED);
+      expect(text).not.toMatch(DONE);
+      noAction();
+    });
+
+    it("prints the thrown reason and stays", async () => {
+      mocks.setVacation = vi.fn(async () => {
+        throw new Error("Fake MySlabs did not set vacation mode: no answer");
+      });
+      renderPage("?vacation=on");
+      expect(await statusText()).toBe("[testing-myslabs-fake] Error: Fake MySlabs did not set vacation mode: no answer");
     });
   });
 

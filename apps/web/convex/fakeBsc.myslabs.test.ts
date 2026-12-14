@@ -162,6 +162,45 @@ describe("myslabsMark", () => {
   });
 });
 
+describe("myslabsVacation", () => {
+  test.each([true, false])("posts on=%s to /__fake/myslabs/vacation", async (on) => {
+    armFake();
+    const spy = stubFetch(() => Response.json({ ok: true, vacation: on }));
+    expect(await t().action(internal.fakeBsc.myslabsVacation, { ns: NS, on })).toEqual({ ok: true, skipped: false });
+    expect(urlOf(spy)).toBe(`${FAKE_ORIGIN}/__fake/myslabs/vacation`);
+    expect(bodyOf(spy)).toEqual({ ns: NS, on });
+  });
+
+  test("a refusal from the fake is reported with its own reason", async () => {
+    armFake();
+    stubFetch(() => Response.json({ error: "on must be a boolean" }, { status: 400 }));
+    expect(await t().action(internal.fakeBsc.myslabsVacation, { ns: NS, on: true })).toEqual({
+      ok: false,
+      status: 400,
+      error: "http",
+      detail: "on must be a boolean",
+    });
+  });
+
+  test("another deployment's namespace is refused before anything is sent, and a non-boolean never validates", async () => {
+    armFake();
+    const spy = stubFetch(() => Response.json({}));
+    expect(await t().action(internal.fakeBsc.myslabsVacation, { ns: OTHER_NS, on: true })).toEqual({
+      ok: false,
+      error: "namespace refused",
+    });
+    await expect(t().action(internal.fakeBsc.myslabsVacation, { ns: NS, on: "on" as never })).rejects.toThrow();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  test.each(NOT_FAKE)("beside %s it is skipped and sends nothing", async (_name, over) => {
+    armFake(over);
+    const spy = stubFetch(() => Response.json({}));
+    expect(await t().action(internal.fakeBsc.myslabsVacation, { ns: NS, on: true })).toEqual({ ok: true, skipped: true });
+    expect(spy).not.toHaveBeenCalled();
+  });
+});
+
 describe("myslabsSlabs", () => {
   const answer = () =>
     Response.json({

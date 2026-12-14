@@ -1,6 +1,6 @@
 ---
 name: listing-specs-race-the-sales-poll
-description: A Sync press inside the 60 s throttle after a sales-poll drain toasts "already in the works", not "Nothing new to send"; use pressSync and hold the throttled branch to the poll's run's hard end state
+description: A Sync press inside the 60 s throttle (after a poll drain, or right after a failed run whose rows were all tried) toasts "already in the works"; use pressSync, hold the throttled branch to a hard end state, and after a failed run kick the poll's drain
 metadata:
   type: feedback
 ---
@@ -30,5 +30,19 @@ step 6).
   goes red on it: the NEO-432 regression is still caught.
 - To prove which trigger ran on a red, read the deployment's Convex logs: a
   `pollAll` with caller `Cron` just before the press is the poll's drain.
+
+**A press right after a FAILED run is throttled by design, not by the poll**
+(NEO-819). Inside the minute after the set's last stamped press, a press whose
+queued rows were all tried by a drain that finished under a minute ago
+(`lastDrainAt`; no row `changedAt` after it) is dropped: "a failed run's rows
+wait out the minute" (`listingSync.ts` `syncOnePlatform`). The rows stay queued,
+so `followRunToRest` goes red on its first 7 s wait. Signature: the trace shows
+the throttled toast's `waitFor` winning; the page shows the rows still queued
+under a "Sync failed" line. A set's FIRST press is never stamped (no record), so
+the same lost-create-then-press shape passes on a set's first run and fails on a
+later one. Fix in the spec, only for a press that follows a failed run whose
+rows are all old: on "throttled", run the cron's half of the drain triggers
+(`myslabsFake.pollNow()` / the fake's poll: its `finishPoll` kicks the drain),
+then walk. Never on a press whose rows are new (NEO-432 must stay red).
 
 Related: [[patterns_marketplace_listing_spec_shape]], [[patterns_negative_asserts_pass_on_a_dead_page]].
