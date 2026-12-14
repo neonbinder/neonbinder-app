@@ -182,7 +182,7 @@ crons.interval(
  * NEO-677 — the nightly MLB sync: clubs and leagues, rosters (closed one-season
  * stints, releases, rehab skipped) and the people changes feed, with every
  * disagreement left as a suggestion in Team and Player Management. Daily at
- * 10:00 UTC (the small hours in the US, after the day's transactions are in).
+ * 06:37 UTC (the small hours in the US, after the day's transactions are in).
  * A no-op unless `MLB_SYNC_ENABLED` is "true" (production only, set after the
  * dry run has been read): the entry returns before any fetch or read. A night
  * over the safety thresholds writes nothing and reports. See `mlbSync.ts` and
@@ -190,7 +190,7 @@ crons.interval(
  */
 crons.daily(
   "sync MLB teams, rosters and people",
-  { hourUTC: 10, minuteUTC: 0 },
+  { hourUTC: 6, minuteUTC: 37 },
   internal.mlbSync.nightly,
   {},
 );
@@ -199,14 +199,14 @@ crons.daily(
  * NEO-771 — the nightly football sync (nflverse): the season's rosters (a
  * season added to each player's stint on his team, a CUT closing an open one)
  * and its head coaches, with every disagreement left as an "nflverse:"
- * suggestion in Player Management. Daily at 11:00 UTC (nflverse refreshes at
+ * suggestion in Player Management. Daily at 07:37 UTC (nflverse refreshes at
  * about 07:00Z, and the MLB night has its own hour). A no-op unless
  * `FOOTBALL_SYNC_ENABLED` is "true": the entry returns before any fetch or
  * read. See `footballSync.ts` and `docs/operations/neo-771-football-nightly.md`.
  */
 crons.daily(
   "sync football rosters and coaches",
-  { hourUTC: 11, minuteUTC: 0 },
+  { hourUTC: 7, minuteUTC: 37 },
   internal.footballSync.nightly,
   {},
 );
@@ -216,7 +216,7 @@ crons.daily(
  * season's rosters (a season added to each college player's stint on his NB
  * school, an undated stint dated, FBS and FCS players and head coaches created)
  * with every disagreement left as a "CFBD:" suggestion in Player Management.
- * Daily at 12:00 UTC, an hour after the NFL run, so that night's
+ * Daily at 08:37 UTC, an hour after the NFL run, so that night's
  * `espnAthleteId` links exist for the id bridge. Its own lease, its own safety
  * stop and its own flag: a no-op unless `COLLEGE_SYNC_ENABLED` is "true" (the
  * entry returns before any fetch, `/info` read or write). See `collegeSync.ts`
@@ -224,7 +224,7 @@ crons.daily(
  */
 crons.daily(
   "sync college football rosters and coaches",
-  { hourUTC: 12, minuteUTC: 0 },
+  { hourUTC: 8, minuteUTC: 37 },
   internal.collegeSync.nightly,
   {},
 );
