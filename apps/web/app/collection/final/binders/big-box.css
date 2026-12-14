@@ -1,0 +1,178 @@
+/*
+ * NEO-815 — the big-box desk (`BigBoxDesk.tsx`): a row, or in a box sorted by set a section, is a pile until it is
+ * spread. It reuses the box's own kraft tokens and the dense edge texture (`.nb-box-cards--dense`, box.css); this file
+ * only sizes the pile and draws what is new: the pile's count, its button, the chip a spread pile leaves, the Show more
+ * plate and the wells of a box still being counted.
+ */
+
+/*
+ * A pile: a tile in the row's list as wide as its lines would stack (a pixel a line, and the front card), never wider
+ * than the row. `--lines` is the pile's line count. The stock is the dense texture, on a div that is padded by the
+ * row's own list, so its content box (what the texture covers) is the pile.
+ */
+.nb-big-pile {
+  position: relative;
+  flex: 0 1 auto;
+  width: clamp(88px, calc(var(--lines, 1) * 1px + 72px), 100%);
+  list-style: none;
+  cursor: pointer;
+}
+.nb-big-pile > .nb-big-stock.nb-box-cards {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: calc(72px * 7 / 5);
+  padding: 0;
+  gap: 0;
+  flex-wrap: nowrap;
+  align-items: flex-end;
+}
+.nb-big-pile > .nb-big-stock::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: 4px;
+  box-shadow: inset 0 -1px 0 rgba(58, 50, 38, 0.35);
+}
+
+/* The pile's front card, whole, standing at the left end of its stock. Pressed through the pile, never on its own. */
+.nb-big-pile .nb-big-front {
+  flex: none;
+  width: 72px;
+  height: calc(72px * 7 / 5);
+  overflow: visible;
+  border-radius: 4px;
+  cursor: pointer;
+  pointer-events: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  transform: none;
+}
+.nb-big-pile .nb-big-front > :first-child {
+  transform: none;
+}
+
+/* A pile that is its own button (a section, or the cards in no row): the button covers the stock. */
+.nb-big-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.nb-big-hit:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.nb-big-hit:focus-visible,
+.nb-big-chip:focus-visible {
+  outline: 3px solid var(--kraft-ink);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px #fff;
+}
+[data-theme="light"] .nb-big-hit:focus-visible,
+[data-theme="light"] .nb-big-chip:focus-visible {
+  outline-color: var(--focus);
+}
+
+/* The count: ink on kraft-hi (about 10:1), pinned to the pile's bottom right corner. */
+.nb-big-count {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--kraft-ink);
+  color: var(--kraft-hi);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+}
+
+/* A spread pile's button, left where the pile stood: the count and a chevron, card-wide. */
+.nb-big-chipli {
+  display: flex;
+  align-self: flex-end;
+  list-style: none;
+}
+.nb-big-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 72px;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 1px solid var(--kraft-edge);
+  border-radius: 4px;
+  background: var(--kraft-hi);
+  box-shadow: inset 0 -3px 0 var(--kraft-lo);
+  color: var(--kraft-ink);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.nb-big-chip:hover {
+  background: var(--kraft);
+}
+.nb-big-chev--open {
+  margin-left: 0;
+  transform: translateY(1px) rotate(-135deg);
+}
+
+/*
+ * Show more: a NeonButton on a dark plate (scoped dark in the markup), so its neon text holds on the kraft in both
+ * themes. It is the last tile of the spread pile and starts a line of its own.
+ */
+.nb-big-more {
+  display: flex;
+  align-items: center;
+  align-self: flex-end;
+  padding: 4px;
+  border-radius: 6px;
+  background: #0f172a;
+  list-style: none;
+}
+
+/* A page on its way into a pile that has no card yet: three quiet card outlines, no text. */
+.nb-big-loading {
+  width: calc(72px * 3 + 12px);
+  height: calc(72px * 7 / 5);
+  list-style: none;
+  border-radius: 4px;
+  background: repeating-linear-gradient(90deg, rgba(58, 50, 38, 0.16) 0 72px, transparent 72px 78px);
+  animation: nb-big-pulse 1.1s ease-in-out infinite alternate;
+}
+@keyframes nb-big-pulse {
+  from {
+    opacity: 0.4;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nb-big-loading {
+    animation: none;
+  }
+}
+
+/* The box while its counts are built: wells with no piles, and how far the sort has got. */
+.nb-big-sorting {
+  margin: 0 0 10px;
+  color: var(--kraft-ink);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.nb-big-floor {
+  min-height: 112px;
+}
