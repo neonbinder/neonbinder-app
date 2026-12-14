@@ -34,6 +34,12 @@ metadata:
   LINES: track what the box holds for the cleanup assert.
 - The desk's sr-only status is written through a ref (`textContent`), still `role="status"`: match it with
   `getByRole("status").filter({ hasText: /^Sorted\.$/ })`.
+- **Sorted by set, a big box is section piles** (flip Sort by set in Box settings mid-spec; no re-sort). A page
+  ends on a WHOLE card (`runMerge` emits a card's lines together), so 16 cards x 125 lines read 250 tiles a page
+  in a section, not 200: pin "Show more of <section>" + first tile, not a count. Spread, the section's collapse is
+  its last divider card: `listitem "Set divider: <set>"` > button "<set>, N cards" (N unformatted, no comma),
+  aria-expanded true; page-wide `toHaveCount(1)` on that name catches a chip put back (planted RED); a dropped
+  `collapse` prop reds at the divider button. Pressing it focuses the pile (`expanded: false`).
 - Up to 400 tiles run fine on the dev Vite, so the `plant` tool works for big-box specs; only 5,000-tile
   boxes needed the production-build snapshot.
 

@@ -27,6 +27,13 @@
 //   3. Spread again, one card's row picker files it into Row 3: the move is
 //      said ("<card> is in Row 3.") and both piles' names follow (Row 2, 399;
 //      Row 3, 401).
+//   4. NEO-815 (Jason, 2026-12-14): sorted by set (Box settings), the box is one
+//      section pile, "2024 Topps Chrome, 2001 cards". Spread, the section's
+//      collapse control is its divider card: inside the listitem "Set divider:
+//      2024 Topps Chrome", a button of the pile's own name, aria-expanded true
+//      (its ^ caret is aria-hidden). No separate chip: that name is on exactly
+//      one button. Pressing it stacks the section again and the keyboard lands
+//      on the pile (aria-expanded false).
 //
 // R2 - what fails when the feature breaks:
 //   * A box that skips its sort (no "Sorting…"), never finishes it (no piles
@@ -40,10 +47,16 @@
 //   * Escape that leaves the row spread, or drops focus, fails step 2.
 //   * A picker move that is not said, or piles whose names do not follow it,
 //     fails step 3.
+//   * A spread section whose divider is not the toggle (no button in the
+//     divider's listitem), a chip back beside it (two buttons of the name), a
+//     press that leaves the section spread, or focus anywhere but the pile
+//     fails step 4.
 //
 // Desktop and mobile: the same handles at both widths; nothing branches. Axe
 // runs, light and dark, on Row 2 stacked (a pile) and spread (its 200 tiles,
-// pickers and Show more); every other row is the same markup.
+// pickers and Show more); every other row is the same markup; and on the
+// sorted box's spread section, scoped to its divider card (the new control:
+// one item, the page floor; patterns_axe_scope_floor_on_a_huge_dom).
 //
 // R7 - writes only the signed-in user's own rows (`collectionContainers`,
 // `collectionCopies`; the bootstrap reset clears the account). Reads the
@@ -64,6 +77,7 @@ import {
   drillToCollectorBase,
   inventoryTabs,
   openBoxId,
+  openBoxSettings,
   seedBoxLines,
 } from "../../support/collection";
 import { escapeRe } from "../../support/cards";
@@ -78,7 +92,7 @@ const ROW_COUNTS = [401, 400, 400, 400, 400];
 const PAGE = 200;
 
 test(
-  "Inventory: a box past 2,000 lines sorts into row piles, and one row spreads 200 cards at a time",
+  "Inventory: a box past 2,000 lines sorts into row piles, one row spreads 200 cards at a time, and sorted by set a spread section stacks again from its divider",
   { tag: ["@collection"] },
   async ({ page, signIn, env }) => {
     const boxName = `Big${env.ATTEMPT_TOKEN}`;
@@ -188,6 +202,50 @@ test(
       // The card's 25 lines in Row 3 read alike (same card, condition and price), so the moved line stacked onto
       // one of them: the box holds a line fewer, the same 2,001 cards (the piles' counts above).
       held = LINES - 1;
+
+      // --- 4. Sorted by set: the spread section's divider card stacks it again ------
+      const settings = await openBoxSettings(page, boxName);
+      const sortBySet = settings.getByRole("checkbox", { name: "Sort by set", exact: true });
+      await expect(sortBySet).not.toBeChecked();
+      await sortBySet.check();
+      await expect(sortBySet).toBeChecked();
+      // The flip's own status line, by its words (the dialog has two), then close (patterns_neo804_box_settings_dialog).
+      const landed = `${boxName} is sorted by set.`;
+      await expect(settings.getByRole("status").filter({ hasText: landed })).toHaveText(landed);
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+      // One set, all Base: one section, its copies the box's 2,001 (the fold kept the quantity).
+      const sectionName = "2024 Topps Chrome, 2001 cards";
+      const toggles = page.getByRole("button", { name: sectionName, exact: true });
+      const sectionPile = open.getByRole("button", { name: sectionName, exact: true, expanded: false });
+      const divider = open.getByRole("listitem", { name: "Set divider: 2024 Topps Chrome", exact: true });
+      await expect(sectionPile).toBeVisible();
+      await expect(divider).toBeVisible();
+      // Stacked: the divider is a label, the pile is the one toggle (the row piles are gone with the rows' sort).
+      await expect(divider.getByRole("button")).toHaveCount(0);
+      await expect(pile(2, 399)).toHaveCount(0);
+      await expect(tiles(open)).toHaveCount(0);
+
+      await sectionPile.click();
+      // Spread: its first page of tiles and a Show more. A page ends on a whole card (a card's lines never split
+      // across pages) and here a card holds ~125 lines, so the page is not the rows' exact 200: no count pinned.
+      const sectionMore = open.getByRole("button", { name: "Show more of 2024 Topps Chrome", exact: true });
+      await expect(sectionMore).toBeVisible();
+      await expect(tiles(open).first()).toBeVisible();
+      const collapse = divider.getByRole("button", { name: sectionName, exact: true });
+      await expect(collapse).toHaveAttribute("aria-expanded", "true");
+      // No chip beside it: the divider's button is the only control of that name on the page.
+      await expect(toggles).toHaveCount(1);
+      await expect(sectionPile).toHaveCount(0);
+      await expectAccessible(page, { within: divider, label: "A box past 2,000 lines sorted by set, a section spread" });
+
+      await collapse.click();
+      await expect(sectionPile).toHaveAttribute("aria-expanded", "false");
+      await expect(sectionPile).toBeFocused();
+      await expect(tiles(open)).toHaveCount(0);
+      await expect(sectionMore).toHaveCount(0);
+      await expect(divider.getByRole("button")).toHaveCount(0);
+      await expect(divider).toBeVisible();
       passed = true;
     } finally {
       // R7: empty the box through the hop, then delete it through the UI. Each step runs even when one

@@ -310,7 +310,7 @@
 - [Tidy All fixed total: blue on a later row](patterns_tidy_all_fixed_total_needs_a_blue_card_on_the_later_row.md) — NEO-811 plant needs row-2 blue; blue-only card = hand player + team, no stint
 - [NEO-805 stacked box rows](patterns_neo805_stacked_box_rows_specs.md) — row button = group name; click covered card at its edge; IdTooltip eats 1st Escape; wrapped squeeze; Bulk box: prove sections whole by row membership
 - [Whole-box specs](patterns_whole_box_specs_seed_hop_and_prod_build_timing.md) — seed/clear hop (unbuilt=1), judge big draws on a prod build (--port), divider handles
-- [Big-box fixture](patterns_big_box_fixture_many_cards_and_row_fold.md) — NEO-815: seed many cards (200 lines/card cap), share-flip wait, picker move folds, Show more goes at the pile total, owner plants
+- [Big-box fixture](patterns_big_box_fixture_many_cards_and_row_fold.md) — NEO-815: 200 lines/card cap, share-flip wait, row fold, Show more at total, sorted section page = whole cards, divider collapse
 - [Box tile draw, pick/packing reach](patterns_box_tile_draw_and_pick_packing_reach.md) — tile img proof, phone-only hairline, seed hops miss hand-made cards
 - [Focus park vs deferred tiles](patterns_focus_park_vs_deferred_tiles_and_prod_build_plants.md) — rAF park misses useDeferredValue tiles; round-trip busy uncatchable; prod-build plants
 - [Print markup checks offline](patterns_check_print_markup_helpers_offline_with_tsx.md) — tsx + buildDocument + plant; 5-decimal inch tolerance; QR modules from finder body
