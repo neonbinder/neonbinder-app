@@ -66,3 +66,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [useDeferredValue: focus-follow effects find the old row](reference_usedeferredvalue_makes_focus_follow_effects_find_the_old_row.md) — gate on deferred === live, both in deps; found-focus ref so later pages don't steal focus
 - [Thousands of tiles: measure, cut DOM not CSS](reference_thousands_of_tiles_measure_first_then_cut_dom_not_css.md) — prod-build numbers; edge span for hairline tiles; useLatest handlers; toCopy WeakMap; content-visibility needs overflow-clip-margin
 - [Pending focus in refs; hook returns a tuple](reference_pending_focus_in_refs_and_hook_tuple.md) — compiler lint: want-focus in a useRef cleared in an effect; return [frame, rootRef], never a ref inside the frame
+- [Render-phase latch and window hook](reference_render_phase_latch_and_window_hook.md) — one-way latches and transition counters go in render-phase setState; generation counter drops superseded reads

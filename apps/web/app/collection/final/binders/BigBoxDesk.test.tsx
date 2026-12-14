@@ -8,7 +8,7 @@ import { setLabel } from "../data/labels";
 import type { Card, Container, Copy } from "../data/types";
 import { cardWalkKeys, variantName, variantRole } from "../walkOrder";
 import { BigBoxDesk, ReadOnlyBigBoxDesk } from "./BigBoxDesk";
-import type { BigBoxModel, BigBoxSections, BoxSection, PileKey, SectionLabel } from "./bigBoxTypes";
+import type { BigBoxModel, BigBoxSections, BoxSection, PileKey, RowTotal, SectionLabel } from "./bigBoxTypes";
 
 /**
  * NEO-815 — the big-box desk draws every state from its props: counting, piles, one spread pile at a time, Show
@@ -45,7 +45,16 @@ const labelOf = (card: Card): SectionLabel => ({
   walk: cardWalkKeys(card),
 });
 
-const built = (sections: BoxSection[], truncated = false): BigBoxSections => ({ state: "built", sections, truncated });
+/** Row totals as the box document holds them: Rows 1 to 5, then "in no row". */
+const rowsOf = (sections: BoxSection[]): RowTotal[] => {
+  const slotOf = (s: number | null) => (s !== null && s >= 0 && s < 5 ? s : null);
+  const slots = [0, 1, 2, 3, 4, null];
+  return slots.map((slot) => {
+    const mine = sections.filter((s) => slotOf(s.slot) === slot);
+    return { slot, lines: mine.reduce((n, s) => n + s.lines, 0), copies: mine.reduce((n, s) => n + s.copies, 0) };
+  });
+};
+const built = (sections: BoxSection[] | null): BigBoxSections => ({ state: "built", rows: rowsOf(sections ?? []), sections, version: 1 });
 const sec = (card: Card, slot: number | null, lines: number): BoxSection => ({
   slot,
   setId: card.set.id,
@@ -401,6 +410,12 @@ describe("a box sorted by set", () => {
     render(<Desk spies={spies()} sections={built([sec(hockey, 0, 5), priv])} labels={[hockey]} sorted />);
     const buttons = screen.getAllByRole("button", { name: /cards$/ }).map((b) => b.getAttribute("aria-label"));
     expect(buttons).toEqual([`${setLabel(hockey.set)}, 5 cards`, "Unlisted cards, 7 cards"]);
+  });
+
+  it("holds the wells until the section list has loaded", () => {
+    render(<Desk spies={spies()} sections={built(null)} sorted />);
+    expect(screen.getByRole("region", { name: "Big box, open" }).getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByRole("button", { name: /cards$/ })).toBeNull();
   });
 
   it("says when the box is empty", () => {

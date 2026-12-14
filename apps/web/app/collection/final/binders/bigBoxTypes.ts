@@ -24,6 +24,13 @@ export interface BoxSection {
   copies: number;
 }
 
+/** One row's stored totals: `slot` null is "in no row". */
+export interface RowTotal {
+  slot: number | null;
+  lines: number;
+  copies: number;
+}
+
 /** What a sorted-mode section reads as, fetched on demand by variant id. */
 export interface SectionLabel {
   variantId: string;
@@ -36,7 +43,15 @@ export interface SectionLabel {
 /** The box's counts: still being sorted, or built. */
 export type BigBoxSections =
   | { state: "building"; sortedLines: number; totalLines: number | null }
-  | { state: "built"; sections: readonly BoxSection[]; truncated: boolean };
+  | {
+      state: "built";
+      /** Each row's totals (subscribed, one document): Rows 1 to 5, then the cards in no row. */
+      rows: readonly RowTotal[];
+      /** The section rows, for a box sorted by set. Null until loaded, and null in row mode. */
+      sections: readonly BoxSection[] | null;
+      /** Moves whenever a write moves a section row; the sections are read again when it does. */
+      version: number;
+    };
 
 /** The one spread pile and the cards paged into it so far. */
 export interface BigBoxWindow {

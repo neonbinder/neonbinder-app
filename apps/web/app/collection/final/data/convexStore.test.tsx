@@ -4,9 +4,8 @@ import type { ReactNode } from "react";
 import { ConvexCollectionProvider, UNSAVED_LINE_MESSAGE, __test, ownStatusOf, toCardWithPath } from "./convexStore";
 import { isOptimisticId, OPTIMISTIC_ID_PREFIX } from "../lineKeys";
 import {
-  BOX_LINES_AUTOLOAD,
+  BIG_BOX_LINES,
   BOX_LINES_PAGE,
-  boxHasMoreLines,
   collectionCopiesIn,
   collectionCopiesOfCards,
   ScopeProvider,
@@ -3120,43 +3119,27 @@ describe("a box's lines and the cards behind them (NEO-815)", () => {
     expect(paged.loadMore).toEqual([100, 100]);
   });
 
-  it("loads a box 200 lines a page and stops at the 5,000 it is given, saying there is more", () => {
-    paged.pages.set("collection:boxLines", pagesOf(5200, 200));
-    const { result } = renderHook(() => useContainerCopies("box", { limit: BOX_LINES_AUTOLOAD }), { wrapper });
-    expect(result.current!.copies).toHaveLength(5000);
+  it("reads a box 200 lines a page up to one line past BIG_BOX_LINES, and saying there is more, which makes it a big box", () => {
+    paged.pages.set("collection:boxLines", pagesOf(BIG_BOX_LINES + 200, 200));
+    const { result } = renderHook(() => useContainerCopies("box", { limit: BIG_BOX_LINES + 1 }), { wrapper });
+    expect(result.current!.copies).toHaveLength(BIG_BOX_LINES + 1);
     expect(result.current!.truncated).toBe(true);
-    // 25 pages in all: the first, then 24 more, each the server's 200.
-    expect(paged.loadMore).toHaveLength(24);
-    expect(paged.loadMore.every((n) => n === BOX_LINES_PAGE)).toBe(true);
+    // Ten full pages, then the one line more that tells a big box from one of exactly BIG_BOX_LINES.
+    expect(paged.loadMore).toHaveLength(10);
+    expect(paged.loadMore.slice(0, 9).every((n) => n === BOX_LINES_PAGE)).toBe(true);
+    expect(paged.loadMore.at(-1)).toBe(1);
   });
 
-  it("Dig deeper's one more page (the limit plus 200) reads exactly one page more and then is done", () => {
-    paged.pages.set("collection:boxLines", pagesOf(5200, 200));
-    const { result, rerender } = renderHook(
-      ({ limit }: { limit: number }) => useContainerCopies("box", { limit }),
-      { wrapper, initialProps: { limit: BOX_LINES_AUTOLOAD } },
-    );
-    expect(result.current!.truncated).toBe(true);
-    paged.loadMore.length = 0;
-    rerender({ limit: BOX_LINES_AUTOLOAD + BOX_LINES_PAGE });
-    expect(paged.loadMore).toEqual([BOX_LINES_PAGE]);
-    expect(result.current!.copies).toHaveLength(5200);
+  it("a box of exactly BIG_BOX_LINES lines reads whole: the line past it never arrives", () => {
+    paged.pages.set("collection:boxLines", pagesOf(BIG_BOX_LINES, 200));
+    const { result } = renderHook(() => useContainerCopies("box", { limit: BIG_BOX_LINES + 1 }), { wrapper });
+    expect(result.current!.copies).toHaveLength(BIG_BOX_LINES);
     expect(result.current!.truncated).toBe(false);
   });
 
-  it("the cap and the page are 5,000 lines and the server's 200", () => {
-    expect(BOX_LINES_AUTOLOAD).toBe(5000);
+  it("the big-box line is 2,000 and a page is the server's 200", () => {
+    expect(BIG_BOX_LINES).toBe(2000);
     expect(BOX_LINES_PAGE).toBe(200);
-  });
-
-  it("boxHasMoreLines: a box of exactly the cap is whole when its stored count says so, and the read's word stands with no count", () => {
-    // The paginated read says "maybe more" until one more empty page; the stored count settles it.
-    expect(boxHasMoreLines(true, { lines: 5000 }, BOX_LINES_AUTOLOAD)).toBe(false);
-    expect(boxHasMoreLines(true, { lines: 5001 }, BOX_LINES_AUTOLOAD)).toBe(true);
-    expect(boxHasMoreLines(true, null, BOX_LINES_AUTOLOAD)).toBe(true);
-    expect(boxHasMoreLines(true, undefined, BOX_LINES_AUTOLOAD)).toBe(true);
-    // A read that says it is whole is whole, whatever a stale count says.
-    expect(boxHasMoreLines(false, { lines: 9000 }, BOX_LINES_AUTOLOAD)).toBe(false);
   });
 
   describe("useCards: the ids stay in the chunks they were first given", () => {

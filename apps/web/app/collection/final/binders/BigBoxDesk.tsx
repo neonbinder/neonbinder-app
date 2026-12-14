@@ -17,7 +17,7 @@ import { lineNames } from "../lineItems";
 import { BOX_ROWS, type Card, type Copy, type CopyId } from "../data/types";
 import { copyDragId, rowDropId, unsortedDropId } from "./dnd";
 import { BoxCard, BoxDividerTile, BoxRow, StackRow, TABS, Unsorted, VisitorCard } from "./BoxDesk";
-import type { BigBoxDeskProps, BigBoxModel, BoxSection, PileKey, ReadOnlyBigBoxDeskProps } from "./bigBoxTypes";
+import type { BigBoxDeskProps, BigBoxModel, PileKey, ReadOnlyBigBoxDeskProps, RowTotal } from "./bigBoxTypes";
 import { rowName, shortName } from "./model";
 import { flowSections, orderSections, sectionKey, type SectionEntry } from "./sectionFlow";
 import "./big-box.css";
@@ -61,11 +61,11 @@ interface Total {
   copies: number;
 }
 
-/** The stored counts as rows: Rows 1 to 5 and the cards in no row. */
-function rowTotals(sections: readonly BoxSection[]): { rows: Total[]; unsorted: Total } {
+/** The stored row totals: Rows 1 to 5 and the cards in no row. */
+function rowTotals(stored: readonly RowTotal[]): { rows: Total[]; unsorted: Total } {
   const rows: Total[] = Array.from({ length: BOX_ROWS }, () => ({ lines: 0, copies: 0 }));
   const unsorted: Total = { lines: 0, copies: 0 };
-  for (const s of sections) {
+  for (const s of stored) {
     const slot = slotOf(s.slot);
     const into = slot === null ? unsorted : rows[slot];
     into.lines += s.lines;
@@ -463,8 +463,11 @@ function Building({
 
 export function BigBoxDesk({ box, sorted, model, found, onOpen, onPlace, draggingId = null }: BigBoxDeskProps) {
   const built = model.sections.state === "built" ? model.sections : null;
-  const totals = useMemo(() => (built && !sorted ? rowTotals(built.sections) : null), [built, sorted]);
-  const ordered = useMemo(() => (built && sorted ? orderSections(built.sections, model.labels) : null), [built, sorted, model.labels]);
+  const totals = useMemo(() => (built && !sorted ? rowTotals(built.rows) : null), [built, sorted]);
+  const ordered = useMemo(
+    () => (built?.sections && sorted ? orderSections(built.sections, model.labels) : null),
+    [built, sorted, model.labels],
+  );
   const entries = ordered?.entries ?? NO_ENTRIES;
   const [d, rootRef] = useFrame({ box, sorted, model, found, entries });
   const open = useLatest(onOpen);
@@ -595,8 +598,11 @@ function sectionTiles(e: SectionEntry, d: Frame, card: (copy: Copy, c: Card, nam
  */
 export function ReadOnlyBigBoxDesk({ box, sorted, model, found, onOpen }: ReadOnlyBigBoxDeskProps) {
   const built = model.sections.state === "built" ? model.sections : null;
-  const totals = useMemo(() => (built && !sorted ? rowTotals(built.sections) : null), [built, sorted]);
-  const ordered = useMemo(() => (built && sorted ? orderSections(built.sections, model.labels) : null), [built, sorted, model.labels]);
+  const totals = useMemo(() => (built && !sorted ? rowTotals(built.rows) : null), [built, sorted]);
+  const ordered = useMemo(
+    () => (built?.sections && sorted ? orderSections(built.sections, model.labels) : null),
+    [built, sorted, model.labels],
+  );
   const [d, rootRef] = useFrame({ box, sorted, model, found, entries: ordered?.entries ?? NO_ENTRIES });
 
   const card = (copy: Copy, c: Card) => <VisitorCard key={copy.id} copy={copy} card={c} onOpen={onOpen} />;

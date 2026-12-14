@@ -875,6 +875,11 @@ export const DEMO_DATA: CollectionData = {
     );
   },
 
+  /** NEO-815: the demo's boxes stay small (a box over `BIG_BOX_LINES` lines needs a server to count them). */
+  useBigBox() {
+    return null;
+  },
+
   useTradeCopies(options) {
     const state = useDemoState().state;
     const limit = options?.limit;

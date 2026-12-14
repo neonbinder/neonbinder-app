@@ -156,8 +156,10 @@ import {
   type Sale,
   type SalesPage,
   type SyncStatus,
+  type BigBoxHandle,
 } from "./types";
 import { toSetProblems, toSyncStatus } from "./syncStatus";
+import { useBigBoxWindow, type BigBoxReader } from "../binders/useBigBoxWindow";
 
 type RawCopy = Infer<typeof copyValidator>;
 type RawContainer = FunctionReturnType<typeof api.collectionContainers.list>[number];
@@ -348,7 +350,7 @@ export function ownStatusOf(status: RawOwnCard["status"]): NonNullable<OwnCard["
  * for and the checklist as they typed it. Its player is a name only (no NB
  * player row), so it links nowhere; it has no team. `own` marks it.
  */
-function toOwnCard(raw: RawOwnCard): Card | null {
+export function toOwnCard(raw: RawOwnCard): Card | null {
   return ownCardOf(raw._id, raw, {
     requestId: raw.requestId,
     status: ownStatusOf(raw.status),
@@ -558,6 +560,8 @@ function toContainer(raw: RawContainer): Container {
     ...(raw.kind === "box" && raw.listedOnMarketplaces === false ? { listedOnMarketplaces: false } : {}),
     // NEO-765: only a box carries it, and only once switched on.
     ...(raw.kind === "box" && raw.sortBySet === true ? { sortBySet: true as const } : {}),
+    // NEO-815: only a box with counts to build or built carries it.
+    ...(raw.kind === "box" && raw.sections ? { sections: raw.sections } : {}),
   };
 }
 
@@ -1141,6 +1145,38 @@ export const CONVEX_DATA: CollectionData = {
     }, [containerId, row, isTrade, isBox, trade, boxPages, inContainer, limit, homes]);
   },
 
+  /**
+   * NEO-815 — a box of more than `BIG_BOX_LINES` lines. The counts are ONE subscribed document (`boxSectionsState`);
+   * everything else is read once, on demand, through the one client (`ownerReader`), so a write to the box re-runs
+   * nothing big. An absent or unfinished build is started here, idempotently.
+   */
+  useBigBox(containerId, options) {
+    const state = useQuery(api.boxPages.boxSectionsState, containerId ? { containerId } : "skip");
+    const convex = useConvex();
+    const homes = useHomes();
+    const ensure = useMutation(api.collectionBoxSections.ensureBoxSections);
+    const homesRef = useRef(homes);
+    useEffect(() => {
+      homesRef.current = homes;
+    });
+    const reader = useMemo(() => ownerReader(convex, containerId, homesRef), [convex, containerId]);
+    const id = containerId as Id<"collectionContainers"> | null;
+    return useBigBoxWindow({
+      boxId: containerId,
+      state,
+      reader,
+      sorted: options.sorted,
+      find: options.find,
+      refresh: options.refresh,
+      start: () => {
+        if (id) void ensure({ containerId: id }).catch(() => undefined);
+      },
+      rebuild: () => {
+        if (id) void ensure({ containerId: id, rebuild: true }).catch(() => undefined);
+      },
+    }) as BigBoxHandle | undefined;
+  },
+
   useTradeCopies(options) {
     const homes = useHomes();
     const limit = limitOf(options?.limit, CONTAINER_COPIES_DEFAULT_LIMIT);
@@ -1315,6 +1351,37 @@ export const CONVEX_DATA: CollectionData = {
     }, [containerId, raw, homes]);
   },
 };
+
+/**
+ * NEO-815 — what a big box reads on demand: pages of one pile, the section list and the labels, as the desk's own
+ * types. A copy is made once per row the server sent (`toCopyOnce`); the collector's own cards among a page's lines
+ * are hydrated through `privateCards`.
+ */
+function ownerReader(convex: ReturnType<typeof useConvex>, containerId: string | null, homes: { current: Homes | undefined }): BigBoxReader {
+  const id = containerId ?? "";
+  return {
+    async page(pile, fromSet, cursor, numItems) {
+      const raw = await convex.query(api.boxPages.boxSectionPage, {
+        containerId: id,
+        pile,
+        ...(fromSet ? { fromSet } : {}),
+        cursor,
+        numItems,
+      });
+      const cards = toCards(raw.cards);
+      for (const part of chunk(raw.ownCardIds, CARDS_PER_CALL)) {
+        const own = await convex.query(api.collectionRequests.privateCards, { ids: part });
+        for (const row of own) {
+          const card = row ? toOwnCard(row) : null;
+          if (card) cards.push(card);
+        }
+      }
+      return { copies: raw.copies.map((c) => toCopyOnce(c, homes.current)), cards, cursor: raw.cursor, done: raw.done };
+    },
+    sectionList: (cursor) => convex.query(api.boxPages.boxSectionList, { containerId: id, cursor }),
+    labels: (variantIds) => convex.query(api.collectionCatalog.boxSectionLabels, { variantIds }),
+  };
+}
 
 function limitOf(limit: number | undefined, fallback: number): number {
   return Math.max(1, Math.floor(limit ?? fallback));

@@ -8,10 +8,12 @@ import { useMediaQuery, useReducedMotion } from "@/app/collection/prototypes/p2/
 import "@/app/collection/prototypes/p2/p2.css";
 import { hydrateCatalogCard, hydratePublicOwnCard } from "@/app/collection/final/data/convexStore";
 import { cardLabel } from "@/app/collection/final/data/labels";
-import { BOX_LINES_AUTOLOAD, BOX_LINES_PAGE, boxHasMoreLines } from "@/app/collection/final/data/store";
+import { BIG_BOX_LINES, BOX_LINES_PAGE } from "@/app/collection/final/data/store";
 import { POCKETS_PER_PAGE, type Card, type Copy, type CopyPhotos } from "@/app/collection/final/data/types";
 import BinderDesk, { stepCount, stepOfPage, usePageTurnKeys, whereLabel } from "@/app/collection/final/binders/BinderDesk";
+import { ReadOnlyBigBoxDesk } from "@/app/collection/final/binders/BigBoxDesk";
 import { ReadOnlyBoxDesk } from "@/app/collection/final/binders/BoxDesk";
+import { useCrossingFocus } from "@/app/collection/final/binders/useCrossingFocus";
 import "@/app/collection/final/binders/binders.css";
 import { PLAIN_LABEL } from "@/app/collection/final/binders/label";
 import { sortedPages, type CardsById, type PageModel, type PocketModel } from "@/app/collection/final/binders/model";
@@ -21,6 +23,7 @@ import { USERNAME_RE } from "@/lib/collection/share-links";
 import { useOverflows } from "@/src/hooks/useOverflows";
 import { Loading, PublicNotFound, Shell } from "@/components/modules/PublicShell";
 import PublicCardOverlay, { grade, StockPhotoChip, type PublicCopy } from "./PublicCardOverlay";
+import { asCopy, boxLineOf, publicCard, publicCopyOf, usePublicBigBox } from "./usePublicBigBox";
 
 /**
  * NEO-360 — the public share pages: a binder, the Want List, Up for Trade and
@@ -39,6 +42,8 @@ import PublicCardOverlay, { grade, StockPhotoChip, type PublicCopy } from "./Pub
 const PAGE_SIZE = 60;
 /** The card popped out of the binder into its top loader, by its opaque key. */
 const CARD_PARAM = "card";
+/** A big box's card link also names the card's catalog id, since the key alone cannot find a line that has not loaded. */
+const OF_PARAM = "of";
 /** The binder page the visitor is on, from 1. */
 const PAGE_PARAM = "page";
 
@@ -175,37 +180,6 @@ function countLine(count: { copies: number; lines: number } | null, noun: string
 // ───────────────────────────────────────────────────────────────────────────
 // A binder
 // ───────────────────────────────────────────────────────────────────────────
-
-/** The card a public copy is of. Null by type only: the server leaves out a copy whose card has gone. */
-function publicCard(copy: PublicCopy): Card | null {
-  return copy.card ? hydrateCatalogCard(copy.card) : copy.unlisted ? hydratePublicOwnCard(copy.key, copy.unlisted) : null;
-}
-
-/** A public copy in the shape the binder (or box) draws. The rest of a `Copy` is private and never reaches this page. */
-function asCopy(item: PublicCopy, card: Card, homeKind: "binder" | "box" = "binder"): Copy {
-  return {
-    id: item.key,
-    cardId: card.id,
-    quantity: item.quantity,
-    slot: item.slot,
-    graded: item.grading,
-    upForTrade: item.upForTrade === true,
-    homeKind,
-  } as Copy;
-}
-
-/**
- * A box line's card and copy, made once per line the server sent. A page that lands leaves the lines
- * before it as the same objects, so the tiles already drawn are not drawn again.
- */
-const boxLines = new WeakMap<PublicCopy, { card: Card; copy: Copy } | null>();
-function boxLineOf(item: PublicCopy): { card: Card; copy: Copy } | null {
-  if (boxLines.has(item)) return boxLines.get(item) ?? null;
-  const card = publicCard(item);
-  const line = card ? { card, copy: asCopy(item, card, "box") } : null;
-  boxLines.set(item, line);
-  return line;
-}
 
 /** A copy's pocket; null when there is no card to draw, and the binder skips it. */
 function pocketOf(item: PublicCopy): PocketModel | null {
@@ -657,20 +631,28 @@ export function PublicBoxPage() {
 }
 
 function OpenBox({ username, path, header }: { username: string; path: string; header: PublicBox }) {
-  // The owner's model (NEO-815): the box reads itself in pages of 200 lines until it holds
-  // BOX_LINES_AUTOLOAD lines, as a binder reads itself whole. Past that, "Dig deeper" reads one
-  // page more a press, so a runaway box can never load without limit.
+  const sorted = header.sortBySet === true;
+  // Big when the stored count says more than BIG_BOX_LINES lines, or says nothing; a box that crosses the line while it
+  // is open is big at once and stays so until the page is opened again (NEO-815, D2).
+  const [latched, setLatched] = useState(false);
+  const countBig = !header.count || header.count.lines > BIG_BOX_LINES;
+  if (countBig && !latched) setLatched(true);
+  const big = countBig || latched;
+
+  // The owner's model (NEO-815): a box reads itself whole in pages of 200 lines, up to BIG_BOX_LINES. One line more
+  // and it is a big box (`usePublicBigBox`), drawn as piles.
   const { results, status, loadMore } = usePaginatedQuery(
     api.publicCollection.boxCopies,
-    { username, path },
+    big ? "skip" : { username, path },
     { initialNumItems: BOX_LINES_PAGE },
   );
   const lines = results.length;
   useEffect(() => {
-    if (status === "CanLoadMore" && lines < BOX_LINES_AUTOLOAD) loadMore(Math.min(BOX_LINES_PAGE, BOX_LINES_AUTOLOAD - lines));
+    if (status === "CanLoadMore" && lines <= BIG_BOX_LINES) loadMore(Math.min(BOX_LINES_PAGE, BIG_BOX_LINES + 1 - lines));
   }, [status, lines, loadMore]);
-  const capped = lines >= BOX_LINES_AUTOLOAD;
-  const loading = status === "LoadingFirstPage";
+  if (!big && lines > BIG_BOX_LINES) setLatched(true);
+  const bigBox = usePublicBigBox({ username, path, enabled: big, sorted });
+  const loading = big ? bigBox === undefined : status === "LoadingFirstPage";
   const [cards, copies] = useMemo(() => {
     const byId = new Map<string, Card>();
     const list: Copy[] = [];
@@ -687,59 +669,76 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const openKey = params.get(CARD_PARAM);
+  const ofId = params.get(OF_PARAM);
+  // A big box's line may not be loaded: it is asked for by its card's catalog id and its key.
+  const asked = useQuery(
+    api.publicCollection.boxCopy,
+    big && openKey && ofId ? { username, path, cardId: ofId, key: openKey } : "skip",
+  );
+  // The line a press opened, from the page that held it: no second trip to the server.
+  const [held, setHeld] = useState<PublicCopy | null>(null);
   const opened = useMemo(() => {
     if (!openKey) return null;
-    const copy = results.find((c) => c.key === openKey);
+    const copy = big ? (held?.key === openKey ? held : (asked ?? null)) : results.find((c) => c.key === openKey);
     const card = copy ? publicCard(copy) : null;
     return copy && card ? { copy, card } : null;
-  }, [openKey, results]);
+  }, [openKey, results, big, held, asked]);
 
   // Stable between renders, so the tiles drawn (`VisitorCard` is memoised) are not drawn again by a page that lands.
   const openCard = useCallback(
-    (_card: Card, copy: Copy) => {
+    (card: Card, copy: Copy) => {
       const next = new URLSearchParams(params);
       next.set(CARD_PARAM, copy.id);
+      if (big && !card.own) next.set(OF_PARAM, card.id);
+      else next.delete(OF_PARAM);
+      const raw = publicCopyOf(copy);
+      if (big && raw) setHeld(raw);
       void navigate({ search: next.toString() }, { state: { card: true } satisfies CardHistoryState });
     },
-    [params, navigate],
+    [params, navigate, big],
   );
   const pushed = (location.state as CardHistoryState | null)?.card === true;
+  const dropCard = useCallback(() => {
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete(CARD_PARAM);
+        next.delete(OF_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setParams]);
   const closeCard = () => {
     if (pushed) {
       void navigate(-1);
       return;
     }
     // A shared link or a refresh: nothing to step back to. Stay on the box.
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete(CARD_PARAM);
-        return next;
-      },
-      { replace: true },
-    );
+    dropCard();
   };
   // A card that isn't here (a stale link, or the owner just took it out): the
   // URL stops asking for it, once the first page is in.
   useEffect(() => {
     if (loading || !openKey || opened) return;
+    if (big) {
+      // A line asked for by its catalog id is gone once the server says so; one with no id (a private card) is only
+      // here while its pile is spread, so a link to it drops.
+      if (ofId && asked === undefined) return;
+      dropCard();
+      return;
+    }
     // A card past the first page may still be on its way: only a finished read can say it is gone.
     if (status !== "Exhausted") return;
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete(CARD_PARAM);
-        return next;
-      },
-      { replace: true },
-    );
-  }, [loading, status, openKey, opened, setParams]);
+    dropCard();
+  }, [loading, status, openKey, ofId, opened, big, asked, dropCard]);
 
   // However the card was put down (Escape, Back), focus returns to its card.
   // `Overlay` does this when it was opened by a press; a shared link has no
   // opener. With the card gone, the heading.
   const rootRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const crossing = useCrossingFocus({ big, built: bigBox?.sections.state === "built", rootRef, headingRef });
   const lastOpen = useRef<string | null>(null);
   useEffect(() => {
     const key = opened?.copy.key ?? null;
@@ -751,30 +750,9 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
     if (target) focusInView(target);
   }, [opened]);
 
-  // Dig deeper unmounts once the last page lands. If it held focus, focus goes to the first card the
-  // page added, or the heading when nothing was added, never to <body>.
-  const before = useRef<Set<string> | null>(null);
-  const parkFocus = () => {
-    const known = before.current;
-    before.current = null;
-    requestAnimationFrame(() => {
-      const added = known
-        ? [...(rootRef.current?.querySelectorAll<HTMLElement>("[data-box-copy]") ?? [])].find(
-            (el) => !known.has(el.getAttribute("data-box-copy") ?? ""),
-          )
-        : undefined;
-      const target = added ?? headingRef.current;
-      if (target) focusInView(target);
-    });
-  };
-
   const line = forSaleLine(header.count);
-  // Dig deeper only past the cap: before it the box is still loading by itself.
-  // The stored count settles a box of exactly the cap: its last page is not known to be last until an empty read.
-  const more =
-    capped && (status === "CanLoadMore" || status === "LoadingMore") && boxHasMoreLines(true, header.count, lines);
   // One steady line from the first auto-loaded page to the last, not a flip on every page.
-  const loadingMore = status === "LoadingMore" || (status === "CanLoadMore" && !capped);
+  const loadingMore = !big && (status === "LoadingMore" || status === "CanLoadMore");
   return (
     <>
       <div className="mb-4 space-y-1">
@@ -786,24 +764,28 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
       </div>
       {loading ? (
         <Loading progress="Digging through the box…" />
+      ) : big && bigBox ? (
+        <div ref={rootRef} className="contents" onFocus={crossing.onFocus} onBlur={crossing.onBlur}>
+          <ReadOnlyBigBoxDesk
+            box={{ id: path, name: header.name, count: header.count }}
+            sorted={sorted}
+            model={bigBox}
+            found={null}
+            onOpen={openCard}
+          />
+        </div>
       ) : copies.length === 0 ? (
         <p className="mt-6 text-ink-2">This box is empty for now.</p>
       ) : (
-        <div ref={rootRef}>
+        <div ref={rootRef} className="contents" onFocus={crossing.onFocus} onBlur={crossing.onBlur}>
           <ReadOnlyBoxDesk
             box={header}
             copies={copies}
             cards={cards}
-            truncated={more}
-            onMore={() => {
-              if (status !== "CanLoadMore") return;
-              before.current = new Set(copies.map((c) => c.id));
-              loadMore(BOX_LINES_PAGE);
-            }}
+            truncated={false}
             loadingMore={loadingMore}
-            onMoreGone={parkFocus}
             onOpen={openCard}
-            sorted={header.sortBySet === true}
+            sorted={sorted}
           />
           <p role="status" className="mt-2 text-sm text-ink-3">
             {loadingMore ? "Loading more cards…" : ""}

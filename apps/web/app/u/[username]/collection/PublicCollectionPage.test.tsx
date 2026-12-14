@@ -33,12 +33,9 @@ vi.mock("convex/react", () => ({
     return null;
   },
   usePaginatedQuery: () => ({ results: queries.copies, status: queries.status, loadMore: queries.loadMore }),
-}));
-
-// The real cap is 5,000 lines (pinned in convexStore.test.tsx); 3 here, so a test draws a handful of tiles.
-vi.mock("@/app/collection/final/data/store", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/app/collection/final/data/store")>()),
-  BOX_LINES_AUTOLOAD: 3,
+  // NEO-815: only a big box reads on demand or starts a sort; these boxes are small.
+  useConvex: () => ({ query: async () => null }),
+  useMutation: () => async () => null,
 }));
 
 vi.mock("@/convex/_generated/api", () => ({
@@ -1064,30 +1061,25 @@ describe("a shared box is the open box, read-only (NEO-804)", () => {
     expect(screen.getByText("Digging through the box…")).toBeTruthy();
   });
 
-  // The box reads itself until it holds the cap (5,000 lines for real, 3 here so the test draws
-  // a handful of tiles, not five thousand), then Dig deeper reads one page of 200 a press.
-  const THIRD = { key: "c", quantity: 1, slot: 7, card: { ...CARD, _id: "card3", cardNumber: "3", players: [{ _id: "p3", name: "Third Page" }] } };
+  // NEO-815: a box of 2,000 lines or fewer reads itself whole, a page of 200 at a time; there is no Dig deeper.
   const FIRST = { key: "a", quantity: 1, slot: 0, card: CARD };
-  const AT_CAP = [FIRST, SECOND, THIRD];
-  // The box's stored count: more lines than the cap, so Dig deeper has something to dig for.
-  const MORE_THAN_CAP = { count: { copies: 40, lines: 10 } };
   const statusTexts = () => screen.getAllByRole("status").map((el) => el.textContent);
 
-  it("loads itself a page at a time while under the cap, with no Dig deeper to press", () => {
+  it("loads itself a page of 200 at a time, with no Dig deeper to press", () => {
     const loadMore = vi.fn();
     queries.status = "CanLoadMore";
     queries.loadMore = loadMore;
     shareBox([FIRST]);
     renderAt(BOX_URL);
-    // The box draws what it has now, and asks for the next page by itself: no more than the cap leaves room for.
+    // The box draws what it has now, and asks for the next page by itself.
     expect(screen.getByRole("button", { name: /Dwight Gooden/ })).toBeTruthy();
     expect(loadMore).toHaveBeenCalledTimes(1);
-    expect(loadMore).toHaveBeenCalledWith(2);
+    expect(loadMore).toHaveBeenCalledWith(200);
     expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
     expect(statusTexts()).toContain("Loading more cards…");
   });
 
-  it("keeps the one loading line steady from the first page to the cap, and says nothing once it is there", () => {
+  it("keeps the one loading line steady from the first page to the last, and says nothing once the read is whole", () => {
     queries.status = "CanLoadMore";
     shareBox([FIRST]);
     const redraw = renderAt(BOX_URL);
@@ -1100,109 +1092,24 @@ describe("a shared box is the open box, read-only (NEO-804)", () => {
     shareBox([FIRST, SECOND]);
     redraw();
     expect(statusTexts()).toContain("Loading more cards…");
-    // The page that reaches the cap: the box is as loaded as it will load by itself.
-    shareBox(AT_CAP, MORE_THAN_CAP);
+    queries.status = "Exhausted";
     redraw();
     expect(statusTexts()).not.toContain("Loading more cards…");
-    expect(screen.getByRole("button", { name: "Dig deeper into Show box" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
   });
 
-  it("stops at the cap: it asks for nothing more by itself, and Dig deeper reads one 200-line page a press", () => {
-    const loadMore = vi.fn();
+  it("never offers Dig deeper, whatever the stored count says is still to come, or when it was never counted", () => {
     queries.status = "CanLoadMore";
-    queries.loadMore = loadMore;
-    shareBox(AT_CAP, MORE_THAN_CAP);
-    renderAt(BOX_URL);
-    expect(loadMore).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Dig deeper into Show box" }));
-    expect(loadMore).toHaveBeenCalledTimes(1);
-    expect(loadMore).toHaveBeenCalledWith(200);
-  });
-
-  it("while the next page loads past the cap, Dig deeper stays (it is only a no-op) and the wait is announced", () => {
-    const loadMore = vi.fn();
-    queries.status = "LoadingMore";
-    queries.loadMore = loadMore;
-    shareBox(AT_CAP, MORE_THAN_CAP);
-    renderAt(BOX_URL);
-    fireEvent.click(screen.getByRole("button", { name: "Dig deeper into Show box" }));
-    expect(loadMore).not.toHaveBeenCalled();
-    // The box has its own status line too (what is spread out, NEO-805): the wait is the one with words.
-    const statuses = statusTexts();
-    expect(statuses).toContain("Loading more cards…");
-    // ...and the box's own spread status says nothing while that wait is on.
-    expect(statuses.filter((text) => text !== "Loading more cards…").every((text) => text === "")).toBe(true);
-  });
-
-  // The paginated read only knows it is done after one more empty page, so a box of exactly the cap
-  // still reads "can load more": the stored count says whether it really can.
-  it("offers no Dig deeper for a box of exactly the cap lines when the stored count says that is all of them", () => {
-    queries.status = "CanLoadMore";
-    shareBox(AT_CAP, { count: { copies: 9, lines: 3 } });
+    shareBox([FIRST, SECOND], { count: { copies: 40, lines: 10 } });
     renderAt(BOX_URL);
     expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
   });
 
-  it("offers Dig deeper for a box one line past the cap", () => {
-    queries.status = "CanLoadMore";
-    shareBox(AT_CAP, { count: { copies: 9, lines: 4 } });
-    renderAt(BOX_URL);
-    expect(screen.getByRole("button", { name: "Dig deeper into Show box" })).toBeTruthy();
-  });
-
-  it("keeps today's behaviour for a box that was never counted: the read's own word decides", () => {
-    queries.status = "CanLoadMore";
-    shareBox(AT_CAP, { count: null });
-    renderAt(BOX_URL);
-    expect(screen.getByRole("button", { name: "Dig deeper into Show box" })).toBeTruthy();
-  });
-
-  it("an exhausted box offers no Dig deeper, under the cap or at it", () => {
-    shareBox([FIRST]);
+  it("an exhausted box offers no Dig deeper and no loading line", () => {
+    shareBox([FIRST, SECOND]);
     renderAt(BOX_URL);
     expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
-    cleanup();
-    shareBox(AT_CAP);
-    renderAt(BOX_URL);
-    expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
-  });
-
-  describe("Dig deeper holds focus as the last page lands (past the cap)", () => {
-    const frame = () => act(async () => { await new Promise<void>((r) => requestAnimationFrame(() => r())); });
-    /** Dig deeper focused and pressed, the page loading, then the last page in (with `landed`, or nothing new). */
-    async function digTo(landed: unknown[], { focused = true }: { focused?: boolean } = {}) {
-      queries.status = "CanLoadMore";
-      shareBox(AT_CAP, MORE_THAN_CAP);
-      const redraw = renderAt(BOX_URL);
-      const dig = screen.getByRole("button", { name: "Dig deeper into Show box" });
-      expect(dig.getAttribute("aria-busy")).toBeNull();
-      if (focused) act(() => dig.focus());
-      fireEvent.click(dig);
-      queries.status = "LoadingMore";
-      redraw();
-      expect(dig.getAttribute("aria-busy")).toBe("true");
-      queries.status = "Exhausted";
-      shareBox([...AT_CAP, ...landed]);
-      redraw();
-      await frame();
-    }
-    const LAST = { key: "d", quantity: 1, slot: 8, card: { ...CARD, _id: "card4", cardNumber: "4", players: [{ _id: "p4", name: "Fourth Page" }] } };
-
-    it("is busy while the next page loads, and puts focus on the first card that page added", async () => {
-      await digTo([LAST]);
-      expect(screen.queryByRole("button", { name: /Dig deeper/ })).toBeNull();
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: /Fourth Page/ }));
-    });
-
-    it("puts focus on the heading when the last page added nothing", async () => {
-      await digTo([]);
-      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Show box" }));
-    });
-
-    it("leaves focus alone when Dig deeper was not the focused control", async () => {
-      await digTo([LAST], { focused: false });
-      expect(document.activeElement).toBe(document.body);
-    });
+    expect(statusTexts()).not.toContain("Loading more cards…");
   });
 
   describe("the top loader", () => {

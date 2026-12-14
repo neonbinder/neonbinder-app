@@ -20,6 +20,7 @@
 
 import type { RuleFeature, StoredRule, StoredRuleLeaf, StoredRuleTerm } from "@/lib/collection/binder-rule";
 import type { PendingPhotoEdit } from "@/lib/photo-edit/geometry";
+import type { BigBoxModel } from "../binders/bigBoxTypes";
 
 // ---------------------------------------------------------------------------
 // Ids
@@ -634,6 +635,11 @@ export interface Container {
    * were. Absent means the rows rule.
    */
   sortBySet?: true;
+  /**
+   * NEO-815 — a box only: where the per-row counts a big box opens from stand. `null` or absent: not built yet.
+   * The big-box desk reads the counts themselves (`useBigBox`); this only says a build is on its way.
+   */
+  sections?: "built" | "building" | null;
 }
 
 /**
@@ -673,6 +679,39 @@ export interface ContainerCopies {
   copies: Copy[];
   /** True while more exist than `copies` lists: raise the limit to see them. */
   truncated: boolean;
+}
+
+/**
+ * NEO-815 — the card a hunt led to in a big box, from the place it lives: the row (or null) it sits in and the NB set and
+ * variant it belongs to (both null for a collector's own card). The store spreads that row at the card's set (a box
+ * sorted by set spreads the card's section), pages until the copy is in, and says how it went.
+ */
+export interface BigBoxFind {
+  copyId: CopyId;
+  slot: number | null;
+  setId: string | null;
+  variantId: string | null;
+}
+
+/** What a big box is being asked to show, beyond which box it is. */
+export interface BigBoxOptions {
+  /** The box shows its cards in set order. */
+  sorted: boolean;
+  /** A hunt in progress, or null. */
+  find: BigBoxFind | null;
+  /** Bump to read the spread pile again (the card drawer closed). */
+  refresh: number;
+}
+
+/**
+ * NEO-815 — a big box as the desk reads it (`BigBoxModel`), plus what only the page knows to say: a move made from
+ * the desk landed, and how a hunt went.
+ */
+export interface BigBoxHandle extends BigBoxModel {
+  /** A move from the desk resolved: drop the copy from the spread pile at once and read it again. */
+  moved(copyId: CopyId): void;
+  /** `in`: the hunted copy is in the spread pile; `missed`: it is not in after 10 pages, or the box is still being sorted. */
+  hunt: { copyId: CopyId; state: "pending" | "in" | "missed" } | null;
 }
 
 /** A whole set's cards for Browse, every checklist in order, up to the limit asked for. */

@@ -105,6 +105,8 @@ import type {
   Side,
   SystemKind,
   AddResult,
+  BigBoxHandle,
+  BigBoxOptions,
   BuildingResult,
   Capabilities,
   Card,
@@ -276,6 +278,13 @@ export interface CollectionData {
    */
   useContainerCopies(containerId: ContainerId | null, options?: PageOptions): ContainerCopies | undefined;
   /**
+   * NEO-815 — a box of more than `BIG_BOX_LINES` lines, drawn as piles: its stored counts, the cards of the one spread
+   * pile paged in on demand, and (sorted by set) the labels of its sections. `undefined` while the counts load; `null`
+   * for a null id (no box asked for) and in a store that never goes big (the demo). Read whole boxes through
+   * `useContainerCopies`.
+   */
+  useBigBox(containerId: ContainerId | null, options: BigBoxOptions): BigBoxHandle | null | undefined;
+  /**
    * Every copy flagged Up for Trade, in a binder or a box (trade spans
    * collection and inventory; see `inCollection`), up to `limit`.
    */
@@ -345,28 +354,13 @@ export interface PageOptions {
 /** `useContainerCopies` / `useTradeCopies` when no limit is asked for. */
 export const CONTAINER_COPIES_DEFAULT_LIMIT = 300;
 /**
- * NEO-815 — a box's lines load by themselves up to this many (what physically
- * fits in a box, Jason, 2026-12-13); past it each Dig deeper press reads one
- * `BOX_LINES_PAGE`. It protects the client from a runaway box. The owner's
- * desk and a visitor's both stop here.
+ * NEO-815 — a box of more than this many lines opens as piles, not tiles (`BigBoxDesk`); at or under it the box is
+ * read whole, in pages of `BOX_LINES_PAGE`. Equals the server's `BIG_BOX_LINES` (`convex/collectionBoxSections.ts`):
+ * the client keeps its own copy, as no component imports a server module.
  */
-export const BOX_LINES_AUTOLOAD = 5000;
-/** A box's lines per read (the server's `MAX_CONTAINER_PAGE`), and what one Dig deeper press adds past `BOX_LINES_AUTOLOAD`. */
+export const BIG_BOX_LINES = 2000;
+/** A box's lines per read (the server's `MAX_CONTAINER_PAGE`). */
 export const BOX_LINES_PAGE = 200;
-/**
- * Whether a box has more lines to read than the `read` ones in hand. A paginated
- * read only knows it is done after one more empty page, so a box of exactly
- * `BOX_LINES_AUTOLOAD` lines would offer Dig deeper until pressed. The box's stored
- * count settles it when there is one; with none, the read's own word (`truncated`) stands.
- */
-export function boxHasMoreLines(
-  truncated: boolean,
-  stored: { lines: number } | null | undefined,
-  read: number,
-): boolean {
-  if (!truncated) return false;
-  return !stored || read < stored.lines;
-}
 /** `useSetCards` when no limit is asked for. */
 export const SET_CARDS_DEFAULT_LIMIT = 300;
 
@@ -930,6 +924,9 @@ export function useWants(): Want[] | undefined {
 }
 export function useDefaultCondition(): Condition {
   return useCollectionStore().data.useDefaultCondition();
+}
+export function useBigBox(containerId: ContainerId | null, options: BigBoxOptions): BigBoxHandle | null | undefined {
+  return useCollectionStore().data.useBigBox(containerId, options);
 }
 export function useCopiesOfCards(cardIds: readonly CardId[] | null): Record<CardId, Copy[]> | undefined {
   return useCollectionStore().data.useCopiesOfCards(cardIds);

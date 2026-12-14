@@ -22,9 +22,13 @@ import { SPREAD_DROP_ID, stepCount, stepOfPage, usePageTurnKeys } from "./binder
 import BinderSettingsDialog from "./binders/BinderSettingsDialog";
 import BinderView from "./binders/BinderView";
 import "./binders/binders.css";
+import { BigBoxDesk } from "./binders/BigBoxDesk";
 import BoxDesk, { TradeBox } from "./binders/BoxDesk";
 import BoxListedToggle from "./binders/BoxListedToggle";
 import BoxSortToggle from "./binders/BoxSortToggle";
+import { useCrossingFocus } from "./binders/useCrossingFocus";
+import { findOf } from "./binders/useBigBoxWindow";
+import { DRAWER_PARAM } from "./drawerParams";
 import {
   cardDragId,
   copyDragId,
@@ -99,9 +103,7 @@ import {
   bindersOf,
   boxesOf,
   collectionCopiesOfCards,
-  BOX_LINES_AUTOLOAD,
-  BOX_LINES_PAGE,
-  boxHasMoreLines,
+  BIG_BOX_LINES,
   CONTAINER_COPIES_DEFAULT_LIMIT,
   emptyCopyDetails,
   inventoryCopiesOfCards,
@@ -110,6 +112,7 @@ import {
   searchable,
   SET_CARDS_DEFAULT_LIMIT,
   systemContainer,
+  useBigBox,
   useBinderNeeds,
   useCapabilities,
   useCards,
@@ -137,6 +140,7 @@ import {
   type BinderSort,
   type Card,
   type CardId,
+  type BigBoxFind,
   type CollectionTab,
   type Container,
   type ContainerLabel,
@@ -322,6 +326,11 @@ export default function MyBindersTab({
   const [found, setFound] = useState<SlotRef | null>(null);
   /** The box line item a hunt led to. */
   const [foundCopy, setFoundCopy] = useState<CopyId | null>(null);
+  /**
+   * NEO-815: the same hunt, as a big box needs it (the copy's row, set and variant, and the card for the drawer
+   * to open on if the copy is not reached).
+   */
+  const [bigFind, setBigFind] = useState<{ find: BigBoxFind; card: Card } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [allPile, setAllPile] = useState<OwnedPile | null>(null);
 
@@ -344,8 +353,8 @@ export default function MyBindersTab({
     : view
       ? defaultLayout(view, container)
       : "stack";
-  // NEO-815: a box (not the Up for Trade pile, which is no home) loads itself up to
-  // BOX_LINES_AUTOLOAD lines; Dig deeper then reads one page more.
+  // NEO-815: a box (not the Up for Trade pile, which is no home) reads itself whole up to BIG_BOX_LINES lines; one more
+  // line and it is a big box, drawn as piles (`useBigBox`), and the whole read is dropped.
   const openBox = isBox;
   const defaultLimit =
     view?.kind === "set"
@@ -353,53 +362,44 @@ export default function MyBindersTab({
       : view?.kind === "all"
         ? OWNED_CARDS_DEFAULT_LIMIT
         : openBox
-          ? BOX_LINES_AUTOLOAD
+          ? BIG_BOX_LINES + 1
           : CONTAINER_COPIES_DEFAULT_LIMIT;
+  const boxSorted = isBox && container?.sortBySet === true;
   // A sorted binder is drawn whole, so all of it is read (up to the most
   // lines one may hold sorted); so is one whose settings are open, for Sort now.
-  // NEO-765: so is a box sorted by set, all of it up to the same cap.
-  const boxSorted = isBox && container?.sortBySet === true;
   const limit =
-    keptSorted || boxSorted || (binderSettings && dialog === "settings")
+    keptSorted || (binderSettings && dialog === "settings")
       ? Math.max(limits[viewId] ?? defaultLimit, MAX_SORTED_LINES)
       : (limits[viewId] ?? defaultLimit);
-  const more = () =>
-    setLimits((l) => ({ ...l, [viewId]: limit + (openBox ? BOX_LINES_PAGE : defaultLimit) }));
+  const more = () => setLimits((l) => ({ ...l, [viewId]: limit + defaultLimit }));
+
+  // -- big or small (NEO-815, D2) ------------------------------------------------
+  // Big when the stored count says more than BIG_BOX_LINES lines, or says nothing (never counted). A box that crosses
+  // the line while it is open becomes big at once, and a small read that comes back with more than BIG_BOX_LINES
+  // lines is big too. Dropping back under the line stays big until the box is closed and opened again.
+  const boxId = isBox && container ? container.id : null;
+  const countBig = !!container && isBox && (!container.count || container.count.lines > BIG_BOX_LINES);
+  const [bigFor, setBigFor] = useState<string | null>(null);
+  if (bigFor !== null && bigFor !== (view?.kind === "binder" ? view.binderId : null)) setBigFor(null);
+  const bigWanted = boxId !== null && (countBig || bigFor === boxId);
+  // The card drawer: each time it closes, the spread pile is read again (an edit there may have moved a line).
+  const drawerOpen = params.get(DRAWER_PARAM) !== null;
+  const [drawer, setDrawer] = useState({ open: drawerOpen, closes: 0 });
+  if (drawer.open !== drawerOpen) setDrawer({ open: drawerOpen, closes: drawer.closes + (drawerOpen ? 0 : 1) });
+  const bigBox = useBigBox(bigWanted ? boxId : null, { sorted: boxSorted, find: bigFind?.find ?? null, refresh: drawer.closes });
+  // A store with no big boxes (the demo) answers null, and the box is read whole whatever its count says.
+  const big = bigWanted && bigBox !== null;
+  if (bigWanted && boxId !== null && bigFor !== boxId) setBigFor(boxId);
 
   // -- what the open view reads ----------------------------------------------
-  const listId = container && !isWant ? container.id : null;
+  const listId = container && !isWant && !big ? container.id : null;
   const listPage = useContainerCopies(listId, { limit });
   const listCopies = listPage?.copies;
-  // A box reads itself in 200-line pages up to its limit: until then it is still loading, and past
-  // the cap so is the page a Dig deeper press asked for. Dig deeper stays up while that page loads.
-  const boxPressed = limits[viewId] !== undefined;
-  const boxLoading =
-    isBox &&
-    !!listCopies &&
-    listCopies.length < limit &&
-    boxHasMoreLines(!!listPage?.truncated, container?.count, listCopies.length);
-  const boxDigReady =
-    !!listCopies &&
-    (boxPressed || listCopies.length >= limit) &&
-    boxHasMoreLines(!!listPage?.truncated, container?.count, listCopies.length);
-  // Dig deeper unmounts once the last page lands. If it held focus, focus goes to the first line the
-  // press added, or the heading when nothing was added, never to <body>.
-  const digBefore = useRef<Set<string> | null>(null);
-  const parkDigFocus = () => {
-    const known = digBefore.current;
-    digBefore.current = null;
-    requestAnimationFrame(() => {
-      const added = known
-        ? [...(deskRef.current?.querySelectorAll<HTMLElement>("[data-box-copy]") ?? [])].find(
-            (el) => !known.has(el.getAttribute("data-box-copy") ?? ""),
-          )
-        : undefined;
-      const target = added ?? headingRef.current;
-      if (!target) return;
-      target.focus({ preventScroll: true });
-      target.scrollIntoView({ block: "nearest", behavior: "instant" });
-    });
-  };
+  // A small box that reads past BIG_BOX_LINES lines is a big one after all.
+  if (isBox && !big && boxId !== null && bigFor !== boxId && listCopies && listCopies.length > BIG_BOX_LINES) setBigFor(boxId);
+  // A box reads itself in 200-line pages: until the last lands it is still loading.
+  const boxLoading = isBox && !big && !!listCopies && !!listPage?.truncated;
+  const deskCopies = big ? bigBox?.window?.copies : listCopies;
   const wantIds = useMemo(
     () => (isWant && wants ? wants.map((w) => w.cardId) : null),
     [isWant, wants],
@@ -561,7 +561,7 @@ export default function MyBindersTab({
       (!!layout?.sort && layout.emptySlots && !needs);
     truncated = !!listPage?.truncated;
   } else if (isBox) {
-    loading = !listCopies || !cards;
+    loading = big ? !bigBox : !listCopies || !cards;
   } else if (view?.kind === "binder") {
     loading = true; // the shelf is still coming in
   }
@@ -662,6 +662,7 @@ export default function MyBindersTab({
     setAimed(null);
     setFound(null);
     setFoundCopy(null);
+    setBigFind(null);
     setPending(null);
     if (inventory) {
       // The inventory never narrows, so a box opened here sets no scope.
@@ -1000,7 +1001,7 @@ export default function MyBindersTab({
     copy: Copy,
     row: number | null,
   ): Promise<CopyId | null> => {
-    const card = cards?.get(copy.cardId);
+    const card = (big ? bigBox?.window?.cards : cards)?.get(copy.cardId);
     const name = card ? shortCardName(card) : "That card";
     const result = await run(
       () => actions.placeCopy(copy, row),
@@ -1009,6 +1010,8 @@ export default function MyBindersTab({
           ? `${name} is out of its row.`
           : `${name} is in ${rowName(row)}.`,
     );
+    // A big box's spread pile drops the line at once and reads itself again.
+    if (result) bigBox?.moved(copy.id);
     return result?.copyId ?? null;
   };
 
@@ -1049,6 +1052,8 @@ export default function MyBindersTab({
       if (container?.id !== target.id)
         goTo({ kind: "binder", binderId: target.id });
       setFoundCopy(place.copyIds[0] ?? null);
+      // A big box spreads the row at the card's set and pages until the copy is in.
+      if (place.copyIds[0]) setBigFind({ find: findOf(place.copyIds[0], place.row, card), card });
       setQuery("");
       notify(`Found ${shortCardName(card)}: ${placeWords(place)}.`);
       return;
@@ -1159,13 +1164,15 @@ export default function MyBindersTab({
   const copyOf = (id: UniqueIdentifier): Copy | null => {
     const raw = String(id);
     if (!raw.startsWith("copy:")) return null;
-    return listCopies?.find((c) => c.id === raw.slice(5)) ?? null;
+    return deskCopies?.find((c) => c.id === raw.slice(5)) ?? null;
   };
+  /** The cards of the copies on the desk: the whole read's, or a big box's spread pile's. */
+  const deskCards = big ? bigBox?.window?.cards : cards;
   const nameOf = (id: UniqueIdentifier): string | null => {
     const card = cardOf(id);
     if (card) return shortCardName(card);
     const copy = copyOf(id);
-    const c = copy ? cards?.get(copy.cardId) : undefined;
+    const c = copy ? deskCards?.get(copy.cardId) : undefined;
     return c ? shortCardName(c) : null;
   };
   const describeOver = (id: UniqueIdentifier): string => {
@@ -1256,7 +1263,12 @@ export default function MyBindersTab({
       if (moves(card)) return askMove(card, row.row);
       const here = mine(card.id).filter((c) => c.homeId === container.id);
       // A sorted box files nothing by hand: the one line it holds is just shown.
-      if (here.length === 1 && boxSorted) return void setFoundCopy(here[0].id);
+      if (here.length === 1 && boxSorted) {
+        setFoundCopy(here[0].id);
+        const at = here[0].slot;
+        setBigFind({ find: findOf(here[0].id, at !== undefined && at >= 0 ? at : null, card), card });
+        return;
+      }
       if (here.length === 1) return void placeInBox(here[0], row.row);
       return void addCopy(card, container, row.row ?? undefined);
     }
@@ -1369,6 +1381,7 @@ export default function MyBindersTab({
       setAimed(null);
       setFound(null);
       setFoundCopy(null);
+      setBigFind(null);
       setPending(null);
       // Back to the shelf IN PLACE of the deleted one's entry: a pushed
       // shelf would leave Back on a URL naming a container that is gone
@@ -1548,9 +1561,30 @@ export default function MyBindersTab({
   );
   const dragCopy = activeId ? copyOf(activeId) : null;
   const dragCard = activeId
-    ? (cardOf(activeId) ?? (dragCopy ? cards?.get(dragCopy.cardId) : null))
+    ? (cardOf(activeId) ?? (dragCopy ? deskCards?.get(dragCopy.cardId) : null))
     : null;
   const trayMode = isWant ? "want" : isTrade ? "trade" : "file";
+
+  // NEO-815 (D2): a box that crosses BIG_BOX_LINES while it is open keeps the keyboard.
+  const bigRootRef = useRef<HTMLDivElement>(null);
+  const crossing = useCrossingFocus({
+    big,
+    built: bigBox?.sections.state === "built",
+    rootRef: bigRootRef,
+    headingRef,
+  });
+  // NEO-815 (D8): a hunt that did not reach its copy (10 pages in, or the box still being sorted) opens the drawer on it.
+  const missed = bigBox?.hunt?.state === "missed" ? bigBox.hunt.copyId : null;
+  const missedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (missed === null) {
+      missedFor.current = null;
+      return;
+    }
+    if (missedFor.current === missed || bigFind?.find.copyId !== missed) return;
+    missedFor.current = missed;
+    openCard(bigFind.card.id, { copyId: missed, seed: bigFind.card });
+  }, [missed, bigFind, openCard]);
 
   return (
     <div
@@ -1647,19 +1681,39 @@ export default function MyBindersTab({
                 <p className="py-8 text-center text-ink-2">Lifting the lid…</p>
               )
             ) : isBox && container ? (
-              <>
-                {listCopies && cards ? (
+              <div
+                ref={bigRootRef}
+                className="contents"
+                onFocus={crossing.onFocus}
+                onBlur={crossing.onBlur}
+              >
+                {big ? (
+                  bigBox ? (
+                    <BigBoxDesk
+                      box={container}
+                      sorted={boxSorted}
+                      model={bigBox}
+                      found={foundCopy}
+                      onOpen={(card, copy) =>
+                        openCard(card.id, {
+                          copyId: copy.id,
+                          seed: card,
+                          list: (bigBox.window?.copies ?? []).map((c) => c.cardId),
+                        })
+                      }
+                      onPlace={placeInBox}
+                      draggingId={activeId}
+                    />
+                  ) : (
+                    <p className="py-8 text-center text-ink-2">Lifting the lid…</p>
+                  )
+                ) : listCopies && cards ? (
                   <BoxDesk
                     box={container}
                     copies={listCopies}
                     cards={cards}
-                    truncated={boxDigReady}
-                    onMore={() => {
-                      digBefore.current = new Set(listCopies.map((c) => c.id));
-                      more();
-                    }}
+                    truncated={false}
                     loadingMore={boxLoading}
-                    onMoreGone={parkDigFocus}
                     onOpen={(card, copy) =>
                       openCard(card.id, {
                         copyId: copy.id,
@@ -1678,7 +1732,7 @@ export default function MyBindersTab({
                 <p role="status" className="mt-2 text-sm text-ink-3">
                   {boxLoading ? "Loading more cards…" : ""}
                 </p>
-              </>
+              </div>
             ) : undefined}
           </BinderView>
         )}
