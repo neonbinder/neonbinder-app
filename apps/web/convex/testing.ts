@@ -54,10 +54,14 @@ import {
   applyCopyChanges,
   defaultConditionOf,
   getOrCreateMain,
+  changeOf,
+  counted,
   placeFields,
   placeOfCopyCard,
   resolveHome,
+  type CountChange,
 } from "./collection";
+import { moveSections } from "./collectionBoxSections";
 import { ListingGate } from "./listingGate";
 import { intakePhotoFailureValidator, listingPlatformValidator, listingProblemReasonValidator } from "./schema";
 import { DRAIN_LEASE_MS } from "./listingDrain";
@@ -357,6 +361,12 @@ export const resetMyTestStateCopiesBatch = internalMutation({
     for (const row of rows) {
       await ctx.db.delete(row._id);
     }
+    // NEO-815: their box section rows go in the same batches (ids and counts of the copies above).
+    const sections = await ctx.db
+      .query("collectionBoxSections")
+      .withIndex("by_owner_home_slot_set_variant", (q) => q.eq("ownerId", userId))
+      .take(RESET_COPIES_PER_BATCH);
+    for (const row of sections) await ctx.db.delete(row._id);
     return { deleted: rows.length };
   },
 });
@@ -407,6 +417,12 @@ export const resetMyTestStateRows = internalMutation({
     for (const row of collectionCopies) {
       await ctx.db.delete(row._id);
     }
+    // NEO-815 — their box section rows (the copy batches took most of them), before the boxes.
+    const boxSections = await ctx.db
+      .query("collectionBoxSections")
+      .withIndex("by_owner_home_slot_set_variant", (q) => q.eq("ownerId", userId))
+      .collect();
+    for (const row of boxSections) await ctx.db.delete(row._id);
     // NEO-377 — their photos and files, live or waiting on an Undo.
     await dropOwnerPhotos(ctx, userId);
     // NEO-481 — their photo edit render tickets, so a rerun inside the hour
@@ -2323,7 +2339,15 @@ export const SEED_BOX_LINES_PER_CALL = 1000;
  * box must be the caller's own, a refused id reads as not found).
  */
 export const seedMyTestBoxLines = mutation({
-  args: { containerId: v.string(), cardIds: v.array(v.string()) },
+  args: {
+    containerId: v.string(),
+    cardIds: v.array(v.string()),
+    /**
+     * NEO-815: leave the box's section rows unbuilt (a box that predates them),
+     * so the big-box desk's "Sorting…" build runs when the spec opens it.
+     */
+    unbuilt: v.optional(v.literal(true)),
+  },
   returns: v.object({ written: v.number() }),
   handler: async (ctx, args): Promise<{ written: number }> => {
     if (!process.env.TESTING_RESET_SECRET) {
@@ -2345,6 +2369,7 @@ export const seedMyTestBoxLines = mutation({
     const now = Date.now();
     const places = new Map<string, ReturnType<typeof placeFields>>();
     let copies = 0;
+    const changes: CountChange[] = [];
     for (const [i, raw] of args.cardIds.entries()) {
       const cardId = ctx.db.normalizeId("cardChecklist", raw);
       if (!cardId) throw new Error("That card isn't in the catalog.");
@@ -2353,12 +2378,13 @@ export const seedMyTestBoxLines = mutation({
         place = placeFields(await placeOfCopyCard(ctx, userId, cardId));
         places.set(cardId, place);
       }
+      const slot = i % BOX_ROWS;
       await ctx.db.insert("collectionCopies", {
         ownerId: userId,
         cardId,
         ...place,
         homeId,
-        slot: i % BOX_ROWS,
+        slot,
         quantity: 1,
         condition,
         lastUpdated: now,
@@ -2366,7 +2392,20 @@ export const seedMyTestBoxLines = mutation({
         listedAt: now,
       });
       copies += 1;
+      changes.push(
+        changeOf({ cardId }, null, {
+          homeId,
+          quantity: 1,
+          slot,
+          setId: place.setId,
+          variantId: place.variantId,
+          at: undefined,
+        }),
+      );
     }
+    // NEO-815: the box's section rows move with its lines, unless the spec wants them unbuilt.
+    if (args.unbuilt) await ctx.db.patch(homeId, { sections: undefined });
+    await moveSections(ctx, userId, changes);
     if (home.count) {
       await ctx.db.patch(homeId, {
         count: { copies: home.count.copies + copies, lines: home.count.lines + args.cardIds.length },
@@ -2411,10 +2450,14 @@ export const clearMyTestBoxLines = mutation({
       .withIndex("by_owner_home_slot", (q) => q.eq("ownerId", userId).eq("homeId", homeId))
       .take(SEED_BOX_LINES_PER_CALL);
     let copies = 0;
+    const changes: CountChange[] = [];
     for (const row of rows) {
       copies += row.quantity;
       await ctx.db.delete(row._id);
+      changes.push(changeOf(row, counted(row), null));
     }
+    // NEO-815: the box's section rows move with its lines.
+    await moveSections(ctx, userId, changes);
     if (home.count && rows.length > 0) {
       await ctx.db.patch(homeId, {
         count: {
@@ -2491,6 +2534,7 @@ export const seedMyTestSavedPhotoFailureRun = mutation({
       kind: "box",
       name: minted,
       listedOnMarketplaces: false,
+      sections: { state: "built" },
       lastUpdated: now,
     });
     const { result, change } = await addOne(

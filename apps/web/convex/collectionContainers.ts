@@ -47,6 +47,8 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import { requireSignedIn } from "./auth";
+import { internal } from "./_generated/api";
+import { dropSections } from "./collectionBoxSections";
 import {
   COLLECTION_ERRORS,
   MAX_CONTAINERS,
@@ -155,6 +157,12 @@ export const containerValidator = v.object({
    * that shows its cards in set order. Absent means the rows rule.
    */
   sortBySet: v.optional(v.literal(true)),
+  /**
+   * NEO-815 — whether a box's section rows (the big-box desk's per-row,
+   * per-variant counts) are `built`, being `building`, or null (absent: not
+   * built yet, or cleared on drift; a binder is always null).
+   */
+  sections: v.union(v.literal("built"), v.literal("building"), v.null()),
   lastUpdated: v.number(),
 });
 
@@ -177,6 +185,7 @@ function containerOut(
     ...(row.visibility === "public" ? { visibility: "public" as const } : {}),
     ...(row.kind === "box" && row.listedOnMarketplaces === false ? { listedOnMarketplaces: false as const } : {}),
     ...(row.kind === "box" && row.sortBySet === true ? { sortBySet: true as const } : {}),
+    sections: row.kind === "box" ? (row.sections?.state ?? null) : null,
     lastUpdated: row.lastUpdated,
   };
 }
@@ -271,6 +280,8 @@ export async function getOrCreateUnsorted(
     system: "unsorted",
     name: SYSTEM_NAMES.unsorted,
     count: { copies: 0, lines: 0 },
+    // NEO-815: an empty box is born with its section rows complete.
+    sections: { state: "built" },
     lastUpdated: Date.now(),
   });
 }
@@ -408,6 +419,8 @@ export const create = mutation({
       ...(label ? { label } : {}),
       ...(rule ? { rule } : {}),
       count: { copies: 0, lines: 0 },
+      // NEO-815: an empty box is born with its section rows complete.
+      ...(args.kind === "box" ? { sections: { state: "built" as const } } : {}),
       // NEO-360, NEO-804 — the link is minted with the binder or box, so a rename never moves it.
       slug: freeSlug(suggestSlug(name), new Set(own.map((row) => row.slug ?? ""))),
       lastUpdated: Date.now(),
@@ -552,7 +565,8 @@ export const empty = mutation({
       } else {
         // NEO-464: a move, so it counts as filed (the dashboard's "since your last visit").
         await ctx.db.patch(line._id, { homeId: targetId, slot: next.slot, lastUpdated: now, filedAt: now });
-        changes.push(changeOf(line, before, { ...before, homeId: targetId }));
+        // The AFTER side is the line as patched: the new home and the new slot (none in Unsorted).
+        changes.push(changeOf(line, before, { ...before, homeId: targetId, slot: next.slot }));
       }
       moved += line.quantity;
     }
@@ -607,6 +621,10 @@ export const remove = mutation({
     await forgetDeclines(ctx, ownerId, row._id);
     // NEO-401: a smart binder's stored fits go with it, paged, right after.
     if (row.rule) await scheduleFits(ctx, ownerId, row._id);
+    // NEO-815: a box's section rows go with it (stale ones may remain; the rest follow, paged).
+    if (row.kind === "box" && (await dropSections(ctx, ownerId, row._id))) {
+      await ctx.scheduler.runAfter(0, internal.collectionBoxSections.sweepBoxSections, { ownerId, homeId: row._id });
+    }
     await ctx.db.delete(row._id);
     return { unscopedWants: wants.length };
   },

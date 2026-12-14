@@ -79,6 +79,7 @@ import { internalAction, internalMutation, mutation, query } from "./_generated/
 import { internal } from "./_generated/api";
 import { cardAddedEvents } from "./usageEvents";
 import { noteArrivals } from "./binderFits";
+import { moveSections } from "./collectionBoxSections";
 import { enqueueListingCards, listsOnMarketplaces } from "./listingOutbox";
 import { ListingGate, type GatedCopy } from "./listingGate";
 import { requireSignedIn } from "./auth";
@@ -970,7 +971,8 @@ async function collectionLinesOf(
  *      line arrives, lost when its last one goes),
  *   2. every container's own count (`moveCounts`, both sides, Trade too),
  *   3. the building-set `cards` (the same gained/lost cards, by set),
- *   4. NEO-370: the listing outbox, for every card a write touched in a box
+ *   4. NEO-815: a box's section rows (`moveSections`),
+ *   5. NEO-370: the listing outbox, for every card a write touched in a box
  *      (`enqueueListingCards`).
  *
  * A card's collection presence before the write is its collection lines now
@@ -1014,6 +1016,8 @@ export async function applyCopyChanges(
   }
   await moveTally(ctx, ownerId, { copies, lines, cards });
   await moveCounts(ctx, ownerId, changes);
+  // NEO-815: a box's section rows (the big-box desk's per-row, per-variant counts).
+  await moveSections(ctx, ownerId, changes);
   await moveBuildingCards(ctx, ownerId, setCards, sides);
   // NEO-401: a parallel arriving in a smart binder for the first time.
   await noteArrivals(
@@ -1259,11 +1263,24 @@ async function ownCopy(
 // Container counts (NEO-359)
 // ───────────────────────────────────────────────────────────────────────────
 
-/** What a copy row contributes to the counts: its home, its quantity, its trade flag. */
+/**
+ * What a copy row contributes to the counts: its home, its quantity, its
+ * trade flag, and (NEO-815) where it sits for a box's section rows: its row
+ * `slot` (absent: in no row), its `setId` and `variantId` (both absent for a
+ * private card) and `at`, its `_creationTime`, which is its place in the
+ * build walk (absent for a line this write inserts: it is newer than any
+ * line the walk has counted). The keys are required so every site that
+ * builds one by hand must say them; `counted` and `countedNew` build the
+ * rest from a row, so build the AFTER side from the row AS PATCHED.
+ */
 export type Counted = {
   homeId: Id<"collectionContainers">;
   quantity: number;
   upForTrade?: true;
+  slot: number | undefined;
+  setId: Id<"selectorOptions"> | undefined;
+  variantId: Id<"selectorOptions"> | undefined;
+  at: number | undefined;
 };
 
 /**
@@ -1293,11 +1310,42 @@ export function changeOf(
 
 const TRADE_KEY = "trade";
 
-export function counted(row: Pick<CopyRow, "homeId" | "quantity" | "upForTrade">): Counted {
+/**
+ * A stored row's contribution. For the after side of a write, pass the row
+ * AS PATCHED (`{ ...row, homeId, slot, quantity }`), never the row before it.
+ */
+export function counted(
+  row: Pick<CopyRow, "homeId" | "quantity" | "upForTrade" | "slot" | "setId" | "variantId" | "_creationTime">,
+): Counted {
   return {
     homeId: row.homeId,
     quantity: row.quantity,
     ...(row.upForTrade === true ? { upForTrade: true as const } : {}),
+    slot: row.slot,
+    setId: row.setId,
+    variantId: row.variantId,
+    at: row._creationTime,
+  };
+}
+
+/**
+ * The contribution of a line this write INSERTS: its details as they will be
+ * stored, and the card's place (`placeFields`: set and variant, or neither for
+ * a private card).
+ */
+export function countedNew(
+  details: Pick<StoredDetails, "homeId" | "quantity" | "upForTrade" | "slot">,
+  place: Place,
+): Counted {
+  const fields = placeFields(place);
+  return {
+    homeId: details.homeId,
+    quantity: details.quantity,
+    ...(details.upForTrade === true ? { upForTrade: true as const } : {}),
+    slot: details.slot,
+    setId: fields.setId,
+    variantId: fields.variantId,
+    at: undefined,
   };
 }
 
@@ -1558,7 +1606,7 @@ export async function addOne(
   });
   return {
     result: { copyId, merged: false },
-    change: changeOf({ cardId, setId: place.setId }, null, counted(next)),
+    change: changeOf({ cardId, setId: place.setId }, null, countedNew(next, place)),
   };
 }
 
@@ -1806,7 +1854,8 @@ export async function moveCopyCore(
     copyId = into._id;
   } else if (whole) {
     await ctx.db.patch(row._id, { homeId: home._id, slot, minPriceCents: ownPrice, lastUpdated: now, ...filed, ...stamps });
-    changes.push(changeOf(row, counted(row), counted({ ...row, homeId: home._id })));
+    // The AFTER side is the row as patched: its new home AND its new row slot.
+    changes.push(changeOf(row, counted(row), counted({ ...row, homeId: home._id, slot })));
     copyId = row._id;
   } else {
     if (lines.length >= MAX_LINES_PER_CARD) {
@@ -1823,7 +1872,7 @@ export async function moveCopyCore(
       ...splitFiled,
       ...splitAdded,
     });
-    changes.push(changeOf(row, null, counted(next)));
+    changes.push(changeOf(row, null, countedNew(next, row)));
   }
   // The whole line left its pocket (a part leaves the rest behind in it).
   if (whole) await pocketEmptied(ctx, row.homeId, row.slot);
@@ -2675,7 +2724,12 @@ export const updateCopy = mutation({
       lastUpdated: Date.now(),
     });
     await applyCopyChanges(ctx, ownerId, [
-      changeOf(row, counted(row), counted({ ...cleaned, homeId: row.homeId })),
+      // The row is REPLACED: its quantity, trade flag and row slot are the cleaned details'.
+      changeOf(
+        row,
+        counted(row),
+        counted({ ...row, quantity: cleaned.quantity, upForTrade: cleaned.upForTrade, slot: cleaned.slot }),
+      ),
     ]);
     return { previous };
   },
@@ -2769,7 +2823,7 @@ export const restoreCopy = mutation({
     });
     if (args.photoIds) await reattachPhotos(ctx, ownerId, args.photoIds, copyId);
     await applyCopyChanges(ctx, ownerId, [
-      changeOf({ cardId: args.cardId, setId: place.setId }, null, counted({ ...cleaned, homeId: home._id })),
+      changeOf({ cardId: args.cardId, setId: place.setId }, null, countedNew({ ...cleaned, homeId: home._id }, place)),
     ]);
     return { copyId };
   },
@@ -2853,11 +2907,7 @@ export const setTrade = mutation({
       lastUpdated: Date.now(),
     });
     await applyCopyChanges(ctx, ownerId, [
-      changeOf(row, counted(row), {
-        homeId: row.homeId,
-        quantity: row.quantity,
-        ...(args.on ? { upForTrade: true as const } : {}),
-      }),
+      changeOf(row, counted(row), counted({ ...row, upForTrade: args.on ? true : undefined })),
     ]);
     return { previous };
   },

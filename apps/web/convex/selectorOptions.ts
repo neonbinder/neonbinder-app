@@ -12773,6 +12773,13 @@ export const resetCollectionContainersBatch = internalMutation({
       left -= states.length;
       deleted += states.length;
     }
+    // NEO-815 — a box's section rows (setId, variantId), in the same loop.
+    if (left > 0) {
+      const sections = await ctx.db.query("collectionBoxSections").take(left);
+      for (const row of sections) await ctx.db.delete(row._id);
+      left -= sections.length;
+      deleted += sections.length;
+    }
     if (left > 0) {
       const rows = await ctx.db.query("collectionContainers").take(left);
       for (const row of rows) await ctx.db.delete(row._id);

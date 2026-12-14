@@ -86,6 +86,7 @@ import type * as cfbdBudget from "../cfbdBudget.js";
 import type * as checklistCandidates from "../checklistCandidates.js";
 import type * as checklistNameResolutions from "../checklistNameResolutions.js";
 import type * as collection from "../collection.js";
+import type * as collectionBoxSections from "../collectionBoxSections.js";
 import type * as collectionCatalog from "../collectionCatalog.js";
 import type * as collectionContainers from "../collectionContainers.js";
 import type * as collectionInventory from "../collectionInventory.js";
@@ -466,6 +467,7 @@ declare const fullApi: ApiFromModules<{
   checklistCandidates: typeof checklistCandidates;
   checklistNameResolutions: typeof checklistNameResolutions;
   collection: typeof collection;
+  collectionBoxSections: typeof collectionBoxSections;
   collectionCatalog: typeof collectionCatalog;
   collectionContainers: typeof collectionContainers;
   collectionInventory: typeof collectionInventory;

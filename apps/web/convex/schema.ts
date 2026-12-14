@@ -1137,6 +1137,31 @@ export const collectionLabelValidator = v.object({
  * both numbers are the want count (a want is one card). See
  * `collectionContainers.count` for who moves it and what absent means.
  */
+/**
+ * NEO-815 — where a BOX's section rows (`collectionBoxSections`) stand.
+ * Absent: not built yet, or cleared because a count drifted; the next open
+ * of a big box builds them (`collectionBoxSections.ensureBoxSections`).
+ * `built`: every write keeps them equal to the box's lines. `building`: a
+ * chain of internal steps is counting the box's lines, in index order
+ * (`slot` ascending, unplaced first, then `_creationTime`):
+ *   - `phase: "clear"`: stale section rows are being deleted first;
+ *   - `phase: "walk"`: lines at or before (`slot`, `time`) are counted.
+ * `slot` is -1 for a line in no row. `token` names the chain, so a restart
+ * stands the older one down; `lastTime` is the last step's wall clock, for
+ * the stuck-chain test. NB's bookkeeping, never shown.
+ */
+export const collectionBoxSectionsStateValidator = v.union(
+  v.object({ state: v.literal("built") }),
+  v.object({
+    state: v.literal("building"),
+    token: v.string(),
+    phase: v.union(v.literal("clear"), v.literal("walk")),
+    slot: v.number(),
+    time: v.number(),
+    lastTime: v.number(),
+  }),
+);
+
 export const collectionCountValidator = v.object({
   copies: v.number(),
   lines: v.number(),
@@ -5073,6 +5098,13 @@ export default defineSchema({
      * until then.
      */
     count: v.optional(collectionCountValidator),
+    /**
+     * NEO-815 — a BOX's section rows state (see
+     * `collectionBoxSectionsStateValidator`). Boxes only; a box made after
+     * the field is born `built`, an older one builds lazily on its first
+     * big-box open. Absent also means "cleared on drift". No backfill.
+     */
+    sections: v.optional(collectionBoxSectionsStateValidator),
     tally: v.optional(collectionTallyValidator),
     /**
      * NEO-360 — a binder's public link is `/u/<username>/binders/<slug>`;
@@ -5335,6 +5367,37 @@ export default defineSchema({
     .index("by_owner_home_set_variant", ["ownerId", "homeId", "setId", "variantId"])
     // NEO-359 — tradeCopies (eq true, paged) and the Trade row's recount.
     .index("by_owner_and_trade", ["ownerId", "upForTrade"]),
+
+  /**
+   * ── NEO-815: how many lines of one variant a box row holds ─────────────────
+   *
+   * Counts only, for the big-box desk (a box over 2,000 lines): one row per
+   * (box, row slot, set, variant) that holds lines, deleted when `lines`
+   * reaches 0. Ids and the collector's own counts, nothing derived from card
+   * data (product rule 9): the order the cards page in is read live from NB's
+   * catalog rows, never stored here. `slot` absent is a line in no row;
+   * `setId` and `variantId` are absent together for the owner's private
+   * cards (one section, last). Boxes only (Unsorted included).
+   *
+   * Written ONLY by `collectionBoxSections.moveSections`, called by
+   * `collection.applyCopyChanges` in the write's own transaction, by the
+   * `setShapeMove` re-points, and by the lazy build chain
+   * (`buildBoxSectionsStep`). Whether it is complete is
+   * `collectionContainers.sections`.
+   */
+  collectionBoxSections: defineTable({
+    ownerId: v.string(),
+    homeId: v.id("collectionContainers"),
+    slot: v.optional(v.number()),
+    setId: v.optional(v.id("selectorOptions")),
+    variantId: v.optional(v.id("selectorOptions")),
+    lines: v.number(),
+    copies: v.number(),
+    lastUpdated: v.number(),
+  })
+    // The subscribed read of a box (prefix ownerId + homeId), the writer's
+    // point read (all five fields) and the build's section lookup.
+    .index("by_owner_home_slot_set_variant", ["ownerId", "homeId", "slot", "setId", "variantId"]),
 
   /**
    * ── NEO-378: a collector's common card price per exact variant ─────────────
