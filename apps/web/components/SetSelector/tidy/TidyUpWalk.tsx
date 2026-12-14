@@ -45,6 +45,7 @@ import SourcesDisagreeTile from "./tiles/SourcesDisagreeTile";
 import TeamTile from "./tiles/TeamTile";
 import type { AttributeTagMap } from "../../../convex/lib/attributeTags";
 import TitleTile from "./tiles/TitleTile";
+import CaptionTile from "./tiles/CaptionTile";
 import UnknownTagTile from "./tiles/UnknownTagTile";
 import { useTidyKeys } from "./useTidyKeys";
 import { useSittingTotal } from "./run-total";
@@ -1402,6 +1403,7 @@ function WalkDialog({
                   <PrintRunTile {...tileProps} />
                   <UnknownTagTile {...tileProps} />
                   <TitleTile {...tileProps} />
+                  <CaptionTile {...tileProps} />
                   <MoreAboutTile {...tileProps} />
                 </div>
               ) : (

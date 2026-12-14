@@ -235,6 +235,8 @@ vi.mock("./tiles/UnknownTagTile", async () => {
   };
 });
 vi.mock("./tiles/MoreAboutTile", () => ({ default: () => <div data-testid="tile-more" /> }));
+// NEO-831: the real Caption tile is pinned in CaptionTile.test.tsx.
+vi.mock("./tiles/CaptionTile", () => ({ default: () => <div data-testid="tile-caption" /> }));
 vi.mock("./tiles/TitleTile", async () => {
   const { useInlinePart } = await import("./inline-stack");
   return {
@@ -554,6 +556,7 @@ describe("opening", () => {
       "tile-print-run",
       "tile-unknown-tag",
       "tile-title",
+      "tile-caption",
       "tile-more",
     ]);
   });

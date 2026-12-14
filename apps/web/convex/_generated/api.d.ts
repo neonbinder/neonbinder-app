@@ -267,6 +267,7 @@ import type * as lib_setUpLinkable from "../lib/setUpLinkable.js";
 import type * as lib_slChecklistRequests from "../lib/slChecklistRequests.js";
 import type * as lib_sourceSlots from "../lib/sourceSlots.js";
 import type * as lib_splitPlayerNames from "../lib/splitPlayerNames.js";
+import type * as lib_stickerCaption from "../lib/stickerCaption.js";
 import type * as lib_syncActor from "../lib/syncActor.js";
 import type * as lib_teamEra from "../lib/teamEra.js";
 import type * as lib_teamFill from "../lib/teamFill.js";
@@ -657,6 +658,7 @@ declare const fullApi: ApiFromModules<{
   "lib/slChecklistRequests": typeof lib_slChecklistRequests;
   "lib/sourceSlots": typeof lib_sourceSlots;
   "lib/splitPlayerNames": typeof lib_splitPlayerNames;
+  "lib/stickerCaption": typeof lib_stickerCaption;
   "lib/syncActor": typeof lib_syncActor;
   "lib/teamEra": typeof lib_teamEra;
   "lib/teamFill": typeof lib_teamFill;

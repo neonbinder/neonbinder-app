@@ -1,0 +1,182 @@
+/**
+ * NEO-831 — "Caption": pink over 20 and then open to edit, blue from 16 to 20
+ * and for a Rule 3 fallback (a note on the field, never a walk item), Enter
+ * saves, nothing over 20 or blank saves.
+ */
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../../../../convex/_generated/api", () => ({
+  api: { selectorOptions: { updateCard: "updateCard" } },
+}));
+const mockUpdateCard = vi.fn();
+vi.mock("convex/react", () => ({
+  useMutation: (ref: string) => (ref === "updateCard" ? mockUpdateCard : vi.fn()),
+}));
+
+import { AnsweredProvider } from "../answered";
+import CaptionTile, { CAPTION_BLUE_NOTE, CAPTION_FALLBACK_NOTE, CAPTION_PINK_NOTE } from "./CaptionTile";
+import type { TidyAttention, TidyRow, TidyTileProps } from "../tile-types";
+
+const none: TidyAttention = { level: "none", items: [] };
+const pink = (length: number): TidyAttention =>
+  ({ level: "fix", items: [{ level: "fix", kind: "captionOverLimit", length }] }) as unknown as TidyAttention;
+
+const cardOf = (stickerCaption: string | undefined) =>
+  ({ _id: "c1", cardNumber: "38", cardName: "Ken Griffey Jr.", stickerCaption, attributes: [] }) as unknown as TidyRow;
+
+function renderTile(
+  row: TidyRow,
+  attention: TidyAttention = none,
+  context: TidyTileProps["context"] = undefined,
+  onAnswered: () => void = () => {},
+) {
+  const props: TidyTileProps = {
+    row,
+    context,
+    attention,
+    leafId: "leaf-1" as never,
+    sportId: undefined,
+    leafCards: [row],
+    setName: "Score",
+  };
+  return render(
+    <AnsweredProvider value={onAnswered}>
+      <CaptionTile {...props} />
+    </AnsweredProvider>,
+  );
+}
+
+const level = () => screen.getByRole("group", { name: /Caption/ }).getAttribute("data-tidy-level");
+const field = () => screen.getByRole("textbox", { name: "Caption for #38" }) as HTMLInputElement;
+const type = (text: string) => fireEvent.change(field(), { target: { value: text } });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockUpdateCard.mockResolvedValue(null);
+});
+afterEach(cleanup);
+
+describe("CaptionTile level", () => {
+  it("is a quiet tile with Edit caption up to 15 characters", () => {
+    renderTile(cardOf("#38 Griffey"));
+    expect(level()).toBe("plain");
+    expect(screen.getByText("#38 Griffey")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit caption" })).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByText(CAPTION_BLUE_NOTE)).toBeNull();
+    expect(screen.queryByText(CAPTION_PINK_NOTE)).toBeNull();
+  });
+
+  it("is blue from 16 to 20 characters with the card panel's note, and the field stays text", () => {
+    renderTile(cardOf("Gold Refractor Judge"), none);
+    expect(level()).toBe("check");
+    expect(screen.getByText(CAPTION_BLUE_NOTE)).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("is blue for a Rule 3 fallback at 15 or fewer, because the server says so", () => {
+    renderTile(cardOf("#DC5 Thomas"), none, { stickerCaptionLevel: "check" } as TidyTileProps["context"]);
+    expect(level()).toBe("check");
+    expect(screen.getByText(CAPTION_FALLBACK_NOTE)).toBeTruthy();
+    expect(screen.queryByText(CAPTION_BLUE_NOTE)).toBeNull();
+  });
+
+  it("grades by length alone while the server's level has not arrived", () => {
+    renderTile(cardOf("#DC5 Thomas"), none, undefined);
+    expect(level()).toBe("plain");
+  });
+
+  it("is pink over 20 characters and opens ready to edit", () => {
+    const long = "Dugout Collection Griffey";
+    renderTile(cardOf(long), pink(long.length));
+    expect(level()).toBe("fix");
+    expect(field().value).toBe(long);
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText(CAPTION_PINK_NOTE)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save caption" }).getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("says there is no caption yet when the card has none", () => {
+    renderTile(cardOf(undefined));
+    expect(screen.getByText("No caption yet")).toBeTruthy();
+    expect(level()).toBe("plain");
+  });
+});
+
+describe("CaptionTile editing", () => {
+  it("Edit caption opens the field, Enter saves the squashed text and the walk moves on", async () => {
+    const onAnswered = vi.fn();
+    renderTile(cardOf("#38 Griffey"), none, undefined, onAnswered);
+    fireEvent.click(screen.getByRole("button", { name: "Edit caption" }));
+    type("  38   Griffey ");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledWith({ id: "c1", stickerCaption: "38 Griffey" }));
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    await waitFor(() => expect(onAnswered).toHaveBeenCalled());
+  });
+
+  it("Save caption saves too", async () => {
+    renderTile(cardOf("#38 Griffey"));
+    fireEvent.click(screen.getByRole("button", { name: "Edit caption" }));
+    type("Griffey");
+    fireEvent.click(screen.getByRole("button", { name: "Save caption" }));
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledWith({ id: "c1", stickerCaption: "Griffey" }));
+  });
+
+  it("Escape closes the field without saving", () => {
+    renderTile(cardOf("#38 Griffey"));
+    fireEvent.click(screen.getByRole("button", { name: "Edit caption" }));
+    type("Something else");
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByText("#38 Griffey")).toBeTruthy();
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+  });
+
+  it("will not save over 20 characters: pink note, no call, Save held", () => {
+    renderTile(cardOf("#38 Griffey"));
+    fireEvent.click(screen.getByRole("button", { name: "Edit caption" }));
+    type("x".repeat(21));
+    expect(screen.getByText(CAPTION_PINK_NOTE)).toBeTruthy();
+    expect(screen.getAllByRole("alert").map((a) => a.textContent)).toContain(CAPTION_PINK_NOTE);
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Save caption" }));
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+    // 20 saves; the note goes and "Fits now" says so.
+    type("x".repeat(20));
+    expect(screen.queryByText(CAPTION_PINK_NOTE)).toBeNull();
+    expect(screen.getByText("Fits now. Enter saves it.")).toBeTruthy();
+  });
+
+  it("will not save a blank caption", () => {
+    renderTile(cardOf("#38 Griffey"));
+    fireEvent.click(screen.getByRole("button", { name: "Edit caption" }));
+    type("   ");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Save caption" }).getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("grades a draft by its length as it is typed", () => {
+    renderTile(cardOf("#38 Griffey"));
+    fireEvent.click(screen.getByRole("button", { name: "Edit caption" }));
+    type("x".repeat(17));
+    expect(screen.getByText(CAPTION_BLUE_NOTE)).toBeTruthy();
+    type("x".repeat(15));
+    expect(screen.queryByText(CAPTION_BLUE_NOTE)).toBeNull();
+    expect(screen.getByText("15/20")).toBeTruthy();
+  });
+
+  it("keeps the field open and says so when the server refuses", async () => {
+    mockUpdateCard.mockRejectedValue(new Error("Caption is 21 characters; the limit is 20."));
+    renderTile(cardOf("#38 Griffey"));
+    fireEvent.click(screen.getByRole("button", { name: "Edit caption" }));
+    type("Griffey");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getAllByRole("alert").some((a) => (a.textContent ?? "") !== "")).toBe(true));
+    expect(field().value).toBe("Griffey");
+  });
+});
