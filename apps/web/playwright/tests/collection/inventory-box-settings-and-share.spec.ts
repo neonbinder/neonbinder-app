@@ -32,12 +32,17 @@
 // or location anywhere. The card opens in its top loader (none of them there
 // either) and Back puts it down. The collector files the card into Row 1 and
 // the visitor's box shows "Row 1, 1 card" holding it, with no empty Row 2 and no
-// "Cards not in a row" group. The visitor's profile lists the box beside the
-// binders, its note "Box · 1 Card for Sale", and no "For sale" tile while a box
-// is public. The collector switches the box back to Private: the visitor's
-// reload reads "Nothing to see here", and the profile has the "For sale" tile
-// back (the box still holds a card for sale) and no box tile. Every state is
-// axe-checked in light and dark.
+// "Cards not in a row" group. The visitor's profile (NEO-829) has a For Sale
+// section, the public boxes only, whose tile reads "<box> 1 Card for Sale", and
+// a Collection section holding the binder (made public with its link name). The
+// box's tile opens it inline below For Sale (an h3 with its name, the card in
+// its Row 1, `?open=box.<link name>`, nothing private), and Back closes it. The
+// binder's tile opens the empty binder; the box's tile then replaces it, one
+// open at a time, and one Back closes the box. The collector switches the box
+// back to Private: the visitor's reload reads "Nothing to see here", and the
+// profile has no For Sale section at all, never a For sale tile, though the box
+// still holds a card for sale; the box's `?open=` reads as closed and leaves the
+// URL. Every state is axe-checked in light and dark.
 //
 // R7/R7a: writes only the signed-in user's own rows (`publicProfiles`,
 // `collectionContainers`, `collectionCopies`; the bootstrap reset clears the
@@ -45,7 +50,7 @@
 // registered in SET-REGISTRY.md. Never writes the set, its cards, players or
 // teams. Self-cleaning: Sort by set is turned back off, the copy is removed
 // through the drawer, the box is deleted through its Box settings and the
-// binder through its Rename or delete. The username is `env.TEST_USERNAME`,
+// (public) binder through its Rename or delete. The username is `env.TEST_USERNAME`,
 // fresh per test (the public-name step follows public-share-link.spec.ts).
 //
 // R3: the cascade and the box helpers (`createBox`, `openBoxSettings`,
@@ -103,6 +108,14 @@ test(
     const linkName = page.getByRole("textbox", { name: "Link name" });
     await expect(linkName).toHaveValue(/^[a-z0-9-]+$/);
     const binderLink = await linkName.inputValue();
+    // Public, so the visitor's profile has a Collection section beside For Sale (NEO-829).
+    const binderPublic = page.getByRole("group", { name: "Who can see this binder" }).getByRole("radio", { name: /^Public/ });
+    await binderPublic.check();
+    // The choice shows on the press; the panel is aria-disabled until the server has it. The next step
+    // is a full page load, which would drop a write still in flight: wait for it to land (enabled),
+    // then that it held (still checked).
+    await expect(binderPublic).toBeEnabled();
+    await expect(binderPublic).toBeChecked();
     await page.getByRole("button", { name: "Done", exact: true }).click();
     await expect(linkName).toBeHidden();
 
@@ -408,23 +421,60 @@ test(
       await expect(visitor.getByRole("group", { name: "Not sorted into a row yet" })).toHaveCount(0);
       await expectAccessible(visitor, { label: "Public box page, a filed row" });
 
-      // The profile lists the box beside the binders, its kind said in words under its name:
-      // "Box · 1 Card for Sale" (the link's name is the box's name, then that note). While a
-      // box is public the profile shows the shared boxes, not the For sale tile (paired with the box tile).
+      // --- The profile (NEO-829): the box under For Sale, opening inline ----------
+      // For Sale is the public boxes only: the box's tile reads its name, then "1 Card for Sale".
+      // The public binder sits under Collection, and the box is not there (paired with its tile).
       await visitor.goto(`/u/${username}`);
-      const profileShelf = visitor.getByRole("region", { name: "Collection" });
-      const boxTile = profileShelf.getByRole("link", { name: new RegExp(`^${escapeRegExp(boxName)}\\b`) });
-      const forSaleTile = profileShelf.getByRole("link", { name: "For sale", exact: true });
-      await expect(boxTile).toBeVisible({ timeout: LAUNCH_GATE });
-      await expect(boxTile.getByText("Box · 1 Card for Sale", { exact: true })).toBeVisible();
-      await expect(forSaleTile).toHaveCount(0);
+      const collection = visitor.getByRole("region", { name: "Collection", exact: true });
+      const forSale = visitor.getByRole("region", { name: "For Sale", exact: true });
+      const boxTileName = `${boxName} 1 Card for Sale`;
+      const boxTile = forSale.getByRole("button", { name: boxTileName, exact: true });
+      const boxTileIs = (expanded: boolean) => forSale.getByRole("button", { name: boxTileName, exact: true, expanded });
+      const binderTile = collection.getByRole("button", { name: new RegExp(`^${escapeRegExp(binderName)}`) });
+      // An open box or binder names itself in an h3; it comes in its own chunk, so the h3 is the sign it has drawn.
+      const inlineBox = forSale.getByRole("heading", { level: 3, name: boxName, exact: true });
+      const inlineBinder = collection.getByRole("heading", { level: 3, name: binderName, exact: true });
+      const boxSlug = link.pathname.split("/").pop()!;
+      const openInUrl = (value: string) => new RegExp(`[?&]open=${escapeRegExp(value)}(&|$)`);
+      await expect(boxTileIs(false)).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(binderTile).toBeVisible();
+      await expect(collection.getByRole("button", { name: new RegExp(`^${escapeRegExp(boxName)}`) })).toHaveCount(0);
+      await expect(inlineBox).toHaveCount(0);
       await expectAccessible(visitor, { label: "Public profile with a box" });
-      // Into the box from the profile, and Back to the profile.
+
+      // The box opens below For Sale, read-only, and the URL says so.
       await boxTile.click();
-      await expect(visitor.getByRole("heading", { level: 1, name: boxName, exact: true })).toBeVisible();
-      await expect(visitor).toHaveURL(new RegExp(`${escapeRegExp(link.pathname)}$`));
+      await expect(inlineBox).toBeVisible();
+      await expect(boxTileIs(true)).toBeVisible();
+      await expect(visitor).toHaveURL(openInUrl(`box.${boxSlug}`));
+      const inlineOpen = forSale.getByRole("region", { name: `${boxName}, open`, exact: true });
+      await expect(inlineOpen.getByRole("group", { name: "Row 1, 1 card", exact: true }).getByRole("button", { name: cardName })).toBeVisible();
+      await expectReadOnly(visitor, inlineOpen, forSale, [noteText, placeText]);
+      await expectAccessible(visitor, { label: "Public profile, a box open inline" });
+      // Back closes it. The URL first: the view draws from it, so the counts after are read settled.
       await visitor.goBack();
-      await expect(boxTile).toBeVisible();
+      await expect(visitor).not.toHaveURL(/[?&]open=/);
+      await expect(boxTileIs(false)).toBeVisible();
+      await expect(inlineBox).toHaveCount(0);
+
+      // One open at a time: the binder, then the box in its place.
+      await binderTile.click();
+      await expect(inlineBinder).toBeVisible();
+      await expect(collection.getByText("This binder is empty for now.", { exact: true })).toBeVisible();
+      await expect(visitor).toHaveURL(openInUrl(`binder.${binderLink}`));
+      await boxTile.click();
+      await expect(inlineBox).toBeVisible();
+      await expect(boxTileIs(true)).toBeVisible();
+      await expect(visitor).toHaveURL(openInUrl(`box.${boxSlug}`));
+      await expect(inlineBinder).toHaveCount(0);
+      await expect(visitor.getByRole("heading", { level: 3 })).toHaveCount(1);
+      // The switch replaced the binder's step, so one Back closes the box and opens nothing.
+      await visitor.goBack();
+      await expect(visitor).not.toHaveURL(/[?&]open=/);
+      await expect(boxTileIs(false)).toBeVisible();
+      await expect(collection.getByRole("button", { name: new RegExp(`^${escapeRegExp(binderName)}`), expanded: false })).toBeVisible();
+      await expect(inlineBox).toHaveCount(0);
+      await expect(inlineBinder).toHaveCount(0);
 
       // --- Back to private: the visitor's reload is not found -------------------
       await share.click();
@@ -438,11 +488,15 @@ test(
       await expect(visitor.getByRole("heading", { level: 1, name: "Nothing to see here" })).toBeVisible();
       await expect(visitor.getByRole("heading", { level: 1, name: boxName })).toHaveCount(0);
       await expectAccessible(visitor, { label: "A private box's link, not found" });
-      // With no box public the profile's For sale tile is back: the box still holds a card for
-      // sale and nothing in the app makes the For sale shelf private. The box tile is gone.
-      await visitor.goto(`/u/${username}`);
-      await expect(forSaleTile).toBeVisible({ timeout: LAUNCH_GATE });
-      await expect(boxTile).toHaveCount(0);
+      // With no box public there is no For Sale section at all, never a For sale tile (Jason,
+      // 2026-12-14: For Sale is the public boxes only), though the box still holds a card for
+      // sale. The private box's `open` reads as closed and leaves the URL (paired with Collection).
+      await visitor.goto(`/u/${username}?open=box.${boxSlug}`);
+      await expect(binderTile).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(forSale).toHaveCount(0);
+      await expect(visitor.getByRole("button", { name: /^For sale$/i })).toHaveCount(0);
+      await expect(visitor.getByRole("heading", { level: 3 })).toHaveCount(0);
+      await expect(visitor).not.toHaveURL(/[?&]open=/);
     } finally {
       await visitorContext.close();
     }
