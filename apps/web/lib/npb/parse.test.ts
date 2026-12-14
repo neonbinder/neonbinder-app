@@ -98,11 +98,27 @@ describe("dates and names", () => {
     expect(parseDottedDate("1979.13.20")).toBeNull();
   });
 
+  test("a generational suffix between family and given", () => {
+    expect(parseEnglishName("Tester, Jr., Alex")).toEqual({ family: "Tester", given: "Alex", name: "Alex Tester Jr.", suffix: "Jr." });
+    expect(parseEnglishName("Tester, III, Alex")?.name).toBe("Alex Tester III");
+    expect(parseEnglishName("Tester, sr, Alex")?.name).toBe("Alex Tester sr");
+    expect(parseEnglishName("Tester, IV, Alex")?.suffix).toBe("IV");
+    expect(parseEnglishName("Tester, II , Alex")?.name).toBe("Alex Tester II");
+    // Any other three-part name, or a suffix with an empty part, still refuses.
+    expect(parseEnglishName("Tester, Junior, Alex")).toBeNull();
+    expect(parseEnglishName("Tester, V, Alex")).toBeNull();
+    expect(parseEnglishName("Tester, Jr.,")).toBeNull();
+    expect(parseEnglishName("Tester, , Alex")).toBeNull();
+    // Without a given name a lone suffix is still not a name.
+    expect(parseEnglishName("Tester, Jr.")).toEqual({ family: "Tester", given: "Jr.", name: "Jr. Tester" });
+  });
+
   test("English names", () => {
     expect(parseEnglishName("Yamakawa, Taro")).toEqual({ family: "Yamakawa", given: "Taro", name: "Taro Yamakawa" });
     expect(parseEnglishName("Kuro")).toEqual({ family: "Kuro", given: null, name: "Kuro" });
     expect(parseEnglishName("O'Neil, Jo-Ann")?.name).toBe("Jo-Ann O'Neil");
     expect(parseEnglishName("A, B, C")).toBeNull();
+    expect(parseEnglishName("A, B, C, D")).toBeNull();
     expect(parseEnglishName("<b>Evil</b>, X")).toBeNull();
     expect(parseEnglishName("Name1, X")).toBeNull();
     expect(parseEnglishName("")).toBeNull();
@@ -226,6 +242,14 @@ describe("parseRoster", () => {
         { id: "44444444", name: { family: "Umino", given: "Jiro", name: "Jiro Umino" }, birthDate: "1993-02-01" },
       ],
     });
+  });
+
+  test("a row with a generational suffix parses and does not refuse the club", () => {
+    const html = rosterPage(rosterRow("33333333", "Yamakawa, Taro", "Jul. 2, 1999") + rosterRow("55555555", "Tester, Jr., Alex", "Mar. 3, 1998"));
+    expect(parseRoster(html)?.players).toEqual([
+      { id: "33333333", name: { family: "Yamakawa", given: "Taro", name: "Taro Yamakawa" }, birthDate: "1999-07-02" },
+      { id: "55555555", name: { family: "Tester", given: "Alex", name: "Alex Tester Jr.", suffix: "Jr." }, birthDate: "1998-03-03" },
+    ]);
   });
 
   test("no heading, no season, no players or an unreadable name is null", () => {

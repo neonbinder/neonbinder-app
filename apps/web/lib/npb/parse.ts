@@ -31,7 +31,13 @@ export const NPB_TEAM_CODE = /^\d{7}$/;
 export type NpbIndexEntry = { year: number; code: string; label: string };
 
 /** "Family, Given" as npb.jp prints it. `name` is NB's order, "Given Family". */
-export type NpbEnglishName = { family: string; given: string | null; name: string };
+export type NpbEnglishName = {
+  family: string;
+  given: string | null;
+  name: string;
+  /** A generational suffix ("Jr.", "III") when the page prints one: `Family, Suffix, Given`. Already part of `name`. */
+  suffix?: string;
+};
 
 export type NpbStint = {
   year: number;
@@ -149,14 +155,24 @@ export function parseDottedDate(text: string): string | null {
   return m ? isoDate(Number(m[1]), Number(m[2]), Number(m[3])) : null;
 }
 
-/** `Abe, Shota` -> { family: "Abe", given: "Shota", name: "Shota Abe" }. */
+const GENERATIONAL_SUFFIX = /^(?:jr\.?|sr\.?|ii|iii|iv)$/i;
+
+/**
+ * `Abe, Shota` -> { family: "Abe", given: "Shota", name: "Shota Abe" }.
+ * `Stewart, Jr., Carter` (Family, generational suffix, Given) -> name "Carter Stewart Jr.".
+ */
 export function parseEnglishName(text: string): NpbEnglishName | null {
   const t = text.replace(/\s+/g, " ").trim();
   if (t === "" || t.length > MAX_NAME_CHARS) return null;
   const parts = t.split(",").map((p) => p.trim());
-  if (parts.length > 2 || parts.some((p) => p === "")) return null;
+  if (parts.length > 3 || parts.some((p) => p === "")) return null;
+  if (parts.length === 3 && !GENERATIONAL_SUFFIX.test(parts[1])) return null;
   // Letters in any script, plus the marks a name carries. No digits, no markup.
   if (!parts.every((p) => /^[\p{L}\p{M}][\p{L}\p{M} .'’-]*$/u.test(p))) return null;
+  if (parts.length === 3) {
+    const [family, suffix, given] = parts;
+    return { family, given, name: `${given} ${family} ${suffix}`, suffix };
+  }
   const [family, given] = parts;
   return { family, given: given ?? null, name: given ? `${given} ${family}` : family };
 }
