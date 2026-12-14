@@ -301,3 +301,4 @@
 - [Plant behind a same-action helper](patterns_plant_a_site_behind_a_helper_doing_the_same.md) — key the plant on the spec's minted prefix; seed first; read the > line
 - [Writer plant masked by reader filter](patterns_writer_plant_masked_by_reader_filter.md) — filter on read too: plant both halves; check the red line is past the planted step
 - [NEO-805 stacked box rows](patterns_neo805_stacked_box_rows_specs.md) — row button = group name; click covered card at its edge; IdTooltip eats 1st Escape; wrapped squeeze; Bulk box: prove sections whole by row membership
+- [Whole-box specs](patterns_whole_box_specs_seed_hop_and_prod_build_timing.md) — seed/clear hop, 5,000 tiles: judge on a prod build (--port), divider handles

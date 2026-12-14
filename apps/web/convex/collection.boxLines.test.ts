@@ -192,3 +192,33 @@ describe("seedMyTestBoxLines", () => {
     });
   });
 });
+
+describe("clearMyTestBoxLines", () => {
+  test("fails closed without TESTING_RESET_SECRET and refuses an anonymous caller", async () => {
+    const { t, fx, me, myBox } = await setup();
+    await me.mutation(api.testing.seedMyTestBoxLines, { containerId: myBox, cardIds: [fx.gooden1] });
+    await expect(t.mutation(api.testing.clearMyTestBoxLines, { containerId: myBox })).rejects.toThrow(/Not authenticated/);
+    delete process.env.TESTING_RESET_SECRET;
+    await expect(me.mutation(api.testing.clearMyTestBoxLines, { containerId: myBox })).rejects.toThrow(/not enabled/i);
+    expect(await t.run(async (ctx) => ctx.db.query("collectionCopies").collect())).toHaveLength(1);
+  });
+
+  test(`takes at most ${SEED_BOX_LINES_PER_CALL} of the caller's lines a call, and the count moves down by exactly that`, async () => {
+    const { t, fx, me, them, myBox, theirBox } = await setup();
+    await them.mutation(api.collection.addLineItem, { cardId: fx.gooden1, details: { quantity: 1, homeId: theirBox } });
+    await me.mutation(api.testing.seedMyTestBoxLines, {
+      containerId: myBox,
+      cardIds: Array.from({ length: SEED_BOX_LINES_PER_CALL }, () => fx.gooden1),
+    });
+    await me.mutation(api.testing.seedMyTestBoxLines, { containerId: myBox, cardIds: [fx.gold1, fx.strawberry2] });
+    expect(await me.mutation(api.testing.clearMyTestBoxLines, { containerId: myBox })).toEqual({ cleared: SEED_BOX_LINES_PER_CALL });
+    expect(await t.run(async (ctx) => (await ctx.db.get(myBox))?.count)).toEqual({ copies: 2, lines: 2 });
+    expect(await me.mutation(api.testing.clearMyTestBoxLines, { containerId: myBox })).toEqual({ cleared: 2 });
+    expect(await me.mutation(api.testing.clearMyTestBoxLines, { containerId: myBox })).toEqual({ cleared: 0 });
+    expect(await t.run(async (ctx) => (await ctx.db.get(myBox))?.count)).toEqual({ copies: 0, lines: 0 });
+    // Another collector's box: refused, and their line stays.
+    await expect(me.mutation(api.testing.clearMyTestBoxLines, { containerId: theirBox })).rejects.toThrow(/isn't in your collection/);
+    const left = await t.run(async (ctx) => ctx.db.query("collectionCopies").collect());
+    expect(left.map((r) => r.ownerId)).toEqual([THEM.subject]);
+  });
+});

@@ -3671,6 +3671,8 @@ describe("NEO-464 testing dashboard seeds — testing deployments only, signed i
     ["testing.seedMyTestSyncFinish", (t) => t.mutation(api.testing.seedMyTestSyncFinish, { outcome: "clean" })],
     // NEO-815: fills the caller's own box with lines for the whole-box specs.
     ["testing.seedMyTestBoxLines", (t) => t.mutation(api.testing.seedMyTestBoxLines, { containerId: "nope", cardIds: [] })],
+    // NEO-815: and empties it again, the whole-box specs' clean-up.
+    ["testing.clearMyTestBoxLines", (t) => t.mutation(api.testing.clearMyTestBoxLines, { containerId: "nope" })],
     // NEO-787: the usage counts' fixed row (an admin's, refused to an anonymous caller too).
     ["testing.seedMyTestUsageSnapshot", (t) => t.mutation(api.testing.seedMyTestUsageSnapshot, { present: true })],
   ];

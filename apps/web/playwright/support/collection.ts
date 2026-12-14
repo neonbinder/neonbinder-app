@@ -360,6 +360,71 @@ export async function deleteBoxNamed(page: Page, name: string): Promise<void> {
   await expect(spine).toHaveCount(0);
 }
 
+/**
+ * NEO-815: the id of the open box, as its address bar shows it (`b=<id>`). Only
+ * the box-lines hop below takes it; nothing on screen is found by it.
+ */
+export async function openBoxId(page: Page): Promise<string> {
+  await expect(page).toHaveURL(/[?&]b=[A-Za-z0-9_]+(&|$)/);
+  return new URL(page.url()).searchParams.get("b") ?? "";
+}
+
+/** Lines one visit to /testing/seed-box-lines writes or clears at most (`SEED_BOX_LINES_PER_CALL`). */
+export const BOX_LINES_PER_HOP = 1000;
+
+/**
+ * One visit to the box-lines hop on a page of its own, waiting for its status
+ * line to say `done`; throws with the hop's own words on a refusal. A second
+ * page is a cold app load that waits on the Clerk session: the launch gate (R4).
+ */
+async function boxLinesHop(page: Page, query: string, done: RegExp): Promise<string> {
+  const control = await page.context().newPage();
+  try {
+    await control.goto(`/testing/seed-box-lines?${query}`, { waitUntil: "domcontentloaded" });
+    const line = control.getByRole("status");
+    const ok = line.filter({ hasText: done });
+    const failed = line.filter({ hasText: /\] (Error: |Missing |Testing mode |\?lines=)/ });
+    await expect(ok.or(failed).first()).toBeVisible({ timeout: LAUNCH_GATE });
+    if (await failed.isVisible()) throw new Error(`The box-lines hop refused: ${await failed.innerText()}`);
+    return await ok.innerText();
+  } finally {
+    await control.close();
+  }
+}
+
+/**
+ * NEO-815: fill one of the signed-in collector's own boxes with `lines` lines
+ * of one catalog card (`seedMyTestBoxLines`, ids read off the address bar by
+ * `openBoxId` and an open card drawer's `detail=`). A thousand lines a visit;
+ * the lines spread over the box's five rows, one row after another per visit.
+ * No UI writes thousands of lines, so a whole-box spec seeds them. The spec
+ * that seeds clears them again (`clearBoxLines`), R7.
+ */
+export async function seedBoxLines(page: Page, box: string, card: string, lines: number): Promise<void> {
+  for (let left = lines; left > 0; left -= BOX_LINES_PER_HOP) {
+    const n = Math.min(left, BOX_LINES_PER_HOP);
+    await boxLinesHop(page, `box=${encodeURIComponent(box)}&card=${encodeURIComponent(card)}&lines=${n}`, new RegExp(`\\] Seeded ${n} lines\\.$`));
+  }
+}
+
+/**
+ * NEO-815: take the seeded lines back out of the box (`clearMyTestBoxLines`), a
+ * thousand a visit, until a visit takes fewer than a thousand (at most one
+ * visit more than `lines` needs, so a seed that stopped part-way is cleared
+ * too). Returns how many went; the box is then empty, so deleting it moves
+ * nothing into Unsorted. A spec asserts the count it seeded.
+ */
+export async function clearBoxLines(page: Page, box: string, lines: number): Promise<number> {
+  let cleared = 0;
+  for (let visit = 0; visit <= Math.ceil(lines / BOX_LINES_PER_HOP); visit++) {
+    const said = await boxLinesHop(page, `box=${encodeURIComponent(box)}&clear=1`, /\] Cleared \d+ lines\.$/);
+    const n = Number(/Cleared (\d+) lines/.exec(said)?.[1]);
+    cleared += n;
+    if (n < BOX_LINES_PER_HOP) return cleared;
+  }
+  throw new Error(`The box still held lines after ${cleared} were cleared (${lines} seeded).`);
+}
+
 /** A checklist row's quantity field on the inventory side: "Quantity of <card> in <box>". */
 export function quantityField(scope: Locator, short: string, box: string): Locator {
   return scope.getByRole("textbox", { name: `Quantity of ${short} in ${box}`, exact: true });

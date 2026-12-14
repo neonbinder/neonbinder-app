@@ -2316,6 +2316,57 @@ export const seedMyTestBoxLines = mutation({
 });
 
 /**
+ * NEO-815 — the whole-box specs' clean-up: take up to
+ * {@link SEED_BOX_LINES_PER_CALL} lines out of one of the CALLER's boxes, and
+ * move its stored count down by exactly what went. A spec that filled a box
+ * with {@link seedMyTestBoxLines} calls it once per thousand lines it wrote, so
+ * the box is empty again and its delete moves nothing into Unsorted (R7: a
+ * 5,001-line Unsorted, or a 5,001-line box left on the shelf, would slow every
+ * later spec on that worker and could reach a marketplace). Deleting a line
+ * through the UI is one press a line; nothing there empties a box.
+ *
+ * Meant for seeded lines (no photos, nothing queued). Same safety as the seed:
+ * fails closed in production, and touches only rows owned by the CALLER (a
+ * foreign box id reads as not found).
+ */
+export const clearMyTestBoxLines = mutation({
+  args: { containerId: v.string() },
+  returns: v.object({ cleared: v.number() }),
+  handler: async (ctx, args): Promise<{ cleared: number }> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test placeholder seeding is not enabled on this deployment");
+    }
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    if (!CLERK_USER_ID_RE.test(userId)) throw new Error("Unexpected user id shape");
+    const homeId = ctx.db.normalizeId("collectionContainers", args.containerId);
+    if (!homeId) throw new Error("That box isn't in your collection.");
+    const home = await resolveHome(ctx, userId, homeId);
+    if (home.kind !== "box") throw new Error("That is not a box.");
+
+    const rows = await ctx.db
+      .query("collectionCopies")
+      .withIndex("by_owner_home_slot", (q) => q.eq("ownerId", userId).eq("homeId", homeId))
+      .take(SEED_BOX_LINES_PER_CALL);
+    let copies = 0;
+    for (const row of rows) {
+      copies += row.quantity;
+      await ctx.db.delete(row._id);
+    }
+    if (home.count && rows.length > 0) {
+      await ctx.db.patch(homeId, {
+        count: {
+          copies: Math.max(0, home.count.copies - copies),
+          lines: Math.max(0, home.count.lines - rows.length),
+        },
+        lastUpdated: Date.now(),
+      });
+    }
+    return { cleared: rows.length };
+  },
+});
+
+/**
  * NEO-427 — a run with one saved card whose scans failed to reach its copy, for
  * the spec that drives a Saved tile's failed states. A real attach can't be made
  * to fail on cue, so this writes the end state over a real copy.
