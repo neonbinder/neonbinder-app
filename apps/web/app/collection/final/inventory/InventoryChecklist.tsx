@@ -24,11 +24,12 @@ import {
 import type { Card, CardId } from "../data/types";
 import { usePageApi } from "../pageApi";
 import { comparePlayerNames } from "../playerName";
-import QuantityRow from "./QuantityRow";
+import QuantityRow, { QuantityHeader } from "./QuantityRow";
 import { useQuickEntry } from "./QuickEntry";
 import { rangeWords } from "./targetBox";
 import { QUICK_ENTRY_HINT_ID } from "./TargetBoxPicker";
 
+/** A filter's three states: no filter, those that are, those that are not. */
 type Show = "all" | "in" | "out";
 type Sort = "checklist" | "number" | "player" | "team";
 
@@ -36,13 +37,16 @@ type Sort = "checklist" | "number" | "player" | "team";
  * NEO-364 (D9–D12) — a checklist on the inventory side: quick quantity
  * entry into the target box ("Adding to", above the Checklists).
  *
- * Every row is a quantity field: how many plain copies of the card sit in
- * that box. Type, Tab, type, Tab: each field writes as it is left, through
- * the page's commit queue. No Have, Want or Trade here; Details opens the
- * card for everything else.
+ * Every row leads with what the dealer has in stock (every copy, any box)
+ * and ends with a quantity field: how many copies of the card sit in that
+ * box. Type, Tab, type, Tab: each field writes as it is left, through the
+ * page's commit queue. No Have, Want or Trade here; Details opens the card
+ * for everything else. The column headings sit once above the list.
  *
- * The controls: the in-list search (as the collection's), All / In <box> /
- * Not in <box>, Sort by (checklist order, number, player, team), and
+ * The controls: the in-list search (as the collection's), two independent
+ * filters that combine (NEO-844: All / In stock / Not in stock, across every
+ * box, and Any / In <box> / Not in <box>), Sort by (checklist order, number,
+ * player, team), and
  * "Add a range to <box>", one copy of each card the range names ("1-20,
  * skip 12": `rangeWords` reads "skip" as the range reader's "-").
  *
@@ -91,6 +95,7 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
   }, [copies, box]);
   const list = useMemo(() => cards ?? [], [cards]);
 
+  const [stock, setStock] = useState<Show>("all");
   const [show, setShow] = useState<Show>("all");
   const [sort, setSort] = useState<Sort>("checklist");
   const [query, setQuery] = useState("");
@@ -102,6 +107,9 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
 
   const needle = fold(query).replace(/^#/, "");
   const filtered = list.filter((c) => {
+    const owned = stockedIds.has(c.id);
+    if (stock === "in" && !owned) return false;
+    if (stock === "out" && owned) return false;
     const here = inBoxIds.has(c.id);
     if (show === "in" && !here) return false;
     if (show === "out" && here) return false;
@@ -246,18 +254,32 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
               <option value="team">Team</option>
             </select>
           </label>
-          <ChipGroup
-            label="Show"
-            value={show}
-            options={[
-              { value: "all", label: "All" },
-              { value: "in", label: `In ${boxName}` },
-              { value: "out", label: `Not in ${boxName}` },
-            ]}
-            onChange={setShow}
-            className="flex basis-full flex-wrap gap-1.5 pb-1"
-            chipClass={(on) => `${CHIP} max-sm:min-h-11 ${on ? CHIP_ON : CHIP_OFF}`}
-          />
+          <div className="flex basis-full flex-wrap gap-x-4 gap-y-1.5 pb-1">
+            <ChipGroup
+              label="Show"
+              value={stock}
+              options={[
+                { value: "all", label: "All" },
+                { value: "in", label: "In stock" },
+                { value: "out", label: "Not in stock" },
+              ]}
+              onChange={setStock}
+              className="flex flex-wrap gap-1.5"
+              chipClass={(on) => `${CHIP} max-sm:min-h-11 ${on ? CHIP_ON : CHIP_OFF}`}
+            />
+            <ChipGroup
+              label="Box"
+              value={show}
+              options={[
+                { value: "all", label: "Any" },
+                { value: "in", label: `In ${boxName}` },
+                { value: "out", label: `Not in ${boxName}` },
+              ]}
+              onChange={setShow}
+              className="flex flex-wrap gap-1.5"
+              chipClass={(on) => `${CHIP} max-sm:min-h-11 ${on ? CHIP_ON : CHIP_OFF}`}
+            />
+          </div>
         </div>
 
         <div className="space-y-2">
@@ -382,41 +404,53 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
         <p className="rounded-md border border-dashed border-rule-strong px-3 py-2 text-sm text-ink-3">
           {cards.length === 0
             ? "No cards on this checklist yet."
-            : show === "in" && !query
-              ? `Nothing from this checklist in ${boxName} yet. Type a number on any row to stock it.`
-              : show === "out" && !query
-                ? `Every card here is already in ${boxName}. Stacked.`
-                : "No cards match."}
+            : emptyMessage(stock, show, query, boxName)}
         </p>
       ) : (
-        <ul
-          data-qty-list=""
-          aria-label={`Quantities in ${boxName}`}
-          aria-describedby={hinted ? QUICK_ENTRY_HINT_ID : undefined}
-          className="space-y-1.5"
-        >
-          {visible.map((card) => (
-            <QuantityRow
-              key={card.id}
-              card={card}
-              copies={byCard.get(card.id) ?? []}
-              onOpen={(copyId, edit) => actions.open(card, copyId, visible, edit)}
-              isSelected={card.id === selectedCardId}
-              highlighted={card.id === ringed}
-              raiseHeld={raiseHeld}
-              groupRef={(el) => {
-                if (el) rowEls.current.set(card.id, el);
-                else rowEls.current.delete(card.id);
-              }}
-            />
-          ))}
-        </ul>
+        <div>
+          <QuantityHeader boxName={boxName} />
+          <ul
+            data-qty-list=""
+            aria-label={`Quantities in ${boxName}`}
+            aria-describedby={hinted ? QUICK_ENTRY_HINT_ID : undefined}
+            className="space-y-1.5"
+          >
+            {visible.map((card) => (
+              <QuantityRow
+                key={card.id}
+                card={card}
+                copies={byCard.get(card.id) ?? []}
+                onOpen={(copyId, edit) => actions.open(card, copyId, visible, edit)}
+                isSelected={card.id === selectedCardId}
+                highlighted={card.id === ringed}
+                raiseHeld={raiseHeld}
+                groupRef={(el) => {
+                  if (el) rowEls.current.set(card.id, el);
+                  else rowEls.current.delete(card.id);
+                }}
+              />
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   );
 });
 
 export default InventoryChecklist;
+
+/**
+ * What an empty list says. One filter alone has its own line; a search, or
+ * both filters together, is just "No cards match."
+ */
+function emptyMessage(stock: Show, box: Show, query: string, boxName: string): string {
+  if (query || (stock !== "all" && box !== "all")) return "No cards match.";
+  if (stock === "in") return "Nothing from this checklist is in stock yet.";
+  if (stock === "out") return "Every card here is in stock. Stacked.";
+  if (box === "in") return `Nothing from this checklist in ${boxName} yet. Type a number on any row to stock it.`;
+  if (box === "out") return `Every card here is already in ${boxName}. Stacked.`;
+  return "No cards match.";
+}
 
 /** What a held raise says on its row (NEO-370): what to set before boxing more. */
 function raiseHeldMessage(missing: { needsPrice: boolean; needsCondition: boolean }): string {

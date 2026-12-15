@@ -83,7 +83,7 @@ const STOCK: Copy[] = [
 /** Syncing, the box lists, no common price: held. */
 const HELD: ListingGateView = { syncing: true, applies: true, commonPriceCents: null };
 
-function setup(gate: ListingGateView | undefined) {
+function setup(gate: ListingGateView | undefined, stock: Copy[] = STOCK) {
   const setBoxQuantity = vi.fn(async (_c: Card, _b: Container, quantity: number) => ({ before: 2, after: quantity, undo: async () => {} }));
   const addMany = vi.fn(async () => ({ undo: async () => {} }));
   const notify = vi.fn();
@@ -101,7 +101,7 @@ function setup(gate: ListingGateView | undefined) {
     useDemoExtension: () => undefined,
     useDefaultCondition: () => "Excellent",
     useVariantCards: () => CARDS,
-    useCopiesInVariant: () => STOCK,
+    useCopiesInVariant: () => stock,
     useVariantCompletion: () => ({ owned: 1, total: 2, percent: 50, ownedAll: 1, totalAll: 2 }),
     useCommonPrices: () => (gate?.commonPriceCents ? { base1: gate.commonPriceCents / 100 } : {}),
   } as unknown as CollectionData;
@@ -206,6 +206,24 @@ describe("the inventory checklist's listing gate (NEO-370)", () => {
     }
     expect(setBoxQuantity).toHaveBeenCalledTimes(2);
     expect(setBoxQuantity.mock.calls.map((c) => c[2])).toEqual([1, 0]);
+  });
+
+  it("NEO-844: with a graded copy in the box the totals still gate: a raise is held, a lower writes plain copies only", async () => {
+    // 2 plain + 1 PSA 9 read 3 in the box.
+    const slab: Copy = { ...STOCK[0], id: "slab", quantity: 1, graded: { grader: "PSA", grade: "9" } };
+    const { setBoxQuantity, notify } = setup(HELD, [...STOCK, slab]);
+    expect(fields()[0].value).toBe("3");
+    fireEvent.change(fields()[0], { target: { value: "4" } });
+    fireEvent.blur(fields()[0]);
+    await act(async () => {});
+    expect(setBoxQuantity).not.toHaveBeenCalled();
+    expect(fields()[0].value).toBe("3");
+    expect(notify).toHaveBeenCalledWith(expect.stringMatching(/didn't change\. Set a common price first to box more\.$/));
+    // A lower to 2 takes one plain copy: the server is sent 1 plain.
+    fireEvent.change(fields()[0], { target: { value: "2" } });
+    fireEvent.blur(fields()[0]);
+    await act(async () => {});
+    expect(setBoxQuantity.mock.calls.map((c) => c[2])).toEqual([1]);
   });
 
   it("a common price, a box that does not list, or a collector who does not sync: nothing held", async () => {

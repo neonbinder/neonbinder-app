@@ -5,7 +5,11 @@ import {
   isPlainLine,
   linesInBox,
   MAX_BOX_QUANTITY,
-  otherLines,
+  belowDetailedMessage,
+  boxTotal,
+  detailedQuantity,
+  setApartText,
+  stockTotal,
   parseQuantity,
   QUANTITY_FIELD_DIGITS,
   QUANTITY_RANGE_MESSAGE,
@@ -104,13 +108,16 @@ describe("the quantity (D9)", () => {
     const lines = [copy({ id: "photo", hasPhotos: true }), copy({ id: "plain", quantity: 2 })];
     expect(plainQuantity(lines)).toBe(3);
     expect(plainQuantity([copy({ hasPhotos: true })])).toBe(1);
-    expect(otherLines(lines)).toBeNull();
+    expect(detailedQuantity(lines)).toBe(0);
+    expect(setApartText(lines, "box1")).toBeNull();
   });
 
   it("NEO-431: a line with photos and another detail stays out of the count", () => {
     const lines = [copy({ id: "noted", hasPhotos: true, notes: "ding" }), copy({ id: "slab", hasPhotos: true, graded: { grader: "PSA", grade: "9" } })];
     expect(plainQuantity(lines)).toBe(0);
-    expect(otherLines(lines)).toEqual({ count: 2, text: "also here: Raw with notes, PSA 9" });
+    expect(detailedQuantity(lines)).toBe(2);
+    expect(boxTotal(lines)).toBe(2);
+    expect(setApartText(lines, "box1")).toBe("1 with a note, 1 PSA 9");
   });
 
   it("linesInBox keeps this box's live lines only, and nothing while either is unknown", () => {
@@ -122,39 +129,109 @@ describe("the quantity (D9)", () => {
   });
 });
 
-describe("the other lines, read-only after the field", () => {
-  it("is null when every copy there is plain", () => {
-    expect(otherLines([copy(), copy({ id: "b", quantity: 4 })])).toBeNull();
-    expect(otherLines([])).toBeNull();
+describe("totals (NEO-844)", () => {
+  it("boxTotal counts every line; detailedQuantity only the lines a count never changes", () => {
+    const lines = [copy({ quantity: 2 }), copy({ id: "slab", graded: { grader: "PSA", grade: "9" } }), copy({ id: "n", quantity: 3, notes: "x" })];
+    expect(boxTotal(lines)).toBe(6);
+    expect(detailedQuantity(lines)).toBe(4);
+    expect(plainQuantity(lines)).toBe(2);
+    expect(boxTotal([])).toBe(0);
   });
 
-  it("counts the copies and names each other line, short", () => {
+  it("detailedQuantity reads the collector's default condition", () => {
+    const lines = [copy({ condition: "Good", quantity: 2 }), copy({ id: "b", condition: "Excellent" })];
+    expect(detailedQuantity(lines, "Good")).toBe(1);
+    expect(detailedQuantity(lines, "Excellent")).toBe(2);
+  });
+
+  it("stockTotal sums every copy handed in, ignoring emptied lines", () => {
+    expect(stockTotal([copy({ quantity: 2 }), copy({ id: "o", homeId: "box2", quantity: 3 }), copy({ id: "e", quantity: 0 })])).toBe(5);
+    expect(stockTotal([])).toBe(0);
+  });
+});
+
+describe("what sets copies apart (NEO-844)", () => {
+  const text = (over: Partial<Copy>, dc?: Parameters<typeof setApartText>[2]) => setApartText([copy(over)], "box1", dc);
+
+  it("is null when every copy is plain, in this box or none", () => {
+    expect(setApartText([copy(), copy({ id: "b", quantity: 4 })], "box1")).toBeNull();
+    expect(setApartText([], "box1")).toBeNull();
+  });
+
+  it("counts each kind of copy and names what sets it apart", () => {
     const lines = [
       copy({ id: "a", graded: { grader: "PSA", grade: "9" } }),
       copy({ id: "b", condition: "Mint", quantity: 2 }),
       copy({ id: "plain", quantity: 7 }),
     ];
-    expect(otherLines(lines)).toEqual({ count: 3, text: "also here: PSA 9, Raw Mint ×2" });
+    expect(setApartText(lines, "box1")).toBe("1 PSA 9, 2 Raw Mint");
   });
 
-  it("says a serial, a trade flag and bare notes", () => {
-    expect(otherLines([copy({ serialNumber: "23/50" })])!.text).toBe("also here: Raw 23/50");
-    expect(otherLines([copy({ upForTrade: true })])!.text).toBe("also here: Raw for trade");
-    expect(otherLines([copy({ notes: "ding" })])!.text).toBe("also here: Raw with notes");
-    expect(otherLines([copy({ graded: { grader: "BGS", grade: "" } })])!.text).toBe("also here: BGS ?");
+  it("says a serial, a trade flag and a grade without one", () => {
+    expect(text({ serialNumber: "23/50" })).toBe("1 23/50");
+    expect(text({ upForTrade: true })).toBe("1 for trade");
+    expect(text({ graded: { grader: "BGS", grade: "" } })).toBe("1 BGS ?");
+    expect(text({ graded: { grader: "PSA", grade: "9" }, serialNumber: "3/10", upForTrade: true })).toBe("1 PSA 9 3/10 for trade");
   });
 
-  it("NEO-431: never names a photo: the detail that sets the line apart is what it says", () => {
-    expect(otherLines([copy({ hasPhotos: true, notes: "ding", quantity: 2 })])!.text).toBe("also here: Raw with notes ×2");
-    expect(otherLines([copy({ hasPhotos: true, costBasis: 1 })])!.text).toBe("also here: Raw with notes");
-    expect(otherLines([copy({ hasPhotos: true, serialNumber: "23/50" })])!.text).toBe("also here: Raw 23/50");
-    expect(otherLines([copy({ hasPhotos: true, upForTrade: true })])!.text).toBe("also here: Raw for trade");
+  it("the only copy in the box with details alone reads 'has ...', joined when several apply", () => {
+    expect(text({ notes: "ding" })).toBe("has a note");
+    expect(text({ costBasis: 0 })).toBe("has a cost");
+    expect(text({ minPrice: 3 })).toBe("has a minimum price");
+    expect(text({ location: "Row 2" })).toBe("has a location");
+    expect(text({ notes: "ding", costBasis: 1 })).toBe("has a note and a cost");
+    expect(text({ notes: "ding", costBasis: 1, location: "Row 2" })).toBe("has a note, a cost and a location");
+  });
+
+  it("with company, or more than one, the same details are counted", () => {
+    expect(text({ notes: "ding", quantity: 2 })).toBe("2 with a note");
+    expect(setApartText([copy(), copy({ id: "n", notes: "ding" })], "box1")).toBe("1 with a note");
+    expect(setApartText([copy({ id: "a", notes: "x" }), copy({ id: "b", notes: "y" })], "box1")).toBe("2 with a note");
+  });
+
+  it("NEO-431: a photo never sets a copy apart, and the details it has are what is said", () => {
+    expect(text({ hasPhotos: true })).toBeNull();
+    expect(text({ hasPhotos: true, notes: "ding" })).toBe("has a note");
+    expect(text({ hasPhotos: true, costBasis: 1, quantity: 2 })).toBe("2 with a cost");
   });
 
   it("NEO-380: leaves the default condition unsaid and names any other", () => {
-    expect(otherLines([copy({ condition: "Excellent", notes: "ding" })])!.text).toBe("also here: Raw with notes");
-    expect(otherLines([copy({ condition: "Excellent" })], "Good")).toEqual({ count: 1, text: "also here: Raw Excellent" });
+    expect(text({ condition: "Excellent", notes: "ding" })).toBe("has a note");
+    expect(text({ condition: "Excellent" }, "Good")).toBe("1 Raw Excellent");
     expect(plainQuantity([copy({ condition: "Good", quantity: 2 }), copy({ quantity: 1 })], "Good")).toBe(3);
+  });
+
+  it("names the other boxes, per box, after this box's own", () => {
+    const lines = [
+      copy({ id: "far1", homeId: "box2", homeName: "Dime box", quantity: 3 }),
+      copy({ id: "here", notes: "x" }),
+      copy({ id: "far2", homeId: "box2", homeName: "Dime box", quantity: 1, slot: 4 }),
+      copy({ id: "far3", homeId: "box3", homeName: "Monster Box", quantity: 2 }),
+    ];
+    expect(setApartText(lines, "box1")).toBe("has a note, 4 in Dime box, 2 in Monster Box");
+    expect(setApartText([copy({ homeId: "box2", homeName: "Dime box", quantity: 3 })], "box1")).toBe("3 in Dime box");
+  });
+
+  it("never says plain, other or 'with notes'", () => {
+    const all = [
+      copy({ notes: "a" }),
+      copy({ id: "b", costBasis: 1, quantity: 2 }),
+      copy({ id: "c", homeId: "box2", homeName: "Dime box" }),
+    ]
+      .map((c) => setApartText([c], "box1"))
+      .join(" ");
+    expect(all).not.toMatch(/plain|other|with notes/i);
+  });
+});
+
+describe("why a total below the detailed copies is refused (NEO-844)", () => {
+  it("says what holds the total up and where to take it off", () => {
+    expect(belowDetailedMessage([copy({ notes: "x" })])).toBe("1 has a note. Remove it in Details.");
+    expect(belowDetailedMessage([copy({ notes: "x", quantity: 2 })])).toBe("2 have a note. Remove them in Details.");
+    expect(belowDetailedMessage([copy({ graded: { grader: "PSA", grade: "9" } })])).toBe("1 is PSA 9. Remove it in Details.");
+    expect(
+      belowDetailedMessage([copy({ notes: "x" }), copy({ id: "b", graded: { grader: "PSA", grade: "9" } }), copy({ id: "p", quantity: 5 })]),
+    ).toBe("1 has a note, 1 is PSA 9. Remove them in Details.");
   });
 });
 

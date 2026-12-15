@@ -10,14 +10,16 @@
  * Unsorted, quietly. Every storage access is wrapped: a private window or
  * blocked site data just forgets the pick.
  *
- * The quantity (D9): how many PLAIN copies of the card sit in the box. A
- * plain line is raw (no grade), in the collector's default condition (or
- * none, stored before NEO-380), with no serial, cost, location or notes, and
- * not up for trade; its pocket or row, its acquired date and whether it has
- * photos do not matter (NEO-431: a photo alone sets no line apart, so a card
- * added by hand with photos is the line this field edits). Everything else the
- * card has in the box is read-only after the field ("also here: PSA 9, Raw
- * Mint") and never touched by it.
+ * The quantity (D9, NEO-844): the field shows EVERY copy of the card in the
+ * box, and typing sets that total. The server still sets only the PLAIN
+ * copies (`setBoxQuantity`), so the row sends the typed total less the box's
+ * detailed copies. A plain line is raw (no grade), in the collector's default
+ * condition (or none, stored before NEO-380), with no serial, cost, location
+ * or notes, and not up for trade; its pocket or row, its acquired date and
+ * whether it has photos do not matter (NEO-431: a photo alone sets no line
+ * apart, so a card added by hand with photos is the line this field edits).
+ * Every other copy is "detailed": the field counts it but never changes it,
+ * and the row says what sets it apart ("1 PSA 9", "has a note").
  */
 
 import { boxesOf, systemContainer } from "../data/store";
@@ -119,41 +121,113 @@ export function linesInBox(copies: readonly Copy[] | undefined, boxId: Container
   return copies.filter((c) => c.homeId === boxId && c.quantity > 0);
 }
 
-/** The field's value: the card's plain copies in the box, quantities summed. */
+/** The card's plain copies in the box, quantities summed: what the server's count sets. */
 export function plainQuantity(lines: readonly Copy[], defaultCondition: Condition = DEFAULT_CONDITION): number {
   return lines.reduce((n, c) => (isPlainLine(c, defaultCondition) ? n + c.quantity : n), 0);
 }
 
-/** "PSA 9", "Raw Mint ×3", "Raw 23/50", "Raw for trade", "Raw with notes": one other line, short. */
-function otherLineText(copy: Copy, defaultCondition: Condition): string {
-  // The default condition goes unsaid: it is what the field counts.
-  const condition = copy.condition !== defaultCondition ? copy.condition : undefined;
-  let text = copy.graded
-    ? `${copy.graded.grader} ${copy.graded.grade || "?"}`.trim()
-    : condition
-      ? `Raw ${condition}`
-      : "Raw";
-  if (copy.serialNumber) text += ` ${copy.serialNumber}`;
-  if (copy.upForTrade) text += " for trade";
-  // Nothing above sets it apart: the details only the drawer shows do (a photo alone never does).
-  else if (!copy.graded && !condition && !copy.serialNumber) text += " with notes";
-  if (copy.quantity > 1) text += ` ×${copy.quantity}`;
-  return text;
+/** Every copy of the card in the box, quantities summed: what the field shows. */
+export function boxTotal(lines: readonly Copy[]): number {
+  return lines.reduce((n, c) => n + c.quantity, 0);
+}
+
+/** The copies in the box that are not plain: counted by the field, never changed by it. */
+export function detailedQuantity(lines: readonly Copy[], defaultCondition: Condition = DEFAULT_CONDITION): number {
+  return lines.reduce((n, c) => (isPlainLine(c, defaultCondition) ? n : n + c.quantity), 0);
+}
+
+/** Every copy of the card in every box handed in (the prop already leaves out binders): the in-stock number. */
+export function stockTotal(copies: readonly Copy[]): number {
+  return copies.reduce((n, c) => (c.quantity > 0 ? n + c.quantity : n), 0);
 }
 
 /**
- * The card's other lines in the box, read-only after the field: how many
- * copies and what they are ("also here: PSA 9, Raw Mint"), never counted by
- * it. `null` when every copy there is plain.
+ * What sets one detailed copy apart. A `label` is a grade, a serial, a trade
+ * flag or a condition other than the default ("PSA 9", "23/50", "for trade",
+ * "Raw Mint"). With none of those, the copy is set apart by details only the
+ * drawer shows, and `has` names them ("a note and a cost"); a photo never
+ * sets a copy apart (NEO-431).
  */
-export function otherLines(
-  lines: readonly Copy[],
+type Trait = { kind: "label"; text: string } | { kind: "has"; text: string };
+
+/** "a note", "a note and a cost", "a note, a cost and a location". */
+function joinAnd(parts: readonly string[]): string {
+  return parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+}
+
+function traitOf(copy: Copy, defaultCondition: Condition): Trait {
+  const condition = copy.condition && copy.condition !== defaultCondition ? copy.condition : undefined;
+  const base = copy.graded ? `${copy.graded.grader} ${copy.graded.grade || "?"}`.trim() : condition ? `Raw ${condition}` : "";
+  const label = [base, copy.serialNumber, copy.upForTrade ? "for trade" : ""].filter(Boolean).join(" ");
+  if (label) return { kind: "label", text: label };
+  const has: string[] = [];
+  if (copy.notes) has.push("a note");
+  if (copy.costBasis !== undefined && copy.costBasis !== null) has.push("a cost");
+  if (copy.minPrice !== undefined) has.push("a minimum price");
+  if (copy.location) has.push("a location");
+  return { kind: "has", text: joinAnd(has) };
+}
+
+/** The box's detailed copies grouped by what sets them apart, in first-seen order. */
+function detailedGroups(lines: readonly Copy[], defaultCondition: Condition): { trait: Trait; quantity: number }[] {
+  const groups: { trait: Trait; quantity: number }[] = [];
+  for (const copy of lines) {
+    if (isPlainLine(copy, defaultCondition)) continue;
+    const trait = traitOf(copy, defaultCondition);
+    const same = groups.find((g) => g.trait.kind === trait.kind && g.trait.text === trait.text);
+    if (same) same.quantity += copy.quantity;
+    else groups.push({ trait, quantity: copy.quantity });
+  }
+  return groups;
+}
+
+/**
+ * What sets the card's copies apart, read-only beside the row: the picked
+ * box's detailed copies ("1 PSA 9", "2 with a note", or "has a note" when the
+ * box's only copy carries details alone), then each other box's count ("3 in
+ * Monster Box"). `null` when there is nothing to say. Plain copies are never
+ * mentioned: the number they make is the in-stock number and the field.
+ */
+export function setApartText(
+  copies: readonly Copy[],
+  boxId: ContainerId | undefined,
   defaultCondition: Condition = DEFAULT_CONDITION,
-): { count: number; text: string } | null {
-  const others = lines.filter((c) => !isPlainLine(c, defaultCondition));
-  if (others.length === 0) return null;
-  const count = others.reduce((n, c) => n + c.quantity, 0);
-  return { count, text: `also here: ${others.map((c) => otherLineText(c, defaultCondition)).join(", ")}` };
+): string | null {
+  const here = linesInBox(copies, boxId);
+  const groups = detailedGroups(here, defaultCondition);
+  const parts: string[] = [];
+  const only = here.length === 1 && here[0].quantity === 1 ? groups[0] : undefined;
+  if (only && only.trait.kind === "has") parts.push(`has ${only.trait.text}`);
+  else {
+    for (const g of groups) parts.push(g.trait.kind === "label" ? `${g.quantity} ${g.trait.text}` : `${g.quantity} with ${g.trait.text}`);
+  }
+  const elsewhere: { name: string; quantity: number }[] = [];
+  for (const copy of copies) {
+    if (copy.quantity <= 0 || copy.homeId === boxId) continue;
+    const name = copy.homeName ?? "a box";
+    const same = elsewhere.find((e) => e.name === name);
+    if (same) same.quantity += copy.quantity;
+    else elsewhere.push({ name, quantity: copy.quantity });
+  }
+  for (const e of elsewhere) parts.push(`${e.quantity} in ${e.name}`);
+  return parts.length > 0 ? parts.join(", ") : null;
+}
+
+/**
+ * Why a total below the box's detailed copies is refused: the copies a typed
+ * number can never remove, and where to remove them ("1 has a note. Remove it
+ * in Details.").
+ */
+export function belowDetailedMessage(lines: readonly Copy[], defaultCondition: Condition = DEFAULT_CONDITION): string {
+  const groups = detailedGroups(lines, defaultCondition);
+  const reasons = groups.map((g) => {
+    const many = g.quantity !== 1;
+    return g.trait.kind === "label"
+      ? `${g.quantity} ${many ? "are" : "is"} ${g.trait.text}`
+      : `${g.quantity} ${many ? "have" : "has"} ${g.trait.text}`;
+  });
+  const n = groups.reduce((sum, g) => sum + g.quantity, 0);
+  return `${reasons.join(", ")}. Remove ${n === 1 ? "it" : "them"} in Details.`;
 }
 
 /**

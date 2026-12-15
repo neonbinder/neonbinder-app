@@ -201,26 +201,93 @@ describe("the inventory's checklist", () => {
     expect(qty().every((el) => el.value === "0")).toBe(true);
   });
 
-  it("the chips narrow to cards in the box, or not in it", async () => {
+  it("the box chips narrow to cards in the box, or not in it", async () => {
     renderChecklist();
     const all = numbers();
     const first = qty()[1];
     fireEvent.change(first, { target: { value: "2" } });
     fireEvent.blur(first);
     await flush();
-    const show = screen.getByRole("radiogroup", { name: "Show" });
-    fireEvent.click(within(show).getByRole("radio", { name: "In Unsorted" }));
+    const box = screen.getByRole("radiogroup", { name: "Box" });
+    fireEvent.click(within(box).getByRole("radio", { name: "In Unsorted" }));
     expect(numbers()).toEqual([all[1]]);
-    fireEvent.click(within(show).getByRole("radio", { name: "Not in Unsorted" }));
+    fireEvent.click(within(box).getByRole("radio", { name: "Not in Unsorted" }));
     expect(numbers()).toEqual(all.filter((n) => n !== all[1]));
-    fireEvent.click(within(show).getByRole("radio", { name: "All" }));
+    fireEvent.click(within(box).getByRole("radio", { name: "Any" }));
     expect(numbers()).toEqual(all);
+  });
+
+  it("the stock chips narrow across every box, and combine with the box chips", async () => {
+    renderChecklist();
+    const all = numbers();
+    // One card into Unsorted, another into the Show box: both are in stock.
+    const a = qty()[1];
+    fireEvent.change(a, { target: { value: "2" } });
+    fireEvent.blur(a);
+    await flush();
+    fireEvent.change(adding(), { target: { value: "box-show" } });
+    const b = qty()[3];
+    fireEvent.change(b, { target: { value: "1" } });
+    fireEvent.blur(b);
+    await flush();
+    const show = screen.getByRole("radiogroup", { name: "Show" });
+    const box = screen.getByRole("radiogroup", { name: "Box" });
+    expect(within(show).getAllByRole("radio").map((r) => r.textContent)).toEqual(["All", "In stock", "Not in stock"]);
+
+    fireEvent.click(within(show).getByRole("radio", { name: "In stock" }));
+    expect(numbers()).toEqual([all[1], all[3]]);
+    fireEvent.click(within(show).getByRole("radio", { name: "Not in stock" }));
+    expect(numbers()).toEqual(all.filter((n) => n !== all[1] && n !== all[3]));
+
+    // The two filters are independent: in stock AND in the Show box is the one card put there.
+    fireEvent.click(within(show).getByRole("radio", { name: "In stock" }));
+    fireEvent.click(within(box).getByRole("radio", { name: "In Show box" }));
+    expect(numbers()).toEqual([all[3]]);
+    // In stock AND not in the Show box: the card that sits only in Unsorted.
+    fireEvent.click(within(box).getByRole("radio", { name: "Not in Show box" }));
+    expect(numbers()).toEqual([all[1]]);
+    // Not in stock AND in the Show box: nothing, and the list says so.
+    fireEvent.click(within(show).getByRole("radio", { name: "Not in stock" }));
+    fireEvent.click(within(box).getByRole("radio", { name: "In Show box" }));
+    expect(screen.queryAllByRole("textbox", { name: /^Quantity of / })).toHaveLength(0);
+    expect(screen.getByText("No cards match.")).toBeTruthy();
+    // The box filter alone still ignores stock.
+    fireEvent.click(within(show).getByRole("radio", { name: "All" }));
+    expect(numbers()).toEqual([all[3]]);
+  });
+
+  it("a card stocked in another box reads in stock there, and 0 in the picked box", async () => {
+    renderChecklist();
+    const a = qty()[1];
+    fireEvent.change(a, { target: { value: "3" } });
+    fireEvent.blur(a);
+    await flush();
+    fireEvent.change(adding(), { target: { value: "box-show" } });
+    const row = qty()[1].closest("li")!;
+    expect(qty()[1].value).toBe("0");
+    expect(within(row).getByText("3 in stock")).toBeTruthy();
+    expect(within(row).getByText("3 in Unsorted")).toBeTruthy();
   });
 
   it("says what an empty chip means, instead of an empty list", () => {
     renderChecklist();
-    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Show" })).getByRole("radio", { name: "In Unsorted" }));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Box" })).getByRole("radio", { name: "In Unsorted" }));
     expect(screen.getByText(/Nothing from this checklist in Unsorted yet/)).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Box" })).getByRole("radio", { name: "Any" }));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Show" })).getByRole("radio", { name: "In stock" }));
+    expect(screen.getByText("Nothing from this checklist is in stock yet.")).toBeTruthy();
+  });
+
+  it("names the columns once above the list: In stock, and In <box> over the field", () => {
+    renderChecklist();
+    const list = screen.getByRole("list", { name: "Quantities in Unsorted" });
+    const header = within(list.parentElement!).getByText("In stock", { selector: "span" }).parentElement!;
+    expect(header.getAttribute("aria-hidden")).toBe("true");
+    expect(within(header).getByText("In Unsorted")).toBeTruthy();
+    // Once: the rows carry no heading of their own here.
+    expect(within(list).queryByText("In stock", { selector: "span" })).toBeNull();
+    fireEvent.change(adding(), { target: { value: "box-show" } });
+    expect(within(header).getByText("In Show box")).toBeTruthy();
   });
 
   it("sorts by number, player and team without losing a card", () => {
