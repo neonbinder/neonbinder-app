@@ -25,6 +25,11 @@
 // a second checklist under the same set: an insert whose long name (a level's
 // name is part of the description, never cut) keeps the rebuilt title over 80
 // with every cut taken, and Regenerate keeps it in the editor that refuses it.
+// NEO-839: that title is over 80 as saved and as rebuilt, and the footer counts it
+// once ("1 to fix", Save & next held). Then the case an operator hits: a title that
+// fits is saved, and Regenerate brings back one over 80. It is in the box only, yet
+// the tile is pink, the footer says 1 to fix and Save & next is held; Esc puts the
+// saved title back with the walk still open, and Save & next takes the card.
 //
 // NEO-645: a card's own name is always in its title, after the levels and
 // before the number, and is never cut. These cards have no player, so each
@@ -525,11 +530,53 @@ test(
     await expect(overTile.getByText(`${regeneratedOver.length - 80} over`, { exact: true })).toBeVisible();
     await expect(overTile.getByRole("button", { name: "Save title", exact: true })).toBeDisabled();
     await expect(overTile).toHaveAccessibleDescription("To fix");
+    // NEO-839: over 80 as saved AND in the box is one thing to fix, never two, and it holds the card.
+    await expect(mustFixLine(page)).toHaveText(/^1 to fix before this card can save\./);
+    await expect(tidyFooterButton(page, "saveAndNext")).toBeDisabled();
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, a regenerated title kept over 80 by its insert name" });
     await saveForLater(page);
     // Read back from the card: neither the typed title nor anything shorter was saved.
-    await page.getByRole("button", { name: new RegExp(`^Edit card ${overNum}(, .*)?$`) }).click();
+    const overEdit = page.getByRole("button", { name: new RegExp(`^Edit card ${overNum}(, .*)?$`) });
+    await overEdit.click();
     await expect(cardTitle).toHaveValue(regeneratedOver);
+    await page.getByRole("button", { name: "Done editing card" }).click();
+    await expect(cardName).toBeHidden();
+
+    // ── NEO-839: a SAVED title that fits, then Regenerate back over 80: the box alone holds the card ──
+    const fitting = `${name} ${env.ATTEMPT_TOKEN}`;
+    await openTidyWalk(page, { title: tidyUpName({ year: "2024", set, variant: longInsert }) });
+    await expect(overBox).toHaveValue(regeneratedOver);
+    await overBox.fill(fitting);
+    await overTile.getByRole("button", { name: "Save title", exact: true }).click();
+    await expect(overBox).toHaveCount(0);
+    await expect(overTile.getByText(fitting, { exact: true })).toBeVisible();
+    // Saved and fitting: the title was the card's only pink, so the card can go.
+    await expect(overTile).not.toHaveAccessibleDescription(/To fix/);
+    await expect(mustFixLine(page)).toHaveCount(0);
+    await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
+    // Nothing typed, so one press rebuilds it: over 80, so it stays in the box and is not saved.
+    await overRegenerate.click();
+    await expect(overBox).toHaveValue(regeneratedOver);
+    await expect(overBox).toHaveAttribute("aria-invalid", "true");
+    await expect(overTileLine).toBeVisible();
+    await expect(overTile).toHaveAccessibleDescription("To fix");
+    await expect(mustFixLine(page)).toHaveText(/^1 to fix before this card can save\./);
+    await expect(tidyFooterButton(page, "saveAndNext")).toBeDisabled();
+    await expectAccessible(page, { within: walk, label: "Tidy Up walk, a fitting title regenerated over 80 holds the card" });
+    // Esc, from where the press left focus (not the box), closes the editor only: the saved title is
+    // back, the walk is still open on the card, and nothing holds it.
+    await page.keyboard.press("Escape");
+    await expect(overBox).toHaveCount(0);
+    await expect(overTile.getByText(fitting, { exact: true })).toBeVisible();
+    await expect(walk).toBeVisible();
+    await expect(tidyCardHeader(page, `#${overNum} · ${name}`)).toBeVisible();
+    await expect(overTile).not.toHaveAccessibleDescription(/To fix/);
+    await expect(mustFixLine(page)).toHaveCount(0);
+    await saveAndNext(page);
+    await finishTidyWalk(page);
+    // Read back from the card: the title saved by hand, never the rebuilt one.
+    await overEdit.click();
+    await expect(cardTitle).toHaveValue(fitting);
     await page.getByRole("button", { name: "Done editing card" }).click();
     await expect(cardName).toBeHidden();
   },
