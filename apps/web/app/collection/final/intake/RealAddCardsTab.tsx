@@ -2445,7 +2445,7 @@ function RunWorkspace({
           )}
           {/* Always mounted (a live region announces what lands in it), empty until Done. */}
           {/* NEO-831 — a finished box run's saved cards, a sticker each. Never a binder run's. */}
-          {done && run.homeKind === "box" && <PrintPriceStickers copies={savedStickerCopies} applyMinimum />}
+          {done && run.homeKind === "box" && <PrintPriceStickers copies={savedStickerCopies} label="Print stickers for this run" applyMinimum />}
           <span role="status">{done && syncsHere && <SyncStatusLink className="inline-block max-sm:py-2" />}</span>
         </div>
       </div>

@@ -53,17 +53,33 @@ describe("Sticker caption on the card panel", () => {
     expect(screen.queryByRole("button", { name: "Use the card's caption" })).toBeNull();
   });
 
-  it("is left out of the demo, with no caption yet to show, and in a store without sticker captions", () => {
+  it("holds its place, empty and disabled, while the caption loads, so the form under it does not move", () => {
+    view = undefined;
+    show();
+    expect(field().disabled).toBe(true);
+    expect(field().value).toBe("");
+    expect(screen.queryByRole("button", { name: "Use the card's caption" })).toBeNull();
+    cleanup();
+    view = { caption: "#38 Griffey", override: false, level: "clean" };
+    show();
+    expect(field().disabled).toBe(false);
+    expect(field().value).toBe("#38 Griffey");
+  });
+
+  it("is left out of the demo, for a card with no box copy, and in a store without sticker captions", () => {
     view = { caption: "#38 Griffey", override: false, level: "clean" };
     show({}, false);
     expect(screen.queryByRole("textbox", { name: "Sticker caption" })).toBeNull();
     cleanup();
-    view = undefined;
+    view = null;
     show();
     expect(screen.queryByRole("textbox", { name: "Sticker caption" })).toBeNull();
     cleanup();
     view = { caption: "#38 Griffey", override: false, level: "clean" };
     show({ setStickerCaption: undefined });
+    expect(screen.queryByRole("textbox", { name: "Sticker caption" })).toBeNull();
+    cleanup();
+    show({ useStickerCaption: undefined });
     expect(screen.queryByRole("textbox", { name: "Sticker caption" })).toBeNull();
   });
 

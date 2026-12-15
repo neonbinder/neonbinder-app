@@ -3,7 +3,7 @@ import { Input } from "@/components/primitives/Input";
 import { captionLevel, normalizeStickerCaption, STICKER_CAPTION_FIT, STICKER_CAPTION_MAX } from "@/convex/lib/stickerCaption";
 import { QUIET_BUTTON } from "../../prototypes/p3/classes";
 import { useListing, useStickerCaption } from "../data/store";
-import type { CardId } from "../data/types";
+import type { CardId, StickerCaptionView } from "../data/types";
 
 /** What the blue note says: the caption fits, but it prints smaller. */
 export const CAPTION_BLUE_NOTE = "Over 15 characters, so it prints smaller.";
@@ -18,6 +18,9 @@ export const CAPTION_CLEARED = "Using the card's caption";
 export const CAPTION_TOO_LONG_NOT_SAVED = `Not saved. A caption holds ${STICKER_CAPTION_MAX} characters at most.`;
 export const CAPTION_NOT_SAVED = "Couldn't save the caption. Try again.";
 
+/** What the field holds while the caption loads: empty and clean, so it takes the loaded field's room and nothing under it moves. */
+const LOADING_VIEW: StickerCaptionView = { caption: "", override: false, level: "clean" };
+
 /** The draft as a save would keep it, for grading it while it is typed. */
 const squashed = (text: string) => text.replace(/\s+/g, " ").trim();
 
@@ -31,11 +34,14 @@ const squashed = (text: string) => text.replace(/\s+/g, " ").trim();
  *
  * Left out where the store lists nowhere (the public demo) or has no sticker
  * captions. The caller shows it only for a card the dealer holds a box copy of.
+ * While the caption loads the field is there already, empty and disabled, so the
+ * form under it does not jump when the caption arrives.
  */
 export default function StickerCaptionField({ cardId }: { cardId: CardId }) {
   const listing = useListing();
-  const save = listing?.setStickerCaption;
-  const view = useStickerCaption(save ? cardId : null);
+  // A store with no way to read a caption never answers, so it must not look like one still loading.
+  const save = listing?.useStickerCaption ? listing.setStickerCaption : undefined;
+  const stored = useStickerCaption(save ? cardId : null);
   // `null`: nothing typed, the field follows what is saved.
   const [draft, setDraft] = useState<string | null>(null);
   const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
@@ -44,7 +50,9 @@ export default function StickerCaptionField({ cardId }: { cardId: CardId }) {
   const fieldRef = useRef<HTMLInputElement>(null);
   const noteId = useId();
 
-  if (!save || !view) return null;
+  if (!save || stored === null) return null;
+  const loading = stored === undefined;
+  const view = stored ?? LOADING_VIEW;
 
   const shown = draft ?? view.caption;
   const dirty = draft !== null && squashed(draft) !== view.caption;
@@ -121,6 +129,7 @@ export default function StickerCaptionField({ cardId }: { cardId: CardId }) {
             className="aria-invalid:border-neon-pink-text"
             value={shown}
             readOnly={saving}
+            disabled={loading}
             aria-describedby={note ? noteId : undefined}
             aria-invalid={refusal || level === "fix" ? true : undefined}
             onChange={(event) => {

@@ -2593,8 +2593,8 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
     }
   });
 
-  it("offers Print price stickers after Done, on a box run that saved a card, and nowhere else (NEO-831)", async () => {
-    const print = () => screen.queryByRole("button", { name: "Print price stickers" });
+  it("offers Print stickers for this run after Done, on a box run that saved a card, and nowhere else (NEO-831)", async () => {
+    const print = () => screen.queryByRole("button", { name: "Print stickers for this run" });
     const card = { _id: "card1", cardNumber: "47", cardName: "Le'Veon Bell" };
     const savedRow = { _id: "m1", pairId: "p1", frontIndex: 0, backIndex: 1, cardId: "card1", card, candidates: [], variations: [], band: "matched", reason: "numberAndPlayer", confidence: 97, haveHere: 1, savedCopyId: "copy1", savedQuantity: 1, savedAt: 5 };
     for (const [homeKind, listing, shown] of [
