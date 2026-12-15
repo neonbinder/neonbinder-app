@@ -84,6 +84,23 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
   const [error, setError] = useState<string | null>(null);
   const [overByKeystroke, setOverByKeystroke] = useState(false);
   const [fitsNow, setFitsNow] = useState(false);
+  // The operator has typed in the box themselves: their words stay (TitleTile's
+  // `typedOwn`), whatever else rewrites the stored caption.
+  const [typedOwn, setTypedOwn] = useState(false);
+  // Another tile's answer (Player, Team) can rewrite the stored caption under an
+  // open box. An untouched draft follows it, and the box opens or closes with the
+  // new level; a typed one is left alone.
+  const [seenStored, setSeenStored] = useState(stored);
+  if (seenStored !== stored) {
+    setSeenStored(stored);
+    if (!typedOwn) {
+      const next = over ? stored : null;
+      setDraft(next);
+      if (next === null) setOpenedByOperator(false);
+      setFitsNow(false);
+      setOverByKeystroke(false);
+    }
+  }
   const fieldRef = useRef<HTMLInputElement | null>(null);
   const editButtonRef = useRef<HTMLButtonElement | null>(null);
   const editing = draft !== null;
@@ -93,6 +110,7 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
     setDraft(null);
     setOpenedByOperator(false);
     setFitsNow(false);
+    setTypedOwn(false);
     requestAnimationFrame(() => editButtonRef.current?.focus());
   };
   // An editor that opened itself (over the cap) does not own Esc until the
@@ -114,6 +132,7 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
         setDraft(null);
         setOpenedByOperator(false);
         setFitsNow(false);
+        setTypedOwn(false);
         // The field and its Save button are gone; the walk moves focus on.
         answeredIfLost(answered);
         return true;
@@ -134,6 +153,7 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
     if (nowOver) setFitsNow(false);
     else if (wasOver) setFitsNow(true);
     setError(null);
+    setTypedOwn(true);
     setDraft(next);
   };
 

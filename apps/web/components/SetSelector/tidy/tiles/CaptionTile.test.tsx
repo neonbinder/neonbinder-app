@@ -40,11 +40,16 @@ function renderTile(
     leafCards: [row],
     setName: "Score",
   };
-  return render(
+  const tree = (p: TidyTileProps) => (
     <AnsweredProvider value={onAnswered}>
-      <CaptionTile {...props} />
-    </AnsweredProvider>,
+      <CaptionTile {...p} />
+    </AnsweredProvider>
   );
+  const view = render(tree(props));
+  // A fresh element each time, so React does not bail out of the re-render.
+  const rerenderWith = (next: TidyRow, nextAttention: TidyAttention) =>
+    view.rerender(tree({ ...props, row: next, attention: nextAttention, leafCards: [next] }));
+  return Object.assign(view, { rerenderWith });
 }
 
 const level = () => screen.getByRole("group", { name: /Caption/ }).getAttribute("data-tidy-level");
@@ -182,5 +187,41 @@ describe("CaptionTile editing", () => {
     await waitFor(() => expect(mockUpdateCard).toHaveBeenCalled());
     await waitFor(() => expect(screen.getAllByRole("alert").some((a) => (a.textContent ?? "") !== "")).toBe(true));
     expect(field().value).toBe("Griffey");
+  });
+});
+
+describe("CaptionTile when another answer rewrites the stored caption", () => {
+  const long = "1 Ada Sbtbase Cameo Pitcher";
+
+  it("an untouched self-opened draft follows the new caption and the tile leaves pink", () => {
+    const view = renderTile(cardOf(long), pink(long.length));
+    expect(field().value).toBe(long);
+    view.rerenderWith(cardOf("#38 Griffey"), none);
+    expect(level()).toBe("plain");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByText("#38 Griffey")).toBeTruthy();
+    expect(screen.queryByText(CAPTION_PINK_NOTE)).toBeNull();
+  });
+
+  it("an untouched draft stays open on the new text when the new caption is still over 20", () => {
+    const next = "2 Bea Sbtbase Cameo Catcher";
+    const view = renderTile(cardOf(long), pink(long.length));
+    view.rerenderWith(cardOf(next), pink(next.length));
+    expect(field().value).toBe(next);
+    expect(level()).toBe("fix");
+  });
+
+  it("a closed tile opens when the new caption is over 20", () => {
+    const view = renderTile(cardOf("#38 Griffey"));
+    view.rerenderWith(cardOf(long), pink(long.length));
+    expect(field().value).toBe(long);
+    expect(level()).toBe("fix");
+  });
+
+  it("a draft the operator typed into is never overwritten", () => {
+    const view = renderTile(cardOf(long), pink(long.length));
+    type("my own words");
+    view.rerenderWith(cardOf("#38 Griffey"), none);
+    expect(field().value).toBe("my own words");
   });
 });
