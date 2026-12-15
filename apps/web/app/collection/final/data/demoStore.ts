@@ -74,6 +74,7 @@ import {
 } from "../../prototypes/p1/drill";
 import {
   demoOps,
+  demoVariantId,
   DemoRefusal,
   fixtureRule,
   PUBLIC_STORAGE_KEY,
@@ -156,10 +157,7 @@ export { PUBLIC_STORAGE_KEY };
 
 const KIND_OF: Record<VariantType, VariantKind> = { Base: "base", Inserts: "insert", Parallels: "parallel" };
 
-/** The demo's checklist id: `<setId>|<type>|<name>` (name blank for Base). */
-export function demoVariantId(setId: string, path: VariantPath): VariantId {
-  return `${setId}|${path.type}|${path.type === "Base" ? "" : (path.name ?? "")}`;
-}
+export { demoVariantId };
 
 /** The set and filter a demo checklist id names, or null for one that is not the demo's. */
 export function parseDemoVariantId(id: string): { setId: string; filter: VariantFilter } | null {

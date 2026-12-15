@@ -189,6 +189,8 @@ describe("the drawer's Move, Sell and Take off sale", () => {
 
   // NEO-479: Sell asks the card's own price.
   it("a split sale at a typed price prices only the part in the box, and Undo leaves one line", async () => {
+    // The demo seeds 25¢ on every checklist (NEO-844); this visitor has cleared this card's.
+    window.sessionStorage.setItem(PUBLIC_STORAGE_KEY, JSON.stringify({ ...initialCollectionState(), commonPrices: {} }));
     const drawer = renderDrawer();
     await takeOff(drawer, 3);
     await waitFor(() => expect(stackSell(drawer).textContent).toBe("Sell"));

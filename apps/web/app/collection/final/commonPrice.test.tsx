@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { DemoRefusal, demoOps, initialCollectionState } from "./store";
+import { beforeEach, describe, expect, it } from "vitest";
+import { renderHook } from "@testing-library/react";
+import { DEMO_COMMON_PRICE, DemoRefusal, demoOps, demoVariantId, initialCollectionState, useDemoCollectionState } from "./store";
+import { sets } from "../prototypes/_shared/data";
 import { priceText } from "./CardDetail";
 import type { Copy } from "./data/types";
 
@@ -10,13 +12,13 @@ describe("demoOps.setCommonPrice", () => {
     let r = demoOps.setCommonPrice(state, "v1", 0.25);
     expect(r.result).toBeNull();
     state = r.state;
-    expect(state.commonPrices).toEqual({ v1: 0.25 });
+    expect(state.commonPrices?.v1).toBe(0.25);
     r = demoOps.setCommonPrice(state, "v1", 0.18);
     expect(r.result).toBe(0.25);
     state = r.state;
     r = demoOps.setCommonPrice(state, "v1", null);
     expect(r.result).toBe(0.18);
-    expect(r.state.commonPrices).toEqual({});
+    expect(r.state.commonPrices).not.toHaveProperty("v1");
   });
 
   it("refuses a price that is not dollars to the cent", () => {
@@ -24,7 +26,51 @@ describe("demoOps.setCommonPrice", () => {
     expect(() => demoOps.setCommonPrice(state, "v1", -1)).toThrow(DemoRefusal);
     expect(() => demoOps.setCommonPrice(state, "v1", 0.255)).toThrow(DemoRefusal);
     // Float dollars that are whole cents are fine.
-    expect(demoOps.setCommonPrice(state, "v1", 0.29).state.commonPrices).toEqual({ v1: 0.29 });
+    expect(demoOps.setCommonPrice(state, "v1", 0.29).state.commonPrices?.v1).toBe(0.29);
+  });
+});
+
+/** NEO-844 — every demo checklist starts at 25¢, so the + works at once. */
+describe("the demo's seeded common prices", () => {
+  const KEY = "nb-test-common-prices";
+  beforeEach(() => window.sessionStorage.clear());
+
+  it("gives every fixture checklist 25¢, derived from the fixture's own variants", () => {
+    const prices = initialCollectionState().commonPrices!;
+    const ids = sets.flatMap((set) => set.variants.map((sv) => demoVariantId(set.id, sv.path)));
+    expect(ids.length).toBeGreaterThan(3);
+    expect(Object.keys(prices).sort()).toEqual([...new Set(ids)].sort());
+    expect(Object.values(prices).every((p) => p === DEMO_COMMON_PRICE && p === 0.25)).toBe(true);
+  });
+
+  it("loads a saved state that predates prices with the same default", () => {
+    const { commonPrices: _none, ...old } = initialCollectionState();
+    window.sessionStorage.setItem(KEY, JSON.stringify(old));
+    const { result } = renderHook(() => useDemoCollectionState(KEY));
+    expect(result.current.state.commonPrices).toEqual(initialCollectionState().commonPrices);
+  });
+
+  it("keeps a saved map as the visitor left it: a price they set, one they cleared, even an empty map", () => {
+    const seeded = initialCollectionState();
+    const [first, second] = Object.keys(seeded.commonPrices!);
+    const kept = { ...seeded, commonPrices: { [first]: 0.99 } };
+    window.sessionStorage.setItem(KEY, JSON.stringify(kept));
+    let { result, unmount } = renderHook(() => useDemoCollectionState(KEY));
+    expect(result.current.state.commonPrices).toEqual({ [first]: 0.99 });
+    expect(result.current.state.commonPrices).not.toHaveProperty(second);
+    unmount();
+    window.sessionStorage.setItem(KEY, JSON.stringify({ ...seeded, commonPrices: {} }));
+    ({ result, unmount } = renderHook(() => useDemoCollectionState(KEY)));
+    expect(result.current.state.commonPrices).toEqual({});
+    unmount();
+  });
+
+  it("a cleared price stays cleared across a write", () => {
+    const seeded = initialCollectionState();
+    const id = Object.keys(seeded.commonPrices!)[0];
+    const cleared = demoOps.setCommonPrice(seeded, id, null).state;
+    expect(cleared.commonPrices).not.toHaveProperty(id);
+    expect(Object.keys(cleared.commonPrices!)).toHaveLength(Object.keys(seeded.commonPrices!).length - 1);
   });
 });
 

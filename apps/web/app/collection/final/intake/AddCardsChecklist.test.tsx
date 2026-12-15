@@ -95,7 +95,8 @@ describe("AddCardsChecklist", () => {
       expect(within(region).getByRole("textbox", { name: "Add a range to Show box" })).toBeTruthy();
       expect(within(region).getByText("Show box")).toBeTruthy();
       expect(within(region).getByRole("textbox", { name: "Add a range to Show box" })).toBeTruthy();
-      expect(within(region).getByRole("radio", { name: "In Show box" })).toBeTruthy();
+      // No box filter on the checklist: the run's box is only where adds go.
+      expect(within(region).queryByRole("radio", { name: "In Show box" })).toBeNull();
       // There is no second picker.
       expect(screen.queryByRole("combobox", { name: "Adding to" })).toBeNull();
     });

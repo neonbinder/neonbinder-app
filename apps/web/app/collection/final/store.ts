@@ -57,11 +57,13 @@ import {
   buildingSetIds as seedBuilding,
   cards as catalogCards,
   myCopies as seedCopies,
+  sets as fixtureSets,
   type BinderRule,
   type CardId,
   type Copy as FixtureCopy,
   type CopyId,
   type SetId,
+  type VariantPath,
 } from "../prototypes/_shared/data";
 import { BULK_BOX_DESCRIPTION, BULK_BOX_ID, BULK_BOX_NAME, bulkBoxRow } from "./data/sample/bulkBox";
 import {
@@ -149,7 +151,12 @@ export interface CollectionState {
   buildingSetIds: SetId[];
   cardRequests: CardRequest[];
   browseFilter: BrowseFilter;
-  /** NEO-378 — the collector's common price per variant, in dollars. Absent in a state saved before it. */
+  /**
+   * NEO-378 — the collector's common price per variant, in dollars. Absent in a
+   * state saved before it; the seed (and a load that finds none) gives every
+   * demo checklist `DEMO_COMMON_PRICE`, so a present map, even an empty one, is
+   * the visitor's own and is never refilled.
+   */
   commonPrices?: Record<VariantId, number>;
   /** Bumped when the stored shape changes; a mismatch reseeds. */
   version: number;
@@ -333,6 +340,24 @@ const UNSORTED_BOX: DemoContainer = {
   system: "unsorted",
 };
 
+/** The demo's checklist id: `<setId>|<type>|<name>` (name blank for Base). */
+export function demoVariantId(setId: string, path: VariantPath): string {
+  return `${setId}|${path.type}|${path.type === "Base" ? "" : (path.name ?? "")}`;
+}
+
+/**
+ * NEO-844 — the common price every demo checklist starts with, so the public
+ * demo's + works at once (adds are held until a checklist has one).
+ */
+export const DEMO_COMMON_PRICE = 0.25;
+
+/** One `DEMO_COMMON_PRICE` per demo checklist, derived from the fixture's own variants. */
+function seedCommonPrices(): Record<VariantId, number> {
+  const prices: Record<VariantId, number> = {};
+  for (const set of fixtureSets) for (const sv of set.variants) prices[demoVariantId(set.id, sv.path)] = DEMO_COMMON_PRICE;
+  return prices;
+}
+
 function seedState(): CollectionState {
   const pockets = new Map<CopyId, [ContainerId, number]>();
   for (const b of seedBinders) {
@@ -414,6 +439,7 @@ function seedState(): CollectionState {
     ],
     cardRequests: [],
     browseFilter: NO_BROWSE_FILTER,
+    commonPrices: seedCommonPrices(),
     version: STATE_VERSION,
   };
 }
@@ -438,7 +464,13 @@ function loadState(storageKey: string): CollectionState {
       const parsed = JSON.parse(raw) as CollectionState;
       // A reload lost the demo's photos (object URLs), so no stored line has any.
       if (parsed.version === STATE_VERSION) {
-        return { ...parsed, copies: parsed.copies.map(({ hasPhotos: _gone, ...copy }) => copy) };
+        // A state saved before the demo seeded common prices has no map at
+        // all: it gets the seed's. A map that is there is the visitor's own.
+        return {
+          ...parsed,
+          commonPrices: parsed.commonPrices ?? seedCommonPrices(),
+          copies: parsed.copies.map(({ hasPhotos: _gone, ...copy }) => copy),
+        };
       }
     }
   } catch {

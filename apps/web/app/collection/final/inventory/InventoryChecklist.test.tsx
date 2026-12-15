@@ -60,19 +60,6 @@ const afterFrame = () => act(async () => { await new Promise<void>((resolve) => 
 /** The numbers on the rows, in the order the list shows them. */
 const numbers = () => qty().map((el) => /Quantity of #(\S+) /.exec(el.getAttribute("aria-label") ?? "")![1]);
 
-/**
- * NEO-844: a checklist with no common price takes no raise, so a test that
- * stocks cards sets one first, as a dealer does (the demo seeds none).
- */
-async function priceIt(price = "0.25") {
-  fireEvent.click(screen.getByRole("button", { name: /^Set a common price for / }));
-  const field = screen.getByRole("textbox", { name: "Common price" });
-  fireEvent.change(field, { target: { value: price } });
-  fireEvent.keyDown(field, { key: "Enter" });
-  await flush();
-  await waitFor(() => expect(screen.getByRole("button", { name: /^Change the common price for / })).toBeTruthy());
-}
-
 beforeEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();
@@ -87,6 +74,17 @@ describe("the inventory's checklist", () => {
     expect(qty().length).toBeGreaterThan(3);
     expect(qty().every((el) => el.value === "0" || Number(el.value) > 0)).toBe(true);
     expect(screen.getByRole("list", { name: "Quantities" })).toBeTruthy();
+  });
+
+  it("the demo's checklist starts with a 25¢ common price, so the + works at once", () => {
+    renderChecklist();
+    expect(screen.getByText("$0.25")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Change the common price for / })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Set the common price for .* to 18¢$/ })).toBeNull();
+    expect(screen.queryByText(/Price tag first/)).toBeNull();
+    const first = qty()[0];
+    const label = /^Quantity of (.+)$/.exec(first.getAttribute("aria-label") ?? "")![1];
+    expect((screen.getByRole("button", { name: `Add one ${label} to Unsorted` }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("the demo never lists anywhere: no Sales section and no Sync button (NEO-370); its Sync status is the NEO-759 proposal", () => {
@@ -109,7 +107,6 @@ describe("the inventory's checklist", () => {
 
   it("typing a number and leaving the field boxes that many, and the 'in your boxes' line follows", async () => {
     renderChecklist();
-    await priceIt();
     const before = /^(\d+) of (\d+) in your boxes/;
     const line = () => screen.getByText((_, el) => el?.tagName === "P" && before.test(el.textContent ?? ""));
     const owned0 = Number(before.exec(line().textContent!)![1]);
@@ -131,7 +128,6 @@ describe("the inventory's checklist", () => {
 
   it("the sleeve strip waits for a stocked card: nothing stocked shows no row of empty pockets", async () => {
     renderChecklist();
-    await priceIt();
     const before = /^(\d+) of (\d+) in your boxes/;
     const line = () => screen.getByText((_, el) => el?.tagName === "P" && before.test(el.textContent ?? ""));
     // The strip: a decorative row with one empty-or-lit sleeve per card (a row each).
@@ -151,7 +147,6 @@ describe("the inventory's checklist", () => {
 
   it("the + beside a field boxes one more, twice in a row makes two, and Undo takes the last one back", async () => {
     renderChecklist();
-    await priceIt();
     const first = qty()[0];
     const name = /^Quantity of (.+)$/.exec(first.getAttribute("aria-label") ?? "")![1];
     const plus = screen.getByRole("button", { name: `Add one ${name} to Unsorted` });
@@ -172,7 +167,6 @@ describe("the inventory's checklist", () => {
 
   it("a blank field does not replace a live Undo: the count stays on the status line and Undo still works", async () => {
     renderChecklist();
-    await priceIt();
     const [a, b] = qty();
     fireEvent.change(a, { target: { value: "3" } });
     fireEvent.blur(a);
@@ -201,7 +195,6 @@ describe("the inventory's checklist", () => {
 
   it("after Dismiss, the same blank blur is allowed to speak", async () => {
     renderChecklist();
-    await priceIt();
     const [a, b] = qty();
     fireEvent.change(a, { target: { value: "3" } });
     fireEvent.blur(a);
@@ -220,26 +213,8 @@ describe("the inventory's checklist", () => {
     expect(qty().every((el) => el.value === "0")).toBe(true);
   });
 
-  it("the box chips narrow to cards in the box, or not in it", async () => {
+  it("the stock chips narrow across every box, and there is no second filter", async () => {
     renderChecklist();
-    await priceIt();
-    const all = numbers();
-    const first = qty()[1];
-    fireEvent.change(first, { target: { value: "2" } });
-    fireEvent.blur(first);
-    await flush();
-    const box = screen.getByRole("radiogroup", { name: "Box" });
-    fireEvent.click(within(box).getByRole("radio", { name: "In Unsorted" }));
-    expect(numbers()).toEqual([all[1]]);
-    fireEvent.click(within(box).getByRole("radio", { name: "Not in Unsorted" }));
-    expect(numbers()).toEqual(all.filter((n) => n !== all[1]));
-    fireEvent.click(within(box).getByRole("radio", { name: "Any" }));
-    expect(numbers()).toEqual(all);
-  });
-
-  it("the stock chips narrow across every box, and combine with the box chips", async () => {
-    renderChecklist();
-    await priceIt();
     const all = numbers();
     // One card into Unsorted, another into the Show box: both are in stock.
     const a = qty()[1];
@@ -252,34 +227,22 @@ describe("the inventory's checklist", () => {
     fireEvent.blur(b);
     await flush();
     const show = screen.getByRole("radiogroup", { name: "Show" });
-    const box = screen.getByRole("radiogroup", { name: "Box" });
     expect(within(show).getAllByRole("radio").map((r) => r.textContent)).toEqual(["All", "In stock", "Not in stock"]);
+    // Only the one filter: no box chips, whichever box the dealer is adding to.
+    expect(screen.queryByRole("radiogroup", { name: "Box" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "Any" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: /^(In|Not in) (Unsorted|Show box)$/ })).toBeNull();
 
     fireEvent.click(within(show).getByRole("radio", { name: "In stock" }));
     expect(numbers()).toEqual([all[1], all[3]]);
     fireEvent.click(within(show).getByRole("radio", { name: "Not in stock" }));
     expect(numbers()).toEqual(all.filter((n) => n !== all[1] && n !== all[3]));
-
-    // The two filters are independent: in stock AND in the Show box is the one card put there.
-    fireEvent.click(within(show).getByRole("radio", { name: "In stock" }));
-    fireEvent.click(within(box).getByRole("radio", { name: "In Show box" }));
-    expect(numbers()).toEqual([all[3]]);
-    // In stock AND not in the Show box: the card that sits only in Unsorted.
-    fireEvent.click(within(box).getByRole("radio", { name: "Not in Show box" }));
-    expect(numbers()).toEqual([all[1]]);
-    // Not in stock AND in the Show box: nothing, and the list says so.
-    fireEvent.click(within(show).getByRole("radio", { name: "Not in stock" }));
-    fireEvent.click(within(box).getByRole("radio", { name: "In Show box" }));
-    expect(screen.queryAllByRole("textbox", { name: /^Quantity of / })).toHaveLength(0);
-    expect(screen.getByText("No cards match.")).toBeTruthy();
-    // The box filter alone still ignores stock.
     fireEvent.click(within(show).getByRole("radio", { name: "All" }));
-    expect(numbers()).toEqual([all[3]]);
+    expect(numbers()).toEqual(all);
   });
 
   it("a card stocked in another box reads its raw count there, and its + names that box", async () => {
     renderChecklist();
-    await priceIt();
     const a = qty()[1];
     fireEvent.change(a, { target: { value: "3" } });
     fireEvent.blur(a);
@@ -293,9 +256,6 @@ describe("the inventory's checklist", () => {
 
   it("says what an empty chip means, instead of an empty list", () => {
     renderChecklist();
-    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Box" })).getByRole("radio", { name: "In Unsorted" }));
-    expect(screen.getByText(/Nothing from this checklist in Unsorted yet/)).toBeTruthy();
-    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Box" })).getByRole("radio", { name: "Any" }));
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Show" })).getByRole("radio", { name: "In stock" }));
     expect(screen.getByText("Nothing from this checklist is in stock yet.")).toBeTruthy();
   });
@@ -343,7 +303,6 @@ describe("the inventory's checklist", () => {
 
   it("Add a range files one of each card into the box, and says how many", async () => {
     renderChecklist();
-    await priceIt();
     const range = screen.getByRole("textbox", { name: "Add a range to Unsorted" });
     fireEvent.change(range, { target: { value: "1-3" } });
     const add = screen.getByRole("button", { name: /^Add 3 to Unsorted$/ });
@@ -395,7 +354,6 @@ describe("the inventory's checklist", () => {
 
   it("a range into a box already holding some says how many get one more", async () => {
     renderChecklist();
-    await priceIt();
     const first = qty()[0];
     fireEvent.change(first, { target: { value: "2" } });
     fireEvent.blur(first);

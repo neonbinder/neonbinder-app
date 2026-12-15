@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
-import CommonPrice, { parsePrice } from "./CommonPrice";
+import CommonPrice, { CommonPriceChoices, parsePrice } from "./CommonPrice";
 import { PageApiContext, type PageApi } from "../pageApi";
 import { CollectionStoreContext, type CollectionActions, type CollectionData, type CollectionStoreValue } from "../data/store";
 import { REAL_CAPABILITIES } from "../data/types";
@@ -13,9 +13,9 @@ import { REAL_CAPABILITIES } from "../data/types";
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_1" }) }));
 
-function setup(prices: Record<string, number> | undefined) {
+function setup(prices: Record<string, number> | undefined, write?: () => Promise<{ undo: () => Promise<void> }>) {
   const undo = vi.fn(async () => {});
-  const setCommonPrice = vi.fn(async () => ({ undo }));
+  const setCommonPrice = vi.fn(write ?? (async () => ({ undo })));
   const messages: string[] = [];
   const pageApi: PageApi = {
     openCard: vi.fn(),
@@ -50,6 +50,7 @@ function setup(prices: Record<string, number> | undefined) {
 }
 
 const flush = () => act(async () => {});
+const pick = (cents: string) => screen.getByRole("button", { name: `Set the common price for Base to ${cents}` });
 
 afterEach(cleanup);
 
@@ -113,5 +114,106 @@ describe("the common price line", () => {
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Common price" }), { key: "Enter" });
     await flush();
     expect(setCommonPrice).not.toHaveBeenCalled();
+  });
+});
+
+describe("the quick price choices on the line (NEO-844)", () => {
+  it("with no price, offers 18¢, 25¢ and 99¢ beside Other, and one click sets it with the usual status line", async () => {
+    const { setCommonPrice, messages } = setup({});
+    const group = screen.getByRole("group", { name: "Quick common prices for Base" });
+    expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual(["18¢", "25¢", "99¢"]);
+    expect(screen.getByRole("button", { name: "Set a common price for Base" }).textContent).toBe("Other");
+    fireEvent.click(pick("18¢"));
+    await flush();
+    expect(setCommonPrice).toHaveBeenCalledTimes(1);
+    expect(setCommonPrice).toHaveBeenCalledWith("base1", 0.18);
+    expect(messages).toEqual(["Common price for Base is $0.18"]);
+    // Focus returns to the line's one button once the choices are done.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Set a common price for Base" }));
+  });
+
+  it("99¢ writes 0.99", async () => {
+    const { setCommonPrice } = setup({});
+    fireEvent.click(pick("99¢"));
+    await flush();
+    expect(setCommonPrice).toHaveBeenCalledWith("base1", 0.99);
+  });
+
+  it("a second click while the pick is saving sends no second write, and every choice reads held", async () => {
+    let finish: (v: { undo: () => Promise<void> }) => void = () => {};
+    const { setCommonPrice } = setup({}, () => new Promise((resolve) => (finish = resolve)));
+    fireEvent.click(pick("25¢"));
+    fireEvent.click(pick("25¢"));
+    fireEvent.click(pick("99¢"));
+    await flush();
+    expect(setCommonPrice).toHaveBeenCalledTimes(1);
+    for (const cents of ["18¢", "25¢", "99¢"]) expect((pick(cents) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => finish({ undo: async () => {} }));
+    expect((pick("18¢") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("with a price set the line shows no choices; Change opens the field with the three beside it", async () => {
+    const { setCommonPrice, messages } = setup({ base1: 0.25 });
+    expect(screen.queryByRole("group", { name: "Quick common prices for Base" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Change the common price for Base" }));
+    expect(screen.getByRole("textbox", { name: "Common price" })).toBeTruthy();
+    expect(pick("25¢").getAttribute("aria-pressed")).toBe("true");
+    expect(pick("18¢").getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(pick("99¢"));
+    await flush();
+    expect(setCommonPrice).toHaveBeenCalledWith("base1", 0.99);
+    expect(messages).toEqual(["Common price for Base is $0.99"]);
+    expect(screen.queryByRole("textbox", { name: "Common price" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change the common price for Base" }));
+  });
+
+  it("picking the price already set writes nothing and closes the field", async () => {
+    const { setCommonPrice } = setup({ base1: 0.25 });
+    fireEvent.click(screen.getByRole("button", { name: "Change the common price for Base" }));
+    fireEvent.click(pick("25¢"));
+    await flush();
+    expect(setCommonPrice).not.toHaveBeenCalled();
+    expect(screen.queryByRole("textbox", { name: "Common price" })).toBeNull();
+  });
+
+  it("Other still opens the typed field, which saves with Enter and cancels with Escape", async () => {
+    const { setCommonPrice } = setup({});
+    fireEvent.click(screen.getByRole("button", { name: "Set a common price for Base" }));
+    const field = screen.getByRole("textbox", { name: "Common price" });
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Common price" })).toBeNull();
+    expect(setCommonPrice).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Set a common price for Base" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Common price" }), { target: { value: "0.40" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Common price" }), { key: "Enter" });
+    await flush();
+    expect(setCommonPrice).toHaveBeenCalledWith("base1", 0.4);
+  });
+});
+
+describe("CommonPriceChoices", () => {
+  it("hands the dollars to onPick, names each choice for its subject, and goes quiet when disabled", () => {
+    const onPick = vi.fn();
+    const { rerender } = render(
+      <Theme>
+        <CommonPriceChoices title="Gold Refractor" price={0.18} onPick={onPick} />
+      </Theme>,
+    );
+    const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
+    expect(names).toEqual([
+      "Set the common price for Gold Refractor to 18¢",
+      "Set the common price for Gold Refractor to 25¢",
+      "Set the common price for Gold Refractor to 99¢",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: /to 99¢$/ }));
+    expect(onPick).toHaveBeenCalledWith(0.99);
+    expect(screen.getByRole("button", { name: /to 18¢$/ }).getAttribute("aria-pressed")).toBe("true");
+    rerender(
+      <Theme>
+        <CommonPriceChoices title="Gold Refractor" price={null} onPick={onPick} disabled />
+      </Theme>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /to 25¢$/ }));
+    expect(onPick).toHaveBeenCalledTimes(1);
   });
 });

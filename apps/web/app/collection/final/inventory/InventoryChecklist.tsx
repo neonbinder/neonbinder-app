@@ -30,7 +30,7 @@ import { useQuickEntry } from "./QuickEntry";
 import { rangeWords } from "./targetBox";
 import { QUICK_ENTRY_HINT_ID } from "./TargetBoxPicker";
 
-/** A filter's three states: no filter, those that are, those that are not. */
+/** The stock filter's three states: no filter, those in stock, those not. */
 type Show = "all" | "in" | "out";
 type Sort = "checklist" | "number" | "player" | "team";
 
@@ -45,10 +45,9 @@ type Sort = "checklist" | "number" | "player" | "team";
  * on the row, or its Details icon, opens the card for everything else (see
  * `QuantityRow`). The column headings ("Price", "Raw") sit once above the list.
  *
- * The controls: the in-list search (as the collection's), two independent
- * filters that combine (NEO-844: All / In stock / Not in stock, across every
- * box, and Any / In <box> / Not in <box>), Sort by (checklist order, number,
- * player, team), and
+ * The controls: the in-list search (as the collection's), a stock filter
+ * (NEO-844: All / In stock / Not in stock, across every box), Sort by
+ * (checklist order, number, player, team), and
  * "Add a range to <box>", one copy of each card the range names ("1-20,
  * skip 12": `rangeWords` reads "skip" as the range reader's "-").
  *
@@ -118,7 +117,6 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
   const list = useMemo(() => cards ?? [], [cards]);
 
   const [stock, setStock] = useState<Show>("all");
-  const [show, setShow] = useState<Show>("all");
   const [sort, setSort] = useState<Sort>("checklist");
   const [query, setQuery] = useState("");
   const [rangeText, setRangeText] = useState("");
@@ -132,9 +130,6 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
     const owned = stockedIds.has(c.id);
     if (stock === "in" && !owned) return false;
     if (stock === "out" && owned) return false;
-    const here = inBoxIds.has(c.id);
-    if (show === "in" && !here) return false;
-    if (show === "out" && here) return false;
     if (!needle) return true;
     const hay = fold(`${c.cardNumber} ${playerNames(c)} ${teamNames(c)} ${c.cardVariation ?? ""} ${c.features.join(" ")}`);
     return needle.split(" ").every((t) => hay.includes(t));
@@ -292,18 +287,6 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
               className="flex flex-wrap gap-1.5"
               chipClass={(on) => `${CHIP} max-sm:min-h-11 ${on ? CHIP_ON : CHIP_OFF}`}
             />
-            <ChipGroup
-              label="Box"
-              value={show}
-              options={[
-                { value: "all", label: "Any" },
-                { value: "in", label: `In ${boxName}` },
-                { value: "out", label: `Not in ${boxName}` },
-              ]}
-              onChange={setShow}
-              className="flex flex-wrap gap-1.5"
-              chipClass={(on) => `${CHIP} max-sm:min-h-11 ${on ? CHIP_ON : CHIP_OFF}`}
-            />
           </div>
         </div>
 
@@ -429,7 +412,7 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
         <p className="rounded-md border border-dashed border-rule-strong px-3 py-2 text-sm text-ink-3">
           {cards.length === 0
             ? "No cards on this checklist yet."
-            : emptyMessage(stock, show, query, boxName)}
+            : emptyMessage(stock, query)}
         </p>
       ) : (
         <div>
@@ -465,16 +448,11 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
 
 export default InventoryChecklist;
 
-/**
- * What an empty list says. One filter alone has its own line; a search, or
- * both filters together, is just "No cards match."
- */
-function emptyMessage(stock: Show, box: Show, query: string, boxName: string): string {
-  if (query || (stock !== "all" && box !== "all")) return "No cards match.";
+/** What an empty list says. A search is just "No cards match."; the stock filter alone has its own line. */
+function emptyMessage(stock: Show, query: string): string {
+  if (query) return "No cards match.";
   if (stock === "in") return "Nothing from this checklist is in stock yet.";
   if (stock === "out") return "Every card here is in stock. Stacked.";
-  if (box === "in") return `Nothing from this checklist in ${boxName} yet. Type a number on any row to stock it.`;
-  if (box === "out") return `Every card here is already in ${boxName}. Stacked.`;
   return "No cards match.";
 }
 
