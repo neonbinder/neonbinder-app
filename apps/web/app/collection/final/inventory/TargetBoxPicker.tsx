@@ -6,8 +6,8 @@ import { useQuickEntry } from "./QuickEntry";
 
 /**
  * NEO-364 (D8) — "Adding to [Unsorted ▾]": the box the inventory's
- * Checklists count and fill. Every quantity field below reads "how many plain
- * raw copies are in THIS box", and "Add a range to …" files into it.
+ * Checklists fill. A card's first copy and "Add a range to …" go into it; the
+ * counts below total every box, not just this one (NEO-844).
  *
  * A native select (a combobox to a screen reader, with type-ahead on the
  * box names), like the collection's Binder picker. Unsorted comes first,
@@ -24,9 +24,8 @@ import { useQuickEntry } from "./QuickEntry";
  * The hint under it is one line: what the number counts and how to fill it.
  * It describes the quantity list (`QUICK_ENTRY_HINT_ID`), so a screen reader
  * hears it on the way in. The keys sit on a quieter row below it (not on a
- * phone, which has none), with what shows after the count, outside the
- * description. It scrolls with the
- * page: only the box sticks. The + is never promised to the keyboard: it is
+ * phone, which has none), outside the description. It scrolls with the page:
+ * only the box sticks. The + is never promised to the keyboard: it is
  * pointer-only by design, and "hit +" reads as the + key.
  */
 /** The hint's id: the quantity list below points at it with `aria-describedby`. */
@@ -113,14 +112,13 @@ export default function TargetBoxPicker() {
       </div>
       <div className="space-y-1.5 px-1">
         <p id={QUICK_ENTRY_HINT_ID} className="text-sm text-ink-2">
-          Punch in how many raw copies sit in this box and tab on. Tap + for one more.
+          Punch in how many raw copies you have and tab on. Tap + for one more.
         </p>
         <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
           <Shortcut keys="→">Details</Shortcut>
           <Shortcut keys="Enter">next row</Shortcut>
           <Shortcut keys="Esc">put it back</Shortcut>
           <Shortcut keys="Ctrl/⌘+Z">undo</Shortcut>
-          <span>Slabs and copies with a condition or note show after the count.</span>
         </p>
       </div>
     </>

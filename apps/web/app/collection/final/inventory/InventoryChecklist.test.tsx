@@ -123,7 +123,7 @@ describe("the inventory's checklist", () => {
     renderChecklist();
     const list = screen.getByRole("list", { name: "Quantities" });
     const hint = document.getElementById(list.getAttribute("aria-describedby") ?? "")!;
-    expect(hint.textContent).toBe("Punch in how many raw copies sit in this box and tab on. Tap + for one more.");
+    expect(hint.textContent).toBe("Punch in how many raw copies you have and tab on. Tap + for one more.");
   });
 
   it("the sleeve strip waits for a stocked card: nothing stocked shows no row of empty pockets", async () => {
