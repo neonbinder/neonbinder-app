@@ -86,3 +86,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Paging a merged order from per-variant streams](paging-a-merged-order-from-per-variant-streams.md) — per-stream cursor positions, frontier rule, progress guarantee, where the read cost goes (NEO-815)
 - [Public twin cursor must not carry private timestamps](reference_public_twin_cursor_must_not_carry_private_timestamps.md) — seal the private-line cursor (AES-CBC keyed on box id); one-paginate limit rules out paginate; opt-in `sealed` flag in the shared reader
 - [Fixture range guard: test ids and prettier](reference_fixture_range_guard_cannot_tell_real_from_synthetic_in_tests.md) — a "real id" in a test must sit below the seed's floor; never prettier --write testing.ts
+- [Scope plan-carry keys when ids collide](pattern_scope_plan_carry_keys_when_source_ids_collide.md) — two leagues/slots share ids: scope keys in the write mutation; only a dry run shows the plan undercount

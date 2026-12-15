@@ -23,6 +23,9 @@
  * `stintYear` from `sportsdataverse.ts`, the one place that conversion exists.
  * ESPN's WNBA coach data starts in 2012; an earlier season answers `count: 0`.
  *
+ * Which season a current coach belongs to is the caller's, read from the
+ * regular season's dates (`getRegularSeasonWindow`).
+ *
  * Posture as `nflverse.ts`, through the shared `releaseFiles.ts` transport: an
  * injectable `fetch`, a timeout, ONE retry on a 429 or a 5xx, byte-bounded
  * reads, `{ ok }` results and never a throw, a generic User-Agent. Facts only:
@@ -66,6 +69,9 @@ export const ESPN_COACH_URLS = {
     `${ESPN_CORE_HOST}/v2/sports/basketball/leagues/${league}/seasons/${label}/teams/${teamId}/coaches`,
   coach: (league: BasketballLeague, label: number, coachId: string) =>
     `${ESPN_CORE_HOST}/v2/sports/basketball/leagues/${league}/seasons/${label}/coaches/${coachId}`,
+  /** Season type 2 is the regular season (3 is the postseason). */
+  regularSeason: (league: BasketballLeague, label: number) =>
+    `${ESPN_CORE_HOST}/v2/sports/basketball/leagues/${league}/seasons/${label}/types/2`,
 } as const;
 
 /** A head coach as the site roster names one. */
@@ -188,6 +194,62 @@ export async function getCurrentCoaches(
     });
   }
   return { ok: true, data: { coaches, skipped } };
+}
+
+// ---------------------------------------------------------------------------
+// The regular season's dates (NEO-834 coach season attribution).
+
+/** A league's regular season for a season label, as ESPN dates it. */
+export type EspnRegularSeasonWindow = {
+  /** As ESPN wrote it (`2026-10-20T07:00Z`). */
+  startDate: string;
+  endDate: string;
+  /** The same instants, in epoch milliseconds. */
+  startsAt: number;
+  endsAt: number;
+};
+
+/** ESPN's date-times: `2026-10-20T07:00Z`, with optional seconds. */
+const ESPN_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z$/;
+
+function instantOf(value: unknown): number | undefined {
+  if (typeof value !== "string" || !ESPN_DATE_TIME.test(value)) return undefined;
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? undefined : at;
+}
+
+/**
+ * The dates ESPN gives a league's regular season (core season type 2) for a
+ * season label (the NBA's ending year, the WNBA's year). The nightly coach
+ * pass runs only inside this window: ESPN's site roster `coach` is today's
+ * coach, and outside the regular season it can name a coach hired for the next
+ * one (football D18: only played games count). A missing or unreadable date,
+ * or an end before its start, is a failed read, never a guess.
+ */
+export async function getRegularSeasonWindow(
+  league: BasketballLeague,
+  label: number,
+  opts: EspnCoachOptions = {},
+): Promise<EspnCoachResult<EspnRegularSeasonWindow>> {
+  const bad = checkLabel(label);
+  if (bad) return bad;
+  const what = `${league} ${label} regular season`;
+  const res = await getJson(ESPN_COACH_URLS.regularSeason(league, label), what, MAX_BYTES.core, opts);
+  if (!res.ok) return res;
+  if (!isRecord(res.data)) return malformed(what, "not an object");
+  const startsAt = instantOf(res.data.startDate);
+  const endsAt = instantOf(res.data.endDate);
+  if (startsAt === undefined || endsAt === undefined) return malformed(what, "no usable start or end date");
+  if (endsAt < startsAt) return malformed(what, "the season ends before it starts");
+  return {
+    ok: true,
+    data: {
+      startDate: res.data.startDate as string,
+      endDate: res.data.endDate as string,
+      startsAt,
+      endsAt,
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------

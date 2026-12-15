@@ -12,7 +12,7 @@ import { api } from "@/convex/_generated/api";
 // player it made through the UI (found by exact name; see
 // `api.testing.seedMyTestFootballSuggestion`), so the review screens have
 // something to show without the nightly basketball sync. The ESPN ids it takes
-// (`espnNbaAthleteId`, `espnWnbaAthleteId`, `espnNbaCoachId`, `espnWnbaCoachId`)
+// (an athlete or coach id, per league; the mutation's args name them)
 // are 9000000 or more, a range no real ESPN id reaches.
 // This page waits for the Convex client to pick up the Clerk session, calls the
 // mutation, prints the outcome and STAYS: the spec reads the status line,

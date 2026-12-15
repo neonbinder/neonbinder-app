@@ -15,6 +15,7 @@ parser written against these reads the real ones.
 | `site-roster-*.json` | `site.web.api.espn.com/apis/site/v2/sports/basketball/<league>/teams/<id>/roster` | n/a |
 | `core-team-*.json` | `sports.core.api.espn.com/v2/sports/basketball/leagues/<league>/seasons/<label>/teams/<id>/coaches` | n/a |
 | `core-coach-*.json` | `.../seasons/<label>/coaches/<id>` | n/a |
+| `core-season-*-type2.json`, `core-season-bad-dates.json` | `.../leagues/<league>/seasons/<label>/types/2` (the regular season's dates) | n/a |
 
 Labels are the files' own: the NBA names a season by its ending year (the
 `2027` file is 2026-27), the WNBA by its year.

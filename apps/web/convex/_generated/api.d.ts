@@ -55,6 +55,8 @@ import type * as backfillVariantFacetAndBaseRole from "../backfillVariantFacetAn
 import type * as backfillVariantPrintRun from "../backfillVariantPrintRun.js";
 import type * as backfillVariantTypeRole from "../backfillVariantTypeRole.js";
 import type * as baseMatchProbe from "../baseMatchProbe.js";
+import type * as basketballSync from "../basketballSync.js";
+import type * as basketballSyncWrites from "../basketballSyncWrites.js";
 import type * as binderFits from "../binderFits.js";
 import type * as binderRules from "../binderRules.js";
 import type * as boxPages from "../boxPages.js";
@@ -142,6 +144,9 @@ import type * as lib_attributeTagStore from "../lib/attributeTagStore.js";
 import type * as lib_attributeTagValidators from "../lib/attributeTagValidators.js";
 import type * as lib_attributeTags from "../lib/attributeTags.js";
 import type * as lib_baseMatchProbe from "../lib/baseMatchProbe.js";
+import type * as lib_basketballSync_identity from "../lib/basketballSync/identity.js";
+import type * as lib_basketballSync_leagues from "../lib/basketballSync/leagues.js";
+import type * as lib_basketballSync_people from "../lib/basketballSync/people.js";
 import type * as lib_basketballSync_proWorld from "../lib/basketballSync/proWorld.js";
 import type * as lib_basketballSync_sportRow from "../lib/basketballSync/sportRow.js";
 import type * as lib_basketballSync_state from "../lib/basketballSync/state.js";
@@ -456,6 +461,8 @@ declare const fullApi: ApiFromModules<{
   backfillVariantPrintRun: typeof backfillVariantPrintRun;
   backfillVariantTypeRole: typeof backfillVariantTypeRole;
   baseMatchProbe: typeof baseMatchProbe;
+  basketballSync: typeof basketballSync;
+  basketballSyncWrites: typeof basketballSyncWrites;
   binderFits: typeof binderFits;
   binderRules: typeof binderRules;
   boxPages: typeof boxPages;
@@ -543,6 +550,9 @@ declare const fullApi: ApiFromModules<{
   "lib/attributeTagValidators": typeof lib_attributeTagValidators;
   "lib/attributeTags": typeof lib_attributeTags;
   "lib/baseMatchProbe": typeof lib_baseMatchProbe;
+  "lib/basketballSync/identity": typeof lib_basketballSync_identity;
+  "lib/basketballSync/leagues": typeof lib_basketballSync_leagues;
+  "lib/basketballSync/people": typeof lib_basketballSync_people;
   "lib/basketballSync/proWorld": typeof lib_basketballSync_proWorld;
   "lib/basketballSync/sportRow": typeof lib_basketballSync_sportRow;
   "lib/basketballSync/state": typeof lib_basketballSync_state;

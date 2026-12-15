@@ -11,6 +11,7 @@ import {
   ESPN_COACH_URLS,
   getCoachDetail,
   getCurrentCoaches,
+  getRegularSeasonWindow,
   getTeamSeasonCoachIds,
   type EspnCoachOptions,
 } from "./espnCoaches";
@@ -207,6 +208,71 @@ describe("getCoachDetail", () => {
   test("a coach with no name is a failed read", async () => {
     const r = await getCoachDetail("wnba", 2026, "9100004", opts(fakeFetch(() => json('{"id":"9100004"}'))));
     expect(r.ok).toBe(false);
+  });
+});
+
+describe("getRegularSeasonWindow", () => {
+  test("reads the regular season's dates from season type 2 on the core host", async () => {
+    const f = serving("core-season-nba-2027-type2.json");
+    const r = await getRegularSeasonWindow("nba", 2027, opts(f));
+    expect(r).toEqual({
+      ok: true,
+      data: {
+        startDate: "2026-10-20T07:00Z",
+        endDate: "2027-04-12T06:59Z",
+        startsAt: Date.UTC(2026, 9, 20, 7, 0),
+        endsAt: Date.UTC(2027, 3, 12, 6, 59),
+      },
+    });
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0].url).toBe(
+      "https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/seasons/2027/types/2",
+    );
+    expect(realFetch).not.toHaveBeenCalled();
+  });
+
+  test("the WNBA reads its own league and label", async () => {
+    const f = serving("core-season-wnba-2026-type2.json");
+    const r = await getRegularSeasonWindow("wnba", 2026, opts(f));
+    if (!r.ok) throw new Error(r.error);
+    expect(r.data.startsAt).toBe(Date.UTC(2026, 4, 16, 7, 0));
+    expect(f.calls[0].url).toBe(ESPN_COACH_URLS.regularSeason("wnba", 2026));
+    expect(f.calls[0].url).toContain("/leagues/wnba/seasons/2026/types/2");
+  });
+
+  test("a date it cannot read is a failed read, not a guess", async () => {
+    const r = await getRegularSeasonWindow("nba", 2027, opts(serving("core-season-bad-dates.json")));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain("no usable start or end date");
+  });
+
+  test("an end before its start, a missing date and a non-object body are failed reads", async () => {
+    const backwards = JSON.stringify({ startDate: "2027-04-12T06:59Z", endDate: "2026-10-20T07:00Z" });
+    const a = await getRegularSeasonWindow("nba", 2027, opts(fakeFetch(() => json(backwards))));
+    expect(a.ok).toBe(false);
+    if (!a.ok) expect(a.error).toContain("ends before it starts");
+    const b = await getRegularSeasonWindow("nba", 2027, opts(fakeFetch(() => json("{}"))));
+    expect(b.ok).toBe(false);
+    const c = await getRegularSeasonWindow("nba", 2027, opts(fakeFetch(() => json("[]"))));
+    expect(c.ok).toBe(false);
+  });
+
+  test("a season that is not a year makes no call; a refusal and a thrown fetch are { ok: false }", async () => {
+    const f = serving("core-season-nba-2027-type2.json");
+    expect((await getRegularSeasonWindow("nba", 15.5, opts(f))).ok).toBe(false);
+    expect(f.calls).toHaveLength(0);
+    const refused = await getRegularSeasonWindow("wnba", 2030, opts(fakeFetch(() => json("nope", 404))));
+    expect(refused.ok).toBe(false);
+    const thrown = await getRegularSeasonWindow(
+      "nba",
+      2027,
+      opts(
+        fakeFetch(() => {
+          throw new Error("socket hang up");
+        }),
+      ),
+    );
+    expect(thrown).toEqual({ ok: false, error: "espn request failed (nba 2027 regular season): socket hang up" });
   });
 });
 
