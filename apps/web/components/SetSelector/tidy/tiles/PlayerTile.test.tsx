@@ -82,6 +82,7 @@ import { WalkMemory, WalkMemoryProvider, nameKeyOf, useLinkOnOpen } from "../wal
 import { normalizeEntityName } from "@/lib/entities/normalize-name";
 import PlayerTile from "./PlayerTile";
 import { WRAP_LABEL_CLASS } from "../TidyTile";
+import { firstFocusTarget } from "../focus-target";
 import type { TidyAttentionItem } from "../../../../convex/features/cardAttention";
 import type { TidyAttention, TidyCardContext, TidyRow, TidyTileProps } from "../tile-types";
 
@@ -1225,6 +1226,88 @@ describe("PlayerTile: one filled button per tile, and long labels wrap (NEO-645 
     const pencil = screen.getByRole("button", { name: "Edit names" });
     expect(pencil.closest('[data-tidy-focus="last"]')).not.toBeNull();
     expect(pencil.hasAttribute("data-tidy-focus")).toBe(false);
+  });
+
+  // NEO-842: the browser clicks a button on Enter's keydown unless it is
+  // prevented, so the test clicks only when the keydown was left alone.
+  const pressEnter = (button: HTMLElement, repeat: boolean) => {
+    if (fireEvent.keyDown(button, { key: "Enter", repeat })) fireEvent.click(button);
+  };
+
+  it("NEO-842: a held Enter on Add as new player writes nothing; a fresh Enter writes", async () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile();
+    const add = screen.getByRole("button", { name: "Add as new player" });
+    await act(async () => pressEnter(add, true));
+    expect(mutation("tidyNames.createPlayer")).not.toHaveBeenCalled();
+    await act(async () => pressEnter(add, false));
+    expect(mutation("tidyNames.createPlayer")).toHaveBeenCalledTimes(1);
+  });
+
+  it("NEO-842: a held Enter on Link to X writes nothing; a fresh Enter writes", async () => {
+    queryResults["players.nearMatches"] = [
+      { _id: "player-1", name: "Jackson Merrill", confidence: "exact", birthYear: 2003 },
+    ];
+    renderTile();
+    const link = screen.getByRole("button", { name: "Link to Jackson Merrill" });
+    await act(async () => pressEnter(link, true));
+    expect(mutation("tidyNames.answerName")).not.toHaveBeenCalled();
+    await act(async () => pressEnter(link, false));
+    expect(mutation("tidyNames.answerName")).toHaveBeenCalledTimes(1);
+  });
+
+  it("NEO-842: a held Enter in the row's text field is left alone", () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile();
+    const group = screen.getByRole("group", { name: "Player Jackson Merrill" });
+    const field = document.createElement("input");
+    group.appendChild(field);
+    expect(fireEvent.keyDown(field, { key: "Enter", repeat: true })).toBe(true);
+  });
+
+  it("NEO-842: a linked name's row is a region the walk skips, so the next question's controls take focus", () => {
+    queryResults["players.nearMatches"] = [exactSame("player-1", 1970), exactSame("player-2", 2003)];
+    renderTile({
+      ctx: context({
+        names: [
+          printedName({ row: nameRow({ answer: { kind: "linkPlayer", playerId: "player-9" } }) }),
+          holiday("Juan Soto", 1),
+        ],
+      }),
+    });
+    expect(screen.getByText("Which Juan Soto is this?")).toBeTruthy();
+    expect(marked()).toEqual([]);
+    const edit = screen.getByRole("button", { name: "Edit Jackson Merrill" });
+    expect(edit.closest('[data-tidy-focus="last"]')).not.toBeNull();
+    // The walk's own rule, on the tile as rendered: the first same-name candidate, not the Edit.
+    const landing = firstFocusTarget(screen.getByRole("group", { name: "Player" }));
+    expect(landing).not.toBe(edit);
+    expect(landing?.closest('ul[aria-label="Players already filed under this name"]')).not.toBeNull();
+  });
+
+  it("NEO-842: an unanswered row is never inside a skipped region", () => {
+    queryResults["players.nearMatches"] = [exactSame("player-1", 1970), exactSame("player-2", 2003)];
+    renderTile();
+    expect(
+      screen.getByRole("group", { name: "Player Jackson Merrill" }).closest('[data-tidy-focus="last"]'),
+    ).toBeNull();
+  });
+
+  it("NEO-842: Add as new player is described by the 'is new to NeonBinder' sentence, while it shows", () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile();
+    const add = screen.getByRole("button", { name: "Add as new player" });
+    const sentence = screen.getByText("“Jackson Merrill” is new to NeonBinder.");
+    expect(sentence.id).not.toBe("");
+    expect(add.getAttribute("aria-describedby")).toBe(sentence.id);
+  });
+
+  it("NEO-842: with the sentence not on screen (still checking), Add as new player points at nothing", () => {
+    queryResults["players.nearMatches"] = [];
+    delete queryResults["players.nameFragmentCheck"];
+    renderTile();
+    expect(screen.queryByText("“Jackson Merrill” is new to NeonBinder.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Add as new player" }).hasAttribute("aria-describedby")).toBe(false);
   });
 
   it("the buttons whose labels are a name or a long sentence wrap inside the button", () => {

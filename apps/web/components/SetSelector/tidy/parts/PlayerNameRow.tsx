@@ -136,7 +136,14 @@ export default function PlayerNameRow({
       );
     };
     return (
-      <div ref={wrapRef} role="group" aria-label={`Player ${name.printed}`} className="grid gap-1.5">
+      <div
+        ref={wrapRef}
+        role="group"
+        aria-label={`Player ${name.printed}`}
+        // NEO-842: the walk skips this row's Edit (and Apply to all) for a later row's question.
+        {...{ [TIDY_FOCUS_ATTR]: "last" }}
+        className="grid gap-1.5"
+      >
         <EditLine
           editLabel={`Edit ${linked?.name ?? name.printed}`}
           busy={write.busy}
@@ -490,6 +497,7 @@ function UnansweredPlayerName({
   // The reason line under the suggestion, and the id the suggestion's button
   // is described by while that line is on screen.
   const reasonId = useId();
+  const newToNbId = useId();
 
   // NEO-671: the box governs the Possible matches and Link to existing… picks
   // only. It sits inside each list, ahead of the picks, so it reads (and tabs)
@@ -547,7 +555,24 @@ function UnansweredPlayerName({
   const leadMark = (filled: boolean) => (filled ? ({ [TIDY_FOCUS_ATTR]: "first" } as const) : {});
 
   return (
-    <div ref={wrapRef} role="group" aria-label={`Player ${name.printed}`} className="grid gap-2">
+    <div
+      ref={wrapRef}
+      role="group"
+      aria-label={`Player ${name.printed}`}
+      className="grid gap-2"
+      onKeyDown={(event) => {
+        // NEO-842: a held Enter (through Save & next or an answer) must not click
+        // the next card's or row's lead button. A fresh press still acts.
+        if (
+          event.key === "Enter" &&
+          event.repeat &&
+          event.target instanceof Element &&
+          event.target.closest("button") !== null
+        ) {
+          event.preventDefault();
+        }
+      }}
+    >
       {printedOn && <p className="text-xs text-ink-3 wrap-anywhere">{printedOn}</p>}
 
       {showPreselect && preselect && !linkOpen && (
@@ -587,7 +612,7 @@ function UnansweredPlayerName({
 
       {creating && !linkOpen && !checking && (
         <div className="grid gap-1">
-          <p className="text-sm text-ink wrap-anywhere">{`“${queryName}” is new to NeonBinder.`}</p>
+          <p id={newToNbId} className="text-sm text-ink wrap-anywhere">{`“${queryName}” is new to NeonBinder.`}</p>
           {!lookupFailed && (
             <WikidataBlock
               status={lookupStatus}
@@ -705,6 +730,8 @@ function UnansweredPlayerName({
               {...leadMark(leadAction === "create")}
               className={WRAP_LABEL_CLASS}
               aria-label={`${fragmentStep ? ONE_NAME_PLAYER_LABEL : "Add as new player"}${suffix}`}
+              // NEO-842: read with the sentence beside it, while that sentence is on screen.
+              aria-describedby={!linkOpen && !checking ? newToNbId : undefined}
               aria-disabled={disabled || checking ? true : undefined}
               onClick={() => void create(fragmentStep)}
             >

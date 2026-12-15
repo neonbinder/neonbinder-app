@@ -34,7 +34,7 @@ import { BeforeSaveProvider, createBeforeSaveRegistry } from "./before-save";
 import { InlineStackProvider, useCloseTopInlinePart, useInlineStackOpen } from "./inline-stack";
 import type { VariantKind } from "../../../app/collection/final/data/types";
 import TidyCardFace from "./TidyCardFace";
-import { TIDY_FOCUS_ATTR } from "./focus-target";
+import { TIDY_FOCUSABLE as FOCUSABLE, firstFocusTarget } from "./focus-target";
 import type { TidyTileProps } from "./tile-types";
 import AutographTile from "./tiles/AutographTile";
 import PrintRunTile from "./tiles/PrintRunTile";
@@ -135,17 +135,6 @@ import {
  * follows `ParallelTitlesDialog`; full-screen on a phone, a fixed-height panel
  * from `sm` up, so the footer never moves under a click whatever the card shows.
  */
-
-const FOCUSABLE =
-  'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), a[href], select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
-
-/** NEO-842: where focus lands in the pink tile (the marks are in `focus-target`). */
-function firstFocusTarget(tile: HTMLElement): HTMLElement | null {
-  const marked = tile.querySelector<HTMLElement>(`[${TIDY_FOCUS_ATTR}="first"]`);
-  if (marked) return marked;
-  const all = Array.from(tile.querySelectorAll<HTMLElement>(FOCUSABLE));
-  return all.find((el) => !el.closest(`[${TIDY_FOCUS_ATTR}="last"]`)) ?? all[0] ?? null;
-}
 
 /** The footer's words. Jason-approved; do not re-word. */
 export const TIDY_BACK_LABEL = "Back";
@@ -991,8 +980,9 @@ function WalkDialog({
 
   // ── where focus goes on a card ──────────────────────────────────────────
   // ONE rule, whatever brought it here (a card opening, Save & next, Skip,
-  // Back, Forward, the repair below, an answer on a tile): the first control of
-  // the first pink tile, and with nothing pink left, Save & next. A field the
+  // Back, Forward, the repair below, an answer on a tile): the first pink
+  // tile's lead control (`firstFocusTarget`: its filled button, else its first
+  // control that is not an Edit), and with nothing pink left, Save & next. A field the
   // operator is typing in is left alone.
   //
   // A pink tile can be on the page before its controls are (the card's context

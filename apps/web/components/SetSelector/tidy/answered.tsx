@@ -9,7 +9,8 @@ import { createContext, useContext } from "react";
  * the button that reopens a search. One more Enter there would undo the answer.
  * So every answer ends the same way, and the walk owns where focus goes: Save &
  * next when nothing pink is left on the card (Enter then saves and advances),
- * otherwise the first control of the first pink tile.
+ * otherwise the first pink tile's lead control (its filled button, else its
+ * first control that is not an Edit).
  *
  * Focus goes back to the control that opened an inline part only on Cancel or
  * Esc, never after an answer.
