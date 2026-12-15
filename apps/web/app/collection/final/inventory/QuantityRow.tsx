@@ -96,7 +96,7 @@ const GRID =
 /** The raw field's column: the field and its +, then room for the Saved mark. */
 const FIELD_CELL = "w-24 shrink-0 sm:w-40";
 /** Details, the row's last column (a search hit adds Checklist and widens it). */
-const ACTIONS_CELL = "flex shrink-0 justify-end gap-1 max-sm:ml-auto sm:col-start-6 sm:row-start-1";
+const ACTIONS_CELL = "flex shrink-0 justify-end gap-1 sm:col-start-6 sm:row-start-1";
 
 /**
  * The column headings, once above a list of `QuantityRow`s, from md up:
@@ -552,7 +552,7 @@ export default function QuantityRow({
           </div>
         </div>
         <div
-          className={`flex flex-wrap gap-x-2 gap-y-1 max-sm:items-center sm:contents ${indent ? "max-sm:pl-3" : ""} ${
+          className={`flex flex-wrap gap-x-2 gap-y-1 max-sm:items-center max-sm:justify-end sm:contents ${indent ? "max-sm:pl-3" : ""} ${
             labelled ? "max-sm:items-end" : ""
           }`}
         >
