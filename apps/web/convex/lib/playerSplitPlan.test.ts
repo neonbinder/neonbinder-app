@@ -209,3 +209,109 @@ describe("planPlayerSplit: ids and the NFL move", () => {
     ).toEqual(["The player's birth date or birth year is not what the plan expects."]);
   });
 });
+
+describe("planPlayerSplit: limits and shapes", () => {
+  const same = (stints: SplitStint[], over: Parameters<typeof input>[0] = {}) =>
+    planPlayerSplit(input({ currentStints: stints, keepStints: stints, ...over }));
+  const run = (n: number): SplitStint[] =>
+    Array.from({ length: n }, (_, i) => ({ teamId: "t1", fromYear: 1900 + i * 2, toYear: 1900 + i * 2 }));
+
+  test("exactly maxStints stints pass", () => {
+    expect(same(run(LIMITS.maxStints))).toEqual([]);
+  });
+
+  test("one over maxStints is refused with the count", () => {
+    expect(same(run(LIMITS.maxStints + 1))).toEqual([
+      `The original has ${LIMITS.maxStints + 1} stints; the limit is ${LIMITS.maxStints}.`,
+    ]);
+  });
+
+  test("a person's stint list is held to the same limit", () => {
+    const reasons = planPlayerSplit(
+      input({
+        currentStints: run(LIMITS.maxStints + 1),
+        keepStints: [],
+        personStints: run(LIMITS.maxStints + 1),
+      }),
+    );
+    expect(reasons).toContain(`Person 1 has ${LIMITS.maxStints + 1} stints; the limit is ${LIMITS.maxStints}.`);
+  });
+
+  test("two stints with one team and start year are a duplicate identity", () => {
+    expect(
+      same([
+        { teamId: "t1", fromYear: 2020, toYear: 2021 },
+        { teamId: "t1", fromYear: 2020, toYear: 2022 },
+      ]),
+    ).toEqual(["The original lists a stint twice (team t1, 2020)."]);
+  });
+
+  test("two undated stints at one team are a duplicate identity", () => {
+    expect(same([{ teamId: "t1" }, { teamId: "t1" }])).toEqual([
+      "The original lists a stint twice (team t1, undated).",
+    ]);
+  });
+
+  test("an end year with no start year is refused", () => {
+    expect(same([{ teamId: "t1", toYear: 2021 }])).toEqual([
+      "The original has a stint with an end year and no start year.",
+    ]);
+  });
+
+  test("the boundary years pass", () => {
+    expect(same([{ teamId: "t1", fromYear: LIMITS.minYear, toYear: LIMITS.maxYear }])).toEqual([]);
+  });
+
+  test.each([
+    ["a start year below the minimum", { teamId: "t1", fromYear: LIMITS.minYear - 1, toYear: 2000 }],
+    ["a start year above the maximum", { teamId: "t1", fromYear: LIMITS.maxYear + 1 }],
+    ["an end year above the maximum", { teamId: "t1", fromYear: 2000, toYear: LIMITS.maxYear + 1 }],
+  ])("%s is outside the years", (_name, stint) => {
+    expect(same([stint])).toContain(
+      `The original has a stint outside whole years ${LIMITS.minYear}-${LIMITS.maxYear} (team t1).`,
+    );
+  });
+
+  test("an end year before the start year is refused", () => {
+    expect(same([{ teamId: "t1", fromYear: 2022, toYear: 2020 }])).toContain(
+      "The original has a stint that ends before it starts (team t1).",
+    );
+  });
+
+  test.each([
+    ["a fractional start year", { teamId: "t1", fromYear: 2020.5, toYear: 2022 }],
+    ["a fractional end year", { teamId: "t1", fromYear: 2020, toYear: 2021.5 }],
+    ["a NaN start year", { teamId: "t1", fromYear: Number.NaN }],
+  ])("%s is not a whole year", (_name, stint) => {
+    expect(same([stint])).toContain(
+      `The original has a stint outside whole years ${LIMITS.minYear}-${LIMITS.maxYear} (team t1).`,
+    );
+  });
+
+  test("an alias list longer than a player can hold is refused, for the original and for a person", () => {
+    const many = Array.from({ length: 33 }, (_, i) => `Alias Number${String.fromCharCode(97 + (i % 26))}${i}`);
+    const base = input({});
+    expect(planPlayerSplit({ ...base, keep: { ...base.keep, aliases: many } })).toEqual([
+      "The original's aliases are more than a player can hold.",
+    ]);
+    expect(
+      planPlayerSplit({ ...base, people: [{ ...base.people[0], aliases: many }] }),
+    ).toEqual(["Person 1's aliases are more than a player can hold."]);
+  });
+
+  test("a person with a blank name is refused", () => {
+    const base = input({});
+    expect(planPlayerSplit({ ...base, people: [{ ...base.people[0], name: "   " }] })).toEqual([
+      "Person 1 has no name.",
+    ]);
+  });
+
+  test("three people pass and four are refused", () => {
+    const five = ["9201", "9202", "9203", "9204", "9205"];
+    const person = (id: string) => ({ name: "Rowan Pike", aliases: [], cfbdIds: [id], teamYears: [] });
+    const three = input({ current: { cfbdIds: five }, people: ["9202", "9203", "9204"].map(person) });
+    expect(planPlayerSplit(three)).toEqual([]);
+    const four = input({ current: { cfbdIds: five }, people: ["9202", "9203", "9204", "9205"].map(person) });
+    expect(planPlayerSplit(four)).toEqual(["A split needs 1 to 3 new people; the plan has 4."]);
+  });
+});

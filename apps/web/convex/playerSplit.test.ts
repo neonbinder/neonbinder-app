@@ -29,7 +29,7 @@ const B = "9101002";
 const C = "9101003";
 const D = "9101004";
 
-async function world(opts: { nfl?: boolean } = {}) {
+async function world(opts: { nfl?: boolean; twinFirst?: boolean } = {}) {
   const t = convexTest(schema, modules);
   const w = await t.run(async (ctx) => {
     const base = await seedTidyWorld(ctx, { sportValue: "Football" });
@@ -44,6 +44,8 @@ async function world(opts: { nfl?: boolean } = {}) {
       lastUpdated: 1,
     });
     const rink = await addTeam(ctx, { sport: hockey }, "Ice", "Rink");
+    // A same-name player created BEFORE the original, so a name-taken lookup finds him first.
+    if (opts.twinFirst) await addPlayer(ctx, base, "Alder Vance", [], { birthYear: 1990 });
     const stints = opts.nfl
       ? [
           { teamId: plinth, fromYear: 2018, toYear: 2021 },
@@ -137,6 +139,17 @@ const idsOf = (w: World, playerId: Id<"players">) =>
       .map((r) => `${r.slot}:${r.value}`)
       .sort(),
   );
+const playerSportKeys = (w: World, playerId: Id<"players">) =>
+  w.t.run(async (ctx) =>
+    (
+      await ctx.db
+        .query("playerSports")
+        .withIndex("by_player_id", (q) => q.eq("playerId", playerId))
+        .collect()
+    )
+      .map((r) => r.nameNormalized)
+      .sort(),
+  );
 const get = (w: World, id: Id<"players">) => w.t.run(async (ctx) => ctx.db.get(id));
 const aliasKeys = (w: World, playerId: Id<"players">) =>
   w.t.run(async (ctx) =>
@@ -188,6 +201,9 @@ describe("splitPlayer: two people at one school", () => {
 
   test("the original is renamed through the rename path when the plan renames him", async () => {
     const w = await world();
+    await w.t.run(async (ctx) => {
+      await ctx.db.insert("playerSports", { playerId: w.player, sportId: w.hockey, nameNormalized: "alder vance" });
+    });
     const out = await run(w, {
       keep: { ...plan(w).keep, name: "Alder J. Vance", aliases: ["A. Vance", "Alder Vance"] },
     });
@@ -195,8 +211,64 @@ describe("splitPlayer: two people at one school", () => {
     const original = (await get(w, w.player)) as Doc<"players">;
     expect(original.name).toBe("Alder J. Vance");
     expect(original.nameNormalized).toBe("alder j vance");
+    expect(await playerSportKeys(w, w.player)).toEqual(["alder j vance"]);
     expect(original.aliases).toEqual(["A. Vance", "Alder Vance"]);
-    expect(await aliasKeys(w, w.player)).toEqual(["a vance", "alder vance"]);
+    // One alias row per sport the player is indexed under (home + the hockey row).
+    expect(await aliasKeys(w, w.player)).toEqual(["a vance", "a vance", "alder vance", "alder vance"]);
+  });
+});
+
+describe("splitPlayer: renaming the original", () => {
+  test.each([
+    ["an empty name", ""],
+    ["a whitespace name", "   \t "],
+  ])("%s is refused and nothing changes", async (_label, name) => {
+    const w = await world();
+    const before = await snapshot(w);
+    const out = await run(w, { keep: { ...plan(w).keep, name } });
+    expect(out.status).toBe("refused");
+    expect(out.reasons).toEqual(["The original's new name is empty."]);
+    expect(await snapshot(w)).toEqual(before);
+  });
+
+  test("a name of only punctuation, which normalizes to nothing, is refused", async () => {
+    const w = await world();
+    const before = await snapshot(w);
+    const out = await run(w, { keep: { ...plan(w).keep, name: "..." } });
+    expect(out.status).toBe("refused");
+    expect(out.reasons).toEqual(["The original's new name is empty."]);
+    expect(await snapshot(w)).toEqual(before);
+  });
+
+  test("a name over the limit is refused with its length, and the limit itself is accepted", async () => {
+    const w = await world();
+    const before = await snapshot(w);
+    const tooLong = "Alder " + "V".repeat(115);
+    expect(tooLong.length).toBe(121);
+    const out = await run(w, { keep: { ...plan(w).keep, name: tooLong } });
+    expect(out.status).toBe("refused");
+    expect(out.reasons).toEqual(["The original's new name is 121 characters; the limit is 120."]);
+    expect(await snapshot(w)).toEqual(before);
+
+    const atLimit = "Alder " + "V".repeat(114);
+    expect(atLimit.length).toBe(120);
+    const ok = await run(w, { keep: { ...plan(w).keep, name: atLimit } });
+    expect(ok.status).toBe("applied");
+  });
+
+  test("a case-only rename applies, keeps the name key and is not refused as taken", async () => {
+    // A same-name neighbour, first in the name index: were the taken check to run, it would find him.
+    const w = await world({ twinFirst: true });
+    await w.t.run(async (ctx) => {
+      await ctx.db.insert("playerSports", { playerId: w.player, sportId: w.hockey, nameNormalized: "alder vance" });
+    });
+    const out = await run(w, { keep: { ...plan(w).keep, name: "ALDER VANCE" } });
+    expect(out.status).toBe("applied");
+    expect(out.reasons).toEqual([]);
+    const original = (await get(w, w.player)) as Doc<"players">;
+    expect(original.name).toBe("ALDER VANCE");
+    expect(original.nameNormalized).toBe("alder vance");
+    expect(await playerSportKeys(w, w.player)).toEqual(["alder vance"]);
   });
 });
 
@@ -591,6 +663,77 @@ describe("splitPlayer: cards", () => {
   });
 });
 
+describe("splitPlayer: the card cap", () => {
+  /** `primary` + `cameo` link rows on the player, all to one card (the count is of rows). */
+  async function manyCards(w: World, primary: number, cameo: number) {
+    await w.t.run(async (ctx) => {
+      const card = await printCard(ctx, w, { number: "1" });
+      for (let i = 0; i < primary; i++) {
+        await ctx.db.insert("cardPlayerLinks", { cardChecklistId: card, playerId: w.player, sportId: w.sport });
+      }
+      for (let i = 0; i < cameo; i++) {
+        await ctx.db.insert("cardSecondaryPlayerLinks", { cardChecklistId: card, playerId: w.player, sportId: w.sport });
+      }
+    });
+  }
+
+  test("1,001 card rows, primary and cameo mixed, is refused with the count and nothing changes", async () => {
+    const w = await world();
+    await manyCards(w, 600, 401);
+    const before = await snapshot(w);
+    const out = await run(w, { expect: { ...plan(w).expect, cards: 1001 } });
+    expect(out.status).toBe("refused");
+    expect(out.cards).toBe(1001);
+    expect(out.reasons).toEqual(["More than 1000 card rows point at this player; a split reads no more than that."]);
+    expect(out.people).toEqual([]);
+    expect(await snapshot(w)).toEqual(before);
+  });
+
+  test("exactly 1,000 card rows with a matching expect.cards applies", async () => {
+    const w = await world();
+    await manyCards(w, 600, 400);
+    const out = await run(w, { expect: { ...plan(w).expect, cards: 1000 } });
+    expect(out.status).toBe("applied");
+    expect(out.cards).toBe(1000);
+  });
+
+  test("exactly 1,000 card rows with a different expect.cards is refused as a mismatch", async () => {
+    const w = await world();
+    await manyCards(w, 1000, 0);
+    const out = await run(w, { expect: { ...plan(w).expect, cards: 999 } });
+    expect(out.status).toBe("refused");
+    expect(out.cards).toBe(1000);
+    expect(out.reasons[0]).toMatch(/1000 card rows point at this player; the plan expects 999/);
+  });
+});
+
+describe("splitPlayer: a failure after the original was written rolls everything back", () => {
+  test("a sport with no name fails after the original is rewritten; the call throws and nothing changed", async () => {
+    const w = await world();
+    await w.t.run(async (ctx) => ctx.db.patch(w.sport, { value: "  " }));
+    const before = await snapshot(w);
+    await expect(run(w)).rejects.toThrow(/sport is missing\. Nothing was changed/);
+    expect(await snapshot(w)).toEqual(before);
+    // The original still holds all four ids and both aliases.
+    expect(await idsOf(w, w.player)).toEqual([A, B, C, D].map((id) => `cfbdAthleteId:${id}`));
+  });
+
+  test("a second person that cannot be added undoes the first person and the original", async () => {
+    const w = await world();
+    const before = await snapshot(w);
+    await expect(
+      run(w, {
+        people: [
+          plan(w).people[0],
+          { name: "Z".repeat(500), aliases: [], cfbdIds: [C], teamYears: [] },
+        ],
+      }),
+    ).rejects.toThrow();
+    expect(await snapshot(w)).toEqual(before);
+    expect(await idsOf(w, w.player)).toEqual([A, B, C, D].map((id) => `cfbdAthleteId:${id}`));
+  });
+});
+
 describe("splitPlayer: the NFL man moves out (pro)", () => {
   async function nflWorld() {
     const w = await world({ nfl: true });
@@ -690,5 +833,31 @@ describe("splitPlayer: the NFL man moves out (pro)", () => {
     expect(other.reasons).toEqual(["A pro move is refused: the original also holds npbPlayerId."]);
     expect(await snapshot(w)).toEqual(before2);
     expect(before2.playerSourceIds.length).toBe(before.playerSourceIds.length + 1);
+  });
+  test("a pro move on a player holding external ids is refused with that reason", async () => {
+    const w = await nflWorld();
+    await w.t.run(async (ctx) => ctx.db.patch(w.player, { externalIds: { wikidataId: "Q1" } }));
+    const before = await snapshot(w);
+    const out = await run(w, proPlan(w));
+    expect(out.status).toBe("refused");
+    expect(out.reasons).toEqual(["A pro move is refused: the original holds external ids."]);
+    expect(await snapshot(w)).toEqual(before);
+  });
+
+  test("two pro entries are refused", async () => {
+    const w = await nflWorld();
+    const before = await snapshot(w);
+    const out = await run(
+      w,
+      proPlan(w, {
+        people: [
+          { name: "Alder Vance", aliases: [], cfbdIds: [A], pro: true, teamYears: [{ teamId: w.atl, fromYear: 2024, toYear: 2025 }] },
+          { name: "Alder Vance", aliases: [], cfbdIds: [B], pro: true, teamYears: [] },
+        ],
+      }),
+    );
+    expect(out.status).toBe("refused");
+    expect(out.reasons).toContain("Only one person can take the NFL ids.");
+    expect(await snapshot(w)).toEqual(before);
   });
 });

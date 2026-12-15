@@ -168,11 +168,14 @@ describe("after a split, the college night", () => {
       ),
     );
     expect(twoQuestions).toEqual([]);
-    // Each man got the season on his own row (his own first or extended stint).
-    for (const id of [w.player, newId]) {
-      const row = (await t.run(async (ctx) => ctx.db.get(id))) as Doc<"players">;
-      expect(row.teamYears?.some((s) => s.teamId === w.plinth && s.toYear === S)).toBe(true);
-    }
+    // Each man got the season on his own row: his own year, and this one.
+    const stintsOf = async (id: Id<"players">) =>
+      ((await t.run(async (ctx) => ctx.db.get(id))) as Doc<"players">).teamYears;
+    expect(await stintsOf(w.player)).toEqual([
+      { teamId: w.plinth, fromYear: S - 2, toYear: S - 2 },
+      { teamId: w.plinth, fromYear: S, toYear: S },
+    ]);
+    expect(await stintsOf(newId)).toEqual([{ teamId: w.plinth, fromYear: S - 1, toYear: S }]);
   });
 });
 
