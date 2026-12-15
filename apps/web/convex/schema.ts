@@ -19,6 +19,12 @@ import {
   footballSyncPassValidator,
   syncLastRunValidator,
 } from "./lib/footballSync/state";
+import {
+  basketballCoachHistoryValidator,
+  basketballLastRunValidator,
+  basketballSyncPassValidator,
+  wnbaRosterHistoryValidator,
+} from "./lib/basketballSync/state";
 import { npbSyncPassValidator } from "./lib/npbSync/state";
 import { tidyLookupEnrichmentValidator } from "./lib/tidyLookupEnrichment";
 
@@ -3714,6 +3720,12 @@ export default defineSchema({
       // NOT unique: a club spans NB era rows, so `by_npb_team_code` can return
       // several and the caller picks by season, exactly as with `cfbdTeamId`.
       npbTeamCode: v.optional(v.string()),
+      // NEO-834: ESPN's NBA and WNBA team ids, kept as text, a link only
+      // (guard: lib/sourceSlots.ts isEspnTeamId). One slot per league because
+      // ESPN's ids are league-scoped. NOT unique: a club spans NB era rows, so
+      // each index can return several and the caller picks by stint year.
+      espnNbaTeamId: v.optional(v.string()),
+      espnWnbaTeamId: v.optional(v.string()),
     })),
     lastUpdated: v.number(),
   })
@@ -3742,6 +3754,11 @@ export default defineSchema({
     // NEO-827: every NB era row carrying one npb.jp team code (the nightly
     // finds its club by code + season; the load script fills it).
     .index("by_npb_team_code", ["externalIds.npbTeamCode"])
+    // NEO-834: every NB era row carrying one ESPN NBA / WNBA team id (the
+    // nightly and the histories find their team by id + stint year; the link
+    // script fills it). Never query with `undefined`: every unlinked row sits there.
+    .index("by_espn_nba_team_id", ["externalIds.espnNbaTeamId"])
+    .index("by_espn_wnba_team_id", ["externalIds.espnWnbaTeamId"])
     // NEO-212: mirrors players.search_name. The entity-review wizard's team
     // pickers (and the team editor's) were the same 500-row fetch + client-side
     // `.includes()` filter that NEO-147 removed from the player typeahead —
@@ -4087,6 +4104,25 @@ export default defineSchema({
     lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
   })
     // The one read: a pass's row at the start of a run (cursor + lease) and at the end.
+    .index("by_pass", ["pass"]),
+
+  /**
+   * NEO-834 — the NBA / WNBA nightly's ops state. One row is one pass of one
+   * league, so a row's years never mix conventions (every season field is NB's
+   * stint year; `sourceSeason` is ESPN's own). Only `nbaRosters` holds the run
+   * lease: the nightly and the three one-time histories take that same lease.
+   * Internal only, NOT drained by the set-builder reset, and holding no
+   * NB-catalogue id.
+   */
+  basketballSyncState: defineTable({
+    pass: basketballSyncPassValidator,
+    lastSuccessStartedAt: v.optional(v.number()),
+    lastRun: v.optional(basketballLastRunValidator),
+    coachHistory: v.optional(basketballCoachHistoryValidator),
+    wnbaRosterHistory: v.optional(wnbaRosterHistoryValidator),
+    lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
+  })
+    // The one read: a pass's row at the start of a run and at the end.
     .index("by_pass", ["pass"]),
 
   // NEO-402 — a checklist fetch's player names that matched exactly one NB
