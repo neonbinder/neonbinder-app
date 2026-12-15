@@ -21,6 +21,7 @@ import {
 
 const reads: Array<{ name: string; args: unknown }> = [];
 let admin = true;
+let laneReady = true;
 let answers: Record<string, { targetIds: string[]; capped: boolean } | "fail" | undefined> = {};
 
 const socket = vi.hoisted(() => ({ query: vi.fn(), useQuery: vi.fn() }));
@@ -30,7 +31,9 @@ vi.mock("convex/react", () => ({ useQuery: socket.useQuery, useConvex: () => ({ 
 vi.mock("@/src/hooks/useOneOffQuery", () => {
   // One identity for every render, as the real lane's `query` has.
   const lane = {
-    ready: true,
+    get ready() {
+      return laneReady;
+    },
     query: (ref: never, args: unknown) => {
       reads.push({ name: getFunctionName(ref), args });
       const answer = answers[(args as { screen: string }).screen];
@@ -45,6 +48,7 @@ vi.mock("@/src/hooks/useIsAdmin", () => ({ useIsAdmin: () => ({ isAdmin: admin, 
 beforeEach(() => {
   reads.length = 0;
   admin = true;
+  laneReady = true;
   answers = {};
 });
 afterEach(cleanup);
@@ -132,6 +136,24 @@ describe("the MLB review counts read", () => {
     // A heavy read never rides the shared socket (NEO-845).
     expect(socket.useQuery).not.toHaveBeenCalled();
     expect(socket.query).not.toHaveBeenCalled();
+  });
+
+  it("holds an admin's reads until the lane is ready: nothing read, still loading, then one read per screen", async () => {
+    laneReady = false;
+    answers = {
+      players: { targetIds: ["p1"], capped: false },
+      teams: { targetIds: ["t1"], capped: false },
+    };
+    const { result, rerender } = renderHook(() => useRealMlbReviewCounts());
+    expect(result.current.loading).toBe(true);
+    rerender();
+    expect(reads).toEqual([]);
+    expect(result.current.loading).toBe(true);
+    laneReady = true;
+    rerender();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(reads).toHaveLength(2);
+    expect(reads.map((r) => (r.args as { screen: string }).screen).sort()).toEqual(["players", "teams"]);
   });
 
   it("is loading until both reads answer", async () => {

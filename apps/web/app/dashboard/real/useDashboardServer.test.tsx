@@ -128,7 +128,11 @@ describe("the dashboard's one-off reads", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     h.httpQuery.mockRejectedValue(new Error("boom"));
     const { result } = renderHook(() => useSalesRaw());
-    await waitFor(() => expect(result.current).toEqual({ dealer: false, orders: [], more: false }));
+    // The read goes twice (one retry after about a second) before it gives up.
+    await waitFor(() => expect(result.current).toEqual({ dealer: false, orders: [], more: false }), {
+      timeout: 4000,
+    });
+    expect(h.httpQuery).toHaveBeenCalledTimes(2);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(warn.mock.calls)).not.toContain("jwt-1");
   });
@@ -137,7 +141,11 @@ describe("the dashboard's one-off reads", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     h.getToken.mockResolvedValue(null);
     const { result } = renderHook(() => useSalesRaw());
-    await waitFor(() => expect(result.current).toEqual({ dealer: false, orders: [], more: false }));
+    await waitFor(() => expect(result.current).toEqual({ dealer: false, orders: [], more: false }), {
+      timeout: 4000,
+    });
+    // Asked twice (the retry too), and no request made without a token.
+    expect(h.getToken).toHaveBeenCalledTimes(2);
     expect(h.httpQuery).not.toHaveBeenCalled();
   });
 });

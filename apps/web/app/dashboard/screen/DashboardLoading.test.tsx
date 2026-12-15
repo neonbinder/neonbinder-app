@@ -13,6 +13,8 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it } from "vitest";
 import { getDashboard, type DashboardData, type DashSection } from "../fake-data";
 import DashboardScreen from "./DashboardScreen";
+import { MlbReviewProvider, type MlbReviewCounts } from "./mlbReview";
+import { SetsToBuildProvider } from "./setsToBuild";
 
 function wrapper({ children }: { children: ReactNode }) {
   return <MemoryRouter initialEntries={["/dashboard"]}>{children}</MemoryRouter>;
@@ -140,5 +142,45 @@ describe("DashboardScreen while sections load", () => {
     draw([], empty);
     const leading = heading("New on NeonBinder")!;
     expect(leading.compareDocumentPosition(heading("Your binders and boxes")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("the one status also counts an admin's tiles: it stays until the MLB review counts and the sets-to-build count have answered", () => {
+    const mlb = (loading: boolean): MlbReviewCounts => ({ players: undefined, teams: undefined, loading });
+    const tree = (m: MlbReviewCounts, sets: { loading: true } | { count: number; truncated: boolean }) => (
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <MlbReviewProvider value={m}>
+          <SetsToBuildProvider value={sets}>
+            <DashboardScreen data={{ ...getDashboard(), loading: new Set<DashSection>() }} />
+          </SetsToBuildProvider>
+        </MlbReviewProvider>
+      </MemoryRouter>
+    );
+    const { rerender } = render(tree(mlb(true), { loading: true }));
+    expect(screen.getAllByRole("status").filter((el) => el.textContent === "Loading your dashboard.")).toHaveLength(1);
+    // The MLB counts answered, the sets-to-build count has not.
+    rerender(tree(mlb(false), { loading: true }));
+    expect(screen.getAllByText("Loading your dashboard.")).toHaveLength(1);
+    // The sets-to-build count answered, the MLB counts have not.
+    rerender(tree(mlb(true), { count: 3, truncated: false }));
+    expect(screen.getAllByText("Loading your dashboard.")).toHaveLength(1);
+    rerender(tree(mlb(false), { count: 3, truncated: false }));
+    expect(screen.queryByText("Loading your dashboard.")).toBeNull();
+  });
+
+  it("the binders region is the same element before and after the load: aria-busy goes, the heading stays", () => {
+    const { rerender } = render(<DashboardScreen data={{ ...getDashboard(), loading: new Set<DashSection>(["binders"]) }} />, { wrapper });
+    const before = screen.getByRole("region", { name: "Your binders and boxes" });
+    const headingBefore = heading("Your binders and boxes");
+    expect(before.getAttribute("aria-busy")).toBe("true");
+    rerender(<DashboardScreen data={{ ...getDashboard(), loading: new Set<DashSection>() }} />);
+    const after = screen.getByRole("region", { name: "Your binders and boxes" });
+    expect(after).toBe(before);
+    expect(after.hasAttribute("aria-busy")).toBe(false);
+    expect(heading("Your binders and boxes")).toBe(headingBefore);
+  });
+
+  it("an account with no binders draws no binders region once loaded", () => {
+    draw([], { binders: [] });
+    expect(screen.queryByRole("region", { name: /Your binders/ })).toBeNull();
   });
 });

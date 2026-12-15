@@ -15,6 +15,13 @@
  * made per read for the same reason: nothing shared to race on. The token is
  * never logged. `ready` is false until Clerk has loaded and the user is signed
  * in; a caller waits for it.
+ *
+ * One retry. A read over plain HTTP has no socket to reconnect for it, so one
+ * blip (a dropped request, a server error, a token Clerk had not refreshed yet,
+ * `getToken` throwing) would otherwise leave a dashboard section empty. On any
+ * failure the read waits about a second and goes once more, and the retry asks
+ * Clerk with `skipCache: true` (both token paths), so a stale cached token is
+ * not sent twice. A second failure rejects, as a single attempt always did.
  */
 
 import { useAuth } from "@clerk/clerk-react";
@@ -27,6 +34,9 @@ export type OneOffQuery = <Q extends FunctionReference<"query">>(
   ...args: OptionalRestArgs<Q>
 ) => Promise<FunctionReturnType<Q>>;
 
+/** How long a failed read waits before its one retry. */
+const RETRY_DELAY_MS = 1000;
+
 export function useOneOffQuery(): { query: OneOffQuery; ready: boolean } {
   const { isLoaded, isSignedIn, getToken, sessionClaims } = useAuth();
   // Read through a ref, so `query` keeps one identity and a caller's effect does not start over on a render.
@@ -34,13 +44,24 @@ export function useOneOffQuery(): { query: OneOffQuery; ready: boolean } {
   auth.current = { getToken, sessionClaims };
 
   const query = useCallback(async (ref: FunctionReference<"query">, ...args: unknown[]) => {
-    const { getToken: token, sessionClaims: claims } = auth.current;
-    // The same choice the provider makes: the session's own token when it is already the convex one.
-    const jwt = claims?.aud === "convex" ? await token() : await token({ template: "convex" });
-    if (!jwt) throw new Error("No sign-in token for a one-off read.");
-    const client = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
-    client.setAuth(jwt);
-    return client.query(ref, ...(args as [Record<string, unknown>]));
+    const attempt = async (skipCache: boolean) => {
+      const { getToken: token, sessionClaims: claims } = auth.current;
+      // The same choice the provider makes: the session's own token when it is already the convex one.
+      const jwt =
+        claims?.aud === "convex"
+          ? await (skipCache ? token({ skipCache: true }) : token())
+          : await token(skipCache ? { template: "convex", skipCache: true } : { template: "convex" });
+      if (!jwt) throw new Error("No sign-in token for a one-off read.");
+      const client = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
+      client.setAuth(jwt);
+      return client.query(ref, ...(args as [Record<string, unknown>]));
+    };
+    try {
+      return await attempt(false);
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+      return attempt(true);
+    }
   }, []) as OneOffQuery;
 
   return { query, ready: isLoaded && isSignedIn === true };

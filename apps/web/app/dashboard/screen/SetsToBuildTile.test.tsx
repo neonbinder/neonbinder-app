@@ -12,12 +12,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => {
   const query = vi.fn();
   const oneOff = vi.fn();
-  return { admin: true, query, oneOff, client: { query } };
+  return { admin: true, ready: true, query, oneOff, client: { query } };
 });
 
 vi.mock("convex/react", () => ({ useConvex: () => mocks.client }));
 vi.mock("@/src/hooks/useOneOffQuery", () => {
-  const lane = { query: (...args: unknown[]) => mocks.oneOff(...args), ready: true };
+  const lane = {
+    query: (...args: unknown[]) => mocks.oneOff(...args),
+    get ready() {
+      return mocks.ready;
+    },
+  };
   return { useOneOffQuery: () => lane };
 });
 vi.mock("@/convex/_generated/api", () => ({ api: { setsToBuild: { setsToBuild: "setsToBuild:setsToBuild" } } }));
@@ -29,6 +34,7 @@ import { SETS_TO_BUILD_HREF, SetsToBuildProvider, type SetsToBuildCount, type Se
 
 beforeEach(() => {
   mocks.admin = true;
+  mocks.ready = true;
   mocks.query.mockReset();
   mocks.oneOff.mockReset();
 });
@@ -98,6 +104,20 @@ describe("the real sets-to-build count", () => {
     expect(mocks.oneOff).toHaveBeenCalledTimes(1);
     // The walk is heavy: it never goes over the shared socket, where it would hold every subscription back.
     expect(mocks.query).not.toHaveBeenCalled();
+  });
+
+  it("holds an admin's read until the lane is ready: nothing read, still loading, then exactly one read", async () => {
+    mocks.ready = false;
+    mocks.oneOff.mockResolvedValue({ sets: [], total: 5, capped: false, truncated: false });
+    const { result, rerender } = renderHook(() => useRealSetsToBuildCount());
+    expect(result.current).toEqual({ loading: true });
+    rerender();
+    expect(mocks.oneOff).not.toHaveBeenCalled();
+    expect(result.current).toEqual({ loading: true });
+    mocks.ready = true;
+    rerender();
+    await waitFor(() => expect(result.current).toEqual({ count: 5, truncated: false }));
+    expect(mocks.oneOff).toHaveBeenCalledTimes(1);
   });
 
   it("draws nothing once a read fails (the reason goes to the console)", async () => {

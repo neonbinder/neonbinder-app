@@ -52,6 +52,7 @@ import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
+import { mapBounded, settleAll } from "./lib/boundedConcurrency";
 import { parseYear } from "./lib/selectorAncestry";
 import {
   BLOCKED_NO_BASE,
@@ -160,8 +161,9 @@ async function currentYearBscSets(
       .take(MAX_BRANDS_PER_YEAR + 1);
     if (brands.length > MAX_BRANDS_PER_YEAR) yearTruncated = true;
 
-    const setsByBrand = await Promise.all(
-      brands.slice(0, MAX_BRANDS_PER_YEAR).map(async (brand) => {
+    const setsByBrand = await mapBounded(
+      brands.slice(0, MAX_BRANDS_PER_YEAR),
+      async (brand) => {
         const sets = await ctx.db
           .query("selectorOptions")
           .withIndex("by_level_and_parent", (q) =>
@@ -169,7 +171,7 @@ async function currentYearBscSets(
           )
           .take(MAX_SETS_PER_BRAND + 1);
         return { brand, sets };
-      }),
+      },
     );
     for (const { brand, sets } of setsByBrand) {
       if (sets.length > MAX_SETS_PER_BRAND) yearTruncated = true;
@@ -352,19 +354,17 @@ export const setsToBuild = query({
     // after another in candidate order (which sets get probed before the budget
     // runs out depends on it). `isListed` is read in candidate order, so
     // `listed` is exactly what the sequential loop built.
-    const variantTypesOf = await Promise.all(
-      candidates.map((candidate) =>
-        ctx.db
-          .query("selectorOptions")
-          .withIndex("by_level_and_parent", (q) =>
-            q.eq("level", "variantType").eq("parentId", candidate.set._id),
-          )
-          .take(MAX_VARIANT_TYPES_PER_SET + 1),
-      ),
+    const variantTypesOf = await mapBounded(candidates, (candidate) =>
+      ctx.db
+        .query("selectorOptions")
+        .withIndex("by_level_and_parent", (q) =>
+          q.eq("level", "variantType").eq("parentId", candidate.set._id),
+        )
+        .take(MAX_VARIANT_TYPES_PER_SET + 1),
     );
 
     const isListed: boolean[] = candidates.map(() => false);
-    const baseProbes: Promise<void>[] = [];
+    const baseProbes: { index: number; baseId: Id<"selectorOptions"> }[] = [];
     const noBase: { index: number; variantTypes: Row[] }[] = [];
     candidates.forEach((candidate, index) => {
       const variantTypes = variantTypesOf[index];
@@ -379,19 +379,16 @@ export const setsToBuild = query({
         return;
       }
       // Jason, 2026-12-10: any one card from the Base is enough.
-      const baseId = picked.base._id;
-      baseProbes.push(
-        ctx.db
+      baseProbes.push({ index, baseId: picked.base._id });
+    });
+    await settleAll([
+      mapBounded(baseProbes, async ({ index, baseId }) => {
+        const probe = await ctx.db
           .query("cardChecklist")
           .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", baseId))
-          .first()
-          .then((probe) => {
-            isListed[index] = probe === null || !cardIsBscLinked(probe);
-          }),
-      );
-    });
-    await Promise.all([
-      Promise.all(baseProbes),
+          .first();
+        isListed[index] = probe === null || !cardIsBscLinked(probe);
+      }),
       (async () => {
         for (const { index, variantTypes } of noBase) {
           isListed[index] = !(await noBaseHasLinkedCard(ctx, variantTypes, probeBudget));

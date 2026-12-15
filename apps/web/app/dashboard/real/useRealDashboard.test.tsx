@@ -8,7 +8,7 @@ import { demoCard } from "@/app/collection/final/data/demoStore";
 import type { Card, CollectionSummary, Container, ContainerCopies, Copy, SetRef, Want } from "@/app/collection/final/data/types";
 import { RUN_PARAM } from "@/app/collection/final/intake/RealAddCardsTab";
 import { toDash } from "../dash-card";
-import { bindersOf as demoBindersOf, getDashboard } from "../fake-data";
+import { bindersOf as demoBindersOf, getDashboard, type DashboardData } from "../fake-data";
 import DashboardScreen from "../screen/DashboardScreen";
 import { PocketTitle } from "../screen/PocketPage";
 import { pageCount, POCKETS_PER_PAGE, shelfOrder } from "../screen/shelf-model";
@@ -87,6 +87,8 @@ const store = vi.hoisted(() => ({
   trade: undefined as ContainerCopies | undefined,
   tradeLimits: [] as (number | undefined)[],
   building: [] as SetRef[] | undefined,
+  /** NEO-845: a card read held pending (the map answers `undefined`) when this says so for the ids asked. */
+  cardsHeld: null as ((ids: readonly string[]) => boolean) | null,
 }));
 
 // The dashboard's own Convex reads (`./useDashboardServer`), answered by the test.
@@ -163,6 +165,7 @@ vi.mock("@/app/collection/final/data/store", async (importOriginal) => {
 vi.mock("@/app/collection/final/binders/hooks", () => ({
   useCardMap: (ids: readonly string[] | null) => {
     if (ids === null) return undefined;
+    if (store.cardsHeld?.(ids)) return undefined;
     const map = new Map<string, Card>();
     for (const id of ids) {
       const card = demoCard(id);
@@ -223,6 +226,7 @@ beforeEach(() => {
   store.trade = undefined;
   store.tradeLimits = [];
   store.building = [];
+  store.cardsHeld = null;
   // NEO-845: every section draws once its own read has answered, so every read answers (empty) unless a test holds it pending.
   server.since = null;
   server.fresh = undefined;
@@ -1715,5 +1719,108 @@ describe("useRealDashboard: sections fill in on their own", () => {
     rerender();
     expect(result.current.loading?.has("pulls")).toBe(false);
     expect(result.current.additions).toEqual([]);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-845: a section's card hydration holds only the sections that draw those cards
+// ───────────────────────────────────────────────────────────────────────────
+
+describe("useRealDashboard: card hydration is held per section", () => {
+  // One card for each list, so a held read names exactly one section's cards.
+  const [saleCard, syncCard, chaseCard, freshCard, ownedCard, neededCard, fitCard, intakeCard] = base8;
+  const smart = container({
+    id: "smart",
+    name: "Contenders",
+    smartRule: { version: 1, match: "all", terms: [{ test: { kind: "set", setIds: [contenders.id] } }] },
+    ruleNames: { [contenders.id]: "1996 Playoff Contenders" },
+  });
+  const drawHook = () => renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
+  const loadingOf = (data: DashboardData) => [...(data.loading ?? [])].sort();
+  const holding = (card: Card) => (ids: readonly string[]) => ids.includes(card.id);
+
+  function ready() {
+    store.containers = [container({ id: "main", system: "main", name: "Main", count: { copies: 3, lines: 3 } }), smart];
+    store.summary = SUMMARY;
+    store.wants = [{ cardId: chaseCard.id, binderId: "main", lastUpdated: 1 }];
+    store.building = [contenders];
+    server.boards = new Map([[contenders.id, board(1, [ownedCard, neededCard])]]);
+    server.since = 1;
+    server.fresh = { lines: [{ homeId: "main", cardId: freshCard.id, filedAt: 2 }], truncated: false } as unknown as NewSinceRaw;
+    server.sales = { dealer: true, orders: [saleRaw({ lines: [{ cardId: saleCard.id as never, quantity: 1 }] })], more: false };
+    server.sync = {
+      pending: [],
+      sets: [
+        {
+          platform: "ebay",
+          variantId: "v1",
+          setLabel: "1996 Playoff Contenders Base",
+          failed: false,
+          heldBack: 1,
+          cards: [{ cardId: syncCard.id, reason: "noPrice" }],
+        },
+      ],
+      more: false,
+    } as unknown as SyncAlertsRaw;
+    server.couldFit = new Map([["smart", { cardIds: [fitCard.id] as never, more: false }]]);
+    server.intake = {
+      needsYou: 1,
+      unidentified: 0,
+      runs: [
+        {
+          runId: "run-1" as never,
+          homeName: "Show box",
+          side: "inventory",
+          needsYou: 1,
+          unidentified: 0,
+          lastActivityAt: Date.now(),
+          guesses: [intakeCard.id as never],
+        },
+      ],
+      sortedThisWeek: 0,
+      truncated: false,
+    };
+  }
+
+  it("with every card read answered, nothing is loading", () => {
+    ready();
+    expect(loadingOf(drawHook().result.current)).toEqual([]);
+  });
+
+  it("a want starred, so the chase's cards are read again: the want list and the binders stay, nothing loads", () => {
+    ready();
+    const { result, rerender } = drawHook();
+    const wantList = result.current.wantList;
+    const binders = result.current.binders;
+    expect(wantList.map((w) => w.id)).toEqual([chaseCard.id]);
+    expect(binders!.length).toBeGreaterThan(0);
+
+    store.wants = [...(store.wants ?? []), { cardId: freshCard.id, binderId: "main", lastUpdated: 2 }];
+    store.cardsHeld = holding(freshCard);
+    rerender();
+    expect(loadingOf(result.current)).toEqual([]);
+    expect(result.current.wantList).toBe(wantList);
+    expect(result.current.binders!.map((b) => b.id)).toEqual(binders!.map((b) => b.id));
+
+    // The cards arrive: the starred card leads, the older one follows.
+    store.cardsHeld = null;
+    rerender();
+    expect(result.current.wantList.map((w) => w.id)).toEqual([freshCard.id, chaseCard.id]);
+    expect(loadingOf(result.current)).toEqual([]);
+  });
+
+  const HELD: Array<[string, Card, string[]]> = [
+    ["the sale cards", saleCard, ["look", "sales", "summary"]],
+    ["the sync cards", syncCard, ["sync"]],
+    ["the chase cards", chaseCard, ["boards", "chase", "couldFit", "hopper", "rail"]],
+    ["the fresh cards", freshCard, ["binders", "boards", "couldFit", "rail", "summary"]],
+    ["the board cards", neededCard, ["boards", "summary"]],
+    ["the could-fit cards", fitCard, ["couldFit"]],
+    ["the intake cards", intakeCard, ["hopper"]],
+  ];
+  it.each(HELD)("with %s held pending, only the sections that draw them load", (_name, card, sections) => {
+    ready();
+    store.cardsHeld = holding(card);
+    expect(loadingOf(drawHook().result.current)).toEqual([...sections].sort());
   });
 });

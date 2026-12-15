@@ -17,6 +17,8 @@ import { Pending, PendingLine, PendingSpines } from "./Skeleton";
 import CrewDesk from "./CrewDesk";
 import MlbReviewTiles from "./MlbReviewTiles";
 import SetsToBuildTile from "./SetsToBuildTile";
+import { useMlbReviewCounts } from "./mlbReview";
+import { useSetsToBuildCount } from "./setsToBuild";
 import UsageCounts from "./UsageCounts";
 import { CollectionStarter, InventoryStarter } from "./Starters";
 import SyncStatus from "./SyncStatus";
@@ -217,6 +219,11 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
 
   // A section still loading draws its skeleton and nothing of its data (NEO-845); none loads in the demo.
   const waiting = (section: DashSection) => data.loading?.has(section) ?? false;
+  // The page's one status also covers the admin tiles, which load outside `data` (a non-admin's never do).
+  const mlbLoading = useMlbReviewCounts()?.loading ?? false;
+  const setsToBuild = useSetsToBuildCount();
+  const setsLoading = setsToBuild !== null && "loading" in setsToBuild;
+  const pageLoading = (data.loading?.size ?? 0) > 0 || mlbLoading || setsLoading;
 
   // Each section only when the data fills it.
   const scoreboard =
@@ -271,7 +278,7 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
       {/* The page's one loading status (NEO-845): always mounted on the signed-in page, so it is announced once. */}
       {data.loading && (
         <p role="status" className="sr-only">
-          {data.loading.size > 0 ? "Loading your dashboard." : ""}
+          {pageLoading ? "Loading your dashboard." : ""}
         </p>
       )}
       <header>
@@ -302,52 +309,52 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
       {/* An admin's usage counts (NEO-787), right below anything that needs action: the signed-in page's only. */}
       <UsageCounts />
 
-      {waiting("binders") && (
-        <section aria-labelledby="cb-binders-heading" aria-busy="true">
-          <div className="grid gap-x-8 gap-y-4 xl:grid-cols-[minmax(0,1fr)_29rem]">
-            <div className="min-w-0 space-y-4">
-              <BlockHeading id="cb-binders-heading">{boxes.length > 0 ? "Your binders and boxes" : "Your binders"}</BlockHeading>
-              <PendingSpines />
+      {/* One <section> for loading and loaded (NEO-845), so the region and its heading are not unmounted when the data arrives. An account with no binders draws nothing once loaded. */}
+      {(waiting("binders") || binders.length > 0) && (
+        <section aria-labelledby="cb-binders-heading" aria-busy={waiting("binders") ? "true" : undefined}>
+          {waiting("binders") ? (
+            <div className="grid gap-x-8 gap-y-4 xl:grid-cols-[minmax(0,1fr)_29rem]">
+              <div className="min-w-0 space-y-4">
+                <BlockHeading id="cb-binders-heading">{boxes.length > 0 ? "Your binders and boxes" : "Your binders"}</BlockHeading>
+                <PendingSpines />
+              </div>
+              <Pending className="hidden h-72 xl:block" />
             </div>
-            <Pending className="hidden h-72 xl:block" />
-          </div>
-        </section>
-      )}
-      {!waiting("binders") && binders.length > 0 && (
-        <section aria-labelledby="cb-binders-heading">
-          {/* Beside xl, a grid: the heading and the open binder's title share the top row; the shelves and the
-              page share the row below and stretch to its height, so the page ends level with the bottom shelf.
-              Stacked, the source order reads top to bottom: heading, shelves, title, page. */}
-          <div className="grid gap-x-8 gap-y-4 xl:grid-cols-[minmax(0,1fr)_29rem] xl:items-stretch">
-            <div className="min-w-0 xl:col-start-1 xl:row-start-1">
-              <BlockHeading id="cb-binders-heading">
-                {boxes.length > 0 ? "Your binders and boxes" : "Your binders"}
-              </BlockHeading>
+          ) : (
+            <div className="grid gap-x-8 gap-y-4 xl:grid-cols-[minmax(0,1fr)_29rem] xl:items-stretch">
+              {/* Beside xl, a grid: the heading and the open binder's title share the top row; the shelves and the
+                  page share the row below and stretch to its height, so the page ends level with the bottom shelf.
+                  Stacked, the source order reads top to bottom: heading, shelves, title, page. */}
+              <div className="min-w-0 xl:col-start-1 xl:row-start-1">
+                <BlockHeading id="cb-binders-heading">
+                  {boxes.length > 0 ? "Your binders and boxes" : "Your binders"}
+                </BlockHeading>
+              </div>
+              <div className="dash-shelves min-w-0 xl:col-start-1 xl:row-start-2">
+                <Shelf
+                  binders={binders}
+                  openId={openId}
+                  pocketId={POCKET_ID}
+                  onOpen={openBinder}
+                  onClose={closeBinder}
+                  starter={starter}
+                  boxes={boxes}
+                />
+              </div>
+              <div className="min-w-0 xl:col-start-2 xl:row-start-1">
+                {open ? <PocketTitle binder={open} headingRef={headingRef} /> : <WaitingTitle />}
+              </div>
+              <div id={POCKET_ID} className="flex min-w-0 scroll-mt-24 flex-col xl:col-start-2 xl:row-start-2">
+                {!open ? (
+                  <ClosedCover binder={binders[0]} onOpen={openBinder} />
+                ) : openEmpty ? (
+                  <EmptyCover key={open.id} binder={open} />
+                ) : (
+                  <PocketPage key={open.id} binder={open} page={page} onPage={turnPage} />
+                )}
+              </div>
             </div>
-            <div className="dash-shelves min-w-0 xl:col-start-1 xl:row-start-2">
-              <Shelf
-                binders={binders}
-                openId={openId}
-                pocketId={POCKET_ID}
-                onOpen={openBinder}
-                onClose={closeBinder}
-                starter={starter}
-                boxes={boxes}
-              />
-            </div>
-            <div className="min-w-0 xl:col-start-2 xl:row-start-1">
-              {open ? <PocketTitle binder={open} headingRef={headingRef} /> : <WaitingTitle />}
-            </div>
-            <div id={POCKET_ID} className="flex min-w-0 scroll-mt-24 flex-col xl:col-start-2 xl:row-start-2">
-              {!open ? (
-                <ClosedCover binder={binders[0]} onOpen={openBinder} />
-              ) : openEmpty ? (
-                <EmptyCover key={open.id} binder={open} />
-              ) : (
-                <PocketPage key={open.id} binder={open} page={page} onPage={turnPage} />
-              )}
-            </div>
-          </div>
+          )}
         </section>
       )}
 
