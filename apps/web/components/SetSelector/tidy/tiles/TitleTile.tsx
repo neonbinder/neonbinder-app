@@ -146,12 +146,15 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   // stays open on it if it is still over; one the operator opened (Edit title,
   // a focus, a Regenerate that came back over) stays open. Typed words and a
   // put-back (both `typedOwn`) are never replaced. A focused box is never closed
-  // (focus sets `openedByOperator`), so focus cannot fall to the page here.
+  // (focus sets `openedByOperator`), so focus cannot fall to the page here. A
+  // save in flight keeps the box open too: Regenerate's first write changes
+  // `stored` while its second is still going, and the save closes the box itself
+  // when it finishes.
   const [storedSeen, setStoredSeen] = useState(stored);
   if (storedSeen !== stored) {
     setStoredSeen(stored);
     if (draft !== null && !typedOwn) {
-      setDraft(openedByOperator || over ? stored : null);
+      setDraft(openedByOperator || over || busy ? stored : null);
       setFitsNow(false);
       setOverByKeystroke(false);
     }
@@ -266,6 +269,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
       // The box is the saved title again: the next Shorten previews into it.
       setTypedOwn(false);
       setFitsNow(false);
+      setOverByKeystroke(false);
       setOpenedByOperator(false);
     } finally {
       setSetNameBusy(false);
@@ -448,7 +452,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
       {/* Mounted for the life of the tile, so the sentence is a change to a live
           region that is already in the page. */}
       <p role="status" aria-atomic="true" className="text-xs text-neon-blue-text empty:hidden">
-        {preview.confirming ? "Regenerate again to replace the title you have typed." : ""}
+        {preview.confirming && editing && text !== stored ? "Regenerate again to replace the title you have typed." : ""}
       </p>
 
       {/* The stored title is the generated one and fits only because the set name

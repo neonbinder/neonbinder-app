@@ -1516,6 +1516,137 @@ describe("TitleTile: a title in the box over 80 holds the walk's Save & next (NE
     expect(live).toBe(1);
   });
 
+  it("applying a set name forgets the keystroke too: the next over-80 preview is a status, not an alert (NEO-839)", async () => {
+    const WORDS = "Chrome Update Series Extended Edition Collection Anniversary Platinum Sapphire Refractor Box";
+    previewResult = { title: SHORT, coreFits: true, dropped: [], inputs: { ...inputs, setName: WORDS } };
+    mountInWalk(cardOf("c1"));
+    fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    // Typing past 80 is announced as an alert.
+    fireEvent.change(titleField(), { target: { value: LONG } });
+    expect(screen.getByText("Over the limit, so it opens ready to edit.").getAttribute("role")).toBe("alert");
+    const shorten = () => fireEvent.click(screen.getByRole("button", { name: "Shorten the set name for every card" }));
+    shorten();
+    fireEvent.change(screen.getByLabelText("Set name in titles"), { target: { value: "TC Update" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save and apply to all 1 card" }));
+    });
+    expect(mockApplySetName).toHaveBeenCalled();
+    shorten();
+    fireEvent.change(screen.getByLabelText("Set name in titles"), { target: { value: WORDS } });
+    // The preview, not a keystroke, put the title over: a status, said politely.
+    expect(screen.getByText("Over the limit, so it opens ready to edit.").getAttribute("role")).toBe("status");
+  });
+
+  describe("a Regenerate in flight keeps the box open until it has finished (NEO-839)", () => {
+    const REBUILT = "2024 Topps Chrome Update Aaron Judge RC rebuilt";
+    let releaseSecond: (() => void) | undefined;
+    let failSecond: (() => void) | undefined;
+    beforeEach(() => {
+      releaseSecond = undefined;
+      failSecond = undefined;
+      previewResult = { title: REBUILT, coreFits: true, dropped: [], inputs };
+      mockUpdateCard.mockImplementation((args: Record<string, unknown>) =>
+        args.regenerateDescription
+          ? new Promise((resolve, reject) => {
+              releaseSecond = () => resolve(null);
+              failSecond = () => reject(new Error("description failed"));
+            })
+          : Promise.resolve(null),
+      );
+    });
+
+    it("the first write changes the stored title: the box stays, Saving, then closes when the second write lands", async () => {
+      const view = mountInWalk(cardOf("c1"));
+      await regenerate();
+      expect(mockUpdateCard).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("button", { name: "Saving…" })).toBeTruthy();
+      // The first write reaches the page: the stored title is now the rebuilt one.
+      view.rerender(inWalk(cardOf("c1", { listingTitle: REBUILT })));
+      expect(titleField().value).toBe(REBUILT);
+      expect(screen.getByRole("button", { name: "Saving…" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Edit title" })).toBeNull();
+      await act(async () => {
+        releaseSecond?.();
+      });
+      expect(screen.queryByLabelText("Card title for #USC118")).toBeNull();
+      expect(screen.getByRole("button", { name: "Edit title" })).toBeTruthy();
+      expect(screen.getByText(REBUILT)).toBeTruthy();
+    });
+
+    it("a description rebuild that fails still closes the box, and leaves nothing open", async () => {
+      const view = mountInWalk(cardOf("c1"));
+      await regenerate();
+      view.rerender(inWalk(cardOf("c1", { listingTitle: REBUILT })));
+      expect(titleField().value).toBe(REBUILT);
+      await act(async () => {
+        failSecond?.();
+      });
+      expect(screen.queryByLabelText("Card title for #USC118")).toBeNull();
+      expect(screen.getByRole("button", { name: "Edit title" })).toBeTruthy();
+      expect(screen.queryAllByRole("alert").every((el) => el.textContent === "")).toBe(true);
+      expect(screen.getByTestId("walk").getAttribute("data-inline-open")).toBe("no");
+    });
+
+    it("a first write that fails leaves the box open on the title, with the refusal, not Saving", async () => {
+      mockUpdateCard.mockImplementation(() => Promise.reject(new Error("nope")));
+      mountInWalk(cardOf("c1"));
+      await regenerate();
+      expect(titleField().value).toBe(REBUILT);
+      expect(screen.getByRole("button", { name: "Save title" })).toBeTruthy();
+      expect(screen.getAllByRole("alert").length).toBeGreaterThan(0);
+    });
+
+    it("an editor that is not saving still closes when the stored title changes under it", () => {
+      const view = mountInWalk(cardOf("c1", { listingTitle: LONG }), attn({ level: "fix", kind: "titleOverLimit" }));
+      view.rerender(inWalk(cardOf("c1", { listingTitle: "2024 Topps Chrome Update Aaron Judge RC" }), none));
+      expect(screen.queryByLabelText("Card title for #USC118")).toBeNull();
+    });
+  });
+
+  describe("the Regenerate confirmation lasts only as long as the draft it is about (NEO-839)", () => {
+    const CONFIRM = "Regenerate again to replace the title you have typed.";
+    const askConfirm = () => {
+      fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+      fireEvent.change(titleField(), { target: { value: "My own wording" } });
+      fireEvent.click(screen.getByRole("button", { name: "Regenerate card title" }));
+      expect(screen.getByText(CONFIRM)).toBeTruthy();
+    };
+
+    it("goes when Esc closes the editor on the typed words", () => {
+      mountInWalk(cardOf("c1"));
+      askConfirm();
+      fireEvent.keyDown(titleField(), { key: "Escape" });
+      expect(screen.queryByLabelText("Card title for #USC118")).toBeNull();
+      expect(screen.queryByText(CONFIRM)).toBeNull();
+    });
+
+    it("goes when the typed words are saved", async () => {
+      mountInWalk(cardOf("c1"));
+      askConfirm();
+      await act(async () => {
+        fireEvent.keyDown(titleField(), { key: "Enter" });
+      });
+      expect(mockUpdateCard).toHaveBeenCalledWith({ id: "c1", listingTitle: "My own wording" });
+      expect(screen.queryByText(CONFIRM)).toBeNull();
+    });
+
+    it("goes when the stored title becomes the very words in the box", () => {
+      const view = mountInWalk(cardOf("c1"));
+      askConfirm();
+      view.rerender(inWalk(cardOf("c1", { listingTitle: "My own wording" })));
+      expect(titleField().value).toBe("My own wording");
+      expect(screen.queryByText(CONFIRM)).toBeNull();
+    });
+
+    it("stays while the typed words differ from the stored title, even as it changes", () => {
+      const view = mountInWalk(cardOf("c1"));
+      askConfirm();
+      view.rerender(inWalk(cardOf("c1", { listingTitle: "2024 Topps Chrome Update Aaron Judge RC" })));
+      expect(titleField().value).toBe("My own wording");
+      expect(screen.getByText(CONFIRM)).toBeTruthy();
+    });
+  });
+
   it("outside a walk it is a no-op", async () => {
     renderTile(cardOf("c1"));
     await regenerate();
