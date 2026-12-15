@@ -1,59 +1,62 @@
 // NEO-452 (R1): Add cards takes photos at any time and holds them in the browser
 // until the run is set up, then sends them on its own. Nothing is uploaded and no
-// run exists until the run has a set (and, for a box that lists, a price).
+// run exists until the run has a set and, for a box, the set has a common price
+// (NEO-844: every box, every collector).
 //
 // Two halves of the one feature:
-//   1. A box that does not list. Its Defaults carry a Min price, and a button
-//      beside it, "Save as common price", turns that Min price into the
-//      collector's own common price for the set picked. The button is
-//      aria-disabled (still a Tab stop) while the field is blank; with a price
-//      typed, one press saves it, the status line says so with an Undo, the Min
-//      price goes blank (it is the common price now, not each copy's own floor;
-//      a different price typed next reads "Replace $0.75 common price", proof it
-//      landed), and Undo puts the Min price back and takes the common price off
-//      again. A box
-//      that does not list gets no price warning; the button is there anyway.
-//   2. The Main binder. A photo pair dropped with no set picked shows no price
-//      warning, puts no `run=` on the URL and sits in a tray ("2 photos waiting.
-//      Pick a set and they're off."). Remove photos empties the tray and moves
-//      focus to the drop zone, and the same files can be dropped again. A trip to
-//      the Checklists tab and Back keeps the tray. Picking the set starts the run
-//      on its own: "Sent 2 photos." with `run=` on the URL. "Done adding photos"
-//      then closes the run so its batch slot frees.
+//   1. A box that does not list, so no marketplace rule is in play. Its set starts
+//      with no common price: the run bar says so ("Price tag first! <set> has no
+//      common price yet. Set one and your photos go up.") with the choices in the
+//      note. With no photos waiting, setting one clears the note, puts the keyboard
+//      on the drop zone and starts nothing. Cleared again, the note is back, and two
+//      photos dropped sit in the tray ("2 photos waiting on a price."), no `run=` on
+//      the URL, the scanner held for the same reason. A Min price typed in Defaults
+//      is only these copies' own price: it unlocks nothing. 25¢ from the note sends
+//      the photos by themselves, and the run keeps its Min price.
+//   2. The Main binder, with that common price cleared again: a binder never asks
+//      for one. A photo pair dropped with no set picked shows no price note, puts no
+//      `run=` on the URL and sits in a tray ("2 photos waiting. Pick a set and
+//      they're off."). Remove photos empties the tray and moves focus to the drop
+//      zone, and the same files can be dropped again. A trip to the Checklists tab
+//      and Back keeps the tray. Picking the set starts the run on its own: "Sent 2
+//      photos." with `run=` on the URL. "Done adding photos" then closes the run so
+//      its batch slot frees.
 //
 // NEO-750 rides both halves, because each already has a set picked: once a set
 // is picked, Add cards shows that set's checklist (the Checklists tab's own) as
 // its last block, named "Checklist, <set>", and it works on the run's home.
-//   - Box half (no run): it sits under the drop zone; it reads "Adding to
+//   - Box half (no run yet): it sits under the drop zone; it reads "Adding to
 //     <box>" with no "Adding to" picker; a count typed in a row lands in that
-//     box ("Boxed 1 more ... 1 in <box>."); another box in "Put them in this
-//     box" moves the whole checklist there without a reload or `box=`; back on
-//     the box the row still counts 1, then goes back to 0. "Not in <box>" leaves
-//     out exactly the boxed row. Details opens the page's card drawer (`detail=`
-//     pushed) and Back closes it. Last, with the whole list on All, the list
-//     scrolls inside its own box (proved, then read by axe page-wide, light and
-//     dark) and Tab from the range field still reaches its first row.
+//     box ("Boxed 1 more ... 1 in <box>."); "In stock" is then that one row and
+//     "Not in stock" every other; another box in "Put them in this box" moves the
+//     checklist there without a reload or `box=`, while the row still counts 1 and
+//     its + still names the box its copy is in (NEO-844: one count over every
+//     box); then it goes back to 0. Details opens the page's card drawer
+//     (`detail=` pushed) and Back closes it. Last, with the whole list on All, the
+//     list scrolls inside its own box (proved, then read by axe page-wide, light
+//     and dark) and Tab from the range field still reaches its first row.
 //   - Binder half (a run into Main): it sits under the lanes; there is no
 //     Binder picker; the count line reads "In Main: ..." and a row's Have files
 //     into Main (Have 1), then Undo takes it back. The same row's Want is for
 //     Main ("... is on your Want List for Main"), then it comes off again.
 //
-// The price warning itself ("Price tag first! ...", Defaults opening on the Min
-// price) needs a real listing state (a box that lists, a syncing sign-in, no
-// common price), which only the seller spec has: it is proven live in
-// `inventory-bsc-listing-2024-topps-chrome-future-stars` step 2b, never here.
+// The keyboard landing on the note's 18¢ after a set pick, and the price on each
+// saved copy, are `add-cards-box-run-per-card-price`'s (its set is its own, so it
+// starts unpriced without a clear). A missing condition's words need a syncing
+// sign-in: `inventory-bsc-listing-2024-topps-chrome-future-stars`.
 //
 // R7/R7a: writes only the signed-in user's own rows against the seed's 2024
 // Topps Chrome Base (read-only, SET-REGISTRY.md): a minted box (deleted at the
-// end), the common price (undone, and cleared through the UI by the failure
-// path), one intake run (closed), one copy of the first ordinary row, in
+// end), the common price (the spec clears whatever an earlier spec left, and ends
+// with none; a red leaves either state, which every other spec takes), two intake
+// runs (each closed), one copy of the first ordinary row, in
 // the box and then in Main, and that row's Want for Main (each taken back by
 // the body, and by the finally on a failure). It never writes the set, its cards,
 // players or teams. Minted names are single tokens from `env.ATTEMPT_TOKEN`.
 //
 // R3: set pick, drop zone, box, row and quantity helpers from `support/collection.ts`.
 //
-// R5: every wait is the standard 7 s, "Sent 2 photos." (the upload leg of two
+// R5: every wait is the standard 7 s, each "Sent 2 photos." (the upload leg of two
 // real scans to storage) included; the spec does not wait for the photos to be
 // read. Every collector action runs at 7 s.
 import path from "node:path";
@@ -62,21 +65,23 @@ import { escapeRe } from "../../support/cards";
 import type { Locator } from "@playwright/test";
 import {
   TOPPS_CHROME_2024,
-  clearChecklistCommonPrice,
   confirmRemoved,
   createBox,
   deleteOpenBox,
   drillToCollectorBase,
   emptyBoxCards,
+  ensureCommonPrice,
   intakeDropzone,
   inventoryTabs,
   openBoxSettings,
   ordinaryBaseRows,
   pickIntakeSet,
   quantityField,
+  quantityList,
   shortNameOf,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { clearCommonPriceIfSet } from "./common-price-steps";
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake");
 const PHOTOS = ["01-mcfadden-front.jpg", "02-mcfadden-back.jpg"].map((n) => path.join(FIXTURES, n));
@@ -117,7 +122,7 @@ function readCount(text: string | null): { base: number; all: number } {
 }
 
 test(
-  "Add cards: photos wait until a set is picked, then go up on their own; a box's Min price can become the common price; the set's checklist works on the run's box or binder",
+  "Add cards: photos wait until a set is picked and, for a box, has a common price, then go up on their own; the set's checklist works on the run's box or binder",
   { tag: ["@collection"] },
   async ({ page, signIn, env, isMobile }) => {
     const boxName = `Hold${env.ATTEMPT_TOKEN}`;
@@ -125,7 +130,6 @@ test(
     const advance = isMobile ? "Enter" : "Tab";
     const said = (text: string | RegExp) => page.getByRole("status").filter({ hasText: text });
     const priceTagWarning = page.getByText(/^Price tag first!/);
-    let commonPriceSaved = false;
     let tidyBox = false;
     let doneClicked = false;
     let bodyPassed = false;
@@ -157,32 +161,42 @@ test(
       await expect(page).toHaveURL(/[?&]tab=add/);
       await page.getByRole("combobox", { name: "Put them in this box" }).selectOption({ label: boxName });
       const title = await pickIntakeSet(page, TOPPS_CHROME_2024);
-      // It does not list, so there is no price to ask for: no warning, Defaults stay shut.
+      // The set's own checklist is the tab's last block; its Common price line is where one is cleared.
+      const checklist = page.getByRole("region", { name: `Checklist, ${title}`, exact: true });
+      const main = page.getByRole("main");
+      const heldNote = page.getByText(`Price tag first! ${title} has no common price yet. Set one and your photos go up.`, { exact: true });
       const defaults = page.getByRole("button", { name: /^Defaults: / });
+      // An earlier spec on this worker may have priced Base: start without a price.
+      await clearCommonPriceIfSet(page, checklist, `Checklist, ${title}`);
+      // --- NEO-844: no common price, so the run bar asks for one (in-person box, no marketplace words) ---
+      await expect(heldNote).toBeVisible();
       await expect(defaults).toHaveAttribute("aria-expanded", "false");
-      await expect(priceTagWarning).toHaveCount(0);
+      // No photos waiting: setting it clears the note, lands the keyboard on the drop zone and starts nothing.
+      await ensureCommonPrice(page, main, title);
+      await expect(heldNote).toHaveCount(0);
+      await expect(intakeDropzone(page)).toBeFocused();
+      await expect(page).not.toHaveURL(/[?&]run=/);
 
       // --- NEO-750: the set's checklist, below the lanes, works on the run's box ---------
       // No run yet, so the last block above it is the drop zone; the checklist sits under it.
-      const checklist = page.getByRole("region", { name: `Checklist, ${title}`, exact: true });
       await expect(checklist.getByRole("heading", { level: 3, name: `Checklist, ${title}`, exact: true })).toBeVisible();
       await expectBelow(intakeDropzone(page), checklist);
       // The run's box, not the Checklists tab's pick: no "Adding to" picker anywhere on Add cards.
       await expect(checklist.getByText(`Adding to ${boxName}`, { exact: true })).toBeVisible();
       await expect(page.getByRole("combobox", { name: "Adding to" })).toHaveCount(0);
-      const inBox = checklist.getByRole("list", { name: `Quantities in ${boxName}`, exact: true });
+      const rows = quantityList(checklist).getByRole("listitem");
       const show = checklist.getByRole("radiogroup", { name: "Show" });
-      await expect(show.getByRole("radio", { name: `In ${boxName}`, exact: true })).toBeVisible();
-      await expect(show.getByRole("radio", { name: `Not in ${boxName}`, exact: true })).toBeVisible();
+      // Stock is counted over every box: none of Base is boxed anywhere yet (the filters below read it).
+      await expect(checklist.getByText(/^0 (of \d+ )?in your boxes\b/)).toBeVisible();
       await expect(checklist.getByRole("textbox", { name: `Add a range to ${boxName}`, exact: true })).toBeVisible();
-      ({ short } = await shortNameOf(ordinaryBaseRows(inBox).first()));
-      const field = quantityField(inBox, short, boxName);
+      ({ short } = await shortNameOf(ordinaryBaseRows(checklist).first()));
+      const field = quantityField(quantityList(checklist), short);
       await expect(field).toHaveValue("0");
-      // The count line under All: every row of the set (the totals "Not in" is read against).
+      // The count line under All: every row of the set (the totals "Not in stock" is read against).
       const countLine = checklist.getByRole("status").filter({ hasText: /^\d+ (of \d+ )?cards?\b/ });
       await expect(countLine).toHaveText(/^\d+ cards(, \d+ with variations)?$/);
       const count = readCount(await countLine.textContent());
-      await expect(inBox.getByRole("listitem")).toHaveCount(count.all);
+      await expect(rows).toHaveCount(count.all);
 
       // A count typed in the row lands in the run's box.
       await field.fill("1");
@@ -190,15 +204,16 @@ test(
       boxedCopy = true;
       await expect(said(`Boxed 1 more of ${short}. 1 in ${boxName}.`)).toBeVisible();
       await expect(field).toHaveValue("1");
-      // "In <box>" narrows to what the box holds: that one row. Axe reads the region
+      // "In stock" narrows to that one row. Axe reads the region
       // there (the same row markup as the full list, at a fraction of its cost, GUIDE
       // "Accessibility checks"), then All brings the list back.
-      await show.getByRole("radio", { name: `In ${boxName}`, exact: true }).click();
-      await expect(inBox.getByRole("listitem")).toHaveCount(1);
+      await show.getByRole("radio", { name: "In stock", exact: true }).click();
+      await expect(rows).toHaveCount(1);
+      await expect(field).toHaveValue("1");
       await expectAccessible(page, { within: checklist, label: "Add cards, the set's checklist on the run's box" });
-      // "Not in <box>" is the rest: every row but the boxed one, counted against the totals.
-      await show.getByRole("radio", { name: `Not in ${boxName}`, exact: true }).click();
-      await expect(inBox.getByRole("listitem")).toHaveCount(count.all - 1);
+      // "Not in stock" is the rest: every row but the boxed one, counted against the totals.
+      await show.getByRole("radio", { name: "Not in stock", exact: true }).click();
+      await expect(rows).toHaveCount(count.all - 1);
       await expect(field).toHaveCount(0);
       await expect(countLine).toHaveText(
         count.all > count.base
@@ -206,19 +221,20 @@ test(
           : `${count.base - 1} of ${count.base} cards`,
       );
       await show.getByRole("radio", { name: "All", exact: true }).click();
-      await expect(inBox.getByRole("listitem")).toHaveCount(count.all);
+      await expect(rows).toHaveCount(count.all);
 
       // Another box in "Put them in this box": the whole checklist follows, no reload, no `box=`.
       const putIn = page.getByRole("combobox", { name: "Put them in this box" });
       await putIn.selectOption({ label: "Unsorted" });
       await expect(checklist.getByText("Adding to Unsorted", { exact: true })).toBeVisible();
-      await expect(checklist.getByRole("list", { name: "Quantities in Unsorted", exact: true })).toBeVisible();
-      await expect(show.getByRole("radio", { name: "In Unsorted", exact: true })).toBeVisible();
       await expect(checklist.getByRole("textbox", { name: "Add a range to Unsorted", exact: true })).toBeVisible();
-      await expect(inBox).toHaveCount(0);
+      // The row's count is over every box: still 1, and its + goes where that copy is, not to Unsorted.
+      await expect(field).toHaveValue("1");
+      await expect(checklist.getByRole("button", { name: `Add one ${short} to ${boxName}`, exact: true })).toBeVisible();
       await expect(page).not.toHaveURL(/[?&]box=/);
-      // Back to the box: its row still counts the one copy, then it goes back to 0 (R7).
+      // Back to the box, then the row goes back to 0 (R7).
       await putIn.selectOption({ label: boxName });
+      await expect(checklist.getByText(`Adding to ${boxName}`, { exact: true })).toBeVisible();
       await expect(field).toHaveValue("1");
       await field.fill("0");
       await page.keyboard.press(advance);
@@ -236,55 +252,9 @@ test(
       await expect(page).not.toHaveURL(/[?&]detail=/);
       await expect(page).toHaveURL(/[?&]tab=add/);
       await expect(field).toBeVisible();
-      // The list is left on "In <box>", empty now: the Defaults states below are read
-      // page-wide by axe, and with every row of the set on the page one read outlasts
-      // the status line's 10 s Undo (measured 10.2 s on the NEO-750 run). A short list
-      // shows the same markup (GUIDE "Accessibility checks").
-      await show.getByRole("radio", { name: `In ${boxName}`, exact: true }).click();
-      await expect(show.getByRole("radio", { name: `In ${boxName}`, exact: true })).toBeChecked();
-      await expect(inBox.getByRole("listitem")).toHaveCount(0);
-
-      await defaults.click();
-      const minPrice = page.getByRole("textbox", { name: "Min price", exact: true });
-      await expect(minPrice).toHaveValue("");
-      // Blank: the button is on screen, aria-disabled, and says which set it is for.
-      const save = page.getByRole("button", { name: `Save as common price for ${title}`, exact: true });
-      await expect(save).toBeVisible();
-      await expect(save).toHaveAttribute("aria-disabled", "true");
-      await expect(save).toBeDisabled();
-      await expectAccessible(page, { label: "Add cards, Defaults open with Save as common price held" });
-
-      // A price typed: the button wakes, one press saves it and clears the Min price.
-      await minPrice.fill("0.75");
-      await expect(save).toBeEnabled();
-      await save.click();
-      commonPriceSaved = true;
-      await expect(said(`Common price for ${title} is $0.75`)).toBeVisible();
-      const undo = page.getByRole("button", { name: "Undo", exact: true });
-      await expect(undo).toBeVisible();
-      await expect(minPrice).toHaveValue("");
-      await expect(defaults).toHaveAccessibleName(/^Defaults: [^,]+$/);
-      // The common price landed: a different price typed now offers to replace it.
-      await minPrice.fill("0.80");
-      const replace = page.getByRole("button", { name: `Replace $0.75 common price for ${title}`, exact: true });
-      await expect(replace).toBeEnabled();
-      await expectAccessible(page, { label: "Add cards, Min price saved as the common price" });
-
-      // Undo: the Min price comes back and the common price goes.
-      await undo.click();
-      await expect(said("Undone.")).toBeVisible();
-      commonPriceSaved = false;
-      await expect(minPrice).toHaveValue("0.75");
-      await expect(defaults).toHaveAccessibleName(/^Defaults: .*, \$0\.75$/);
-      await expect(page.getByRole("button", { name: `Save as common price for ${title}`, exact: true })).toBeEnabled();
-      await expect(page.getByRole("button", { name: /^Replace \$/ })).toHaveCount(0);
-
-      // The whole checklist again (All): it overflows and scrolls inside its own box.
-      // Read here, after Undo, where no notice is left to expire. Page-wide on
-      // purpose: the box wraps the "Checklist, <set>" region, so a read `within`
+      // The whole checklist (All): it overflows and scrolls inside its own box. Page-wide
+      // on purpose: the box wraps the "Checklist, <set>" region, so a read `within`
       // that region never sees the box (axe's scrollable-region-focusable).
-      await show.getByRole("radio", { name: "All", exact: true }).click();
-      const rows = inBox.getByRole("listitem");
       await expect(rows).toHaveCount(count.all);
       await expectScrolledInItsOwnBox(
         intakeDropzone(page),
@@ -299,6 +269,48 @@ test(
       const firstRowField = rows.first().getByRole("textbox");
       await expect(firstRowField).toBeFocused();
       await expect(firstRowField).toBeInViewport();
+
+      // --- NEO-844: photos dropped on a set with no common price wait for one -----------
+      // The box is empty, so the price can go (a clear is refused while a box holds a card of the set).
+      await clearCommonPriceIfSet(page, checklist, `Checklist, ${title}`);
+      await expect(heldNote).toBeVisible();
+      // "In stock" (empty now) keeps the page short: the held state is read page-wide by axe.
+      await show.getByRole("radio", { name: "In stock", exact: true }).click();
+      await expect(rows).toHaveCount(0);
+      const heldTray = said("2 photos waiting on a price.");
+      const scannerButton = page.getByRole("button", { name: "Use a scanner" });
+      await intakeDropzone(page).setInputFiles(PHOTOS);
+      await expect(heldTray).toBeVisible();
+      // The drop zone says why in its own description: the note, then the tray.
+      await expect(intakeDropzone(page)).toHaveAccessibleDescription(/has no common price yet\..*2 photos waiting on a price\./);
+      await expect(scannerButton).toBeDisabled();
+      await expect(scannerButton).toHaveAccessibleDescription("Set a common price first, then get a code.");
+      await expect(page).not.toHaveURL(/[?&]run=/);
+      // A Min price is only these copies' own price: typed and kept, it lifts nothing.
+      await defaults.click();
+      const minPrice = page.getByRole("textbox", { name: "Min price", exact: true });
+      await expect(minPrice).toHaveValue("");
+      await minPrice.fill("0.75");
+      await minPrice.press("Enter");
+      await expect(defaults).toHaveAccessibleName(/^Defaults: .*, \$0\.75$/);
+      await expectAccessible(page, { label: "Add cards into a box, photos held until the set has a common price" });
+      await expect(heldNote).toBeVisible();
+      await expect(heldTray).toBeVisible();
+      await expect(scannerButton).toBeDisabled();
+      await expect(page).not.toHaveURL(/[?&]run=/);
+
+      // 25¢ from the note: the photos go up by themselves, the run on the URL, its Min price kept.
+      await ensureCommonPrice(page, main, title);
+      await expect(said("Sent 2 photos.")).toBeVisible();
+      await expect(page).toHaveURL(/[?&]run=/);
+      await expect(heldNote).toHaveCount(0);
+      await expect(heldTray).toHaveCount(0);
+      await expect(defaults).toHaveAccessibleName(/^Defaults: .*, \$0\.75$/);
+      await doneButton.click();
+      doneClicked = true;
+      await expect(runClosedNote).toBeVisible();
+      // No price again (nothing was saved into the box): the binder below never asks for one.
+      await clearCommonPriceIfSet(page, checklist, `Checklist, ${title}`);
 
       // The box is tidied through the shelf: deleted, so it leaves nothing behind.
       await page.goto("/inventory?tab=boxes");
@@ -350,10 +362,13 @@ test(
       await expect(page.getByRole("combobox", { name: "Put them in this binder" }).getByRole("option", { name: "Main", selected: true })).toHaveCount(1);
 
       // Picking the set sends them on their own: no button, a run on the URL.
+      doneClicked = false; // a second run opens here
       await pickIntakeSet(page, TOPPS_CHROME_2024);
       await expect(said("Sent 2 photos.")).toBeVisible();
       await expect(page).toHaveURL(/[?&]run=/);
       await expect(tray).toHaveCount(0);
+      // Base has no common price here (cleared above): a binder goes ahead without one.
+      await expect(priceTagWarning).toHaveCount(0);
 
       // --- NEO-750: the checklist sits below the lanes and files into the run's binder ---
       const binderChecklist = page.getByRole("region", { name: `Checklist, ${title}`, exact: true });
@@ -413,7 +428,7 @@ test(
       bodyPassed = true;
     } finally {
       // Self-cleaning on any path (R7): close the run so it frees its batch slot,
-      // clear a common price the failure left, delete a box left on the shelf.
+      // take a boxed copy out, delete a box left on the shelf (the common price may stay).
       // Each step is bounded at 7 s, and one that fails never skips the rest. A
       // cleanup failure is thrown when the body passed, and noted on the report
       // when the body failed (the body's own failure is the one to read).
@@ -453,13 +468,6 @@ test(
           const checklist = await drillToCollectorBase(page, TOPPS_CHROME_2024);
           await checklist.getByRole("button", { name: `Want ${short}`, exact: true, pressed: true }).click();
           await expect(said(`${short} is off your Want List`)).toBeVisible();
-        });
-      }
-      if (commonPriceSaved) {
-        await tidy(async () => {
-          await page.goto("/inventory?tab=checklists");
-          const checklist = await drillToCollectorBase(page, TOPPS_CHROME_2024);
-          await clearChecklistCommonPrice(page, checklist, "2024 Topps Chrome Base", "0.75");
         });
       }
       if (tidyBox && boxedCopy) {

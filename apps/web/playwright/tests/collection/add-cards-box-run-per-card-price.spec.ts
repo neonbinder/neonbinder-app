@@ -1,20 +1,18 @@
-// NEO-481 (R1): on Add cards into a BOX, every waiting card has a price of its
-// own, and a card saves into the box only WITH a price: its own, else the run's
-// Min price, else the collector's common price for the set. With none of the
-// three the tile's Save (`y`; NEO-760 renamed it from "Yes, save") is
-// aria-disabled (NEO-760 removed the always-shown "Price it first" line under
-// the Price field: the disabled Save says it) and
-// pressing it saves nothing and sends focus to that card's Price field; "Save N
-// matched" saves the priced cards only and says how many wait. The server
-// refuses the same save (convex unit tests; the page never lets one through).
+// NEO-481 / NEO-844 (R1): on Add cards into a BOX, the set's common price lets the
+// photos go up, and after that every card saves at a price of its own: the one on
+// its tile, else the run's Min price, else that common price. No card ever waits
+// for a price once the run is going.
 //
-// The spec walks that live: the run starts with NO Min price and the set has no
-// common price (it is a per-attempt set this spec builds and nothing writes one
-// to it), so both cards wait. Then McFadden: Yes refused, `p` jumps to the field,
-// a text that isn't a price stays with an alert under the field and saves
-// nothing, a quick price kept in the drawer lifts the wait, a typed price (tab
-// away to keep it) replaces it and the same Yes saves THAT card at it. Then Bowe: Yes refused, the run's Min price set mid-run
-// lifts the wait, the field starts at it and Enter saves the card at the run's
+// The spec walks that live on a per-attempt set it builds, so the set starts with
+// no common price. Picking it puts the run bar's note up ("Price tag first! ...")
+// with the keyboard on 18¢, and the four photos dropped wait ("4 photos waiting on
+// a price.", no run on the URL). 25¢ from the note sends them by themselves. Both
+// tiles then start at 0.25 with Save ready. McFadden: a quick price kept in the
+// drawer is his own and saves nothing, `p` jumps to the field, a text that isn't a
+// price stays with an alert under the field and saves nothing, a typed price (tab
+// away to keep it) replaces it and Save saves THAT card at it. Then Bowe, untouched:
+// the run's Min price set mid-run becomes what his field starts at, and Enter saves
+// him at it: an optional price of the copy's own, over the common price, the run's
 // default. The card drawer then shows each line's own price. A binder never
 // shows a price: that half is asserted on the binder run of
 // add-cards-from-photos-real-scans (its tiles have a Count and no Price), so
@@ -28,23 +26,22 @@
 //
 // NEO-760: $1, $2, $5 and $10 quick prices sit beside each card's Price field,
 // on the tile and in the review drawer ("$2 quick price, fills 1.99, for <card>").
-// A press fills the penny-less price, keeps it as the card's own (the wait
-// lifts) and returns focus to the field; it never saves the card. A button
+// A press fills the penny-less price, keeps it as the card's own and returns focus to the field; it never saves the card. A button
 // whose whole dollar the run's price already reaches is left out ($1 once the
 // Min price is 1.25), and $10 is left out of a tile narrower than its
 // container query (measured; no real viewport is that narrow, so a desktop
 // viewport narrowed past any device proves the query). Here: all four
-// on both tiles; $2 in McFadden's drawer gives him 1.99 without saving him;
+// on both tiles (the 25¢ common price reaches none of them); $2 in McFadden's drawer gives him 1.99 without saving him;
 // $5 clears a price that doesn't look right; Tab leaves the field for $1.
 //
 // R7/R7a: writes only a hand-made, per-attempt set (`intkp-<ATTEMPT_TOKEN>`,
 // SET-REGISTRY.md) under the real Baseball > 2024 > Topps, with no marketplace
 // id beneath it: two hand-added cards with the real players' names (what the
 // scans read; scoped by the set). A minted box that lists nowhere (deleted at
-// the end), one intake run (closed with "Done adding photos") and the two
-// copies it saves (removed through the drawer). It never writes a common price:
-// the per-card price is the card's own (`intakeMatches.minPriceCents`, then the
-// copy's `minPriceCents`). Self-cleaning on any path (the finally).
+// the end), one intake run (closed with "Done adding photos"), the two copies it
+// saves (removed through the drawer) and the user's 25¢ common price for this
+// attempt's own set, which stands with the set. The per-card price is the card's
+// own (`intakeMatches.minPriceCents`, then the copy's `minPriceCents`). Self-cleaning on any path (the finally).
 //
 // R3: the set builder through `support/set-builder.ts`, the run's set through
 // `pickIntakeSet`, the box through `createBox` / `deleteOpenBox`.
@@ -56,16 +53,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator } from "@playwright/test";
 import { addCardViaForm, escapeRe } from "../../support/cards";
-import { collectorCascade, confirmRemoved, createBox, deleteOpenBox, intakeDropzone, inventoryTabs, openBoxSettings, pickIntakeSet } from "../../support/collection";
+import { collectorCascade, confirmRemoved, createBox, deleteOpenBox, ensureCommonPrice, intakeDropzone, inventoryTabs, openBoxSettings, pickIntakeSet } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { VARIANT_TYPES_SYNC, columnHeading, drillToCustom, selectOrCreate, setBuilderReady } from "../../support/set-builder";
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake");
 const scans = (...names: string[]) => names.map((n) => path.join(FIXTURES, n));
 /** The placeholder pipeline's exception: the same ceiling as add-cards-from-photos-real-scans (NEO-407). */
-// What a waiting Save tells a screen reader (INTAKE_NEEDS_PRICE_LINE); sr-only, never visible.
-const NEEDS_PRICE = "Price it first: type a price, or set a common price.";
-
 const PIPELINE = 480_000;
 /** NEO-760: each quick price and what it fills (a penny under its label). */
 const QUICK = { $1: "0.99", $2: "1.99", $5: "4.99", $10: "9.99" } as const;
@@ -87,7 +81,7 @@ const TEN_FITS_TILE_PX = 164;
 const NARROW = 220;
 
 test(
-  "Add cards into a box: a card with no price waits (Yes and Save matched save nothing); its own price or the run's Min price lets it save",
+  "Add cards into a box: photos wait for the set's common price, then each card saves at its own price or the run's Min price",
   { tag: ["@collection"] },
   async ({ page, signIn, env, isMobile }) => {
     const setName = `intkp-${env.ATTEMPT_TOKEN}`;
@@ -146,7 +140,7 @@ test(
       await expect(page.getByRole("button", { name: "Open add card form" })).toBeVisible();
       for (const card of [mcfadden, bowe]) await addCardViaForm(page, card);
 
-      // --- A box that lists nowhere (no listing gate), and a run into it with NO price yet --------
+      // --- A box that lists nowhere (no listing gate), and a run into it, its set with NO common price ---
       await page.goto("/inventory?tab=boxes");
       await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
       await createBox(page, boxName);
@@ -164,10 +158,15 @@ test(
       await inventoryTabs(page).getByRole("link", { name: "Add cards", exact: true }).click();
       await expect(page).toHaveURL(/[?&]tab=add/);
       await page.getByRole("combobox", { name: "Put them in this box" }).selectOption({ label: boxName });
-      await pickIntakeSet(page, { sport: "Baseball", year: "2024", manufacturer: "Topps", set: setName }, { under: "Insert" });
+      const title = await pickIntakeSet(page, { sport: "Baseball", year: "2024", manufacturer: "Topps", set: setName }, { under: "Insert" });
+      const heldNote = page.getByText(`Price tag first! ${title} has no common price yet. Set one and your photos go up.`, { exact: true });
+      const quarter = page.getByRole("button", { name: `Set the common price for ${title} to 25¢`, exact: true });
       const defaults = page.getByRole("button", { name: /^Defaults: / });
-      // No Min price (the box lists nowhere, so nothing holds the photos back for one),
-      // and no common price for this set: the cards will wait for a price of their own.
+      // NEO-844: a new set has no common price, so the pick puts the note up and the keyboard on its first choice.
+      await expect(heldNote).toBeVisible();
+      await expect(page.getByRole("button", { name: `Set the common price for ${title} to 18¢`, exact: true })).toBeFocused();
+      // The note is the fix: Defaults stay shut, with no Min price.
+      await expect(defaults).toHaveAttribute("aria-expanded", "false");
       await expect(defaults).not.toHaveAccessibleName(/\$/);
       const minPrice = page.getByRole("textbox", { name: "Min price", exact: true });
 
@@ -175,6 +174,16 @@ test(
       await intakeDropzone(page).setInputFiles(
         scans("01-mcfadden-front.jpg", "02-mcfadden-back.jpg", "03-bowe-front.jpg", "04-bowe-back.jpg"),
       );
+      // Held: nothing has left the browser, and there is no run.
+      const heldTray = said("4 photos waiting on a price.");
+      await expect(heldTray).toBeVisible();
+      await expectAccessible(page, { label: "Add cards into a box, photos waiting on the set's common price" });
+      await expect(heldTray).toBeVisible();
+      await expect(quarter).toBeVisible();
+      await expect(page).not.toHaveURL(/[?&]run=/);
+      // 25¢ from the note, and they go up by themselves.
+      await ensureCommonPrice(page, page.getByRole("main"), title);
+      await expect(heldNote).toHaveCount(0);
       // Sending is the pipeline's upload leg: its exception.
       await expect(said("Sent 4 photos.")).toBeVisible({ timeout: PIPELINE });
       await expect(page).toHaveURL(/[?&]run=/);
@@ -188,27 +197,22 @@ test(
       const boweTile = tile("#315 Dwayne Bowe");
       await expect(mcfaddenTile.getByText(/^Matched \d+%$/)).toBeVisible();
       await expect(boweTile.getByText(/^Matched \d+%$/)).toBeVisible();
-      // NEO-760: the cards arrived on an empty lane (focus was on the upload controls): focus
+      // NEO-760: the cards arrived on an empty lane (focus was on the upload controls, where the note left it): focus
       // is on the first card's Count, not on its photo button or anywhere else in the tile.
       await expect(waiting.getByRole("textbox", { name: "Count", exact: true }).first()).toBeFocused();
 
-      // --- No price anywhere: both cards wait ---------------------------------------------------
+      // --- Both cards start at the common price, and neither waits ------------------------------
       const mcfaddenPrice = mcfaddenTile.getByRole("textbox", { name: "Price, #160 Darren McFadden", exact: true });
       const bowePrice = boweTile.getByRole("textbox", { name: "Price, #315 Dwayne Bowe", exact: true });
       const mcfaddenYes = mcfaddenTile.getByRole("button", { name: "Save #160 Darren McFadden", exact: true });
       const boweYes = boweTile.getByRole("button", { name: "Save #315 Dwayne Bowe", exact: true });
-      const waits = (yes: Locator) => expect(yes).toHaveAttribute("aria-disabled", "true");
-      const lifted = (yes: Locator) => expect(yes).not.toHaveAttribute("aria-disabled", "true");
-      await expect(mcfaddenPrice).toHaveValue("");
-      await expect(bowePrice).toHaveValue("");
-      // NEO-760: no visible line under the field says so; Save is inert (aria-disabled keeps it in the
-      // tab order) and a screen reader hears why (the line is sr-only, so getByText would still find it).
-      await expect(mcfaddenYes).toHaveAccessibleDescription(NEEDS_PRICE);
-      await expect(boweYes).toHaveAccessibleDescription(NEEDS_PRICE);
-      await waits(mcfaddenYes);
-      await waits(boweYes);
-      // NEO-760: the quick prices sit beside each card's price, all four with no run
-      // price. $10 needs a tile of 164px or more; both projects' default viewports
+      const ready = (yes: Locator) => expect(yes).not.toHaveAttribute("aria-disabled", "true");
+      await expect(mcfaddenPrice).toHaveValue("0.25");
+      await expect(bowePrice).toHaveValue("0.25");
+      await ready(mcfaddenYes);
+      await ready(boweYes);
+      // NEO-760: the quick prices sit beside each card's price, all four over a
+      // 25¢ common price. $10 needs a tile of 164px or more; both projects' default viewports
       // give it one (measured here, so a layout change that drops $10 says so).
       const tileWidth = async (t: Locator) => (await t.boundingBox())?.width ?? 0;
       for (const [t, card] of [
@@ -221,7 +225,7 @@ test(
         for (const label of Object.keys(QUICK) as Quick[]) await expect(quickPrice(t, label, card)).toBeVisible();
       }
       // The whole board, the four quick prices on both tiles included.
-      await expectAccessible(page, { label: "Add cards into a box, cards waiting for a price, with quick prices" });
+      await expectAccessible(page, { label: "Add cards into a box, cards at the common price, with quick prices" });
 
       if (!isMobile) {
         // NEO-760: $10's container query, on a tile under 164px. The desktop
@@ -243,38 +247,13 @@ test(
         await expect(quickPrice(mcfaddenTile, "$10", "#160 Darren McFadden")).toBeVisible();
       }
 
-      // "Save 2 matched" has nothing priced to save: it says so and lands on the first price.
-      await page.getByRole("button", { name: "Save 2 matched", exact: true }).click();
-      await expect(said("2 cards wait for a price. Type one on the card, or set a common price.")).toBeVisible();
-      await expect(mcfaddenPrice).toBeFocused();
-      await expect(waiting).toHaveAccessibleName("Needs you, 2");
-      await expect(saved).toHaveAccessibleName("Saved, 0");
-
-      // --- Yes with no price: nothing saves, focus goes to THAT card's price ---------------------
-      // Pressed from the keyboard (an aria-disabled control can't be clicked by the book).
-      await boweYes.focus();
-      await page.keyboard.press("Enter");
-      await expect(bowePrice).toBeFocused();
-      await expect(waiting).toHaveAccessibleName("Needs you, 2");
-      await expect(saved).toHaveAccessibleName("Saved, 0");
-      await waits(boweYes);
-
-      // Keys act on the card that has focus (WCAG 2.1.4): McFadden's own Yes, refused the same way.
-      await mcfaddenYes.focus();
-      await page.keyboard.press("Enter");
-      await expect(mcfaddenPrice).toBeFocused();
-      await expect(waiting).toHaveAccessibleName("Needs you, 2");
-      await expect(saved).toHaveAccessibleName("Saved, 0");
-      await waits(mcfaddenYes);
-
       // --- NEO-760: a quick price in the drawer gives the card a price, and saves nothing -------
       await mcfaddenTile.getByRole("button", { name: "Review #160 Darren McFadden", exact: true }).click();
       const mcfaddenDrawer = page.getByRole("dialog", { name: "#160 Darren McFadden" });
       const drawerPrice = mcfaddenDrawer.getByRole("textbox", { name: "Price, #160 Darren McFadden", exact: true });
       const drawerSave = mcfaddenDrawer.getByRole("button", { name: "Save this card", exact: true });
-      await expect(drawerPrice).toHaveValue("");
-      await expect(drawerSave).toHaveAttribute("aria-disabled", "true");
-      await expect(drawerSave).toHaveAccessibleDescription(NEEDS_PRICE);
+      await expect(drawerPrice).toHaveValue("0.25");
+      await ready(drawerSave);
       // The drawer is wide: all four, $10 included, on both projects.
       for (const label of Object.keys(QUICK) as Quick[]) await expect(quickPrice(mcfaddenDrawer, label, "#160 Darren McFadden")).toBeVisible();
       await expectAccessible(page, { within: mcfaddenDrawer, label: "Add cards into a box, the review drawer's quick prices" });
@@ -282,16 +261,15 @@ test(
       await expect(drawerPrice).toHaveValue("1.99");
       await expect(drawerPrice).toBeFocused();
       // Kept as the card's own price: Save is offered, not pressed.
-      await expect(drawerSave).not.toHaveAttribute("aria-disabled", "true");
+      await ready(drawerSave);
       await mcfaddenDrawer.getByRole("button", { name: "Close", exact: true }).click();
       await expect(mcfaddenDrawer).toBeHidden();
       await expect(waiting).toHaveAccessibleName("Needs you, 2");
       await expect(saved).toHaveAccessibleName("Saved, 0");
       await expect(mcfaddenPrice).toHaveValue("1.99");
-      await lifted(mcfaddenYes);
-      // A price on one card is not a price on the next (Bowe is priced by the Min price below).
-      await expect(bowePrice).toHaveValue("");
-      await waits(boweYes);
+      await ready(mcfaddenYes);
+      // A price on one card is not a price on the next.
+      await expect(bowePrice).toHaveValue("0.25");
 
       // --- p on the card, a text that isn't a price, then a price -------------------------------
       await mcfaddenYes.focus();
@@ -327,18 +305,18 @@ test(
       await page.keyboard.press("Tab");
       // NEO-760: the quick prices follow the field in the tab order.
       await expect(quickPrice(mcfaddenTile, "$1", "#160 Darren McFadden")).toBeFocused();
-      await lifted(mcfaddenYes);
       await expect(mcfaddenYes).toBeEnabled();
       await expect(mcfaddenPrice).toHaveValue("4.25");
-      // The other card still waits: a price on one card is not a price on the next.
-      await waits(boweYes);
-      // The same Yes that was refused now saves it, at its own price.
+      // Typing on one card moves no other, and nothing is saved yet.
+      await expect(bowePrice).toHaveValue("0.25");
+      await expect(saved).toHaveAccessibleName("Saved, 0");
+      // Save takes it at its own price.
       await mcfaddenYes.click();
       copiesLeft.add("160");
       await expect(saved).toHaveAccessibleName("Saved, 1");
       await expect(waiting).toHaveAccessibleName("Needs you, 1");
 
-      // --- The run's Min price lifts the other card's wait; Enter saves it at the default -------
+      // --- The run's Min price, over the common price, for the card left alone; Enter saves it ----
       await defaults.click();
       await minPrice.fill("1.25");
       await minPrice.press("Enter");
@@ -350,7 +328,7 @@ test(
       // ($10 too: the tile measured wide enough above).
       for (const label of ["$2", "$5", "$10"] as const) await expect(quickPrice(boweTile, label, "#315 Dwayne Bowe")).toBeVisible();
       await expect(quickPrice(boweTile, "$1", "#315 Dwayne Bowe")).toHaveCount(0);
-      await expect(boweYes).not.toHaveAttribute("aria-disabled", "true");
+      await ready(boweYes);
       await bowePrice.focus();
       await page.keyboard.press("Enter");
       copiesLeft.add("315");
@@ -374,7 +352,7 @@ test(
       {
         const { drawer, yourCopies } = await openDrawer("315");
         await expect(yourCopies.getByRole("button", { name: /^Remove #315\b/ })).toHaveCount(1);
-        // The run's Min price, as this copy's floor (never a common price: none was set).
+        // The run's Min price, as this copy's own price: not the 25¢ common price.
         await expect(yourCopies.getByText(/(^|· )\$1\.25( ·|$)/)).toBeVisible();
         await expect(yourCopies.getByText(/, common/)).toHaveCount(0);
         await drawer.getByRole("button", { name: "Close card detail" }).click();

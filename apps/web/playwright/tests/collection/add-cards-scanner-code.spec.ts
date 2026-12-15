@@ -23,17 +23,25 @@
 // Each section picks 2024 Topps Chrome Base first (`pickIntakeSet`); the held
 // button is asserted once, on the Collection side.
 //
+// NEO-844: a box needs the set's common price too, so on the Inventory side the
+// button is held again after the pick ("Set a common price first, then get a
+// code.") until one is set from the run bar's note. That half picks 2024 Topps
+// Chrome Future Stars and first clears any price an earlier spec left on it. A
+// binder asks for none: the Collection side gets its code with the set alone.
+//
 // The app's side of the join, and of Done, is driven live by
 // scanner-app-done-both-ways.spec.ts. Its wire contract is also pinned in
 // convex/intakeScanner.test.ts and convex/scannerContract.test.ts.
 //
-// R7: writes only the account's own runs. Each is closed before the leg ends,
+// R7: writes only the account's own runs and its common price for Future Stars
+// (left at 25¢; a spec that needs none clears it first). Each is closed before the leg ends,
 // and again on the way out if a step failed, so an empty session never holds
 // one of the account's two active-batch slots for its 30-minute idle window.
 import type { Locator, Page } from "@playwright/test";
-import { pickIntakeSet } from "../../support/collection";
+import { TOPPS_CHROME_2024_FUTURE_STARS, ensureCommonPrice, pickIntakeSet } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { startScannerRun } from "../../support/scanner-run";
+import { clearCommonPriceIfSet } from "./common-price-steps";
 
 /**
  * Stand in for the browser's clipboard, so the write is captured rather than
@@ -153,7 +161,21 @@ test(
       // --- Inventory: into a box ---------------------------------------------------
       await page.goto("/inventory?tab=add");
       await expect(page.getByRole("combobox", { name: "Put them in this box" })).toBeVisible();
-      await pickIntakeSet(page);
+      const title = await pickIntakeSet(page, TOPPS_CHROME_2024_FUTURE_STARS);
+      // The set's checklist, the tab's last block, is where a price an earlier spec left is cleared.
+      const checklistName = `Checklist, ${title}`;
+      await clearCommonPriceIfSet(page, page.getByRole("region", { name: checklistName, exact: true }), checklistName);
+      // A set but no common price: held, with the run bar's note saying where to set one.
+      const note = page.getByText(`Price tag first! ${title} has no common price yet. Set one and your photos go up.`, { exact: true });
+      await expect(note).toBeVisible();
+      await expect(scannerButton).toBeDisabled();
+      await expect(scannerButton).toHaveAccessibleDescription("Set a common price first, then get a code.");
+      await expectAccessible(page, { label: "Add cards into a box, Use a scanner held until the set has a common price" });
+      await ensureCommonPrice(page, page.getByRole("main"), title);
+      await expect(note).toHaveCount(0);
+      await expect(scannerButton).toBeEnabled();
+      await expect(scannerButton).not.toHaveAccessibleDescription(/common price/);
+      await expect(page).not.toHaveURL(/[?&]run=/);
       const boxCode = await useScanner(page);
       expect(boxCode).not.toBe(code);
       await page.getByRole("button", { name: "Done adding photos" }).click();

@@ -16,7 +16,8 @@
 // ("<old> is now <new>."), and Escape
 // saves a changed description ("Saved <box>.", read back on reopening). They
 // file one priced copy with a note and a location
-// into the box from the drawer; it lands in no row. The open box's header has
+// into the box from the drawer (its checklist has a common price first, NEO-844: a
+// copy's own price does not stand in for it); it lands in no row. The open box's header has
 // "Share <box>" right beside "Box settings" (on a phone the row starts at the
 // left, under the title) and reads "1 Card for Sale", with no yellow "For sale"
 // badge; the old "Everything in here is for sale." line and every setting the
@@ -49,8 +50,8 @@
 // URL. Every state is axe-checked in light and dark.
 //
 // R7/R7a: writes only the signed-in user's own rows (`publicProfiles`,
-// `collectionContainers`, `collectionCopies`; the bootstrap reset clears the
-// account) on the FIRST ordinary row of the seed's 2024 Topps Chrome Base,
+// `collectionContainers`, `collectionCopies`, `variantCommonPrices`; the bootstrap
+// reset clears the account) on the FIRST ordinary row of the seed's 2024 Topps Chrome Base,
 // registered in SET-REGISTRY.md. Never writes the set, its cards, players or
 // teams. The binder copy goes on the SECOND ordinary row, both read before any
 // write. Self-cleaning: Sort by set is turned back off, both copies are removed
@@ -63,11 +64,14 @@
 // `support/collection.ts`. Minted names are single tokens from `env.ATTEMPT_TOKEN`.
 import type { Locator, Page } from "@playwright/test";
 import {
+  TOPPS_CHROME_2024,
   backToBoxes,
+  checklistTitle,
   confirmRemoved,
   createBox,
   deleteOpenBox,
   drillToCollectorBase,
+  ensureCommonPrice,
   inventoryTabs,
   openBoxSettings,
   ordinaryBaseRows,
@@ -292,6 +296,8 @@ test(
     await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=checklists/);
     const checklist = await drillToCollectorBase(page);
+    // NEO-844: no card goes in a box until its checklist has a common price. The copy's own $1.50 is on top of it.
+    await ensureCommonPrice(page, checklist, checklistTitle(TOPPS_CHROME_2024));
     const drawer = page.getByRole("dialog", {
       name: new RegExp(`^2024 Topps Chrome #${escapeRegExp(one.number)} ${escapeRegExp(one.player)}`),
     });
