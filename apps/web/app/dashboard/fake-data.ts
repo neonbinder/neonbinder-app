@@ -909,7 +909,33 @@ const SHELF_BOXES: ShelfBox[] = STORE.containers
   }))
   .filter((b) => !b.unsorted || b.cardCount > 0);
 
+/**
+ * The sections of the signed-in dashboard that fill in on their own (NEO-845).
+ * `summary` is the line under the greeting; `look` is Needs a Look, `hopper`
+ * In the Hopper; `rail` is Binders Filling Up with Odds and Ends.
+ */
+export type DashSection =
+  | "summary"
+  | "sync"
+  | "sales"
+  | "boards"
+  | "hopper"
+  | "look"
+  | "binders"
+  | "couldFit"
+  | "chase"
+  | "pulls"
+  | "listings"
+  | "rail"
+  | "news";
+
 export interface DashboardData {
+  /**
+   * The sections still waiting on their own data (NEO-845); each draws its
+   * skeleton and nothing else until it leaves the set. Absent: nothing is
+   * loading (the demo, whose data is all here), so every section draws as it is.
+   */
+  loading?: ReadonlySet<DashSection>;
   /** null when the account has no order stored: no sales section at all. */
   sales: SalesData | null;
   /** Newest batch first. Empty: no Fresh Pulls section. */

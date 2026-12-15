@@ -5,7 +5,7 @@
  * (no provider) draw nothing.
  */
 
-import { cleanup, render, renderHook, screen } from "@testing-library/react";
+import { cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,15 +21,25 @@ import {
 
 const reads: Array<{ name: string; args: unknown }> = [];
 let admin = true;
-let answers: Record<string, { targetIds: string[]; capped: boolean } | undefined> = {};
+let answers: Record<string, { targetIds: string[]; capped: boolean } | "fail" | undefined> = {};
 
-vi.mock("convex/react", () => ({
-  useQuery: (ref: never, args: unknown) => {
-    reads.push({ name: getFunctionName(ref), args });
-    if (args === "skip") return undefined;
-    return answers[(args as { screen: string }).screen];
-  },
-}));
+const socket = vi.hoisted(() => ({ query: vi.fn(), useQuery: vi.fn() }));
+
+// NEO-845: the counts are read once on the one-off lane, never the socket (`useQuery`, `useConvex().query`).
+vi.mock("convex/react", () => ({ useQuery: socket.useQuery, useConvex: () => ({ query: socket.query }) }));
+vi.mock("@/src/hooks/useOneOffQuery", () => {
+  // One identity for every render, as the real lane's `query` has.
+  const lane = {
+    ready: true,
+    query: (ref: never, args: unknown) => {
+      reads.push({ name: getFunctionName(ref), args });
+      const answer = answers[(args as { screen: string }).screen];
+      if (answer === "fail") return Promise.reject(new Error("no"));
+      return answer ? Promise.resolve(answer) : new Promise(() => {});
+    },
+  };
+  return { useOneOffQuery: () => lane };
+});
 vi.mock("@/src/hooks/useIsAdmin", () => ({ useIsAdmin: () => ({ isAdmin: admin, isLoaded: true }) }));
 
 beforeEach(() => {
@@ -80,10 +90,18 @@ describe("the MLB review tiles", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("draws nothing while the counts load or for a non-admin", () => {
+  it("draws nothing for a non-admin", () => {
     const { container } = draw({ players: undefined, teams: undefined });
     expect(heading()).toBeNull();
     expect(container.innerHTML).toBe("");
+  });
+
+  it("holds the tiles' place with blank, silent blocks while an admin's counts load", () => {
+    const { container } = draw({ players: undefined, teams: undefined, loading: true });
+    expect(heading()).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(container.textContent).toBe("");
+    expect(container.querySelectorAll('[aria-hidden="true"]').length).toBeGreaterThan(0);
   });
 
   it("draws nothing on a page with no counts (the demo)", () => {
@@ -93,30 +111,48 @@ describe("the MLB review tiles", () => {
 });
 
 describe("the MLB review counts read", () => {
-  it("asks pendingTargets for each screen when the user is an admin, counting each target once", () => {
+  it("asks pendingTargets for each screen when the user is an admin, counting each target once", async () => {
     answers = {
       players: { targetIds: ["p1", "p1", "p2"], capped: false },
       teams: { targetIds: ["t1", "t2", "t3", "t3", "t3"], capped: true },
     };
     const { result } = renderHook(() => useRealMlbReviewCounts());
-    expect(result.current).toEqual({ players: { count: 2, capped: false }, teams: { count: 3, capped: true } });
+    expect(result.current.loading).toBe(true);
+    await waitFor(() =>
+      expect(result.current).toEqual({
+        players: { count: 2, capped: false },
+        teams: { count: 3, capped: true },
+        loading: false,
+      }),
+    );
     expect(reads).toEqual([
       { name: "mlbSyncSuggestions:pendingTargets", args: { screen: "players" } },
       { name: "mlbSyncSuggestions:pendingTargets", args: { screen: "teams" } },
     ]);
+    // A heavy read never rides the shared socket (NEO-845).
+    expect(socket.useQuery).not.toHaveBeenCalled();
+    expect(socket.query).not.toHaveBeenCalled();
   });
 
-  it("is undefined while a read loads", () => {
+  it("is loading until both reads answer", async () => {
     answers = { players: { targetIds: ["p1"], capped: false } };
     const { result } = renderHook(() => useRealMlbReviewCounts());
-    expect(result.current).toEqual({ players: { count: 1, capped: false }, teams: undefined });
+    await waitFor(() => expect(result.current.players).toEqual({ count: 1, capped: false }));
+    expect(result.current).toEqual({ players: { count: 1, capped: false }, teams: undefined, loading: true });
   });
 
   it("skips both reads for a non-admin", () => {
     admin = false;
     const { result } = renderHook(() => useRealMlbReviewCounts());
-    expect(result.current).toEqual({ players: undefined, teams: undefined });
-    expect(reads.every((r) => r.args === "skip")).toBe(true);
-    expect(reads).toHaveLength(2);
+    expect(result.current).toEqual({ players: undefined, teams: undefined, loading: false });
+    expect(reads).toHaveLength(0);
+  });
+
+  it("counts nothing for a read that fails, so the tile is not drawn", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    answers = { players: { targetIds: ["p1"], capped: false }, teams: "fail" };
+    const { result } = renderHook(() => useRealMlbReviewCounts());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current).toEqual({ players: { count: 1, capped: false }, teams: { count: 0, capped: false }, loading: false });
   });
 });

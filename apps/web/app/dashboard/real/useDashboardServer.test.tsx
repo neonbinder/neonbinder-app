@@ -1,0 +1,143 @@
+/**
+ * NEO-845 — the dashboard's read-once reads travel on their own lane
+ * (`useOneOffQuery`: plain HTTP with the Clerk "convex" token), never through
+ * `useConvex().query`, which shares the websocket and would hold every
+ * subscription back behind the slowest read.
+ */
+
+import { renderHook, waitFor } from "@testing-library/react";
+import { getFunctionName } from "convex/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  socketQuery: vi.fn(),
+  httpQuery: vi.fn(),
+  setAuth: vi.fn(),
+  made: [] as string[],
+  getToken: vi.fn(),
+  auth: { isLoaded: true, isSignedIn: true, sessionClaims: undefined as { aud?: string } | undefined },
+}));
+
+vi.mock("convex/react", () => ({
+  useConvex: () => ({ query: h.socketQuery }),
+  useMutation: () => vi.fn(),
+  useQuery: () => undefined,
+}));
+vi.mock("convex/browser", () => ({
+  ConvexHttpClient: class {
+    constructor(url: string) {
+      h.made.push(url);
+    }
+    setAuth(token: string) {
+      h.setAuth(token);
+    }
+    query(ref: unknown, args: unknown) {
+      return h.httpQuery(ref, args);
+    }
+  },
+}));
+vi.mock("@clerk/clerk-react", () => ({
+  useAuth: () => ({ ...h.auth, getToken: h.getToken }),
+}));
+
+import {
+  useCouldFit,
+  useIntakeRaw,
+  useJustCompletedRaw,
+  useNewSets,
+  useSalesRaw,
+  useSetBoards,
+  useSmartChecklists,
+  useSyncAlertsRaw,
+} from "./useDashboardServer";
+
+beforeEach(() => {
+  h.socketQuery.mockReset();
+  h.httpQuery.mockReset();
+  h.setAuth.mockReset();
+  h.getToken.mockReset();
+  h.made.length = 0;
+  h.auth = { isLoaded: true, isSignedIn: true, sessionClaims: undefined };
+  h.getToken.mockResolvedValue("jwt-1");
+  h.httpQuery.mockResolvedValue({ dealer: false, orders: [], more: false });
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe("the dashboard's one-off reads", () => {
+  it("never go through useConvex().query: every read-once hook answers over the HTTP lane", async () => {
+    h.httpQuery.mockImplementation(async () => []);
+    const { result } = renderHook(() => ({
+      sales: useSalesRaw(),
+      sync: useSyncAlertsRaw(),
+      intake: useIntakeRaw(),
+      newSets: useNewSets(),
+      done: useJustCompletedRaw(1),
+      boards: useSetBoards(["s1"]),
+      smart: useSmartChecklists(["b1"]),
+      fit: useCouldFit(["b1"]),
+    }));
+    await waitFor(() => {
+      for (const value of Object.values(result.current)) expect(value).not.toBeUndefined();
+    });
+    expect(h.httpQuery).toHaveBeenCalledTimes(8);
+    expect(h.socketQuery).not.toHaveBeenCalled();
+  });
+
+  it("carry the Clerk convex token, asked of Clerk for each read", async () => {
+    h.getToken.mockResolvedValueOnce("jwt-a").mockResolvedValueOnce("jwt-b");
+    renderHook(() => ({ sales: useSalesRaw(), intake: useIntakeRaw() }));
+    await waitFor(() => expect(h.httpQuery).toHaveBeenCalledTimes(2));
+    expect(h.getToken).toHaveBeenCalledTimes(2);
+    expect(h.getToken).toHaveBeenCalledWith({ template: "convex" });
+    expect(h.setAuth.mock.calls.map((c) => c[0]).sort()).toEqual(["jwt-a", "jwt-b"]);
+    // One client per read, so no read can pick up another's token.
+    expect(h.made).toHaveLength(2);
+  });
+
+  it("use the session's own token when it already is the convex one", async () => {
+    h.auth.sessionClaims = { aud: "convex" };
+    renderHook(() => useSalesRaw());
+    await waitFor(() => expect(h.httpQuery).toHaveBeenCalledTimes(1));
+    expect(h.getToken).toHaveBeenCalledWith();
+  });
+
+  it("wait until Clerk has loaded and the user is signed in", async () => {
+    h.auth = { isLoaded: false, isSignedIn: false, sessionClaims: undefined };
+    const { result, rerender } = renderHook(() => useSalesRaw());
+    expect(result.current).toBeUndefined();
+    expect(h.getToken).not.toHaveBeenCalled();
+    expect(h.httpQuery).not.toHaveBeenCalled();
+    h.auth = { isLoaded: true, isSignedIn: true, sessionClaims: undefined };
+    rerender();
+    await waitFor(() => expect(result.current).toEqual({ dealer: false, orders: [], more: false }));
+  });
+
+  it("answer each on their own: a slow read holds no other one back", async () => {
+    let finish: (v: unknown) => void = () => {};
+    h.httpQuery.mockImplementation((ref: unknown) =>
+      getFunctionName(ref as never) === "dashboard:intake" ? new Promise((resolve) => (finish = resolve)) : Promise.resolve({ dealer: false, orders: [], more: false }),
+    );
+    const { result } = renderHook(() => ({ sales: useSalesRaw(), intake: useIntakeRaw() }));
+    await waitFor(() => expect(result.current.sales).toBeDefined());
+    expect(result.current.intake).toBeUndefined();
+    finish({ needsYou: 1, unidentified: 0, runs: [], sortedThisWeek: 0, truncated: false });
+    await waitFor(() => expect(result.current.intake?.needsYou).toBe(1));
+  });
+
+  it("keep today's behaviour on a failed read: its section stays empty and the reason goes to the console, never the token", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    h.httpQuery.mockRejectedValue(new Error("boom"));
+    const { result } = renderHook(() => useSalesRaw());
+    await waitFor(() => expect(result.current).toEqual({ dealer: false, orders: [], more: false }));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("jwt-1");
+  });
+
+  it("fail the read, not the page, when Clerk has no token", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    h.getToken.mockResolvedValue(null);
+    const { result } = renderHook(() => useSalesRaw());
+    await waitFor(() => expect(result.current).toEqual({ dealer: false, orders: [], more: false }));
+    expect(h.httpQuery).not.toHaveBeenCalled();
+  });
+});

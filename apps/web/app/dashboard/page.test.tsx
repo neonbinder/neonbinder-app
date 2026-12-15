@@ -5,12 +5,14 @@ import { MemoryRouter } from "react-router";
 import { getDashboard, type DashboardData } from "./fake-data";
 
 /**
- * NEO-464 — the signed-in dashboard shows Loading once, on the way in. A read
- * that starts over afterwards (a want starred in the card panel re-reads the
- * chase's cards) keeps the last screen up, so the screen and the card panel
- * open over it never drop out from under the collector.
+ * NEO-845 — the signed-in dashboard draws at once and each section fills in on
+ * its own: the page holds no whole-page loading screen, it hands the screen
+ * whatever the hook has (`data.loading` names the sections still waiting). A
+ * read that starts over afterwards keeps its section's last answer in the hook
+ * (`useRealDashboard.test.tsx`), so the screen and the card panel open over it
+ * never drop out from under the collector.
  */
-let current: DashboardData | undefined;
+let current: DashboardData = getDashboard();
 vi.mock("./real/useRealDashboard", () => ({ useRealDashboard: () => current }));
 vi.mock("./real/useCrewDesk", () => ({
   useRealCrew: () => ({
@@ -22,7 +24,7 @@ vi.mock("./real/useCrewDesk", () => ({
   }),
 }));
 vi.mock("./real/useMlbReviewCounts", () => ({
-  useRealMlbReviewCounts: () => ({ players: undefined, teams: undefined }),
+  useRealMlbReviewCounts: () => ({ players: undefined, teams: undefined, loading: false }),
 }));
 vi.mock("./real/useSetsToBuildCount", () => ({ useRealSetsToBuildCount: () => null }));
 vi.mock("./real/useUsageSnapshot", () => ({ useRealUsageSnapshot: () => null }));
@@ -56,31 +58,21 @@ const greeting = () => screen.queryByRole("heading", { level: 1, name: "Welcome 
 
 afterEach(() => {
   cleanup();
-  current = undefined;
+  current = getDashboard();
 });
 
 describe("the signed-in dashboard while its reads settle", () => {
-  it("shows Loading until the first answer", () => {
-    current = undefined;
+  it("draws the greeting at once, with no whole-page loading screen, while every section loads", () => {
+    current = { ...getDashboard(), newListings: [], loading: new Set(["sales", "binders", "news"]) };
     draw();
-    expect(screen.getByText("Loading your dashboard.")).toBeTruthy();
-    expect(greeting()).toBeNull();
-  });
-
-  it("keeps the last screen up while a read starts over, then shows the new answer", () => {
-    current = getDashboard();
-    const { rerender } = draw();
-    expect(greeting()).not.toBeNull();
-    expect(screen.queryByRole("heading", { level: 2, name: "New Listings" })).not.toBeNull();
-
-    current = undefined;
-    rerender(
-      <MemoryRouter initialEntries={["/dashboard"]}>
-        <DashboardPage />
-      </MemoryRouter>,
-    );
     expect(greeting()).not.toBeNull();
     expect(screen.queryByText("Loading your dashboard.")).toBeNull();
+  });
+
+  it("hands the screen each new answer as it lands", () => {
+    current = getDashboard();
+    const { rerender } = draw();
+    expect(screen.queryByRole("heading", { level: 2, name: "New Listings" })).not.toBeNull();
 
     current = { ...getDashboard(), newListings: [] };
     rerender(

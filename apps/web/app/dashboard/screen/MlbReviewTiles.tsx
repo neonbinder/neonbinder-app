@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import { RailHeading } from "./bits";
+import { Pending } from "./Skeleton";
 import {
   MLB_REVIEW_PLAYERS_HREF,
   MLB_REVIEW_TEAMS_HREF,
@@ -13,12 +14,21 @@ const HEADING_ID = "cb-mlb-review-heading";
  * NEO-677 — an admin's MLB sync review, as two tiles that are actions: what
  * the nightly sync left to review on Admin → Players and Admin → Teams, each
  * tile opening its screen with "Needs review" on. A screen with nothing to
- * review draws no tile; with neither (still loading, not an admin, or the
- * demo, which has no counts) nothing is drawn, heading included.
+ * review draws no tile; with neither (not an admin, or the demo, which has
+ * no counts) nothing is drawn, heading included. While an admin's counts are
+ * still being read (NEO-845) two blank tiles hold the place.
  */
 export default function MlbReviewTiles() {
   const counts = useMlbReviewCounts();
   if (!counts) return null;
+  if (counts.loading) {
+    return (
+      <div aria-hidden="true" className="grid min-w-0 max-w-2xl gap-3 sm:grid-cols-2">
+        <Pending className="h-16" />
+        <Pending className="h-16 max-sm:hidden" />
+      </div>
+    );
+  }
   const tiles = [
     { label: "Players", href: MLB_REVIEW_PLAYERS_HREF, count: counts.players },
     { label: "Teams", href: MLB_REVIEW_TEAMS_HREF, count: counts.teams },
