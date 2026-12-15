@@ -171,8 +171,10 @@ questions than one step can carry fails closed, writing nothing.
 
 Remove the flag (`npx convex env remove BASKETBALL_SYNC_ENABLED`). The cron still
 fires and answers `BASKETBALL_SYNC_ENABLED is not true.` at once. A run already
-going stops at its next apply write (each apply write asserts the flag). Nothing
-the night wrote is undone. To take one player's links back, use Remove Sync
+going is not cut short: each apply write asserts the flag and is refused from
+then on, but the run carries on to its end and reports those refusals as
+failures. Nothing more is written, and the next enabled night re-reads the
+current season. Nothing the night wrote is undone. To take one player's links back, use Remove Sync
 Links in Player Management: it takes back the sync's season stint for the league
 whose id he holds (NBA or WNBA, never the other's), his birth date, and asks who
 he is. A coach link comes off with no stint taken.
