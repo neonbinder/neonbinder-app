@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it } from "vitest";
 import { getDashboard, type DashboardData, type DashSection } from "../fake-data";
+import { CrewProvider, type Crew } from "./crew";
 import DashboardScreen from "./DashboardScreen";
 import { MlbReviewProvider, type MlbReviewCounts } from "./mlbReview";
 import { SetsToBuildProvider } from "./setsToBuild";
@@ -130,7 +131,7 @@ describe("DashboardScreen while sections load", () => {
       intake: { total: 0, needsYou: 0, unidentified: 0, uploads: [], sortedThisWeek: 0 },
       unlistedBoxes: [],
       // No board either: a smart binder's checklist is a board.
-      binders: (getDashboard().binders ?? []).map(({ checklist: _checklist, ...b }) => b),
+      binders: (getDashboard().binders ?? []).map((b) => ({ ...b, checklist: null })),
     };
     const waiting = draw(["sales"], empty);
     expect(heading("New on NeonBinder")).not.toBeNull();
@@ -177,6 +178,29 @@ describe("DashboardScreen while sections load", () => {
     expect(after).toBe(before);
     expect(after.hasAttribute("aria-busy")).toBe(false);
     expect(heading("Your binders and boxes")).toBe(headingBefore);
+  });
+
+  it("Sync status waits for what is open with the crew, so a set already reported never offers the report again", () => {
+    const crew = (desk: Crew["desk"]): Crew => ({
+      desk,
+      openReportOf: () => null,
+      awaitingOf: () => null,
+      report: async () => ({ error: "" }),
+      withdraw: async () => null,
+    });
+    const tree = (c: Crew) => (
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <CrewProvider value={c}>
+          <DashboardScreen data={{ ...getDashboard(), loading: new Set<DashSection>() }} />
+        </CrewProvider>
+      </MemoryRouter>
+    );
+    const { rerender } = render(tree(crew(undefined)));
+    expect(heading("Sync status")).toBeNull();
+    expect(screen.getAllByText("Loading your dashboard.")).toHaveLength(1);
+    rerender(tree(crew({ mine: [], mineOpen: 0, mineMore: 0, waiting: null, waitingMore: false })));
+    expect(heading("Sync status")).not.toBeNull();
+    expect(screen.queryByText("Loading your dashboard.")).toBeNull();
   });
 
   it("an account with no binders draws no binders region once loaded", () => {

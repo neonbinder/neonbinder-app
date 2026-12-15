@@ -8,8 +8,9 @@
  * blocks on screen meanwhile are hidden from a reader, so a section that is
  * still loading looks exactly like one with nothing to show.
  *
- * The crew's rows ("With our crew", "From collectors") and Usage are live
- * reads of their own that the status does not wait for.
+ * The status also waits for the collector's own open asks ("With our crew")
+ * and an admin's MLB review and sets-to-build tiles. An admin's "From
+ * collectors" rows and Usage are live reads it does not wait for.
  */
 import type { Page, Route } from "@playwright/test";
 import { expect } from "./fixtures";

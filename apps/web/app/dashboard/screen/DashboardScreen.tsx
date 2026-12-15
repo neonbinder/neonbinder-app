@@ -15,6 +15,7 @@ import { FillingUp, OddsAndEnds } from "./Rail";
 import Shelf from "./Shelf";
 import { Pending, PendingLine, PendingSpines } from "./Skeleton";
 import CrewDesk from "./CrewDesk";
+import { useCrew } from "./crew";
 import MlbReviewTiles from "./MlbReviewTiles";
 import SetsToBuildTile from "./SetsToBuildTile";
 import { useMlbReviewCounts } from "./mlbReview";
@@ -218,12 +219,15 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
   }, [openId, page]);
 
   // A section still loading draws its skeleton and nothing of its data (NEO-845); none loads in the demo.
-  const waiting = (section: DashSection) => data.loading?.has(section) ?? false;
+  // Sync status also waits for what is open with the crew, so a set already reported never offers Report again.
+  const crew = useCrew();
+  const crewLoading = data.loading !== undefined && crew !== null && crew.desk === undefined;
+  const waiting = (section: DashSection) => (data.loading?.has(section) ?? false) || (section === "sync" && crewLoading);
   // The page's one status also covers the admin tiles, which load outside `data` (a non-admin's never do).
   const mlbLoading = useMlbReviewCounts()?.loading ?? false;
   const setsToBuild = useSetsToBuildCount();
   const setsLoading = setsToBuild !== null && "loading" in setsToBuild;
-  const pageLoading = (data.loading?.size ?? 0) > 0 || mlbLoading || setsLoading;
+  const pageLoading = (data.loading?.size ?? 0) > 0 || crewLoading || mlbLoading || setsLoading;
 
   // Each section only when the data fills it.
   const scoreboard =
