@@ -1,14 +1,24 @@
-// NEO-364 (R1): quick quantity entry. On the inventory's Checklists every card
-// row is a number field: how many raw copies of the card sit in the "Adding to"
-// box (Unsorted unless the collector picks another). Type 2, Tab, type 3, Tab and
-// the box holds 5, each field writing as it is left, with the row Details one
-// arrow key away and never a Tab stop. Lowering a count pulls copies out (down to
-// 0), the status line says what changed with an Undo, and the box picked sticks
-// across a reload (the URL's `box=`) and across tabs. Ctrl/Cmd+Z in an untouched
-// field takes the last count back, as the status line's Undo does. A count over
-// 999 is refused (row error, number back, status line) and writes nothing.
-// The + after a field boxes one more through the same write and Undo, and is
-// never a Tab stop.
+// NEO-364, NEO-844 (R1): quick quantity entry. On the inventory's Checklists every
+// card row is a number field: how many raw copies of the card the collector has,
+// over every box. Type 2, Tab, type 3, Tab and Unsorted (the "Adding to" box
+// unless the collector picks another) holds 5, each field writing as it is left,
+// with the row Details one arrow key away and never a Tab stop. Lowering a count
+// pulls copies out (down to 0), the status line says what changed with an Undo, and
+// the box picked sticks across a reload (the URL's `box=`) and across tabs.
+// Ctrl/Cmd+Z in an untouched field takes the last count back, as the status line's
+// Undo does. A count over 999 is refused (row error, number back, status line) and
+// writes nothing. The + after a field boxes one more through the same write and
+// Undo, and is never a Tab stop.
+//
+// NEO-844: "Adding to" says where a card with NO copy goes. A card whose raw copies
+// already sit together in one box is edited THERE, whatever box is picked: the +
+// and the status line name that box, and My Boxes shows the copies in it.
+//
+// Nothing goes in a box until the checklist has a common price (NEO-844), so the
+// spec makes sure it has one before the first count. That rule is
+// inventory-common-price-and-min-price's; what a stocked row shows (graded chips,
+// price, note, copies split over boxes, the Show filter) is
+// inventory-checklist-row-reads-the-stock's.
 //
 // A phone's number pad has no Tab: its "Next" key sends Enter, which commits the
 // field and moves to the next row's. So the spec presses Tab on a desktop and
@@ -20,10 +30,11 @@
 // it is read before and after, as deltas.
 //
 // R7/R7a: writes only the signed-in user's own rows (`collectionContainers`,
-// `collectionCopies`; the bootstrap reset clears the account) on the first two
-// rows of the seed's 2024 Topps Chrome Base, registered in SET-REGISTRY.md. It
+// `collectionCopies`, `variantCommonPrices`; the bootstrap reset clears the account)
+// on the first three rows of the seed's 2024 Topps Chrome Base, registered in SET-REGISTRY.md. It
 // never writes the set, its cards, players or teams. Self-cleaning: every count
-// is typed back to 0 and the minted box is deleted through the UI.
+// is typed back to 0 and the minted box is deleted through the UI. The common price
+// stays: workers keep theirs between specs (`ensureCommonPrice`).
 //
 // Minted names are single tokens from `env.ATTEMPT_TOKEN`.
 import {
@@ -33,9 +44,11 @@ import {
   createBox,
   deleteOpenBox,
   drillToCollectorBase,
+  ensureCommonPrice,
   inventoryTabs,
   nameOf,
   quantityField,
+  quantityList,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import type { Page } from "@playwright/test";
@@ -82,24 +95,28 @@ test(
     await expect(adding.getByRole("option").first()).toHaveText("Unsorted");
     await expect(adding.getByRole("option", { name: boxName, exact: true })).toBeAttached();
     const checklist = await drillToCollectorBase(page);
-    const unsortedList = checklist.getByRole("list", { name: "Quantities in Unsorted" });
-    await expect(unsortedList.getByRole("textbox").nth(2)).toBeVisible();
-    // The first two rows of the checklist, whatever the seed makes them.
+    // NEO-844: no card goes in a box until its checklist has a common price.
+    await ensureCommonPrice(page, checklist, "2024 Topps Chrome Base");
+    const list = quantityList(checklist);
+    await expect(list.getByRole("textbox").nth(2)).toBeVisible();
+    // The first three rows of the checklist, whatever the seed makes them.
     const shortOf = async (n: number) => {
-      const name = await nameOf(unsortedList.getByRole("textbox").nth(n));
-      const m = /^Quantity of (.+) in Unsorted$/.exec(name);
-      expect(m, `a quantity field named "Quantity of <card> in Unsorted" (read: ${name})`).not.toBeNull();
+      const name = await nameOf(list.getByRole("textbox").nth(n));
+      const m = /^Quantity of (.+)$/.exec(name);
+      expect(m, `a quantity field named "Quantity of <card>" (read: ${name})`).not.toBeNull();
       return m![1];
     };
     const a = await shortOf(0);
     const b = await shortOf(1);
-    expect(a, "two different cards").not.toBe(b);
-    const fieldA = quantityField(unsortedList, a, "Unsorted");
-    const fieldB = quantityField(unsortedList, b, "Unsorted");
-    const fieldC = unsortedList.getByRole("textbox").nth(2);
+    const c = await shortOf(2);
+    expect(new Set([a, b, c]).size, "three different cards").toBe(3);
+    const fieldA = quantityField(list, a);
+    const fieldB = quantityField(list, b);
+    const fieldC = quantityField(list, c);
     const detailsA = checklist.getByRole("button", { name: `Details for ${a}`, exact: true });
     await expect(fieldA).toHaveValue("0");
     await expect(fieldB).toHaveValue("0");
+    await expect(fieldC).toHaveValue("0");
     // The number pad a phone shows, and the Next key on it.
     await expect(fieldA).toHaveAttribute("inputmode", "numeric");
     await expect(fieldA).toHaveAttribute("enterkeyhint", "next");
@@ -120,14 +137,12 @@ test(
     await fieldB.fill("3");
     await page.keyboard.press(advance);
     await expect(fieldC).toBeFocused();
-    // A row says Saved beside its field once its write has landed (`has` takes a locator
-    // of its own, relative to the row, not one chained from the list).
+    // A card's row (`has` takes a locator of its own, relative to the row, not one
+    // chained from the list).
     const rowOf = (short: string) =>
-      unsortedList
-        .getByRole("listitem")
-        .filter({ has: page.getByRole("textbox", { name: `Quantity of ${short} in Unsorted`, exact: true }) });
-    await expect(rowOf(a).getByText("Saved")).toBeVisible();
-    await expect(rowOf(b).getByText("Saved")).toBeVisible();
+      list.getByRole("listitem").filter({ has: page.getByRole("textbox", { name: `Quantity of ${short}`, exact: true }) });
+    // The writes go in the order the fields were left, so B's words mean A's landed too
+    // (My Boxes counts both below).
     await expect(said(`Boxed 3 more of ${b}. 3 in Unsorted.`)).toBeVisible();
     await expect(fieldA).toHaveValue("2");
     await expect(fieldB).toHaveValue("3");
@@ -175,25 +190,27 @@ test(
     await expect(said("Undone.")).toBeVisible();
     await expect(fieldA).toHaveValue("1");
 
-    // --- Pick the minted box: the fields now count THAT box -------------------------
+    // --- Pick the minted box: a card with no copy goes there ------------------------
     await adding.selectOption({ label: boxName });
     await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
     await expect(page).toHaveURL(/[?&]box=[^&]+/);
-    const boxList = checklist.getByRole("list", { name: `Quantities in ${boxName}` });
-    const boxA = quantityField(boxList, a, boxName);
-    await expect(boxA).toHaveValue("0");
-    const show = checklist.getByRole("radiogroup", { name: "Show" });
-    await expect(show.getByRole("radio", { name: `In ${boxName}`, exact: true })).toBeVisible();
-    await expect(show.getByRole("radio", { name: `Not in ${boxName}`, exact: true })).toBeVisible();
-    await boxA.fill("4");
+    await expect(rowOf(c).getByRole("button", { name: `Add one ${c} to ${boxName}`, exact: true })).toBeEnabled();
+    await fieldC.fill("2");
     await page.keyboard.press(advance);
-    await expect(said(`Boxed 4 more of ${a}. 4 in ${boxName}.`)).toBeVisible();
-    await expect(boxA).toHaveValue("4");
-    // "In <box>" narrows the list to what the box holds.
-    await show.getByRole("radio", { name: `In ${boxName}`, exact: true }).click();
-    await expect(boxList.getByRole("listitem")).toHaveCount(1);
-    await show.getByRole("radio", { name: "All", exact: true }).click();
-    await expect(boxList.getByRole("listitem").nth(2)).toBeVisible();
+    await expect(said(`Boxed 2 more of ${c}. 2 in ${boxName}.`)).toBeVisible();
+    await expect(fieldC).toHaveValue("2");
+
+    // --- A's one copy sits in Unsorted: it still reads 1, and it is edited in Unsorted ---
+    await expect(fieldA).toHaveValue("1");
+    await expect(rowOf(a).getByRole("button", { name: `Add one ${a} to ${boxName}`, exact: true })).toHaveCount(0);
+    await fieldA.fill("3");
+    await page.keyboard.press(advance);
+    await expect(said(`Boxed 2 more of ${a}. 3 in Unsorted.`)).toBeVisible();
+    await expect(fieldA).toHaveValue("3");
+    // The + goes where the copies are too, and says so in its name.
+    await rowOf(a).getByRole("button", { name: `Add one ${a} to Unsorted`, exact: true }).click();
+    await expect(said(`Boxed 1 more of ${a}. 4 in Unsorted.`)).toBeVisible();
+    await expect(fieldA).toHaveValue("4");
     // Axe reads from the top of the page (Jason, 2026-11-06). Focusing a row's field
     // scrolls it to where the sticky "Adding to" bar can partly cover "Set common
     // price", and small layout shifts decide whether axe sees that. No rule or
@@ -206,23 +223,25 @@ test(
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible();
     await expect(page).toHaveURL(/[?&]box=[^&]+/);
     await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
-    await expect(quantityField(checklist, a, boxName)).toHaveValue("4");
+    await expect(fieldA).toHaveValue("4");
+    await expect(fieldC).toHaveValue("2");
+    // C's two are in the box picked; A's four and B's three never left Unsorted.
     await tabs.getByRole("link", { name: "My Boxes", exact: true }).click();
-    await expect(boxSpine(4)).toBeVisible();
-    await expect(unsorted(unsortedBase + 4)).toBeVisible();
+    await expect(boxSpine(2)).toBeVisible();
+    await expect(unsorted(unsortedBase + 7)).toBeVisible();
     await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
     // No `box=` rides a tab change: the device remembers the last pick instead.
     await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
 
     // --- Cleanup: type everything back to 0, delete the box (R7) ---------------------
-    await quantityField(checklist, a, boxName).fill("0");
+    await fieldC.fill("0");
     await page.keyboard.press(advance);
-    await expect(said(`Pulled 4 of ${a} from ${boxName}. 0 left.`)).toBeVisible();
+    await expect(said(`Pulled 2 of ${c} from ${boxName}. 0 left.`)).toBeVisible();
     await adding.selectOption({ label: "Unsorted" });
     await expect(adding.getByRole("option", { selected: true })).toHaveText("Unsorted");
     await fieldA.fill("0");
     await page.keyboard.press(advance);
-    await expect(said(`Pulled 1 of ${a} from Unsorted. 0 left.`)).toBeVisible();
+    await expect(said(`Pulled 4 of ${a} from Unsorted. 0 left.`)).toBeVisible();
     await fieldB.fill("0");
     await page.keyboard.press(advance);
     await expect(said(`Pulled 3 of ${b} from Unsorted. 0 left.`)).toBeVisible();
