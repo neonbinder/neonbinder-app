@@ -68,6 +68,7 @@ export default function AddCardsChecklist({
             selectedCardId={selectedCardId}
             highlightCardId={null}
             binderFixed={binder !== null}
+            noteInHost
           />
         </div>
       )}

@@ -773,8 +773,7 @@ async function requireRunRow(
  *
  * NEO-844: into a box, a card whose set has no common price is refused with
  * `COMMON_PRICE_NEEDED` (`listingGate.ts`, through `addOne`), before anything is
- * written; the run's Min price or a tile's own price no longer stands in
- * (NEO-481's `INTAKE_NEEDS_PRICE` allowance is superseded). This
+ * written; the run's Min price or a tile's own price does not stand in. This
  * is the one save door: Yes, Enter, y, "Save this card" and "Save N matched"
  * all come here, one card per call.
  */

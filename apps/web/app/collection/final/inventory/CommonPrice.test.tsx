@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
+import type { ReactNode } from "react";
 import CommonPrice, { CommonPriceChoices, parsePrice } from "./CommonPrice";
+import { ListingGateNote } from "./listing/ListingGate";
 import { PageApiContext, type PageApi } from "../pageApi";
 import { CollectionStoreContext, type CollectionActions, type CollectionData, type CollectionStoreValue } from "../data/store";
 import { REAL_CAPABILITIES } from "../data/types";
@@ -13,7 +15,11 @@ import { REAL_CAPABILITIES } from "../data/types";
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_1" }) }));
 
-function setup(prices: Record<string, number> | undefined, write?: () => Promise<{ undo: () => Promise<void> }>) {
+function setup(
+  prices: Record<string, number> | undefined,
+  write?: () => Promise<{ undo: () => Promise<void> }>,
+  wrap?: (price: ReactNode) => ReactNode,
+) {
   const undo = vi.fn(async () => {});
   const setCommonPrice = vi.fn(write ?? (async () => ({ undo })));
   const messages: string[] = [];
@@ -41,7 +47,7 @@ function setup(prices: Record<string, number> | undefined, write?: () => Promise
     <Theme>
       <CollectionStoreContext.Provider value={value}>
         <PageApiContext.Provider value={pageApi}>
-          <CommonPrice variantId="base1" title="Base" />
+          {wrap ? wrap(<CommonPrice variantId="base1" title="Base" />) : <CommonPrice variantId="base1" title="Base" />}
         </PageApiContext.Provider>
       </CollectionStoreContext.Provider>
     </Theme>,
@@ -92,6 +98,23 @@ describe("the common price line", () => {
     // Below sm the row takes a line of its own under "No common price yet".
     expect(row.className).toContain("max-sm:basis-full");
     expect(row.contains(screen.getByText("No common price yet"))).toBe(false);
+  });
+
+  it("inside a yellow note it is only the choices: the note's sentence says there is none (NEO-844)", () => {
+    setup({}, undefined, (price) => (
+      <ListingGateNote id="note" line="Price tag first! Base has no common price yet.">
+        {price}
+      </ListingGateNote>
+    ));
+    expect(screen.queryByText("No common price yet")).toBeNull();
+    const note = screen.getByText("Price tag first! Base has no common price yet.").closest("p")!;
+    // The sentence has the full width; the choices sit on a row of their own beneath it.
+    const choices = screen.getByRole("group", { name: "Quick common prices for Base" });
+    expect(note.parentElement!.contains(choices)).toBe(true);
+    expect(note.contains(choices)).toBe(false);
+    expect(choices.closest("div.flex-wrap")).not.toBe(note.parentElement);
+    expect(screen.getByRole("button", { name: "Set a common price for Base" }).textContent).toBe("Other");
+    expect(within(choices).getAllByRole("button").map((b) => b.textContent)).toEqual(["18¢", "25¢", "99¢"]);
   });
 
   it("shows the price, and a blank field clears it", async () => {

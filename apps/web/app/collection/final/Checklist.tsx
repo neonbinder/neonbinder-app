@@ -62,6 +62,13 @@ export interface ChecklistProps {
    * a pick there would change nothing. The inventory side has no such picker.
    */
   binderFixed?: boolean;
+  /**
+   * NEO-844: the host already shows the held note (Add cards: in the run bar),
+   * so the inventory checklist keeps its price line and its holds but not a
+   * second yellow note; the held controls are still described for a screen
+   * reader. The Checklists tab leaves it off.
+   */
+  noteInHost?: boolean;
 }
 
 /**

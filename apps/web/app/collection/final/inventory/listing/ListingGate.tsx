@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Children, createContext, useContext, type ReactNode } from "react";
 import { Link } from "react-router";
 import { TagIcon } from "@heroicons/react/24/outline";
 import {
@@ -213,19 +213,29 @@ export function intakeGateLine(
   return `${lead(missing)} ${homeName} sells on your marketplaces. Pick one in Defaults ${then}`;
 }
 
+/** True inside a `ListingGateNote`: the note's own words already say what is missing, so its fix need not. */
+const InGateNote = createContext(false);
+export const useInGateNote = () => useContext(InGateNote);
+
 /**
  * The held add's reason, near the control it concerns (that control points
- * here with `aria-describedby`). Text, with a tag icon for the eye only;
- * `children` is the fix when it sits right here (a button that opens the field).
+ * here with `aria-describedby`). Text, with a tag icon for the eye only. The
+ * sentence has the whole width; `children` is the fix when it sits right here
+ * (the common price choices, a button that opens the field), on a row of its
+ * own beneath.
  */
 export function ListingGateNote({ id, line, children }: { id: string; line: ReactNode; children?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 text-sm text-notice-warn-ink">
-      <p id={id} className="m-0 flex min-w-0 flex-1 items-start gap-2">
+    <div className="rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 text-sm text-notice-warn-ink">
+      <p id={id} className="m-0 flex min-w-0 items-start gap-2">
         <TagIcon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
         <span className="min-w-0">{line}</span>
       </p>
-      {children}
+      {Children.toArray(children).length > 0 && (
+        <InGateNote.Provider value>
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">{children}</div>
+        </InGateNote.Provider>
+      )}
     </div>
   );
 }

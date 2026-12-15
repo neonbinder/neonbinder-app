@@ -8,6 +8,7 @@ import { NoticeLiveRegion, NoticeWords, type Notice } from "../../prototypes/p1/
 import { cardCaption, cardNumberLine } from "../captions";
 import { cardLabel } from "../data/labels";
 import { isForSale } from "../data/store";
+import CommonPriceHold from "../inventory/CommonPriceHold";
 import type { Card, CardId, Container, ContainerId, Copy } from "../data/types";
 import { lineNames } from "../lineItems";
 import { cardDragId } from "./dnd";
@@ -138,6 +139,14 @@ interface PackTrayProps {
   draggingId: string | null;
   /** The open box is sorted by set: it has no rows, so hints say "the box". */
   sortedBox?: boolean;
+  /**
+   * NEO-844: a box add held for want of this card's common price. The note and
+   * the choices show here, by the Slot in that was pressed, until the price is
+   * set or the collector puts it aside. A new object is a new press (the
+   * keyboard goes to the choices again). `title` names the checklist.
+   */
+  priceHold?: { card: Card; title: string } | null;
+  onDismissPriceHold?: () => void;
 }
 
 export const AIMED_TARGET = "aimed";
@@ -189,6 +198,24 @@ export default function PackTray(props: PackTrayProps) {
   const ownedHeadingId = useId();
   const catalogHeadingId = useId();
   const trayRef = useRef<HTMLElement>(null);
+  const holdRef = useRef<HTMLDivElement>(null);
+  const holdCardId = useRef<CardId | null>(null);
+  const { priceHold, onDismissPriceHold } = props;
+
+  // A held add puts the keyboard on the choices that fix it; once it is gone
+  // (the price set, or put aside) the keyboard goes back to the press that was
+  // held, so pressing it again is one key.
+  useEffect(() => {
+    if (priceHold) {
+      holdCardId.current = priceHold.card.id;
+      holdRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+      return;
+    }
+    const id = holdCardId.current;
+    holdCardId.current = null;
+    const active = document.activeElement;
+    if (id && (!active || active === document.body)) actButtons.current.get(id)?.focus();
+  }, [priceHold]);
 
   // The tray is pinned over the bottom of the page: publish its height, so a
   // focused pocket, box card or row picker scrolls clear of it
@@ -367,6 +394,28 @@ export default function PackTray(props: PackTrayProps) {
               <NeonButton type="button" variant="secondary" outline onClick={onCancelAim} className="max-sm:min-h-11">
                 Stop filling
               </NeonButton>
+            </div>
+          )}
+
+          {priceHold && (
+            <div
+              className="mb-2 flex flex-wrap items-start gap-x-2 gap-y-1"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  onDismissPriceHold?.();
+                }
+              }}
+            >
+              <div className="min-w-0 flex-1 basis-72">
+                <CommonPriceHold
+                  variantId={priceHold.card.variant.id}
+                  title={priceHold.title}
+                  holdRef={holdRef}
+                  className=""
+                />
+              </div>
+              <NeverMind onClick={() => onDismissPriceHold?.()} />
             </div>
           )}
 

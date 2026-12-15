@@ -5,6 +5,7 @@ import { FOCUS, QUIET_BUTTON } from "../../prototypes/p1/ui";
 import { useCollectionActions, useCommonPrices } from "../data/store";
 import type { VariantId } from "../data/types";
 import { usePageApi } from "../pageApi";
+import { useInGateNote } from "./listing/ListingGate";
 
 /** Blank is `null` (clear); anything else must be a dollar amount of zero or more, to the cent. */
 export function parsePrice(text: string): number | null | "invalid" {
@@ -80,6 +81,8 @@ export function CommonPriceChoices({
 export default function CommonPrice({ variantId, title }: { variantId: VariantId; title: string }) {
   const api = usePageApi();
   const writes = useCollectionActions();
+  // Inside a yellow note the sentence above says it is missing: only the choices show here.
+  const inNote = useInGateNote();
   const prices = useCommonPrices([variantId]);
   const price = prices === undefined ? undefined : (prices[variantId] ?? null);
   const [editing, setEditing] = useState(false);
@@ -180,7 +183,7 @@ export default function CommonPrice({ variantId, title }: { variantId: VariantId
           </>
         ) : (
           <>
-            <span>No common price yet</span>
+            {!inNote && <span>No common price yet</span>}
             {/* One row of its own below sm: the three prices and Other stay together under the words. */}
             <div className="flex items-center gap-1.5 max-sm:basis-full">
               <CommonPriceChoices title={title} price={price} onPick={commit} disabled={saving} />

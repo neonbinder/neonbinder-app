@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { Theme } from "@radix-ui/themes";
 import { CollectionModeProvider } from "../mode";
@@ -7,7 +7,7 @@ import { DemoCollectionProvider, demoVariantId } from "../data/demoStore";
 import { SideProvider, type Side } from "../data/store";
 import { DEMO_TARGET_BOX_KEY } from "../inventory/targetBox";
 import { PageApiContext, type PageApi } from "../pageApi";
-import { MAIN_BINDER_ID, SHOW_BOX_ID, UNSORTED_BOX_ID } from "../store";
+import { initialCollectionState, MAIN_BINDER_ID, SHOW_BOX_ID, UNSORTED_BOX_ID } from "../store";
 import AddCardsChecklist from "./AddCardsChecklist";
 
 /**
@@ -52,6 +52,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();
   openCard.mockClear();
+  vi.mocked(pageApi.run).mockReset();
 });
 afterEach(cleanup);
 
@@ -138,6 +139,43 @@ describe("AddCardsChecklist", () => {
       const list = screen.getByRole("list", { name: "Quantities" });
       expect(list.hasAttribute("aria-describedby")).toBe(false);
       expect(document.getElementById("nb-quick-entry-hint")).toBeNull();
+    });
+  });
+
+  describe("on the inventory, a set with no common price (NEO-844)", () => {
+    const NOTE = "Price tag first! Set a common price above before you stock this checklist.";
+
+    beforeEach(() => {
+      // The demo seeds 25¢ on every checklist; this visitor has none.
+      window.sessionStorage.setItem(
+        "nb-add-cards-checklist-test",
+        JSON.stringify({ ...initialCollectionState(), commonPrices: {} }),
+      );
+    });
+
+    it("keeps the checklist's own price line and its holds, but not a second yellow note: the run bar's is the one", () => {
+      renderChecklist("inventory", UNSORTED_BOX_ID);
+      const region = screen.getByRole("region", { name: `Checklist, ${TITLE}` });
+      // The standalone line, with its label and the choices.
+      expect(within(region).getByText("No common price yet")).toBeTruthy();
+      expect(within(region).getByRole("button", { name: `Set the common price for Checklist, ${TITLE} to 25¢` })).toBeTruthy();
+      // No visible note: the words are for a screen reader only, and the held controls point at them.
+      const note = within(region).getByText(NOTE);
+      expect(note.className).toContain("sr-only");
+      expect(note.closest("div[class*='border-notice-warn-rule']")).toBeNull();
+      const range = within(region).getByRole("textbox", { name: "Add a range to Unsorted" }) as HTMLInputElement;
+      expect(range.readOnly).toBe(true);
+      expect((range.getAttribute("aria-describedby") ?? "").split(" ")).toContain(note.id);
+    });
+
+    it("setting the price clears the hold and the words together", async () => {
+      vi.mocked(pageApi.run).mockImplementation((async (write: () => Promise<unknown>) => write()) as never);
+      renderChecklist("inventory", UNSORTED_BOX_ID);
+      const region = screen.getByRole("region", { name: `Checklist, ${TITLE}` });
+      fireEvent.click(within(region).getByRole("button", { name: `Set the common price for Checklist, ${TITLE} to 25¢` }));
+      await waitFor(() => expect(within(region).queryByText(NOTE)).toBeNull());
+      expect(within(region).queryByText("No common price yet")).toBeNull();
+      expect((within(region).getByRole("textbox", { name: "Add a range to Unsorted" }) as HTMLInputElement).readOnly).toBe(false);
     });
   });
 

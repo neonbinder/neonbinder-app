@@ -7,7 +7,7 @@ import type { ChecklistProps } from "../Checklist";
 import ChipGroup from "../ChipGroup";
 import CommonPrice from "./CommonPrice";
 import SyncButton from "./listing/SyncButton";
-import { ChecklistGateText, ListingGateNote, NO_COMMON_PRICE_LINE, useListingLock } from "./listing/ListingGate";
+import { checklistGateLine, ChecklistGateText, ListingGateNote, NO_COMMON_PRICE_LINE, useListingLock } from "./listing/ListingGate";
 import { checklistCount, isComplete, totalKnown } from "../catalog/format";
 import { copiesByCard, fold } from "../catalog/home";
 import { SkeletonBars, SkeletonPips } from "../catalog/Skeleton";
@@ -75,7 +75,7 @@ type Sort = "checklist" | "number" | "player" | "team";
  * inventory side, never a binder copy.
  */
 const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(function InventoryChecklist(
-  { variantId, title, actions, selectedCardId, highlightCardId },
+  { variantId, title, actions, selectedCardId, highlightCardId, noteInHost },
   headingRef,
 ) {
   const api = usePageApi();
@@ -235,12 +235,19 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
           <SkeletonBars rows={1} className="w-48" />
         )}
         <CommonPrice variantId={variantId} title={title} />
-        {showNote && box && (
-          <ListingGateNote
-            id={gateNoteId}
-            line={lock.locked ? <ChecklistGateText homeName={box.name} missing={lock} /> : NO_COMMON_PRICE_LINE}
-          />
-        )}
+        {showNote &&
+          box &&
+          (noteInHost ? (
+            // The run bar above says it; the held controls still read it.
+            <p id={gateNoteId} className="sr-only">
+              {lock.locked ? checklistGateLine(box.name, lock) : NO_COMMON_PRICE_LINE}
+            </p>
+          ) : (
+            <ListingGateNote
+              id={gateNoteId}
+              line={lock.locked ? <ChecklistGateText homeName={box.name} missing={lock} /> : NO_COMMON_PRICE_LINE}
+            />
+          ))}
         {/* Nothing stocked: no strip. A row of empty pockets reads as missing
             glyphs, and the "0 of N" line above already says it. */}
         {!cards ? <SkeletonPips /> : stockedIds.size > 0 && <StockStrip cards={cards} stockedIds={stockedIds} />}
